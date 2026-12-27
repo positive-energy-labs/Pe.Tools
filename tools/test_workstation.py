@@ -134,6 +134,15 @@ class WorkstationTests(unittest.TestCase):
             self.assertEqual(workstation.FEED, keys[workstation.FEED_NAME])
             self.assertNotIn("pe-revit-sdk", keys)
 
+    def test_a_second_local_feed_does_not_redirect_a_running_restore(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(workstation, "ROOT", Path(temp)):
+            first = workstation.SdkSource("local", "first", str(Path(temp) / "first"))
+            other = workstation.SdkSource("local", "other", str(Path(temp) / "other"))
+            _, env = workstation.sdk_restore_environment(first)
+            workstation.sdk_restore_environment(other)
+            sources = ET.parse(env["RestoreConfigFile"]).findall("./packageSources/add")
+            self.assertEqual([s.get("value") for s in sources if s.get("key") == "pe-revit-sdk"], [first.feed])
+
     def test_the_nuget_config_outlives_the_command(self):
         # A kept Revit restores with it again on its next restart (2026-12-25).
         show = "import os; print(os.environ['RestoreConfigFile'])"

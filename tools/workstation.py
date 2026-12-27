@@ -2,6 +2,7 @@
 import argparse
 import base64
 from dataclasses import dataclass, field
+import hashlib
 import json
 import ntpath
 import os
@@ -577,7 +578,7 @@ def sdk_restore_environment(source):
     # Kept, because a Host or Revit that outlives this command restores with it again later. It holds no credential.
     folder = ROOT / ".artifacts" / "nuget" / source.kind
     folder.mkdir(parents=True, exist_ok=True)
-    config = folder / "nuget.config"
+    config = folder / f"nuget-{hashlib.sha256(source.feed.encode()).hexdigest()[:16]}.config"
     env = {**os.environ, "MSBUILDDISABLENODEREUSE": "1", "RestoreConfigFile": str(config)}
     feed = {"local": ("pe-revit-sdk", source.feed), "github": (FEED_NAME, source.feed)}.get(source.kind, ())
     with tempfile.TemporaryDirectory(dir=folder) as temp:
