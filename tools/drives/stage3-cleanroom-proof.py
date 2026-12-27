@@ -388,12 +388,13 @@ def dump_alc_gcroots(pid: int, tmp_root: Path) -> None:
                 if tok not in addrs:
                     addrs.append(tok)
         if addrs:
-            cmd = ["dotnet-dump", "analyze", str(dump_path)]
-            for addr in addrs[:6]:
-                cmd.extend(["-c", f"gcroot {addr}"])
-            cmd.extend(["-c", "exit"])
-            roots = run(cmd, check=False, timeout=240)
-            print(f"=== GCROOTS ===\n{roots.stdout[-15000:]}\n{roots.stderr[-2000:]}", flush=True)
+            for addr in [addrs[0], addrs[2]] if len(addrs) >= 3 else addrs[:2]:
+                roots = run(
+                    ["dotnet-dump", "analyze", str(dump_path), "-c", f"do {addr}", "-c", f"gcroot {addr}", "-c", "exit"],
+                    check=False,
+                    timeout=180,
+                )
+                print(f"=== GCROOT {addr} ===\n{roots.stdout[:12000]}\n{roots.stderr[-1000:]}", flush=True)
     finally:
         dump_path.unlink(missing_ok=True)
 
