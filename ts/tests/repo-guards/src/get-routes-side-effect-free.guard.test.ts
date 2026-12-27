@@ -81,6 +81,7 @@ const readOnlyFiles = new Set([
 const namedPaths: Record<string, string> = {
   FEED_PATH: "/feed",
   PE_MCP_PATH: "/pe/mcp",
+  PE_MCP_PROTECTED_RESOURCE_PATH: "/.well-known/oauth-protected-resource/pe/mcp",
   "hostProcessIdentity.healthPath": "/host/status",
 };
 const catalogMounts = new Set([

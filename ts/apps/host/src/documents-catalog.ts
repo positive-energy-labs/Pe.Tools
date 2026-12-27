@@ -26,6 +26,8 @@ const cloudEnvelopeSchema = z.object({
     .optional(),
 });
 
+type Documents = z.infer<typeof Agent.composerDocumentsResponseSchema>;
+type ComposerDocument = Documents["documents"][number];
 type CloudEntry = z.infer<typeof cloudEntrySchema>;
 
 const escapeMarkdownLabel = (value: string) =>
@@ -35,7 +37,7 @@ const encodeReferenceDestination = (value: string) =>
   encodeURI(value).replaceAll("(", "%28").replaceAll(")", "%29");
 
 const formatDocumentReference = (
-  source: Agent.ComposerDocument["source"],
+  source: ComposerDocument["source"],
   title: string,
   selector: string,
 ) => `[${escapeMarkdownLabel(title)}](pe-doc:${source}:${encodeReferenceDestination(selector)})`;
@@ -109,7 +111,7 @@ export function createDocumentsCatalog(options: DocumentsCatalogOptions) {
     machine: Agent.Machine,
   ): {
     readonly entries: readonly CloudEntry[];
-    readonly status: Agent.CloudDocumentsStatus;
+    readonly status: Documents["cloudStatus"];
   } => {
     if (!cloudEnabled() || !options.readCloudSearch) {
       return { entries: [], status: "disabled" };
@@ -153,10 +155,10 @@ export function createDocumentsCatalog(options: DocumentsCatalogOptions) {
   };
 
   return {
-    async list(): Promise<Agent.ComposerDocumentsResponse> {
+    async list(): Promise<Documents> {
       const machine = options.machine();
       const recentResult = await recents();
-      const documents: Agent.ComposerDocument[] = [];
+      const documents: ComposerDocument[] = [];
       const seenPaths = new Set<string>();
       const seenCloudIds = new Set<string>();
       const seenIds = new Set<string>();

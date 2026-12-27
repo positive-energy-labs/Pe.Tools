@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import type { Machine } from "@pe/host-contracts/agent";
 import {
   CLOUD_DOCUMENTS_SEARCH_ENABLED,
@@ -107,7 +107,11 @@ const sampleRecents = {
 describe("createDocumentsCatalog", () => {
   it("lists open + all recents deduped, skips .rte, and keeps cloud search disabled by default", async () => {
     expect(CLOUD_DOCUMENTS_SEARCH_ENABLED).toBe(false);
-    const readCloudSearch = vi.fn(async () => ({ result: { entries: [] } }));
+    let searches = 0;
+    const readCloudSearch = async () => {
+      searches++;
+      return { result: { entries: [] } };
+    };
     const catalog = createDocumentsCatalog({
       machine: () => fakeMachine(),
       readRecents: async () => sampleRecents,
@@ -116,7 +120,7 @@ describe("createDocumentsCatalog", () => {
 
     const result = await catalog.list();
     expect(result.cloudStatus).toBe("disabled");
-    expect(readCloudSearch).not.toHaveBeenCalled();
+    expect(searches).toBe(0);
     expect(result.documents.map((doc) => ({ source: doc.source, title: doc.title }))).toEqual([
       { source: "open", title: "Clinic_MEP_R26" },
       { source: "recent", title: "Tower_HVAC_R25" },
@@ -125,7 +129,11 @@ describe("createDocumentsCatalog", () => {
   });
 
   it("reports needs-revit when cloud search is enabled with no running session", async () => {
-    const readCloudSearch = vi.fn(async () => ({ result: { entries: [] } }));
+    let searches = 0;
+    const readCloudSearch = async () => {
+      searches++;
+      return { result: { entries: [] } };
+    };
     const catalog = createDocumentsCatalog({
       machine: () => fakeMachine({ noRevit: true }),
       readRecents: async () => sampleRecents,
@@ -135,37 +143,41 @@ describe("createDocumentsCatalog", () => {
 
     const result = await catalog.list();
     expect(result.cloudStatus).toBe("needs-revit");
-    expect(readCloudSearch).not.toHaveBeenCalled();
+    expect(searches).toBe(0);
   });
 
   it("indexes cloud models when enabled and dedupes against open and recent cloud identities", async () => {
-    const readCloudSearch = vi.fn(async () => ({
-      result: {
-        entries: [
-          {
-            kind: "model",
-            name: "Clinic.rvt",
-            path: "PE/Clinic/Clinic.rvt",
-            exactSource:
-              "cld://US/{11111111-1111-1111-1111-111111111111}p/{22222222-2222-2222-2222-222222222222}Clinic.rvt",
-          },
-          {
-            kind: "model",
-            name: "Tower_HVAC_R25.rvt",
-            path: "PE/Tower/Tower_HVAC_R25.rvt",
-            exactSource:
-              "cld://US/{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}p/{bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb}Tower_HVAC_R25.rvt",
-          },
-          {
-            kind: "model",
-            name: "Campus_Plumbing_R26.rvt",
-            path: "PE/Campus/Campus_Plumbing_R26.rvt",
-            exactSource:
-              "cld://US/{cccccccc-cccc-cccc-cccc-cccccccccccc}p/{dddddddd-dddd-dddd-dddd-dddddddddddd}Campus_Plumbing_R26.rvt",
-          },
-        ],
-      },
-    }));
+    let searches = 0;
+    const readCloudSearch = async () => {
+      searches++;
+      return {
+        result: {
+          entries: [
+            {
+              kind: "model",
+              name: "Clinic.rvt",
+              path: "PE/Clinic/Clinic.rvt",
+              exactSource:
+                "cld://US/{11111111-1111-1111-1111-111111111111}p/{22222222-2222-2222-2222-222222222222}Clinic.rvt",
+            },
+            {
+              kind: "model",
+              name: "Tower_HVAC_R25.rvt",
+              path: "PE/Tower/Tower_HVAC_R25.rvt",
+              exactSource:
+                "cld://US/{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}p/{bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb}Tower_HVAC_R25.rvt",
+            },
+            {
+              kind: "model",
+              name: "Campus_Plumbing_R26.rvt",
+              path: "PE/Campus/Campus_Plumbing_R26.rvt",
+              exactSource:
+                "cld://US/{cccccccc-cccc-cccc-cccc-cccccccccccc}p/{dddddddd-dddd-dddd-dddd-dddddddddddd}Campus_Plumbing_R26.rvt",
+            },
+          ],
+        },
+      };
+    };
     const catalog = createDocumentsCatalog({
       machine: () => fakeMachine({ openCloud: true }),
       readRecents: async () => sampleRecents,
@@ -179,7 +191,7 @@ describe("createDocumentsCatalog", () => {
 
     const second = await catalog.list();
     expect(second.cloudStatus).toBe("ready");
-    expect(readCloudSearch).toHaveBeenCalledTimes(1);
+    expect(searches).toBe(1);
     expect(second.documents.map((doc) => ({ source: doc.source, title: doc.title }))).toEqual([
       { source: "open", title: "Clinic_MEP_R26" },
       { source: "recent", title: "Clinic_MEP_R26" },

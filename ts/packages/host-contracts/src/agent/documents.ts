@@ -1,15 +1,9 @@
 import { z } from "zod";
 
-export const composerDocumentSourceSchema = z.enum(["open", "recent", "cloud"]);
-export const cloudDocumentsStatusSchema = z.enum([
-  "disabled",
-  "needs-revit",
-  "loading",
-  "ready",
-  "error",
-]);
+const composerDocumentSourceSchema = z.enum(["open", "recent", "cloud"]);
+const cloudDocumentsStatusSchema = z.enum(["disabled", "needs-revit", "loading", "ready", "error"]);
 
-export const composerDocumentSchema = z.strictObject({
+const composerDocumentSchema = z.strictObject({
   id: z.string().min(1),
   title: z.string().min(1),
   source: composerDocumentSourceSchema,
@@ -27,7 +21,3 @@ export const composerDocumentsResponseSchema = z.strictObject({
   documents: z.array(composerDocumentSchema),
   cloudStatus: cloudDocumentsStatusSchema,
 });
-
-export type ComposerDocument = z.infer<typeof composerDocumentSchema>;
-export type CloudDocumentsStatus = z.infer<typeof cloudDocumentsStatusSchema>;
-export type ComposerDocumentsResponse = z.infer<typeof composerDocumentsResponseSchema>;

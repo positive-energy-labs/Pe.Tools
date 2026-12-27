@@ -859,6 +859,18 @@ describe("Host action ownership", () => {
       bootHost({
         isolatedRoot,
         exchange: defaultScriptExchange([]),
+        mcpSessions: new Map<string, T3McpSession>([
+          [
+            "reader",
+            {
+              thread: "client",
+              turn: "read",
+              stopRequested: false,
+              ancestors: [],
+              initiatingRole: "client",
+            },
+          ],
+        ]),
         authenticateRequest: async (req) => {
           const profile = req.headers["x-test-auth"];
           const sessionKind = "dpop-access-token";
@@ -917,8 +929,8 @@ describe("Host action ownership", () => {
       expect((await direct("guest", route())).status).toBe(403);
       expect((await direct("client", route())).status).toBe(200);
       expect((await direct("client", route("/apply"), edit("one", 0))).status).toBe(403);
-      const unpaired = await openMcpSession(host.baseUrl, {});
-      const denied = await viaMcp(unpaired, "one", 0);
+      const reader = await openMcpSession(host.baseUrl, { authorization: "Bearer reader" });
+      const denied = await viaMcp(reader, "one", 0);
       expect(denied.parsed, denied.text).toMatchObject({
         ok: false,
         result: { isError: true, refusal: { code: "auth.read-only" } },

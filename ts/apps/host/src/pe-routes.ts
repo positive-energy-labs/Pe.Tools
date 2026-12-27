@@ -170,7 +170,7 @@ interface PeRoutesOptions {
   workspace: RouteWorkspace;
   seq: () => number;
   openDocuments: () => Promise<unknown>;
-  listDocuments?: () => Promise<Agent.ComposerDocumentsResponse>;
+  listDocuments?: () => Promise<z.output<(typeof peRoutes)["documents.list"]["output"]>>;
   capturePage?: (input: {
     readonly key: string;
     readonly documentKey?: string;
