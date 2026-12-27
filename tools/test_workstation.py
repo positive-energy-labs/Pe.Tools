@@ -572,10 +572,10 @@ class CleanroomSdkWorkstationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             feed = Path(temp)
             (feed / "feed-manifest.json").write_text(
-                json.dumps({"version": "2.0.0-cleanroom.20", "artifacts": []}),
+                json.dumps({"version": "2.0.0-cleanroom.21", "artifacts": []}),
                 encoding="utf-8",
             )
-            self.assertTrue(workstation.local_feed_has_pin(feed, "2.0.0-cleanroom.20"))
+            self.assertTrue(workstation.local_feed_has_pin(feed, "2.0.0-cleanroom.21"))
             self.assertFalse(workstation.local_feed_has_pin(feed, "2.0.0-cleanroom.99"))
 
     def test_with_sdk_source_auto_passes_configfile_to_dotnet_tool_restore(self):
