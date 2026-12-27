@@ -58,7 +58,7 @@ const storedAutomationStateSchema = z.strictObject({
 
 type StoredAutomationState = z.infer<typeof storedAutomationStateSchema>;
 
-export type HostAutomationEvent =
+type HostAutomationEvent =
   | { readonly kind: "wake"; readonly detail?: Record<string, unknown> }
   | { readonly kind: "tray.idle"; readonly detail?: Record<string, unknown> }
   | { readonly kind: "revit.sync"; readonly detail?: Record<string, unknown> }
@@ -95,15 +95,15 @@ export interface PodAutomationsService {
   readonly tickNow: (now?: Date) => Promise<void>;
 }
 
-export function automationId(podId: string, sourcePath: string): string {
+function automationId(podId: string, sourcePath: string): string {
   return `${podId}/${sourcePath}`;
 }
 
-export function webhookSlugOf(sourcePath: string): string {
+function webhookSlugOf(sourcePath: string): string {
   return sourcePath.replace(/\.ts$/i, "").replace(/^jobs\//i, "");
 }
 
-export function parseTimeOfDay(time: string): { hour: number; minute: number } | null {
+function parseTimeOfDay(time: string): { hour: number; minute: number } | null {
   const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(time.trim());
   if (!match) return null;
   return { hour: Number(match[1]), minute: Number(match[2]) };
@@ -174,7 +174,7 @@ export function verifyWebhookAuth(
   return false;
 }
 
-export function extractAutomations(pods: readonly AdmittedPackage[]): AutomationDescriptor[] {
+function extractAutomations(pods: readonly AdmittedPackage[]): AutomationDescriptor[] {
   const out: AutomationDescriptor[] = [];
   for (const pod of pods) {
     for (const ep of pod.entrypoints) {
