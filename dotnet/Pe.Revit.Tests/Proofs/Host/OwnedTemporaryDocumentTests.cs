@@ -8,7 +8,8 @@ namespace Pe.Revit.Tests;
 public sealed class OwnedTemporaryDocumentTests {
     [Test]
     public void Temporary_family_refuses_changes_before_explicit_discard_and_releases_cleanly(UIApplication ui) {
-        using var tracker = new UiDocumentTracker();
+        using var scoped = new Pe.Revit.Tests.Proofs.ScopedTestTracker(ui);
+        var tracker = scoped.Tracker;
         using var custody = new OwnedTemporaryDocuments();
         var directory = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(OwnedTemporaryDocumentTests));
         var path = Path.Combine(directory, "Same Name.rfa");

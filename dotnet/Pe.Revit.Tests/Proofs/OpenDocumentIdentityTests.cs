@@ -11,8 +11,8 @@ namespace Pe.Revit.Tests.Proofs;
 public class OpenDocumentIdentityTests {
     [Test]
     public void Open_identity_survives_saveas_but_not_close_and_reopen(UIApplication uiapp) {
-        using var tracker = new UiDocumentTracker();
-        tracker.SyncWithUiApplication(uiapp);
+        using var scoped = new ScopedTestTracker(uiapp);
+        var tracker = scoped.Tracker;
         Document? document = uiapp.Application.NewProjectDocument(UnitSystem.Imperial);
         var path = Path.Combine(Path.GetTempPath(), $"pe-open-id-{Guid.NewGuid():N}.rvt");
         try {

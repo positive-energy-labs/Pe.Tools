@@ -26,7 +26,8 @@ public sealed class ReviewedStepChainProofTests {
 
     [Test]
     public void A_second_write_chains_on_the_basis_the_first_returned(UIApplication ui) {
-        using var tracker = new UiDocumentTracker();
+        using var scoped = new ScopedTestTracker(ui);
+        var tracker = scoped.Tracker;
         var document = ui.Application.NewProjectDocument(UnitSystem.Imperial);
         try {
             tracker.SyncWithUiApplication(ui);

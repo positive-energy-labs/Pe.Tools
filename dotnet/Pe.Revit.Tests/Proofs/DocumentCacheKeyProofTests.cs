@@ -32,12 +32,10 @@ public sealed class DocumentCacheKeyProofTests {
         Run(uiApplication, documents => SpaceWorld.Wire(documents), (document, _) => document.CaptureBasis().Revision, "SDK revision", spatial: true);
 
     private static void Run(UIApplication uiApplication, Func<IUiDocumentTracker, IDisposable> wire, Func<Document, bool, long> read, string what, bool spatial = false) {
-        using var tracker = new UiDocumentTracker();
-        tracker.SyncWithUiApplication(uiApplication);
+        using var scoped = new Pe.Revit.Tests.Proofs.ScopedTestTracker(uiApplication);
+        var tracker = scoped.Tracker;
         tracker.Changed += change => DocumentCacheMaintenance.Observe(change, false);
         using var wired = wire(tracker);
-        var prevHost = DocumentTrackerHost.Current;
-        DocumentTrackerHost.Current = tracker;
         var directory = Path.Combine(Path.GetTempPath(), "pe-cache-key-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, "host.rvt");
@@ -68,7 +66,6 @@ public sealed class DocumentCacheKeyProofTests {
                     $"{what}: the closed document's state is still present and the reopen reuses it.");
             });
         } finally {
-            DocumentTrackerHost.Current = prevHost;
             document?.Close(false);
             Directory.Delete(directory, true);
         }

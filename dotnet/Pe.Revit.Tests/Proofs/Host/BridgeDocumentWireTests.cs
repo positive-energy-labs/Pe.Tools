@@ -62,7 +62,8 @@ public sealed class BridgeDocumentWireTests {
 
     [Test]
     public void Sdk_dispatch_refuses_a_parameter_write_at_the_pre_Save_As_fence(UIApplication ui) {
-        using var tracker = new UiDocumentTracker();
+        using var scoped = new ScopedTestTracker(ui);
+        var tracker = scoped.Tracker;
         var document = ui.Application.NewProjectDocument(UnitSystem.Imperial);
         var folder = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(BridgeDocumentWireTests));
         try {
@@ -99,7 +100,8 @@ public sealed class BridgeDocumentWireTests {
 
     [Test]
     public void Temporary_release_refuses_a_stale_key_epoch(UIApplication ui) {
-        using var tracker = new UiDocumentTracker();
+        using var scoped = new ScopedTestTracker(ui);
+        var tracker = scoped.Tracker;
         using var custody = new OwnedTemporaryDocuments();
         var prevTracker = DocumentTrackerAccessor.Current;
         var prevCustody = DocumentTrackerAccessor.TemporaryDocuments;
@@ -126,7 +128,8 @@ public sealed class BridgeDocumentWireTests {
 
     [Test]
     public void Temporary_status_cannot_refresh_an_acquisition_after_Save_As(UIApplication ui) {
-        using var tracker = new UiDocumentTracker();
+        using var scoped = new ScopedTestTracker(ui);
+        var tracker = scoped.Tracker;
         using var custody = new OwnedTemporaryDocuments();
         var prevTracker = DocumentTrackerAccessor.Current;
         var prevCustody = DocumentTrackerAccessor.TemporaryDocuments;

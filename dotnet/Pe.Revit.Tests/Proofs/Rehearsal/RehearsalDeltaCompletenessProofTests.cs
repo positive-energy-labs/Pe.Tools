@@ -16,8 +16,8 @@ public sealed class RehearsalDeltaCompletenessProofTests {
     [Test]
     public void Event_ids_against_independent_enumeration(UIApplication ui) => Probe.Run("3-delta", p => {
         OperationMonitor.Attach(ui.Application);
-        using var tracker = new UiDocumentTracker();
-        tracker.SyncWithUiApplication(ui);
+        using var scoped = new Pe.Revit.Tests.Proofs.ScopedTestTracker(ui);
+        var tracker = scoped.Tracker;
         PlacementFixture? f = null;
         var events = new List<JObject>();
         var observed = new List<DocumentChange>();
