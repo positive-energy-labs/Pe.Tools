@@ -1,4 +1,4 @@
-import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import { productRefusal } from "@pe/host-internal/product-command";
 import { requireScriptSuccess } from "./operation-script.ts";
 

@@ -1,14 +1,14 @@
 import { z } from "zod";
-import { sdkSchema } from "../decoders.ts";
+import { DocumentHoldingsSchema } from "../sdk-contract.ts";
 import { documentKeySchema } from "./document-key.ts";
 import { holdingsReadingSchema } from "./holdings-reading.ts";
 import { machineSchema, machineSessionSchema, type Machine } from "./machine.ts";
 
 const discoveryHoldingsSchema = z.lazy(() =>
-  sdkSchema("DocumentHoldings")
-    .omit({ openId: true })
-    .extend({
+  z
+    .object({
       key: documentKeySchema.nullable(),
+      title: z.string(),
       detail: z.discriminatedUnion("state", [
         z
           .object({
@@ -18,9 +18,13 @@ const discoveryHoldingsSchema = z.lazy(() =>
           .readonly(),
         z.object({ state: z.literal("unavailable"), reason: z.string() }).readonly(),
       ]),
-      holdings: sdkSchema("Holdings")
-        .omit({ elements: true, worksets: true })
-        .extend({
+      holdings: z
+        .object({
+          isWorkshared: z.boolean(),
+          isModified: z.boolean(),
+          hasUnsavedChanges: z.boolean(),
+          hasSavedNotSyncedChanges: z.boolean(),
+          isDetached: z.boolean(),
           elementCount: z.number().int().nonnegative(),
           worksetCount: z.number().int().nonnegative(),
         })
@@ -28,6 +32,7 @@ const discoveryHoldingsSchema = z.lazy(() =>
     })
     .readonly(),
 );
+
 export const discoveryMachineSchema = z.lazy(() =>
   machineSchema
     .unwrap()
@@ -52,8 +57,9 @@ export const discoveryMachineSchema = z.lazy(() =>
     })
     .readonly(),
 );
+
 type DiscoveryHoldings = z.infer<typeof discoveryHoldingsSchema>;
-export type DiscoveryMachine = z.infer<typeof discoveryMachineSchema>;
+type DiscoveryMachine = z.infer<typeof discoveryMachineSchema>;
 
 export function discoveryMachine(machine: Machine | DiscoveryMachine): DiscoveryMachine {
   return {
@@ -75,20 +81,17 @@ function boundedSession(
     const summary = {
       ...session,
       holdings:
-        session.holdings?.map((document): DiscoveryHoldings => {
-          if ("detail" in document) return document;
-          const holdings = document.holdings;
-          const { elements, worksets, ...facts } = holdings;
-          const key =
-            documentKeySchema.safeParse(
-              session.documents?.find((row) => row.openId === document.openId)?.key,
-            ).data ?? null;
+        session.holdings?.map((entry): DiscoveryHoldings => {
+          if ("detail" in entry) return entry;
+          const doc = DocumentHoldingsSchema.parse(entry);
+          const key = documentKeySchema.safeParse(doc.documentKeyId).data ?? null;
+          const matched = session.documents?.find((row) => row.key.id === doc.documentKeyId);
+          const title = matched?.key.title ?? doc.documentKeyId;
           return {
             key,
-            title: document.title,
+            title,
             detail:
               key &&
-              "process" in session.row &&
               session.row.process &&
               session.row.execution?.allowed === true &&
               !session.holdingsLeg.error &&
@@ -110,9 +113,13 @@ function boundedSession(
                       "Holdings detail has not been observed in an eligible process",
                   },
             holdings: {
-              ...facts,
-              elementCount: elements.length,
-              worksetCount: worksets.length,
+              isWorkshared: doc.isWorkshared,
+              isModified: doc.isModified,
+              hasUnsavedChanges: doc.hasUnsavedChanges,
+              hasSavedNotSyncedChanges: doc.hasSavedNotSyncedChanges,
+              isDetached: doc.isDetached,
+              elementCount: doc.borrowedElementIds.length,
+              worksetCount: doc.checkedOutWorksetIds.length,
             },
           };
         }) ?? null,
@@ -124,12 +131,7 @@ function boundedSession(
       error,
     );
   }
-  const label =
-    "id" in session.row
-      ? session.row.id
-      : "process" in session.row && session.row.process
-        ? `pid ${session.row.process.pid}`
-        : session.row.case;
+  const label = session.row.launchId || `pid ${session.row.process?.pid ?? "unknown"}`;
   const error = `session ${label}: holdings too large or cannot be serialized. Choose another session, or read holdings for one document with a smaller page limit.`;
   return {
     ...session,

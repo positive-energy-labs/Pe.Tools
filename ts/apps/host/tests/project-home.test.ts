@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NodeFileSystem } from "@effect/platform-node";
 import { documentKeySchema } from "@pe/host-contracts/agent";
+import { SSE_EVENT_TYPES } from "@pe/host-contracts/pe-revit-contract";
+import { makeOpEnvelope, makeSseEvent, makeTrackedDoc } from "./test-revit-wire.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import {
   ActionJournal,
@@ -164,29 +166,61 @@ test("Nested project Work, ribbon and Pod writes follow the open model and undo 
       )
       .toBe(true);
     let seq = 0;
-    const fence = { incarnationId: session, openId: session, keyEpoch: 1 };
+    const fence = { incarnationId: session, openId: "1", keyEpoch: 0 };
     const target = { kind: "document", key, fence, session } as const;
+    let currentPointer: string | null = null;
+    await settle(
+      mem.controls.revit.setHandler(session, (_sid, req) =>
+        Effect.succeed(
+          makeOpEnvelope({
+            requestId: req.requestId,
+            opName: req.opName,
+            verdict: "committed",
+            effectKnowledge: "confirmed",
+            result: {
+              state: "bound",
+              path: currentPointer,
+              set: null,
+              from: null,
+              username: "test",
+            },
+          }),
+        ),
+      ),
+    );
     const point = async (pointer: string) => {
+      currentPointer = pointer;
+      seq++;
+      const doc = makeTrackedDoc({
+        key,
+        openIncarnationId: fence.incarnationId,
+        openSequence: 1,
+        revisionSequence: seq,
+        title: "Model",
+        isActive: true,
+      });
+      await settle(mem.controls.revit.setDocs(session, [doc]));
       await settle(
         mem.controls.revit.pushEvent(
           session,
-          JSON.stringify({
-            incarnationId: session,
-            seq: ++seq,
-            documents: [
-              {
-                openId: session,
-                key,
-                source: key,
-                fence,
-                title: "Model",
-                isActive: true,
-                changeRevision: seq,
-                projectHome: pointer,
-              },
-            ],
-          }),
+          makeSseEvent(seq, SSE_EVENT_TYPES.docOpened, doc as never),
         ),
+      );
+      await expect
+        .poll(async () =>
+          (await settle(fleet.roster)).documents.some((row) => row.sessionId === session),
+        )
+        .toBe(true);
+      await settle(
+        fleet.dispatch({
+          requestId: `project-home-${session}-${seq}`,
+          intentSha: `sha-${session}-${seq}` as never,
+          sessionId: session,
+          key: "project.home.get",
+          body: {},
+          target: { key, fence },
+          via: null,
+        }),
       );
       await expect
         .poll(

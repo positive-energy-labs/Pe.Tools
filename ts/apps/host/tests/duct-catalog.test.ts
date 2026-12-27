@@ -17,6 +17,8 @@ import { fence, session } from "../../../packages/host-core/tests/journal-harnes
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { desktopContentStoreLayer } from "../src/local/content-store.ts";
 import { productReads } from "../src/product-executors.generated.ts";
+import { SSE_EVENT_TYPES } from "@pe/host-contracts/pe-revit-contract";
+import { makeOpEnvelope, makeSseEvent, makeTrackedDoc } from "./test-revit-wire.ts";
 import { settle } from "./effect-test.ts";
 
 const fixture = readFileSync(
@@ -76,36 +78,67 @@ async function boot(scope: Scope.Closeable, root: string, firm?: string) {
   };
   const fleet = Context.get(ctx, RevitFleet);
   const documents = async () => (await settle(fleet.roster)).documents;
+  let currentProjectHome: string | null = null;
   const open = async (projectHome: string, seq: number) => {
-    if (seq === 1) await settle(controls.revit.addSession(session("ducts")));
-    const opening = { ...fence, keyEpoch: seq };
+    currentProjectHome = projectHome;
+    const opening = {
+      incarnationId: `${fence.incarnationId}-${seq}`,
+      openId: fence.openId,
+      keyEpoch: 0,
+    };
+    if (seq === 1) {
+      await settle(
+        controls.revit.setHandler("ducts", (_sid, req) =>
+          Effect.succeed(
+            makeOpEnvelope({
+              requestId: req.requestId,
+              opName: req.opName,
+              verdict: "committed",
+              effectKnowledge: "confirmed",
+              result: {
+                state: "bound",
+                path: currentProjectHome,
+                set: null,
+                from: null,
+                username: "test",
+              },
+            }),
+          ),
+        ),
+      );
+      await settle(controls.revit.addSession(session("ducts")));
+    }
+    const doc = makeTrackedDoc({
+      key,
+      openIncarnationId: opening.incarnationId,
+      openSequence: Number(opening.openId) || 1,
+      revisionSequence: seq,
+      title: "Hospital",
+      isActive: true,
+    });
+    await settle(controls.revit.setDocs("ducts", [doc]));
     await expect
       .poll(async () => {
         await settle(
           controls.revit.pushEvent(
             "ducts",
-            JSON.stringify({
-              event: "snapshot",
-              incarnationId: fence.incarnationId,
-              seq,
-              documents: [
-                {
-                  key,
-                  source: key,
-                  fence: opening,
-                  openId: opening.openId,
-                  title: "Hospital",
-                  isActive: true,
-                  changeRevision: 1,
-                  projectHome,
-                },
-              ],
-            }),
+            makeSseEvent(seq, SSE_EVENT_TYPES.docOpened, doc as never),
           ),
         );
         return (await documents())[0]?.act.fence;
       })
       .toEqual(opening);
+    await settle(
+      fleet.dispatch({
+        requestId: `project-home-${seq}`,
+        intentSha: `sha-${seq}` as never,
+        sessionId: "ducts",
+        key: "project.home.get",
+        body: {},
+        target: { key, fence: opening },
+        via: null,
+      }),
+    );
   };
   return {
     catalogs,

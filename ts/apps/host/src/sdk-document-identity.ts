@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { documentActTargetSchema } from "@pe/host-contracts/agent";
 
-export const sdkDocumentActSchema = z.object(documentActTargetSchema.unwrap().shape);
+const sdkDocumentActSchema = z.object(documentActTargetSchema.unwrap().shape);
 
 export function documentCensus(rows: readonly unknown[]) {
   const documents = rows.flatMap((row) => {

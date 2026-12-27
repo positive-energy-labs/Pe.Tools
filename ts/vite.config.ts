@@ -23,7 +23,6 @@ const config = {
       "packages/product-catalog/src/product-catalog.generated.ts",
       "packages/product-catalog/src/product-contracts.generated.ts",
       "packages/product-catalog/src/product-operations.generated.ts",
-      "**/pe-revit-wire.ts",
       "**/product.g.ts",
     ],
   },

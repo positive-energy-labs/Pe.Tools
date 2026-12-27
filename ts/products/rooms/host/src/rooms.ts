@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { RevitRead } from "@pe/host-core";
 import { builtinCommands } from "@pe/host-contracts/agent/semantic-actions";
-import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import {
   productDecode,
   productRefusal,

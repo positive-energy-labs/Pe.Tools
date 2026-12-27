@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { OP_RESULT_STATES } from "../sdk-contract.ts";
+import { OpVerdictValues } from "../sdk-contract.ts";
 import { actionReceiptSchema, nativeProcessSchema } from "./action-receipts.ts";
 import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
 
@@ -55,7 +55,7 @@ const exactSdkReceiptRefSchema = z.strictObject({
   process: nativeProcessSchema,
   target: documentKeySchema.optional(),
 });
-const nativeVerdictSchema = z.enum([...OP_RESULT_STATES, "missing", "unknown"]);
+const nativeVerdictSchema = z.enum([...OpVerdictValues, "ok", "refused", "missing", "unknown"]);
 const nativeReceiptBody = z.strictObject({
   kind: z.literal("native"),
   verdict: nativeVerdictSchema,

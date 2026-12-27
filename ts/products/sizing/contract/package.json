@@ -12,7 +12,7 @@
   "dependencies": {
     "@pe/host-contracts": "workspace:*",
     "@pe/loads-contract": "workspace:*",
-    "zod": "4.3.6"
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@types/node": "^25.6.2",

@@ -13,7 +13,12 @@ import {
 } from "@pe/host-contracts/agent";
 import { servedCells } from "@pe/host-contracts/agent/slots";
 import { nativeRequestSchema } from "@pe/host-contracts/native-schemas";
-import { BridgeWireFields } from "@pe/host-contracts/pe-revit-contract";
+import {
+  ERROR_CODES,
+  SSE_EVENT_TYPES,
+  type JsonValue,
+  type SseEventEnvelope,
+} from "@pe/host-contracts/pe-revit-contract";
 import {
   ActionJournal,
   ContentStore,
@@ -38,7 +43,12 @@ import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Stream } 
 import { expect } from "vite-plus/test";
 import { z } from "zod";
 import { effectTest } from "../../../../../packages/host-core/tests/effect-test.ts";
-import { createInMemoryTestLayer } from "../../../../../packages/host-core/tests/in-memory-layer.ts";
+import {
+  createInMemoryTestLayer,
+  makeOpEnvelope,
+  makeSseEvent,
+  makeTrackedDoc,
+} from "../../../../../packages/host-core/tests/in-memory-layer.ts";
 import { fence, session } from "../../../../../packages/host-core/tests/journal-harness.ts";
 import { ductsRefresh } from "../action-runtime.ts";
 import { openCoreLayer } from "../../../../../packages/host-core/tests/open-work-routes.ts";
@@ -50,7 +60,7 @@ import { acquireDuctWalk, acquireFreshDuctWalk, walkOwnerKey } from "../walk-own
 import { ductSystemsCoreReads } from "./index.ts";
 
 const key = documentKeySchema.parse("ducts-project");
-const basis = { key, source: documentKeySchema.parse("central"), fence, revision: 1 };
+const basis = { key, source: key, fence, revision: 1 };
 const whole = { ...snapshot, reach: { complete: true, uncoveredPeers: [] } };
 const identity = RequestIdentity.of({
   requestId: "ducts-read",
@@ -88,28 +98,18 @@ const boot = Effect.gen(function* () {
     failed: "",
     tables: 0,
   };
-  const events = yield* Queue.bounded<string>(1);
+  const events = yield* Queue.unbounded<SseEventEnvelope>();
+  const currentDoc = () =>
+    makeTrackedDoc({
+      key,
+      openIncarnationId: model.current.fence.incarnationId,
+      openSequence: Number(model.current.fence.openId) || 1,
+      revisionSequence: model.current.revision,
+      title: model.title,
+      isActive: true,
+    });
   const publish = (seq: number) =>
-    Queue.offer(
-      events,
-      JSON.stringify({
-        event: "snapshot",
-        incarnationId: fence.incarnationId,
-        seq,
-        documents: [
-          {
-            key,
-            ...(model.asksProjectHome ? {} : { projectHome: model.projectHome }),
-            source: model.current.source,
-            fence: model.current.fence,
-            openId: fence.openId,
-            title: model.title,
-            isActive: true,
-            changeRevision: model.current.revision,
-          },
-        ],
-      }),
-    );
+    Queue.offer(events, makeSseEvent(seq, SSE_EVENT_TYPES.docOpened, currentDoc() as never));
   let seq = 1;
   yield* publish(seq);
   const transport = Layer.succeed(RevitTransport, {
@@ -117,11 +117,27 @@ const boot = Effect.gen(function* () {
       Stream.concat(Stream.never),
     ),
     events: () => Stream.fromQueue(events),
-    exchange: (_, request) =>
+    listDocs: () => Effect.sync(() => [currentDoc()]),
+    getOp: (_sid, requestId) =>
+      Effect.succeed(
+        makeOpEnvelope({
+          requestId,
+          opName: "op.unknown",
+          verdict: "rejected",
+          error: { code: ERROR_CODES.OP_NOT_FOUND, message: "Unknown", retryable: false },
+        }),
+      ),
+    cancelOp: (_sid, requestId) =>
+      Effect.succeed({
+        requestId,
+        productId: "Pe.Tools",
+        cancelRequested: false,
+        alreadySettled: false,
+      }),
+    invokeOp: (_, request) =>
       Effect.gen(function* () {
-        const envelope = JSON.parse(request.body!);
-        const op = envelope[BridgeWireFields.Key];
-        const input = envelope[BridgeWireFields.Body];
+        const op = request.opName;
+        const input = (request.input ?? {}) as Record<string, any>;
         let result: unknown;
         switch (op) {
           case "ducts.snapshot.roster":
@@ -185,20 +201,22 @@ const boot = Effect.gen(function* () {
           default:
             throw Error("Unexpected native operation " + op);
         }
-        return {
-          status: 200,
-          body: new TextEncoder().encode(
-            JSON.stringify({
-              requestId: envelope[BridgeWireFields.RequestId],
-              key: op,
-              verdict:
-                op === model.failed || (op === "revit.context.document-changes" && model.refused)
-                  ? "refused"
-                  : "ok",
-              result,
-            }),
-          ),
-        };
+        const refused =
+          op === model.failed || (op === "revit.context.document-changes" && model.refused);
+        return makeOpEnvelope({
+          requestId: request.requestId,
+          opName: op,
+          verdict: refused ? "rejected" : "committed",
+          ...(refused
+            ? {
+                error: {
+                  code: ERROR_CODES.INVALID_REQUEST,
+                  message: "Refused by test fixture.",
+                  retryable: false,
+                },
+              }
+            : { result: result as JsonValue }),
+        });
       }),
   });
   const ctx = yield* Layer.build(
@@ -222,10 +240,9 @@ const boot = Effect.gen(function* () {
             (d) =>
               d.act.key === key &&
               d.connection &&
-              d.source === model.current.source &&
-              d.projectHome === model.projectHome &&
               d.changeRevision === model.current.revision &&
-              d.act.fence.keyEpoch === model.current.fence.keyEpoch,
+              d.act.fence.openId === model.current.fence.openId &&
+              d.act.fence.incarnationId === model.current.fence.incarnationId,
           ),
       ),
     ),
@@ -385,12 +402,14 @@ for (const change of ["revision", "source", "fence", "unknown", "refused"] as co
       if (change === "unknown") model.unknown = true;
       if (change === "refused") model.refused = true;
       if (change === "revision") model.current = { ...basis, revision: 2 };
-      if (change === "source") model.current = { ...basis, source: key };
-      if (change === "fence") model.current = { ...basis, fence: { ...fence, keyEpoch: 1 } };
+      if (change === "source")
+        model.current = { ...basis, source: documentKeySchema.parse("ducts-copy") };
+      if (change === "fence")
+        model.current = { ...basis, fence: { ...fence, incarnationId: "inc-2" } };
       expect((yield* network()).value).not.toHaveProperty("reuse");
       expect(model.walks).toBe(2);
       expect(model.rosters).toBe(2);
-      if (model.current !== basis) {
+      if (model.current !== basis && change !== "source") {
         yield* catchUp;
         model.walk = () => ({ ...whole, document: { ...whole.document, elapsedMs: 42 } });
         const fresh = yield* network();
@@ -992,7 +1011,7 @@ effectTest("fan plan binds the same project tables and firm layer as the registe
     });
     expect(fresh.value.prepared.evidence.catalogs).toEqual({});
     expect(fresh.value.prepared.p.claim.requiredEspInWg).toBeCloseTo(0.06, 6);
-    model.current = { ...model.current, fence: { ...fence, keyEpoch: 1 } };
+    model.current = { ...model.current, fence: { ...fence, incarnationId: "inc-2" } };
     yield* catchUp;
     const closed = yield* Effect.result(bind);
     expect(closed._tag === "Failure" && closed.failure.problem).toBe("target.document-closed");

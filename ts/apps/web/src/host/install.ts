@@ -6,8 +6,8 @@ import { hostProbeDataSchema } from "@pe/host-contracts/operation-types";
 import type { AppSurface } from "@pe/host-contracts/agent";
 const updateReply = z.object({
   accepted: z.boolean().optional(),
-  requestId: z.string().optional(),
-  error: z.string().optional(),
+  planId: z.string().optional(),
+  error: z.string().nullable().optional(),
 });
 
 export async function acknowledgeUpdate(planId: string, surface: AppSurface): Promise<void> {
@@ -17,7 +17,7 @@ export async function acknowledgeUpdate(planId: string, surface: AppSurface): Pr
     body: JSON.stringify({ planId, surface }),
   });
   const body = updateReply.safeParse(await response.json()).data;
-  if (!response.ok || body?.accepted !== true || !body.requestId || body.error)
+  if (!response.ok || body?.accepted !== true || body.error)
     throw Error(body?.error ?? "Tools could not start the update.");
 }
 
@@ -40,14 +40,6 @@ async function updateAction(body: object, path = "/host/update") {
           : "The update changed. Check its current status in Settings."),
     );
   }
-}
-
-export function respondToUpdate(requestId: string, action: "dismiss" | "abandon" | "shown") {
-  return updateAction({ requestId, action });
-}
-
-export function resumeAutomaticUpdate(version: string) {
-  return updateAction({ version, action: "resume" });
 }
 
 export async function recheckUpdate(): Promise<void> {

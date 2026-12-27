@@ -197,7 +197,10 @@ const noRevit = Layer.succeed(
   RevitTransport.of({
     roster: Stream.make({ sessions: [], complete: true as const }),
     events: () => Stream.never,
-    exchange: () => Effect.die("the J5 seed talks to no Revit"),
+    invokeOp: () => Effect.die("the J5 seed talks to no Revit"),
+    getOp: () => Effect.die("the J5 seed talks to no Revit"),
+    cancelOp: () => Effect.die("the J5 seed talks to no Revit"),
+    listDocs: () => Effect.die("the J5 seed talks to no Revit"),
   }),
 );
 const token = randomUUID().replaceAll("-", "");

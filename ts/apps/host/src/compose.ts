@@ -40,7 +40,9 @@ import {
   type DesktopPrincipalVerifierOptions,
 } from "./local/principal-verifier.ts";
 import {
+  desktopRevitOperatorLayer,
   desktopRevitTransportLayer,
+  RevitOperatorClient,
   type DesktopRevitTransportOptions,
 } from "./local/revit-transport.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
@@ -52,6 +54,7 @@ type DesktopOnlyServices =
   | DesktopBlobStore
   | PictureCaptureStore
   | DesktopHostConfig
+  | RevitOperatorClient
   | RhvacRunner
   | SpaceRunner
   | SpaceStagingInbox;
@@ -65,6 +68,7 @@ export interface LocalPortsOptions {
   readonly cacheDb?: { readonly path?: string };
   readonly blobs?: { readonly rootDir?: string };
   readonly contentStore?: DesktopContentStoreOptions;
+  readonly revitOperatorLayer?: Layer.Layer<RevitOperatorClient>;
   readonly revitTransport?: DesktopRevitTransportOptions;
   readonly revitTransportLayer?: Layer.Layer<RevitTransport>;
   readonly principalVerifier?: DesktopPrincipalVerifierOptions;
@@ -102,6 +106,13 @@ export function localPortsLayer(
       installedRoot: config.installedRoot,
       rootPath: config.rootPath,
     });
+  const operatorLayer = options.revitOperatorLayer ?? desktopRevitOperatorLayer(config);
+  const transportLayer =
+    options.revitTransportLayer ??
+    desktopRevitTransportLayer({
+      config,
+      ...options.revitTransport,
+    }).pipe(Layer.provide(operatorLayer));
   return Layer.mergeAll(
     DesktopHostConfig.layer(config),
     PictureCaptureStore.layer(config.stateTree().directory("captures")),
@@ -114,17 +125,13 @@ export function localPortsLayer(
       stateRoot: config.stateTree,
       ...options.contentStore,
     }),
-    options.revitTransportLayer ??
-      desktopRevitTransportLayer({
-        config,
-        ...options.revitTransport,
-      }),
+    operatorLayer,
+    transportLayer,
     desktopPrincipalVerifierLayer(options.principalVerifier),
     desktopContributionsLayer({
-      revitCliConfig: config,
-      revitCliStepOptions: { verifyDocumentFence: verifyDesktopDocumentFence },
+      revitStepOptions: { verifyDocumentFence: verifyDesktopDocumentFence },
       ...options.contributions,
-    }).pipe(Layer.provideMerge(rhvac)),
+    }).pipe(Layer.provideMerge(rhvac), Layer.provide(operatorLayer)),
     options.spaceRunner ?? desktopSpaceRunnerLayer({ config }),
     options.spaceStaging ??
       desktopSpaceStagingLayer(join(config.rootPath, "cache", "space-staging")),

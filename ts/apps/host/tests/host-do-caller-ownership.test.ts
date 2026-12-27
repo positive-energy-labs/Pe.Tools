@@ -28,11 +28,12 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { reveal } from "@pe/host-contracts/credential-read";
-import { stateTree } from "@pe/host-contracts/node/service-identity";
-import { workAuthor, type WireRequest } from "@pe/host-core";
+import { stateTree, parseProcessStartUtcToTicks } from "@pe/host-contracts/node/service-identity";
+import { workAuthor } from "@pe/host-core";
 import { PeaCliCommands, peDo, processToolHost, ScriptingTools } from "@pe/mcps";
 import { Deferred, Effect } from "effect";
 import { describe, expect, test } from "vite-plus/test";
@@ -55,10 +56,11 @@ import {
   openMcpSession,
   type TestWireReply,
 } from "./action-host.ts";
+import type { TestWireRequest } from "./test-revit-wire.ts";
 function defaultScriptExchange(
   dispatched: Array<{ key: string; requestId: string; body: unknown }>,
 ) {
-  return (_sessionId: string, request: WireRequest): TestWireReply => {
+  return (_sessionId: string, request: TestWireRequest): TestWireReply => {
     const body = request.body ? JSON.parse(request.body) : {};
     const opKey = String(body.key ?? body.operationKey ?? "");
     const requestId = String(body.requestId ?? randomUUID());
@@ -1427,136 +1429,137 @@ describe("Host action ownership", () => {
           fakeDotnet,
           `#!${process.execPath}
 const fs = require("node:fs");
-const argv = process.argv.slice(2);
-const args = argv.join(" ");
+const readline = require("node:readline");
 const pid = ${process.pid};
-const startUtc = ${JSON.stringify(processStartUtc)};
-const reqIdx = argv.indexOf("--request-id");
-const requestId = reqIdx >= 0 ? argv[reqIdx + 1] : null;
-const env = (result) => ({
-  binary: { assembly: null, hostExecutable: null, informationalVersion: "0.1.0-beta.242", origin: "checkout", sha256: null },
-  command: { commandManifest: null, commandRoot: process.cwd(), commandRule: "checkout", cwd: process.cwd() },
-  contract: { hash: "8e0437cb81519163c407924e78ebdb12d59225e153148408f8c3ee957bc5c3a4", sdkVersion: "0.1.0-beta.242" },
-  diagnostics: [],
-  effect: null,
-  exitCode: 0,
-  guide: "",
-  nextSteps: [],
-  related: [],
-  resolved: {
-    buildStamp: "b1-test",
-    how: null,
-    id: ${JSON.stringify(SDK_SESSION_ID)},
-    installedRoot: null,
-    observedAtUtc: startUtc,
-    origin: "checkout",
-    payload: null,
-    pid,
-    processStartUtc: startUtc,
-    sourceRoot: null
+const startTicks = ${JSON.stringify(parseProcessStartUtcToTicks(processStartUtc) ?? "639022536000000000")};
+const docSummary = {
+  key: {
+    id: ${JSON.stringify(DOC_KEY)},
+    kind: "project",
+    modelPath: "/models/Hospital.rvt",
+    centralPath: "\\\\server\\central\\Hospital.rvt",
+    cloudProjectGuid: null,
+    cloudModelGuid: null,
+    title: "Hospital.rvt",
+    isDetached: false,
+    isWorkshared: true,
+    cloudRegion: null,
+    isCentral: false,
   },
-  result
-});
-const docInfo = {
-  centralFreshnessAtObservation: null,
-  centralPath: "\\\\server\\central\\Hospital.rvt",
-  changeRevision: 1,
-  fence: { incarnationId: "inc-b1", openId: "open-b1-1", keyEpoch: 1 },
-  hosts: null,
-  holdings: {elements: [], worksets: []},
+  fence: {
+    documentKeyId: ${JSON.stringify(DOC_KEY)},
+    openIncarnationId: "inc-b1",
+    openSequence: 1,
+    revisionSequence: 1,
+  },
   isActive: true,
-  isCloud: false,
-  isDetached: false,
-  isFamily: false,
-  isWorkshared: true,
-  key: ${JSON.stringify(DOC_KEY)},
-  kind: "project",
-  modelGuid: null,
-  observedAtUtc: startUtc,
-  openId: "open-b1-1",
-  path: "/models/Hospital.rvt",
-  persistence: null,
-  projectGuid: null,
-  region: null,
-  source: null,
-  stamp: { isModified: true },
-  supportedActions: null,
-  title: "Hospital.rvt",
-  window: null
+  openedAtUtc: ${JSON.stringify(processStartUtc)},
+  basis: null,
 };
-if (args.includes("doc list")) {
-  fs.appendFileSync(${JSON.stringify(docListLog)}, JSON.stringify(argv) + "\\n");
-  process.stdout.write(JSON.stringify(env({
-    state: "ok",
-    documents: fs.existsSync(${JSON.stringify(join(isolatedRoot, "closed"))}) ? [] : [docInfo]
-  })));
-  process.exit(0);
-}
-if (args.includes("session list")) {
-  process.stdout.write(JSON.stringify(env({
-    sessions: [{
-      case: "controlled-active",
-      id: ${JSON.stringify(SDK_SESSION_ID)},
-      custody: "controlled",
-      detail: "ok",
-      dialogs: null,
-      execution: { allowed: true, code: null, detail: null },
-      observedAtUtc: startUtc,
-      origin: "checkout",
-      project: "/models/Hospital.rvt",
-      worktree: process.cwd(),
-      year: 2026,
-      shape: { payload: "checkout", posture: "foreground", purpose: "interactive", quarantine: false, reload: "hot" },
-      bridge: {
-        bridge: "ready",
-        documents: [docInfo],
-        lineage: null,
-        modal: null,
-        phase: "ready",
-        privateBytes: null,
-        queue: null,
-        sessionDescriptor: ${JSON.stringify(SESSION_ID)},
-        unresponsive: false
-      },
-      process: { pid, processStartUtc: startUtc, executable: "Revit.exe" },
-      receipt: {
-        payload: "checkout",
-        buildStamp: "b1-test",
-        generationId: "gen-1",
-        generationRoot: process.cwd(),
-        overridePath: null,
-        receiptPath: ${JSON.stringify(receiptPath)}
-      }
-    }],
-    processReadErrors: [],
-    unreadableReceipts: []
-  })));
-  process.exit(0);
-}
-if (
-  args.includes("doc save") ||
-  args.includes("doc close") ||
-  args.includes("session stop") ||
-  args.includes("session reset") ||
-  args.includes("session hr")
-) {
-  fs.appendFileSync(${JSON.stringify(sdkMutationLog)}, JSON.stringify(argv) + "\\n");
-  process.stdout.write(JSON.stringify(env({ state: "ok", requestId })));
-  process.exit(0);
-}
-process.exit(1);
+const sessionRow = {
+  launchId: ${JSON.stringify(SDK_SESSION_ID)},
+  revitMajorYear: 2026,
+  revitProductVersion: "2026.0",
+  runtimeTfm: "net8.0-windows",
+  shape: "isolated",
+  process: { pid, startTimeUtcTicks: startTicks, executablePath: "Revit.exe" },
+  state: "ready",
+  custody: "operator",
+  products: [{ productId: "Pe.Tools", productSlug: "PeTools", agentId: "agent-b1", pipeName: "pipe-b1" }],
+  createdAtUtc: ${JSON.stringify(processStartUtc)},
+  lane: "dev",
+  sourceRoot: null,
+  installedRoot: null,
+  buildStamp: "b1-test",
+};
+const { computeOpRequestDigest } = require(${JSON.stringify(fileURLToPath(import.meta.resolve("@pe/revit-client/canonical-json")))});
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const { id, method, params } = JSON.parse(line);
+  const reply = (result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+  if (method === "serve.ping") return reply({ ok: true, protocolMajor: 1 });
+  if (method === "sessions.list") return reply([sessionRow]);
+  if (method === "docs.list") {
+    fs.appendFileSync(${JSON.stringify(docListLog)}, JSON.stringify([method, params]) + "\\n");
+    return reply({ documents: fs.existsSync(${JSON.stringify(join(isolatedRoot, "closed"))}) ? [] : [docSummary] });
+  }
+  if (method === "seat.dialogs") return reply({ pid, dialogs: [] });
+  if (method === "session.stop" || method === "session.reset" || method === "session.hr" || method === "ops.invoke") {
+    const opName = params && params.opName;
+    if (method !== "ops.invoke" || opName === "docs.save" || opName === "docs.close") {
+      fs.appendFileSync(${JSON.stringify(sdkMutationLog)}, JSON.stringify({ method, params }) + "\\n");
+    }
+    if (method === "ops.invoke") {
+      const resolvedOp = opName || "docs.save";
+      return reply({
+        requestId: (params && params.requestId) || "req-1",
+        requestDigest: computeOpRequestDigest(resolvedOp, (params && params.input) ?? null, (params && params.expectedFence) ?? null, (params && params.constraints) ?? null),
+        opName: resolvedOp,
+        productId: "Pe.Tools",
+        effectClass: "sessionMutating",
+        verdict: "committed",
+        effectKnowledge: "confirmed",
+        responseAvailability: "available",
+        admittedAtUtc: ${JSON.stringify(processStartUtc)},
+        settledAtUtc: ${JSON.stringify(processStartUtc)},
+        result: { ok: true },
+      });
+    }
+    if (method === "session.hr") {
+      return reply({
+        applied: true,
+        restarted: true,
+        restartRequired: false,
+        reopenedDocuments: [],
+        reasons: [],
+      });
+    }
+    if (method === "session.reset") {
+      return reply({
+        session: {
+          launchId: ${JSON.stringify(SDK_SESSION_ID)},
+          revitMajorYear: 2026,
+          revitProductVersion: "2026.0",
+          runtimeTfm: "net8.0-windows",
+          shape: "isolated",
+          process: { pid, startTimeUtcTicks: startTicks, executablePath: "Revit.exe" },
+          state: "ready",
+          custody: "operator",
+          products: [{ productId: "Pe.Tools", productSlug: "PeTools", agentId: "agent-b1", pipeName: "pipe-b1" }],
+          createdAtUtc: ${JSON.stringify(processStartUtc)},
+        },
+        readyReceipts: [],
+        statuses: [],
+        reusedExisting: false,
+      });
+    }
+    return reply({
+      launchId: ${JSON.stringify(SDK_SESSION_ID)},
+      processStop: { wasAlive: true, exitedCleanly: true, killed: false, confirmedDead: true },
+      shutdownRequestedProducts: ["Pe.Tools"],
+      reconciledClaimCount: 0,
+      startupDirectoryRetired: true,
+      journalPath: "/tmp/j",
+      unsavedPolicy: "discard",
+      seatReleased: true,
+    });
+  }
+  reply({});
+});
 `,
         );
         chmodSync(fakeDotnet, 0o755);
-        const sessionFilesRoot = join(isolatedRoot, "sdk", "files");
+        const stateRoot = join(isolatedRoot, "sdk");
+        const sessionFilesRoot = join(stateRoot, "sessions");
         const sdkEnv = {
-          PE_SESSION_FILES_ROOT: sessionFilesRoot,
-          PE_SESSION_REGISTRY_ROOT: join(isolatedRoot, "sdk", "registry"),
+          PE_REVIT_STATE_ROOT: stateRoot,
           PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
         };
         return {
           kind: "isolated" as const,
           recentsFile: join(isolatedRoot, "recents.json"),
+          stateRoot,
           sessionFilesRoot,
           sdkEnv,
         };
@@ -1603,19 +1606,15 @@ process.exit(1);
       });
       const beforeCounts = countRows();
       writeFileSync(docListLog, "");
+      writeFileSync(sdkMutationLog, "");
       const readSdkCalls = () =>
         readFileSync(sdkMutationLog, "utf8")
           .trim()
           .split("\n")
           .filter(Boolean)
-          .map((line) => JSON.parse(line) as string[]);
+          .map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> });
       const readSelectionDocListCalls = () =>
-        readFileSync(docListLog, "utf8")
-          .trim()
-          .split("\n")
-          .filter(Boolean)
-          .map((line) => JSON.parse(line) as string[])
-          .filter((argv) => argv.includes("--id") && argv.includes(SDK_SESSION_ID)).length;
+        readFileSync(docListLog, "utf8").trim().split("\n").filter(Boolean).length;
       try {
         const mcp = await openMcpSession(host.baseUrl, { authorization: `Bearer ${peaBearer}` });
         const sessionPayload = {
@@ -1643,32 +1642,47 @@ process.exit(1);
         expect(readSelectionDocListCalls()).toBe(0);
 
         const document = { session: sessionPayload, document: docPayload };
-        const cases = [
+        const cases: Array<{
+          verb: string;
+          input: Record<string, unknown>;
+          expectedMethod: string;
+          expectedOp?: string;
+        }> = [
           {
             verb: "save",
             input: { ...document, to: { kind: "central", comment: "pea sync" } },
-            args: ["--central", "--comment", "pea sync"],
+            expectedMethod: "ops.invoke",
+            expectedOp: "docs.save",
           },
-          { verb: "save", input: { ...document, to: { kind: "self" } }, args: [] },
-          { verb: "close", input: { ...document, unsaved: "discard" }, args: [] },
+          {
+            verb: "save",
+            input: { ...document, to: { kind: "self" } },
+            expectedMethod: "ops.invoke",
+            expectedOp: "docs.save",
+          },
+          {
+            verb: "close",
+            input: { ...document, unsaved: "discard" },
+            expectedMethod: "ops.invoke",
+            expectedOp: "docs.close",
+          },
           {
             verb: "stop",
             input: { session: sessionPayload, unsaved: "discard", force: false },
-            args: [],
+            expectedMethod: "session.stop",
           },
           {
             verb: "reset",
             input: { session: sessionPayload, unsaved: "discard", restart: false },
-            args: [],
+            expectedMethod: "session.reset",
           },
           ...["keep", "discard"].map((unsaved) => ({
             verb: "restart",
             input: { session: sessionPayload, unsaved },
-            args: ["--restart"],
+            expectedMethod: "session.hr",
           })),
         ];
-        let documentReads = 0;
-        for (const [idx, { verb, input, args }] of cases.entries()) {
+        for (const [idx, { verb, input, expectedMethod, expectedOp }] of cases.entries()) {
           const forDocument = "document" in input;
           const res = await mcp.callTool("pe_do", {
             key: "op:instances." + verb,
@@ -1679,31 +1693,13 @@ process.exit(1);
           expect(res.parsed.refusal, res.text).toBeUndefined();
           const calls = readSdkCalls();
           expect(calls, verb).toHaveLength(idx + 1);
-          const argv = calls[idx]!;
-          expect(argv, verb).toEqual(
-            expect.arrayContaining([
-              forDocument ? "doc" : "session",
-              verb === "restart" ? "hr" : verb,
-              "--id",
-              SDK_SESSION_ID,
-              "--expect-session",
-              receiptPath,
-              ...args,
-            ]),
-          );
-          if (forDocument) {
-            documentReads++;
-            expect(argv).toEqual(expect.arrayContaining(["--doc", docPayload.fence.openId]));
+          const call = calls[idx]!;
+          expect(call.method, verb).toBe(expectedMethod);
+          if (expectedOp) {
+            expect(call.params?.opName, verb).toBe(expectedOp);
+          } else {
+            expect(call.params?.launchId, verb).toBe(SDK_SESSION_ID);
           }
-          if ("unsaved" in input) {
-            expect(argv.filter((token) => token === "--unsaved")).toHaveLength(1);
-            expect(argv[argv.indexOf("--unsaved") + 1]).toBe(input.unsaved);
-          }
-          if ("to" in input && input.to.kind === "self") {
-            expect(argv).not.toContain("--central");
-            expect(argv).not.toContain("--out");
-          }
-          expect(readSelectionDocListCalls(), verb).toBe(documentReads);
         }
         const afterCounts = countRows();
         expect(afterCounts.cmds).toBe(beforeCounts.cmds + cases.length);

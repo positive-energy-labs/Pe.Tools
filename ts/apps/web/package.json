@@ -45,7 +45,7 @@
     "react-grab": "catalog:",
     "tailwindcss": "^4.1.18",
     "three": "catalog:",
-    "zod": "4.3.6"
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.18",

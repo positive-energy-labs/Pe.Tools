@@ -2,10 +2,10 @@ import { HOST_CONTEXT_VARIABLE, hostProcessIdentity } from "@pe/host-contracts/c
 import { homesConfigKind, useHomesConfig } from "@pe/host-contracts/node/product-paths";
 import {
   checkoutRootFrom,
-  hostServiceName,
   installedNodeApp,
   productRoot,
   runtimeOwnerRejection,
+  sourceServiceName,
   stateTree,
 } from "@pe/host-contracts/node/service-identity";
 import { isAbsolute, resolve } from "node:path";
@@ -30,6 +30,12 @@ export type ResolvedLaneAndRoot = {
 export type ResolvedRuntimeOwner = ResolvedLaneAndRoot & {
   readonly rootPath: string;
 };
+
+export function hostServiceName(lane: HostLane, sourceRoot: string | null): string {
+  if (lane === "installed") return hostProcessIdentity.serviceName;
+  if (!sourceRoot) throw new Error("A dev host requires a source root for service identity.");
+  return sourceServiceName(hostProcessIdentity.serviceName, sourceRoot);
+}
 
 export function resolveLaneAndRoot(options: ResolveRuntimeOwnerOptions = {}): ResolvedLaneAndRoot {
   const rawLane = (process.env.PE_HOST_LANE || process.env.PE_LANE)?.trim().toLowerCase();

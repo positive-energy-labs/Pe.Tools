@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { HeldElement, ProcessIdentity } from "../sdk-contract.ts";
+import type { ProcessIdentity } from "../sdk-contract.ts";
 import { documentKeySchema, type DocumentKey } from "./document-key.ts";
 import type { machineLegSchema } from "./machine.ts";
 import type { SdkSessionSelection } from "./sdk-session.ts";
@@ -32,10 +32,8 @@ export type HoldingsReadingResult =
       section: "elements" | "worksets";
       total: number;
       elementCount: number;
-      changedCount: number;
-      changeUnknownCount: number;
       worksetCount: number;
       offset: number;
-      rows: readonly HeldElement[] | readonly string[];
+      rows: readonly number[];
       nextCursor: string | null;
     };

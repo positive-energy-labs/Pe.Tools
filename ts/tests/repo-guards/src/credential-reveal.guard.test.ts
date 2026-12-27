@@ -10,7 +10,7 @@ const allow = new Set([
   "apps/host/src/receipt-export.ts",
   "packages/browser/src/relay-client.ts",
   "packages/host-contracts/src/node/shared-keys.ts",
-  "packages/host-contracts/src/node/service-credentials.ts",
+  "packages/host-contracts/src/node/service-identity.ts",
   "packages/product-catalog/src/node/host-config.ts",
   "packages/mcps/src/shared/read-document.ts",
   "packages/mcps/src/stdio.ts",

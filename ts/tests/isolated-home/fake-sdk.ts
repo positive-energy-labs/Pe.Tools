@@ -1,17 +1,22 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { parseProcessStartUtcToTicks } from "@pe/host-contracts/node/service-identity";
 import type {
-  ControlledActive,
-  DocumentInfo,
-  ReadyBridgeObservation,
+  PublicSessionObservation,
+  TrackedDocumentSummary,
 } from "@pe/host-contracts/pe-revit-contract";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+const CANONICAL_JSON_PATH = resolve(
+  import.meta.dirname,
+  "../../packages/host-contracts/node_modules/@pe/revit-client/dist/canonicalJson.js",
+);
 
 export type SdkReply = {
-  readonly exitCode?: number;
-  readonly diagnostics?: readonly { code: string; detail: string; fix?: string }[];
-  readonly result: unknown;
+  readonly result?: unknown;
+  readonly error?: { readonly code?: number; readonly message: string; readonly data?: unknown };
   readonly waitMs?: number;
 };
+
 export type SdkWorld = {
   readonly replies: Readonly<Record<string, SdkReply>>;
 };
@@ -19,45 +24,150 @@ export type SdkWorld = {
 const PROGRAM = `#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
+const readline = require("node:readline");
 const argv = process.argv.slice(2);
 const at = argv.indexOf("--");
 if (argv.slice(0, 3).join(" ") !== "tool run pe-revit") {
-  const rest = process.env.PATH.split(path.delimiter).filter((p) => p !== __dirname);
+  const rest = (process.env.PATH || "").split(path.delimiter).filter((p) => p !== __dirname);
   const env = { ...process.env, PATH: rest.join(path.delimiter) };
   const ran = require("node:child_process").spawnSync("dotnet", argv, { stdio: "inherit", env });
   process.exit(ran.status ?? 1);
 }
 const args = argv.slice(at + 1);
-const line = args.join(" ");
-fs.appendFileSync(path.join(__dirname, "argv.log"), line + "\\n");
-const world = JSON.parse(fs.readFileSync(path.join(__dirname, "world.json"), "utf8"));
-const key = Object.keys(world.replies)
-  .filter((k) => k.split(" ").every((word) => args.includes(word)))
-  .sort((a, b) => b.split(" ").length - a.split(" ").length)[0];
-if (!key) {
-  process.stderr.write("fake SDK has no reply for: " + line);
-  process.exit(1);
+if (args[0] !== "serve" || !args.includes("--stdio")) {
+  process.stderr.write("fake SDK expects: pe-revit serve --stdio, got: " + args.join(" ") + "\\n");
+  process.exit(2);
 }
-const { result: said, exitCode = 0, diagnostics = [], waitMs = 0 } = world.replies[key];
-const revits = world.replies["session list"].result.sessions;
-const named = (r) => args.includes(String(r.process.pid)) || args.includes(r.id);
-const revit = revits.find(named) ?? revits[0];
-const one = key === "session list" && revits.some(named);
-const result = one ? { ...said, sessions: revits.filter(named) } : said;
-const asked = args.indexOf("--request-id");
-const envelope = {
-  binary: { assembly: null, hostExecutable: null, informationalVersion: "0.0.0-test", origin: "checkout", sha256: null },
-  command: { commandManifest: null, commandRoot: process.cwd(), commandRule: "checkout", cwd: process.cwd() },
-  contract: { hash: "0".repeat(64), sdkVersion: "0.1.0-beta.261" },
-  diagnostics: diagnostics.map((d) => ({ data: null, fix: null, ...d })),
-  effect: null, exitCode, guide: "", nextSteps: [], related: [],
-  resolved: { buildStamp: "test", how: null, id: revit.id, installedRoot: null, observedAtUtc: revit.observedAtUtc, origin: "checkout", payload: null, pid: revit.process.pid, processStartUtc: revit.process.processStartUtc, sourceRoot: null },
-  result: asked < 0 ? result : { ...result, requestId: args[asked + 1] },
-};
-setTimeout(() => {
-  process.stdout.write(JSON.stringify(envelope));
-  process.exitCode = exitCode;
-}, waitMs);
+
+const logPath = path.join(__dirname, "argv.log");
+const worldPath = path.join(__dirname, "world.json");
+
+function loadWorld() {
+  try {
+    return JSON.parse(fs.readFileSync(worldPath, "utf8"));
+  } catch {
+    return { replies: {} };
+  }
+}
+
+function resolveReply(world, method, params) {
+  const replies = world.replies || {};
+  if (method === "serve.ping") return { result: { ok: true, protocolMajor: 1 } };
+  if (method === "ops.invoke" && params && typeof params.opName === "string") {
+    const opKey = "op:" + params.opName;
+    if (replies[opKey]) return replies[opKey];
+  }
+  if (method === "seat.dialogs" && params && typeof params.pid === "number") {
+    const pidKey = "seat.dialogs:" + params.pid;
+    if (replies[pidKey]) return replies[pidKey];
+  }
+  if (replies[method]) return replies[method];
+  const alias = {
+    "sessions.list": "session list",
+    "session.start": "session start",
+    "session.stop": "session stop",
+    "session.reset": "session reset",
+    "session.hr": "session hr",
+    "docs.list": "doc list",
+    "seat.dialogs": "session dialogs",
+    "seat.acquire": "seat acquire",
+    "seat.release": "seat release",
+    "seat.dismiss": "session dialogs --dismiss",
+    "seat.press": "session dialogs --press",
+    "seat.capture": "seat capture",
+    "ops.invoke": "op invoke",
+    "ops.get": "op result",
+  }[method];
+  if (alias && replies[alias]) return replies[alias];
+  return null;
+}
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  let req;
+  try {
+    req = JSON.parse(trimmed);
+  } catch {
+    return;
+  }
+  const { id, method, params } = req;
+  fs.appendFileSync(logPath, JSON.stringify({ method, params: params ?? null }) + "\\n");
+  const world = loadWorld();
+  const matched = resolveReply(world, method, params);
+  if (!matched) {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id,
+      error: { code: -32601, message: "fake SDK has no reply for: " + method, retryable: false },
+    }) + "\\n");
+    return;
+  }
+  const waitMs = matched.waitMs || 0;
+  const send = () => {
+    if (matched.error) {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        error: {
+          code: matched.error.code ?? -32000,
+          message: matched.error.message,
+          retryable: false,
+          ...(matched.error.data !== undefined ? { data: matched.error.data } : {}),
+        },
+      }) + "\\n");
+      return;
+    }
+    let result = matched.result;
+    if (method === "sessions.list" && result && !Array.isArray(result) && Array.isArray(result.sessions)) {
+      result = result.sessions;
+    }
+    if (method === "docs.list" && result && Array.isArray(result)) {
+      result = { documents: result };
+    }
+    if (
+      method === "ops.invoke" &&
+      result &&
+      typeof result === "object" &&
+      params &&
+      typeof params.requestId === "string"
+    ) {
+      const { computeOpRequestDigest } = require(${JSON.stringify(CANONICAL_JSON_PATH)});
+      const opName = typeof params.opName === "string" ? params.opName : result.opName;
+      const digest = computeOpRequestDigest(
+        opName,
+        params.input ?? null,
+        params.expectedFence ?? null,
+        params.constraints ?? null,
+      );
+      const isEnvelope = typeof result.verdict === "string";
+      result = isEnvelope
+        ? {
+            ...result,
+            requestId: params.requestId,
+            opName,
+            requestDigest: digest,
+            effectClass: result.effectClass || "sessionMutating",
+          }
+        : {
+            requestId: params.requestId,
+            productId: "Pe.Tools",
+            opName,
+            effectClass: "readOnly",
+            requestDigest: digest,
+            verdict: "committed",
+            effectKnowledge: "confirmed",
+            responseAvailability: "available",
+            admittedAtUtc: new Date().toISOString(),
+            resultJson: JSON.stringify(result),
+          };
+    }
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+  };
+  if (waitMs > 0) setTimeout(send, waitMs);
+  else send();
+});
 `;
 
 export function fakeSdk(dir: string) {
@@ -70,93 +180,136 @@ export function fakeSdk(dir: string) {
     bin,
     path: `${bin}:${process.env.PATH ?? ""}`,
     say: (world: SdkWorld) => writeFileSync(join(bin, "world.json"), JSON.stringify(world)),
-    asked: () => readFileSync(join(bin, "argv.log"), "utf8").split("\n").filter(Boolean),
+    asked: () =>
+      readFileSync(join(bin, "argv.log"), "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => {
+          try {
+            const entry = JSON.parse(line) as { method: string; params: unknown };
+            return `${entry.method} ${JSON.stringify(entry.params ?? {})}`;
+          } catch {
+            return line;
+          }
+        }),
+    calls: () =>
+      readFileSync(join(bin, "argv.log"), "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map(
+          (line) => JSON.parse(line) as { method: string; params: Record<string, unknown> | null },
+        ),
   };
 }
 
-export const openModel = (over: Partial<DocumentInfo> = {}): DocumentInfo => ({
-  centralFreshnessAtObservation: null,
-  centralPath: null,
-  changeRevision: 1,
-  fence: { incarnationId: "inc-1", keyEpoch: 1, openId: "open-Tower" },
-  hosts: null,
-  isActive: true,
-  isCloud: false,
-  isDetached: false,
-  isFamily: false,
-  isWorkshared: false,
-  key: "doc-tower" as DocumentInfo["key"],
-  kind: "project",
-  modelGuid: null,
-  observedAtUtc: "2026-12-24T10:00:00.000Z",
-  openId: "open-Tower",
-  path: "/models/Tower.rvt",
-  persistence: null,
-  projectGuid: null,
-  region: null,
-  source: "doc-tower" as DocumentInfo["source"],
-  stamp: { isModified: true, saves: 1 },
-  supportedActions: null,
-  title: "Tower",
-  window: null,
-  ...over,
-});
+export function isolatedRevitState(dir: string, sdk: ReturnType<typeof fakeSdk>) {
+  return {
+    kind: "isolated" as const,
+    recentsFile: join(dir, "recents.json"),
+    stateRoot: join(dir, "sdk"),
+    sessionFilesRoot: join(dir, "sdk", "sessions"),
+    sdkEnv: {
+      PE_REVIT_STATE_ROOT: join(dir, "sdk"),
+      PATH: sdk.path,
+    },
+  };
+}
+
+export const openModel = (
+  over: {
+    readonly key?: string;
+    readonly title?: string;
+    readonly path?: string | null;
+    readonly isActive?: boolean;
+    readonly isWorkshared?: boolean;
+    readonly isDetached?: boolean;
+    readonly isFamily?: boolean;
+    readonly isCloud?: boolean;
+    readonly cloudRegion?: string | null;
+    readonly cloudProjectGuid?: string | null;
+    readonly cloudModelGuid?: string | null;
+    readonly openIncarnationId?: string;
+    readonly openSequence?: number;
+    readonly revisionSequence?: number;
+  } = {},
+): TrackedDocumentSummary => {
+  const key = over.key ?? "doc-tower";
+  return {
+    key: {
+      id: key,
+      kind: over.isFamily ? "family" : "project",
+      title: over.title ?? "Tower",
+      modelPath: over.path === undefined ? "/models/Tower.rvt" : over.path,
+      centralPath: null,
+      cloudRegion: over.cloudRegion ?? (over.isCloud ? "US" : null),
+      cloudProjectGuid:
+        over.cloudProjectGuid ?? (over.isCloud ? "11111111-1111-1111-1111-111111111111" : null),
+      cloudModelGuid:
+        over.cloudModelGuid ?? (over.isCloud ? "22222222-2222-2222-2222-222222222222" : null),
+      isDetached: over.isDetached ?? false,
+      isWorkshared: over.isWorkshared ?? false,
+      isCentral: false,
+    },
+    fence: {
+      documentKeyId: key,
+      openIncarnationId: over.openIncarnationId ?? "inc-1",
+      openSequence: over.openSequence ?? 1,
+      revisionSequence: over.revisionSequence ?? 1,
+    },
+    isActive: over.isActive ?? true,
+    openedAtUtc: "2026-12-24T10:00:00.000Z",
+    basis: null,
+  };
+};
 
 export const openRevit = (
   world: { readonly id: string; readonly pid: number; readonly processStartUtc: string },
-  documents: readonly DocumentInfo[],
-  over: { bridge?: Partial<ReadyBridgeObservation> } = {},
-): ControlledActive => ({
-  case: "controlled-active",
-  id: world.id,
-  bridge: {
-    bridge: "ready",
-    documents,
-    lineage: null,
-    modal: null,
-    phase: "ready",
-    privateBytes: null,
-    queue: null,
-    sessionDescriptor: "sdk-descriptor",
-    unresponsive: false,
-    ...over.bridge,
-  },
-  custody: "controlled",
-  detail: "ok",
-  dialogs: null,
-  execution: { allowed: true, code: null, detail: null },
-  observedAtUtc: "2026-12-24T10:00:00.000Z",
-  origin: "checkout",
-  process: { pid: world.pid, processStartUtc: world.processStartUtc, executable: "Revit.exe" },
-  project: null,
-  receipt: {
-    payload: "checkout",
-    buildStamp: null,
-    generationId: "gen",
-    generationRoot: "/gen",
-    overridePath: null,
-    receiptPath: "/receipts/one.json",
-  },
-  shape: {
-    payload: "checkout",
-    posture: "background",
-    purpose: "interactive",
-    quarantine: false,
-    reload: "hot",
-  },
-  worktree: "/tree",
-  year: 2026,
-});
+  _documents: readonly TrackedDocumentSummary[] = [],
+  over: Partial<PublicSessionObservation> & {
+    readonly unresponsive?: boolean;
+    readonly pipeName?: string | null;
+  } = {},
+): PublicSessionObservation => {
+  const pipeName =
+    over.pipeName !== undefined
+      ? over.pipeName
+      : over.unresponsive
+        ? null
+        : `pe-revit-${world.id}-${world.pid}`;
+  return {
+    launchId: world.id,
+    revitMajorYear: over.revitMajorYear ?? 2026,
+    revitProductVersion: over.revitProductVersion ?? "2026.0",
+    runtimeTfm: over.runtimeTfm ?? "net8.0-windows",
+    shape: over.shape ?? "isolated",
+    process: {
+      pid: world.pid,
+      startTimeUtcTicks: parseProcessStartUtcToTicks(world.processStartUtc) ?? "639022536000000000",
+      executablePath: "Revit.exe",
+    },
+    state: over.state ?? "ready",
+    custody: over.custody ?? "operator",
+    products:
+      over.products ??
+      (pipeName
+        ? [
+            {
+              productId: "Pe.Tools",
+              productSlug: "PeTools",
+              agentId: `agent-${world.id}`,
+              pipeName,
+            },
+          ]
+        : []),
+    createdAtUtc: over.createdAtUtc ?? "2026-12-24T10:00:00.000Z",
+    lane: over.lane ?? "dev",
+    sourceRoot: over.sourceRoot ?? null,
+    installedRoot: over.installedRoot ?? null,
+    buildStamp: over.buildStamp ?? "test",
+    ...over,
+  };
+};
 
-export const sessionCensus = (sessions: readonly unknown[]) => ({
-  result: {
-    lifecycle: null,
-    phase: "ok",
-    processReadErrors: [],
-    registryRoot: "/registry",
-    requestId: null,
-    sessions,
-    state: "ok",
-    unreadableReceipts: [],
-  },
+export const sessionCensus = (sessions: readonly PublicSessionObservation[]): SdkReply => ({
+  result: [...sessions],
 });

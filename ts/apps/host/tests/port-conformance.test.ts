@@ -4,11 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
-import {
-  BridgeWireRoutes,
-  type OpReceiptResponseResult,
-  type OpStateResult,
-} from "@pe/host-contracts/pe-revit-contract";
+import { SSE_EVENT_TYPES, type SseEventEnvelope } from "@pe/host-contracts/pe-revit-contract";
 import {
   AuthorityDb,
   BlobStore,
@@ -32,20 +28,22 @@ import { eq } from "drizzle-orm";
 import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Queue, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { afterEach, describe, expect, test } from "vite-plus/test";
-import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
 import {
-  classifyRevitCliOpState,
-  classifyRevitCliReply,
+  createInMemoryTestLayer,
+  makeOpEnvelope,
+  makeSseEvent,
+} from "../../../packages/host-core/tests/in-memory-layer.ts";
+import { openRevit } from "../../../tests/isolated-home/fake-sdk.ts";
+import {
   desktopAuthorityDbLayer,
   desktopBlobStoreLayer,
   desktopCacheDbLayer,
   desktopContentStoreLayer,
   desktopPrincipalVerifierLayer,
   desktopRevitTransportLayer,
-  makeRevitLaunchStep,
-  SDK_REQUEST_ID,
-  SdkBridgeDiscovery,
-  type SdkBridgeSession,
+  makeRevitOperatorStep,
+  RevitOperatorClient,
+  type RevitOperatorService,
   type T3McpSession,
   type T3RunLifecycleEvent,
 } from "../src/local/index.ts";
@@ -597,189 +595,9 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
       }),
   );
 
-  test("P-014: classifyRevitCliReply + classifyRevitCliOpState enforce sdk-dispatch safety invariants", () => {
-    const rawArgv = ["session", "start", "--request-id", SDK_REQUEST_ID];
-    const args = ["session", "start", "--request-id", "req-1"];
-
-    for (const terminalResult of [
-      { state: "ok", requestId: "req-OTHER" },
-      { state: "failed", requestId: "req-OTHER" },
-      { state: "cancelled", requestId: "req-OTHER" },
-      { state: "refused", requestId: "req-OTHER", legs: [{ step: "launch" }] },
-      { state: "ok" },
-    ]) {
-      expect(
-        classifyRevitCliReply(rawArgv, args, "req-1", {
-          exitCode: terminalResult.state === "ok" ? 0 : 1,
-          diagnostics: [],
-          result: terminalResult,
-        }),
-      ).toMatchObject({ kind: "unknown", dispatched: true });
-    }
-
-    expect(
-      classifyRevitCliReply(rawArgv, args, "req-1", {
-        exitCode: 0,
-        diagnostics: [],
-        result: { state: "ok", requestId: "req-1", value: 42 },
-      }),
-    ).toEqual({ kind: "succeeded", result: { state: "ok", requestId: "req-1", value: 42 } });
-
-    expect(
-      classifyRevitCliReply(rawArgv, args, "req-1", {
-        exitCode: 1,
-        diagnostics: [{ code: "session.some-unknown-refusal", detail: "ambiguous" }],
-        result: { state: "refused", requestId: "req-1", legs: [] },
-      }),
-    ).toMatchObject({ kind: "unknown", dispatched: false });
-
-    expect(
-      classifyRevitCliReply(rawArgv, args, "req-1", {
-        exitCode: 1,
-        diagnostics: [],
-        result: { state: "bad-invocation", requestId: "req-1" },
-      }),
-    ).toMatchObject({ kind: "unknown", dispatched: false });
-
-    expect(
-      classifyRevitCliReply(rawArgv, args, "req-1", {
-        exitCode: 1,
-        diagnostics: [{ code: "op.stale-expectation", detail: "session exists" }],
-        result: { state: "refused", requestId: "req-1" },
-      }),
-    ).toMatchObject({ kind: "refused" });
-
-    expect(
-      classifyRevitCliReply(rawArgv, args, "req-1", {
-        exitCode: 1,
-        diagnostics: [{ code: "op.stale-expectation", detail: "wrong id" }],
-        result: { state: "refused", requestId: "req-OTHER" },
-      }),
-    ).toMatchObject({ kind: "unknown", dispatched: false });
-
-    expect(
-      classifyRevitCliReply(
-        ["doc", "open", "--request-id", SDK_REQUEST_ID],
-        ["doc", "open", "--request-id", "req-1"],
-        "req-1",
-        {
-          exitCode: 1,
-          diagnostics: [{ code: "doc.locked", detail: "busy" }],
-          result: { state: "refused", requestId: "req-1" },
-        },
-      ),
-    ).toMatchObject({ kind: "refused" });
-
-    expect(
-      classifyRevitCliReply(rawArgv, args, "req-1", {
-        exitCode: 1,
-        diagnostics: [{ code: "op.stale-expectation", detail: "after leg" }],
-        result: { state: "refused", requestId: "req-1", legs: [{ step: "launch" }] },
-      }),
-    ).toMatchObject({ kind: "failed", status: 409 });
-
-    const download = ["doc", "download", "--out", "/work/model.rvt", "--json"];
-    const answered = (result: { state: string; requestId?: string }, code?: string) =>
-      classifyRevitCliReply(download, download, "req-1", {
-        exitCode: code ? 1 : 0,
-        diagnostics: code ? [{ code, detail: "said" }] : [],
-        result,
-      });
-    expect(answered({ state: "ok" })).toEqual({ kind: "succeeded", result: { state: "ok" } });
-    expect(answered({ state: "refused" }, "doc.cloud-lineage-mismatch")).toMatchObject({
-      kind: "refused",
-      message: "doc.cloud-lineage-mismatch: said",
-    });
-    expect(answered({ state: "failed" }, "op.failed")).toMatchObject({ kind: "failed" });
-    expect(
-      answered({ state: "timed-out", requestId: "made-by-the-cli" }, "op.timed-out"),
-    ).toMatchObject({ kind: "unknown" });
-
-    const stateOnly = (state: OpStateResult["state"]): OpStateResult => ({
-      requestId: "req-1",
-      state,
-      dialogs: null,
-    });
-
-    expect(
-      classifyRevitCliOpState("req-1", {
-        exitCode: 1,
-        diagnostics: [],
-        result: stateOnly("failed"),
-      }),
-    ).toMatchObject({ kind: "unknown", dispatched: true });
-
-    expect(
-      classifyRevitCliOpState("req-1", {
-        exitCode: 1,
-        diagnostics: [],
-        result: stateOnly("refused"),
-      }),
-    ).toMatchObject({ kind: "unknown", dispatched: true });
-
-    expect(
-      classifyRevitCliOpState("req-1", {
-        exitCode: 1,
-        diagnostics: [{ code: "op.unknown-request", detail: "not admitted" }],
-        result: stateOnly("refused"),
-      }),
-    ).toMatchObject({ kind: "refused" });
-
-    expect(
-      classifyRevitCliOpState("req-1", {
-        exitCode: 0,
-        diagnostics: [],
-        result: { ...stateOnly("ok"), requestId: "req-OTHER" },
-      }),
-    ).toMatchObject({ kind: "unknown", dispatched: true });
-
-    expect(
-      classifyRevitCliOpState("req-1", {
-        exitCode: 1,
-        diagnostics: [{ code: "op.process-dead", detail: "revit exited" }],
-        result: stateOnly("abandoned"),
-      }),
-    ).toMatchObject({ kind: "failed", status: 410 });
-
-    const supervisorAbandoned = {
-      requestId: "req-1",
-      state: "abandoned",
-      receipt: {
-        requestId: "req-1",
-        key: "session.start",
-        verdict: "abandoned",
-      },
-    } as unknown as OpReceiptResponseResult;
-    expect(
-      classifyRevitCliOpState("req-1", {
-        exitCode: 1,
-        diagnostics: [{ code: "op.process-dead", detail: "cli exited" }],
-        result: supervisorAbandoned,
-      }),
-    ).toMatchObject({ kind: "unknown", dispatched: true });
-
-    const failedWithResponse = {
-      requestId: "req-1",
-      state: "failed",
-      receipt: {
-        requestId: "req-1",
-        key: "doc.sync",
-        verdict: "failed",
-      },
-      response: { code: "doc.boom", detail: "failed" },
-    } as unknown as OpReceiptResponseResult;
-    expect(
-      classifyRevitCliOpState("req-1", {
-        exitCode: 1,
-        diagnostics: [],
-        result: failedWithResponse,
-      }),
-    ).toMatchObject({ kind: "failed", status: 502 });
-  });
-
-  effectTest("P-014: makeRevitLaunchStep rejects invalid step input as refused", () =>
+  effectTest("P-014: makeRevitOperatorStep rejects invalid step input as refused", () =>
     Effect.gen(function* () {
-      const step = makeRevitLaunchStep();
+      const step = makeRevitOperatorStep({} as unknown as RevitOperatorService);
       const outcome = yield* step.dispatch({ requestId: "req-1", key: "bad", input: {} });
       expect(outcome.kind).toBe("refused");
     }),
@@ -847,86 +665,56 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
   );
 
   effectTest(
-    "P-017: desktopRevitTransportLayer honors eventsSilenceTimeout over real loopback HTTP server",
+    "P-017: desktopRevitTransportLayer invokes ops and honors eventsSilenceTimeout via RevitOperatorClient",
     () =>
       Effect.gen(function* () {
-        const token = "secret-bridge-token";
-        const sseServer = yield* Effect.acquireRelease(
-          Effect.promise(
-            () =>
-              new Promise<{ readonly server: Server; readonly port: number }>((resolve) => {
-                const server = createServer((req, res) => {
-                  if (req.headers[BridgeWireRoutes.TokenHeader.toLowerCase()] !== token) {
-                    res.writeHead(401);
-                    res.end("unauthorized");
-                    return;
-                  }
-                  if (req.url === "/op/run" && req.method === "POST") {
-                    res.writeHead(200, { "content-type": "application/json" });
-                    res.end(JSON.stringify({ verdict: "ok" }));
-                    return;
-                  }
-                  if (req.url === "/events-hang-headers") {
-                    return;
-                  }
-                  if (req.url === "/events-one-then-silent") {
-                    res.writeHead(200, { "content-type": "text/event-stream" });
-                    res.write('data: {"seq":1}\n\n');
-                    return;
-                  }
-                  res.writeHead(404);
-                  res.end();
-                });
-                server.listen(0, "127.0.0.1", () => {
-                  resolve({ server, port: (server.address() as AddressInfo).port });
-                });
-              }),
-          ),
-          ({ server }) =>
-            Effect.promise(
-              () =>
-                new Promise<void>((resolve) => {
-                  server.closeAllConnections();
-                  server.close(() => resolve());
-                }),
-            ),
+        const obs = openRevit(
+          { id: "sess-loopback", pid: 4242, processStartUtc: "2026-12-12T00:00:00.000Z" },
+          [],
+          { pipeName: "pipe-loopback" },
         );
+        let watchMode: "hang" | "one-then-silent" = "hang";
+        const operator = {
+          listSessions: async () => [obs],
+          listDocs: async () => [],
+          invokeOp: async (_pipe: string, req: { requestId: string; opName: string }) =>
+            makeOpEnvelope({
+              requestId: req.requestId,
+              opName: req.opName,
+              verdict: "committed",
+              effectKnowledge: "confirmed",
+              result: { ok: true },
+            }),
+          events: () =>
+            watchMode === "one-then-silent"
+              ? Stream.concat(
+                  Stream.make(makeSseEvent(1, SSE_EVENT_TYPES.agentReady, { ok: true })),
+                  Stream.never,
+                )
+              : Stream.never,
+        } as unknown as RevitOperatorService;
 
-        const session: SdkBridgeSession = {
-          sessionId: "sess-loopback",
-          sdkSessionId: "sdk-loopback",
-          processId: 4242,
-          processStartUtc: "2026-12-12T00:00:00.000Z",
-          processStartUtcUnixMs: Date.parse("2026-12-12T00:00:00.000Z"),
-          year: 2026,
-          instanceId: "inst-loopback",
-          port: sseServer.port,
-          token,
-        };
-
-        const discoveryLayer = Layer.succeed(
-          SdkBridgeDiscovery,
-          Effect.succeed({ sessions: [session], unreadable: new Set<string>(), complete: true }),
-        );
         const ctx = yield* Layer.build(
           desktopRevitTransportLayer({
             pollInterval: "60 seconds",
             eventsSilenceTimeout: "150 millis",
-          }).pipe(Layer.provide(discoveryLayer)),
+          }).pipe(Layer.provide(Layer.succeed(RevitOperatorClient, operator))),
         );
         const transport = Context.get(ctx, RevitTransport);
 
-        const reply = yield* transport.exchange("sess-loopback", {
-          method: "POST",
-          path: "/op/run",
-          body: JSON.stringify({ requestId: "r1" }),
+        const reply = yield* transport.invokeOp("sess-loopback", {
+          requestId: "r1",
+          opName: "test.op",
+          input: {},
+          expectedProductId: "Pe.Tools",
         });
-        expect(reply.status).toBe(200);
-        expect(JSON.parse(decoder.decode(reply.body))).toEqual({ verdict: "ok" });
+        expect(reply.verdict).toBe("committed");
 
-        const hangFiber = yield* Stream.runCollect(
-          transport.events("sess-loopback", "/events-hang-headers"),
-        ).pipe(Effect.result, Effect.forkChild);
+        watchMode = "hang";
+        const hangFiber = yield* Stream.runCollect(transport.events("sess-loopback", 0)).pipe(
+          Effect.result,
+          Effect.forkChild,
+        );
         yield* Effect.yieldNow;
         yield* TestClock.adjust("150 millis");
         const hangResult = yield* Fiber.join(hangFiber);
@@ -936,12 +724,12 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
           expect(hangResult.failure.sent).toBe("uncertain");
         }
 
-        const seen = yield* Queue.unbounded<string>();
-        const sseFiber = yield* Stream.runForEach(
-          transport.events("sess-loopback", "/events-one-then-silent"),
-          (ev) => Queue.offer(seen, ev),
+        watchMode = "one-then-silent";
+        const seen = yield* Queue.unbounded<SseEventEnvelope>();
+        const sseFiber = yield* Stream.runForEach(transport.events("sess-loopback", 0), (ev) =>
+          Queue.offer(seen, ev),
         ).pipe(Effect.result, Effect.forkChild);
-        expect(yield* Queue.take(seen)).toBe('{"seq":1}');
+        expect((yield* Queue.take(seen)).cursor).toBe(1);
         yield* TestClock.adjust("150 millis");
         const sseResult = yield* Fiber.join(sseFiber);
         expect(sseResult._tag).toBe("Failure");

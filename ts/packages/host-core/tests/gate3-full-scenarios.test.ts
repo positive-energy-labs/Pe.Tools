@@ -33,6 +33,7 @@ import { z } from "zod";
 import { HEAVY_READ_KINDS, cacheKey, jsonCacheCodec } from "../src/cache/index.ts";
 import { DesignAlternatives, historyKv } from "../src/history/index.ts";
 import { homeWrite } from "../src/homes/index.ts";
+import { ERROR_CODES, SSE_EVENT_TYPES } from "@pe/revit-client/protocol";
 import {
   ActionJournal,
   AuthorityDb,
@@ -84,7 +85,6 @@ import {
   type SpaceQueryInput,
   type SpaceRunnerRequest,
   type Verified,
-  type WireRequest,
   type Writer,
 } from "../src/index.ts";
 import { valueAt } from "../src/journal/json.ts";
@@ -93,6 +93,9 @@ import { effectTest } from "./effect-test.ts";
 import {
   createInMemoryTestLayer,
   makeDurableStorage,
+  makeOpEnvelope,
+  makeSseEvent,
+  makeTrackedDoc,
   peDbSchema,
   type DurableStorage,
   type InMemoryHostControls,
@@ -105,8 +108,8 @@ const DOC: DocumentKey = documentKeySchema.parse(
   "cloud:model-11111111-1111-1111-1111-111111111111",
 );
 const SESSION = "sess-1";
-const FENCE = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 };
-const LINK_FENCE = { incarnationId: "inc-1", openId: "open-link-1", keyEpoch: 1 };
+const FENCE = { incarnationId: "inc-1", openId: "1", keyEpoch: 0 };
+const LINK_FENCE = { incarnationId: "inc-1", openId: "2", keyEpoch: 0 };
 interface LoadedLink {
   readonly key: DocumentKey;
   readonly revision: number;
@@ -165,37 +168,27 @@ const sseSnapshot = (
   options?: {
     readonly title?: string;
     readonly event?: string;
-    readonly keyEpoch?: number;
+    readonly openSequence?: number;
   },
 ) =>
-  JSON.stringify({
-    ...(options?.event ? { event: options.event } : {}),
-    incarnationId: FENCE.incarnationId,
-    seq,
-    documents: [
-      {
-        openId: FENCE.openId,
-        key: DOC,
-        source: DOC,
-        fence: { ...FENCE, keyEpoch: options?.keyEpoch ?? FENCE.keyEpoch },
-        title: options?.title ?? "Hospital.rvt",
-        isActive: true,
-        changeRevision,
-        hosts: [],
-      },
-    ],
-  });
-
-const jsonWire = (status: number, payload: unknown) => ({
-  status,
-  body: encoder.encode(JSON.stringify(payload)),
-});
+  makeSseEvent(
+    seq + 1,
+    options?.event === "DocumentChanged" ? SSE_EVENT_TYPES.docChanged : SSE_EVENT_TYPES.docOpened,
+    makeTrackedDoc({
+      key: DOC,
+      openIncarnationId: FENCE.incarnationId,
+      openSequence: options?.openSequence ?? 1,
+      revisionSequence: changeRevision,
+      title: options?.title ?? "Hospital.rvt",
+      isActive: true,
+    }) as never,
+  );
 
 interface WireExchangeRecord {
   readonly sessionId: string;
-  readonly method: "GET" | "POST";
-  readonly path: string;
-  readonly body?: string;
+  readonly method: string;
+  readonly opName?: string;
+  readonly requestId?: string;
 }
 
 type ComposedContext = Context.Context<CoreServices | CorePorts>;
@@ -237,15 +230,26 @@ const bootHost = (spec: BootHostSpec, memo: Layer.MemoMap, scope: Scope.Scope) =
         return RevitTransport.of({
           roster: wrapped.roster,
           events: wrapped.events,
-          exchange: (sessionId, request: WireRequest) =>
+          listDocs: wrapped.listDocs,
+          invokeOp: (sessionId, request) =>
             Effect.suspend(() => {
               exchanges.push({
                 sessionId,
-                method: request.method,
-                path: request.path,
-                ...(request.body !== undefined ? { body: request.body } : {}),
+                method: "ops.invoke",
+                opName: request.opName,
+                requestId: request.requestId,
               });
-              return wrapped.exchange(sessionId, request);
+              return wrapped.invokeOp(sessionId, request);
+            }),
+          getOp: (sessionId, requestId) =>
+            Effect.suspend(() => {
+              exchanges.push({ sessionId, method: "ops.get", requestId });
+              return wrapped.getOp(sessionId, requestId);
+            }),
+          cancelOp: (sessionId, requestId, reason) =>
+            Effect.suspend(() => {
+              exchanges.push({ sessionId, method: "ops.cancel", requestId });
+              return wrapped.cancelOp(sessionId, requestId, reason);
             }),
         });
       }),
@@ -1033,82 +1037,94 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
                     }),
                   ),
                   events: base.events,
-                  exchange: (sessionId, request) =>
+                  listDocs: base.listDocs,
+                  cancelOp: base.cancelOp,
+                  invokeOp: (sessionId, request) =>
                     Effect.gen(function* () {
-                      if (request.method === "POST" && request.path === "/op/run") {
-                        const parsed = JSON.parse(request.body ?? "{}") as {
-                          readonly requestId?: string;
-                          readonly key?: string;
-                        };
-                        const rid = parsed.requestId ?? "";
+                      const rid = request.requestId;
 
-                        if (rid === "rec-case-a") {
-                          countsA.caseAPosts += 1;
-                          if (countsA.caseAPosts === 1) {
-                            return yield* new TransportLost({ sessionId, sent: "uncertain" });
-                          }
-                          return jsonWire(200, {
-                            requestId: rid,
-                            key: parsed.key ?? "write.op",
-                            verdict: "ok",
-                            result: { caseA: "reposted-once-ok" },
-                          });
-                        }
-
-                        if (rid === "rec-case-b1") {
-                          countsA.caseB1Posts += 1;
-                          caseB1RecoveredOnRevit = true;
-                          caseB1SessionPresent = false;
+                      if (rid === "rec-case-a") {
+                        countsA.caseAPosts += 1;
+                        if (countsA.caseAPosts === 1) {
                           return yield* new TransportLost({ sessionId, sent: "uncertain" });
                         }
-
-                        if (rid === "rec-case-b2") {
-                          countsA.caseB2Posts += 1;
-                          caseB2IncarnationSwapped = true;
-                          return yield* new TransportLost({ sessionId, sent: "uncertain" });
-                        }
-                      }
-
-                      if (request.method === "GET" && request.path === "/op/rec-case-a") {
-                        countsA.caseAGets += 1;
-                        return jsonWire(404, {
-                          requestId: "rec-case-a",
-                          verdict: "refused",
-                          code: "op.unknown-request",
+                        return makeOpEnvelope({
+                          requestId: rid,
+                          opName: request.opName,
+                          verdict: "committed",
+                          result: { caseA: "reposted-once-ok" },
                         });
                       }
 
-                      if (request.method === "GET" && request.path === "/op/rec-case-b1") {
+                      if (rid === "rec-case-b1") {
+                        countsA.caseB1Posts += 1;
+                        caseB1RecoveredOnRevit = true;
+                        caseB1SessionPresent = false;
+                        return yield* new TransportLost({ sessionId, sent: "uncertain" });
+                      }
+
+                      if (rid === "rec-case-b2") {
+                        countsA.caseB2Posts += 1;
+                        caseB2IncarnationSwapped = true;
+                        return yield* new TransportLost({ sessionId, sent: "uncertain" });
+                      }
+
+                      return yield* base.invokeOp(sessionId, request);
+                    }),
+                  getOp: (sessionId, requestId) =>
+                    Effect.gen(function* () {
+                      if (requestId === "rec-case-a") {
+                        countsA.caseAGets += 1;
+                        return makeOpEnvelope({
+                          requestId: "rec-case-a",
+                          opName: "op.unknown",
+                          verdict: "rejected",
+                          error: {
+                            code: ERROR_CODES.OP_NOT_FOUND,
+                            message: "Unknown request.",
+                            retryable: false,
+                          },
+                        });
+                      }
+
+                      if (requestId === "rec-case-b1") {
                         countsA.caseB1Gets += 1;
                         if (!caseB1SessionPresent) {
                           return yield* new TransportLost({ sessionId, sent: "not-sent" });
                         }
-                        return jsonWire(200, {
+                        return makeOpEnvelope({
                           requestId: "rec-case-b1",
-                          key: "write.b1.op",
-                          verdict: caseB1RecoveredOnRevit ? "ok" : "running",
-                          result: { caseB1: "settled-after-reconnect" },
+                          opName: "write.b1.op",
+                          verdict: caseB1RecoveredOnRevit ? "committed" : "running",
+                          ...(caseB1RecoveredOnRevit
+                            ? { result: { caseB1: "settled-after-reconnect" } }
+                            : {}),
                         });
                       }
 
-                      if (request.method === "GET" && request.path === "/op/rec-case-b2") {
+                      if (requestId === "rec-case-b2") {
                         countsA.caseB2Gets += 1;
                         if (!caseB2LateTerminalReady) {
-                          return jsonWire(404, {
+                          return makeOpEnvelope({
                             requestId: "rec-case-b2",
-                            verdict: "refused",
-                            code: "op.unknown-request",
+                            opName: "op.unknown",
+                            verdict: "rejected",
+                            error: {
+                              code: ERROR_CODES.OP_NOT_FOUND,
+                              message: "Unknown request.",
+                              retryable: false,
+                            },
                           });
                         }
-                        return jsonWire(200, {
+                        return makeOpEnvelope({
                           requestId: "rec-case-b2",
-                          key: "write.b2.op",
-                          verdict: "ok",
+                          opName: "write.b2.op",
+                          verdict: "committed",
                           result: { caseB2: "settled-without-repost" },
                         });
                       }
 
-                      return yield* base.exchange(sessionId, request);
+                      return yield* base.getOp(sessionId, requestId);
                     }),
                 }),
               ),

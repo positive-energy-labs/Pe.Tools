@@ -1,6 +1,5 @@
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { isReadEffect } from "@pe/host-contracts/contracts";
-import { reveal } from "@pe/host-contracts/credential-read";
 import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
 import {
   builtinLocalCatalog,
@@ -26,7 +25,7 @@ import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config
 import { httpProblems } from "../src/http-problems.ts";
 import { pagesRoute } from "../src/pages-route.ts";
 import { addPeHttpRoutes } from "../src/pe-routes.ts";
-import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
+import { readServiceFile } from "@pe/host-contracts/node/service-identity";
 import { effectTest } from "./effect-test.ts";
 
 const bootHostMount = (
@@ -124,11 +123,9 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
         { timeout: 90_000 },
       )
       .toBe(true);
-    const file = await waitFor(() =>
-      serviceCredentials.readServiceFile(appBase, hostOwnership.serviceName),
-    );
+    const file = await waitFor(() => readServiceFile(appBase, hostOwnership.serviceName));
     expect(file.port).toBeGreaterThan(0);
-    expect(reveal(file.token)).toMatch(/^[0-9a-f-]{36}$/);
+    expect(file.token()).toMatch(/^[0-9a-f]{64}$/);
     expect(log).toContain(`Plugin host pid=${file.pid}\n`);
     expect(file.lane).toBe("dev");
 
@@ -264,7 +261,7 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     const shutdown = await fetch(`${base}/admin/shutdown`, {
       method: "POST",
       headers: {
-        "x-pe-service-token": reveal(file.token),
+        "x-pe-service-token": file.token(),
         "content-type": "application/json",
       },
       body: JSON.stringify({}),
@@ -285,7 +282,7 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     } finally {
       db.close();
     }
-    expect(await serviceCredentials.readServiceFile(appBase, hostOwnership.serviceName)).toBeNull();
+    expect(await readServiceFile(appBase, hostOwnership.serviceName)).toBeNull();
     await expect(fetch(`${base}/host/status`)).rejects.toBeDefined();
   } finally {
     if (host.connected) host.disconnect();

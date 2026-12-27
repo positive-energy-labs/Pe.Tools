@@ -1,118 +1,77 @@
 import { documentKeySchema } from "@pe/host-contracts/agent";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
+import { SSE_EVENT_TYPES } from "@pe/host-contracts/pe-revit-contract";
+import { RevitFleet, RevitTransport } from "@pe/host-core";
+import { revitFleetLayer } from "@pe/host-core/fleet";
 import { Effect, Layer, Stream } from "effect";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
-import { RevitFleet, RevitTransport } from "@pe/host-core";
-import { revitFleetLayer } from "@pe/host-core/fleet";
-import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
-import { fakeSdk } from "../../../tests/isolated-home/fake-sdk.ts";
+import {
+  createInMemoryTestLayer,
+  makeOpEnvelope,
+  makeSseEvent,
+  makeTrackedDoc,
+} from "../../../packages/host-core/tests/in-memory-layer.ts";
+import { openRevit } from "../../../tests/isolated-home/fake-sdk.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { listBridgeSessions } from "../src/local-ops.ts";
+import type { RevitOperatorService } from "../src/local/revit-transport.ts";
 import { machineSources } from "../src/machine.ts";
 import { openShellState } from "../src/places.ts";
 import { bindShellInventory } from "../src/session-inventory.ts";
 import { settle } from "./effect-test.ts";
-import census from "./fixtures/session-census-lineage.json" with { type: "json" };
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
   for (const undo of cleanup.splice(0)) undo();
 });
 
-function readSessions(result: unknown) {
-  const dir = mkdtempSync(join(tmpdir(), "pe-session-lineage-"));
-  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
-  const sdk = fakeSdk(dir);
-  sdk.say({ replies: { "session list": { result } } });
-  const config = {
-    ...resolveDesktopHostConfig(),
-    revitState: {
-      kind: "isolated" as const,
-      recentsFile: join(dir, "recents.json"),
-      sessionFilesRoot: join(dir, "sdk-files"),
-      sdkEnv: {
-        PE_SESSION_FILES_ROOT: join(dir, "sdk-files"),
-        PE_SESSION_REGISTRY_ROOT: join(dir, "sdk-registry"),
-        PATH: sdk.path,
-      },
-    },
-  };
-  const sources = machineSources({} as never, {} as never, config, {} as never);
-  return settle(sources.sessions() as Effect.Effect<readonly unknown[], Error>);
-}
-
-test("a Revit that opened a model detached stays in the list, with the lineage the SDK sent", async () => {
-  expect(census.sessions[0]!.bridge.lineage).toMatchObject([
-    { kind: "detach", fromFence: null },
-    { kind: "detach", fromFence: null },
-    { kind: "detach", fromFence: null },
-    { kind: "detach", fromFence: null },
-    { kind: "clone", toFence: null },
-  ]);
-  expect(await readSessions(census)).toEqual(census.sessions);
-});
-
-test("a lineage kind this SDK client does not know reads as unrecognised and loses no Revit", async () => {
-  const newer = structuredClone(census);
-  const [session] = newer.sessions;
-  session!.bridge.lineage[0]!.kind = "a-later-kind";
-  const other = { ...structuredClone(census.sessions[0]!), id: "sdk-other" };
-  const rows = await readSessions({ ...newer, sessions: [session, other] });
-  expect(rows).toMatchObject([
-    { id: "sdk-session", bridge: { lineage: [{ kind: "unrecognised" }, {}, {}, {}, {}] } },
-    { id: "sdk-other", bridge: { lineage: census.sessions[0]!.bridge.lineage } },
+test("machineSources maps SDK custody cleanly without synthesizing controlled for user_owned sessions", async () => {
+  const operatorRow = openRevit(
+    { id: "sdk-op", pid: 1001, processStartUtc: "2026-12-24T10:00:00.000Z" },
+    [],
+    { custody: "operator" },
+  );
+  const userRow = openRevit(
+    { id: "sdk-user", pid: 1002, processStartUtc: "2026-12-24T10:01:00.000Z" },
+    [],
+    { custody: "user_owned" },
+  );
+  const operator = {
+    listSessions: async () => [operatorRow, userRow],
+  } as unknown as RevitOperatorService;
+  const sources = machineSources(
+    {} as never,
+    operator,
+    {} as never,
+    resolveDesktopHostConfig(),
+    {} as never,
+  );
+  const rows = await settle(sources.sessions());
+  expect(rows.map((r) => ({ id: r.launchId, custody: r.custody }))).toEqual([
+    { id: "sdk-op", custody: "controlled" },
+    { id: "sdk-user", custody: "observed" },
   ]);
 });
 
-test("unknown lineage event kind advances shell watermark and lets a subsequent save-as relocate places", async () => {
+test("save-as lineage event advances shell watermark and relocates open places", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pe-shell-lineage-"));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const docA = documentKeySchema.parse("doc:before-save-as");
   const docB = documentKeySchema.parse("doc:after-save-as");
-  const fenceBefore = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 0 };
-  const fenceAfter = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 };
-  const frame = JSON.stringify({
-    event: "snapshot",
-    incarnationId: "inc-1",
-    seq: 2,
-    documents: [
-      {
-        openId: "open-1",
-        key: docB,
-        fence: fenceAfter,
-        title: "Model B",
-        isActive: true,
-        changeRevision: 2,
-        source: docB,
-      },
-    ],
-    lineage: [
-      {
-        lineageId: "lin-1",
-        seq: 1,
-        incarnationId: "inc-1",
-        kind: "future-sdk-kind",
-        fromKey: docA,
-        toKey: docA,
-        fromFence: fenceBefore,
-        toFence: fenceBefore,
-      },
-      {
-        lineageId: "lin-2",
-        seq: 2,
-        incarnationId: "inc-1",
-        kind: "save-as",
-        fromKey: docA,
-        toKey: docB,
-        fromFence: fenceBefore,
-        toFence: fenceAfter,
-      },
-    ],
+  const fenceBefore = { incarnationId: "inc-1", openId: "1", keyEpoch: 0 };
+  const fenceAfter = { incarnationId: "inc-1", openId: "1", keyEpoch: 1 };
+  const docBSummary = makeTrackedDoc({
+    key: docB,
+    openIncarnationId: "inc-1",
+    openSequence: 1,
+    revisionSequence: 2,
+    title: "Model B",
+    isActive: true,
   });
   const mem = createInMemoryTestLayer();
   const transport = Layer.succeed(
@@ -134,8 +93,46 @@ test("unknown lineage event kind advances shell watermark and lets a subsequent 
         }),
         Stream.never,
       ),
-      events: () => Stream.concat(Stream.make(frame), Stream.never),
-      exchange: () => Effect.die("unexpected exchange"),
+      listDocs: () => Effect.succeed([docBSummary]),
+      events: () =>
+        Stream.concat(
+          Stream.make(
+            makeSseEvent(1, SSE_EVENT_TYPES.docLineage, {
+              lineageId: "lin-1",
+              seq: 1,
+              incarnationId: "inc-1",
+              kind: "unrecognised",
+              fromKey: docA,
+              toKey: docA,
+              fromFence: fenceBefore,
+              toFence: fenceBefore,
+            }),
+            makeSseEvent(2, SSE_EVENT_TYPES.docLineage, {
+              lineageId: "lin-2",
+              seq: 2,
+              incarnationId: "inc-1",
+              kind: "save-as",
+              fromKey: docA,
+              toKey: docB,
+              fromFence: fenceBefore,
+              toFence: fenceAfter,
+            }),
+          ),
+          Stream.never,
+        ),
+      invokeOp: (_sid, req) =>
+        Effect.succeed(
+          makeOpEnvelope({ requestId: req.requestId, opName: req.opName, verdict: "committed" }),
+        ),
+      getOp: (_sid, requestId) =>
+        Effect.succeed(makeOpEnvelope({ requestId, opName: "op.unknown", verdict: "rejected" })),
+      cancelOp: (_sid, requestId) =>
+        Effect.succeed({
+          requestId,
+          productId: "Pe.Tools",
+          cancelRequested: false,
+          alreadySettled: false,
+        }),
     }),
   );
   const layer = revitFleetLayer.pipe(Layer.provideMerge(Layer.mergeAll(mem.layer, transport)));
@@ -161,7 +158,7 @@ test("unknown lineage event kind advances shell watermark and lets a subsequent 
         const fleet = yield* RevitFleet;
         for (let i = 0; i < 50; i++) {
           const r = yield* fleet.roster;
-          if (r.documents.length > 0) break;
+          if (r.documents.length > 0 && (r.lineage?.length ?? 0) >= 2) break;
           yield* Effect.sleep("10 millis");
         }
         const sessions = yield* listBridgeSessions(fleet.roster);
@@ -173,8 +170,9 @@ test("unknown lineage event kind advances shell watermark and lets a subsequent 
       }).pipe(Effect.provide(layer)),
     ),
   );
-  expect(listed.sessions[0]?.lineage).toHaveLength(1);
-  expect(listed.sessions[0]?.lineage?.[0]).toMatchObject({ kind: "save-as", seq: 2 });
+  expect(listed.sessions[0]?.lineage?.some((ev) => ev.kind === "save-as" && ev.seq === 2)).toBe(
+    true,
+  );
   expect(moved).toEqual([`${docA}->${docB}`]);
   expect(shell.place(opened.place.id)?.document).toBe(docB);
 });

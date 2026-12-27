@@ -43,12 +43,18 @@ import {
   type ReadR,
 } from "../src/services.ts";
 import { sha256Hex } from "../src/sha256.ts";
+import { SSE_EVENT_TYPES } from "@pe/revit-client/protocol";
 import { effectTest } from "./effect-test.ts";
-import { createInMemoryTestLayer, type InMemoryHostControls } from "./in-memory-layer.ts";
+import {
+  createInMemoryTestLayer,
+  makeSseEvent,
+  makeTrackedDoc,
+  type InMemoryHostControls,
+} from "./in-memory-layer.ts";
 
 const encoder = new TextEncoder();
 const DOC = documentKeySchema.parse("cloud:model-11111111-1111-1111-1111-111111111111");
-const FENCE = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 };
+const FENCE = { incarnationId: "inc-1", openId: "1", keyEpoch: 0 };
 const SESSION = "sess-1";
 const familiesWork: WorkKey = { binding: "document", route: "families", target: DOC };
 
@@ -60,23 +66,24 @@ const revitSession = (sessionId: string): RevitSessionRef => ({
   buildStamp: null,
   selector: { lane: "test", serviceName: sessionId, sourceRoot: null, installedRoot: null },
 });
-const snapshot = (seq: number, changeRevision: number, event?: string, keyEpoch = 1) =>
-  JSON.stringify({
-    ...(event ? { event } : {}),
-    incarnationId: FENCE.incarnationId,
-    seq,
-    documents: [
-      {
-        openId: FENCE.openId,
-        key: DOC,
-        source: DOC,
-        fence: { ...FENCE, keyEpoch },
-        title: "Hospital.rvt",
-        isActive: true,
-        changeRevision,
-      },
-    ],
-  });
+const snapshot = (
+  seq: number,
+  changeRevision: number,
+  event?: string,
+  incarnationId = FENCE.incarnationId,
+) =>
+  makeSseEvent(
+    seq + 1,
+    event === "DocumentChanged" ? SSE_EVENT_TYPES.docChanged : SSE_EVENT_TYPES.docOpened,
+    makeTrackedDoc({
+      key: DOC,
+      openIncarnationId: incarnationId,
+      openSequence: 1,
+      revisionSequence: changeRevision,
+      title: "Hospital.rvt",
+      isActive: true,
+    }) as never,
+  );
 
 type CoreContext = Context.Context<CoreServices | ContentStore>;
 interface Host {
@@ -1028,14 +1035,13 @@ describe("hostCoreLayer: every service, its live wiring, and two hosts in one pr
       expect(
         yield* crossed(
           probes.reopened,
-          host.controls.revit.pushEvent(SESSION, snapshot(3, 2, undefined, 2)),
+          host.controls.revit.pushEvent(SESSION, snapshot(3, 2, undefined, "inc-2")),
         ),
       ).toBe(2);
-      const closed = JSON.stringify({
-        incarnationId: FENCE.incarnationId,
-        seq: 4,
-        documents: [],
-        removedOpenIds: [FENCE.openId],
+      const closed = makeSseEvent(5, SSE_EVENT_TYPES.docClosed, {
+        documentKeyId: DOC,
+        closed: true,
+        removedOpenIds: ["1", "2"],
       });
       expect(yield* crossed(probes.closed, host.controls.revit.pushEvent(SESSION, closed))).toBe(2);
       expect((yield* Context.get(host.ctx, RevitFleet).roster).documents).toEqual([]);

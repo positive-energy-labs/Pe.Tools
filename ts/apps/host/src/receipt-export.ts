@@ -43,7 +43,7 @@ import {
   type ReceiptStamp,
 } from "./host-facts.ts";
 import type { Lane } from "./local-ops.ts";
-import type { UpdateFact } from "./update-reader-contract.ts";
+import type { UpdateFact } from "./update-route.ts";
 const snake = (key: string) => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 const words = (text: string) => text.split(" ");
 const snakeKeys = (obj: Record<string, unknown>) =>

@@ -1,7 +1,6 @@
 import { statusForRhvacError } from "@pe/host-internal/rhvac-file";
 import { NodeServices } from "@effect/platform-node";
 import { documentActTargetSchema, type DocumentActTarget } from "@pe/host-contracts/agent";
-import { opResultArgv } from "@pe/host-contracts/pe-revit-contract";
 import {
   HostContributions,
   RhvacError,
@@ -12,6 +11,7 @@ import {
   type RouteContribution,
   type StepContribution,
 } from "@pe/host-core";
+import { classifyOpEnvelope } from "@pe/host-core/fleet";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import type {
   RhvacListRequest,
@@ -29,15 +29,7 @@ import {
 } from "./rhvac-runner.ts";
 import { Effect, Layer } from "effect";
 import { z } from "zod";
-import {
-  cancelSdkStep,
-  classifyRevitCliReply,
-  classifyRevitCliOpState,
-  SDK_REQUEST_ID,
-  sdkEnvelope,
-  type SdkCliLaunchConfig,
-  type SdkOpRead,
-} from "./sdk-cli-step.ts";
+import { RevitOperatorClient, type RevitOperatorService } from "./revit-transport.ts";
 
 export function classifyRhvacError(op: RhvacOp, error: unknown): RhvacError {
   if (error instanceof RhvacError) return error;
@@ -97,87 +89,122 @@ export function desktopRhvacRunnerLayer(roots: RhvacRoots): Layer.Layer<RhvacRun
   );
 }
 
-const revitCliStepInput = z.object({
-  argv: z.array(z.string()).min(1),
-  limit: z.enum(["2 minutes", "15 minutes"]).optional(),
-  expectSession: z.string().optional(),
-  keepEnvelope: z.boolean().optional(),
+const operatorStepInput = z.object({
+  rpc: z.enum([
+    "session.start",
+    "session.stop",
+    "session.reset",
+    "session.hr",
+    "docs.open",
+    "docs.close",
+    "docs.save",
+    "docs.reload",
+    "cloud.download",
+    "seat.dismiss",
+    "seat.press",
+    "sessions.list",
+  ]),
+  pipeName: z.string().optional(),
+  params: z.unknown(),
   document: documentActTargetSchema.optional(),
   process: z.object({ pid: z.number().int(), processStartUtc: z.string() }).optional(),
 });
 
-export interface RevitCliStepOptions {
+export interface RevitOperatorStepOptions {
   readonly verifyDocumentFence?: (
     process: { readonly pid: number; readonly processStartUtc: string },
     document: DocumentActTarget,
   ) => Effect.Effect<void, { readonly message: string }>;
 }
 
-export function makeRevitLaunchStep(
-  kind = "pe-revit-cli",
-  config?: SdkCliLaunchConfig,
-  options?: RevitCliStepOptions,
+export function makeRevitOperatorStep(
+  operator?: RevitOperatorService,
+  options?: RevitOperatorStepOptions,
+  kind = "pe-revit-operator",
 ): StepContribution {
-  const dispatch = Effect.fn("DesktopRevitLaunchStep.dispatch")(function* (step: {
+  const dispatch = Effect.fn("DesktopRevitOperatorStep.dispatch")(function* (step: {
     readonly requestId: string;
     readonly key: string;
     readonly input: unknown;
   }): Effect.fn.Return<AttemptOutcome> {
-    const parsed = revitCliStepInput.safeParse(step.input);
-    if (!parsed.success) return { kind: "refused", message: "Invalid pe-revit step input." };
-    if (!config)
-      return { kind: "refused", message: "Desktop host config is required to launch pe-revit." };
-    const {
-      argv: rawArgv,
-      limit,
-      expectSession,
-      keepEnvelope,
-      document,
-      process: proc,
-    } = parsed.data;
+    const parsed = operatorStepInput.safeParse(step.input);
+    if (!parsed.success) return { kind: "refused", message: "Invalid Revit operator step input." };
+    if (!operator)
+      return {
+        kind: "refused",
+        message: "Revit operator stdio client is unavailable.",
+      };
+    const { rpc, pipeName, params, document, process: proc } = parsed.data;
     if (document || proc) {
       if (!document || !proc || !options?.verifyDocumentFence)
         return {
           kind: "refused",
-          message: "Document and process fence verification is required before running pe-revit.",
+          message: "Document and process fence verification is required before running this step.",
         };
       const fenced = yield* options.verifyDocumentFence(proc, document).pipe(Effect.result);
       if (fenced._tag === "Failure") return { kind: "refused", message: fenced.failure.message };
     }
-    const args = rawArgv.map((arg) => (arg === SDK_REQUEST_ID ? step.requestId : arg));
-    const spawned = yield* sdkEnvelope<unknown>(config, args, limit ?? "15 minutes").pipe(
-      Effect.mapError((error) => error.message),
-      Effect.result,
-    );
-    if (spawned._tag === "Failure")
-      return { kind: "unknown", dispatched: true, message: spawned.failure };
-    return classifyRevitCliReply(rawArgv, args, step.requestId, spawned.success, {
-      expectSession,
-      keepEnvelope,
-    });
+    const call = yield* Effect.tryPromise({
+      try: (signal): Promise<unknown> => {
+        switch (rpc) {
+          case "session.start":
+            return operator.startSession(params as never, signal);
+          case "session.stop":
+            return operator.stopSession(params as never, signal);
+          case "session.reset":
+            return operator.resetSession(params as never, signal);
+          case "session.hr":
+            return operator.hotReloadSession(params as never, signal);
+          case "docs.open":
+            return operator.openDocument(pipeName!, params as never, step.requestId, signal);
+          case "docs.close":
+            return operator.closeDocument(pipeName!, params as never, step.requestId, signal);
+          case "docs.save":
+            return operator.saveDocument(pipeName!, params as never, step.requestId, signal);
+          case "docs.reload":
+            return operator.reloadDocument(pipeName!, params as never, step.requestId, signal);
+          case "cloud.download":
+            return operator.downloadCloudVersion(
+              pipeName!,
+              params as never,
+              step.requestId,
+              signal,
+            );
+          case "seat.dismiss":
+            return operator.seatDismiss(params as never, signal);
+          case "seat.press":
+            return operator.seatPress(params as never, signal);
+          case "sessions.list":
+            return operator.listSessions(signal);
+        }
+      },
+      catch: (error) => (error instanceof Error ? error.message : String(error)),
+    }).pipe(Effect.result);
+    if (call._tag === "Failure")
+      return { kind: "unknown", dispatched: true, message: call.failure };
+    return { kind: "succeeded", result: call.success };
   });
 
-  const opState = Effect.fn("DesktopRevitLaunchStep.opState")(function* (
+  const opState = Effect.fn("DesktopRevitOperatorStep.opState")(function* (
     requestId: string,
   ): Effect.fn.Return<AttemptOutcome> {
-    if (!config)
+    if (!operator)
       return {
         kind: "unknown",
         dispatched: true,
-        message: "Desktop host config is required to read pe-revit op state.",
+        message: "Revit operator stdio client is unavailable.",
       };
-    const spawned = yield* sdkEnvelope<SdkOpRead>(config, opResultArgv({ requestId })).pipe(
-      Effect.mapError((error) => error.message),
-      Effect.result,
-    );
-    if (spawned._tag === "Failure")
-      return { kind: "unknown", dispatched: true, message: spawned.failure };
-    return classifyRevitCliOpState(requestId, spawned.success);
+    const claim = yield* Effect.tryPromise({
+      try: (signal) => operator.getClaim(requestId, signal),
+      catch: (error) => (error instanceof Error ? error.message : String(error)),
+    }).pipe(Effect.result);
+    if (claim._tag === "Failure")
+      return { kind: "unknown", dispatched: true, message: claim.failure };
+    return classifyOpEnvelope(claim.success, { requestId }).outcome;
   });
 
-  const cancel = Effect.fn("DesktopRevitLaunchStep.cancel")(function* (requestId: string) {
-    if (!config) return;
-    yield* cancelSdkStep(config, requestId).pipe(Effect.ignore);
+  const cancel = Effect.fn("DesktopRevitOperatorStep.cancel")(function* (_requestId: string) {
+    return;
   });
 
   return { kind, dispatch, opState, cancel };
@@ -219,8 +246,7 @@ const rhvacStep = (runner: RhvacRunner["Service"]): StepContribution => ({
 export interface DesktopContributionsOptions {
   readonly routes?: ReadonlyArray<RouteContribution>;
   readonly steps?: ReadonlyArray<StepContribution>;
-  readonly revitCliConfig?: SdkCliLaunchConfig;
-  readonly revitCliStepOptions?: RevitCliStepOptions;
+  readonly revitStepOptions?: RevitOperatorStepOptions;
 }
 
 export {
@@ -233,23 +259,19 @@ export {
 
 export function desktopContributionsLayer(
   options: DesktopContributionsOptions,
-): Layer.Layer<HostContributions, never, RhvacRunner> {
+): Layer.Layer<HostContributions, never, RhvacRunner | RevitOperatorClient> {
   return Layer.effect(
     HostContributions,
-    RhvacRunner.pipe(
-      Effect.map((runner) => ({
+    Effect.gen(function* () {
+      const runner = yield* RhvacRunner;
+      const operator = yield* RevitOperatorClient;
+      return {
         routes: options.routes ?? [],
         steps: [
-          ...(options.steps ?? [
-            makeRevitLaunchStep(
-              "pe-revit-cli",
-              options.revitCliConfig,
-              options.revitCliStepOptions,
-            ),
-          ]),
+          ...(options.steps ?? [makeRevitOperatorStep(operator, options.revitStepOptions)]),
           rhvacStep(runner),
         ],
-      })),
-    ),
+      };
+    }),
   );
 }

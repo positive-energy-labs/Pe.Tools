@@ -34,8 +34,14 @@ import {
   WorkWrite,
   type RetirementCellSpec,
 } from "../src/services.ts";
+import { SSE_EVENT_TYPES } from "@pe/revit-client/protocol";
 import { effectTest } from "./effect-test.ts";
-import { createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
+import {
+  createInMemoryTestLayer,
+  makeSseEvent,
+  makeTrackedDoc,
+  peDbSchema,
+} from "./in-memory-layer.ts";
 import {
   as,
   asWrite,
@@ -1050,27 +1056,24 @@ describe("journal + Stop on two in-process hosts", () => {
         );
         const journal = Context.get(journalCtx, ActionJournal);
         const runs = Context.get(journalCtx, RunRegistry);
-        const docFence = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 };
+        const docFence = { incarnationId: "inc-1", openId: "1", keyEpoch: 0 };
         yield* mem.controls.revit.addSession(session(SESSION));
         yield* TestClock.adjust("5 seconds");
         for (let i = 0; i < 40; i++) {
           yield* mem.controls.revit.pushEvent(
             SESSION,
-            JSON.stringify({
-              incarnationId: docFence.incarnationId,
-              seq: 0,
-              documents: [
-                {
-                  openId: docFence.openId,
-                  key: DOC,
-                  source: DOC,
-                  fence: docFence,
-                  title: "Model.rvt",
-                  isActive: true,
-                  changeRevision: 1,
-                },
-              ],
-            }),
+            makeSseEvent(
+              1,
+              SSE_EVENT_TYPES.docOpened,
+              makeTrackedDoc({
+                key: DOC,
+                openIncarnationId: docFence.incarnationId,
+                openSequence: 1,
+                revisionSequence: 1,
+                title: "Model.rvt",
+                isActive: true,
+              }) as never,
+            ),
           );
           yield* TestClock.adjust("200 millis");
           const roster = yield* realFleet.roster;
@@ -1242,10 +1245,10 @@ describe("journal + Stop on two in-process hosts", () => {
         const baseTransport = Context.get(baseCtx, RevitTransport);
         const countedTransport = RevitTransport.of({
           ...baseTransport,
-          exchange: (sessionId, request) =>
+          invokeOp: (sessionId, request) =>
             Effect.sync(() => {
-              exchangeCalls.push({ sessionId, path: request.path });
-            }).pipe(Effect.andThen(baseTransport.exchange(sessionId, request))),
+              exchangeCalls.push({ sessionId, path: request.opName });
+            }).pipe(Effect.andThen(baseTransport.invokeOp(sessionId, request))),
         });
         const portsLayer = Layer.succeedContext(
           Context.add(baseCtx, RevitTransport, countedTransport),
@@ -1254,28 +1257,25 @@ describe("journal + Stop on two in-process hosts", () => {
         const journal = Context.get(ctx, ActionJournal);
         const history = Context.get(ctx, CheckpointHistory);
         const fleet = Context.get(ctx, RevitFleet);
-        const docFence = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 };
+        const docFence = { incarnationId: "inc-1", openId: "1", keyEpoch: 0 };
         const validDoc = documentKeySchema.parse("doc-p069-model");
         yield* mem.controls.revit.addSession(session(SESSION));
         for (let i = 0; i < 60; i++) {
           if ((yield* fleet.roster).documents.length === 1) break;
           yield* mem.controls.revit.pushEvent(
             SESSION,
-            JSON.stringify({
-              incarnationId: docFence.incarnationId,
-              seq: 0,
-              documents: [
-                {
-                  openId: docFence.openId,
-                  key: validDoc,
-                  source: validDoc,
-                  fence: docFence,
-                  title: "Model.rvt",
-                  isActive: true,
-                  changeRevision: 1,
-                },
-              ],
-            }),
+            makeSseEvent(
+              1,
+              SSE_EVENT_TYPES.docOpened,
+              makeTrackedDoc({
+                key: validDoc,
+                openIncarnationId: docFence.incarnationId,
+                openSequence: 1,
+                revisionSequence: 1,
+                title: "Model.rvt",
+                isActive: true,
+              }) as never,
+            ),
           );
           for (let j = 0; j < 5; j++) yield* Effect.yieldNow;
         }
@@ -1378,7 +1378,7 @@ describe("journal + Stop on two in-process hosts", () => {
           expect(retry).toMatchObject({ problem: "action.id-reused", status: 409 });
         }
         expect(exchangeCalls.length).toBe(dispatchesBeforeDiscardCheck);
-        expect(docFence.openId).toBe("open-1");
+        expect(docFence.openId).toBe("1");
         expect(Option.isSome(Option.some(settled))).toBe(true);
       }),
   );

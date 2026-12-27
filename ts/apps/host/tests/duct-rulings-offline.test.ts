@@ -55,7 +55,6 @@ const network = {
     elementId: id,
     connector: 9,
     note: "end 9 is open",
-    groupId: "g1",
   })),
 };
 

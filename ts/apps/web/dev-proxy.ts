@@ -17,7 +17,8 @@ import {
   HOST_RUNTIME_SERVICE_QUERY,
   hostProcessIdentity,
 } from "@pe/host-contracts/contracts";
-import { hostServiceName, checkoutRootFrom } from "@pe/host-contracts/node/service-identity";
+import { checkoutRootFrom } from "@pe/host-contracts/node/service-identity";
+import { hostServiceName } from "@pe/runtime/runtime-owner";
 import { checkoutRoot } from "./checkout-paths.ts";
 
 export function readHostCheckout(): string | undefined {

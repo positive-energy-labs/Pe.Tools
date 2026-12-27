@@ -8,7 +8,11 @@ import { Context, Deferred, Effect, Exit, Fiber, Layer, Scope } from "effect";
 import { HttpRouter } from "effect/http";
 import { expect, test } from "vite-plus/test";
 import type { Caller } from "@pe/host-contracts/agent";
-import { BridgeWireCodes, BridgeWireRoutes } from "@pe/host-contracts/pe-revit-contract";
+import {
+  ERROR_CODES,
+  type OpEnvelope,
+  type OpRequestEnvelope,
+} from "@pe/host-contracts/pe-revit-contract";
 import {
   ActionJournal,
   AuthorityDb,
@@ -25,7 +29,9 @@ import { desktopHostLayer, localPortsLayer } from "../src/compose.ts";
 import { blobUploadRoute } from "../src/call-route.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { desktopAuthorityDbLayer } from "../src/local/authority-db.ts";
-import type { SdkBridgeSession } from "../src/local/revit-discovery.ts";
+import { RevitOperatorClient, type RevitOperatorService } from "../src/local/revit-transport.ts";
+import { openRevit } from "../../../tests/isolated-home/fake-sdk.ts";
+import { makeOpEnvelope } from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { effectTest, settle, settleSync } from "./effect-test.ts";
 
 const human: Caller = { kind: "human", via: "local" };
@@ -166,92 +172,48 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
         );
 
         const cancels: string[] = [];
-        const token = `tok-${randomUUID()}`;
-        const sseStreams = new Set<ServerResponse>();
-        const tokenHeader = BridgeWireRoutes.TokenHeader.toLowerCase();
-        const server = createServer((req, res) => {
-          if (req.headers[tokenHeader] !== token) {
-            res.writeHead(401, { "content-type": "application/json" });
-            res.end(JSON.stringify({ verdict: "refused", code: BridgeWireCodes.Unauthorized }));
-            return;
-          }
-          const url = new URL(req.url ?? "/", "http://127.0.0.1");
-          if (req.method === "GET" && url.pathname === BridgeWireRoutes.Events) {
-            res.writeHead(200, {
-              "content-type": "text/event-stream",
-              "cache-control": "no-cache",
-              connection: "keep-alive",
-            });
-            sseStreams.add(res);
-            res.on("close", () => sseStreams.delete(res));
-            res.write(
-              `event: snapshot\nid: inc-stop-lock:0\ndata: ${JSON.stringify({
-                incarnationId: "inc-stop-lock",
-                seq: 0,
-                documents: [],
-                lineage: [],
-                modal: null,
-              })}\n\n`,
-            );
-            return;
-          }
-          const chunks: Buffer[] = [];
-          req.on("data", (c: Buffer) => chunks.push(c));
-          req.on("end", () => {
-            const raw = Buffer.concat(chunks).toString("utf8");
-            if (req.method === "POST" && url.pathname === BridgeWireRoutes.OpRun) {
-              const parsed = JSON.parse(raw) as { requestId: string; key: string };
-              settleSync(Deferred.succeed(entered, parsed.requestId));
-              void settle(Deferred.await(released)).then(() => {
-                if (!res.writableEnded) {
-                  res.writeHead(200, { "content-type": "application/json" });
-                  res.end(
-                    JSON.stringify({
-                      requestId: parsed.requestId,
-                      key: parsed.key,
-                      verdict: "cancelled",
-                    }),
-                  );
-                }
-              });
-              return;
-            }
-            const cancelMatch = /^\/op\/([^/]+)\/cancel$/.exec(url.pathname);
-            if (req.method === "POST" && cancelMatch) {
-              const id = decodeURIComponent(cancelMatch[1]!);
-              cancels.push(id);
-              settleSync(Deferred.succeed(released, undefined));
-              res.writeHead(200, { "content-type": "application/json" });
-              res.end(JSON.stringify({ requestId: id, verdict: "cancelled" }));
-              return;
-            }
-            res.writeHead(404, { "content-type": "application/json" });
-            res.end(JSON.stringify({ verdict: "refused", code: BridgeWireCodes.UnknownRequest }));
-          });
+        const sessionId = `bridge-stop-lock-${randomUUID()}`;
+        const nowIso = new Date().toISOString();
+        const obs = openRevit({ id: sessionId, pid: process.pid, processStartUtc: nowIso }, [], {
+          pipeName: `pipe-${sessionId}`,
+          sourceRoot: config.sourceRoot,
+          lane: config.lane,
         });
-
-        yield* Effect.promise(() => new Promise<void>((r) => server.listen(0, "127.0.0.1", r)));
-        yield* Effect.addFinalizer(() =>
-          Effect.promise(async () => {
-            for (const s of sseStreams) s.end();
-            server.closeAllConnections();
-            await new Promise<void>((r) => server.close(() => r()));
-          }),
-        );
-        const { port } = server.address() as AddressInfo;
-        const now = Date.now();
-        const endpoint: SdkBridgeSession = {
-          sessionId: `bridge-stop-lock-${randomUUID()}`,
-          sdkSessionId: `sdk-${randomUUID()}`,
-          processId: process.pid,
-          processStartUtc: new Date(now).toISOString(),
-          processStartUtcUnixMs: now,
-          year: 2026,
-          instanceId: `inst-${randomUUID()}`,
-          buildStamp: "test-stamp",
-          port,
-          token,
-        };
+        const operator = {
+          listSessions: async () => [obs],
+          listDocs: async () => [],
+          watchEvents: async () => {
+            await new Promise<void>(() => {});
+          },
+          invokeOp: async (_pipe: string, req: OpRequestEnvelope): Promise<OpEnvelope> => {
+            settleSync(Deferred.succeed(entered, req.requestId));
+            await settle(Deferred.await(released));
+            return makeOpEnvelope({
+              requestId: req.requestId,
+              opName: req.opName,
+              verdict: "cancelled",
+              effectKnowledge: "unchanged",
+            });
+          },
+          getOp: async (_pipe: string, requestId: string): Promise<OpEnvelope> =>
+            makeOpEnvelope({
+              requestId,
+              opName: "op.unknown",
+              verdict: "rejected",
+              error: { code: ERROR_CODES.OP_NOT_FOUND, message: "Unknown", retryable: false },
+            }),
+          cancelOp: async (_pipe: string, requestId: string) => {
+            cancels.push(requestId);
+            settleSync(Deferred.succeed(released, undefined));
+            return {
+              requestId,
+              productId: "Pe.Tools",
+              cancelRequested: true,
+              alreadySettled: false,
+            };
+          },
+        } as unknown as RevitOperatorService;
+        const endpoint = { sessionId };
 
         const gatedAuthorityLayer = Layer.effect(
           AuthorityDb,
@@ -276,14 +238,8 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
           authorityDb: { path: dbFile, walCheckpointInterval: null },
           cacheDb: { path: join(root, "cache.db") },
           blobs: { rootDir: join(root, "blobs") },
-          revitTransport: {
-            discover: Effect.succeed({
-              sessions: [endpoint],
-              unreadable: new Set<string>(),
-              complete: true,
-            }),
-            pollInterval: "50 millis",
-          },
+          revitOperatorLayer: Layer.succeed(RevitOperatorClient, operator),
+          revitTransport: { pollInterval: "50 millis" },
         });
         const ports = Layer.merge(basePorts, gatedAuthorityLayer);
         const coreLayer = hostCoreLayer().pipe(Layer.provideMerge(ports));

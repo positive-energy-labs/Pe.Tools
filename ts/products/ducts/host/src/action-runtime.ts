@@ -13,7 +13,7 @@ import {
   type WorkPath,
 } from "@pe/host-contracts/agent";
 import { ductsDesign, ownerBlobReplacementSchema } from "@pe/ducts-contract/duct-systems/ducts";
-import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import {
   defineCommand,
   HomeRead,

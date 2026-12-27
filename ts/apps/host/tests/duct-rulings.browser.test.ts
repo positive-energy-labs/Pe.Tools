@@ -3,7 +3,7 @@ import { gestures, openBrowser } from "@pe/browser";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { routeAddress, subjectCode } from "@pe/host-contracts/agent";
 import { reveal } from "@pe/host-contracts/credential-read";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { sha256Hex } from "@pe/host-core";
 import { randomUUID } from "node:crypto";
@@ -35,7 +35,6 @@ const network = {
       elementId: 6,
       connector: 1,
       note: "end 1 is open",
-      groupId: "g1",
     },
   ],
 };

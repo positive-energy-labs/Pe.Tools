@@ -19,22 +19,19 @@ export {
 } from "./revit-fleet.ts";
 export { documentFreshnessVersion, revitReadLayer, sessionFreshnessVersion } from "./revit-read.ts";
 export {
+  PE_TOOLS_PRODUCT_ID,
   SDK_OP_BODY_LIMIT,
-  classifyWireReply,
+  buildExpectedFence,
+  buildOpRequestEnvelope,
+  classifyOpEnvelope,
   decodeDocumentActTarget,
-  decodeOpFrame,
-  decodeSseFrame,
-  opWireFrameSchema,
+  decodeLineagePayload,
+  encodeOpEnvelopeBytes,
+  isUnknownRequestEnvelope,
   projectBindingSchema,
-  sdkEventsPath,
-  sdkOpCancelPath,
-  sdkOpPath,
-  sseInventoryFrameSchema,
+  trackedDocumentToFleet,
   utf8ByteLength,
   type ClassifiedWireReply,
-  type OpWireFrame,
-  type SseDocumentRow,
-  type SseInventoryFrame,
 } from "./wire.ts";
 
 export const fleetLayer = revitReadLayer.pipe(Layer.provideMerge(revitFleetLayer));

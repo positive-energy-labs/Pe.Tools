@@ -14,12 +14,23 @@ import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vite-plus/test";
-import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
+import {
+  ERROR_CODES,
+  SSE_EVENT_TYPES,
+  type JsonValue,
+  type SseEventEnvelope,
+} from "@pe/host-contracts/pe-revit-contract";
+import {
+  createInMemoryTestLayer,
+  makeOpEnvelope,
+  makeSseEvent,
+  makeTrackedDoc,
+} from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { projectReader } from "../src/fleet-helpers.ts";
 import { effectTest } from "./effect-test.ts";
 
 const KEY = documentKeySchema.parse("cloud:model-aaaaaaaa-1111-1111-1111-111111111111");
-const FENCE = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 0 };
+const FENCE = { incarnationId: "inc-1", openId: "1", keyEpoch: 0 };
 const ACT = { key: KEY, fence: FENCE };
 const SESSION: RevitSessionRef = {
   sessionId: "bridge",
@@ -31,24 +42,23 @@ const SESSION: RevitSessionRef = {
 };
 const elements = { elements: [], total: 0, unknown: 0 };
 
-const frame = (seq: number, changeRevision: number, extra: Record<string, unknown> = {}) =>
-  JSON.stringify({
-    incarnationId: FENCE.incarnationId,
+const frame = (
+  seq: number,
+  changeRevision: number,
+  extra: { readonly event?: string; readonly row?: { readonly isActive?: boolean } } = {},
+): SseEventEnvelope =>
+  makeSseEvent(
     seq,
-    documents: [
-      {
-        openId: FENCE.openId,
-        key: KEY,
-        source: KEY,
-        fence: FENCE,
-        title: "a.rvt",
-        isActive: true,
-        changeRevision,
-        ...((extra.row as object | undefined) ?? {}),
-      },
-    ],
-    ...(extra.event ? { event: extra.event } : {}),
-  });
+    extra.event === "DocumentChanged" ? SSE_EVENT_TYPES.docChanged : SSE_EVENT_TYPES.docOpened,
+    makeTrackedDoc({
+      key: KEY,
+      openIncarnationId: FENCE.incarnationId,
+      openSequence: Number(FENCE.openId),
+      revisionSequence: changeRevision,
+      title: "a.rvt",
+      isActive: extra.row?.isActive ?? true,
+    }) as never,
+  );
 
 const boot = Effect.gen(function* () {
   const mem = createInMemoryTestLayer();
@@ -68,64 +78,72 @@ const boot = Effect.gen(function* () {
   });
   const transport = RevitTransport.of({
     ...base,
-    exchange: (sid, req) =>
+    invokeOp: (sid, req) =>
       Effect.gen(function* () {
-        if (req.method !== "POST" || req.path !== "/op/run") return yield* base.exchange(sid, req);
-        const sent = JSON.parse(req.body!) as {
-          requestId: string;
-          key: string;
-          target?: { changeRevision?: number; source?: string };
-        };
-        const reply = (status: number, body: object) => ({
-          status,
-          body: new TextEncoder().encode(
-            JSON.stringify({ requestId: sent.requestId, key: sent.key, ...body }),
-          ),
-        });
-        const hold = revit.holds.get(sent.key);
+        const meta = (req.metadata ?? {}) as { changeRevision?: number; source?: string };
+        const hold = revit.holds.get(req.opName);
         if (hold) {
-          revit.holds.delete(sent.key);
+          revit.holds.delete(req.opName);
           yield* Deferred.succeed(hold.started, undefined);
           yield* Deferred.await(hold.gate);
         }
-        const reviewed = sent.target?.changeRevision;
-        if (
-          reviewed !== undefined &&
-          (reviewed !== revit.revision || (sent.target?.source ?? KEY) !== KEY)
-        )
-          return reply(409, {
-            verdict: "refused",
-            code: "stale-fence",
-            detail: "stale-fence: The reviewed document changed. Read and plan again.",
+        const reviewed = meta.changeRevision;
+        if (reviewed !== undefined && (reviewed !== revit.revision || (meta.source ?? KEY) !== KEY))
+          return makeOpEnvelope({
+            requestId: req.requestId,
+            opName: req.opName,
+            verdict: "rejected",
+            effectKnowledge: "unchanged",
+            error: {
+              code: ERROR_CODES.DOC_FENCE_MISMATCH,
+              message: "stale-fence: The reviewed document changed. Read and plan again.",
+              retryable: false,
+            },
           });
-        if (sent.key === "rooms.snapshot") {
+        if (req.opName === "rooms.snapshot") {
           revit.reads += 1;
-          return reply(200, { verdict: "ok", result: { revision: revit.revision }, ranOn: ACT });
+          return makeOpEnvelope({
+            requestId: req.requestId,
+            opName: req.opName,
+            verdict: "committed",
+            effectKnowledge: "confirmed",
+            result: { revision: revit.revision },
+            metadata: { ranOn: ACT as unknown as JsonValue },
+          });
         }
         const before = basis();
         revit.revision += 1;
         revit.writes += 1;
         const after = basis();
-        return reply(200, {
-          verdict: "ok",
+        return makeOpEnvelope({
+          requestId: req.requestId,
+          opName: req.opName,
+          verdict: "committed",
+          effectKnowledge: "confirmed",
           result: {},
-          ranOn: ACT,
-          touched: {
-            kind: "wrote",
-            record: {
-              added: elements,
-              modified: elements,
-              deleted: elements,
-              transactions: ["Draw room"],
-              summary: "Drew a room.",
-              gap: false,
-              before: stamp(before),
-              after: stamp(after),
-              failures: [],
-              overlapped: false,
-            },
+          metadata: {
+            ranOn: ACT as unknown as JsonValue,
+            touched: {
+              kind: "wrote",
+              record: {
+                added: elements,
+                modified: elements,
+                deleted: elements,
+                transactions: ["Draw room"],
+                summary: "Drew a room.",
+                gap: false,
+                before: stamp(before),
+                after: stamp(after),
+                failures: [],
+                overlapped: false,
+              },
+            } as unknown as JsonValue,
+            nativeEvidence: {
+              documentKey: KEY,
+              revision: after.revision,
+              after,
+            } as unknown as JsonValue,
           },
-          nativeEvidence: { documentKey: KEY, revision: after.revision, after },
         });
       }),
   });
@@ -154,10 +172,10 @@ const boot = Effect.gen(function* () {
   });
   yield* mem.controls.revit.addSession(SESSION);
   yield* until(() => events.some((e) => e.type === "roster" && e.roster.sessions.length === 1));
-  const push = (text: string) =>
+  const push = (evt: SseEventEnvelope) =>
     Effect.gen(function* () {
       lastRoster = events.length;
-      yield* mem.controls.revit.pushEvent(SESSION.sessionId, text);
+      yield* mem.controls.revit.pushEvent(SESSION.sessionId, evt);
       yield* rosterSettles;
     });
   yield* push(frame(0, 1, { event: "snapshot" }));
@@ -311,8 +329,8 @@ describe("A finished write moves the open document before its stream frame arriv
       yield* write("first", yield* mark);
       const after = yield* snapshot();
       expect({ before, after }).toEqual({
-        before: { body: { revision: 1 }, version: "doc:inc-1:open-1:0:1" },
-        after: { body: { revision: 2 }, version: "doc:inc-1:open-1:0:2" },
+        before: { body: { revision: 1 }, version: "doc:inc-1:1:0:1" },
+        after: { body: { revision: 2 }, version: "doc:inc-1:1:0:2" },
       });
     }),
   );
@@ -366,8 +384,8 @@ describe("A finished write moves the open document before its stream frame arriv
           nativeReads: revit.reads,
         }).toEqual({
           storedIsCurrent: false,
-          inFlight: "doc:inc-1:open-1:0:1",
-          late: { body: { revision: 2 }, version: "doc:inc-1:open-1:0:2" },
+          inFlight: "doc:inc-1:1:0:1",
+          late: { body: { revision: 2 }, version: "doc:inc-1:1:0:2" },
           nativeReads: 3,
         });
       }),

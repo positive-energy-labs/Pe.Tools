@@ -45,11 +45,13 @@ import {
   type RevitSessionRef,
   type RunLifecycle,
 } from "../src/index.ts";
+import { SSE_EVENT_TYPES, type SseEventEnvelope } from "@pe/revit-client/protocol";
+import { PE_TOOLS_PRODUCT_ID } from "../src/fleet/wire.ts";
 import { effectTest } from "./effect-test.ts";
 import {
   cacheDbSchema,
   createInMemoryTestLayer,
-  decodeWireJson,
+  makeSseEvent,
   peDbSchema,
 } from "./in-memory-layer.ts";
 
@@ -400,47 +402,52 @@ describe("Gate 3: two-instance portability harness", () => {
         const opId = "op-concurrent-1";
         const hold = yield* a.controls.revit.holdOp(opId);
         const runFiber = yield* revitA
-          .exchange("sess-a", {
-            method: "POST",
-            path: "/op/run",
-            body: JSON.stringify({ requestId: opId, key: "duct.size", body: {} }),
+          .invokeOp("sess-a", {
+            requestId: opId,
+            opName: "duct.size",
+            input: {},
+            expectedFence: null,
+            expectedProductId: PE_TOOLS_PRODUCT_ID,
           })
           .pipe(Effect.forkChild);
 
         yield* Deferred.await(hold.started);
 
-        const cancelReply = yield* revitA.exchange("sess-a", {
-          method: "POST",
-          path: `/op/${opId}/cancel`,
-        });
-        expect(cancelReply.status).toBe(200);
-        expect(decodeWireJson<{ verdict: string }>(cancelReply.body).verdict).toBe("cancelled");
+        const cancelReply = yield* revitA.cancelOp("sess-a", opId);
+        expect(cancelReply.cancelRequested).toBe(true);
+        expect(cancelReply.currentEnvelope?.verdict).toBe("cancelled");
 
         yield* hold.release();
         const runReply = yield* Fiber.join(runFiber);
-        expect(decodeWireJson<{ verdict: string }>(runReply.body).verdict).toBe("cancelled");
+        expect(runReply.verdict).toBe("cancelled");
 
         const dedupeId = "op-dedupe-1";
-        const first = yield* revitA.exchange("sess-a", {
-          method: "POST",
-          path: "/op/run",
-          body: JSON.stringify({ requestId: dedupeId, key: "room.read", body: {} }),
+        const first = yield* revitA.invokeOp("sess-a", {
+          requestId: dedupeId,
+          opName: "room.read",
+          input: {},
+          expectedFence: null,
+          expectedProductId: PE_TOOLS_PRODUCT_ID,
         });
-        const second = yield* revitA.exchange("sess-a", {
-          method: "POST",
-          path: "/op/run",
-          body: JSON.stringify({ requestId: dedupeId, key: "room.read", body: {} }),
+        const second = yield* revitA.invokeOp("sess-a", {
+          requestId: dedupeId,
+          opName: "room.read",
+          input: {},
+          expectedFence: null,
+          expectedProductId: PE_TOOLS_PRODUCT_ID,
         });
-        expect(decodeWireJson(first.body)).toEqual(decodeWireJson(second.body));
+        expect(first).toEqual(second);
         expect(a.controls.revit.executionCount("sess-a", dedupeId)).toBe(1);
 
         const recoveryId = "op-recover-1";
         a.controls.revit.failNextExchange("sess-a", "uncertain", { admitBeforeFail: true });
         const lost = yield* Effect.result(
-          revitA.exchange("sess-a", {
-            method: "POST",
-            path: "/op/run",
-            body: JSON.stringify({ requestId: recoveryId, key: "sheet.create", body: {} }),
+          revitA.invokeOp("sess-a", {
+            requestId: recoveryId,
+            opName: "sheet.create",
+            input: {},
+            expectedFence: null,
+            expectedProductId: PE_TOOLS_PRODUCT_ID,
           }),
         );
         expect(lost._tag).toBe("Failure");
@@ -448,27 +455,22 @@ describe("Gate 3: two-instance portability harness", () => {
           expect(lost.failure._tag).toBe("TransportLost");
           expect(lost.failure.sent).toBe("uncertain");
         }
-        const recovered = yield* revitA.exchange("sess-a", {
-          method: "GET",
-          path: `/op/${recoveryId}`,
-        });
-        expect(recovered.status).toBe(200);
-        expect(
-          decodeWireJson<{ verdict: string; result: { recovered: boolean } }>(recovered.body),
-        ).toMatchObject({ verdict: "ok", result: { recovered: true } });
+        const recovered = yield* revitA.getOp("sess-a", recoveryId);
+        expect(recovered).toMatchObject({ verdict: "committed", result: { recovered: true } });
 
-        const eventsA = yield* Queue.unbounded<string>();
-        const eventsB = yield* Queue.unbounded<string>();
-        const streamFiberA = yield* Stream.runForEach(revitA.events("sess-a", "/events"), (ev) =>
+        const eventsA = yield* Queue.unbounded<SseEventEnvelope>();
+        const eventsB = yield* Queue.unbounded<SseEventEnvelope>();
+        const streamFiberA = yield* Stream.runForEach(revitA.events("sess-a"), (ev) =>
           Queue.offer(eventsA, ev),
         ).pipe(Effect.exit, Effect.forkScoped);
-        yield* Stream.runForEach(revitB.events("sess-b", "/events"), (ev) =>
-          Queue.offer(eventsB, ev),
-        ).pipe(Effect.forkScoped);
+        yield* Stream.runForEach(revitB.events("sess-b"), (ev) => Queue.offer(eventsB, ev)).pipe(
+          Effect.forkScoped,
+        );
         yield* Effect.yieldNow;
 
-        yield* a.controls.revit.pushEvent("sess-a", JSON.stringify({ seq: 1, event: "snapshot" }));
-        expect(yield* Queue.take(eventsA)).toBe('{"seq":1,"event":"snapshot"}');
+        const ev1 = makeSseEvent(1, SSE_EVENT_TYPES.docOpened, { seq: 1 });
+        yield* a.controls.revit.pushEvent("sess-a", ev1);
+        expect(yield* Queue.take(eventsA)).toEqual(ev1);
         yield* Effect.yieldNow;
         expect(yield* Queue.size(eventsB)).toBe(0);
 

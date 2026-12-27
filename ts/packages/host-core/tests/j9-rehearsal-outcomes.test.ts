@@ -23,9 +23,12 @@ import { NO_INPUTS, OBSERVED } from "../src/selection/schema.ts";
 import { FeedDeps, RevitFleet } from "../src/services.ts";
 import { SpaceObservations } from "../src/space/index.ts";
 import { effectTest } from "./effect-test.ts";
+import { SSE_EVENT_TYPES } from "@pe/revit-client/protocol";
 import {
   createInMemoryTestLayer,
   makeDurableStorage,
+  makeSseEvent,
+  makeTrackedDoc,
   type DurableStorage,
 } from "./in-memory-layer.ts";
 import { rehearsalOutcome } from "./j9-fixtures.ts";
@@ -79,25 +82,20 @@ const makeStaging = () => {
 };
 
 const SESSION = "sess-j9";
-const docFrame = JSON.stringify({
-  incarnationId: BASIS.fence.incarnationId,
-  seq: 1,
-  documents: [
-    {
-      openId: BASIS.fence.openId,
-      key: KEY,
-      source: KEY,
-      fence: BASIS.fence,
-      title: "J9.rvt",
-      path: "/models/J9.rvt",
-      isActive: true,
-      isFamilyDocument: false,
-      changeRevision: BASIS.revision,
-      projectHome: null,
-      hosts: [],
-    },
-  ],
-});
+const docFrame = makeSseEvent(
+  1,
+  SSE_EVENT_TYPES.docOpened,
+  makeTrackedDoc({
+    key: KEY,
+    openIncarnationId: BASIS.fence.incarnationId,
+    openSequence: Number(BASIS.fence.openId) || 1,
+    revisionSequence: BASIS.revision,
+    title: "J9.rvt",
+    path: "/models/J9.rvt",
+    isActive: true,
+    isFamily: false,
+  }) as never,
+);
 
 const boot = (durable: DurableStorage, staging: ReturnType<typeof makeStaging>) =>
   Effect.gen(function* () {

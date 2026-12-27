@@ -19,7 +19,6 @@ import {
   read,
   sha256Hex,
   stateKind,
-  StateRejected,
   StateUnavailable,
   storedFiles,
   updateState,
@@ -117,10 +116,10 @@ test("torn state follows its declared discard, keep or fence policy and logs res
   const keep = stateKind({ ...spec, onInvalid: "keep" }).in(tree);
   const fence = stateKind({ ...spec, onInvalid: "fence" }).in(tree);
   expect(() => updateState(keep, () => ({ n: 1 }))).toThrow(StateUnavailable);
-  expect(() => updateState(fence, () => ({ n: 1 }))).toThrow(StateRejected);
+  expect(() => updateState(fence, () => ({ n: 1 }))).toThrow(StateUnavailable);
   expect(readFileSync(file.path, "utf8")).toBe("{");
   storedFiles.updateFence(fence, (current) => {
-    expect(current).toMatchObject({ kind: "unavailable", error: expect.any(StateRejected) });
+    expect(current).toMatchObject({ kind: "unavailable", error: expect.any(StateUnavailable) });
     return { n: 3 };
   });
   expect(read(fence)).toMatchObject({ kind: "ok", value: { n: 3 } });

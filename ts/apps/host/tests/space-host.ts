@@ -13,11 +13,13 @@ import {
   HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 import {
+  claimServiceHost,
+  productRoot,
+  stateTree,
   type ServiceHostHandle,
-  serviceCredentials,
-} from "@pe/host-contracts/node/service-credentials";
-import { productRoot, stateTree } from "@pe/host-contracts/node/service-identity";
-import { RevitFleet, RevitTransport, type RevitSessionRef, type WireRequest } from "@pe/host-core";
+} from "@pe/host-contracts/node/service-identity";
+import { SSE_EVENT_TYPES, type SseEventEnvelope } from "@pe/host-contracts/pe-revit-contract";
+import { RevitFleet, RevitTransport, type RevitSessionRef } from "@pe/host-core";
 import { closeSharedPeDb, sharedPeDb } from "@pe/host-internal/sqlite";
 import { Context, Deferred, Effect, Layer, Queue, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
@@ -42,6 +44,12 @@ import { mintContext } from "../src/page-identity.ts";
 import { logHttpResponse } from "../src/request-log.ts";
 import { captureLogs } from "./capture-logs.ts";
 import { settle } from "./settle.ts";
+import {
+  makeLegacyRevitTransport,
+  makeSseEvent,
+  makeTrackedDoc,
+  type TestWireRequest,
+} from "./test-revit-wire.ts";
 import { RUNNER_BINARY } from "./space-fixtures.ts";
 import { DOC, FENCE } from "./space-snapshot-fixtures.ts";
 
@@ -130,29 +138,24 @@ export async function bootSpaceHost(options: {
   const rehearsals: { via: unknown; target: unknown }[] = [];
   let linkReads = 0;
   const rosterState = options.roster ?? (() => ({ revision: 9, links: [] }));
-  const docFrame = (seq: number, fence = options.fence) => {
+  const parseOpenSeq = (openId: string) => {
+    const n = Number.parseInt(openId.replace(/^\D+/, ""), 10);
+    return Number.isSafeInteger(n) && n > 0 ? n : 1;
+  };
+  const makeDoc = (fence = options.fence) => {
     const { revision } = rosterState();
-    return JSON.stringify({
-      event: "snapshot",
-      incarnationId: fence.incarnationId,
-      seq,
-      documents: [
-        {
-          openId: fence.openId,
-          key: options.doc,
-          source: options.doc,
-          fence,
-          title: "Space.rvt",
-          path: options.docPath ?? "/models/Space.rvt",
-          isActive: true,
-          isFamilyDocument: false,
-          changeRevision: revision,
-          projectHome: null,
-          hosts: [],
-        },
-      ],
+    return makeTrackedDoc({
+      key: options.doc,
+      openIncarnationId: fence.incarnationId,
+      openSequence: parseOpenSeq(fence.openId),
+      revisionSequence: revision,
+      title: "Space.rvt",
+      path: options.docPath ?? "/models/Space.rvt",
+      isActive: true,
     });
   };
+  const docFrame = (seq: number, fence = options.fence): SseEventEnvelope =>
+    makeSseEvent(seq, SSE_EVENT_TYPES.docOpened, makeDoc(fence) as never);
   const status = () => {
     const { revision, links } = rosterState();
     if (links === null) return null;
@@ -194,14 +197,13 @@ export async function bootSpaceHost(options: {
       },
     };
   };
-  let rosterSeq = 0;
-  const sse = await settle(Queue.unbounded<string>());
-  await settle(Queue.offer(sse, docFrame(rosterSeq)));
+  let rosterSeq = 1;
+  const sse = await settle(Queue.unbounded<SseEventEnvelope>());
   const roster = await settle(
     Queue.unbounded<{ sessions: ReadonlyArray<RevitSessionRef>; complete: true }>(),
   );
   const sessions = options.sessions ? [sessionRef()] : [];
-  const copyEvents = await settle(Queue.unbounded<string>());
+  const copyEvents = await settle(Queue.unbounded<SseEventEnvelope>());
   if (options.copy) {
     const first = sessionRef();
     sessions.push({
@@ -210,10 +212,9 @@ export async function bootSpaceHost(options: {
       sdkSessionId: "sdk-copy",
       process: { ...first.process, id: first.process.id + 1, instanceId: "inst-copy" },
     });
-    await settle(Queue.offer(copyEvents, docFrame(0, options.copy.fence)));
   }
   await settle(Queue.offer(roster, { sessions, complete: true }));
-  const exchange = (_sessionId: string, request: WireRequest) => {
+  const exchange = (_sessionId: string, request: TestWireRequest) => {
     const body = request.body ? (JSON.parse(request.body) as Record<string, unknown>) : {};
     const key = String(body.key ?? "");
     const requestId = String(body.requestId ?? "");
@@ -238,6 +239,19 @@ export async function bootSpaceHost(options: {
               ),
             },
       );
+    }
+    if (key === "project.home.get") {
+      return Effect.succeed({
+        status: 200,
+        body: encoder.encode(
+          JSON.stringify({
+            requestId,
+            key,
+            verdict: "ok",
+            result: { state: "unbound", path: null, set: null, from: null, username: "test" },
+          }),
+        ),
+      });
     }
     exchanged.push(key || request.path);
     if (key === NATIVE_REHEARSAL) rehearsals.push({ via: body.via, target: body.target });
@@ -265,9 +279,13 @@ export async function bootSpaceHost(options: {
   };
   const transport = Layer.succeed(
     RevitTransport,
-    RevitTransport.of({
+    makeLegacyRevitTransport({
       roster: Stream.fromQueue(roster),
       events: (id) => Stream.fromQueue(id === SESSION ? sse : copyEvents),
+      listDocs: (id) =>
+        Effect.sync(() => [
+          makeDoc(id === SESSION ? options.fence : (options.copy?.fence ?? options.fence)),
+        ]),
       exchange,
     }),
   );
@@ -328,7 +346,7 @@ export async function bootSpaceHost(options: {
   await once(server, "listening");
   const address = server.address();
   port = address && typeof address !== "string" ? address.port : 0;
-  const claimed = await serviceCredentials.claimServiceHost(productRoot(base), {
+  const claimed = await claimServiceHost(productRoot(base), {
     name: config.serviceName,
     port,
     version: "0.0.0-test",
