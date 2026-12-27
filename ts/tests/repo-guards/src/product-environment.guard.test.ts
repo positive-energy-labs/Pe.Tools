@@ -8,6 +8,7 @@ const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const testScripts = new Set([
   "tools/release-sandbox/Check.ps1",
   "tools/release-sandbox/Lifecycle.ps1",
+  "tools/release-sandbox/LoadReport.ps1",
   "ts/apps/host/scripts/time-cold-start.ts",
 ]);
 const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], {
@@ -115,17 +116,7 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
         "The installed-lane crossing kit names the MSI/SDK install root it just installed; never a checkout.",
     },
   ],
-  "tools/diagnostics/Export-PeDiagnostics.ps1": [
-    {
-      line: "$local = $env:LOCALAPPDATA",
-      reason: "Reads the installed logs and service claim for the support archive.",
-    },
-    {
-      line: "$roaming = $env:APPDATA",
-      reason: "Lists Revit's per-user add-in manifests for the support archive.",
-    },
-  ],
-  "dotnet/Pe.App/AppCore.cs": [
+  "dotnet/Pe.App/PeToolsProduct.cs": [
     {
       line: 'File.WriteAllText(Path.Combine(Path.GetTempPath(), "Pe.Tools-startup-fault.txt"),',
       reason:
