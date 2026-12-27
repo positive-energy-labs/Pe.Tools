@@ -675,7 +675,7 @@ def main() -> int:
         assert user_session is not None, f"User-owned Revit PID {user_proc.pid} did not auto-activate!"
         assert_no_nonce(user_session, "user-owned session list")
         user_launch_id = user_session["launchId"]
-        assert user_session.get("custody") == "user_owned", f"Expected custody=user_owned, got {user_session}"
+        assert user_session.get("custody") == "user-owned", f"Expected custody=user-owned, got {user_session}"
         refused_stop, refused_proc = pe_revit(
             "session", "stop", "--launch", user_launch_id, "--json",
             check=False,
