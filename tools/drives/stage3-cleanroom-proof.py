@@ -542,7 +542,7 @@ def main() -> int:
         rr1 = hr1.get("reloadResult") or {}
         print(f"[proof 2] g1->g2 hr result: {json.dumps(hr1)}", flush=True)
         proof2_failed_msg = None
-        if not rr1.get("oldAlcCollected"):
+        if not rr1.get("oldAlcCollected") and os.environ.get("PE_STAGE3_DIAG_CONTINUE") != "1":
             dump_alc_gcroots(r26_pid, tmp_root)
         if os.environ.get("PE_STAGE3_DIAG_CONTINUE") == "1" and not (hr1.get("applied") is True and rr1.get("oldAlcCollected") is True):
             proof2_failed_msg = f"g1->g2 reload remained pinned: {rr1.get('diagnostic')}"
@@ -636,7 +636,7 @@ def main() -> int:
             "' Build: 2026\r\nDim Jrn\r\nSet Jrn = CrsJournalScript\r\n",
             encoding="utf-8",
         )
-        sdk_addin = (install_addin_dir / "Pe.App.addin").read_text(encoding="utf-8")
+        sdk_addin = next(install_addin_dir.glob("*.addin")).read_text(encoding="utf-8")
         addin_xml = sdk_addin.replace(
             "<Assembly>Pe.App.dll</Assembly>",
             f"<Assembly>{install_addin_dir / 'Pe.App.dll'}</Assembly>",
