@@ -308,7 +308,9 @@ export function createInstalledUpdateReader(options: {
         ...(state.currentVersion ? { currentVersion: state.currentVersion } : {}),
         ...(offered.targetSemVer ? { targetVersion: offered.targetSemVer } : {}),
         launchTargetExecutable,
-        verifySuccessorHealth: false,
+        waitForPid: process.pid,
+        detach: true,
+        verifySuccessorHealth: true,
       });
       applying = false;
       const nextPhase: UpdateProgressPhase = outcome.ok ? "succeeded" : "failed";

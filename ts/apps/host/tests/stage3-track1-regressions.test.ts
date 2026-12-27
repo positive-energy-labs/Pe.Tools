@@ -486,6 +486,71 @@ describe("Stage 3.1 Track 1 regressions (Astra #1-#10 + Neon custody)", () => {
     expect(openedInputs[0]?.path).toBeUndefined();
   });
 
+  test("Stage 3.1b: recent:<title> prefers CloudDocEntry.title even when localPath is a GUID .rvt", async () => {
+    const sessionRow = openRevit(REVIT, [], {
+      pipeName: "pipe-cloud-guid",
+      shape: "userWithAddins",
+    });
+    const openedInputs: DocsOpenInput[] = [];
+    const pipe = {
+      listDocs: async () => ({ documents: [] }),
+      ping: async () => ({
+        ok: true,
+        agentId: "a",
+        productId: PE_TOOLS_PRODUCT_ID,
+        apiThreadLatencyMs: 1,
+        timestampUtc: REVIT.processStartUtc,
+      }),
+      watchEvents: async function* (opts?: { signal?: AbortSignal }) {
+        await new Promise<void>((r) =>
+          opts?.signal?.addEventListener("abort", () => r(), { once: true }),
+        );
+      },
+      listCloudRecent: async () => ({
+        entries: [
+          {
+            revitMajorYear: 2026,
+            region: "US",
+            projectGuid: PROJECT_GUID,
+            modelGuid: MODEL_GUID,
+            localPath: `C:\\Cache\\CollaborationCache\\${MODEL_GUID}.rvt`,
+            title: "Hospital MEP",
+          },
+        ],
+      }),
+      openDocument: async (input: DocsOpenInput) => {
+        openedInputs.push(input);
+        return openModel({
+          title: "Hospital MEP",
+          isCloud: true,
+          cloudRegion: "US",
+          cloudProjectGuid: PROJECT_GUID,
+          cloudModelGuid: MODEL_GUID,
+        });
+      },
+    };
+    const operator = {
+      listSessions: async () => [sessionRow],
+      forPipe: () => pipe,
+    } as unknown as RevitOperatorService;
+    const host = await bootOperatorHost(operator);
+    const receipt = await host.run("instances.open", {
+      source: "recent:Hospital MEP",
+      into: { session: { id: REVIT.id } },
+      copy: false,
+      unsynced: "keep",
+    });
+    expect(receipt.state).toBe("succeeded");
+    expect(openedInputs).toHaveLength(1);
+    expect(openedInputs[0]).toMatchObject({
+      cloudRegion: "US",
+      cloudProjectGuid: PROJECT_GUID,
+      cloudModelGuid: MODEL_GUID,
+      unsyncedPolicy: "keep",
+    });
+    expect(openedInputs[0]?.path).toBeUndefined();
+  });
+
   test("Astra #10: failed or interrupted session.stop never records success unless confirmedDead or verified dead", async () => {
     let verifyAlive = true;
     const operator = {

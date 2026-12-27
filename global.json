@@ -5,6 +5,6 @@
     "allowPrerelease": true
   },
   "msbuild-sdks": {
-    "Pe.Revit.Sdk": "2.0.0-cleanroom.22"
+    "Pe.Revit.Sdk": "2.0.0-cleanroom.23"
   }
 }

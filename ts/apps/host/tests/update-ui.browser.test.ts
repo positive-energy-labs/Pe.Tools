@@ -190,7 +190,9 @@ test("Settings blocks unsafe updates, toggles automatic updates, and applies via
       expect(req.manifestPath).toBe(join(isolatedDir, "releases.json"));
       expect(req.signaturePath).toBe(join(isolatedDir, "releases.json.p7s"));
       expect(req.policyPath).toBe(join(isolatedDir, "release-publisher-policy.json"));
-      expect(req.verifySuccessorHealth).toBe(false);
+      expect(req.waitForPid).toBe(process.pid);
+      expect(req.detach).toBe(true);
+      expect(req.verifySuccessorHealth).toBe(true);
       applyStarted = true;
       await applyGate.promise;
       return {

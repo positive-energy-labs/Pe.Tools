@@ -739,10 +739,13 @@ const planLaunch = Effect.fn("Instances.planLaunch")(function* (
                   .listCloudRecent({ signal }),
               "open.recent",
             )).entries.map((entry) => {
+              const explicitTitle = entry.title?.trim();
               const normalizedLocal = entry.localPath ? entry.localPath.replace(/\\/g, "/") : "";
-              const title = normalizedLocal
-                ? basename(normalizedLocal, extname(normalizedLocal))
-                : entry.modelGuid;
+              const title =
+                explicitTitle ||
+                (normalizedLocal
+                  ? basename(normalizedLocal, extname(normalizedLocal))
+                  : entry.modelGuid);
               const region = entry.region ?? "US";
               return {
                 title,

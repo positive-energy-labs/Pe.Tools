@@ -100,7 +100,9 @@ test("createInstalledUpdateReader refreshes from signed releases.json + .p7s + p
       expect(req.manifestPath).toBe(join(dir, "releases.json"));
       expect(req.signaturePath).toBe(join(dir, "releases.json.p7s"));
       expect(req.policyPath).toBe(join(dir, "release-publisher-policy.json"));
-      expect(req.verifySuccessorHealth).toBe(false);
+      expect(req.waitForPid).toBe(process.pid);
+      expect(req.detach).toBe(true);
+      expect(req.verifySuccessorHealth).toBe(true);
       expect(req.launchTargetExecutable).toBe(join(dir, productInstallLayout["VersionedApp:host"]));
       status = {
         stateRoot: dir,
