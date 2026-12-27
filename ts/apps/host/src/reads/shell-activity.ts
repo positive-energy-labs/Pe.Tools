@@ -11,7 +11,6 @@ import { createHash } from "node:crypto";
 import type { z } from "zod";
 import { activityEvicted, readActivity, type ActivityHistory } from "../activity.ts";
 import { readBluebeamSessions } from "../bluebeam-sessions.ts";
-import { readBrowserTabs, shownBrowserTabs } from "../browser-tabs.ts";
 import { readObserved } from "../observed.ts";
 import type { HostFactEntry, HostFacts } from "../host-facts.ts";
 import { datedSyncs } from "../sync-store.ts";
@@ -213,16 +212,6 @@ function project(
   }
   const bluebeam = readBluebeamSessions(bluebeamRoot, fromMs, until);
   rows.push(...bluebeam.rows);
-  rows.push(
-    ...shownBrowserTabs(
-      readBrowserTabs(db, fromMs, until, asOfMs),
-      rows.flatMap((row) =>
-        row.source === "tray" && row.event.kind === "foreground"
-          ? [{ at: row.at, through: row.through, title: row.event.title }]
-          : [],
-      ),
-    ),
-  );
   const observed = readObserved(db, fromMs, until, asOfMs);
   rows.push(...observed.rows, ...pea.rows);
   const totals = partition(rows, { fromMs, toMs: Math.max(fromMs, asOfMs) });

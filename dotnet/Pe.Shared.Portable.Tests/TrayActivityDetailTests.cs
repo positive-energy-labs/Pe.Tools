@@ -23,6 +23,8 @@ public class TrayActivityDetailTests {
     [Test]
     public void TextIsTrimmedCappedAndNeverEmpty() {
         Assert.That(ActivityDetailRules.Clean(DetailKind.Text, "  7 of 18 "), Is.EqualTo("7 of 18"));
+        Assert.That(ActivityDetailRules.Clean(DetailKind.Text, "Page Number Page 2 of 5", "Page Number "), Is.EqualTo("Page 2 of 5"));
+        Assert.That(ActivityDetailRules.Clean(DetailKind.Text, "Page Number   ", "Page Number "), Is.Null);
         Assert.That(ActivityDetailRules.Clean(DetailKind.Text, "   "), Is.Null);
         Assert.That(ActivityDetailRules.Clean(DetailKind.Text, new string('x', 600))!.Length,
             Is.EqualTo(ActivityDetailRules.MaxValue));
@@ -35,12 +37,15 @@ public class TrayActivityDetailTests {
         Assert.That(ActivityDetailRules.Table, Is.Not.Empty);
         foreach (var row in ActivityDetailRules.Table) {
             Assert.That(Regex.IsMatch(row.Field, "^[a-z][a-z0-9]{0,31}$", RegexOptions.ECMAScript), row.Field);
-            Assert.That(row.ClassName ?? row.AutomationId, Is.Not.Null.And.Not.Empty, row.Field);
+            Assert.That(row.ClassName ?? row.AutomationId ?? row.ClassPrefix ?? row.NamePrefix, Is.Not.Null.And.Not.Empty, row.Field);
             Assert.That(row.Apps, Is.Not.Empty.And.Unique, row.Field);
         }
         var readers = ActivityDetailRules.Table.SelectMany(row => row.Apps.Select(app => (app.ToLowerInvariant(), row.Field)));
         Assert.That(readers, Is.Unique);
         Assert.That(ActivityDetailRules.For("CHROME").Select(row => row.Field), Is.EqualTo(new[] { "address" }));
+        Assert.That(ActivityDetailRules.For("Revu").Select(row => row.Field), Is.EqualTo(new[] { "page" }));
+        Assert.That(ActivityDetailRules.For("EXCEL").Select(row => row.Field), Is.EqualTo(new[] { "sheet" }));
+        Assert.That(ActivityDetailRules.For("WINWORD").Select(row => row.Field), Is.EqualTo(new[] { "page" }));
         Assert.That(ActivityDetailRules.For("Revit"), Is.Empty);
     }
 

@@ -34,10 +34,11 @@ switch (args.FirstOrDefault()) {
         return 0;
     }
     case "windows": {
-        var detail = new ActivityDetail();
         foreach (var (window, process, title) in Windows()) {
             if (ActivityDetailRules.For(process.ProcessName).Length == 0) continue;
+            var detail = new ActivityDetail();
             foreach (var pass in new[] { "first", "again" }) {
+                if (pass == "again") Thread.Sleep(300);
                 timer.Restart();
                 var read = detail.Read(window, process.ProcessName, title);
                 Console.Error.WriteLine($"{process.ProcessName} {window:x} {pass}: {timer.Elapsed.TotalMilliseconds:n1} ms");

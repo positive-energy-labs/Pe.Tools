@@ -67,11 +67,11 @@
 <script type="module">
   const DAY = 864e5, HOUR = 36e5;
   // Lanes in a fixed order: the observers the read can answer, whether or not this day has rows for them.
-  const LANES = ["attention", "tray", "revit", "document", "save", "work", "action", "document-read", "machine", "sync", "bluebeam", "browser"];
+  const LANES = ["attention", "tray", "capture", "pea", "revit", "document", "save", "work", "action", "document-read", "machine", "sync", "bluebeam"];
   const laneOf = (row) => row.source === "observed" ? row.from : row.source;
   const NOTES = {
-    attention: "partitions time", tray: "desktop samples", revit: "Revit focus", document: "open, move, close",
-    save: "saves", work: "Work revisions", action: "acts", "document-read": "reads", machine: "app and Revit", sync: "synchronizes", bluebeam: "Studio session actions", browser: "browser tabs shown",
+    attention: "partitions time", tray: "desktop samples", capture: "mic and camera", pea: "Pea chat turns", revit: "Revit focus", document: "open, move, close",
+    save: "saves", work: "Work revisions", action: "acts", "document-read": "reads", machine: "app and Revit", sync: "synchronizes", bluebeam: "Studio session actions",
   };
   const $ = (id) => document.getElementById(id);
   const local = (ms) => new Date(ms).toLocaleString("sv-SE");
@@ -108,7 +108,8 @@
     if (row.source === "machine") return row.event;
     if (row.source === "action") return `act ${row.state}`;
     if (row.source === "bluebeam") return `${row.by.self ? "you" : row.by.name ?? "someone"}: ${row.text}`;
-    if (row.source === "browser") return `${row.title} ${row.url}`;
+    if (row.source === "capture") return `${row.device}: ${row.app}`;
+    if (row.source === "pea") return row.title || row.run.thread;
     if (row.source === "observed") return `${row.kind}: ${row.title}`;
     return row.source;
   };

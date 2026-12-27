@@ -26,7 +26,6 @@ import {
 import { makePeAppLayer, resolveWebRoot, RevitBridgeSocket } from "./app.ts";
 import { ActivityHistory } from "./activity.ts";
 import { createBrowserRelay } from "./browser-relay.ts";
-import { BrowserTabs, sampleBrowserTabs } from "./browser-tabs.ts";
 import { runPodJobs } from "./pod-jobs.ts";
 import { requireHostMount } from "./command-registry.ts";
 import { desktopHostLayer } from "./compose.ts";
@@ -666,11 +665,9 @@ export default async function registerPePlugin(
   });
 
   const stopJobs = runPodJobs();
-  const stopTabs = sampleBrowserTabs(new BrowserTabs(sharedPeDb(peDbPath)));
 
   host.onShutdown(async () => {
     stopJobs();
-    await stopTabs();
     unbindAperture();
     await browserRelay.closeAll().catch(() => undefined);
     await shutdownPlugin({ awaitClaim: true });
