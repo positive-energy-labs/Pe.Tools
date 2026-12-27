@@ -389,8 +389,8 @@ def dump_alc_gcroots(pid: int, tmp_root: Path) -> None:
                     addrs.append(tok)
         if addrs:
             cmd = ["dotnet-dump", "analyze", str(dump_path)]
-            for addr in addrs[:8]:
-                cmd.extend(["-c", f"echo === OBJ {addr} ===", "-c", f"gcroot {addr}"])
+            for addr in addrs[:6]:
+                cmd.extend(["-c", f"gcroot {addr}"])
             cmd.extend(["-c", "exit"])
             roots = run(cmd, check=False, timeout=240)
             print(f"=== GCROOTS ===\n{roots.stdout[-15000:]}\n{roots.stderr[-2000:]}", flush=True)
