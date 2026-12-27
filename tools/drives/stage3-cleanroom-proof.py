@@ -157,7 +157,7 @@ def run_shared_editing_node_proof(launch_id: str, state_root: Path) -> dict:
     probe_path = host_dir / ".stage3-live-proof.tmp.ts"
     script = r"""
 import { RevitAgentClient, interpretOpOutcome } from "@pe/revit-client";
-import { evidenceFor } from "@pe/host-core/journal";
+import { evidenceFor } from "../../packages/host-core/src/journal/cell-proof.ts";
 import { randomUUID } from "node:crypto";
 
 const launchId = process.env.PE_PROOF_LAUNCH_ID!;
@@ -346,7 +346,7 @@ main().catch((err) => {
             "PE_PROOF_STATE_ROOT": str(state_root),
         }
         res, _ = run_json(
-            ["node", "--import", "jiti/register", str(probe_path)],
+            ["pnpm", "exec", "tsx", str(probe_path)],
             cwd=host_dir,
             env=env,
             timeout=180,
