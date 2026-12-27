@@ -507,7 +507,7 @@
     <section class="side-sec">
       <h3>Notes</h3>
       <div class="empty-note">
-        Hover any captured block for URL, detail, and nested sub-activities. Click a block or drag in <strong>Time Entries</strong> to book time, or ask Pea in chat to draft entries into this Page.
+        Hover any captured block for URL, detail, and nested sub-activities. Click a block or drag in <strong>Time Entries</strong> to book time locally, then use <strong>Copy summary</strong> for your timesheet or Pea.
       </div>
     </section>
   </aside>
@@ -530,11 +530,11 @@
       <div class="field-row">
         <div class="field">
           <label for="fStart">Start</label>
-          <input id="fStart" name="start" type="time" step="300" required>
+          <input id="fStart" name="start" type="time" required>
         </div>
         <div class="field">
           <label for="fEnd">End</label>
-          <input id="fEnd" name="end" type="time" step="300" required>
+          <input id="fEnd" name="end" type="time" required>
         </div>
       </div>
       <div class="field">
@@ -548,7 +548,7 @@
     </div>
     <div class="dlg-foot">
       <button type="button" class="btn danger spacer" id="deleteEntryBtn" hidden>Delete</button>
-      <button type="submit" class="btn" value="cancel" formnovalidate>Cancel</button>
+      <button type="button" class="btn" command="close" commandfor="entryDialog">Cancel</button>
       <button type="submit" class="btn primary" value="save">Save entry</button>
     </div>
   </form>
@@ -696,17 +696,6 @@
   }
 
   async function initStore() {
-    if (typeof window.pe?.state === "function" && window.pe.slug) {
-      try {
-        pageStore = await window.pe.state({
-          base: { entries: [] },
-          reduce: reduceEntries,
-          render: () => renderEntriesAndSidebar(),
-          describe: describeState,
-        });
-        return;
-      } catch {}
-    }
     const localState = { entries: readLocalEntries() };
     pageStore = {
       get state() { return localState; },
