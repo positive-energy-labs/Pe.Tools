@@ -18,7 +18,7 @@ import { familiesHost, TYPE } from "./families-model.ts";
 import { holdRequests } from "./held-requests.ts";
 
 const REVIEW = "Review family parameter changes";
-const PARAM_REVIEW = "Review loaded family type parameter changes";
+const PARAM_REVIEW = "1 write";
 const WAIT = { timeout: 8_000 };
 
 const out =
@@ -202,6 +202,7 @@ export async function familiesPage(world: World, name: string) {
     async putBackFirst(labelMatch: RegExp) {
       await press("Put back");
       await press(labelMatch);
+      await press("Confirm put-back");
       await settled();
     },
     paramWorkKey: () => parameterValuesWork(DOC_KEY),

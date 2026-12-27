@@ -7,17 +7,22 @@ import type {
   RevitApplyParameterValues,
   RevitDetailParameterValues,
 } from "@pe/host-contracts/generated";
-import { cpSync, mkdirSync } from "node:fs";
+import { sha256Hex } from "@pe/host-core";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { bootHost, DOC_KEY, openMcpSession, rawHttp, SESSION_ID } from "./action-host.ts";
+import { parameterTableExample, bundledPeaSkills } from "@pe/product-catalog/skills";
+import { settle } from "./effect-test.ts";
 import { fanWorld } from "./fans-put-back-world.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const POD_SOURCE = join(REPO_ROOT, "examples", "pods", "equipment-schedule");
+
+const manual = join(REPO_ROOT, "ts/products/ducts/domain/src/fixtures/catalogs/price-lbp/lbp.pdf");
 
 const FLOW_UNIT = {
   specTypeId: "autodesk.spec.aec.hvac:airFlow-1.0.0",
@@ -90,7 +95,7 @@ interface PumpParamState {
   readOnlyReason?: string;
 }
 
-function createPumpWorld() {
+function createPumpWorld(partial = false) {
   const params = new Map<string, PumpParamState>();
   const put = (entry: PumpParamState) => {
     params.set(`${entry.uniqueId}:${entry.parameterId}`, entry);
@@ -319,9 +324,9 @@ function createPumpWorld() {
             storageType: "String",
             rawValue: mark.rawValue,
             displayValue: mark.displayValue,
-            isTypeParameter: false,
+            isTypeParameter: inst.uniqueId === PUMP_2,
             isEditable: true,
-            targets: [mark],
+            targets: inst.uniqueId === PUMP_3 ? [mark, observe(PUMP_2, PARAM_MARK)] : [mark],
             blocker: "None",
             hasMixedValues: false,
           },
@@ -350,7 +355,7 @@ function createPumpWorld() {
             displayValue: head.displayValue,
             isTypeParameter: true,
             isEditable: true,
-            targets: [head],
+            targets: inst.uniqueId === PUMP_3 ? [{ ...head, scope: null }] : [head],
             blocker: "None",
             hasMixedValues: false,
             displayUnit: HEAD_UNIT,
@@ -498,11 +503,13 @@ function createPumpWorld() {
         applyCalls++;
         return {
           dryRun: false,
-          applied: edits.length,
+          applied: partial ? edits.length - 1 : edits.length,
           documentKey: DOC_KEY,
           results: edits.map(({ uniqueId, parameterId, value, expected }, index) => {
             const current = observe(uniqueId!, parameterId!);
             expect(expected?.rawValue).toBe(current.rawValue);
+            if (partial && parameterId === PARAM_MARK)
+              return { index, ok: false, current, error: "Locked" };
             const entry = getEntry(uniqueId!, parameterId!);
             const rawNext = String(value ?? "").trim();
             entry.value = entry.unit
@@ -512,7 +519,10 @@ function createPumpWorld() {
               index,
               ok: true,
               current,
-              kept: observe(uniqueId!, parameterId!),
+              kept:
+                partial && parameterId === PARAM_DESIGN_FLOW
+                  ? null
+                  : observe(uniqueId!, parameterId!),
               canPutBack: true,
             };
           }),
@@ -583,6 +593,14 @@ test("equipment-schedule Pod edits type & instance parameters, refuses locked/st
   const browser = await openBrowser({ mode: "headless" });
   onTestFinished(() => browser.close());
   const page = await browser.page();
+  const edits: unknown[] = [];
+  await page.send("Network.enable");
+  page.subscribe(({ method, params }) => {
+    if (method !== "Network.requestWillBeSent") return;
+    const { request } = params as { request: { url: string; postData?: string } };
+    if (request.url.includes("/pe/cells/edit") && request.postData)
+      edits.push(...JSON.parse(request.postData).edits);
+  });
   const podUrl = `${host.baseUrl}/pages/equipment-schedule--table/?target=${DOC_KEY}&session=${SESSION_ID}&surface=revit-strip`;
   const input = gestures(page);
   await page.send("Page.navigate", { url: podUrl });
@@ -607,6 +625,15 @@ test("equipment-schedule Pod edits type & instance parameters, refuses locked/st
     )
     .toContain("100 GPM");
 
+  expect(
+    await page.evaluate(() =>
+      ["2:0", "2:2"].map(
+        (coord) =>
+          document.querySelector(`[data-grid-cell="${coord}"]`)?.getAttribute("aria-description") ??
+          "",
+      ),
+    ),
+  ).toEqual(["No single owner", "No parameter owner or scope"]);
   const flowKey = canonicalTargetKey(TARGET_CHW_FLOW);
   const p2MarkKey = canonicalTargetKey(TARGET_P2_MARK);
   const p1CommentsKey = canonicalTargetKey(TARGET_P1_COMMENTS);
@@ -632,13 +659,22 @@ test("equipment-schedule Pod edits type & instance parameters, refuses locked/st
   await click('[data-action="preview"]');
   await expect
     .poll(() =>
-      page.evaluate(() => document.querySelector('[data-panel="plan"]')?.textContent ?? ""),
+      page.evaluate(
+        () => document.querySelector(':popover-open[aria-label="Preview"]')?.textContent ?? "",
+      ),
     )
-    .toContain("2 placed unit(s) affected");
+    .toContain("1 write affecting 2 placed elements");
+  expect(await page.evaluate(() => document.body.innerText)).toContain(
+    "Design Flow: 100 GPM → 125 GPM",
+  );
+  expect(edits[0]).toMatchObject({
+    text: "125",
+    observed: { displayUnit: FLOW_UNIT, displayValue: "100 GPM" },
+  });
   expect(world.getValue(PUMP_TYPE_CHW, PARAM_DESIGN_FLOW)).toBe("100");
 
   const beforeApplyCalls = world.getApplyCalls();
-  await click('[data-action="apply"]');
+  await click(':popover-open [aria-label="apply"]');
   await expect.poll(() => world.getValue(PUMP_TYPE_CHW, PARAM_DESIGN_FLOW)).toBe("125");
   expect(world.getApplyCalls()).toBe(beforeApplyCalls + 1);
   await expect.poll(() => stored().targets?.[flowKey]?.edit).toBeUndefined();
@@ -667,15 +703,17 @@ test("equipment-schedule Pod edits type & instance parameters, refuses locked/st
   await click('[data-action="preview"]');
   await expect
     .poll(() =>
-      page.evaluate(() => document.querySelector('[data-panel="plan"]')?.textContent ?? ""),
+      page.evaluate(
+        () => document.querySelector(':popover-open[aria-label="Preview"]')?.textContent ?? "",
+      ),
     )
     .toContain("P-2A");
-  await click('[data-action="apply"]');
+  await click(':popover-open [aria-label="apply"]');
   await expect.poll(() => world.getValue(PUMP_2, PARAM_MARK)).toBe("P-2A");
   await expect.poll(() => stored().targets?.[p2MarkKey]?.edit).toBeUndefined();
   await expect
     .poll(() => page.evaluate(() => document.querySelector("[data-outcome]")?.textContent ?? ""))
-    .toContain("Applied");
+    .toContain("1 committed");
   expect(world.getValue(PUMP_1, PARAM_MARK)).toBe("P-1");
   expect(world.getValue(PUMP_3, PARAM_MARK)).toBe("P-3");
 
@@ -749,6 +787,22 @@ test("equipment-schedule Pod edits type & instance parameters, refuses locked/st
   await editCell('[data-grid-cell="0:3"]', "Temporary note");
   await expect.poll(() => stored().targets?.[p1CommentsKey]?.edit?.value).toBe("Temporary note");
 
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => document.querySelector('[data-grid-cell="0:3"]')?.getAttribute("data-staged") ?? null,
+      ),
+    )
+    .toBe("human");
+  await click('[data-grid-cell="0:3"]');
+  await input.press("Delete");
+  await expect.poll(() => stored().targets[p1CommentsKey]?.edit).toBeNull();
+  expect(edits.at(-1)).toEqual({
+    target: { at: "parameter", canonical: TARGET_P1_COMMENTS },
+    drop: true,
+  });
+  await click('[data-action="undo"]');
+  await expect.poll(() => stored().targets[p1CommentsKey]?.edit?.value).toBe("Temporary note");
   await click('[data-action="undo"]');
   await expect.poll(() => stored().targets?.[p1CommentsKey]?.edit).toBeUndefined();
   await expect
@@ -764,7 +818,7 @@ test("equipment-schedule Pod edits type & instance parameters, refuses locked/st
       ),
     )
     .toBeGreaterThanOrEqual(2);
-  await clickReady(page, input, '[data-action="put-back"]');
+  await clickReady(page, input, '[data-action="put-back-all"]');
   await clickReady(page, input, '[data-action="confirm-put-back"]');
   await expect.poll(() => world.getValue(PUMP_TYPE_CHW, PARAM_DESIGN_FLOW)).toBe("100");
   await expect.poll(() => world.getValue(PUMP_2, PARAM_MARK)).toBe("P-2");
@@ -777,7 +831,7 @@ test("equipment-schedule Pod edits type & instance parameters, refuses locked/st
     .toBe(0);
 });
 
-test("replaceable-view proof: removing the built-in Sheet route still lets equipment-schedule Pod reopen draft, evidence, and receipt", async () => {
+test("replaceable-view proof: removing both /schedules and /sheet still lets equipment-schedule Pod reopen draft, evidence, and receipt", async () => {
   const world = createPumpWorld();
   const hostA = await bootHost({
     exchange: world.exchange,
@@ -855,11 +909,14 @@ test("replaceable-view proof: removing the built-in Sheet route still lets equip
     };
 
     const planRow = await act("sheet.plan", {
+      targets: [canonicalTargetKey(TARGET_P1_COMMENTS)],
       work: { key: workKey, revision: revAfterComment },
     });
     expect(planRow.state, JSON.stringify(planRow)).toBe("succeeded");
 
     const applyRow = await act("sheet.apply", {
+      previewRef: planRow.id,
+      targets: [canonicalTargetKey(TARGET_P1_COMMENTS)],
       work: { key: workKey, revision: revAfterComment },
     });
     expect(applyRow.state, JSON.stringify(applyRow)).toBe("succeeded");
@@ -895,31 +952,35 @@ test("replaceable-view proof: removing the built-in Sheet route still lets equip
       authorization: "Bearer pea-bearer",
       "content-type": "application/json",
     });
+    const decision = {
+      kind: "value",
+      key: decisionKey({
+        product: "equipment-schedule",
+        cell: "DesignHead",
+        subject: `UniqueId:${PUMP_TYPE_CHW}`,
+      }),
+      label: "Design Head",
+      value: "52 ft",
+      why: "Hydraulic calculation updated for coil pressure drop",
+      citations: [
+        {
+          text: "Pump Curve Sheet M-601: 125 GPM @ 52 ft head",
+          label: "Sheet M-601",
+        },
+        { path: manual, page: 2, supports: "Pump sizing" },
+      ],
+    };
     const recorded = await pea.callTool("pe_do", {
       key: "op:decisions.record",
       documentKey: DOC_KEY,
-      input: {
-        decision: {
-          kind: "value",
-          key: decisionKey({
-            product: "equipment-schedule",
-            cell: "DesignHead",
-            subject: `UniqueId:${PUMP_TYPE_CHW}`,
-          }),
-          label: "Design Head",
-          value: "52 ft",
-          why: "Hydraulic calculation updated for coil pressure drop",
-          citations: [
-            {
-              text: "Pump Curve Sheet M-601: 125 GPM @ 52 ft head",
-              label: "Sheet M-601",
-            },
-          ],
-        },
-        saw: [],
-      },
+      input: { decision, saw: [] },
     });
     expect(recorded.parsed, recorded.text).toMatchObject({ ok: true });
+    const [proposal] = (await act("decisions.read", { key: decision.key })).result.decisions;
+    expect(proposal.waiting.decision.value).toBe("52 ft");
+    expect(await act("decisions.record", { decision, saw: proposal.replaces })).toMatchObject({
+      state: "succeeded",
+    });
   } finally {
     retireContext(humanCtx);
     await hostA.close();
@@ -932,11 +993,7 @@ test("replaceable-view proof: removing the built-in Sheet route still lets equip
     asksProjectHome: true,
     onRequest: (req, res) => {
       const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
-      if (
-        path === "/sheet" ||
-        path.startsWith("/sheet/") ||
-        path.startsWith("/pe/route-state/sheet")
-      ) {
+      if (/^\/(?:pe\/route-state\/)?(?:sheet|schedules)(?:\/|$)/.test(path)) {
         removedRoutes.push(path);
         res.statusCode = 404;
         res.end("Removed built-in Sheet view");
@@ -947,13 +1004,14 @@ test("replaceable-view proof: removing the built-in Sheet route still lets equip
   });
   onTestFinished(() => hostB.close());
 
-  const removedSheet = await rawHttp(`${hostB.baseUrl}/sheet?target=${DOC_KEY}`);
-  expect(removedSheet.status).toBe(404);
-  const removedRouteState = await rawHttp(
-    `${hostB.baseUrl}/pe/route-state/sheet?target=${DOC_KEY}`,
-  );
-  expect(removedRouteState.status).toBe(404);
-  expect(removedRoutes).toEqual(["/sheet", "/pe/route-state/sheet"]);
+  const unavailable = ["schedules", "sheet"].flatMap((route) => [
+    `/${route}`,
+    `/${route}/nested`,
+    `/pe/route-state/${route}`,
+  ]);
+  for (const path of unavailable)
+    expect((await rawHttp(`${hostB.baseUrl}${path}?target=${DOC_KEY}`)).status).toBe(404);
+  expect(removedRoutes).toEqual(unavailable);
 
   const browser = await openBrowser({ mode: "headless" });
   onTestFinished(() => browser.close());
@@ -983,8 +1041,228 @@ test("replaceable-view proof: removing the built-in Sheet route still lets equip
       citation: "Pump Curve Sheet M-601: 125 GPM @ 52 ft head",
     });
 
+  const pdf = await page.evaluate(async () => {
+    const link = document.querySelector<HTMLAnchorElement>('a[href$="#page=2"]')!;
+    const response = await fetch(link.href);
+    const hash = await crypto.subtle.digest("SHA-256", await response.arrayBuffer());
+    return {
+      type: response.headers.get("content-type"),
+      sha: Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, "0")).join(""),
+    };
+  });
+  expect(pdf).toEqual({
+    type: expect.stringContaining("application/pdf"),
+    sha: sha256Hex(readFileSync(manual)),
+  });
   const input = gestures(page);
   await clickReady(page, input, '[data-action="put-back"]');
   await clickReady(page, input, '[data-action="confirm-put-back"]');
   await expect.poll(() => world.getValue(PUMP_1, PARAM_COMMENTS)).toBe("Primary CHW");
+  expect(removedRoutes).toEqual(unavailable);
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.querySelector('[data-grid-cell="0:2"]')?.textContent ?? null),
+    )
+    .toBe("52 ft");
+});
+
+test("pe.parameters returns each committed, refused and unread target", async () => {
+  const world = createPumpWorld(true);
+  const host = await bootHost({
+    exchange: world.exchange,
+    asksProjectHome: true,
+    setupHomes: setupEquipmentPodHomes,
+  });
+  onTestFinished(() => host.close());
+  const browser = await openBrowser({ mode: "headless" });
+  onTestFinished(() => browser.close());
+  const page = await browser.page();
+  await page.send("Page.navigate", {
+    url: `${host.baseUrl}/pages/equipment-schedule--table/?target=${DOC_KEY}&session=${SESSION_ID}&surface=revit-strip`,
+  });
+  await expect
+    .poll(() => page.evaluate(() => Boolean(document.querySelector('[data-grid-cell="0:1"]'))))
+    .toBe(true);
+  const edits = [
+    { target: TARGET_P1_COMMENTS, text: "Note" },
+    { target: TARGET_P2_MARK, text: "P-2B" },
+    { target: TARGET_CHW_FLOW, text: "125" },
+  ];
+  const result = await page.send("Runtime.evaluate", {
+    expression: `(async()=>{
+      const work=await pe.parameters();
+      try{
+        const staged=await work.stage(${JSON.stringify(edits)},"Write three targets");
+        if(!staged.ok)return staged;
+        const plan=await work.plan({targets:${JSON.stringify(edits.map((e) => canonicalTargetKey(e.target)))}});
+        return (await work.apply(plan)).targets;
+      }finally{work.dispose()}
+    })()`,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  expect(result.result.value, result.result.description).toEqual(
+    expect.arrayContaining(
+      edits.map(({ target }, index) => ({
+        path: ["targets", canonicalTargetKey(target), "edit"],
+        state: ["committed", "refused", "unknown"][index],
+      })),
+    ),
+  );
+  expect(world.getValue(PUMP_1, PARAM_COMMENTS)).toBe("Note");
+  expect(world.getValue(PUMP_2, PARAM_MARK)).toBe("P-2");
+  expect(world.getApplyCalls()).toBe(1);
+});
+
+test("build-pod recipe binds a vertical inspection table and reports each target after confirming exactly its preview", async () => {
+  const world = createPumpWorld(true);
+  const owners = [TARGET_P1_COMMENTS, TARGET_P2_MARK, TARGET_CHW_FLOW];
+  expect(bundledPeaSkills.find((s) => s.name === "build-pod")?.content).toContain(
+    parameterTableExample,
+  );
+  const host = await bootHost({
+    exchange: world.exchange,
+    asksProjectHome: true,
+    mcpSessions: new Map([
+      [
+        "pea-bearer",
+        {
+          thread: "inspection",
+          turn: crypto.randomUUID(),
+          stopRequested: false,
+          ancestors: [],
+          initiatingRole: "owner",
+        },
+      ],
+    ]),
+    setupHomes: ({ userHome, isolatedRoot }) => {
+      mkdirSync(join(isolatedRoot, "shared-drive", homes.bound.path), { recursive: true });
+      const pod = join(userHome, "Pods", "inspection");
+      const folder = join(pod, "pages", "checks");
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(
+        join(pod, "pod.json"),
+        JSON.stringify({
+          schemaVersion: 2,
+          id: "inspection",
+          name: "Inspection",
+          version: "1.0.0",
+          entrypoints: [],
+        }),
+      );
+      writeFileSync(
+        join(folder, "index.html"),
+        `<!doctype html><title>Inspection</title>
+        <script src="/pages/pe.js"></script><div id="table"></div>
+        <script type="module">
+          const columns = [{key:"name",label:"Check",width:170},{key:"value",label:"Reading",width:160}];
+          const getRowId = row => row.uniqueId + ":" + row.parameterId;
+          const bind = (row, column) => column.key === "name"
+            ? {value:row.parameterName,editable:false}
+            : {value:row.displayValue,observed:row};
+          const readRows = async () => {
+            const result = await pe.read("revit.detail.parameter-values", {
+              edits: ${JSON.stringify(owners.map((t) => ({ uniqueId: t.stableTargetId, parameterId: t.parameterId, elementId: 0, value: "" })))}
+            });
+            return result.results.map(row => row.current);
+          };
+          ${parameterTableExample}
+        </script>`,
+      );
+    },
+  });
+  onTestFinished(() => host.close());
+  const browser = await openBrowser({ mode: "headless" });
+  onTestFinished(() => browser.close());
+  const page = await browser.page();
+  const input = gestures(page);
+  const click = (selector: string) => clickReady(page, input, selector);
+  const body = () => page.evaluate(() => document.body.innerText);
+  await page.send("Page.navigate", {
+    url: `${host.baseUrl}/pages/inspection--checks/?target=${DOC_KEY}&session=${SESSION_ID}&surface=revit-strip`,
+  });
+  await expect.poll(body).toContain("100 GPM");
+  const db = new DatabaseSync(host.dbPath, { readOnly: true });
+  onTestFinished(() => db.close());
+  const stored = () =>
+    JSON.parse(
+      String(
+        db.prepare("SELECT doc_json FROM subject WHERE kind=?").get("parameter-values")?.doc_json ??
+          '{"targets":{}}',
+      ),
+    ).targets;
+  const keys = owners.map(canonicalTargetKey);
+  for (const [i, text] of ["Inspection note", "P-2B", "125"].entries()) {
+    await click(`[data-grid-cell="${i}:1"]`);
+    await input.press("Enter");
+    await page.send("Input.insertText", { text });
+    await input.press("Enter");
+    await expect.poll(() => stored()[keys[i]!]?.edit).toBeTruthy();
+  }
+  const pea = await openMcpSession(host.baseUrl, {
+    authorization: "Bearer pea-bearer",
+    "content-type": "application/json",
+  });
+  const hidden = await pea.callTool("pe_do", {
+    key: "route:parameter-values.edit",
+    documentKey: DOC_KEY,
+    expectedRevision: 3,
+    input: {
+      asked: true,
+      edits: [{ target: { at: "parameter", canonical: TARGET_CHW_HEAD }, text: "51" }],
+    },
+  });
+  expect(hidden.parsed, hidden.text).toMatchObject({ ok: true });
+  const proposal = await pea.callTool("pe_do", {
+    key: "route:parameter-values.edit",
+    documentKey: DOC_KEY,
+    expectedRevision: 4,
+    input: {
+      edits: [...owners.slice(0, 2), TARGET_CHW_HEAD].map((canonical, i) => ({
+        target: { at: "parameter", canonical },
+        text: ["Alternative", "P-2C", "52"][i],
+      })),
+    },
+  });
+  expect(proposal.parsed, proposal.text).toMatchObject({ ok: true });
+  await expect.poll(body).toContain("Pea proposes 2 values");
+  expect(await body()).toContain("Inspection note");
+  expect(await body()).toContain("Alternative");
+  expect(await body()).not.toContain("52 ft");
+  expect(
+    await page.evaluate(
+      () =>
+        document.querySelector('[data-action="preview"]')?.getAttribute("aria-disabled") ?? null,
+    ),
+  ).toBe("true");
+  await click('[aria-label="Reject all 2 values"]');
+  await expect.poll(() => stored()[keys[0]!]?.suggestion).toBeUndefined();
+  await click('[data-action="preview"]');
+  await expect.poll(body).toContain("Design Flow: 100 GPM → 125 GPM");
+  expect(await body()).toContain("affects 2 placed");
+  expect(await body()).toContain("1 unrelated excluded");
+  const journal = () => settle(host.journal.read({ document: DOC_KEY }));
+  const plan = (await journal()).find((row) => row.key === "sheet.plan")!;
+  expect(plan.id).toBeTruthy();
+  expect(world.getApplyCalls()).toBe(0);
+  await click(':popover-open [aria-label="apply"]');
+  await expect.poll(body).toContain("1 committed");
+  expect(await body()).toContain("1 refused");
+  expect(await body()).toContain("1 unknown");
+  const applied = (await journal()).find((row) => row.key === "sheet.apply")!;
+  expect(applied.previewRef).toBe(plan.id);
+  const detail = await page.evaluate(
+    () => document.querySelector("[data-outcome] details")?.textContent ?? null,
+  );
+  for (const [i, key] of keys.entries()) {
+    expect(detail).toContain(`${key} · ${["committed", "refused", "unknown"][i]}`);
+  }
+  expect(stored()[keys[0]!]?.edit).toBeUndefined();
+  expect(stored()[keys[1]!]?.edit.value).toBe("P-2B");
+  expect(stored()[keys[2]!]?.edit.value.value).toBe("125");
+  expect(stored()[canonicalTargetKey(TARGET_CHW_HEAD)]?.suggestion).toBeTruthy();
+  expect(stored()[canonicalTargetKey(TARGET_CHW_HEAD)]?.edit.value.value).toBe("51");
+  expect(world.getValue(PUMP_1, PARAM_COMMENTS)).toBe("Inspection note");
+  expect(world.getValue(PUMP_2, PARAM_MARK)).toBe("P-2");
+  expect(world.getApplyCalls()).toBe(1);
 });

@@ -61,6 +61,11 @@ interface WorkIntentOptions {
 }
 
 export const workAdmissionSchema = z.strictObject({
+  previewRef: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("For apply, the exact preview receipt ID you reviewed."),
   work: workHandleSchema,
   readWorks: z.record(z.string(), workHandleSchema).optional(),
 });
@@ -100,7 +105,7 @@ const workWriteInputSchema = <D extends Command>(
         const where = authored
           ? `stage writeIntent["${key}"].edit = { "value": { ${fields.join(", ")} } } in ${work}`
           : `stage it in ${work}`;
-        return `${key} takes only { work: { key, revision } }; its input is read from Work. To set it, ${where}, then send the accepted Work revision. ${unrecognized}`;
+        return `${key} takes a Work handle { work: { key, revision } } and the reviewed previewRef when applying a plan. Its input is read from Work. To set it, ${where}, then send the accepted Work revision. ${unrecognized}`;
       },
     },
   );

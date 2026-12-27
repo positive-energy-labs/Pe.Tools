@@ -109,6 +109,8 @@ export {
   deletableRung,
   oneWrite,
   unreviewed,
+  suggestionsWaiting,
+  sameValue,
   type Change,
 } from "./draft.ts";
 export { type Safety } from "./handle.ts";

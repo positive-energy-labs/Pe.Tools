@@ -45,19 +45,20 @@ type Plan = {
   level: string;
   name: string;
   rooms: string[];
+  ids?: Record<string, string>;
   zone?: string;
   fails?: string;
 };
-const idOf = (name: string) => `region-${name.toLowerCase().replaceAll(" ", "-")}`;
-const region = ({ view, zone }: Plan, name: string, index: number) => {
+const regionUniqueId = (name: string) => `region-${name.toLowerCase().replaceAll(" ", "-")}`;
+const region = ({ view, zone, ids }: Plan, name: string, index: number) => {
   const [x, y] = [(index % 3) * 16, Math.floor(index / 3) * 12];
   return {
     elementId: index + 1,
-    uniqueId: idOf(name),
+    uniqueId: ids?.[name] ?? regionUniqueId(name),
     view,
     level: "",
     role: name === zone ? "zone" : "room",
-    ...(zone && name !== zone && { zone: idOf(zone) }),
+    ...(zone && name !== zone && { zone: ids?.[zone] ?? regionUniqueId(zone) }),
     name,
     type: "",
     sqft: 180,
@@ -203,6 +204,7 @@ export async function bootRooms(options: {
   readonly person?: string;
   readonly refusal?: () => string | null;
   readonly isolatedRoot?: string;
+  readonly transport?: (base: ExchangeFn) => ExchangeFn;
   readonly webRoot?: string;
   readonly runner?: Layer.Layer<RhvacRunner>;
   readonly native?: Native;
@@ -211,7 +213,9 @@ export async function bootRooms(options: {
   const person = options.person ?? "ana@firm";
   const asked: { key: string; body: unknown }[] = [];
   const host = await bootHost({
-    exchange: roomsExchange(options.plans, asked, person, options.native),
+    exchange: (options.transport ?? ((base) => base))(
+      roomsExchange(options.plans, asked, person, options.native),
+    ),
     rhvacRunner: options.runner ?? fileRunner(options.refusal),
     mcpSessions: new Map([["pea-bearer", PEA]]),
     ...(options.isolatedRoot && { isolatedRoot: options.isolatedRoot }),
@@ -250,6 +254,15 @@ export async function bootRooms(options: {
     if (answer.status !== 200) throw Error(answer.text);
     return JSON.parse(answer.text).value;
   };
+  const doc = async (product: string) =>
+    JSON.parse(
+      (
+        await rawHttp(
+          host.baseUrl + `/pe/route-state/${product}?target=${encodeURIComponent(DOC_KEY)}`,
+          { headers },
+        )
+      ).text,
+    ).doc;
   const work = async (product: string) => {
     const at = `/pe/route-state/${product}?target=${encodeURIComponent(DOC_KEY)}`;
     const { revision } = JSON.parse((await rawHttp(host.baseUrl + at, { headers })).text);
@@ -267,17 +280,19 @@ export async function bootRooms(options: {
     if (staged.status !== 200 || !JSON.parse(staged.text).ok) throw Error(staged.text);
   };
   const house = (): Promise<House> => value("rooms.house");
-  const act = async (key: string, input: object, id = randomUUID()) => {
+  const act = async (key: string, input: object, id: string = randomUUID()) => {
     const target = { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID };
     const sent = await post("/actions", { id, key, target, input });
-    if (sent.status !== 202 && sent.status !== 200) return { state: "refused", error: sent.text };
+    if (sent.status !== 202 && sent.status !== 200)
+      return { id, state: "refused", error: sent.text };
     const receipt = (await settle(host.journal.wait(id))) as { state: string; error?: string };
-    return { state: receipt.state, error: receipt.error ?? "" };
+    return { id, state: receipt.state, error: receipt.error ?? "" };
   };
   return {
     ...host,
     project,
     work,
+    doc,
     asked,
     value,
     house,

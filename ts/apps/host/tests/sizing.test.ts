@@ -274,7 +274,7 @@ it("lets Pea match a unit, stops it without a cut sheet, and leaves its staged c
       key: "route:sizing.edit",
       ...on,
       expectedRevision: revision,
-      input: { edits },
+      input: { edits, asked: true },
     });
 
   const sheet = await call("pe_read", { key: "route:sizing", ...on });

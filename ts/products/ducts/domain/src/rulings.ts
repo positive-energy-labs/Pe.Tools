@@ -119,8 +119,11 @@ export function withRecorded(
   for (const { segment, key, standing, value } of recordedRulings(reading)) {
     const held = standing.inEffect?.decision;
     if (!value || !held || cells[segment][key]?.edit) continue;
-    if (value === "connect" && !standsAsPersons(standing)) continue;
-    const edit = { by: "human", ref: `decision:${held.recordedBy} ${held.recordedAt}` } as const;
+    if (!standsAsPersons(standing)) continue;
+    const edit = {
+      by: held.proposedBy.kind === "person" ? "human" : "pea",
+      ref: `decision:${held.recordedBy} ${held.recordedAt}`,
+    } as const;
     if (value === "ignore" || value === "connect")
       cells.assumptions[key] = { edit: { ...edit, value: { kind: "verdict", verdict: value } } };
     else cells.roles[key] = { edit: { ...edit, value: { role: value } } };

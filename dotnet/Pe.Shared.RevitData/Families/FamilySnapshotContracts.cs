@@ -5,6 +5,7 @@ namespace Pe.Shared.RevitData.Families;
 
 public sealed record LoadedFamilyCellSnapshot(
     long ParameterId,
+    [property: System.ComponentModel.DataAnnotations.RegularExpression("^(instance|type)$")] string Scope,
     string? RawValue,
     bool IsReadOnly,
     bool HasValue,

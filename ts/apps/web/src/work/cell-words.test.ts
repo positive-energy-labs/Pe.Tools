@@ -52,7 +52,7 @@ test("a measured cell says its element, label and unit, and never its path", () 
 });
 
 test("Pea's values stored before gestures were recorded group by when they were staged", () => {
-  const old = (value: number, at: string) => ({ edit: { value, by: "pea", at, base: 1 } });
+  const old = (value: number, at: string) => ({ suggestion: { value, by: "pea", at, base: 1 } });
   const doc = {
     equipmentFlows: { a: old(1, "T1"), b: old(2, "T1"), c: old(3, "T2") },
     flows: { d: { edit: { value: 4, by: "human", at: "T1", base: 1 } } },

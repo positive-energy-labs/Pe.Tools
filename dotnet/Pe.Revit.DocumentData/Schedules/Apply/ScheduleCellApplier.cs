@@ -101,7 +101,7 @@ public static class ScheduleCellApplier {
         if (!SameCell(expected, current))
             return new(EditRefusalCode.TargetEvidenceStale, "Reviewed schedule cell evidence is stale.");
         if (current.Blocker != ScheduleCellBindingBlocker.None || current.Targets.Count == 0)
-            return new(EditRefusalCode.ReadOnly, current.Targets.FirstOrDefault(target => target.IsReadOnly)?.ReadOnlyReason
+            return new(EditRefusalCode.ReadOnly, current.BlockerReason ?? current.Targets.FirstOrDefault(target => target.IsReadOnly)?.ReadOnlyReason
                 ?? $"Schedule cell is unavailable for mutation ({current.Blocker}).");
         return null;
     }

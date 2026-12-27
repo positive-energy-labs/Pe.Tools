@@ -20,7 +20,7 @@ import {
   productWorkWrite,
   stepResult,
 } from "@pe/host-internal/product-command";
-import { product, takeoffsWork } from "@pe/rooms-contract/product";
+import { product, regionCode, takeoffsWork } from "@pe/rooms-contract/product";
 import { applyStaged, buildRhvacInsert, rhvacRunnerOps } from "./rhvac-portable.ts";
 
 const { commands } = product;
@@ -136,20 +136,34 @@ export const takeoffWrite = (
       yield* Effect.forEach(requests, (request) =>
         productDecode(nativeRequestSchema(key), request, "native.input"),
       );
-      return { request: requests, evidence: replacement };
+      const cells = requests.map((body) =>
+        "items" in body
+          ? body.items.flatMap(({ uniqueId, name, systemTag }) => {
+              const code = regionCode(uniqueId);
+              return (["adopt", "adoptName", "adoptSystemTag"] as const).flatMap((field) =>
+                ctx.doc[field][code]?.edit?.value ===
+                { adopt: true, adoptName: name, adoptSystemTag: systemTag }[field]
+                  ? ctx.bindEdit([field, code], { adopted: uniqueId })
+                  : [],
+              );
+            })
+          : [],
+      );
+      return { request: requests, cells, evidence: replacement };
     }),
     preview
       ? undefined
       : (p, opening, step) =>
           Effect.gen(function* () {
             let adopted = 0;
-            for (const body of p.request) {
+            for (const [i, body] of p.request.entries()) {
               const value = yield* stepResult(
                 yield* step.native({
                   key,
                   sessionId: opening.sessionId,
                   target: opening.act,
                   body,
+                  cells: p.cells[i],
                 }),
               );
               if (key !== "takeoffs.adopt") return { value };
@@ -295,14 +309,13 @@ export const takeoffSync = (preview: boolean, deps: Deps) =>
           deleteUntouchedSeedRoom: inserts.length > 0,
         } satisfies RhvacSyncRequest;
       });
-      const bindEdits = (rooms: typeof linked) =>
+      const bindEdits = (rooms: typeof linked, proof: "success" | { updated: number }) =>
         rooms.flatMap(({ guid }) =>
-          Object.keys(edits.get(guid)?.next ?? {}).flatMap(
-            (field) =>
-              ctx.bindEdit([
-                "edits",
-                takeoffEditKey(guid, field as keyof StagedRoomEdit["next"]),
-              ]) ?? [],
+          Object.keys(edits.get(guid)?.next ?? {}).flatMap((field) =>
+            ctx.bindEdit(
+              ["edits", takeoffEditKey(guid, field as keyof StagedRoomEdit["next"])],
+              proof,
+            ),
           ),
         );
       return {
@@ -311,8 +324,11 @@ export const takeoffSync = (preview: boolean, deps: Deps) =>
         inserts,
         linked,
         replacing,
-        insertEdits: bindEdits(inserts.map(({ room }) => room)),
-        updateEdits: bindEdits(linked),
+        insertEdits: bindEdits(
+          inserts.map(({ room }) => room),
+          "success",
+        ),
+        updateEdits: bindEdits(linked, { updated: request.updates.length }),
         expectedVersion: input.fileVersion,
         consumes: [
           {
@@ -334,7 +350,13 @@ export const takeoffSync = (preview: boolean, deps: Deps) =>
           Effect.gen(function* () {
             const { request, inserts } = p;
             const dispatch = (key: string, body: unknown) =>
-              step.native({ key, body, sessionId: opening.sessionId, target: opening.act });
+              step.native({
+                key,
+                body,
+                cells: key === "takeoffs.rhvac-links" ? p.insertEdits : [],
+                sessionId: opening.sessionId,
+                target: opening.act,
+              });
             const syncedAt = new Date(yield* Clock.currentTimeMillis).toISOString();
             const links = (identity: string, getIdentifier: (index: number) => number) =>
               inserts.map(({ room }, index) => ({
@@ -359,6 +381,7 @@ export const takeoffSync = (preview: boolean, deps: Deps) =>
             const wrote = yield* step.contributed({
               kind: "rhvac",
               key: "rhvac.sync",
+              cells: p.updateEdits,
               input: { input: request, expectedVersion: p.expectedVersion },
             });
             const result = yield* Schema.decodeUnknownEffect(
@@ -368,8 +391,6 @@ export const takeoffSync = (preview: boolean, deps: Deps) =>
             );
             if (!result.swapped)
               return yield* productRefusal("RHVAC did not replace the target file", "rhvac.result");
-            if (result.updated === request.updates.length)
-              yield* step.retire(p.updateEdits, { kind: "op-attempt", stepId: wrote.stepId });
             if (inserts.length) {
               const byNumber = new Map(
                 result.insertedRooms.map((room) => [room.number, room.identifier]),
@@ -388,7 +409,6 @@ export const takeoffSync = (preview: boolean, deps: Deps) =>
                 replacing: p.replacing,
               });
               yield* stepResult(changed);
-              yield* step.retire(p.insertEdits, { kind: "op-attempt", stepId: changed.stepId });
             }
             return {
               inserted: result.insertedRooms.length,

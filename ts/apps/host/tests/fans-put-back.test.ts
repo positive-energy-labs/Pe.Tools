@@ -78,7 +78,7 @@ test("a unit's role before review is the one a teammate recorded, also while the
       kind: "value",
       key: rulingDecision("roles", FAN),
       label: "FC-1",
-      value: "passive",
+      value: "fan",
       why: "Transfer fan.",
       proposedBy: ben,
       recordedBy: ben.key,
@@ -86,15 +86,16 @@ test("a unit's role before review is the one a teammate recorded, also while the
       replaces: [],
     });
     writeFileSync(join(files, `${sha256Hex(bytes)}.json`), bytes);
-    const proposal = [{ target: { ...ROLE, subject: FAN }, value: { role: "fan" } }];
-    expect(await host.edit("pea", proposal, "Make it a fan")).toMatchObject({ ok: true });
-    await expect.poll(before).toEqual({ role: "passive" });
+    const proposal = [{ target: { ...ROLE, subject: FAN }, value: { role: "passive" } }];
+    expect(await host.edit("pea", proposal, "Make it passive")).toMatchObject({ ok: true });
+    await expect.poll(async () => (await host.calc()).rulings.roles).toEqual({ [FAN]: "fan" });
+    expect(await before()).toEqual({ role: "fan" });
     renameSync(host.project, `${host.project}-away`);
     await expect
       .poll(async () => (await host.calc()).rulings)
       .toEqual({
         note: expect.stringContaining("the last rulings"),
-        roles: { [FAN]: "passive" },
+        roles: { [FAN]: "fan" },
         saw: {},
       });
   } finally {

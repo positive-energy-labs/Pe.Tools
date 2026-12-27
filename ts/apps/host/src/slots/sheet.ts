@@ -20,6 +20,7 @@ import type {
   RevitDetailParameterValues,
 } from "@pe/host-contracts/generated";
 import {
+  parameterVerdicts,
   computeWriteSeal,
   consumedWorkSubset,
   WorkRead,
@@ -219,12 +220,22 @@ function parameterExecutor(
               "action.stale_revision",
             );
           const shared = route === PARAMETER_VALUES_ROUTE;
+          const targets = admission.targets;
+          if (!targets?.length)
+            return yield* productRefusal(
+              "Choose staged parameter targets explicitly.",
+              "sheet.empty",
+            );
           const sheet = deps.workspace?.sheet(route);
           let all: readonly SheetWrite[];
           if (shared) {
-            all = sharedWrites(
-              yield* productDecode(parameterValuesDocSchema, live.doc, "work.invalid"),
-            );
+            const doc = yield* productDecode(parameterValuesDocSchema, live.doc, "work.invalid");
+            if (targets.some((key) => doc.targets[key]?.suggestion))
+              return yield* productRefusal(
+                "Review Pea’s parameter suggestions before writing.",
+                "work.suggestions-waiting",
+              );
+            all = sharedWrites(doc);
           } else {
             const workSpec =
               deps.workspace?.spec(route) ??
@@ -235,7 +246,7 @@ function parameterExecutor(
                 "sheet.undeclared",
               );
             const places = Object.values(sheet.bindings).map(({ home }) => home.at);
-            if (places.includes("store") || !places.includes("parameter") || admission.targets)
+            if (places.includes("store") || !places.includes("parameter"))
               return yield* productRefusal(
                 `No sheet executor for Work route ${route} and selection`,
                 "sheet.executor-unknown",
@@ -258,17 +269,14 @@ function parameterExecutor(
               "settings.apply"
             ].bind(commands["settings.apply"].input.parse({ work: admission.settings.work }), ctx));
           const draft = shared || !!sheet?.draft;
-          const targets = admission.targets;
+
           const reviewed = prior && new Set(prior.paths.map((path) => JSON.stringify(path)));
           const writes = all.filter(
             (write) =>
-              (!targets || targets.includes(write.subject)) &&
+              targets.includes(write.subject) &&
               (!reviewed || reviewed.has(JSON.stringify(pathOf(write, draft)))),
           );
-          if (
-            (targets && targets.length !== writes.length) ||
-            (prior && prior.paths.length !== writes.length)
-          )
+          if (targets.length !== writes.length || (prior && prior.paths.length !== writes.length))
             return yield* productRefusal(
               "Choose each staged target once and plan again.",
               "preview.stale",
@@ -322,7 +330,10 @@ function parameterExecutor(
             (item): item is Exclude<Consumed, { kind: "document-mark" }> =>
               item.kind !== "document-mark",
           );
-          const retirementCells = !previewOnly && draft ? subset.cells : [];
+          const retirementCells =
+            !previewOnly && draft
+              ? subset.cells.map((cell, parameter) => ({ ...cell, proof: { parameter } }))
+              : [];
           yield* verifyDocumentMark(opening, mark);
           const input = {
             work: reviewedWork,
@@ -351,7 +362,6 @@ function parameterExecutor(
               opening,
               file,
               writes,
-              matching: subset.matching,
               derivedRequest: request,
               evidence,
               input,
@@ -377,6 +387,7 @@ function parameterExecutor(
             return { result: workWriteEnvelope(p, { writes: p.writes, ...p.evidence }) };
           const dispatched = yield* step.native({
             key: APPLY_LEAF,
+            cells: p.retirementCells,
             sessionId: p.opening.sessionId,
             target: p.opening.act,
             body: p.derivedRequest,
@@ -391,24 +402,6 @@ function parameterExecutor(
               "Revit did not confirm the write document.",
               "document.stale",
             );
-          const matches = yield* p.matching;
-          const committed = p.retirementCells.filter((_, i) => {
-            const result = body.results[i];
-            const before = p.evidence.before[i]!;
-            const kept = result?.kept;
-            return (
-              matches[i] &&
-              result?.index === i &&
-              result.ok &&
-              kept &&
-              kept.uniqueId === before.uniqueId &&
-              kept.parameterId === before.parameterId &&
-              kept.scope === before.scope &&
-              (!before.identity || kept.identity?.key === before.identity.key) &&
-              (kept.documentKey == null || kept.documentKey === p.opening.act.key)
-            );
-          });
-          yield* step.retire(committed, { kind: "op-attempt", stepId: dispatched.stepId });
           if (!p.file) return { result: workWriteEnvelope(p, body) };
           const partial = (error: string) =>
             new Refused({
@@ -417,7 +410,10 @@ function parameterExecutor(
               message: error,
               result: workWriteEnvelope(p, { parameters: body, settings: { ok: false, error } }),
             });
-          if (committed.length !== p.retirementCells.length)
+          if (
+            parameterVerdicts(p.derivedRequest, body).filter((s) => s === "committed").length !==
+            p.retirementCells.length
+          )
             return yield* partial(
               "Revit did not confirm every reviewed parameter. Settings were not written.",
             );

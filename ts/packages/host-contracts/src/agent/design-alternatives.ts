@@ -2,7 +2,11 @@ import { z } from "zod";
 import { putBackInput } from "../put-back-input.ts";
 import { workPathSchema } from "./command.ts";
 import { documentKeySchema, type DocumentKey } from "./document-key.ts";
-import { canonicalTargetKey, canonicalTargetSchema } from "./canonical-target.ts";
+import {
+  PARAMETER_VALUES_ROUTE,
+  canonicalTargetKey,
+  canonicalTargetSchema,
+} from "./canonical-target.ts";
 import { draftCellSchema } from "./draft.ts";
 import { bindWork, workKeySchema } from "./route-state.ts";
 import { measuredValueSchema, parameterTargetSchema } from "./schedule-grid-data.ts";
@@ -11,7 +15,7 @@ const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 
 export const SPACE_PROPOSALS_ROUTE = "space-proposals";
 
-export const PARAMETER_VALUES_ROUTE = "parameter-values";
+export { PARAMETER_VALUES_ROUTE } from "./canonical-target.ts";
 export const parameterValuesWork = (document: DocumentKey) =>
   bindWork(PARAMETER_VALUES_ROUTE, document);
 

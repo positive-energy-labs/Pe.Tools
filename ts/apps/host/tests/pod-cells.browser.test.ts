@@ -141,11 +141,11 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
     await peaSets("120");
     await expect
       .poll(() => cells("cells.elements('overrides')"))
-      .toEqual([{ element: peas, value: { length: "120" }, by: "pea" }]);
+      .toEqual([{ element: peas, suggestion: { value: { length: "120" }, by: "pea" } }]);
     expect(await cells(`cells.set('overrides', { size: '10' }, '${mine}')`)).toEqual({ ok: true });
     const both = [
       { element: mine, value: { size: "10" }, by: "human" },
-      { element: peas, value: { length: "120" }, by: "pea" },
+      { element: peas, suggestion: { value: { length: "120" }, by: "pea" } },
     ];
     expect(await kept()).toEqual(both);
 
@@ -194,7 +194,7 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
     await expect.poll(typed).toEqual({ value: "75", focused: LENGTH });
 
     await peaSets("140");
-    both[1]!.value = { length: "140" };
+    both[1]!.suggestion!.value = { length: "140" };
     await expect
       .poll(async () =>
         (await cells<{ element: string }[]>("cells.elements('overrides')")).toSorted((a, b) =>
@@ -287,13 +287,15 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
       { at: "setting", tier: "user", owner: POD, path: ["target"] },
       9,
     );
-    await expect.poll(stagedTarget).toBe(9);
+    await expect
+      .poll(() => cells("cells.get('target').staged[0]"))
+      .toMatchObject({ value: 5, suggestion: { value: 9, by: "pea" } });
     await input.press("Enter");
     await expect
       .poll(said)
       .toContain("Design target changed to 9 while you were typing. Press Enter again to save 7.");
     expect(await frame(`${at(TARGET)}.value`)).toBe("7");
-    expect(await stagedTarget()).toBe(9);
+    expect(await stagedTarget()).toBe(5);
     await input.press("Enter");
     await expect.poll(stagedTarget).toBe(7);
     await expect.poll(said).toBe(quiet);

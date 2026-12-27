@@ -23,10 +23,11 @@ const selection = {
       ),
     targets: z
       .array(z.string().min(1))
-      .min(1)
       .readonly()
       .optional()
-      .describe("Canonical parameter target keys to include in this write."),
+      .describe(
+        "Required for parameter writes. Supply each canonical target key once. An empty list writes nothing.",
+      ),
   }),
 } as const;
 const sheetActions = {

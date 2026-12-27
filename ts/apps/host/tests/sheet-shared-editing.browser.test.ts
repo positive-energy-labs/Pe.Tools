@@ -17,7 +17,18 @@ import { expect, onTestFinished, test } from "vite-plus/test";
 import { webClient } from "../../../scripts/web-paths.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
-import { bootHost, DOC_KEY, jsonReply, openMcpSession } from "./action-host.ts";
+import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
+import { reveal } from "@pe/host-contracts/credential-read";
+import { mintContext, retireContext } from "../src/page-identity.ts";
+import {
+  bootHost,
+  DOC_KEY,
+  DOC_FENCE,
+  SESSION_ID,
+  rawHttp,
+  jsonReply,
+  openMcpSession,
+} from "./action-host.ts";
 import { settle } from "./effect-test.ts";
 import { wrote } from "./write-record.ts";
 
@@ -40,6 +51,7 @@ const PUMP_TYPE = {
 };
 const FAN_KEY = canonicalTargetKey(FAN_TYPE);
 const PUMP_KEY = canonicalTargetKey(PUMP_TYPE);
+const HIDDEN = { ...FAN_TYPE, parameterId: 903 };
 
 const CFM_UNIT = {
   specTypeId: "autodesk.spec.aec.hvac:airFlow-2.0.0",
@@ -90,8 +102,12 @@ function createSheetWorld() {
     displayValue: `${model.pumpRaw} GPM`,
     displayUnit: { specTypeId: "flow", typeId: "GPM", symbol: "GPM" },
   });
-  const targetFor = (uid?: string | null) =>
-    uid === PUMP_TYPE.stableTargetId ? pumpTarget() : fanTarget();
+  const targetFor = (uid?: string | null, id?: number | null) =>
+    uid === PUMP_TYPE.stableTargetId
+      ? pumpTarget()
+      : id === HIDDEN.parameterId
+        ? { ...fanTarget(), parameterId: id, parameterName: "Hidden flow" }
+        : fanTarget();
 
   const fans = Array.from({ length: 6 }, (_, i) => ({
     rowNumber: i + 1,
@@ -244,7 +260,7 @@ function createSheetWorld() {
           },
         ],
         results: edits.map((edit, index) => {
-          const cur = targetFor(edit.uniqueId);
+          const cur = targetFor(edit.uniqueId, edit.parameterId);
           return {
             index,
             ok: !cur.isReadOnly,
@@ -261,7 +277,7 @@ function createSheetWorld() {
         writeFileSync(model.firmFile, JSON.stringify({ designFriction: 0.22 }));
       }
       const results = req.edits.map((edit, index) => {
-        const was = targetFor(edit.uniqueId);
+        const was = targetFor(edit.uniqueId, edit.parameterId);
         if (was.isReadOnly)
           return { index, ok: false, current: was, error: was.readOnlyReason ?? "Read-only" };
         if (edit.expected?.rawValue !== was.rawValue)
@@ -272,7 +288,7 @@ function createSheetWorld() {
           index,
           ok: true,
           current: was,
-          kept: targetFor(edit.uniqueId),
+          kept: targetFor(edit.uniqueId, edit.parameterId),
           canPutBack: true,
         };
       });
@@ -381,8 +397,17 @@ async function openSheetHost(world: ReturnType<typeof createSheetWorld>) {
       key: "route:parameter-values",
       documentKey: DOC_KEY,
     });
-    return read.parsed.result as {
-      doc: { targets: Record<string, { edit?: { acceptedBy?: string; value?: unknown } }> };
+    const answer = read.parsed.spilled
+      ? JSON.parse(readFileSync(String(read.parsed.path), "utf8"))
+      : read.parsed;
+    expect(answer, read.text).toMatchObject({ ok: true });
+    return answer.result as {
+      doc: {
+        targets: Record<
+          string,
+          { edit?: { acceptedBy?: string; value?: unknown }; suggestion?: { value?: unknown } }
+        >;
+      };
       handle: { key: unknown };
     };
   };
@@ -403,6 +428,22 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
   await setFilter("EF-1, EF-2");
   await expect.poll(bodyText).toContain("2/6");
 
+  const settings = { key: "route:settings", file: "firm/Settings/ducts.json" };
+  const firmDraft = await pea.callTool("pe_do", {
+    ...settings,
+    key: "route:settings.edit",
+    expectedRevision: 0,
+    input: {
+      asked: true,
+      edits: [
+        {
+          target: { at: "setting", tier: "firm", owner: "ducts", path: ["designFriction"] },
+          value: 0.12,
+        },
+      ],
+    },
+  });
+  expect(firmDraft.parsed, firmDraft.text).toMatchObject({ ok: true });
   const peaStage = await pea.callTool("pe_do", {
     key: "route:parameter-values.edit",
     documentKey: DOC_KEY,
@@ -410,15 +451,17 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
     input: {
       edits: [
         { target: { at: "parameter", canonical: FAN_TYPE }, text: "420 CFM" },
+        { target: { at: "parameter", canonical: HIDDEN }, text: "310 CFM" },
         { target: { at: "parameter", canonical: PUMP_TYPE }, text: "80 GPM" },
       ],
     },
   });
   expect(peaStage.parsed, peaStage.text).toMatchObject({ ok: true });
 
-  await expect.poll(() => cellState("0:1")).toMatchObject({ value: "420 CFM", staged: "pea" });
-  expect(await cellState("1:1")).toMatchObject({ value: "420 CFM", staged: "pea" });
-  await expect.poll(bodyText).toContain("Pea proposes");
+  await expect.poll(() => cellState("0:1")).toMatchObject({ value: "500 CFM", staged: null });
+  expect(await cellState("1:1")).toMatchObject({ value: "500 CFM", staged: null });
+  await expect.poll(bodyText).toContain("Pea proposes 1 value");
+  expect(await bodyText()).not.toContain("80 GPM");
 
   await expect
     .poll(() => input.click({ role: "button", name: /^Accept .*Flow/ }))
@@ -437,7 +480,8 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
     .toMatchObject({ outcome: "done" });
   await expect.poll(bodyText).toContain("1 write affecting 6 placed elements");
   expect(await bodyText()).toContain("Flow: 500 CFM → 450 CFM");
-  expect(await bodyText()).toContain("1 unrelated excluded");
+  expect(await bodyText()).toContain("2 unrelated excluded");
+  expect(await bodyText()).not.toContain("designFriction");
   expect(await bodyText()).toContain("EF (type): affects 6 placed");
 
   await expect
@@ -450,7 +494,15 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
 
   const afterApply = await paramWork();
   expect(afterApply.doc.targets[FAN_KEY]?.edit).toBeUndefined();
-  expect(afterApply.doc.targets[PUMP_KEY]?.edit?.value).toMatchObject({
+  expect(afterApply.doc.targets[canonicalTargetKey(HIDDEN)]?.suggestion?.value).toMatchObject({
+    value: "310",
+  });
+  expect(world.model.writes[0]?.edits.map((edit) => edit.parameterId)).toEqual([901]);
+  expect(existsSync(world.model.firmFile)).toBe(false);
+  expect((await pea.callTool("pe_read", settings)).parsed).toMatchObject({
+    result: { doc: { fields: { "/designFriction": { edit: { value: 0.12 } } } } },
+  });
+  expect(afterApply.doc.targets[PUMP_KEY]?.suggestion?.value).toMatchObject({
     value: "80",
     unit: "GPM",
   });
@@ -465,23 +517,42 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
   });
   const region = { left: 0.12, top: 0.2, width: 0.42, height: 0.18 };
   const manualSha = sha256Hex(readFileSync(manual));
-  const rec = await pea.callTool("pe_do", {
-    key: "op:decisions.record",
-    documentKey: DOC_KEY,
-    input: {
-      decision: {
-        kind: "value",
-        key: fanDecisionKey,
-        label: "EF Flow",
-        value: "450",
-        unit: "CFM",
-        why: "Submittal fan curve",
-        citations: [{ path: manual, page: 2, region, supports: "450 CFM at 0.6 in" }],
-      },
-      saw: [],
+  const record = async (input: object) => {
+    const caller = mintContext({ kind: "human", via: "local" });
+    try {
+      const id = randomUUID();
+      const answer = await rawHttp(host.baseUrl + "/actions", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
+          [HOST_CONTEXT_HEADER]: reveal(caller),
+        },
+        body: JSON.stringify({
+          id,
+          key: "decisions.record",
+          target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+          input,
+        }),
+      });
+      expect(answer.status, answer.text).toBe(202);
+      expect((await settle(host.journal.wait(id))).state).toBe("succeeded");
+    } finally {
+      retireContext(caller);
+    }
+  };
+  await record({
+    decision: {
+      kind: "value",
+      key: fanDecisionKey,
+      label: "EF Flow",
+      value: "450",
+      unit: "CFM",
+      why: "Submittal fan curve",
+      citations: [{ path: manual, page: 2, region, supports: "450 CFM at 0.6 in" }],
     },
+    saw: [],
   });
-  expect(rec.parsed, rec.text).toMatchObject({ ok: true });
 
   await page.send("Page.navigate", { url: `${host.baseUrl}/sheet?target=${DOC_KEY}` });
   await expect.poll(bodyText, { timeout: 30_000 }).toContain("from lbp.pdf, page 2 for 450 CFM");
@@ -519,25 +590,21 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
 
   const revisedPdf = join(host.isolatedRoot, "lbp-rev-b.pdf");
   writeFileSync(revisedPdf, Buffer.concat([readFileSync(manual), Buffer.from("\n% rev B\n")]));
-  const revRec = await pea.callTool("pe_do", {
-    key: "op:decisions.record",
-    documentKey: DOC_KEY,
-    input: {
-      decision: sourceRevisionRecord({
-        label: "lbp.pdf",
-        path: revisedPdf,
-        supersedes: manualSha,
-        page: 2,
-        region,
-        revisedValue: "500",
-        unit: "CFM",
-        supports: "500 CFM at 0.6 in",
-        why: "Revised vendor submittal",
-      }),
-      saw: [],
-    },
+  await record({
+    decision: sourceRevisionRecord({
+      label: "lbp.pdf",
+      path: revisedPdf,
+      supersedes: manualSha,
+      page: 2,
+      region,
+      revisedValue: "500",
+      unit: "CFM",
+      supports: "500 CFM at 0.6 in",
+      why: "Revised vendor submittal",
+    }),
+    saw: [],
   });
-  expect(revRec.parsed, revRec.text).toMatchObject({ ok: true });
+
   await expect.poll(bodyText).toContain("Contradicted · source revised");
   expect(world.model.raw).toBe("450");
 
@@ -567,6 +634,9 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
     .toMatchObject({ outcome: "done" });
   await expect
     .poll(() => input.click({ role: "button", name: /Put back EF .* Flow/ }))
+    .toMatchObject({ outcome: "done" });
+  await expect
+    .poll(() => input.click({ role: "button", name: "Confirm put-back" }))
     .toMatchObject({ outcome: "done" });
   await expect.poll(() => world.model.raw).toBe("500");
   await expect.poll(bodyText).toContain("Put back to 500 CFM.");

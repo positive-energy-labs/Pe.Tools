@@ -231,6 +231,7 @@ function familyModel(extra?: {
         cellsByTypeUniqueId: {
           [typeUidOf(name)]: {
             parameterId: PARAM_IDS[parameter] ?? 500,
+            scope: "type",
             rawValue: value,
             isReadOnly: false,
             hasValue: value !== "",
@@ -527,6 +528,8 @@ function familyModel(extra?: {
 export async function familiesHost(
   options: {
     readonly webRoot?: string;
+    readonly transport?: Parameters<typeof bootRooms>[0]["transport"];
+    readonly isolatedRoot?: string;
     readonly includeFan?: boolean;
     readonly projectBound?: readonly string[];
   } = {},
@@ -545,26 +548,29 @@ export async function familiesHost(
     },
     ...options,
   });
-  onTestFinished(() => host.close());
+  if (!options.transport) onTestFinished(() => host.close());
   pods.root = join(host.userHome, "Pods");
   const pea = await host.pea();
   const at = { documentKey: DOC_KEY, session: SESSION_ID };
-  const peaStages = async (patches: { path: string[]; value?: unknown }[]) => {
+  const peaStages = async (patches: { path: string[]; value?: unknown }[], asked = true) => {
     const { revision: expectedRevision } = await host.work("families");
     const said = await pea.callTool("pe_do", {
       key: "route:families.edit",
       ...at,
       expectedRevision,
-      input: { patches },
+      input: { patches, ...(asked && { asked: true }) },
     });
     expect(said.parsed, said.text).toMatchObject({ ok: true });
   };
-  await peaStages([
-    {
-      path: ["scope", "edit"],
-      value: { value: { categoryNames: [CATEGORY], familyNames: [], placementScope: "AllLoaded" } },
-    },
-  ]);
+  if (!options.isolatedRoot)
+    await peaStages([
+      {
+        path: ["scope", "edit"],
+        value: {
+          value: { categoryNames: [CATEGORY], familyNames: [], placementScope: "AllLoaded" },
+        },
+      },
+    ]);
   return {
     ...model,
     host,
@@ -606,13 +612,13 @@ export async function familiesHost(
       const read = await pea.callTool("pe_read", { key: "route:parameter-values", ...at });
       return read.parsed.result as { doc: any; revision: number; handle: any };
     },
-    async peaEditsParams(edits: object[]) {
+    async peaEditsParams(edits: object[], asked = false) {
       const { revision: expectedRevision } = await this.paramWork();
       const said = await pea.callTool("pe_do", {
         key: "route:parameter-values.edit",
         ...at,
         expectedRevision,
-        input: { edits },
+        input: { edits, ...(asked && { asked }) },
       });
       expect(said.parsed, said.text).toMatchObject({ ok: true });
       return said.parsed.result;

@@ -80,7 +80,7 @@ test("A room's airflow is never written to Revit, so a terminal with no airflow 
     await a.assign({ room: (await a.kitchen()).subject, saw: [] }, [{ terminal: TERMINAL }]);
     await expect.poll(flow).toBe(120);
     await a.stage("fans", [{ path: ["writeIntent", "edit"], value: { value: FAN_SCOPE } }]);
-    expect(await plan()).toEqual({ state: "succeeded", error: "" });
+    expect(await plan()).toMatchObject({ state: "succeeded", error: "" });
     expect(a.planned).toMatchObject([{ equipment: [{ id: 100 }], terminalFlows: [] }]);
 
     await a.stage("fans", [{ path: ["flows", TERMINAL, "edit"], value: { value: 45 } }]);

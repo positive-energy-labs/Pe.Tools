@@ -2,40 +2,19 @@ import {
   PARAMETER_VALUES_ROUTE,
   parameterValuesDocSchema,
   parameterValuesWork,
-  type CellTarget,
-  type CellWrite,
+  type ParameterValuesDoc,
   type DocumentKey,
   type ExecutionTarget,
 } from "@pe/host-contracts/agent";
 import { handle, type CommandHandle } from "@pe/host-contracts/agent/handle";
-import { putBackWords, type Written, type WrittenCell } from "@pe/host-contracts/put-back";
-import type { GridCellEdit } from "@pe/ui/grid";
+import { type Written, type WrittenCell } from "@pe/host-contracts/put-back";
+import { restored, useParameterTable, type ParameterGrid } from "@pe/ui/parameters";
 import type { Outcome } from "@pe/ui/write";
 import { PutBack } from "@pe/web-kernel/put-back";
-import { parameterValueKind } from "./cell-words";
+import { said, ReviewedCommandButton } from "./command-button";
 import { useCommand } from "./use-command";
-import type { WorkDoor } from "./use-work";
-
-type Observed = WrittenCell["was"];
-type PutBackRow = { putBack: boolean; reason?: string | null; current?: Observed | null };
-export interface ParameterPlan {
-  readonly writes?: readonly {
-    uniqueId?: string;
-    parameter: string;
-    value: unknown;
-    unit?: string;
-    clear?: boolean;
-  }[];
-  readonly before?: readonly Observed[];
-  readonly types?:
-    | readonly {
-        uniqueId: string;
-        name?: string | null;
-        affectedCount?: number | null;
-        uncounted?: string | null;
-      }[]
-    | null;
-}
+import type { WorkSurface } from "./work-route";
+import type { BoundWorkHandle, WorkDoor } from "./use-work";
 
 export const parameterValuesWorkSpec = (restoreLabel: string) =>
   ({
@@ -45,30 +24,37 @@ export const parameterValuesWorkSpec = (restoreLabel: string) =>
     bind: (_page: unknown, doc: DocumentKey | null) => (doc ? parameterValuesWork(doc) : null),
   }) as const;
 
-export const parameterWrite = (
-  target: CellTarget,
-  edit: GridCellEdit,
-  observed?: Observed,
-): CellWrite => {
-  const obs = target.at === "parameter" && observed ? { observed } : {};
-  if (edit.intent === "drop-draft") return { target, drop: true };
-  return edit.intent === "clear"
-    ? { target, clear: true, ...obs }
-    : { target, text: edit.value, ...obs };
-};
-
-export function formatParameterValue(value: unknown, du?: Observed["displayUnit"] | null): string {
-  if (typeof value === "string") return value;
-  if (value && typeof value === "object") {
-    const o = value as Record<string, unknown>;
-    if (typeof o.display === "string") return o.display;
-    if (typeof o.value === "string") {
-      if (typeof o.unit !== "string") return o.value;
-      if (du?.typeId === o.unit && (du.symbol || du.label))
-        return `${o.value} ${du.symbol || du.label}`;
-    }
-  }
-  return value === undefined ? "" : parameterValueKind.display(value);
+export function useParameterWork<R>(
+  work: BoundWorkHandle<ParameterValuesDoc>,
+  s: Pick<
+    WorkSurface<"families" | "schedules">,
+    "place" | "readOnly" | "writeRefusal" | "onWorkOutcome"
+  >,
+  grid: ParameterGrid<R>,
+  name: `--pe.${string}`,
+  onDone?: () => void,
+  mixed?: { settings: unknown; row: string; refusal: string | null },
+) {
+  const table = useParameterTable(work, grid, s.onWorkOutcome, s.readOnly);
+  const actions = { work, target: s.place.target, onDone };
+  const verbs = [
+    <ReviewedCommandButton
+      key="write"
+      name={name}
+      command={handle("sheet.apply")}
+      label="Write to Revit"
+      {...actions}
+      refusal={s.writeRefusal ?? mixed?.refusal ?? table.refusal}
+      prepare={async () => ({ targets: table.targets, settings: mixed?.settings })}
+      present={(plan) => {
+        const preview = table.present(plan);
+        if (mixed?.row) preview.rows.push(mixed.row);
+        return preview;
+      }}
+    />,
+    <WorkPutBack key="put-back" {...actions} readOnly={s.readOnly} empty="No written values." />,
+  ];
+  return { ...table, verbs };
 }
 
 export function WorkPutBack<V extends WrittenCell = WrittenCell>(p: {
@@ -76,7 +62,7 @@ export function WorkPutBack<V extends WrittenCell = WrittenCell>(p: {
   target: ExecutionTarget | null;
   readOnly?: string | null;
   empty: string;
-  typeReach: string;
+  typeReach?: string;
   written?: CommandHandle;
   putBack?: CommandHandle;
   parse?: (raw: unknown) => readonly Written<V>[];
@@ -90,7 +76,7 @@ export function WorkPutBack<V extends WrittenCell = WrittenCell>(p: {
   return (
     <PutBack<V>
       empty={p.empty}
-      reach={({ wrote }) => (wrote.scope === "type" ? p.typeReach : null)}
+      typeReach={p.typeReach}
       list={async () => {
         const out = await cmd.run(p.written ?? handle("sheet.written"), target);
         if (out.kind !== "done")
@@ -99,7 +85,8 @@ export function WorkPutBack<V extends WrittenCell = WrittenCell>(p: {
           ? p.parse(out.result)
           : ((out.result as { values?: Written<V>[] }).values ?? []);
       }}
-      putBack={async ({ receipt, value }): Promise<Outcome> => {
+      plan={async ([row]) => {
+        const { receipt, value } = row!;
         const { uniqueId, parameterId } = value.wrote;
         const targetCell = { at: "cell" as const, product: route, cell: "putBack" };
         const staged = await p.work.edit(
@@ -110,18 +97,14 @@ export function WorkPutBack<V extends WrittenCell = WrittenCell>(p: {
         const planned = await cmd.plan(p.putBack ?? handle("sheet.put-back"), target, {
           work: { key: p.work.key, revision: staged.revision },
         });
-        const out = planned.kind === "done" ? await cmd.apply() : planned;
-        p.onDone?.();
-        if (out.kind !== "done")
-          return out.kind === "failed"
-            ? { kind: "refused", text: out.error }
-            : { kind: "advisory", text: "Still running. Open this list again to check." };
-        if (p.formatOutcome) return p.formatOutcome(value, out.result);
-        const res = out.result as { value?: { values?: PutBackRow[] }; values?: PutBackRow[] };
-        const ans = (res.value?.values ?? res.values)?.[0];
-        return ans
-          ? { kind: ans.putBack ? "ok" : "refused", text: putBackWords(value, ans) }
-          : { kind: "ok", text: "Put back." };
+        if (planned.kind !== "done") return { ...said(planned), kind: "refused" };
+        const confirm = async () => {
+          const out = await cmd.apply();
+          p.onDone?.();
+          if (out.kind !== "done") return said(out);
+          return p.formatOutcome?.(value, out.result) ?? restored([row!], out.result, out.targets);
+        };
+        return p.putBack ? confirm() : confirm;
       }}
     />
   );

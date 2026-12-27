@@ -217,7 +217,12 @@ const runInputSchema = z.object({
       "File Work address <home>/<path>, for a route whose Work is one file (route:pods, route:settings). Pods: pod:<id>/<member path> from op:pod.list. Settings: user, firm or project:<id>, then Settings/<owner>.json.",
     ),
   key: z.string().min(1).describe("A capability key from pe_find."),
-  input: z.unknown().optional().describe("Matches the row's input schema."),
+  input: z
+    .unknown()
+    .optional()
+    .describe(
+      "Matches the row's input schema. Pass asked: true only for explicitly requested named edits. For writes with a plan, pass its receipt id as previewRef.",
+    ),
   documentKey: Agent.documentKeySchema
     .optional()
     .describe("Required for document capabilities. Use the key returned by pe_find."),
@@ -440,7 +445,9 @@ function formatDoOutcome(key: string, outcome: Agent.CapabilityActOutcome) {
   if (outcome.result.kind === "immediate") return { ok: true, key, result: outcome.result.data };
   const receipt = outcome.result.receipt;
   return {
-    ok: receipt.state === "succeeded" || Object.hasOwn(Agent.actionControls, key.slice(3)),
+    ok:
+      (receipt.state === "succeeded" && !receipt.targets?.some((t) => t.state !== "committed")) ||
+      Object.hasOwn(Agent.actionControls, key.slice(3)),
     key,
     target: {
       session: receipt.target.kind === "session" ? receipt.target.session : null,
@@ -765,6 +772,7 @@ async function dispatch(
             body: Agent.cellEditRequestSchema.parse({
               product: parsed.route,
               edits: payload.edits,
+              asked: payload.asked,
               into: payload.into,
               seen: [
                 { key, revision: input.expectedRevision },
@@ -808,6 +816,7 @@ async function dispatch(
           );
         const res = await routeFetch(host, parsed.route, scope.query, {
           patches,
+          asked: payload.asked,
           expectedRevision: input.expectedRevision,
           press: null,
           kind: "apply",

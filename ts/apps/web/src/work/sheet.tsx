@@ -1,9 +1,7 @@
 import {
   authorLabel,
-  cellTargetId,
   type Author,
   settingsFieldPointer,
-  unreviewed,
   type CellTarget,
   type CellWrite,
   type JsonValue,
@@ -20,7 +18,6 @@ import { decode, subjectCode, subjectRefCodeSchema } from "@pe/host-contracts/ag
 import { useMention } from "@pe/web-kernel/attention";
 import {
   Grid,
-  gridRefusalOf,
   type GridActiveCell,
   type GridCellData,
   type GridCellEdit,
@@ -28,6 +25,7 @@ import {
   type GridHandle,
   type GridRefusal,
 } from "@pe/ui/grid";
+import { useGridStaging } from "@pe/ui/parameters";
 import { List, useCollection } from "@pe/ui/list";
 import { Button, Empty } from "@pe/ui/write";
 import type { WorkDoor, WorkOutcome } from "./use-work";
@@ -179,63 +177,6 @@ const COLUMNS: readonly GridColumn<SheetRow>[] = [
   { key: "source", label: "source", width: 144, editable: false },
 ];
 
-export async function stageGridEdits(
-  work: WorkDoor,
-  sent: readonly { readonly edit: GridCellEdit; readonly write: CellWrite }[],
-  label: string,
-  onOutcome?: (outcome: WorkOutcome) => void,
-): Promise<Omit<GridRefusal, "id">[]> {
-  const outcome = await work.edit(
-    sent.map(({ write }) => write),
-    label,
-  );
-  onOutcome?.(outcome);
-  if (outcome.ok) return [];
-  const reasons = new Map(
-    outcome.cells?.map(({ target, reason }) => [cellTargetId(target), reason]),
-  );
-  const held = reasons.size ? "Not staged: another cell in this edit was refused" : outcome.error;
-  return sent
-    .map(({ edit, write }) => ({ edit, own: reasons.get(cellTargetId(write.target)) }))
-    .sort((a, b) => Number(!a.own) - Number(!b.own))
-    .map(({ edit, own }) => ({
-      rowId: edit.rowId,
-      columnKey: edit.columnKey,
-      text: edit.value,
-      reason: own ?? held,
-    }));
-}
-
-export function useGridStaging(
-  onOutcome?: (outcome: WorkOutcome) => void,
-  onRefusalMessage?: (reason: string) => void,
-) {
-  const [refusal, setRefusal] = useState<GridRefusal | null>(null);
-  const report = (next: GridRefusal | null) => (
-    setRefusal(next),
-    next && onRefusalMessage?.(next.reason)
-  );
-  return {
-    refusal,
-    onRefusal: (next: GridRefusal) => void report(next),
-    refuse: (items: readonly Omit<GridRefusal, "id">[]) => void report(gridRefusalOf(items)),
-    stage: async (
-      work: WorkDoor,
-      sent: readonly { readonly edit: GridCellEdit; readonly write: CellWrite }[],
-      label: string,
-      keepUnmatched = false,
-    ) => {
-      if (!sent.length) return;
-      const next = gridRefusalOf(await stageGridEdits(work, sent, label, onOutcome));
-      setRefusal((was) =>
-        keepUnmatched
-          ? (next ?? (was && sent.some(({ edit }) => edit.rowId === was.rowId) ? null : was))
-          : next,
-      );
-    },
-  };
-}
-
 export function Choices(p: {
   label: string;
   choices: readonly Choice[];
@@ -285,10 +226,7 @@ export function Sheet({
   const gridRef = useRef<GridHandle>(null);
   const [typedOnly, setTypedOnly] = useState(false);
   const [active, setActive] = useState<GridActiveCell<SheetRow> | null>(null);
-  const staging = useGridStaging(onWorkOutcome, (reason) =>
-    onWorkOutcome?.({ ok: false, stale: false, error: reason }),
-  );
-
+  const staging = useGridStaging(onWorkOutcome);
   const served = useMemo(() => servedCells(read) ?? [], [read]);
   const all = served
     .filter((cell) => cell.binding in slot.bindings)
@@ -356,7 +294,7 @@ export function Sheet({
       hint:
         lock ??
         (by &&
-          `${cleared ? "Cleared" : "Staged"} by ${authorLabel[by]}${unreviewed(edit) ? ", not reviewed" : edit?.acceptedBy ? ", accepted" : ""} · Delete drops draft, Shift+Delete clears value`),
+          `${cleared ? "Cleared" : "Staged"} by ${authorLabel[by]}${edit?.acceptedBy ? ", accepted" : ""} · Delete drops draft, Shift+Delete clears value`),
       drift:
         cell.drift.modelDrift === true
           ? { value: model || "blank", ...(cell.home.at === "store" ? { holder: "Store" } : {}) }

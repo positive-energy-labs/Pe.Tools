@@ -71,6 +71,8 @@
       "default": "./src/agent/command-catalog.ts"
     },
     "./agent/diagnostic-redaction": "./src/agent/diagnostic-redaction.ts",
+    "./agent/canonical-target": "./src/agent/canonical-target.ts",
+    "./agent/edit-meta": "./src/agent/edit-meta.ts",
     "./agent/author": "./src/agent/author.ts",
     "./agent/route-doc": "./src/agent/route-doc.ts",
     "./agent/route-types": "./src/agent/route-types.ts",

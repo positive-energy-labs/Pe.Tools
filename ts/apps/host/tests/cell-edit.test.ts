@@ -529,7 +529,7 @@ async function proposed() {
     const reviewed = edits.map((edit) => {
       if (!("review" in edit) || edit.target.at !== "cell") return edit;
       const held = edit.target.subject ? current.flows[edit.target.subject] : current.note;
-      return { ...edit, expectedVersion: cellEditVersion(held!.edit!) };
+      return { ...edit, expectedVersion: cellEditVersion(held!.suggestion!) };
     });
     const answer = await h.edit(h.request(reviewed, await h.seen(), id), by);
     expect(answer, JSON.stringify(answer)).toMatchObject({ ok: true });
@@ -546,7 +546,9 @@ async function proposed() {
   );
   const edits = async () => {
     const doc = await h.plant();
-    return [doc.flows[rowOf(type)]?.edit, doc.flows[rowOf(other)]?.edit, doc.note.edit] as const;
+    return [doc.flows[rowOf(type)], doc.flows[rowOf(other)], doc.note].map(
+      (cell) => cell?.suggestion ?? cell?.edit,
+    );
   };
   const timeline = hostTimeline(h.workspace, async () => []);
   const undoOf = async (by: typeof h.by) =>
@@ -563,7 +565,8 @@ test("Pea's edits wait for review as one group, and accept, reject and undo keep
   expect(group.map((edit) => [edit?.by, edit?.gesture])).toEqual(
     Array.from({ length: 3 }, () => ["pea", "pea-1"]),
   );
-  expect(group[0]?.prior).toMatchObject({ value: 100, by: "human", gesture: "typed" });
+  const typed = (await h.plant()).flows[rowOf(type)]?.edit;
+  expect(typed).toMatchObject({ value: 100, by: "human", gesture: "typed" });
   expect(await h.waiting()).toBe(3);
 
   await h.send(
@@ -578,7 +581,7 @@ test("Pea's edits wait for review as one group, and accept, reject and undo keep
   expect((await h.edits())[1]).toMatchObject({ value: 300, by: "pea", acceptedBy: "human" });
   await h.send(h.by, [{ target: parameter, review: "reject" }], "reject-1");
   expect(await h.waiting()).toBe(0);
-  expect((await h.edits())[0]).toEqual(group[0]?.prior);
+  expect((await h.edits())[0]).toEqual(typed);
 
   await h.undo(h.by);
   expect((await h.edits())[0]).toEqual(group[0]);
@@ -596,7 +599,7 @@ test("neither author undoes the other's step", async () => {
   expect(peas).toBeNull();
   await h.undo(h.by);
   expect(await h.waiting()).toBe(3);
-  expect(await h.undoOf(h.by)).toBeNull();
+  expect(await h.undoOf(h.by)).toMatchObject({ label: "Paste 2 cells" });
   await h.undo(h.pea);
   expect((await h.edits()).map((edit) => edit?.value)).toEqual([100, undefined, undefined]);
 });
@@ -604,14 +607,18 @@ test("neither author undoes the other's step", async () => {
 test("a later edit replaces the review, and Pea never loses or reviews anything", async () => {
   const h = await proposed();
   await h.send(h.pea, [{ target: parameter, value: 210 }], "pea-2");
-  expect((await h.edits())[0]?.prior).toMatchObject({ value: 100, by: "human" });
+  expect((await h.plant()).flows[rowOf(type)]?.edit).toMatchObject({ value: 100, by: "human" });
   await h.send(h.pea, [{ target: parameter, clear: true }], "pea-3");
   expect((await h.edits())[0]).toMatchObject({ value: 100, by: "human" });
 
   await h.send(h.by, [{ target: second, review: "accept" }], "accept");
   await h.send(h.pea, [{ target: second, value: 310 }], "pea-4");
   const again = (await h.edits())[1];
-  expect(again).toMatchObject({ value: 310, prior: { value: 300, acceptedBy: "human" } });
+  expect(again).toMatchObject({ value: 310 });
+  expect((await h.plant()).flows[rowOf(other)]?.edit).toMatchObject({
+    value: 300,
+    acceptedBy: "human",
+  });
   expect(unreviewed(again)).toBe(true);
   expect(again?.acceptedBy).toBeUndefined();
   await h.send(h.by, [{ target: second, value: 305 }], "typed-2");
@@ -631,7 +638,7 @@ test("a later edit replaces the review, and Pea never loses or reviews anything"
     expect(
       await h.edit(h.request([{ target, review: "accept" }], await h.seen()), by),
     ).toMatchObject({ ok: false, cells: [{ target, reason }] });
-  for (const stamp of ["acceptedBy", "gesture", "prior"])
+  for (const stamp of ["acceptedBy", "gesture", "asked", "at", "base"])
     expect(
       await h.workspace.write(product, "plant", h.pea, {
         kind: "apply",
@@ -666,8 +673,14 @@ test("a restored checkpoint keeps who proposed and who accepted", async () => {
       press: "restore",
       expectedRevision: (await h.seen())[0]!.revision,
       patches: [
-        { path: ["flows"], value: { [rowOf(type)]: bare(kept[0]), [rowOf(other)]: bare(kept[1]) } },
-        { path: ["note"], value: bare(kept[2]) },
+        {
+          path: ["flows"],
+          value: {
+            [rowOf(type)]: bare(recorded.flows[rowOf(type)]?.edit),
+            [rowOf(other)]: bare(kept[1]),
+          },
+        },
+        { path: ["note"], value: { edit: null } },
       ],
     },
     recorded,
@@ -698,10 +711,11 @@ test("shared parameter aliases normalize lengths, reject conflicts and review on
     rawValue: "1",
     displayUnit: { specTypeId: "length", symbol: "in" },
   };
-  const read = async () =>
-    parameterValuesDocSchema.parse((await h.workspace.view(key, key.route))!.doc).targets[
-      canonicalTargetKey(canonical)
-    ]?.edit;
+  const read = async () => {
+    const cell = parameterValuesDocSchema.parse((await h.workspace.view(key, key.route))!.doc)
+      .targets[canonicalTargetKey(canonical)];
+    return cell?.suggestion ?? cell?.edit;
+  };
   const send = async (edits: CellEditRequest["edits"], by = h.by) =>
     h.edit(
       h.request(

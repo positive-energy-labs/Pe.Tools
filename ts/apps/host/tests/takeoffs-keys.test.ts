@@ -47,7 +47,9 @@ test("Takeoffs choices follow each region's UniqueId when Revit renumbers the re
   const rows = async (): Promise<
     { key: string; uniqueId: string; elementId: number; checked: boolean; name: string }[]
   > => (await host.value("takeoffs.adoption", { views: [VIEW] })).rows;
-  const adopt = async (key: string) => host.act(key, { work: await host.work("takeoffs") });
+  const previewRef = crypto.randomUUID();
+  const plan = async (id: string) =>
+    host.act("takeoffs.adopt.preview", { work: await host.work("takeoffs") }, id);
   try {
     const before = await rows();
     const south = before.find(({ uniqueId }) => uniqueId === "region-south")!;
@@ -73,12 +75,14 @@ test("Takeoffs choices follow each region's UniqueId when Revit renumbers the re
       expect.objectContaining({ uniqueId: "region-south", elementId: 13, name: "Guest wing" }),
     ]);
 
-    expect(await adopt("takeoffs.adopt.preview")).toMatchObject({ state: "succeeded" });
-    expect(await adopt("takeoffs.adopt")).toMatchObject({ state: "succeeded" });
+    expect(await plan(previewRef)).toMatchObject({ state: "succeeded" });
+    expect(
+      await host.act("takeoffs.adopt", { work: await host.work("takeoffs"), previewRef }),
+    ).toMatchObject({ state: "succeeded" });
     expect(sent.map(({ items }) => items)).toEqual([[{ ...chosen, elementId: 13 }]]);
 
     numbers = [12, 0, 11];
-    expect(await adopt("takeoffs.adopt.preview")).toMatchObject({
+    expect(await plan(crypto.randomUUID())).toMatchObject({
       error: expect.stringContaining("Guest wing is no longer a region on this plan"),
     });
     expect(sent).toHaveLength(1);

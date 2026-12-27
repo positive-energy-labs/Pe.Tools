@@ -14,7 +14,6 @@ import {
   type WorkStepRequest,
   type CellEditRequest,
   type CellEditResult,
-  type CellRefusal,
   type CellWrite,
   type DocumentKey,
   type FeedFact,
@@ -26,6 +25,7 @@ import {
   type WorkKey,
   type WorkProblem,
 } from "@pe/host-contracts/agent";
+import type { WorkOutcome } from "@pe/ui/parameters";
 import { peClient } from "#/host/pe-client";
 import { feed, type FeedClient } from "./feed";
 import { createLiveRead, mountable } from "./live-read";
@@ -59,14 +59,7 @@ export interface CellEditOptions {
 export type RestorePatches =
   | readonly RouteStatePatch[]
   | ((liveDoc: unknown) => readonly RouteStatePatch[]);
-export type WorkOutcome =
-  | { readonly ok: true; readonly revision: number }
-  | {
-      readonly ok: false;
-      readonly stale: boolean;
-      readonly error: string;
-      readonly cells?: readonly CellRefusal[];
-    };
+export type { WorkOutcome } from "@pe/ui/parameters";
 type WorkEdit = {
   readonly label?: string;
   readonly meta?: JsonValue;

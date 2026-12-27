@@ -23,6 +23,9 @@ type Owned =
   | { readonly kind: "refused"; readonly code: TargetRefusalCode; readonly message: string };
 
 const blockers: Record<string, readonly [TargetRefusalCode, string]> = {
+  RelatedElementField: ["read-only", "This field belongs to a related element"],
+  AmbiguousMembership: ["no-target", "The row does not identify its owners"],
+  MixedScope: ["no-target", "The group mixes type and instance parameters"],
   CalculatedField: ["calculated", "A calculated field has no parameter to write"],
   CombinedParameterField: ["combined", "A combined field joins several parameters; edit each one"],
   NonStandardDisplay: ["non-standard-display", "The cell shows a formatted value, not a parameter"],
@@ -38,7 +41,7 @@ const refused = (code: TargetRefusalCode, message: string): Owned => ({
 
 export function ownerOf(binding: ScheduleCellBinding): Owned {
   const blocked = blockers[binding.blocker];
-  if (blocked) return refused(...blocked);
+  if (blocked) return refused(blocked[0], binding.blockerReason ?? blocked[1]);
   if (binding.parameterId == null)
     return refused("parameter-missing", "The cell names no parameter");
   if (!binding.isEditable) return refused("read-only", "The cell is not editable");
