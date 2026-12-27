@@ -374,7 +374,7 @@ def dump_alc_gcroots(pid: int, tmp_root: Path) -> None:
             [
                 "dotnet-dump", "analyze", str(dump_path),
                 "-c", "dumpheap -type ShadowAssemblyLoadContext -short",
-                "-c", "dumpheap -type PeAppGeneration -short",
+                "-c", "dumpheap -type LoaderAllocator -short",
                 "-c", "exit",
             ],
             check=False,
@@ -389,11 +389,11 @@ def dump_alc_gcroots(pid: int, tmp_root: Path) -> None:
                     addrs.append(tok)
         if addrs:
             cmd = ["dotnet-dump", "analyze", str(dump_path)]
-            for addr in addrs[:6]:
-                cmd.extend(["-c", f"do {addr}", "-c", f"gcroot -all {addr}"])
+            for addr in addrs[:8]:
+                cmd.extend(["-c", f"echo === OBJ {addr} ===", "-c", f"gcroot {addr}"])
             cmd.extend(["-c", "exit"])
             roots = run(cmd, check=False, timeout=240)
-            print(f"=== GCROOTS ===\n{roots.stdout[-12000:]}", flush=True)
+            print(f"=== GCROOTS ===\n{roots.stdout[-15000:]}\n{roots.stderr[-2000:]}", flush=True)
     finally:
         dump_path.unlink(missing_ok=True)
 
