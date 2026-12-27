@@ -621,6 +621,7 @@ def main() -> int:
         install_root = tmp_root / "installed-pe-tools"
         install_addin_dir = install_root / "addins" / "PeTools" / "2026"
         shutil.copytree(r26_out, install_addin_dir)
+        pe_revit("dev-sign", "--create-cert", "--ensure-trust", "--path", str(install_addin_dir), "--json")
         (install_root / "product.install.json").write_text(
             json.dumps({"product": "Pe.Tools", "version": "0.7.54", "lane": "installed", "buildStamp": "stage3-installed-proof"}),
             encoding="utf-8",
@@ -639,13 +640,18 @@ def main() -> int:
             '<?xml version="1.0" encoding="utf-8"?>\n'
             '<RevitAddIns>\n'
             '  <AddIn Type="Application">\n'
-            '    <Name>Pe.Tools</Name>\n'
+            '    <Name>Pe.App</Name>\n'
             f'    <Assembly>{install_addin_dir / "Pe.App.dll"}</Assembly>\n'
-            '    <AddInId>8D83C886-B739-4ACD-A9DB-1BC78F315B2B</AddInId>\n'
+            '    <AddInId>43B12CEC-8FCF-4E33-AF86-904DCF056087</AddInId>\n'
             '    <FullClassName>Pe.App.PeToolsRevitApplication</FullClassName>\n'
             '    <VendorId>PE</VendorId>\n'
             '    <VendorDescription>Positive Energy</VendorDescription>\n'
+            '    <AllowLoadingIntoExistingSession>No</AllowLoadingIntoExistingSession>\n'
             '  </AddIn>\n'
+            '  <ManifestSettings>\n'
+            '    <UseRevitContext>False</UseRevitContext>\n'
+            '    <ContextName>Pe.Tools</ContextName>\n'
+            '  </ManifestSettings>\n'
             '</RevitAddIns>\n'
         )
         (journal_dir / "00_PeTools.addin").write_text(addin_xml, encoding="utf-8")
@@ -674,6 +680,11 @@ def main() -> int:
             if user_session is not None:
                 break
             time.sleep(2)
+        if user_session is None:
+            dump_boot_diagnostics(journal_dir)
+            fault_txt = Path(tempfile.gettempdir()) / "Pe.Tools-startup-fault.txt"
+            if fault_txt.is_file():
+                print(f"--- Pe.Tools-startup-fault.txt ---\n{fault_txt.read_text(encoding='utf-8', errors='replace')}", flush=True)
         assert user_session is not None, f"User-owned Revit PID {user_proc.pid} did not auto-activate!"
         assert_no_nonce(user_session, "user-owned session list")
         user_launch_id = user_session["launchId"]
