@@ -1,17 +1,12 @@
+using Newtonsoft.Json;
 using Pe.Revit.Public.Ui;
 using Pe.Revit.ServiceClient;
 using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.Product;
 using System.Diagnostics;
 using System.IO;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace Pe.App.Host;
-
-[JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
-[JsonSerializable(typeof(TsHostLauncher.DevWatcherReceipt))]
-internal sealed partial class TsHostLauncherJsonContext : JsonSerializerContext;
 
 internal static class TsHostLauncher {
     private const string SourceRootEnvironmentVariable = "PE_TOOLS_SOURCE_ROOT";
@@ -77,7 +72,7 @@ internal static class TsHostLauncher {
 
         var path = Path.Combine(runtime.OwnerRoot, ".artifacts", "dev-tray", "supervisor.json");
         try {
-            var watcher = JsonSerializer.Deserialize(File.ReadAllText(path), TsHostLauncherJsonContext.Default.DevWatcherReceipt);
+            var watcher = JsonConvert.DeserializeObject<DevWatcherReceipt>(File.ReadAllText(path));
             if (watcher is not { SchemaVersion: 1, Pid: > 0 }
                 || !PathsEqual(watcher.SourceRoot, runtime.OwnerRoot)
                 || !PathsEqual(watcher.WatchedHostRoot, runtime.RootPath))

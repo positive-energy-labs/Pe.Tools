@@ -1,7 +1,10 @@
 using Newtonsoft.Json.Linq;
+#if NET8_0_OR_GREATER
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+#else
+using Newtonsoft.Json;
+#endif
 
 namespace Pe.Revit.Takeoff;
 
@@ -51,6 +54,7 @@ public sealed record RegionProvenance(
     }
 }
 
+#if NET8_0_OR_GREATER
 internal sealed class RegionProvenanceJsonConverter : JsonConverter<RegionProvenance>
 {
     public override RegionProvenance? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
@@ -171,6 +175,146 @@ internal sealed class RegionProvenanceJsonConverter : JsonConverter<RegionProven
         writer.WriteEndObject();
     }
 }
+#else
+internal sealed class RegionProvenanceNewtonsoftConverter : JsonConverter<RegionProvenance>
+{
+    public override RegionProvenance? ReadJson(
+        JsonReader reader,
+        Type objectType,
+        RegionProvenance? existingValue,
+        bool hasExistingValue,
+        JsonSerializer serializer)
+    {
+        var token = JToken.Load(reader);
+        if (token.Type == JTokenType.Null) return null;
+        if (token is not JObject obj)
+            throw new JsonSerializationException("RegionProvenance must be a JSON object.");
+
+        string? zone = null;
+        string runId = "";
+        string sourceRoomId = "";
+        double sourceSqft = 0;
+        Pe.Revit.Partition.Room? partition = null;
+        string? originalTrace = null;
+        RegionMeasurement? measurement = null;
+        TakeoffRhvacLink? rhvac = null;
+        string? geometryHash = null;
+        string? wallHash = null;
+        List<string> flags = [];
+        List<string>? mergedFrom = null;
+        var unknown = new Dictionary<string, JToken>(StringComparer.Ordinal);
+
+        foreach (var prop in obj.Properties())
+        {
+            switch (prop.Name.ToLowerInvariant())
+            {
+                case "zone":
+                    zone = prop.Value.Type == JTokenType.Null ? null : prop.Value.Value<string>();
+                    break;
+                case "runid":
+                    runId = prop.Value.Type == JTokenType.Null ? "" : prop.Value.Value<string>() ?? "";
+                    break;
+                case "sourceroomid":
+                    sourceRoomId = prop.Value.Type == JTokenType.Null ? "" : prop.Value.Value<string>() ?? "";
+                    break;
+                case "sourcesqft":
+                    sourceSqft = prop.Value.Value<double>();
+                    break;
+                case "partition":
+                    partition = prop.Value.Type == JTokenType.Null ? null : prop.Value.ToObject<Pe.Revit.Partition.Room>(serializer);
+                    break;
+                case "originaltrace":
+                    originalTrace = prop.Value.Type == JTokenType.Null ? null : prop.Value.Value<string>();
+                    break;
+                case "measurement":
+                    measurement = prop.Value.Type == JTokenType.Null ? null : prop.Value.ToObject<RegionMeasurement>(serializer);
+                    break;
+                case "r10":
+                case "rhvac":
+                    rhvac = prop.Value.Type == JTokenType.Null ? null : prop.Value.ToObject<TakeoffRhvacLink>(serializer);
+                    break;
+                case "geometryhash":
+                    geometryHash = prop.Value.Type == JTokenType.Null ? null : prop.Value.Value<string>();
+                    break;
+                case "wallhash":
+                    wallHash = prop.Value.Type == JTokenType.Null ? null : prop.Value.Value<string>();
+                    break;
+                case "flags":
+                    flags = prop.Value.Type == JTokenType.Null ? [] : prop.Value.ToObject<List<string>>(serializer) ?? [];
+                    break;
+                case "mergedfrom":
+                    mergedFrom = prop.Value.Type == JTokenType.Null ? null : prop.Value.ToObject<List<string>>(serializer);
+                    break;
+                default:
+                    unknown[prop.Name] = prop.Value.DeepClone();
+                    break;
+            }
+        }
+
+        return new RegionProvenance(zone, runId, sourceRoomId, sourceSqft)
+        {
+            Partition = partition,
+            OriginalTrace = originalTrace,
+            Measurement = measurement,
+            Rhvac = rhvac,
+            GeometryHash = geometryHash,
+            WallHash = wallHash,
+            Flags = flags,
+            MergedFrom = mergedFrom,
+            Unknown = unknown,
+        };
+    }
+
+    public override void WriteJson(JsonWriter writer, RegionProvenance? value, JsonSerializer serializer)
+    {
+        if (value is null)
+        {
+            writer.WriteNull();
+            return;
+        }
+        writer.WriteStartObject();
+        writer.WritePropertyName("zone");
+        writer.WriteValue(value.Zone);
+        writer.WritePropertyName("runId");
+        writer.WriteValue(value.RunId);
+        writer.WritePropertyName("sourceRoomId");
+        writer.WriteValue(value.SourceRoomId);
+        writer.WritePropertyName("sourceSqft");
+        writer.WriteValue(value.SourceSqft);
+        if (value.Partition is not null)
+        {
+            writer.WritePropertyName("partition");
+            serializer.Serialize(writer, value.Partition);
+        }
+        if (value.OriginalTrace is not null)
+        {
+            writer.WritePropertyName("originalTrace");
+            writer.WriteValue(value.OriginalTrace);
+        }
+        writer.WritePropertyName("measurement");
+        serializer.Serialize(writer, value.Measurement);
+        writer.WritePropertyName("r10");
+        serializer.Serialize(writer, value.Rhvac);
+        writer.WritePropertyName("geometryHash");
+        writer.WriteValue(value.GeometryHash);
+        writer.WritePropertyName("wallHash");
+        writer.WriteValue(value.WallHash);
+        writer.WritePropertyName("flags");
+        serializer.Serialize(writer, value.Flags);
+        if (value.MergedFrom is not null)
+        {
+            writer.WritePropertyName("mergedFrom");
+            serializer.Serialize(writer, value.MergedFrom);
+        }
+        foreach (var pair in value.Unknown)
+        {
+            writer.WritePropertyName(pair.Key);
+            pair.Value.WriteTo(writer);
+        }
+        writer.WriteEndObject();
+    }
+}
+#endif
 
 public sealed record ExistingRegion(long ElementId, string UniqueId, List<List<double[]>> Loops, double Sqft);
 

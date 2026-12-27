@@ -1,3 +1,4 @@
+#if NET8_0_OR_GREATER
 using System.Text.Json.Serialization;
 
 namespace Pe.Revit.Placement;
@@ -7,3 +8,4 @@ namespace Pe.Revit.Placement;
     NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals)]
 [JsonSerializable(typeof(SolveDto))]
 internal sealed partial class DraftIdentityJsonContext : JsonSerializerContext;
+#endif

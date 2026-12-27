@@ -13,7 +13,6 @@
 
     <ItemGroup>
         <PackageReference Include="NetTopologySuite" Version="2.6.0"/>
-        <PackageReference Include="System.Text.Json" Version="9.0.9" Condition="'$(TargetFramework)' == 'net48'"/>
         <InternalsVisibleTo Include="Pe.Shared.Tests"/>
     </ItemGroup>
 

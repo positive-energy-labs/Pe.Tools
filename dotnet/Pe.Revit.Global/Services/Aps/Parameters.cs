@@ -1,15 +1,25 @@
 using Pe.Shared.StorageRuntime.Json;
+#if NET8_0_OR_GREATER
 using System.Text.Json;
+#else
+using Newtonsoft.Json;
+#endif
 
 namespace Pe.Revit.Global.Services.Aps;
 
 public class Parameters(HttpClient httpClient, IParametersTokenProvider tokenProvider) {
     private const string Suffix = "parameters/v1/accounts/";
+#if NET8_0_OR_GREATER
     internal static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
+#endif
 
     private static async Task<T?> DeserializeToType<T>(HttpResponseMessage res) {
         var asString = await res.Content.ReadAsStringAsync().ConfigureAwait(false);
+#if NET8_0_OR_GREATER
         return JsonSerializer.Deserialize<T>(asString, JsonOptions);
+#else
+        return JsonConvert.DeserializeObject<T>(asString);
+#endif
     }
 
     private static string Clean(string v) => v.Replace("b.", "").Replace("-", "");

@@ -5,7 +5,7 @@ using Pe.Revit.Public.Ui;
 using Pe.Revit.Public.Wire;
 using System.Globalization;
 using System.Reflection;
-using System.Text.Json.Nodes;
+using Newtonsoft.Json.Linq;
 
 namespace Pe.App.Host;
 
@@ -13,7 +13,7 @@ internal sealed class RevitActivityObserver : IDisposable {
     private readonly IUiDocumentTracker _documents;
     private readonly string? _build;
     private readonly CancellationTokenSource _stop = new();
-    private readonly Queue<JsonObject> _pending = new();
+    private readonly Queue<JObject> _pending = new();
     private bool _sending;
 
     internal RevitActivityObserver(IUiDocumentTracker documents, string? build) {
@@ -31,7 +31,7 @@ internal sealed class RevitActivityObserver : IDisposable {
             this.Record(
                 change.Document.Key.Id,
                 change.Document.Fence,
-                new JsonObject {
+                new JObject {
                     ["kind"] = "saved",
                     ["saveAs"] = change.SaveKind == DocumentSaveKind.SaveAs
                 });
@@ -42,12 +42,12 @@ internal sealed class RevitActivityObserver : IDisposable {
         this.Record(
             closed.DocumentKeyId,
             new OpenFence(closed.DocumentKeyId, string.Empty, 0, 0),
-            new JsonObject { ["kind"] = "closed" });
+            new JObject { ["kind"] = "closed" });
     }
 
     private void OnActive(TrackedDocumentSummary? summary) {
         if (summary != null)
-            this.Record(summary.Key.Id, summary.Fence, new JsonObject { ["kind"] = "active" });
+            this.Record(summary.Key.Id, summary.Fence, new JObject { ["kind"] = "active" });
     }
 
     private void OnView(ViewActivatedInfo info) {
@@ -57,20 +57,20 @@ internal sealed class RevitActivityObserver : IDisposable {
             this.Record(
                 summary.Key.Id,
                 summary.Fence,
-                new JsonObject {
+                new JObject {
                     ["kind"] = "view",
                     ["viewId"] = idVal.ToString(CultureInfo.InvariantCulture)
                 });
         }
     }
 
-    private void Record(string key, OpenFence fence, JsonObject observation) {
-        var frame = new JsonObject {
+    private void Record(string key, OpenFence fence, JObject observation) {
+        var frame = new JObject {
             ["source"] = "revit",
             ["at"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            ["target"] = new JsonObject {
+            ["target"] = new JObject {
                 ["key"] = key,
-                ["fence"] = new JsonObject {
+                ["fence"] = new JObject {
                     ["incarnationId"] = fence.OpenIncarnationId,
                     ["openId"] = fence.OpenSequence.ToString(CultureInfo.InvariantCulture),
                     ["keyEpoch"] = 0
@@ -90,7 +90,7 @@ internal sealed class RevitActivityObserver : IDisposable {
 
     private async Task DrainAsync(CancellationToken stop) {
         while (!stop.IsCancellationRequested) {
-            JsonObject next;
+            JObject next;
             lock (this._pending) {
                 if (this._pending.Count == 0) {
                     this._sending = false;

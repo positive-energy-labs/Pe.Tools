@@ -171,9 +171,9 @@ internal static class FamilyFoundryBridgeOps {
                 Reason = reason,
                 Receipts = data.Receipts.Select(r => r with { ArtifactDirectory = r.ArtifactDirectory is { } dir ? RunPath(artifacts, dir) : null }).ToList()
             };
-            var failureNodes = new System.Text.Json.Nodes.JsonArray();
+            var failureNodes = new JArray();
             foreach (var f in failures) {
-                failureNodes.Add(new System.Text.Json.Nodes.JsonObject {
+                failureNodes.Add(new JObject {
                     ["subject"] = f.Subject,
                     ["message"] = f.Message
                 });
@@ -181,7 +181,7 @@ internal static class FamilyFoundryBridgeOps {
             var outputs = ArtifactFiles(artifacts)
                 .Select(file => (name: RunPath(artifacts, file), bytes: File.ReadAllBytes(file)))
                 .Append((name: "apply.json", bytes: System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(relative, Formatting.Indented))))
-                .Concat(failures.Count == 0 ? [] : [(name: "failures.json", bytes: System.Text.Encoding.UTF8.GetBytes(failureNodes.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true })))])
+                .Concat(failures.Count == 0 ? [] : [(name: "failures.json", bytes: System.Text.Encoding.UTF8.GetBytes(failureNodes.ToString(Formatting.Indented)))])
                 .Concat(EngineEdge.WarningsOutput(handled));
             var (receiptPath, unsaved) = PodRuns.SettleReceiptIn(run, PodReceipt.ForSource(source, operation,
                     data.Receipts.Select(r => r.PlanHash).Where(h => h is not null).Distinct().ToList() is { Count: > 0 } hashes ? string.Join(",", hashes) : null,

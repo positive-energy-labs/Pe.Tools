@@ -5,7 +5,8 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
 using System.Text;
-using System.Text.Json.Nodes;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace Pe.App.Host;
 
@@ -14,20 +15,20 @@ internal static class RevitReceiptClient {
 
     internal enum Delivery { Accepted, Invalid, Retry }
 
-    internal static Task<Delivery> ForwardAsync(JsonObject fact, CancellationToken cancellationToken) =>
-        PostAsync("receipts", "fact", fact, fact["emitter"]?["build"]?.GetValue<string>(), cancellationToken);
+    internal static Task<Delivery> ForwardAsync(JObject fact, CancellationToken cancellationToken) =>
+        PostAsync("receipts", "fact", fact, fact["emitter"]?["build"]?.Value<string>(), cancellationToken);
 
-    internal static Task<Delivery> ObserveAsync(JsonObject observation, string? build, CancellationToken cancellationToken) =>
+    internal static Task<Delivery> ObserveAsync(JObject observation, string? build, CancellationToken cancellationToken) =>
         PostAsync("observations", "observation", observation, build, cancellationToken);
 
-    private static async Task<Delivery> PostAsync(string route, string field, JsonObject value, string? build, CancellationToken cancellationToken) {
+    private static async Task<Delivery> PostAsync(string route, string field, JObject value, string? build, CancellationToken cancellationToken) {
         try {
             return await Task.Run(async () => {
                 var runtime = ProductRuntimeLayout.Current;
                 var host = PeServiceDiscovery.TryDiscover(runtime.RootPath, HostEndpoint.RuntimeServiceName);
                 if (host == null || host.Lane != runtime.LaneName) return Delivery.Retry;
                 using var process = Process.GetCurrentProcess();
-                var envelope = new JsonObject {
+                var envelope = new JObject {
                     ["processId"] = process.Id,
                     ["processStartUtcUnixMs"] = new DateTimeOffset(process.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds(),
                     ["buildStamp"] = build,
@@ -35,7 +36,7 @@ internal static class RevitReceiptClient {
                 };
                 var uri = new Uri($"http://127.0.0.1:{host.Port}/api/revit/{route}");
                 using var request = CapabilityCatalogClient.Request(HttpMethod.Post, uri);
-                request.Content = new StringContent(envelope.ToJsonString(), Encoding.UTF8, "application/json");
+                request.Content = new StringContent(envelope.ToString(Formatting.None), Encoding.UTF8, "application/json");
                 using var response = await Http.SendAsync(request, cancellationToken).ConfigureAwait(false);
                 if (response.StatusCode == HttpStatusCode.BadRequest) return Delivery.Invalid;
                 return response.IsSuccessStatusCode ? Delivery.Accepted : Delivery.Retry;

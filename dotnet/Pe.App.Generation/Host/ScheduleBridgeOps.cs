@@ -18,8 +18,6 @@ using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.StorageRuntime.Modules;
 using System.IO;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using Pe.Shared.RevitData.Schedules;
 using SharedScheduleProfile = Pe.Shared.RevitData.Schedules.ScheduleProfile;
 
@@ -105,7 +103,7 @@ internal static class ScheduleBridgeOps {
             .Concat(result.SkippedViewTemplate is { } template ? [$"View template: {template}"] : [])
             .Concat(result.FilterBySheetSkipped is { } sheet ? [$"Filter by sheet: {sheet}"] : [])
             .ToList();
-        var resultJson = Encoding.UTF8.GetBytes(ResultReport(result).ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        var resultJson = Encoding.UTF8.GetBytes(ResultReport(result).ToString(Formatting.Indented));
         var (receiptPath, unsaved) = PodRuns.SettleReceiptIn(run,
             PodReceipt.ForSource(source, "schedule.apply", null, PodRunOutcome.Succeeded, [.. inputOutputs, $"schedule:{result.Schedule.Id.Value()}"], null),
             [("result.json", resultJson), .. EngineEdge.WarningsOutput(handled)]);
@@ -113,15 +111,15 @@ internal static class ScheduleBridgeOps {
             unsaved is null ? result.Warnings : [.. result.Warnings, unsaved], receiptPath), result);
     }
 
-    private static JsonObject ResultReport(ScheduleCreationResult result) {
-        static JsonArray Strings(IEnumerable<string> items) {
-            var arr = new JsonArray();
+    private static JObject ResultReport(ScheduleCreationResult result) {
+        static JArray Strings(IEnumerable<string> items) {
+            var arr = new JArray();
             foreach (var item in items) arr.Add(item);
             return arr;
         }
-        var appliedFields = new JsonArray();
+        var appliedFields = new JArray();
         foreach (var f in result.AppliedFields) {
-            appliedFields.Add(new JsonObject {
+            appliedFields.Add(new JObject {
                 ["ParameterName"] = f.ParameterName,
                 ["ColumnHeaderOverride"] = f.ColumnHeaderOverride,
                 ["IsHidden"] = f.IsHidden,
@@ -129,9 +127,9 @@ internal static class ScheduleBridgeOps {
                 ["DisplayType"] = f.DisplayType.ToString()
             });
         }
-        var appliedSortGroups = new JsonArray();
+        var appliedSortGroups = new JArray();
         foreach (var sg in result.AppliedSortGroups) {
-            appliedSortGroups.Add(new JsonObject {
+            appliedSortGroups.Add(new JObject {
                 ["FieldName"] = sg.FieldName,
                 ["SortOrder"] = sg.SortOrder.ToString(),
                 ["ShowHeader"] = sg.ShowHeader,
@@ -139,25 +137,25 @@ internal static class ScheduleBridgeOps {
                 ["ShowBlankLine"] = sg.ShowBlankLine
             });
         }
-        var appliedFilters = new JsonArray();
+        var appliedFilters = new JArray();
         foreach (var f in result.AppliedFilters) {
-            appliedFilters.Add(new JsonObject {
+            appliedFilters.Add(new JObject {
                 ["FieldName"] = f.FieldName,
                 ["FilterType"] = f.FilterType.ToString(),
                 ["Value"] = f.Value,
                 ["StorageType"] = f.StorageType
             });
         }
-        var calculatedFields = new JsonArray();
+        var calculatedFields = new JArray();
         foreach (var f in result.SkippedCalculatedFields) {
-            calculatedFields.Add(new JsonObject {
+            calculatedFields.Add(new JObject {
                 ["FieldName"] = f.FieldName,
                 ["CalculatedType"] = f.CalculatedType,
                 ["Guidance"] = f.Guidance,
                 ["PercentageOfField"] = f.PercentageOfField
             });
         }
-        return new JsonObject {
+        return new JObject {
             ["ScheduleName"] = result.ScheduleName,
             ["CategoryName"] = result.CategoryName,
             ["IsItemized"] = result.IsItemized,

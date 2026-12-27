@@ -1,4 +1,4 @@
-using System.Text.Json.Nodes;
+using Newtonsoft.Json.Linq;
 
 namespace Pe.App.Analytics;
 
@@ -10,17 +10,17 @@ internal static class ReceiptEventIds {
     internal const string RibbonClick = "ribbon_click";
     internal const string TelemetryDropped = "telemetry_dropped";
 
-    internal static JsonObject Usage(string eventId, JsonObject counters) => new() {
+    internal static JObject Usage(string eventId, JObject counters) => new() {
         ["kind"] = "usage",
         ["event"] = eventId,
         ["counters"] = counters,
     };
 
-    internal static JsonObject Producer(JsonObject body, JsonObject emitter, string? requestId = null) => new() {
+    internal static JObject Producer(JObject body, JObject emitter, string? requestId = null) => new() {
         ["schema"] = 1,
         ["id"] = Guid.NewGuid().ToString(),
         ["at"] = DateTime.UtcNow.ToString("o"),
-        ["join"] = new JsonObject {
+        ["join"] = new JObject {
             ["requestId"] = Guid.TryParse(requestId, out var id) ? id.ToString() : Guid.NewGuid().ToString()
         },
         ["body"] = body,
@@ -29,12 +29,12 @@ internal static class ReceiptEventIds {
 }
 
 internal sealed class NativeReceiptBuffer {
-    private readonly Queue<JsonObject> _pending = new();
+    private readonly Queue<JObject> _pending = new();
     private readonly object _gate = new();
     private long _dropped;
-    private JsonObject? _dropFact;
+    private JObject? _dropFact;
 
-    internal void Enqueue(JsonObject fact) {
+    internal void Enqueue(JObject fact) {
         lock (this._gate) {
             if (this._pending.Count == 64) {
                 this._pending.Dequeue();
@@ -44,7 +44,7 @@ internal sealed class NativeReceiptBuffer {
         }
     }
 
-    internal JsonObject? Peek() {
+    internal JObject? Peek() {
         lock (this._gate) {
             if (this._pending.Count == 0) return null;
             if (this._dropped == 0) return this._pending.Peek();
@@ -52,15 +52,15 @@ internal sealed class NativeReceiptBuffer {
             return this._dropFact ??= ReceiptEventIds.Producer(
                 ReceiptEventIds.Usage(
                     ReceiptEventIds.TelemetryDropped,
-                    new JsonObject { ["producer"] = "revit", ["count"] = this._dropped }),
-                (JsonObject)next["emitter"]!.DeepClone());
+                    new JObject { ["producer"] = "revit", ["count"] = this._dropped }),
+                (JObject)next["emitter"]!.DeepClone());
         }
     }
 
-    internal void Remove(JsonObject fact) {
+    internal void Remove(JObject fact) {
         lock (this._gate) {
             if (ReferenceEquals(fact, this._dropFact)) {
-                this._dropped = Math.Max(0, this._dropped - fact["body"]!["counters"]!["count"]!.GetValue<long>());
+                this._dropped = Math.Max(0, this._dropped - fact["body"]!["counters"]!["count"]!.Value<long>());
                 this._dropFact = null;
             } else if (this._pending.Count > 0 && ReferenceEquals(this._pending.Peek(), fact)) {
                 this._pending.Dequeue();

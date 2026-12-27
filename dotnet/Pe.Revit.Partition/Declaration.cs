@@ -3,17 +3,24 @@ using Pe.Revit.Parameters;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Serialization;
 using Pe.Shared.RevitData.Space;
+#if NET8_0_OR_GREATER
 using System.Text.Json;
 using System.Text.Json.Serialization;
+#else
+using Newtonsoft.Json;
+using Newtonsoft.Json.Serialization;
+#endif
 
 namespace Pe.Revit.Partition;
 
+#if NET8_0_OR_GREATER
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
 [JsonSerializable(typeof(EnclosureDeclaration.Declared))]
 internal sealed partial class EnclosureDeclarationJsonContext : JsonSerializerContext;
+#endif
 
 public static class EnclosureDeclaration {
     [Pe.Shared.Product.NativeHome("partitionEnclosure")]
@@ -56,6 +63,7 @@ public static class EnclosureDeclaration {
         _ = OwnerBlobStore.WriteWithoutPreview(document, Owner, Encode(enclosure));
     }
 
+#if NET8_0_OR_GREATER
     private static JObject Encode(Enclosure enclosure) =>
         JObject.Parse(JsonSerializer.Serialize(Declared.From(enclosure), EnclosureDeclarationJsonContext.Default.Declared));
 
@@ -64,6 +72,22 @@ public static class EnclosureDeclaration {
             && (d.SolidCategories is not null || d.RibbonLayers is not null)
             ? d
             : throw new InvalidOperationException("the enclosure declaration names no categories and no layers"));
+#else
+    private static readonly JsonSerializerSettings Net48Settings = new() {
+        ContractResolver = new CamelCasePropertyNamesContractResolver(),
+        NullValueHandling = NullValueHandling.Ignore,
+        MissingMemberHandling = MissingMemberHandling.Error
+    };
+
+    private static JObject Encode(Enclosure enclosure) =>
+        JObject.Parse(JsonConvert.SerializeObject(Declared.From(enclosure), Net48Settings));
+
+    internal static OwnerValue<Declared> Parse(OwnerBlobRead read) =>
+        read.Parse(data => JsonConvert.DeserializeObject<Declared>(data.ToString(Formatting.None), Net48Settings) is { } d
+            && (d.SolidCategories is not null || d.RibbonLayers is not null)
+            ? d
+            : throw new InvalidOperationException("the enclosure declaration names no categories and no layers"));
+#endif
 
     internal sealed class Declared {
         public string[]? SolidSources { get; set; }

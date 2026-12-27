@@ -1,5 +1,10 @@
+#if NET8_0_OR_GREATER
 using System.Text.Json;
 using System.Text.Json.Serialization;
+#else
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+#endif
 
 namespace Pe.Revit.Global.Services.Aps;
 
@@ -72,13 +77,21 @@ public class ParametersApi {
 
             private static bool IsTrue(object? value) => value switch {
                 bool b => b,
+#if NET8_0_OR_GREATER
                 JsonElement { ValueKind: JsonValueKind.True } => true,
+#else
+                JValue { Value: bool b } => b,
+#endif
                 _ => false
             };
 
             private static string? AsString(object? value) => value switch {
                 string s => s,
+#if NET8_0_OR_GREATER
                 JsonElement { ValueKind: JsonValueKind.String } el => el.GetString(),
+#else
+                JValue { Value: string s } => s,
+#endif
                 _ => null
             };
 
@@ -140,15 +153,23 @@ public class ParametersApi {
 
                 private static List<MetadataBinding>? ReadMetadataBindings(object? value) => value switch {
                     List<MetadataBinding> bindings => bindings,
+#if NET8_0_OR_GREATER
                     JsonElement { ValueKind: JsonValueKind.Array } el =>
                         JsonSerializer.Deserialize<List<MetadataBinding>>(el.GetRawText(), Aps.Parameters.JsonOptions),
+#else
+                    JArray array => array.ToObject<List<MetadataBinding>>(),
+#endif
                     _ => null
                 };
 
                 private static MetadataBinding? ReadMetadataBinding(object? value) => value switch {
                     MetadataBinding binding => binding,
+#if NET8_0_OR_GREATER
                     JsonElement { ValueKind: JsonValueKind.Object } el =>
                         JsonSerializer.Deserialize<MetadataBinding>(el.GetRawText(), Aps.Parameters.JsonOptions),
+#else
+                    JObject obj => obj.ToObject<MetadataBinding>(),
+#endif
                     _ => null
                 };
 

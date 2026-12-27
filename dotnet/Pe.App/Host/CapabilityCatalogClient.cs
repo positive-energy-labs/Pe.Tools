@@ -4,17 +4,21 @@ using Pe.Revit.Public.Db;
 using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.RevitData;
 using System.Globalization;
-using System.IO;
 using System.Net.Http;
+#if NET8_0_OR_GREATER
+using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+#endif
 
 namespace Pe.App.Host;
 
+#if NET8_0_OR_GREATER
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(List<CapabilityCatalogRow>))]
 internal sealed partial class CapabilityCatalogJsonContext : JsonSerializerContext;
+#endif
 
 internal sealed record CapabilityTarget(string? Session, string? DocumentKey, DocumentOpenFence? Fence) {
     internal static CapabilityTarget Capture(UIApplication uiapp) {
@@ -34,6 +38,7 @@ internal sealed record CapabilityTarget(string? Session, string? DocumentKey, Do
     internal string RequireSession() => this.Session ??
         throw new InvalidOperationException("Waiting for the host to connect and identify this Revit target.");
 
+#if NET8_0_OR_GREATER
     internal JsonObject ToWire() {
         var session = this.RequireSession();
         if (this.DocumentKey is { } key && this.Fence is { } fence) {
@@ -53,11 +58,13 @@ internal sealed record CapabilityTarget(string? Session, string? DocumentKey, Do
             ["session"] = session
         };
     }
+#endif
 }
 
 internal sealed record CapabilityCatalogRow(string Key, string Kind, string Title);
 
 internal static class CapabilityCatalogClient {
+#if NET8_0_OR_GREATER
     private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false }) {
         Timeout = TimeSpan.FromMinutes(5)
     };
@@ -74,6 +81,7 @@ internal static class CapabilityCatalogClient {
         return JsonSerializer.Deserialize(rowsNode.ToJsonString(), CapabilityCatalogJsonContext.Default.ListCapabilityCatalogRow)
                ?? throw new InvalidDataException("The host did not return a capability catalog.");
     }
+#endif
 
     internal static async Task<Uri> ResolveHostAsync(CancellationToken ct) {
         ct.ThrowIfCancellationRequested();
@@ -94,6 +102,7 @@ internal static class CapabilityCatalogClient {
         return request;
     }
 
+#if NET8_0_OR_GREATER
     internal static async Task<JsonObject> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
         await SendJsonAsync(request, ct).ConfigureAwait(false) as JsonObject
         ?? throw new InvalidDataException("Expected a JSON object response from the host.");
@@ -106,4 +115,5 @@ internal static class CapabilityCatalogClient {
             return JsonNode.Parse(body) ?? throw new InvalidDataException("Host returned an empty JSON response.");
         throw TsHostCallException.FromProblemJson(request.RequestUri!.AbsolutePath, (int)response.StatusCode, body);
     }
+#endif
 }

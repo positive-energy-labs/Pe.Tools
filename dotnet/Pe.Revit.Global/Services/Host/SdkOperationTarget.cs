@@ -1,7 +1,7 @@
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 
 namespace Pe.Revit.Global.Services.Host;
 
@@ -15,9 +15,9 @@ internal sealed record OpInvocationMetadata(
     internal static OpInvocationMetadata Parse(string? metadataJson) {
         if (string.IsNullOrWhiteSpace(metadataJson)) return Empty;
         try {
-            if (JsonNode.Parse(metadataJson!) is not JsonObject obj) return Empty;
+            if (JToken.Parse(metadataJson!) is not JObject obj) return Empty;
             var via = ReadString(obj["via"]);
-            long? changeRevision = obj["changeRevision"] is JsonValue revVal && revVal.TryGetValue<long>(out var r) && r >= 0
+            long? changeRevision = obj["changeRevision"] is JValue { Type: JTokenType.Integer } revVal && revVal.Value<long>() is var r && r >= 0
                 ? r
                 : null;
             var source = ReadString(obj["source"]);
@@ -28,8 +28,8 @@ internal sealed record OpInvocationMetadata(
         }
     }
 
-    private static string? ReadString(JsonNode? node) =>
-        node is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s : null;
+    private static string? ReadString(JToken? node) =>
+        node is JValue { Type: JTokenType.String, Value: string s } && !string.IsNullOrWhiteSpace(s) ? s : null;
 }
 
 internal sealed record SdkOperationTarget(string Key, DocumentOpenFence Fence) {

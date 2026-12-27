@@ -386,9 +386,16 @@ public static class Rooms
                     request.View, zoneId, sw.Elapsed.TotalMilliseconds - zoneStart, probeMs, zonesDone, zonesTotal);
             }
             traces.Write(zone.UniqueId, Newtonsoft.Json.Linq.JObject.Parse(
+#if NET8_0_OR_GREATER
                 System.Text.Json.JsonSerializer.Serialize(
                     new RoomsZoneTraceEnvelope(zone.UniqueId, zone.Label, answer.Trace, answer.Accounting),
-                    TraceStjOptions)));
+                    TraceStjOptions)
+#else
+                Newtonsoft.Json.JsonConvert.SerializeObject(
+                    new RoomsZoneTraceEnvelope(zone.UniqueId, zone.Label, answer.Trace, answer.Accounting),
+                    TraceJson)
+#endif
+                ));
             if (answer.Hold != null) holds.Add($"{zone.Label}: {answer.Hold}");
             var (accepted, residues) = Results(answer);
             var mine = machine.Where(r => r.Provenance.Zone == zone.UniqueId).ToList();
@@ -554,12 +561,14 @@ public static class Rooms
     }
 
 
+#if NET8_0_OR_GREATER
     private static readonly System.Text.Json.JsonSerializerOptions TraceStjOptions = new()
     {
         PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
         IncludeFields = true,
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
+#endif
 
     private sealed record RoomsZoneTraceEnvelope(
         string ZoneUniqueId,

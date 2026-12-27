@@ -1,12 +1,11 @@
 ﻿using Autodesk.Revit.DB;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Scripting.Pods;
 using Pe.Shared.HostContracts.Operations;
 using System.IO;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 
 namespace Pe.App.Host;
 
@@ -26,14 +25,14 @@ internal static class EngineEdge {
 
     internal static IEnumerable<(string name, byte[] bytes)> WarningsOutput(IReadOnlyCollection<(bool IsError, string Message)> handled) {
         if (handled.Count == 0) return [];
-        var array = new JsonArray();
+        var array = new JArray();
         foreach (var h in handled) {
-            array.Add(new JsonObject {
+            array.Add(new JObject {
                 ["severity"] = h.IsError ? "error" : "warning",
                 ["message"] = h.Message
             });
         }
-        return [("warnings.json", Encoding.UTF8.GetBytes(array.ToJsonString(new JsonSerializerOptions { WriteIndented = true })))];
+        return [("warnings.json", Encoding.UTF8.GetBytes(array.ToString(Formatting.Indented)))];
     }
 
     internal static (string Run, List<string> Inputs) StartRun(

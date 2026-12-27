@@ -2,16 +2,22 @@ using Pe.Revit.Extensions.ProjDocument;
 using Pe.Shared.StorageRuntime;
 using Pe.Shared.StorageRuntime.Json;
 using Serilog;
+#if NET8_0_OR_GREATER
 using System.Text.Json;
 using System.Text.Json.Serialization;
+#else
+using Newtonsoft.Json;
+#endif
 using System.Windows.Media;
 using WpfColor = System.Windows.Media.Color;
 
 namespace Pe.Revit.Global.Services.Document;
 
+#if NET8_0_OR_GREATER
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(DocumentColorLedgerData))]
 internal sealed partial class DocumentColorLedgerJsonContext : JsonSerializerContext;
+#endif
 
 public static class DocumentColorLedger {
     private static readonly (string Slot, WpfColor Color)[] Palette = [
@@ -49,7 +55,11 @@ public static class DocumentColorLedger {
 
     internal static DocumentColorLedgerData? ReadData(string path) =>
         StoredFile.Read(path, StoredPolicy.Keep, "Document colors", text => {
+#if NET8_0_OR_GREATER
             var data = JsonSerializer.Deserialize(text, DocumentColorLedgerJsonContext.Default.DocumentColorLedgerData);
+#else
+            var data = JsonConvert.DeserializeObject<DocumentColorLedgerData>(text);
+#endif
             return data is { SchemaVersion: 1, Assignments: not null } ? data
                 : throw new InvalidDataException("Invalid document color ledger");
         });
@@ -103,7 +113,11 @@ public static class DocumentColorLedger {
     private static void Save() {
         if (_kept) return;
         try {
+#if NET8_0_OR_GREATER
             var json = JsonSerializer.Serialize(Data, DocumentColorLedgerJsonContext.Default.DocumentColorLedgerData);
+#else
+            var json = JsonConvert.SerializeObject(Data);
+#endif
             StoredFile.WriteAtomic(File.FilePath, Encoding.UTF8.GetBytes(json), overwrite: true);
         } catch (Exception exception) {
             Log.Warning(exception, "Could not save document colors at {Path}", File.FilePath);

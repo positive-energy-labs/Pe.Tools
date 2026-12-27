@@ -1,9 +1,12 @@
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Pe.Bcl.Compat;
 using Pe.Revit.Scripting.Pods;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.StorageRuntime;
+#if NET8_0_OR_GREATER
 using System.Text.Json;
-using System.Text.Json.Nodes;
+#endif
 
 namespace Pe.Revit.Scripting.Storage;
 
@@ -25,22 +28,22 @@ public sealed class ScriptArtifactWriter {
 
     internal void WriteSource(PodReceipt receipt, string executionId, string? name) {
         var source = receipt.MemberPath is { } path
-            ? new JsonObject {
+            ? new JObject {
                 ["kind"] = "pod-bundle",
                 ["pod"] = receipt.PodId,
                 ["path"] = path,
                 ["sha256"] = receipt.MemberSha256
             }
-            : new JsonObject {
+            : new JObject {
                 ["kind"] = "operation",
                 ["name"] = name
             };
-        var payload = new JsonObject {
+        var payload = new JObject {
             ["operation"] = "scripting.execute",
             ["executionId"] = executionId,
             ["source"] = source
         };
-        StoredFile.WriteAtomic(Path.Combine(this.RunRoot, "input.json"), System.Text.Encoding.UTF8.GetBytes(payload.ToJsonString()));
+        StoredFile.WriteAtomic(Path.Combine(this.RunRoot, "input.json"), System.Text.Encoding.UTF8.GetBytes(payload.ToString(Formatting.None)));
     }
 
     internal ScriptArtifactData WriteReceipt(PodReceipt receipt) {
@@ -54,7 +57,11 @@ public sealed class ScriptArtifactWriter {
     public ScriptArtifactData WriteJson<T>(string relativePath, T value) =>
         this.WriteArtifact(
             EnsureExtension(relativePath, ".json"),
-            JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true }),
+#if NET8_0_OR_GREATER
+            System.Text.Json.JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true }),
+#else
+            JsonConvert.SerializeObject(value, Formatting.Indented),
+#endif
             "application/json"
         );
 

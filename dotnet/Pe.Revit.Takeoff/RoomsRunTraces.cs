@@ -2,7 +2,11 @@ using System.Security.Cryptography;
 using Pe.Shared.StorageRuntime;
 using Newtonsoft.Json.Linq;
 using Serilog;
+#if NET8_0_OR_GREATER
 using System.Text.Json;
+#else
+using Newtonsoft.Json;
+#endif
 
 namespace Pe.Revit.Takeoff;
 

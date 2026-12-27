@@ -1,13 +1,19 @@
 using Pe.Revit.Parameters;
 using Newtonsoft.Json.Linq;
 using Pe.Shared.RevitData;
+#if NET8_0_OR_GREATER
 using System.Text.Json;
 using System.Text.Json.Serialization;
+#else
+using Newtonsoft.Json;
+using Newtonsoft.Json.Serialization;
+#endif
 
 namespace Pe.Revit.Takeoff;
 
 internal static class TakeoffJson
 {
+#if NET8_0_OR_GREATER
     internal static readonly JsonSerializerOptions Options = CreateOptions();
 
     private static JsonSerializerOptions CreateOptions()
@@ -28,6 +34,20 @@ internal static class TakeoffJson
 
     public static T? Deserialize<T>(string json) =>
         JsonSerializer.Deserialize<T>(json, Options);
+#else
+    private static readonly JsonSerializerSettings Settings = new()
+    {
+        ContractResolver = new CamelCasePropertyNamesContractResolver(),
+        FloatFormatHandling = FloatFormatHandling.String,
+        Converters = [new RegionProvenanceNewtonsoftConverter()],
+    };
+
+    public static string Serialize<T>(T value) =>
+        JsonConvert.SerializeObject(value, Settings);
+
+    public static T? Deserialize<T>(string json) =>
+        JsonConvert.DeserializeObject<T>(json, Settings);
+#endif
 
     public static JObject Object<T>(T value) =>
         JObject.Parse(Serialize(value));

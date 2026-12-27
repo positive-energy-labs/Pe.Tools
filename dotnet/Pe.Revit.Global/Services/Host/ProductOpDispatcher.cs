@@ -1,5 +1,6 @@
 using Autodesk.Revit.UI;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Global.Services.Document;
 using Pe.Revit.Operations;
@@ -14,7 +15,6 @@ using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
 using Pe.Shared.RevitData.Serialization;
 using System.Globalization;
-using System.Text.Json.Nodes;
 using DbDocument = Autodesk.Revit.DB.Document;
 
 namespace Pe.Revit.Global.Services.Host;
@@ -301,15 +301,15 @@ public static class ProductOpDispatcher {
         };
     }
 
-    private static string? BuildMetadataJson(string? touchedJson, string? evidenceJson, JsonObject? nativeEvidence) {
-        var obj = new JsonObject();
+    private static string? BuildMetadataJson(string? touchedJson, string? evidenceJson, JObject? nativeEvidence) {
+        var obj = new JObject();
         if (!string.IsNullOrWhiteSpace(touchedJson))
-            obj["touched"] = JsonNode.Parse(touchedJson!);
+            obj["touched"] = JToken.Parse(touchedJson!);
         if (!string.IsNullOrWhiteSpace(evidenceJson))
-            obj["evidence"] = JsonNode.Parse(evidenceJson!);
+            obj["evidence"] = JToken.Parse(evidenceJson!);
         if (nativeEvidence is not null)
             obj["nativeEvidence"] = nativeEvidence;
-        return obj.Count > 0 ? obj.ToJsonString() : null;
+        return obj.Count > 0 ? obj.ToString(Formatting.None) : null;
     }
 
     private static EffectClass MapEffectClass(OpEffect effect) => effect switch {

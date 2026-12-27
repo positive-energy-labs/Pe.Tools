@@ -11,7 +11,7 @@ using Serilog;
 using Serilog.Events;
 using System.Diagnostics;
 using System.Reflection;
-using System.Text.Json.Nodes;
+using Newtonsoft.Json.Linq;
 
 namespace Pe.App.Analytics;
 
@@ -30,7 +30,7 @@ internal static class RevitReceipts {
         if (Shutdown.IsCancellationRequested) Shutdown = new CancellationTokenSource();
     }
 
-    private static JsonObject Emitter() => new() {
+    private static JObject Emitter() => new() {
         ["version"] = AppVersion,
         ["build"] = _sessionBuild ?? Metadata("Pe.Build"),
         ["commit"] = Metadata("Pe.Commit"),
@@ -41,7 +41,7 @@ internal static class RevitReceipts {
 
     internal static void Boot(string revitVersion) {
         Log.Information("Native app boot: Version={Version}, RevitVersion={RevitVersion}", AppVersion, revitVersion);
-        Submit(ReceiptEventIds.Usage(ReceiptEventIds.AppBoot, new JsonObject { ["revitVersion"] = revitVersion }));
+        Submit(ReceiptEventIds.Usage(ReceiptEventIds.AppBoot, new JObject { ["revitVersion"] = revitVersion }));
     }
 
     internal static Action ObserveOpens(UIControlledApplication app, IUiDocumentTracker documents) {
@@ -53,7 +53,7 @@ internal static class RevitReceipts {
                 var id = Guid.NewGuid().ToString();
                 var count = documents.ListDocuments().Count;
                 opens.Push((id, Stopwatch.StartNew(), count));
-                Submit(ReceiptEventIds.Usage(ReceiptEventIds.DocumentOpen, new JsonObject {
+                Submit(ReceiptEventIds.Usage(ReceiptEventIds.DocumentOpen, new JObject {
                     ["revitVersion"] = year,
                     ["phase"] = "started",
                     ["openDocumentCount"] = count
@@ -64,7 +64,7 @@ internal static class RevitReceipts {
             if (opens.Count == 0) return;
             var open = opens.Pop();
             try {
-                Submit(ReceiptEventIds.Usage(ReceiptEventIds.DocumentOpen, new JsonObject {
+                Submit(ReceiptEventIds.Usage(ReceiptEventIds.DocumentOpen, new JObject {
                     ["revitVersion"] = year,
                     ["phase"] = "finished",
                     ["openDocumentCount"] = open.Count,
@@ -79,7 +79,7 @@ internal static class RevitReceipts {
             } catch (Exception error) { Log.Debug(error, "Could not observe document opened"); }
         }
         void Closing(object? sender, ApplicationClosingEventArgs args) =>
-            Submit(ReceiptEventIds.Usage(ReceiptEventIds.Closing, new JsonObject { ["revitVersion"] = year }));
+            Submit(ReceiptEventIds.Usage(ReceiptEventIds.Closing, new JObject { ["revitVersion"] = year }));
         controlled.DocumentOpening += Opening;
         controlled.DocumentOpened += Opened;
         app.ApplicationClosing += Closing;
@@ -95,26 +95,26 @@ internal static class RevitReceipts {
             typeof(IExternalCommand).IsAssignableFrom(type) &&
             type.FullName != null && id.EndsWith(type.FullName, StringComparison.Ordinal));
         if (command != null)
-            Submit(ReceiptEventIds.Usage(ReceiptEventIds.RibbonClick, new JsonObject { ["commandCode"] = command.Name }));
+            Submit(ReceiptEventIds.Usage(ReceiptEventIds.RibbonClick, new JObject { ["commandCode"] = command.Name }));
     }
 
     internal static void Fault(LogEvent logEvent) {
         var code = logEvent.Level == LogEventLevel.Fatal ? "process.uncaught" : "native.failed";
         var requestId = PeAppShell.CurrentRequestIdSlot.TryInvoke(fn => fn(), out var id) ? id : null;
-        Submit(new JsonObject { ["kind"] = "diagnostic", ["code"] = code }, requestId);
+        Submit(new JObject { ["kind"] = "diagnostic", ["code"] = code }, requestId);
     }
 
     internal static void Operation(string id, string key, string verdict) {
         try {
             using var process = Process.GetCurrentProcess();
             if (process.MainModule is not { } executable) return;
-            Submit(new JsonObject {
+            Submit(new JObject {
                 ["kind"] = "native",
                 ["verdict"] = verdict,
-                ["localRef"] = new JsonObject {
+                ["localRef"] = new JObject {
                     ["requestId"] = id,
                     ["key"] = key,
-                    ["process"] = new JsonObject {
+                    ["process"] = new JObject {
                         ["pid"] = process.Id,
                         ["processStartUtc"] = process.StartTime.ToUniversalTime().ToString("o"),
                         ["executable"] = executable.FileName
@@ -126,7 +126,7 @@ internal static class RevitReceipts {
         }
     }
 
-    private static void Submit(JsonObject body, string? requestId = null) {
+    private static void Submit(JObject body, string? requestId = null) {
         if (Shutdown.IsCancellationRequested) return;
         try {
             Pending.Enqueue(ReceiptEventIds.Producer(body, Emitter(), requestId));
@@ -175,7 +175,7 @@ internal static class RevitReceipts {
             if (host == null || host == AppVersion || host == _reportedHostVersion) return;
             _reportedHostVersion = host;
             Log.Warning("Installed host {HostVersion} does not match add-in {AppVersion}.", host, AppVersion);
-            Submit(ReceiptEventIds.Usage(ReceiptEventIds.VersionMismatch, new JsonObject { ["hostVersion"] = host }));
+            Submit(ReceiptEventIds.Usage(ReceiptEventIds.VersionMismatch, new JObject { ["hostVersion"] = host }));
         } catch {
         }
     }

@@ -1,11 +1,10 @@
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Shared.RevitData.Families;
 using Pe.Shared.StorageRuntime;
 using Serilog;
 using System.Security.Cryptography;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using RevitDocument = Autodesk.Revit.DB.Document;
 
 namespace Pe.Revit.Global.Services.Host;
@@ -31,7 +30,7 @@ internal static class FamilySnapshotStore {
                 return;
 
             var baseVersionGuid = RevitDocument.GetDocumentVersion(document).VersionGUID;
-            var entries = new JsonArray();
+            var entries = new JArray();
             var count = 0;
             foreach (var record in records) {
                 string versionGuid;
@@ -43,21 +42,21 @@ internal static class FamilySnapshotStore {
                     continue;
                 }
 
-                entries.Add(new JsonObject {
+                entries.Add(new JObject {
                     ["FamilyId"] = record.FamilyId,
                     ["VersionGuid"] = versionGuid,
-                    ["Record"] = JsonNode.Parse(JsonConvert.SerializeObject(record))
+                    ["Record"] = JToken.Parse(JsonConvert.SerializeObject(record))
                 });
                 count++;
             }
 
-            var payload = new JsonObject {
+            var payload = new JObject {
                 ["SchemaVersion"] = SchemaVersion,
                 ["BaseVersionGuid"] = baseVersionGuid.ToString("D"),
                 ["Entries"] = entries
             };
             path = ResolveStorePath(document);
-            StoredFile.WriteAtomic(path, Encoding.UTF8.GetBytes(payload.ToJsonString()), overwrite: true);
+            StoredFile.WriteAtomic(path, Encoding.UTF8.GetBytes(payload.ToString(Formatting.None)), overwrite: true);
             Log.Debug(
                 "Family snapshot store persisted: Document={DocumentKey}, Entries={Entries}",
                 document.DocumentKeyId(),
@@ -81,20 +80,21 @@ internal static class FamilySnapshotStore {
                 return;
 
             var payload = StoredFile.Read(path, StoredPolicy.Discard, "Family snapshots", text => {
-                if (JsonNode.Parse(text) is not JsonObject root
-                    || root["SchemaVersion"]?.GetValue<int>() != SchemaVersion
-                    || root["BaseVersionGuid"]?.GetValue<string>() is not { } baseGuid
-                    || root["Entries"] is not JsonArray rawEntries)
+                if (JToken.Parse(text) is not JObject root
+                    || root["SchemaVersion"] is not JValue { Type: JTokenType.Integer } schemaVal
+                    || schemaVal.Value<int>() != SchemaVersion
+                    || root["BaseVersionGuid"] is not JValue { Type: JTokenType.String, Value: string baseGuid }
+                    || root["Entries"] is not JArray rawEntries)
                     throw new InvalidDataException("Invalid family snapshot store");
                 var parsed = new List<(long FamilyId, string VersionGuid, AuthoredFamilySnapshot Record)>();
                 foreach (var node in rawEntries) {
-                    if (node is not JsonObject obj
-                        || obj["FamilyId"]?.GetValue<long>() is not { } fid
-                        || obj["VersionGuid"]?.GetValue<string>() is not { } vg
+                    if (node is not JObject obj
+                        || obj["FamilyId"] is not JValue { Type: JTokenType.Integer } fidVal
+                        || obj["VersionGuid"] is not JValue { Type: JTokenType.String, Value: string vg }
                         || obj["Record"] is not { } recNode)
                         continue;
-                    var rec = JsonConvert.DeserializeObject<AuthoredFamilySnapshot>(recNode.ToJsonString());
-                    if (rec is not null) parsed.Add((fid, vg, rec));
+                    var rec = JsonConvert.DeserializeObject<AuthoredFamilySnapshot>(recNode.ToString(Formatting.None));
+                    if (rec is not null) parsed.Add((fidVal.Value<long>(), vg, rec));
                 }
                 return (BaseVersionGuid: baseGuid, Entries: parsed);
             });
