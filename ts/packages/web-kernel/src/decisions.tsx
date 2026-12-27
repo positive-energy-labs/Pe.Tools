@@ -289,12 +289,15 @@ function DecisionRow({
   const [why, setWhy] = useState("");
   const [citing, setCiting] = useState(false);
   const [state, setState] = useState<{ busy?: true; error?: string | null }>({});
-  const send = async (decision: RecordInput["decision"], by?: Author) => {
+  const send = async (
+    decision: RecordInput["decision"],
+    proposedBy?: RecordInput["proposedBy"],
+  ) => {
     setState({ busy: true });
     const error = await record({
       decision,
       saw: standing?.replaces ?? [],
-      ...(by === "pea" ? { proposedBy: { kind: "pea" as const } } : {}),
+      proposedBy,
     });
     setState({ error });
     if (!error) {
@@ -302,16 +305,21 @@ function DecisionRow({
       setCiting(false);
     }
   };
-  const act = (verb: string, decision: () => RecordInput["decision"], by?: Author) => (
+  const act = (
+    verb: string,
+    decision: () => RecordInput["decision"],
+    proposedBy?: RecordInput["proposedBy"],
+  ) => (
     <Button
       label={verb}
       refusal={refusal}
       busy={state.busy}
-      onPress={() => void send(decision(), by)}
+      onPress={() => void send(decision(), proposedBy)}
     />
   );
   const records = standing?.open ?? [];
   const waiting = standing?.waiting;
+  const draftAuthor = draft?.by === "pea" ? ({ kind: "pea" } as const) : undefined;
   const canWithdraw = !draft && standing?.inEffect && !standing.contested;
   const activeValue =
     standing?.inEffect?.decision.kind === "value" ? standing.inEffect.decision : null;
@@ -373,12 +381,13 @@ function DecisionRow({
                     ? "Accept withdrawal"
                     : `Accept ${valueOf(decision)}`,
                   () => again(decision, label, why),
-                  "pea",
+                  decision.proposedBy,
                 )
               : (standing?.contested || waiting) &&
                 act(
                   decision.kind === "withdrawal" ? "Keep withdrawn" : `Keep ${valueOf(decision)}`,
                   () => again(decision, label, why),
+                  decision.proposedBy,
                 )}
           </div>
         );
@@ -401,14 +410,14 @@ function DecisionRow({
         )}
         {draft &&
           (draft.value === null
-            ? act("Record withdrawal", withdraw, draft.by)
+            ? act("Record withdrawal", withdraw, draftAuthor)
             : act(
                 `Record ${draft.value}`,
                 () => {
                   const { value, basis, fingerprints } = draft;
                   return { kind: "value", key, label, value, why, basis, fingerprints };
                 },
-                draft.by,
+                draftAuthor,
               ))}
         {canCite && !citing && (
           <Button

@@ -529,15 +529,20 @@ test("Chromium: a Pea proposal is visible on its own and beside an existing deci
     await propose(150);
     await expect.poll(text).toContain("Accept 150 CFM");
     expect(await read()).toMatchObject({
-      inEffect: { decision: { value: 200 } },
+      inEffect: {
+        decision: { value: 200, proposedBy: { kind: "pea" }, acceptedBy: expect.any(String) },
+      },
       waiting: { decision: { value: 150 } },
     });
     await expect
       .poll(() => input.click({ role: "button", name: "Keep 200 CFM" }))
       .toMatchObject({ outcome: "done" });
-    await expect
-      .poll(read)
-      .toMatchObject({ waiting: null, inEffect: { decision: { value: 200 } } });
+    await expect.poll(read).toMatchObject({
+      waiting: null,
+      inEffect: {
+        decision: { value: 200, proposedBy: { kind: "pea" }, acceptedBy: expect.any(String) },
+      },
+    });
   } finally {
     await browser.close();
     await host.close();
