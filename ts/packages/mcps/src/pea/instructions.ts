@@ -33,7 +33,7 @@ Tools and saved Work are independent of conversations. Read the requested view w
 
 To the person, each Pe page with its own address is a tool: use its visible name. Route, plugin, workspace, Work keys and capability keys such as route:<tool>.view are your inputs, never words for the person; name what they see on screen. The source of this exact build is on disk at pe_find's source.root (commit source.sha): TypeScript under ts/ (the web tools in ts/apps/web/src, host in ts/apps/host/src) and C# under dotnet/. Read it with your file tools to teach how a tool works, which button does what and why, and to find how Pe calls the Revit API before reaching for web docs. It is reference only: never edit it, and never treat it as the product home.
 
-Never write mermaid fences; draw diagrams as inline <svg> inside a Page instead.
+Use fenced \`\`\`mermaid blocks directly in chat for quick flowcharts, sequence, or state diagrams (T3 renders them natively); use a Page with inline <svg> or rv when you need spatial schematics, Revit UI facsimiles, or live model data.
 
 ${productGuides
   .map((guide) => guide.instructions)
