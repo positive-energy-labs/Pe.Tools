@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vite-plus/test";
-import WebSocket from "ws";
+import WebSocket, { WebSocketServer } from "ws";
 import {
   attachBrowser,
   gestures,
@@ -299,3 +299,76 @@ test("a client keeps the token from whatever takes the port after its Host stops
     await new Promise<void>((done) => squatter.close(() => done()));
   }
 });
+
+test("Pe.Host persists and replays Chrome 144+ X-DevTools-Auth-Token across host restarts", async () => {
+  const seenAuthHeaders: Array<string | undefined> = [];
+  const issuedToken = "chrome-approval-token-30m";
+  const wss = new WebSocketServer({ noServer: true });
+  wss.on("headers", (headers, req) => {
+    if (!req.headers["x-devtools-auth-token"]) {
+      headers.push(`X-DevTools-Auth-Token: ${issuedToken}`);
+    }
+  });
+  const fakeChrome = createServer();
+  fakeChrome.on("upgrade", (req, socket, head) => {
+    const incoming = req.headers["x-devtools-auth-token"];
+    seenAuthHeaders.push(Array.isArray(incoming) ? incoming[0] : incoming);
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      ws.on("message", (data) => {
+        const msg = JSON.parse(String(data)) as { id?: number; method?: string };
+        if (msg.id && msg.method === "Browser.getVersion") {
+          ws.send(
+            JSON.stringify({
+              id: msg.id,
+              result: { product: "Chrome/150.0.0.0", userAgent: "Chrome/150" },
+            }),
+          );
+        } else if (msg.id) {
+          ws.send(JSON.stringify({ id: msg.id, result: {} }));
+        }
+      });
+    });
+  });
+  fakeChrome.listen(0, "127.0.0.1");
+  await once(fakeChrome, "listening");
+  const chromePort = (fakeChrome.address() as { port: number }).port;
+  const endpoint = `ws://127.0.0.1:${chromePort}/devtools/browser/auth-token-test`;
+
+  const startFreshHost = async () => {
+    const nextHarness = createMockPluginServer(() => ({ kind: "absent" }));
+    await registerPePlugin(nextHarness.host);
+    const { port: nextPort } = await nextHarness.listen();
+    nextHarness.fireListening(nextPort);
+    const { rootPath, serviceName } = resolveDesktopHostConfig();
+    await vi.waitFor(async () => {
+      const receipt = await serviceCredentials.discoverService(rootPath, serviceName);
+      if (receipt?.port !== nextPort) throw Error("Host receipt not updated yet");
+    }, 10_000);
+    return nextHarness;
+  };
+
+  try {
+    const host1 = await startFreshHost();
+    try {
+      const s1 = await attachBrowser({ endpoint });
+      await s1.close();
+    } finally {
+      await host1.closeAll();
+    }
+
+    const host2 = await startFreshHost();
+    try {
+      const s2 = await attachBrowser({ endpoint });
+      await s2.close();
+    } finally {
+      await host2.closeAll();
+    }
+  } finally {
+    for (const ws of wss.clients) ws.terminate();
+    await new Promise<void>((r) => wss.close(() => r()));
+    fakeChrome.closeAllConnections();
+    await new Promise<void>((r) => fakeChrome.close(() => r()));
+  }
+
+  expect(seenAuthHeaders).toEqual([undefined, issuedToken]);
+}, 30_000);
