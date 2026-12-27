@@ -703,17 +703,22 @@ def main() -> int:
         # --- PROOF 1C: R2024 net48 launch + agent.status + restart-only HR refusal ---
         print("[proof 1C] starting Pe.App dev session on R2024 net48...", flush=True)
         r24_launch_id = f"s3-r24-{int(time.time())}"
-        r24_start, _ = pe_revit(
-            "session", "start",
-            "--project", str(PE_APP_CSPROJ),
-            "--year", "2024",
-            "--configuration", "Debug.R24",
-            "--launch-id", r24_launch_id,
-            "--background",
-            "--json",
-            state_root=state_root,
-            timeout=240,
-        )
+        try:
+            r24_start, _ = pe_revit(
+                "session", "start",
+                "--project", str(PE_APP_CSPROJ),
+                "--year", "2024",
+                "--configuration", "Debug.R24",
+                "--launch-id", r24_launch_id,
+                "--timeout-sec", "90",
+                "--background",
+                "--json",
+                state_root=state_root,
+                timeout=240,
+            )
+        except Exception:
+            dump_boot_diagnostics(state_root)
+            raise
         started_launches.append(r24_launch_id)
         r24_status, _ = pe_revit("session", "status", "--launch", r24_launch_id, "--json", state_root=state_root)
         assert_no_nonce(r24_status, "r24 session status")
