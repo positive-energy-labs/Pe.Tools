@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { z } from "zod";
 import {
+  canonicalRouteInput,
   settingsCandidate,
   workKey,
   authorLabel,
@@ -13,7 +14,8 @@ import { ArtifactFrame } from "@pe/ui/pane";
 import { Button, Chip, OutcomeLine } from "@pe/ui/write";
 import { said } from "./command-button";
 import type { CommandOutcome } from "./use-command";
-import type { WorkDoor, WorkOutcome } from "./use-work";
+import type { ReadResult } from "./use-read";
+import type { useWork, WorkDoor, WorkOutcome } from "./use-work";
 
 export interface SavedFile {
   readonly text: string;
@@ -35,6 +37,41 @@ export const basisDoor =
     const outcome = await run({ sha256, work: { key, revision } });
     return outcome.kind === "done" ? null : (said(outcome)?.text ?? "This tab stopped waiting");
   };
+
+type FileBasis = NonNullable<FileDoc["basis"]>;
+
+export async function saveFile<D>(p: {
+  readonly work: Pick<
+    ReturnType<typeof useWork<typeof settingsRouteState.schema>>,
+    "key" | "revision" | "doc" | "save"
+  >;
+  readonly run: (input: Record<string, unknown>) => Promise<CommandOutcome>;
+  readonly read: Pick<ReadResult<D>, "refresh">;
+  readonly put: (data: D, saved: FileBasis, over: string | null) => D;
+}) {
+  const { key, revision, doc } = p.work;
+  if (!key || revision === undefined) return { kind: "refused" as const, text: "Reading Work…" };
+  const over = doc?.basis?.sha256 ?? null;
+  const outcome = await p.work.save(
+    () => p.run({ work: { key, revision } }),
+    ({ basis }) => p.read.refresh((data) => (basis ? p.put(data, basis, over) : data)),
+  );
+  return said(outcome);
+}
+
+function sameContent(a: string, b: string) {
+  const content = (text: string) => {
+    const json: unknown = JSON.parse(text.replace(/^\uFEFF/, ""));
+    return canonicalRouteInput(
+      json && typeof json === "object" && !Array.isArray(json) ? { ...json, written: null } : json,
+    );
+  };
+  try {
+    return content(a) === content(b);
+  } catch {
+    return a === b;
+  }
+}
 
 export function fileStage(doc: FileDoc | undefined, saved: SavedFile | null) {
   const fields = doc?.fields ?? {};
@@ -80,6 +117,7 @@ export function FileEditor(p: {
   const [typed, setTyped] = useState<{
     address: string;
     text: string;
+    on: string;
     over: string | null;
   } | null>(null);
   const draft = typed?.address === address ? typed.text : null;
@@ -105,7 +143,13 @@ export function FileEditor(p: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recorded]);
   const stageOnBasis = async (text: string) => {
-    const over = typed?.address === address ? typed.over : (p.saved?.sha256 ?? null);
+    const began = typed?.address === address ? typed : null;
+    const over =
+      basis && began && sameContent(began.on, basis.rawContent)
+        ? basis.sha256
+        : began
+          ? began.over
+          : (p.saved?.sha256 ?? null);
     if (basis && (stage.staged.length || basis.sha256 === over)) return stageTyping(text);
     setAdopting({ address, target: over });
     const refusal = await p.adoptBasis(over);
@@ -165,7 +209,8 @@ export function FileEditor(p: {
           if (text === stage.text) return setTyped(null);
           const shown = p.saved?.sha256 ?? null;
           const began = stage.staged.length ? (basis?.sha256 ?? shown) : shown;
-          setTyped({ address, text, over: typed?.address === address ? typed.over : began });
+          const pin = typed?.address === address ? typed : { on: stage.text, over: began };
+          setTyped({ ...pin, address, text });
         }}
         aria-label={p.label}
       />

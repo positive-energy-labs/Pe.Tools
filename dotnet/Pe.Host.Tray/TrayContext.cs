@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using Pe.Shared.Product;
+using Pe.Shared.StorageRuntime;
 
 namespace Pe.Host.Tray;
 
@@ -57,8 +58,9 @@ internal sealed class TrayContext : ApplicationContext {
             : Path.Combine(AppContext.BaseDirectory, "..", "web", "client", "favicon.ico");
         _icon = new NotifyIcon {
             Icon = File.Exists(favicon) ? new Icon(favicon) : (Icon)SystemIcons.Application.Clone(),
-            Text = $"Pe.Tools {service.Version}", ContextMenuStrip = _menu, Visible = true
+            ContextMenuStrip = _menu, Visible = true
         };
+        SetStatus($"Pe.Tools {service.Version}");
         if (launch.IsDev) { _window.Text = "Pe.Tools Dev · " + Path.GetFileName(launch.SourceRoot); _window.Icon = _icon.Icon; }
         _openWindow.Click += (_, _) => OpenWindow(install: true);
         _menu.Items.Add(_openWindow);
@@ -88,14 +90,18 @@ internal sealed class TrayContext : ApplicationContext {
         _health.Tick += async (_, _) => await CheckHealthAsync();
         _health.Start();
         if (_launch.ShowOnStart || resumed is not null) RequestShow(null);
-        _window.BeginInvoke(async () => await InitializeWebAsync());
+        _window.BeginInvoke(new Action(async () => await InitializeWebAsync()));
         _ = Task.Run(WatchParentAsync);
-        _ = Task.Run(WatchDisposalAsync);
+        _ = Task.Run(WatchDisposal);
     }
 
     internal static string WebViewProfileRoot => Path.Combine(ProductRuntimeLayout.Current.RootPath, "tray-webview");
 
-    private void SetStatus(string text) => _icon.Text = text + _activity?.Status;
+    // FOOTGUN: .NET Framework's NotifyIcon.Text throws on 64 characters or more.
+    private void SetStatus(string text) {
+        text += _activity?.Status;
+        _icon.Text = text.Substring(0, Math.Min(63, text.Length));
+    }
 
     private async Task WatchParentAsync() {
         try {
@@ -117,14 +123,14 @@ internal sealed class TrayContext : ApplicationContext {
     }
 
     private static string TrayPath(string route) {
-        var parts = route.Split('#', 2);
+        var parts = route.Split(['#'], 2);
         return parts[0] + (parts[0].Contains('?') ? "&" : "?") + "shell=tray"
             + (parts.Length == 2 ? "#" + parts[1] : "");
     }
 
     public void RequestShow(string? route) {
         if (_closing) return;
-        _window.BeginInvoke(() => {
+        _window.BeginInvoke(new Action(() => {
             if (_closing || !IsOriginalService()) return;
             if (route is not null) {
                 _pendingPath = TrayPath(route);
@@ -135,7 +141,7 @@ internal sealed class TrayContext : ApplicationContext {
             _window.WindowState = FormWindowState.Normal;
             _window.Show();
             _window.Activate();
-        });
+        }));
     }
 
     private void HideCard() {
@@ -191,10 +197,10 @@ internal sealed class TrayContext : ApplicationContext {
         } catch (Exception error) when (error is JsonException or InvalidOperationException or COMException or ArgumentException) { }
     }
 
-    private async Task WatchDisposalAsync() {
+    private void WatchDisposal() {
         try {
             string? command;
-            while ((command = await Console.In.ReadLineAsync(_stop.Token)) is not null
+            while ((command = Console.In.ReadLine()) is not null
                    && command.StartsWith("revit ", StringComparison.Ordinal)) {
                 if (command.Split(' ') is [_, var pidText, var startText]
                     && int.TryParse(pidText, out var pid) && pid > 0
@@ -204,17 +210,16 @@ internal sealed class TrayContext : ApplicationContext {
             Guid? requestId = command is not null && command.StartsWith("update ", StringComparison.Ordinal)
                 && Guid.TryParseExact(command[7..], "D", out var request) ? request : null;
             ExitOnUiThread(remember: requestId is not null, updateRequestId: requestId);
-        } catch (OperationCanceledException) { }
-        catch (IOException) { ExitOnUiThread(); }
+        } catch (IOException) { ExitOnUiThread(); }
     }
 
     private void ExitOnUiThread(bool remember = false, Guid? updateRequestId = null) {
         try {
-            if (!_closing) _window.BeginInvoke(() => {
+            if (!_closing) _window.BeginInvoke(new Action(() => {
                 if (_closing) return;
                 if (remember) RememberWhereTheWindowWas(updateRequestId);
                 ExitThread();
-            });
+            }));
         } catch (InvalidOperationException) { }
     }
 
@@ -461,13 +466,9 @@ internal sealed class TrayContext : ApplicationContext {
         var observation = new { instanceId = _service.InstanceId, status, detail,
             timestamp = Stopwatch.GetTimestamp().ToString(System.Globalization.CultureInfo.InvariantCulture) };
         _rendererObservationWritten = true;
-        _ = Task.Run(async () => {
-            var temp = path + "." + Environment.ProcessId + ".tmp";
-            try {
-                await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(observation)).ConfigureAwait(false);
-                File.Move(temp, path, overwrite: true);
-            } catch (Exception) { }
-            finally { try { File.Delete(temp); } catch (Exception) { } }
+        _ = Task.Run(() => {
+            try { StoredFile.WriteAtomic(path, JsonSerializer.SerializeToUtf8Bytes(observation), overwrite: true); }
+            catch (Exception) { }
         });
     }
 
@@ -578,7 +579,7 @@ internal sealed class TrayContext : ApplicationContext {
             var geometry = JsonSerializer.Deserialize<string>(await _web.ExecuteScriptAsync("JSON.stringify({href:location.href,title:document.title,shell:document.querySelector('nav[data-shell]')?.getAttribute('data-shell'),body:document.body.innerText.slice(0,500),readyState:document.readyState,overflow:document.documentElement.scrollWidth>innerWidth,devIcon:document.querySelector('link[rel~=icon]')?.href,overlay:!!navigator.windowControlsOverlay,overlayVisible:navigator.windowControlsOverlay?.visible,dpr:devicePixelRatio,width:innerWidth,height:innerHeight})"));
             var directory = Path.Combine(_launch.SourceRoot!, ".artifacts", "dev-tray");
             File.WriteAllText(Path.Combine(directory, "native.json"), JsonSerializer.Serialize(new {
-                pid = Environment.ProcessId, parentPid = _launch.ParentPid, sourceRoot = _launch.SourceRoot,
+                pid = Process.GetCurrentProcess().Id, parentPid = _launch.ParentPid, sourceRoot = _launch.SourceRoot,
                 runtime = _web.CoreWebView2.Environment.BrowserVersionString, frontend = _service.ViewOrigin,
                 backend = _service.Origin, instanceId = _service.InstanceId, connected = _connected,
                 windowVisible = _window.Visible, profile = _launch.ProfileKey, geometry = JsonSerializer.Deserialize<JsonElement>(geometry!),
@@ -605,10 +606,10 @@ internal sealed class TrayContext : ApplicationContext {
         destination = "";
         if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)
             || uri.GetLeftPart(UriPartial.Authority) != origin || uri.UserInfo.Length != 0) return false;
-        var query = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries);
+        var query = uri.Query.TrimStart('?').Split(['&'], StringSplitOptions.RemoveEmptyEntries);
         var kept = new List<string>();
         foreach (var item in query) {
-            var key = Uri.UnescapeDataString(item.Split('=', 2)[0]);
+            var key = Uri.UnescapeDataString(item.Split(['='], 2)[0]);
             if (key.Equals("shell", StringComparison.OrdinalIgnoreCase)) continue;
             if (key.Equals("token", StringComparison.OrdinalIgnoreCase)
                 || key.Equals("serviceToken", StringComparison.OrdinalIgnoreCase)
@@ -616,7 +617,7 @@ internal sealed class TrayContext : ApplicationContext {
             kept.Add(item);
         }
         destination = uri.GetLeftPart(UriPartial.Path)
-            + (kept.Count == 0 ? "" : "?" + string.Join('&', kept)) + uri.Fragment;
+            + (kept.Count == 0 ? "" : "?" + string.Join("&", kept)) + uri.Fragment;
         return true;
     }
 
@@ -722,7 +723,7 @@ internal sealed class TrayWindow : Form {
             _dismiss.Stop();
             if (ShouldDismiss(Pinned, ContainsFocus, OwnsForeground())) Hide();
         };
-        DpiChanged += (_, e) => { e.Cancel = true; BeginInvoke(() => Rehome(Screen.FromRectangle(e.SuggestedRectangle).WorkingArea, DeviceDpi)); };
+        DpiChanged += (_, e) => { e.Cancel = true; BeginInvoke(new Action(() => Rehome(Screen.FromRectangle(e.SuggestedRectangle).WorkingArea, DeviceDpi))); };
     }
 
     internal bool Pinned { get; private set; }
@@ -730,7 +731,7 @@ internal sealed class TrayWindow : Form {
     // FOOTGUN: Form.TopMost calls SetWindowPos without SWP_NOACTIVATE, so setting it on a hidden window steals keyboard focus.
     internal void SetPinned(bool pinned) {
         Pinned = pinned;
-        SetWindowPos(Handle, pinned ? -1 : -2, 0, 0, 0, 0, 0x13);
+        SetWindowPos(Handle, (IntPtr)(pinned ? -1 : -2), 0, 0, 0, 0, 0x13);
         PinChanged?.Invoke(this, EventArgs.Empty);
     }
     internal static bool ShouldDismiss(bool pinned, bool focused, bool ownedDialog) => !pinned && !focused && !ownedDialog;

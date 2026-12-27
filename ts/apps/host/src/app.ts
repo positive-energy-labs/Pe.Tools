@@ -1,3 +1,4 @@
+import { podProducts } from "./pod-index.ts";
 import { NodeHttpClient, NodeHttpServerRequest, NodeServices } from "@effect/platform-node";
 import { FamiliesReader, type FamiliesReaderPorts } from "@pe/families-host";
 import { catalogWorkSpecs } from "./catalog-work-actions.ts";
@@ -7,9 +8,10 @@ import {
   HOST_RUNTIME_SERVICE_HEADER,
   HOST_RUNTIME_SERVICE_QUERY,
   hostProcessIdentity,
+  PE_MCP_PATH,
   PE_SIGN_IN_PATH,
 } from "@pe/host-contracts/contracts";
-import { pageKeyOf, pageSlugOf } from "@pe/host-contracts/agent";
+import { LastPerson, pageKeyOf, pageSlugOf } from "@pe/host-contracts/agent";
 import { parsePeRevitEnvelope } from "@pe/host-contracts/node/pe-revit-cli";
 import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 
@@ -78,7 +80,7 @@ import { getHostStatus } from "./local-ops.ts";
 import { peRevitLaunchForConfig, runPeRevitCliWithConfig } from "./local/index.ts";
 import { isDirectLoopback } from "./local/plugin-types.ts";
 import { MachineOwner } from "./machine.ts";
-import { mcpRoute } from "./mcp-route.ts";
+import { mcpRoute, PE_MCP_PROTECTED_RESOURCE_PATH, requestPublicOrigin } from "./mcp-route.ts";
 import { nativeReceiptsRoute } from "./native-receipts-route.ts";
 import type { ActivityHistory } from "./activity.ts";
 import { bluebeamSessionsRoot } from "./bluebeam-sessions.ts";
@@ -87,8 +89,9 @@ import { RevitObservations, observeDocuments } from "./revit-observations.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
 import { contextCallerOf } from "./page-identity.ts";
 import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
-import { pagesRoute } from "./pages-route.ts";
+import { bindPageLive, pagesRoute } from "./pages-route.ts";
 import { peApiErrorsLayer, type HostWork } from "./pe-routes.ts";
+import { LastPersonLive } from "./last-person.ts";
 import { desktopMachineLayer, peRoutesLayer } from "./pe-services.ts";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { historyRoutes } from "./reads/history-routes.ts";
@@ -170,6 +173,7 @@ const transportAdmission = HttpRouter.middleware(
             "/pe/reads/value",
             "/pe/targets/resolve",
             "/pe/turn-element-names",
+            "/pe/pages/capture",
             "/family/readings",
             "/schedules/readings",
           ].includes(path));
@@ -206,12 +210,13 @@ export const coreRequestIdentityMiddleware = (
   const mintedBrowserTokens = new Set<string>();
   return HttpRouter.middleware<{
     provides: RequestIdentity;
-    requires: PrincipalVerifier | RunRegistry | HostLifecycle;
+    requires: PrincipalVerifier | RunRegistry | HostLifecycle | LastPerson;
   }>()(
     (handler) =>
       Effect.gen(function* () {
         const req = yield* HttpServerRequest.HttpServerRequest;
         const verifier = yield* PrincipalVerifier;
+        const lastPerson = yield* LastPerson;
         const lifecycle = yield* HostLifecycle;
         const raw = rawNodeRequest(req);
         const boundPort = port();
@@ -267,19 +272,25 @@ export const coreRequestIdentityMiddleware = (
                 req.modify({ headers: flatHeaders }),
               );
 
+        const isMcpPath = pathname === PE_MCP_PATH || pathname.startsWith(`${PE_MCP_PATH}/`);
+        const isMcpResourceMetadata = documentRead && pathname === PE_MCP_PROTECTED_RESOURCE_PATH;
+        const mcpChallenge = () => {
+          const publicOrigin = requestPublicOrigin(flatHeaders, boundPort, directLoopback);
+          return `Bearer resource_metadata="${publicOrigin}${PE_MCP_PROTECTED_RESOURCE_PATH}"`;
+        };
         const hasBearer = /^Bearer\s+\S+/i.test(flatHeaders.authorization ?? "");
         if (hasBearer) {
-          if (!directLoopback) {
-            return identityRefusal(
-              "identity.local-only",
-              "A T3 thread bearer is honored only on the loopback.",
-              403,
-            );
-          }
           if (browser) {
             return identityRefusal(
               "context.unknown",
               "A browser request cannot present a T3 thread bearer.",
+              403,
+            );
+          }
+          if (!directLoopback && !isMcpPath) {
+            return identityRefusal(
+              "identity.local-only",
+              "A T3 thread bearer is honored only on the loopback.",
               403,
             );
           }
@@ -290,11 +301,21 @@ export const coreRequestIdentityMiddleware = (
 
         if (verified.kind === "rejected") {
           if (hasBearer) {
-            return identityRefusal(
+            if (verified.reason === "local-only") {
+              return identityRefusal(
+                "identity.local-only",
+                "A T3 thread bearer is honored only on the loopback.",
+                403,
+              );
+            }
+            const rejected = identityRefusal(
               "context.unknown",
-              "T3 does not know this bearer, or its thread ended.",
+              "T3 does not know this bearer, or its session ended.",
               401,
             );
+            return isMcpPath
+              ? Response.setHeader(rejected, "www-authenticate", mcpChallenge())
+              : rejected;
           }
           if (directLoopback && navigation) {
             return Response.empty({
@@ -323,11 +344,19 @@ export const coreRequestIdentityMiddleware = (
             ),
           );
 
-        if (!directLoopback && verified.kind === "absent") {
-          return identityRefusal("identity.required", "Authentication required.", 401);
+        if (!directLoopback && verified.kind === "absent" && !isMcpResourceMetadata) {
+          const required = identityRefusal("identity.required", "Authentication required.", 401);
+          return isMcpPath
+            ? Response.setHeader(required, "www-authenticate", mcpChallenge())
+            : required;
         }
 
-        if (!directLoopback && pathname.startsWith("/admin/")) {
+        if (
+          !directLoopback &&
+          (pathname.startsWith("/admin/") ||
+            pathname === "/pe/share" ||
+            pathname.startsWith("/pe/share/"))
+        ) {
           return identityRefusal(
             "identity.local-only",
             "This control is available only on the local loopback authority.",
@@ -368,9 +397,22 @@ export const coreRequestIdentityMiddleware = (
             return identityRefusal("identity.host", "Service credential rejected.", 403);
         }
 
-        const serve = (identity: RequestIdentityValue) => {
+        const serve = Effect.fnUntraced(function* (admitted: RequestIdentityValue) {
+          const person =
+            admitted.caller.kind === "human"
+              ? Option.getOrUndefined(yield* lastPerson.read)
+              : undefined;
+          const ownsUnnamed = person === Option.getOrUndefined(yield* lastPerson.first);
+          const identity: RequestIdentityValue =
+            admitted.caller.kind === "human" && person
+              ? {
+                  ...admitted,
+                  caller: { ...admitted.caller, person, ...(ownsUnnamed && { ownsUnnamed }) },
+                }
+              : admitted;
           const slug = flatHeaders["x-pe-page"];
-          if (slug === undefined) return Effect.provideService(next, RequestIdentity, identity);
+          if (slug === undefined)
+            return yield* Effect.provideService(next, RequestIdentity, identity);
           const { caller } = identity;
           const page = pageKeyOf(slug);
           if (
@@ -378,29 +420,22 @@ export const coreRequestIdentityMiddleware = (
             pageSlugOf(page) !== slug ||
             (caller.kind === "page" && caller.page !== page)
           )
-            return Effect.succeed(
-              identityRefusal("identity.page", "Expected one canonical Page slug.", 400),
-            );
+            return identityRefusal("identity.page", "Expected one canonical Page slug.", 400);
           if (
             caller.kind === "anonymous" ||
             caller.kind === "service" ||
             (caller.kind === "external-mcp" && !caller.device && !identity.readOnly)
           )
-            return Effect.succeed(
-              identityRefusal(
-                "context.missing",
-                "Page attribution requires an admitted caller.",
-                401,
-              ),
+            return identityRefusal(
+              "context.missing",
+              "Page attribution requires an admitted caller.",
+              401,
             );
-          return Effect.provideService(next, RequestIdentity, {
+          return yield* Effect.provideService(next, RequestIdentity, {
             ...identity,
-            caller:
-              caller.kind === "page"
-                ? caller
-                : { kind: "page", page, ...(caller.kind === "pea" && { initiator: caller }) },
+            caller: caller.kind === "page" ? caller : { kind: "page", page, initiator: caller },
           });
-        };
+        });
         const presentedContext = flatHeaders[HOST_CONTEXT_HEADER];
         if (presentedContext !== undefined) {
           if (
@@ -781,12 +816,22 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
       ];
       const workspace = new RouteWorkspace({
         registrations,
+        derived: () => podProducts().map(({ product, closed }) => ({ spec: product.work, closed })),
         workRead: yield* WorkRead,
         workWrite: yield* WorkWrite,
         workRoutes: yield* WorkRoutes,
         run: runCallback,
       });
       yield* Effect.promise(() => workspace.ready);
+      bindPageLive((say) => {
+        const stops = [
+          workspace.subscribe(({ scope }) => say("work", scope)),
+          facts.subscribe(({ event }) => {
+            if (event.kind === "reading") say("reading", event.dep);
+          }),
+        ];
+        return () => stops.forEach((stop) => stop());
+      });
       const pointers = threadPointerPort();
       const hostWork: HostWork = { workspace, registrations, pointers };
 
@@ -837,6 +882,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
           readRuntime,
           callOwners,
           instancesRead,
+          baseUrl,
         ),
         demoRoutes(),
         pagesRoute(undefined, undefined, inProcProxy),
@@ -851,7 +897,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
       const { door: inProc, httpApp } = yield* makeSharedInProcDoor(innerRoutes);
       liveInProc = inProc;
       return Layer.mergeAll(
-        mcpRoute(inProc),
+        mcpRoute(inProc, port),
         HttpRouter.add("*", "/", httpApp),
         HttpRouter.add("*", "/*", httpApp),
       );
@@ -869,9 +915,11 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
     ReceiptsLive.pipe(Layer.provide(core)),
     NodeServices.layer,
   );
-  const services = Layer.merge(familiesReaderLayer, desktopMachineLayer(options.peaActive)).pipe(
-    Layer.provideMerge(baseServices),
-  );
+  const services = Layer.mergeAll(
+    familiesReaderLayer,
+    desktopMachineLayer(options.peaActive),
+    LastPersonLive,
+  ).pipe(Layer.provideMerge(baseServices));
   return { routes, services, inProc: inProcProxy };
 }
 

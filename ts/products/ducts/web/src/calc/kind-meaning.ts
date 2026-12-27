@@ -24,9 +24,7 @@ const portWord = (node: Node, index: number) => {
 };
 
 export const roleUnder = (node: Node, kind: DuctUnitKind, unit: Unit | undefined) =>
-  unit?.role.source === "Work" || unit?.role.source === "model-store"
-    ? unit.role.value
-    : suggestRole(node, kind);
+  unit?.role.source === "Work" ? unit.role.value : suggestRole(node, kind);
 
 export function kindDisabledReason(node: Node, kind: DuctUnitKind, unit?: Unit): string | null {
   if (roleUnder(node, kind, unit) === "passive" || !kindStripsFanPort(node, kind)) return null;

@@ -92,7 +92,6 @@ public class OperationProcessor(
 
         var saveOpts = loadAndSaveOptions ?? new LoadAndSaveOptions();
         var visitOptions = new FamilyVisitOptions {
-            Transaction = this._visitOpts.Transaction,
             Park = this._visitOpts.Park,
             SuppressWarnings = this._exOpts.SuppressWarnings || this._visitOpts.SuppressWarnings,
             Load = saveOpts.LoadFamily,
@@ -134,6 +133,7 @@ public class OperationProcessor(
                     }
                 }, visitOptions, famDoc => famDoc.SaveToPaths(d => GetSavePaths(d, saveOpts, outputFolderPath)));
 
+                if (!result.Ran) context.LoadFailureText = result.Message;
                 if (!result.Ran)
                     throw new InvalidOperationException($"{result.Refusal}: {result.Message}");
                 if (result.Diagnostics.Count > 0)
@@ -190,7 +190,7 @@ public class OperationProcessor(
                         foreach (var (name, callback) in namedFamilyFuncs)
                             scope.Edit(name, d => { logs.AddRange(callback(d, pipeline.Context)); ThrowOnErrors(logs); });
                         pipeline.CollectPostSnapshot(collectorQueue);
-                    }, new FamilyVisitOptions { Transaction = this._visitOpts.Transaction, SuppressWarnings = this._exOpts.SuppressWarnings || this._visitOpts.SuppressWarnings,
+                    }, new FamilyVisitOptions { SuppressWarnings = this._exOpts.SuppressWarnings || this._visitOpts.SuppressWarnings,
                         Failures = FailurePolicyOf(queue) });
                     if (!visitResult.Ran)
                         throw new InvalidOperationException($"{visitResult.Refusal}: {visitResult.Message}");

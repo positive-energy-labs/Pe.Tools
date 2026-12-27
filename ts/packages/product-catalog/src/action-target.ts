@@ -15,6 +15,7 @@ export function targetForCommand(
 ): import("@pe/host-contracts/agent/target").ExecutionTarget {
   const command = Object.hasOwn(actions, key) ? actions[key] : undefined;
   if (command?.target) return command.target(input);
+  if (command?.takesDocument && document) return document.target;
   if (command?.needs === "nothing") return { kind: "host" };
   if (document && command?.needs !== "session") return document.target;
   if (document?.session) return { kind: "session", session: document.session };

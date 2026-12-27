@@ -13,13 +13,14 @@ public sealed partial class ScriptRunProofTests {
     private const string FamilyName = "PeProofFam";
     private const string OpenTransactionKey = "pe-proof-open-transaction";
     private static UIApplication _ui = null!;
+    private static IReadOnlyDictionary<string, Op> _ops = null!;
     private static string _familyPath = null!;
 
     [OneTimeSetUp]
     public void SetUp(UIApplication ui) {
         _ui = ui;
         OperationMonitor.Attach(ui.Application);
-        _ = OpRegistry.Bind(new ScriptingBridgeMessageHandler(() => _ui));
+        _ops = OpRegistry.Read([], new ScriptingBridgeMessageHandler(() => _ui));
         var output = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(ScriptRunProofTests));
         _familyPath = Path.Combine(output, FamilyName + ".rfa");
         var family = RevitFamilyFixtureHarness.CreateFamilyDocument(ui.Application, BuiltInCategory.OST_GenericModel, FamilyName);
@@ -35,14 +36,31 @@ public sealed partial class ScriptRunProofTests {
     [Test]
     public void Bootstrap_and_execution_use_the_Revit_queue() {
         foreach (var key in new[] { "scripting.execute", "scripting.workspace.bootstrap" }) {
-            Assert.That(OpRegistry.TryGet(key, out var op), Is.True);
-            Assert.That(op.Thread, Is.EqualTo(OpThread.Revit));
+            Assert.That(_ops[key].Thread, Is.EqualTo(OpThread.Revit));
         }
+    }
+
+    [Test]
+    public void A_script_writes_a_product_record() {
+        var (document, _, _) = Seeded();
+        try {
+            var (_, result) = Run(document, """
+                Transact("Write duct record", () => Pe.Revit.Parameters.OwnerBlobStore.Write(doc!, Pe.Shared.RevitData.Ducts.DuctLossStore.Owner,
+                    new Pe.Shared.RevitData.Ducts.DuctLossStore { WorkRevision = 3 }.ToData()));
+                """, "product-record");
+            var stored = Pe.Revit.Parameters.OwnerBlobStore.Read(document, Pe.Shared.RevitData.Ducts.DuctLossStore.Owner);
+            Assert.Multiple(() => {
+                Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded),
+                    string.Join(Environment.NewLine, result.Diagnostics.Select(diagnostic => diagnostic.Message)));
+                Assert.That(stored.Data?.ToString(), Does.Contain("3"));
+                Assert.That(result.Changes!.Kept, Is.True);
+            });
+        } finally { RevitFamilyFixtureHarness.CloseDocument(document); }
     }
 
     private static (OpRun Ran, ExecuteRevitScriptData Result) Run(Document document, string script, string name, int timeoutSeconds = 0,
         bool suppressDialogs = true, bool rollback = false, CancellationToken cancellation = default) {
-        Assert.That(OpRegistry.TryGet("scripting.execute", out var op), Is.True);
+        var op = _ops["scripting.execute"];
         var ran = OpRunner.RunAsync(op,
             JsonConvert.SerializeObject(new ExecuteRevitScriptRequest(script, SourceName: name, TimeoutSeconds: timeoutSeconds, SuppressDialogs: suppressDialogs, Rollback: rollback), SdkOperations.Json),
             SdkOperations.Wrap(op.Definition.Needs, document), cancellation).GetAwaiter().GetResult();

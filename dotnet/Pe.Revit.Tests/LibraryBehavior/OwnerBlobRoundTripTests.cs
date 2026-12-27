@@ -76,6 +76,33 @@ public sealed class OwnerBlobRoundTripTests {
     }
 
     [Test]
+    public void Rooms_snapshot_without_a_view_reads_every_plan_as_the_one_plan_reads_do(UIApplication ui) {
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
+        var document = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
+        try {
+            string[] views;
+            using (var tx = new Transaction(document, "Draw a room on each of two plans")) {
+                Assert.That(tx.Start(), Is.EqualTo(TransactionStatus.Started));
+                views = [CreateRoomsView(document).UniqueId, CreateRoomsView(document).UniqueId];
+                foreach (var (view, name) in views.Zip(new[] { "Kitchen", "Bedroom" }))
+                    _ = Rooms.Draw(document, new(view, [[[0, 0], [10, 0], [10, 10], [0, 10]]], name));
+                Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+
+            var house = Rooms.Snapshot(document);
+
+            Assert.That(house.Regions.Select(region => (region.View, region.Name)),
+                Is.EquivalentTo(new[] { (views[0], "Kitchen"), (views[1], "Bedroom") }));
+            Assert.That(house.Unreadable, Is.Empty);
+            Assert.That(house.Levels.SelectMany(level => level.Views).Select(view => view.UniqueId), Is.SupersetOf(views));
+            string Json(IEnumerable<RoomsRegion> regions) => JArray.FromObject(regions.OrderBy(region => region.ElementId)).ToString();
+            Assert.That(Json(house.Regions), Is.EqualTo(Json(views.SelectMany(view => Rooms.Snapshot(document, view).Regions))));
+        } finally {
+            RevitFamilyFixtureHarness.CloseDocument(document);
+        }
+    }
+
+    [Test]
     public void Rooms_refuses_replacement_of_a_future_envelope_and_keeps_its_bytes(UIApplication ui) =>
         CheckUnreadableRoomsRecord(ui, newerEnvelope: true);
 
@@ -367,7 +394,6 @@ public sealed class OwnerBlobRoundTripTests {
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
             var owner = DuctLossStore.Owner;
-            var target = document.ProjectInformation;
             var raw = $$$"""{"owner":"duct-losses","version":2,"data":{"roles":{"42":{"role":"fan"}},"test":"{{{Guid.NewGuid():N}}}"}}""";
             void Plant(Document model, string text) {
                 using var transaction = new Transaction(model, "Plant v2 numeric duct store");
@@ -386,7 +412,7 @@ public sealed class OwnerBlobRoundTripTests {
             var backup = Path.Combine(recovery, replacement.RawUtf8Sha256 + ".txt");
 
             var request = new DuctApplyRequest(null, [], [], [], [], [], [], new DuctLossStore {
-                Roles = new() { [target.UniqueId] = new DuctRoleRecord("passive", DateTimeOffset.UnixEpoch) }
+                Rules = new() { ["rule-n"] = new DuctRuleChoice("SR5-1") }
             });
 
             var preview = ObservedDuctWrites.Apply(document, request, true);
@@ -420,9 +446,8 @@ public sealed class OwnerBlobRoundTripTests {
                 var result = ObservedDuctWrites.Apply(document, sealedRequest, false);
                 Assert.Multiple(() => {
                     Assert.That(result.Writes.Single(w => w.Kind == "store").Outcome, Is.EqualTo("written"));
-                    var role = result.Writes.Single(w => w.Kind == "role");
-                    Assert.That((role.Id, role.UniqueId), Is.EqualTo(((long?)target.Id.Value(), target.UniqueId)));
-                    Assert.That(DuctApplier.ReadStore(document).Store!.Roles.Keys, Is.EqualTo(new[] { target.UniqueId }));
+                    Assert.That(result.Writes.Single(w => w.Kind == "store-rule").Key, Is.EqualTo("rule-n"));
+                    Assert.That(DuctApplier.ReadStore(document).Store!.Rules.Keys, Is.EqualTo(new[] { "rule-n" }));
                     Assert.That(File.ReadAllBytes(backup), Is.EqualTo(Encoding.UTF8.GetBytes(raw)));
                     Assert.That(Directory.GetFiles(recovery, replacement.RawUtf8Sha256 + "*"), Is.EqualTo(new[] { backup }));
                 });
@@ -494,7 +519,7 @@ public sealed class OwnerBlobRoundTripTests {
     }
 
     private static void RefusesAndKeeps(Application application, OwnerBlobStatus expected, Func<OwnerDescriptor, string> plant, bool newer = false) {
-        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces", "projectHome"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(application);
         string? path = null;
         try {

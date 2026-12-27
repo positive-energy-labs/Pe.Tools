@@ -5,4 +5,6 @@
 @import "@pe/ui/revit.css";
 @source ".";
 @source "../../../products/ducts/web/src";
+@source "../../../products/rooms/web/src";
+@source "../../../products/sizing/web/src";
 @source "../../../packages/web-kernel/src";

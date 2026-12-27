@@ -11,7 +11,7 @@ import {
   type HostCalc,
 } from "./encounters.ts";
 import { mergeCoverage } from "../../system-reads.ts";
-import { nodeOf } from "../../snapshot.fixture.ts";
+import { nodeOf, uniqueIdOf } from "../../snapshot.fixture.ts";
 import type { DuctSnapshot } from "../../types.ts";
 import { coverageOf, wholeCoverage } from "../../calc/coverage.ts";
 import { TEST_COVERAGE, TEST_WALK } from "../../inputs.fixture.ts";
@@ -52,6 +52,7 @@ const tieIn = path("supply", ["a", "tie"], 0.15, {
   reached: "discharge",
 });
 const paths = [tieIn, path("supply", ["a"], 0.1), path("return", ["r"], 0.2)];
+const elements = new Map([10, 20, 30, 32, 90, 200].map((id) => [id, { uniqueId: uniqueIdOf(id) }]));
 const facts = (over: Partial<ClaimFacts> = {}): ClaimFacts => ({
   basis: "b",
   paths,
@@ -59,7 +60,7 @@ const facts = (over: Partial<ClaimFacts> = {}): ClaimFacts => ({
   blockingIds: [],
   coverage: TEST_COVERAGE,
   gaps: [],
-  met: encountersOf(SELF, paths, legs),
+  met: encountersOf(SELF, paths, legs, elements),
   allowanceInWg: { supply: 0.01, return: 0.02 },
   ...over,
 });
@@ -84,18 +85,24 @@ it("ENCOUNTERS keeps verdict and static apart: only a supply meeting a discharge
 });
 
 it("an encounter sits at the path's last leg; a ruling changes its verdict, never its static", () => {
-  const [met] = encountersOf(SELF, paths, legs);
+  const [met] = encountersOf(SELF, paths, legs, elements);
   expect(met!.encounter).toEqual({
     fan: SELF,
     host: HOST,
     elementId: 20,
+    uniqueId: uniqueIdOf(20),
     connector: 2,
     side: "supply",
     verdict: "unruled",
     static: { kind: "none" },
   });
-  const ruled = encountersOf(SELF, paths, legs, [
-    { at: { elementId: 20, connector: 2 }, verdict: "accepted", by: "human", ref: "work:test" },
+  const ruled = encountersOf(SELF, paths, legs, elements, [
+    {
+      at: { uniqueId: uniqueIdOf(20), connector: 2 },
+      verdict: "accepted",
+      by: "human",
+      ref: "work:test",
+    },
   ]);
   expect(ruled[0]!.encounter).toMatchObject({ verdict: "accepted", static: { kind: "none" } });
 });
@@ -103,12 +110,12 @@ it("an encounter sits at the path's last leg; a ruling changes its verdict, neve
 it("an unruled encounter never reads complete: backflow is a boundary with its error id", () => {
   const claim = claimOf(facts());
   expect(claim).toMatchObject({ kind: "to-boundary", coverage: [] });
-  expect(claim.blockingIds).toEqual([backflowId({ elementId: 20, connector: 2 })]);
+  expect(claim.blockingIds).toEqual([backflowId({ uniqueId: uniqueIdOf(20), connector: 2 })]);
   expect(claimOf(facts({ blockingIds: ["no-flow:90"] })).kind).toBe("incomplete");
 });
 
 it("H5 clause 1: rated pressure remaining at N", () => {
-  const e = encountersOf(SELF, paths, legs)[0]!.encounter;
+  const e = encountersOf(SELF, paths, legs, elements)[0]!.encounter;
   expect(
     hostStatic(
       host({ esp: { rated: resolveValue({ model: { value: 1.2, author: null, ref: "rated" } }) } }),
@@ -123,7 +130,7 @@ it("H5 clause 1: rated pressure remaining at N", () => {
 });
 
 it("H5 clause 2: missing rating assumes the host is balanced", () => {
-  const e = encountersOf(SELF, paths, legs)[0]!.encounter;
+  const e = encountersOf(SELF, paths, legs, elements)[0]!.encounter;
   expect(hostStatic(host(), e, "n")).toEqual({
     inWg: 0.7,
     basis: "hb",
@@ -143,7 +150,7 @@ it.each([
     value === "invalid"
       ? { ...valid, status: "invalid" as const, value: null }
       : { ...valid, value };
-  const e = encountersOf(SELF, paths, legs)[0]!.encounter;
+  const e = encountersOf(SELF, paths, legs, elements)[0]!.encounter;
   expect(hostStatic(host({ esp: { rated } }), e, "n")).toEqual({
     kind: "host-calc",
     elementId: 20,
@@ -152,7 +159,7 @@ it.each([
 });
 
 it("H5 clause 5: a rating below required ESP is backflow/deadhead", () => {
-  const e = encountersOf(SELF, paths, legs)[0]!.encounter;
+  const e = encountersOf(SELF, paths, legs, elements)[0]!.encounter;
   expect(
     hostStatic(
       host({ esp: { rated: resolveValue({ model: { value: 0.8, author: null, ref: "rated" } }) } }),
@@ -163,7 +170,7 @@ it("H5 clause 5: a rating below required ESP is backflow/deadhead", () => {
 });
 
 it("H5: only a complete host at this basis answers", () => {
-  const e = encountersOf(SELF, paths, legs)[0]!.encounter;
+  const e = encountersOf(SELF, paths, legs, elements)[0]!.encounter;
   const gap = (h: Parameters<typeof hostStatic>[0]) => hostStatic(h, e, "n");
   expect(gap("absent")).toMatchObject({ kind: "host-calc", elementId: 20 });
   expect(gap("cycle")).toMatchObject({ kind: "cycle" });
@@ -183,8 +190,13 @@ it("H5: only a complete host at this basis answers", () => {
 
 it("a positive tie-in static is added once, on its own path; an accepted tie-in with no host number is a gap", () => {
   const accepted = () =>
-    encountersOf(SELF, paths, legs, [
-      { at: { elementId: 20, connector: 2 }, verdict: "accepted", by: "human", ref: "work:test" },
+    encountersOf(SELF, paths, legs, elements, [
+      {
+        at: { uniqueId: uniqueIdOf(20), connector: 2 },
+        verdict: "accepted",
+        by: "human",
+        ref: "work:test",
+      },
     ]);
   expect(claimOf(facts({ met: accepted() }))).toMatchObject({
     kind: "incomplete",
@@ -199,8 +211,13 @@ it("a positive tie-in static is added once, on its own path; an accepted tie-in 
     coverage: [],
     blockingIds: [],
   });
-  const refused = encountersOf(SELF, paths, legs, [
-    { at: { elementId: 20, connector: 2 }, verdict: "refused", by: "human", ref: "work:test" },
+  const refused = encountersOf(SELF, paths, legs, elements, [
+    {
+      at: { uniqueId: uniqueIdOf(20), connector: 2 },
+      verdict: "refused",
+      by: "human",
+      ref: "work:test",
+    },
   ]);
   expect(claimOf(facts({ met: refused })).kind).toBe("incomplete");
 });
@@ -208,8 +225,13 @@ it("a positive tie-in static is added once, on its own path; an accepted tie-in 
 it("H5 clause 3: a priced run beyond N pays the downstream loss once", () => {
   const sharedLegs = { ...legs, downstream: leg("downstream", 50, 0.4) };
   const sharedPaths = [path("supply", ["a", "tie", "downstream"], 0.55), tieIn, paths[2]!];
-  const met = encountersOf(SELF, sharedPaths, sharedLegs, [
-    { at: { elementId: 20, connector: 2 }, verdict: "accepted", by: "human", ref: "work:test" },
+  const met = encountersOf(SELF, sharedPaths, sharedLegs, elements, [
+    {
+      at: { uniqueId: uniqueIdOf(20), connector: 2 },
+      verdict: "accepted",
+      by: "human",
+      ref: "work:test",
+    },
   ]);
   met[0]!.encounter.static = { kind: "host-calc", basis: "hb", inWg: 0.7, source: "host" };
   expect(claimOf(facts({ paths: sharedPaths, legs: sharedLegs, met }))).toMatchObject({
@@ -238,7 +260,7 @@ it("a return tie-in takes no credit and adds nothing", () => {
       reached: "inlet",
     }),
   ];
-  const met = encountersOf(SELF, onReturn, legs);
+  const met = encountersOf(SELF, onReturn, legs, elements);
   expect(met[0]!.encounter).toMatchObject({
     side: "return",
     verdict: "accepted",

@@ -1,3 +1,4 @@
+import { keyed, uidIn } from "../../snapshot.fixture.ts";
 import { expect, it } from "vite-plus/test";
 import raw from "./fixtures/muas-real.json" with { type: "json" };
 import { toCapture } from "../../capture.ts";
@@ -88,7 +89,7 @@ it("Q4: the family's connector direction sets MUAS-1's roles, and the network's 
   );
   for (const s of [sheet, replay(false, snapshot)]) {
     expect(s.claim.kind).toBe("incomplete");
-    expect(s.claim.blockingIds).toContain("direction-mismatch:14577391");
+    expect(s.claim.blockingIds).toContain(keyed("direction-mismatch:14577391", uidIn(snapshot)));
     expect(s.totals.requiredEspInWg).toBeNull();
   }
 });

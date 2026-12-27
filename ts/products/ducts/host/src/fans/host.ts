@@ -5,13 +5,15 @@ import {
   fansCalcData,
   openFanCalcSchema,
 } from "@pe/ducts-contract/product/fans";
-import { ductsDesign, stagedDucts } from "@pe/ducts-contract/duct-systems/ducts";
-import { subjectOf } from "@pe/host-contracts/agent";
+import { ductsDesign } from "@pe/ducts-contract/duct-systems/ducts";
+import { decisionKeyCode, subjectOf } from "@pe/host-contracts/agent";
 import { calcSnapshot } from "@pe/ducts-domain/calc/scoped-snapshot";
 import { mergeSnapshots } from "@pe/ducts-domain/system-reads";
 import { DUCTS_IDS_PER_READ } from "@pe/ducts-contract/reading";
+import { recordedRulings, rulingsNote } from "@pe/ducts-domain/rulings";
 import { calcState } from "@pe/ducts-domain/fans/calc/state";
 import { designLayers, rosterInputsFor } from "../index.ts";
+import { countedJoins } from "../duct-systems/ruling-reviews.ts";
 import { stateCells } from "@pe/host-contracts/agent/slots";
 import { fansDomainSlot } from "@pe/ducts-domain/fans/slots";
 import { Refused } from "@pe/host-core";
@@ -70,8 +72,7 @@ export const fansCalc = defineRead(
     });
     const saved = yield* readValue(designLayers, args.target);
     const { ducts: ductsDoc, fans: fansDoc, revision: ductSystemsRevision, settings } = saved;
-    const design = ductsDesign(ductsDoc, fansDoc),
-      staged = stagedDucts(design, design);
+    const design = ductsDesign(ductsDoc, fansDoc);
     const ids = [
       ...new Set(
         opened.flatMap((open) => [
@@ -95,7 +96,6 @@ export const fansCalc = defineRead(
         geometry.push(
           yield* acquireDuctWalk(args.target, {
             ...(Object.keys(flow.slots).length ? { slots: flow.slots } : {}),
-            labelParameter: staged.labelParameter ?? undefined,
             selector: { kind: "ids", ids: ids.slice(offset, offset + DUCTS_IDS_PER_READ) },
           }),
         );
@@ -103,6 +103,7 @@ export const fansCalc = defineRead(
     }
     const data = { opened, rows, fans, geometry };
     const snapshot = mergeSnapshots(data.geometry.map((part) => part.body));
+    const moved = snapshot ? countedJoins(snapshot, saved.decisions).note : undefined;
     const payload = {
       open: data.opened[0] ?? null,
       opened: [...data.opened],
@@ -112,6 +113,21 @@ export const fansCalc = defineRead(
       design: fansCalcData.shape.design.parse(design),
       settings: { ducts: settings },
       fans: { ...data.fans, rows: data.rows },
+      rulings: {
+        note: rulingsNote(saved.decisions) ?? moved,
+        roles: Object.fromEntries(
+          recordedRulings(saved.decisions).flatMap(({ segment, key, value }) =>
+            segment === "roles" && (value === "fan" || value === "passive") ? [[key, value]] : [],
+          ),
+        ),
+        saw: Object.fromEntries(
+          saved.decisions.decisions.flatMap((r) =>
+            r.key.ruling === "join" && r.replaces.length
+              ? [[decisionKeyCode(r.key), [...r.replaces]]]
+              : [],
+          ),
+        ),
+      },
       ductSystemsWork: ductsDoc,
       ductSystemsRevision,
       fansWork: fansDoc,

@@ -2,6 +2,7 @@ import {
   classOf,
   connectorKey,
   isAligned,
+  MAX_RULED_JOIN_GAP_IN,
   segmentClass,
   type ConnectorPairRuling,
   type Element,
@@ -10,10 +11,13 @@ import {
 import type { HealProposal } from "./types.ts";
 
 type Port = Element["connectors"][number];
-export const rulingFor = (
+const rulingFor = (pair: readonly [string, string], rulings: readonly ConnectorPairRuling[]) =>
+  rulings.findLast((r) => r.pair.every((p) => pair.includes(p)))?.verdict;
+export const acceptedJoin = (
   pair: readonly [string, string],
+  gapIn: number,
   rulings: readonly ConnectorPairRuling[],
-) => rulings.findLast((r) => r.pair.every((p) => pair.includes(p)))?.verdict;
+) => gapIn <= MAX_RULED_JOIN_GAP_IN && rulingFor(pair, rulings) === "accept";
 
 export function proposeHeals(
   from: Element,
@@ -73,12 +77,8 @@ export function proposeHeals(
     const other =
       classOf(c.classification) ??
       ("classification" in target ? classOf(target.classification) : null);
-    if (
-      !sameAir(other) &&
-      rulingFor([connectorKey(from.id, port.index), connectorKey(target.id, c.index)], rulings) !==
-        "accept"
-    )
-      continue;
+    const pair = [connectorKey(from.id, port.index), connectorKey(target.id, c.index)] as const;
+    if (!sameAir(other) && !acceptedJoin(pair, p.gapIn, rulings)) continue;
     switch (c.peer.kind) {
       case "vacant": {
         const sameSize =
@@ -109,7 +109,7 @@ export function proposeHeals(
   }
   const priority = { join: 0, transition: 1, tap: 2, tee: 3 };
   return proposals.sort((a, b) => {
-    const accepted = (p: HealProposal) => (rulingFor(p.pair, rulings) === "accept" ? 0 : 1);
+    const accepted = (p: HealProposal) => (acceptedJoin(p.pair, p.gapIn, rulings) ? 0 : 1);
     return (
       accepted(a) - accepted(b) ||
       priority[a.kind] - priority[b.kind] ||

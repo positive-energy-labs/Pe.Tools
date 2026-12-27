@@ -1,3 +1,4 @@
+using Pe.Shared.RevitData;
 using System.Runtime.ExceptionServices;
 using Autodesk.Revit.DB;
 using Pe.Revit.Extensions.ProjDocument;
@@ -26,22 +27,16 @@ internal sealed class RehearsalStepContext(Document document, RehearsalRunSpec s
 
     public T CommitStep<T>(string name, Func<T> work) {
         this.CancellationToken.ThrowIfCancellationRequested();
-        var diagnostics = new List<(bool IsError, string Message)>();
-        using var sandbox = DocumentSandbox.BeginCommit(document, DocumentSandbox.TransactionNamePrefix + name);
-        var options = sandbox.Transaction.GetFailureHandlingOptions();
-        _ = options.SetFailuresPreprocessor(new DelegatingFailuresPreprocessor(a => PeToolsFailureHandling.RejectErrors(a, diagnostics)));
-        _ = options.SetClearAfterRollback(true);
-        _ = options.SetForcedModalHandling(false);
-        sandbox.Transaction.SetFailureHandlingOptions(options);
+        using var transaction = DocumentSandbox.BeginCommit(document, DocumentSandbox.TransactionNamePrefix + name, DocumentTx.RejectErrors);
         var result = work();
-        sandbox.Complete();
+        _ = transaction.CommitOrThrow();
         this.CancellationToken.ThrowIfCancellationRequested();
         return result;
     }
 
     private IEnumerable<ObservedIds> Changes => window.Changes.Select(c => c.Ids).OfType<ObservedIds>();
-    public IEnumerable<long> CollectTouchedElementIds() => this.Changes.SelectMany(c => c.Added.Concat(c.Modified)).Distinct();
-    public IEnumerable<long> Added => this.Changes.SelectMany(c => c.Added).Distinct();
+    public IEnumerable<long> CollectTouchedElementIds() => this.Changes.SelectMany(c => c.Added.Concat(c.Modified)).Select(e => e.Id).Distinct();
+    public IEnumerable<long> Added => this.Changes.SelectMany(c => c.Added).Select(e => e.Id).Distinct();
     public IEnumerable<long> Deleted => this.Changes.SelectMany(c => c.Deleted).Except(this.Added);
     public IReadOnlyList<Element> Created() => this.Added.Select(id => document.GetElement(id.ToElementId())).OfType<Element>().ToArray();
     public IReadOnlyList<string> CollectCreatedUniqueIds() => this.Created().Select(e => e.UniqueId).ToArray();

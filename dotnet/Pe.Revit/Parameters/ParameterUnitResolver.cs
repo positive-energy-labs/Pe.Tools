@@ -2,6 +2,13 @@ namespace Pe.Revit.Parameters;
 
 public static class ParameterUnitResolver {
 
+    public static bool HasUnit(ForgeTypeId specTypeId) {
+        if (!UnitUtils.IsMeasurableSpec(specTypeId))
+            return false;
+        var validUnits = UnitUtils.GetValidUnits(specTypeId);
+        return validUnits.Count != 1 || validUnits[0] != UnitTypeId.General;
+    }
+
     public static ForgeTypeId Resolve(string unit, ForgeTypeId specTypeId) {
         var requested = unit.Trim();
         var validUnits = UnitUtils.GetValidUnits(specTypeId);

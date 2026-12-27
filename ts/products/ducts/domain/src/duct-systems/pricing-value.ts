@@ -9,7 +9,6 @@ import { fanSubjectCells } from "@pe/ducts-contract/work-cells.neutral";
 import { DEFAULT_DESIGN_FRICTION_RATE } from "./equivalent-length.ts";
 import { healPlan } from "../heal.ts";
 import { inferJoints } from "../proximity.ts";
-import { withStoredRulings } from "../rulings.ts";
 import { survey, type Survey } from "../survey.ts";
 import { systemList } from "./system-list.ts";
 import { systemNotes } from "./system-list-search.ts";
@@ -50,10 +49,9 @@ export function pricingValue(
   settings: readonly SettingTierRead[] = [],
 ): PricingValue {
   const snapshot = toCapture(rawSnapshot);
-  const stored = withStoredRulings(design, snapshot.store, snapshot) ?? design;
   const surveyed = survey(snapshot, design);
   const heal = healPlan(snapshot, design);
-  const edit = stagedValues(stored, stored);
+  const edit = stagedValues(design, design);
   for (const cell of fanSubjectCells)
     if (REFUSES_OUTSIDE[cell])
       for (const key of Object.keys(edit[cell])) workElementId(snapshot, key);
@@ -84,7 +82,7 @@ export function pricingValue(
       heal,
       notes: systemNotes(surveyed, design, heal),
       systems: systemList(surveyed.snapshot, calcs),
-      inference: inferJoints(snapshot, 1, stored),
+      inference: inferJoints(snapshot, 1, design),
     },
   };
 }

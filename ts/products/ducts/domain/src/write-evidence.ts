@@ -197,6 +197,7 @@ const DuctParameterSlots = (v: Duct.DuctParameterSlotOverrides) => ({
     "terminalDrop",
     "fittingCoefficient",
     "terminalFlow",
+    "label",
   ),
 });
 const DuctLossStore = (v: Duct.DuctLossStore) => ({
@@ -208,8 +209,6 @@ const DuctLossStore = (v: Duct.DuctLossStore) => ({
     "terminals",
     "terminalFlows",
     "equipmentFlows",
-    "verdicts",
-    "roles",
     "workRevision",
     "appliedAt",
   ),

@@ -5,6 +5,7 @@ import { expect, it } from "vite-plus/test";
 import type { DuctSnapshot } from "../../types.ts";
 import { suggestRoster, type FanPort } from "../../roster.ts";
 import {
+  keyed,
   slots,
   snapshotOf,
   uniqueIdOf,
@@ -18,7 +19,6 @@ import { buildCalc as rawBuildCalc } from "./build.ts";
 import { grids } from "../../tables.fixture.ts";
 import { withHealth } from "../../health.fixture.ts";
 import { graphOf as rawGraphOf, walkFrom } from "./walk.ts";
-import { PROPOSED_KEY } from "../../calc/inputs.ts";
 import { assumedFanFlows as rawAssumedFanFlows } from "./assumed-flow.ts";
 
 const buildCalc = (
@@ -106,7 +106,7 @@ function fixture() {
   });
 }
 
-it("extends a join on the assumed walk, charges gap friction, and only an accepted ruling completes known ESP", () => {
+it("extends a join on the assumed walk, charges gap friction, and a rejected ruling drops the proposal", () => {
   const snapshot = fixture();
   const calcSnapshot1 = withHealth(snapshot);
   const input = {
@@ -133,13 +133,6 @@ it("extends a join on the assumed walk, charges gap friction, and only an accept
     8,
   );
   expect(snapshot.segments[0]!.connectors[1]!.peer).toEqual({ kind: "vacant" });
-  const accepted = buildCalc({
-    ...input,
-    inputs: inputsFor(input.snapshot, { rulings: [{ pair: proposal.pair, verdict: "accept" }] }),
-  });
-  expect(accepted.blockers).toEqual([]);
-  expect(accepted.totals.requiredEspInWg).toBeCloseTo(expected, 6);
-  expect(accepted.basis).not.toBe(sheet.basis);
   const rejected = buildCalc({
     ...input,
     inputs: inputsFor(input.snapshot, { rulings: [{ pair: proposal.pair, verdict: "reject" }] }),
@@ -150,7 +143,7 @@ it("extends a join on the assumed walk, charges gap friction, and only an accept
   );
 });
 
-it("proposes a duct-body tap and walks on through the landing duct both ways (R-Q4); the proposed tap is a fitting priced per path", () => {
+function tappedMain() {
   const snapshot = fixture();
   snapshot.segments[1] = duct(
     2,
@@ -162,7 +155,26 @@ it("proposes a duct-body tap and walks on through the landing duct both ways (R-
     node(300, "terminal", [port(0, [5, -5, 0], [0, 1, 0], [2, 0])], 50),
     node(400, "terminal", [port(0, [5, 5, 0], [0, -1, 0], [2, 1])], 50),
   );
-  const calcSnapshot2 = withHealth(snapshot);
+  return withHealth(snapshot);
+}
+const closeGap = <T extends ReturnType<typeof withHealth>>(s: T, gapIn: number): T => ({
+  ...s,
+  issues: s.issues.map((i) => ({
+    ...i,
+    ...(i.near && {
+      near: {
+        ...i.near,
+        ports: i.near.ports.map((p) => (p.gapIn > 6 ? { ...p, gapIn } : p)),
+        bodies: i.near.bodies.map((b) =>
+          b.tapGapIn != null && b.tapGapIn > 6 ? { ...b, tapGapIn: gapIn } : b,
+        ),
+      },
+    }),
+  })),
+});
+
+it("proposes a duct-body tap and walks on through the landing duct both ways (R-Q4); the proposed tap is a fitting priced per path", () => {
+  const calcSnapshot2 = tappedMain();
   const input = {
     snapshot: calcSnapshot2,
     roster,
@@ -202,8 +214,8 @@ it("proposes a duct-body tap and walks on through the landing duct both ways (R-
     inputs: inputsFor(input.snapshot, {
       endCfm: { 300: 50, 400: 50 },
       fittingDrops: {
-        [PROPOSED_KEY(proposal.pair, 300)]: 0.02,
-        [PROPOSED_KEY(proposal.pair, 400)]: 0.05,
+        [keyed(`proposed:${proposal.pair.join("|")}>300`)]: 0.02,
+        [keyed(`proposed:${proposal.pair.join("|")}>400`)]: 0.05,
       },
     }),
   });
@@ -219,13 +231,15 @@ it("proposes a duct-body tap and walks on through the landing duct both ways (R-
     6,
   );
   expect(priced.totals.requiredEspInWg).toBeNull();
+  const nearTap = closeGap(input.snapshot, 4);
   const accepted = buildCalc({
     ...input,
-    inputs: inputsFor(input.snapshot, {
+    snapshot: nearTap,
+    inputs: inputsFor(nearTap, {
       endCfm: { 300: 50, 400: 50 },
       fittingDrops: {
-        [PROPOSED_KEY(proposal.pair, 300)]: 0.02,
-        [PROPOSED_KEY(proposal.pair, 400)]: 0.05,
+        [keyed(`proposed:${proposal.pair.join("|")}>300`)]: 0.02,
+        [keyed(`proposed:${proposal.pair.join("|")}>400`)]: 0.05,
       },
       rulings: [{ pair: proposal.pair, verdict: "accept" }],
     }),
@@ -245,6 +259,51 @@ it("proposes a duct-body tap and walks on through the landing duct both ways (R-
     expect(rows.every((f) => f.lossInWg != null && f.lossInWg > 0)).toBe(true);
   }
 });
+
+it.each([
+  ["leaves the read on one side", [300], false],
+  ["leaves the read on both sides", [300, 400], false],
+  ["is open on both sides", [300, 400], true],
+] as const)(
+  "a proposed tap whose main %s still answers, and each way keeps its own price",
+  (_, gone, vacant) => {
+    const whole = tappedMain();
+    const read = {
+      ...whole,
+      nodes: whole.nodes.filter((n) => !gone.some((id) => id === n.id)),
+      segments: whole.segments.map((s) =>
+        vacant && s.id === 2
+          ? {
+              ...s,
+              connectors: s.connectors.map((c) => ({ ...c, peer: { kind: "vacant" as const } })),
+            }
+          : s,
+      ),
+    };
+    const input = { snapshot: read, roster, fan: { unitId: 100, portIndex: 0 }, grids: {} };
+    const sheet = buildCalc({ ...input, inputs: inputsFor(read) });
+    const proposed = sheet.fittings.filter((f) => f.proposed);
+    expect(proposed).toHaveLength(2);
+    const ways = proposed.map((f) => f.key.slice(f.key.indexOf(">") + 1));
+    expect(ways).toEqual([
+      `${uniqueIdOf(2)}:0`,
+      gone.length === 1 ? uniqueIdOf(400) : `${uniqueIdOf(2)}:1`,
+    ]);
+    expect(
+      sheet.assumed.blockers.filter((b) => b.detail.includes("outside this read")),
+    ).toHaveLength(vacant ? 0 : gone.length);
+    const typed = buildCalc({
+      ...input,
+      inputs: inputsFor(read, {
+        fittingDrops: { [proposed[0]!.key]: 0.02, [proposed[1]!.key]: 0.05 },
+      }),
+    });
+    const tapDrops = typed.assumed.paths
+      .filter((p) => p.side === "supply")
+      .map((p) => typed.assumed.legs[p.legIds.find((id) => id.includes(":fitting>"))!]!.lossInWg);
+    expect(tapDrops.sort()).toEqual([0.02, 0.05]);
+  },
+);
 
 it("occupied mouths require a risky tee, preserve both branches, and cross-air-type proposals are refused unless the person accepts that pair", () => {
   const snapshot = fixture();
@@ -276,13 +335,14 @@ it("occupied mouths require a risky tee, preserve both branches, and cross-air-t
     ),
   ).toBe(true);
   for (const c of snapshot.segments[1]!.connectors) c.classification = "ReturnAir";
-  const silent = walkFrom(graphOf(withHealth(snapshot)), snapshot.nodes[0]!, 0, {
+  const cross = closeGap(withHealth(snapshot), 4.8);
+  const silent = walkFrom(graphOf(cross), snapshot.nodes[0]!, 0, {
     roster,
     assumeHeals: true,
   });
   expect(silent.heals).toEqual([]);
   expect([...silent.blockers.values()].some((b) => b.proposal)).toBe(false);
-  const walk = walkFrom(graphOf(withHealth(snapshot)), snapshot.nodes[0]!, 0, {
+  const walk = walkFrom(graphOf(cross), snapshot.nodes[0]!, 0, {
     roster,
     assumeHeals: true,
     rulings: [{ pair: p.pair, verdict: "accept" }],
@@ -332,7 +392,7 @@ it("a capped mouth 2.6 in from an open end proposes replacing the cap with a tra
     risk: "Remove end cap 900 and fit a transition; fitting loss required",
   });
   expect(p.gapIn).toBeCloseTo(2.6, 3);
-  const key = PROPOSED_KEY(p.pair, "straight");
+  const key = keyed(`proposed:${p.pair.join("|")}>straight`);
   const rows = sheet.fittings.filter((f) => f.proposed);
   expect(rows.map((f) => f.key)).toEqual([key]);
   expect(rows[0]).toMatchObject({
@@ -420,7 +480,7 @@ it("derived served-terminal flow supplies assumed ESP, preserves missing designe
 it("an accepted pair takes priority over a nearer automatic join", () => {
   const snapshot = fixture();
   snapshot.nodes.push(node(250, "terminal", [port(0, [4.1, 0, 0], [-1, 0, 0], null)], 50));
-  const calcSnapshot5 = withHealth(snapshot);
+  const calcSnapshot5 = closeGap(withHealth(snapshot), 4.8);
   const input = {
     snapshot: calcSnapshot5,
     inputs: inputsFor(calcSnapshot5),
@@ -457,7 +517,7 @@ it("a proposed join's turn at the fan root is priced on its path, not by the uni
   expect(proposal.fittingChange).toBe(true);
   expect(sheet.totals.requiredEspAssumedInWg).toBeNull();
   const blocked = sheet.assumed.blockers.find((b) => b.fitting?.startsWith("proposed:"))!;
-  expect(blocked.fitting).toBe(PROPOSED_KEY(proposal.pair, 200));
+  expect(blocked.fitting).toBe(keyed(`proposed:${proposal.pair.join("|")}>200`));
   expect(sheet.fittings.find((f) => f.key === blocked.fitting)).toMatchObject({
     proposed: { kind: "join", toward: 200 },
     candidates: [],
@@ -468,7 +528,7 @@ it("a proposed join's turn at the fan root is priced on its path, not by the uni
     fan: { unitId: 100, portIndex: 0 },
     grids: {},
     inputs: inputsFor(calcSnapshot6, {
-      fittingDrops: { [PROPOSED_KEY(proposal.pair, 200)]: 0.02 },
+      fittingDrops: { [keyed(`proposed:${proposal.pair.join("|")}>200`)]: 0.02 },
     }),
   });
   expect(typed.totals.requiredEspAssumedInWg).toBeCloseTo(
@@ -589,4 +649,26 @@ it("assumed flow borrows a receiving unit's flow only through its intake, never 
   expect(units("in").get("300:0")?.cfm).toBe(150);
   expect(units("out").get("300:0")).toBeUndefined();
   expect(units("in", "erv").get("300:0")).toBeUndefined();
+});
+
+it("a join ruled over 6 in does not count: the calculation leaves that gap open", () => {
+  const snapshot = withHealth(fixture());
+  const input = {
+    snapshot,
+    inputs: inputsFor(snapshot),
+    roster,
+    fan: { unitId: 100, portIndex: 0 },
+    grids: {},
+    assumeServedFlow: false,
+  };
+  const proposal = buildCalc(input).blockers.find((b) => b.proposal)!.proposal!;
+  expect(proposal.gapIn).toBe(12);
+  const ruled = buildCalc({
+    ...input,
+    inputs: inputsFor(snapshot, { rulings: [{ pair: proposal.pair, verdict: "accept" }] }),
+  });
+  expect(ruled.totals.requiredEspInWg).toBeNull();
+  expect(ruled.blockers.find((b) => b.kind === "inferred-join")?.proposal?.pair).toEqual(
+    proposal.pair,
+  );
 });

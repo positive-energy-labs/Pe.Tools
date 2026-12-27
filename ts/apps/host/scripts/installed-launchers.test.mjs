@@ -291,7 +291,7 @@ test(
             process.exit(42);
           }, 150);
         });
-        console.log("READY", process.pid);
+        console.log("READY " + process.pid);
         setTimeout(() => process.exit(99), 10000);
         `,
       );
@@ -552,7 +552,7 @@ test(
       // children on exit on Windows, independently of the Pe.Host job.
       const escaped = spawn(
         ${JSON.stringify(host)},
-        ["--breakaway", "--pid-file", ${JSON.stringify(join(root, "escaped.pid"))}, process.execPath, "-e", "console.log(process.pid); setInterval(() => {}, 60000)"],
+        ["--breakaway", "--pid-file", ${JSON.stringify(join(root, "escaped.pid"))}, process.execPath, "-e", "process.stdout.write(process.pid + String.fromCharCode(10)); setInterval(() => {}, 60000)"],
         { stdio: ["ignore", "pipe", "inherit"], windowsHide: true },
       );
       const { createInterface } = await import("node:readline");

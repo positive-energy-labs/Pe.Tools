@@ -7,12 +7,14 @@ import {
   type WorkKey,
 } from "@pe/host-contracts/agent";
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Ref, Scope } from "effect";
+import { openCoreLayer } from "./open-work-routes.ts";
 import { describe, expect } from "vite-plus/test";
 import { z } from "zod";
 import { heavyReadCacheLayer } from "../src/cache/index.ts";
 import { homeReadLayer } from "../src/homes/index.ts";
 import { checkpointHistoryLayer } from "../src/history/index.ts";
 import { workRoutesLayer } from "../src/journal/index.ts";
+import { Readings } from "../src/readings/index.ts";
 import { rehearsalOutcomesLayer } from "../src/rehearsal/index.ts";
 import { designSelectionResolverLayer } from "../src/selection/index.ts";
 import { spaceObservationsLayer } from "../src/space/index.ts";
@@ -25,7 +27,6 @@ import {
   HomeRead,
   ReadDoor,
   Refused,
-  hostCoreLayer,
   RevitFleet,
   RevitRead,
   WorkRead,
@@ -102,7 +103,7 @@ function makeTestReadHost(options: {
       }
       return yield* WorkRead;
     }),
-  ).pipe(Layer.provide(hostCoreLayer()));
+  ).pipe(Layer.provide(openCoreLayer()));
 
   const clock = FactClock.layer();
   const historyLayer = designSelectionResolverLayer.pipe(
@@ -123,6 +124,7 @@ function makeTestReadHost(options: {
     historyLayer,
     clock,
     ReadRegistry.from(options.definitions),
+    Readings.layer,
   ).pipe(Layer.provideMerge(mem.layer));
 
   const baseDoorLayer = ReadDoorLive.pipe(Layer.provideMerge(depsLayer));
@@ -660,7 +662,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
         });
 
         const mem = createInMemoryTestLayer();
-        const fullLayer = hostCoreLayer({ reads: [workReadDef], readDoorMaxRetries: 1 }).pipe(
+        const fullLayer = openCoreLayer({ reads: [workReadDef], readDoorMaxRetries: 1 }).pipe(
           Layer.provideMerge(mem.layer),
         );
 
@@ -705,7 +707,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
         });
 
         const mem = createInMemoryTestLayer();
-        const fullLayer = hostCoreLayer({ reads: [settingsReadDef] }).pipe(
+        const fullLayer = openCoreLayer({ reads: [settingsReadDef] }).pipe(
           Layer.provideMerge(mem.layer),
         );
 
@@ -770,7 +772,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
   );
 
   effectTest(
-    "P-082 (FL2/FL4/FL5): metadata-only roster changes (title/isActive/projectHome), document-changed, and session-set changes each invalidate inventory",
+    "P-082 (FL2/FL4/FL5): title, isActive, projectHome, document-changed and session-set changes each invalidate inventory; only projectHome and document-changed invalidate the document",
     () =>
       Effect.gen(function* () {
         const makeSession = (sessionId: string): RevitSessionRef => ({
@@ -846,7 +848,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           });
 
         const mem = createInMemoryTestLayer();
-        const fullLayer = hostCoreLayer({ reads: [inventoryReadDef] }).pipe(
+        const fullLayer = openCoreLayer({ reads: [inventoryReadDef] }).pipe(
           Layer.provideMerge(mem.layer),
         );
 
@@ -905,7 +907,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           const afterHomeDoc = { ...afterActiveDoc, projectHome: "/projects/b" };
           yield* mem.controls.revit.pushEvent(s1.sessionId, frame(4, afterHomeDoc));
           expect(yield* waitUntilMoved(clock, beforeHome, feedDep.inventory)).toBe(true);
-          expect(yield* clock.moved(beforeHome, [feedDep.document(DOC_A)])).toBe(false);
+          expect(yield* clock.moved(beforeHome, [feedDep.document(DOC_A)])).toBe(true);
 
           const beforeChange = yield* clock.last;
           const afterChangeDoc = { ...afterHomeDoc, changeRevision: 2 };
@@ -936,5 +938,102 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           expect(yield* waitUntilMoved(clock, beforeRemoveSession, feedDep.inventory)).toBe(true);
         }).pipe(Effect.provide(fullLayer));
       }),
+  );
+
+  effectTest("attaches live document act fence to ranOn without adding inventory dep", () =>
+    Effect.gen(function* () {
+      const def = defineRead({
+        key: "test.doc.live-fence",
+        input: z.object({
+          target: z.object({ kind: z.literal("document"), key: documentKeySchema }),
+        }),
+        run: ({ target }) => Effect.succeed({ ok: target.key }),
+      });
+      const mem = createInMemoryTestLayer();
+      const fullLayer = openCoreLayer({ reads: [def] }).pipe(Layer.provideMerge(mem.layer));
+      const fence = { incarnationId: "inc-live", openId: "open-live", keyEpoch: 3 };
+      const s1 = {
+        sessionId: "session-live-fence",
+        process: {
+          id: 1002,
+          startUtcUnixMs: 1_700_000_000_000,
+          instanceId: "inst-session-live-fence",
+        },
+        year: 2026,
+        sdkSessionId: "sdk-session-live-fence",
+        buildStamp: "test",
+        selector: {
+          lane: "dev" as const,
+          serviceName: "test",
+          sourceRoot: null,
+          installedRoot: null,
+        },
+      };
+
+      yield* Effect.gen(function* () {
+        const door = yield* ReadDoor;
+        const fleet = yield* RevitFleet;
+        const clock = yield* FactClock;
+
+        yield* mem.controls.revit.setRoster({ sessions: [s1], complete: true });
+        for (let i = 0; i < 40; i++) {
+          if ((yield* fleet.roster).sessions.length === 1) break;
+          yield* Effect.yieldNow;
+        }
+
+        const beforeOpen = yield* withCaller(
+          HUMAN_LOCAL,
+          "live-fence-closed",
+          door.value({
+            read: "test.doc.live-fence",
+            args: { target: { kind: "document", key: DOC_A } },
+          }),
+        );
+        expect(beforeOpen.ranOn).toEqual({ kind: "live", capturing: false });
+        expect(beforeOpen.deps).not.toContain(feedDep.inventory);
+
+        const seqBefore = yield* clock.last;
+        yield* mem.controls.revit.pushEvent(
+          s1.sessionId,
+          JSON.stringify({
+            event: "snapshot",
+            incarnationId: fence.incarnationId,
+            seq: 1,
+            documents: [
+              {
+                openId: fence.openId,
+                key: DOC_A,
+                source: DOC_A,
+                fence,
+                title: "Live.rvt",
+                isActive: true,
+                isFamilyDocument: false,
+                projectHome: "/projects/live",
+                changeRevision: 1,
+              },
+            ],
+          }),
+        );
+        for (let i = 0; i < 80; i++) {
+          if (yield* clock.moved(seqBefore, [feedDep.inventory])) break;
+          yield* Effect.yieldNow;
+        }
+
+        const whileOpen = yield* withCaller(
+          HUMAN_LOCAL,
+          "live-fence-open",
+          door.value({
+            read: "test.doc.live-fence",
+            args: { target: { kind: "document", key: DOC_A } },
+          }),
+        );
+        expect(whileOpen.ranOn).toEqual({
+          kind: "live",
+          capturing: false,
+          document: { key: DOC_A, fence },
+        });
+        expect(whileOpen.deps).not.toContain(feedDep.inventory);
+      }).pipe(Effect.provide(fullLayer));
+    }),
   );
 });

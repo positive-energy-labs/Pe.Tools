@@ -1,0 +1,252 @@
+{
+  "phase": "ok",
+  "registryRoot": "C:\\sdk\\registry",
+  "sessions": [
+    {
+      "case": "controlled-active",
+      "process": {
+        "pid": 4242,
+        "processStartUtc": "2026-01-01T09:00:12.4009411Z",
+        "executable": "C:\\Program Files\\Autodesk\\Revit 2026\\Revit.exe"
+      },
+      "bridge": {
+        "bridge": "ready",
+        "sessionDescriptor": "C:/sdk/registry/sdk-session/generations/20260101000000000/payload/Pe.App/Pe.App.session.json",
+        "queue": {
+          "health": "responsive",
+          "runningRequestId": null,
+          "runningKey": null,
+          "runningStartedUtc": null,
+          "depth": 0,
+          "lastTickUtc": "2026-01-01T09:10:29.3625354Z"
+        },
+        "modal": null,
+        "privateBytes": 10027847680,
+        "documents": [
+          {
+            "title": "A",
+            "path": "C:\\models\\A.rvt",
+            "isActive": false,
+            "isFamily": false,
+            "stamp": {
+              "saves": 26,
+              "isModified": false
+            },
+            "projectGuid": null,
+            "modelGuid": null,
+            "region": null,
+            "openId": "00000000000000000000000000000001",
+            "window": "headless",
+            "isWorkshared": false,
+            "isDetached": false,
+            "isCloud": false,
+            "centralPath": null,
+            "persistence": "local",
+            "centralFreshnessAtObservation": null,
+            "observedAtUtc": null,
+            "supportedActions": null,
+            "key": "project:file:c:/models/a.rvt",
+            "fence": {
+              "incarnationId": "00000000000000000000000000000002",
+              "openId": "00000000000000000000000000000001",
+              "keyEpoch": 0
+            },
+            "kind": "project",
+            "changeRevision": 0,
+            "source": "project:file:c:/models/a.rvt",
+            "hosts": []
+          },
+          {
+            "title": "local",
+            "path": "C:\\models\\shared\\local.rvt",
+            "isActive": false,
+            "isFamily": false,
+            "stamp": {
+              "saves": 2,
+              "isModified": true
+            },
+            "projectGuid": null,
+            "modelGuid": null,
+            "region": null,
+            "openId": "00000000000000000000000000000003",
+            "window": "headless",
+            "isWorkshared": true,
+            "isDetached": false,
+            "isCloud": false,
+            "centralPath": "C:\\models\\shared\\central.rvt",
+            "persistence": "local-workshared",
+            "centralFreshnessAtObservation": null,
+            "observedAtUtc": null,
+            "supportedActions": null,
+            "key": "project:file:c:/models/shared/local.rvt",
+            "fence": {
+              "incarnationId": "00000000000000000000000000000002",
+              "openId": "00000000000000000000000000000003",
+              "keyEpoch": 0
+            },
+            "kind": "project",
+            "changeRevision": 4,
+            "source": "project:file:c:/models/shared/central.rvt",
+            "hosts": []
+          }
+        ],
+        "unresponsive": false,
+        "lineage": [
+          {
+            "lineageId": "00000000000000000000000000000004",
+            "seq": 1,
+            "incarnationId": "00000000000000000000000000000002",
+            "kind": "detach",
+            "fromKey": "project:file:c:/models/source-1.rvt",
+            "toKey": "project:unsaved:00000000000000000000000000000005",
+            "fromFence": null,
+            "toFence": {
+              "incarnationId": "00000000000000000000000000000002",
+              "openId": "00000000000000000000000000000006",
+              "keyEpoch": 0
+            }
+          },
+          {
+            "lineageId": "00000000000000000000000000000007",
+            "seq": 2,
+            "incarnationId": "00000000000000000000000000000002",
+            "kind": "detach",
+            "fromKey": "project:file:c:/models/source-2.rvt",
+            "toKey": "project:unsaved:00000000000000000000000000000008",
+            "fromFence": null,
+            "toFence": {
+              "incarnationId": "00000000000000000000000000000002",
+              "openId": "00000000000000000000000000000009",
+              "keyEpoch": 0
+            }
+          },
+          {
+            "lineageId": "0000000000000000000000000000000a",
+            "seq": 3,
+            "incarnationId": "00000000000000000000000000000002",
+            "kind": "detach",
+            "fromKey": "project:file:c:/models/source-3.rvt",
+            "toKey": "project:unsaved:0000000000000000000000000000000b",
+            "fromFence": null,
+            "toFence": {
+              "incarnationId": "00000000000000000000000000000002",
+              "openId": "0000000000000000000000000000000c",
+              "keyEpoch": 0
+            }
+          },
+          {
+            "lineageId": "0000000000000000000000000000000d",
+            "seq": 4,
+            "incarnationId": "00000000000000000000000000000002",
+            "kind": "detach",
+            "fromKey": "project:file:c:/models/shared/start.rvt",
+            "toKey": "project:unsaved:0000000000000000000000000000000e",
+            "fromFence": null,
+            "toFence": {
+              "incarnationId": "00000000000000000000000000000002",
+              "openId": "0000000000000000000000000000000f",
+              "keyEpoch": 0
+            }
+          },
+          {
+            "lineageId": "00000000000000000000000000000010",
+            "seq": 5,
+            "incarnationId": "00000000000000000000000000000002",
+            "kind": "clone",
+            "fromKey": "project:unsaved:0000000000000000000000000000000e",
+            "toKey": "project:file:c:/models/shared/central.rvt",
+            "fromFence": {
+              "incarnationId": "00000000000000000000000000000002",
+              "openId": "0000000000000000000000000000000f",
+              "keyEpoch": 0
+            },
+            "toFence": null
+          }
+        ],
+        "phase": "ready"
+      },
+      "dialogs": null,
+      "custody": "controlled",
+      "id": "sdk-session",
+      "origin": "cli",
+      "project": "C:\\checkout\\dotnet\\Pe.App\\Pe.App.csproj",
+      "worktree": "C:\\checkout",
+      "receipt": {
+        "payload": "checkout",
+        "generationId": "20260101000000000",
+        "buildStamp": "0123456789ab",
+        "overridePath": "C:\\sdk\\registry\\sdk-session\\generations\\20260101000000000\\payload\\Pe.App\\Pe.App.runtime.json",
+        "configuration": "Debug.R26",
+        "generationRoot": "C:\\sdk\\registry\\sdk-session\\generations\\20260101000000000\\",
+        "receiptPath": "C:\\sdk\\registry\\sdk-session\\generations\\20260101000000000\\payload\\Pe.App\\Pe.App.session.json"
+      },
+      "detail": "SDK bridge answers with this session descriptor",
+      "shape": {
+        "payload": "checkout",
+        "reload": "hot",
+        "posture": "background",
+        "quarantine": true,
+        "purpose": "interactive"
+      },
+      "year": 2026,
+      "observedAtUtc": "2026-01-01T09:10:29.5358767Z",
+      "execution": {
+        "allowed": true,
+        "code": null,
+        "detail": null
+      },
+      "facts": {
+        "treeProcesses": 11,
+        "treeGap": null,
+        "privateBytes": {
+          "value": 10680807424,
+          "unknown": null
+        },
+        "handles": {
+          "value": 10500,
+          "unknown": null
+        },
+        "gdiObjects": {
+          "value": 322,
+          "unknown": null
+        },
+        "userObjects": {
+          "value": 291,
+          "unknown": null
+        },
+        "cpuMilliseconds": {
+          "value": 831822,
+          "unknown": null
+        },
+        "processStartUtc": "2026-01-01T09:00:12.4009411Z",
+        "windowReply": {
+          "state": "responsive",
+          "milliseconds": 0,
+          "windowsError": null
+        },
+        "apiTurnaroundMilliseconds": {
+          "value": 124,
+          "unknown": null
+        },
+        "dialogs": {
+          "desktop": "Default",
+          "frames": [
+            {
+              "handle": 9001,
+              "pid": 4242,
+              "processStartUtc": "2026-01-01T09:00:12.4009411Z"
+            }
+          ],
+          "blocking": [],
+          "unknown": null,
+          "modal": false
+        }
+      }
+    }
+  ],
+  "unreadableReceipts": [],
+  "processReadErrors": [],
+  "lifecycle": null,
+  "state": "ok",
+  "requestId": null
+}

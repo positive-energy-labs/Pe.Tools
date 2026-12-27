@@ -6,9 +6,9 @@ import {
 } from "@pe/host-core";
 import { execHostFile, spawnHostChild, type ChildProcess } from "@pe/host-internal/host-child";
 import { Effect, Layer } from "effect";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { DesktopHostConfigValue } from "../desktop-config.ts";
+import { installedAppExecutable, isExistingFile } from "./installed-app.ts";
 import { checkoutSpaceRunner } from "./space-runner-path.ts";
 
 const FRAME_MAGIC = new Uint8Array([0x50, 0x45, 0x53, 0x52]);
@@ -42,64 +42,11 @@ export interface DesktopSpaceRunnerOptions {
   readonly onSpawn?: (pid: number) => void;
 }
 
-interface PayloadsManifest {
-  readonly payloads?: ReadonlyArray<{
-    readonly type?: unknown;
-    readonly name?: unknown;
-    readonly entry?: unknown;
-  }>;
-}
-
 const runnerErr = (
   code: SpaceRunnerError["code"],
   message: string,
   extra?: { stderr?: string; exitCode?: number },
 ) => new SpaceRunnerError({ code, message, ...extra });
-
-function isExistingFile(filePath: string): boolean {
-  try {
-    return existsSync(filePath) && statSync(filePath).isFile();
-  } catch {
-    return false;
-  }
-}
-
-function resolveInstalledEntryFromManifest(
-  root: string,
-  manifestPath: string,
-): string | SpaceRunnerError {
-  let manifest: PayloadsManifest;
-  try {
-    manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as PayloadsManifest;
-  } catch (error) {
-    return runnerErr(
-      "unavailable",
-      `Installed root '${root}' has unreadable product.payloads.json: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-  const spacePayload = Array.isArray(manifest.payloads)
-    ? manifest.payloads.find((p) => p?.type === "VersionedApp" && p?.name === "space")
-    : undefined;
-  const entry = typeof spacePayload?.entry === "string" ? spacePayload.entry.trim() : "";
-  if (
-    !entry ||
-    isAbsolute(entry) ||
-    entry.includes("..") ||
-    entry.includes("/") ||
-    entry.includes("\\")
-  ) {
-    return runnerErr(
-      "unavailable",
-      `Installed root '${root}' product.payloads.json is missing a valid VersionedApp:space entry.`,
-    );
-  }
-  const installedExe = resolve(root, "bin", "space", entry);
-  const rel = relative(root, installedExe);
-  if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
-    return runnerErr("unavailable", `Resolved space runner path escapes installed root '${root}'.`);
-  }
-  return installedExe;
-}
 
 export function resolveSpaceRunnerExecutable(
   options: Pick<DesktopSpaceRunnerOptions, "config" | "command">,
@@ -128,26 +75,12 @@ export function resolveSpaceRunnerExecutable(
     }
 
     if (config.lane === "installed") {
-      if (!config.installedRoot || !isAbsolute(config.installedRoot)) {
-        return runnerErr(
-          "unavailable",
-          "Installed host has no verified installed root for Pe.Space.Runner.",
-        );
+      try {
+        const executable = installedAppExecutable(config.installedRoot, "space");
+        return { executable, args: [] } satisfies SpaceRunnerCommand;
+      } catch (error) {
+        return runnerErr("unavailable", error instanceof Error ? error.message : String(error));
       }
-      const root = resolve(config.installedRoot);
-      const manifestPath = join(root, "product.payloads.json");
-      if (!isExistingFile(manifestPath)) {
-        return runnerErr(
-          "unavailable",
-          `Installed root '${root}' is missing product.payloads.json; refusing to search PATH or cwd.`,
-        );
-      }
-      const resolvedExe = resolveInstalledEntryFromManifest(root, manifestPath);
-      if (resolvedExe instanceof SpaceRunnerError) return resolvedExe;
-      if (!isExistingFile(resolvedExe)) {
-        return runnerErr("unavailable", `Installed Pe.Space.Runner not found at '${resolvedExe}'.`);
-      }
-      return { executable: resolvedExe, args: [] } satisfies SpaceRunnerCommand;
     }
 
     if (config.sourceRoot && isAbsolute(config.sourceRoot)) {

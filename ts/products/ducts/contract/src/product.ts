@@ -52,7 +52,11 @@ const settings = Object.fromEntries([
       `parameters.${key}`,
       ["parameters", key],
       { kind: "text", shape: ductParameterNameSchema(key) },
-      key === "requiredEsp" ? "requiredEsp slot (empty writes nowhere)" : `${key} slot`,
+      key === "requiredEsp"
+        ? "requiredEsp slot (empty writes nowhere)"
+        : key === "label"
+          ? "Equipment label"
+          : `${key} slot`,
     ),
   ),
   entry(

@@ -35,15 +35,22 @@ function head(rows                                               , catalogs     
   const loss = new Map                ();
   for (const row of rows) {
     const inner = catalogs[row.segment ?? ""]?.find((s) => s.nominal === (row.chosen ?? row.diameter))?.inner;
-    if (inner === undefined || !row.flow) return null;
+    if (inner === undefined || !row.flow || row.length === null) return null;
     loss.set(row.uniqueId, hydraulics(row.flow, inner).friction * row.length);
   }
-  const walk = (upstream               )         =>
-    Math.max(0, ...rows.filter((r) => r.upstream === upstream).map((r) => (loss.get(r.uniqueId) ?? 0) + walk(r.uniqueId)));
-  return walk(null);
+  const downstream = Map.groupBy(rows, (row) => row.upstream);
+  let worst = 0;
+  const open = [[null, 0]];
+  for (let at = open.pop(); at; at = open.pop())
+    for (const row of downstream.get(at[0]) ?? []) {
+      const total = at[1] + loss.get(row.uniqueId);
+      worst = Math.max(worst, total);
+      open.push([row.uniqueId, total]);
+    }
+  return worst;
 }
 
-const mm = (ft        ) => Math.round(ft * 3048) / 10;
+const mm = (ft        ) => Math.round(ft * 304800) / 1000;
 const fact = (f                                              ) => (f.state === "Value" ? f.value : null);
 
 export function fromRevit(read                               , segments                              ) {
@@ -63,11 +70,11 @@ export function fromRevit(read                               , segments         
   }
   const curves = read.elements.filter((m) => m.kind === "curve");
   const pipes = curves.map((m)       => {
-    const flow = fact(m.flowCubicFeetPerSecond), nominal = fact(m.nominalDiameterFt);
+    const flow = fact(m.flowCubicFeetPerSecond), nominal = fact(m.nominalDiameterFt), long = fact(m.lengthFt);
     return {
       uniqueId: m.uniqueId, label: `${m.name} ${m.elementId}`,
       flow: flow === null ? null : flow * 28.316846592, diameter: nominal === null ? 0 : mm(nominal),
-      length: (fact(m.lengthFt) ?? 0) * 0.3048, upstream: upstream.get(m.uniqueId) ?? null,
+      length: long === null ? null : long * 0.3048, upstream: upstream.get(m.uniqueId) ?? null,
       segment: m.segment.state === "Value" ? m.segment.value.uniqueId : null,
     };
   });

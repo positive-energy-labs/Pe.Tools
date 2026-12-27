@@ -25,7 +25,14 @@ type ApertureFamily = (typeof apertureFamilies)[number];
 
 type ApertureStatus = z.infer<typeof apertureStatusSchema>;
 
-type SetupStatus = "skipped" | "checked" | "current" | "installed" | "updated" | "retry";
+type SetupStatus =
+  | "skipped"
+  | "checked"
+  | "current"
+  | "installed"
+  | "updated"
+  | "retry"
+  | "blocked";
 export interface T3ProviderInstances {
   read(): Promise<Readonly<Record<string, unknown>>>;
   apply(
@@ -36,15 +43,37 @@ export interface T3ProviderInstances {
     instanceId: string;
     release: string;
   }): Promise<{ status: SetupStatus; detail?: string }>;
+  readonly listKnownModels?: () => Promise<Readonly<Record<string, ReadonlyArray<string>>>>;
+  readonly setHiddenModels?: (
+    hiddenByInstance: Readonly<Record<string, ReadonlyArray<string>>>,
+  ) => Promise<void>;
+}
+
+export interface T3McpServers {
+  readonly upsert: (
+    name: string,
+    config: {
+      readonly transport: { readonly type: "http"; readonly url: string };
+      readonly enabled?: boolean;
+    },
+  ) => Promise<void>;
+  readonly remove: (name: string) => Promise<void>;
 }
 
 let t3: T3ProviderInstances | undefined;
-export function bindT3ProviderInstances(seam: T3ProviderInstances) {
+let t3Mcp: T3McpServers | undefined;
+export function bindT3ProviderInstances(seam: T3ProviderInstances, mcpServers?: T3McpServers) {
   t3 = seam;
-  return () => void (t3 === seam && (t3 = undefined));
+  t3Mcp = mcpServers;
+  return () => {
+    if (t3 === seam) {
+      t3 = undefined;
+      t3Mcp = undefined;
+    }
+  };
 }
 
-export type GatewayModel = {
+type GatewayModel = {
   id: string;
   requiresClientAuth?: boolean;
   locked?: boolean | "malformed";
@@ -92,7 +121,7 @@ async function readTextBounded(
   }
 }
 
-export type GatewayReading = { ok: true; models: GatewayModel[] } | { ok: false; problem: string };
+type GatewayReading = { ok: true; models: GatewayModel[] } | { ok: false; problem: string };
 
 async function readGatewayModels(
   gateway: string,
@@ -166,6 +195,7 @@ function laneModels(models: readonly GatewayModel[], family: ApertureFamily): st
   ].toSorted();
 }
 
+const antigravityInstanceId = "antigravity";
 const ownedId = /^aperture-(messages|responses)-[0-9a-f]{10}$/;
 async function clearManagedInstances(seam: T3ProviderInstances) {
   const existing = await seam.read();
@@ -199,6 +229,7 @@ function apertureInstance(
     displayName: lanes[family].label,
     ...(enabled === undefined ? {} : { enabled }),
   };
+  const { launchArgs: _prevLaunchArgs, ...restConfig } = previous.config ?? {};
   if (family === "messages")
     return {
       driver: "claudeAgent",
@@ -209,25 +240,21 @@ function apertureInstance(
         { name: "ANTHROPIC_API_KEY", value: "", sensitive: false },
       ],
       config: {
-        ...previous.config,
+        ...restConfig,
         customModels: [...models],
-        launchArgs: `--mcp-config ${cliToken(
-          JSON.stringify({ mcpServers: { aperture: { type: "http", url: mcpUrl(gateway) } } }),
-        )}`,
       },
     };
   return {
     driver: "codex",
     ...common,
     config: {
-      ...previous.config,
+      ...restConfig,
       customModels: [...models],
       launchArgs: [
         tomlSetting("model_provider", "aperture"),
         tomlSetting("model_providers.aperture.name", "Aperture"),
         tomlSetting("model_providers.aperture.base_url", `${gateway}/v1`),
         tomlSetting("model_providers.aperture.wire_api", "responses"),
-        tomlSetting("mcp_servers.aperture.url", mcpUrl(gateway)),
       ]
         .map((setting) => `-c ${cliToken(setting)}`)
         .join(" "),
@@ -418,6 +445,39 @@ async function withApertureLock<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
+async function syncApertureHiddenModels(
+  gateway: string,
+  models: readonly GatewayModel[],
+  seam: T3ProviderInstances,
+) {
+  if (!seam.listKnownModels || !seam.setHiddenModels) return;
+  const knownByInstance = await seam.listKnownModels();
+  const exposedByInstance = new Map(
+    apertureFamilies.map((family) => [
+      apertureInstanceId(gateway, family),
+      new Set(laneModels(models, family)),
+    ]),
+  );
+  const hiddenByInstance: Record<string, ReadonlyArray<string>> = {};
+  for (const [instanceId, known] of Object.entries(knownByInstance)) {
+    if (!ownedId.test(instanceId)) continue;
+    const exposed = exposedByInstance.get(instanceId);
+    if (!exposed) continue;
+    hiddenByInstance[instanceId] = known.filter((model) => !exposed.has(model));
+  }
+  if (Object.keys(hiddenByInstance).length) await seam.setHiddenModels(hiddenByInstance);
+}
+
+async function syncApertureMcp(gateway: string | null, mcp: T3McpServers | undefined) {
+  if (!mcp) return;
+  if (gateway)
+    await mcp.upsert("aperture", {
+      transport: { type: "http", url: mcpUrl(gateway) },
+      enabled: true,
+    });
+  else await mcp.remove("aperture");
+}
+
 export async function saveApertureGateway(
   body: unknown,
   services: Context.Context<HomesServices>,
@@ -471,7 +531,11 @@ export async function saveApertureGateway(
       const seam = t3;
       if (!seam)
         return { refused: true, status: 503, message: "Pe is running outside T3: no T3 settings." };
-      const current = await keepThen(false, () => clearManagedInstances(seam));
+      const current = await keepThen(false, async () => {
+        const next = await clearManagedInstances(seam);
+        await syncApertureMcp(null, t3Mcp);
+        return next;
+      });
       return "ok" in current ? statusOf(savedGateway(), null, current.current) : current;
     });
   }
@@ -489,9 +553,12 @@ export async function saveApertureGateway(
         const mutations = planAperture(gateway, reading.models, await seam.read(), {
           remove: saved.gateway !== gateway ? "all" : "other-gateways",
         });
-        return mutations.length
-          ? seam.apply(mutations, initialApertureModel(gateway, reading.models))
-          : seam.read();
+        const next = mutations.length
+          ? await seam.apply(mutations, initialApertureModel(gateway, reading.models))
+          : await seam.read();
+        await syncApertureHiddenModels(gateway, reading.models, seam);
+        await syncApertureMcp(gateway, t3Mcp);
+        return next;
       },
       saved.gateway !== gateway,
     );
@@ -508,7 +575,7 @@ function initialApertureModel(gateway: string, models: readonly GatewayModel[]) 
   })[0];
 }
 
-export async function refreshApertureOnStart(
+async function refreshAperture(
   log: (line: string) => void,
   release?: string,
   report?: (counters: {
@@ -542,6 +609,7 @@ export async function refreshApertureOnStart(
       try {
         if (off) {
           await clearManagedInstances(seam);
+          await syncApertureMcp(null, t3Mcp);
           return "done" as const;
         }
         const existing = await seam.read();
@@ -551,6 +619,8 @@ export async function refreshApertureOnStart(
         const current = mutations.length
           ? await seam.apply(mutations, initialApertureModel(gateway, models))
           : existing;
+        await syncApertureHiddenModels(gateway, models, seam);
+        await syncApertureMcp(gateway, t3Mcp);
         log(`aperture: ${mutations.length} lane change(s) for ${currentSaved.gateway}`);
         return apertureFamilies.flatMap((family) => {
           const id = apertureInstanceId(gateway, family);
@@ -568,27 +638,24 @@ export async function refreshApertureOnStart(
     if (Array.isArray(step)) {
       if (!release || !seam.maintain) return;
       await Promise.all(
-        step.map(async ({ instanceId, family }) => {
-          for (let retry = 0; retry < 5; retry++) {
-            if (t3 !== seam || savedGateway().gateway !== gateway) return;
-            const start = performance.now();
-            const observe = (setupStatus: SetupStatus | "started" | "failed") =>
-              report?.({
-                harness: family === "messages" ? "claude" : "codex",
-                setupStatus,
-                count: retry + 1,
-                durationMs: Math.round(performance.now() - start),
-              });
-            observe("started");
-            const result = await seam.maintain!({ instanceId, release }).catch(() => ({
-              status: "retry" as const,
-            }));
-            observe(result.status === "retry" && retry === 4 ? "failed" : result.status);
-            log(`aperture: ${instanceId} maintenance ${result.status}`);
-            if (result.status !== "retry" || retry === 4) return;
-            await delay(5000 * 2 ** retry, undefined, { ref: false });
-          }
-        }),
+        step.map(({ instanceId, family }) =>
+          maintainInstance({
+            seam,
+            instanceId,
+            release,
+            log,
+            stillValid: () => t3 === seam && savedGateway().gateway === gateway,
+            report:
+              report &&
+              ((setupStatus, count, durationMs) =>
+                report({
+                  harness: family === "messages" ? "claude" : "codex",
+                  setupStatus,
+                  count,
+                  durationMs,
+                })),
+          }),
+        ),
       );
       return;
     }
@@ -597,4 +664,75 @@ export async function refreshApertureOnStart(
     }
   }
   log("aperture: T3 settings never became ready; lanes left as they were");
+}
+
+async function maintainInstance(input: {
+  seam: T3ProviderInstances;
+  instanceId: string;
+  release: string;
+  log: (line: string) => void;
+  stillValid: () => boolean;
+  report?: (
+    setupStatus: SetupStatus | "started" | "failed",
+    count: number,
+    durationMs: number,
+  ) => void;
+}) {
+  const { seam, instanceId, release, log, stillValid, report } = input;
+  for (let retry = 0; retry < 5; retry++) {
+    if (!stillValid()) return;
+    const start = performance.now();
+    const observe = (setupStatus: SetupStatus | "started" | "failed") =>
+      report?.(setupStatus, retry + 1, Math.round(performance.now() - start));
+    observe("started");
+    const result: { status: SetupStatus; detail?: string } = await seam.maintain!({
+      instanceId,
+      release,
+    }).catch(() => ({ status: "retry" as const }));
+    observe(result.status === "retry" && retry === 4 ? "failed" : result.status);
+    if (result.status === "blocked") {
+      log(`aperture: ${instanceId} blocked: ${result.detail ?? "policy"}`);
+      return;
+    }
+    log(`aperture: ${instanceId} maintenance ${result.status}`);
+    if (result.status !== "retry" || retry === 4) return;
+    await delay(5000 * 2 ** retry, undefined, { ref: false });
+  }
+}
+
+async function maintainAntigravity(
+  seam: T3ProviderInstances,
+  release: string,
+  log: (line: string) => void,
+) {
+  try {
+    const instance = (await seam.read())[antigravityInstanceId];
+    const held = instance && typeof instance === "object" ? instance : {};
+    if ("enabled" in held && held.enabled === false) return;
+    if ("driver" in held && held.driver !== antigravityInstanceId) return;
+    await maintainInstance({
+      seam,
+      instanceId: antigravityInstanceId,
+      release,
+      log,
+      stillValid: () => t3 === seam,
+    });
+  } catch (error) {
+    log(
+      `aperture: ${antigravityInstanceId} maintenance failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+export async function refreshApertureOnStart(
+  log: (line: string) => void,
+  release?: string,
+  report?: Parameters<typeof refreshAperture>[2],
+) {
+  const seam = t3;
+  if (!seam) return;
+  await Promise.all([
+    release && seam.maintain ? maintainAntigravity(seam, release, log) : undefined,
+    refreshAperture(log, release, report),
+  ]);
 }

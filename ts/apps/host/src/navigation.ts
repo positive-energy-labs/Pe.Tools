@@ -2,6 +2,7 @@ import {
   appRouteByKey,
   addressSchema,
   documentKeySchema,
+  oneName,
   routeAddress,
   threadWorkSnapshotSchema,
   type WorkKey,
@@ -9,6 +10,7 @@ import {
 import { z } from "zod";
 
 import type { RouteWorkspace } from "@pe/runtime";
+import { podPage } from "./pod-index.ts";
 
 type ThreadWorkSnapshot = z.infer<typeof threadWorkSnapshotSchema>;
 
@@ -54,6 +56,11 @@ function destination(scope: WorkKey, state: string) {
       "A file's Work resumes from the file in Settings or Pods, not a document route.",
     );
   const route = appRouteByKey(scope.route);
+  const page = podPage(scope.route);
+  if (page) {
+    const named = { page: oneName(`${scope.route}--${page}`) };
+    return { url: routeAddress("page").link(named, { target: scope.target }), reason: null };
+  }
   if (route?.resume !== "document")
     return unlinked("This Work has no document route that accepts its identity.");
   return { url: routeAddress(route.key).link({}, { target: scope.target }), reason: null };

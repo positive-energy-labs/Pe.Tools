@@ -16,9 +16,9 @@
   const nativeSurface = address.get("surface");
   const scope = { target: target ?? undefined, session };
   Object.defineProperty(pe, "doc", { value: target, enumerable: true });
-  const pageInput = (body, after) => ({
+  const pageInput = (body) => ({
     params: { slug: pe.slug },
-    query: { ...scope, after },
+    query: scope,
     body,
   });
   pe.fetch = (input, init = {}) => {
@@ -97,8 +97,13 @@
                   .catch(() => null)
               : null;
           const expiry = late?.error && typeof late.error === "object" ? late.error : late;
-          if (expiry?.code !== "pod.discovery.exceeded" || stopped) return r;
-          message = `waiting for the Pods folder: ${expiry.message}`;
+          const moved =
+            r.headers.get("x-pe-refusal") === "read.refresh-needed" &&
+            tries < DISCOVERY_WAITS.length;
+          if ((expiry?.code !== "pod.discovery.exceeded" && !moved) || stopped) return r;
+          message = moved
+            ? "reading again: the values changed while they were read"
+            : `waiting for the Pods folder: ${expiry.message}`;
         }
         if (!pending) {
           pending = true;
@@ -233,19 +238,24 @@
     if (expected && (expected.key !== target || !expected.fence))
       throw Error("Expected the opening of this Page's document.");
   };
+  let modelReadAt;
+  const readModelAt = ({ fence, revision }) => {
+    if (
+      JSON.stringify(modelReadAt?.fence) !== JSON.stringify(fence) ||
+      modelReadAt.revision < revision
+    )
+      modelReadAt = { fence, revision };
+  };
   const operationRead = async (key, request, expected) => {
     checkOpening(expected);
     if (expected && RUNTIME.operations[key] === "nothing")
       throw Error(`'${key}' selects its evidence in its request`);
-    const headers = {
-      ...(session && { "x-pe-bridge-session-id": session }),
-      ...(target && { "x-pe-document-key": encodeURIComponent(target) }),
-      ...(expected && {
-        "x-pe-document-fence": encodeURIComponent(JSON.stringify(expected.fence)),
-      }),
+    const headers = expected && {
+      "x-pe-document-fence": encodeURIComponent(JSON.stringify(expected.fence)),
     };
+    const args = { key, request, ...(target && { document: target }) };
     const response = await whenDiscovered(() =>
-      client.response("operation.call", { body: { key, request } }, { headers }),
+      client.response("reads.value", { body: { read: "operation", args } }, { headers }),
     );
     if (response.ok && expected && !pe.sameDocumentAct(openingOf(response), expected))
       throw Error("The document opening changed. Read it again before acting.");
@@ -253,8 +263,14 @@
   };
   pe.read = async (key, request = {}, expectedDocument) => {
     const read = key.replace(/^op:/, "");
-    if (Object.hasOwn(RUNTIME.operations, read))
-      return json(await operationRead(read, request, expectedDocument));
+    if (Object.hasOwn(RUNTIME.operations, read)) {
+      const response = await operationRead(read, request, expectedDocument);
+      const answer = await json(response);
+      const revision = response.headers.get("x-pe-resolved-revision");
+      const opened = revision && openingOf(response);
+      if (opened) readModelAt({ fence: opened.fence, revision: Number(revision) });
+      return answer.value ?? null;
+    }
     if (expectedDocument) throw Error(`'${read}' selects its evidence in its request`);
     const answer = await json(
       await whenDiscovered(() => client.response("reads.value", { body: { read, args: request } })),
@@ -458,7 +474,10 @@
     const answered = row.result ?? row.evidence?.result;
     const record = answered && typeof answered === "object" ? answered : null;
     pe.lastRun = record;
-    if (row.state === "succeeded" && record?.status === "Succeeded") return record.data ?? null;
+    if (row.state === "succeeded" && record?.status === "Succeeded") {
+      if (record.changes?.after) readModelAt(record.changes.after.basis);
+      return record.data ?? null;
+    }
     const why = (record?.diagnostics || [])
       .filter((d) => d.severity === "Error")
       .map((d) => d.message.split("\n")[0])
@@ -571,7 +590,8 @@
       }
       return elements;
     };
-    const ids = (changes, ...kinds) => kinds.flatMap((kind) => changes?.[kind]?.ids || []);
+    const ids = (changes, ...kinds) =>
+      kinds.flatMap((kind) => (changes?.[kind]?.elements || []).map((element) => element.id));
     const before = await read([...new Set(expect)]);
     const data = await pe.script(script, { input, timeoutSeconds, expectedDocument });
     const changes = pe.lastRun?.changes ?? null;
@@ -1049,10 +1069,7 @@
       },
     );
 
-  let streamSeq = 0;
   let streamOpened = false;
-  let rowListener = null;
-  const pendingRows = [];
   let stopped = false;
   let retryMs = 1000;
   let heard = Date.now();
@@ -1060,23 +1077,16 @@
   let watchdog;
   const follow = () => {
     if (stopped) return;
-    const es = new EventSource(
-      streamUrl(client.url("page.events", pageInput(undefined, streamSeq))),
-    );
+    const es = new EventSource(streamUrl(client.url("page.events", pageInput())));
     pe.events = es;
     heard = Date.now();
     es.onopen = () => {
       retryMs = 1000;
       heard = Date.now();
+      workChanged(null);
+      readingChanged(null);
       if (streamOpened) catalogChanged();
       streamOpened = true;
-    };
-    es.onmessage = (message) => {
-      heard = Date.now();
-      const row = JSON.parse(message.data);
-      streamSeq = Math.max(streamSeq, row.seq);
-      if (rowListener) rowListener(row);
-      else pendingRows.push(row);
     };
     es.addEventListener("ping", () => {
       heard = Date.now();
@@ -1084,6 +1094,14 @@
     es.addEventListener("catalog", () => {
       heard = Date.now();
       catalogChanged();
+    });
+    es.addEventListener("work", (message) => {
+      heard = Date.now();
+      workChanged(JSON.parse(message.data));
+    });
+    es.addEventListener("reading", (message) => {
+      heard = Date.now();
+      readingChanged(JSON.parse(message.data));
     });
     es.addEventListener("file", (message) => {
       heard = Date.now();
@@ -1104,65 +1122,426 @@
       if (Date.now() - heard > (es.readyState === 1 ? 45000 : 10000)) replace();
     }, 2000);
   };
-  let stateMounted = false;
-  pe.state = async ({ reduce, base, render = () => {}, describe = () => "", local = [] }) => {
-    if (stateMounted) throw Error("pe.state may be called only once per Page");
-    stateMounted = true;
-    const loadState = (after = 0) =>
-      whenDiscovered(() => client.response("page.state", pageInput(undefined, after))).then(json);
-    const publishText = async () => {
-      const r = await whenDiscovered(() =>
-        client.response("page.text", pageInput({ seq, text: String(describe(k.state)) })),
+  const workListeners = new Set();
+  const workChanged = (key) => {
+    for (const changed of workListeners) changed(key);
+  };
+  const readingListeners = new Set();
+  const readingChanged = (dep) => {
+    for (const changed of readingListeners) changed(dep);
+  };
+  const subjectOf = (id) =>
+    `UniqueId:${String(id).replace(/[%:~@#/]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`;
+  const elementOf = (subject) =>
+    /^UniqueId:[^~@#]*$/.test(subject) ? decodeURIComponent(subject.slice(9)) : subject;
+  const podOf = (call, instead = "") => {
+    const pod = /^page:@([^/]+)\/pages\//.exec(pe.page || "")?.[1];
+    if (!pod) throw new Error(`${call} is for a Page inside a Pod. ${instead}`.trim());
+    return pod;
+  };
+  const noModel = "This Page was opened on no model";
+  const consumed = new WeakMap();
+  pe.consume = async (name, { request = {}, expectedDocument } = {}) => {
+    const pod = podOf("pe.consume");
+    if (target === null) return { ok: false, reason: noModel };
+    if (Object.hasOwn(RUNTIME.operations, name)) {
+      const declared = await pe.read("pods.product", { pod });
+      if (!declared?.consumes.includes(name))
+        return {
+          ok: false,
+          reason: `pod.json of '${pod}' does not declare that it consumes '${name}'.`,
+        };
+      return pe.read(name, request, expectedDocument).then(
+        (value) => ({ ok: true, value }),
+        (error) => ({ ok: false, reason: error.message }),
       );
-      if (r.status === 409) return;
-      if (!r.ok) return fail(r);
+    }
+    const answer = await pe.read("readings.value", { name, document: target });
+    if (!answer.ok) return answer;
+    const rows = answer.rows.map(({ subject, ...shown }) => {
+      const row = { element: elementOf(subject), ...shown };
+      consumed.set(row, { reading: name, subject, values: structuredClone(row.values) });
+      return row;
+    });
+    return { ...answer, rows };
+  };
+  pe.followReading = (name, listener) => {
+    const heard = [null, `document:${target}`, `reading:${name}/${target}`];
+    const hear = (changed) => void (heard.includes(changed) && listener());
+    readingListeners.add(hear);
+    const unfollow = pe.followCatalog(() => listener());
+    return () => {
+      readingListeners.delete(hear);
+      unfollow();
     };
-    const k = { state: base };
-    let seq = 0;
-    let queue = Promise.resolve();
-    const apply = (row) => {
-      if (row.seq <= seq) return;
-      k.state = reduce(k.state, row.event, { origin: row.origin, seq: row.seq, at: row.at });
-      seq = row.seq;
-      render(k.state);
+  };
+  let publishing = Promise.resolve();
+  const publish = async (name, rows) => {
+    podOf("pe.publish");
+    if (target === null) return { ok: false, error: noModel };
+    const body = {
+      name,
+      document: target,
+      ...(modelReadAt !== undefined && { readAt: modelReadAt }),
+      rows: rows && rows.map(({ element, ...row }) => ({ subject: subjectOf(element), ...row })),
     };
-    const saved = await loadState();
-    if (saved.agentError) banner(saved.agentError);
-    for (const row of saved.events) apply(row);
-    seq = saved.seq;
-    render(k.state);
-    await publishText();
-    const onRow = (row) => {
-      if (row.seq <= seq) return;
-      apply(row);
-      queue = queue
-        .then(publishText)
-        .catch((error) => console.error("pe.state: text not kept", error));
+    const sent = publishing.then(() =>
+      sendAct(() => client.response("readings.publish", { body })).then(json),
+    );
+    publishing = sent.catch(() => {});
+    return sent;
+  };
+  pe.publish = (name, rows) => publish(name, [...rows]);
+  pe.withdraw = (name) => publish(name, null);
+  pe.cells = async (render = () => {}) => {
+    const pod = podOf(
+      "pe.cells",
+      `A scratch Page stores nothing. For a diagram or an explainer that is right: keep the choice in a variable while the Page is open. If this is a tool, or must remember a choice after a reload, it takes two steps. 1. Run op:pod.promote with { page: "${pe.slug}", id: "<pod-id>" }, which moves it into a new Pod. 2. Declare each value under cells in that Pod's pod.json, then call pe.cells in its Page. Promotion alone declares no cells.`,
+    );
+    const view = (route, query) =>
+      whenDiscovered(() => client.response("work.get", { params: { route }, query })).then((r) =>
+        r.status === 404 ? null : json(r),
+      );
+    const held = { work: null, settings: null, product: null, drafts: {} };
+    const setting = (name) => held.settings?.declared?.[`${pod}.${name}`]?.home;
+    const inTurn = (run) => {
+      let running = Promise.resolve();
+      let waiting = null;
+      return () =>
+        (waiting ??= running = running
+          .catch(() => {})
+          .then(() => {
+            waiting = null;
+            return run();
+          }));
     };
-    rowListener = onRow;
-    for (const row of pendingRows.splice(0)) onRow(row);
-    k.fire = (event) => {
-      if (event.type === "nav" || local.includes(event.type)) {
-        const next = reduce(k.state, event, {
-          origin: "page",
-          seq,
-          at: new Date().toISOString(),
+    const loadDrafts = inTurn(async () => {
+      const { settings } = held;
+      const work = target === null ? null : await view(pod, { target });
+      const homes = { user: "user", firm: "firm", project: settings.projectHome };
+      const declares = Object.keys(settings.declared ?? {}).some((name) =>
+        name.startsWith(`${pod}.`),
+      );
+      const drafts = Object.fromEntries(
+        await Promise.all(
+          Object.entries(homes).map(async ([tier, home]) => [
+            tier,
+            declares && home
+              ? await view("settings", { file: `${home}/Settings/${pod}.json` })
+              : null,
+          ]),
+        ),
+      );
+      Object.assign(held, { work, drafts });
+    });
+    const load = inTurn(async () => {
+      const settings = await pe.read(
+        "settings.machine",
+        target === null ? {} : { document: target },
+      );
+      const product = await pe.read("pods.product", { pod });
+      Object.assign(held, { settings, product });
+      await loadDrafts();
+    });
+    let sending = Promise.resolve();
+    const own = new Map();
+    const named = (key) =>
+      key.file ? `${key.file.home}/${key.file.path}` : `${key.route}@${key.target}`;
+    const send = async (changes, label) => {
+      const seen = new Map();
+      const refused = [];
+      const edits = [];
+      for (const { cell, value, at } of changes) {
+        const home = setting(cell);
+        const draft = home ? held.drafts[at ?? "user"] : held.work;
+        if (!draft) {
+          refused.push({
+            cell,
+            at,
+            reason: home
+              ? `No ${at ?? "user"} settings file is open for this Page`
+              : target === null
+                ? "This Page was opened on no model, so it keeps no drafts"
+                : `Nothing declares '${pod}' cells. Check pod.json.`,
+          });
+          continue;
+        }
+        const revision = own.get(named(draft.handle.key)) ?? draft.handle.revision;
+        seen.set(draft, { ...draft.handle, revision });
+        const to = home
+          ? { at: "setting", tier: at ?? "user", owner: pod, path: home.path }
+          : {
+              at: "cell",
+              product: pod,
+              cell,
+              ...(at !== undefined && { subject: subjectOf(at) }),
+            };
+        edits.push({
+          target: to,
+          ...(value == null
+            ? { clear: true }
+            : typeof value === "string"
+              ? { text: value }
+              : { value }),
         });
-        if (next === k.state) return false;
-        k.state = next;
-        render(k.state);
-        return true;
       }
-      const job = queue.then(async () => {
-        await sendAct(() => client.response("page.append", pageInput(event))).then(json);
-        for (const row of (await loadState(seq)).events) apply(row);
-        await publishText();
-        return true;
-      });
-      queue = job.catch((error) => console.error("pe.state: event not kept", error));
-      return job;
+      if (refused.length) return { ok: false, error: "A cell was refused.", refused };
+      const response = await sendAct(() =>
+        client.response("cells.edit", {
+          body: {
+            product: pod,
+            edits,
+            seen: [...seen.values()],
+            meta: { surface: { kind: "page", id: pe.page }, gestureId: crypto.randomUUID() },
+            ...(label && { label }),
+          },
+        }),
+      );
+      const wire = await response.json().catch(() => null);
+      if (!wire) return fail(response);
+      for (const { key, revision } of wire.drafts ?? []) own.set(named(key), revision);
+      await loadDrafts();
+      render(cells);
+      if (wire.ok) return { ok: true };
+      return {
+        ok: false,
+        error: wire.error,
+        refused: (wire.cells ?? []).map(({ target: to, reason }) => ({
+          cell: to.cell ?? to.path?.at(-1) ?? to.parameter,
+          at: to.subject ? elementOf(to.subject) : (to.tier ?? to.element),
+          reason,
+        })),
+      };
     };
-    return k;
+    const inOrder = (run) => {
+      const mine = (sending = sending.catch(() => {}).then(() => run()));
+      return mine.finally(() => sending === mine && own.clear());
+    };
+    const fields = new Map();
+    const saw = new Map();
+    const team = async (name, key, input) => {
+      const cell = held.product?.cells[name];
+      const error =
+        target === null
+          ? noModel
+          : !cell
+            ? `pod.json declares no cell '${name}'`
+            : !cell.record
+              ? `The cell '${name}' is not marked "record": true in pod.json, so it cannot be recorded`
+              : null;
+      if (error) return { ok: false, error };
+      try {
+        const row = await act(
+          key,
+          input(cell),
+          key === "decisions.record" ? await pe.documentAct() : undefined,
+        );
+        return row.state === "succeeded"
+          ? { ok: true, result: row.result }
+          : { ok: false, error: row.message || row.error || `${key} ${row.state}` };
+      } catch (failure) {
+        return { ok: false, error: failure.message };
+      }
+    };
+    const cells = {
+      async recorded(name) {
+        if (target !== null) {
+          if (!held.settings.projectHome) await load();
+          if (!held.settings.projectHome)
+            return {
+              ok: false,
+              error: "This model has no project folder yet, and recorded decisions are kept there.",
+            };
+        }
+        const read = await team(name, "decisions.read", () => ({}));
+        if (!read.ok) return read;
+        const { decisions, unusable } = read.result;
+        const mine = decisions.filter(
+          ({ key }) => key.product === pod && key.cell === name && !key.ruling && !key.pair,
+        );
+        saw.set(name, new Map(mine.map(({ key, replaces }) => [key.subject, replaces])));
+        const shown = mine.filter(({ inEffect, contested }) => inEffect || contested);
+        const bases = shown.map(({ inEffect }) => inEffect?.decision.basis ?? null);
+        const reviews = bases.some(Boolean)
+          ? await pe
+              .read("readings.check", { document: target, bases })
+              .catch(({ message }) =>
+                bases.map((basis) => basis && { state: "cant-check", reason: message }),
+              )
+          : bases;
+        const values = shown.map(({ key, inEffect, contested }, i) => ({
+          element: elementOf(key.subject),
+          value: inEffect?.decision.value,
+          unit: inEffect?.decision.unit,
+          by: inEffect?.decision.recordedBy,
+          at: inEffect?.decision.recordedAt,
+          why: inEffect?.decision.why,
+          contested,
+          review: reviews[i],
+        }));
+        return { ok: true, values, unusable };
+      },
+      async record(name, element, options = "") {
+        const {
+          why = "",
+          from = [],
+          calc = `${pod}.${name}`,
+        } = typeof options === "string" ? { why: options } : options;
+        const inputs = [from].flat().map((row) => consumed.get(row));
+        if (inputs.includes(undefined))
+          return {
+            ok: false,
+            error:
+              "Nothing was recorded. from takes the row objects pe.consume answered, not copies, missing rows or the value of a Revit operation.",
+          };
+        await sending.catch(() => {});
+        const chosen = cells.get(name, element);
+        if (held.product?.cells[name]?.record && !chosen)
+          return { ok: false, error: "Nothing is chosen for this element yet" };
+        const subject = subjectOf(element);
+        const { result, ...answer } = await team(name, "decisions.record", ({ label, unit }) => ({
+          decision: {
+            kind: "value",
+            key: { product: pod, cell: name, subject },
+            label,
+            value: chosen.value,
+            ...(unit && { unit }),
+            why,
+            ...(inputs.length && { basis: { inputs, covers: [subject], calc } }),
+          },
+          saw: saw.get(name)?.get(subject) ?? [],
+          ...(chosen.by === "pea" && { proposedBy: { kind: "pea" } }),
+        }));
+        if (answer.ok) {
+          if (!saw.has(name)) saw.set(name, new Map());
+          saw.get(name).set(subject, result.standing.replaces);
+        }
+        return answer;
+      },
+      problems: () => held.work?.problems ?? [],
+      get(name, element) {
+        const home = setting(name);
+        if (home) {
+          const saved = held.settings.cells.find((cell) => cell.binding === `${pod}.${name}`);
+          const staged = Object.entries(held.drafts).flatMap(([tier, draft]) => {
+            const edit = draft?.doc?.fields?.[`/${home.path.join("/")}`]?.edit;
+            return edit ? [{ tier, value: edit.value ?? null, by: edit.by }] : [];
+          });
+          return { value: saved?.value, by: saved?.source, ...(staged.length && { staged }) };
+        }
+        const kept = held.work?.doc?.[name];
+        const edit = (element === undefined ? kept : kept?.[subjectOf(element)])?.edit;
+        return edit ? { value: edit.value, by: edit.by } : undefined;
+      },
+      elements(name) {
+        return Object.entries(held.work?.doc?.[name] ?? {}).flatMap(([subject, cell]) =>
+          cell?.edit
+            ? [{ element: elementOf(subject), value: cell.edit.value, by: cell.edit.by }]
+            : [],
+        );
+      },
+      set: (name, value, at) => cells.edit([{ cell: name, value, at }]),
+      edit: (changes, label) => inOrder(() => send(changes, label)),
+      field(name, at, { part, label = held.product?.cells[name]?.label ?? name } = {}) {
+        const id = JSON.stringify([name, at, part]);
+        if (fields.has(id)) return fields.get(id);
+        const kept = () => {
+          const cell = cells.get(name, at);
+          return cell?.staged?.find((e) => e.tier === (at ?? "user") && e.value !== null) ?? cell;
+        };
+        const now = () => String((part ? kept()?.value?.[part] : kept()?.value) ?? "");
+        let text, from, clash, trouble, sent;
+        const field = {
+          get text() {
+            return text ?? (now() || null);
+          },
+          get says() {
+            if (!clash) return trouble ?? "";
+            return `${label} ${from ? `changed to ${from}` : "was cleared"} while you were typing. Press ${clash} to ${text ? `save ${text}` : "clear it"}.`;
+          },
+          type(next) {
+            const before = field.says;
+            if (text === undefined) from = now();
+            text = next;
+            trouble = undefined;
+            if (field.says !== before) render(cells);
+          },
+          async save({ type, key, ctrlKey, repeat, target: box } = {}) {
+            const area = box?.tagName === "TEXTAREA";
+            if (type === "keydown" && (key !== "Enter" || repeat || (area && !ctrlKey))) return;
+            if (text === undefined || sent === text || (type === "blur" && trouble)) return;
+            const told = clash && type === "keydown" && from;
+            const typed = (sent = text);
+            const settle = async (again) => {
+              if (box?.validity?.badInput) throw Error(`${label} takes a number.`);
+              if (now() !== typed) {
+                if (clash && from !== told) return;
+                if (now() !== from) {
+                  clash = area ? "Ctrl+Enter" : "Enter again";
+                  return void (from = now());
+                }
+                if (again) own.clear();
+                const value = part ? { ...kept()?.value, [part]: typed || undefined } : typed;
+                const answer = await send([{ cell: name, value: value || null, at }]);
+                if (!answer.ok) {
+                  await load();
+                  if (!again || now() !== from) return settle(true);
+                  throw Error(answer.refused?.[0]?.reason ?? answer.error);
+                }
+              }
+              clash = trouble = undefined;
+              from = kept()?.by === "pea" ? typed : now();
+              if (text === typed) text = undefined;
+            };
+            await inOrder(settle).catch((e) => text === typed && (trouble = e.message));
+            if (sent === typed) sent = undefined;
+            render(cells);
+          },
+        };
+        fields.set(id, field);
+        return field;
+      },
+      async undo() {
+        await sending.catch(() => {});
+        const works = [held.work, ...Object.values(held.drafts)].flatMap((draft) =>
+          draft ? [draft.handle.key] : [],
+        );
+        if (!works.length) return { ok: false, error: "This Page keeps no drafts" };
+        const scope = { works };
+        const { undo, refusal } = await pe.read("work.timeline", scope);
+        if (!undo) return { ok: false, error: refusal.undo ?? "You have nothing to undo here" };
+        const [first] = works;
+        const answer = await json(
+          await sendAct(() =>
+            client.response("work.history", {
+              params: { route: first.route },
+              query: first.file
+                ? { file: `${first.file.home}/${first.file.path}` }
+                : { target: first.target },
+              body: { ...scope, direction: "undo", expected: undo },
+            }),
+          ),
+        );
+        await loadDrafts();
+        render(cells);
+        return { ok: answer.ok !== false, label: undo.label };
+      },
+      refresh: async () => {
+        await load();
+        render(cells);
+      },
+    };
+    const first = load();
+    workListeners.add((key) => {
+      const mine = key?.file
+        ? key.file.path === `Settings/${pod}.json`
+        : !key || (key.route === pod && key.target === target);
+      if (mine) first.then(() => cells.refresh()).catch(console.error);
+    });
+    pe.followCatalog(() => void first.then(() => cells.refresh()).catch(console.error));
+    await first;
+    setTimeout(() => render(cells));
+    return cells;
   };
   if (pe.slug && typeof EventSource === "function") follow();
   window.addEventListener(

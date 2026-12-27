@@ -22,6 +22,7 @@ import {
   type HomeReadOptions,
 } from "./homes/index.ts";
 import { journalLayer, workRoutesLayer } from "./journal/index.ts";
+import { Readings } from "./readings/index.ts";
 import { makeMovedFacts } from "./reads/reading-facts.ts";
 import {
   liveModelState,
@@ -101,7 +102,8 @@ export type CoreServices =
   | ReadDoor
   | FactClock
   | HomesService
-  | HomeRead;
+  | HomeRead
+  | Readings;
 
 export interface HostCoreOptions {
   readonly nativeOutput?: Layer.Layer<RevitRead, never, RevitRead>;
@@ -137,8 +139,8 @@ const factFeedLayer = Layer.effectDiscard(
     let sessions = new Set<string>();
     let lastComplete: boolean | undefined;
     let rosterInitialized = false;
-    const rowSignature = (doc: FleetDocument) =>
-      [openStamp(doc), doc.isActive, doc.title, doc.projectHome ?? ""].join("\0");
+    const projectSignature = ({ projectHome, projectBinding }: FleetDocument) =>
+      JSON.stringify([projectHome ?? null, projectBinding ?? null]);
     const fleetDeps = (event: FleetEvent): ReadonlyArray<FeedDep> => {
       if (event.type === "document-changed") {
         const moved = new Set<FeedDep>([feedDep.inventory]);
@@ -164,7 +166,9 @@ const factFeedLayer = Layer.effectDiscard(
       for (const [key, before] of opens) {
         const now = next.get(key);
         if (!now || openStamp(now) !== openStamp(before)) touch(before);
-        else if (rowSignature(now) !== rowSignature(before)) metadataChanged = true;
+        else if (projectSignature(now) !== projectSignature(before)) touch(now);
+        else if (now.title !== before.title || now.isActive !== before.isActive)
+          metadataChanged = true;
       }
       for (const [key, now] of next) {
         const before = opens.get(key);
@@ -242,7 +246,7 @@ export function hostCoreLayer(
     homeReadLayer(options.homeRead),
     designAlternativesLayer,
   ).pipe(Layer.provideMerge(journal));
-  const readDeps = Layer.mergeAll(homes, ReadRegistry.from(options.reads ?? []));
+  const readDeps = Layer.mergeAll(homes, ReadRegistry.from(options.reads ?? []), Readings.layer);
   const readDoor = options.productFile
     ? ReadDoorLive.pipe(Layer.provide(Layer.succeed(ProductFileRead, options.productFile)))
     : ReadDoorLive;

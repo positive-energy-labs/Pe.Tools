@@ -10,6 +10,7 @@ import type { MemberIssue } from "./local-ops.ts";
 import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { lstat, readdir, readFile } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import { dirname, extname, join, resolve } from "node:path";
 import { z } from "zod";
 
@@ -33,6 +34,8 @@ import { homeIdOf } from "./home-file-kind.ts";
 import { PAGE_MEDIA } from "./page-artifacts.ts";
 import { readKvJson, writeKvJson } from "./pe-db-kv.ts";
 import { podModelSchema, type PodModel } from "./pod-model.ts";
+import { podIdTaken, podProduct, type PodProduct } from "./pod-product.ts";
+import { servePodProducts } from "@pe/product-catalog/contracts";
 import { productPodsRootPath } from "./product-paths.ts";
 
 import { contributionKindSchema, pageNeedsSchema } from "@pe/host-contracts/agent";
@@ -55,6 +58,7 @@ export type PackageMember = {
   sha256: string;
   bytes: Uint8Array;
   schema: string | null;
+  mtimeMs: number;
 };
 export type PackageContribution = {
   kind: ContributionKind;
@@ -67,6 +71,7 @@ export type PackageContribution = {
 };
 export type AdmittedPackage = {
   rereadFailure?: string;
+  product?: PodProduct;
   for?: PodModel;
   id: string;
   name: string;
@@ -82,7 +87,9 @@ export type PackageListing = {
   packages: AdmittedPackage[];
   unreadable: { folder: string; message: string }[];
   unknownHomes?: readonly string[];
+  manifests?: HomeManifests;
 };
+type HomeManifests = Readonly<Record<string, Readonly<Record<string, string>>>>;
 export type CapturedPackage = AdmittedPackage & {
   sourceBundle: ScriptingExecute.Req.ScriptPodSourceBundle;
   memberBundle: ScriptingExecute.Req.ScriptPodSourceBundle;
@@ -102,14 +109,18 @@ export type PackageDiscoveryOptions = {
 
 export const packageDiscoveryTimeoutMs = 5_000;
 const backgroundHomeTimeoutMs = 45_000;
+const catchUpTimeoutMs = 2_000;
 const staleInFlightMs = 60_000;
 const POD_ENABLED_NS = "pod-enabled";
 const SKILLS_ID = "product:skills";
-const FATAL = new Set(["PackageMemberInvalid", "DuplicatePodId"]);
+const FATAL = new Set(["PackageMemberInvalid", "DuplicatePodId", "PodIdTaken"]);
 const DEBRIS = new Set(
   ".state output bin obj node_modules .git .vs .idea .cache cache dist .artifacts".split(" "),
 );
 const ENTRYPOINT_KEYS = new Set(["sourcePath", "name", "description", "icon", "everyMinutes"]);
+const MANIFEST_KEYS = new Set(
+  "$schema schemaVersion id name version description entrypoints for cells readings".split(" "),
+);
 
 export class PackageDiscoveryExceeded extends Error {
   readonly code = "pod.discovery.exceeded";
@@ -315,6 +326,7 @@ export async function captureDirectory(
           bytes,
           sha256: createHash("sha256").update(bytes).digest("hex"),
           schema,
+          mtimeMs: info.mtimeMs,
         });
       } catch (error) {
         signal?.throwIfAborted();
@@ -380,6 +392,14 @@ async function readPackageDirectory(
   if (!manifest) throw Error("Pod has no admitted pod.json.");
   const value = parseJson(manifest.bytes);
   packageIdSchema.parse(value?.id);
+  const unknownKeys = Object.keys(value).filter((key) => !MANIFEST_KEYS.has(key));
+  if (unknownKeys.length)
+    diagnostics.push({
+      code: "UnknownManifestField",
+      path: "pod.json",
+      message: `Unknown top-level pod.json fields: ${unknownKeys.join(", ")}.`,
+      severity: "warning",
+    });
   const entrypoints = parseEntrypoints(value.entrypoints, members, diagnostics);
   const contributions = members.flatMap((m) => {
     const kind = memberKind(m.path, entrypoints);
@@ -404,10 +424,16 @@ async function readPackageDirectory(
       return [];
     }
   });
+  const name = typeof value.name === "string" ? value.name : value.id;
+  const taken = podIdTaken(value.id);
+  if (taken) diagnostics.push(problem("PodIdTaken", "pod.json", taken));
+  const declared = taken ? { problems: [] } : podProduct(value.id, name, value);
+  for (const text of declared.problems) diagnostics.push(problem("InvalidCell", "pod.json", text));
   return {
     id: value.id,
+    product: declared.product,
     for: value.for === undefined ? undefined : podModelSchema.parse(value.for),
-    name: typeof value.name === "string" ? value.name : value.id,
+    name,
     version: typeof value.version === "string" ? value.version : "",
     folder,
     directory,
@@ -431,53 +457,76 @@ type HomeCache = {
 const homeCache = new Map<string, HomeCache>();
 let cacheEpoch = 0;
 
+const statMember = (dir: string, rel: string) =>
+  lstat(join(dir, rel)).then(
+    ({ mtimeMs, size }) => `${rel}:${mtimeMs}:${size}`,
+    (error: NodeJS.ErrnoException) => `${rel}:${String(error.code)}`,
+  );
+
+const stampFromMembers = (members: readonly PackageMember[]) =>
+  members.map((m) => `${m.path}:${m.mtimeMs}:${m.bytes.length}`).join("\n");
+
+async function homeManifests(
+  podsRoot: string,
+  known: readonly AdmittedPackage[] = [],
+): Promise<Record<string, string>> {
+  const missing = (error: NodeJS.ErrnoException) =>
+    error.code === "ENOENT" || error.code === "ENOTDIR" ? [] : Promise.reject(error);
+  const knownByDir = new Map(known.map((p) => [rootKey(p.directory), p]));
+  const entries: Dirent[] = await readdir(podsRoot, { withFileTypes: true }).catch(missing);
+  const found = await Promise.all(
+    entries.map(async (entry) => {
+      if (entry.isSymbolicLink()) return [[entry.name, "link"]];
+      if (!entry.isDirectory()) return [];
+      const dir = join(podsRoot, entry.name);
+      const manifest = await statMember(dir, "pod.json");
+      if (manifest === "pod.json:ENOENT") return [];
+      const pod = knownByDir.get(rootKey(dir));
+      if (!pod) return [[entry.name, manifest]];
+      const stats = await Promise.all(pod.members.map((m) => statMember(dir, m.path)));
+      return [[entry.name, stats.join("\n")]];
+    }),
+  );
+  return Object.fromEntries(found.flat());
+}
+
 async function walkPodsHome(
   podsRoot: string,
   signal: AbortSignal,
   prev: readonly AdmittedPackage[] = [],
 ): Promise<PackageListing> {
   const priorByDir = new Map(prev.map((p) => [rootKey(p.directory), p]));
-  let entries: Dirent[];
-  try {
-    entries = await readdir(podsRoot, { withFileTypes: true });
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return { packages: [], unreadable: [] };
-    throw err;
-  }
+  const manifests = await homeManifests(podsRoot, prev);
   const packages: AdmittedPackage[] = [];
   const unreadable: { folder: string; message: string }[] = [];
   await Promise.all(
-    entries.map(async (entry) => {
+    Object.entries(manifests).map(async ([folder, manifest]) => {
       signal.throwIfAborted();
-      if (!entry.isDirectory() && !entry.isSymbolicLink()) return;
-      const dir = join(podsRoot, entry.name);
+      const dir = join(podsRoot, folder);
       try {
-        if (entry.isSymbolicLink()) throw Error("Pod folders cannot be links.");
-        if (
-          !(await lstat(join(dir, "pod.json")).catch((e: NodeJS.ErrnoException) =>
-            e.code === "ENOENT" ? null : Promise.reject(e),
-          ))
-        )
-          return;
-        packages.push(await readPackageDirectory(dir, entry.name, signal));
+        if (manifest === "link") throw Error("Pod folders cannot be links.");
+        const pod = await readPackageDirectory(dir, folder, signal);
+        manifests[folder] = stampFromMembers(pod.members);
+        packages.push(pod);
       } catch (err) {
         signal.throwIfAborted();
         const prior = priorByDir.get(rootKey(dir));
-        if (prior && isIo(err)) packages.push({ ...prior, rereadFailure: message(err) });
-        else unreadable.push({ folder: entry.name, message: message(err) });
+        if (isIo(err)) manifests[folder] = "";
+        if (prior) packages.push({ ...prior, rereadFailure: message(err) });
+        else unreadable.push({ folder, message: message(err) });
       }
     }),
   );
   packages.sort((a, b) => a.folder.localeCompare(b.folder));
   unreadable.sort((a, b) => a.folder.localeCompare(b.folder));
-  return { packages, unreadable };
+  return { packages, unreadable, manifests: { [rootKey(podsRoot)]: manifests } };
 }
 
 const staleFallback = (root: string, entry: HomeCache, reason: string): PackageListing => ({
   packages: entry.lastGood?.packages.map((p) => ({ ...p, rereadFailure: reason })) ?? [],
   unreadable: [{ folder: root, message: reason }],
   unknownHomes: [root],
+  manifests: entry.lastGood?.manifests,
 });
 
 async function scanHome(
@@ -574,6 +623,7 @@ export async function listPackages({
       return { ...pod, diagnostics, contributions: twins.length > 1 ? [] : pod.contributions };
     }),
     unreadable,
+    manifests: Object.assign({}, ...results.map((r) => r.manifests)),
     ...(unknownHomes.length ? { unknownHomes } : {}),
   };
 }
@@ -642,6 +692,14 @@ const readFlag = (root: StateRoot, key: string) =>
   readKvJson(root, POD_ENABLED_NS, key, z.boolean()) ?? true;
 const writeFlag = (root: StateRoot, key: string, enabled: boolean) =>
   writeKvJson(root, POD_ENABLED_NS, key, enabled, z.boolean());
+export const podPage = (id: string) =>
+  serving
+    ?.packages()
+    .find((pod) => pod.id === id && pod.product)
+    ?.members.map((m) => /^pages\/([^/]+)\/index\.html$/.exec(m.path)?.[1])
+    .find(Boolean);
+const closedBy = (problem: string | undefined) =>
+  problem && `This Pod cannot be read just now (${problem}), so its values cannot be changed.`;
 const fatalError = (pod: AdmittedPackage) => {
   const errs = pod.diagnostics.filter((d) => FATAL.has(d.code));
   return errs.length ? errs.map((d) => d.message).join("; ") : undefined;
@@ -649,6 +707,8 @@ const fatalError = (pod: AdmittedPackage) => {
 
 let serving: PodIndex | undefined;
 export const bindPodIndex = (index: PodIndex | undefined) => void (serving = index);
+export const podProducts = () => serving?.products() ?? [];
+servePodProducts(() => podProducts().map(({ product }) => product));
 export const reconcilePackageChanges = async () => void (await serving?.refresh());
 
 export async function activateImportedPackage(id: string, podsRoot: string) {
@@ -728,6 +788,7 @@ export function createPodIndex(
   let current: PackageListing = { packages: [], unreadable: [] };
   let listingProblem: string | undefined;
   let closed = false,
+    catchingUpLate = false,
     refreshedAt = Date.now();
   let queue: Promise<PackageListing> = Promise.resolve(current);
 
@@ -790,10 +851,33 @@ export function createPodIndex(
   });
   queue = ready.then(() => current);
 
-  const refresh = () => {
-    const next = queue.catch(() => current).then(() => (closed ? current : scan()));
+  const enqueue = (work: () => Promise<PackageListing>) => {
+    const next = queue.catch(() => current).then(() => (closed ? current : work()));
     void (queue = next).catch(() => {});
     return next;
+  };
+  const refresh = () => enqueue(scan);
+  const catchUp = async () => {
+    const live = await Promise.all(
+      productPodsRoots().map(
+        async (root) =>
+          [
+            rootKey(root),
+            await homeManifests(root, current.packages).catch(() => undefined),
+          ] as const,
+      ),
+    );
+    const behind = () =>
+      live.some(
+        ([root, manifests]) =>
+          manifests && !isDeepStrictEqual(manifests, current.manifests?.[root]),
+      );
+    if (!behind()) return false;
+    await enqueue(async () => {
+      for (let tries = 2; tries > 0 && behind(); tries--) await scan();
+      return current;
+    });
+    return true;
   };
   const stopRoots = options.packages
     ? undefined
@@ -804,6 +888,15 @@ export function createPodIndex(
     requestRefresh: () =>
       !closed && Date.now() - refreshedAt >= contentRootsRefreshMs ? refresh() : undefined,
     refresh,
+    catchUp: async () => {
+      if (closed || catchingUpLate || !current.manifests) return false;
+      const work = catchUp().catch(() => false);
+      return raceTimeout(work, catchUpTimeoutMs, () => {
+        catchingUpLate = true;
+        void work.then(() => (catchingUpLate = false));
+        return false;
+      });
+    },
     listing: () => current,
     listingOutcome: () =>
       listingProblem === undefined
@@ -834,7 +927,15 @@ export function createPodIndex(
       await queue.catch(() => {});
       notify();
     },
-    packages: (): AdmittedPackage[] => (listingProblem ? [] : current.packages.filter(isActive)),
+    packages: (): AdmittedPackage[] => current.packages.filter(isActive),
+    products: () =>
+      current.packages
+        .filter(isActive)
+        .flatMap((pod) =>
+          pod.product
+            ? [{ product: pod.product, closed: closedBy(pod.rereadFailure ?? listingProblem) }]
+            : [],
+        ),
     skills: (): SkillSnapshot[] => (flagOf(SKILLS_ID) ? builtinPeaSkillSnapshots() : []),
     close: async () => {
       closed = true;

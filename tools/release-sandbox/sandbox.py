@@ -1,21 +1,20 @@
 """Unified, focus-safe Windows Sandbox host runner for Pe.Tools.
 
-Checks and installs the pinned VC++ runtime before interactive logon, drives
-guest scripts over wsb exec, enforces a 90s login heartbeat and checks for
-remaining Sandbox sessions on teardown. Host children use CREATE_NO_WINDOW.
+Installs the pinned VC++ runtime before interactive logon unless --skip-vc-redist
+is given, drives guest scripts over wsb exec, enforces a 90s login heartbeat and
+checks for remaining Sandbox sessions on teardown. No guest script installs VC++.
 
 Smart App Control adds about 120 s to every MSI operation in the guest (2026-12-23:
 start 260 s against 20 s, install 135 s against 12 s). It is turned off inside the
-disposable guest, never on the host, except for `run --mode clean-install`, which
-keeps it as customers' machines may have it. Sandbox ships it in evaluation mode, so
-that pass shows its delay and never shows whether it would block an unsigned MSI.
+disposable guest, never on the host, unless --smart-app-control is given. A release
+needs one `run --smart-app-control` pass. Sandbox ships it in evaluation mode, so that
+pass shows its delay and never shows whether it would block an unsigned MSI.
 
 Usage:
     python tools/release-sandbox/sandbox.py status
-    python tools/release-sandbox/sandbox.py start --run-dir <dir> [--map HOST=GUEST[:ro|:rw]]...
-    python tools/release-sandbox/sandbox.py exec --id <id> [--system|--user] (--cmd CMD | --ps FILE_OR_CODE)
-    python tools/release-sandbox/sandbox.py run --mode <clean-install|direct-upgrade|auto-update|staged-update> --spec <spec.json> --run-dir <dir>
-    python tools/release-sandbox/sandbox.py drive-ui --id <id> --out <evidence_subdir> [--prompt TEXT]
+    python tools/release-sandbox/sandbox.py start --run-dir <dir> [--map HOST=GUEST[:ro|:rw]]... [--smart-app-control] [--skip-vc-redist]
+    python tools/release-sandbox/sandbox.py exec --id <id> [--system] (--cmd CMD | --ps FILE_OR_CODE)
+    python tools/release-sandbox/sandbox.py run --candidate <dir> --releases <dir> --run-dir <dir> [--smart-app-control] [--skip-vc-redist]
     python tools/release-sandbox/sandbox.py stop [--id <id> | --all]
 """
 
@@ -27,6 +26,7 @@ import ctypes
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -275,7 +275,9 @@ def start_sandbox(
     mappings.append((ev_dir, r"C:\GateEvidence", False))
 
     vc_guest_path = ""
-    if not skip_vc_redist and vc_redist is not None and vc_redist.is_file():
+    if not skip_vc_redist:
+        if vc_redist is None or not vc_redist.is_file():
+            raise RuntimeError(f"No VC++ runtime installer at {vc_redist}. Stage it or pass --skip-vc-redist.")
         # If vc_redist is already inside input_dir, reuse C:\GateInput\vc_redist.x64.exe.
         if input_dir is not None and (input_dir / "vc_redist.x64.exe").is_file():
             vc_guest_path = r"C:\GateInput\vc_redist.x64.exe"
@@ -435,197 +437,47 @@ $sw.Stop()
         raise
 
 
-def drive_ui(
-    sandbox_id: str,
-    out_subdir: str,
-    *,
-    url: str | None = None,
-    prompt: str | None = None,
-    wait_ms: int = 60_000,
-) -> dict:
-    """Drive the installed Pe.Tools web UI inside Sandbox using Pe.Tools' own `pea browser` (@pe/browser)."""
-    prompt_json = json.dumps(prompt)
-    url_json = json.dumps(url)
-    driver_mjs = f"""
-import {{ readFile, mkdir, writeFile }} from 'node:fs/promises';
-import {{ join }} from 'node:path';
-import {{ execFileSync }} from 'node:child_process';
-
-const root = join(process.env.LOCALAPPDATA, 'Positive Energy', 'Pe.Tools');
-const nodeExe = join(root, 'bin', 'runtime', 'node.exe');
-const peaMain = join(root, 'bin', 'pea', 'main.mjs');
-const outDir = {json.dumps(rf"C:\GateEvidence\{out_subdir}")};
-await mkdir(outDir, {{ recursive: true }});
-
-const hostClaim = JSON.parse(await readFile(join(root, 'state', 'service', 'host.json'), 'utf8'));
-const targetUrl = {url_json} || `http://127.0.0.1:${{hostClaim.port}}/`;
-const promptText = {prompt_json};
-const waitMs = {int(wait_ms)};
-
-function peaJson(args) {{
-  const stdout = execFileSync(nodeExe, [peaMain, 'browser', ...args], {{ encoding: 'utf8', windowsHide: true, timeout: 60000 }});
-  return JSON.parse(stdout.trim());
-}}
-
-const started = Date.now();
-const session = peaJson(['launch', '--headless', '--viewport', '1440x900']);
-const report = {{
-  driver: 'pea-browser',
-  sessionId: session.id,
-  browserVersion: session.browser,
-  executablePath: session.executablePath,
-  url: targetUrl,
-  steps: [],
-}};
-
-try {{
-  const targets = peaJson(['targets', session.id]);
-  const page = targets.find((t) => t.type === 'page');
-  if (!page) throw new Error('No page target after pea browser launch');
-  report.targetId = page.id;
-
-  const navParams = join(outDir, 'nav-params.json');
-  await writeFile(navParams, JSON.stringify({{ url: targetUrl }}));
-  peaJson([session.id, 'Page.navigate', '--target', page.id, '--params-file', navParams]);
-
-  // Wait for rendered body text
-  const evalParams = join(outDir, 'eval-ready.json');
-  await writeFile(evalParams, JSON.stringify({{
-    expression: 'JSON.stringify({{ href: location.href, title: document.title, ready: document.readyState, textLen: (document.body?.innerText || "").trim().length, hasRoot: !!document.getElementById("root") }})',
-    returnByValue: true,
-  }}));
-  let state = null;
-  const deadline = Date.now() + 30000;
-  while (Date.now() < deadline) {{
-    const res = peaJson([session.id, 'Runtime.evaluate', '--target', page.id, '--params-file', evalParams]);
-    state = JSON.parse(res.result.value);
-    if (state.ready === 'complete' && state.textLen > 20) break;
-    await new Promise((r) => setTimeout(r, 300));
-  }}
-  report.initialPage = state;
-  const initialShot = join(outDir, 'ui-initial.png');
-  report.initialShot = peaJson([session.id, 'shot', '--target', page.id, '--out', initialShot]);
-
-  if (promptText) {{
-    // Pea's chat pane runs inside an embedded iframe target when hydrated; fall back to the page target.
-    const allTargets = peaJson(['targets', session.id]);
-    const peaTarget = allTargets.find((t) => t.type === 'iframe' && /127\\.0\\.0\\.1|localhost/.test(t.url)) || page;
-    report.promptTargetId = peaTarget.id;
-    const typed = peaJson([session.id, 'type', '--target', peaTarget.id, '--selector', 'textarea', '--text', promptText]);
-    report.steps.push({{ action: 'type', result: typed }});
-    const pressed = peaJson([session.id, 'press', '--target', peaTarget.id, '--key', 'Enter']);
-    report.steps.push({{ action: 'press', result: pressed }});
-
-    const pollParams = join(outDir, 'eval-poll.json');
-    await writeFile(pollParams, JSON.stringify({{
-      expression: 'JSON.stringify({{ href: location.href, text: (document.body?.innerText || "").slice(0, 4000) }})',
-      returnByValue: true,
-    }}));
-    const replyDeadline = Date.now() + waitMs;
-    let lastBody = '';
-    while (Date.now() < replyDeadline) {{
-      const res = peaJson([session.id, 'Runtime.evaluate', '--target', peaTarget.id, '--params-file', pollParams]);
-      lastBody = JSON.parse(res.result.value).text;
-      if (lastBody.includes(promptText) && lastBody.length > promptText.length + 30) break;
-      await new Promise((r) => setTimeout(r, 500));
-    }}
-    report.afterPromptTextSnippet = lastBody.slice(0, 1200);
-    const afterShot = join(outDir, 'ui-after-prompt.png');
-    report.afterPromptShot = peaJson([session.id, 'shot', '--target', page.id, '--out', afterShot]);
-  }}
-  report.ok = true;
-}} finally {{
-  try {{ peaJson(['stop', session.id]); report.stopped = true; }} catch (e) {{ report.stopError = String(e); }}
-  report.elapsedMs = Date.now() - started;
-  await writeFile(join(outDir, 'ui-drive.json'), JSON.stringify(report, null, 2));
-}}
-"""
-    guest_ps = f"""
-$ErrorActionPreference = 'Stop'
-$root = Join-Path $env:LOCALAPPDATA 'Positive Energy\\Pe.Tools'
-$node = Join-Path $root 'bin\\runtime\\node.exe'
-if (!(Test-Path $node)) {{ throw "Installed node.exe missing at $node" }}
-$scriptPath = Join-Path $env:TEMP 'pe-drive-ui.mjs'
-@'
-{driver_mjs}
-'@ | Set-Content -LiteralPath $scriptPath -Encoding UTF8
-& $node $scriptPath
-if ($LASTEXITCODE -ne 0) {{ throw "drive-ui exited $LASTEXITCODE" }}
-"""
-    return wsb_exec_ps(sandbox_id, guest_ps, run_as="ExistingLogin", timeout=max(120, int(wait_ms / 1000) + 60))
-
-
-def run_gate(
-    mode: str,
-    spec_path: Path,
+def run_lifecycle(
+    candidate: Path,
+    releases: Path,
     run_dir: Path,
     *,
-    quiet_seconds: int = 120,
     keep_open: bool = False,
-    repair_webview2: bool = False,
-    visible: bool = False,
-    replace: bool = False,
+    timeout: int = 3600,
+    **session_options,
 ) -> dict:
+    """Run Lifecycle.ps1, the same script the cloud job runs, on a clean client Windows."""
     run_dir = run_dir.resolve()
-    spec_data = json.loads(spec_path.read_text(encoding="utf-8-sig"))
-    spec_data["mode"] = mode
-    spec_data["quietSeconds"] = int(quiet_seconds)
-
-    temp_spec = run_dir.parent / f".{run_dir.name}-spec.json"
-    temp_spec.parent.mkdir(parents=True, exist_ok=True)
-    temp_spec.write_text(json.dumps(spec_data, indent=2), encoding="utf-8")
-    try:
-        prep = run_quiet(
-            [
-                "powershell.exe",
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                str(SCRIPT_DIR / "Prepare.ps1"),
-                "-Spec",
-                str(temp_spec),
-                "-RunDirectory",
-                str(run_dir),
-            ],
-            timeout=180,
-        )
-        if prep.returncode != 0:
-            raise RuntimeError(f"Prepare.ps1 failed ({prep.returncode}): {prep.stderr.strip() or prep.stdout.strip()}")
-    finally:
-        temp_spec.unlink(missing_ok=True)
+    input_dir = run_dir / "input"
+    evidence_dir = run_dir / "evidence"
+    if evidence_dir.exists() or input_dir.exists():
+        raise RuntimeError(f"{run_dir} already holds a run. Name a new --run-dir.")
+    for folder in ("release-sandbox", "diagnostics"):
+        shutil.copytree(REPO_ROOT / "tools" / folder, input_dir / "tools" / folder)
+    shutil.copy2(REPO_ROOT / "product.payloads.json", input_dir)
 
     session = start_sandbox(
         run_dir,
-        input_dir=run_dir / "input",
-        evidence_dir=run_dir / "evidence",
-        networking=(mode == "auto-update"),
-        repair_webview2=repair_webview2,
-        visible=visible,
-        replace=replace,
-        smart_app_control=(mode == "clean-install"),
+        input_dir=input_dir,
+        evidence_dir=evidence_dir,
+        extra_mappings=[(candidate, r"C:\GateCandidate", True), (releases, r"C:\GateReleases", True)],
+        **session_options,
     )
-    sandbox_id = session["id"]
     try:
-        guest_res = wsb_exec(
-            sandbox_id,
-            r"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\GateInput\Guest.ps1",
-            run_as="ExistingLogin",
-            timeout=900,
+        guest = wsb_exec(
+            session["id"],
+            r"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden"
+            r" -File C:\GateInput\tools\release-sandbox\Lifecycle.ps1 -CandidateDirectory C:\GateCandidate"
+            r" -ReleaseDirectory C:\GateReleases -Output C:\GateEvidence",
+            timeout=timeout,
         )
-        result_file = run_dir / "evidence" / "result.json"
-        guest_result = json.loads(result_file.read_text(encoding="utf-8-sig")) if result_file.is_file() else None
-        out = {
-            "session": session,
-            "guestExec": guest_res,
-            "guestResult": guest_result,
-            "keptOpen": keep_open,
-        }
-        return out
+        phases_file = evidence_dir / "phases.json"
+        phases = json.loads(phases_file.read_text(encoding="utf-8-sig")) if phases_file.is_file() else []
+        proven = guest["exitCode"] == 0 and bool(phases) and all(phase["status"] == "passed" for phase in phases)
+        return {"proven": proven, "session": session, "guestExec": guest, "phases": phases, "keptOpen": keep_open}
     finally:
         if not keep_open:
-            stop_sandbox(sandbox_id)
+            stop_sandbox(session["id"])
 
 
 def parse_mapping(raw: str) -> tuple[Path, str, bool]:
@@ -672,22 +524,17 @@ def main(argv: list[str]) -> int:
     p_exec.add_argument("--guest-log", help="Guest path to capture unhandled PowerShell exception details")
     p_exec.add_argument("--timeout", type=int, default=300)
 
-    p_run = sub.add_parser("run", help="Prepare and run a full Sandbox release gate")
-    p_run.add_argument("--mode", choices=["clean-install", "direct-upgrade", "auto-update", "staged-update"], required=True)
-    p_run.add_argument("--spec", required=True, type=Path)
+    p_run = sub.add_parser("run", help="Run the whole installer lifecycle on a clean client Windows")
+    p_run.add_argument("--candidate", required=True, type=Path, help="Folder with the MSI, its receipt and SHA256SUMS")
+    p_run.add_argument("--releases", required=True, type=Path, help="Folder with v0.7.42 and v0.7.47, each holding its MSI")
     p_run.add_argument("--run-dir", required=True, type=Path)
-    p_run.add_argument("--quiet-seconds", type=int, default=120)
+    p_run.add_argument("--smart-app-control", action="store_true", help="Leave the guest's Smart App Control on")
+    p_run.add_argument("--skip-vc-redist", action="store_true", help="Do not preinstall the VC++ runtime")
+    p_run.add_argument("--timeout", type=int, default=3600)
     p_run.add_argument("--keep-open", action="store_true")
     p_run.add_argument("--repair-webview2", action="store_true")
     p_run.add_argument("--visible", action="store_true")
     p_run.add_argument("--replace", action="store_true")
-
-    p_ui = sub.add_parser("drive-ui", help="Drive installed Pe.Tools web UI via shipped pea browser (@pe/browser)")
-    p_ui.add_argument("--id", required=True)
-    p_ui.add_argument("--out", default="ui-drive")
-    p_ui.add_argument("--url")
-    p_ui.add_argument("--prompt")
-    p_ui.add_argument("--wait-ms", type=int, default=60_000)
 
     p_stop = sub.add_parser("stop", help="Gracefully shut down and stop Sandbox(es) with zero stragglers")
     p_stop.add_argument("--id")
@@ -728,23 +575,20 @@ def main(argv: list[str]) -> int:
         print(json.dumps(out, indent=2))
         return int(out["exitCode"])
     if args.verb == "run":
-        out = run_gate(
-            args.mode,
-            args.spec,
+        out = run_lifecycle(
+            args.candidate,
+            args.releases,
             args.run_dir,
-            quiet_seconds=args.quiet_seconds,
             keep_open=args.keep_open,
+            timeout=args.timeout,
+            smart_app_control=args.smart_app_control,
+            skip_vc_redist=args.skip_vc_redist,
             repair_webview2=args.repair_webview2,
             visible=args.visible,
             replace=args.replace,
         )
         print(json.dumps(out, indent=2))
-        state = (out.get("guestResult") or {}).get("state")
-        return 0 if state == "PROVEN" and out["guestExec"]["exitCode"] == 0 else 1
-    if args.verb == "drive-ui":
-        out = drive_ui(args.id, args.out, url=args.url, prompt=args.prompt, wait_ms=args.wait_ms)
-        print(json.dumps(out, indent=2))
-        return int(out["exitCode"])
+        return 0 if out["proven"] else 1
     if args.verb == "stop":
         ids = list_sandboxes() if args.all else ([args.id] if args.id else list_sandboxes())
         results = [stop_sandbox(sid) for sid in ids]

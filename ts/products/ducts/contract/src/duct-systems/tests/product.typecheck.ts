@@ -11,7 +11,6 @@ type WorkCell =
   | "catalogs"
   | "ruleAssignments"
   | "subject"
-  | "labelParameter"
   | "workingPhase"
   | "systemColours"
   | "kinds";

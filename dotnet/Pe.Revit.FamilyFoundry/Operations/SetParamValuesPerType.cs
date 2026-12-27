@@ -23,7 +23,7 @@ public class SetParamValuesPerType(SetKnownParamsSettings settings)
         }
 
         var fm = famDoc.FamilyManager;
-        var currentTypeName = fm.CurrentType?.Name?.Trim();
+        var currentTypeName = fm.CurrentType is { } currentType ? famDoc.Document.TypeName(currentType).Trim() : null;
         var perTypeAssignmentsByParameter = this.Settings.GetPerTypeAssignmentsByParameter();
         var globalAssignmentsByParameter = this.Settings.GetGlobalAssignmentsByParameter();
 

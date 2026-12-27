@@ -4,6 +4,7 @@ import { basename, dirname, join, parse, resolve } from "node:path";
 import type { Protocol } from "devtools-protocol";
 import type { CdpClient, CdpEvent } from "./cdp.ts";
 import { BrowserError } from "./errors.ts";
+import type { GestureResult } from "./gestures.ts";
 
 export interface DownloadResult {
   path: string;
@@ -52,7 +53,7 @@ export async function captureDownload(
   browser: Pick<CdpClient, "send" | "sendRaw" | "subscribe">,
   targetId: string,
   options: DownloadOptions,
-  trigger?: () => Promise<unknown>,
+  trigger?: () => Promise<GestureResult | void>,
 ): Promise<DownloadResult> {
   const downloadDir = resolve(options.downloadDir);
   const timeoutMs = options.timeoutMs ?? 60_000;
@@ -125,7 +126,16 @@ export async function captureDownload(
       });
       if (options.signal?.aborted) return onAbort();
       options.signal?.addEventListener("abort", onAbort, { once: true });
-      trigger?.().catch(failed);
+      const judge = (click: GestureResult | void) => {
+        if (!click || click.outcome === "done") return;
+        const reason = "reason" in click ? ` (${click.reason})` : "";
+        const hit = "hit" in click ? `, hit ${click.hit}` : "";
+        throw new BrowserError("GestureBlocked", `Download click ${click.outcome}${reason}${hit}`, {
+          outcome: click.outcome === "misplaced" ? "unknown" : "not-sent",
+          data: click,
+        });
+      };
+      trigger?.().then(judge).catch(failed);
     });
     const { guid, filename, url } = claimed!;
     const path = await moveInto(downloadDir, saved, filename).catch((cause) => {

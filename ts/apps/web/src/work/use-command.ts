@@ -128,7 +128,12 @@ export interface CommandRef {
 }
 export type CommandOutcome =
   | { readonly kind: "done"; readonly id: string; readonly result: unknown }
-  | { readonly kind: "failed"; readonly id: string; readonly error: string }
+  | {
+      readonly kind: "failed";
+      readonly id: string;
+      readonly error: string;
+      readonly mayHaveRun?: true;
+    }
   | { readonly kind: "detached"; readonly id: string };
 export interface CommandReview {
   readonly command: CommandRef;
@@ -147,11 +152,33 @@ export type SubmitCommand = (
   admission: Parameters<typeof submitAction>[0],
 ) => Promise<ActionReceipt | DetachedAction | DirectAnswer>;
 
-function outcomeOf(row: ActionReceipt | DetachedAction | DirectAnswer, id: string): CommandOutcome {
+export function outcomeOf(
+  row: ActionReceipt | DetachedAction | DirectAnswer,
+  id: string,
+): CommandOutcome {
   if (row.state === "answered") return { kind: "done", id, result: row.result };
   if (row.state === "detached") return { kind: "detached", id: row.id };
   if (row.state === "succeeded") return { kind: "done", id: row.id, result: row.result };
-  return { kind: "failed", id: row.id, error: "error" in row ? row.error : `Command ${row.state}` };
+  return {
+    kind: "failed",
+    id: row.id,
+    error: "error" in row ? row.error : `Command ${row.state}`,
+    ...(row.state === "unknown" ? { mayHaveRun: true } : {}),
+  };
+}
+
+export async function sendOnce(
+  key: string,
+  target: ExecutionTarget,
+  input: Record<string, unknown>,
+  submit: SubmitCommand = submitAction,
+): Promise<CommandOutcome> {
+  const id = crypto.randomUUID();
+  try {
+    return outcomeOf(await submit({ id, key, target, input }), id);
+  } catch (error) {
+    return { kind: "failed", id, error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 export function useCommand(submit: SubmitCommand = submitAction) {
@@ -164,18 +191,9 @@ export function useCommand(submit: SubmitCommand = submitAction) {
       busy.current = true;
       held.current = null;
       setState({ pending: true, review: null, outcome: null });
-      const id = crypto.randomUUID();
-      try {
-        return outcomeOf(await submit({ id, key, target, input }), id);
-      } catch (error) {
-        return {
-          kind: "failed",
-          id,
-          error: error instanceof Error ? error.message : String(error),
-        } as const;
-      } finally {
-        busy.current = false;
-      }
+      const outcome = await sendOnce(key, target, input, submit);
+      busy.current = false;
+      return outcome;
     },
     [submit],
   );

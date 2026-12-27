@@ -107,7 +107,7 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
   test("P-119: pe.db pins the schema fingerprint including pending and retained geometry", () => {
     const db = open(tempDb());
     expect(db.raw.prepare("SELECT fingerprint FROM _pe_schema WHERE id = 1").get()).toEqual({
-      fingerprint: "4f66df4aed42af8161bc178a77141bcc36ada822ce8d9ea80a284ac297bf0188",
+      fingerprint: "da923bf53eb830e80d050fe733cbce70a524777aaac75be38a1d34f111aa673a",
     });
   });
 
@@ -644,14 +644,13 @@ describe("pe.db discard-epoch fence", () => {
 });
 
 describe("pe.db Work rows (Gate 4)", () => {
-  const seedSubject = (db: PeDb, schemaVersion = 1) =>
+  const seedSubject = (db: PeDb) =>
     db.db
       .insert(subject)
       .values({
         kind: "fans",
         scopeKey: "fans/document:A",
         revision: 1,
-        schemaVersion,
         sink: "work",
         docJson: JSON.stringify({ ratedEsp: {} }),
         updatedMs: 1,
@@ -690,13 +689,12 @@ describe("pe.db Work rows (Gate 4)", () => {
     expect(db.db.select({ n: count() }).from(workEdit).get()).toEqual({ n: 1 });
   });
 
-  test("CHECK: a subject carries its schema stamp, never the retired history flag", () => {
+  test("CHECK: a subject carries no schema stamp and no retired history flag", () => {
     const db = open(tempDb());
-    expect(check(() => seedSubject(db, 0))).toThrow(/CHECK constraint failed/);
     const columns = (db.raw.prepare("PRAGMA table_info(subject)").all() as { name: string }[]).map(
       (column) => column.name,
     );
-    expect(columns).toContain("schema_version");
+    expect(columns).not.toContain("schema_version");
     expect(columns).not.toContain("history");
   });
 

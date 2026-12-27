@@ -38,6 +38,15 @@ export function nativeResponseDefinitionSchema<T>(
   return generatedJsonSchema({ ...root, ...root.definitions[definition] }) as z.ZodType<T>;
 }
 
+export function nativeDefinitionSchema<T>(definition: string): z.ZodType<T> {
+  for (const op of hostOpCatalog) {
+    const root = JSON.parse(op.responseSchemaJson);
+    if (root.definitions?.[definition])
+      return generatedJsonSchema({ ...root, ...root.definitions[definition] }) as z.ZodType<T>;
+  }
+  throw Error(`Missing generated definition ${definition}`);
+}
+
 export function generatedJsonSchema(json: object): z.ZodType {
   const pattern = z.toJSONSchema(z.iso.datetime({ offset: true })).pattern;
   const adapted = JSON.parse(
@@ -45,6 +54,13 @@ export function generatedJsonSchema(json: object): z.ZodType {
       if (value && typeof value === "object" && value.format === "date-time") {
         const { format: _, ...rest } = value;
         return { ...rest, pattern };
+      }
+      if (
+        Array.isArray(value?.oneOf) &&
+        value.oneOf.some((b: { type?: unknown }) => b?.type === "null")
+      ) {
+        const { oneOf, ...rest } = value;
+        return { ...rest, anyOf: oneOf };
       }
       return value;
     }),

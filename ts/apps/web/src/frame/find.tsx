@@ -12,7 +12,14 @@ import { useDestination } from "#/navigation/state";
 import { useDeskDoor, useFace } from "./desk";
 import { useShellLine, type ShellLine } from "./line-scope";
 import { groupedRuns, runTitle } from "./register";
-import { recentRefusal, recentRevitTargets, useDeskReadings, useRevitLaunch } from "./desk/model";
+import { OpenReview } from "./desk/open-review";
+import {
+  askOf,
+  recentRefusal,
+  recentRevitTargets,
+  useDeskReadings,
+  useRevitLaunch,
+} from "./desk/model";
 import { RowState, useOpenRegisterRow } from "./register-rows";
 import { OneFind, type FindRow } from "./one-find";
 
@@ -44,7 +51,8 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
   const desk = useDeskDoor();
   const openRun = useOpenRegisterRow(line.closeFind);
   const { sessions, idle, recents, years } = useDeskReadings();
-  const { start, open, outcome, say } = useRevitLaunch();
+  const launch = useRevitLaunch();
+  const { start, setAsk, outcome, say } = launch;
   const { href: here, origin, pathname, search, hash } = browserAddress();
   const text = query.keywords.trim();
   const link = !/\s/.test(text) && /^(\/|[a-z][a-z0-9+.-]*:\/\/)/i.test(text);
@@ -53,7 +61,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(here);
-      say({ kind: "receipt", label: "Copied this link" });
+      say({ kind: "ok", label: "Copied this link" });
     } catch {
       say({ kind: "refused", label: "Use Ctrl+C to copy the selected link." });
     }
@@ -197,7 +205,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
         ...row,
         key: `recent:${recent.path}:${JSON.stringify(into)}`,
         title: `${recent.title} · ${label}`,
-        open: () => open(recent.selector, into),
+        open: () => setAsk(askOf(recent, into)),
       }));
     }),
   ];
@@ -214,7 +222,6 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
     open: () => (held ? void copy() : destination && opening(() => go(destination, visit()))),
   };
   const addressHint = useHint(here);
-  const outcomeKind = outcome && (outcome.kind === "receipt" ? "ok" : outcome.kind);
   return (
     <Dialog
       open
@@ -229,8 +236,8 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
             <span {...addressHint} className="min-w-0 flex-1 truncate font-mono">
               {here}
             </span>
-            {outcome && outcomeKind ? (
-              <OutcomeLine kind={outcomeKind} text={outcome.label} />
+            {outcome && outcome.kind ? (
+              <OutcomeLine kind={outcome.kind} text={outcome.label} />
             ) : (
               <Button kind="quiet" label="Copy this Place's link" onPress={() => void copy()}>
                 Copy link <kbd>Ctrl+L</kbd>
@@ -253,6 +260,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
             onDone={line.closeFind}
           />
         </div>
+        <OpenReview launch={launch} />
       </DialogContent>
     </Dialog>
   );

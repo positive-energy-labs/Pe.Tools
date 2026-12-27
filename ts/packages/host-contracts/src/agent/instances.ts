@@ -25,8 +25,12 @@ const openOptions = {
   source: z.string().trim().min(1),
   upgrade: z.boolean().optional(),
   links: z.enum(["allow", "refuse"]).optional(),
+  plan: z.string().min(1).optional(),
 };
 const newRevit = z.strictObject({ start: instancesStartSchema });
+
+export const openPlanSchema = z.strictObject({ id: z.string().min(1), says: z.string().min(1) });
+export type OpenPlan = z.infer<typeof openPlanSchema>;
 
 export const instancesLaunchSchema = z.union([
   z.strictObject({
@@ -42,6 +46,7 @@ export const instancesLaunchSchema = z.union([
       copy: z.literal(false).optional(),
       template: z.boolean().optional(),
       detach: z.boolean().optional(),
+      unsynced: z.enum(["keep", "discard"]).optional(),
       reload: documentActTargetSchema.optional(),
     })
     .refine(
@@ -75,10 +80,18 @@ export const instancesActions = {
     effect: "command",
     input: instancesStartSchema,
   },
+  "instances.plan-open": {
+    catalogEffect: "Read",
+    says: "Say what instances.open would do with this input, and open nothing. Returns the sentence and the plan id. Pass that id as plan to instances.open to have it refused if the answer has changed.",
+    dirties: [],
+    needs: "nothing",
+    effect: "query",
+    input: instancesLaunchSchema,
+  },
   "instances.open": {
     catalogEffect: "SessionWrite",
     native: ["instances.inspect-copy"],
-    says: "Open a path, cld:// model or recent:title into a session or new Revit. Use copy:true with into.start for a disposable local file or an immutable cld:// cloudVersion. Revit inspects the copy and detaches workshared projects. No reload or template with copy. For a background file open explicitly choose copy:true or copy:false (original). Save As to keep a separate result. Inspect the receipt before retrying an incomplete open.",
+    says: "Open a path, cld:// model or recent:title into a session or new Revit. Use copy:true with into.start for a disposable local file or an immutable cld:// cloudVersion. Revit inspects the copy and detaches workshared projects. No reload or template with copy. For a background file open explicitly choose copy:true or copy:false (original). detach:true opens a local project detached from central. A cloud model needs unsynced: keep opens this computer's copy with work never synchronized, discard drops that work and opens the latest from the cloud. The receipt's plan says what was done. Save As to keep a separate result. Inspect the receipt before retrying an incomplete open.",
     dirties: ["sdk"],
     needs: "nothing",
     effect: "command",

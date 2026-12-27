@@ -28,7 +28,6 @@ import { sha256Hex } from "../sha256.ts";
 import {
   CheckpointHistory,
   Refused,
-  WorkRoutes,
   type CapturedWork,
   type HistoryPoint,
   type PointGap,
@@ -368,10 +367,9 @@ type WorkerCommand =
 export const makeCheckpointHistory: Effect.Effect<
   CheckpointHistory["Service"],
   never,
-  AuthorityDb | BlobStore | FactClock | WorkRoutes | SpaceObservations | Scope.Scope
+  AuthorityDb | BlobStore | FactClock | SpaceObservations | Scope.Scope
 > = Effect.gen(function* () {
   const authority = yield* AuthorityDb;
-  const workRoutes = yield* WorkRoutes;
   const observations = yield* SpaceObservations;
   const blobs = yield* BlobStore;
   const moved = yield* makeMovedFacts;
@@ -564,7 +562,7 @@ export const makeCheckpointHistory: Effect.Effect<
     );
 
     const currentWork = yield* authority
-      .read((db) => documentWorks(db, document, workRoutes, parseWorkKey))
+      .read((db) => documentWorks(db, document, parseWorkKey))
       .pipe(
         Effect.mapError(
           () =>
@@ -1014,16 +1012,12 @@ export const makeCheckpointHistory: Effect.Effect<
 export const checkpointHistoryLayer: Layer.Layer<
   CheckpointHistory,
   never,
-  AuthorityDb | BlobStore | FactClock | WorkRoutes | SpaceObservations
+  AuthorityDb | BlobStore | FactClock | SpaceObservations
 > = Layer.effect(CheckpointHistory, makeCheckpointHistory);
 
 export const checkpointHistoryLayerWith = (
   options: Partial<CheckpointHistoryLimitsConfig>,
-): Layer.Layer<
-  CheckpointHistory,
-  never,
-  AuthorityDb | BlobStore | FactClock | WorkRoutes | SpaceObservations
-> =>
+): Layer.Layer<CheckpointHistory, never, AuthorityDb | BlobStore | FactClock | SpaceObservations> =>
   checkpointHistoryLayer.pipe(
     Layer.provide(
       Layer.succeed(CheckpointHistoryLimits, {

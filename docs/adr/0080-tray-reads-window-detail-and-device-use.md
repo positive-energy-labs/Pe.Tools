@@ -4,7 +4,7 @@
 
 [ADR 0076](0076-private-local-activity.md) records the foreground process and its window title. A title does not say which page of a drawing set or which web address was in front, and a call leaves no trace once its window is behind another. The owner asked on 2026-12-24 for application-specific detail "without per-vendor code", for any desktop application, and for meetings "you actually attended" whatever the vendor. Asked whether microphone and camera use counts as attention, the owner answered "prob yes".
 
-The alternatives were a reader per vendor (the Meet page reader and the browser tab sampler that [ADR 0078](0078-pod-typescript-jobs-and-observed-activity.md) kept in the Host), a browser extension, and the operating system's own surfaces. Only the last covers an application nobody wrote a reader for. Windows exposes two: UI Automation, which every accessible desktop application answers, and the per-user consent store, where Windows itself writes which application is using the microphone or camera.
+The alternatives were a reader per vendor (the Meet page reader and the browser tab sampler that [ADR 0081](0081-pod-typescript-jobs-and-observed-activity.md) kept in the Host), a browser extension, and the operating system's own surfaces. Only the last covers an application nobody wrote a reader for. Windows exposes two: UI Automation, which every accessible desktop application answers, and the per-user consent store, where Windows itself writes which application is using the microphone or camera.
 
 ## Decision
 

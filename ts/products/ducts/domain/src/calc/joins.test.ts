@@ -33,13 +33,13 @@ test("an accepted join reads its unwalked side once, and the walked copy replace
     { pair: ["1:0", "2:0"], verdict: "accept" },
     { pair: ["1:1", "9:0"], verdict: "ignore" },
   ];
-  const merged = await followAcceptedJoins(near, rulings, read);
+  const merged = await followAcceptedJoins(near, () => rulings, read);
   expect(read).toHaveBeenCalledExactlyOnceWith(2);
   expect(merged.nodes.map((n) => n.id).sort()).toEqual([1, 2, 3]);
   expect(merged.nodes.find((n) => n.id === 2)).toMatchObject({ family: "walked copy" });
   expect(merged.walk?.startId).toBe(1);
   expect(merged.document).toEqual(near.document);
-  expect(await followAcceptedJoins(near, [rulings[1]!], read)).toBe(near);
+  expect(await followAcceptedJoins(near, () => [rulings[1]!], read)).toBe(near);
 });
 
 test("a near walked copy stands over the far read's copy of the same element", () => {

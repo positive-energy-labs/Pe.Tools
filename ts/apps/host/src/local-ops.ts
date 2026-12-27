@@ -1,3 +1,4 @@
+import { documentLineageEventSchema } from "@pe/host-contracts/agent";
 import { HOST_CONTRACT_VERSION } from "./build-stamp.ts";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import {
@@ -26,12 +27,10 @@ import { processCustody, type MachineOwner } from "./machine.ts";
 
 import type { TsOnlyOperationSchemas } from "@pe/host-contracts/operation-types";
 
-type Request<
-  K extends "aps.auth.token" | "host.shell.open" | "logs.tail" | "pod.runs" | "pod.member.compose",
-> = TsOnlyOperationSchemas[K]["request"]["Type"];
+type Request<K extends "host.shell.open" | "logs.tail" | "pod.runs" | "pod.member.compose"> =
+  TsOnlyOperationSchemas[K]["request"]["Type"];
 type Data<K extends keyof TsOnlyOperationSchemas> = TsOnlyOperationSchemas[K]["response"]["Type"];
 
-export type ApsTokenRequest = Request<"aps.auth.token">;
 type HostLogsData = Data<"logs.tail">;
 export type HostLogFileData = HostLogsData["files"][number];
 export type HostLogsRequest = Request<"logs.tail">;
@@ -198,7 +197,12 @@ export const listBridgeSessions = Effect.fnUntraced(function* (
             changeRevision: doc.changeRevision,
             ...(doc.isModified !== undefined ? { isModified: doc.isModified } : {}),
           })),
-          lineage: roster.lineage?.length ? roster.lineage : null,
+          lineage: (() => {
+            const known = roster.lineage?.filter(
+              (ev) => documentLineageEventSchema.safeParse(ev).success,
+            );
+            return known?.length ? known : null;
+          })(),
           processId: session.process.id,
           processStartUtcUnixMs: session.process.startUtcUnixMs ?? null,
           revitVersion: String(session.year),

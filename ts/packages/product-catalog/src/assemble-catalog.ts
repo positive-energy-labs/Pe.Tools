@@ -3,6 +3,7 @@ import {
   type Command,
   type Routes,
   shellActivity,
+  workHandleSchema,
   callPolicies,
 } from "@pe/host-contracts/agent";
 import { type CatalogAxes, type CatalogLink, nativeAxes } from "@pe/host-contracts/agent/catalog";
@@ -72,6 +73,12 @@ export function createPeCatalog<const Extra extends HttpReads>(
     ],
     local,
   );
+  const namedFinds = [
+    "shell.activity",
+    "dated activity",
+    "time entries",
+    ...Object.keys(reads.inputs),
+  ];
   const peRoutes: { [K in keyof typeof routes]: (typeof routes)[K] & { catalog: CatalogRow } } = {
     ...(Object.fromEntries(
       Object.entries(routes).map(([key, row]) => {
@@ -88,9 +95,7 @@ export function createPeCatalog<const Extra extends HttpReads>(
                     discovery: {
                       key: `route:${key}`,
                       title: key,
-                      ...(discovery.namedReads
-                        ? { finds: ["shell.activity", "dated activity", "time entries"] }
-                        : {}),
+                      ...(discovery.namedReads ? { finds: namedFinds } : {}),
                       description: discovery.namedReads
                         ? [discovery.description, shellActivity.help, reads.help]
                             .filter(Boolean)
@@ -98,9 +103,9 @@ export function createPeCatalog<const Extra extends HttpReads>(
                         : discovery.description,
                       needs: "nothing",
                       effect: "query",
-                      input: z.toJSONSchema(
+                      input: discoveryInput(
                         discovery.namedReads ? valueReadInput : (discovery.input ?? row.body),
-                        { io: "input" },
+                        discovery.namedReads,
                       ),
                     },
                   }
@@ -132,7 +137,7 @@ export function createPeCatalog<const Extra extends HttpReads>(
               title: key,
               description: action.says,
               needs: action.needs,
-              input: z.toJSONSchema(action.input),
+              input: z.toJSONSchema(action.input, { override: handleInWords }),
               effect: action.effect,
             },
           } satisfies CatalogRow,
@@ -154,6 +159,45 @@ export function createPeCatalog<const Extra extends HttpReads>(
   }
   return { ...transport, peRoutes, linkedCatalog };
 }
+
+const handleInWords: NonNullable<Parameters<typeof z.toJSONSchema>[1]>["override"] = ({
+  zodSchema,
+  jsonSchema,
+}) => {
+  if (!(zodSchema instanceof z.ZodObject)) return;
+  if (zodSchema.shape.revision !== workHandleSchema.shape.revision) return;
+  const { description = "A Work handle { key, revision }." } = jsonSchema;
+  for (const key of Object.keys(jsonSchema)) delete jsonSchema[key];
+  jsonSchema.type = "object";
+  jsonSchema.description = `${description} Copy handle from that route's pe_read.`;
+};
+
+const READ_SUBSCHEMA_LIMIT = 800;
+function discoveryInput(schema: z.ZodType, named?: boolean) {
+  const out = z.toJSONSchema(schema, {
+    io: "input",
+    override: named ? compactNamedReads : undefined,
+  });
+  if (named) delete out.$schema;
+  return out;
+}
+
+const compactNamedReads: NonNullable<Parameters<typeof z.toJSONSchema>[1]>["override"] = ({
+  jsonSchema,
+  path,
+}) => {
+  if (jsonSchema.additionalProperties === false) delete jsonSchema.additionalProperties;
+  if (jsonSchema.maximum === Number.MAX_SAFE_INTEGER) delete jsonSchema.maximum;
+  if (jsonSchema.minimum === Number.MIN_SAFE_INTEGER) delete jsonSchema.minimum;
+  if (!path.slice(4).includes("properties")) return;
+  if (JSON.stringify(jsonSchema).length <= READ_SUBSCHEMA_LIMIT) return;
+  const {
+    type,
+    description = "Structured input; pass the value from its producing read or operation.",
+  } = jsonSchema;
+  for (const key of Object.keys(jsonSchema)) delete jsonSchema[key];
+  Object.assign(jsonSchema, { ...(type && { type }), description });
+};
 
 function namedReadInput(inputs: Readonly<Record<string, z.ZodType>>) {
   const named = Object.entries(inputs);

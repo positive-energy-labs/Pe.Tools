@@ -3,11 +3,13 @@ import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gestures, openBrowser, type BrowserPage } from "@pe/browser";
+import { takeLane } from "../../scripts/lane.ts";
 import { checkoutBrowserOrigin, checkoutHostArgs, wait } from "./owned-runtime.ts";
 
 export const log = (line: string) => process.stdout.write(`${line}\n`);
 
 export async function startHost(hostDir: URL, env: NodeJS.ProcessEnv, built: boolean) {
+  await takeLane("suite");
   const args = built
     ? [
         "scripts/run-t3-pe.ts",

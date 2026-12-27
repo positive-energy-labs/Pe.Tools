@@ -1,13 +1,13 @@
 # Edit-lane round-trip self-check against a real .r10 file. Proves: extract -> apply a known edit
 # set (one room's area + a wall length + a glass width, delete one room) -> re-extract, and the
 # projection diff is EXACTLY the intended changes — every other room, system, and building total
-# is byte-identical in projection. Also smoke-checks the -Assemblies listing mode.
+# is byte-identical in projection. Also smoke-checks the assemblies listing.
 #
-# Runs from any PowerShell (it spawns the 32-bit Jet lane itself):
-#   powershell -File eval/rhvac/edit-check.ps1
+# Needs PowerShell 7, node, and a built Pe.Rhvac.Tool:
+#   pwsh -File eval/rhvac/edit-check.ps1
 # Default source is the private project-a copy; outputs land next to it (also gitignored).
 param(
-    [string]$Project = (Join-Path ($env:PE_PRIVATE_FIXTURES ?? (Join-Path $PSScriptRoot '..\..\.privateixtures')) 'project-ahvac'),
+    [string]$Project = (Join-Path ($env:PE_PRIVATE_FIXTURES ?? (Join-Path $PSScriptRoot '..\..\.private\fixtures')) 'project-a\rhvac'),
     [string]$SourceR10 = (Join-Path $Project 'local.r10'),
     [string]$WorkDir = $Project
 )
@@ -15,7 +15,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $ps32 = 'C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe'
 $rhvacDir = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\dotnet\Pe.Revit.Takeoff\Rhvac'))
-$extractScript = Join-Path $rhvacDir 'extract-rhvac.ps1'
+$extractScript = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\ts\apps\host\scripts\extract-rhvac.ts'))
 $exportScript = Join-Path $rhvacDir 'export-rhvac.ps1'
 if (![IO.File]::Exists($SourceR10)) { throw "Source .r10 not found: $SourceR10 (copy the engineer's file here first; see oracle.source.txt)" }
 
@@ -30,6 +30,11 @@ function Invoke-Lane32([string[]]$laneArguments) {
     if ($LASTEXITCODE -ne 0) { throw "32-bit lane failed: $($laneArguments -join ' ')" }
 }
 
+function Invoke-Extract([string]$path, [string]$output, [string]$view = 'open') {
+    & node $extractScript --path $path --output $output --view $view
+    if ($LASTEXITCODE -ne 0) { throw "Extract failed: $path" }
+}
+
 function ConvertTo-CanonicalJson([object]$value) {
     return ($value | ConvertTo-Json -Depth 10 -Compress)
 }
@@ -40,7 +45,7 @@ function Assert-True([bool]$condition, [string]$message) {
 }
 
 # --- 1. Extract the source projection ---
-Invoke-Lane32 @('-File', $extractScript, '-Path', $SourceR10, '-Output', $beforeJson)
+Invoke-Extract $SourceR10 $beforeJson
 $before = Get-Content -LiteralPath $beforeJson -Raw | ConvertFrom-Json
 
 # --- 2. Pick targets. The update room needs a projection that survives blob regeneration
@@ -148,7 +153,7 @@ $updatePayload = [ordered]@{
 
 # --- 4. Apply the edit set and re-extract ---
 Invoke-Lane32 @('-File', $exportScript, '-EditsJson', $editsJson, '-Source', $SourceR10, '-Output', $outputR10)
-Invoke-Lane32 @('-File', $extractScript, '-Path', $outputR10, '-Output', $afterJson)
+Invoke-Extract $outputR10 $afterJson
 $after = Get-Content -LiteralPath $afterJson -Raw | ConvertFrom-Json
 
 # --- 5. Assert the diff is exactly the intended changes ---
@@ -182,7 +187,7 @@ else {
 }
 
 # --- 6. Assemblies listing mode ---
-Invoke-Lane32 @('-File', $extractScript, '-Path', $SourceR10, '-Output', $assembliesJson, '-Assemblies')
+Invoke-Extract $SourceR10 $assembliesJson 'assemblies'
 $assemblies = Get-Content -LiteralPath $assembliesJson -Raw | ConvertFrom-Json
 foreach ($category in 'floors', 'roofs', 'walls', 'glass', 'doors') {
     Assert-True (@($assemblies.$category).Count -gt 0) "Assemblies listing: no $category entries"

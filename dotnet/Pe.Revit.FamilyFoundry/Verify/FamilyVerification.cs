@@ -1,5 +1,6 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Structure;
+using Pe.Revit.Extensions.FamDocument;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
@@ -54,7 +55,7 @@ public static class FamilyVerification {
                         document.Regenerate();
                         transaction.Commit();
                     }
-                    rows.Add(new FamilyLookRow(type.Name, state.Name, elements, Export(document, output, Safe(type.Name) + "__" + Safe(state.Name), views)));
+                    rows.Add(new FamilyLookRow(document.TypeName(type), state.Name, elements, Export(document, output, Safe(document.TypeName(type)) + "__" + Safe(state.Name), views)));
                 } finally { stateGroup.RollBack(); }
             }
             return new FamilyLookData(rows);
@@ -63,7 +64,7 @@ public static class FamilyVerification {
 
     public static FamilyLoadTestData LoadTestFamily(this Document familyDocument, FamilyLoadTestRequest request, Pe.Revit.Operations.TransactRead scope) {
         var output = OutputDirectory(request.OutDir);
-        var typeNames = Types(familyDocument, request.Types).Select(t => t.Name).ToList();
+        var typeNames = Types(familyDocument, request.Types).Select(familyDocument.TypeName).ToList();
         var app = familyDocument.Application;
         var template = request.Template ?? app.DefaultProjectTemplate;
         if (!string.IsNullOrWhiteSpace(template) && (!IsFullyQualified(template) || !File.Exists(template) || !string.Equals(Path.GetExtension(template), ".rte", StringComparison.OrdinalIgnoreCase)))
@@ -149,9 +150,9 @@ public static class FamilyVerification {
         var all = document.FamilyManager.Types.Cast<FamilyType>().OrderBy(t => t.Name, StringComparer.Ordinal).ToList();
         if (all.Count == 0) throw Bad("$.types", "NoTypes", "The family has no types to verify.");
         if (names is null) return all;
-        if (names.Count == 0 || names.Distinct(StringComparer.Ordinal).Count() != names.Count || names.Any(n => all.All(t => t.Name != n)))
+        if (names.Count == 0 || names.Distinct(StringComparer.Ordinal).Count() != names.Count || names.Any(n => all.All(t => document.TypeName(t) != n)))
             throw Bad("$.types", "InvalidTypes", "Pass nonempty, distinct, exact family type names.");
-        return names.Select(n => all.Single(t => t.Name == n)).ToList();
+        return names.Select(n => all.Single(t => document.TypeName(t) == n)).ToList();
     }
 
     private static string OutputDirectory(string path) {
@@ -237,9 +238,8 @@ public static class FamilyVerification {
                 loaded.Name = "Verification_" + Guid.NewGuid().ToString("N");
                 if (transaction.Commit() != TransactionStatus.Committed) throw Bad("$", "LoadedReadRefused", "Cannot inspect a separate loaded family copy.");
             }
-            var before = project.Application.Documents.Cast<Document>().ToList();
-            var copy = project.EditFamily(loaded);
-            if (before.Any(document => document.Equals(copy))) throw Bad("$", "LoadedReadAliased", "Revit returned a pre-existing family document instead of a scratch copy.");
+            var (copy, wasOpen) = project.EditFamilyOrFindOpen(loaded);
+            if (wasOpen) throw Bad("$", "LoadedReadAliased", "Revit returned a pre-existing family document instead of a scratch copy.");
             try { return NestedDefinitions(copy); }
             finally { copy.Close(false); }
         } finally { group.RollBack(); }

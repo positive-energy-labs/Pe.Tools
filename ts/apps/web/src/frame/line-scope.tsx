@@ -1,7 +1,7 @@
-import { browserAddress, historyOf, captureVisit } from "#/route/url";
-import { createContext, useContext, useEffect, useReducer, type ReactNode } from "react";
+import { browserAddress, historyOf, captureVisit, holdUntilLeft, type Visit } from "#/route/url";
+import { createContext, useContext, useEffect, useReducer, useRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { useRouter, useRouterState } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import {
   placePolicy,
   placeSearch,
@@ -51,11 +51,19 @@ function useLineValue(compact: boolean) {
   const nav = useShellNavigation();
   const cut = useShellCut();
   const router = useRouter();
-  const location = useRouterState({ select: (s) => s.location });
   const { all: documents, revits: sessions, ready } = useDocuments();
   const noConnection = useMachineSlice(noRevitConnection);
   useSubjects();
-  useEffect(() => send({ kind: "address" }), [location.href]);
+  const shownLine = useRef(state);
+  shownLine.current = state;
+  useEffect(
+    () =>
+      holdUntilLeft(historyOf(router), () => {
+        const from = shownLine.current;
+        return () => send({ kind: "address", from });
+      }),
+    [router],
+  );
 
   const route = nav?.route ?? null;
   const manifest = route ? (appRouteByKey(route) ?? null) : null;
@@ -194,10 +202,10 @@ function useLineValue(compact: boolean) {
     window.addEventListener("keydown", onChord, true);
     return () => window.removeEventListener("keydown", onChord, true);
   });
-  const arrive = (verb: () => Promise<Landing> | undefined) =>
+  const arrive = (visit: Visit, verb: () => Promise<Landing> | undefined) =>
     void move("open", async () => {
       const landing = (await verb()) ?? { kind: "stayed" as const, reason: "refused" as const };
-      flushSync(() => send({ kind: "address" }));
+      flushSync(visit.leave);
       return landing;
     });
   return {
@@ -251,7 +259,7 @@ function useLineValue(compact: boolean) {
     },
     select: (tab: Place) => {
       const visit = captureVisit(historyOf(router));
-      return arrive(() => nav?.select(visit, tab));
+      return arrive(visit, () => nav?.select(visit, tab));
     },
     closePlace: (tab: Place) => nav?.close(tab),
     duplicate: () => void nav?.duplicate(captureVisit(historyOf(router))),
@@ -268,7 +276,7 @@ function useLineValue(compact: boolean) {
           ? (target ?? (source === "plus" || page ? null : (picked?.key ?? null)))
           : null;
       const visit = captureVisit(historyOf(router));
-      return arrive(() =>
+      return arrive(visit, () =>
         page
           ? nav?.open(visit, "page", { document, fields: { page: oneName(page) } }, source)
           : nav?.open(visit, route, { document }, source),

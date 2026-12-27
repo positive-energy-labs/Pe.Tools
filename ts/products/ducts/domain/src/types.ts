@@ -57,6 +57,7 @@ export interface DuctSnapshot {
   tolerances?: null | DuctHealthTolerances;
   reach?: null | DuctReach;
   parameterCohorts?: DuctFanParameterCohort[] | null;
+  requiredEspTargets?: DuctWriteTarget[] | null;
   storeReplacement?: null | OwnerBlobReplacement;
   evidence?: null | DuctEvidence;
   vocabulary: DuctFanVocabulary;
@@ -240,6 +241,7 @@ export interface DuctParameterSlots {
   terminalDrop: string;
   fittingCoefficient: string;
   terminalFlow: string;
+  label: string;
 }
 
 export interface DuctLossStore {
@@ -249,8 +251,6 @@ export interface DuctLossStore {
   terminals: Record<string, DuctDropRecord>;
   terminalFlows: Record<string, DuctFlowRecord>;
   equipmentFlows: Record<string, DuctFlowRecord>;
-  verdicts: Record<string, DuctVerdictRecord>;
-  roles: Record<string, DuctRoleRecord>;
   slots?: null | DuctParameterSlotOverrides;
   workRevision: number;
   appliedAt?: null | string;
@@ -270,8 +270,6 @@ export interface DuctFlowRecord {
   appliedAt: string;
   parameter?: null | string;
 }
-export type DuctVerdictRecord = { verdict: string; ruledAt: string };
-export type DuctRoleRecord = { role: string; ruledAt: string };
 export type DuctParameterSlotOverrides = { [K in keyof DuctParameterSlots]?: string | null };
 export type DuctPhases = { order: string[]; views: DuctPhaseViews[] };
 export interface DuctPhaseViews {
@@ -305,6 +303,14 @@ export interface DuctOpenEnd extends DuctRef {
 export type DuctUncoveredPeer = { ref: DuctRef; reason: DuctUncoveredPeerReason };
 export type DuctHealthTolerances = { candidateBoxIn: number };
 export type DuctReach = { uncoveredPeers: DuctUncoveredPeer[]; complete: boolean };
+export type DuctWriteTargetState =
+  | "present"
+  | "missing"
+  | "wrong-kind"
+  | "read-only"
+  | "shared-type"
+  | "unset";
+export type DuctWriteTarget = { elementId: number; state: DuctWriteTargetState };
 export interface DuctFanParameterCohort {
   parameter: string;
   owner: DuctParameterOwner;

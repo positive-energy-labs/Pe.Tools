@@ -1,3 +1,4 @@
+import { keyed } from "../../snapshot.fixture.ts";
 import { expect, it } from "vite-plus/test";
 
 import type { FanPort } from "../../roster.ts";
@@ -90,7 +91,7 @@ it("an elbow no rule matches is not priced, and its blocker names a census row o
   const sheet = calcWith();
   expect(sheet.totals.requiredEspInWg).toBeNull();
   const blocker = sheet.blockers.find((b) => b.kind === "not-priced")!;
-  expect(blocker).toMatchObject({ id: "not-priced:2", elementId: 2, fitting: "2" });
+  expect(blocker).toMatchObject({ id: keyed("not-priced:2"), elementId: 2, fitting: "2" });
   const row = sheet.fittings.find((f) => f.key === "2")!;
   expect(row).toMatchObject({ family: "Round Elbow", rule: null, table: null, ruleSource: "none" });
   expect(row.unpriced).toMatch(/no rule matches/);
@@ -146,7 +147,7 @@ it("the resolver reads Work's ruleAssignments and per-path proposed drops with a
     work: {
       ruleAssignments: { "Round Elbow": cell("elbow-15d-45-le10") },
       assumptions: {
-        "component-drop:proposed:1:1|2:0>7": cell({ kind: "component-drop", inWg: 0.04 }),
+        [keyed("component-drop:proposed:1:1|2:0>7")]: cell({ kind: "component-drop", inWg: 0.04 }),
         "component-drop:Damper": cell({ kind: "component-drop", inWg: 0.1 }),
       },
     },
@@ -163,7 +164,7 @@ it("the resolver reads Work's ruleAssignments and per-path proposed drops with a
     },
   });
   expect(inputs.fittingDrops).toEqual({
-    "proposed:1:1|2:0>7": {
+    [keyed("proposed:1:1|2:0>7")]: {
       value: 0.04,
       source: "Work",
       author: "human",

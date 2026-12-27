@@ -4,6 +4,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Serialization;
+using Pe.Shared.RevitData;
 
 namespace Pe.Shared.HostContracts.Bridge;
 
@@ -38,9 +39,6 @@ public abstract record Touched {
     private Touched() { }
     public abstract string Kind { get; }
 
-    private static int Count(int value) =>
-        value >= 0 ? value : throw new ArgumentOutOfRangeException(nameof(value), value, "A change count is never negative.");
-
     public sealed record None : Touched {
         public override string Kind => "none";
     }
@@ -61,10 +59,7 @@ public abstract record Touched {
         public override string Kind => "restoreFailed";
     }
 
-    public sealed record Wrote(List<string> Transactions, int Added, int Modified, int Deleted) : Touched {
-        public int Added { get; } = Count(Added);
-        public int Modified { get; } = Count(Modified);
-        public int Deleted { get; } = Count(Deleted);
+    public sealed record Wrote(WriteReceipt Record) : Touched {
         public override string Kind => "wrote";
     }
 
@@ -119,7 +114,7 @@ public sealed class TouchedConverter : JsonConverter<Touched> {
             "rolledBack" => new Touched.RolledBack(),
             "restored" => new Touched.Restored(Get<List<ViewRef>>("views")),
             "restoreFailed" => new Touched.RestoreFailed(Get<List<ViewLeft>>("views")),
-            "wrote" => new Touched.Wrote(Get<List<string>>("transactions"), Get<int>("added"), Get<int>("modified"), Get<int>("deleted")),
+            "wrote" => new Touched.Wrote(Get<WriteReceipt>("record")),
             "unknown" => new Touched.Unknown(Get<TouchedUnknownReason>("reason")),
             _ => throw new JsonSerializationException($"Unknown touched kind '{kind}'")
         };

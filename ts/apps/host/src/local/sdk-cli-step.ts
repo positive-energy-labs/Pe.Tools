@@ -39,10 +39,23 @@ const NOT_DISPATCHED = new Set([
   "session.dialog-identity-required",
   "session.dialog-identity-stale",
   "session.dialog-receiver-unavailable",
+  "session.dialog-lease-needed",
+  "session.dialog-inconclusive",
   "session.bad-invocation",
   "session.year-mismatch",
   "session.no-sessions-for-year",
 ]);
+
+const SENT_EFFECT_UNKNOWN = new Map([
+  ["session.dialog-dispatch-unknown", "The dismissal was sent but its effect is unknown"],
+  ["session.kill-unconfirmed", "Revit was told to end but its exit was not confirmed"],
+]);
+
+const mayHaveRun = (sent: string, said?: string): AttemptOutcome => ({
+  kind: "unknown",
+  dispatched: true,
+  message: `${sent}, so it may have run. Look at Revit before trying again.${said ? ` (${said})` : ""}`,
+});
 
 type SupervisorResponse = {
   verdict?: string;
@@ -147,23 +160,28 @@ export function classifyRevitCliReply(
   const expectsRequestId = rawArgv.includes(SDK_REQUEST_ID);
   const reportedId =
     typeof result?.requestId === "string" && result.requestId.length > 0 ? result.requestId : null;
-  const isSessionList = args[0] === "session" && args[1] === "list";
+  const answersWithoutId =
+    (args[0] === "session" && args[1] === "list") || (args[0] === "doc" && args[1] === "download");
 
   const identityMatches = expectsRequestId
     ? reportedId === requestId
-    : isSessionList && (reportedId === null || reportedId === requestId);
+    : answersWithoutId && (reportedId === null || reportedId === requestId);
 
   const sdkSaid =
     envelope.diagnostics.map((d) => `${d.code}: ${d.detail}`).join("; ") ||
     `pe-revit ${state ?? "answered no state"}`;
-  const said =
-    options?.expectSession === "absent" &&
-    envelope.diagnostics.some((d) => d.code === "op.stale-expectation")
+  const unsaveable = envelope.diagnostics.find((d) => d.code === "session.unsaved-unsaveable");
+  const said = unsaveable
+    ? `Revit is still open and nothing was lost. Not saved: ${unsaveable.detail.split("nothing was stopped: ").at(-1)}`
+    : options?.expectSession === "absent" &&
+        envelope.diagnostics.some((d) => d.code === "op.stale-expectation")
       ? `Revit${args.includes("--year") ? ` ${args[args.indexOf("--year") + 1]}` : ""} already has a session, so nothing was started. Use that session or stop it first. (${sdkSaid})`
       : sdkSaid;
 
   if (envelope.diagnostics.some((d) => d.code === "op.queue-unresponsive"))
     return { kind: "unknown", dispatched: false, message: said };
+  const sent = envelope.diagnostics.flatMap((d) => SENT_EFFECT_UNKNOWN.get(d.code) ?? [])[0];
+  if (sent) return mayHaveRun(sent, said);
   if (envelope.diagnostics.some((d) => d.code === "doc.missing-links"))
     return identityMatches
       ? { kind: "failed", status: 409, message: said, payload: envelope }
@@ -266,6 +284,8 @@ export function classifyRevitCliOpState(
         message: "SDK supervisor response disagreed with receipt state.",
       };
     }
+    const sent = SENT_EFFECT_UNKNOWN.get(answer.code ?? "");
+    if (sent) return mayHaveRun(sent);
   }
 
   if (result.state === "ok" && answered) {

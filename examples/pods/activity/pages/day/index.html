@@ -3,17 +3,11 @@
 <head>
 <meta charset="utf-8">
 <title>Activity Day</title>
-<meta name="description" content="Memtime-style vertical day view of shell.activity: Memory Aid (captured activities + calendar) beside project Time Entries and daily totals. Shared with Pea via pe.state.">
+<meta name="description" content="Memtime-style vertical day view of shell.activity: Memory Aid (captured activities + calendar) beside project Time Entries and daily totals.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <link rel="stylesheet" href="/pages/pe.css">
 <script src="/pages/pe.js"></script>
-<script type="application/json" id="pe-agent">
-{
-  "upsert-entry": "Add or update a time entry on this day view: { type: 'upsert-entry', entry: { id, day: 'YYYY-MM-DD', fromMs, toMs, project, description, color?: 0..7 } }",
-  "delete-entry": "Delete a time entry by id: { type: 'delete-entry', id }"
-}
-</script>
 <style>
   :root {
     color-scheme: light dark;
@@ -490,7 +484,7 @@
       </div>
       <div class="entries-subhead">
         <div><span>Time</span></div>
-        <div><span id="entriesHint">Shared with Pea via pe.state</span></div>
+        <div><span id="entriesHint">Stored locally · Copy summary for timesheet or Pea</span></div>
       </div>
     </div>
     <div class="scroller" id="entriesScroll">

@@ -1,32 +1,30 @@
-import { authorLabel, type Author } from "@pe/host-contracts/agent/author";
 import { readIndex, type ReadIndex } from "../read-index.ts";
 import { criteriaLayer, criteriaValues, type DuctsInputs } from "@pe/ducts-contract/duct-inputs";
 import type { DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
 import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
+import { subjectsOf } from "@pe/ducts-contract/finding-key.neutral";
 import { bin } from "../bins.ts";
 import { fanCandidates, type FanAssignment } from "../fan-assignment.ts";
 import { healFindings, type HealGroup, type HealItem, type HealPlan } from "../heal.ts";
 import { autoJoinRule } from "../kernel/inferred-joins.ts";
 import { findingLabel, healSystems, subjectName } from "../words.ts";
-import { ruleByKey } from "../loss-rules.ts";
 import type { SystemScope } from "../system-scope.ts";
 import { elementSubject } from "../work-subject.ts";
 import type { DuctSnapshot } from "../types.ts";
 
 import { slotWord, type AirflowOf, type AirflowOption } from "../airflow.ts";
 
-export const INBOX_ORDER = ["fix", "set", "check", "write", "diagnostics"] as const;
+export const INBOX_ORDER = ["fix", "set", "write", "diagnostics"] as const;
 export type InboxGroup = (typeof INBOX_ORDER)[number];
 export const INBOX_LABELS: Record<InboxGroup, string> = {
   fix: "Fix",
   set: "Set",
-  check: "Check",
   write: "Write",
   diagnostics: "Diagnostics",
 };
 
 import { fanWriteSegments } from "@pe/ducts-contract/work-cells.neutral";
-import type { CellRef, CellSegment } from "../stage-issue.ts";
+import type { CellRef } from "../stage-issue.ts";
 export type { CellRef, CellSegment } from "../stage-issue.ts";
 
 export function compactStatus(status: string): string {
@@ -199,13 +197,6 @@ const verdict = (
   says,
   on: verdictOf(doc, key) === which,
 });
-
-const proximityIds = (key: string) =>
-  key
-    .slice("proximity:".length)
-    .split("|")
-    .map((part) => Number(part.split(":")[0]))
-    .filter((id) => Number.isInteger(id));
 
 export function triage(input: TriageInput) {
   const { snapshot, scope, findings, flows, equipmentFlows, doc } = input;
@@ -557,16 +548,17 @@ export function triage(input: TriageInput) {
     }
   }
 
+  const idOf = new Map([...snapshot.nodes, ...snapshot.segments].map((e) => [e.uniqueId, e.id]));
   for (const [key, cell] of Object.entries(doc?.assumptions ?? {})) {
     if (!key.startsWith("proximity:") || cell.edit?.value?.kind !== "verdict") continue;
     if (cell.edit.value.verdict !== "ignore") continue;
-    const ids = proximityIds(key);
+    const ids = subjectsOf("proximity", key).flatMap(({ uniqueId }) => idOf.get(uniqueId) ?? []);
     if (scope && !ids.some((id) => scope.members.has(id))) continue;
     diagnostics.push({
       key,
       group: "diagnostics",
       kind: "objection",
-      title: `Join objected: ${names(ids)}`,
+      title: `Join objected: ${names(ids) || "neither end is in this read"}`,
       status: "withheld",
       tone: "caution",
       ids,
@@ -703,111 +695,6 @@ const KIND_TITLE: Record<string, string> = {
   "implausible-loss": "Implausible fitting loss, not priced",
 };
 
-const ELEMENT_WORD: Record<CellSegment, string> = {
-  flows: "Flow",
-  equipmentFlows: "Unit flow",
-  esp: "ESP",
-  roles: "Role",
-  terminalDrops: "Drop",
-  componentDrops: "Drop",
-};
-const FOCUSABLE = new Set<string>([
-  "flows",
-  "equipmentFlows",
-  "esp",
-  "roles",
-  "terminalDrops",
-] satisfies CellSegment[]);
-
-const valueWord = (segment: string, value: unknown) => {
-  const v = value as Record<string, unknown> | undefined;
-  if (!v) return "delete";
-  if (segment === "flows" || segment === "equipmentFlows") return `${v.cfm} cfm`;
-  if (segment === "esp" || segment === "terminalDrops" || segment === "componentDrops")
-    return `${v.inWg} in-wg`;
-  if (segment === "roles") return String(v.role);
-  if (segment === "rules" || segment === "catalogs") return String(v.table);
-  return v.kind === "verdict" ? String(v.verdict) : "a value";
-};
-
-function checks(input: TriageInput): InboxItem[] {
-  const { scope, findings, doc } = input;
-  const name = (id: number) => subjectName("unnamed element", input.nameOf?.(id));
-  const items: InboxItem[] = [];
-  const awaiting = (
-    cells: Record<string, { edit?: { value?: unknown; by?: Author } | null }> | undefined,
-  ) => Object.entries(cells ?? {}).filter(([, cell]) => cell.edit?.by && cell.edit.by !== "human");
-  const segments = doc as unknown as Record<
-    string,
-    Record<string, { edit?: { value?: unknown; by?: Author } | null }> | undefined
-  > | null;
-  const suggestion = (
-    segment: string,
-    key: string,
-    title: string,
-    edit: { value?: unknown; by?: Author },
-    ids: number[],
-  ) =>
-    items.push({
-      key: `${segment}:${key}`,
-      group: "check",
-      kind: "suggestion",
-      title,
-      status: `${authorLabel[edit.by!]} staged ${valueWord(segment, edit.value)}`,
-      tone: edit.by === "pea" ? "pea" : undefined,
-      ids,
-      note: null,
-      verbs: [
-        {
-          kind: "stage",
-          segment,
-          key,
-          move: "clear",
-          label: "clear",
-          says: "Clear the staged value",
-        },
-        ...(FOCUSABLE.has(segment) && ids[0] != null
-          ? [
-              {
-                kind: "focus",
-                cell: { segment: segment as CellSegment, id: ids[0] },
-                label: "see it",
-                says: "Select the element and focus its cell",
-              } satisfies RowVerb,
-            ]
-          : []),
-        select(ids),
-      ],
-    });
-  for (const [segment, word] of Object.entries(ELEMENT_WORD))
-    for (const [key, cell] of awaiting(segments?.[segment])) {
-      const id = Number(key);
-      if (scope && !scope.members.has(id)) continue;
-      suggestion(segment, key, `${word} · ${name(id)}`, cell.edit!, [id]);
-    }
-  for (const [key, cell] of awaiting(segments?.rules)) {
-    const rule = ruleByKey(key);
-    suggestion(
-      "rules",
-      key,
-      rule ? `Rule · ${rule.family} : ${rule.type}` : `Rule · ${key}`,
-      cell.edit!,
-      [],
-    );
-  }
-  for (const [key, cell] of awaiting(segments?.catalogs))
-    suggestion("catalogs", key, `Catalog link · ${key}`, cell.edit!, []);
-  const shown = new Set(findings.map((f) => f.id));
-  for (const [key, cell] of awaiting(segments?.assumptions)) {
-    if (!shown.has(key)) continue;
-    const f = findings.find((x) => x.id === key)!;
-    suggestion("assumptions", key, `Ruling · ${f.note.slice(0, 60)}`, cell.edit!, [
-      ...f.elementIds,
-    ]);
-  }
-  return items;
-}
-
 export interface WriteState {
   edit: number;
   esp: number;
@@ -844,9 +731,9 @@ export const inboxDamage = (row: InboxItem): string | null =>
 import type { StageIssue } from "../stage-issue.ts";
 export { issueAt, type StageIssue } from "../stage-issue.ts";
 export function stageIssues(
-  rows: Pick<ReturnType<typeof inboxRows>, "fix" | "set" | "check" | "diagnostics">,
+  rows: Pick<ReturnType<typeof inboxRows>, "fix" | "set" | "diagnostics">,
 ): StageIssue[] {
-  return [...rows.fix, ...rows.set, ...rows.check, ...rows.diagnostics].map((row) => ({
+  return [...rows.fix, ...rows.set, ...rows.diagnostics].map((row) => ({
     key: row.key,
     ids: row.ids,
     findings: row.findingIds ?? [row.key],
@@ -875,7 +762,6 @@ export function inboxRows(input: TriageInput & { write: WriteState }) {
   return {
     fix,
     set,
-    check: checks(input),
     write: writeRow({ fix: holding(fix), set: set.length }, input.write),
     diagnostics,
   };
@@ -886,10 +772,9 @@ const FOCUS_SEGMENTS = new Set<string>([
   "rules",
   "catalogs",
   "esp",
+  "roles",
   ...fanWriteSegments,
 ]);
-
-export const cellFocus = (segment: string, key: string) => `${segment}:${key}`;
 
 export function focusRow(issue: string, rowKeys: ReadonlySet<string>): string | null {
   if (!issue) return null;

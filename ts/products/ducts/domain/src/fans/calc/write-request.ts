@@ -1,7 +1,9 @@
 import type { DuctsApplyInput } from "@pe/ducts-contract/duct-systems/ducts";
+import { ROOM_FLOW } from "../../room-terminals.ts";
 import type { BuildCalcInput } from "./build.ts";
 import { isCompleteClaim, type CompleteClaim, type DomainClaim } from "./encounters.ts";
 import type { Calc } from "./types.ts";
+import { writeTarget } from "./write-target.ts";
 import { accessoryWrites } from "./accessory-writes.ts";
 
 const MINTED = Symbol("fan write request");
@@ -10,8 +12,6 @@ export interface FanWriteContext {
   appliedAt: string;
   slots: DuctsApplyInput["slots"];
   peerClaims: ReadonlyMap<number, DomainClaim>;
-  rulings: Pick<NonNullable<DuctsApplyInput["store"]>, "roles">;
-  storeDeletes: Pick<NonNullable<DuctsApplyInput["storeDeletes"]>, "roles">;
 }
 
 const instantTicks = (value: string): bigint | null => {
@@ -108,6 +108,7 @@ export function mintWriteRequest(
             ? inputs.terminals[String(n.id)]?.cfm
             : inputs.units[String(n.id)]?.cfm;
         if (value?.status !== "valid" || !["Work", "run"].includes(value.source)) return [];
+        if (value.ref.startsWith(ROOM_FLOW)) return [];
         const authored = (kind === "terminal" ? slots.terminalFlow : slots.fanFlow) ?? undefined;
         const observed = n.flowParameter;
         const slot = authored ?? observed;
@@ -129,6 +130,8 @@ export function mintWriteRequest(
   const required = slots.requiredEsp;
   let equipment: DuctsApplyInput["equipment"] = [];
   if (required !== "") {
+    const target = writeTarget(snapshot, nodes.get(sheet.fan.unitId)!);
+    if (target?.stops) throw Error(`${target.blocker.detail}. ${target.blocker.closer.note}`);
     const cohort = snapshot.parameterCohorts?.find(
       (c) => c.parameter === required && c.members.some((m) => m.elementId === sheet.fan.unitId),
     );
@@ -219,9 +222,7 @@ export function mintWriteRequest(
           { cfm: f.cfm, source: f.source, appliedAt, parameter: f.slot },
         ]),
       ),
-      ...context.rulings,
     },
-    storeDeletes: context.storeDeletes,
   };
   return { request: Object.defineProperty(request, MINTED, { enumerable: false }), fittingRules };
 }

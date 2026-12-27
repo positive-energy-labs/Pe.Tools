@@ -1,6 +1,7 @@
-import type { Machine, MachineSession } from "@pe/host-contracts/agent";
+import { dialogWords, type Machine, type MachineSession } from "@pe/host-contracts/agent";
 import { Button, OutcomeLine } from "@pe/ui/write";
 import { PidChip, useLifecycle } from "./lifecycle";
+import { SyncDocuments } from "./sync";
 import { useDeskDoor } from "#/frame/desk";
 import {
   custodyOf,
@@ -36,11 +37,13 @@ function SessionHealth({ session, refusal }: { session: MachineSession; refusal:
       </div>
       {row.case === "controlled-active" && row.dialogs && (
         <p data-tone="caution">
-          Revit shows a dialog. Respond in that Revit window before running another action.
+          Revit waits on {dialogWords(row.dialogs)}. Answer it in Revit before running another
+          action.
         </p>
       )}
+      {phase === "ready" && <SyncDocuments {...{ session, refusal }} />}
       {execution && <p className="text-ink-2">{execution}</p>}
-      <div className="min-h-row">{strip}</div>
+      <div className="flex min-h-row">{strip}</div>
     </section>
   );
 }
@@ -57,9 +60,10 @@ export function RevitGroup({
   const desk = useDeskDoor();
   const sessions = machine.revit.sessions;
   const selected = session ? sessions?.filter((entry) => keyOf(entry) === session) : sessions;
+  const bridgeId = session && selected?.[0]?.attachment?.session;
   return (
     <div className="flex flex-col gap-2" aria-label="Revit runtime">
-      {desk && <Button kind="quiet" label="Show the desk" onPress={() => desk.reveal(session)} />}
+      {desk && <Button kind="quiet" label="Show the desk" onPress={() => desk.reveal(bridgeId)} />}
       {sessions === null ? (
         machine.legs.sessions?.error ? (
           <OutcomeLine

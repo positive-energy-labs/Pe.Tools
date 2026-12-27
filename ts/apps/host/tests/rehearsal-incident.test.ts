@@ -1,3 +1,4 @@
+import { wrote } from "./write-record.ts";
 import {
   actionReceiptSchema,
   bindWork,
@@ -81,13 +82,7 @@ async function proveIncident({
   reason,
   residue,
 }: (typeof cases)[number]) {
-  const touched = touchedSchema.parse({
-    kind: "wrote",
-    transactions: [transaction],
-    added: 1,
-    modified: 0,
-    deleted: 0,
-  });
+  const touched = touchedSchema.parse(wrote([transaction], { added: [1] }));
   const evidence = {
     state: "incident",
     reason,

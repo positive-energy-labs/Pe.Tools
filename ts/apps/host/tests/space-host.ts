@@ -39,6 +39,8 @@ import {
 } from "../src/desktop-config.ts";
 import { desktopSpaceRunnerLayer } from "../src/local/index.ts";
 import { mintContext } from "../src/page-identity.ts";
+import { logHttpResponse } from "../src/request-log.ts";
+import { captureLogs } from "./capture-logs.ts";
 import { settle } from "./settle.ts";
 import { RUNNER_BINARY } from "./space-fixtures.ts";
 import { DOC, FENCE } from "./space-snapshot-fixtures.ts";
@@ -304,10 +306,11 @@ export async function bootSpaceHost(options: {
     },
     () => port,
   );
+  const logs = captureLogs();
   const context = await settle(
     Layer.build(
       services.pipe(
-        Layer.provideMerge(Layer.mergeAll(NodeHttpServer.layerHttpServices, coreLayer)),
+        Layer.provideMerge(Layer.mergeAll(NodeHttpServer.layerHttpServices, coreLayer, logs.layer)),
       ),
     ).pipe(Scope.provide(scope)),
   );
@@ -316,7 +319,9 @@ export async function bootSpaceHost(options: {
     HttpRouter.toHttpEffect(routes.pipe(Layer.provide(provided))).pipe(Scope.provide(scope)),
   );
   const handler = await settle(
-    NodeHttpServer.makeHandler(http, { scope }).pipe(Effect.provide(provided)),
+    NodeHttpServer.makeHandler(http, { scope, middleware: logHttpResponse }).pipe(
+      Effect.provide(provided),
+    ),
   );
   server.on("request", (req, res) => handler(req, res));
   server.listen(0, "127.0.0.1");
@@ -355,6 +360,7 @@ export async function bootSpaceHost(options: {
 
   return {
     stateDir,
+    logs: logs.lines,
     inProc,
     context,
     readRuntime,

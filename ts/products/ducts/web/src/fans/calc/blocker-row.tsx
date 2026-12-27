@@ -11,6 +11,7 @@ const GLYPH: Record<CalcBlocker["kind"], string> = {
   "open-end": "◌",
   backflow: "⇄",
   "direction-mismatch": "⇅",
+  "write-target": "⊘",
   "inferred-join": "⟷",
   "unknown-drop": "Δp?",
   "no-flow": "cfm?",
@@ -200,9 +201,9 @@ export function BlockerRow({
                   </Button>
                 )}
           </span>
-          {closer.refusal && (
-            <span className="text-small col-span-2 col-start-2 truncate text-ink-2" data-refusal="">
-              {closer.refusal}
+          {(closer.says ?? closer.refusal) && (
+            <span className="text-small col-span-2 col-start-2 text-ink-2" data-refusal="">
+              {closer.says ?? closer.refusal}
             </span>
           )}
         </>

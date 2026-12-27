@@ -1,9 +1,16 @@
 """Heavy-command admission. One user/machine namespace across all checkouts.
 
-POSIX: a kind memory floor, one host-wide suite lock (flock), and the process group stopped on exit.
+Two lanes, suite and build, run one command each. A suite may use the whole machine. A build gets a quarter
+of the cores, which everything it starts inherits, so it cannot starve the suite beside it.
+A command takes one lane, so it never holds one while it waits for the other. Keep it so: a holder that waits
+blocks everyone behind it.
+`run` wraps a command. `take_lane` and `hold` give the lane to a process that is already running, until
+it exits; the repo's own scripts use those (`ts/scripts/lane.ts`, `tools/workstation.py`).
+
+POSIX: a kind memory floor, one flock per lane, and `run` stops the process group on exit.
 Windows, below:
 
-The caller joins a kill-on-close Job BEFORE spawning. Never use this for SDK
+`run` joins a kill-on-close Job BEFORE spawning. Never use this for SDK
 sessions or persistent services: their lifecycle authority is elsewhere.
 The launched command's exit releases admission; leftover helpers are reported
 and stopped by job closure when the coordinator exits.
@@ -11,7 +18,7 @@ Only migrated launchers participate. Envelopes are admission estimates, not OS
 memory limits; unmanaged work or a job exceeding its envelope can exhaust RAM.
 """
 import argparse
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 import ctypes as c
 import json
 import math
@@ -23,16 +30,21 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
 GIB = 2**30
 # Existing floors minus the four-GiB stop headroom. These are envelopes, not caps.
-BUDGETS = {"codegen": 4, "suite": 4, "browser": 4}
+BUDGETS = {"codegen": 4, "build": 4, "suite": 4, "browser": 4}
+LANES = {"codegen": "build", "build": "build", "suite": "suite", "browser": "suite"}
 ADMIT_ONLY = ("revit-test", "revit-drive")
 HEADROOM = 4 * GIB
-DEFAULT_WORKERS = 4  # only when the host's CPUs or memory cannot be read
-SUITE_LOCK = Path.home() / ".local" / "state" / "pe-tools" / "suite.lock"
+LIGHT_WORKERS = "2"
+UNLIMITED = 2**31
+REMIND_S = 300
+CHECKOUT = Path(__file__).resolve().parents[3]
+_held = []  # the lane's lock lives as long as this process
 
 if os.name == "nt":
     from ctypes import wintypes as w
@@ -48,6 +60,7 @@ if os.name == "nt":
     close = api(K, "CloseHandle", [w.HANDLE])
     open_process = api(K, "OpenProcess", [w.DWORD, w.BOOL, w.DWORD], w.HANDLE)
     current_process = api(K, "GetCurrentProcess", [], w.HANDLE)
+    set_affinity = api(K, "SetProcessAffinityMask", [w.HANDLE, c.c_size_t])
     times = api(K, "GetProcessTimes", [w.HANDLE] + [c.POINTER(w.FILETIME)] * 4)
     wait_process = api(K, "WaitForSingleObject", [w.HANDLE, w.DWORD], w.DWORD)
     create_job = api(K, "CreateJobObjectW", [c.c_void_p, w.LPCWSTR], w.HANDLE)
@@ -274,59 +287,203 @@ def fits(free, commit, rows, budget, headroom=HEADROOM):
     return free - physical_debt >= budget + headroom and commit - commit_debt >= budget + headroom
 
 
-def host_cpus():
-    try:
-        return len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        return os.cpu_count()
-
-
-def host_mem_gib():
+def core_threads():
+    """This process's CPUs, grouped by physical core."""
     if os.name == "nt":
-        m = Memory()
-        m.length = c.sizeof(m)
-        checked(memory_status(c.byref(m)))
-        return m.total / GIB
-    if hasattr(os, "sysconf") and "SC_PHYS_PAGES" in os.sysconf_names:
-        return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / GIB
-    return None
+        count = os.cpu_count() or 1
+        return [range(n, min(n + 2, count)) for n in range(0, count, 2)] if count <= 64 else []
+    if not hasattr(os, "sched_setaffinity"):
+        return []
+    cores = {}
+    for cpu in sorted(os.sched_getaffinity(0)):
+        try:
+            core = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list").read_text()
+        except OSError:
+            core = cpu
+        cores.setdefault(core, []).append(cpu)
+    return list(cores.values())
 
 
-def worker_cap(cpus=None, mem_gib=None, env=None):
-    """The one local Vitest worker cap: PE_LOCAL_MAX_WORKERS wins (0 = uncapped), else
-    half the CPUs bounded by one worker per 4 GiB, never under 2 (2026-12-03: 23 workers pinned a desk CPU)."""
-    raw = (os.environ if env is None else env).get("PE_LOCAL_MAX_WORKERS", "").strip()
-    if raw.isdigit():
-        return int(raw)
-    cpus = host_cpus() if cpus is None else cpus
-    mem_gib = host_mem_gib() if mem_gib is None else mem_gib
-    if not cpus or not mem_gib:
-        return DEFAULT_WORKERS
-    return max(2, min(cpus // 2, int(mem_gib // 4)))
+def build_cpus(cores=None):
+    """The last quarter of the cores; empty, meaning no limit, on a machine with fewer than four."""
+    cores = core_threads() if cores is None else cores
+    return [cpu for core in cores[len(cores) - len(cores) // 4:] for cpu in core]
 
 
-def cap_local_workers(command, env):
-    """Export the worker cap every Vite config reads, and pass it to a direct Vitest call."""
-    env = dict(env)
-    cap = worker_cap(env=env)
-    env["PE_LOCAL_MAX_WORKERS"] = str(cap)
-    if cap <= 0:
-        return list(command), env
-    cmd = list(command)
-    if any(arg.startswith(("--maxWorkers", "--max-workers", "--poolOptions")) for arg in cmd):
-        return cmd, env
-    head_name = Path(cmd[0]).name.lower() if cmd else ""
-    is_vitest = "vitest" in head_name or (head_name in ("vp", "vp.exe") and len(cmd) > 1 and cmd[1] == "test")
-    if is_vitest:
-        cmd.append(f"--maxWorkers={cap}")
-    return cmd, env
+def pin(pid, cpus):
+    if os.name == "nt":
+        handle = checked(open_process(0x1200, False, pid))
+        try:
+            checked(set_affinity(handle, sum(1 << cpu for cpu in cpus)))
+        finally:
+            close(handle)
+        return
+    # FOOTGUN: Linux affinity is per thread, so a running Node process needs every one of its threads set.
+    for thread in os.listdir(f"/proc/{pid}/task"):
+        try:
+            os.sched_setaffinity(int(thread), cpus)
+        except ProcessLookupError:
+            pass
+
+
+def alive(pid):
+    if os.name == "nt":
+        return identity(pid) is not None
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def lane_home(home=None):
+    chosen = home or os.environ.get("PE_MACHINE_RESERVATION_HOME")
+    if chosen:
+        return Path(chosen).resolve()
+    if os.name == "nt":
+        return Path(os.environ["LOCALAPPDATA"]) / "Positive Energy/Pe.Tools/machine-reservations-v1"
+    return Path.home() / ".local/state/pe-tools"
+
+
+class Queue:
+    """What a waiting command tells its reader: at the start, when the holder changes, and every few minutes."""
+
+    def __init__(self, home, lane):
+        self.file, self.lane = home / f"{lane}.json", lane
+        self.started, self.said, self.last = time.monotonic(), None, 0
+
+    def holder(self):
+        try:
+            h = json.loads(self.file.read_text(encoding="utf-8"))
+            if alive(h["pid"]):
+                return (f"held by: {h['command']}\n  in {h['checkout']}, thread {h['thread'] or 'none'}, pid {h['pid']}, "
+                        f"since {time.strftime('%H:%M:%S', time.localtime(h['since']))}")
+        except (OSError, ValueError, KeyError):
+            pass
+        return "held by a command that has not recorded its name: it runs from an older checkout or has only just started"
+
+    def say(self, why=None):
+        why = why or self.holder()
+        now = time.monotonic()
+        if why == self.said and now - self.last < REMIND_S:
+            return
+        self.said, self.last = why, now
+        print(f"Waiting {now - self.started:.0f}s for this machine's {self.lane} lane, which runs one command at a time "
+              f"across all checkouts.\n  {why}\n  Nothing has started yet. It starts by itself when its turn comes; "
+              "stopping it only gives up its place.", file=sys.stderr, flush=True)
+
+    def admitted(self, pid, command):
+        if self.said:
+            print(f"Got the {self.lane} lane after {time.monotonic() - self.started:.0f}s.", file=sys.stderr, flush=True)
+        partial = self.file.with_suffix(f".{os.getpid()}")
+        partial.write_text(json.dumps({"pid": pid, "checkout": str(CHECKOUT), "thread": os.environ.get("T3CODE_THREAD_ID", ""),
+                                       "command": " ".join(command)[:300], "since": time.time()}), encoding="utf-8")
+        os.replace(partial, self.file)
+
+
+def flock_lane(home, lane, deadline, queue):
+    import fcntl
+    home.mkdir(parents=True, exist_ok=True)
+    handle = open(home / f"{lane}.lock", "a")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return handle
+    except BlockingIOError:
+        pass
+    # A blocking flock keeps the kernel's queue order; polling would let a newcomer in first.
+    waiter = threading.Thread(target=fcntl.flock, args=(handle, fcntl.LOCK_EX), daemon=True)
+    waiter.start()
+    while waiter.is_alive():
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"queue deadline expired; no process launched; {queue.holder()}")
+        queue.say()
+        waiter.join(min(1, max(0, deadline - time.monotonic())))
+    return handle
+
+
+def new_row(kind, deadline):
+    row = {"id": uuid.uuid4().hex, "pid": os.getpid(), "created": identity(os.getpid()),
+           "checkout": str(Path.cwd().resolve()), "thread": os.environ.get("T3CODE_THREAD_ID", ""),
+           # An older checkout refuses the whole table over a kind it does not know.
+           "kind": "codegen" if kind == "build" else kind,
+           "budget": int(BUDGETS[kind] * GIB), "running": False, "deadline": deadline}
+    row["job"] = "Local\\Pe.Tools.reservation." + row["id"]
+    return row
+
+
+def windows_lane(home, row, deadline, queue):
+    while True:
+        with state(home, max(min(deadline, time.monotonic() + 60), time.monotonic() + 0.1)) as rows:
+            sweep(rows)
+            if not any(r["id"] == row["id"] for r in rows):
+                rows.append(row)
+            busy = {LANES[r["kind"]] for r in rows if r["running"]}
+            first = next((r for r in rows if not r["running"] and LANES[r["kind"]] not in busy), None)
+            free, commit = capacity()
+            if first and first["id"] == row["id"] and fits(free, commit, rows, row["budget"]):
+                next(r for r in rows if r["id"] == row["id"])["running"] = True
+                row["running"] = True
+                return
+        if time.monotonic() >= deadline:
+            raise TimeoutError("queue deadline expired; no process launched")
+        queue.say(None if LANES[row["kind"]] in busy else f"the lane is free, memory is not: {free / GIB:.1f} GiB available")
+        time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+
+
+def acquire(kind, home, deadline, pid, command, row=None):
+    """Wait for the kind's lane and memory, then record the holder and limit `pid` if it builds."""
+    lane = LANES[kind]
+    queue = Queue(home, lane)
+    if os.name == "nt":
+        row = row or new_row(kind, deadline)
+        windows_lane(home, row, deadline, queue)
+    else:
+        _held.append(flock_lane(home, lane, deadline, queue))
+        floor = HEADROOM + BUDGETS[kind] * GIB
+        while (free := capacity()[0]) < floor:
+            why = f"free memory {free / GIB:.1f} GiB under the {kind} floor {floor / GIB:.1f} GiB"
+            if time.monotonic() >= deadline:
+                raise TimeoutError(why)
+            queue.say(why)
+            time.sleep(min(0.25, max(0, deadline - time.monotonic())))
+    queue.admitted(pid, command)
+    lane_env = {"PE_MACHINE_LANE": lane, "PE_MACHINE_RESERVATION_HOME": str(home),
+                # .NET's shared compiler and build nodes outlive a build and keep their first starter's CPUs.
+                "UseSharedCompilation": "false", "MSBUILDDISABLENODEREUSE": "1"}
+    if lane == "build" and (cpus := build_cpus()):
+        # `gate` plans its stages for the whole machine and shares these CPUs. Planned for these CPUs, its lint and
+        # its guards would each run alone.
+        lane_env["PE_STAGE_CPUS"] = os.environ.get("PE_STAGE_CPUS") or str(sum(map(len, core_threads())))
+        pin(pid, cpus)
+    os.environ.update(lane_env)
+    return lane_env
+
+
+def unqueued():
+    """Inside a lane already, or on a CI runner that belongs to one job."""
+    return bool(os.environ.get("PE_MACHINE_LANE") or os.environ.get("GITHUB_ACTIONS"))
+
+
+def take_lane(kind, command):
+    """Hold the lane in this process until it exits. Children inherit it."""
+    if not unqueued():
+        acquire(kind, lane_home(), time.monotonic() + UNLIMITED, os.getpid(), command)
+
+
+def hold(kind, pid, command):
+    """Hold the lane for a running process: its environment on stdout once it has it, then until stdin closes."""
+    threading.Thread(target=lambda: (sys.stdin.buffer.read(), os._exit(0)), daemon=True).start()
+    print(json.dumps(acquire(kind, lane_home(), time.monotonic() + UNLIMITED, pid, command)), flush=True)
+    threading.Event().wait()
 
 
 def run(argv):
     parser = argparse.ArgumentParser(description=__doc__, epilog="admit-only: " + ", ".join(ADMIT_ONLY)
                                      + "; pe-revit session owns SDK lifetimes, outside this kill-on-close job")
     parser.add_argument("kind", choices=["light", *BUDGETS, *ADMIT_ONLY])
-    parser.add_argument("--wait", type=float, default=60, help="queue deadline in seconds, 0..600")
+    parser.add_argument("--wait", type=float, default=UNLIMITED, help="give up after this many seconds in the queue; default: wait")
     parser.add_argument("--owns-suite", action="store_true")
     parser.add_argument("--home", type=Path)
     parser.add_argument("--receipt", type=Path)
@@ -336,8 +493,8 @@ def run(argv):
         print(f"REFUSE {options.kind}: admit-only; pe-revit session owns SDK lifetimes, outside this kill-on-close job", file=sys.stderr)
         return 4
     command = argv[split + 1:]
-    if not command or not 0 <= options.wait <= 600:
-        parser.error("needs -- command and a wait between 0 and 600 seconds")
+    if not command or not 0 <= options.wait <= UNLIMITED:
+        parser.error("needs -- command and a wait of 0 seconds or more")
     if options.kind == "suite" and not options.owns_suite and os.environ.get("T3CODE_THREAD_ID", "").startswith("thread:delegated-task:"):
         print("REFUSE suite: a delegated child runs a full suite only when its brief names it the owner, and then passes --owns-suite", file=sys.stderr)
         return 4
@@ -354,10 +511,9 @@ def run(argv):
     if executable.lower().endswith((".cmd", ".bat")):
         raise ValueError("batch forwarding is unsupported; invoke an executable or node <pnpm.cjs> directly")
     if options.kind == "light":
-        capped, capped_env = cap_local_workers(command, os.environ)
-        return subprocess.call(capped, env=capped_env)
+        return subprocess.call(command, env={"PE_LOCAL_MAX_WORKERS": LIGHT_WORKERS, **os.environ})
     if os.name != "nt":
-        return run_posix(options, command)
+        return subprocess.call(command) if unqueued() else run_posix(options, command)
     inherited = os.environ.get("PE_MACHINE_RESERVATION_JOB")
     if inherited:
         inherited_home = os.environ.get("PE_MACHINE_RESERVATION_HOME")
@@ -368,7 +524,7 @@ def run(argv):
             raise ValueError("nested commands cannot change the coordinator namespace")
         with state(home, time.monotonic() + options.wait) as rows:
             row = next((r for r in rows if r["job"] == inherited and r["running"]), None)
-            if row is None or row["kind"] != options.kind or identity(row["pid"]) != row["created"]:
+            if row is None or identity(row["pid"]) != row["created"]:
                 raise ValueError("inherited reservation has no matching running owner")
             handle = checked(open_job(4, False, inherited))
             owner = None
@@ -386,15 +542,13 @@ def run(argv):
                     close(owner)
                 close(handle)
         # Reuse exactly the verified outer envelope, never another waiting reservation.
-        capped, capped_env = cap_local_workers(command, os.environ)
-        return subprocess.call(capped, env=capped_env)
-    options.home = (options.home or Path(os.environ["LOCALAPPDATA"]) / "Positive Energy/Pe.Tools/machine-reservations-v1").resolve()
+        return subprocess.call(command)
+    if unqueued():
+        return subprocess.call(command)
+    options.home = lane_home(options.home)
     started = time.monotonic()
     deadline = started + options.wait
-    row = {"id": uuid.uuid4().hex, "pid": os.getpid(), "created": identity(os.getpid()),
-           "checkout": str(Path.cwd().resolve()), "thread": os.environ.get("T3CODE_THREAD_ID", ""),
-           "kind": options.kind, "budget": int(BUDGETS[options.kind] * GIB), "running": False, "deadline": deadline}
-    row["job"] = "Local\\Pe.Tools.reservation." + row["id"]
+    row = new_row(options.kind, deadline)
     # This self-containing job closes the spawn/crash gap without suspended or orphan processes.
     job = own_job(row["job"])
     setup_done = time.monotonic()
@@ -405,32 +559,13 @@ def run(argv):
     survivors = []
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(130))
     try:
-        while True:
-            with state(options.home, max(deadline, time.monotonic() + 0.1)) as rows:
-                sweep(rows)
-                if not any(r["id"] == row["id"] for r in rows):
-                    rows.append(row)
-                suite_busy = any(r["running"] and r["kind"] == "suite" for r in rows)
-                # A second suite waits without blocking ready drivers or codegen.
-                first = next((r for r in rows if not r["running"] and not (r["kind"] == "suite" and suite_busy)), None)
-                free, commit = capacity()
-                within_wait = options.wait == 0 or time.monotonic() < deadline
-                if within_wait and first and first["id"] == row["id"] and fits(free, commit, rows, row["budget"]):
-                    next(r for r in rows if r["id"] == row["id"])["running"] = True
-                    row["running"] = True
-                    admitted = time.monotonic()
-            if admitted is not None:
-                break
-            if time.monotonic() >= deadline:
-                print("HOLD: queue deadline expired; no process launched", file=sys.stderr)
-                return 3
-            time.sleep(min(0.1, max(0, deadline - time.monotonic())))
-        capped, capped_env = cap_local_workers(
-            command,
-            {**os.environ, "PE_MACHINE_RESERVATION_JOB": row["job"],
-             "PE_MACHINE_RESERVATION_HOME": str(options.home)},
-        )
-        child = subprocess.Popen(capped, env=capped_env)
+        try:
+            acquire(options.kind, options.home, deadline, os.getpid(), command, row)
+        except TimeoutError as error:
+            print(f"HOLD: {error}", file=sys.stderr)
+            return 3
+        admitted = time.monotonic()
+        child = subprocess.Popen(command, env={**os.environ, "PE_MACHINE_RESERVATION_JOB": row["job"]})
         while True:
             if child.poll() is not None:
                 command_finished = True
@@ -470,53 +605,24 @@ def run(argv):
                 "peak_private_bytes": peak_commit}), encoding="utf-8")
 
 
-@contextmanager
-def suite_lock(path, deadline):
-    """One host-wide suite at a time on POSIX; the OS drops the lock when its holder dies."""
-    import fcntl
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a") as handle:
-        while True:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(f"another suite holds {path}; no process launched") from None
-                time.sleep(0.25)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
-
-
 def run_posix(options, command):
-    """POSIX heavy-command runner: serializes suites, checks the kind's memory floor, caps workers, cleans the process group."""
-    deadline = time.monotonic() + options.wait
-    floor = HEADROOM + BUDGETS[options.kind] * GIB
-    lock = suite_lock(options.home / "suite.lock" if options.home else SUITE_LOCK, deadline) if options.kind == "suite" else nullcontext()
-    with lock:
-        while True:
-            free, _ = capacity()
-            if free >= floor:
-                break
-            if time.monotonic() >= deadline:
-                print(f"HOLD: free memory {free / GIB:.1f} GiB under the {options.kind} floor {floor / GIB:.1f} GiB", file=sys.stderr)
-                return 3
-            time.sleep(min(0.25, max(0, deadline - time.monotonic())))
-        capped, capped_env = cap_local_workers(command, os.environ)
-        child = subprocess.Popen(capped, env=capped_env, start_new_session=True)
+    """Run one command in its lane and stop its process group when it exits or this process is stopped."""
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    acquire(options.kind, lane_home(options.home), time.monotonic() + options.wait, os.getpid(), command)
+    child = subprocess.Popen(command, start_new_session=True)
+    try:
+        return child.wait()
+    finally:
         try:
-            return child.wait()
-        finally:
-            try:
-                os.killpg(child.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
+            os.killpg(child.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
 
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:2] == ["hold"]:
+            sys.exit(hold(sys.argv[2], int(sys.argv[3]), sys.argv[4:]))
         sys.exit(run(sys.argv[1:]))
     except (OSError, ValueError, TimeoutError, sqlite3.Error) as error:
         print(f"HOLD: {error}", file=sys.stderr)

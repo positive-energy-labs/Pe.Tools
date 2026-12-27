@@ -1,9 +1,4 @@
-import {
-  type Author,
-  cellPatches,
-  type JsonValue,
-  type RouteStatePatch,
-} from "@pe/host-contracts/agent";
+import { type Author, type CellTarget, type JsonValue } from "@pe/host-contracts/agent";
 import type { z } from "zod";
 import type { Outcome } from "@pe/ui/write";
 import type { WorkDoor, WorkOutcome } from "./use-work";
@@ -21,10 +16,6 @@ export interface PlainCellHandle {
     history?: { label?: string },
   ): Promise<{ code: string; message: string } | null>;
   clear(history?: { label?: string }): Promise<{ code: string; message: string } | null>;
-  editOf(change: { readonly value: unknown } | "clear"): {
-    readonly patches: readonly RouteStatePatch[];
-    readonly label: string;
-  };
 }
 
 function readAt(doc: unknown, path: readonly string[]): Record<string, unknown> {
@@ -36,62 +27,45 @@ function readAt(doc: unknown, path: readonly string[]): Record<string, unknown> 
   return cursor && typeof cursor === "object" ? (cursor as Record<string, unknown>) : {};
 }
 
+export const workCell = (
+  product: string,
+  path: readonly [string, ...string[]],
+): Extract<CellTarget, { at: "cell" }> =>
+  path.length === 1
+    ? { at: "cell", product, cell: path[0] }
+    : { at: "cell", product, cell: path.slice(0, -1).join("."), subject: path.at(-1)! };
+
 export function workCellAt(
   work: WorkDoor,
   path: readonly [string, ...string[]],
   options: {
     readonly readOnly?: string | null;
     readonly onOutcome?: (outcome: WorkOutcome) => void;
-    readonly draft?: boolean;
   } = {},
 ): PlainCellHandle {
-  const held = readAt(work.doc, path);
-  const isDraft = options.draft !== false;
   const refusal =
     options.readOnly ?? (work.error ? work.error : work.doc === undefined ? "Reading Work…" : null);
-  const parentPath = path.slice(0, -1);
   const leafKey = path[path.length - 1]!;
-
   const send = async (
-    patches: readonly RouteStatePatch[],
-    label?: string,
+    write: { readonly value: JsonValue } | { readonly clear: true },
+    label: string,
   ): Promise<{ code: string; message: string } | null> => {
-    if (refusal) return { code: "refused", message: refusal };
-    const outcome = await work.apply(patches, label ? { label } : {});
+    if (refusal || !work.key) return { code: "refused", message: refusal ?? "No Work is open" };
+    const outcome = await work.edit([{ target: workCell(work.key.route, path), ...write }], label);
     options.onOutcome?.(outcome);
     return outcome.ok
       ? null
-      : { code: outcome.stale ? "stale_revision" : "refused", message: outcome.error };
-  };
-
-  const editOf: PlainCellHandle["editOf"] = (change) =>
-    change === "clear"
-      ? {
-          patches: isDraft
-            ? cellPatches(parentPath, leafKey, held as never, { kind: "clear" })
-            : [{ path: [...path], value: null }],
-          label: `Clear ${leafKey}`,
-        }
       : {
-          patches: isDraft
-            ? cellPatches(parentPath, leafKey, held as never, {
-                kind: "set",
-                rung: { value: change.value as JsonValue },
-              })
-            : [{ path: [...path], value: change.value as JsonValue }],
-          label: `Edit ${leafKey}`,
+          code: outcome.stale ? "stale_revision" : "refused",
+          message: outcome.cells?.[0]?.reason ?? outcome.error,
         };
-  const sendEdit = (change: Parameters<typeof editOf>[0], label?: string) => {
-    const planned = editOf(change);
-    return send(planned.patches, label ?? planned.label);
   };
-
   return {
-    value: held as PlainCellHandle["value"],
+    value: readAt(work.doc, path) as PlainCellHandle["value"],
     refusal,
-    stage: (value, history) => sendEdit({ value }, history?.label),
-    clear: (history) => sendEdit("clear", history?.label),
-    editOf,
+    stage: (value, history) =>
+      send({ value: value as JsonValue }, history?.label ?? `Edit ${leafKey}`),
+    clear: (history) => send({ clear: true }, history?.label ?? `Clear ${leafKey}`),
   };
 }
 

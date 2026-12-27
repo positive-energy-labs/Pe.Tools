@@ -13,7 +13,7 @@ import {
 import { workAuthor, type Writer } from "@pe/host-core/identity";
 import { z } from "zod";
 
-import { settingOwners } from "@pe/product-catalog/contracts";
+import { settingOwnerNames } from "@pe/product-catalog/contracts";
 
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { FINDINGS_OWNER } from "@pe/host-contracts/agent/slots";
@@ -36,7 +36,11 @@ export interface TimelineSource {
 }
 const timelineMembers = (works: readonly WorkKey[]): WorkKey[] => {
   const bound = works.find((key) => key.binding === "document");
-  const members = works.filter((key) => key.route !== FINDINGS_OWNER);
+  const members = [
+    ...new Map(
+      works.flatMap((key) => (key.route === FINDINGS_OWNER ? [] : [[workKey(key), key] as const])),
+    ).values(),
+  ];
   return bound ? [...members, siblingWork(bound, FINDINGS_OWNER)] : members;
 };
 const timelineInput = workTimelineArgsSchema.extend({ by: z.string().nullable() });
@@ -82,7 +86,7 @@ const workTimelineDeps = (members: readonly WorkKey[], document?: WorkKey) => {
     ...(document?.binding === "document"
       ? [feedDep.document(document.target), feedDep.receipts(document.target)]
       : []),
-    ...Object.keys(settingOwners).flatMap((owner) =>
+    ...settingOwnerNames().flatMap((owner) =>
       (["user", "firm", "project"] as const).map((tier) => feedDep.settings(tier, owner)),
     ),
   ];

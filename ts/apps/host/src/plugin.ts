@@ -21,8 +21,10 @@ import {
   apertureGatewayOrigin,
   bindT3ProviderInstances,
   refreshApertureOnStart,
+  type T3McpServers,
   type T3ProviderInstances,
 } from "./aperture-gateway.ts";
+import { bindT3Sharing, type T3Sharing } from "./share-service.ts";
 import { makePeAppLayer, resolveWebRoot, RevitBridgeSocket } from "./app.ts";
 import { ActivityHistory } from "./activity.ts";
 import { createBrowserRelay } from "./browser-relay.ts";
@@ -48,6 +50,7 @@ import {
   isLocalConnection,
   type T3McpSession,
   type T3PluginAuthResult,
+  type T3PluginMcpClientAuthResult,
   type T3RunLifecycleEvent,
 } from "./local/plugin-types.ts";
 import { normalizePePath, signInNext } from "./pe-path.ts";
@@ -120,6 +123,8 @@ export const peaDroppedT3Tools = [
   "t3_theme_read",
   "t3_theme_set",
   "t3_feedback",
+  "html_preview",
+  "html_render",
 ] as const;
 
 export interface T3PluginHost {
@@ -128,6 +133,7 @@ export interface T3PluginHost {
     handler: (req: IncomingMessage, socket: Duplex, head: Buffer) => boolean,
   ) => void;
   authenticateRequest: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
+  authenticateMcpClient?: (req: IncomingMessage) => Promise<T3PluginMcpClientAuthResult>;
   registerAgent: (agent: {
     readonly instructions: string;
     readonly claudeAutoCompactThreshold: number;
@@ -143,6 +149,8 @@ export interface T3PluginHost {
   requestShutdown: () => void;
   providerInstances: T3ProviderInstances;
   threads: { read: (span: { fromMs: number; toMs: number }) => Promise<unknown> };
+  readonly mcpServers?: T3McpServers;
+  readonly sharing?: T3Sharing;
 }
 
 const requiredHostMethods = [
@@ -200,6 +208,8 @@ const PE_HTTP_EXACT_PATHS = new Set([
   "/manifest.webmanifest",
   "/favicon.ico",
   "/robots.txt",
+  "/connect-agent",
+  "/.well-known/oauth-protected-resource/pe/mcp",
 ]);
 
 const PE_HTTP_PREFIXES = [
@@ -386,6 +396,11 @@ export default async function registerPePlugin(
           principalVerifier: {
             port: () => activePort(),
             authenticateRequest: (req) => host.authenticateRequest(req),
+            ...(host.authenticateMcpClient
+              ? {
+                  authenticateMcpClient: (req: IncomingMessage) => host.authenticateMcpClient!(req),
+                }
+              : {}),
             resolveMcpSession: (bearer) => host.resolveMcpSession(bearer),
             onRunLifecycle: host.onRunLifecycle,
           },
@@ -572,6 +587,15 @@ export default async function registerPePlugin(
       browserRelay.handleHttp(req, res, port);
       return true;
     }
+    if (pathname === "/connect-agent" && (req.method === "GET" || req.method === "HEAD")) {
+      const search = new URL(req.url!, "http://pe.invalid").search;
+      res.writeHead(302, {
+        location: `/_t3/connect-agent${search}`,
+        "cache-control": "no-store",
+      });
+      res.end();
+      return true;
+    }
     if (pathname === PE_SIGN_IN_PATH) {
       signInDoor(host, req, res, activePort(req)).catch(() => {
         if (!res.headersSent) res.writeHead(500, { "cache-control": "no-store" });
@@ -603,7 +627,8 @@ export default async function registerPePlugin(
     return true;
   });
 
-  const unbindAperture = bindT3ProviderInstances(host.providerInstances);
+  const unbindAperture = bindT3ProviderInstances(host.providerInstances, host.mcpServers);
+  const unbindSharing = bindT3Sharing(host.sharing);
   host.onListening(({ port }) => {
     boundPort = port;
     activePort = () => port;
@@ -669,6 +694,7 @@ export default async function registerPePlugin(
   host.onShutdown(async () => {
     stopJobs();
     unbindAperture();
+    unbindSharing();
     await browserRelay.closeAll().catch(() => undefined);
     await shutdownPlugin({ awaitClaim: true });
   });

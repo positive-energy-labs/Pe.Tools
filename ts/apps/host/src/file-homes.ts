@@ -1,6 +1,16 @@
 import { readdirSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { FileAddress, FileHome } from "@pe/host-contracts/agent";
+import {
+  decisionSetIdSchema,
+  type DecisionSetId,
+  type FileAddress,
+  type FileHome,
+} from "@pe/host-contracts/agent";
+import type { StateDirectory } from "@pe/host-contracts/storage-types";
+import { z } from "zod";
+import { nameMatch, storeFolders } from "./local/content-store.ts";
+import { readKvJson, updateKvJson } from "./pe-db-kv.ts";
 import { desktopProject } from "@pe/host-internal/home-files";
 import { projectHomeAcceptance } from "@pe/host-internal/target-homes";
 import { tierHome } from "@pe/host-internal/settings-files";
@@ -14,12 +24,54 @@ export type FileHomes = {
   readonly admit: (file: FileAddress) => Promise<string | null>;
 };
 
+const FOLDERS = ["project-folders", "opened", z.array(z.string())] as const;
+
+export const openedProjectFolders = (state: StateDirectory): OpenModels =>
+  (readKvJson(state, ...FOLDERS) ?? []).map((projectHome) => ({ projectHome }));
+
+export const keepProjectFolder = (state: StateDirectory, pointer: string, keep: boolean) =>
+  updateKvJson(state, ...FOLDERS, (held = []) => [
+    ...held.filter((folder) => folder !== pointer),
+    ...(keep ? [pointer] : []),
+  ]);
+
+export const projectFolders = (state: StateDirectory) =>
+  Promise.all(
+    (readKvJson(state, ...FOLDERS) ?? []).map(async (folder) => {
+      const accepted = projectHomeAcceptance(folder);
+      if (accepted.kind === "refused") return { folder, home: null, sets: null };
+      const { publicId, root } = desktopProject(accepted);
+      return {
+        folder,
+        home: `project:${publicId}`,
+        sets: await decisionSets(root).catch(() => null),
+      };
+    }),
+  );
+
+export async function decisionSets(root: string): Promise<DecisionSetId[]> {
+  const { folders } = await storeFolders(root, [".pe", "decisions"]);
+  const entries = await Promise.all(
+    folders.map((folder) => readdir(folder, { withFileTypes: true })),
+  );
+  const sets = entries.flat().flatMap((entry) => {
+    const named = entry.isDirectory() && /[0-9a-f]{32}(?= |$)/.exec(entry.name)?.[0];
+    return named && nameMatch(named).test(entry.name) ? [decisionSetIdSchema.parse(named)] : [];
+  });
+  return [...new Set(sets)].sort();
+}
+
 export function fileHomes(
   documents: () => OpenModels | Promise<OpenModels>,
   podsRoots?: PodsRoots,
+  folders: () => OpenModels = () => [],
 ): FileHomes {
   const resolve = async (home: FileHome) =>
-    resolveFileHome(home, await documents(), podsRoots ?? productPodsRoots(null));
+    resolveFileHome(
+      home,
+      [...(await documents()), ...folders()],
+      podsRoots ?? productPodsRoots(null),
+    );
   return {
     resolve,
     admit: async (file) => fileWorkRefusal(file, await resolve(file.home)),

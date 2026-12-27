@@ -34,7 +34,7 @@ public sealed class DuctSlotChainTests {
             var request = new DuctApplyRequest(null,
                 [new DuctFittingWrite(elbow.Id.Value(), DuctFittingMethod.PeServer, 0, null, null, null, [new DuctLossResult(0.1, 0.5)])],
                 [], [], [], [], [], new DuctLossStore {
-                    Roles = new() { [document.ProjectInformation.UniqueId] = new DuctRoleRecord("passive", DateTimeOffset.UnixEpoch) }
+                    Rules = new() { ["rule-n"] = new DuctRuleChoice("SR5-1") }
                 });
 
             using var homes = Pe.Shared.Product.HomeDoor.Enter("x", ["ductLosses"]);

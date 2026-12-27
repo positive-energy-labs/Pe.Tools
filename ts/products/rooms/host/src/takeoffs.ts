@@ -24,7 +24,10 @@ import { product, takeoffsWork } from "@pe/rooms-contract/product";
 import { applyStaged, buildRhvacInsert, rhvacRunnerOps } from "./rhvac-portable.ts";
 
 const { commands } = product;
-export type Deps = Pick<HostOffers, "captures" | "documentMark" | "rhvac">;
+export type Deps = Pick<
+  HostOffers,
+  "cache" | "captures" | "cited" | "documentMark" | "rhvac" | "readings" | "decisions"
+>;
 export const takeoffs = (deps: Pick<Deps, "captures">) =>
   deps.captures.kept.of("takeoff", product.captures.takeoff);
 
@@ -54,6 +57,30 @@ export const replacementEvidence = Effect.fn("Takeoffs.replacementEvidence")(fun
   return { regions: regions ?? null, registry: registry ? (systems ?? null) : null };
 });
 
+const currentElementId = Effect.fn("Takeoffs.currentElementId")(function* (
+  target: Extract<ExecutionTarget, { kind: "document" }>,
+  via: string,
+  view: string,
+) {
+  const { body } = yield* (yield* RevitRead).native("takeoffs.candidates", {
+    target,
+    request: { view },
+    via,
+  });
+  const ids = new Map(body.regions.map(({ uniqueId, elementId }) => [uniqueId, elementId]));
+  return (uniqueId: string, name: string) => {
+    const elementId = ids.get(uniqueId);
+    return elementId === undefined
+      ? Effect.fail(
+          productRefusal(
+            `${name} is no longer a region on this plan. Refresh and choose the regions again.`,
+            "takeoffs.region-missing",
+          ),
+        )
+      : Effect.succeed(elementId);
+  };
+});
+
 export const takeoffWrite = (
   key: "takeoffs.adopt" | "takeoffs.partition",
   preview: boolean,
@@ -75,21 +102,36 @@ export const takeoffWrite = (
       );
       const requests =
         key === "takeoffs.adopt"
-          ? (yield* productDecode(commands[key].authoredInput, ctx.authored)).views.map(
-              (view, index) => ({
-                ...view,
-                ...(index === 0 && {
-                  replacing: replacement.regions ?? undefined,
-                  replacingRegistry: replacement.registry ?? undefined,
-                }),
+          ? yield* Effect.forEach(
+              (yield* productDecode(commands[key].authoredInput, ctx.authored)).views,
+              Effect.fnUntraced(function* ({ view, items }, index) {
+                const idOf = yield* currentElementId(ctx.target, `${key}.preview`, view);
+                return {
+                  view,
+                  items: yield* Effect.forEach(items, (item) =>
+                    Effect.map(idOf(item.uniqueId, item.name), (elementId) => ({
+                      ...item,
+                      elementId,
+                    })),
+                  ),
+                  ...(index === 0 && {
+                    replacing: replacement.regions ?? undefined,
+                    replacingRegistry: replacement.registry ?? undefined,
+                  }),
+                };
               }),
             )
           : [
-              {
-                ...(yield* productDecode(commands[key].authoredInput, ctx.authored)),
-                runId: ctx.previewId,
-                replacing: replacement.regions ?? undefined,
-              },
+              yield* Effect.gen(function* () {
+                const zone = yield* productDecode(commands[key].authoredInput, ctx.authored);
+                const idOf = yield* currentElementId(ctx.target, `${key}.preview`, zone.view);
+                return {
+                  ...zone,
+                  zoneRegion: yield* idOf(zone.zoneUniqueId, zone.zoneName),
+                  runId: ctx.previewId,
+                  replacing: replacement.regions ?? undefined,
+                };
+              }),
             ];
       yield* Effect.forEach(requests, (request) =>
         productDecode(nativeRequestSchema(key), request, "native.input"),
@@ -187,7 +229,7 @@ export const takeoffSync = (preview: boolean, deps: Deps) =>
           `${replacing.reason}. Preview and apply rooms.draw, rooms.partition, or takeoffs.adopt to recover it.`,
         );
       const request: RhvacSyncRequest = yield* Effect.gen(function* () {
-        const before = yield* rhvacRunnerOps.open({ path: input.path }).pipe(
+        const before = yield* rhvacRunnerOps.open({ path: input.path }, deps).pipe(
           Effect.provideService(RhvacRunner, deps.rhvac),
           Effect.mapError((error) => productRefusal(error.message, "rhvac.open", error.status)),
         );

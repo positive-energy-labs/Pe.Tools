@@ -94,10 +94,19 @@ export function familiesAdmission(run: RunAdmission): RouteWriteAdmission {
     const work = scope;
     const parsed = familiesRouteState.schema.parse(doc);
     const { cells } = parsed;
-    const was = familiesRouteState.schema.parse(prior).scope;
+    const was = familiesRouteState.schema.parse(prior);
+    const choice = parsed.writeIntent?.["families.apply"]?.edit;
+    if (choice && !sameValue(choice, was.writeIntent?.["families.apply"]?.edit))
+      return refuse(
+        "not-in-work",
+        "families.apply reads its choice from the request, not from writeIntent",
+        "Nothing was written. To write now, send source or sources beside work. To leave the change for the person, stage it at patch.edit; a saved Pod file goes there by { pod, path, sha256 }.",
+      );
     const written = parsed.scope.edit;
     const scopes =
-      written?.value.familyNames.length && !sameValue(written, was.edit) ? [written.value] : [];
+      written?.value.familyNames.length && !sameValue(written, was.scope.edit)
+        ? [written.value]
+        : [];
     for (const written of scopes) {
       let known: Set<string>;
       try {

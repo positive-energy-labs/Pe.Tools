@@ -3,20 +3,26 @@ import {
   DUCTS_DETAIL_LIMIT,
   ductDetailLimitMessage,
   ductsPricingData,
+  ROOMS_CFM,
 } from "@pe/ducts-contract/duct-systems/ducts-read";
 import * as contracts from "@pe/ducts-contract/duct-systems/contract";
-import { ductsDesign, stagedDucts } from "@pe/ducts-contract/duct-systems/ducts";
+import { ductsDesign } from "@pe/ducts-contract/duct-systems/ducts";
 import { designCalcSlot } from "@pe/ducts-contract/duct-systems/slots";
 import { pricingValue, pricingWire } from "@pe/ducts-domain/duct-systems/pricing-value";
 import { systemList } from "@pe/ducts-domain/duct-systems/system-list";
 import { resolveCriteria } from "@pe/ducts-domain/calc/inputs";
 import { mergeSnapshots, portWalkSystems, SYSTEMS_PER_READ } from "@pe/ducts-domain/system-reads";
+import { elementLabeler } from "@pe/ducts-domain/element-label";
+import { nameTerminals, proposeRooms, supplyTerminals } from "@pe/ducts-domain/room-terminals";
 import { TABLE_IDS } from "@pe/ducts-domain/table-ids";
 import { rosterInputsFor, designLayers, ductsCoreReads, firmLayer, workLayer } from "../index.ts";
 import { stateCells } from "@pe/host-contracts/agent/slots";
 import { Refused, RevitRead } from "@pe/host-core";
+import { DUCTS_IDS_PER_READ } from "@pe/ducts-contract/reading";
+import { Readings } from "@pe/host-core/readings";
 import { readValue, defineRead } from "@pe/host-core/reads";
 import { Effect } from "effect";
+import { rebindNeighborIds, rulingReviews } from "./ruling-reviews.ts";
 import { acquireDuctWalk, snapshotProvenance } from "../walk-owner.ts";
 
 const rosterHandle = { ...contracts.roster, data: contracts.roster.data.and(snapshotProvenance) };
@@ -51,8 +57,7 @@ const network = defineRead(networkHandle, (args) =>
   Effect.gen(function* () {
     const roster = yield* readValue(rosterRead, { target: args.target });
     const layers = yield* readValue(designLayers, args.target);
-    const design = ductsDesign(layers.ducts, layers.fans);
-    const staged = stagedDucts(design, design);
+    const { design } = layers;
     const fan = args.fan;
     const port =
       fan &&
@@ -109,7 +114,6 @@ const network = defineRead(networkHandle, (args) =>
       const systemIds = wanted.slice(i, i + SYSTEMS_PER_READ);
       const response = yield* acquireDuctWalk(args.target, {
         slots: roster.slots,
-        labelParameter: staged.labelParameter ?? undefined,
         selector: { kind: "systems", systemIds },
       });
       if (!response.version) {
@@ -158,6 +162,38 @@ export const ductSystemsCoreReads = {
   ),
 
   network,
+  roomTerminals: defineRead(
+    contracts.roomTerminals,
+    Effect.fn("DuctSystems.roomTerminals")(function* ({ target }) {
+      const read = yield* (yield* Readings).consume(ROOMS_CFM, target);
+      if (!read.ok) return { reason: read.reason, rooms: [], unplaced: [] };
+      const roster = yield* readValue(rosterRead, { target });
+      const { rooms: held } = yield* readValue(designLayers, target);
+      const ids = supplyTerminals(roster, held).map(({ id }) => id);
+      const placed = [];
+      for (let i = 0; i < ids.length; i += DUCTS_IDS_PER_READ)
+        placed.push(
+          ...(yield* acquireDuctWalk(target, {
+            slots: roster.slots,
+            selector: { kind: "ids", ids: ids.slice(i, i + DUCTS_IDS_PER_READ) },
+          })).body.nodes,
+        );
+      const wanted = new Set(ids);
+      const proposed = proposeRooms(
+        read.rows,
+        held,
+        placed.filter(({ id }) => wanted.has(id)),
+        roster.levels,
+      );
+      return {
+        reason: null,
+        rooms: nameTerminals(proposed.rooms, roster),
+        unplaced: proposed.unplaced
+          .map(({ id }) => id)
+          .map(elementLabeler(roster, { unique: true })),
+      };
+    }),
+  ),
   pricing: defineRead(
     { ...contracts.pricing, data: ductsPricingData.extend({ network: network.output }) },
     Effect.fn("DuctSystems.pricing")(function* (args) {
@@ -193,7 +229,7 @@ export const ductSystemsCoreReads = {
         reuse: _reuse,
         ...snapshot
       } = net;
-      const design = ductsDesign(layers.ducts, layers.fans);
+      const { design } = layers;
       const calcs = yield* readValue(fanNetworkCalcs, {
         snapshot,
         tables: tables.body,
@@ -204,6 +240,21 @@ export const ductSystemsCoreReads = {
       });
       const result = pricingWire(pricingValue(snapshot, calcs, design, layers.settings));
       const priced = new Map(result.analysis.systems.map((row) => [row.key, row]));
+      let reviews = rulingReviews(net, layers.decisions);
+      const neighborIds = rebindNeighborIds(net, layers.decisions, reviews);
+      if (neighborIds.length) {
+        const nodes = [];
+        const segments = [];
+        for (let i = 0; i < neighborIds.length; i += DUCTS_IDS_PER_READ) {
+          const { body } = yield* acquireDuctWalk(args.target, {
+            slots: roster.slots,
+            selector: { kind: "ids", ids: neighborIds.slice(i, i + DUCTS_IDS_PER_READ) },
+          });
+          nodes.push(...body.nodes);
+          segments.push(...body.segments);
+        }
+        reviews = rulingReviews(net, layers.decisions, { nodes, segments });
+      }
       const payload = {
         ...result,
         analysis: {
@@ -211,7 +262,10 @@ export const ductSystemsCoreReads = {
           systems: roster.rows.map((row) => priced.get(row.key) ?? row),
         },
         fanRows: fans.rows,
-        design,
+        design: ductsDesign(layers.ducts, layers.fans),
+        decisions: layers.decisions,
+        rulingReviews: reviews,
+        roomTerminals: nameTerminals(layers.rooms, roster),
         network: net,
         ductSystemsWork: layers.ducts,
         fansWork: layers.fans,

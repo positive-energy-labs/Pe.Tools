@@ -9,6 +9,7 @@ export type Near = NonNullable<DuctSnapshot["issues"][number]["near"]>;
 export const OPPOSED_COS = 0.9;
 export const ALIGNED_LATERAL_IN = 0.5;
 export const ALIGNED_AXIAL_EPS_IN = 12e-6;
+export const MAX_RULED_JOIN_GAP_IN = 6;
 
 export type Peer = DuctSnapshot["nodes"][number]["connectors"][number]["peer"];
 export type PeerRef = NonNullable<Peer["target"]>;

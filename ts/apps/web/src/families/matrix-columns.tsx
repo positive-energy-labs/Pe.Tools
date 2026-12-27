@@ -24,7 +24,6 @@ type ProposeFamilyCell = (
 const YES_NO = ["Yes", "No"] as const;
 const NO_UNIT =
   "Revit did not report this measured parameter's display unit, so this cell cannot be edited.";
-const unitWord = (unit: MeasuredDisplayUnit) => unit.symbol || unit.label || null;
 const unitLock = (unit: MeasuredDisplayUnit | null | undefined): string | null =>
   unit && (!unit.typeId || unit.refusal) ? (unit.refusal ?? NO_UNIT) : null;
 
@@ -69,11 +68,6 @@ async function valueOf(
   if (measured) {
     if (typed === "") return "blank commits nothing — a cleared cell is not zero";
     if (unit?.refusal) return unit.refusal;
-    const bare = /^[+-]?(\d+\.?\d*|\.\d+)$/.test(typed);
-    if (bare && !/fractionalInches/i.test(unit?.typeId ?? "")) {
-      const word = unit ? unitWord(unit) : null;
-      return word ? { value: typed, unit: word, storageType } : NO_UNIT;
-    }
     const answer = await measured(typed);
     if (answer == null) return "The family reading changed; type it again";
     return "refusal" in answer ? answer.refusal : { ...answer, storageType };

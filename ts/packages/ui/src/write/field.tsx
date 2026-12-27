@@ -37,7 +37,7 @@ export interface CellProps {
   label: string;
   value: unknown;
   model?: unknown;
-  staged?: "human" | "pea" | "page" | "device";
+  staged?: "human" | "pea" | "device";
   unit?: string;
   placeholder?: string;
   locked?: string | null;

@@ -1,3 +1,4 @@
+import type { ElementAddress } from "../element-label.ts";
 import { elementSubject } from "../work-subject.ts";
 import {
   collectCriteria,
@@ -23,6 +24,8 @@ import type { Author } from "@pe/host-contracts/agent/author";
 import { DUCT_UNIT_KINDS, type DuctUnitKind } from "@pe/ducts-contract/vocabulary.neutral";
 import { catalogLinkKey, catalogLoss, type Catalogs } from "../catalog.ts";
 import type { SourcedValue } from "@pe/host-contracts/agent/work-value";
+import { endOf, pairKey, subjectKey, subjectsOf } from "@pe/ducts-contract/finding-key.neutral";
+import { connectorKey } from "../kernel/inferred-joins.ts";
 import { ENCOUNTER_KEY, type EncounterRuling } from "../encounter-ruling.ts";
 import { REVIT_FLOW_SLOT, slotFlowOf } from "../kernel/terminal-flow.ts";
 import { suggestKind, suggestRole } from "../roster.ts";
@@ -105,8 +108,6 @@ const STORE = "_PE_DuctLosses";
 
 type FlowReceipt = { cfm: number; parameter?: string | null };
 export interface StoreLayer {
-  verdicts?: Readonly<Record<string, { verdict: string }>>;
-  roles?: Readonly<Record<string, { role: string }>>;
   rules?: Readonly<Record<string, { table?: string | null }>>;
   terminals?: Readonly<Record<string, { inWg: number }>>;
   terminalFlows?: Readonly<Record<string, FlowReceipt>>;
@@ -140,7 +141,6 @@ const written = (
 const writtenFlow = (at: string, read: number | null, receipt: FlowReceipt | undefined) =>
   written(at, read, receipt && receipt.parameter === at ? receipt.cfm : undefined, "cfm");
 const WRITTEN = {
-  roles: null,
   componentDrops: null,
   flows: (n: Immutable<Node>, slots: Immutable<Slots>, store: Immutable<StoreLayer>) =>
     writtenFlow(
@@ -158,6 +158,31 @@ const WRITTEN = {
   equipmentFlows: (n: Immutable<Node>, slots: Immutable<Slots>, store: Immutable<StoreLayer>) =>
     writtenFlow(slots.fanFlow, factOf(n, "fanFlow"), store.equipmentFlows?.[n.uniqueId]),
 } satisfies Record<FanWriteCell, unknown>;
+export function modelValue(
+  snapshot: Immutable<Pick<CalcSnapshot, "nodes" | "slots"> & { store?: StoreLayer | null }>,
+  cell: string,
+  uniqueId: string,
+): unknown {
+  const node = snapshot.nodes.find((n) => n.uniqueId === uniqueId);
+  if (!node) return undefined;
+  const { slots, store } = snapshot;
+  const drop = (inWg: number | null) => (inWg === null ? null : { inWg });
+  switch (cell) {
+    case "flows":
+    case "equipmentFlows":
+      return WRITTEN[cell](node, slots, store ?? {}).live;
+    case "terminalDrops":
+      return drop(WRITTEN.terminalDrops(node, slots, store ?? {}).live);
+    case "componentDrops":
+      return drop(factOf(node, "pressureDrop"));
+    case "ratedEsp":
+      return drop(slots.ratedEsp ? factOf(node, "ratedStatic") : null);
+    case "roles":
+      return { role: suggestRole(node, suggestKind(node).kind) };
+    default:
+      return undefined;
+  }
+}
 type Drifting = {
   [K in FanWriteCell]: (typeof WRITTEN)[K] extends null ? never : K;
 }[FanWriteCell];
@@ -186,14 +211,34 @@ export function receiptDrift(
     : { drift: true, note: `Changed in Revit since Pe wrote ${wrote} ${unit}` };
 }
 
-export const JOIN_KEY = (pair: readonly [string, string]) => `join:${[...pair].sort().join("|")}`;
+type Keyed = ReadonlyMap<number, { readonly uniqueId: string }>;
+const keyedAt = (elements: Keyed, id: number, on: string) => {
+  const element = elements.get(id);
+  if (!element)
+    throw Error(`Element ${id} is not in this read, so nothing can be ruled on it (${on})`);
+  return element;
+};
+const endAt = (elements: Keyed, end: string, on = end) => {
+  const [id, connector] = end.split(":").map(Number);
+  return endOf(keyedAt(elements, id!, on), connector);
+};
+const pairAt = (kind: string, elements: Keyed, [a, b]: readonly [string, string]) => {
+  const on = `${kind} ${a} to ${b}`;
+  return pairKey(kind, endAt(elements, a, on), endAt(elements, b, on));
+};
+export const JOIN_KEY = (elements: Keyed, pair: readonly [string, string]) =>
+  pairAt("join", elements, pair);
 const COMPONENT_DROP = "component-drop:";
 const PROPOSED = "proposed:";
-export const PROPOSED_KEY = (pair: readonly [string, string], toward: number | "straight") =>
-  `${PROPOSED}${[...pair].sort().join("|")}>${toward}`;
+export const PROPOSED_KEY = (elements: Keyed, pair: readonly [string, string], toward: string) =>
+  `${pairAt("proposed", elements, pair)}>${toward === "straight" ? toward : endAt(elements, toward, `proposed ${pair.join(" to ")} toward ${toward}`)}`;
 export const FITTING_DROP_CELL = (key: string) => `${COMPONENT_DROP}${key}`;
-export const END_KEY = (end: { elementId: number; connector: number }) =>
-  `open-end:${end.elementId}:${end.connector}`;
+export const END_KEY = (elements: Keyed, end: { elementId: number; connector: number }) =>
+  subjectKey(
+    "open-end",
+    keyedAt(elements, end.elementId, `open-end ${end.elementId}:${end.connector}`),
+    end.connector,
+  );
 
 function familyPlaceholders(snapshot: Pick<CalcSnapshot, "nodes">) {
   const values = new Map<string, (number | null)[]>();
@@ -243,11 +288,9 @@ export function resolveCriteria(
   });
 }
 
-export function resolveInputs(layers: InputLayers): DuctsInputs {
-  const { snapshot, firm, catalogs } = layers;
-  const work = layers.work ?? {};
-  const run = layers.run ?? {};
-  const pick = <T>(
+const picker =
+  (versions: InputLayers["versions"]) =>
+  <T>(
     values: ValueLayers<T>,
     units: string | null = null,
     valid: (value: T) => boolean = (value) =>
@@ -257,12 +300,47 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
       Object.fromEntries(
         Object.entries(values).map(([source, cell]) => [
           source,
-          { ...cell, version: cell.version ?? layers.versions?.[source as ValueSource] },
+          { ...cell, version: cell.version ?? versions?.[source as ValueSource] },
         ]),
       ),
       units,
       valid,
     );
+
+export function resolveFlow(
+  n: Immutable<Node>,
+  {
+    snapshot,
+    work,
+    run,
+    terminalFlow,
+    versions,
+  }: Pick<InputLayers, "work" | "run" | "terminalFlow" | "versions"> & {
+    snapshot: Immutable<Pick<CalcSnapshot, "slots"> & { store?: StoreLayer | null }>;
+  },
+): Resolved<number> {
+  const cell = n.kind === "terminal" ? "flows" : "equipmentFlows";
+  const slots = terminalFlow
+    ? { ...snapshot.slots, terminalFlow: terminalFlow.slot }
+    : snapshot.slots;
+  const { at, live } = WRITTEN[cell](n, slots, snapshot.store ?? {});
+  const ref = (cell === "flows" && terminalFlow?.ref) || at;
+  const key = elementSubject(n);
+  return picker(versions)(
+    {
+      run: staged(run?.[cell]?.[key]),
+      Work: staged(work?.[cell]?.[key]),
+      model: observed("model", `${n.id}/${ref}`, live),
+    },
+    "cfm",
+  );
+}
+
+export function resolveInputs(layers: InputLayers): DuctsInputs {
+  const { snapshot, firm, catalogs } = layers;
+  const work = layers.work ?? {};
+  const run = layers.run ?? {};
+  const pick = picker(layers.versions);
   const store: StoreLayer = layers.snapshot.store ?? {};
   const slots: Slots = layers.terminalFlow
     ? { ...snapshot.slots, terminalFlow: layers.terminalFlow.slot }
@@ -282,16 +360,7 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
     const id = String(n.id),
       key = elementSubject(n);
     if (n.kind === "terminal") {
-      const flow = WRITTEN.flows(n, slots, store);
-      const flowRef = layers.terminalFlow?.ref ?? flow.at;
-      const cfm = pick(
-        {
-          run: staged(run.flows?.[key]),
-          Work: staged(work.flows?.[key]),
-          model: observed("model", `${id}/${flowRef}`, flow.live),
-        },
-        "cfm",
-      );
+      const cfm = resolveFlow(n, layers);
       const dropCell = criteriaCellOf("terminalDropInWg")!;
       const tables = Object.fromEntries(
         Object.entries(work.catalogs ?? {}).flatMap(([k, c]) =>
@@ -342,11 +411,6 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
         {
           run: staged(run.roles?.[key]),
           Work: staged(work.roles?.[key]),
-          "model-store": observed(
-            "model-store",
-            `${id}/${STORE}`,
-            store.roles?.[n.uniqueId]?.role as "fan" | "passive",
-          ),
           default: observed("default", `${id}/name`, suggestRole(n, kind.value ?? suggestion.kind)),
         },
         null,
@@ -369,15 +433,7 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
         };
         continue;
       }
-      const flow = WRITTEN.equipmentFlows(n, slots, store);
-      const cfm = pick(
-        {
-          run: staged(run.equipmentFlows?.[key]),
-          Work: staged(work.equipmentFlows?.[key]),
-          model: observed("model", `${id}/${flow.at}`, flow.live),
-        },
-        "cfm",
-      );
+      const cfm = resolveFlow(n, layers);
       const esp = pick(
         {
           run: staged(run.ratedEsp?.[key]),
@@ -457,30 +513,33 @@ export function resolveInputs(layers: InputLayers): DuctsInputs {
     resolveValue({
       run: staged(run.assumptions?.[key], verdictOf),
       Work: staged(work.assumptions?.[key], verdictOf),
-      "model-store": observed("model-store", `${key}/${STORE}`, store.verdicts?.[key]?.verdict),
     }).value;
+  const idOf = new Map([...snapshot.nodes, ...snapshot.segments].map((e) => [e.uniqueId, e.id]));
+  const sessionEnd = ({ uniqueId, connector }: ReturnType<typeof subjectsOf>[number]) => {
+    const elementId = idOf.get(uniqueId);
+    return elementId === undefined ? [] : [{ elementId, connector }];
+  };
+  const handleOf = (end: { elementId: number; connector: number | null }) =>
+    end.connector == null ? String(end.elementId) : connectorKey(end.elementId, end.connector);
   const joins: DuctsInputs["rulings"]["joins"] = [];
   const ends: DuctsInputs["rulings"]["ends"] = [];
   const keys = new Set([
     ...Object.keys(run.assumptions ?? {}),
     ...Object.keys(work.assumptions ?? {}),
-    ...Object.keys(store.verdicts ?? {}),
   ]);
   for (const key of keys) {
     const verdict = verdictAt(key);
     if (!verdict) continue;
-    if (key.startsWith("join:")) {
-      const pair = key.slice(5).split("|");
-      if (pair.length === 2 && (verdict === "connect" || verdict === "ignore"))
+    const join = subjectsOf("join", key).flatMap(sessionEnd);
+    const [end] = subjectsOf("open-end", key).flatMap(sessionEnd);
+    if (join.length === 2) {
+      if (verdict === "connect" || verdict === "ignore")
         joins.push({
-          pair: [pair[0]!, pair[1]!],
+          pair: [handleOf(join[0]!), handleOf(join[1]!)],
           verdict: verdict === "connect" ? "accept" : "reject",
         });
-    } else if (key.startsWith("open-end:") && verdict === "capped") {
-      const [elementId, connector] = key.slice(9).split(":").map(Number);
-      if (Number.isInteger(elementId) && Number.isInteger(connector))
-        ends.push({ end: { elementId: elementId!, connector: connector! }, verdict: "capped" });
-    }
+    } else if (end?.connector != null && verdict === "capped")
+      ends.push({ end: { elementId: end.elementId, connector: end.connector }, verdict: "capped" });
   }
 
   const tables: DuctsInputs["tables"] = {};
@@ -551,13 +610,10 @@ export function encounterRulings(layers: Pick<InputLayers, "run" | "work">): Enc
   const verdict = (v: { verdict?: string }): EncounterRuling["verdict"] | null =>
     v.verdict === "connect" ? "accepted" : v.verdict === "ignore" ? "refused" : null;
   return Object.keys({ ...work, ...run }).flatMap((key): EncounterRuling[] => {
-    const [elementId, connector] = key.startsWith("encounter:")
-      ? key.slice(10).split(":").map(Number)
-      : [];
-    if (elementId == null || connector == null) return [];
-    const at = { elementId, connector };
-    if (!Number.isInteger(elementId) || !Number.isInteger(connector) || ENCOUNTER_KEY(at) !== key)
-      return [];
+    const [subject] = subjectsOf("encounter", key);
+    if (subject?.connector == null) return [];
+    const at = { uniqueId: subject.uniqueId, connector: subject.connector };
+    if (ENCOUNTER_KEY(at) !== key) return [];
     const r = resolveValue({
       run: staged(run?.[key], verdict),
       Work: staged(work?.[key], verdict),
@@ -575,9 +631,17 @@ const isRole = (v: string | undefined): v is "fan" | "passive" => v === "fan" ||
 export const terminalCfmOf = (inputs: DuctsInputs, elementId: number): number | null =>
   inputs.terminals[String(elementId)]?.cfm.value ?? null;
 
-export function scopeInputs(inputs: DuctsInputs, ids: ReadonlySet<number>): DuctsInputs {
+export function scopeInputs(
+  inputs: DuctsInputs,
+  ids: ReadonlySet<number>,
+  at: (id: number) => ElementAddress,
+): DuctsInputs {
   const within = <T>(record: Readonly<Record<string, T>>) =>
-    Object.fromEntries(Object.entries(record).filter(([id]) => ids.has(Number(id))));
+    Object.fromEntries(
+      Object.entries(record)
+        .filter(([id]) => ids.has(Number(id)))
+        .map(([id, row]) => [id, { ...at(Number(id)), ...row }]),
+    );
   const reaches = (end: string) => ids.has(Number(end.split(":")[0]));
   return {
     ...inputs,

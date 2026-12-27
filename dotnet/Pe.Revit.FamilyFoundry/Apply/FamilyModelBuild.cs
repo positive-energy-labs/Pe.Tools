@@ -1,3 +1,5 @@
+using Pe.Revit.Failures;
+using Pe.Revit.Tasks;
 using Pe.Shared.StorageRuntime.FamilyFoundry;
 using Autodesk.Revit.ApplicationServices;
 using System.Globalization;
@@ -80,11 +82,9 @@ public static class FamilyModelBuild {
                 var loaded = child.LoadFamily(target, new DefaultFamilyLoadOptions())
                              ?? throw new InvalidOperationException($"Revit did not load nested family '{name}'.");
                 if (loaded.Name != name) {
-                    using var rename = new Transaction(target, "Name nested dependency");
-                    rename.Start();
+                    using var rename = DocumentSandbox.BeginCommit(target, "Name nested dependency", DocumentTx.RejectErrors);
                     loaded.Name = name;
-                    if (rename.Commit() != TransactionStatus.Committed)
-                        throw new InvalidOperationException($"Nested family '{name}' could not be named.");
+                    _ = rename.CommitOrThrow();
                 }
                 var types = loaded.GetFamilySymbolIds().Select(id => target.GetElement(id).Name).ToHashSet(StringComparer.Ordinal);
                 foreach (var required in model.Nested.Values.Where(n => n.Family == name).Select(n => n.Type)

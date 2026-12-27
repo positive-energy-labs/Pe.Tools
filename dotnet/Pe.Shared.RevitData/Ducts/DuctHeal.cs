@@ -26,7 +26,7 @@ public enum DuctHealKind {
     [System.Runtime.Serialization.EnumMember(Value = "join")] Join
 }
 
-public sealed record DuctHealResult(bool PreviewOnly, IReadOnlyList<DuctHealGroupOutcome> Groups, DuctHealCounts Counts);
+public sealed record DuctHealResult(bool PreviewOnly, IReadOnlyList<DuctHealGroupOutcome> Groups, DuctHealCounts Counts, IReadOnlyList<string>? Warnings = null);
 
 [Description(
     "One group's run. Outcome: planned (preview), healed, refused (Reason says why: the group's transaction\n" +

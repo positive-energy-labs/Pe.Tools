@@ -27,7 +27,9 @@ public sealed class DocShadowTests {
         long[]? modified = null,
         long[]? deleted = null
     ) => new(Basis, Basis with { Revision = 2 }, DocumentChangeKind.Edit, null, "TransactionCommitted",
-        [], added ?? [], modified ?? [], deleted ?? [], true);
+        [], added ?? [], modified ?? [], deleted ?? [], Unknown(added), Unknown(modified), Unknown(deleted), true);
+
+    private static string?[] Unknown(long[]? ids) => new string?[ids?.Length ?? 0];
 
     [Test]
     public void Symbol_change_evicts_only_its_family() {
@@ -133,7 +135,7 @@ public sealed class FamiliesRelevanceClassifyTests {
         FamiliesRelevance.Classify(new DocumentInterval(true, [change]), Since, After, classify);
 
     private static DocumentChange Edit(params long[] modified) =>
-        new(Since, After, DocumentChangeKind.Edit, null, "TransactionCommitted", [], [], modified, [], true);
+        new(Since, After, DocumentChangeKind.Edit, null, "TransactionCommitted", [], [], modified, [], [], new string?[modified.Length], [], true);
 
     [Test]
     public void Geometry_only_edit_is_unaffected() =>

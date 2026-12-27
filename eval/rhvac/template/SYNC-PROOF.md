@@ -11,7 +11,8 @@ Fixture: `ManJ_Architect_Project_YYYYMMDD.r10` from the team drive, md5
 
 Artifacts here: [`sync-probe.json`](sync-probe.json) (the request),
 [`sync-probe.result.json`](sync-probe.result.json) (what the lane reported),
-[`sync-probe.extract.json`](sync-probe.extract.json) (an independent `extract-rhvac.ps1` read-back),
+[`sync-probe.extract.json`](sync-probe.extract.json) (an independent read-back by the extractor of that time, since replaced by
+`ts/apps/host/scripts/extract-rhvac.ts`),
 [`verify-sync-probe.ps1`](verify-sync-probe.ps1) (30 assertions over the end state).
 
 ## What was asked for

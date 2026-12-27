@@ -204,7 +204,7 @@ export const localOperations = {
     request: rhvacPathRequestSchema,
     response: rhvacExtractSchema,
     displayName: "Open RHVAC Project",
-    says: "Extract an Elite RHVAC .r10 Manual J project to JSON: building totals, systems, and rooms with identifiers. Runs the repo's 32-bit Jet lane; no Revit session needed.",
+    says: "Read an Elite RHVAC Manual J project as editable inputs: building totals, systems, and rooms with identifiers and surfaces. Needs Windows; no Revit session.",
     costTier: "Bounded",
     requestTypeName: "RhvacPathRequest",
     responseTypeName: "RhvacExtractData",

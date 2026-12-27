@@ -3,6 +3,7 @@ using Pe.Shared.Product;
 using System.Security.Cryptography;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
+using Pe.Revit.Failures;
 using Pe.Revit.Tasks;
 using Serilog;
 using System.Threading;
@@ -163,11 +164,13 @@ public static class Rooms
             : null);
     }
 
+    private static IEnumerable<ViewPlan> PlanViews(Document doc) =>
+        new FilteredElementCollector(doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>()
+            .Where(v => !v.IsTemplate && v.GenLevel != null);
+
     private static List<RoomsLevel> Levels(Document doc)
     {
-        var views = new FilteredElementCollector(doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>()
-            .Where(v => !v.IsTemplate && v.GenLevel != null).ToList();
-        var levels = views.GroupBy(v => v.GenLevel.Name)
+        var levels = PlanViews(doc).GroupBy(v => v.GenLevel.Name)
             .Select(g => new RoomsLevel(g.Key, g.First().GenLevel.ProjectElevation,
                 g.Select(v => new RoomsPlanView(v.UniqueId, v.Name, v.ViewType.ToString()))
                     .OrderBy(v => v.Name, StringComparer.Ordinal).ThenBy(v => v.Type, StringComparer.Ordinal)
@@ -176,45 +179,56 @@ public static class Rooms
         return levels;
     }
 
-    public static RoomsSnapshotData Snapshot(Document doc, string viewId) => Snapshot(doc, viewId, null);
+    public static RoomsSnapshotData Snapshot(Document doc, string? viewId = null) => Snapshot(doc, viewId, null);
 
-    internal static RoomsSnapshotData Snapshot(Document doc, string viewId, string? traceRoot)
+    internal static RoomsSnapshotData Snapshot(Document doc, string? viewId, string? traceRoot)
     {
-        var viewScope = LevelView(doc, viewId);
+        var plans = (viewId is null ? PlanViews(doc) : [LevelView(doc, viewId)]).ToDictionary(v => v.Id);
         var levels = Levels(doc);
         var read = RoomsRegionRecord.Read(doc);
         if (read.Value is not { } record)
             return new(levels, [], read.Refusal is { } reason ? [new(null, RoomsRegionRecord.Owner.Name, reason)] : []);
         var regions = new List<RoomsRegion>();
+        var unreadable = new List<TakeoffUnreadableBlob>();
         foreach (var fr in record.Regions.Keys.Select(id => doc.GetElement(id)).OfType<FilledRegion>()
-                     .Where(fr => fr.OwnerViewId == viewScope.Id).OrderBy(fr => fr.Id.Value()))
+                     .Where(fr => plans.ContainsKey(fr.OwnerViewId)).OrderBy(fr => fr.Id.Value()))
         {
-            var (role, fields, stored) = record[fr.UniqueId]!;
-            var provenance = record.ProjectOriginal(stored, traceRoot);
-            var loops = TakeoffAtlas.Boundaries(fr);
-            if (loops.Count == 0) continue;
-            var outer = loops.OrderByDescending(loop => Math.Abs(Kernel.Shoelace(loop))).First();
-            bool touched = Touched(provenance, loops);
-            regions.Add(new RoomsRegion(
-                fr.Id.Value(), fr.UniqueId, viewScope.UniqueId, viewScope.GenLevel.Name,
-                role switch
-                {
-                    TakeoffRecords.RoleZoningRegion => "zone",
-                    TakeoffRecords.RoleRoomRegion => "room",
-                    _ => "held",
-                },
-                RoomsRerun.ZoneOf(fr.UniqueId, provenance, zone => IsZone(doc, record, viewScope.Id, zone)),
-                provenance.Flags.Contains(FlagPerson) ? "person" : provenance.RunId == RunDrawn ? "inferred" : null,
-                fields.Name ?? "", fields.Type ?? "",
-                fields.CeilingFt, fields.People, fields.LightingW,
-                fields.EquipSensible, fields.EquipLatent, fields.VentilationCfm,
-                Sqft(fr, loops), outer, loops.Where(loop => !ReferenceEquals(loop, outer)).ToList(),
-                !touched && provenance.Partition is { } p ? [p.LabelX, p.LabelY] : Interior(loops),
-                provenance.RunId, provenance.OriginalUnavailable ? RoomsRunTraces.OriginalUnavailable : provenance.Partition?.Reason,
-                touched, role != TakeoffRecords.RoleZoningRegion && Locked(provenance, loops),
-                provenance.Flags.Contains(FlagStale), provenance.MergedFrom));
+            var plan = plans[fr.OwnerViewId];
+            try { if (Region(doc, record, fr, plan, traceRoot) is { } region) regions.Add(region); }
+            catch (Exception ex) when (viewId is null && ex is not OperationCanceledException)
+            {
+                unreadable.Add(new(fr.Id.Value(), "Boundary", $"Region {fr.Id.Value()} cannot be read: {ex.Message}", plan.UniqueId));
+            }
         }
-        return new RoomsSnapshotData(levels, regions);
+        return new RoomsSnapshotData(levels, regions, unreadable);
+    }
+
+    private static RoomsRegion? Region(Document doc, RoomsRegionRecord record, FilledRegion fr, ViewPlan plan, string? traceRoot)
+    {
+        var (role, fields, stored) = record[fr.UniqueId]!;
+        var provenance = record.ProjectOriginal(stored, traceRoot);
+        var loops = TakeoffAtlas.Boundaries(fr);
+        if (loops.Count == 0) return null;
+        var outer = loops.OrderByDescending(loop => Math.Abs(Kernel.Shoelace(loop))).First();
+        bool touched = Touched(provenance, loops);
+        return new RoomsRegion(
+            fr.Id.Value(), fr.UniqueId, plan.UniqueId, plan.GenLevel.Name,
+            role switch
+            {
+                TakeoffRecords.RoleZoningRegion => "zone",
+                TakeoffRecords.RoleRoomRegion => "room",
+                _ => "held",
+            },
+            RoomsRerun.ZoneOf(fr.UniqueId, provenance, zone => IsZone(doc, record, plan.Id, zone)),
+            provenance.Flags.Contains(FlagPerson) ? "person" : provenance.RunId == RunDrawn ? "inferred" : null,
+            fields.Name ?? "", fields.Type ?? "",
+            fields.CeilingFt, fields.People, fields.LightingW,
+            fields.EquipSensible, fields.EquipLatent, fields.VentilationCfm,
+            Sqft(fr, loops), outer, loops.Where(loop => !ReferenceEquals(loop, outer)).ToList(),
+            !touched && provenance.Partition is { } p ? [p.LabelX, p.LabelY] : Interior(loops),
+            provenance.RunId, provenance.OriginalUnavailable ? RoomsRunTraces.OriginalUnavailable : provenance.Partition?.Reason,
+            touched, role != TakeoffRecords.RoleZoningRegion && Locked(provenance, loops),
+            provenance.Flags.Contains(FlagStale), provenance.MergedFrom);
     }
 
     public static string Designate(IEnumerable<double[]> kneePieces, List<List<double[]>> loops, double sqft)
@@ -451,12 +465,13 @@ public static class Rooms
                 GeometryHash = RoomsRegionRecord.PendingHash, WallHash = RoomsRegionRecord.PendingHash,
                 Flags = row.Role == TakeoffRecords.RoleRoomRegion ? [.. row.Provenance.Flags, failureFlag] : row.Provenance.Flags,
             } });
-        using var transaction = record.BeforeMutation(() => DocumentSandbox.BeginCommit(doc, "Pe Partition Rooms"), pending);
+        var obsolete = orphans.Concat(solved.SelectMany(zone => zone.Plan.Delete)).Select(r => r.ElementId.ToElementId()).Distinct().ToList();
+        using var transaction = record.BeforeMutation(() => DocumentSandbox.BeginCommit(doc, "Pe Partition Rooms", DocumentTx.RejectErrors,
+            retype.Select(fr => fr.Id).Concat(obsolete).Append(doc.ProjectInformation.Id)), pending);
         double elevation = level.ProjectElevation;
         var frType = FindOrCreateRegionTypeByName(doc);
         foreach (var fr in retype.Distinct().Where(fr => fr.GetTypeId() != frType.Id))
             fr.ChangeTypeId(frType.Id);
-        var obsolete = orphans.Concat(solved.SelectMany(zone => zone.Plan.Delete)).Select(r => r.ElementId.ToElementId()).Distinct().ToList();
         if (obsolete.Count > 0) doc.Delete(obsolete);
 
         var created = new List<(FilledRegion Fr, RegionRow Row)>();
@@ -515,7 +530,7 @@ public static class Rooms
             orphans.Count + solved.Sum(s => s.Plan.Delete.Count), createdHeld, failures,
             holds.Count > 0 ? string.Join("; ", holds) : null, Math.Round(sw.Elapsed.TotalMilliseconds, 3));
         BeginPhase("Commit");
-        transaction.Complete();
+        _ = transaction.CommitOrThrow();
         traces.MarkCommitted();
         EndPhase();
         try { traces.Publish(); }
@@ -596,7 +611,7 @@ public static class Rooms
 
         return CommitWrite(request, () =>
         {
-            using var transaction = DocumentSandbox.BeginCommit(doc, "Pe Write Room Fields");
+            using var transaction = DocumentSandbox.BeginCommit(doc, "Pe Write Room Fields", DocumentTx.RejectErrors, [doc.ProjectInformation.Id]);
             var record = RoomsRegionRecord.Stage(doc, request.Replacing);
             foreach (var patch in request.Regions)
             {
@@ -604,7 +619,7 @@ public static class Rooms
                 record.Regions[fr.UniqueId] = Patch(row, patch);
             }
             record.Save(doc, replacing: request.Replacing);
-            transaction.Complete();
+            _ = transaction.CommitOrThrow();
         }, () => RoomsRegionRecord.Read(doc).OrThrow() ?? throw new InvalidOperationException("Committed Rooms record is missing"));
     }
 

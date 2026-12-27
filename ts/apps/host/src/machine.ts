@@ -1,22 +1,10 @@
 import * as Agent from "@pe/host-contracts/agent";
-import { machineSessionObservationSchema } from "@pe/host-contracts/decoders";
+import { machineSessionObservationSchema, sdkSchema } from "@pe/host-contracts/decoders";
 import { filesystemPath, windowsPath } from "@pe/host-contracts/node/windows-path";
 import { execHostFile } from "@pe/host-internal/host-child";
-import {
-  Cause,
-  Clock,
-  Context,
-  Deferred,
-  Effect,
-  Layer,
-  Queue,
-  Schedule,
-  Schema,
-  Stream,
-} from "effect";
+import { Cause, Clock, Context, Deferred, Effect, Layer, Queue, Schedule, Schema } from "effect";
 import { readdir } from "node:fs/promises";
 import { z } from "zod";
-import { cliFence } from "./sdk-document-identity.ts";
 import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
 
 import { DOCUMENT_IDENTITY_AUTHORITY, productIdentity } from "@pe/host-contracts/contracts";
@@ -24,16 +12,18 @@ import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import { readKvJson, writeKvJson } from "./pe-db-kv.ts";
 
 import {
+  decodeVerbEnvelope,
   docListArgv,
   doctorArgv,
+  sessionDialogsArgv,
   sessionListArgv,
   type DocHoldingsListResult,
   type DocListResult,
   type DoctorResult,
   type Envelope,
   type ProcessIdentity,
+  type SessionDialogsResult,
   type SessionObservation as SdkSessionObservation,
-  type SessionListResult,
 } from "@pe/host-contracts/pe-revit-contract";
 
 import type { RevitFleet } from "@pe/host-core";
@@ -73,7 +63,6 @@ export interface MachineSources {
     UpdateReader["Service"],
     "resumeHandoff" | "respond" | "refuseApply" | "resumeAutomatic" | "handoffPending"
   >;
-  readonly events: RevitFleet["Service"]["events"];
 }
 
 const LEG_DEADLINE_MS = 15_000;
@@ -531,7 +520,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     Queue.offerUnsafe(kick, undefined);
   };
   const start = Effect.fn("MachineOwner.start")(function* (capture: ShellPublication) {
-    yield* Effect.forkScoped(Stream.runForEach(sources.events, () => Effect.sync(notify)));
     const unupdate = sources.update.observe((update) => {
       latest = { ...latest, update };
       lastPublishShell?.(latest);
@@ -576,7 +564,49 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     return latest;
   }
 
-  return { start, roster: sources.attachments, current: readRetainedYears };
+  const withFreshHoldings = Effect.fn("Machine.withFreshHoldings")(function* (
+    key: Agent.DocumentKey,
+  ) {
+    const machine = readRetainedYears();
+    const session = machine.revit.sessions?.find((row) =>
+      row.documents?.some((document) => document.key === key),
+    );
+    const process = session && processOf(session.row);
+    if (!session || !process || session.row.execution?.allowed !== true) return machine;
+    const attemptedAtUtc = yield* nowIso;
+    const fresh = yield* deadline(
+      sources.holdings(process),
+      `holdings:${processKey(process)}`,
+    ).pipe(
+      Effect.map((value) => ({
+        holdings: value,
+        holdingsLeg: { observedAtUtc: attemptedAtUtc, attemptedAtUtc, error: null },
+      })),
+      Effect.catchCause((cause) =>
+        Effect.succeed({
+          holdings: null,
+          holdingsLeg: {
+            ...session.holdingsLeg,
+            attemptedAtUtc,
+            error: legError(Cause.squash(cause)),
+          },
+        }),
+      ),
+    );
+    const sessions = machine.revit.sessions!.map((row) =>
+      row === session ? { ...session, ...fresh } : row,
+    );
+    return { ...machine, revit: { ...machine.revit, sessions } };
+  });
+
+  return {
+    start,
+    notify,
+    scanSessions: sources.sessions,
+    roster: sources.attachments,
+    current: readRetainedYears,
+    withFreshHoldings,
+  };
 });
 
 export class MachineOwner extends Context.Service<
@@ -624,7 +654,10 @@ function processOf(row: SessionObservation): ProcessIdentity | null {
 }
 const processKey = (process: ProcessIdentity) => `${process.pid}:${process.processStartUtc}`;
 const bridgeAnswering = (row: SessionObservation) =>
-  (row.case === "controlled-active" && row.bridge.bridge === "ready" && !row.bridge.unresponsive) ||
+  (row.case === "controlled-active" &&
+    row.bridge.bridge === "ready" &&
+    !row.bridge.unresponsive &&
+    !row.dialogs) ||
   (row.case === "observed-active" && row.bridge.bridge === "answering");
 const matches = (
   attachment: AttachmentRead,
@@ -651,55 +684,6 @@ const sdk = Effect.fn("machine.sdk")(function* <A>(
 });
 
 const unreadable = (message: string) => new MachineReadFailed({ message });
-
-const stampSpellings = z.union([
-  z
-    .strictObject({ Saves: z.number(), IsModified: z.boolean() })
-    .transform(({ Saves, IsModified }) => ({ saves: Saves, isModified: IsModified })),
-  z.strictObject({ saves: z.number(), isModified: z.boolean() }),
-]);
-const cliStamp = z.unknown().transform((value) => stampSpellings.safeParse(value).data ?? null);
-const cliLineageEvent = z
-  .strictObject({
-    LineageId: z.string(),
-    Seq: z.number(),
-    IncarnationId: z.string(),
-    Kind: z.string(),
-    FromKey: z.string(),
-    ToKey: z.string(),
-    FromFence: cliFence,
-    ToFence: cliFence,
-  })
-  .transform((event) => ({
-    lineageId: event.LineageId,
-    seq: event.Seq,
-    incarnationId: event.IncarnationId,
-    kind: event.Kind,
-    fromKey: event.FromKey,
-    toKey: event.ToKey,
-    fromFence: event.FromFence,
-    toFence: event.ToFence,
-  }))
-  .pipe(Agent.documentLineageEventSchema);
-
-function machineSessionRow(row: SdkSessionObservation): SessionObservation {
-  if (row.case !== "controlled-active" || row.bridge.bridge !== "ready")
-    return machineSessionObservationSchema.parse(row);
-  const { bridge } = row;
-  return machineSessionObservationSchema.parse({
-    ...row,
-    bridge: {
-      ...bridge,
-      documents:
-        bridge.documents?.map((document) => ({
-          ...document,
-          fence: cliFence.parse(document.fence),
-          stamp: cliStamp.parse(document.stamp),
-        })) ?? null,
-      lineage: bridge.lineage?.map((event) => cliLineageEvent.parse(event)) ?? null,
-    },
-  });
-}
 
 export function machineSources(
   fleet: RevitFleet["Service"],
@@ -742,18 +726,53 @@ export function machineSources(
     }),
     peers: () => attempt(() => readMachinePeers(config.rootPath, config.serviceName)),
     sessions: Effect.fn("machine.sessions")(function* () {
-      const { result } = yield* sdk<SessionListResult>(config, sessionListArgv({ all: true }));
-      if (!Array.isArray(result.sessions))
+      const envelope = yield* sdk<unknown>(config, sessionListArgv({ all: true }));
+      const { result } = yield* parsed(() => decodeVerbEnvelope("session list", envelope));
+      if (!("sessions" in result))
         return yield* unreadable("SDK session census has no sessions array.");
-      if (!Array.isArray(result.processReadErrors))
-        return yield* unreadable("SDK session census has no process read evidence.");
       if (result.processReadErrors.length)
         return yield* unreadable(
           `SDK process census incomplete: ${result.processReadErrors
             .map((error) => `PID ${error.candidatePid}: ${error.detail}`)
             .join("; ")}`,
         );
-      return yield* parsed(() => result.sessions.map(machineSessionRow));
+      const rows = yield* parsed(() =>
+        result.sessions.map((row) => machineSessionObservationSchema.parse(row)),
+      );
+      return yield* Effect.forEach(rows, (row): Effect.Effect<SessionObservation> => {
+        if (
+          row.case !== "controlled-active" ||
+          row.dialogs ||
+          row.bridge.bridge !== "ready" ||
+          row.bridge.phase !== "dialog-waiting"
+        )
+          return Effect.succeed(row);
+        const m = row.bridge.modal;
+        const fallback = [
+          {
+            childTexts: [],
+            handle: String(m?.handle ?? ""),
+            identity: null,
+            modal: true,
+            title: m?.title ?? "",
+            windowClass: m?.class ?? "",
+          },
+        ];
+        return sdk<SessionDialogsResult>(config, sessionDialogsArgv({ pid: row.process.pid })).pipe(
+          Effect.map(({ result: d }) =>
+            d.state === "ok" &&
+            d.pid === row.process.pid &&
+            d.processStartUtc === row.process.processStartUtc
+              ? (d.windows ?? []).filter((w) => w.modal)
+              : [],
+          ),
+          Effect.catch(() => Effect.succeed([])),
+          Effect.map((wins) => ({
+            ...row,
+            dialogs: { state: "ok", windows: wins.length ? wins : fallback },
+          })),
+        );
+      });
     }),
     documents: Effect.fn("machine.documents")(function* (process: ProcessIdentity) {
       const envelope = yield* sdk<DocListResult>(config, docListArgv({ pid: process.pid }));
@@ -768,32 +787,7 @@ export function machineSources(
         z
           .object({
             state: z.literal("ok"),
-            documents: z.array(
-              z.object({
-                sessionId: z.string(),
-                openId: z.string().nullable(),
-                key: Agent.documentKeySchema.nullable(),
-                fence: cliFence,
-                kind: z.string().nullable(),
-                persistence: z.string().nullable(),
-                changeRevision: z.number().nullable(),
-                title: z.string().nullable(),
-                path: z.string().nullable(),
-                stamp: cliStamp,
-                source: Agent.documentKeySchema.nullable(),
-                hosts: z.array(Agent.documentKeySchema).nullable(),
-                isActive: z.boolean(),
-                isFamily: z.boolean(),
-                window: z.string().nullable(),
-                isWorkshared: z.boolean().nullable(),
-                isDetached: z.boolean().nullable(),
-                isCloud: z.boolean().nullable(),
-                centralPath: z.string().nullable(),
-                region: z.string().nullable(),
-                projectGuid: z.string().nullable(),
-                modelGuid: z.string().nullable(),
-              }),
-            ),
+            documents: z.array(sdkSchema("SessionDocument")),
           })
           .parse(envelope.result),
       );
@@ -833,7 +827,6 @@ export function machineSources(
       });
     }),
     update,
-    events: fleet.events,
   };
 }
 
@@ -848,8 +841,10 @@ const fleetAttachments = Effect.fn("machine.attachments")(function* (
       pid: session.process.id,
       processStartUtcUnixMs: session.process.startUtcUnixMs,
       documentIdentity: DOCUMENT_IDENTITY_AUTHORITY,
-      lineage: roster.lineage?.filter((ev) =>
-        docs.some((doc) => doc.act.fence.incarnationId === ev.incarnationId),
+      lineage: roster.lineage?.filter(
+        (ev) =>
+          Agent.documentLineageEventSchema.safeParse(ev).success &&
+          docs.some((doc) => doc.act.fence.incarnationId === ev.incarnationId),
       ),
       documents: docs.map((doc) => ({
         session: session.sessionId,

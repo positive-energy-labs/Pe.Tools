@@ -35,7 +35,6 @@ const baseReceipt = {
   id: "act-123",
   key: "sheet.apply",
   caller: { kind: "human" as const, via: "local" as const },
-  basis: null,
   target: { kind: "host" as const },
   input: {},
   steps: [],

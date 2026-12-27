@@ -25,40 +25,6 @@ export type HostOperationKey = keyof HostOps;
 type NoRequest = Record<string, never> | undefined;
 type SchemaType<T extends Schema.Schema<any>> = Schema.Schema.Type<T>;
 
-const apsAuthFlowKindSchema = Schema.Literals(["TwoLegged", "ThreeLeggedConfidential"]);
-
-const apsScopeProfileSchema = Schema.Literals([
-  "ParameterService",
-  "AutomationManagement",
-  "AutomationUserContext",
-  "AutomationArtifactStorage",
-]);
-
-const apsTokenRequestSchema = Schema.Struct({
-  explicitScopes: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
-  flowKind: Schema.optional(apsAuthFlowKindSchema),
-  scopeProfile: Schema.optional(apsScopeProfileSchema),
-});
-
-export const apsPersistedTokenStatusSchema = Schema.Struct({
-  exists: Schema.Boolean,
-  expiresAtUtc: Schema.optional(Schema.NullOr(Schema.String)),
-  flowKind: apsAuthFlowKindSchema,
-  hasRefreshToken: Schema.Boolean,
-  scopeProfile: apsScopeProfileSchema,
-});
-
-export const apsTokenResultSchema = Schema.Struct({
-  accessToken: Schema.String,
-  expiresAtUtc: Schema.String,
-  flowKind: apsAuthFlowKindSchema,
-  scopeProfile: apsScopeProfileSchema,
-});
-
-export const apsLogoutResultSchema = Schema.Struct({
-  loggedOut: Schema.Boolean,
-});
-
 const spaceBasisSchema = Schema.Struct({
   key: Schema.String,
   source: Schema.String,
@@ -819,7 +785,8 @@ const ribbonReadRequestSchema = Schema.Struct({
   picker: Schema.optional(Schema.Struct({ tier: settingTier, keys: Schema.Array(Schema.String) })),
 });
 const ribbonReadDataSchema = Schema.Struct({
-  projectHome: Schema.Literals(["no-project", "needs-folder", "ready"]),
+  projectHome: Schema.Literals(["no-project", "needs-folder", "rebind", "moved-or-copy", "ready"]),
+  projectFolder: Schema.NullOr(Schema.String),
   projectSettingsHomeId: Schema.NullOr(Schema.String),
   tiers: Schema.Array(
     Schema.Struct({
@@ -987,7 +954,7 @@ export const builtinLocalSchemas = {
     effect: "SessionWrite",
     displayName: "Promote Page to Pod",
     description:
-      "Move a scratch Page (Pages/<page>/ in the content home) into a new pod <id> as pages/<page>/, byte for byte, so it can be given scripts and shared. The HTML is never rewritten; the scratch Page is removed once the pod holds it; its binding and event log do not travel. Returns the promoted Page's key.",
+      "Move a scratch Page (Pages/<page>/ in the content home) into a new pod <id> as pages/<page>/, byte for byte, so it can be given scripts and shared. The HTML is never rewritten; the scratch Page is removed once the pod holds it; the pod.json it writes declares no cells, so the Page remembers nothing until you add them. Returns the promoted Page's key.",
     costTier: "Mutation",
     requestTypeName: "PodPromoteRequest",
     responseTypeName: "PodPromote",
@@ -1082,52 +1049,6 @@ export const builtinLocalSchemas = {
     requestTypeName: "SettingsTiersWriteRequest",
     responseTypeName: "SettingsTiersWritten",
     searchTerms: ["settings", "tier", "save", "firm", "project", "override", "criteria"],
-  },
-  "aps.auth.status": {
-    request: apsTokenRequestSchema,
-    response: apsPersistedTokenStatusSchema,
-    displayName: "APS Auth Status",
-    description:
-      "Autodesk Platform Services persisted-token status for the requested scope profile.",
-    visibility: "EscalationVisible",
-    requestTypeName: "ApsTokenRequest",
-    responseTypeName: "ApsPersistedTokenStatus",
-    searchTerms: ["aps", "autodesk", "auth", "token", "status", "credentials"],
-  },
-  "aps.auth.login": {
-    request: apsTokenRequestSchema,
-    response: apsPersistedTokenStatusSchema,
-    effect: "SessionWrite",
-    displayName: "APS Auth Login",
-    description: "Begin an Autodesk Platform Services auth flow and persist the resulting token.",
-    visibility: "EscalationVisible",
-    costTier: "Bounded",
-    requestTypeName: "ApsTokenRequest",
-    responseTypeName: "ApsPersistedTokenStatus",
-    searchTerms: ["aps", "autodesk", "auth", "login", "sign in", "oauth"],
-  },
-  "aps.auth.logout": {
-    request: Schema.Struct({}),
-    requestTypeName: "NoRequest",
-    response: apsLogoutResultSchema,
-    effect: "SessionWrite",
-    displayName: "APS Auth Logout",
-    description: "Clear the persisted Autodesk Platform Services token.",
-    visibility: "EscalationVisible",
-    responseTypeName: "ApsLogoutResult",
-    searchTerms: ["aps", "autodesk", "auth", "logout", "sign out"],
-  },
-  "aps.auth.token": {
-    request: apsTokenRequestSchema,
-    response: apsTokenResultSchema,
-    displayName: "APS Access Token",
-    description:
-      "Fetch a valid Autodesk Platform Services access token for the requested scope profile.",
-    visibility: "EscalationVisible",
-    costTier: "Bounded",
-    requestTypeName: "ApsTokenRequest",
-    responseTypeName: "ApsTokenResult",
-    searchTerms: ["aps", "autodesk", "token", "access token", "scope"],
   },
   "host.topology": {
     response: hostTopologyDataSchema,

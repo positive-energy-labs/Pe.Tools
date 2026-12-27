@@ -1,6 +1,7 @@
 using Autodesk.Revit.DB.ExtensibleStorage;
 using Autodesk.Revit.DB.ExternalService;
 using Autodesk.Revit.DB.Mechanical;
+using Pe.Revit.DocumentData.Parameters;
 using Pe.Shared.RevitData.Ducts;
 using System.Globalization;
 using DuctShape = Pe.Shared.RevitData.Ducts.DuctShape;
@@ -8,7 +9,6 @@ using DuctShape = Pe.Shared.RevitData.Ducts.DuctShape;
 namespace Pe.Revit.Global.Lib.Mep;
 
 public static class DuctSnapshots {
-    private static readonly string DefaultTerminalFlow = new DuctParameterSlotOverrides().Resolve().TerminalFlow;
     private const double RevitDefaultRoughnessFt = 0.0003;
 
     private static readonly IReadOnlyDictionary<Guid, DuctLossMethod> LossServers = new Dictionary<Guid, DuctLossMethod> {
@@ -32,16 +32,15 @@ public static class DuctSnapshots {
         DuctParameterSlots Slots,
         Dictionary<Guid, Schema?> Schemas,
         bool Network,
-        string? LabelParameter,
         IReadOnlyDictionary<long, string> PhaseNames);
 
-    public static DuctSnapshotData Snapshot(Document doc, DuctParameterSlotOverrides? overrides = null, string? labelParameter = null, DuctSnapshotSelector? selector = null, bool metadataOnly = false) =>
-        SnapshotCore(doc, overrides, labelParameter, selector, metadataOnly, null);
+    public static DuctSnapshotData Snapshot(Document doc, DuctParameterSlotOverrides? overrides = null, DuctSnapshotSelector? selector = null, bool metadataOnly = false) =>
+        SnapshotCore(doc, overrides, selector, metadataOnly, null);
 
     internal static DuctSnapshotData SnapshotWithPeers(Document doc, DuctSnapshotSelector selector, Func<Connector, IEnumerable<Connector>> peers, Action<MechanicalSystem, string>? beforeSeedRead = null) =>
-        SnapshotCore(doc, null, null, selector, false, peers, beforeSeedRead);
+        SnapshotCore(doc, null, selector, false, peers, beforeSeedRead);
 
-    private static DuctSnapshotData SnapshotCore(Document doc, DuctParameterSlotOverrides? overrides, string? labelParameter, DuctSnapshotSelector? selector, bool metadataOnly, Func<Connector, IEnumerable<Connector>>? peers, Action<MechanicalSystem, string>? beforeSeedRead = null) {
+    private static DuctSnapshotData SnapshotCore(Document doc, DuctParameterSlotOverrides? overrides, DuctSnapshotSelector? selector, bool metadataOnly, Func<Connector, IEnumerable<Connector>>? peers, Action<MechanicalSystem, string>? beforeSeedRead = null) {
         var (_, read, replacement) = DuctApplier.ReadStoreState(doc);
         var (store, storeError) = read;
         var slots = (overrides ?? new DuctParameterSlotOverrides()).Resolve();
@@ -60,7 +59,7 @@ public static class DuctSnapshots {
         var phases = doc.Phases.Cast<Phase>().ToList();
         var phaseNames = phases.ToDictionary(ph => ph.Id.Value(), ph => ph.Name);
         var schemas = LossSchemas();
-        var reader = new Reader(doc, slots, schemas, network, labelParameter, phaseNames);
+        var reader = new Reader(doc, slots, schemas, network, phaseNames);
         var tolerances = DuctHealth.Tolerances(selector);
         DuctSnapshotData Stamped(DuctSnapshotData data) => data with { Document = data.Document with { ElapsedMs = clock.ElapsedMilliseconds } };
 
@@ -77,8 +76,8 @@ public static class DuctSnapshots {
             }
             else if (selector.Kind == DuctSelectorKind.Roster) {
                 rawNodes = Of(BuiltInCategory.OST_MechanicalEquipment).Where(e => HvacConnectors(e).Any())
-                    .Select(e => Node(e, DuctNodeKind.Equipment, slots, schemas, network, labelParameter, metadataOnly))
-                    .Concat(Of(BuiltInCategory.OST_DuctTerminal).Select(e => Node(e, DuctNodeKind.Terminal, slots, schemas, network, labelParameter, metadataOnly)))
+                    .Select(e => Node(e, DuctNodeKind.Equipment, slots, schemas, network, metadataOnly))
+                    .Concat(Of(BuiltInCategory.OST_DuctTerminal).Select(e => Node(e, DuctNodeKind.Terminal, slots, schemas, network, metadataOnly)))
                     .ToList();
                 rawSegments = [];
                 rawSystems = AirSystems(doc)
@@ -93,7 +92,7 @@ public static class DuctSnapshots {
             List<Element> RawOf(DuctNodeKind kind) => rawNodes.Where(n => n.Kind == kind)
                 .Select(n => doc.GetElement(n.Id.ToElementId())).OfType<Element>().ToList();
             var ungrouped = new Dictionary<long, IReadOnlyList<string>>();
-            return Stamped(new DuctSnapshotData(
+            return Stamped(WithWriteTargets(new DuctSnapshotData(
                 new DuctDocument(doc.Title, readAt, 0, network),
                 DuctCoordinateEncoding.NativeDouble,
                 levels, [], rawNodes, rawSegments, [], rawIssues, [], rawSystems,
@@ -103,8 +102,8 @@ public static class DuctSnapshots {
                 AirflowCandidates(RawOf(DuctNodeKind.Equipment), ungrouped),
                 Walk: walk,
                 Tolerances: tolerances,
-                ParameterCohorts: Cohorts(doc, RawOf(DuctNodeKind.Equipment), slots, readAt), StoreReplacement: replacement,
-                Evidence: Evidence(doc, selector, rawNodes, rawSegments, [], rawIssues)));
+                StoreReplacement: replacement,
+                Evidence: Evidence(doc, selector, rawNodes, rawSegments, [], rawIssues)), doc, RawOf(DuctNodeKind.Equipment)));
         }
 
         List<DuctSegment> segments;
@@ -125,12 +124,12 @@ public static class DuctSnapshots {
             segments = Of(BuiltInCategory.OST_DuctCurves).Concat(Of(BuiltInCategory.OST_FlexDuctCurves))
                 .OfType<MEPCurve>().Select(c => Segment(doc, c, network) with { PhaseCreated = PhaseOf(c, true, phaseNames), PhaseDemolished = PhaseOf(c, false, phaseNames) }).ToList();
             DuctNode Phased(DuctNode n, Element e) => n with { PhaseCreated = PhaseOf(e, true, phaseNames), PhaseDemolished = PhaseOf(e, false, phaseNames) };
-            nodes.AddRange(Of(BuiltInCategory.OST_DuctFitting).Select(e => Phased(Node(e, Fitting(e), slots, schemas, network, labelParameter), e)));
-            nodes.AddRange(Of(BuiltInCategory.OST_DuctAccessory).Select(e => Phased(Node(e, DuctNodeKind.Accessory, slots, schemas, network, labelParameter), e)));
+            nodes.AddRange(Of(BuiltInCategory.OST_DuctFitting).Select(e => Phased(Node(e, Fitting(e), slots, schemas, network), e)));
+            nodes.AddRange(Of(BuiltInCategory.OST_DuctAccessory).Select(e => Phased(Node(e, DuctNodeKind.Accessory, slots, schemas, network), e)));
             terminalElements = Of(BuiltInCategory.OST_DuctTerminal);
-            nodes.AddRange(terminalElements.Select(e => Phased(Node(e, DuctNodeKind.Terminal, slots, schemas, network, labelParameter), e)));
+            nodes.AddRange(terminalElements.Select(e => Phased(Node(e, DuctNodeKind.Terminal, slots, schemas, network), e)));
             equipment = Of(BuiltInCategory.OST_MechanicalEquipment).Where(e => HvacConnectors(e).Any()).ToList();
-            nodes.AddRange(equipment.Select(e => Phased(Node(e, DuctNodeKind.Equipment, slots, schemas, network, labelParameter), e)));
+            nodes.AddRange(equipment.Select(e => Phased(Node(e, DuctNodeKind.Equipment, slots, schemas, network), e)));
             systems = AirSystems(doc).Select(RevitSystem).ToList();
         }
 
@@ -141,7 +140,7 @@ public static class DuctSnapshots {
             .ToDictionary(n => n.Id, n => (IReadOnlyList<string>)[n.GroupId!]);
         var rootedBy = analysis.Groups.SelectMany(g => g.RootIds.Select(id => (id, g.Id)))
             .GroupBy(x => x.id).ToDictionary(x => x.Key, x => (IReadOnlyList<string>)x.Select(y => y.Id).ToList());
-        return Stamped(new DuctSnapshotData(
+        return Stamped(WithWriteTargets(new DuctSnapshotData(
             new DuctDocument(doc.Title, readAt, 0, network),
             DuctCoordinateEncoding.NativeDouble,
             levels,
@@ -160,8 +159,8 @@ public static class DuctSnapshots {
             AirflowCandidates(equipment, rootedBy),
             Tolerances: tolerances,
             Reach: reach,
-            ParameterCohorts: Cohorts(doc, equipment, slots, readAt), StoreReplacement: replacement,
-            Evidence: Evidence(doc, selector, nodes, segments, systems, issues)));
+            StoreReplacement: replacement,
+            Evidence: Evidence(doc, selector, nodes, segments, systems, issues)), doc, equipment));
     }
 
     private static DuctEvidence Evidence(Document doc, DuctSnapshotSelector? selector, IEnumerable<DuctNode> nodes, IEnumerable<DuctSegment> segments,
@@ -284,13 +283,25 @@ public static class DuctSnapshots {
         return (systems, members.Values.OrderBy(e => e.Id.Value()).ToList(), new DuctReach(uncoveredPeers));
     }
 
-    private static IReadOnlyList<DuctFanParameterCohort> Cohorts(Document doc, IEnumerable<Element> equipment, DuctParameterSlots slots, DateTimeOffset readAt) {
+    private static DuctSnapshotData WithWriteTargets(DuctSnapshotData data, Document doc, IReadOnlyList<Element> equipment) {
+        var slots = data.Slots;
         var members = new Dictionary<ElementId, IList<Element>>();
         IList<Element> MembersOf(FamilySymbol type) =>
-            members.TryGetValue(type.Id, out var found) ? found : members[type.Id] = DuctApplier.TypeMembers(doc, type);
-        return equipment.SelectMany(e => new[] { slots.RequiredEsp, slots.FanFlow }.OfType<string>().Distinct()
-            .Select(name => DuctApplier.ParameterCohort(doc, e.Id.Value(), name, readAt.ToString("O"), MembersOf)))
-            .OfType<DuctFanParameterCohort>().GroupBy(c => (c.Parameter, c.Owner)).Select(g => g.First()).ToList();
+            members.TryGetValue(type.Id, out var found) ? found : members[type.Id] = ParameterValueApplier.PlacedUnits(type);
+        DuctWriteTargetState State(Element e) {
+            if (slots.RequiredEsp is null) return DuctWriteTargetState.Unset;
+            var parameter = ParameterValueApplier.FindOnUnitOrType(e, slots.RequiredEsp);
+            var state = DuctApplier.TargetState(parameter, SpecTypeId.HvacPressure);
+            return state == DuctWriteTargetState.Present && parameter!.Element is FamilySymbol type && MembersOf(type).Count > 1
+                ? DuctWriteTargetState.SharedType
+                : state;
+        }
+        return data with {
+            ParameterCohorts = equipment.SelectMany(e => new[] { slots.RequiredEsp, slots.FanFlow }.OfType<string>().Distinct()
+                .Select(name => DuctApplier.ParameterCohort(doc, e.Id.Value(), name, data.Document.ReadAt.ToString("O"), MembersOf)))
+                .OfType<DuctFanParameterCohort>().GroupBy(c => (c.Parameter, c.Owner)).Select(g => g.First()).ToList(),
+            RequiredEspTargets = equipment.Select(e => new DuctWriteTarget(e.Id.Value(), State(e))).ToList()
+        };
     }
 
     private static (List<DuctNode> Nodes, List<DuctSegment> Segments) Selected(Reader r, DuctSnapshotSelector selector) {
@@ -441,7 +452,7 @@ public static class DuctSnapshots {
             _ => (DuctNodeKind?)null
         };
         if (kind is not { } k) return;
-        nodes.Add(Node(e, k, r.Slots, r.Schemas, r.Network, r.LabelParameter) with {
+        nodes.Add(Node(e, k, r.Slots, r.Schemas, r.Network) with {
             PhaseCreated = PhaseOf(e, true, r.PhaseNames), PhaseDemolished = PhaseOf(e, false, r.PhaseNames), Reason = reason
         });
     }
@@ -621,16 +632,16 @@ public static class DuctSnapshots {
     private static DuctNodeKind Fitting(Element e) =>
         (e as FamilyInstance)?.MEPModel is MechanicalFitting { PartType: PartType.Cap } ? DuctNodeKind.Cap : DuctNodeKind.Fitting;
 
-    private static DuctNode Node(Element e, DuctNodeKind kind, DuctParameterSlots slots, Dictionary<Guid, Schema?> schemas, bool network, string? labelParameter, bool metadataOnly = false) {
+    private static DuctNode Node(Element e, DuctNodeKind kind, DuctParameterSlots slots, Dictionary<Guid, Schema?> schemas, bool network, bool metadataOnly = false) {
         var fi = e as FamilyInstance;
         var facts = new List<DuctFact>();
         string? flowParameter = null;
+        var label = Label(e, slots.Label);
         switch (kind) {
             case DuctNodeKind.Terminal:
                 var (cfm, from) = SlotFlow(e, slots.TerminalFlow);
                 flowParameter = from;
                 facts.Add(Fact(DuctNetwork.TerminalFlow, cfm, "cfm", DuctProvenance.DesignerStated));
-                facts.Add(Fact($"slot:{DefaultTerminalFlow}", slots.TerminalFlow == DefaultTerminalFlow ? cfm : SlotFlow(e, DefaultTerminalFlow).Cfm, "cfm", DuctProvenance.DesignerStated));
                 if (fi?.Symbol.LookupParameter("Pe_Catalog")?.AsString() is { Length: > 0 } catalog)
                     facts.Add(new DuctFact("Pe_Catalog", null, catalog, "", DuctProvenance.DesignerStated));
                 if (!metadataOnly && Space(fi) is { } space) facts.Add(new DuctFact("space", null, space, "", DuctProvenance.Geometry));
@@ -644,7 +655,7 @@ public static class DuctSnapshots {
                 var (fanCfm, fanFrom) = SlotFlow(e, slots.FanFlow);
                 flowParameter = fanFrom;
                 facts.Add(Fact("fanFlow", fanCfm, "cfm", DuctProvenance.DesignerStated));
-                var mark = e.LookupParameter("PE_G___TagInstance") is { HasValue: true, StorageType: StorageType.String } tag ? tag.AsString() : null;
+                var mark = label;
                 if (string.IsNullOrEmpty(mark)) mark = Text(e, BuiltInParameter.ALL_MODEL_MARK);
                 if (string.IsNullOrEmpty(mark) && fi?.Symbol is { } symbol) mark = Text(symbol, BuiltInParameter.ALL_MODEL_TYPE_MARK);
                 if (mark is { Length: > 0 }) facts.Add(new DuctFact("mark", null, mark, "", DuctProvenance.DesignerStated));
@@ -677,14 +688,14 @@ public static class DuctSnapshots {
             e.UniqueId,
             kind is DuctNodeKind.Fitting or DuctNodeKind.Accessory ? Loss(e, schemas) : null,
             kind == DuctNodeKind.Terminal ? Terminal(e, slots) : null,
-            Label(e, labelParameter),
+            label,
             FlowParameter: flowParameter);
     }
 
-    private static string? Label(Element e, string? labelParameter) =>
-        !string.IsNullOrWhiteSpace(labelParameter)
-        && e.LookupParameter(labelParameter) is { HasValue: true } param
-        && (param.StorageType == StorageType.String ? param.AsString() : param.AsValueString()) is { Length: > 0 } s
+    internal static string? Label(Element e, string parameter) =>
+        e.LookupParameter(parameter) is { HasValue: true } param
+        && (param.StorageType == StorageType.String ? param.AsString() : param.AsValueString()) is { } s
+        && !string.IsNullOrWhiteSpace(s)
             ? s
             : null;
 

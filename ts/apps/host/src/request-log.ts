@@ -46,7 +46,7 @@ export const logHttpResponse = HttpMiddleware.make((handler) => {
             recordHealthyPoll(durationMs);
             return;
           }
-          const refusal = defaultRefusal[response.status];
+          const refusal = response.headers[REFUSAL_HEADER] ?? defaultRefusal[response.status];
           const message =
             Option.isSome(cause) &&
             !cause.value.reasons.every(
@@ -62,7 +62,7 @@ export const logHttpResponse = HttpMiddleware.make((handler) => {
               "http.url": path,
               "http.status": response.status,
               "http.durationMs": durationMs,
-              ...(refusal ? { "http.refusal": response.headers[REFUSAL_HEADER] ?? refusal } : {}),
+              ...(refusal ? { "http.refusal": refusal } : {}),
             }),
           );
         }),

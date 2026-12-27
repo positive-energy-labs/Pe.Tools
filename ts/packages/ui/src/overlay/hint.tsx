@@ -42,6 +42,8 @@ function host(tip: HTMLSpanElement) {
   let still = false;
   let timer = 0;
   let shown: HTMLElement | null = null;
+  let over: Element | null = null;
+  const takes = (from: Element) => (from.matches(":hover") && from.contains(over) ? "" : "none");
 
   const aim = (target: Element | null) => {
     if (target === want) return;
@@ -61,6 +63,7 @@ function host(tip: HTMLSpanElement) {
       frame.style.width = `${rect.width}px`;
       frame.style.height = `${rect.height}px`;
       tip.textContent = text ?? "";
+      shown.style.pointerEvents = takes(target);
       shown.showPopover({ source: target instanceof HTMLElement ? target : frame });
     }, delay);
   };
@@ -99,12 +102,17 @@ function host(tip: HTMLSpanElement) {
     },
     pointermove: (e: PointerEvent) => {
       if (!e.movementX && !e.movementY) return;
-      const target = under(el(e));
+      over = el(e);
+      const native = over.closest("[interestfor]")?.getAttribute("interestfor");
+      if (native) document.getElementById(native)!.style.pointerEvents = "";
+      if (shown && want?.contains(over)) shown.style.pointerEvents = "";
+      const target = under(over);
       still = false;
       muted = target === muted ? target : null;
       aim(target);
     },
     interest: (e: Sourced) => {
+      if (el(e).popover === "hint") el(e).style.pointerEvents = takes(e.source);
       if (!still) return;
       e.preventDefault();
       muted = e.source;

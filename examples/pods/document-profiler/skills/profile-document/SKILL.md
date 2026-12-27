@@ -1,6 +1,6 @@
 ---
 name: profile-document
-description: Find what makes a Revit model heavy or slow with the document-profiler Pod. Run its censuses by key, read the rows, and record them on its Page. Use when asked why a model is slow, what could be deleted, which mechanical plans are unsheeted, what a read of this model would cost, or to profile a document.
+description: Find what makes a Revit model heavy or slow with the document-profiler Pod. Run its censuses by key, read the rows, and leave the finding on its Page. Use when asked why a model is slow, what could be deleted, which mechanical plans are unsheeted, what a read of this model would cost, or to profile a document.
 ---
 
 # Profile a document
@@ -37,17 +37,17 @@ A value out of bounds throws with the bounds in the message. Rows are capped at 
 1. **Target.** Confirm the Page is open on one document, the target in its address. If it is not, say so and stop; never pick one.
 2. **Read.** Run `MechanicalPlanCensus.cs` or `Profile.cs` with `pe_do`. Use `ReadCostCensus.cs` to measure the cost of reading a model. Omit `rollback` because a preview group can skew the measurements. The census starts no transaction and stops if the modified flag changes.
 3. **Report what the rows say and no more.** A count is inventory, not cost. `null` in a row means unknown, not no. An unsheeted parent plan can have sheeted dependents, so `directlyUnsheeted` alone never means unused; `noRelatedPlacements` is the stronger reading. Name the document title and the time with every number.
-4. **Record.** Append what you ran to the Page so the person sees it there marked as yours (next section).
+4. **Leave the finding.** Put a short conclusion, with its time, in the Page's note so the person sees it there marked as yours (next section).
 
 ## The Page
 
-`page:@document-profiler/pages/profile` is where a person runs the same keys with the same inputs. Its event log is its state. It keeps the last reading per key and draws its `rows` as a table.
+`page:@document-profiler/pages/profile` is where a person runs the same keys with the same inputs. Its results stay on that screen until it reloads and you cannot read them: run the key yourself to get the same rows.
 
-- `pe_read page:@document-profiler/pages/profile` answers the Page's text (each kept reading with its document, time, who ran it and its first 20 rows) and the event tail. Read it before you rerun a census the person just ran.
-- `pe_do page:@document-profiler/pages/profile { "event": { "type": "reading", "reading": { "source": "<the script key>", "at": <ms since epoch>, "rows": <the script's whole answer> }, "input": { ... }, "document": "<title>" } }` records a census you ran. Send the answer whole; do not trim or reshape `rows`.
-- `{ "event": { "type": "note", "text": "<one line>" } }` leaves a line for the person.
+What the Page keeps is the Pod's Work for that model, `route:document-profiler`. You and the person share it.
 
-The Page declares only `reading` and `note`, in the `<script type="application/json" id="pe-agent">` block of its HTML; any other event type is refused.
+- The number cells carry the input names above. `pe_read route:document-profiler` with the document key answers the ones that are set, under `doc.<name>.edit`. Pass them as `input` when you run a census for that person; a cell that is not set keeps the script's default.
+- `note` is one text for the next reader. It is replaced whole, so read it first and keep what the person wrote.
+- Edit with `pe_do({ key: "route:document-profiler.edit", documentKey, expectedRevision, input: { edits: [{ target: { at: "cell", product: "document-profiler", cell: "note" }, value: "<text>" }] } })`. An open Page shows it at once. Never copy a script's rows into a cell.
 
 ## Experiments
 
@@ -57,4 +57,4 @@ After a deletion experiment, no winner is proven by one run: require a benefit a
 
 ## Changing the Pod
 
-Copy it under a new manifest id first; never edit `document-profiler` in place. To add a census: write `src/<Name>.cs`, read options with `Arg<T>(name, fallback)`, answer `Result(new { status, rows = ... })`, declare its `sourcePath`, `name` and `description` in `pod.json` entrypoints, and add one row to `RUNS` in `pages/profile/index.html`.
+Copy it under a new manifest id first; never edit `document-profiler` in place. To add a census: write `src/<Name>.cs`, read options with `Arg<T>(name, fallback)`, answer `Result(new { status, rows = ... })`, declare its `sourcePath`, `name` and `description` in `pod.json` entrypoints, declare a cell for each new input name, and add one row to `RUNS` in `pages/profile/index.html`.

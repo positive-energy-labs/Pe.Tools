@@ -1,3 +1,4 @@
+import { encounterKey } from "@pe/ducts-contract/finding-key.neutral";
 import type { FanIssue } from "@pe/ducts-contract/fans/fans-inputs";
 import type { InboxItem } from "@pe/ducts-domain/duct-systems/inbox-rows";
 
@@ -9,7 +10,7 @@ export function encounterRows(issues: readonly FanIssue[]): InboxItem[] {
         .map((issue) => {
           const e = issue.closer;
           if (e.kind !== "encounter") throw Error("Expected an encounter");
-          const key = `encounter:${e.encounter.elementId}:${e.encounter.connector}`;
+          const key = encounterKey(e.encounter);
           const row: InboxItem = {
             key,
             group: "fix",

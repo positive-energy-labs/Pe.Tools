@@ -1,6 +1,6 @@
 import { canonicalRouteInput, documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import type { HostSessionScope, OpRequestOf } from "@pe/host-contracts/operation-types";
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import { z } from "zod";
 import { FactClock } from "../reads/fact-clock.ts";
 import { FeedDepsNoopLayer } from "../reads/index.ts";
@@ -204,6 +204,18 @@ const keep = Effect.fn("Space.keep")(function* (
 });
 
 export const answerSpace = Effect.fn("Space.answer")(function* (
+  ...args: Parameters<typeof dispatchSpace>
+) {
+  const started = yield* Clock.currentTimeMillis;
+  const result = yield* dispatchSpace(...args);
+  const { status, gap } = result;
+  yield* Effect.logInfo(
+    `space.answer kind=${args[0].question.kind} status=${status} ms=${(yield* Clock.currentTimeMillis) - started}${gap ? ` gap=${gap.kind} reason=${JSON.stringify(gap.reason)}` : ""}`,
+  );
+  return result;
+});
+
+const dispatchSpace = Effect.fn("Space.dispatch")(function* (
   input: SpaceQueryInput,
   point: string | null,
   live: boolean,
@@ -270,10 +282,13 @@ const askLive = Effect.fn("Space.askLive")(function* (
   let repaired = false;
   for (let round = 0; round < MAX_ACQUISITION_ROUNDS; round++) {
     if (current.status === "answered") return current;
-    const conflict =
-      current.gap?.kind === "invalid-snapshot" && !repaired
+    const corrupt = current.gap?.kind === "corrupt-chunk";
+    const replaceable = corrupt
+      ? current.provenance?.observationIds.filter((id) => !acquired.has(id))
+      : current.gap?.kind === "invalid-snapshot" && !repaired
         ? z.array(z.string()).min(2).safeParse(current.gap.conflictingObservationIds).data
         : undefined;
+    const conflict = replaceable?.length ? replaceable : undefined;
     if (conflict && !conflict.every((id) => current.provenance?.observationIds.includes(id)))
       return current;
     const plan = conflict ? yield* planSpaceWithoutEvidence(input, basis) : current;
@@ -282,7 +297,7 @@ const askLive = Effect.fn("Space.askLive")(function* (
     const key = canonicalRouteInput(capture);
     if (!conflict && attempted.has(key)) return current;
     attempted.add(key);
-    if (conflict) repaired = true;
+    if (conflict && !corrupt) repaired = true;
     const id = yield* acquire(
       state,
       capture,
@@ -290,6 +305,7 @@ const askLive = Effect.fn("Space.askLive")(function* (
       input.question.kind === "scene" ? round : null,
     );
     if (id) acquired.add(id);
+    else if (corrupt) return current;
     current = yield* ask(false);
     if (id && current.status === "answered") yield* confirmLiveSources(yield* RevitFleet, state);
   }

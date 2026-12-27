@@ -97,6 +97,10 @@ export interface ContentFolder<E, R = never> {
   readonly read: (path: string) => Effect.Effect<Uint8Array | null, E, R>;
   readonly has: (path: string) => Effect.Effect<boolean, E, R>;
 }
+export interface ContentStores {
+  readonly target: ContentAddress;
+  readonly folders: readonly { readonly at: ContentAddress; readonly names: readonly string[] }[];
+}
 export class ContentError extends Schema.TaggedError<ContentError>()("ContentError", {
   op: Schema.Literals(["homes", "locate", "read", "list", "write", "remove"]),
   code: Schema.Literals(["home-unavailable", "conflict", "invalid-path", "denied", "io"]),
@@ -119,6 +123,7 @@ export class ContentStore extends Context.Service<
     readonly list: (
       under: ContentAddress,
     ) => Effect.Effect<ReadonlyArray<ContentEntry>, ContentError>;
+    readonly stores: (under: ContentAddress) => Effect.Effect<ContentStores, ContentError>;
     readonly write: (
       at: ContentAddress,
       bytes: Uint8Array,
@@ -179,12 +184,18 @@ export interface AgentRunRef {
 }
 export type Verified =
   | { readonly kind: "absent" }
-  | { readonly kind: "rejected" }
+  | { readonly kind: "rejected"; readonly reason?: "local-only" }
   | {
       readonly kind: "person";
       readonly role: PersonRole;
       readonly login?: string;
       readonly device?: string;
+    }
+  | {
+      readonly kind: "mcp-client";
+      readonly label: string;
+      readonly readOnly: boolean;
+      readonly device: string;
     }
   | {
       readonly kind: "agent";

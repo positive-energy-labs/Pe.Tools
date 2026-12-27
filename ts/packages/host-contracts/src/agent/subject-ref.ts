@@ -28,7 +28,7 @@ export function subjectName(
         ? familyTypeName({ family: ref.key[0], type: ref.key[1] })
         : ref.key.join(" · ")
       : ref.keyKind === "UniqueId"
-        ? `element ${ref.key.slice(0, 8)}`
+        ? `element ${ref.key.split("-").at(-1)}`
         : ref.key);
   return ref.sub ? `${name} · ${"port" in ref.sub ? `port ${ref.sub.port}` : ref.sub.field}` : name;
 }

@@ -1,0 +1,478 @@
+import revitAnswers from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
+import { calc } from "@pe/ducts-contract/product/fans";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import type { DuctsApply, DuctsPutBack } from "@pe/host-contracts/generated";
+import { reveal } from "@pe/host-contracts/credential-read";
+import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
+import type { WrittenFanValue } from "@pe/ducts-contract/fans/put-back";
+import { expect } from "vite-plus/test";
+import { mintContext, retireContext } from "../src/page-identity.ts";
+import { writer, type Command } from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { Effect } from "effect";
+import { settle } from "./effect-test.ts";
+import {
+  bindWork,
+  executionTargetSchema,
+  subjectCode,
+  uniqueIdSchema,
+  WORK_TIMELINE_READ,
+  type CellWrite,
+  type Place,
+} from "@pe/host-contracts/agent";
+import { snapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
+import { storeOf } from "../../../products/ducts/domain/src/snapshot.fixture.ts";
+import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
+import { wrote } from "./write-record.ts";
+import {
+  bootHost,
+  DOC_FENCE,
+  DOC_KEY,
+  jsonReply,
+  rawHttp,
+  SESSION_ID,
+  type ExchangeFn,
+} from "./action-host.ts";
+
+type Target = DuctsPutBack.Req.Request["values"][number]["wrote"];
+type Write = DuctsApply.Res.Response["writes"][number];
+
+const [unit, branch, terminal, back] = [
+  snapshot.nodes[0]!,
+  snapshot.nodes[1]!,
+  snapshot.nodes[2]!,
+  snapshot.nodes[3]!,
+];
+export const FAN = subjectCode({ keyKind: "UniqueId", key: uniqueIdSchema.parse(unit.uniqueId) });
+export const TERMINAL = subjectCode({
+  keyKind: "UniqueId",
+  key: uniqueIdSchema.parse(terminal.uniqueId),
+});
+export const FAN_SCOPE = { walk: { unitId: unit.id, portIndex: 0 } };
+const FOLDER = "Projects/clinic";
+const FLOW = "Observed flow";
+const ESP = "PE_M_Fan_ExternalStaticPressure";
+
+const port = (elementId: number) => ({
+  ...unit.connectors[0]!,
+  peer: { kind: "element" as const, target: { elementId, connector: 0 } },
+  shape: "rectangular" as const,
+  widthIn: 12,
+  heightIn: 4,
+  flowCfm: 100,
+});
+export const fanWalk = {
+  ...snapshot,
+  reach: { complete: true, uncoveredPeers: [] },
+  slots: { ...snapshot.slots, requiredEsp: ESP, fanFlow: FLOW },
+  parameterCohorts: [
+    {
+      parameter: ESP,
+      owner: { kind: "type" as const, id: 77 },
+      members: [{ elementId: unit.id, uniqueId: unit.uniqueId }],
+      basis: snapshot.document.readAt,
+      complete: true,
+    },
+  ],
+  nodes: [
+    {
+      ...unit,
+      family: "Fan Coil",
+      connectors: [
+        port(terminal.id),
+        { ...port(back.id), index: 1, direction: "in" as const, classification: "Return Air" },
+      ],
+    },
+    {
+      ...back,
+      connectors: [
+        {
+          ...port(unit.id),
+          classification: "Return Air",
+          peer: { kind: "element" as const, target: { elementId: unit.id, connector: 1 } },
+        },
+      ],
+    },
+    { ...terminal, connectors: [{ ...port(unit.id), direction: "in" as const }] },
+  ],
+  segments: [],
+  walk: {
+    startId: unit.id,
+    hops: 1,
+    elementsReached: 3,
+    openEnds: 0,
+    candidates: [],
+    truncated: false,
+    elapsedMs: 1,
+    uncoveredPeers: [],
+  },
+};
+
+export interface FanModel {
+  readonly target?: "missing" | "wrong-kind" | "read-only" | "shared-type" | "unset";
+  readonly terminals?: readonly number[];
+  readonly walk?: object;
+}
+function walkOf({ target, terminals }: FanModel) {
+  const branched = terminals && {
+    nodes: [
+      ...fanWalk.nodes.flatMap((node): unknown[] =>
+        node.id === unit.id
+          ? [{ ...node, connectors: [port(branch.id), node.connectors[1]!] }]
+          : node.id === terminal.id
+            ? terminals.map((id, index) => ({
+                ...node,
+                id,
+                uniqueId: `${node.uniqueId}-${id}`,
+                facts: [],
+                terminalDrop: { writable: true, catalogDropInWg: -1 },
+                connectors: [
+                  {
+                    ...node.connectors[0]!,
+                    flowCfm: index === 0 ? null : 50,
+                    peer: {
+                      kind: "element" as const,
+                      target: { elementId: branch.id, connector: index + 1 },
+                    },
+                  },
+                ],
+              }))
+            : [node],
+      ),
+      {
+        ...branch,
+        connectors: [
+          { ...port(unit.id), direction: "in" as const },
+          ...terminals.map((id, index) => ({ ...port(id), index: index + 1 })),
+        ],
+      },
+    ],
+  };
+  return {
+    ...fanWalk,
+    ...branched,
+    ...(terminals && {
+      systems: fanWalk.systems.map((system) => ({
+        ...system,
+        baseEquipmentId: unit.id,
+        baseEquipmentConnector: 0,
+      })),
+      store: storeOf({
+        terminals: Object.fromEntries(
+          terminals.map((id) => [
+            `${terminal.uniqueId}-${id}`,
+            { inWg: 0.05, appliedAt: "2026-12-01T09:00:00Z" },
+          ]),
+        ),
+      }),
+    }),
+    ...(target && { requiredEspTargets: [{ elementId: unit.id, state: target }] }),
+  };
+}
+
+export function fanWorld(
+  set: string | null = null,
+  model: FanModel = {},
+  native: Readonly<Record<string, (body: any) => unknown>> = {},
+) {
+  const walk = (model.walk ?? walkOf(model)) as ReturnType<typeof walkOf>;
+  const units = { equipment: "in-wg", "equipment-flow": "CFM" } as const;
+  type Kind = keyof typeof units;
+  const held: Record<Kind, number | null> = { equipment: 0.1, "equipment-flow": 80 };
+  const read = (kind: Kind): Target => ({
+    elementId: kind === "equipment" ? 77 : unit.id,
+    uniqueId: kind === "equipment" ? "fixture-type-77" : unit.uniqueId,
+    parameterId: kind === "equipment" ? 901 : 902,
+    parameterName: kind === "equipment" ? ESP : FLOW,
+    storageType: "Double",
+    isReadOnly: false,
+    hasValue: held[kind] !== null,
+    rawValue: held[kind] === null ? null : String(held[kind]),
+    elementLabel: "FC-1",
+    scope: kind === "equipment" ? "type" : "instance",
+    displayValue: held[kind] === null ? "unset" : `${held[kind]} ${units[kind]}`,
+  });
+  const apply = (request: DuctsApply.Req.Request, preview: boolean): DuctsApply.Res.Response => {
+    const asked: [Kind, number][] = [
+      ...(request.equipment ?? []).map((w): [Kind, number] => ["equipment", w.externalStaticInWg]),
+      ...(request.equipmentFlows ?? []).map((w): [Kind, number] => ["equipment-flow", w.cfm]),
+    ];
+    const writes = asked.map(([kind, value]): Write => {
+      const was = read(kind);
+      if (!preview) held[kind] = value;
+      const after = `${value} ${units[kind]}`;
+      return {
+        id: unit.id,
+        kind,
+        outcome: preview ? "planned" : "written",
+        before: was.displayValue,
+        after,
+        uniqueId: unit.uniqueId,
+        elementLabel: "FC-1",
+        parameter: was.parameterName,
+        scope: was.scope,
+        changes: [
+          {
+            parameter: was.parameterName!,
+            before: was.displayValue,
+            after,
+            was,
+            ...(preview ? {} : { wrote: read(kind) }),
+          },
+        ],
+      };
+    });
+    writes.push({
+      id: terminal.id,
+      kind: "terminal",
+      outcome: preview ? "planned" : "written",
+      before: "0.02 in-wg",
+      after: "0.03 in-wg",
+      uniqueId: terminal.uniqueId,
+      elementLabel: "SD-1",
+      parameter: "Pressure Drop",
+      scope: "instance",
+    });
+    const count = writes.length;
+    return {
+      previewOnly: preview,
+      writes,
+      counts: {
+        planned: preview ? count : 0,
+        written: preview ? 0 : count,
+        refused: 0,
+        unchanged: 0,
+      },
+      storeRevision: 1,
+      ...(!preview && { warnings: ["Elements have duplicate 'Mark' values. (element 100, 4)"] }),
+    };
+  };
+  const putBack = ({ values }: DuctsPutBack.Req.Request): DuctsPutBack.Res.Response => ({
+    values: values.map(({ kind, was, wrote }) => {
+      const current = read(kind as Kind);
+      if (current.rawValue !== wrote.rawValue)
+        return { putBack: false, reason: "Expected target evidence is stale", current };
+      held[kind as Kind] = Number(was.rawValue);
+      return { putBack: true, current: read(kind as Kind) };
+    }),
+  });
+  const exchange: ExchangeFn = (_session, sent) => {
+    const { requestId = randomUUID(), key, body, target } = JSON.parse(sent.body || "{}");
+    const answers: Record<string, () => unknown> = {
+      "host.ops.catalog": () => ({
+        hostContractVersion: HOST_CONTRACT_VERSION,
+        keys: Object.keys(answers),
+      }),
+      "project.home.get": () => ({
+        ...(set ? { ...revitAnswers.bound, path: FOLDER, set } : revitAnswers.unbound),
+        username: "",
+      }),
+      "ducts.snapshot.roster": () => ({ ...walk, segments: [], walk: null }),
+      "ducts.snapshot.walk": () => ({ ...walk, slots: { ...walk.slots, ...body.slots } }),
+      "ducts.tables": () => ({ folder: "/ashrae", tables: {}, missing: [], unsupported: {} }),
+      "ducts.apply.plan": () => apply(body, true),
+      "ducts.apply": () => apply(body, false),
+      "ducts.put-back": () => putBack(body),
+      ...Object.fromEntries(Object.entries(native).map(([key, run]) => [key, () => run(body)])),
+    };
+    const answer = answers[key];
+    if (!answer)
+      return jsonReply(
+        { requestId, key, verdict: "failed", code: "Unavailable", detail: key },
+        409,
+      );
+    return jsonReply({
+      requestId,
+      key,
+      verdict: "ok",
+      ranOn: target,
+      ...(["ducts.apply", "ducts.put-back", ...Object.keys(native)].includes(key) && {
+        touched: wrote(["Edit"], { modified: [1] }),
+      }),
+      result: answer(),
+    });
+  };
+  return {
+    held,
+    exchange,
+  };
+}
+
+const target = { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID };
+
+export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: string) {
+  const host = await bootHost({
+    exchange: world.exchange,
+    asksProjectHome: true,
+    ...(webRoot && { webRoot }),
+  });
+  const context = mintContext({ kind: "human", via: "local" });
+  const run = { thread: "fans-pea", turn: "fans-pea-1" };
+  await settle(host.runs.open(run, [], false));
+  const pea = mintContext({ kind: "pea", context: "fans-pea", thread: run.thread, run, root: run });
+  const headersOf = (by: typeof context) => ({
+    "content-type": "application/json",
+    [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
+    [HOST_CONTEXT_HEADER]: reveal(by),
+  });
+  const headers = headersOf(context);
+  const post = (path: string, body: unknown, by = context) =>
+    rawHttp(host.baseUrl + path, {
+      method: "POST",
+      headers: headersOf(by),
+      body: JSON.stringify(body),
+    });
+  const act = async (key: string, input: object = {}) => {
+    const id = randomUUID();
+    const sent = await post("/actions", { id, key, target, input });
+    if (sent.status !== 202) return { id, state: "refused", error: sent.text, result: null };
+    const receipt = await settle(host.journal.wait(id));
+    return {
+      id,
+      state: receipt.state,
+      error: "error" in receipt ? receipt.error : "",
+      result: ("result" in receipt ? receipt.result : null) as any,
+    };
+  };
+  const route = `/pe/route-state/fans`;
+  const at = `?target=${encodeURIComponent(DOC_KEY)}`;
+  const view = async (product = "fans") =>
+    JSON.parse((await rawHttp(`${host.baseUrl}/pe/route-state/${product}${at}`, { headers })).text);
+  const work = async () => ({
+    work: { key: bindWork("fans", DOC_KEY), revision: (await view()).revision as number },
+  });
+  const send = async (label: string, patches: unknown, product: string, by = context) =>
+    post(
+      `/pe/route-state/${product}/apply${at}`,
+      {
+        expectedRevision: (await view(product)).revision,
+        press: randomUUID(),
+        label,
+        patches,
+      },
+      by,
+    );
+  const stage = async (label: string, patches: unknown, product = "fans") => {
+    const staged = await send(label, patches, product);
+    expect(staged.status, staged.text).toBe(200);
+  };
+  const stageFlow = (cfm: number) =>
+    stage("Stage a fan flow", [
+      { path: ["writeIntent", "edit"], value: { value: FAN_SCOPE } },
+      { path: ["equipmentFlows", FAN, "edit"], value: { value: cfm } },
+    ]);
+  const key = bindWork("fans", DOC_KEY);
+  const asked = { person: context, pea };
+  type By = keyof typeof asked;
+  async function edit(by: By, edits: CellWrite[], label: string, product = "fans") {
+    const key = bindWork(product, DOC_KEY);
+    const { revision } = await view(product);
+    const answer = await post(
+      "/pe/cells/edit",
+      {
+        product,
+        edits,
+        seen: [{ key, revision }],
+        meta: { surface: { kind: "route", id: product }, gestureId: randomUUID() },
+        label,
+      },
+      asked[by],
+    );
+    return JSON.parse(answer.text);
+  }
+  const timeline = async (by: By) =>
+    JSON.parse(
+      (
+        await post(
+          "/pe/reads/value",
+          { read: WORK_TIMELINE_READ, args: { works: [key] } },
+          asked[by],
+        )
+      ).text,
+    ).value;
+  const undo = async (by: By, expected: unknown) =>
+    JSON.parse(
+      (
+        await post(
+          `${route}/history${at}`,
+          { works: [key], direction: "undo", expected },
+          asked[by],
+        )
+      ).text,
+    );
+  return {
+    doc: async (product?: string) => (await view(product)).doc,
+    work: view,
+    places: async (): Promise<readonly Place[]> =>
+      JSON.parse((await rawHttp(`${host.baseUrl}/pe/places`, { headers })).text).places,
+    stage,
+    peaStages: (label: string, patches: unknown, product: string) =>
+      send(label, patches, product, pea),
+    edit,
+    timeline,
+    undo,
+    capture: async () =>
+      JSON.parse((await post("/pe/history", { kind: "captured", document: DOC_KEY })).text),
+    stageFlow,
+    journal: host.journal,
+    workHandle: work,
+    async run<I, P>(command: Command<I, P>, input: I) {
+      const by = await settle(
+        writer({
+          requestId: randomUUID(),
+          caller: { kind: "human", via: "local" },
+          readOnly: false,
+        }).pipe(Effect.provideContext(host.services)),
+      );
+      return settle(
+        host.journal
+          .execute(command, input, by, { target: executionTargetSchema.parse(target), wait: true })
+          .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provideContext(host.services)),
+      );
+    },
+    project: join(host.isolatedRoot, "shared-drive", FOLDER),
+    firm: join(host.isolatedRoot, "shared-drive", "Software", "Pe.Tools"),
+    read: async (read: string, args: object, by: By = "pea") =>
+      (await post("/pe/reads/value", { read, args }, asked[by])).text,
+    calc: async () => {
+      const args = { target: DOC_KEY, fan: [`${FAN}#port:0`] };
+      const answer = await post("/pe/reads/value", { read: calc.key, args });
+      expect(answer.status, answer.text).toBe(200);
+      return JSON.parse(answer.text).value;
+    },
+    plan: async () => act("sheet.plan", await work()),
+    baseUrl: host.baseUrl,
+    stateDir: host.stateDir,
+    act,
+    async putBack(rows: readonly WrittenFanValue[]) {
+      await stage("Put back", [
+        { path: ["putBack", "edit"], value: { value: { values: rows.map(named) } } },
+      ]);
+      const plan = await act("fans.plan-put-back", await work());
+      return plan.state === "succeeded" ? act("fans.put-back", await work()) : plan;
+    },
+    written: async () => (await act("fans.written")).result.values as WrittenFanValue[],
+    async write(cfm: number) {
+      await stageFlow(cfm);
+      const plan = await act("sheet.plan", await work());
+      expect(plan, plan.error).toMatchObject({ state: "succeeded" });
+      const applied = await act("sheet.apply", await work());
+      expect(applied, applied.error).toMatchObject({ state: "succeeded" });
+      expect(applied.result.value.warnings).toEqual([
+        "Elements have duplicate 'Mark' values. (element 100, 4)",
+      ]);
+      return applied.id;
+    },
+    close: async () => {
+      retireContext(context);
+      retireContext(pea);
+      await host.close();
+    },
+  };
+}
+const named = ({ receipt, value: { wrote } }: WrittenFanValue) => ({
+  receipt,
+  uniqueId: wrote.uniqueId,
+  parameterId: wrote.parameterId,
+});

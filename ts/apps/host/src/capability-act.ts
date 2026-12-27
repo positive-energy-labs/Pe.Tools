@@ -4,6 +4,7 @@ import {
   actionReceiptSchema,
   canonicalRouteInput,
   capabilityActOutcomeSchema,
+  dialogWords,
   doCapabilityKindOf,
   documentActTargetSchema,
   documentKeySchema,
@@ -26,10 +27,12 @@ import {
   type Capability,
   type CapabilityActOutcome,
   type CapabilityActRequest,
+  type Command,
   type DocumentActTarget,
   type DocumentKey,
   type ExecutionTarget,
   type JsonValue,
+  type Machine,
 } from "@pe/host-contracts/agent";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { join } from "node:path";
@@ -46,6 +49,7 @@ import { type HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
   Refused,
   RunRegistry,
+  provesNeverSent,
   resolveRoster,
   executionTargetScope,
   sha256Hex,
@@ -67,7 +71,6 @@ import { checkDocumentKind } from "./gateway-catalog.ts";
 
 const refuse = (problem: string, status: number, message: string) =>
   new Refused({ problem, status, message });
-export const pageMayNotRun = (key: string): boolean => key === "aps.auth.token";
 
 export const actRefusal = (
   code: string,
@@ -99,12 +102,15 @@ const doRequestIntentSha = (request: CapabilityActRequest): Sha256 =>
   );
 
 export function resolveOperationIntent(key: string) {
-  if (Object.hasOwn(commands, key))
+  if (Object.hasOwn(commands, key)) {
+    const command: Command = commands[key as SemanticActionKey];
     return {
       door: "command" as const,
-      needs: commands[key as SemanticActionKey].needs,
-      mutates: commands[key as SemanticActionKey].effect === "command",
+      needs: command.needs,
+      mutates: command.effect === "command",
+      takesDocument: command.takesDocument,
     };
+  }
   if (Object.hasOwn(familyReads, key))
     return {
       door: "family-read" as const,
@@ -136,7 +142,11 @@ export function resolveOperationIntent(key: string) {
 function executionOutcome(key: string, raw: unknown): CapabilityActOutcome {
   if (raw && typeof raw === "object" && "state" in raw && raw.state === "detached") {
     const id = "id" in raw && typeof raw.id === "string" ? raw.id : undefined;
-    return actRefusal("capability.pending", `Result unconfirmed. Recover ${id ?? ""}.`, id);
+    const say =
+      "reason" in raw && typeof raw.reason === "string"
+        ? raw.reason
+        : `Result unconfirmed. Recover ${id ?? ""}.`;
+    return actRefusal("capability.pending", say, id);
   }
   const receipt = actionReceiptSchema.safeParse(raw).data;
   if (!key.startsWith("revit:"))
@@ -173,11 +183,6 @@ type CapabilityActOptions = {
   readonly onResolvedTarget?: (target: ExecutionTarget) => void;
   readonly onNotDispatched?: () => void;
 };
-const AMBIGUOUS_REFUSALS = new Set(
-  "capability.pending capability.post-unconfirmed journal.discarded journal.future-send journal.storage host.inproc-unavailable action.id-reused capability.failed".split(
-    " ",
-  ),
-);
 
 export type CapabilityActPorts = {
   readonly run: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
@@ -186,6 +191,7 @@ export type CapabilityActPorts = {
   readonly journal: ActionJournal["Service"];
   readonly runs: RunRegistry["Service"];
   readonly workspace: RouteWorkspace;
+  readonly machine?: () => Machine;
   readonly readInstances: (input: SdkReading) => Effect.Effect<unknown, unknown>;
   readonly pages: (scope: HostSessionScope) => Promise<readonly Capability[]>;
   readonly script: (
@@ -226,9 +232,13 @@ export async function actCapability(
   const { key, target, input = {} } = request;
   const kind = doCapabilityKindOf(key);
   const scope = executionTargetScope(target);
-  const refuseUnsent = (code: string, reason: string, actionId?: string) => {
-    if (!AMBIGUOUS_REFUSALS.has(code)) options?.onNotDispatched?.();
-    return actRefusal(code, reason, actionId);
+  const refuseUnsent = (
+    code: string,
+    reason: string,
+    refusal: Pick<Refused, "mayHaveRun"> = {},
+  ) => {
+    if (provesNeverSent(refusal, options?.sentAt)) options?.onNotDispatched?.();
+    return actRefusal(code, reason);
   };
   if (!kind) return refuseUnsent("capability.not-actionable", `'${key}' is not a Do key.`);
   let operation = key.slice(3);
@@ -241,17 +251,33 @@ export async function actCapability(
       "capability.not-actionable",
       `Command '(none)' does not declare Internal leaf '${operation}'`,
     );
-  if (kind === "op" && caller.kind === "page" && pageMayNotRun(operation))
-    return refuseUnsent(
-      "grant.context-cannot-hold",
-      `Refused at capabilities.act: a Page cannot obtain the Autodesk token ('${operation}').`,
-    );
+
+  const waitDialog = ({ id, target }: ActionReceipt) =>
+    !ports.machine || (target.kind !== "session" && target.kind !== "document")
+      ? Effect.never
+      : Effect.gen(function* () {
+          for (;;) {
+            const s = (ports.machine!().revit.sessions ?? []).find((x) =>
+              target.session
+                ? x.attachment?.session === target.session
+                : target.kind === "document" &&
+                  x.attachment?.documents?.some((d) => d.key === target.key),
+            );
+            if (s?.row.case === "controlled-active" && s.row.dialogs)
+              return {
+                state: "detached" as const,
+                id,
+                reason: `Revit waits on ${dialogWords(s.row.dialogs)}. Answer it in Revit.${caller.kind === "pea" ? " Do not send this action again." : ""} Recover ${id}.`,
+              };
+            yield* Effect.sleep("1 second");
+          }
+        });
 
   const settle = (row: ActionReceipt) =>
     row.state !== "running"
       ? row
       : run(
-          journal.wait(row.id).pipe(
+          Effect.race(journal.wait(row.id), waitDialog(row)).pipe(
             Effect.timeoutOption(Math.max(1, waitBudgetMs(row.key, row.input, options?.timeoutMs))),
             Effect.map((s) =>
               Option.isSome(s) ? s.value : { state: "detached" as const, id: row.id },
@@ -407,7 +433,9 @@ export async function actCapability(
       );
 
     let resolvedDoc: (DocumentActTarget & { readonly session?: string }) | undefined;
-    if (intent.needs !== "nothing" && intent.needs !== "session") {
+    const takesDocument =
+      "takesDocument" in intent && intent.takesDocument && target?.kind === "document";
+    if (takesDocument || (intent.needs !== "nothing" && intent.needs !== "session")) {
       if (target?.kind !== "document")
         throw refuse(
           "target.missing",
@@ -539,7 +567,7 @@ export async function actCapability(
     );
     return executionOutcome(key, await settle(admitted));
   } catch (error) {
-    if (error instanceof Refused) return refuseUnsent(error.problem, error.message);
+    if (error instanceof Refused) return refuseUnsent(error.problem, error.message, error);
     const refusal =
       error instanceof Error && (error as { notDispatched?: unknown }).notDispatched === true
         ? refusalSchema.safeParse((error as { refusal?: unknown }).refusal).data

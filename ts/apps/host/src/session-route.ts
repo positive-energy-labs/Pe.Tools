@@ -89,7 +89,11 @@ const readSdk = Effect.fn("Sdk.reading")(function* (
     );
   }
   return yield* Effect.try({
-    try: () => JSON.parse(result.value) as unknown,
+    try: () => {
+      const envelope = JSON.parse(result.value);
+      if (request.read !== "recents" || envelope.result?.recents) return envelope as unknown;
+      throw Error(envelope.diagnostics?.[0]?.detail ?? "Revit sent no recent models list");
+    },
     catch: (error) => error,
   });
 });

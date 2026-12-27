@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -35,20 +36,22 @@ class OwnerFilesTests(unittest.TestCase):
             changed, deleted, refused = [root / name for name in ("changed", "deleted", "refused")]
             for path in (changed, deleted, refused):
                 path.write_bytes(b"before")
-            original_walk, original_stat = os.walk, os.stat
+            original_scandir, original_stat = os.scandir, os.stat
 
-            def walk(*args, **kwargs):
-                for row in original_walk(*args, **kwargs):
-                    changed.write_bytes(b"after-is-longer")
-                    deleted.unlink()
-                    yield row
+            @contextmanager
+            def scandir(directory):
+                with original_scandir(directory) as entries:
+                    listed = list(entries)
+                changed.write_bytes(b"after-is-longer")
+                deleted.unlink()
+                yield listed
 
             def stat(path, *args, **kwargs):
                 if str(path) == str(refused):
                     raise PermissionError("fixture per-file refusal")
                 return original_stat(path, *args, **kwargs)
 
-            with patch.object(acceptance.os, "walk", walk), patch.object(acceptance.os, "stat", stat):
+            with patch.object(acceptance.os, "scandir", scandir), patch.object(acceptance.os, "stat", stat):
                 actual = acceptance.owner_files([tmp])
             expected = original_stat(changed)
             self.assertEqual(actual, {str(changed): [expected.st_size, expected.st_mtime_ns]})

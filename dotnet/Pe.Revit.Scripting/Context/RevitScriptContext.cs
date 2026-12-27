@@ -24,7 +24,7 @@ public sealed class RevitScriptContext(
     private readonly Action<string>? _outputWriter = outputWriter;
     private bool _resultSet;
     internal List<(bool IsError, string Message)> TransactionMessages { get; } = [];
-    internal Action<FailuresAccessor>? ObserveFailures { get; set; }
+    internal Action<FailuresAccessor, FailureMessageAccessor>? ObserveFailure { get; set; }
 
     public UIApplication App { get; } = app;
     public UIDocument? UiDocument { get; } = uidoc;

@@ -7,12 +7,12 @@ import {
 import type { HumanVia } from "../src/identity.ts";
 
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Scope } from "effect";
+import { openCoreLayer } from "./open-work-routes.ts";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { describe, expect } from "vite-plus/test";
 import { z } from "zod";
 import {
   ContentStore,
-  hostCoreLayer,
   identify,
   IN_PROC_BASE_URL,
   makeInProcDoor,
@@ -88,7 +88,7 @@ const bootCore = (name: string, options: HostCoreOptions = {}) =>
   Effect.gen(function* () {
     const memory = createInMemoryTestLayer({ serviceName: name });
     const ctx: CoreContext = yield* Layer.build(
-      hostCoreLayer(options).pipe(Layer.provideMerge(memory.layer)),
+      openCoreLayer(options).pipe(Layer.provideMerge(memory.layer)),
     );
     return { ctx, controls: memory.controls } satisfies Host;
   });
@@ -752,7 +752,7 @@ describe("hostCoreLayer: every service, its live wiring, and two hosts in one pr
       const scope = yield* Scope.Scope;
       const build = (name: string) =>
         Layer.buildWithMemoMap(
-          hostCoreLayer().pipe(
+          openCoreLayer().pipe(
             Layer.provideMerge(createInMemoryTestLayer({ serviceName: name }).layer),
           ),
           memo,

@@ -1006,7 +1006,7 @@ def run_live(args: argparse.Namespace) -> int:
     if os.name != "nt":
         needs = json.dumps(
             {
-                "capability": "windows-desk",
+                "capability": "windows",
                 "ref": plan["commit"],
                 "argv": [sys.executable, "tools/space-proof/j6_acquire.py", "--run", *sys.argv[2:]],
             }
@@ -1566,7 +1566,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--plan", "--dry-run", dest="plan", action="store_true", help="Print execution plan JSON without launching Revit.")
     mode.add_argument("--selftest", action="store_true", help="Run deterministic honesty & gate self-tests on Linux.")
-    mode.add_argument("--run", action="store_true", help="Execute full single-job measurement on windows-desk.")
+    mode.add_argument("--run", action="store_true", help="Execute full single-job measurement on the `windows` PC.")
     parser.add_argument("--model", default=None, help=f"Path to {DEFAULT_MODEL_NAME}")
     parser.add_argument("--system", default=DEFAULT_SYSTEM, help="Pinned Chadds system in fixture.json (default: SA 7)")
     parser.add_argument("--baseline-repeats", type=int, default=3, help="Warm repeats for noise band (default: 3)")

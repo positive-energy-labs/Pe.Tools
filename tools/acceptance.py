@@ -1,9 +1,10 @@
 """Native acceptance harness: dev or installed runtime, one controlled Revit on model copies.
 
-    python tools/acceptance.py setup <run> [--installed] [--web] [--t3-dir PATH] [--host-only] [--foreground] [--year 2025|2026] [--all-addins] [--configuration CONFIG] [--model ALIAS|PATH[=NAME]]... [--wait-admission MINUTES]
+    python tools/acceptance.py setup <run> [--installed] [--web] [--t3-dir PATH] [--host-only] [--foreground] [--year 2025|2026] [--all-addins] [--configuration CONFIG] [--snapshot | --hot-reload] [--model ALIAS|PATH[=NAME]]... [--wait-admission MINUTES]
     python tools/acceptance.py models                                   the models this machine has, by alias
     python tools/acceptance.py sdk <run> <name> <pe-revit args...>      envelope -> ev/<name>.json
     python tools/acceptance.py call <run> <who> <METHOD> <path> [body.json] [--out NAME]
+    python tools/acceptance.py host <run> [--web] [--reuse-build]        replace the Host while Revit stays open. --reuse-build keeps matching checkout assets
     python tools/acceptance.py census <run> [label]
     python tools/acceptance.py teardown <run>
     python tools/acceptance.py run <run> -- <command...>
@@ -16,6 +17,7 @@ The catalog is .private/fixtures/models/catalog.json (or under PE_PRIVATE_FIXTUR
 Dev copies the product home. Installed uses the actual MSI and product home; its writes are censused.
 Dev defaults to 2026. For native 2025 fixtures pass --year 2025 --all-addins since private startup is unproven there.
 --configuration selects a checkout build configuration (e.g. Release.R25); non-Debug implies snapshot.
+Dev sessions start with --snapshot (no hot-reload emitter) by default; pass --hot-reload to keep the emitter.
 --host-only starts a dev host with an empty isolated home and no pre-launched Revit or models.
 --web uses the pinned T3 runtime and Pe plugin on one listener, with private T3 state.
 --t3-dir overrides the pin with a built p3 checkout for co-development.
@@ -35,13 +37,13 @@ in the isolated home supply PIDs and ports. A browser started outside that home 
 recorded in run.json under "browser" with its pid and optional port.
 """
 
-import hashlib, json, mmap, os, re, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import hashlib, json, mmap, os, re, shutil, socket, stat, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
-import acceptance_seat as seat
+import acceptance_custody as custody
 from clean import writable
 from workstation import WORKSPACE_INSTALL, run_command
 
@@ -129,13 +131,14 @@ def sha256_file(path: Path) -> str:
 
 
 def copy_hashed(source: Path, target: Path) -> str:
-    """Copy source to target and return the source's sha256, from one read of the source."""
+    """Copy source to target, writable, and return the source's sha256, from one read of the source."""
     digest = hashlib.sha256()
     with source.open("rb") as r, target.open("wb") as w:
         while chunk := r.read(1 << 20):
             digest.update(chunk)
             w.write(chunk)
     shutil.copystat(source, target)
+    target.chmod(target.stat().st_mode | stat.S_IWRITE)  # a read-only source is common; a later clean copy overwrites this one
     return digest.hexdigest()
 
 
@@ -309,13 +312,6 @@ def may_launch(args: list[str]) -> bool:
             or family == "test" and "--attach" not in args)
 
 
-def requires_seat(args: list[str]) -> bool:
-    family, action = sdk_verb(args)
-    # An explicit older start still records custody; it does not contend for the Revit 2026 mutex.
-    return not ((family == "start" or (family, action) == ("session", "start"))
-                and value_list(args, "--year") in (["2023"], ["2024"], ["2025"]))
-
-
 def process_key(process: dict) -> tuple[int, str] | None:
     pid, start = process.get("pid"), process.get("processStartUtc")
     if isinstance(pid, int) and pid > 0 and isinstance(start, str) and start:
@@ -326,11 +322,11 @@ def process_key(process: dict) -> tuple[int, str] | None:
 
 def revit_identities(pids: set[int] | None = None) -> list[dict]:
     return [identity for pid in (revit_pids() if pids is None else pids)
-            if (identity := seat.identity(pid)) and Path(identity["image"]).name.lower() == "revit.exe"]
+            if (identity := custody.identity(pid)) and Path(identity["image"]).name.lower() == "revit.exe"]
 
 
 def launch_record(run: str) -> Path:
-    return seat.seat_folder(run_dir(run)) / "launch.json"
+    return run_dir(run) / "ev" / "launch.json"
 
 
 @contextmanager
@@ -340,24 +336,23 @@ def launch_custody(run: str, name: str, args: list[str]):
         return
     root = run_dir(run)
     path = launch_record(run)
-    with seat.transition(root):
+    with custody.transition(root):
         if (root / "ev" / "teardown.json").exists():
             sys.exit("This acceptance run has ended. Set up a new run before launching Revit.")
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
-            seat.publish(path, {"owned": []})
-        journal = seat.read(path)
+            custody.publish(path, {"owned": []})
+        journal = custody.read(path)
         if journal.get("pending"):
             sys.exit("An acceptance launch is unresolved. Verify its outcome through teardown before launching again.")
-        if requires_seat(args):
-            seat.reserve(root, run)
         journal["pending"] = {
             "answer": name,
             "requestId": next(iter(value_list(args, "--request-id")), None),
+            "session": next(iter(value_list(args, "--id")), None),
             "before": revit_identities(),
             "detachable": sdk_verb(args) == ("update", "apply") or bool(value_list(args, "--deadline")),
         }
-        seat.publish(path, journal)
+        custody.publish(path, journal)
         yield journal
 
 
@@ -393,7 +388,7 @@ def record_launch(run: str, args: list[str], journal: dict, envelope: dict, exit
                        # A refused hot reload launched nothing: the SDK names the Revit that was already there.
                        or result.get("phase") == "restart-required" and key in before):
         journal.pop("pending")
-    seat.publish(launch_record(run), journal)
+    custody.publish(launch_record(run), journal)
 
 
 def launch_census(run: str, journal: dict, name: str) -> tuple[list[dict], set[tuple[int, str]]] | None:
@@ -419,7 +414,7 @@ def launch_census(run: str, journal: dict, name: str) -> tuple[list[dict], set[t
 
 
 def launches_are_clear(run: str, journal: dict) -> bool:
-    census = launch_census(run, journal, "seat-stop-census")
+    census = launch_census(run, journal, "stop-census")
     if census is None:
         return False
     rows, live = census
@@ -431,9 +426,13 @@ def launches_are_clear(run: str, journal: dict) -> bool:
     if pending["detachable"] or not pending.get("returned"):
         return False
     before = {process_key(row) for row in pending["before"]}
+    # Another run may start its own Revit meanwhile. The SDK names that session, so it is not this launch.
+    others = [row for row in rows if pending.get("session") and row.get("id")
+              and row["id"].lower() != pending["session"].lower()]
+    before |= {key for row in others if (key := process_key(session_process(row)))}
     return not live - before and not any(
         row.get("case") == "controlled-pending" and process_key(session_process(row)) not in before
-        for row in rows
+        for row in rows if row not in others
     )
 
 
@@ -575,7 +574,7 @@ def service(state: dict) -> dict | None:
         return dict(data, file=str(file))
     for file in folder.glob("host-source-*.json"):
         data = json.loads(file.read_text(encoding="utf8"))
-        if "port" in data and Path(data.get("sourceRoot") or "/").resolve() == CHECKOUT:
+        if "port" in data and Path(data.get("sourceRoot") or "/").resolve() == CHECKOUT.resolve():
             return dict(data, file=str(file))
     return None
 
@@ -741,6 +740,156 @@ def admission_refusal(kind: str) -> str | None:
     return None
 
 
+def build_source_digest() -> str:
+    paths = ("ts", "dotnet", "Directory.Build.props", "global.json", ":!dotnet/*Tests/*")
+    digest = hashlib.sha256()
+    digest.update(git("rev-parse", "HEAD").encode("utf-8"))
+    digest.update(b"\0diff\0")
+    digest.update(git("diff", "HEAD", "--", *paths).encode("utf-8"))
+    digest.update(b"\0untracked\0")
+    for rel in sorted(git("ls-files", "--others", "--exclude-standard", "--", *paths).splitlines()):
+        file = CHECKOUT / rel
+        if file.is_file():
+            digest.update(rel.encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(sha256_file(file).encode("utf-8"))
+            digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def build_host(web: bool, t3_dir, *, reuse: bool = False, forbid_fresh_web: str | None = None) -> None:
+    receipt = CHECKOUT / ".artifacts" / "accept" / "host-build.json"
+    t3_dir_key = str(t3_dir or os.environ.get("T3CODE_PE_DIR") or "")
+    paths = ["packages/ui/dist/pe-ui.css", "packages/ui/dist/pe-ui.js"]
+    if web:
+        paths.extend(["apps/host/dist/pe-plugin.mjs", "apps/web/dist/client/pe-web-build.json"])
+
+    def fingerprints() -> dict[str, str]:
+        return {path: sha256_file(file) for path in paths if (file := CHECKOUT / "ts" / path).is_file()}
+
+    if reuse and receipt.is_file() and (CHECKOUT / "ts" / "node_modules").is_dir():
+        commit = git("rev-parse", "HEAD")
+        source_digest = build_source_digest()
+        try:
+            cached = json.loads(receipt.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cached = {}
+        built = fingerprints()
+        cached_assets = cached.get("assets") if isinstance(cached, dict) else None
+        if (isinstance(cached, dict) and isinstance(cached_assets, dict)
+                and cached.get("commit") == commit
+                and cached.get("sourceDigest") == source_digest
+                and cached.get("t3Dir") == t3_dir_key
+                and (not web or bool(cached.get("web")))
+                and len(built) == len(paths)
+                and all(cached_assets.get(path) == digest for path, digest in built.items())):
+            print(f"Reusing the acceptance Host build at {commit[:9]}", flush=True)
+            return
+    if web and forbid_fresh_web:
+        sys.exit(forbid_fresh_web)
+    # A pinned checkout can still have workspace links from the previous tip.
+    code = run_command(*WORKSPACE_INSTALL, cwd=CHECKOUT / "ts")
+    if code:
+        sys.exit(f"Frozen workspace install failed with exit {code}; setup did not acquire resources.")
+    commit = git("rev-parse", "HEAD")
+    source_digest = build_source_digest()
+    identity = {"commit": commit, "sourceDigest": source_digest, "web": web, "t3Dir": t3_dir_key}
+    receipt.unlink(missing_ok=True)
+    # Source launches bypass the package build that normally refreshes these ignored projections.
+    if run_command("node", "packages/host-contracts/scripts/ops-catalog-hash.ts", cwd=CHECKOUT / "ts"):
+        sys.exit("Host operation catalog preparation failed before launch.")
+    if run_command("pnpm", "--filter", "@pe/ui", "build", cwd=CHECKOUT / "ts"):
+        sys.exit("Page UI build failed; setup did not acquire resources.")
+    if not t3_dir and not os.environ.get("T3CODE_PE_DIR"):
+        if run_command("node", "scripts/stage-t3-runtime.mjs", "--cache", cwd=CHECKOUT / "ts" / "apps" / "host"):
+            sys.exit("Pinned T3 runtime preparation failed; setup did not acquire resources.")
+    if web:
+        if run_command("pnpm", "--filter", "@pe/host", "build:plugin", cwd=CHECKOUT / "ts"):
+            sys.exit("Pe plugin build failed; setup did not acquire resources.")
+        if run_command("pnpm", "--filter", "@pe/web", "build", cwd=CHECKOUT / "ts",
+                       env=os.environ | {"PE_WEB_CHECKOUT_HOST": "1"}):
+            sys.exit("Pe web build failed; setup did not acquire resources.")
+    built = fingerprints()
+    if len(built) == len(paths) and build_source_digest() == source_digest:
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        pending = receipt.with_suffix(f".{os.getpid()}.tmp")
+        pending.write_text(json.dumps(identity | {"assets": built}), encoding="utf-8")
+        pending.replace(receipt)
+
+
+def host_command(state: dict) -> list[str]:
+    # Two Hosts of one checkout can run at once, so T3's own state stays with the run too.
+    return ["node", str(CHECKOUT / "ts" / "apps" / "host" / "scripts" / "run-t3-pe.ts"),
+            *(["--t3-dir", state["t3Dir"]] if state.get("t3Dir") else []),
+            "--base-dir", str(Path(state["home"]).parent / "t3"),
+            *(["--port", str(state["t3Port"])] if state.get("t3Port") else ["--no-web"])]
+
+
+def start_host_process(run: str, state: dict) -> subprocess.Popen:
+    with (run_dir(run) / "host.log").open("ab") as host_log:
+        process = subprocess.Popen(
+            host_command(state), cwd=CHECKOUT / "ts" / "apps" / "host", env=env(state) | {"PE_LANE": "dev"},
+            stdout=host_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+            # CREATE_NO_WINDOW, never DETACHED_PROCESS: a detached vp has no console, so every console
+            # child it starts gets a new visible window that steals the user's focus. A hidden console
+            # is inherited by the whole tree, and Popen takes no job, so the host still outlives us.
+            creationflags=QUIET | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        )
+    state["host"] = {"launcher": process.pid}
+    save(run, state)
+    return process
+
+
+def launch_host(run: str, state: dict) -> None:
+    process = start_host_process(run, state)
+    adopt_host(run, state, process.pid, lambda: process.poll() is None)
+
+
+def stop_host(run: str, state: dict, svc: dict) -> None:
+    result = http(state, "service", "POST", "/admin/shutdown", b"{}", svc=svc)
+    log(run, f"host shutdown {result['status']}")
+    deadline = time.time() + 30
+    while pid_alive(svc["pid"]) and time.time() < deadline:
+        time.sleep(1)
+
+
+def free_port() -> int:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
+
+
+def restart_host(run: str, web: bool = False, *, reuse_build: bool = False) -> None:
+    """Replace this run's Host and keep its Revit, home and web port. `web` makes a Host that served no pages serve them. Revit and the Host find each other again
+    through that home: Revit reads the service file on every call, and the Host reads the SDK's session registry."""
+    state = load(run)
+    if state.get("lane") == "installed":
+        sys.exit("Only a dev run can restart its Host")
+    need_web = bool(web or state["web"])
+    owned_revit = [pid for pid in state.get("revitPids", []) if pid_alive(pid)]
+    forbid = (
+        f"Refusing a fresh web build while owned Revit PID(s) {owned_revit} hold memory; "
+        "build with `acceptance.py setup --web` before Revit launches."
+        if need_web and owned_revit
+        else None
+    )
+    build_host(need_web, state.get("t3Dir"), reuse=reuse_build or bool(owned_revit), forbid_fresh_web=forbid)
+    old, svc = state["host"] or {}, service(state)
+    if svc and svc["pid"] == old.get("pid") and pid_alive(svc["pid"]):
+        stop_host(run, state, svc)
+    deadline = time.time() + 30
+    while left := [pid for pid in (old.get("pid"), old.get("launcher")) if pid and pid_alive(pid)]:
+        if time.time() > deadline:
+            sys.exit(f"The old Host did not stop: {left}")
+        time.sleep(1)
+    if (stale := service(state)) and stale["pid"] == old.get("pid"):
+        Path(stale["file"]).unlink()  # or the wait for the new Host would adopt the old one's file
+    state["host"] = None
+    if web and not state.get("t3Port"):
+        state["t3Port"] = free_port()
+    launch_host(run, state)
+
+
 def setup(run: str, args: list[str]) -> None:
     wait = value_list(args, "--wait-admission")
     # A host-only drive starts no Revit, so it takes the host+web+Chrome floor (owner, 2026-11-20: "more like 8, maybe 6"), not the cold-drive floor.
@@ -761,6 +910,13 @@ def setup(run: str, args: list[str]) -> None:
                                       or not configs or not configs[0].strip() or configs[0].startswith("-")):
         sys.exit("--configuration requires one non-empty dev build configuration (e.g. Release.R25)")
     configuration = configs[0].strip() if configs else None
+    if "--snapshot" in args and "--hot-reload" in args:
+        sys.exit("--snapshot and --hot-reload are mutually exclusive")
+    if ("--snapshot" in args or "--hot-reload" in args) and (installed or host_only):
+        sys.exit("--snapshot and --hot-reload require a dev Revit setup")
+    if "--hot-reload" in args and configuration and not configuration.lower().startswith("debug"):
+        sys.exit(f"--hot-reload cannot be combined with non-Debug configuration {configuration}")
+    snapshot = "--hot-reload" not in args
     t3_dirs = value_list(args, "--t3-dir")
     if "--t3-dir" in args and (len(t3_dirs) != 1 or installed):
         sys.exit("--t3-dir requires one built T3 directory and a dev setup")
@@ -785,6 +941,8 @@ def setup(run: str, args: list[str]) -> None:
                 sys.exit("Resume with the same Revit year as the original run")
             if (prior.get("configuration") or "").lower() != (configuration or "").lower():
                 sys.exit("Resume with the same --configuration setting as the original run")
+            if not host_only and prior.get("snapshot", True) != snapshot:
+                sys.exit("Resume with the same --snapshot/--hot-reload setting as the original run")
             if prior.get("hostOnly", False) != host_only:
                 sys.exit("Resume with the same --host-only setting as the original run")
             if bool(prior.get("t3Port")) != web:
@@ -798,23 +956,7 @@ def setup(run: str, args: list[str]) -> None:
             return
         sys.exit(f"{root} exists; pick a new run name or tear it down and delete it")
     if not installed:
-        # A pinned checkout can still have workspace links from the previous tip.
-        code = run_command(*WORKSPACE_INSTALL, cwd=CHECKOUT / "ts")
-        if code:
-            sys.exit(f"Frozen workspace install failed with exit {code}; setup did not acquire resources.")
-        # Source launches bypass the package build that normally refreshes these ignored projections.
-        if run_command("node", "packages/host-contracts/scripts/ops-catalog-hash.ts", cwd=CHECKOUT / "ts"):
-            sys.exit("Host operation catalog preparation failed before launch.")
-    host_cwd = CHECKOUT / "ts" / "apps" / "host"
-    if not installed and not t3_dir and not os.environ.get("T3CODE_PE_DIR"):
-        if run_command("node", "scripts/stage-t3-runtime.mjs", "--cache", cwd=host_cwd):
-            sys.exit("Pinned T3 runtime preparation failed; setup did not acquire resources.")
-    if web:
-        if run_command("pnpm", "--filter", "@pe/host", "build:plugin", cwd=CHECKOUT / "ts"):
-            sys.exit("Pe plugin build failed; setup did not acquire resources.")
-        if run_command("pnpm", "--filter", "@pe/web", "build", cwd=CHECKOUT / "ts",
-                       env=os.environ | {"PE_WEB_CHECKOUT_HOST": "1"}):
-            sys.exit("Pe web build failed; setup did not acquire resources.")
+        build_host(web, t3_dir, reuse="--reuse-build" in args)
     models = [] if host_only else pick_models(args, "2025" if installed else year)
     existing_listeners = listeners()
     listener_pids = {row["pid"] for row in existing_listeners}
@@ -865,12 +1007,11 @@ def setup(run: str, args: list[str]) -> None:
         state["serviceBefore"] = service(state)
         state["unrelatedServicesBefore"] = owner_files([str(LOCAL / "state" / "service")])
     if web:
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", 0))
-            state["t3Port"] = listener.getsockname()[1]
+        state["t3Port"] = free_port()
     state["t3Dir"] = str(t3_dir) if t3_dir else None
     if not installed and not host_only:
         state["devYear"] = year
+        state["snapshot"] = snapshot
         if configuration:
             state["configuration"] = configuration
     save(run, state)
@@ -880,27 +1021,32 @@ def setup(run: str, args: list[str]) -> None:
         setup_installed(run, state, args)
         return
 
-    host_env = env(state)
-    host_env["PE_LANE"] = "dev"
-    command = ["node", str(host_cwd / "scripts" / "run-t3-pe.ts")]
-    if t3_dir:
-        command.extend(["--t3-dir", str(t3_dir)])
-    if web:
-        command.extend(["--port", str(state["t3Port"]), "--base-dir", str(home.parent / "t3")])
-    else:
-        command.append("--no-web")
-    with (root / "host.log").open("ab") as host_log:
-        process = subprocess.Popen(
-            command, cwd=host_cwd, env=host_env,
-            stdout=host_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-            # CREATE_NO_WINDOW, never DETACHED_PROCESS: a detached vp has no console, so every console
-            # child it starts gets a new visible window that steals the user's focus. A hidden console
-            # is inherited by the whole tree, and Popen takes no job, so the host still outlives us.
-            creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
-        )
-    adopt_host(run, state, process.pid, lambda: process.poll() is None)
-    if not host_only:
-        dev_session(run, state, args)
+    if host_only:
+        launch_host(run, state)
+        return
+
+    host_process: list[subprocess.Popen] = []
+    host_adopted = False
+
+    def start_host_after_plan(current_state: dict) -> None:
+        host_process.append(start_host_process(run, current_state))
+
+    def adopt_started_host(patience: int = 180) -> None:
+        nonlocal host_adopted
+        if host_process:
+            host_adopted = True
+            process = host_process[0]
+            adopt_host(run, load(run), process.pid, lambda: process.poll() is None, patience=patience)
+
+    try:
+        dev_session(run, state, args, on_planned=start_host_after_plan, before_census=adopt_started_host)
+    except BaseException:
+        if host_process and not host_adopted:
+            try:
+                adopt_started_host(patience=60)
+            except BaseException:
+                pass
+        raise
 
 
 def adopt_host(run: str, state: dict, launcher: int, launcher_alive, patience: int = 180) -> None:
@@ -944,7 +1090,7 @@ def adopt_host(run: str, state: dict, launcher: int, launcher_alive, patience: i
     log(run, f"host pid {svc['pid']} port {svc['port']} ({'t3-pe' if t3_port else 'start'}), frontend {state['web']}")
 
 
-def dev_session(run: str, state: dict, args: list[str]) -> None:
+def dev_session(run: str, state: dict, args: list[str], *, on_planned=None, before_census=None) -> None:
     docs = state["docs"]
     session = f"acc-{run}"
     window = [] if "--foreground" in args else ["--background"]
@@ -952,10 +1098,18 @@ def dev_session(run: str, state: dict, args: list[str]) -> None:
     private_addins = not all_addins
     configs = value_list(args, "--configuration")
     configuration = configs[0].strip() if configs else state.get("configuration")
+    if "--hot-reload" in args:
+        snapshot = False
+    elif "--snapshot" in args:
+        snapshot = True
+    else:
+        snapshot = state.get("snapshot", True)
+    expected_reload = "none" if (snapshot or (configuration and not configuration.lower().startswith("debug"))) else "hot"
     # Revit 2026 is the SDK's proven year for private startup.
     start = ["session", "start", "--id", session, "--year", state.get("devYear", DEV_REVIT_YEAR),
              "--project", ADDIN,  # without it the SDK reads every project in the checkout, twice
              *(["--configuration", configuration] if configuration else []),
+             *(["--snapshot"] if snapshot else []),
              *(["--all-addins"] if all_addins else []), *window]
     plan = sdk(run, "session-start-plan", [*start, "--plan"])
     result = plan.get("result") or {}
@@ -966,10 +1120,15 @@ def dev_session(run: str, state: dict, args: list[str]) -> None:
         )
         suffix = f": {detail}" if detail else ""
         sys.exit(f"The start plan must confirm the requested add-ins policy before launch{suffix}")
+    planned_reload = (result.get("shape") or {}).get("reload")
+    if planned_reload is not None and planned_reload != expected_reload:
+        sys.exit(f"The start plan must confirm reload mode {expected_reload!r} before launch (got {planned_reload!r})")
     if configuration:
         planned_config = result.get("configuration")
         if not isinstance(planned_config, str) or planned_config.lower() != configuration.lower():
             sys.exit(f"The start plan must confirm requested configuration {configuration} before launch")
+    if on_planned is not None:
+        on_planned(state)
     state["sessions"].append(session)
     save(run, state)
     started = sdk(run, "session-start", start)
@@ -979,6 +1138,9 @@ def dev_session(run: str, state: dict, args: list[str]) -> None:
         sys.exit("Start did not establish a controlled-active session; inspect receipts and use acceptance teardown")
     if (session_row.get("shape") or {}).get("quarantine") is not private_addins:
         sys.exit("The session did not start with the requested add-ins policy; use acceptance teardown")
+    actual_reload = (session_row.get("shape") or {}).get("reload")
+    if actual_reload is not None and actual_reload != expected_reload:
+        sys.exit(f"The session did not start with reload mode {expected_reload!r} (got {actual_reload!r}); use acceptance teardown")
     if configuration:
         actual_config = (session_row.get("receipt") or {}).get("configuration")
         if not isinstance(actual_config, str) or actual_config.lower() != configuration.lower():
@@ -990,6 +1152,8 @@ def dev_session(run: str, state: dict, args: list[str]) -> None:
                                 ["--window", "headless"] if window else [])
         if not sdk_ok(opened):
             sys.exit(f"Model open failed; inspect {label} receipts and use acceptance teardown")
+    if before_census is not None:
+        before_census()
     census(run, "setup")
 
 
@@ -1026,12 +1190,10 @@ def census(run: str, label: str = "census") -> None:
 
 def teardown(run: str) -> None:
     root = run_dir(run)
-    with seat.transition(root):
+    with custody.transition(root):
         terminal = root / "ev" / "teardown.json"
         if terminal.is_file():
-            if seat.reserved(root):
-                seat.release(root)
-            print(json.dumps(seat.read(terminal)))
+            print(json.dumps(custody.read(terminal)))
             return
         teardown_owned(run)
 
@@ -1039,19 +1201,18 @@ def teardown(run: str) -> None:
 def teardown_owned(run: str) -> None:
     state = load(run)
     root = run_dir(run)
-    owns_seat = seat.reserved(root)
     path = launch_record(run)
-    if not path.is_file() and (owns_seat or state["sessions"]):
+    if not path.is_file() and state["sessions"]:
         sys.exit("This run has no launch identity record. Use the original acceptance checkout to finish teardown.")
-    journal = seat.read(path) if path.is_file() else {"owned": []}
+    journal = custody.read(path) if path.is_file() else {"owned": []}
     custody_clear = not (journal["owned"] or journal.get("pending"))
     sessions_stopped = []
     browser_pids, browser_ports = set(), set()
     try:
         if not custody_clear:
-            census_before = launch_census(run, journal, "seat-before-stop-census")
+            census_before = launch_census(run, journal, "before-stop-census")
             if census_before is None:
-                sys.exit("Could not verify acceptance launch identities. The seat and home are preserved.")
+                sys.exit("Could not verify acceptance launch identities. The home is preserved.")
             rows, live = census_before
             owned = {(row["id"].lower(), process_key(row), row["receiptPath"]) for row in journal["owned"]}
             targets = [
@@ -1079,7 +1240,7 @@ def teardown_owned(run: str) -> None:
         if not custody_clear:
             custody_clear = launches_are_clear(run, journal)
             if not custody_clear:
-                sys.exit("The SDK could not confirm all acceptance Revit sessions stopped. The seat and home are preserved.")
+                sys.exit("The SDK could not confirm all acceptance Revit sessions stopped. The home is preserved.")
         browser_pids, browser_ports = browser_targets(state)
         svc = service(state)
         # A Host that already died (its driver dropped mid-run) leaves its service file behind; there is nothing to shut
@@ -1088,45 +1249,35 @@ def teardown_owned(run: str) -> None:
                 and svc["pid"] == state["host"].get("pid")  # absent while a timed-out launcher is unadopted
                 and (not state["host"].get("instanceId") or svc.get("instanceId") == state["host"]["instanceId"])
                 and pid_alive(svc["pid"])):
-            result = http(state, "service", "POST", "/admin/shutdown", b"{}", svc=svc)
-            log(run, f"host shutdown {result['status']}")
-            deadline = time.time() + 30
-            while pid_alive(svc["pid"]) and time.time() < deadline:
-                time.sleep(1)
+            stop_host(run, state, svc)
         census(run, "teardown")
     finally:
         if custody_clear:
             try:
-                try:
-                    post_pids, post_ports = browser_targets(state)
-                    browser_pids |= post_pids
-                    browser_ports |= post_ports
-                    # Owned browsers and --web Vite children close asynchronously after
-                    # browser.close() / host shutdown; wait up to 30 s (matching host
-                    # shutdown) so fast runs do not race teardown_receipt while genuinely leaked
-                    # processes still fail past the bound.
-                    checkout_key = str(Path(state.get("checkout", CHECKOUT))).lower()
-                    host_info = state.get("host") or {}
-                    tracked_pids = browser_pids | {host_info.get("launcher"), host_info.get("pid")} - {None}
-                    deadline = time.time() + 30
-                    while time.time() < deadline:
-                        active = processes()
-                        live = {p["ProcessId"] for p in active}
-                        has_tracked = bool(live & tracked_pids)
-                        # Our own seat keeper runs from this checkout too, and is released only after this wait.
-                        has_residue = any(checkout_key in (p.get("CommandLine") or "").lower() for p in active
-                                          if "acceptance_seat.py" not in (p.get("CommandLine") or ""))
-                        if not has_tracked and not has_residue:
-                            break
-                        time.sleep(0.5)
-                finally:
-                    try:
-                        clean_home(state)
-                    finally:
-                        teardown_receipt(run, load(run), sessions_stopped, browser_pids, browser_ports)
+                post_pids, post_ports = browser_targets(state)
+                browser_pids |= post_pids
+                browser_ports |= post_ports
+                # Owned browsers and --web Vite children close asynchronously after
+                # browser.close() / host shutdown; wait up to 30 s (matching host
+                # shutdown) so fast runs do not race teardown_receipt while genuinely leaked
+                # processes still fail past the bound.
+                checkout = Path(state.get("checkout", CHECKOUT))
+                host_info = state.get("host") or {}
+                tracked_pids = browser_pids | {host_info.get("launcher"), host_info.get("pid")} - {None}
+                deadline = time.time() + 30
+                while time.time() < deadline:
+                    active = processes()
+                    live = {p["ProcessId"] for p in active}
+                    has_tracked = bool(live & tracked_pids)
+                    has_residue = bool(checkout_residue(active, checkout))
+                    if not has_tracked and not has_residue:
+                        break
+                    time.sleep(0.5)
             finally:
-                if owns_seat:
-                    seat.release(root)
+                try:
+                    clean_home(state)
+                finally:
+                    teardown_receipt(run, load(run), sessions_stopped, browser_pids, browser_ports)
 
 
 def browser_targets(state: dict) -> tuple[set[int], set[int]]:
@@ -1151,15 +1302,13 @@ def teardown_receipt(run: str, state: dict, sessions_stopped: list[str],
     ports = browser_ports | {host.get("port"), web_port}
     active = processes()
     live_pids = {p["ProcessId"] for p in active}
-    residue_rows = [p for p in active if str(checkout).lower() in (p.get("CommandLine") or "").lower()
-                    and "acceptance_seat.py" not in p["CommandLine"]]  # released right after this receipt
+    residue_rows = checkout_residue(active, checkout)
     if residue_rows:
         for row in residue_rows:
             log(run, f"teardown residue pid={row['ProcessId']} name={row.get('Name')} cmd={row.get('CommandLine')}")
     receipt = {"run": run, "lane": state.get("lane"), "commit": state.get("commit"),
                "sessionsStopped": sessions_stopped, "hostPid": host.get("pid"),
                "hostAlive": host.get("pid") in live_pids,
-               "newRevit": [p["ProcessId"] for p in active if is_revit(p) and p["ProcessId"] not in state["revitBefore"]],
                "residue": [p["ProcessId"] for p in residue_rows],
                "livePids": sorted(live_pids & pids),
                "listeners": [row for row in listeners() if row["pid"] in pids or row["port"] in ports],
@@ -1205,8 +1354,27 @@ def powershell_rows(query: str) -> list[dict]:
     return json.loads(out)
 
 
+def ancestor_pids(rows: list[dict], pid: int | None = None) -> set[int]:
+    parents = {p["ProcessId"]: p.get("ParentProcessId") for p in rows if "ProcessId" in p}
+    seen, current = set(), os.getpid() if pid is None else pid
+    while current and current not in seen:
+        seen.add(current)
+        parent = parents.get(current)
+        if parent is None and current == os.getpid():
+            parent = os.getppid()
+        current = parent if isinstance(parent, int) and parent > 0 else None
+    return seen
+
+
+def checkout_residue(active: list[dict], checkout: Path) -> list[dict]:
+    key = str(checkout).lower()
+    ancestors = ancestor_pids(active)
+    return [p for p in active
+            if p.get("ProcessId") not in ancestors and key in (p.get("CommandLine") or "").lower()]
+
+
 def processes() -> list[dict]:
-    rows = powershell_rows("Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine")
+    rows = powershell_rows("Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine")
     return [p for p in rows if p["ProcessId"] != os.getpid()]
 
 
@@ -1230,7 +1398,7 @@ def pid_alive(pid: int) -> bool:
 
 def git(*args: str, cwd: Path | None = None) -> str:
     return subprocess.run(["git", *args], cwd=cwd or CHECKOUT, capture_output=True,
-                          text=True, check=True, creationflags=QUIET).stdout.rstrip("\r\n")
+                          encoding="utf-8", errors="replace", check=True, creationflags=QUIET).stdout.rstrip("\r\n")
 
 
 def value_list(args: list[str], flag: str) -> list[str]:
@@ -1260,16 +1428,20 @@ def main(argv: list[str]) -> None:
         cwd = Path.cwd()
         with command_record(run, rest[1:], cwd):
             sys.exit(subprocess.run(rest[1:], cwd=cwd, env=env(state)).returncode)
-    if verb not in ("setup", "call", "census", "teardown"):
+    if verb not in ("setup", "host", "call", "census", "teardown"):
         sys.exit(__doc__)
     root = run_dir(run)
     name = value_list(rest, "--out") if verb == "call" else []
-    output = {"setup": root / "host.log", "teardown": root / "ev" / "teardown.json"}.get(verb)
+    output = {"setup": root / "host.log", "host": root / "host.log", "teardown": root / "ev" / "teardown.json"}.get(verb)
     if name:
         output = root / "ev" / f"{name[0]}.json"
     with command_record(run, [sys.executable, str(Path(__file__).resolve()), *argv], Path.cwd(), output):
         if verb == "setup":
             setup(run, rest)
+        elif verb == "host":
+            if set(rest) - {"--web", "--reuse-build"}:
+                sys.exit("Usage: acceptance.py host <run> [--web] [--reuse-build]")
+            restart_host(run, "--web" in rest, reuse_build="--reuse-build" in rest)
         elif verb == "call":
             who, method, path = rest[:3]
             body = Path(rest[3]).read_bytes() if len(rest) > 3 and rest[3] != "--out" else None

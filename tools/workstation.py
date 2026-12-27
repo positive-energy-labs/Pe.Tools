@@ -1,7 +1,6 @@
 """Inspect and prepare a Pe.Tools development checkout across Windows, Linux, WSL, and macOS."""
 import argparse
 import base64
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 import json
 import ntpath
@@ -11,6 +10,7 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -62,9 +62,14 @@ def resolve_command(args):
     return list(args)
 
 
-def run_command(*args, cwd=ROOT, env=None):
+def run_command(*args, cwd=ROOT, env=None, pass_sigterm=False):
     try:
-        return subprocess.run(resolve_command(args), cwd=cwd, env=env).returncode
+        with subprocess.Popen(resolve_command(args), cwd=cwd, env=env) as child:
+            stopped = []
+            if pass_sigterm:
+                signal.signal(signal.SIGTERM, lambda *_: (stopped.append(True), child.terminate()))
+            code = child.wait()
+            return 143 if stopped else code  # `dotnet msbuild` exits 0 when SIGTERM stops it
     except FileNotFoundError:
         print(f"Missing executable: {args[0]}", file=sys.stderr)
         return 127
@@ -330,16 +335,15 @@ def wire_git_hooks(root, fix):
     if not common:
         return Wiring("Git hooks", "missing", f"{root} is not a git checkout")
     hooks = os.path.dirname(common).replace("\\", "/") + "/tools/git-hooks"
-    wanted = {"core.hooksPath": hooks, "merge.regen.driver": "true"}
-    wrong = {key: git_text(root, "config", "--local", "--get", key) for key in wanted}
-    wrong = {key: current for key, current in wrong.items() if current != wanted[key]}
-    if not wrong:
+    if fix:
+        subprocess.run(["git", "config", "--local", "--unset-all", "merge.regen.driver"], cwd=root)
+    current = git_text(root, "config", "--local", "--get", "core.hooksPath")
+    if current == hooks:
         return Wiring("Git hooks", "ok", f"core.hooksPath = {hooks}")
-    said = "; ".join(f"{key} was {current or 'unset'}" for key, current in wrong.items())
+    said = f"was {current or 'unset'}"
     if not fix:
-        return Wiring("Git hooks", "missing", f"{said}; want core.hooksPath = {hooks} (run `mise run setup`)")
-    for key in wrong:
-        subprocess.run(["git", "config", "--local", key, wanted[key]], cwd=root, check=True)
+        return Wiring("Git hooks", "missing", f"core.hooksPath {said}; want {hooks} (run `mise run setup`)")
+    subprocess.run(["git", "config", "--local", "core.hooksPath", hooks], cwd=root, check=True)
     return Wiring("Git hooks", "fixed", f"set core.hooksPath = {hooks} ({said})")
 
 
@@ -569,23 +573,21 @@ def write_scratch_nuget_config(destination, feed_key=None, feed_url=None, source
     tree.write(destination, encoding="utf-8", xml_declaration=True)
 
 
-@contextmanager
 def sdk_restore_environment(source):
-    scratch = ROOT / ".artifacts"
-    scratch.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=scratch) as temp:
-        config = Path(temp) / "nuget.config"
-        env = {**os.environ, "MSBUILDDISABLENODEREUSE": "1", "RestoreConfigFile": str(config)}
-        if source.kind == "local":
-            write_scratch_nuget_config(config, "pe-revit-sdk", source.feed)
-        elif source.kind == "github":
-            write_scratch_nuget_config(config, FEED_NAME, source.feed)
-            env[CREDENTIAL_ENV] = (
-                f"Username={source.login};Password={source.token};ValidAuthenticationTypes=Basic"
-            )
-        else:
-            write_scratch_nuget_config(config)
-        yield config, env
+    # Kept, because a Host or Revit that outlives this command restores with it again later. It holds no credential.
+    folder = ROOT / ".artifacts" / "nuget" / source.kind
+    folder.mkdir(parents=True, exist_ok=True)
+    config = folder / "nuget.config"
+    env = {**os.environ, "MSBUILDDISABLENODEREUSE": "1", "RestoreConfigFile": str(config)}
+    feed = {"local": ("pe-revit-sdk", source.feed), "github": (FEED_NAME, source.feed)}.get(source.kind, ())
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        new = Path(temp) / config.name
+        write_scratch_nuget_config(new, *feed)
+        if not config.is_file() or config.read_bytes() != new.read_bytes():
+            os.replace(new, config)  # whole or not at all, since another command may read it now
+    if source.kind == "github":
+        env[CREDENTIAL_ENV] = f"Username={source.login};Password={source.token};ValidAuthenticationTypes=Basic"
+    return config, env
 
 
 def seed_sdk(config, env):
@@ -607,14 +609,28 @@ def seed_sdk(config, env):
     )
 
 
+def takes_build_lane(command):
+    """Only a build. Anything that may start Revit, a drive too, would block every build and stay pinned to the lane's CPUs."""
+    if Path(command[0]).stem.lower() != "dotnet":
+        return False
+    if "pe-revit" not in command:
+        return True
+    verb = next((a for a in command[command.index("pe-revit") + 1:] if a != "--"), "")
+    return verb == "test" and "--project" in command and not any("Revit.Tests" in a for a in command)
+
+
 def with_sdk_source(command):
     source = resolve_sdk_source()
     if source.kind == "missing":
         print(f"Private NuGet restore unavailable. {source.error}", file=sys.stderr)
         return 1
     print(f"NuGet SDK source: {source.detail}", flush=True)
-    with sdk_restore_environment(source) as (config, env):
-        return seed_sdk(config, env) or run_command(*command, cwd=Path.cwd(), env=env)
+    if takes_build_lane(command):
+        sys.path.insert(0, str(ROOT / ".agents/skills/execute"))
+        from reservation import take_lane
+        take_lane("build", command)
+    config, env = sdk_restore_environment(source)
+    return seed_sdk(config, env) or run_command(*command, cwd=Path.cwd(), env=env, pass_sigterm=True)
 
 
 def probe_failure_detail(result, wanted):
@@ -760,43 +776,43 @@ def setup():
         print(f"Setup: private NuGet restore skipped. {source.error}", file=sys.stderr)
         failed = 1
     else:
-        with sdk_restore_environment(source) as (config, env):
-            restore_sdk = seed_sdk(config, env)
-            failed |= restore_sdk
-            failed |= run("dotnet", "tool", "restore", "--configfile", str(config), env=env)
-            if not restore_sdk:
-                failed |= run(
-                    "dotnet",
-                    "restore",
-                    "Pe.Tools.slnx",
-                    "--configfile",
-                    str(config),
-                    "-p:Configuration=Debug.R25",
-                    env=env,
-                )
-                # Restore the configurations that workspace verification and Host tests build after setup.
-                failed |= run(
-                    "dotnet",
-                    "restore",
-                    "dotnet/Pe.App/Pe.App.csproj",
-                    "--configfile",
-                    str(config),
-                    "-p:Configuration=Debug.R24",
-                    env=env,
-                )
-                failed |= run(
-                    "dotnet",
-                    "restore",
-                    "dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj",
-                    "--configfile",
-                    str(config),
-                    "-p:Configuration=Release",
-                    env=env,
-                )
+        config, env = sdk_restore_environment(source)
+        restore_sdk = seed_sdk(config, env)
+        failed |= restore_sdk
+        failed |= run("dotnet", "tool", "restore", "--configfile", str(config), env=env)
+        if not restore_sdk:
+            failed |= run(
+                "dotnet",
+                "restore",
+                "Pe.Tools.slnx",
+                "--configfile",
+                str(config),
+                "-p:Configuration=Debug.R25",
+                env=env,
+            )
+            # Restore the configurations that workspace verification and Host tests build after setup.
+            failed |= run(
+                "dotnet",
+                "restore",
+                "dotnet/Pe.App/Pe.App.csproj",
+                "--configfile",
+                str(config),
+                "-p:Configuration=Debug.R24",
+                env=env,
+            )
+            failed |= run(
+                "dotnet",
+                "restore",
+                "dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj",
+                "--configfile",
+                str(config),
+                "-p:Configuration=Release",
+                env=env,
+            )
 
     if not failed:
-        # Every TypeScript check resolves the native catalog projections, ignored build output of C#.
-        failed |= run("node", "packages/host-contracts/scripts/ops-catalog-hash.ts", cwd=ROOT / "ts")
+        # Projects the native catalog every TypeScript check resolves, and packs the plugin bundle host tests load.
+        failed |= run("pnpm", "--filter", "@pe/host", "build", cwd=ROOT / "ts")
 
     model = sdk_model()
     if model.is_file() and "MODULE DocFenceContract" in model.read_text(encoding="utf-8"):

@@ -1,7 +1,8 @@
 import { peerTarget } from "./kernel/inferred-joins.ts";
 import type { DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
 
-import { markOf } from "./terminal-flows.ts";
+import { subjectKey } from "@pe/ducts-contract/finding-key.neutral";
+import { markOf } from "./element-label.ts";
 import type { DuctSnapshot } from "./types.ts";
 
 type Group = DuctSnapshot["groups"][number];
@@ -46,7 +47,7 @@ export function passThrough(snapshot: DuctSnapshot, passive: ReadonlySet<number>
       const to = peerTarget(c)?.elementId;
       if (to == null) {
         findings.push({
-          id: `open-end:passive:${id}:${c.index}`,
+          id: subjectKey("open-end:passive", unit, c.index),
           kind: "open-end",
           elementIds: [id],
           note:

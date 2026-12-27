@@ -1,9 +1,9 @@
 import { NodeServices } from "@effect/platform-node";
-import { homeWriteRowSchema, type SettingTier } from "@pe/host-contracts/agent";
+import { homeWriteRowSchema, type Caller, type SettingTier } from "@pe/host-contracts/agent";
 import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
 import { desktopProject } from "@pe/host-internal/home-files";
 import { homes, projectHomeAcceptance } from "@pe/host-internal/target-homes";
-import { settingOwners } from "@pe/product-catalog/contracts";
+import { settingOwner, settingOwnerNames } from "@pe/product-catalog/contracts";
 import { Effect, type Context } from "effect";
 import { z } from "zod";
 import { fileHomes } from "./file-homes.ts";
@@ -24,7 +24,6 @@ import { userInfo } from "node:os";
 
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { workAuthor, type Refused, type RequestIdentityValue } from "@pe/host-core";
-import { isHomeUndoAuthor } from "@pe/host-core/homes";
 import type { TimelineSource } from "./reads/work-timeline.ts";
 
 type HomeWriteRow = z.infer<typeof homeWriteRowSchema>;
@@ -36,19 +35,20 @@ const settingFile = new RegExp(`^${productPathNames.homeSettingsDirectoryName}/(
 const podFile = new RegExp(`^${productPathNames.podsDirectoryName}/([^/]+)/(.+)$`);
 const homeWriteOf = (row: HomeWriteRecord): HomeWriteOf | null => {
   const setting = settingFile.exec(row.at.relPath)?.[1];
-  if (setting !== undefined && Object.hasOwn(settingOwners, setting))
-    return { kind: "setting", owner: setting };
+  if (setting !== undefined && settingOwner(setting)) return { kind: "setting", owner: setting };
   const pod = podFile.exec(row.at.relPath);
   return pod ? { kind: "pod", pod: pod[1]!, member: pod[2]! } : null;
 };
-const ownerUndoRefusal = (of: HomeWriteOf): string | null => {
+export const personOnlyRefusal = (owner: string, caller: Caller): string | null =>
+  caller.kind === "human" ? null : (settingOwner(owner)?.personOnly ?? null);
+const ownerUndoRefusal = (of: HomeWriteOf, caller?: Caller): string | null => {
   if (of.kind !== "setting") return null;
-  const owner = settingOwners[of.owner];
+  const owner = settingOwner(of.owner);
   if (!owner) return null;
   if (owner.undoRefusal) return owner.undoRefusal;
   if (owner.managedBy)
     return `${of.owner} settings are managed through ${owner.managedBy} and cannot be undone from Settings.`;
-  return null;
+  return caller ? personOnlyRefusal(of.owner, caller) : null;
 };
 const placeOf = (row: HomeWriteRecord, of: HomeWriteOf) =>
   of.kind === "setting" ? `${of.owner} settings at ${row.at.tier}` : `${of.pod} ${of.member}`;
@@ -90,7 +90,7 @@ const timelineSettingsOwners = (
 ) => {
   const owners = new Set(settingsOwners);
   if (works.some((work) => work.route === "settings"))
-    for (const owner of Object.keys(settingOwners)) owners.add(owner);
+    for (const owner of settingOwnerNames()) owners.add(owner);
   return owners;
 };
 const refusedError = (refused: Refused) =>
@@ -135,7 +135,7 @@ export function createHomeWriteTimelineSource(
             ? owners.has(of.owner) && homeIds.has(row.at.homeId)
             : podFiles.has(`${of.pod}/${of.member}`);
         if (!shown) return [];
-        const ownSave = row.undoOfSeq === null && isHomeUndoAuthor(row, by);
+        const ownSave = row.undoOfSeq === null && by !== null && workAuthor(row.by)?.key === by;
         return [{ row, of, ownSave }];
       });
       const saves = log.filter(({ ownSave }) => ownSave);
@@ -167,15 +167,11 @@ export function createHomeWriteTimelineSource(
       if (direction !== "undo" || !("homeWrite" in ref))
         throw Error("Home writes support undo only.");
       const row = (await homeWriteLog(services)).find((write) => write.seq === ref.homeWrite);
+      const author = workAuthor(writer.caller)?.key;
       const of = row && homeWriteOf(row);
-      if (
-        !row ||
-        !of ||
-        row.undoOfSeq !== null ||
-        !isHomeUndoAuthor(row, workAuthor(writer.caller)?.key ?? null)
-      )
+      if (!row || !of || row.undoOfSeq !== null || !author || workAuthor(row.by)?.key !== author)
         throw Error("This home write is no longer available to undo. Re-read the Timeline.");
-      const managed = ownerUndoRefusal(of);
+      const managed = ownerUndoRefusal(of, writer.caller);
       if (managed) throw Error(managed);
       if (of.kind === "setting") {
         const undone = await undoHome(services, row.seq, writer);
@@ -269,15 +265,15 @@ function prepareSettingWrite(
 ): PreparedSettingWrite | Extract<SettingWrite, { ok: false }> {
   const changes = "changes" in request ? request.changes : [request];
   if (!changes.length) return { ok: false, status: 422, message: "No settings were supplied." };
-  const owner = Object.hasOwn(settingOwners, request.owner)
-    ? settingOwners[request.owner]
-    : undefined;
+  const owner = settingOwner(request.owner);
   if (owner?.managedBy && context.managedBy !== owner.managedBy)
     return {
       ok: false,
       status: 422,
       message: `${request.owner} settings are managed through ${owner.managedBy} so derived state stays in sync.`,
     };
+  const personOnly = personOnlyRefusal(request.owner, context.identity.caller);
+  if (personOnly) return { ok: false, status: 403, message: personOnly };
   const seen = new Set<string>();
   for (const { path, value } of changes) {
     if (

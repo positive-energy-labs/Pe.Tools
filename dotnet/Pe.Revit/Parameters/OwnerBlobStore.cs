@@ -21,36 +21,40 @@ public static class OwnerBlobStore {
 
     public static bool Write(Document document, OwnerDescriptor owner, JObject data) {
         HomeDoor.Require("owner-blob", owner.Guid);
-        RequireTransaction(document, owner);
+        RequireWritable(document, document.ProjectInformation, owner);
         return Write(EnsureOnProjectInformation(document, owner), document, owner, data);
     }
 
     public static bool Write(Document document, OwnerDescriptor owner, JObject data, OwnerBlobReplacement replacing) {
         if (replacing is null) throw new ArgumentNullException(nameof(replacing));
-        RequireTransaction(document, owner);
+        RequireWritable(document, document.ProjectInformation, owner);
         var parameter = document.ProjectInformation?.get_Parameter(owner.Guid)
             ?? throw new InvalidOperationException($"The stored '{owner.Name}' disappeared since replacement was planned.");
         return Write(parameter, document, owner, data, replacing);
     }
 
-    public static bool WriteWithoutPreview(Document document, OwnerDescriptor owner, JObject data) {
-        RequireTransaction(document, owner);
-        return Read(document, owner).Replacement is { } replacing
+    public static bool WriteWithoutPreview(Document document, OwnerDescriptor owner, JObject data) =>
+        Read(document, owner).Replacement is { } replacing
             ? Write(document, owner, data, replacing)
             : Write(document, owner, data);
-    }
 
-    private static void RequireTransaction(Document document, OwnerDescriptor owner) {
+    private static void RequireWritable(Document document, Element? element, OwnerDescriptor owner) {
         if (!document.IsModifiable)
             throw new InvalidOperationException($"'{owner.Name}' writes require an open Revit transaction.");
+        if (element is null || !document.IsWorkshared || document.IsDetached) return;
+        if (WorksharingUtils.GetCheckoutStatus(document, element.Id, out var holder) == CheckoutStatus.OwnedByOtherUser)
+            throw new InvalidOperationException(
+                $"{holder} holds '{element.Name}' ({element.UniqueId}), so '{owner.Name}' was not written. Ask {holder} to synchronize and relinquish it, then retry.");
     }
 
-    public static bool Write(Element element, OwnerDescriptor owner, JObject data) =>
-        Write(RequireParameter(element, owner), element.Document, owner, data);
+    public static bool Write(Element element, OwnerDescriptor owner, JObject data) {
+        RequireWritable(element.Document, element, owner);
+        return Write(RequireParameter(element, owner), element.Document, owner, data);
+    }
 
     public static bool Write(Element element, OwnerDescriptor owner, JObject data, OwnerBlobReplacement replacing) {
         if (replacing is null) throw new ArgumentNullException(nameof(replacing));
-        RequireTransaction(element.Document, owner);
+        RequireWritable(element.Document, element, owner);
         return Write(RequireParameter(element, owner), element.Document, owner, data, replacing);
     }
 

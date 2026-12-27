@@ -1,3 +1,5 @@
+using Pe.Revit.Failures;
+using Pe.Revit.Tasks;
 using Autodesk.Revit.UI;
 using Pe.Shared.RevitData;
 
@@ -99,8 +101,7 @@ public static class UIDocumentShowExtensions {
         var view = threeDs.FirstOrDefault(v => v.Name == "{3D}") ?? threeDs.FirstOrDefault(v => v.Name == mine)
             ?? threeDs.FirstOrDefault(v => v.Name == "Pe 3D");
         var created = view is null;
-        using (var transaction = new Transaction(document, "Pe: box the 3D view")) {
-            transaction.Start();
+        using (var transaction = DocumentSandbox.BeginCommit(document, "Pe: box the 3D view", DocumentTx.RejectErrors)) {
             view ??= CreateThreeD(document);
             var box = document.UnionBoundingBox(eligible, view)
                 ?? throw new InvalidOperationException("Model geometry became unavailable before boxing.");
@@ -108,8 +109,7 @@ public static class UIDocumentShowExtensions {
             var margin = new XYZ(pad, pad, pad);
             view.SetSectionBox(new BoundingBoxXYZ { Min = box.Min - margin, Max = box.Max + margin });
             view.IsSectionBoxActive = true;
-            if (transaction.Commit() != TransactionStatus.Committed)
-                throw new InvalidOperationException("Revit did not commit the selection box view edit.");
+            _ = transaction.CommitOrThrow();
         }
 
         _ = uidoc.SelectAndZoom(eligible, view);

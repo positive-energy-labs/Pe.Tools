@@ -15,10 +15,11 @@ namespace Pe.Revit.Tests.Proofs;
 
 [TestFixture]
 public sealed class BridgeDocumentWireTests {
+    private static IReadOnlyDictionary<string, Op> _ops = null!;
+
     [OneTimeSetUp]
     public void RegisterOps() {
-        _ = OpRegistry.RegisterFromLoadedPeAssemblies();
-        _ = OpRegistry.Bind(new RevitDataRequestService());
+        _ops = OpRegistry.Read([typeof(Pe.App.Host.ParameterBridgeOps).Assembly]);
     }
 
     [Test]
@@ -29,7 +30,7 @@ public sealed class BridgeDocumentWireTests {
             Assert.That(document.TryGetOpenLifetime(out var key, out var fence), Is.True);
             var target = JsonConvert.SerializeObject(new SdkOperationTarget(key.Value, ProductOpDispatcher.ProjectFence(fence)!), SdkOperations.Json);
             document.SaveAs(Path.Combine(folder, "Successor.rvt"));
-            var op = OpRegistry.All.Single(op => op.Key == "revit.apply.parameter-values");
+            var op = _ops["revit.apply.parameter-values"];
             var body = JsonConvert.SerializeObject(new ParameterValueApplyRequest([], DryRun: true), SdkOperations.Json);
             using var queue = new RevitTaskQueue(ui);
             var reply = ProductOpDispatcher.RunSdkAsync(op, ui, Guid.NewGuid().ToString(), body,

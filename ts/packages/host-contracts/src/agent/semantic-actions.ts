@@ -27,6 +27,7 @@ import { catalogWorkCommands } from "./catalog-work.ts";
 import { workCommand, type Tool } from "./command.ts";
 import { familiesRouteState } from "./families.ts";
 import { podsRouteState, settingsFileActions, settingsRouteState } from "./settings.ts";
+import { decisionsCommands } from "./decision.ts";
 import { findingsCommands, findingsWork } from "./slots/findings.ts";
 export const builtinTools = {
   pods: {
@@ -79,6 +80,11 @@ export const builtinTools = {
       "families.save-draft": workCommand("families", familyActions["families.save-draft"]),
     },
   },
+  decisions: {
+    name: "decisions",
+    says: "Judgments the team recorded in the shared project folder",
+    commands: decisionsCommands,
+  },
   findings: {
     name: "findings",
     says: findingsWork.description,
@@ -127,6 +133,7 @@ export const builtinCommands = {
   ...builtinTools.pods.commands,
   ...builtinTools.settings.commands,
   ...builtinTools.families.commands,
+  ...builtinTools.decisions.commands,
   ...builtinTools.findings.commands,
   ...builtinTools.instances.commands,
 };

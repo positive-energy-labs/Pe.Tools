@@ -2,7 +2,7 @@
   "product": "Pe.Tools",
   "vendor": "Positive Energy",
   "releases": "positive-energy-labs/Pe.Tools",
-  "version": "0.7.47",
+  "version": "0.7.54",
   "sdk": {
     "feed": null,
     "tsPackage": "ts/packages/host-contracts/package.json",
@@ -16,40 +16,7 @@
   },
   "release": {
     "signMsi": "dotnet run --project build -c Release --no-build -- msi",
-    "artifacts": ["RevitBundle", "Msi"],
-    "smokePaths": [
-      "app/bin/host/Pe.Host.exe",
-      "app/bin/host/pe-plugin.mjs",
-      "app/bin/host/sdk/browser/index.mjs",
-      "app/bin/host/sdk/tsconfig.json",
-      "app/bin/host/tray/Pe.Host.Tray.exe",
-      "app/bin/host/liteparse.mjs",
-      "app/bin/host/liteparse.win32-x64-msvc.node",
-      "app/bin/host/pdfium.dll",
-      "app/bin/host/web/client/index.html",
-      "app/bin/host/pods/snowdon-ducts/pod.json",
-      "app/bin/host/src.tar.gz",
-      "app/bin/host/src-manifest.json",
-      "app/bin/pea/pea.exe",
-      "app/bin/pea/main.mjs",
-      "app/bin/runtime/node.exe",
-      "app/bin/t3/dist/bin.mjs",
-      "app/bin/t3/dist/archive-cache.mts",
-      "app/bin/t3/runtime.tar.gz",
-      "app/bin/space/Pe.Space.Runner.exe",
-      "app/bin/space/Pe.Space.Runner.exe.config",
-      "app/bin/space/Pe.Space.Runner.xml",
-      "app/bin/space/Pe.Space.dll",
-      "app/bin/space/Pe.Space.xml",
-      "app/bin/space/Pe.Shared.RevitData.dll",
-      "app/bin/space/Pe.Shared.RevitData.xml",
-      "app/bin/space/Pe.Shared.Product.dll",
-      "app/bin/space/Pe.Shared.Product.xml",
-      "app/bin/space/Pe.Shared.StorageRuntime.dll",
-      "app/bin/space/Pe.Shared.StorageRuntime.xml",
-      "app/bin/space/Pe.Bcl.Compat.dll",
-      "app/bin/space/Newtonsoft.Json.dll"
-    ]
+    "artifacts": ["RevitBundle", "Msi"]
   },
   "years": ["2023", "2024", "2025", "2026"],
   "msiUpgradeCode": "DA2F1078-D093-4D58-B1DE-85A4402E49FF",
@@ -98,8 +65,8 @@
       "build": "python tools/stage_payload.py t3",
       "source": ".artifacts/publish/installer/t3",
       "entry": "dist/bin.mjs",
-      "archive": "https://github.com/positive-energy-labs/Pe.Tools/releases/download/t3-runtime-1f3c8dde9a/t3-win-x64-1f3c8dde9a557e059c813632e1a347e52a467cf8.tar.gz",
-      "sha256": "096c10d238d5798171a938a5a24189e2b2c2dc1bde7fd9ef0fa034f6ae584d58"
+      "archive": "https://github.com/positive-energy-labs/Pe.Tools/releases/download/t3-runtime-a6d1070759/t3-win-x64-a6d1070759ab3a4913e44d8aed4bda7f6e234cfd.tar.gz",
+      "sha256": "c07cec7f4c277eac2bd3eefabf73512cf5e44d52e5ffff4a49c9a7bc7df0c930"
     },
     {
       "type": "VersionedApp",
@@ -107,6 +74,13 @@
       "build": "python tools/stage_payload.py space",
       "source": ".artifacts/publish/installer/space",
       "entry": "Pe.Space.Runner.exe"
+    },
+    {
+      "type": "VersionedApp",
+      "name": "rhvac",
+      "build": "python tools/stage_payload.py rhvac",
+      "source": ".artifacts/publish/installer/rhvac",
+      "entry": "Pe.Rhvac.Tool.exe"
     },
     {
       "type": "VersionedApp",

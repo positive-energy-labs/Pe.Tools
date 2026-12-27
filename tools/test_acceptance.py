@@ -1,15 +1,15 @@
 """Plain-assert checks for the setup logic in acceptance.py: python tools/test_acceptance.py. No Revit, no host."""
 
-import hashlib, json, os, shutil, subprocess, sys, tempfile
+import hashlib, json, os, shutil, stat, subprocess, sys, tempfile, textwrap
 import unittest
+from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
-from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acceptance as a
-import acceptance_seat as seat
+import acceptance_custody as custody
 
 
 def test_help(tmp: Path) -> None:
@@ -80,6 +80,14 @@ def test_copy_hashed(tmp: Path) -> None:
         assert target.read_bytes() == source.read_bytes()
         assert a.sha256_file(target) == expected
         assert target.stat().st_mtime_ns == source.stat().st_mtime_ns  # copy2's metadata survives
+    source.chmod(stat.S_IREAD)
+    try:
+        mode = source.stat().st_mode
+        a.copy_hashed(source, tmp / "copy.bin")
+        shutil.copyfile(source, tmp / "copy.bin")  # what a drive does for its next clean copy
+        assert source.stat().st_mode == mode
+    finally:
+        source.chmod(stat.S_IREAD | stat.S_IWRITE)
 
 
 def test_isolated_home(tmp: Path) -> None:
@@ -106,7 +114,7 @@ def test_isolated_home(tmp: Path) -> None:
     a.owner_files = lambda _: {}
     try:
         try:
-            with patch.object(a.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
+            with patch.object(a, "run_command", return_value=0):
                 a.setup("isolated", ["--model", str(model)])
             raise AssertionError("setup did not save custody")
         except Saved:
@@ -169,6 +177,48 @@ def test_host_wait(tmp: Path) -> None:
         sleeper.kill()
 
 
+def test_restart_host(tmp: Path) -> None:
+    """Two real HTTP servers stand in for the old and the new Host: one stops, leaving its file behind, and one is adopted."""
+    program = tmp / "host.py"
+    program.write_text(textwrap.dedent("""
+        import json, os, sys, threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from pathlib import Path
+        class Host(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.send_response(200); self.end_headers(); self.wfile.write(b"{}")
+                threading.Thread(target=server.shutdown).start()
+        server = HTTPServer(("127.0.0.1", 0), Host)
+        file = Path(sys.argv[1]); file.parent.mkdir(parents=True, exist_ok=True)
+        file.with_suffix(".tmp").write_text(json.dumps({"port": server.server_port, "pid": os.getpid(), "sourceRoot": sys.argv[2], "token": "t"}))
+        file.with_suffix(".tmp").replace(file)
+        server.serve_forever()
+    """))
+    home = tmp / "Pe.Tools"
+    file = home / ".local-state/state/service/host-source-t.json"
+    children = []
+    def alive(pid): return any(c.pid == pid and c.poll() is None for c in children)
+    def start(argv, **options):
+        children.append(real_popen(argv, **options))
+        return children[-1]
+    (tmp / "run").mkdir()
+    (tmp / "ts/apps/host").mkdir(parents=True)
+    state = {"home": str(home), "lane": "dev", "web": False, "sessions": ["acc-t"], "docs": [], "host": None}
+    with patch.multiple(a, run_dir=lambda _: tmp / "run", CHECKOUT=tmp, pid_alive=alive, build_host=lambda *_, **_options: None,
+                        host_command=lambda _: [sys.executable, str(program), str(file), str(tmp)]), \
+            patch.object(a.subprocess, "Popen", side_effect=start):
+        try:
+            a.launch_host("t", state)
+            old = a.load("t")["host"]
+            a.restart_host("t")
+            new = a.load("t")
+            assert not alive(old["pid"]) and alive(new["host"]["pid"]), (old, new["host"])
+            assert a.service(new)["pid"] == new["host"]["pid"] and new["sessions"] == ["acc-t"], new
+        finally:
+            for child in children:
+                child.kill(); child.wait()
+
+
 def test_teardown_home(tmp: Path) -> None:
     names = ("run_dir", "load", "service", "census", "processes", "git", "log")
     prior = {name: getattr(a, name) for name in names}
@@ -215,16 +265,45 @@ def fixture_process(argv, *args, **kwargs):
     return real_popen(argv, *args, **kwargs)
 
 
-with tempfile.TemporaryDirectory() as t, \
-        patch.object(a.subprocess, "Popen", side_effect=fixture_process), \
-        patch.object(a, "require_setup_admission"), \
-        patch.object(a, "owner_home", return_value=Path(t)), \
-        patch.object(a, "listeners", return_value=[]), \
-        patch.multiple(a, sdk=no_runtime, dev_session=no_runtime, setup_installed=no_runtime,
-                       installed_identity=no_runtime, processes=no_runtime, revit_pids=no_runtime):
-    for test in (test_help, test_pod_build_skip, test_pick_models, test_copy_hashed, test_isolated_home, test_host_wait, test_teardown_home):
-        test(Path(tempfile.mkdtemp(dir=t)))
-print("ok")
+class SetupTests(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        self.tmp = Path(tempfile.mkdtemp(dir=root))
+        stack.enter_context(patch.object(a.subprocess, "Popen", side_effect=fixture_process))
+        stack.enter_context(patch.object(a, "require_setup_admission"))
+        stack.enter_context(patch.object(a, "owner_home", return_value=root))
+        stack.enter_context(patch.object(a, "listeners", return_value=[]))
+        stack.enter_context(patch.multiple(
+            a, sdk=no_runtime, dev_session=no_runtime, setup_installed=no_runtime,
+            installed_identity=no_runtime, processes=no_runtime, revit_pids=no_runtime,
+        ))
+
+    @unittest.skipUnless(os.name == "nt", "acceptance.main requires Windows")
+    def test_help(self):
+        test_help(self.tmp)
+
+    def test_pod_build_skip(self):
+        test_pod_build_skip(self.tmp)
+
+    def test_pick_models(self):
+        test_pick_models(self.tmp)
+
+    def test_copy_hashed(self):
+        test_copy_hashed(self.tmp)
+
+    def test_isolated_home(self):
+        test_isolated_home(self.tmp)
+
+    def test_host_wait(self):
+        test_host_wait(self.tmp)
+
+    def test_restart_host(self):
+        test_restart_host(self.tmp)
+
+    def test_teardown_home(self):
+        test_teardown_home(self.tmp)
 
 
 class CustodyTests(unittest.TestCase):
@@ -238,6 +317,7 @@ class CustodyTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    @unittest.skipUnless(os.name == "nt", "acceptance.main requires Windows")
     def test_commands_append_with_output_and_exit_status(self):
         a.save("drive", {"checkout": str(self.root), "home": str(self.root)})
         sdk = ["dotnet", "tool", "run", "pe-revit", "--", "version", "--json"]
@@ -268,6 +348,7 @@ class CustodyTests(unittest.TestCase):
             self.assertTrue(Path(row["cwd"]).is_absolute())
             self.assertLessEqual(datetime.fromisoformat(row["start"]), datetime.fromisoformat(row["end"]))
 
+    @unittest.skipUnless(os.name == "nt", "acceptance.main requires Windows")
     def test_teardown_records_observed_stops_and_post_cleanup_residue(self):
         with tempfile.TemporaryDirectory(prefix="pe-accept-") as directory:
             home = Path(directory) / "Pe.Tools"
@@ -280,13 +361,12 @@ class CustodyTests(unittest.TestCase):
             owned = {"id": "clean", "case": "controlled-active", "process": process,
                      "receipt": {"receiptPath": descriptor}}
             journal = a.launch_record("drive")
-            journal.parent.mkdir()
-            seat.publish(journal, {"owned": [{"id": "clean", **process, "receiptPath": descriptor}]})
-            for custody, pid in (("owned", 23), ("attached", 10)):
-                browser = home / ".local-state" / "state" / "browser" / custody / "session.json"
+            custody.publish(journal, {"owned": [{"id": "clean", **process, "receiptPath": descriptor}]})
+            for kind, pid in (("owned", 23), ("attached", 10)):
+                browser = home / ".local-state" / "state" / "browser" / kind / "session.json"
                 browser.parent.mkdir(parents=True)
-                browser.write_text(json.dumps({"custody": custody, "pid": pid,
-                                               "port": 5680 if custody == "owned" else 9999}))
+                browser.write_text(json.dumps({"custody": kind, "pid": pid,
+                                               "port": 5680 if kind == "owned" else 9999}))
             sockets = [{"pid": 21, "port": 5000}, {"pid": 23, "port": 5001},
                        {"pid": 24, "port": 3456}, {"pid": 25, "port": 4567},
                        {"pid": 26, "port": 5680}, {"pid": 10, "port": 9999}]
@@ -333,7 +413,7 @@ class CustodyTests(unittest.TestCase):
                 patch.object(a, "require_setup_admission"), patch.object(a, "git", return_value="head"), \
                 patch.object(a, "processes", return_value=owner), \
                 patch.object(a, "listeners", return_value=sockets), \
-                patch.object(a.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)), \
+                patch.object(a, "run_command", return_value=0), \
                 patch.object(a.subprocess, "Popen", side_effect=Acquired):
             with self.assertRaises(Acquired):
                 a.setup("drive", ["--host-only"])
@@ -367,50 +447,25 @@ class CustodyTests(unittest.TestCase):
         self.assertEqual(state["listenersBefore"], sockets)
 
 
-@unittest.skipUnless(os.name == "nt", "The SDK seat mutex is a Windows object")
-class SeatLaunchTests(unittest.TestCase):
+@unittest.skipUnless(os.name == "nt", "Launch custody reads Windows process identities")
+class LaunchCustodyTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="pe-accept-seat-")
+        temporary = tempfile.TemporaryDirectory(prefix="pe-accept-custody-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.record = self.root / "holder.json"
         self.run_root = self.root / "drive"
         (self.run_root / "ev").mkdir(parents=True)
-        for patcher in (
-            patch.object(seat, "desktop_target", return_value=(seat.PREFIX + f"Probe.{uuid4()}", self.record)),
-            patch.object(seat, "WAIT_MS", 250),
-            patch.object(a, "run_dir", return_value=self.run_root),
-        ):
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        self.addCleanup(seat.release, self.run_root)
+        patcher = patch.object(a, "run_dir", return_value=self.run_root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         a.save("drive", {"checkout": str(self.root), "home": str(self.root), "sessions": ["mine"]})
         self.start = ["session", "start", "--id", "mine", "--year", "2026"]
         self.revit = {"pid": 101, "processStartUtc": "2026-12-04T12:15:30.1234567Z"}
         self.session = {"case": "controlled-active", "id": "Mine", "year": 2026, "process": self.revit,
                         "receipt": {"receiptPath": str(self.root / "descriptor.json")}}
 
-    def test_launch_refuses_while_a_private_holder_owns_the_seat(self):
-        other = self.root / "other"
-        seat.reserve(other, "other")
-        self.addCleanup(seat.release, other)
-        holder = seat.read(self.record)
-        self.assertNotEqual(holder["pid"], os.getpid())
-        with patch.object(a.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"{}", b"")) as launch:
-            for args in (self.start, ["--json", *self.start], ["session", "--json", *self.start[1:]]):
-                with self.subTest(args=args), self.assertRaisesRegex(SystemExit, f"Holder PID {holder['pid']}"):
-                    a.sdk("drive", "start", args)
-            launch.assert_not_called()
-        self.assertEqual(seat.read(self.record), holder)
-
-    def record_owned_launch(self, year="2026"):
+    def record_owned_launch(self):
         def launch(argv, **kwargs):
-            if year == "2026":
-                holder = seat.read(self.record)
-                self.assertEqual(holder["runId"], "drive")
-                self.assertEqual(holder["test"], "Pe.Tools acceptance")
-            else:
-                self.assertFalse(self.record.exists(), "An older start must not take the Revit 2026 seat")
             self.assertEqual(argv.count("--json"), 1)
             answer = {"exitCode": 0, "effect": {"name": "session.start", "state": "effect-observed"},
                       "result": {"phase": "ready", "session": self.session}}
@@ -418,13 +473,12 @@ class SeatLaunchTests(unittest.TestCase):
 
         with (patch.object(a.subprocess, "run", side_effect=launch) as run,
               patch.object(a, "revit_identities", return_value=[])):
-            self.assertEqual(a.sdk("drive", "start", ["--json", *self.start[:-1], year])["exitCode"], 0)
+            self.assertEqual(a.sdk("drive", "start", ["--json", *self.start])["exitCode"], 0)
             run.assert_called_once()
-        self.assertEqual(self.record.exists(), year == "2026")
 
-    def test_older_start_records_a_fenced_generation_without_taking_the_seat(self):
-        self.record_owned_launch("2025")
-        self.assertEqual(seat.read(a.launch_record("drive"))["owned"][0]["receiptPath"],
+    def test_a_start_records_the_exact_revit_it_owns(self):
+        self.record_owned_launch()
+        self.assertEqual(custody.read(a.launch_record("drive"))["owned"][0]["receiptPath"],
                          self.session["receipt"]["receiptPath"])
 
     def test_implicit_document_launch_is_refused_before_dispatch(self):
@@ -434,7 +488,6 @@ class SeatLaunchTests(unittest.TestCase):
                 with self.subTest(args=args), self.assertRaisesRegex(SystemExit, "explicit session start"):
                     a.sdk("drive", "open", args)
             command.assert_not_called()
-        self.assertFalse(self.record.exists())
         self.assertFalse(a.launch_record("drive").exists())
 
     def test_teardown_stops_only_the_owned_generation_and_ignores_unrelated_revit(self):
@@ -443,13 +496,12 @@ class SeatLaunchTests(unittest.TestCase):
             "pid": 202, "processStartUtc": "2026-12-04T12:17:37.0000000Z"}}
 
         def stop_or_list(_run, label, args):
-            self.assertTrue(self.record.exists(), "Teardown must keep the seat while verifying the stop")
             if args[1] == "stop":
                 self.assertEqual(args, ["session", "stop", "--id", "Mine", "--unsaved", "discard", "--force",
                                         "--expect-session", self.session["receipt"]["receiptPath"]])
                 return {"exitCode": 0, "result": {"phase": "stopped", "id": "mine"}}
             self.assertEqual(args, ["session", "list", "--all"])
-            owned = self.session if label == "seat-before-stop-census" else {**self.session, "case": "stopped-receipt"}
+            owned = self.session if label == "before-stop-census" else {**self.session, "case": "stopped-receipt"}
             return {"exitCode": 0, "result": {"sessions": [owned, unrelated],
                                              "processReadErrors": [{"candidatePid": 202}]}}
 
@@ -459,17 +511,15 @@ class SeatLaunchTests(unittest.TestCase):
             a.teardown("drive")
             clean.assert_called_once()
             self.assertTrue(all(call.args == ({101},) for call in processes.call_args_list))
-        self.assertFalse(self.record.exists())
 
-    def test_owned_process_without_a_session_row_keeps_the_seat(self):
+    def test_owned_process_without_a_session_row_keeps_the_home(self):
         self.record_owned_launch()
         with (patch.object(a, "sdk", return_value={"exitCode": 0, "result": {"sessions": []}}) as sdk,
               patch.object(a, "revit_identities", return_value=[self.revit]), patch.object(a, "clean_home") as clean):
-            with self.assertRaisesRegex(SystemExit, "seat and home are preserved"):
+            with self.assertRaisesRegex(SystemExit, "home is preserved"):
                 a.teardown("drive")
             self.assertTrue(all(call.args[2] == ["session", "list", "--all"] for call in sdk.call_args_list))
             clean.assert_not_called()
-        self.assertTrue(self.record.exists())
 
     def test_reused_pid_and_session_name_are_not_an_owned_generation(self):
         self.record_owned_launch()
@@ -484,7 +534,6 @@ class SeatLaunchTests(unittest.TestCase):
               patch.object(a, "clean_home"), patch.object(a, "teardown_receipt")):
             a.teardown("drive")
             self.assertTrue(all(call.args[2] == ["session", "list", "--all"] for call in sdk.call_args_list))
-        self.assertFalse(self.record.exists())
 
     def test_refused_existing_session_never_becomes_an_owned_stop_target(self):
         answer = {"exitCode": 3, "effect": {"name": "session.start", "state": "not-sent"},
@@ -493,17 +542,16 @@ class SeatLaunchTests(unittest.TestCase):
         with (patch.object(a.subprocess, "run", return_value=refused),
               patch.object(a, "revit_identities", return_value=[])):
             a.sdk("drive", "start", self.start)
-        self.assertEqual(seat.read(a.launch_record("drive")), {"owned": []})
+        self.assertEqual(custody.read(a.launch_record("drive")), {"owned": []})
         with (patch.object(a, "sdk") as sdk, patch.object(a, "service", return_value=None),
               patch.object(a, "census"), patch.object(a, "clean_home"), patch.object(a, "teardown_receipt")):
             a.teardown("drive")
             sdk.assert_not_called()
-        self.assertFalse(self.record.exists())
 
     def test_completed_teardown_does_not_dispatch_an_sdk_stop_on_repeat(self):
         self.record_owned_launch()
         terminal = self.run_root / "ev" / "teardown.json"
-        seat.publish(terminal, {"run": "drive", "sessionsStopped": ["mine"]})
+        custody.publish(terminal, {"run": "drive", "sessionsStopped": ["mine"]})
         with (patch.object(a, "sdk") as sdk, patch.object(a, "service") as service,
               patch.object(a, "clean_home") as clean):
             a.teardown("drive")
@@ -511,7 +559,6 @@ class SeatLaunchTests(unittest.TestCase):
             sdk.assert_not_called()
             service.assert_not_called()
             clean.assert_not_called()
-        self.assertFalse(self.record.exists())
 
     def test_unresolved_launch_holds_for_a_new_unreceipted_revit(self):
         launch = subprocess.CompletedProcess([], 1, b"no SDK envelope", b"")
@@ -520,7 +567,7 @@ class SeatLaunchTests(unittest.TestCase):
             self.assertEqual(a.sdk("drive", "start", self.start), {})
         with (patch.object(a, "sdk", return_value={"exitCode": 0, "result": {"sessions": []}}) as sdk,
               patch.object(a, "revit_identities", return_value=[self.revit]), patch.object(a, "clean_home") as clean):
-            with self.assertRaisesRegex(SystemExit, "seat and home are preserved"):
+            with self.assertRaisesRegex(SystemExit, "home is preserved"):
                 a.teardown("drive")
             self.assertTrue(all(call.args[2] == ["session", "list", "--all"] for call in sdk.call_args_list))
             clean.assert_not_called()
@@ -528,18 +575,32 @@ class SeatLaunchTests(unittest.TestCase):
               patch.object(a, "revit_identities", return_value=[]), patch.object(a, "service", return_value=None),
               patch.object(a, "census"), patch.object(a, "clean_home"), patch.object(a, "teardown_receipt")):
             a.teardown("drive")
-        self.assertFalse(self.record.exists())
 
-    def test_detached_launch_without_a_settled_receipt_keeps_the_seat_even_if_empty(self):
+    def test_unresolved_launch_ignores_a_revit_another_run_started(self):
+        with (patch.object(a.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"no SDK envelope", b"")),
+              patch.object(a, "revit_identities", return_value=[])):
+            a.sdk("drive", "start", self.start)
+        def rows(session_id):
+            return {"exitCode": 0, "result": {"sessions": [
+                {**self.session, "id": session_id, "case": "controlled-pending"}]}}
+        with (patch.object(a, "revit_identities", return_value=[self.revit]), patch.object(a, "service", return_value=None),
+              patch.object(a, "census"), patch.object(a, "clean_home") as clean, patch.object(a, "teardown_receipt")):
+            with patch.object(a, "sdk", return_value=rows("Mine")), self.assertRaisesRegex(SystemExit, "home is preserved"):
+                a.teardown("drive")
+            clean.assert_not_called()
+            with patch.object(a, "sdk", return_value=rows("acc-neighbour")):
+                a.teardown("drive")
+            clean.assert_called_once()
+
+    def test_detached_launch_without_a_settled_receipt_keeps_the_home_even_if_empty(self):
         with (patch.object(a.subprocess, "run", return_value=subprocess.CompletedProcess([], 4, b"{}", b"")),
               patch.object(a, "revit_identities", return_value=[])):
             a.sdk("drive", "start", [*self.start, "--deadline", "3s"])
         with (patch.object(a, "sdk", return_value={"exitCode": 0, "result": {"sessions": []}}),
               patch.object(a, "revit_identities", return_value=[]), patch.object(a, "clean_home") as clean):
-            with self.assertRaisesRegex(SystemExit, "seat and home are preserved"):
+            with self.assertRaisesRegex(SystemExit, "home is preserved"):
                 a.teardown("drive")
             clean.assert_not_called()
-        self.assertTrue(self.record.exists())
 
 
 class DevSessionStartupTests(unittest.TestCase):
@@ -556,8 +617,8 @@ class DevSessionStartupTests(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit, "requested add-ins policy"):
                         a.dev_session("fixture", state, ["--all-addins"])
                 sdk.assert_called_once_with("fixture", "session-start-plan", [
-                    "session", "start", "--id", "acc-fixture", "--year", "2026", "--project", a.ADDIN, "--all-addins",
-                    "--background", "--plan",
+                    "session", "start", "--id", "acc-fixture", "--year", "2026", "--project", a.ADDIN, "--snapshot",
+                    "--all-addins", "--background", "--plan",
                 ])
                 self.assertEqual(state["sessions"], [])
                 save.assert_not_called()
@@ -613,7 +674,7 @@ class DevSessionStartupTests(unittest.TestCase):
             a.dev_session("fixture", state, ["--all-addins", "--configuration", "release.r25"])
         expected_start = [
             "session", "start", "--id", "acc-fixture", "--year", "2025", "--project", a.ADDIN,
-            "--configuration", "release.r25", "--all-addins", "--background",
+            "--configuration", "release.r25", "--snapshot", "--all-addins", "--background",
         ]
         self.assertEqual(sdk.call_args_list[0].args[2], [*expected_start, "--plan"])
         self.assertEqual(sdk.call_args_list[1].args[2], expected_start)
@@ -661,6 +722,125 @@ class DevSessionStartupTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "--configuration requires"):
                     a.setup("cfg-bad", bad)
 
+    def test_snapshot_default_and_hot_reload_opt_in(self):
+        for args, expected_snapshot, expected_reload in (
+            ([], True, "none"),
+            (["--snapshot"], True, "none"),
+            (["--hot-reload"], False, "hot"),
+        ):
+            with self.subTest(args=args):
+                plan = {"exitCode": 0, "result": {
+                    "phase": "planned", "shape": {"quarantine": True, "reload": expected_reload},
+                }}
+                started = {"exitCode": 0, "result": {"session": {
+                    "case": "controlled-active", "shape": {"quarantine": True, "reload": expected_reload},
+                }}}
+                state = {"docs": ["sample.rvt"], "sessions": []}
+                with (patch.object(a, "sdk", side_effect=[plan, started, {"exitCode": 0}]) as sdk,
+                      patch.object(a, "save"), patch.object(a, "census")):
+                    a.dev_session("fixture", state, args)
+                start_argv = sdk.call_args_list[1].args[2]
+                self.assertEqual("--snapshot" in start_argv, expected_snapshot)
+                self.assertEqual(sdk.call_args_list[0].args[2], [*start_argv, "--plan"])
+
+        wrong_plan = {"exitCode": 0, "result": {
+            "phase": "planned", "shape": {"quarantine": True, "reload": "hot"},
+        }}
+        with patch.object(a, "sdk", side_effect=[wrong_plan]), patch.object(a, "save") as save:
+            with self.assertRaisesRegex(SystemExit, "reload mode 'none'"):
+                a.dev_session("fixture", {"docs": ["sample.rvt"], "sessions": []}, [])
+        save.assert_not_called()
+
+        good_plan = {"exitCode": 0, "result": {
+            "phase": "planned", "shape": {"quarantine": True, "reload": "none"},
+        }}
+        wrong_started = {"exitCode": 0, "result": {"session": {
+            "case": "controlled-active", "shape": {"quarantine": True, "reload": "hot"},
+        }}}
+        with patch.object(a, "sdk", side_effect=[good_plan, wrong_started]), patch.object(a, "save"):
+            with self.assertRaisesRegex(SystemExit, "reload mode 'none'"):
+                a.dev_session("fixture", {"docs": ["sample.rvt"], "sessions": []}, [])
+
+    def test_setup_validates_snapshot_and_hot_reload_options(self):
+        cases = (
+            (["--snapshot", "--hot-reload"], "mutually exclusive"),
+            (["--installed", "--snapshot"], "dev Revit setup"),
+            (["--installed", "--hot-reload"], "dev Revit setup"),
+            (["--host-only", "--snapshot"], "dev Revit setup"),
+            (["--host-only", "--hot-reload"], "dev Revit setup"),
+            (["--configuration", "Release.R26", "--hot-reload"], "non-Debug configuration"),
+        )
+        for bad, pattern in cases:
+            with self.subTest(args=bad), patch.object(a, "require_setup_admission"):
+                with self.assertRaisesRegex(SystemExit, pattern):
+                    a.setup("snap-bad", bad)
+
+    def test_setup_starts_host_after_plan_and_adopts_before_census(self):
+        events = []
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            model = root / "sample.rvt"
+            model.write_bytes(b"rvt")
+            run_root = root / "run"
+
+            class FakeProc:
+                pid = 777
+                def poll(self):
+                    return None
+
+            def fake_sdk(run, name, argv):
+                events.append(("sdk", name))
+                if name == "session-start-plan":
+                    return {"exitCode": 0, "result": {"phase": "planned", "shape": {"quarantine": True, "reload": "none"}}}
+                if name == "session-start":
+                    current = a.load(run)
+                    current["revitPids"] = [999]
+                    a.save(run, current)
+                    return {"exitCode": 0, "result": {"session": {
+                        "case": "controlled-active", "shape": {"quarantine": True, "reload": "none"},
+                    }}}
+                return {"exitCode": 0}
+
+            def fake_start_host(run, state):
+                events.append(("start_host", state["sessions"][:]))
+                state["host"] = {"launcher": FakeProc.pid}
+                a.save(run, state)
+                return FakeProc()
+
+            def fake_adopt(run, state, launcher, alive, patience=180):
+                events.append(("adopt_host", launcher, list(state.get("sessions", [])), list(state.get("revitPids", []))))
+                state["host"] = {"launcher": launcher, "pid": 888, "port": 12345, "service": "host.json"}
+                a.save(run, state)
+
+            def fake_census(run, label):
+                current = a.load(run)
+                events.append(("census", label, current["host"]["pid"], current["sessions"], current["revitPids"]))
+
+            with (patch.object(a, "require_setup_admission"), patch.object(a, "build_host"),
+                  patch.object(a, "owner_home", return_value=root / "owner"),
+                  patch.object(a, "run_dir", return_value=run_root),
+                  patch.object(a, "listeners", return_value=[]), patch.object(a, "processes", return_value=[]),
+                  patch.object(a, "owner_files", return_value={}), patch.object(a, "git", return_value="head"),
+                  patch.object(a, "sdk", side_effect=fake_sdk),
+                  patch.object(a, "start_host_process", side_effect=fake_start_host),
+                  patch.object(a, "adopt_host", side_effect=fake_adopt),
+                  patch.object(a, "census", side_effect=fake_census)):
+                (root / "owner").mkdir()
+                a.setup("parallel", ["--model", str(model)])
+                state = a.load("parallel")
+            shutil.rmtree(Path(state["home"]).parent, ignore_errors=True)
+        self.assertEqual(events, [
+            ("sdk", "session-start-plan"),
+            ("start_host", []),
+            ("sdk", "session-start"),
+            ("sdk", "doc-open-0"),
+            ("adopt_host", 777, ["acc-parallel"], [999]),
+            ("census", "setup", 888, ["acc-parallel"], [999]),
+        ])
+        self.assertTrue(state["snapshot"])
+        self.assertEqual(state["host"]["pid"], 888)
+        self.assertEqual(state["revitPids"], [999])
+
     def test_driver_requires_effective_quarantine_off_in_plan_and_session(self):
         with patch.object(sys, "path", [str(a.CHECKOUT / "ts" / "tests" / "e2e"), *sys.path]):
             import sdk_unwind_support as driver
@@ -683,9 +863,101 @@ class DevSessionStartupTests(unittest.TestCase):
                         self.assertEqual(driver.OwnedDrive("fixture", "j5").process["pid"], 42)
 
 
+class BuildBeforeRevitTests(unittest.TestCase):
+    """Real temp git repo checks for host-build reuse (including dirty checkouts) and refusing fresh web builds while Revit is open."""
+
+    def make_repo(self) -> Path:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        repo = Path(folder.name).resolve()
+        (repo / ".gitignore").write_text(".artifacts/\nts/node_modules/\nts/packages/ui/dist/\nts/apps/host/dist/\nts/apps/web/dist/\n", encoding="utf-8")
+        (repo / "ts/src/app.ts").parent.mkdir(parents=True, exist_ok=True)
+        (repo / "ts/src/app.ts").write_text("export const v = 1;\n", encoding="utf-8")
+        (repo / "ts/node_modules").mkdir(parents=True, exist_ok=True)
+        for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"]):
+            subprocess.run(["git", *args], cwd=repo, check=True)
+        return repo
+
+    def write_dist(self, repo: Path, web: bool) -> None:
+        outputs = ["ts/packages/ui/dist/pe-ui.css", "ts/packages/ui/dist/pe-ui.js"]
+        if web:
+            outputs.extend(["ts/apps/host/dist/pe-plugin.mjs", "ts/apps/web/dist/client/pe-web-build.json"])
+        for rel in outputs:
+            target = repo / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f"built:{rel}", encoding="utf-8")
+
+    def test_dirty_checkout_reuses_web_build_without_reinstalling_and_forbids_fresh_web_while_revit_lives(self):
+        repo = self.make_repo()
+        # Dirty the checkout before the initial setup build.
+        (repo / "ts/src/app.ts").write_text("export const v = 2;\n", encoding="utf-8")
+        commands = []
+
+        def fake_run_command(*argv, **kwargs):
+            commands.append(argv)
+            if argv[:4] == ("pnpm", "--filter", "@pe/ui", "build"):
+                self.write_dist(repo, web=False)
+            elif argv[:4] == ("pnpm", "--filter", "@pe/web", "build"):
+                self.write_dist(repo, web=True)
+            return 0
+
+        run_root = repo / ".artifacts/accept/run1"
+        run_root.mkdir(parents=True, exist_ok=True)
+        state = {"run": "run1", "lane": "dev", "web": True, "t3Dir": None, "host": None, "revitPids": [4242], "home": str(repo / "home")}
+        (run_root / "run.json").write_text(json.dumps(state), encoding="utf-8")
+
+        with (patch.object(a, "CHECKOUT", repo),
+              patch.object(a, "run_dir", return_value=run_root),
+              patch.object(a, "run_command", side_effect=fake_run_command),
+              patch.object(a, "pid_alive", side_effect=lambda pid: pid == 4242),
+              patch.object(a, "service", return_value=None),
+              patch.object(a, "launch_host") as launch_host):
+            # 1. Fresh web build before Revit launches writes host-build.json even on a dirty checkout.
+            a.build_host(True, None, reuse=False)
+            self.assertTrue(commands)
+            self.assertTrue((repo / ".artifacts/accept/host-build.json").is_file())
+            commands.clear()
+
+            # 2. Same-run Host restart while owned Revit PID lives reuses the dirty build with ZERO commands (no pnpm install, no Vite).
+            a.restart_host("run1", web=True, reuse_build=False)
+            self.assertEqual(commands, [])
+            launch_host.assert_called_once()
+
+            # 3. Editing TS invalidates the receipt; restart_host refuses a fresh web build while owned Revit PID holds memory.
+            (repo / "ts/src/app.ts").write_text("export const v = 3;\n", encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "Refusing a fresh web build while owned Revit PID"):
+                a.restart_host("run1", web=True, reuse_build=True)
+            self.assertEqual(commands, [])
+
+    def test_restart_host_refuses_first_time_web_build_when_revit_was_started_without_web(self):
+        repo = self.make_repo()
+        commands = []
+
+        def fake_run_command(*argv, **kwargs):
+            commands.append(argv)
+            if argv[:4] == ("pnpm", "--filter", "@pe/ui", "build"):
+                self.write_dist(repo, web=False)
+            return 0
+
+        run_root = repo / ".artifacts/accept/run-noweb"
+        run_root.mkdir(parents=True, exist_ok=True)
+        state = {"run": "run-noweb", "lane": "dev", "web": False, "t3Dir": None, "host": None, "revitPids": [5151], "home": str(repo / "home")}
+        (run_root / "run.json").write_text(json.dumps(state), encoding="utf-8")
+
+        with (patch.object(a, "CHECKOUT", repo),
+              patch.object(a, "run_dir", return_value=run_root),
+              patch.object(a, "run_command", side_effect=fake_run_command),
+              patch.object(a, "pid_alive", side_effect=lambda pid: pid == 5151)):
+            a.build_host(False, None, reuse=False)
+            commands.clear()
+            with self.assertRaisesRegex(SystemExit, "Refusing a fresh web build while owned Revit PID"):
+                a.restart_host("run-noweb", web=True, reuse_build=True)
+            self.assertEqual(commands, [])
+
+
 class Acquired(Exception):
     pass
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(verbosity=2)

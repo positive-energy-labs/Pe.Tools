@@ -23,7 +23,7 @@ public static class ParameterEditPlan {
 
     public sealed record Edit(int Group, ParameterValueEdit Value, ParameterTarget? Current, string? Refusal = null);
 
-    public sealed record Write(int Edit, IReadOnlyList<int> Edits);
+    public sealed record Write(int Edit, IReadOnlyList<int> Edits, int Component);
 
     public sealed record Refusal(EditRefusalCode Code, string Message, EditRefusalCode? Cause = null);
 
@@ -58,7 +58,7 @@ public static class ParameterEditPlan {
 
         var writes = Enumerable.Range(0, edits.Count).Where(index => refusals[index] == null)
             .GroupBy(index => Key(edits[index].Current!))
-            .Select(byTarget => new Write(byTarget.First(), byTarget.ToList()))
+            .Select(byTarget => new Write(byTarget.First(), byTarget.ToList(), components.Find(edits[byTarget.First()].Group)))
             .ToList();
         return new Plan(refusals, writes);
     }
@@ -70,7 +70,7 @@ public static class ParameterEditPlan {
     }
 
     private static bool SameEvidence(ParameterTarget expected, ParameterTarget current) =>
-        expected.ElementId == current.ElementId && expected.ParameterId == current.ParameterId &&
+        expected.UniqueId == current.UniqueId && expected.ParameterId == current.ParameterId &&
         expected.ParameterName == current.ParameterName && expected.StorageType == current.StorageType &&
         expected.IsReadOnly == current.IsReadOnly && expected.HasValue == current.HasValue &&
         expected.RawValue == current.RawValue;
@@ -80,7 +80,7 @@ public static class ParameterEditPlan {
         void Check<T>(string field, T was, T now) {
             if (!EqualityComparer<T>.Default.Equals(was, now)) moved.Add($"{field} expected {Show(was)}, now {Show(now)}");
         }
-        Check("elementId", expected.ElementId, current.ElementId);
+        Check("uniqueId", expected.UniqueId, current.UniqueId);
         Check("parameterId", expected.ParameterId, current.ParameterId);
         Check("parameterName", expected.ParameterName, current.ParameterName);
         Check("storageType", expected.StorageType, current.StorageType);
@@ -95,7 +95,7 @@ public static class ParameterEditPlan {
 
     private static (long, long) Key(ParameterTarget target) => (target.ElementId, target.ParameterId);
 
-    private static (string?, string?, bool) Payload(ParameterValueEdit edit) => (edit.Value, edit.Unit, edit.RawInternal);
+    private static (string?, string?, bool, bool) Payload(ParameterValueEdit edit) => (edit.Value, edit.Unit, edit.RawInternal, edit.Clear);
 
     private sealed class UnionFind {
         private readonly Dictionary<int, int> parent = [];

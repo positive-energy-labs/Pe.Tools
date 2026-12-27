@@ -28,6 +28,11 @@
       "import": "./src/aperture.ts",
       "default": "./src/aperture.ts"
     },
+    "./share": {
+      "types": "./src/share.ts",
+      "import": "./src/share.ts",
+      "default": "./src/share.ts"
+    },
     "./outward-sends": "./src/outward-sends.ts",
     "./operation-types": {
       "types": "./src/operation-types.ts",
@@ -74,6 +79,8 @@
     "./agent/author": "./src/agent/author.ts",
     "./agent/route-doc": "./src/agent/route-doc.ts",
     "./agent/route-types": "./src/agent/route-types.ts",
+    "./agent/decision": "./src/agent/decision.ts",
+    "./agent/decision-key": "./src/agent/decision-key.ts",
     "./agent/immutable": "./src/agent/immutable.ts",
     "./agent/subject-code": "./src/agent/subject-code.ts",
     "./agent/slots/domain": "./src/agent/slots/domain.ts",
@@ -98,6 +105,7 @@
     "./agent/handle": "./src/agent/handle.ts",
     "./agent/catalog": "./src/agent/catalog.ts",
     "./agent/write-intent": "./src/agent/write-intent.ts",
+    "./agent/command": "./src/agent/command.ts",
     "./agent/command-axes": {
       "types": "./src/agent/command-axes.ts",
       "import": "./src/agent/command-axes.ts",
@@ -112,6 +120,7 @@
     "./agent/tiered-setting": "./src/agent/tiered-setting.ts",
     "./agent/native-output-read": "./src/agent/native-output-read.ts",
     "./agent/setting-owners": "./src/agent/setting-owners.ts",
+    "./agent/cell-kind": "./src/agent/cell-kind.ts",
     "./agent/draft": "./src/agent/draft.ts",
     "./agent/slots/sheet": "./src/agent/slots/sheet.ts",
     "./agent/command-handle": "./src/agent/command-handle.ts",
@@ -126,6 +135,8 @@
     "./node/service-identity": "./src/node/service-identity.ts",
     "./node/shared-keys": "./src/node/shared-keys.ts",
     "./node/windows-path": "./src/node/windows-path.ts",
+    "./put-back": "./src/put-back.ts",
+    "./put-back-input": "./src/put-back-input.ts",
     "./runtime-owner": "./src/runtime-owner.ts",
     "./storage-types": "./src/storage-types.ts"
   },
@@ -135,16 +146,18 @@
   "scripts": {
     "build": "node scripts/ops-catalog-hash.ts && vp pack",
     "dev": "vp pack --watch",
+    "test": "vp test run",
     "check": "vp check",
     "prepublishOnly": "vp run build",
     "codegen:sdk-wire": "node scripts/sdk-wire.ts",
     "codegen:export": "python ../../../tools/workstation.py with-sdk-source -- dotnet run --disable-build-servers --project ../../../dotnet/Pe.Dev.Catalog -c Debug.R25 -- --out .cache/ops-catalog.json",
+    "codegen:export:release": "dotnet run --disable-build-servers --project ../../../dotnet/Pe.Dev.Catalog -c Release.R2025 -p:IsRepackable=false -- --out .cache/ops-catalog.json",
     "codegen": "node scripts/sdk-wire.ts && node scripts/ops-catalog-hash.ts && node scripts/route-links-cs.ts",
     "codegen:check": "node scripts/sdk-wire.ts --check && node scripts/route-links-cs.ts --check",
     "codegen:verify-live": "node --import jiti/register scripts/verify-live.ts"
   },
   "dependencies": {
-    "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.253.tgz",
+    "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.260.tgz",
     "effect": "catalog:",
     "json-schema-to-typescript": "catalog:",
     "zod": "4.3.6"

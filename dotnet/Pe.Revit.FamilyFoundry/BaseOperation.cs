@@ -96,7 +96,7 @@ public abstract class TypeOperation<TSettings>(TSettings settings) : IOperation
                         swType.Stop();
 
                         typeLog.MsElapsed = swType.Elapsed.TotalMilliseconds;
-                        foreach (var entry in typeLog.Entries) entry.SetFamilyType(famType.Name);
+                        foreach (var entry in typeLog.Entries) entry.SetFamilyType(famDoc.Document.TypeName(famType));
                         typeLogs.Add(typeLog);
                     }
 
@@ -145,7 +145,7 @@ public class MergedTypeOperation(List<(IOperation Op, OperationContext? Ctx)> op
                     if (this._abortedOps.Count == this.Operations.Count)
                         break;
 
-                    currFamTypeName = famType.Name;
+                    currFamTypeName = famDoc.Document.TypeName(famType);
                     var typeSwitchSw = Stopwatch.StartNew();
                     fm.CurrentType = famType;
                     typeSwitchSw.Stop();

@@ -26,8 +26,8 @@ export function withHealth<T extends Pick<DuctSnapshot, "nodes" | "segments">>(
   tolerances?: Input["tolerances"],
 ): T & Health {
   const input: Input = {
-    nodes: s.nodes.map(({ uniqueId: _identity, ...geometry }) => geometry),
-    segments: s.segments.map(({ uniqueId: _identity, ...geometry }) => geometry),
+    nodes: s.nodes,
+    segments: s.segments,
     ...(tolerances ? { tolerances } : {}),
   };
   const json = JSON.stringify(input);
@@ -35,7 +35,16 @@ export function withHealth<T extends Pick<DuctSnapshot, "nodes" | "segments">>(
   const health = read<Health>(OUT)[key];
   if (health) return { ...s, ...health };
   if (process.env.PE_WRITE_FIXTURES === "1") {
-    writeFileSync(IN, `${JSON.stringify({ ...read<Input>(IN), [key]: input }, null, 1)}\n`);
+    const lines = Object.entries({ ...read<Input>(IN), [key]: input }).map(
+      ([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`,
+    );
+    writeFileSync(
+      IN,
+      `{\n${lines.join(",\n")}\n}\n`.replace(
+        /[\u0080-\uffff]/g,
+        (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+      ),
+    );
     return { ...s, issues: [] } as T & Health;
   }
   throw new Error(

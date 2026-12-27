@@ -4,23 +4,19 @@ import {
   clearanceOf,
   crossingHref,
   feet,
-  isUnset,
   obstructionNames,
-  pathText,
   pinOf,
   valueText,
-  workLeaves,
   workName,
   type CompareResult,
   type SideView,
 } from "./decision";
+import { cellWords, workRows, type WorkRow } from "./cell-words";
 
 type WorkKey = SideView["work"][number]["key"];
-type WorkChange = CompareResult["diff"]["workChanges"][number];
-type Status = "same" | "changed" | "left-only" | "right-only";
 
 const keyOf = (key: WorkKey) => JSON.stringify(key);
-const statusWords: Record<Status, string> = {
+const statusWords: Record<WorkRow["status"], string> = {
   same: "same",
   changed: "changed",
   "left-only": "left only",
@@ -89,52 +85,6 @@ export function SideHeading({ view, place }: { view: SideView; place: "left" | "
   );
 }
 
-type Row = { path: readonly (string | number)[]; left: unknown; right: unknown; status: Status };
-
-function rowsOf(left: unknown, right: unknown, change: WorkChange | undefined): Row[] {
-  const changed = new Map<string, Status>();
-  for (const c of change?.changed ?? []) changed.set(JSON.stringify(c.path), "changed");
-  for (const c of change?.added ?? []) changed.set(JSON.stringify(c.path), "right-only");
-  for (const c of change?.removed ?? []) changed.set(JSON.stringify(c.path), "left-only");
-  const rows = new Map<string, Row>();
-  const put = (path: readonly (string | number)[], side: "left" | "right", value: unknown) => {
-    const id = JSON.stringify(path);
-    const row = rows.get(id) ?? {
-      path,
-      left: undefined,
-      right: undefined,
-      status: changed.get(id) ?? "same",
-    };
-    rows.set(id, { ...row, [side]: value });
-  };
-  for (const leaf of left === undefined ? [] : workLeaves(left)) put(leaf.path, "left", leaf.value);
-  for (const leaf of right === undefined ? [] : workLeaves(right))
-    put(leaf.path, "right", leaf.value);
-  const folded = (path: readonly (string | number)[]) =>
-    ![...rows.values()].some(
-      (row) => row.path.length >= path.length && path.every((part, i) => row.path[i] === part),
-    );
-  for (const c of (change?.changed ?? []).filter((c) => folded(c.path))) {
-    put(c.path, "left", c.left);
-    put(c.path, "right", c.right);
-  }
-  for (const c of (change?.added ?? []).filter((c) => folded(c.path)))
-    put(c.path, "right", c.right);
-  for (const c of (change?.removed ?? []).filter((c) => folded(c.path)))
-    put(c.path, "left", c.left);
-  return [...rows.values()].map((row) =>
-    row.status !== "same"
-      ? row
-      : row.right === undefined
-        ? { ...row, status: "left-only" }
-        : row.left === undefined
-          ? { ...row, status: "right-only" }
-          : row,
-  );
-}
-
-const cell = (present: boolean, value: unknown) => (present ? valueText(value) : "absent");
-
 export function WorkTables({ result }: { result: CompareResult }) {
   const keys = new Map<string, WorkKey>();
   for (const w of [...result.left.work, ...result.right.work]) keys.set(keyOf(w.key), w.key);
@@ -151,12 +101,8 @@ export function WorkTables({ result }: { result: CompareResult }) {
         .map(([id, key]) => {
           const l = result.left.work.find((w) => keyOf(w.key) === id);
           const r = result.right.work.find((w) => keyOf(w.key) === id);
-          const change = result.diff.workChanges.find((c) => keyOf(c.key) === id);
-          const all = rowsOf(l?.doc, r?.doc, change);
-          const rows = all.filter(
-            (row) => !(row.status === "same" && isUnset(row.left) && isUnset(row.right)),
-          );
-          const unset = all.length - rows.length;
+          const { rows, unset } = workRows(cellWords(key.route), l?.doc, r?.doc);
+          const differ = rows.filter((row) => row.status !== "same").length;
           const revision = (w: typeof l) =>
             !w ? "absent" : w.revision === null ? "own" : `r${w.revision}`;
           return (
@@ -169,8 +115,7 @@ export function WorkTables({ result }: { result: CompareResult }) {
               <h3 className="m-0 font-strong">
                 {workName(key)}{" "}
                 <span className="text-ink-2">
-                  left {revision(l)} · right {revision(r)} ·{" "}
-                  {change ? `${rows.filter((row) => row.status !== "same").length} differ` : "same"}
+                  left {revision(l)} · right {revision(r)} · {differ ? `${differ} differ` : "same"}
                   {unset ? ` · ${unset} fields unset on both sides` : ""}
                 </span>
               </h3>
@@ -198,12 +143,12 @@ export function WorkTables({ result }: { result: CompareResult }) {
                       data-change={row.status}
                       data-path={JSON.stringify(row.path)}
                     >
-                      <td className="px-2">{pathText(row.path)}</td>
+                      <td className="px-2">{row.label}</td>
                       <td className="px-2 font-mono" data-side="left">
-                        {cell(!!l && row.status !== "right-only", row.left)}
+                        {row.before ?? (l ? "none" : "absent")}
                       </td>
                       <td className="px-2 font-mono" data-side="right">
-                        {cell(!!r && row.status !== "left-only", row.right)}
+                        {row.after ?? (r ? "none" : "absent")}
                       </td>
                       <td
                         className="px-2"

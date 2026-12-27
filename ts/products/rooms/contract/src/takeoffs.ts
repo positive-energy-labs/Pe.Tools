@@ -356,7 +356,21 @@ export function stagedTakeoffEdits(doc: {
   }
   return Object.fromEntries(edits);
 }
-export const stagedAdoptChoices = <V>(doc: { adopt: StagedCells<V> }) =>
-  Object.fromEntries(stagedOf(doc.adopt));
+export const withStagedAdoption = <
+  R extends { key: string; checked: boolean; name: string; systemTag: string },
+>(
+  rows: readonly R[],
+  doc: {
+    adopt: StagedCells<boolean>;
+    adoptName: StagedCells<string>;
+    adoptSystemTag: StagedCells<string>;
+  },
+): R[] =>
+  rows.map((row) => ({
+    ...row,
+    checked: doc.adopt[row.key]?.edit?.value ?? row.checked,
+    name: doc.adoptName[row.key]?.edit?.value ?? row.name,
+    systemTag: doc.adoptSystemTag[row.key]?.edit?.value ?? row.systemTag,
+  }));
 export const stagedDecisions = (doc: { decisions: StagedCells<"accept" | "dismiss"> }) =>
   Object.fromEntries(stagedOf(doc.decisions));

@@ -1,28 +1,17 @@
 using Newtonsoft.Json;
-using Newtonsoft.Json.Converters;
-using Newtonsoft.Json.Serialization;
 using Pe.Revit.Loader;
 using Pe.Revit.Operations;
 using Pe.Revit.Scripting.Transport;
 using Pe.Revit.Tasks;
 using Pe.Shared.HostContracts.Operations;
+using Pe.Shared.RevitData.Serialization;
 using Serilog;
 using DbDocument = Autodesk.Revit.DB.Document;
 
 namespace Pe.Revit.Global.Services.Host;
 
 public static class SdkOperations {
-    internal static readonly JsonSerializerSettings Json = new() {
-        NullValueHandling = NullValueHandling.Ignore,
-        DateTimeZoneHandling = DateTimeZoneHandling.Utc,
-        ContractResolver = new DefaultContractResolver {
-            NamingStrategy = new CamelCaseNamingStrategy {
-                ProcessDictionaryKeys = false,
-                OverrideSpecifiedNames = false
-            }
-        },
-        Converters = [new StringEnumConverter()]
-    };
+    internal static readonly JsonSerializerSettings Json = RevitDataJson.Wire;
 
     public static void Bind(PeOperationCatalog catalog, RevitTaskQueue queue) {
         var modules = HostRuntime.RequireModuleRegistry();

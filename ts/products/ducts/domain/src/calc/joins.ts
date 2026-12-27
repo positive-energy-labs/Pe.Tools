@@ -16,7 +16,9 @@ export function mergeFar(near: DuctSnapshot, far: DuctSnapshot): Capture<DuctSna
 
 export async function followAcceptedJoins(
   snapshot: DuctSnapshot,
-  rulings: readonly { pair: readonly string[]; verdict: string }[],
+  rulingsIn: (
+    snapshot: Capture<DuctSnapshot>,
+  ) => readonly { pair: readonly string[]; verdict: string }[],
   read: (unitId: number) => Promise<DuctSnapshot>,
 ): Promise<Capture<DuctSnapshot>> {
   const elementOf = (end: string) => Number(end.split(":")[0]);
@@ -24,7 +26,7 @@ export async function followAcceptedJoins(
   let merged: Capture<DuctSnapshot> = toCapture(snapshot);
   for (let round = 0; round < 4; round += 1) {
     const here = new Set([...merged.nodes, ...merged.segments].filter(walked).map((e) => e.id));
-    const seeds = rulings
+    const seeds = rulingsIn(merged)
       .filter((r) => r.verdict === "accept")
       .flatMap((r) => {
         const a = elementOf(r.pair[0] ?? ""),

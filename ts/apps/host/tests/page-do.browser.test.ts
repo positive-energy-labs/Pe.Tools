@@ -12,6 +12,7 @@ import { mintContext, retireContext } from "../src/page-identity.ts";
 import { settle } from "./effect-test.ts";
 import { Effect } from "effect";
 import { bootHost, DOC_KEY, DOC_FENCE, SESSION_ID, rawHttp, jsonReply } from "./action-host.ts";
+import { writeRecord, wrote, type WriteReceipt } from "./write-record.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../../..");
 const PAGE_HTML = `<!doctype html>
@@ -25,7 +26,7 @@ const PAGE_HTML = `<!doctype html>
     <pe-do id="do-bad-rollback" key="op:scripting.execute" rollback input='{"scriptContent":"WriteLine(\\"no-rb\\");"}'>Bad Rollback</pe-do>
     <pe-do id="do-doc-query" key="op:revit.context.summary">Summary</pe-do>
     <pe-do id="do-host-query" key="op:host.status">Host Status</pe-do>
-    <pe-do id="do-denied" key="op:aps.auth.token">APS Token</pe-do>
+    <pe-do id="do-denied" key="op:pod.member.read">Member without input</pe-do>
     <form><label for="field">Name</label><input id="field"><button>Submit</button></form>
     <button id="plain">Plain</button>
     <span data-pe-keep-focus><button id="keep">Keep</button></span>
@@ -78,7 +79,7 @@ const PAGE_HTML = `<!doctype html>
             payload = true;
           } else if (action === "probeDeniedAct") {
             try {
-              const result = await window.pe.do("op:aps.auth.token", {});
+              const result = await window.pe.do("op:pod.member.read", {});
               payload = { ok: true, result };
             } catch (error) {
               payload = { ok: false, message: error?.message ?? String(error), refusal: error?.refusal ?? null };
@@ -263,7 +264,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
               verdict: "ok",
               touched: isPreview
                 ? { kind: "rolledBack" }
-                : { kind: "wrote", created: [], modified: [101], deleted: [] },
+                : wrote(["Hydronic sizing heal"], { modified: [101] }),
               result: {
                 status: "Succeeded",
                 output: "hydronic-heal-ok",
@@ -278,15 +279,11 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
                     after: edit.diameter,
                   })),
                 },
-                changes: {
-                  added: { ids: [], total: 0 },
-                  modified: { ids: [101], total: 1 },
-                  deleted: { ids: [], total: 0 },
-                  transactions: ["Hydronic sizing heal"],
-                  kept: !isPreview,
-                  summary: `Modified Pipe 101 (${prevMm} -> ${nextMm} mm)`,
-                  overlapped: false,
-                },
+                changes: writeRecord(
+                  ["Hydronic sizing heal"],
+                  { modified: [101] },
+                  { kept: !isPreview, summary: `Modified Pipe 101 (${prevMm} -> ${nextMm} mm)` },
+                ),
               },
             }),
           );
@@ -298,7 +295,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
             verdict: "ok",
             touched: isPreview
               ? { kind: "rolledBack" }
-              : { kind: "wrote", created: [], modified: [77, 88], deleted: [] },
+              : wrote(["Apply pipe diameters"], { modified: [77, 88] }),
             result: {
               status: "Succeeded",
               output: "browser-ok",
@@ -307,15 +304,14 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
               targetFramework: "net8.0-windows",
               executionId: requestId,
               data: { edited: 2, rollback: isPreview },
-              changes: {
-                added: { ids: [], total: 0 },
-                modified: { ids: [77, 88], total: 2 },
-                deleted: { ids: [], total: 0 },
-                transactions: ["Apply pipe diameters"],
-                kept: !isPreview,
-                summary: isPreview ? "Rolled back 2 modified elements" : "Modified 2 elements",
-                overlapped: false,
-              },
+              changes: writeRecord(
+                ["Apply pipe diameters"],
+                { modified: [77, 88] },
+                {
+                  kept: !isPreview,
+                  summary: isPreview ? "Rolled back 2 modified elements" : "Modified 2 elements",
+                },
+              ),
             },
           }),
         );
@@ -560,7 +556,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
             clickCount: 1,
           });
       };
-      const countDoor = (suffix: "/pe/do" | "/call") =>
+      const countDoor = (suffix: "/pe/do" | "/call" | "/pe/reads/value") =>
         wireRequests.filter(
           (r) => r.method === "POST" && r.path === suffix && r.page === "page-do-witness",
         ).length;
@@ -581,7 +577,11 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
         (e) => e.id === "do-mutate",
       );
       expect(firstEvent?.detail.receipt).toMatchObject({
-        caller: { kind: "page", page: "page:@pages/page-do-witness" },
+        caller: {
+          kind: "page",
+          page: "page:@pages/page-do-witness",
+          initiator: { kind: "human", via: "local" },
+        },
         target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
       });
       const firstScriptCalls = dispatchedOps.filter((d) => d.key === "scripting.execute");
@@ -610,7 +610,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       detailReadCount = 0;
       const diff = await askPage<{
         data: { edited: number; rollback: boolean };
-        changes: { kept: boolean; modified: { ids: number[]; total: number } };
+        changes: WriteReceipt;
         elements: Array<{ id: number; change: string }>;
         rows: Array<{ id: number; parameter: string; before: string | null; after: string | null }>;
         unread: number;
@@ -620,6 +620,8 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(3);
       expect(diff.data).toEqual({ edited: 2, rollback: false });
       expect(diff.changes.kept).toBe(true);
+      expect(diff.changes.modified.elements.map((element) => element.id)).toEqual([77, 88]);
+      expect(diff.elements.map((element) => element.id)).toEqual([77, 88]);
       expect(diff.rows).toContainEqual({
         id: 77,
         change: "modified",
@@ -729,7 +731,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
         )
         .toMatchObject({
           state: "refused",
-          error: expect.stringMatching(/Autodesk token/),
+          error: expect.stringMatching(/Missing key/),
         });
       expect(countDoor("/pe/do")).toBe(1);
       expect(countDoor("/call")).toBe(0);
@@ -741,7 +743,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
         refusal?: { code?: string } | null;
       }>("probeDeniedAct");
       expect(deniedAct.ok).toBe(false);
-      expect(deniedAct.message).toMatch(/Autodesk token/);
+      expect(deniedAct.message).toMatch(/Missing key/);
       expect(countDoor("/pe/do")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
@@ -753,7 +755,8 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       }>("probeDeniedCallMutation");
       expect(deniedCall.ok).toBe(false);
       expect(deniedCall.status).toBe(409);
-      expect(countDoor("/call")).toBe(1);
+      expect(countDoor("/pe/reads/value")).toBe(1);
+      expect(countDoor("/call")).toBe(0);
       expect(countDoor("/pe/do")).toBe(0);
       expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(3);
 
@@ -814,7 +817,9 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       );
       const hydronicText = () =>
         page.evaluate(
-          () => document.querySelector("iframe")!.contentDocument?.body.textContent ?? "",
+          () =>
+            document.querySelector("iframe")!.contentDocument?.getElementById("app")?.innerText ??
+            "",
         );
       const useControl = async (label: string, value?: string) => {
         const { x, y, steps } = await vi.waitFor(
@@ -887,7 +892,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
         (d) => d.key === "scripting.execute",
       ).length;
       await useControl("Apply chosen diameters");
-      await expect.poll(hydronicText).toContain('"after": 32');
+      await expect.poll(hydronicText).toContain("Applied to the model: 1 diameter.");
       await expect
         .poll(() =>
           page.evaluate(() =>
@@ -920,7 +925,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
         (d) => d.key === "scripting.execute",
       ).length;
       await useControl("Apply chosen diameters");
-      await expect.poll(hydronicText).toContain("The document changed");
+      await expect.poll(hydronicText).toContain("Nothing was applied. The model changed");
       expect(
         wireRequests.filter(
           (r) => r.method === "POST" && r.path === "/pe/do" && r.page === "hydronic--sizing",

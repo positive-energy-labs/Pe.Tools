@@ -1,8 +1,14 @@
 import { elementSubject } from "./work-subject.ts";
 import type { DuctUnitRole } from "@pe/ducts-contract/fans/fans";
 
-import type { EquipmentFlow } from "./terminal-flows.ts";
+import type { DuctEquipmentFlowSource } from "@pe/ducts-contract/duct-systems/ducts-read";
 import type { DuctSnapshot } from "./types.ts";
+
+export interface EquipmentFlow {
+  cfm: number | null;
+  source: DuctEquipmentFlowSource | null;
+  grilles?: number;
+}
 
 type Role = DuctUnitRole["role"];
 export type UnitRoleWhy = "ruled" | "edit" | "proposed";
@@ -41,13 +47,7 @@ export function unitRoles(
     const node = nodes.get(id);
     const ruling = node ? edit[elementSubject(node)]?.role : undefined;
     if (ruling) {
-      const stored = node && snapshot.store?.roles?.[node.uniqueId]?.role;
-      out.set(
-        id,
-        stored === ruling
-          ? { role: ruling, why: "ruled", reason: "ruled in the model" }
-          : { role: ruling, why: "edit", reason: "edit, not yet written" },
-      );
+      out.set(id, { role: ruling, why: "ruled", reason: "ruled by a person" });
       continue;
     }
     const base = baseOf.get(id);

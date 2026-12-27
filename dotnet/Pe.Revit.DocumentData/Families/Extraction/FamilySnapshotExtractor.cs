@@ -41,9 +41,9 @@ public static class FamilySnapshotExtractor {
         } catch (Exception ex) {
             if (!editDiagnostics.Any(diagnostic => diagnostic.IsError))
                 issues.Add(new RevitDataIssue(
-                    "FamilySnapshotExtractionFailed",
+                    family.IsEditable ? "FamilySnapshotExtractionFailed" : "FamilyNotEditable",
                     RevitDataIssueSeverity.Error,
-                    $"Could not extract family document truth for '{family.Name}': {ex.Message}"
+                    ex is FamilyAlreadyOpenException ? ex.Message : $"Could not extract family document truth for '{family.Name}': {ex.Message}"
                 ));
         } finally {
             issues.AddRange(editDiagnostics.Select(diagnostic => new RevitDataIssue(
@@ -74,7 +74,7 @@ public static class FamilySnapshotExtractor {
         var fm = famDoc.FamilyManager;
         var types = fm.Types.Cast<FamilyType>().ToList();
         typeNames = types
-            .Select(type => type.Name)
+            .Select(famDoc.Document.TypeName)
             .Distinct(StringComparer.Ordinal)
             .ToList();
 
@@ -113,7 +113,7 @@ public static class FamilySnapshotExtractor {
         var spec = familyParameter.Definition.GetDataType();
         var format = familyParameter.StorageType == StorageType.Double ? ParameterPortableFormat.ForSpec(spec) : null;
         foreach (var type in types)
-            valuesPerType[type.Name] = format is not null && type.HasValue(familyParameter) && type.AsDouble(familyParameter) is { } value
+            valuesPerType[famDoc.Document.TypeName(type)] = format is not null && type.HasValue(familyParameter) && type.AsDouble(familyParameter) is { } value
                 ? format(value) : famDoc.GetValueString(type, familyParameter);
 
         return new FamilyParameterSnapshot(

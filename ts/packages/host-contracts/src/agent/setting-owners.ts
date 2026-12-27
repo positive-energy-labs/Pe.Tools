@@ -16,6 +16,7 @@ export type SettingOwner = {
   readonly bindings: readonly SettingDeclaration[];
   readonly managedBy?: string;
   readonly undoRefusal?: string;
+  readonly personOnly?: string;
   at(path: readonly string[]): SettingDeclaration | null;
   accepts(path: readonly string[], value: unknown, tier: SettingTier): boolean;
 };

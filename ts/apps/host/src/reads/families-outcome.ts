@@ -14,15 +14,14 @@ type ApplyReceipt = {
 type Refusal = { code: "not-ready" | "failed" | "partial"; message: string };
 const refuse = (code: Refusal["code"], message: string): Refusal => ({ code, message });
 
-const applyResults = (result: unknown): Extract<FamilyApplyResult, { native: unknown }>[] => {
-  if (writePreviewSchema.safeParse(result).success) return [];
-  const parsed = familyApplyResultSchema.parse(result);
-  return "results" in parsed ? parsed.results : [parsed];
+const resultOf = ({ state, result }: ApplyReceipt): FamilyApplyResult =>
+  state !== "succeeded" || writePreviewSchema.safeParse(result).success
+    ? { results: [] }
+    : familyApplyResultSchema.parse(result);
+const receiptsOf = (action: ApplyReceipt) => {
+  const result = resultOf(action);
+  return ("results" in result ? result.results : [result]).flatMap(({ native }) => native.receipts);
 };
-const receiptsOf = (action: ApplyReceipt) =>
-  action.state === "succeeded"
-    ? applyResults(action.result).flatMap((result) => result.native.receipts)
-    : [];
 
 export function applyTally(action: ApplyReceipt) {
   const receipts = receiptsOf(action);
@@ -48,25 +47,27 @@ export function applyTally(action: ApplyReceipt) {
 
 export function applyOutcome(action: ApplyReceipt, families: readonly string[]): Refusal | null {
   if (action.state !== "succeeded") {
-    const noDispatch = action.state === "failed" && action.notDispatched === true;
+    const noDispatch = action.notDispatched === true;
     const reason = "error" in action ? action.error : `families.apply ${action.state}`;
     return refuse(
       noDispatch && !action.steps.length ? "not-ready" : "failed",
-      `${noDispatch ? "nothing ran" : "effects unproven"}: ${families.join(", ")} (${reason})`,
+      noDispatch
+        ? `nothing ran: ${families.join(", ") || "families.apply"} (${reason})`
+        : `${action.state === "running" ? "not finished yet" : "did not finish"}; some families may have been written: ${reason}`,
     );
   }
   const receipts = receiptsOf(action);
   const applied = receipts.filter((receipt) => receipt.success).length;
-  const failed = receipts
-    .filter((receipt) => !receipt.success)
-    .map(
-      (receipt) =>
-        `${receipt.familyName} (${receipt.error || receipt.errors.join(", ") || "no reason given"})`,
-    );
+  const failed = [
+    ...receipts.flatMap(({ success, familyName, error, errors }) =>
+      success ? [] : [{ familyName, reason: error || errors.join(", ") || "no reason given" }],
+    ),
+    ...(resultOf(action).leftOut ?? []),
+  ].map(({ familyName, reason }) => `${familyName} (${reason})`);
   return failed.length
     ? refuse(
         applied ? "partial" : "failed",
-        `${applied ? `partly applied: ${applied} written, ${families.length - applied} refused` : "failed in Revit: nothing changed"}: ${failed.join("; ")}`,
+        `${applied} written, ${failed.length} failed or left out: ${failed.join("; ")}`,
       )
     : null;
 }

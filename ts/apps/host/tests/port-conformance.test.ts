@@ -673,6 +673,23 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
       }),
     ).toMatchObject({ kind: "failed", status: 409 });
 
+    const download = ["doc", "download", "--out", "/work/model.rvt", "--json"];
+    const answered = (result: { state: string; requestId?: string }, code?: string) =>
+      classifyRevitCliReply(download, download, "req-1", {
+        exitCode: code ? 1 : 0,
+        diagnostics: code ? [{ code, detail: "said" }] : [],
+        result,
+      });
+    expect(answered({ state: "ok" })).toEqual({ kind: "succeeded", result: { state: "ok" } });
+    expect(answered({ state: "refused" }, "doc.cloud-lineage-mismatch")).toMatchObject({
+      kind: "refused",
+      message: "doc.cloud-lineage-mismatch: said",
+    });
+    expect(answered({ state: "failed" }, "op.failed")).toMatchObject({ kind: "failed" });
+    expect(
+      answered({ state: "timed-out", requestId: "made-by-the-cli" }, "op.timed-out"),
+    ).toMatchObject({ kind: "unknown" });
+
     const stateOnly = (state: OpStateResult["state"]): OpStateResult => ({
       requestId: "req-1",
       state,

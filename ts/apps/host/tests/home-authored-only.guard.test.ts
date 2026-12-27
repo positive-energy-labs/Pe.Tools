@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import { stateDirectory } from "@pe/host-contracts/node/service-identity";
-import { closeAllSharedPeDbs, peDbSchema, sharedPeDb } from "@pe/host-internal/sqlite";
+import { closeAllSharedPeDbs } from "@pe/host-internal/sqlite";
 import { importShippedPods } from "../src/installed-pods.ts";
 import { listPackages } from "../src/pod-index.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
@@ -114,29 +114,11 @@ async function bootstrap(machine: Machine, home: string) {
     address: "document:one",
     doc: { rows: [machine.name] },
   });
-  const pages = asCaller(
-    human,
-    createPagesHandler(
-      join(home, "Pages"),
-      pods,
-      undefined,
-      undefined,
-      stateFixture(join(machine.state, "Pages")),
-    ),
-  );
-  const send = async (method: string, path: string, body: unknown) => {
-    const response = await pages(
-      new Request(`http://127.0.0.1:${machine.port}${path}`, {
-        method,
-        body: typeof body === "string" ? body : JSON.stringify(body),
-      }),
-    );
-    expect(response.ok, `${machine.name} ${method} ${path}: ${response.status}`).toBe(true);
-    return response;
-  };
+  const pages = asCaller(human, createPagesHandler(join(home, "Pages"), pods));
   for (const slug of ["todo", "example--tour"]) {
-    await send("POST", `/pages/${slug}/events`, { type: "note", by: machine.name });
-    await send("PUT", `/pages/${slug}/text`, { seq: 1, text: `# ${machine.name}` });
+    const url = `http://127.0.0.1:${machine.port}/pages/${slug}/index.html`;
+    const opened = await pages(new Request(url));
+    expect(opened.status, `${machine.name} ${url}`).toBe(200);
   }
 }
 
@@ -184,17 +166,6 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
       "pe.db",
     ])
       expect(held, `${machine.name} holds ${path}`).toContain(path);
-    const kvRows = sharedPeDb(join(machine.state, "pe.db"))
-      .db.select({ ns: peDbSchema.kv.ns, key: peDbSchema.kv.key })
-      .from(peDbSchema.kv)
-      .all();
-    expect(
-      kvRows.some((row) => row.ns === "page-events" && row.key.startsWith("Pages/todo#")),
-    ).toBe(true);
-    expect(kvRows.some((row) => row.ns === "page-text" && row.key === "Pages/todo")).toBe(true);
-    expect(
-      kvRows.some((row) => row.ns === "page-events" && row.key.startsWith("Pages/example--tour#")),
-    ).toBe(true);
     expect(held).toContain(join("Work", "pe.db"));
     expect(
       await readFile(join(agentOf(machine), ".agents", "skills", "office", "SKILL.md"), "utf8"),

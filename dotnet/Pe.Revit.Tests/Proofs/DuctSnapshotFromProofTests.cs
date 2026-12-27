@@ -182,7 +182,7 @@ public sealed class DuctSnapshotFromProofTests {
                 var inline = snapshot.Issues.SingleOrDefault(i => i.Kind == DuctIssueKind.Inline);
                 Assert.That(inline, Is.Not.Null, $"{selector}: an inline record");
                 Assert.Multiple(() => {
-                    Assert.That(inline!.Id, Is.EqualTo($"inline:{part.Id.Value()}"), selector);
+                    Assert.That(inline!.Id, Is.EqualTo($"inline:{part.UniqueId}"), selector);
                     Assert.That(inline.Inline!.SegmentId, Is.EqualTo(left.Id.Value()), selector);
                     var start = snapshot.Segments.Single(x => x.Id == left.Id.Value()).Polyline[0][0];
                     Assert.That(inline.Inline.AtFt, Is.EqualTo(5 - start).Within(0.05), selector);
@@ -208,7 +208,7 @@ public sealed class DuctSnapshotFromProofTests {
         Assert.Multiple(() => {
             Assert.That(snapshot.Issues.Where(i => i.Kind == DuctIssueKind.OpenEnd).Select(i => i.Id),
                 Is.EquivalentTo(new[] { a.Id, b.Id }), $"{selector}: the ring is open only at the gap");
-            Assert.That(a.Id, Is.EqualTo($"open-end:{left.Id.Value()}:{a.Connector}"), selector);
+            Assert.That(a.Id, Is.EqualTo($"open-end:{left.UniqueId}:{a.Connector}"), selector);
             var mate = a.Near!.Ports.Single(p => p.ElementId == right.Id.Value() && p.Connector == b.Connector!.Value);
             Assert.That(mate.GapIn, Is.EqualTo(2).Within(0.01), selector);
             Assert.That(mate.FacingDot, Is.EqualTo(-1).Within(0.01), selector);

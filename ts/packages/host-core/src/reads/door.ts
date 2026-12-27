@@ -1,6 +1,7 @@
 import {
   canonicalRouteInput,
   documentKeySchema,
+  type DocumentActTarget,
   type DocumentKey,
   type FeedDep,
   type StatelessRead,
@@ -18,13 +19,15 @@ import {
   Refused,
   RevitRead,
   WorkRead,
+  type FleetDocument,
   type Flight,
   type ReadSource,
 } from "../services.ts";
+import { Readings } from "../readings/index.ts";
 import { DesignSelectionResolver } from "../selection/resolver.ts";
 import { sha256Hex } from "../sha256.ts";
 import { FactClock } from "./fact-clock.ts";
-import { collectFeedDeps } from "./feed-deps.ts";
+import { collectFeedDeps, FeedDepsNoopLayer } from "./feed-deps.ts";
 import { ReadRegistry, executeRead, type RegisteredRead } from "./registry.ts";
 
 export const ReadDoorMaxRetries = Context.Reference<number>("pe/ReadDoorMaxRetries", {
@@ -61,6 +64,29 @@ const documentKeyOf = (args: unknown): DocumentKey | null => {
   return null;
 };
 
+const liveDocumentOf = (
+  docs: readonly FleetDocument[],
+  docKey: DocumentKey | null,
+  args: unknown,
+): DocumentActTarget | undefined => {
+  if (!docKey) return undefined;
+  const rawTarget =
+    typeof args === "object" && args !== null && "target" in args
+      ? (args as { target?: unknown }).target
+      : undefined;
+  const session =
+    typeof rawTarget === "object" &&
+    rawTarget !== null &&
+    "session" in rawTarget &&
+    typeof rawTarget.session === "string"
+      ? rawTarget.session
+      : undefined;
+  const matches = docs.filter(
+    (doc) => doc.act.key === docKey && (session === undefined || doc.sessionId === session),
+  );
+  return matches.length === 1 ? matches[0]!.act : undefined;
+};
+
 export const ReadDoorLive: Layer.Layer<
   ReadDoor,
   never,
@@ -72,6 +98,7 @@ export const ReadDoorLive: Layer.Layer<
   | DesignSelectionResolver
   | FactClock
   | ReadRegistry
+  | Readings
 > = Layer.effect(
   ReadDoor,
   Effect.gen(function* () {
@@ -83,6 +110,7 @@ export const ReadDoorLive: Layer.Layer<
     const selections = yield* DesignSelectionResolver;
     const factClock = yield* FactClock;
     const file = yield* ProductFileRead;
+    const readings = yield* Readings;
     const registry = yield* ReadRegistry;
     const maxRetries = yield* ReadDoorMaxRetries;
 
@@ -132,6 +160,7 @@ export const ReadDoorLive: Layer.Layer<
             ).pipe(
               Effect.provideService(NestedRead, { get: nested }),
               Effect.provideService(ProductFileRead, file),
+              Effect.provideService(Readings, readings),
               Effect.provideService(RevitRead, revitRead),
               Effect.provideService(WorkRead, workRead),
               Effect.provideService(HomeRead, homeRead),
@@ -234,6 +263,13 @@ export const ReadDoorLive: Layer.Layer<
         }
         const flight = attemptResult.success;
         lastDeps = flight.deps;
+        const liveDocument = docKey
+          ? yield* revitRead.documents.pipe(
+              Effect.provide(FeedDepsNoopLayer),
+              Effect.map((docs) => liveDocumentOf(docs, docKey, normalizedArgs)),
+              Effect.catch(() => Effect.succeed(undefined)),
+            )
+          : undefined;
         const drifted = yield* factClock.moved(seq, flight.deps);
         if (!drifted) {
           const evaluation = sha256Hex(
@@ -243,7 +279,11 @@ export const ReadDoorLive: Layer.Layer<
             value: flight.value,
             seq: feedSeq,
             deps: [...flight.deps],
-            ranOn: { kind: "live", capturing: false },
+            ranOn: {
+              kind: "live",
+              capturing: false,
+              ...(liveDocument ? { document: liveDocument } : {}),
+            },
             evaluation,
           };
           if (docKey) {

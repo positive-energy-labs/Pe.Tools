@@ -1821,6 +1821,14 @@ def engine(folder, target):
     for problem in compare(files):
         fail(problem)
     lab = lab_tables((Path.home() / LAB).read_text())
+    for fix in json.loads((folder.parent / 'from-lab/corrections.json').read_text()):
+        *outer, last = fix['at']
+        row = lab[fix['table']]
+        for index in outer:
+            row = row[index]
+        if row[last] != fix['was']:
+            fail(f"{fix['table']} {fix['at']}: the lab's value is no longer {fix['was']}, so look at the correction again")
+        row[last] = fix['now']
     rooms = {s['space']: {'winterAddF': s['winterAddF'], 'summerAddF': dict(zip(RANGES.values(), s['summerAddF']))}
              for s in files['4c-4e']['spaces']}
     attic = files['4c-4e']['encapsulatedAttic']

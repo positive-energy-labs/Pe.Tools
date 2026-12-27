@@ -25,9 +25,11 @@ After a write, read the result back through a different path. Call a failure old
 
 - **Write live checks on `tools/drive.py`.** Its docstring shows the shape. Check request fields and operation names on any machine before you spend a Revit start on them; most failed drives never reached the behavior.
 - **A failed drive leaves Revit open.** Fix it and run the same command again: it reloads your code, reopens a clean model and repeats the check, usually in under two minutes. A pass closes Revit. If that pass reused an open Revit, run it once more before landing.
+- **A dialog is never a dead end.** `session dialogs --id <name> --json` lists a Revit's open dialogs with their text and buttons; `--pid <pid>` does the same for a Revit no session owns, such as one a person started. To answer one, take a lease with `seat acquire` and pass `--press "<button>"`; `guide session` has the commands. A drive that stops at a dialog prints the first of them and starts clean on its next run, so press only in a Revit you mean to keep. A locked desktop refuses the press.
 - **Repeating Revit tests while you fix? Keep one Revit open.** Run `session start --id <name> --year 2026 --background` once. After each edit run `test --attach --id <name>`: about 20 seconds a round against a minute for a fresh run. It hot reloads your edit first, or refuses and says what to do. It cannot see that a new static field stays empty, so restart after adding one. Finish with one fresh run.
 - **One `--match` pattern per run.** Choose one that covers everything you need, because each fresh run starts another Revit.
-- **Use 2026** unless the test needs 2025. It starts without third-party add-ins.
+- **Use 2026** unless the test needs 2025. `pe-revit` starts it with only our add-ins and Autodesk's, which is faster and keeps other add-ins from interfering. This is what `--quarantine` used to do; that flag is gone. Pass `--all-addins` only when another add-in is part of the check. Revit 2025 and older still load everything. A user who starts Revit, from Pe.Tools or Windows, gets all of their add-ins.
+- **Revits run side by side.** Setups from different checkouts do not wait for each other, and teardown checks only what its own run started, so another Revit on the desk is never your failure. The screen, mouse and keyboard are shared: a check that types, clicks or uses `--foreground` claims `windows-desk:screen` as well as `windows-desk:revit` when you dispatch it.
 - Drive disposable copies, never a user's open model. Do not open a `.rvt` by double-click or file association: it lands in whichever Revit is already running.
 - Raw `dotnet test` on a Revit project bypasses all of this.
 
@@ -36,7 +38,7 @@ After a write, read the result back through a different path. Call a failure old
 - `pnpm --dir ts --filter @pe/pea pea browser guide` is the manual for driving a real browser headlessly. Preview tools are for showing the user a page.
 - Extend a journey that exists: `ts/products/<product>/web/journeys/` or `ts/tests/e2e/`.
 - `pnpm --dir ts dev` serves the checkout and prints its URLs. The host's receipt, with its port, is under the checkout's `.artifacts/pe-tools/state/service/`.
-- Let the test configs choose worker counts.
+- Let the test configs choose worker counts, and let heavy commands queue. A "Waiting" message names the holder; run a long wait in the background instead of retrying. `python .agents/skills/execute/machine.py --help` lists what queues.
 - Do not move `main` in the owner's checkout while their dev session runs there.
 
 ## Windows and installers
@@ -44,7 +46,8 @@ After a write, read the result back through a different path. Call a failure old
 Revit, WPF, installers and signing need an interactive Windows desktop. Portable work belongs on Linux.
 
 - Another machine runs your commit, not your edits. Send a script's path, not its text.
-- CI builds and test-installs every installer; read that result first. Local time goes only to what CI cannot reach: Revit, Windows 11 trust prompts, a standard user, automatic updates. Use `python tools/release-sandbox/sandbox.py`.
+- `claude` and `codex` CLIs are unavailable on headless cloud boxes, so Pea live drives (`tools/drives/pea-fans.py`) must route to a Windows machine that has those CLIs installed.
+- CI builds and test-installs every installer (the prove job of `.github/workflows/installer-candidate.yml` runs `tools/release-sandbox/Lifecycle.ps1`); read that result first. Dispatch it with `artifact_run_id` to prove an earlier candidate without packing. Local time goes only to what CI cannot reach: Revit, Windows 11 trust prompts, a standard user, the live GitHub download of an update. Use `python tools/release-sandbox/sandbox.py`; a release needs one `run --smart-app-control` pass.
 - Put JSON and patterns in files, never inline in PowerShell. In Git Bash, set `MSYS_NO_PATHCONV=1` before passing an argument that starts with `/`. Never write source with PowerShell redirection.
 - If only a person can do a step, give them every such step at once.
 

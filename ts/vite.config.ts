@@ -1,5 +1,3 @@
-import { localMaxWorkers } from "./tests/local-workers.ts";
-
 const rawSocketImports = [
   { name: "ws", message: "Use @pe/runtime/node-websocket for the error listener." },
   { name: "@effect/platform-node", importNames: ["NodeSocket"] },
@@ -132,7 +130,6 @@ const config = {
     ],
     globalSetup: ["./tests/isolated-home/global-setup.ts"],
     setupFiles: ["./tests/isolated-home/setup.ts"],
-    ...localMaxWorkers(),
   },
   run: {
     cache: true,

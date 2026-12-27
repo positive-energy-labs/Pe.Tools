@@ -48,6 +48,7 @@ import {
   captureVisit,
   commitAddress,
   historyOf,
+  leaveNothing,
   rawQuery,
   type Visit,
 } from "#/route/url";
@@ -333,13 +334,15 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   );
 
   const leave = useCallback(
-    async (id: string, order: readonly Place[]): Promise<Landing> => {
+    async (id: string, order: readonly Place[], began: Visit): Promise<Landing> => {
       const history = historyOf(router);
       const beside = besideOf(id, order, rows.current);
       const path = (beside && placePath(beside.route)) ?? history.location.pathname;
       const next = placeQuery(rawQuery(router), beside?.id ?? "");
       if (!beside) next.delete("place");
-      await commitAddress(captureVisit(history), router, path, next, { replace: true });
+      await commitAddress(captureVisit(history, began.leave), router, path, next, {
+        replace: true,
+      });
       return { kind: "landed", href: addressHref(path, next) };
     },
     [router],
@@ -359,14 +362,18 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       return;
     followed.current = location.entry;
     if (placeParam !== null && lastShown.current?.id === placeParam) {
-      void leave(placeParam, shownAmong.current);
+      void leave(placeParam, shownAmong.current, captureVisit(historyOf(router)));
       return;
     }
     const from = manifestEntry?.needs === "project" ? lastShown.current?.document : null;
-    void land(captureVisit(historyOf(router)), acts.follow(route, search, from ?? null), {
-      replace: true,
-      point: true,
-    });
+    void land(
+      captureVisit(historyOf(router), leaveNothing),
+      acts.follow(route, search, from ?? null),
+      {
+        replace: true,
+        point: true,
+      },
+    );
   }, [
     route,
     shown,
@@ -413,6 +420,7 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
     async (tab) => {
       const order = rows.current;
       const history = historyOf(router);
+      const began = captureVisit(history);
       const opener = followed.current;
       if (rawQuery(router).get("place") === tab.id)
         followed.current = history.location.state.__TSR_key;
@@ -424,7 +432,7 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       setEcho(({ [tab.id]: _closed, ...rest }) => rest);
       const query = rawQuery(router);
       if (query.get("place") !== tab.id) return { kind: "landed", href: history.location.href };
-      return leave(tab.id, order);
+      return leave(tab.id, order, began);
     },
     [acts, settled, leave, router],
   );

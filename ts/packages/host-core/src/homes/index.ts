@@ -1,20 +1,29 @@
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { Cause, Context, Clock, Effect, Exit, Layer, Option, References } from "effect";
 import {
-  callerSchema,
+  decisionSetIdSchema,
   SETTING_TIERS,
   type Caller,
+  type DecisionsReading,
   type DocumentKey,
   type FeedDep,
 } from "@pe/host-contracts/agent";
 import { HOME_SETTINGS_FILE } from "@pe/host-contracts/agent/route-state";
 import { feedDep } from "@pe/host-contracts/agent/feed";
+import {
+  decisionFolder,
+  lastReadDecisions,
+  lastRulings,
+  MOVED_OR_COPY,
+  readDecisions,
+} from "../decisions/index.ts";
 import { workAuthor } from "../identity.ts";
 import { FactClock } from "../reads/fact-clock.ts";
 import { insertReadingFacts } from "../reads/reading-facts.ts";
 import {
   AuthorityDb,
   BlobStore,
+  CacheDb,
   ContentStore,
   type BlobError,
   type ContentAddress,
@@ -81,26 +90,6 @@ const fromBlob = (error: BlobError): Refused =>
     : refused("home.blob-unavailable", 503, "The blob store is unavailable.");
 const fromDb = (error: DbError): Refused =>
   refused("home.db", error.code === "busy" ? 503 : 500, `pe.db ${error.label}: ${error.code}.`);
-
-const localSettingsAuthor = workAuthor({ kind: "human", via: "local" })!.key;
-
-export function isHomeUndoAuthor(
-  { by, at, undoOfSeq }: { by: Caller; at: ContentAddress; undoOfSeq: number | null },
-  author: string | null,
-): boolean {
-  if (!author) return false;
-  if (workAuthor(by)?.key === author) return true;
-  return (
-    author === localSettingsAuthor &&
-    undoOfSeq === null &&
-    by.kind === "human" &&
-    by.via === "cli" &&
-    by.login === undefined &&
-    by.device === undefined &&
-    HOME_SETTINGS_FILE.exec(at.relPath)?.[1] === "toolbar" &&
-    callerSchema.safeParse(by).success
-  );
-}
 
 type Row = typeof homeWrite.$inferSelect;
 const addressOf = (row: Row): ContentAddress => ({
@@ -443,8 +432,8 @@ const makeHomesService = Effect.gen(function* () {
         );
       const author = workAuthor(caller)?.key ?? null;
       const at = addressOf(row);
-      const saved = { by: JSON.parse(row.byJson) as Caller, at, undoOfSeq: row.undoOfSeq };
-      if (!isHomeUndoAuthor(saved, author))
+      const savedBy = workAuthor(JSON.parse(row.byJson) as Caller)?.key;
+      if (!author || savedBy !== author)
         return yield* refused("home.not-author", 403, "Only the save's author can undo it.");
       const later = yield* read((d) =>
         d
@@ -548,6 +537,7 @@ const decodeSetting = (
 const makeHomeRead = (options: HomeReadOptions) =>
   Effect.gen(function* () {
     const content = yield* ContentStore;
+    const cache = yield* CacheDb;
     const fleet = Option.getOrUndefined(yield* Effect.serviceOption(RevitFleet));
     const record = (dep: FeedDep) =>
       Effect.gen(function* () {
@@ -592,6 +582,20 @@ const makeHomeRead = (options: HomeReadOptions) =>
         return yield* content.locate(pointer.value).pipe(Effect.mapError(fromContent(null)));
       });
 
+    const splitProjectSettingsProblem = (home: HomeRef, owner: string) =>
+      home.tier !== "project"
+        ? Effect.succeed<string | null>(null)
+        : content
+            .stores({ tier: home.tier, homeId: home.homeId, relPath: SETTINGS_DIRECTORY })
+            .pipe(
+              Effect.map(({ folders }) =>
+                folders.some(({ names }) => names.includes(`${owner}.json`))
+                  ? `Sync split the project folder's Pe.Tools directory into sibling copies, and ${SETTINGS_DIRECTORY}/${owner}.json is in a split copy rather than the primary folder. Merge the duplicate Pe.Tools folders.`
+                  : null,
+              ),
+              Effect.orElseSucceed(() => null),
+            );
+
     const tiers = (owner: string, document: DocumentKey | null) =>
       Effect.gen(function* () {
         if (!settingOwner.test(owner))
@@ -616,7 +620,10 @@ const makeHomeRead = (options: HomeReadOptions) =>
               const { sha256, bytes } = read.success.value;
               return { home, at, sha256, ...decodeSetting(bytes) };
             }
-            const problem = read._tag === "Failure" ? read.failure.message : null;
+            const problem =
+              read._tag === "Failure"
+                ? read.failure.message
+                : yield* splitProjectSettingsProblem(home, owner);
             return { home, at, sha256: null, value: null, problem } satisfies SettingTier;
           }),
         );
@@ -642,7 +649,64 @@ const makeHomeRead = (options: HomeReadOptions) =>
           };
         });
       });
-    return HomeRead.of({ file, list, tiers, projectHome, folders });
+    const decisions: HomeRead["Service"]["decisions"] = (document) =>
+      Effect.gen(function* () {
+        yield* record(feedDep.document(document));
+        const missing = (
+          code: NonNullable<DecisionsReading["problem"]>["code"],
+          message: string,
+        ): DecisionsReading => ({
+          problem: { code, message },
+          decisions: [],
+          heard: [],
+          unusable: 0,
+        });
+        const binding =
+          fleet &&
+          (yield* fleet.roster).documents.find((doc) => doc.act.key === document)?.projectBinding;
+        if (!binding)
+          return missing(
+            "unanswered",
+            "Pe has not read this model's project folder yet, so no recorded rulings are used.",
+          );
+        const set = decisionSetIdSchema.safeParse(binding.set).data;
+        if (binding.state === "moved-or-copy")
+          return missing("unanswered", `${MOVED_OR_COPY} No recorded rulings are used.`);
+        if (binding.state !== "bound" || !binding.path || !set)
+          return missing(
+            "no-folder",
+            "This model has no project folder, so rulings cannot be recorded or shared. Choose one in Settings.",
+          );
+        const { path } = binding;
+        const offline = lastReadDecisions(set).pipe(
+          Effect.provideService(CacheDb, cache),
+          Effect.map(
+            (read): DecisionsReading => ({
+              problem: {
+                code: "unreachable",
+                message: lastRulings(path, read.decisions.length > 0),
+              },
+              ...read,
+            }),
+          ),
+        );
+        const home = yield* content
+          .locate(path)
+          .pipe(Effect.orElseSucceed(() => Option.none<HomeRef>()));
+        if (Option.isNone(home)) {
+          yield* record(feedDep.inventory);
+          return yield* offline;
+        }
+        const { homeId, label } = home.value;
+        yield* record(feedDep.file(homeId, decisionFolder(set)));
+        return yield* readDecisions({ homeId, set, label }).pipe(
+          Effect.provideService(ContentStore, content),
+          Effect.provideService(CacheDb, cache),
+          Effect.map((read) => ({ problem: null, ...read })),
+          Effect.catch(() => offline),
+        );
+      });
+    return HomeRead.of({ file, list, tiers, projectHome, folders, decisions });
   });
 
 export const homeReadLayer = (options: HomeReadOptions = {}) =>

@@ -60,8 +60,6 @@ public sealed record ProductRuntimeStateLayout(string RootPath) {
     public string PodlessRunsPath => Path.Combine(this.RunsPath, ProductPathNames.PodlessRunsDirectoryName);
     public string ModuleOutputPath => Path.Combine(this.RunsPath, ProductPathNames.ModuleOutputDirectoryName);
 
-    public string PageStatePath(string pageSlug) => Path.Combine(this.RootPath, "Pages", Segment(pageSlug, nameof(pageSlug)));
-
     public string RunPath(string? podId, string runId) => Path.Combine(
         podId is null ? this.PodlessRunsPath : Path.Combine(this.RunsPath, PodSegment(podId)), Segment(runId, nameof(runId)));
 
@@ -78,9 +76,6 @@ public sealed record ProductRuntimeStateLayout(string RootPath) {
             : value;
 
     public string GlobalStatePath => Path.Combine(this.RootPath, ProductPathNames.GlobalDirectoryName);
-    public string ApsAuthStatePath => Path.Combine(this.RootPath, "aps-auth");
-    public string ApsTokenStorePath => Path.Combine(this.ApsAuthStatePath, "tokens.json");
-    public string ApsCredentialsPath => Path.Combine(this.ApsAuthStatePath, "credentials.json");
 
     public string ResolveModuleStatePath(string module) =>
         ProductPathing.ResolveSafeSubDirectoryPath(this.RootPath, module, nameof(module));

@@ -6,11 +6,21 @@ import { actionAdmissionSchema, actionControls } from "./semantic-actions.ts";
 import { z } from "zod";
 import type { RevitMatrixLoadedFamilies } from "../../generated/host-ops.generated.ts";
 import { apertureSaveSchema, apertureStatusSchema } from "../aperture.ts";
+import {
+  shareCodeRequestSchema,
+  shareCodeSchema,
+  shareRevokeRequestSchema,
+  shareRevokeSchema,
+  shareStatusSchema,
+  shareToggleSchema,
+} from "../share.ts";
 import { homesPatchSchema, homesStatusSchema } from "../homes-config.ts";
 import { hostDescriptorSchema } from "../host-descriptor.ts";
 import { nativeResponseDefinitionSchema } from "../native-schemas.ts";
 import {
   definePeRouteApi,
+  pageCaptureRequestSchema,
+  pageCaptureResultSchema,
   pagePublicationResultSchema,
   pagePublicationSchema,
   pageSeenSchema,
@@ -18,6 +28,7 @@ import {
   threadPresenceSchema,
   type PeApi,
 } from "../pe-api.ts";
+import { readingPublicationSchema } from "./reads/pods.ts";
 import {
   actionReceiptSchema,
   actionStatusSchema,
@@ -51,16 +62,19 @@ import {
   targetsStageRequestSchema,
   targetsStageResultSchema,
 } from "./design-alternatives.ts";
+import { citationPlaceSchema, CITATIONS_PATH } from "./decision.ts";
 import { familiesObservationSchema, familiesObservationSummarySchema } from "./families.ts";
 import { parsedDocViewSchema } from "./grounded-doc.ts";
 import { placesReadingSchema } from "./places.ts";
 import { pluginStatusSchema } from "./plugin.ts";
 import { receiptBodySchema } from "./receipts.ts";
+import { cellEditRequestSchema } from "./cell-edit.ts";
 import { workWriteSchema } from "./route-state.ts";
 import { routeViewOpenSchema, routeViewSetSchema } from "./route-view.ts";
 import { activityObserveSchema, activityObservedSchema } from "./shell-activity.ts";
 import { shellActResultSchema, shellActSchema } from "./shell-state.ts";
 import { spacePinInputSchema, spacePinReadSchema, spacePinSchema } from "./space-pin.ts";
+import { composerDocumentsResponseSchema } from "./documents.ts";
 import { threadWorkSnapshotSchema } from "./thread-work.ts";
 import {
   turnElementNamesObservationSchema,
@@ -172,7 +186,7 @@ function door(owner: ReturnType<typeof route>["owner"]) {
       input: query
         ? transport.input.refine(({ query: raw }) => query.safeParse(raw).success, {
             path: ["query"],
-            message: "Invalid catalog filters",
+            message: "Invalid query parameters",
           })
         : transport.input,
     };
@@ -212,6 +226,22 @@ export const httpRoutes = {
     "/pe/aperture",
     apertureSaveSchema,
     apertureStatusSchema,
+    metadataWrite,
+  ),
+  "share.get": pe("GET", "/pe/share", none, shareStatusSchema, metadataRead),
+  "share.put": pe("PUT", "/pe/share", shareToggleSchema, shareStatusSchema, metadataWrite),
+  "share.create-code": pe(
+    "POST",
+    "/pe/share/code",
+    shareCodeRequestSchema,
+    shareCodeSchema,
+    metadataWrite,
+  ),
+  "share.revoke": pe(
+    "POST",
+    "/pe/share/revoke",
+    shareRevokeRequestSchema,
+    shareRevokeSchema,
     metadataWrite,
   ),
   "families.readings": gateway(
@@ -290,6 +320,14 @@ export const httpRoutes = {
     axes("None", "SessionWrite", "Mutation"),
   ),
   "thread-work.get": pe("GET", "/pe/thread-work", none, threadWorkSnapshotSchema, sessionRead),
+  "documents.list": pe("GET", "/pe/documents", none, composerDocumentsResponseSchema, sessionRead),
+  "pages.capture": pe(
+    "POST",
+    "/pe/pages/capture",
+    pageCaptureRequestSchema,
+    pageCaptureResultSchema,
+    axes("None", "SessionWrite", "Expensive"),
+  ),
   "turn.element-names": pe(
     "POST",
     "/pe/turn-element-names",
@@ -363,6 +401,13 @@ export const httpRoutes = {
     object,
     axes("Document", "SessionWrite", "Bounded"),
   ),
+  "cells.edit": pe(
+    "POST",
+    "/pe/cells/edit",
+    cellEditRequestSchema,
+    object,
+    axes("Document", "SessionWrite", "Bounded"),
+  ),
   "work.history": pe(
     "POST",
     "/pe/route-state/:route/history",
@@ -390,6 +435,13 @@ export const httpRoutes = {
     activityObserveSchema,
     activityObservedSchema,
     metadataWrite,
+  ),
+  "readings.publish": pe(
+    "POST",
+    "/pe/readings",
+    readingPublicationSchema,
+    z.object({ ok: z.boolean(), error: z.string().optional() }),
+    axes("Document", "SessionWrite", "Bounded"),
   ),
   "space.pin": pe(
     "POST",
@@ -468,6 +520,14 @@ export const httpRoutes = {
     targetsStageResultSchema,
     axes("Document", "SessionWrite", "Bounded"),
   ),
+  "decisions.citation": pe(
+    "GET",
+    `${CITATIONS_PATH}/:sha256`,
+    none,
+    z.unknown(),
+    axes("None", "Read", "Bounded"),
+    { format: "asset", query: citationPlaceSchema },
+  ),
   "space.scene-artifact": pe(
     "GET",
     "/pe/space/scenes/:id/artifact",
@@ -493,8 +553,6 @@ export const httpRoutes = {
     z.strictObject({ accepted: z.literal(true) }),
     metadataWrite,
   ),
-  "page.state": pages("GET", "/pages/:slug/state", none, object, axes("None", "Read", "Bounded")),
-  "page.append": pages("POST", "/pages/:slug/events", object, object, metadataWrite),
   "page.events": pages(
     "GET",
     "/pages/:slug/events",
@@ -502,16 +560,6 @@ export const httpRoutes = {
     object,
     axes("None", "Read", "Bounded"),
     { format: "stream" },
-  ),
-  "page.text": pages(
-    "PUT",
-    "/pages/:slug/text",
-    z.strictObject({
-      seq: z.number().int().nonnegative(),
-      text: z.string(),
-    }),
-    none,
-    axes("None", "SessionWrite", "Bounded"),
   ),
 };
 export type Routes = typeof httpRoutes;

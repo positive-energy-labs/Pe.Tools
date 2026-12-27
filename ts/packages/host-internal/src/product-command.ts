@@ -11,6 +11,7 @@ import {
   type WriteBoundaryBinding,
   type DocumentActTarget,
   type DocumentMark,
+  type SettingTierRead,
 } from "@pe/host-contracts/agent";
 import {
   computeWriteSeal,
@@ -33,9 +34,11 @@ import {
   type HomeRead,
   type RevitRead,
   type RequestIdentity,
+  type SettingTier,
   type StepDispatched,
   type StepRunner,
 } from "@pe/host-core";
+import type { DocumentDecisions } from "@pe/host-core/decisions";
 
 export type ProductDocumentMark = (act: DocumentActTarget) => Promise<DocumentMark>;
 
@@ -165,6 +168,46 @@ export const verifyDocumentMark = Effect.fn("Product.verifyDocumentMark")(functi
     );
 });
 
+export const toSettingTierReads = (tiers: readonly SettingTier[]): SettingTierRead[] =>
+  tiers.map(({ home, at, sha256, value, problem }) => ({
+    tier: home.tier,
+    home: home.homeId,
+    name: home.label,
+    path: at.relPath,
+    sha256,
+    ...(value != null && { json: value }),
+    ...(problem && { error: problem }),
+  }));
+
+type RecordArgs = Parameters<DocumentDecisions["record"]>;
+export type DecidedValue = Omit<Extract<RecordArgs[0]["decision"], { kind: "value" }>, "kind">;
+export const decisionCommand = <I extends { readonly saw: RecordArgs[0]["saw"] }>(
+  contract: { readonly key: string; readonly input: z.ZodType<I> },
+  decisions: DocumentDecisions,
+  decide: (
+    asked: I,
+    target: Opening["target"]["key"],
+  ) => Effect.Effect<DecidedValue, Refused, ProductBindR>,
+) =>
+  defineCommand<I, RecordArgs>(contract, {
+    bind: Effect.fn("Product.bindDecision")(function* (asked, ctx) {
+      const { target } = yield* openProductDocument(ctx.target);
+      const decided = yield* decide(asked, target.key);
+      return {
+        prepared: [
+          { decision: { kind: "value", ...decided }, saw: asked.saw },
+          target,
+          ctx.by.caller,
+        ],
+        target,
+        claims: [],
+        consumes: [],
+        footprint: [],
+      };
+    }),
+    run: (args) => Effect.map(decisions.record(...args), (result) => ({ result })),
+  });
+
 type ProductWriteContext<D> = BindContext &
   Opening & {
     readonly doc: D;
@@ -179,6 +222,7 @@ type WorkAdmission = { work: WorkHandle; readWorks?: Record<string, WorkHandle> 
 type ProductPrepared = {
   readonly request: unknown;
   readonly evidence?: unknown;
+  readonly note?: string | undefined;
   readonly footprint?: Footprint;
   readonly consumes?: readonly Consumed[];
   readonly claims?: readonly Claim[];
@@ -208,7 +252,7 @@ export function productWorkWrite<D, P extends ProductPrepared>(
           ? undefined
           : yield* selectPreviewReceipt(ctx, previewKey, opening, handle);
         const authored = yield* productTry("domain.refused", () =>
-          contract.writeBoundary.derive(doc),
+          contract.writeBoundary.derive(doc, admission),
         );
         const retirementCells: RetirementCellSpec[] = [];
         const p = yield* prepare({
@@ -275,7 +319,8 @@ export function productWorkWrite<D, P extends ProductPrepared>(
     run: (bound, step) =>
       Effect.gen(function* () {
         const body = run ? yield* run(bound.p, bound.opening, step) : undefined;
-        return { result: workWriteEnvelope(bound, body) };
+        const { note } = bound.p;
+        return { result: { ...workWriteEnvelope(bound, body), ...(note && { note }) } };
       }),
   });
 }

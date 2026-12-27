@@ -18,7 +18,9 @@ export function SituationBand({
   alerts: ReactNode;
   timeline?: ReactNode;
 }) {
-  const [primary, ...rest] = verbs;
+  const shown = verbs.length > 2 ? 1 : 2;
+  const [primary, second] = verbs.slice(0, shown);
+  const rest = verbs.slice(shown);
   return (
     <section aria-label={label} className="pe-band">
       <div className="pe-band-row">
@@ -40,6 +42,7 @@ export function SituationBand({
               </PopoverContent>
             </Popover>
           )}
+          {second}
           {primary}
         </span>
         <span className="flex min-w-0 items-center">{alerts}</span>

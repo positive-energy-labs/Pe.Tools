@@ -27,11 +27,26 @@ class VisitEnded extends Error {
 
 export interface Visit {
   current(): boolean;
+  leave(): void;
   <T>(fn: () => T): T;
 }
 
 const generations = new WeakMap<object, number>();
 const observed = new WeakSet<object>();
+type Hold = () => Visit["leave"];
+const holds = new WeakMap<object, Hold>();
+export const leaveNothing: Visit["leave"] = () => {};
+
+export function holdUntilLeft(history: AddressHistory, hold: Hold) {
+  holds.set(history, hold);
+  const stop = history.subscribe(({ action }) => {
+    if (action.type !== "PUSH" && action.type !== "REPLACE") hold()();
+  });
+  return () => {
+    stop();
+    holds.delete(history);
+  };
+}
 
 function bump(history: object) {
   generations.set(history, (generations.get(history) ?? 0) + 1);
@@ -45,19 +60,23 @@ function generationOf(history: AddressHistory): number {
   return generations.get(history) ?? 0;
 }
 
-function makeVisit(history: AddressHistory, gen: number): Visit {
+function makeVisit(history: AddressHistory, gen: number, leave: Visit["leave"]): Visit {
   const current = () => generationOf(history) === gen;
   const run = (<T>(fn: () => T): T => {
     if (!current()) throw new VisitEnded();
     return fn();
   }) as Visit;
   run.current = current;
+  run.leave = leave;
   return run;
 }
 
-export function captureVisit(history: AddressHistory): Visit {
+export function captureVisit(
+  history: AddressHistory,
+  leave = holds.get(history)?.() ?? leaveNothing,
+): Visit {
   const gen = generationOf(history);
-  return makeVisit(history, gen);
+  return makeVisit(history, gen, leave);
 }
 
 export function requestAddress<T>(
@@ -66,7 +85,9 @@ export function requestAddress<T>(
   action: () => T,
 ): T | undefined {
   if (!visit.current()) return undefined;
-  return action();
+  const acted = action();
+  visit.leave();
+  return acted;
 }
 
 export function followExternalAddress(visit: Visit, href: string) {

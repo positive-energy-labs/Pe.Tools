@@ -72,14 +72,13 @@ export type NativeRows = {
 export function createCapabilityCatalogSource(options: {
   readOps: (scope: HostSessionScope) => Promise<NativeRows>;
   readRecents: () => Promise<unknown>;
-  registrations: readonly HostWorkRegistration[];
+  routes: () => readonly HostWorkRegistration["spec"][];
   machine: () => Machine;
   content?: () => Promise<CapabilityContent>;
   pageScope?: (scope: HostSessionScope) => Promise<PageBinding | undefined>;
   pages?: (scope: HostSessionScope, pointer: string) => Promise<ListedRows>;
   revitCommands?: (scope: HostSessionScope) => Promise<RevitCommandListing>;
 }): CapabilityCatalogSource {
-  const routes = options.registrations.map((registration) => registration.spec);
   const entries = new Map<string, Entry>();
   const recents = recentsSource(options.readRecents);
   let trimScheduled = false;
@@ -310,7 +309,7 @@ export function createCapabilityCatalogSource(options: {
               : pageRows,
             ops: availabilityKnown ? (native.operations ?? []) : [],
             availabilityKnown,
-            routes,
+            routes: options.routes(),
           },
           scriptSourceRevision,
         ),
@@ -339,9 +338,7 @@ export function createCapabilityCatalogSource(options: {
         ...(revit ? { "Revit commands": revit.status } : {}),
       },
       diagnostics: content.diagnostics,
-      capabilities: [...projection.rows, ...(revit?.rows ?? [])].filter(
-        (row) => hasCatalogTarget(scope) || row.needs === "nothing" || row.needs === "session",
-      ),
+      capabilities: [...projection.rows, ...(revit?.rows ?? [])],
     };
   }
 
@@ -494,7 +491,13 @@ export function createCapabilityCatalogSource(options: {
         }
         void readParts(entry);
         const [pointer] = await Promise.all([pagePointer(scope), commands(entry, false, false)]);
-        return currentRows(entry, pointer);
+        const rows = currentRows(entry, pointer);
+        return {
+          ...rows,
+          capabilities: rows.capabilities.filter(
+            ({ needs }) => hasCatalogTarget(scope) || needs === "nothing" || needs === "session",
+          ),
+        };
       }),
     revitCommandIcon: (hash) => {
       for (const { parts } of entries.values()) {

@@ -16,14 +16,14 @@ import { z } from "zod";
 import { uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
 import { cellPatches } from "@pe/host-contracts/agent/draft";
 import type { FanIssue } from "../fans/fans-inputs.ts";
+import { encounterKey } from "../finding-key.neutral.ts";
 export function encounterPatches(
   issue: FanIssue,
   choice: "connect" | "ignore",
   doc: DuctsRouteDocument | null,
 ) {
   if (issue.closer.kind !== "encounter") throw Error("This encounter cannot be ruled");
-  const e = issue.closer.encounter,
-    key = `encounter:${e.elementId}:${e.connector}`;
+  const key = encounterKey(issue.closer.encounter);
   return cellPatches(["assumptions"], key, doc?.assumptions[key] ?? {}, {
     kind: "set",
     rung: { value: { kind: "verdict", verdict: choice } },
@@ -65,6 +65,7 @@ const slotsSchema = z
     terminalDrop: optionalText,
     fittingCoefficient: z.string().min(1).nullable().optional(),
     terminalFlow: z.string().min(1).nullable().optional(),
+    label: z.string().min(1).nullable().optional(),
   })
   .refine(
     (s) => !s.requiredEsp || s.requiredEsp.toLowerCase() !== s.ratedEsp?.toLowerCase(),
@@ -142,12 +143,6 @@ export const ductsApplyInputSchema = z.strictObject({
       .optional(),
     terminalFlows: flowReceipts,
     equipmentFlows: flowReceipts,
-    verdicts: z
-      .record(z.string(), z.strictObject({ verdict: z.string().min(1), ruledAt: z.string() }))
-      .optional(),
-    roles: z
-      .record(elementKey, z.strictObject({ role: z.string().min(1), ruledAt: z.string() }))
-      .optional(),
     slots: slotsSchema.nullable().optional(),
     workRevision: z.number().int().nonnegative().optional(),
     appliedAt: optionalText,
@@ -159,35 +154,7 @@ export const ductsApplyInputSchema = z.strictObject({
       terminals: z.array(elementKey).optional(),
       terminalFlows: z.array(elementKey).optional(),
       equipmentFlows: z.array(elementKey).optional(),
-      verdicts: z.array(z.string()).optional(),
-      roles: z.array(elementKey).optional(),
     })
     .optional(),
 });
 export type DuctsApplyInput = z.infer<typeof ductsApplyInputSchema>;
-
-const connectorKey = z.string().regex(/^\d+:\d+$/);
-export const ductsHealInputSchema = z.strictObject({
-  groups: z
-    .array(
-      z.strictObject({
-        group: z.string().min(1),
-        items: z
-          .array(
-            z.strictObject({
-              key: z.string().min(1),
-              kind: z.enum(["cap", "join"]),
-              end: connectorKey,
-              other: connectorKey.optional(),
-            }),
-          )
-          .optional(),
-      }),
-    )
-    .min(1),
-});
-
-export const ductsAssignFanInputSchema = z.strictObject({
-  systemId: z.number().int().positive(),
-  unitId: z.number().int().positive(),
-});

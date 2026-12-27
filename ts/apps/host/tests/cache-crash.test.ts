@@ -18,7 +18,7 @@ test("cache.db rolls back a killed save and indexes concurrent schedules in comm
       process.execPath,
       [
         "--import",
-        "jiti/register",
+        "tsx",
         fileURLToPath(new URL("./cache-crash-writer.ts", import.meta.url)),
         "--interrupt-cache",
         root,

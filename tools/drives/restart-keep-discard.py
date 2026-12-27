@@ -6,7 +6,7 @@ import sys; sys.path.insert(0, "tools")
 from pathlib import Path
 
 import acceptance
-from drive import Drive
+from drive import Drive, own_sessions
 
 READ = "Result(new { name = doc.ProjectInformation.Name, modified = doc.IsModified });"
 WRITE = 'Transact("Dirty edit", () => doc.ProjectInformation.Name = (string)Input["name"]);'
@@ -20,8 +20,7 @@ with Drive("restart") as d:
     def opened(name, old=None):
         """This Revit's identity and its document, once a process other than `old` has reopened the model."""
         def ready():
-            row = d.request("POST", "/call", {"key": "bridge.sessions.list"})["body"]["sessions"]
-            return next((r for r in row if r["processId"] != old and r["openDocuments"]), None)
+            return next((r for r in own_sessions(d.sessions(), d.run) if r["processId"] != old and r["openDocuments"]), None)
         pid = d.until(f"{name}: Revit has the model", ready, 240)["processId"]
         row = d.sdk(f"{name}: session", "session", "list", "--id", session)["sessions"][0]
         d.check(f"{name}: one Revit", row["process"]["pid"] == pid, row["process"])

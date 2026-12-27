@@ -1,11 +1,16 @@
 import { criteriaCellOf } from "@pe/ducts-contract/duct-inputs";
 import type { DuctsCalcEdits } from "@pe/ducts-contract/duct-inputs";
 import type { RouteStatePatch } from "@pe/host-contracts/agent/route-state";
+import type { CalcSnapshot } from "../input-snapshot.ts";
 import { END_KEY, FITTING_DROP_CELL, JOIN_KEY } from "./inputs.ts";
 
 const EDIT_SEGMENTS = { kinds: "kinds", tables: "rules", assignments: "ruleAssignments" } as const;
 
-export function editPatches(edits: DuctsCalcEdits): RouteStatePatch[] {
+export function editPatches(
+  edits: DuctsCalcEdits,
+  snapshot: Pick<CalcSnapshot, "nodes" | "segments">,
+): RouteStatePatch[] {
+  const elements = new Map([...snapshot.nodes, ...snapshot.segments].map((e) => [e.id, e]));
   const patches: RouteStatePatch[] = [];
   for (const [field, segment] of Object.entries(EDIT_SEGMENTS) as [
     keyof typeof EDIT_SEGMENTS,
@@ -35,9 +40,9 @@ export function editPatches(edits: DuctsCalcEdits): RouteStatePatch[] {
   for (const { pair, verdict } of edits.joins ?? [])
     patches.push(
       verdict === "clear"
-        ? { path: ["assumptions", JOIN_KEY(pair), "edit"], value: { delete: true } }
+        ? { path: ["assumptions", JOIN_KEY(elements, pair), "edit"], value: { delete: true } }
         : {
-            path: ["assumptions", JOIN_KEY(pair), "edit"],
+            path: ["assumptions", JOIN_KEY(elements, pair), "edit"],
             value: {
               value: { kind: "verdict", verdict: verdict === "accept" ? "connect" : "ignore" },
             },
@@ -55,9 +60,9 @@ export function editPatches(edits: DuctsCalcEdits): RouteStatePatch[] {
   for (const { end, verdict } of edits.ends ?? [])
     patches.push(
       verdict === "clear"
-        ? { path: ["assumptions", END_KEY(end), "edit"], value: { delete: true } }
+        ? { path: ["assumptions", END_KEY(elements, end), "edit"], value: { delete: true } }
         : {
-            path: ["assumptions", END_KEY(end), "edit"],
+            path: ["assumptions", END_KEY(elements, end), "edit"],
             value: { value: { kind: "verdict", verdict: "capped" } },
           },
     );

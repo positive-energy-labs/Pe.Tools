@@ -1,9 +1,15 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useRouterState } from "@tanstack/react-router";
 import { z } from "zod";
-import type { ShellRuns } from "@pe/host-contracts/agent";
+import {
+  documentKeySchema,
+  type DocumentActTarget,
+  type ShellRuns,
+} from "@pe/host-contracts/agent";
 import { PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
 import { runtimeStreamUrl } from "@pe/web-kernel/host/runtime";
+import { useShowInRevit } from "@pe/web-kernel/revit/element-menu";
+import type { ElementTarget } from "@pe/web-kernel/revit/element-target";
 import { Empty } from "@pe/ui/write";
 import { useScheme } from "@pe/ui/ground";
 import { readShellCut, subscribeShellCut } from "#/host/environment-state";
@@ -11,10 +17,11 @@ import { currentRegister } from "#/navigation/notice-feed";
 import { useDestination } from "#/navigation/state";
 import { browserAddress, useAddressVisit } from "#/route/url";
 import { useFace } from "./desk";
+import { useDocuments, type Documents } from "./documents";
 import { useShellLine } from "./line-scope";
 import { useShellNavigation } from "./navigation";
 
-const fromEmbed = z.discriminatedUnion("type", [
+export const fromEmbed = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("pe:ready") }),
   z.strictObject({ type: z.literal("pe:thread"), threadId: z.string().min(1).nullable() }),
   z.strictObject({
@@ -27,11 +34,19 @@ const fromEmbed = z.discriminatedUnion("type", [
     chord: z.enum(["find", "teach"]),
     shift: z.boolean().optional(),
   }),
+  z.strictObject({
+    type: z.literal("pe:select-element"),
+    elementId: z.number().int().positive(),
+    target: z.string().min(1).optional(),
+    uniqueId: z.string().min(1).optional(),
+  }),
 ]);
 
 type ToEmbed =
-  | { type: "pe:theme"; mode: "dark" | "light" }
+  | { type: "pe:theme"; mode: "dark" | "light"; service?: string }
   | { type: "pe:select-thread"; environmentId: string; threadId: string };
+
+const runtimeService: string | undefined = import.meta.env.PE_RUNTIME_SERVICE || undefined;
 
 type ShownOpen = ShellRuns["delivery"]["shown"][string];
 const lastOpen = (threadId: string | null): ShownOpen | undefined =>
@@ -47,6 +62,25 @@ function parseThreadAddress(raw: string): { environmentId: string | null; thread
   return { environmentId: null, threadId: raw };
 }
 
+export function resolveSelectAct(
+  documents: Pick<Documents, "all" | "opening">,
+  activeAct: DocumentActTarget | null | undefined,
+  requestedTarget: string | undefined,
+): DocumentActTarget | null {
+  if (requestedTarget) {
+    const key = documentKeySchema.safeParse(requestedTarget).data;
+    if (!key) return null;
+    const opening = documents.opening(key);
+    return opening.kind === "bound" ? opening.act : null;
+  }
+  if (activeAct) return activeAct;
+  const front = documents.all.filter((doc) => doc.front && doc.fence);
+  if (front.length === 1) return { key: front[0]!.key, fence: front[0]!.fence! };
+  const bound = documents.all.filter((doc) => doc.fence);
+  if (bound.length === 1) return { key: bound[0]!.key, fence: bound[0]!.fence! };
+  return null;
+}
+
 export function T3Embed() {
   const frame = useRef<HTMLIFrameElement>(null);
   const ready = useRef(false);
@@ -55,8 +89,10 @@ export function T3Embed() {
   const visit = useAddressVisit();
   const line = useShellLine();
   const face = useFace();
+  const show = useShowInRevit();
   const thread = useRouterState({ select: (state) => state.location.search.thread });
   const navigation = useShellNavigation();
+  const documents = useDocuments();
   const following = useRef<{ thread: string | null; open: ShownOpen | undefined }>({
     thread: null,
     open: undefined,
@@ -107,13 +143,36 @@ export function T3Embed() {
     if (!message) return;
     if (message.type === "pe:ready") {
       ready.current = true;
-      post({ type: "pe:theme", mode: scheme });
+      post({
+        type: "pe:theme",
+        mode: scheme,
+        ...(runtimeService ? { service: runtimeService } : {}),
+      });
       if (thread) sendThread(thread);
     } else if (message.type === "pe:thread") {
       following.current = { thread: message.threadId, open: lastOpen(message.threadId) };
     } else if (message.type === "pe:navigate") {
       const target = message.href.startsWith("/pe/") ? message.href.slice(3) || "/" : message.href;
       go(target, visit());
+    } else if (message.type === "pe:select-element") {
+      const act = resolveSelectAct(documents, navigation?.document.act, message.target);
+      if (!act) return;
+      const target: ElementTarget = {
+        ids: message.uniqueId ? [] : [message.elementId],
+        ...(message.uniqueId
+          ? {
+              refs: [
+                {
+                  kind: "Element",
+                  elementId: message.elementId,
+                  uniqueId: message.uniqueId,
+                },
+              ],
+            }
+          : {}),
+        scope: { document: act.key, source: "native", act },
+      };
+      void show(target, true);
     } else if (message.chord === "teach") face.toggle("tutorial");
     else line.chord(message.shift ? "find" : "subject");
   });
@@ -127,7 +186,15 @@ export function T3Embed() {
   useEffect(() => {
     if (thread) sendThread(thread);
   }, [thread]);
-  useEffect(() => post({ type: "pe:theme", mode: scheme }), [scheme]);
+  useEffect(
+    () =>
+      post({
+        type: "pe:theme",
+        mode: scheme,
+        ...(runtimeService ? { service: runtimeService } : {}),
+      }),
+    [scheme],
+  );
 
   useEffect(() => {
     const pane = frame.current;

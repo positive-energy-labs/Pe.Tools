@@ -25,7 +25,7 @@ import {
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { closeAllSharedPeDbs } from "@pe/host-internal/sqlite";
-import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
+import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { makePeAppLayer } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";
 import {
@@ -36,7 +36,7 @@ import {
 import { homeWriteLog, undoHome } from "../src/home-apply.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { pagePublicationExecutor, preparePagePublication } from "../src/page-publication.ts";
-import { createPagesHandler, pageLibrary } from "../src/pages-route.ts";
+import { createPagesHandler, pageLibrary, type PageFolder } from "../src/pages-route.ts";
 import { type DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { asCaller, human } from "./callers.ts";
 import { settle, settleExit } from "./effect-test.ts";
@@ -109,18 +109,18 @@ test("two handlers sharing one canonical slug deliver live SSE events without sp
   const root = await makeTempRoot("pe-pages-sse-split-");
   const userPages = join(root, "user", "Pages");
   const projectPages = join(root, "project", "Pages");
-  const stored = stateFixture(join(root, "state", "Pages"));
+  const folders = new Map<string, PageFolder>();
   await mkdir(join(userPages, "tour"), { recursive: true });
   await mkdir(projectPages, { recursive: true });
   await writeFile(join(userPages, "tour", "index.html"), "<!doctype html><title>Tour</title>");
 
   const withProject = asCaller(
     human,
-    createPagesHandler([userPages, projectPages], undefined, undefined, undefined, stored),
+    createPagesHandler([userPages, projectPages], undefined, undefined, undefined, folders),
   );
   const withoutProject = asCaller(
     human,
-    createPagesHandler([userPages], undefined, undefined, undefined, stored),
+    createPagesHandler([userPages], undefined, undefined, undefined, folders),
   );
 
   const abort = new AbortController();
@@ -130,23 +130,20 @@ test("two handlers sharing one canonical slug deliver live SSE events without sp
   expect(sseRes.status).toBe(200);
   const sse = createSseReader(sseRes);
 
+  const other = createSseReader(
+    await withoutProject(
+      new Request("http://127.0.0.1:5180/pages/tour/events", { signal: abort.signal }),
+    ),
+  );
   try {
-    const postRes = await withoutProject(
-      new Request("http://127.0.0.1:5180/pages/tour/events", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ type: "ping", from: "second-handler" }),
-      }),
-    );
-    expect(postRes.status).toBe(201);
-
-    const frame = await sse.next((f) => f.event === "message");
-    const row = JSON.parse(frame.data) as { seq: number; event: { type: string; from: string } };
-    expect(row.seq).toBe(1);
-    expect(row.event).toEqual({ type: "ping", from: "second-handler" });
+    await writeFile(join(userPages, "tour", "live.js"), "console.log('live');");
+    for (const stream of [sse, other])
+      expect(JSON.parse((await stream.next((f) => f.event === "file")).data)).toEqual({
+        path: "live.js",
+      });
   } finally {
     abort.abort();
-    await sse.cancel();
+    await Promise.all([sse.cancel(), other.cancel()]);
   }
 });
 
@@ -154,25 +151,19 @@ test("relocating a canonical slug rebinds the folder watcher cleanly without dro
   const root = await makeTempRoot("pe-pages-sse-reloc-");
   const homeAPages = join(root, "home-a", "Pages");
   const homeBPages = join(root, "home-b", "Pages");
-  const stored = stateFixture(join(root, "state", "Pages"));
+  const folders = new Map<string, PageFolder>();
   await mkdir(join(homeAPages, "reloc"), { recursive: true });
   await mkdir(join(homeBPages, "reloc"), { recursive: true });
-  await writeFile(
-    join(homeAPages, "reloc", "index.html"),
-    '<!doctype html><script type="application/json" id="pe-agent">{"old":"from home A"}</script>',
-  );
-  await writeFile(
-    join(homeBPages, "reloc", "index.html"),
-    '<!doctype html><script type="application/json" id="pe-agent">{"fresh":"from home B"}</script>',
-  );
+  await writeFile(join(homeAPages, "reloc", "index.html"), "<!doctype html><title>Home A</title>");
+  await writeFile(join(homeBPages, "reloc", "index.html"), "<!doctype html><title>Home B</title>");
 
   const handlerA = asCaller(
     human,
-    createPagesHandler([homeAPages], undefined, undefined, undefined, stored),
+    createPagesHandler([homeAPages], undefined, undefined, undefined, folders),
   );
   const handlerB = asCaller(
     human,
-    createPagesHandler([homeBPages], undefined, undefined, undefined, stored),
+    createPagesHandler([homeBPages], undefined, undefined, undefined, folders),
   );
 
   const abort = new AbortController();
@@ -183,21 +174,8 @@ test("relocating a canonical slug rebinds the folder watcher cleanly without dro
   const sse = createSseReader(sseRes);
 
   try {
-    const stateRes = await handlerB(new Request("http://127.0.0.1:5180/pages/reloc/state"));
-    expect(stateRes.status).toBe(200);
-    const stateJson = (await stateRes.json()) as { agent: Record<string, string> };
-    expect(stateJson.agent).toEqual({ fresh: "from home B" });
-
-    const postRes = await handlerB(
-      new Request("http://127.0.0.1:5180/pages/reloc/events", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ type: "after-reloc" }),
-      }),
-    );
-    expect(postRes.status).toBe(201);
-    const msg = await sse.next((f) => f.event === "message");
-    expect(JSON.parse(msg.data).event).toEqual({ type: "after-reloc" });
+    const moved = await handlerB(new Request("http://127.0.0.1:5180/pages/reloc/index.html"));
+    expect(await moved.text()).toContain("<title>Home B</title>");
 
     await writeFile(join(homeAPages, "reloc", "stale.js"), "console.log('old');");
     await new Promise((ok) => setTimeout(ok, 120));
@@ -214,10 +192,10 @@ test("relocating a canonical slug rebinds the folder watcher cleanly without dro
   }
 });
 
-test("retired export route is gone, publish validates without Edge capture, and revit-strip receives a plain Page", async () => {
+test("retired export, event-log, text and state routes are gone, publish validates without Edge capture, and revit-strip receives a plain Page", async () => {
   const root = await makeTempRoot("pe-pages-contracts-");
   const pagesRoot = join(root, "Pages");
-  const stored = stateFixture(join(root, "state", "Pages"));
+  const folders = new Map<string, PageFolder>();
   await mkdir(join(pagesRoot, "strip-page"), { recursive: true });
   await writeFile(
     join(pagesRoot, "strip-page", "index.html"),
@@ -270,16 +248,22 @@ test("retired export route is gone, publish validates without Edge capture, and 
 
   const handler = asCaller(
     human,
-    createPagesHandler([pagesRoot], undefined, undefined, undefined, stored),
+    createPagesHandler([pagesRoot], undefined, undefined, undefined, folders),
   );
-  const exportRes = await handler(
-    new Request("http://127.0.0.1:5180/pages/strip-page/export", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: "{}",
-    }),
-  );
-  expect(exportRes.status).toBe(405);
+  for (const [method, door, status] of [
+    ["POST", "export", 405],
+    ["POST", "events", 405],
+    ["PUT", "text", 405],
+    ["GET", "state", 404],
+  ] as const) {
+    const retired = await handler(
+      new Request(`http://127.0.0.1:5180/pages/strip-page/${door}`, {
+        method,
+        ...(method !== "GET" && { body: "{}" }),
+      }),
+    );
+    expect(retired.status, `${method} ${door}`).toBe(status);
+  }
 
   const docRes = await handler(
     new Request(
@@ -305,16 +289,16 @@ test("retired export route is gone, publish validates without Edge capture, and 
   expect(visit.headers.get("location")).toContain("target=doc-a");
 });
 
-test("PUR-020 + PUR-024: absent-scope lookup preserves project watcher and never leaks project pe-agent declarations", async () => {
+test("PUR-020 + PUR-024: absent-scope lookup preserves project watcher and never serves the project Page", async () => {
   const root = await makeTempRoot("pe-pages-pur020-");
   const userPages = join(root, "user", "Pages");
   const projectPages = join(root, "project", "Pages");
-  const stored = stateFixture(join(root, "state", "Pages"));
+  const folders = new Map<string, PageFolder>();
   await mkdir(userPages, { recursive: true });
   await mkdir(join(projectPages, "drawing"), { recursive: true });
   await writeFile(
     join(projectPages, "drawing", "index.html"),
-    '<!doctype html><title>Project Drawing</title><script type="application/json" id="pe-agent">{"ping":"project ping"}</script>',
+    "<!doctype html><title>Project Drawing</title>",
   );
 
   const projectHandler = createPagesHandler(
@@ -322,33 +306,13 @@ test("PUR-020 + PUR-024: absent-scope lookup preserves project watcher and never
     undefined,
     undefined,
     undefined,
-    stored,
+    folders,
   );
-  const userHandler = createPagesHandler([userPages], undefined, undefined, undefined, stored);
+  const userHandler = createPagesHandler([userPages], undefined, undefined, undefined, folders);
   const projectScoped = asCaller(human, projectHandler);
   const userOnly = asCaller(human, userHandler);
-  const peaCaller = { kind: "pea", context: "ctx-pur024", thread: "thread-pur024" } as const;
-  const userOnlyAgent = asCaller(peaCaller, userHandler);
-
-  const beforeStateRes = await userOnly(new Request("http://127.0.0.1:5180/pages/drawing/state"));
-  expect(beforeStateRes.status).toBe(200);
-  const beforeState = (await beforeStateRes.json()) as {
-    agent: Record<string, string>;
-    agentError?: string;
-  };
-  expect(beforeState.agent).toEqual({});
-  expect(beforeState.agentError).toContain(join(userPages, "drawing", "index.html"));
-
-  const beforeAgentPost = await userOnlyAgent(
-    new Request("http://127.0.0.1:5180/pages/drawing/events", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ type: "ping" }),
-    }),
-  );
-  expect(beforeAgentPost.status).toBe(422);
-  const beforeAgentBody = (await beforeAgentPost.json()) as { error?: string };
-  expect(beforeAgentBody.error).toContain(join(userPages, "drawing", "index.html"));
+  const drawing = () => new Request("http://127.0.0.1:5180/pages/drawing/index.html");
+  expect((await userOnly(drawing())).status).toBe(404);
 
   const abort = new AbortController();
   const sseRes = await projectScoped(
@@ -362,36 +326,8 @@ test("PUR-020 + PUR-024: absent-scope lookup preserves project watcher and never
     const beforeFrame = await sse.next((f) => f.event === "file");
     expect(JSON.parse(beforeFrame.data)).toEqual({ path: "before.js" });
 
-    const projectStateRes = await projectScoped(
-      new Request("http://127.0.0.1:5180/pages/drawing/state"),
-    );
-    expect(projectStateRes.status).toBe(200);
-    const projectState = (await projectStateRes.json()) as {
-      agent: Record<string, string>;
-      agentError?: string;
-    };
-    expect(projectState.agent).toEqual({ ping: "project ping" });
-    expect(projectState.agentError).toBeUndefined();
-
-    const afterStateRes = await userOnly(new Request("http://127.0.0.1:5180/pages/drawing/state"));
-    expect(afterStateRes.status).toBe(200);
-    const afterState = (await afterStateRes.json()) as {
-      agent: Record<string, string>;
-      agentError?: string;
-    };
-    expect(afterState.agent).toEqual({});
-    expect(afterState.agentError).toBe(beforeState.agentError);
-
-    const afterAgentPost = await userOnlyAgent(
-      new Request("http://127.0.0.1:5180/pages/drawing/events", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ type: "ping" }),
-      }),
-    );
-    expect(afterAgentPost.status).toBe(422);
-    const afterAgentBody = (await afterAgentPost.json()) as { error?: string };
-    expect(afterAgentBody.error).toBe(beforeAgentBody.error);
+    expect(await (await projectScoped(drawing())).text()).toContain("Project Drawing");
+    expect((await userOnly(drawing())).status).toBe(404);
 
     await writeFile(join(projectPages, "drawing", "after.js"), "console.log('after');");
     const afterFrame = await sse.next((f) => f.event === "file");

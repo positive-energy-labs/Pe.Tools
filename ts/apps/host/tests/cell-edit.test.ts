@@ -1,0 +1,661 @@
+import {
+  bindFile,
+  bindWork,
+  cellTargetId,
+  documentKeySchema,
+  draftCellSchema,
+  settingsRouteState,
+  unreviewed,
+  uniqueIdSchema,
+  type CellEditRequest,
+  type CellTarget,
+  type WorkHandle,
+} from "@pe/host-contracts/agent";
+import { subjectCode } from "@pe/host-contracts/agent/subject-ref";
+import {
+  ActionJournal,
+  hostCoreLayer,
+  RevitFleet,
+  RunRegistry,
+  workAuthor,
+  WorkRead,
+  WorkRoutes,
+  WorkWrite,
+  writer,
+} from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { projectSettingsHomeId, readTier } from "@pe/host-internal/settings-files";
+import { commands } from "@pe/product-catalog/actions";
+import { peaStanding } from "@pe/product-catalog/contracts";
+import { RouteWorkspace } from "@pe/runtime";
+import { Context, Effect, Exit, Layer, Scope } from "effect";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, onTestFinished, test } from "vite-plus/test";
+import { z } from "zod";
+import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
+import { cellEditor, readCellText } from "../src/cell-edit.ts";
+import { createRouteRegistrations } from "../src/catalog/routes.ts";
+import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { desktopContentStoreLayer } from "../src/local/content-store.ts";
+import { hostTimeline } from "../src/reads/work-timeline.ts";
+import { settingsFileExecutors } from "../src/settings-file-work.ts";
+import { settle } from "./effect-test.ts";
+
+const document = documentKeySchema.parse("cell-edit");
+const product = bindWork("plant", document);
+const type = uniqueIdSchema.parse("11111111-2222-3333-4444-555555555555-0000abcd");
+const flow = { kind: "number", unit: "CFM" } as const;
+const plantSheet = {
+  draft: true,
+  bindings: {
+    flows: { home: { at: "parameter", parameter: "Flow" }, domain: flow, per: "subject" },
+    note: { home: { at: "local" }, domain: flow, per: "route" },
+    low: { home: { at: "local" }, domain: flow, per: "route" },
+    high: { home: { at: "local" }, domain: flow, per: "route" },
+  },
+} as const;
+const plantSchema = z
+  .strictObject({
+    flows: z.record(z.string(), draftCellSchema(z.number().positive())).default({}),
+    note: draftCellSchema(z.number()).default({}),
+    low: draftCellSchema(z.number()).default({}),
+    high: draftCellSchema(z.number()).default({}),
+  })
+  .refine(
+    ({ low, high }) => (low.edit?.value ?? -Infinity) <= (high.edit?.value ?? Infinity),
+    "Low is above high",
+  );
+const local = (cell: string): CellTarget => ({ at: "cell", product: "plant", cell });
+const parameter: CellTarget = { at: "parameter", element: type, parameter: "Flow" };
+const friction: CellTarget = {
+  at: "setting",
+  tier: "firm",
+  owner: "ducts",
+  path: ["designFriction"],
+};
+const sameThirteen = (value: unknown) => JSON.stringify(value) === JSON.stringify({ value: 13 });
+const firmAddress = { home: "firm", path: "Settings/ducts.json" } as const;
+const firmFile = bindFile(firmAddress);
+
+async function open() {
+  const previous = process.env.PE_TOOLS_SHARED_ROOT;
+  const firm = join(
+    mkdtempSync(join(process.env.PE_TOOLS_PRODUCT_HOME!, "..", "firm-")),
+    "Software",
+    "Pe.Tools",
+  );
+  mkdirSync(firm, { recursive: true });
+  process.env.PE_TOOLS_SHARED_ROOT = firm;
+  const scope = Scope.makeUnsafe();
+  onTestFinished(async () => {
+    if (previous === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
+    else process.env.PE_TOOLS_SHARED_ROOT = previous;
+    await settle(Scope.close(scope, Exit.void));
+  });
+  const ctx = await settle(
+    Layer.buildWithScope(
+      hostCoreLayer().pipe(
+        Layer.provideMerge(
+          Layer.merge(
+            createInMemoryTestLayer().layer,
+            desktopContentStoreLayer({ config: resolveDesktopHostConfig() }),
+          ),
+        ),
+      ),
+      scope,
+    ),
+  );
+  const mint = (person?: string) =>
+    settle(
+      writer({
+        caller: { kind: "human", via: "local", ...(person && { person }) } as never,
+        requestId: crypto.randomUUID(),
+        readOnly: false,
+      }).pipe(Effect.provide(ctx)),
+    );
+  const workspace = new RouteWorkspace({
+    registrations: [
+      ...createRouteRegistrations((effect) => settle(effect.pipe(Effect.provide(ctx)))),
+      {
+        spec: {
+          route: "plant",
+          title: "Plant",
+          description: "Plant",
+          scopeKind: "document",
+          schema: plantSchema,
+        },
+        sheet: plantSheet as never,
+        admit: async (_doc, patches) =>
+          patches.some(({ path, value }) => path[0] === "note" && sameThirteen(value))
+            ? { ok: false, kind: "refused", code: "no-scope", agentHint: "Thirteen is taken" }
+            : null,
+      },
+    ],
+    workRead: Context.get(ctx, WorkRead),
+    workWrite: Context.get(ctx, WorkWrite),
+    workRoutes: Context.get(ctx, WorkRoutes),
+    run: (effect) => settle(effect.pipe(Effect.provide(FeedDepsNoopLayer))),
+  });
+  await workspace.ready;
+  const models: { projectHome: string }[] = [];
+  const edit = cellEditor({
+    workspace,
+    documents: async () => models,
+    admit: async () => null,
+    closed: () => null,
+  });
+  const executors = settingsFileExecutors(Context.get(ctx, RevitFleet), {
+    homesServices: ctx,
+    workspace,
+  });
+  const save = async (key: ReturnType<typeof bindFile>) =>
+    settle(
+      Context.get(ctx, ActionJournal)
+        .execute(
+          executors["settings.apply"],
+          commands["settings.apply"].input.parse({
+            work: { key, revision: (await workspace.view(key, "settings"))!.revision },
+          }),
+          by,
+        )
+        .pipe(Effect.provide(ctx), Effect.provide(FeedDepsNoopLayer)),
+    );
+  const run = { thread: "thread-1", turn: "turn-1" };
+  await settle(Context.get(ctx, RunRegistry).open(run, [], false));
+  const pea = await settle(
+    writer({
+      caller: { kind: "pea", thread: "thread-1", run } as never,
+      requestId: crypto.randomUUID(),
+      readOnly: false,
+    }).pipe(Effect.provide(ctx)),
+  );
+  const by = await mint();
+  const seen = async (): Promise<WorkHandle[]> => [
+    { key: product, revision: (await workspace.view(product, "plant"))?.revision ?? 0 },
+    { key: firmFile, revision: (await workspace.view(firmFile, "settings"))?.revision ?? 0 },
+  ];
+  const request = (edits: CellEditRequest["edits"], handles: WorkHandle[], gestureId = "paste") =>
+    ({
+      product: "plant",
+      edits,
+      seen: handles,
+      meta: { surface: { kind: "route", id: "plant" }, gestureId },
+      label: "Paste 2 cells",
+    }) satisfies CellEditRequest;
+  const plant = async () => plantSchema.parse((await workspace.view(product, "plant"))?.doc ?? {});
+  const settings = async () =>
+    settingsRouteState.schema.parse((await workspace.view(firmFile, "settings"))?.doc ?? {});
+  const write = Context.get(ctx, WorkWrite);
+  return {
+    workspace,
+    edit,
+    by,
+    pea,
+    mint,
+    seen,
+    request,
+    plant,
+    settings,
+    save,
+    firm,
+    models,
+    write,
+  };
+}
+
+test("a paste across a parameter and a firm setting stages together and undoes together", async () => {
+  const h = await open();
+  const staged = await h.edit(
+    h.request(
+      [
+        { target: parameter, text: "450" },
+        { target: friction, text: "0.12" },
+      ],
+      await h.seen(),
+    ),
+    h.by,
+  );
+  expect(staged).toMatchObject({ ok: true, gestureId: "paste" });
+  const row = subjectCode({ keyKind: "UniqueId", key: type });
+  expect((await h.plant()).flows[row]?.edit?.value).toBe(450);
+  const file = await h.settings();
+  expect(file.fields["/designFriction"]?.edit?.value).toBe(0.12);
+  expect(file.basis).toMatchObject({ file: firmAddress, rawContent: "{}", sha256: null });
+
+  const timeline = hostTimeline(h.workspace, async () => []);
+  const author = workAuthor(h.by.caller)!.key;
+  const works = timeline.members({ works: [product, firmFile] });
+  const undo = (await timeline.read(works, author)).undo!;
+  expect(undo).toMatchObject({ label: "Paste 2 cells" });
+  const other = await h.mint("someone-else");
+  expect((await timeline.read(works, workAuthor(other.caller)!.key)).undo).toBeNull();
+  await timeline.step({ works: [product, firmFile], direction: "undo", expected: undo }, h.by);
+  expect((await h.plant()).flows[row]?.edit).toBeUndefined();
+  expect((await h.settings()).fields["/designFriction"]?.edit).toBeUndefined();
+  expect((await timeline.read(works, author)).undo).toBeNull();
+});
+
+test("an Undo that one draft refuses restores no draft and says why", async () => {
+  const h = await open();
+  await h.edit(
+    h.request(
+      [
+        { target: parameter, text: "450" },
+        { target: friction, text: "0.12" },
+      ],
+      await h.seen(),
+    ),
+    h.by,
+  );
+  const timeline = hostTimeline(h.workspace, async () => []);
+  const works = timeline.members({ works: [product, firmFile] });
+  const undo = (await timeline.read(works, workAuthor(h.by.caller)!.key)).undo!;
+  const other = await h.mint("someone-else");
+  expect(
+    await h.edit(h.request([{ target: friction, text: "0.2" }], await h.seen(), "theirs"), other),
+  ).toMatchObject({ ok: true });
+  const before = await h.seen();
+  const row = subjectCode({ keyKind: "UniqueId", key: type });
+  const untouched = async () => {
+    expect(await h.seen()).toEqual(before);
+    expect((await h.plant()).flows[row]?.edit?.value).toBe(450);
+    expect((await h.settings()).fields["/designFriction"]?.edit?.value).toBe(0.2);
+  };
+
+  expect(
+    await timeline.step({ works: [product, firmFile], direction: "undo", expected: undo }, h.by),
+  ).toMatchObject({ ok: false, error: "Paste 2 cells was changed elsewhere at r2" });
+  await untouched();
+
+  const racing = await settle(
+    Effect.result(
+      h.write.undoAll(
+        [
+          { key: product, revisions: [1], expectedRevision: 1 },
+          { key: firmFile, revisions: [1], expectedRevision: 2 },
+        ],
+        h.by,
+      ),
+    ),
+  );
+  expect(racing).toMatchObject({
+    _tag: "Failure",
+    failure: { problem: "work.undo-moved", message: "Paste 2 cells was changed elsewhere at r2" },
+  });
+  await untouched();
+});
+
+test("one stale draft stages nothing and names the cell", async () => {
+  const h = await open();
+  const handles = await h.seen();
+  expect(
+    await h.edit(h.request([{ target: friction, value: 0.1 }], handles, "first"), h.by),
+  ).toMatchObject({ ok: true });
+  const refused = await h.edit(
+    h.request(
+      [
+        { target: parameter, value: 450 },
+        { target: friction, value: 0.12 },
+      ],
+      handles,
+    ),
+    h.by,
+  );
+  expect(refused).toMatchObject({ ok: false, code: "stale_revision" });
+  expect(!refused.ok && refused.cells.map(({ target }) => cellTargetId(target))).toEqual([
+    cellTargetId(friction),
+  ]);
+  expect((await h.plant()).flows).toEqual({});
+  expect((await h.settings()).fields["/designFriction"]?.edit?.value).toBe(0.1);
+});
+
+test("a value its declaration refuses stages nothing, at staging", async () => {
+  const h = await open();
+  const refused = await h.edit(
+    h.request(
+      [
+        { target: parameter, value: 450 },
+        { target: friction, value: -1 },
+        { target: { ...friction, tier: "user", owner: "nobody" }, value: 1 },
+      ],
+      await h.seen(),
+    ),
+    h.by,
+  );
+  expect(!refused.ok && refused.cells.map(({ target }) => cellTargetId(target))).toEqual([
+    cellTargetId(friction),
+    cellTargetId({ ...friction, tier: "user", owner: "nobody" }),
+  ]);
+  expect((await h.plant()).flows).toEqual({});
+  const wrong = await h.edit(h.request([{ target: parameter, value: -5 }], await h.seen()), h.by);
+  expect(!wrong.ok && wrong.cells.map(({ target }) => target)).toEqual([parameter]);
+});
+
+test("a draft the caller never read is refused until they read it", async () => {
+  const h = await open();
+  const [plantOnly] = await h.seen();
+  const unread = await h.edit(
+    h.request(
+      [
+        { target: parameter, text: "450" },
+        { target: friction, text: "0.12" },
+      ],
+      [plantOnly!],
+    ),
+    h.by,
+  );
+  expect(unread).toMatchObject({ ok: false });
+  expect(!unread.ok && unread.cells).toEqual([
+    {
+      target: friction,
+      reason: "Read the firm ducts settings Work first and send the revision you saw",
+    },
+  ]);
+  expect((await h.plant()).flows).toEqual({});
+  expect(await h.seen()).toEqual([plantOnly, { key: firmFile, revision: 0 }]);
+});
+
+test("a refusal no single cell explains gives the real reason on every cell of that draft", async () => {
+  const h = await open();
+  const together = await h.edit(
+    h.request(
+      [
+        { target: local("low"), text: "9" },
+        { target: local("high"), text: "3" },
+        { target: friction, text: "0.12" },
+      ],
+      await h.seen(),
+    ),
+    h.by,
+  );
+  expect(!together.ok && together.cells).toEqual([
+    { target: local("low"), reason: expect.stringContaining("Low is above high") },
+    { target: local("high"), reason: expect.stringContaining("Low is above high") },
+  ]);
+  const admitted = await h.edit(
+    h.request([{ target: local("note"), text: "13" }], await h.seen()),
+    h.by,
+  );
+  expect(admitted).toMatchObject({ ok: false, error: "Thirteen is taken" });
+  expect(!admitted.ok && admitted.cells).toEqual([
+    { target: local("note"), reason: "Thirteen is taken" },
+  ]);
+  expect(await h.plant()).toMatchObject({ note: {}, low: {}, high: {} });
+  expect((await h.seen()).map(({ revision }) => revision)).toEqual([0, 0]);
+});
+
+test("one type parameter shown in several rows is one cell", async () => {
+  const h = await open();
+  const six = Array.from({ length: 6 }, () => ({ target: parameter, text: "300" }));
+  expect(await h.edit(h.request(six, await h.seen()), h.by)).toMatchObject({ ok: true });
+  expect(Object.keys((await h.plant()).flows)).toEqual([
+    subjectCode({ keyKind: "UniqueId", key: type }),
+  ]);
+  const split = await h.edit(
+    h.request(
+      [
+        { target: parameter, text: "300" },
+        { target: parameter, text: "301" },
+      ],
+      await h.seen(),
+    ),
+    h.by,
+  );
+  expect(!split.ok && split.cells).toEqual([
+    { target: parameter, reason: "One cell was given two different values" },
+  ]);
+});
+
+test("measured text typed, pasted or sent by Pea is read once, and a unit is never guessed", async () => {
+  const h = await open();
+  for (const text of ["450", " 450 ", "4.5e2"])
+    expect(readCellText(flow, text, () => true)).toEqual({ value: 450 });
+  expect(readCellText(flow, "450 L/s", () => true)).toEqual({
+    refusal: expect.stringContaining("no Revit read it for this edit; type the number in CFM"),
+  });
+  expect(readCellText(flow, "", () => true)).toEqual({ clear: true });
+  await h.edit(h.request([{ target: local("note"), text: "450" }], await h.seen()), h.by);
+  expect((await h.plant()).note.edit?.value).toBe(450);
+  const unit = await h.edit(h.request([{ target: friction, text: "0.1 in/100ft" }], []), h.by);
+  expect(!unit.ok && unit.cells[0]?.reason).toContain("A value with a unit is read by Revit");
+});
+
+test("a setting in the user, project and firm file is staged the same way, basis and all", async () => {
+  const h = await open();
+  const user = process.env.PE_TOOLS_PRODUCT_HOME!;
+  mkdirSync(join(h.firm, "../..", "a", "Pe.Tools"), { recursive: true });
+  const project = bindFile({
+    home: `project:${projectSettingsHomeId("a")}`,
+    path: "Settings/ducts.json",
+  });
+  const standing = peaStanding("fans")!;
+  const pea: CellTarget = { at: "setting", tier: "user", owner: "pea", path: standing.home.path };
+  const peaFile = bindFile({ home: "user", path: "Settings/pea.json" });
+  const read = () =>
+    standing.domain.shape.safeParse(
+      (readTier("user", "pea", null).json as { standing?: Record<string, unknown> } | undefined)
+        ?.standing?.fans,
+    ).data ?? standing.default;
+  expect(read()).toBe("stage");
+
+  const closed = await h.edit(
+    h.request(
+      [{ target: { ...friction, tier: "project" }, text: "0.11" }],
+      [{ key: project, revision: 0 }],
+    ),
+    h.by,
+  );
+  expect(!closed.ok && closed.cells[0]?.reason).toBe("Open the project's model first");
+  h.models.push({ projectHome: "a" });
+  const staged = await h.edit(
+    h.request(
+      [
+        { target: pea, text: "apply" },
+        { target: { ...friction, tier: "project" }, text: "0.11" },
+        { target: friction, text: "0.12" },
+      ],
+      [project, peaFile, firmFile].map((key) => ({ key, revision: 0 })),
+    ),
+    h.by,
+  );
+  expect(staged).toMatchObject({ ok: true });
+  for (const [key, field, value] of [
+    [peaFile, "/standing/fans", "apply"],
+    [project, "/designFriction", 0.11],
+    [firmFile, "/designFriction", 0.12],
+  ] as const) {
+    const doc = settingsRouteState.schema.parse((await h.workspace.view(key, "settings"))?.doc);
+    expect(doc.fields[field]?.edit?.value).toBe(value);
+    expect(doc.basis).toMatchObject({ rawContent: "{}", sha256: null });
+  }
+
+  const refused = await h.edit(
+    h.request(
+      [
+        { target: { ...pea, tier: "firm" }, value: "apply" },
+        { target: { ...friction, tier: "user" }, value: 0.1 },
+        { target: pea, text: "always" },
+      ],
+      [],
+    ),
+    h.by,
+  );
+  expect(!refused.ok && refused.cells.map(({ reason }) => reason)).toEqual([
+    "Pea in fans is not set at the firm tier",
+    "Design friction is not set at the user tier",
+    '"always" is not a value this cell takes',
+  ]);
+
+  expect((await h.save(peaFile)).state).toBe("succeeded");
+  expect((await h.save(firmFile)).state).toBe("succeeded");
+  expect(read()).toBe("apply");
+  expect(JSON.parse(readFileSync(join(user, "Settings", "pea.json"), "utf8"))).toMatchObject({
+    standing: { fans: "apply" },
+  });
+  const file = join(h.firm, "Settings", "ducts.json");
+  expect(JSON.parse(readFileSync(file, "utf8")).designFriction).toBe(0.12);
+
+  const elsewhere = JSON.stringify({ designFriction: 0.2 });
+  writeFileSync(file, elsewhere);
+  expect(
+    await h.edit(h.request([{ target: friction, value: 0.3 }], await h.seen(), "after"), h.by),
+  ).toMatchObject({ ok: true });
+  expect((await h.settings()).basis?.rawContent).toBe(elsewhere);
+  expect((await h.save(firmFile)).state).toBe("succeeded");
+  expect(JSON.parse(readFileSync(file, "utf8")).designFriction).toBe(0.3);
+});
+
+const other = uniqueIdSchema.parse("11111111-2222-3333-4444-555555555555-0000abce");
+const second: CellTarget = { ...parameter, element: other };
+const note = local("note");
+const rowOf = (key: typeof type) => subjectCode({ keyKind: "UniqueId", key });
+
+async function proposed() {
+  const h = await open();
+  const send = async (by: typeof h.by, edits: CellEditRequest["edits"], id: string) => {
+    const answer = await h.edit(h.request(edits, await h.seen(), id), by);
+    expect(answer, JSON.stringify(answer)).toMatchObject({ ok: true });
+  };
+  await send(h.by, [{ target: parameter, value: 100 }], "typed");
+  await send(
+    h.pea,
+    [
+      { target: parameter, value: 200 },
+      { target: second, value: 300 },
+      { target: note, value: 7 },
+    ],
+    "pea-1",
+  );
+  const edits = async () => {
+    const doc = await h.plant();
+    return [doc.flows[rowOf(type)]?.edit, doc.flows[rowOf(other)]?.edit, doc.note.edit] as const;
+  };
+  const timeline = hostTimeline(h.workspace, async () => []);
+  const undoOf = async (by: typeof h.by) =>
+    (await timeline.read([product], workAuthor(by.caller)!.key)).undo;
+  const undo = async (by: typeof h.by) =>
+    timeline.step({ works: [product], direction: "undo", expected: (await undoOf(by))! }, by);
+  const waiting = async () => (await edits()).filter((edit) => unreviewed(edit)).length;
+  return { ...h, send, edits, undo, undoOf, waiting };
+}
+
+test("Pea's edits wait for review as one group, and accept, reject and undo keep the person's draft", async () => {
+  const h = await proposed();
+  const group = await h.edits();
+  expect(group.map((edit) => [edit?.by, edit?.gesture])).toEqual(
+    Array.from({ length: 3 }, () => ["pea", "pea-1"]),
+  );
+  expect(group[0]?.prior).toMatchObject({ value: 100, by: "human", gesture: "typed" });
+  expect(await h.waiting()).toBe(3);
+
+  await h.send(
+    h.by,
+    [
+      { target: second, review: "accept" },
+      { target: note, review: "accept" },
+    ],
+    "accept-2",
+  );
+  expect(await h.waiting()).toBe(1);
+  expect((await h.edits())[1]).toMatchObject({ value: 300, by: "pea", acceptedBy: "human" });
+  await h.send(h.by, [{ target: parameter, review: "reject" }], "reject-1");
+  expect(await h.waiting()).toBe(0);
+  expect((await h.edits())[0]).toEqual(group[0]?.prior);
+
+  await h.undo(h.by);
+  expect((await h.edits())[0]).toEqual(group[0]);
+  expect(await h.waiting()).toBe(1);
+  await h.undo(h.by);
+  expect(await h.edits()).toEqual(group);
+  expect(await h.waiting()).toBe(3);
+});
+
+test("neither author undoes the other's step", async () => {
+  const h = await proposed();
+  await h.send(h.by, [{ target: second, review: "accept" }], "accept");
+  const [mine, peas] = [await h.undoOf(h.by), await h.undoOf(h.pea)];
+  expect(mine).not.toEqual(peas);
+  expect(peas).toBeNull();
+  await h.undo(h.by);
+  expect(await h.waiting()).toBe(3);
+  expect(await h.undoOf(h.by)).toBeNull();
+  await h.undo(h.pea);
+  expect((await h.edits()).map((edit) => edit?.value)).toEqual([100, undefined, undefined]);
+});
+
+test("a later edit replaces the review, and Pea never loses or reviews anything", async () => {
+  const h = await proposed();
+  await h.send(h.pea, [{ target: parameter, value: 210 }], "pea-2");
+  expect((await h.edits())[0]?.prior).toMatchObject({ value: 100, by: "human" });
+  await h.send(h.pea, [{ target: parameter, clear: true }], "pea-3");
+  expect((await h.edits())[0]).toMatchObject({ value: 100, by: "human" });
+
+  await h.send(h.by, [{ target: second, review: "accept" }], "accept");
+  await h.send(h.pea, [{ target: second, value: 310 }], "pea-4");
+  const again = (await h.edits())[1];
+  expect(again).toMatchObject({ value: 310, prior: { value: 300, acceptedBy: "human" } });
+  expect(unreviewed(again)).toBe(true);
+  expect(again?.acceptedBy).toBeUndefined();
+  await h.send(h.by, [{ target: second, value: 305 }], "typed-2");
+  expect(Object.keys((await h.edits())[1]!).sort()).toEqual([
+    "at",
+    "base",
+    "by",
+    "gesture",
+    "value",
+  ]);
+
+  const before = await h.seen();
+  for (const [by, target, reason] of [
+    [h.pea, note, "Only a person reviews what Pea staged"],
+    [h.by, second, "Pea has nothing here waiting for review"],
+  ] as const)
+    expect(
+      await h.edit(h.request([{ target, review: "accept" }], await h.seen()), by),
+    ).toMatchObject({ ok: false, cells: [{ target, reason }] });
+  for (const stamp of ["acceptedBy", "gesture", "prior"])
+    expect(
+      await h.workspace.write(product, "plant", h.pea, {
+        kind: "apply",
+        press: null,
+        expectedRevision: before[0]!.revision,
+        patches: [{ path: ["note", "edit"], value: { value: 9, [stamp]: "human" } }],
+      }),
+    ).toMatchObject({ ok: false, hint: "Submit the value without host stamps." });
+  expect(await h.seen()).toEqual(before);
+});
+
+test("a restored checkpoint keeps who proposed and who accepted", async () => {
+  const h = await proposed();
+  await h.send(h.by, [{ target: second, review: "accept" }], "accept");
+  const recorded = await h.plant();
+  const kept = await h.edits();
+  await h.send(
+    h.by,
+    [
+      { target: second, value: 1 },
+      { target: note, clear: true },
+    ],
+    "later",
+  );
+  const bare = (edit: { value: number } | null | undefined) => ({ edit: { value: edit!.value } });
+  const restored = await h.workspace.write(
+    product,
+    "plant",
+    h.by,
+    {
+      kind: "apply",
+      press: "restore",
+      expectedRevision: (await h.seen())[0]!.revision,
+      patches: [
+        { path: ["flows"], value: { [rowOf(type)]: bare(kept[0]), [rowOf(other)]: bare(kept[1]) } },
+        { path: ["note"], value: bare(kept[2]) },
+      ],
+    },
+    recorded,
+  );
+  expect(restored).toMatchObject({ ok: true });
+  expect(await h.edits()).toEqual(kept);
+  expect(await h.waiting()).toBe(2);
+});

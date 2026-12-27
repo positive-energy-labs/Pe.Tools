@@ -1,7 +1,7 @@
 import type { CalcRun } from "../calc-runs.ts";
 import type { SystemScope } from "../system-scope.ts";
 import { isVacant, peerTarget } from "../kernel/inferred-joins.ts";
-import { terminalCfm } from "../topology.ts";
+import { readIndex, type ReadIndex } from "../read-index.ts";
 import type { DuctSnapshot } from "../types.ts";
 import { elementLabeler } from "../element-label.ts";
 
@@ -12,21 +12,11 @@ export function noRunBranches(
   snapshot: DuctSnapshot,
   runs: readonly CalcRun[],
   scope: SystemScope,
-  flows:
-    | ReadonlyMap<number, { cfm: number | null }>
-    | Readonly<Record<number, { cfm: number | null }>>,
+  flows: ReadIndex<number, { cfm: number | null }>,
 ): Map<number, NoRunBranch> {
   const elements = new Map([...snapshot.nodes, ...snapshot.segments].map((e) => [e.id, e]));
-  const nodes = new Map(snapshot.nodes.map((n) => [n.id, n]));
   const name = elementLabeler(snapshot);
-  const flow = (id: number) =>
-    (flows instanceof Map
-      ? flows.has(id)
-        ? flows.get(id)!.cfm
-        : terminalCfm(nodes.get(id))
-      : Object.hasOwn(flows, id)
-        ? (flows as Readonly<Record<number, { cfm: number | null }>>)[id]!.cfm
-        : terminalCfm(nodes.get(id))) ?? 0;
+  const flow = (id: number) => readIndex(flows, id)?.cfm ?? 0;
   const inRun = new Set<number>();
   for (const run of runs)
     if (run.terminal != null && scope.terminals.has(run.terminal) && flow(run.terminal) > 0)

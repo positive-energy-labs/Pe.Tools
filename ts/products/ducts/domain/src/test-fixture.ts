@@ -1,5 +1,3 @@
-import { VOCABULARY } from "./calc/scoped-snapshot.ts";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import {
   connOf,
   ductOf,
@@ -10,14 +8,6 @@ import {
   snapshotOf,
   systemOf,
 } from "./snapshot.fixture.ts";
-import type { DuctSnapshot } from "./types.ts";
-import saved from "@pe/ducts-contract/fixtures/synthetic-snapshot.json" with { type: "json" };
-
-export const syntheticSnapshot = (): DuctSnapshot =>
-  nativeResponseSchema("ducts.snapshot.walk").parse({
-    ...structuredClone(saved),
-    vocabulary: VOCABULARY,
-  });
 
 const links = [
   [100, 1],
@@ -57,7 +47,7 @@ export const snapshot = snapshotOf({
   ],
   nodes: [100, 2, 4, 6].map((id) =>
     nodeOf(id, id === 100 ? "equipment" : id === 2 ? "fitting" : "terminal", {
-      uniqueId: `fixture:${id}`,
+      uniqueId: `fixture-${id}`,
       flowParameter: "Observed flow",
       category: "duct node",
       point: [id === 100 ? 0 : id, 0, 0],
@@ -70,7 +60,7 @@ export const snapshot = snapshotOf({
   ),
   segments: [1, 3, 5].map((id) =>
     ductOf(id, {
-      uniqueId: `fixture:${id}`,
+      uniqueId: `fixture-${id}`,
       size: "8 in",
       diameterIn: 8,
       lengthFt: 2,

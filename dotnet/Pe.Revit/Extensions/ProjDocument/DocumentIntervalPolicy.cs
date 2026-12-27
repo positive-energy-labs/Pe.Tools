@@ -36,7 +36,7 @@ public static class DocumentIntervalPolicy {
                     c.Added,
                     c.Modified,
                     c.Deleted,
-                    c.Complete))
+                    c.Complete) { DeletedUniqueIds = c.DeletedUniqueIds })
                 .ToArray()
         );
 

@@ -50,6 +50,11 @@ public class CmdCloseModel : IExternalCommand {
                 ];
         }
         if (h.Empty) return [new Link(CloseOutcome.SaveAndKeepAll, "Close", "You hold nothing in this model.")];
+        if (CentralFile.Refusal(document) is not null)
+            return [h.Unsaved
+                ? new Link(CloseOutcome.DiscardAndReleaseUnchanged, "Close without saving",
+                    "Unsaved changes are lost. To keep them, cancel and use Save As to make a new file.")
+                : new Link(CloseOutcome.DiscardAndReleaseUnchanged, "Close", "What you hold and have not changed is given back.")];
         var unchanged = h.Elements.Count(e => e.ChangedSinceSync == false) + h.Worksets.Count;
         var links = new List<Link> {
             new(CloseOutcome.SyncAndReleaseAll, "Sync and give back everything",
@@ -70,8 +75,10 @@ public class CmdCloseModel : IExternalCommand {
         if (h.Empty) return "Nothing is unsaved, nothing on this PC waits to sync, and you own nothing.";
         var lines = new List<string>();
         if (h.Unsaved) lines.Add("In Revit: unsaved changes");
-        if (h.SavedNotSynced == true) lines.Add("On this PC: saved changes, not synced");
-        if (h.Workshared && h.SavedNotSynced is null)
+        var central = CentralFile.Refusal(document) is not null;
+        if (central) lines.Add("This is the central file, or Revit cannot tell it from one. Saving it would change it for everyone.");
+        if (!central && h.SavedNotSynced == true) lines.Add("On this PC: saved changes, not synced");
+        if (!central && h.Workshared && h.SavedNotSynced is null)
             lines.Add("Warning: whether saved changes on this PC need syncing is unknown. Saving here does not sync them.");
         if (h.Elements.Count + h.Worksets.Count > 0) {
             var changed = h.Elements.Count(e => e.ChangedSinceSync == true);

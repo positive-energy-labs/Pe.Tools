@@ -12,7 +12,7 @@ export type Moment = "admit" | "continue";
 export const runKey = (run: AgentRunRef) => `${run.thread}:${run.turn}`;
 
 export const agentOf = (caller: Caller) => {
-  const actor = caller.kind === "page" && caller.initiator ? caller.initiator : caller;
+  const actor = caller.kind === "page" ? caller.initiator : caller;
   return actor.kind === "pea" ? actor : null;
 };
 

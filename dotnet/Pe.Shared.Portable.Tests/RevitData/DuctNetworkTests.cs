@@ -41,7 +41,7 @@ public sealed class DuctNetworkTests {
         Assert.That(a.Flows.ToDictionary(f => f.SegmentId, f => f.Cfm),
             Is.EquivalentTo(new Dictionary<long, double> { [10] = 150, [11] = 100, [12] = 50 }));
         Assert.That(DuctHealth.Assess(a.Nodes, a.Segments, DuctHealth.Tolerances(null)).Select(i => i.Id),
-            Is.EquivalentTo(new[] { "open-end:12:3" }));
+            Is.EquivalentTo(new[] { "open-end:u12:3" }));
         Assert.That(a.Nodes.Single(n => n.Id == 1).GroupId, Is.Null, "equipment is cut out of every group");
     }
 

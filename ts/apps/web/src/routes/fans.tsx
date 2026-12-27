@@ -1,19 +1,17 @@
-import { lazy, Suspense, useMemo, type ComponentProps } from "react";
+import { lazy, Suspense, useMemo, useState, type ComponentProps } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { cellPatches } from "@pe/host-contracts/agent";
+import { cellPatches, type CellWrite, type Consumed } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { routeDeclarations } from "@pe/host-contracts/agent/route-manifest";
 import { fanWriteScopeMessage, fansDocumentSchema } from "@pe/ducts-contract/fans/fans";
-import {
-  FAN_DETAIL_LIMIT,
-  fanEditPatches,
-  type FansCalcEdits,
-} from "@pe/ducts-contract/product/fans";
+import { FAN_DETAIL_LIMIT } from "@pe/ducts-contract/product/fans";
 import { useDuctAttention } from "@pe/ducts-web/attention";
-import { describeInputHistory } from "@pe/ducts-web/calc/input-history.neutral";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
-import { presentLosses } from "@pe/ducts-web/reviews";
+import { writtenFanValuesSchema } from "@pe/ducts-contract/fans/put-back";
+import { putBackOutcome } from "@pe/ducts-web/fans/put-back";
+import { presentLosses, revitWarnings, withWarnings } from "@pe/ducts-web/reviews";
 import { fansCalc } from "@pe/ducts-web/fans/calc";
+import { fanCells } from "@pe/ducts-web/fans/cell-names";
 import {
   calc as calcRead,
   roster as rosterReadOf,
@@ -21,10 +19,15 @@ import {
 } from "@pe/ducts-web/fans/context";
 import { LedgerBody, RosterBody } from "@pe/ducts-web/fans/mount";
 import { Loading, Pane, Split } from "@pe/ui/pane";
+import { PutBack } from "@pe/web-kernel/put-back";
 import { ReviewedCommandButton } from "#/work/command-button";
+import { cellWords } from "#/work/cell-words";
+import { ReviewList, unreviewedNote } from "#/work/review-list";
+import { useCommand } from "#/work/use-command";
 import { useDisplayedRead, useRead } from "#/work/use-read";
 import { ModelPictureView } from "#/work/picture";
 import { Sheet } from "#/work/sheet";
+import { recordDecision } from "#/work/recorded-decisions";
 import {
   WorkRoute,
   openSet,
@@ -54,7 +57,6 @@ function FansRoute() {
       work={{
         schema: fansDocumentSchema,
         restoreLabel: "Restore recorded Fans Work",
-        describeEdit: (history) => describeInputHistory(history as never),
       }}
       screen={useFansScreen}
     />
@@ -85,6 +87,14 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
     target,
   });
 
+  const [warned, setWarned] = useState<string | null>(null);
+  const opened = calc.data?.calcSnapshot;
+  const cells = useMemo(
+    () => fanCells(calc.data, rosterRead.data?.rows),
+    [calc.data, rosterRead.data?.rows],
+  );
+  const words = useMemo(() => cellWords("fans", cells.nameOf), [cells]);
+  const openSnapshot = opened && "nodes" in opened ? opened : undefined;
   const writeVerb = {
     name: "--pe.fans.write",
     command: handle("sheet.apply"),
@@ -116,25 +126,82 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
       }
       return { work: { key: hvac.work.key, revision: outcome.revision } };
     },
-    present: (result) =>
-      presentLosses(result as never, {
+    onDone: (outcome) => setWarned(outcome.kind === "done" ? revitWarnings(outcome.result) : null),
+    present: (result) => {
+      const { sentence, rows } = presentLosses(result as never, {
         page: { stage: "calc" },
         readings: {
-          calcSnapshot: { value: calc.data?.calcSnapshot as never },
+          calcSnapshot: { value: openSnapshot as never },
           fansWork: { value: hvac.work.doc as never },
         },
-      }),
+      });
+      const waiting = unreviewedNote(hvac.work.doc);
+      const { consumed } = result.seal.work as { consumed: readonly Consumed[] };
+      const planned = consumed.find(
+        (item) => item.kind === "work" && item.probe.handle.key.route === "duct-systems",
+      );
+      const ducts = unreviewedNote(planned?.expected, " on the Ducts page; review them there");
+      return { sentence: [waiting, ducts, sentence].filter(Boolean).join(" "), rows };
+    },
   } satisfies ComponentProps<typeof ReviewedCommandButton>;
+
+  const command = useCommand();
+  const putBack = target && !hvac.readOnly && (
+    <PutBack
+      key="put-back"
+      empty="This computer has no written fan values to put back."
+      reach={({ wrote }) =>
+        wrote.scope === "type" ? "On the type: changes every fan of this type." : null
+      }
+      list={async () => {
+        const outcome = await command.run(handle("fans.written"), target);
+        if (outcome.kind !== "done")
+          throw Error(outcome.kind === "failed" ? outcome.error : "This tab stopped waiting");
+        return writtenFanValuesSchema.parse(outcome.result).values;
+      }}
+      putBack={async ({ receipt, value }) => {
+        const { uniqueId, parameterId } = value.wrote;
+        const patches = cellPatches([], "putBack", (hvac.work.doc?.putBack ?? {}) as never, {
+          kind: "set",
+          rung: { value: { values: [{ receipt, uniqueId, parameterId }] } },
+        });
+        const staged = await hvac.work.apply(patches, { label: "Put back" });
+        if (!staged.ok) return { kind: "error", text: staged.error };
+        const planned = await command.plan(handle("fans.put-back"), target, {
+          work: { key: hvac.work.key, revision: staged.revision },
+        });
+        const outcome = planned.kind === "done" ? await command.apply() : planned;
+        if (outcome.kind === "failed") return { kind: "error", text: outcome.error };
+        if (outcome.kind === "detached")
+          return { kind: "advisory", text: "Still running. Open this list again to check." };
+        const told = putBackOutcome(value, outcome.result);
+        return {
+          ...told,
+          text: [told.text, revitWarnings(outcome.result)].filter(Boolean).join(" "),
+        };
+      }}
+    />
+  );
 
   const attention = useDuctAttention(calc.data?.calcSnapshot, selected);
   const displayed = useDisplayedRead(calc);
-  const onEdit = (edits: FansCalcEdits, history?: unknown) =>
-    hvac.patchWork(fanEditPatches(edits), history);
+  const onEdit = async (writes: readonly CellWrite[], label?: string) => {
+    const first = writes[0]?.target;
+    const path = first && "cell" in first ? [first.cell, first.subject ?? ""] : [];
+    const more = writes.length > 1 ? ` and ${writes.length - 1} more` : "";
+    const outcome = await hvac.work.edit(writes, label ?? `${words.label(path)}${more}`);
+    hvac.onWorkOutcome(outcome);
+    return outcome.ok ? null : { message: outcome.cells?.[0]?.reason ?? outcome.error };
+  };
 
   return {
     ...displayed,
-    status: hvac.statusOf(calc, "Loading Fans…"),
-    verbs: [<ReviewedCommandButton key="losses" {...writeVerb} />],
+    words,
+    status: withWarnings(
+      hvac.statusOf(calc, "Loading Fans…"),
+      warned ?? calc.data?.rulings.note ?? null,
+    ),
+    verbs: [<ReviewedCommandButton key="losses" {...writeVerb} />, ...(putBack ? [putBack] : [])],
     subject: fanSubject.door,
     attention,
     panes: (
@@ -170,6 +237,13 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
             }
             end={
               <Pane {...region("calc-inputs")} scroll="auto" busy={calc.status === "loading"}>
+                <ReviewList
+                  work={hvac.work}
+                  words={words}
+                  current={cells.current}
+                  readOnly={hvac.readOnly}
+                  onOutcome={hvac.onWorkOutcome}
+                />
                 {calc.reading.state !== "reading" && (
                   <Sheet
                     slot={fansCalc}
@@ -226,6 +300,7 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
                     selected={selected}
                     onSelect={onSelect}
                     onEdit={onEdit}
+                    onRecord={recordDecision(target)}
                   />
                 )}
               </Pane>

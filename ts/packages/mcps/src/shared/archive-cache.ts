@@ -45,6 +45,19 @@ function owned(tree: string, digest: string) {
   return fs.lstatSync(stamp(tree)).isFile() && fs.readFileSync(stamp(tree), "utf8") === digest;
 }
 
+async function retire(root: string, name: string) {
+  const retired = join(root, ".prune-" + crypto.randomUUID());
+  fs.renameSync(join(root, name), retired);
+  await rm(retired, { recursive: true });
+}
+
+async function pruneLegacy(cache: string) {
+  for (const entry of fs.readdirSync(cache, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !/^[a-f0-9]{64}$/.test(entry.name)) continue;
+    await retire(cache, entry.name).catch(() => {});
+  }
+}
+
 async function prune(root: string, current: string, ready: (tree: string) => boolean) {
   for (const digest of fs.readdirSync(root)) {
     if (digest === current || !/^[a-f0-9]{64}$/.test(digest)) continue;
@@ -53,9 +66,7 @@ async function prune(root: string, current: string, ready: (tree: string) => boo
       using lock = openLock(tree);
       lock.exec("BEGIN EXCLUSIVE");
       if (!owned(tree, digest) || !ready(tree)) continue;
-      const retired = join(root, ".prune-" + crypto.randomUUID());
-      fs.renameSync(tree, retired);
-      await rm(retired, { recursive: true });
+      await retire(root, digest);
     } catch {}
   }
 }
@@ -70,8 +81,6 @@ export async function useT3Runtime(
   if (!/^[a-f0-9]{64}$/.test(digest) || !required.length) throw Error("Invalid archive pin");
   const root = join(cache, "managed");
   const tree = join(root, digest);
-  const legacy = join(cache, digest);
-  let directory = tree;
   const ready = complete(required);
   for (const path of [dirname(cache), cache, root]) {
     await mkdir(path, { recursive: true });
@@ -85,11 +94,6 @@ export async function useT3Runtime(
         if (fs.lstatSync(tree, { throwIfNoEntry: false })) {
           if (!owned(tree, digest)) throw Error(`Unmanaged T3 runtime: ${tree}`);
           if (ready(tree)) break;
-        } else if (fs.lstatSync(legacy, { throwIfNoEntry: false })) {
-          validateRuntimeTree(legacy);
-          if (!ready(legacy)) throw Error(`Incomplete T3 runtime: ${legacy}`);
-          directory = legacy;
-          break;
         }
         if (!archive) throw Error(`Prepared T3 runtime unavailable: ${tree}`);
         lock.exec("ROLLBACK; BEGIN EXCLUSIVE");
@@ -110,8 +114,11 @@ export async function useT3Runtime(
     lock.close();
     throw error;
   }
-  if (typeof archive === "string") await prune(root, digest, ready).catch(() => {});
-  return directory;
+  if (typeof archive === "string") {
+    await prune(root, digest, ready).catch(() => {});
+    await pruneLegacy(cache).catch(() => {});
+  }
+  return tree;
 }
 
 export function systemTar(): string {

@@ -1,4 +1,5 @@
 import { storedFiles } from "@pe/host-contracts/node/kinds";
+import { personKeySchema } from "@pe/host-contracts/agent";
 import { sha256Hex } from "@pe/host-contracts/node/kinds";
 import { homes } from "@pe/host-internal/target-homes";
 
@@ -34,6 +35,7 @@ import { settle } from "./effect-test.ts";
 const hostState = () => resolveDesktopHostConfig().stateTree();
 
 const human = { kind: "human", via: "local" } as const;
+const OTHER = personKeySchema.parse("other");
 const humanIdentity: RequestIdentityValue = {
   requestId: "home-door-test",
   caller: human,
@@ -97,7 +99,7 @@ describe("desktop Homes door", () => {
     expect(before.undo).toMatchObject({ ref: { homeWrite: 3 }, refusal: null });
 
     const foreign = await settle(
-      writer({ ...humanIdentity, caller: { ...human, login: "other" } }).pipe(
+      writer({ ...humanIdentity, caller: { ...human, person: OTHER } }).pipe(
         Effect.provide(services),
       ),
     );
@@ -141,19 +143,17 @@ describe("desktop Homes door", () => {
     ).toEqual([]);
   });
 
-  test("the local Settings UI can undo the operator's toolbar save without taking other authors' history", async () => {
+  test("one person undoes their save from any door or device, and never another person's", async () => {
     const operator = { ...humanIdentity, caller: { kind: "human", via: "cli" } } as const;
     const picked = await save(page("picker"), null, operator);
     if (!picked.ok) throw Error(picked.message);
     const shown = await timeline();
     expect(shown.undo).toMatchObject({ ref: { homeWrite: picked.seq }, refusal: null });
     expect(shown.rows.at(-1)).toMatchObject({ by: "human", undoable: true });
-    expect(workAuthor(operator.caller)).not.toEqual(workAuthor(human));
+    expect(workAuthor(operator.caller)).toEqual(workAuthor(human));
     for (const caller of [
-      { ...human, login: "other" },
-      { ...human, device: "other" },
-      { ...human, via: "tailnet" },
-      { ...operator.caller, login: "other" },
+      { ...human, person: OTHER },
+      { ...operator.caller, person: OTHER },
     ] as const) {
       const theirs = await homeWriteTimelineSource.read(
         [],
@@ -170,15 +170,15 @@ describe("desktop Homes door", () => {
 
     const local = await save(page("browser"), ribbonFile().sha256);
     if (!local.ok) throw Error(local.message);
-    expect(await undoHome(services, local.seq, operator)).toMatchObject({
-      ok: false,
-      refused: { problem: "home.not-author" },
-    });
     expect(await undoHome(services, picked.seq, by)).toMatchObject({
       ok: false,
       refused: { problem: "home.conflict" },
     });
-    await homeWriteTimelineSource.step("undo", (await timeline()).undo!.ref, by);
+    const phone = { ...human, via: "tailnet", device: "phone" } as const;
+    const fromPhone = await settle(
+      writer({ ...humanIdentity, caller: phone }).pipe(Effect.provide(services)),
+    );
+    await homeWriteTimelineSource.step("undo", (await timeline()).undo!.ref, fromPhone);
     expect((await timeline()).undo).toEqual(shown.undo);
     await homeWriteTimelineSource.step("undo", shown.undo!.ref, by);
     expect(ribbonFile().sha256).toBeNull();
@@ -186,36 +186,15 @@ describe("desktop Homes door", () => {
     expect(log.find((row) => row.seq === picked.seq)?.by).toEqual(operator.caller);
     expect(log.at(-1)).toMatchObject({ by: human, undoOfSeq: picked.seq });
 
-    for (const fields of [{ device: "another" }, { login: "another" }]) {
-      const named = { ...operator, caller: { ...operator.caller, ...fields } };
-      const foreign = await save(page("foreign"), null, named);
-      if (!foreign.ok) throw Error(foreign.message);
-      expect((await timeline()).undo).toBeNull();
-      expect(await undoHome(services, foreign.seq, by)).toMatchObject({
-        ok: false,
-        refused: { problem: "home.not-author" },
-      });
-      expect((await undoHome(services, foreign.seq, named)).ok).toBe(true);
-    }
-
-    const another = await save(page("another"), null, operator);
-    if (!another.ok) throw Error(another.message);
-    const restore = await undoHome(services, another.seq, operator);
-    if (!restore.ok) throw Error(restore.refused.message);
-    expect(await undoHome(services, restore.value.seq, by)).toMatchObject({
+    const named = { ...operator, caller: { ...operator.caller, person: OTHER } };
+    const foreign = await save(page("foreign"), null, named);
+    if (!foreign.ok) throw Error(foreign.message);
+    expect((await timeline()).undo).toBeNull();
+    expect(await undoHome(services, foreign.seq, by)).toMatchObject({
       ok: false,
       refused: { problem: "home.not-author" },
     });
-
-    const { root } = homes().find((home) => home.tier === "user")!;
-    const file = { tier: "user", root, path: join(root, "Settings", "ducts.json") } as const;
-    const other = await applyHome(services, file, "{}", null, operator);
-    if (!other.ok) throw Error(other.refused.message);
-    expect(await undoHome(services, other.value.seq, by)).toMatchObject({
-      ok: false,
-      refused: { problem: "home.not-author" },
-    });
-    expect((await undoHome(services, other.value.seq, operator)).ok).toBe(true);
+    expect((await undoHome(services, foreign.seq, named)).ok).toBe(true);
   });
 
   test("a hand edit after a save refuses its undo and writes nothing", async () => {

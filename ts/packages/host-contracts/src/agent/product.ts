@@ -12,7 +12,9 @@ import type { Cell as WorkCell, CellKey, SubjectRecord, WorkShape } from "./work
 import type { ReadHandle } from "./handle.ts";
 import { hostRead, read, type HostRead, type ScopedPageField } from "./route.ts";
 import type { RouteStateSpec } from "./route-state.ts";
-import { SHEET_COMMANDS, type Domain, type Placement } from "./slots/sheet.ts";
+import { SHEET_COMMANDS, type Domain, type DomainValue, type Placement } from "./slots/sheet.ts";
+import type { CellKind } from "./cell-kind.ts";
+import type { ReadingDeclaration, ReadingName } from "./reading-handle.ts";
 import { sheetWritesFor } from "./slots/sheet-command.ts";
 import { defineSettingOwners } from "./setting-owners.ts";
 import type { SubjectRefCode } from "./subject-ref.ts";
@@ -27,7 +29,23 @@ import type { DeclaredFiles, Emits, HostFiles } from "./product-bodies.ts";
 import type { LocalFootprint, LocalOperations } from "./product-bodies.ts";
 
 export { workSchema } from "./work-schema.ts";
-export type Cell<D extends Domain = Domain, K extends CellKey = CellKey> = WorkCell<D, K>;
+type Recordable =
+  | { readonly recordable?: never }
+  | { readonly recordable: true; readonly label: string };
+export type Cell<D extends Domain = Domain, K extends CellKey = CellKey> = WorkCell<D, K> &
+  Recordable;
+type Shared = {
+  readonly publishes?: Readonly<Record<ReadingName, ReadingDeclaration>>;
+  readonly consumes?: readonly ReadingName[];
+};
+export type StoredWork = {
+  readonly doc: unknown;
+  readonly schemaVersion: number;
+  readonly problems: readonly {
+    readonly path: readonly (string | number)[];
+    readonly reason: string;
+  }[];
+};
 type Cells = Readonly<Record<string, Cell>>;
 export const cell = cellFor<Domain>();
 type Homes = Readonly<Record<string, Home>>;
@@ -44,11 +62,17 @@ function own(id: string, homes: Homes) {
   );
 }
 type EditablePath<C extends Cells> = {
-  [K in keyof C & string]: C[K]["per"] extends "route" ? readonly [K] : readonly [K, "*"];
+  [K in keyof C & string]: C[K] extends { readonly choice: true }
+    ? never
+    : C[K]["per"] extends "route"
+      ? readonly [K]
+      : readonly [K, "*"];
 }[keyof C & string];
 function editable<C extends Cells>(cells: C): readonly EditablePath<C>[];
 function editable(cells: Cells): readonly (readonly string[])[] {
-  return Object.entries(cells).map(([name, { per }]) => (per === "route" ? [name] : [name, "*"]));
+  return Object.entries(cells).flatMap(([name, { per, choice }]) =>
+    choice ? [] : [per === "route" ? [name] : [name, "*"]],
+  );
 }
 
 type RouteWorks<C extends Cells> = Readonly<Record<string, readonly (keyof C & string)[]>>;
@@ -245,8 +269,9 @@ type Preflight = {
     read: (key: WorkHandle["key"]) => Promise<{ doc: unknown; handle: WorkHandle }>,
   ): Promise<void>;
 };
-export type ProductDeclaration = {
+export type ProductDeclaration = Shared & {
   readonly id: string;
+  readonly kinds?: Readonly<Record<string, CellKind<any, any> | undefined>>;
   readonly says: string;
   readonly homes: Readonly<Record<string, OwnedHome>>;
   readonly cells: Cells;
@@ -375,6 +400,9 @@ export function product<
   readonly says: string;
   readonly homes: H;
   readonly cells: C;
+  readonly kinds?: { readonly [K in keyof C]?: CellKind<DomainValue<C[K]["domain"]>, any> };
+  readonly publishes?: Shared["publishes"];
+  readonly consumes?: Shared["consumes"];
   readonly captures?: Caps;
   readonly work?: Pick<
     RouteStateSpec<z.ZodObject>,

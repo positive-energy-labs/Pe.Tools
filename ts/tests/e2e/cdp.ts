@@ -380,18 +380,20 @@ export async function sendChat(page: Page, text: string, ms = 300_000) {
       );
     });
   await page.press("Enter");
-  await page.until(
-    () =>
-      page.read<boolean>(`(${T3_FRAME}?.body.innerText ?? "").includes(${JSON.stringify(text)})`),
-    `the sent message "${text}"`,
-    30_000,
-  );
+  let sawWorking = false;
+  let sawPrompt = false;
   const end = await page.until(
     async () => {
       const turn = await observed();
-      return turn.state === "settled" || turn.state === "failed" ? turn : null;
+      sawWorking ||= turn.state === "working";
+      sawPrompt ||= await page.read<boolean>(
+        `(${T3_FRAME}?.body.innerText ?? "").includes(${JSON.stringify(text)})`,
+      );
+      return turn.state === "failed" || (sawPrompt && sawWorking && turn.state === "settled")
+        ? turn
+        : null;
     },
-    "the turn to settle",
+    "the sent turn to start and settle",
     ms,
   );
   if (end.state === "failed") {

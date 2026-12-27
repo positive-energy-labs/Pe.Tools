@@ -1,0 +1,190 @@
+import { describe, expect, it, vi } from "vite-plus/test";
+import type { Machine } from "@pe/host-contracts/agent";
+import {
+  CLOUD_DOCUMENTS_SEARCH_ENABLED,
+  createDocumentsCatalog,
+} from "../src/documents-catalog.ts";
+
+function fakeMachine(options?: {
+  readonly openCloud?: boolean;
+  readonly noRevit?: boolean;
+}): Machine {
+  if (options?.noRevit) {
+    return {
+      revit: { sessions: [], unclassifiedAttachments: [], years: [2025, 2026] },
+      legs: {},
+    } as unknown as Machine;
+  }
+  return {
+    revit: {
+      sessions: [
+        {
+          row: {
+            case: "controlled-active",
+            id: "revit-26",
+            year: 2026,
+            process: { pid: 4242, processStartUtc: "2026-12-27T00:00:00Z" },
+          },
+          attachment: {
+            session: "bridge-1",
+            documents: [
+              {
+                key: "doc-open-1",
+                title: "Clinic_MEP_R26",
+                address: options?.openCloud
+                  ? "cld://US/{11111111-1111-1111-1111-111111111111}p/{22222222-2222-2222-2222-222222222222}Clinic.rvt"
+                  : "C:\\Models\\Clinic_MEP_R26.rvt",
+                isActive: true,
+                isFamilyDocument: false,
+              },
+            ],
+          },
+          documents: [
+            {
+              title: "Clinic_MEP_R26",
+              path: options?.openCloud
+                ? "cld://US/{11111111-1111-1111-1111-111111111111}p/{22222222-2222-2222-2222-222222222222}Clinic.rvt"
+                : "C:\\Models\\Clinic_MEP_R26.rvt",
+              persistence: options?.openCloud ? "cloud" : "local",
+              region: options?.openCloud ? "US" : null,
+              projectGuid: options?.openCloud ? "11111111-1111-1111-1111-111111111111" : null,
+              modelGuid: options?.openCloud ? "22222222-2222-2222-2222-222222222222" : null,
+            },
+          ],
+          documentsLeg: {},
+        },
+      ],
+      unclassifiedAttachments: [],
+      years: [2025, 2026],
+    },
+    legs: {},
+  } as unknown as Machine;
+}
+
+const sampleRecents = {
+  result: {
+    recents: [
+      {
+        year: 2026,
+        rank: 1,
+        title: "Clinic_MEP_R26",
+        path: "C:\\Models\\Clinic_MEP_R26.rvt",
+        isCloud: false,
+        region: null,
+        projectGuid: null,
+        modelGuid: null,
+        savedYear: 2026,
+        savedYearFailure: null,
+      },
+      {
+        year: 2025,
+        rank: 2,
+        title: "Tower_HVAC_R25",
+        path: "cld://US/{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}PE/{bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb}Tower_HVAC_R25.rvt",
+        isCloud: true,
+        region: "US",
+        projectGuid: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        modelGuid: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+        savedYear: 2025,
+        savedYearFailure: null,
+      },
+      {
+        year: 2025,
+        rank: 3,
+        title: "Template_Should_Skip",
+        path: "C:\\Templates\\Mech.rte",
+        isCloud: false,
+        region: null,
+        projectGuid: null,
+        modelGuid: null,
+        savedYear: 2025,
+        savedYearFailure: null,
+      },
+    ],
+  },
+};
+
+describe("createDocumentsCatalog", () => {
+  it("lists open + all recents deduped, skips .rte, and keeps cloud search disabled by default", async () => {
+    expect(CLOUD_DOCUMENTS_SEARCH_ENABLED).toBe(false);
+    const readCloudSearch = vi.fn(async () => ({ result: { entries: [] } }));
+    const catalog = createDocumentsCatalog({
+      machine: () => fakeMachine(),
+      readRecents: async () => sampleRecents,
+      readCloudSearch,
+    });
+
+    const result = await catalog.list();
+    expect(result.cloudStatus).toBe("disabled");
+    expect(readCloudSearch).not.toHaveBeenCalled();
+    expect(result.documents.map((doc) => ({ source: doc.source, title: doc.title }))).toEqual([
+      { source: "open", title: "Clinic_MEP_R26" },
+      { source: "recent", title: "Tower_HVAC_R25" },
+    ]);
+    expect(result.documents[0]?.reference).toBe("[Clinic\\_MEP\\_R26](pe-doc:open:doc-open-1)");
+  });
+
+  it("reports needs-revit when cloud search is enabled with no running session", async () => {
+    const readCloudSearch = vi.fn(async () => ({ result: { entries: [] } }));
+    const catalog = createDocumentsCatalog({
+      machine: () => fakeMachine({ noRevit: true }),
+      readRecents: async () => sampleRecents,
+      readCloudSearch,
+      cloudSearchEnabled: () => true,
+    });
+
+    const result = await catalog.list();
+    expect(result.cloudStatus).toBe("needs-revit");
+    expect(readCloudSearch).not.toHaveBeenCalled();
+  });
+
+  it("indexes cloud models when enabled and dedupes against open and recent cloud identities", async () => {
+    const readCloudSearch = vi.fn(async () => ({
+      result: {
+        entries: [
+          {
+            kind: "model",
+            name: "Clinic.rvt",
+            path: "PE/Clinic/Clinic.rvt",
+            exactSource:
+              "cld://US/{11111111-1111-1111-1111-111111111111}p/{22222222-2222-2222-2222-222222222222}Clinic.rvt",
+          },
+          {
+            kind: "model",
+            name: "Tower_HVAC_R25.rvt",
+            path: "PE/Tower/Tower_HVAC_R25.rvt",
+            exactSource:
+              "cld://US/{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}p/{bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb}Tower_HVAC_R25.rvt",
+          },
+          {
+            kind: "model",
+            name: "Campus_Plumbing_R26.rvt",
+            path: "PE/Campus/Campus_Plumbing_R26.rvt",
+            exactSource:
+              "cld://US/{cccccccc-cccc-cccc-cccc-cccccccccccc}p/{dddddddd-dddd-dddd-dddd-dddddddddddd}Campus_Plumbing_R26.rvt",
+          },
+        ],
+      },
+    }));
+    const catalog = createDocumentsCatalog({
+      machine: () => fakeMachine({ openCloud: true }),
+      readRecents: async () => sampleRecents,
+      readCloudSearch,
+      cloudSearchEnabled: () => true,
+    });
+
+    const first = await catalog.list();
+    expect(first.cloudStatus).toBe("loading");
+    await catalog.waitForCloud();
+
+    const second = await catalog.list();
+    expect(second.cloudStatus).toBe("ready");
+    expect(readCloudSearch).toHaveBeenCalledTimes(1);
+    expect(second.documents.map((doc) => ({ source: doc.source, title: doc.title }))).toEqual([
+      { source: "open", title: "Clinic_MEP_R26" },
+      { source: "recent", title: "Clinic_MEP_R26" },
+      { source: "recent", title: "Tower_HVAC_R25" },
+      { source: "cloud", title: "Campus_Plumbing_R26" },
+    ]);
+  });
+});

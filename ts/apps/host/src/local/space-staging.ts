@@ -8,6 +8,7 @@ import {
 } from "@pe/host-core";
 import { Effect, Layer } from "effect";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -80,10 +81,26 @@ const sweepAbandonedSpaceStaging = async (root: string, nowMs = Date.now()) => {
   return removed;
 };
 
+const RETIRED_CACHES = ["space-scenes", "space-linked-geometry"];
+
+const deleteRetiredCache = (path: string) =>
+  Effect.gen(function* () {
+    if (!existsSync(path)) return;
+    yield* Effect.tryPromise(() => rm(path, { recursive: true, force: true }));
+    yield* Effect.logInfo(`space.cache deleted retired ${path}`);
+  }).pipe(
+    Effect.catch((error) => Effect.logWarning(`space.cache kept ${path}: ${String(error.cause)}`)),
+  );
+
 export function desktopSpaceStagingLayer(root: string): Layer.Layer<SpaceStagingInbox> {
   return Layer.effect(
     SpaceStagingInbox,
     Effect.promise(() => sweepAbandonedSpaceStaging(root)).pipe(
+      Effect.andThen(
+        Effect.forkScoped(
+          Effect.forEach(RETIRED_CACHES, (name) => deleteRetiredCache(join(root, "..", name))),
+        ),
+      ),
       Effect.as(
         SpaceStagingInbox.of({
           take: (receipt) =>

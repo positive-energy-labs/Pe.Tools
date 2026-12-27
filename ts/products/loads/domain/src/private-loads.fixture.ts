@@ -15,8 +15,9 @@ const root = join(
   "loads",
 );
 
+export const privatePath = (file: string) => join(root, file);
 export const readPrivate = (file: string): unknown =>
-  JSON.parse(readFileSync(join(root, file), "utf8"));
+  JSON.parse(readFileSync(privatePath(file), "utf8"));
 export const itWithManualJ: ReturnType<typeof it.skipIf> = it.skipIf(
   !existsSync(join(root, "tables.json")) || !existsSync(join(root, "printed")),
 );

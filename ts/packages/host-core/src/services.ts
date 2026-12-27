@@ -1,5 +1,6 @@
 import type { TimelinePart } from "./journal/work-timeline.ts";
 import type { z } from "zod";
+import type { ProjectBinding } from "./fleet/wire.ts";
 import type { Safety } from "@pe/host-contracts/agent";
 import type { CatalogReadKey, ReadHandle } from "@pe/host-contracts/agent/handle";
 import type {
@@ -9,6 +10,7 @@ import type {
   Caller,
   Claim,
   Consumed,
+  DecisionsReading,
   DocumentActTarget,
   DocumentMark,
   DocumentKey,
@@ -24,6 +26,7 @@ import type {
   WorkEdit,
   WorkKey,
   WorkPath,
+  WorkProblem,
 } from "@pe/host-contracts/agent";
 import type { ConsumedInputs, SavedSelection, WorkInputRef } from "./selection/schema.ts";
 import { Context, Effect, type Option, Schema, type Stream } from "effect";
@@ -56,7 +59,13 @@ export class Refused extends Schema.TaggedError<Refused>()("Refused", {
   problem: Schema.String,
   message: Schema.String,
   status: Schema.Number,
+  mayHaveRun: Schema.optionalKey(Schema.Literal(true)),
 }) {}
+
+export const provesNeverSent = (
+  refusal: Pick<Refused, "mayHaveRun">,
+  resentFrom: string | undefined,
+) => !refusal.mayHaveRun && resentFrom === undefined;
 
 export interface FleetDocument {
   readonly sessionId: string;
@@ -69,6 +78,7 @@ export interface FleetDocument {
   readonly isFamilyDocument?: boolean;
   readonly address?: Address | null;
   readonly projectHome?: string | null;
+  readonly projectBinding?: ProjectBinding;
   readonly path?: string | null;
   readonly centralPath?: string | null;
   readonly persistence?: "cloud" | "local-workshared" | "local" | "unsaved" | null;
@@ -117,6 +127,7 @@ export class RevitFleet extends Context.Service<
 >()("pe/RevitFleet") {}
 export type RevitReadArgs<K extends CatalogReadKey> = NativeArgs<K> & {
   readonly via: NativeVia<K>;
+  readonly share?: true;
 };
 export class RevitRead extends Context.Service<
   RevitRead,
@@ -390,12 +401,20 @@ export class FeedDeps extends Context.Service<
     readonly consume: (input: ConsumedInput) => Effect.Effect<void>;
   }
 >()("pe/FeedDeps") {}
+export interface WorkReading {
+  readonly doc: unknown;
+  readonly problems: readonly WorkProblem[];
+}
 export class WorkRead extends Context.Service<
   WorkRead,
   {
     readonly get: (
       key: WorkKey,
-    ) => Effect.Effect<{ readonly doc: unknown; readonly revision: number }, Refused, FeedDeps>;
+    ) => Effect.Effect<
+      WorkReading & { readonly stored: unknown; readonly revision: number },
+      Refused,
+      FeedDeps
+    >;
     readonly history: (key: WorkKey) => Effect.Effect<ReadonlyArray<WorkEdit>, Refused, FeedDeps>;
     readonly timeline: (
       keys: readonly WorkKey[],
@@ -412,7 +431,6 @@ export interface WorkCensus {
     readonly address: string;
     readonly revision: number;
     readonly doc: unknown;
-    readonly current: boolean;
   }>;
   readonly truncated: boolean;
 }
@@ -443,6 +461,12 @@ export interface WorkMove {
   readonly toAddress: string;
   readonly expectedRevision: number;
 }
+export interface WorkRestore {
+  readonly key: WorkKey;
+  readonly expectedRevision?: number;
+  readonly revisions?: readonly number[];
+  readonly inverse?: readonly RouteStatePatch[];
+}
 export class WorkWrite extends Context.Service<
   WorkWrite,
   {
@@ -468,6 +492,13 @@ export class WorkWrite extends Context.Service<
         readonly inverse?: readonly RouteStatePatch[];
       },
     ) => Effect.Effect<{ readonly doc: unknown; readonly revision: number }, Refused>;
+    readonly undoAll: (
+      restores: ReadonlyArray<WorkRestore>,
+      by: Writer,
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly key: WorkKey; readonly doc: unknown; readonly revision: number }>,
+      Refused
+    >;
     readonly move: (input: {
       readonly lineages: ReadonlyArray<string>;
       readonly moves: ReadonlyArray<WorkMove>;
@@ -479,19 +510,18 @@ export class WorkWrite extends Context.Service<
 export class WorkRoutes extends Context.Service<
   WorkRoutes,
   {
-    readonly check: (route: string, doc: unknown) => Refused | null;
-    readonly schemaVersion: (route: string) => number;
+    readonly check: (route: string, doc: unknown, prior?: unknown) => Refused | null;
+    readonly read: (route: string, doc: unknown) => WorkReading;
     readonly defaults: (route: string) => unknown;
-    readonly register: (
-      route: string,
-      rules: {
-        readonly check: (doc: unknown) => string | null;
-        readonly schemaVersion: number;
-        readonly defaults?: () => unknown;
-      },
-    ) => () => void;
+    readonly register: (route: string, rules: WorkRouteRules) => () => void;
+    readonly derive: (lookup: (route: string) => WorkRouteRules | undefined) => void;
   }
 >()("pe/WorkRoutes") {}
+export type WorkRouteRules = {
+  readonly problems: (doc: unknown) => readonly WorkProblem[];
+  readonly defaults?: () => unknown;
+  readonly closed?: string;
+};
 export interface SettingTier {
   readonly home: HomeRef;
   readonly at: ContentAddress;
@@ -518,6 +548,7 @@ export class HomeRead extends Context.Service<
     readonly projectHome: (
       document: DocumentKey,
     ) => Effect.Effect<Option.Option<HomeRef>, Refused, FeedDeps>;
+    readonly decisions: (document: DocumentKey) => Effect.Effect<DecisionsReading, never, FeedDeps>;
   }
 >()("pe/HomeRead") {}
 export type ObservedOpening = DocumentActTarget & { readonly version: string };
@@ -547,6 +578,7 @@ export class NestedRead extends Context.Service<
   }
 >()("pe/NestedRead") {}
 export type ReadR =
+  | import("./readings/index.ts").Readings
   | NestedRead
   | RevitRead
   | WorkRead

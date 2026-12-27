@@ -15,5 +15,49 @@
       "name": "Inspect selected circuit",
       "description": "Read-only circuit facts for the circuit or connected load selected in Revit."
     }
-  ]
+  ],
+  "cells": {
+    "target": {
+      "home": "setting",
+      "label": "Voltage drop design target",
+      "default": 3,
+      "domain": {
+        "kind": "number",
+        "exclusiveMin": 0,
+        "unit": "%"
+      }
+    },
+    "overrides": {
+      "home": "work",
+      "per": "subject",
+      "label": "Circuit input overrides",
+      "domain": {
+        "kind": "value",
+        "shape": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "size": {
+              "type": "string"
+            },
+            "length": {
+              "type": "string"
+            },
+            "amps": {
+              "type": "string"
+            },
+            "voltage": {
+              "type": "string"
+            },
+            "phase": {
+              "type": "string"
+            },
+            "material": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
 }

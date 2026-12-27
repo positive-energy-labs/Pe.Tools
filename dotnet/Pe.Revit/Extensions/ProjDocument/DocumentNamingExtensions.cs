@@ -33,6 +33,10 @@ public static class DocumentNamingExtensions {
         return doc.GetDocumentTitleStem();
     }
 
+    // FOOTGUN: Revit names the only type of a family that never had one with one space, and the project shows it under the family name.
+    public static string TypeName(this Document familyDocument, FamilyType type) =>
+        string.IsNullOrWhiteSpace(type.Name) ? familyDocument.GetFamilyDisplayName() : type.Name;
+
     public static string GetFamilyFileStem(this Document doc) {
         if (doc == null)
             throw new ArgumentNullException(nameof(doc));

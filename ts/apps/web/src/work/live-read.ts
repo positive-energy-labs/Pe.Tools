@@ -125,9 +125,10 @@ export function createLiveRead<TState>({
       };
     },
     invalidate,
-    refresh() {
+    refresh(written: (current: TState) => TState = (current) => current) {
       if (stopped) return;
       abortInflight();
+      state = written(state);
       invalidate();
     },
     hold() {

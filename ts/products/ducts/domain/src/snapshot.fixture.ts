@@ -117,6 +117,7 @@ export const slots: DuctSnapshot["slots"] = {
   terminalDrop: "PE_M_Grd_ExternalStaticPressure",
   fittingCoefficient: "Pe_C",
   terminalFlow: "PE_M_Grd_AirFlow",
+  label: "PE_G___TagInstance",
 };
 
 export const storeOf = (
@@ -129,7 +130,6 @@ export const storeOf = (
   terminals: {},
   terminalFlows: {},
   equipmentFlows: {},
-  verdicts: {},
   roles: {},
   ...over,
 });
@@ -162,3 +162,26 @@ export const evidenceOf = (over: Partial<Evidence> = {}): Evidence => ({
   facts: [],
   ...over,
 });
+
+export const recorded = <T extends { slots: object }>(raw: T) => ({
+  ...raw,
+  slots: { ...raw.slots, label: "PE_G___TagInstance" },
+});
+
+export const uidIn =
+  (s: {
+    readonly nodes: readonly { id: number; uniqueId: string }[];
+    readonly segments: readonly { id: number; uniqueId: string }[];
+  }) =>
+  (id: number) =>
+    [...s.nodes, ...s.segments].find((e) => e.id === id)!.uniqueId;
+
+export function keyed(short: string, uid: (id: number) => string = uniqueIdOf) {
+  const [, kind, ends, toward] = /^((?:[a-z-]+:)+)([\d:|]+)(?:>(\w+))?$/.exec(short)!;
+  const stored = ends!
+    .split("|")
+    .map((end) => end.replace(/^\d+/, (id) => uid(Number(id))))
+    .sort();
+  const to = toward && (toward === "straight" ? toward : uid(Number(toward)));
+  return `${kind}${stored.join("|")}${to ? `>${to}` : ""}`;
+}

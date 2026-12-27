@@ -45,7 +45,7 @@ import {
 } from "./grid-core.ts";
 
 export type GridColumnKind = "text" | "number";
-export type GridStagedBy = "human" | "pea" | "page" | "device";
+export type GridStagedBy = "human" | "pea" | "device";
 
 export interface GridColumn<TRow> {
   readonly key: string;

@@ -1,4 +1,5 @@
 import {
+  cloudVersionSchema,
   nativeProcessSchema,
   sameOpenFence,
   instancesLaunchSchema,
@@ -7,6 +8,7 @@ import {
   type DocumentActTarget,
   type Footprint,
   type NativeProcess,
+  type OpenPlan,
   type SdkSessionSelection,
 } from "@pe/host-contracts/agent";
 import { DOCUMENT_IDENTITY_AUTHORITY } from "@pe/host-contracts/contracts";
@@ -14,9 +16,12 @@ import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import type { HostOps } from "@pe/host-contracts/generated";
 import {
   docCloseArgv,
+  docDownloadArgv,
   docListArgv,
   docOpenArgv,
   docSaveArgv,
+  seatAcquireArgv,
+  seatReleaseArgv,
   sessionDialogsArgv,
   sessionHrArgv,
   sessionListArgv,
@@ -24,9 +29,13 @@ import {
   sessionStartArgv,
   sessionStopArgv,
   type ControlledObservation,
+  type DocDownloadResult,
   type DocListResult,
+  type DocumentInfo,
   type Envelope,
   type Resolved,
+  type SeatAcquireResult,
+  type SeatReleaseResult,
   type SessionDialogsResult,
   type SessionListResult,
   type DocOpResult,
@@ -51,13 +60,14 @@ import { commands } from "@pe/product-catalog/actions";
 import { Effect, Option } from "effect";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { constants, copyFile, lstat, mkdir, realpath } from "node:fs/promises";
+import { access, constants, copyFile, lstat, mkdir, realpath } from "node:fs/promises";
+import { unescape } from "node:querystring";
 import { dirname, extname, isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
-import type { CloudVersionDownloader } from "./cloud-version.ts";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 import {
   SDK_REQUEST_ID as REQUEST_ID,
+  runPeRevitCliWithConfig,
   sdkEnvelope as sdkEnvelopeEffect,
   type SdkCliLaunchConfig,
 } from "./local/index.ts";
@@ -67,7 +77,7 @@ import {
   sessionMayBeLive,
   type AttachmentRead,
 } from "./machine.ts";
-import { resolveHomeRecent } from "./revit-home.ts";
+import { resolveRecent } from "./revit-home.ts";
 import { documentCensus, sdkDocumentActSchema } from "./sdk-document-identity.ts";
 import { resolveStartProject } from "./session-route.ts";
 
@@ -76,7 +86,6 @@ const isCloudSource = (source: string) => /^(cld:\/\/|cloud:)/i.test(source);
 export type InstancesActionDependencies = {
   config?: DesktopHostConfigValue;
   peaWork?: string;
-  downloadVersion?: CloudVersionDownloader;
 };
 
 const sdkRead = <T, R = unknown>(
@@ -138,6 +147,8 @@ const runSdkStep = <T = unknown>(
     readonly document?: DocumentActTarget;
     readonly process?: { readonly pid: number; readonly processStartUtc: string };
     readonly copy?: CopyEvidence;
+    readonly openDocuments?: string;
+    readonly says?: string;
   },
   requestId?: string,
 ): Effect.Effect<T, Refused> =>
@@ -296,18 +307,21 @@ export const verifyDesktopDocumentFence = (
     ),
   );
 
+type BindScope = DocumentActTarget | "process-only" | "process-if-silent";
+
 const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
   function* (
     config: SdkCliLaunchConfig,
     ctx: BindContext,
     selection?: SdkSessionSelection,
     expected?: NativeProcess,
-    document?: DocumentActTarget,
+    scope?: BindScope,
     implicitOriginal = false,
   ) {
+    const document = typeof scope === "string" ? undefined : scope;
     const footprint: Footprint = [];
     const consumes: Consumed[] = [];
-    if (!selection) return { target: null, footprint, consumes };
+    if (!selection) return { target: null, row: null, documents: null, footprint, consumes };
     const { result, diagnostics, exitCode } = yield* sdkRead<SessionListResult>(
       config,
       sessionListArgv(selection),
@@ -343,7 +357,9 @@ const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
       controlled && row.bridge.bridge === "ready" && !row.bridge.unresponsive
         ? row.bridge.documents
         : null;
-    if (controlled ? !bridge : row.bridge.bridge !== "answering")
+    const silent = controlled ? !bridge : row.bridge.bridge !== "answering";
+    const processOnly = scope === "process-only" || (scope === "process-if-silent" && silent);
+    if (silent && !processOnly)
       return yield* productRefusal("The selected Revit is not answering with a complete census");
     const target: Target = {
       process,
@@ -352,8 +368,11 @@ const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
         ? yield* productTry("sdk.receipt", () => sessionReceiptPath(row))
         : null,
     };
-    const documents =
-      document || !bridge ? yield* listDocuments(config, selection, process) : bridge;
+    const documents = processOnly
+      ? null
+      : document || !bridge
+        ? yield* listDocuments(config, selection, process)
+        : bridge;
     const roster = yield* lifecycleRoster("lifecycle.ungranted-documents");
     const sockets = roster.filter(
       (s) =>
@@ -366,6 +385,16 @@ const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
         (attached.documentIdentity !== DOCUMENT_IDENTITY_AUTHORITY || !attached.documents))
     )
       return yield* productRefusal("The session attachment is ambiguous or incomplete");
+    const alias = `${process.pid}:${process.processStartUtc}`;
+    const session = attached?.session ?? alias;
+    for (const name of new Set([session, alias]))
+      footprint.push({ kind: "session", session: name });
+    consumes.push({
+      kind: "incarnation",
+      probe: { target: ctx.target ?? { kind: "host" }, process },
+      expected: true,
+    });
+    if (!documents) return { target, row, documents, footprint, consumes };
     if (document && !documents.some((doc) => doc.openId === document.fence.openId))
       return yield* productRefusal("The SDK document lifetime is not open in the original process");
     const census = yield* productTry("lifecycle.ungranted-documents", () => {
@@ -393,18 +422,9 @@ const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
       if (document) assertLifecycleAct(roster, process, document);
       return documentCensus(acts);
     });
-    const alias = `${process.pid}:${process.processStartUtc}`;
-    const session = attached?.session ?? alias;
-    for (const name of new Set([session, alias]))
-      footprint.push({ kind: "session", session: name });
     for (const { key } of document ? [document] : census) footprint.push({ kind: "document", key });
-    consumes.push({
-      kind: "incarnation",
-      probe: { target: ctx.target ?? { kind: "host" }, process },
-      expected: true,
-    });
     if (!document) consumes.push({ kind: "census", probe: { session, process }, expected: census });
-    return { target, footprint, consumes };
+    return { target, row, documents, footprint, consumes };
   },
   Effect.timeoutOrElse({
     duration: "8 seconds",
@@ -417,6 +437,7 @@ type ControlPrepared<I = unknown> = {
   readonly input: I;
   readonly stepId: string;
   readonly adoptStepId?: string;
+  readonly openDocuments?: string;
 };
 
 const bindControl = <I>(
@@ -424,7 +445,7 @@ const bindControl = <I>(
   ctx: BindContext,
   input: I,
   session: Incarnation,
-  document?: DocumentActTarget,
+  scope?: BindScope,
 ): Effect.Effect<Bound<ControlPrepared<I>>, Refused> =>
   Effect.gen(function* () {
     const { target, footprint, consumes } = yield* observeLifecycle(
@@ -432,7 +453,7 @@ const bindControl = <I>(
       ctx,
       session.selection,
       session.process,
-      document,
+      scope,
     );
     if (!target) return yield* productRefusal("The original SDK process is unavailable");
     return {
@@ -448,6 +469,57 @@ const bindControl = <I>(
       footprint,
     };
   });
+
+const lastOpenDocuments = Effect.fnUntraced(function* ({ pid, processStartUtc }: NativeProcess) {
+  const machine = yield* Effect.serviceOption(MachineOwner);
+  const read = Option.getOrUndefined(machine)
+    ?.current()
+    .revit.sessions?.find(({ row }) => {
+      const process = receiptProcessOf(row);
+      return process?.pid === pid && process.processStartUtc === processStartUtc;
+    });
+  if (!read?.documents || !read.documentsLeg.observedAtUtc)
+    return "The open documents could not be confirmed, and Pe.Tools has no earlier reading of them.";
+  const names = read.documents.map((doc) => doc.title ?? doc.path ?? "Untitled document");
+  return `The open documents could not be confirmed. Last read at ${read.documentsLeg.observedAtUtc}: ${names.join(", ") || "none open"}.`;
+});
+
+const bindDiscard = Effect.fnUntraced(function* <I>(
+  config: SdkCliLaunchConfig,
+  ctx: BindContext,
+  input: I,
+  session: Incarnation,
+  discards: boolean,
+) {
+  const bound = yield* bindControl(
+    config,
+    ctx,
+    input,
+    session,
+    discards ? "process-if-silent" : undefined,
+  );
+  if (bound.consumes.some((item) => item.kind === "census")) return bound;
+  const openDocuments = yield* lastOpenDocuments(bound.prepared.target.process);
+  return { ...bound, prepared: { ...bound.prepared, openDocuments } };
+});
+
+const didNotClose = Effect.fnUntraced(function* (ctx: BindContext, process: NativeProcess) {
+  const receipts = yield* ctx.readReceipts({}).pipe(
+    Effect.tapCause((cause) => Effect.logWarning("Stop receipts are unreadable", cause)),
+    Effect.catchCause(() => Effect.succeed([])),
+  );
+  const last = receipts.find(({ key, input }) => {
+    if (key !== "instances.stop") return false;
+    const { force, session } = commands[key].input.safeParse(input).data ?? {};
+    return (
+      force === false &&
+      session?.process.pid === process.pid &&
+      session.process.processStartUtc === process.processStartUtc
+    );
+  });
+  if (!last || last.state === "unknown" || !("error" in last)) return false;
+  return last.error.includes("session.stop-blocked");
+});
 
 const controlledRequest = Effect.fn("Instances.controlledRequest")(function* (
   step: StepRunner,
@@ -482,6 +554,7 @@ const controlRun = (
   stepId: string,
   document?: DocumentActTarget,
   adoptStepId?: string,
+  openDocuments?: string,
 ) =>
   Effect.gen(function* () {
     const session = yield* controlledRequest(step, key, target, adoptStepId);
@@ -492,18 +565,62 @@ const controlRun = (
         expectSession: session.expectSession,
         argv: argv(session),
         ...(document ? { document, process: target.process } : {}),
+        ...(openDocuments ? { openDocuments } : {}),
       },
       stepId,
     );
   });
 
+const discardReceipt = (result: unknown, openDocuments?: string) => ({
+  result: openDocuments ? { ...(result as object), openDocuments } : result,
+});
+
+const acquireDialogSeat = Effect.fn("Instances.acquireDialogSeat")(function* (
+  config: SdkCliLaunchConfig,
+  pid: number,
+  hwnd: string,
+) {
+  const { result } = yield* sdkRead<SeatAcquireResult>(
+    config,
+    seatAcquireArgv({
+      actor: "Pe.Tools",
+      hwnd,
+      pid: String(pid),
+      holderPid: String(process.pid),
+      deadline: "15s",
+    }),
+    "2 minutes",
+  );
+  if (result.status === "acquired" && result.leaseId) return result.leaseId;
+  const { lease } = result;
+  const why = lease
+    ? `the seat is leased to '${lease.actor}' until ${lease.expiresUtc}`
+    : (result.detail ?? result.code ?? "the SDK granted no seat lease");
+  return yield* productRefusal(
+    `Nothing was dismissed: ${why}. Answer the dialog in Revit, or try again once the seat is free.`,
+    result.code ?? "seat.lease-refused",
+  );
+});
+
+const releaseDialogSeat = (config: SdkCliLaunchConfig, lease: string) =>
+  sdkRead<SeatReleaseResult>(config, seatReleaseArgv({ lease, deadline: "15s" }), "2 minutes").pipe(
+    Effect.flatMap(({ result }) =>
+      result.status === "released"
+        ? Effect.void
+        : Effect.logWarning(`Seat lease was not released: ${result.detail ?? result.code}`),
+    ),
+    Effect.catch((error) => Effect.logWarning(`Seat lease was not released: ${error.message}`)),
+  );
+
 type InstancesLaunch = z.infer<typeof instancesLaunchSchema>;
 type InstancesStart = z.infer<typeof instancesStartSchema>;
+type CloudVersion = z.infer<typeof cloudVersionSchema>;
 type CopyEvidence = { path: string; sha256: string; bytes: number; storageId?: string };
 type LaunchPrepared = {
   target: Target | null;
   start: InstancesStart | null;
   launch: InstancesLaunch | null;
+  plan: PlannedOpen | null;
   project?: string;
   id?: string;
   destination?: string;
@@ -519,18 +636,138 @@ async function plainPath(path: string, directory = false) {
     throw Error(`Expected a plain, unaliased ${directory ? "directory" : "file"} at ${path}`);
 }
 
-const bindLaunch = Effect.fn("Instances.bindLaunch")(function* (
+type PlannedOpen = OpenPlan & {
+  args: Pick<
+    NonNullable<Parameters<typeof docOpenArgv>[0]>,
+    "source" | "template" | "detach" | "upgrade" | "unsynced" | "links" | "reload" | "expectDoc"
+  >;
+};
+type SessionRow = Effect.Success<ReturnType<typeof observeLifecycle>>["row"];
+
+const revitWords = (row: SessionRow, start: InstancesStart | null) => {
+  if (!row)
+    return start?.owner === "pea"
+      ? `a new background Revit ${start.year}`
+      : `a new Revit ${start?.year}`;
+  const name = row.case === "controlled-active" ? row.id : `process ${row.process.pid}`;
+  return `${row.shape.posture === "background" ? "the background " : ""}Revit ${row.year} (${name})`;
+};
+
+const cloudTitle = (source: string) =>
+  unescape(source.replace(/^cloud:/i, "").replace(/^.*\//, "")).replace(/^\{[^}]*\}/, "");
+
+function openWords(
+  launch: InstancesLaunch,
+  where: string,
+): { says: string; args: PlannedOpen["args"] } {
+  const { source, upgrade, links } = launch;
+  const cloud = isCloudSource(source);
+  if (launch.copy)
+    return {
+      says: `${launch.cloudVersion ? `Downloads the chosen saved version of the cloud model ${cloudTitle(source)}` : `Copies ${source}`} and opens that copy in ${where}, detached if Revit then finds it is workshared, so nothing can be synchronized back and the original is not changed.`,
+      args: { upgrade, links: launch.cloudVersion ? "refuse" : links },
+    };
+  const { reload, template, detach, unsynced } = launch;
+  if (reload)
+    return {
+      says: `Brings the latest changes from central into the model already open in ${where}.`,
+      args: {
+        source: reload.fence.openId,
+        reload: true,
+        detach,
+        upgrade,
+        links,
+        expectDoc: reload,
+      },
+    };
+  if (template)
+    return {
+      says: `Creates a new unsaved document from the template ${source} in ${where}.`,
+      args: { template: source, detach, upgrade, links, expectDoc: "new" },
+    };
+  if (cloud) {
+    const title = cloudTitle(source);
+    if (detach || upgrade)
+      throw productRefusal(
+        `Nothing was opened. ${title} is a cloud model, and Revit cannot open one ${detach ? "detached" : "with an upgrade"}.`,
+        "open.cloud",
+      );
+    if (!unsynced)
+      throw productRefusal(
+        `Nothing was opened. Choose what happens to work on this computer that was never synchronized to ${title}: unsynced "keep" opens this computer's copy with that work in it, and unsynced "discard" drops that work and opens the latest from the cloud.`,
+        "open.unsynced",
+      );
+    return {
+      says:
+        unsynced === "keep"
+          ? `Opens this computer's copy of the cloud model ${title} in ${where}, and keeps any work in it that was never synchronized.`
+          : `Drops any work on this computer that was never synchronized to the cloud model ${title} and opens the latest from the cloud in ${where}; the dropped work cannot be recovered.`,
+      args: { source, unsynced, links, expectDoc: "absent" },
+    };
+  }
+  const family = /\.r(fa|ft)$/i.test(source);
+  if (unsynced || (family && detach))
+    throw productRefusal(
+      `Nothing was opened. ${unsynced ? `Unsynced belongs to a cloud model, and ${source} is not one` : `${source} is a family, so it has no central to detach from`}.`,
+      "open.local",
+    );
+  return {
+    says: family
+      ? `Opens ${source} in ${where}.`
+      : detach
+        ? `Opens a detached copy of ${source} in ${where}, so nothing done there can be synchronized back and the file keeps any work in it that was never synchronized; if the file is not workshared there is nothing to detach, and Revit may open the original and report a failure.`
+        : `Opens ${source} in ${where}; if it is workshared it stays attached to its central and keeps any work in it that was never synchronized, and if it is the central itself, Revit opens the central directly and makes no local copy.`,
+    args: { source, detach, upgrade, links, expectDoc: "absent" },
+  };
+}
+
+function planOpen(
+  launch: InstancesLaunch,
+  row: SessionRow,
+  documents: readonly DocumentInfo[] | null,
+): PlannedOpen {
+  const start = "start" in launch.into ? launch.into.start : null;
+  const where = revitWords(row, start);
+  const { says, args } = openWords(launch, where);
+  const source = args.source?.toLowerCase();
+  const held =
+    source &&
+    !args.reload &&
+    documents?.find((doc) =>
+      doc.isCloud
+        ? [doc.projectGuid, doc.modelGuid].every((id) => id && source.includes(id.toLowerCase()))
+        : !doc.isDetached && doc.path?.toLowerCase() === source,
+    );
+  if (held)
+    throw productRefusal(
+      `Nothing was opened. ${held.title ?? launch.source} is already open in ${where}.`,
+      "open.already-open",
+    );
+  const whole = [
+    says,
+    args.upgrade && "It is upgraded to that Revit's year, and saving makes that permanent.",
+    args.links === "refuse" && "It is refused if a linked file is missing.",
+    row?.case === "observed-active" && "Pe.Tools takes control of that Revit window first.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const id = createHash("sha256")
+    .update(JSON.stringify([whole, args]))
+    .digest("hex");
+  return { id, says: whole, args };
+}
+
+const planLaunch = Effect.fn("Instances.planLaunch")(function* (
   config: DesktopHostConfigValue,
   ctx: BindContext,
-  deps: InstancesActionDependencies,
-  start: InstancesStart | null,
-  launch: InstancesLaunch | null,
-): Effect.fn.Return<Bound<LaunchPrepared>, Refused> {
-  const original = launch && !launch.copy ? launch : null;
-  const selection = launch && "session" in launch.into ? launch.into.session : undefined;
+  input: InstancesLaunch,
+) {
+  const original = input.copy ? null : input;
+  const start = "start" in input.into ? input.into.start : null;
+  const selection = "session" in input.into ? input.into.session : undefined;
   if (original?.reload && !selection)
     return yield* productRefusal("Reload requires an existing Revit session", "stale-fence");
-  const { target, footprint, consumes } = yield* observeLifecycle(
+  const observed = yield* observeLifecycle(
     config,
     ctx,
     selection,
@@ -538,18 +775,56 @@ const bindLaunch = Effect.fn("Instances.bindLaunch")(function* (
     original?.reload,
     original?.copy === undefined && !original?.template && !original?.reload,
   );
-  const id = start && (launch?.copy || start.owner === "pea") ? `pea-${randomUUID()}` : undefined;
-  if (start) footprint.push({ kind: "session", session: id ?? `new:${ctx.admissionId}` });
-  if (launch && !original?.template && !original?.reload) {
-    const source = yield* productIO("revit-home.recent", () =>
-      resolveHomeRecent(
-        config.revitState.kind === "isolated" ? config.revitState.recentsFile : undefined,
-        launch!.source,
-        start?.year,
+  let { source } = input;
+  if (/^recent:/i.test(source)) {
+    const year = start?.year ?? String(observed.row?.year);
+    source = yield* runPeRevitCliWithConfig(config, docListArgv({ recent: true, year })).pipe(
+      Effect.map((text) => JSON.parse(text).result?.recents ?? []),
+      Effect.flatMap((recents) =>
+        productTry("open.recent", () => resolveRecent(recents, input.source)),
+      ),
+      Effect.mapError((error) =>
+        error instanceof Refused ? error : productRefusal(error.message, "open.recent"),
       ),
     );
-    launch = { ...launch, source };
   }
+  if (isAbsolute(source))
+    yield* productIO("open.missing", () => access(source, constants.R_OK)).pipe(
+      Effect.mapError(() =>
+        productRefusal(
+          `Nothing was opened. ${source} is not there, or this computer cannot read it.`,
+          "open.missing",
+        ),
+      ),
+    );
+  const launch = { ...input, source };
+  const plan = yield* productTry("open.plan", () =>
+    planOpen(launch, observed.row, observed.documents),
+  );
+  if (input.plan !== undefined && input.plan !== plan.id)
+    return yield* productRefusal(
+      `Nothing was opened, because what opening would do has changed. Now: ${plan.says}`,
+      "open.plan-changed",
+    );
+  return { ...observed, start, launch, plan };
+});
+
+const bindLaunch = Effect.fn("Instances.bindLaunch")(function* (
+  config: DesktopHostConfigValue,
+  ctx: BindContext,
+  deps: InstancesActionDependencies,
+  start: InstancesStart | null,
+  planned: Effect.Success<ReturnType<typeof planLaunch>> | null,
+): Effect.fn.Return<Bound<LaunchPrepared>, Refused> {
+  const { target, footprint, consumes, launch, plan } = planned ?? {
+    target: null,
+    footprint: [] as Footprint,
+    consumes: [] as Consumed[],
+    launch: null,
+    plan: null,
+  };
+  const id = start && (launch?.copy || start.owner === "pea") ? `pea-${randomUUID()}` : undefined;
+  if (start) footprint.push({ kind: "session", session: id ?? `new:${ctx.admissionId}` });
   let destination: string | undefined;
   let sha256: string | undefined;
   if (launch?.copy) {
@@ -576,6 +851,7 @@ const bindLaunch = Effect.fn("Instances.bindLaunch")(function* (
     prepared: {
       target,
       launch,
+      plan,
       start,
       id,
       destination,
@@ -610,26 +886,54 @@ async function verifyCopy(path: string, expected?: string) {
   return { path, ...bytes };
 }
 
-async function copyDocument(
-  deps: InstancesActionDependencies,
-  p: LaunchPrepared,
-): Promise<CopyEvidence> {
-  const path = p.destination!;
+async function prepareCopyRoot(path: string) {
   const root = dirname(path);
-  const home = dirname(root);
-  await ensureCopyHome(home);
+  await ensureCopyHome(dirname(root));
   await mkdir(root);
   await plainPath(root, true);
-  const spec = p.launch!;
-  if (spec.copy && spec.cloudVersion) {
-    if (!deps.downloadVersion) throw Error("Immutable cloud download is unavailable.");
-    const { storageId, sha256 } = await deps.downloadVersion(spec.source, spec.cloudVersion, path);
-    return { ...(await verifyCopy(path, sha256)), storageId };
-  }
-  await plainPath(spec.source);
-  await copyFile(spec.source, path, constants.COPYFILE_EXCL);
+}
+
+async function copyDocument(p: LaunchPrepared): Promise<CopyEvidence> {
+  const path = p.destination!;
+  const { source } = p.launch!;
+  await prepareCopyRoot(path);
+  await plainPath(source);
+  await copyFile(source, path, constants.COPYFILE_EXCL);
   return verifyCopy(path, p.sha256);
 }
+
+const downloadCopy = Effect.fn("Instances.downloadCopy")(function* (
+  step: StepRunner,
+  target: Target,
+  path: string,
+  source: string,
+  version: CloudVersion,
+) {
+  yield* productIO("file.copy", () => prepareCopyRoot(path));
+  const { result: downloaded, resolved } = yield* runSdkStep<Envelope<DocDownloadResult>>(
+    step,
+    "instances.open.download",
+    {
+      keepEnvelope: true,
+      argv: docDownloadArgv({ ...target.selection, ...version, source, out: path }),
+    },
+  );
+  if (
+    resolved?.pid !== target.process.pid ||
+    resolved.processStartUtc !== target.process.processStartUtc ||
+    downloaded.projectId !== version.projectId ||
+    downloaded.itemId !== version.itemId ||
+    downloaded.version.id !== version.versionId ||
+    relative(path, downloaded.hostPath)
+  )
+    return yield* productRefusal(
+      `The SDK download did not attest the requested version at ${path}. Inspect it before retrying.`,
+    );
+  const copy = yield* productIO("file.verify", () =>
+    verifyCopy(downloaded.hostPath, downloaded.sha256),
+  );
+  return { ...copy, storageId: downloaded.storageId };
+});
 
 const startSession = Effect.fn("Instances.startSession")(function* (
   step: StepRunner,
@@ -735,38 +1039,42 @@ const inspectCopy = Effect.fn("Instances.inspectCopy")(function* (
 
 const openDocument = Effect.fn("Instances.open")(function* (
   config: DesktopHostConfigValue,
-  deps: InstancesActionDependencies,
   p: LaunchPrepared,
   step: StepRunner,
 ) {
   const spec = p.launch!;
-  const copy = spec.copy ? yield* productIO("file.copy", () => copyDocument(deps, p)) : undefined;
-  const started = p.start ? yield* startSession(step, p, copy) : undefined;
+  const { id, says, args } = p.plan!;
+  const cloudVersion = spec.copy ? spec.cloudVersion : undefined;
+  const local =
+    spec.copy && !cloudVersion ? yield* productIO("file.copy", () => copyDocument(p)) : undefined;
+  const started = p.start ? yield* startSession(step, p, local) : undefined;
   const target = started?.target ?? p.target!;
+  const copy = cloudVersion
+    ? yield* downloadCopy(step, target, p.destination!, spec.source, cloudVersion)
+    : local;
   const selected = yield* controlledRequest(step, "instances.open", target);
   const opened = copy?.path ?? spec.source;
-  const original = spec.copy ? undefined : spec;
-  const reload = original?.reload;
-  const template = original?.template;
-  const detach = copy ? yield* inspectCopy(step, target, copy) : original?.detach;
+  const reload = spec.copy ? undefined : spec.reload;
+  const detach = copy ? yield* inspectCopy(step, target, copy) : args.detach;
   const answer = yield* runSdkStep<Envelope<DocOpResult>>(step, "instances.open", {
     expectSession: selected.expectSession,
     keepEnvelope: true,
     ...(reload ? { document: reload, process: target.process } : {}),
+    says,
     argv: docOpenArgv({
       ...selected,
-      ...(template ? { template: opened } : { source: reload?.fence.openId ?? opened }),
-      detach,
-      upgrade: spec.upgrade,
-      links: spec.copy && spec.cloudVersion ? "refuse" : spec.links,
-      reload: !!reload,
-      unsynced: !template && !reload && isCloudSource(opened) ? "keep" : undefined,
-      window: copy && detach ? "headless" : undefined,
-      expectDoc: reload ?? (template || (copy && detach) ? "new" : "absent"),
+      ...args,
+      ...(copy && {
+        source: opened,
+        detach,
+        window: detach ? "headless" : undefined,
+        expectDoc: detach ? "new" : "absent",
+      }),
     }),
   });
   const { result: document, resolved } = answer;
   const result = {
+    plan: { id, says },
     opened,
     document,
     detached: detach,
@@ -848,7 +1156,8 @@ export function instancesExecutors(
     "instances.reset": defineCommand(
       { key: "instances.reset", input: commands["instances.reset"].input },
       {
-        bind: (input, ctx) => bindControl(getConfig(), ctx, input, input.session),
+        bind: (input, ctx) =>
+          bindDiscard(getConfig(), ctx, input, input.session, input.unsaved === "discard"),
         run: (p, step) =>
           controlRun(
             "instances.reset",
@@ -864,7 +1173,8 @@ export function instancesExecutors(
             p.stepId,
             undefined,
             p.adoptStepId,
-          ).pipe(Effect.map((result) => ({ result }))),
+            p.openDocuments,
+          ).pipe(Effect.map((result) => discardReceipt(result, p.openDocuments))),
         recover: (p, recovery) => recoverControlStep(p, recovery),
       },
     ),
@@ -899,7 +1209,15 @@ export function instancesExecutors(
                 footprint: [],
               };
             }
-            return yield* bindControl(config, ctx, input, input.session);
+            const discards = input.force && input.unsaved === "discard";
+            const bound = yield* bindDiscard(config, ctx, input, input.session, discards);
+            const answers = bound.consumes.some((item) => item.kind === "census");
+            if (!input.force || !answers || (yield* didNotClose(ctx, input.session.process)))
+              return bound;
+            Option.getOrUndefined(yield* Effect.serviceOption(MachineOwner))?.notify();
+            return yield* productRefusal(
+              "Revit answers again, so nothing was stopped. Stop it normally: save first, or discard edits.",
+            );
           }),
         run: (p, step) => {
           if ("gone" in p) {
@@ -929,7 +1247,8 @@ export function instancesExecutors(
             p.stepId,
             undefined,
             p.adoptStepId,
-          ).pipe(Effect.map((result) => ({ result })));
+            p.openDocuments,
+          ).pipe(Effect.map((result) => discardReceipt(result, p.openDocuments)));
         },
         recover: (p, recovery) =>
           "gone" in p
@@ -1017,7 +1336,7 @@ export function instancesExecutors(
     "instances.dialogs": defineCommand(
       { key: "instances.dialogs", input: commands["instances.dialogs"].input },
       {
-        bind: (input, ctx) => bindControl(getConfig(), ctx, input, input.session),
+        bind: (input, ctx) => bindControl(getConfig(), ctx, input, input.session, "process-only"),
         run: (p, step) =>
           Effect.gen(function* () {
             const config = getConfig();
@@ -1034,17 +1353,31 @@ export function instancesExecutors(
               return yield* productRefusal(
                 "Dialog read did not return the exact process incarnation",
               );
-            const result = yield* runSdkStep(step, "instances.dialogs", {
-              argv: sessionDialogsArgv({
-                pid: p.target.process.pid,
-                hwnd: p.input.hwnd,
-                dismiss: true,
-                expectDialog: dlg.windows.find((w) => w.handle === p.input.hwnd)?.identity
-                  ?.observationId,
-                expectSession: dlg.expectSession ?? undefined,
-                requestId: REQUEST_ID,
-              }),
-            });
+            const { pid } = p.target.process;
+            const { hwnd } = p.input;
+            const expectDialog = dlg.windows.find((w) => w.handle === hwnd)?.identity
+              ?.observationId;
+            if (!expectDialog)
+              return yield* productRefusal(
+                "Nothing was dismissed: this dialog is no longer open. Read the dialogs again.",
+                "session.dialog-identity-stale",
+              );
+            const result = yield* Effect.acquireUseRelease(
+              acquireDialogSeat(config, pid, hwnd),
+              (lease) =>
+                runSdkStep(step, "instances.dialogs", {
+                  argv: sessionDialogsArgv({
+                    pid,
+                    hwnd,
+                    dismiss: true,
+                    lease,
+                    expectDialog,
+                    expectSession: dlg.expectSession ?? undefined,
+                    requestId: REQUEST_ID,
+                  }),
+                }),
+              (lease) => releaseDialogSeat(config, lease),
+            );
             return { result };
           }),
       },
@@ -1057,18 +1390,30 @@ export function instancesExecutors(
         run: (p, step) => startSession(step, p),
       },
     ),
+    "instances.plan-open": defineCommand(
+      { key: "instances.plan-open", input: commands["instances.plan-open"].input },
+      {
+        bind: (input, ctx) =>
+          planLaunch(getConfig(), ctx, input).pipe(
+            Effect.map(({ plan: { id, says } }) => ({
+              prepared: { id, says },
+              target: ctx.target,
+              claims: [],
+              consumes: [],
+              footprint: [],
+            })),
+          ),
+        run: (plan) => Effect.succeed({ result: plan }),
+      },
+    ),
     "instances.open": defineCommand(
       { key: "instances.open", input: commands["instances.open"].input },
       {
         bind: (input, ctx) =>
-          bindLaunch(
-            getConfig(),
-            ctx,
-            deps,
-            "start" in input.into ? input.into.start : null,
-            input,
+          planLaunch(getConfig(), ctx, input).pipe(
+            Effect.flatMap((planned) => bindLaunch(getConfig(), ctx, deps, planned.start, planned)),
           ),
-        run: (p, step) => openDocument(getConfig(), deps, p, step),
+        run: (p, step) => openDocument(getConfig(), p, step),
       },
     ),
   };

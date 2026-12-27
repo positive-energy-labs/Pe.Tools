@@ -8,8 +8,6 @@ internal static class Program {
     private static int Main(string[] args) {
         try {
             var (lane, root, rest) = ProductRuntimeLayout.ParseOwnerArguments(args);
-            if (rest is ["aps", ..])
-                return ApsCommand.Run(lane, root, rest, Console.In, Console.Out);
             ProductRuntimeLayout.Configure(lane, root);
             args = rest;
             if (args is ["--show-installed" or "--open-installed", var mutexName])
@@ -28,7 +26,8 @@ internal static class Program {
             using var singleton = new TraySingleton(launch);
             if (!singleton.IsOwner) return !launch.ShowOnStart || TraySingleton.RequestShowAsync(launch, launch.Route).GetAwaiter().GetResult() ? 0 : 1;
             TrayIdentity.Apply(launch);
-            ApplicationConfiguration.Initialize();
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
             using var tray = new TrayContext(launch, service, parent);
             _ = Task.Run(() => singleton.ListenAsync(tray.RequestShow));
             Application.Run(tray);

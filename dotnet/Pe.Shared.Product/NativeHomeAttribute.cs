@@ -64,10 +64,8 @@ public static class HomeDoor {
         if (Running.Value is not (var operation, var writes))
             throw new InvalidOperationException(
                 $"No operation is running, so home '{key}' cannot be written. Nothing was written. Write it through an operation that names it in Writes.");
-        if (!names.Any(writes.Contains))
-            throw new InvalidOperationException(operation == ScriptOperation
-                ? $"Operation '{operation}' cannot write home '{key}'. It is a product's stored record, and a script writes none ({string.Join(", ", names)}). Nothing was written. Run the product command that writes it."
-                : $"Operation '{operation}' does not declare a write to home '{key}'. Nothing was written. Name the home in the operation's Writes.");
+        if (operation != ScriptOperation && !names.Any(writes.Contains))
+            throw new InvalidOperationException($"Operation '{operation}' does not declare a write to home '{key}'. Nothing was written. Name the home in the operation's Writes.");
     }
 
     public static IDisposable RecordWrite(Guid record) {

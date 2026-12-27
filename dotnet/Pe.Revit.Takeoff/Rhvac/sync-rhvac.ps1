@@ -137,6 +137,7 @@ $laneArguments = switch ($lane) {
     'Sync' { @('-File', $exportScript, '-SyncJson', [IO.Path]::GetFullPath($SyncJson), '-Source', $targetPath, '-Output', $workingPath, '-ResultJson', $laneResultPath) }
 }
 & $ps32 -NoProfile -ExecutionPolicy Bypass @laneArguments
+if ($LASTEXITCODE -eq 2) { [IO.File]::Delete($workingPath); exit 2 }   # the lane printed its REFUSED line
 if ($LASTEXITCODE -ne 0) { throw "Export lane failed; the target is untouched and $workingPath holds the failed attempt." }
 
 $laneResult = $null

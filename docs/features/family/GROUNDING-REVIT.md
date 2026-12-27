@@ -38,7 +38,7 @@ Two orthogonal relationship types (both belong in the snapshot):
 9. `EditFamily` doc has empty PathName, doesn't activate in UI; `.rfa` often can't reopen via
    OpenAndActivateDocument (FileNotFoundException). Workaround: SaveAs temp to give it a PathName.
 10. `Document.ParameterBindings` THROWS on family docs — guard `doc.IsFamilyDocument`.
-11. Families can have zero types or one unnamed type — `EnsureDefaultType()` before processing.
+11. Families can have zero types or one type named `" "`, which the project shows under the family name. Read names through `TypeName`, never `FamilyType.Name`.
 12. `param.GUID` can throw even when `IsShared` is true — always try/catch.
 13. Phantom params have negative IDs / dangling elements — filter `Id.Value >= 0 && GetElement != null`.
 14. `fm.ReorderParameters(list)` takes the FULL ordered list.

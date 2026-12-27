@@ -29,6 +29,7 @@ type HttpRefusal = Pick<DoorFailure, "problem" | "message" | "status">;
 export function refusalJson(
   door: "identity" | "permission" | "call" | "work",
   failure: HttpRefusal,
+  neverSent = false,
 ): readonly [object, { status: number; headers: Record<string, string> }] {
   const { problem: code, message, status } = failure;
   const init = { status, headers: { [REFUSAL_HEADER]: code } };
@@ -39,7 +40,12 @@ export function refusalJson(
       return [{ error: message, refusal: { code, detail: message } }, init] as const;
     case "call":
       return [
-        { error: message, message, refusal: { code, reason: message }, notDispatched: true },
+        {
+          error: message,
+          message,
+          refusal: { code, reason: message },
+          ...(neverSent && { notDispatched: true }),
+        },
         init,
       ] as const;
     case "work":
@@ -69,17 +75,18 @@ export const doorProblemJson = (failure: DoorFailure) =>
         ...(failure._tag === "ReadRetiring" || failure._tag === "ReadBusy"
           ? { "retry-after": "1" }
           : {}),
-        ...(failure._tag === "Refused"
-          ? { "x-pe-refusal": failure.refusal?.code ?? failure.problem }
-          : [403, 404, 410].includes(failure.status)
-            ? { "x-pe-refusal": failure.problem }
-            : {}),
+        [REFUSAL_HEADER]: failure.refusal?.code ?? failure.problem,
       },
     },
   ] as const;
 
+export const logDoorFailure = ({ problem, status, message }: HttpRefusal) =>
+  Effect.logWarning(
+    `door.failed problem=${problem} status=${status} reason=${JSON.stringify(message)}`,
+  );
+
 const response = (failure: DoorFailure) =>
-  Effect.succeed(HttpServerResponse.jsonUnsafe(...doorProblemJson(failure)));
+  Effect.as(logDoorFailure(failure), HttpServerResponse.jsonUnsafe(...doorProblemJson(failure)));
 
 const handlers = {
   InvalidRequest: response,

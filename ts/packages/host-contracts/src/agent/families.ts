@@ -11,7 +11,7 @@ export { familiesReadProgressSchema } from "./families-progress.ts";
 
 import { draftCellSchema } from "./draft.ts";
 
-import { podDraftSourceSchema } from "./settings.ts";
+import { podDraftSourceSchema, podMemberSourceSchema } from "./settings.ts";
 
 export const diagnosticSchema = z.object({
   code: z.string(),
@@ -83,6 +83,7 @@ export const familyCatalogRequest = (scope: AppliedFilter) => ({
 export type FamiliesRefusalCode =
   | "unknown-family"
   | "no-scope"
+  | "not-in-work"
   | "unknown-family-type"
   | "scope-truncated"
   | "scope-unresolved"
@@ -185,25 +186,26 @@ const familyCellKeySchema = z.string().refine(
 
 const familyFilterCellSchema = draftCellSchema(appliedScopeSchema).strict();
 
-const familiesPatchSourceSchema = podDraftSourceSchema.strict().refine((source) => {
+const familyPatchSchema = z.looseObject({
+  $schema: z.string().endsWith("/schemas/settings/FamilyFoundry/patches.json"),
+  patch: z.looseObject({}),
+});
+const isFamilyPatch = ({ content }: { content: string }): boolean => {
   try {
-    const value: unknown = JSON.parse(source.content);
-    return (
-      value !== null &&
-      typeof value === "object" &&
-      !Array.isArray(value) &&
-      "patch" in value &&
-      value.patch !== null &&
-      typeof value.patch === "object" &&
-      !Array.isArray(value.patch) &&
-      "$schema" in value &&
-      typeof value.$schema === "string" &&
-      value.$schema.endsWith("/schemas/settings/FamilyFoundry/patches.json")
-    );
+    return familyPatchSchema.safeParse(JSON.parse(content)).success;
   } catch {
     return false;
   }
-}, "Supply JSON for the native Family Foundry patches schema");
+};
+const familiesPatchSourceSchema = z.union(
+  [
+    podMemberSourceSchema.strict(),
+    podDraftSourceSchema
+      .strict()
+      .refine(isFamilyPatch, "Supply JSON for the native Family Foundry patches schema"),
+  ],
+  "Supply a saved Pod file as { pod, path, sha256 }, or a draft as { pod?, path, content }",
+);
 const familiesPatchCellSchema = draftCellSchema(familiesPatchSourceSchema).strict();
 
 export const exclusionAuthorSchema = authorSchema;
@@ -248,7 +250,7 @@ export const familiesRouteState = {
     "propose",
   ],
   description:
-    'Shared Family Foundry Work. Set scope.edit to {value:{categoryNames,familyNames,placementScope}}. Set cells.<key>.edit for the SubjectRef key name:["<familyName>","<typeName>"]#field:<parameter> (reserved % : ~ @ # / escaped as %xx) from scopeTypes, or patch.edit for exact native patch source bytes. Either author may replace or clear staged edits (last writer wins) and exclusions at the expected Work revision. Apply plans/checks/writes/readbacks the submitted edits; native patch and per-type edits are mutually exclusive.',
+    'Shared Family Foundry Work. Set scope.edit to {value:{categoryNames,familyNames,placementScope}}. Set cells.<key>.edit for the SubjectRef key name:["<familyName>","<typeName>"]#field:<parameter> (reserved % : ~ @ # / escaped as %xx) from scopeTypes, or patch.edit for exact native patch source bytes or a saved Pod file by { pod, path, sha256 }. Either author may replace or clear staged edits (last writer wins) and exclusions at the expected Work revision. Apply plans/checks/writes/readbacks the submitted edits; native patch and per-type edits are mutually exclusive.',
   scopeKind: "document",
   schema: familiesDocumentSchema,
 } satisfies RouteStateSpec<typeof familiesDocumentSchema>;

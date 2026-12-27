@@ -206,7 +206,7 @@ export function connectCdp(endpoint: string, options: ConnectOptions = {}): Prom
           if (call.sessionId === sessionId) {
             finish(
               id,
-              new BrowserError("Disconnected", "CDP target session detached", {
+              new BrowserError("TargetDetached", "CDP target session detached", {
                 ...context,
                 method: call.method,
                 requestId: id,
@@ -269,7 +269,7 @@ export function connectCdp(endpoint: string, options: ConnectOptions = {}): Prom
       );
     }
     if (command.sessionId && detached.has(command.sessionId)) {
-      throw new BrowserError("Disconnected", "CDP target session is detached", commandContext);
+      throw new BrowserError("TargetDetached", "CDP target session is detached", commandContext);
     }
     const timeout = deadline(command.timeoutMs);
     const id = ++nextId;

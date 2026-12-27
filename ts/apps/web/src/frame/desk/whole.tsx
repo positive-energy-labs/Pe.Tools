@@ -6,13 +6,13 @@ import { Scroll } from "@pe/ui/list";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 import { OpenControlScope } from "#/machine/context";
 import { useLifecycle } from "#/machine/lifecycle";
-import { keyOf } from "#/machine/session";
 import { useDestination } from "#/navigation/state";
 import { HELP_CHORD, useFace } from "../desk";
 import { glyph } from "./desk";
 import { useShellLine, type ShellLine } from "../line-scope";
 import { RegisterRows } from "../register-rows";
-import { recentRefusal, recentRevitTargets, useDeskReadings, useRevitLaunch } from "./model";
+import { OpenReview } from "./open-review";
+import { askOf, recentRefusal, recentRevitTargets, useDeskReadings, useRevitLaunch } from "./model";
 
 export function WholeDesk(props: {
   top: ReactNode;
@@ -41,8 +41,9 @@ function Body({
   const table = useRef<HTMLDivElement>(null);
   const line = useShellLine();
   const { face, toggle } = useFace();
-  const { sessions, idle, recents, years } = useDeskReadings();
-  const { start, open, outcome } = useRevitLaunch();
+  const { sessions, idle, recents, years, failures, refusal } = useDeskReadings();
+  const launch = useRevitLaunch();
+  const { start, setAsk, outcome } = launch;
   useEffect(() => {
     if (!revealed) return;
     const row = table.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(revealed)}"]`);
@@ -66,11 +67,10 @@ function Body({
       </div>
       <Scroll className="flex-1">
         <div ref={table} data-desk-whole="">
-          {outcome && (
-            <OutcomeLine
-              kind={outcome.kind === "receipt" ? "ok" : outcome.kind}
-              text={outcome.label}
-            />
+          {outcome && <OutcomeLine kind={outcome.kind} text={outcome.label} />}
+          {Object.entries(failures).map(
+            ([text, why]) =>
+              why && <OutcomeLine key={text} kind="error" text={text} detail={why} />,
           )}
           {boards}
           <section aria-label="Revit" data-desk-section="">
@@ -85,8 +85,8 @@ function Body({
                 <b>{revit.title}</b>
                 <span data-mono="">{revit.label}</span>
                 {sessions.map((session) =>
-                  keyOf(session) === revit.id ? (
-                    <RevitVerbs key={revit.id} session={session} />
+                  session.attachment?.session === revit.id ? (
+                    <RevitVerbs key={revit.id} {...{ session, refusal }} />
                   ) : null,
                 )}
               </div>
@@ -117,7 +117,7 @@ function Body({
                         kind="quiet"
                         label={`Open ${recent.title} in ${label}`}
                         refusal={refusal}
-                        onPress={() => open(recent.selector, into)}
+                        onPress={() => setAsk(askOf(recent, into))}
                       >
                         {label}
                       </Button>
@@ -132,6 +132,7 @@ function Body({
           )}
         </div>
       </Scroll>
+      <OpenReview launch={launch} />
       {foot}
     </>
   );
@@ -180,8 +181,8 @@ function WorkCard({ work }: { work: ShellLine["works"][number] }) {
   );
 }
 
-function RevitVerbs({ session }: { session: MachineSession }) {
-  const { verbs, strip } = useLifecycle({ session });
+function RevitVerbs(props: { session: MachineSession; refusal: string | null }) {
+  const { verbs, strip } = useLifecycle(props);
   return (
     <>
       <span className="flex min-w-0 flex-1 justify-end">{strip}</span>

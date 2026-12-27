@@ -188,6 +188,11 @@ public sealed class MepSystemReadsTests {
         Assert.That(MepSystemReads.SegmentSizes(_document, new(MaxSegments: 1025)).Refusal?.Path, Is.EqualTo("$.maxSegments"));
         foreach (var bound in new[] { 0, 4097 })
             Assert.That(MepSystemReads.SegmentSizes(_document, new(MaxSizesPerSegment: bound)).Refusal?.Path, Is.EqualTo("$.maxSizesPerSegment"));
+        var requireCount = typeof(MepSystemReads).GetMethod("RequireCount", BindingFlags.Static | BindingFlags.NonPublic)
+            ?? throw new AssertionException("MepSystemReads.RequireCount not found.");
+        var atMax = (MepReadRefusal?)requireCount.Invoke(null, [16385, 16384, 16384, "maxElements", "system members", "Choose a smaller system."]);
+        Assert.That(atMax, Is.EqualTo(new MepReadRefusal("MepBoundExceeded", "$.maxElements",
+            "More than 16384 system members (requested maxElements=16384). Choose a smaller system.")));
     }
 
     [Test]

@@ -41,10 +41,19 @@ internal static class TK
         it.System = ResolveSystem(doc, spec.System);
         it.TrunkType = ResolveDuctType(doc, spec.Trunk.DuctType);
         it.TrunkWFt = spec.Trunk.WidthIn / 12.0; it.TrunkHFt = spec.Trunk.HeightIn / 12.0;
-        it.TrunkElevFt = spec.Trunk.ElevationFt;
-        (it.FromX, it.FromY, it.FromElementId) = ResolvePoint(doc, spec.Trunk.From, "from");
-        (it.ToX, it.ToY, it.ToElementId) = ResolvePoint(doc, spec.Trunk.To, "to");
-        it.BranchType = ResolveDuctType(doc, spec.BranchType);
+        if (spec.Trunk.Path is { } path)
+        {
+            it.Path = path.Points;
+            it.TrunkElevFt = path.Points[0][2] - authoritativeLevel.ProjectElevation;
+            (it.FromElementId, it.ToElementId) = (path.FromElementId, path.ToElementId);
+        }
+        else
+        {
+            it.TrunkElevFt = spec.Trunk.ElevationFt;
+            (it.FromX, it.FromY, it.FromElementId) = ResolvePoint(doc, spec.Trunk.From, "from");
+            (it.ToX, it.ToY, it.ToElementId) = ResolvePoint(doc, spec.Trunk.To, "to");
+            it.BranchType = ResolveDuctType(doc, spec.BranchType);
+        }
         it.BranchDiaFt = spec.BranchSizeIn / 12.0;
         it.Connect = spec.Connect;
         it.Terminals.AddRange(spec.Terminals);
@@ -164,6 +173,7 @@ internal sealed class Intent
     public double TrunkElevFt = 9.0;
     public double FromX, FromY, ToX, ToY;
     public long? FromElementId, ToElementId;
+    public double[][]? Path;
     public DuctType BranchType;
     public double BranchDiaFt = 8.0 / 12;
     public List<long> Terminals = new List<long>();

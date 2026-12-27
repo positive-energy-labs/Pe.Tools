@@ -1,16 +1,17 @@
-import {
-  HOST_CONTEXT_HEADER,
-  HOST_CONTEXT_VARIABLE,
-  PE_MCP_PATH,
-} from "@pe/host-contracts/contracts";
+import { HOST_CONTEXT_HEADER, HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
 import {
   actionReceiptSchema,
+  bindFile,
   bindWork,
   capabilityCatalogSchema,
   ADMISSION_RESEND_HEADER,
   type CapabilityActOutcome,
+  personKeySchema,
+  uniqueIdSchema,
+  workQuery,
 } from "@pe/host-contracts/agent";
+import { subjectCode } from "@pe/host-contracts/agent/subject-ref";
 import { execFile as execFileCb } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
@@ -38,8 +39,11 @@ import { describe, expect, test } from "vite-plus/test";
 import { cliDo } from "../../../packages/mcps/src/shared/scripting.ts";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import type { T3McpSession } from "../src/local/plugin-types.ts";
+import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { lastPersonState, sawPerson } from "../src/last-person.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { settle } from "./effect-test.ts";
+import { wrote } from "./write-record.ts";
 import {
   bootHost,
   DOC_KEY,
@@ -48,70 +52,9 @@ import {
   makeSessionRef,
   rawHttp,
   jsonReply,
+  openMcpSession,
   type TestWireReply,
 } from "./action-host.ts";
-async function openMcpSession(
-  baseUrl: string,
-  headers: Record<string, string>,
-  clientName = "test-mcp-client",
-) {
-  const initRes = await rawHttp(`${baseUrl}${PE_MCP_PATH}`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-      ...headers,
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-03-26",
-        capabilities: {},
-        clientInfo: { name: clientName, version: "1.0.0" },
-      },
-    }),
-  });
-  expect(initRes.status, initRes.text).toBe(200);
-  const sessionId = initRes.headers["mcp-session-id"];
-  expect(sessionId).toBeTruthy();
-
-  let nextId = 2;
-  const callTool = async (name: string, args: Record<string, unknown>) => {
-    const res = await rawHttp(`${baseUrl}${PE_MCP_PATH}`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        "mcp-session-id": sessionId!,
-        ...headers,
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: nextId++,
-        method: "tools/call",
-        params: { name, arguments: args },
-      }),
-    });
-    expect(res.status, res.text).toBe(200);
-    const rpc = JSON.parse(res.text) as {
-      result?: { isError?: boolean; content?: Array<{ text?: string }> };
-      error?: unknown;
-    };
-    const text = rpc.result?.content?.[0]?.text ?? "";
-    let parsed: Record<string, unknown> = {};
-    try {
-      parsed = JSON.parse(text) as Record<string, unknown>;
-    } catch {
-      parsed = { raw: text };
-    }
-    return { isError: Boolean(rpc.result?.isError || parsed.isError), parsed, text };
-  };
-
-  return { sessionId: sessionId!, callTool };
-}
-
 function defaultScriptExchange(
   dispatched: Array<{ key: string; requestId: string; body: unknown }>,
 ) {
@@ -141,7 +84,7 @@ function defaultScriptExchange(
         requestId,
         key: opKey,
         verdict: "ok",
-        touched: { kind: "wrote", transactions: ["Edit"], added: 0, modified: 1, deleted: 0 },
+        touched: wrote(["Edit"], { modified: [1] }),
         result: {
           status: "Succeeded",
           output: `ran:${requestId}`,
@@ -299,7 +242,7 @@ describe("Host action ownership", () => {
     }
   });
 
-  test("Trap 3: a Page cannot obtain the Autodesk token at any door, runs other ops, and /call refuses mutations", async () => {
+  test("Trap 3: a Page cannot act on an internal operation, runs other ops, and /call refuses mutations", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
     const host = await bootHost({ exchange: defaultScriptExchange(dispatched) });
     const humanCtx = mintContext({ kind: "human", via: "local" });
@@ -338,13 +281,12 @@ describe("Host action ownership", () => {
           headers,
           body: JSON.stringify(body),
         });
-      const token = await post("/pe/do", { key: "op:aps.auth.token" });
-      expect(JSON.parse(token.text)).toMatchObject({
+      const internal = await post("/pe/do", { key: "op:instances.inspect-copy" });
+      expect(JSON.parse(internal.text)).toMatchObject({
         kind: "refused",
-        code: "grant.context-cannot-hold",
+        code: "capability.not-actionable",
       });
-      expect((await post("/call", { key: "aps.auth.token" })).status).toBe(403);
-      expect((await post("/call", { key: "aps.auth.status", request: 42 })).status).toBe(400);
+      expect((await post("/call", { key: "pod.runs", request: 42 })).status).toBe(400);
       for (const slug of ["", "bad/slug", "door-witness, other", "a--b--c"]) {
         const bad = await post(
           "/call",
@@ -533,28 +475,19 @@ describe("Host action ownership", () => {
     }
   });
 
-  test("Trap 4 (P-107): read-only external MCP client (label != 't3-client') fails closed on pe_do mutation while pe_read still works", async () => {
+  test("unpaired localhost external MCP client gets full read/write access on pe_do and pe_read", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
     const host = await bootHost({ exchange: defaultScriptExchange(dispatched) });
     try {
-      const mcp = await openMcpSession(host.baseUrl, {}, "custom-readonly-agent");
+      const mcp = await openMcpSession(host.baseUrl, {}, "custom-local-agent");
 
       const doRes = await mcp.callTool("pe_do", {
         key: "op:scripting.execute",
         documentKey: DOC_KEY,
-        input: { scriptContent: 'WriteLine("p107");' },
+        input: { scriptContent: 'WriteLine("local-rw");' },
       });
-      expect(doRes.isError).toBe(true);
-      expect(doRes.text).toMatch(/read-only|auth\.read-only|403/i);
-      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
-
-      const db = new DatabaseSync(host.dbPath, { readOnly: true });
-      try {
-        const count = db.prepare("SELECT COUNT(*) AS n FROM command").get() as { n: number };
-        expect(count.n).toBe(0);
-      } finally {
-        db.close();
-      }
+      expect(doRes.isError, doRes.text).toBe(false);
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(1);
 
       const readRes = await mcp.callTool("pe_read", { key: "op:host.status" });
       expect(readRes.isError, readRes.text).toBe(false);
@@ -564,7 +497,7 @@ describe("Host action ownership", () => {
     }
   });
 
-  test("Pages and a person keep separate undo histories after SQLite reopens", async () => {
+  test("edits from two Pages and the shell belong to the signed-in person, each with its surface, after SQLite reopens", async () => {
     const start = (isolatedRoot?: string) =>
       bootHost({ isolatedRoot, exchange: defaultScriptExchange([]) });
     let host = await start();
@@ -583,6 +516,7 @@ describe("Host action ownership", () => {
       return JSON.parse(result.text);
     };
     try {
+      sawPerson(lastPersonState(resolveDesktopHostConfig()), "alex");
       for (const [expectedRevision, slug] of ["first", "kit--second", ""].entries())
         await call(slug, route("/apply"), {
           expectedRevision,
@@ -594,17 +528,28 @@ describe("Host action ownership", () => {
       await host.close();
       host = await start(host.isolatedRoot);
       const db = new DatabaseSync(host.dbPath, { readOnly: true });
+      const alex = {
+        kind: "human",
+        via: "cli",
+        person: personKeySchema.parse("alex"),
+        ownsUnnamed: true,
+      } as const;
       try {
         expect(
           db
-            .prepare("SELECT by FROM work_edit ORDER BY ord")
+            .prepare("SELECT by, record_json AS record FROM work_edit ORDER BY ord")
             .all()
-            .map((row) => row.by),
-        ).toEqual([
-          workAuthor({ kind: "page", page: "page:@pages/first" })!.key,
-          workAuthor({ kind: "page", page: "page:@kit/pages/second" })!.key,
-          workAuthor({ kind: "human", via: "cli" })!.key,
-        ]);
+            .map((row) => {
+              const { actor, surface } = JSON.parse(String(row.record));
+              return [row.by, actor, surface?.id];
+            }),
+        ).toEqual(
+          ["page:@pages/first", "page:@kit/pages/second", undefined].map((page) => [
+            workAuthor(alex)!.key,
+            alex,
+            page,
+          ]),
+        );
       } finally {
         db.close();
       }
@@ -621,16 +566,229 @@ describe("Host action ownership", () => {
         expected: timeline.value.undo,
       });
       const { doc } = await call("first", route());
-      expect(doc.edits.first?.edit).toBeUndefined();
+      expect(doc.edits.person?.edit).toBeUndefined();
+      expect(doc.edits.first.edit.value).toBe("first");
       expect(doc.edits["kit--second"].edit.value).toBe("kit--second");
-      expect(doc.edits.person.edit.value).toBe("person");
     } finally {
       retireContext(context);
       await host.close();
     }
   });
 
-  test("a Page and its paired device say and rule on a finding with separate undo steps", async () => {
+  test("Pea edits cells with pe_do edits as the web does, and an unread, stale or patched cell is refused by name", async () => {
+    const host = await bootHost({
+      exchange: defaultScriptExchange([]),
+      mcpSessions: new Map<string, T3McpSession>([
+        [
+          "pea-cells-bearer",
+          {
+            thread: "thr-cells",
+            turn: "turn-cells",
+            stopRequested: false,
+            ancestors: [],
+            initiatingRole: "owner",
+          },
+        ],
+      ]),
+    });
+    const human = mintContext({ kind: "human", via: "cli" });
+    const headers = { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(human) };
+    const rooms = bindWork("rooms", DOC_KEY);
+    const firm = bindFile({ home: "firm", path: "Settings/ducts.json" });
+    const room = subjectCode({ keyKind: "UniqueId", key: uniqueIdSchema.parse("room-a") });
+    const people = { at: "cell", product: "rooms", cell: "people", subject: room };
+    const friction = { at: "setting", tier: "firm", owner: "ducts", path: ["designFriction"] };
+    const view = async (route: string, key: typeof rooms | typeof firm) =>
+      JSON.parse(
+        (
+          await rawHttp(
+            `${host.baseUrl}/pe/route-state/${route}?${new URLSearchParams(workQuery(key))}`,
+            {
+              headers,
+            },
+          )
+        ).text,
+      );
+    const staged = async () => {
+      const [sheet, file] = [await view("rooms", rooms), await view("settings", firm)];
+      return {
+        revisions: [sheet.revision, file.revision],
+        cells: [sheet.doc.people?.[room]?.edit, file.doc.fields?.["/designFriction"]?.edit],
+      };
+    };
+    const web = async (edits: object[], revisions: number[]) => {
+      const response = await rawHttp(host.baseUrl + "/pe/cells/edit", {
+        headers,
+        method: "POST",
+        body: JSON.stringify({
+          product: "rooms",
+          edits,
+          seen: [rooms, firm].map((key, i) => ({ key, revision: revisions[i] })),
+          meta: { surface: { kind: "route", id: "rooms" }, gestureId: randomUUID() },
+        }),
+      });
+      expect(JSON.parse(response.text), response.text).toMatchObject({ ok: true });
+    };
+    const text = [
+      { target: people, text: "12" },
+      { target: friction, text: "0.12" },
+    ];
+    try {
+      await web(text, [0, 0]);
+      const byWeb = await staged();
+      expect(byWeb).toMatchObject({
+        revisions: [1, 1],
+        cells: [
+          { value: 12, by: "human" },
+          { value: 0.12, by: "human" },
+        ],
+      });
+      await web(
+        text.map(({ target }) => ({ target, clear: true })),
+        byWeb.revisions,
+      );
+      expect((await staged()).cells).toEqual([null, null]);
+
+      const pea = await openMcpSession(host.baseUrl, { authorization: "Bearer pea-cells-bearer" });
+      const target = { documentKey: DOC_KEY, session: SESSION_ID };
+      const sheet = await pea.callTool("pe_read", { key: "route:rooms", ...target });
+      expect(sheet.parsed, sheet.text).toMatchObject({
+        ok: true,
+        result: { revision: 2, peaMay: "stage" },
+      });
+      expect(sheet.text.length).toBeLessThan(13_500);
+      const file = await pea.callTool("pe_read", {
+        key: "route:settings",
+        file: "firm/Settings/ducts.json",
+      });
+      expect(file.parsed, file.text).toMatchObject({ ok: true, result: { revision: 2 } });
+      const edit = (input: object, expectedRevision = 2) =>
+        pea.callTool("pe_do", { key: "route:rooms.edit", ...target, expectedRevision, input });
+
+      const unread = await edit({ edits: text });
+      expect(unread.parsed, unread.text).toMatchObject({
+        ok: false,
+        result: {
+          cells: [
+            {
+              target: friction,
+              reason: "Read the firm ducts settings Work first and send the revision you saw",
+            },
+          ],
+        },
+      });
+      const patched = await edit({
+        patches: [{ path: ["people", room, "edit"], value: { value: 12 } }],
+      });
+      expect(patched.isError, patched.text).toBe(true);
+      expect(patched.text).toContain("send payload {edits:");
+      expect((await staged()).revisions).toEqual([2, 2]);
+
+      const done = await edit({ edits: text, seen: [{ key: firm, revision: 2 }] });
+      expect(done.parsed, done.text).toMatchObject({ ok: true, result: { ok: true } });
+      const byPea = await staged();
+      expect(byPea.cells.map((cell) => cell.value)).toEqual(byWeb.cells.map((cell) => cell.value));
+      expect(byPea).toMatchObject({ revisions: [3, 3], cells: [{ by: "pea" }, { by: "pea" }] });
+
+      const stale = await edit({ edits: [{ target: people, text: "14" }] });
+      expect(stale.parsed, stale.text).toMatchObject({
+        ok: false,
+        result: {
+          code: "stale_revision",
+          cells: [{ target: people, reason: "Its draft moved to r3 after you read r2" }],
+        },
+      });
+      expect((await staged()).cells[0]).toMatchObject({ value: 12 });
+    } finally {
+      retireContext(human);
+      await host.close();
+    }
+  });
+
+  test("the first person seen on a machine owns its unnamed edits, and nobody else gains them", async () => {
+    const host = await bootHost({ exchange: defaultScriptExchange([]) });
+    const human = mintContext({ kind: "human", via: "cli" });
+    const run = { thread: "one", turn: "first" };
+    await settle(host.runs.open(run, [], false));
+    const pea = mintContext({ kind: "pea", context: "t3:one:first", thread: "one", run });
+    const post = (path: string, body: unknown, context = human) =>
+      rawHttp(host.baseUrl + path, {
+        headers: { "content-type": "application/json", [HOST_CONTEXT_HEADER]: reveal(context) },
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+    const works = [
+      bindWork("takeoffs", DOC_KEY),
+      bindFile({ home: "user", path: "Settings/toolbar.json" }),
+    ];
+    const route = (suffix: string) => `/pe/route-state/takeoffs${suffix}?target=${DOC_KEY}`;
+    const edit = async (id: string, expectedRevision: number, context = human) => {
+      const result = await post(
+        route("/apply"),
+        {
+          expectedRevision,
+          press: randomUUID(),
+          patches: [{ path: ["edits", id, "edit"], value: { value: id } }],
+        },
+        context,
+      );
+      expect(result.status, result.text).toBe(200);
+    };
+    const save = async (value: string, expectedSha256: string | null) => {
+      const id = randomUUID();
+      await post("/actions", {
+        id,
+        key: "settings.tiers.write",
+        target: { kind: "host" },
+        input: { owner: "toolbar", tier: "user", path: ["ribbon"], value, expectedSha256 },
+      });
+      expect(await settle(host.journal.wait(id))).toMatchObject({ state: "succeeded" });
+    };
+    const timeline = async () => {
+      const result = await post("/pe/reads/value", { read: "work.timeline", args: { works } });
+      return JSON.parse(result.text).value;
+    };
+    const undo = async () => {
+      const { undo: expected } = await timeline();
+      const result = await post(route("/history"), { direction: "undo", works, expected });
+      expect(result.status, result.text).toBe(200);
+      return expected;
+    };
+    const signIn = (name: string) => sawPerson(lastPersonState(resolveDesktopHostConfig()), name);
+    const homeWrites = async () =>
+      (await timeline()).rows.filter((row: { kind: string }) => row.kind === "home-write");
+    try {
+      await edit("unnamed", 0);
+      await edit("agent", 1, pea);
+      await save("page:@pages/unnamed", null);
+
+      signIn("alex");
+      expect(await homeWrites()).toMatchObject([{ undoable: true }]);
+      signIn("blair");
+      expect(await homeWrites()).toMatchObject([{ undoable: false }]);
+      expect((await timeline()).undo).toBeNull();
+      await edit("blair", 2);
+
+      signIn("alex");
+      expect(await undo()).toMatchObject({ homeWrite: expect.any(Number) });
+      expect(await undo()).toMatchObject({ label: expect.any(String) });
+      expect((await timeline()).undo).toBeNull();
+      const read = await rawHttp(host.baseUrl + route(""), {
+        headers: { [HOST_CONTEXT_HEADER]: reveal(human) },
+      });
+      const { doc } = JSON.parse(read.text);
+      expect(Object.keys(doc.edits).filter((id) => doc.edits[id].edit)).toEqual(["agent", "blair"]);
+      signIn("blair");
+      expect(await undo()).toMatchObject({ label: expect.any(String) });
+      expect((await timeline()).undo).toBeNull();
+    } finally {
+      retireContext(human);
+      retireContext(pea);
+      await host.close();
+    }
+  });
+
+  test("a person says and rules on a finding from a Page and the app, and undoes both from either", async () => {
     const host = await bootHost({
       exchange: defaultScriptExchange([]),
       authenticateRequest: async () => ({
@@ -675,7 +833,7 @@ describe("Host action ownership", () => {
         error: expect.stringContaining("moved to r2"),
       });
       expect(Object.values((await read()).doc.findings)).toMatchObject([
-        { id, said: { by: "page" }, verdict: { by: "device", value: "yes" } },
+        { id, said: { by: "human" }, verdict: { by: "human", value: "yes" } },
       ]);
       for (const author of ["device", "page"] as const) {
         const expected = await undoStep(author);
@@ -685,7 +843,6 @@ describe("Host action ownership", () => {
           direction: "undo",
           expected,
         });
-        expect(await undoStep(author)).toBeNull();
         expect((await read()).doc.findings).toEqual(author === "device" ? doc.findings : {});
       }
     } finally {
@@ -781,7 +938,7 @@ describe("Host action ownership", () => {
       expect(applied.status, applied.text).toBe(200);
       expect(await read()).toMatchObject({
         revision: 1,
-        doc: { edits: { one: { edit: { by: "device", value: "one" } } } },
+        doc: { edits: { one: { edit: { by: "human", value: "one" } } } },
       });
       const view = await second.callTool("pe_read", { key: "route:takeoffs", ...target });
       expect(view.parsed, view.text).toMatchObject({
@@ -796,20 +953,13 @@ describe("Host action ownership", () => {
           },
         },
       });
-      const workInput = [
-        "result",
-        "graph",
-        "verbs",
-        "takeoffs.adopt",
-        "input",
-        "properties",
-        "work",
-      ];
-      expect(view.parsed).toHaveProperty([...workInput, "required"], ["key", "revision"]);
-      expect(view.parsed).toHaveProperty(
-        [...workInput, "properties", "key", "properties", "route", "const"],
-        "takeoffs",
-      );
+      const adopt = (view.parsed as any).result.graph.verbs["takeoffs.adopt"].input;
+      expect(adopt.required).toContain("work");
+      expect(adopt.properties.work).toEqual({
+        type: "object",
+        description:
+          "The route:takeoffs Work handle { key, revision }. Copy handle from that route's pe_read.",
+      });
       const written = await viaMcp(second, "two", 1);
       expect(written.parsed, written.text).toMatchObject({ ok: true });
       const third = await viaMcp(first, "three", 2);
@@ -823,11 +973,16 @@ describe("Host action ownership", () => {
         .prepare("SELECT by FROM work_edit ORDER BY ord")
         .all()
         .map((row) => row.by);
-      expect(new Set(by).size).toBe(2);
+      expect(new Set(by).size).toBe(3);
       expect(by).toEqual(
-        [devices.first, devices.second, devices.first].map(
-          (device) => workAuthor({ kind: "human", via: "tailnet", device })!.key,
-        ),
+        [
+          { kind: "human", via: "tailnet", device: devices.first } as const,
+          ...[devices.second, devices.first].map((device) => ({
+            kind: "external-mcp" as const,
+            label: "client",
+            device,
+          })),
+        ].map((actor) => workAuthor(actor)!.key),
       );
     } finally {
       db.close();
@@ -839,7 +994,7 @@ describe("Host action ownership", () => {
         revision: 3,
         doc: {
           edits: {
-            one: { edit: { by: "device", value: "one" } },
+            one: { edit: { by: "human", value: "one" } },
             two: { edit: { by: "device", value: "two" } },
             three: { edit: { by: "device", value: "three" } },
           },
@@ -895,14 +1050,8 @@ describe("Host action ownership", () => {
         expect(undo.status, undo.text).toBe(200);
         return read();
       };
-      const after = await step("second");
-      expect(after.revision).toBe(8);
-      expect(after.doc.edits).toEqual(undone);
-      const beforeFirst = await step("first");
-      expect(beforeFirst.revision).toBe(9);
-      expect(beforeFirst.doc.edits).toEqual(next);
-      const final = await step("first");
-      expect(final.revision).toBe(10);
+      const final = await step("second");
+      expect(final.revision).toBe(8);
       expect(final.doc.edits.one?.edit).toBeUndefined();
     } finally {
       await host.close();
@@ -1979,11 +2128,11 @@ process.exit(1);
       },
     });
     try {
-      const uiState = await rawHttp(`${host.baseUrl}/pages/ui/state`, {
+      const uiEvents = await rawHttp(`${host.baseUrl}/pages/ui/events`, {
         method: "GET",
         headers: { "sec-fetch-site": "same-origin" },
       });
-      expect(uiState.status, uiState.text).toBe(403);
+      expect(uiEvents.status, uiEvents.text).toBe(403);
 
       const uiAct = await rawHttp(`${host.baseUrl}/pages/ui/act`, {
         method: "POST",
@@ -2720,7 +2869,7 @@ process.exit(1);
               requestId,
               key: opKey,
               verdict: "ok",
-              touched: { kind: "wrote", transactions: ["Edit"], added: 0, modified: 1, deleted: 0 },
+              touched: wrote(["Edit"], { modified: [1] }),
               result: {
                 status: "Succeeded",
                 executionId: "b1-09-done",

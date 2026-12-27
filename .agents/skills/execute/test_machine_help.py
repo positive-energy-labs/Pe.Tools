@@ -8,7 +8,6 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import machine
-import reservation
 
 
 class HelpTests(unittest.TestCase):
@@ -30,23 +29,6 @@ class HelpTests(unittest.TestCase):
             self.assertEqual(machine.main(), 23)
         run.assert_called_once_with(args)
 
-    def test_cap_local_workers_bounds_vitest_and_sets_env(self):
-        with patch.object(reservation, "host_cpus", return_value=16), patch.object(reservation, "host_mem_gib", return_value=62):
-            cmd, env = reservation.cap_local_workers(["vp.exe", "test", "run"], {})
-        self.assertEqual(cmd, ["vp.exe", "test", "run", "--maxWorkers=8"])
-        self.assertEqual(env["PE_LOCAL_MAX_WORKERS"], "8")
-
-        explicit, _ = reservation.cap_local_workers(["vp", "test", "run", "--maxWorkers=2"], {"PE_LOCAL_MAX_WORKERS": "3"})
-        self.assertEqual(explicit, ["vp", "test", "run", "--maxWorkers=2"])
-
-        disabled, env0 = reservation.cap_local_workers(["vp", "test", "run"], {"PE_LOCAL_MAX_WORKERS": "0"})
-        self.assertEqual(disabled, ["vp", "test", "run"])
-        self.assertEqual(env0["PE_LOCAL_MAX_WORKERS"], "0")
-
-        # package-manager wrappers get no flag, only the exported cap their Vite config reads
-        wrapped, env6 = reservation.cap_local_workers(["pnpm", "verify"], {"PE_LOCAL_MAX_WORKERS": "6"})
-        self.assertEqual((wrapped, env6["PE_LOCAL_MAX_WORKERS"]), (["pnpm", "verify"], "6"))
-
 
 class NeedsTests(unittest.TestCase):
     def main(self, *args, capable=False, env=None):
@@ -65,11 +47,12 @@ class NeedsTests(unittest.TestCase):
 
     def test_revit_kinds_on_a_host_without_windows_desk_emit_one_needs_line(self):
         for args in (["admit", "revit-test"], ["revit-drive", "--json"], ["admit", "--need", "windows-desk", "light"],
+                     ["admit", "--need", "windows", "light"],
                      ["run", "revit-test", "--", "pe-revit", "test"]):
             with self.subTest(args=args):
                 code, lines = self.main(*args)
                 self.assertEqual(code, machine.NEEDS_EXIT)
-                self.assertEqual(self.request(lines), {"capability": "windows-desk", "ref": "abc123",
+                self.assertEqual(self.request(lines), {"capability": "windows" if "windows" in args else "windows-desk", "ref": "abc123",
                                                        "argv": ["python", ".agents/skills/execute/machine.py", *args]})
 
     def test_appliance_sends_suite_and_codegen_out_unless_here(self):

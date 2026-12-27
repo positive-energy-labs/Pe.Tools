@@ -7,13 +7,177 @@ export interface BundledPeaSkill {
   content: string;
 }
 
+export const podExample = {
+  manifest: String.raw`{
+  "schemaVersion": 2,
+  "id": "pipe-sizes",
+  "name": "Pipe sizes",
+  "version": "1.0.0",
+  "description": "Choose a diameter for each pipe of the first piping system",
+  "entrypoints": [],
+  "cells": {
+    "maxVelocity": { "home": "setting", "label": "Max velocity", "default": 8,
+      "domain": { "kind": "number", "unit": "ft/s", "exclusiveMin": 0 } },
+    "chosen": { "home": "work", "per": "subject", "record": true, "label": "Chosen diameter",
+      "domain": { "kind": "number", "unit": "in", "exclusiveMin": 0 } }
+  },
+  "readings": {
+    "publishes": { "pipe-sizes.pipes": { "fields": {
+      "flow": { "label": "Flow", "unit": "gpm", "tolerance": 0.5 },
+      "velocity": { "label": "Velocity", "unit": "ft/s" }
+    } } },
+    "consumes": ["mep.system.members"]
+  }
+}`,
+  page: String.raw`<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Pipe sizes</title>
+<meta name="pe-needs" content="document">
+<link rel="stylesheet" href="/pages/pe.css">
+<script src="/pages/pe.js"></script>
+<p id="says" role="status"></p>
+<p id="limit"></p>
+<button id="undo">Undo my last choice</button>
+<table><tbody id="pipes"></tbody></table>
+<script type="module">
+  const PIPES = "mep.system.members";
+  const at = (id) => document.getElementById(id);
+  const says = (text) => { at("says").textContent = text; };
+  const rows = new Map();
+  let pipes = null, recorded = [], cells = null;
+
+  const chosenOf = (pipe) => cells.get("chosen", pipe.uniqueId)?.value ?? null;
+  const gpm = ({ value }) => (value === null ? null : Number((value * 448.831).toFixed(1)));
+  const feetPerSecond = (pipe) => {
+    const inches = chosenOf(pipe), { value } = pipe.flowCubicFeetPerSecond;
+    return inches === null || value === null ? null : Number((value / (Math.PI * (inches / 24) ** 2)).toFixed(2));
+  };
+
+  async function record(pipe) {
+    says("");
+    const answer = await cells.record("chosen", pipe.uniqueId, "Sized on the Page");
+    await readRecorded();
+    if (!answer.ok) says(answer.error);
+  }
+
+  function rowOf(pipe) {
+    const row = document.createElement("tr");
+    const [name, choice, team, act] = [0, 1, 2, 3].map(() => row.insertCell());
+    const [input, note, button] = ["input", "span", "button"].map((tag) => document.createElement(tag));
+    const field = cells.field("chosen", pipe.uniqueId, { label: "Diameter of " + pipe.name });
+    name.textContent = pipe.name;
+    input.setAttribute("aria-label", "Diameter of " + pipe.name + " in inches");
+    input.oninput = () => field.type(input.value);
+    input.onkeydown = input.onblur = field.save;
+    button.textContent = "Record " + pipe.name;
+    button.addEventListener("click", () => record(pipe));
+    choice.append(input, note);
+    act.append(button);
+    at("pipes").append(row);
+    return { row, input, note, field, team };
+  }
+
+  function draw() {
+    if (!cells) return;
+    const { value, staged } = cells.get("maxVelocity") ?? {};
+    const mine = staged?.find(({ tier }) => tier === "user");
+    at("limit").textContent = "Max velocity " + (mine?.value ?? value) + " ft/s";
+    if (!pipes) return;
+    for (const pipe of pipes) {
+      if (!rows.has(pipe.uniqueId)) rows.set(pipe.uniqueId, rowOf(pipe));
+      const { input, note, field, team } = rows.get(pipe.uniqueId);
+      if (input.value !== (field.text ?? "")) input.value = field.text;
+      note.textContent = field.says;
+      const kept = recorded.find(({ element }) => element === pipe.uniqueId);
+      team.textContent = !kept ? "" : kept.contested ? "People disagree" : kept.value + " " + kept.unit + " by " + kept.by;
+    }
+    for (const [id, { row }] of rows)
+      if (!pipes.some(({ uniqueId }) => uniqueId === id)) { row.remove(); rows.delete(id); }
+    publish();
+  }
+
+  async function publish() {
+    const answer = await pe.publish("pipe-sizes.pipes", pipes.map((pipe) => ({
+      element: pipe.uniqueId,
+      label: pipe.name,
+      values: {
+        flow: { value: gpm(pipe.flowCubicFeetPerSecond), unit: "gpm" },
+        velocity: { value: feetPerSecond(pipe), unit: "ft/s" },
+      },
+    })));
+    if (!answer.ok) says(answer.error);
+  }
+
+  async function readPipes() {
+    const all = await pe.consume(PIPES, { request: { domain: "piping" } });
+    if (!all.ok) return says(all.reason);
+    const [first] = all.value.systems;
+    const one = await pe.consume(PIPES, { request: { domain: "piping", systemUniqueId: first.uniqueId } });
+    if (!one.ok) return says(one.reason);
+    pipes = one.value.elements.filter(({ kind }) => kind === "curve");
+    draw();
+  }
+
+  async function readRecorded() {
+    const answer = await cells.recorded("chosen");
+    if (!answer.ok) return says(answer.error);
+    recorded = answer.values;
+    draw();
+  }
+
+  at("undo").addEventListener("click", async () => {
+    const answer = await cells.undo();
+    says(answer.ok ? "" : answer.error);
+  });
+  if (pe.doc === null) says("Open this Page on a model.");
+  else {
+    cells = await pe.cells(draw);
+    pe.followReading(PIPES, readPipes);
+    await readPipes();
+    await readRecorded();
+  }
+</script>
+</html>`,
+};
+
+export const podApplyExample = String.raw`const PIPES = "mep.system.members", SHARED = "<pod id>.<name>";
+let act = null, pipes = [], current = false;
+
+async function read(request) {
+  const opening = await pe.documentAct();
+  const answer = await pe.consume(PIPES, { request, expectedDocument: opening });
+  if (!answer.ok) return void says(answer.reason);
+  act = opening;
+  pipes = answer.value.elements;
+  current = true;
+  await publish();
+  return true;
+}
+
+async function apply(request, edits) {
+  const seen = { act, pipes };
+  if (!(await read(request))) return;
+  if (!pe.sameDocumentAct(seen.act, act) || JSON.stringify(seen.pipes) !== JSON.stringify(pipes))
+    return says("Nothing was applied. The model changed. Check the new reading, then apply again.");
+  current = false;
+  await pe.withdraw(SHARED);
+  let outcome = "Applied.";
+  try {
+    await pe.script("src/Apply.cs", { input: { edits }, expectedDocument: act });
+  } catch (error) {
+    outcome = "Not confirmed: " + error.message;
+  }
+  if (await read(request)) says(outcome);
+}`;
+
 export const bundledPeaSkills: readonly BundledPeaSkill[] = [
   ...corePeaSkills,
   {
     name: "make-page",
     content: String.raw`---
 name: make-page
-description: Use when a visual needs Revit, live model data, or a place the person will return to. The pe_do Page call validates and publishes a scratch Page and returns its canonical key and open URL. Build-pod owns Pages that belong to Pods.
+description: Use for diagrams, visual explainers, Revit UI facsimiles, or interactive model tools. The pe_do Page call validates, captures a 2x PNG, and publishes a scratch Page, returning capturePath and openPath to show inline in chat. capture_page snapshots existing Scratch or Pod Pages. Build-pod owns Pages that belong to Pods.
 ---
 
 # Make a Page
@@ -23,22 +187,34 @@ This skill makes scratch Pages: drafts under Pages/<slug>/ that only the Page ca
 Bare paths and leading / resolve from the Pod root; ./ and ../ resolve beside the Page's index.html.
 A Page no browser has rendered is reported as untested, with what was and was not checked.
 
-Use html_render with self-contained HTML for a plain explainer. The rv drawing kit is available in inline pictures.
-
-Use pe_do({kind: "page", slug, title, html}) for a new scratch Page. Send a complete self-contained HTML document with inline style and script. The host validates it and writes Pages/<slug>/index.html under its product home. Its result includes the canonical Page key and absolute openUrl. Close with a short caption that links openUrl and names the takeaway and any open choices. Keep one living Page on a stable slug and resubmit complete HTML through the same call for each update. Keep that HTML in the turn and use the Page call for writes. If the call refuses, fix the stated problem and resubmit the HTML.
+Use pe_do({kind: "page", slug, title, html}) for a new scratch Page (or capture_page({key, documentKey?}) to snapshot an existing Scratch or Pod Page). Send a complete self-contained HTML document with inline style and script. Draw real <svg> diagrams, spatial schematics, flat tables, or Revit 2025 Windows UI facsimiles (load <link rel="stylesheet" href="/pages/revit.css"> and <script src="/pages/revit.js"></script> for rv.render / rv.compare — rv draws Revit dialogs, Properties Palettes, ribbons, and task dialogs, not floor plans). Never wrap prose or data in card grids, tabs, accordions, or collapsible sections that hide information. The host validates, captures a 2x PNG via headless Edge, writes Pages/<slug>/index.html, and returns { key, openUrl, openPath, capturePath, width, height }. Embed the picture inline in chat with ![Title](<capturePath>) and link [Open Title](<openPath>) in a short caption naming the takeaway and any open choices. Keep one living Page on a stable slug and resubmit complete HTML through the same call for each update. Keep that HTML in the turn and use the Page call for writes. If the call refuses, fix the stated problem and resubmit the HTML.
 
 
-1. For adapting a prior Page from an earlier session, discover and read its canonical key first.
+1. For adapting a prior Page from an earlier session, find its canonical key and read it first: pe_read page:@... answers its HTML source.
 2. Inline CSS, JavaScript, and SVG are sufficient. /pages/pe.js and pe.ui (after await pe.uiReady) are available when the Page needs host state or richer controls. Keep the explanation focused; do not fetch their source for a simple illustration.
-3. pe.read(key, args) also runs any Host read Pea reads through route:reads.value, such as shell.activity (this machine's dated activity, read as in draft-time-entries) or settings.machine, and answers its value. The host refuses aps.auth.token on Page requests. For model-backed work, use await pe.target(), pe.read(key) and pe.do(key, input, expectedDocument). Capture expectedDocument with await pe.documentAct() before a model read or edit preparation. Keep it with the resulting input, and pass it to pe.read(key, input, expectedDocument) when the read must use that exact opening. pe.js passes the document from ?target=<documentKey> to the same host endpoints built-in tools use. Never choose Revit session/document headers or hide a refusal. A Page that reads or writes a model declares <meta name="pe-needs" content="document"> (or project, or family); the Page must still draw without throwing when it has no target, or the publish fails. These are the other pe.js doors, and this is their whole contract; do not go looking for its source. pe.fetch(url, init) adds runtime metadata and x-pe-page attribution to same-origin requests. Relative GETs can read Page files. pe.find(words, { kind, actions }) answers { capabilities, sources, diagnostics } for the Page's document. Capabilities are ranked like pe_find, and actions: true limits them to keys <pe-do> can run. Unknown sources include their reason. pe.followCatalog(listener) calls listener() each time that catalog changes, a new answer to read again with pe.find, and returns an unsubscribe function. pe.reading(source, run) awaits run() and answers { source, at, rows }: rows is whatever run answered, source is your name for where it came from (the op or script key), at is the time in ms. It saves nothing; fire the reading into the log (step 4) to keep it. pe.picture(elementIds, { expectedDocument }) boxes a 3D view around the elements and answers its image as { url, sha, at, viewId, viewName, registration, marks, notDrawn }; it is a mutation and runs as pe.do does. For a target-document preview, use pe.script(script, { input, rollback: true, expectedDocument }). Other documents and files can still change. pe.diff({ script, input, expect, expectedDocument }, parameterNames) requires expectedDocument. It reads the element ids in expect, runs the script once for real, then reads observed additions and modifications. Inspect changes, elements, rows (id, change, parameter, before, after), unread and truncated before claiming coverage. A failed readback may follow a commit. <pe-do key="op:..." input='{...}'></pe-do> runs a catalog action as a button with its icon, title, description, busy state, refusal reason and receipt. Set element.input from code. Each press fires a bubbling pe-do event with detail { key, state, receipt, error }. element.press() presses from code: it answers undefined when the action did not start, else { key, settled }, where settled resolves to that same detail even if the element has left the page. In Revit's toolbar strip, a click on anything but a field hands the keyboard back to the drawing, as do Escape and a settled pe-do; pe.focusReturn() does the same from Page code, and data-pe-keep-focus on an element keeps focus in the Page.
-4. Shared state is one call: const k = await pe.state({ reduce, base, render, describe, local: [] }). The event log is the authority, and every copy of the Page and every agent replays it. The log belongs to this one Page, shared by every Place it is open in; each row names the document of the Place that wrote it (row.document). reduce(state, event, meta) gets meta = { origin: "page" | "agent" | "person", seq, at }; render(state) draws; describe(state) returns the markdown an agent reads. k.fire(event) of a shared event returns a Promise: the host keeps the event, then it is reduced with the host's seq and time, so await it or ignore it and never branch on its value. A type listed in local applies at once in this copy only. The events an agent may append are declared once, in the Page's HTML, not in the pe.state call: <script type="application/json" id="pe-agent">{ "<type>": "<one line: what it means and its fields>" }</script>. The host reads that block from the Page file, so you can append before any browser has opened the Page, and an append of any other type is refused with that list. You read a Page with pe_read page:@..., which answers { seq, text, textSeq, agent, events, target }: text is describe's output as of textSeq, and events is the tail (pass after to page back). Append with pe_page_append({ key, event, documentKey }), stamped origin agent.
+3. pe.read(key, args) also runs any Host read Pea reads through route:reads.value, such as shell.activity (this machine's dated activity, read as in draft-time-entries) or settings.machine, and answers its value. For model-backed work, use await pe.target(), pe.read(key) and pe.do(key, input, expectedDocument). Capture expectedDocument with await pe.documentAct() before a model read or edit preparation. Keep it with the resulting input, and pass it to pe.read(key, input, expectedDocument) when the read must use that exact opening. pe.js passes the document from ?target=<documentKey> to the same host endpoints built-in tools use. Never choose Revit session/document headers or hide a refusal. A Page that reads or writes a model declares <meta name="pe-needs" content="document">, or project or family when it works on only that kind: the app then refuses to open it from its list on the other kind, but nothing checks a Page opened by its address. The Page must still draw without throwing when it has no target, or the publish fails. These are the other pe.js doors, and this is their whole contract; do not go looking for its source. pe.fetch(url, init) adds runtime metadata and x-pe-page attribution to same-origin requests. Relative GETs can read Page files. pe.find(words, { kind, actions }) answers { capabilities, sources, diagnostics } for the Page's document. Capabilities are ranked like pe_find, and actions: true limits them to keys <pe-do> can run. Unknown sources include their reason. pe.followCatalog(listener) calls listener() each time that catalog changes, a new answer to read again with pe.find, and returns an unsubscribe function. pe.reading(source, run) awaits run() and answers { source, at, rows }: rows is whatever run answered, source is your name for where it came from (the op or script key), at is the time in ms. It saves nothing. pe.picture(elementIds, { expectedDocument }) boxes a 3D view around the elements and answers its image as { url, sha, at, viewId, viewName, registration, marks, notDrawn }; it is a mutation and runs as pe.do does. For a target-document preview, use pe.script(script, { input, rollback: true, expectedDocument }). A workshared model must be a detached copy to preview. Other documents and files can still change. pe.diff({ script, input, expect, expectedDocument }, parameterNames) requires expectedDocument. It reads the element ids in expect, runs the script once for real, then reads observed additions and modifications. Inspect changes, elements, rows (id, change, parameter, before, after), unread and truncated before claiming coverage. A failed readback may follow a commit. <pe-do key="op:..." input='{...}'></pe-do> runs a catalog action as a button with its icon, title, description, busy state, refusal reason and receipt. Set element.input from code. Each press fires a bubbling pe-do event with detail { key, state, receipt, error }. element.press() presses from code: it answers undefined when the action did not start, else { key, settled }, where settled resolves to that same detail even if the element has left the page. In Revit's toolbar strip, a click on anything but a field hands the keyboard back to the drawing, as do Escape and a settled pe-do; pe.focusReturn() does the same from Page code, and data-pe-keep-focus on an element keeps focus in the Page.
+4. A scratch Page stores nothing, and that is right for a diagram or a visual explainer: it is meant to be thrown away. Its toggles, sliders and tabs are plain JavaScript variables that work while it is open and start again on reload. Do not promote it to a Pod for them. Only a tool, or something that must remember a choice after a reload, becomes a Pod, and that takes both steps: (a) pe_do({ key: "op:pod.promote", input: { page: "<slug>", id: "<pod-id>" } }) moves the Page into a new Pod and answers its directory and new page key; (b) with your file tools, declare each remembered value under cells in that directory's pod.json (skill:@product/skills/build-pod has the form) and call pe.cells in its pages/<slug>/index.html. Promotion alone remembers nothing: the pod.json it writes has no cells. The host rereads pod.json within 30 seconds; until then the Page says nothing declares its cells.
 5. Read actual observations before presenting model claims. Label illustrations and stale observations. The publication call already validates and writes the Page; use its returned openUrl instead of rediscovering it. Publishing validates HTML, not live browser rendering, engineering correctness, or a Revit action. After a model edit, obtain an independent reading and its receipt.
-6. A scratch Page worth keeping, sharing or giving scripts becomes a Pod: op:pod.promote moves it into a new Pod as pages/<slug>/ (the scratch copy is removed and its event log does not follow), and build-pod takes it from there.
+6. The same move serves a scratch Page worth sharing or giving scripts: op:pod.promote removes the scratch copy and puts it in the new Pod as pages/<slug>/, and build-pod takes it from there.
 
 await pe.target() returns { title, kind } or null. pe.doc is the document key or null.
 pe.sameDocumentAct(first, second) compares the key and full fence. Before using retained input, compare its saved act with await pe.documentAct() when the Page needs to explain whether the opening changed.
 
-pe.state options: { reduce, base, render = () => {}, describe = () => "", local = [] }. reduce(state, event, { origin, seq, at }); declare agent events in script#pe-agent[type="application/json"]. k.fire(event) waits for a committed row; nav and local event types stay in this tab. The returned k has k.state and k.fire(event).
+A Page inside a Pod keeps the values people and you choose in the cells its pod.json declares: const cells = await pe.cells(render). render(cells) runs after every load and edit. cells.get(name) answers a setting as { value, by, staged? } (by is the tier or default it came from; staged lists unsaved tier drafts); cells.get(name, uniqueId) answers one element's value of a per-element cell as { value, by } or undefined, and cells.elements(name) lists every { element, value, by }. cells.set(name, value, at) and cells.edit([{ cell, value, at }, ...], label) stage values: at is the element's UniqueId for a per-element cell and the tier (user, firm, project; user when left out) for a setting; null clears. They answer { ok: true } or { ok: false, error, refused: [{ cell, at, reason }] }; show each reason beside its cell and never retry it silently. Give every field a person types in to const field = cells.field(name, at, { label, part }); never write your own saving code for one. It answers the same object each time and keeps the typed text. Show field.text (the unsaved text, else the stored value, null when nothing is stored) and field.says (this field's message, "" when there is none) in every render, call field.type(text) on each input event, and pass both the keydown and the blur event to field.save. Enter or leaving the field saves. If you or someone else changed the value meanwhile, says names the new value, nothing is saved over it, and only Enter saves (Ctrl+Enter in a textarea). label names the field in that message and is the cell's label when left out; part names one key of a cell that holds several optional texts: a "kind": "value" cell whose JSON Schema is an object of string properties, none required, like overrides in the shipped snowdon-circuits Pod. It does not fit a "kind": "object" cell, which needs all its fields at once and refuses text for a number. field.save() with no event saves at once, for a button. A button never confirms: after the message, only the key saves. In plain HTML: input.oninput = () => field.type(input.value); input.onkeydown = input.onblur = field.save. In React, pass value: field.text ?? "", onKeyDown: field.save, onBlur: field.save, and an onChange that calls field.type(event.target.value) and redraws. When you edit a Page that saves typed values by hand, offer to move it to cells.field. A Page's own edits are sent in order and never refuse each other. cells.undo() takes back this person's own last step and nobody else's. cells.problems() lists what stops the Page from keeping values, and cells.refresh() reads again. Pass UniqueIds and plain values only: the drafts are per model, saved by the host, shown in History, and a setting staged from a Page is saved in Settings like any other.
+
+What those calls answer: staged is a list of { tier, value, by }, the user's first, with value null for a clear that is waiting; take the entry with tier "user" for this person's own edit. by is "default", "user", "firm" or "project" on a setting, and "human" or "pea" on a work value and in staged. A staged setting survives a restart, but nothing else uses it until it is saved in Settings. Typed text is accepted for a number cell and a refusal says why it is not a number; get answers a number. A work cell without per takes no at: cells.set(name, value), cells.get(name). cells.problems() is a list of { path, message }.
+
+pe.ui holds h (React's createElement), Fragment, useState, useEffect, createRoot, Button, Input, Switcher, Code, ArtifactFrame and HintHost. Button takes label, onPress, busy and refusal: a refusal text stops the press and is shown as its reason, so render one HintHost. With thousands of rows, do not redraw on each key: leave the typed text in the input (defaultValue) and give each key to field.type without redrawing.
+
+Recording shares a chosen value with the team. A draft stays on this computer; a recorded value is a file in the project folder that coworkers read. Only a per-element cell declared with "record": true can be recorded. await cells.recorded(name) reads the folder and answers { ok: true, values, unusable } or { ok: false, error }. values lists { element, value, unit, by, at, why, contested, review }; contested is true when people recorded different values and value is then the newest. unusable above 0 means a coworker's file may still be arriving. Nothing tells the Page when a coworker records, so read again before you rely on it. await cells.record(name, uniqueId, why) records the value chosen for that element now, with the cell's label and unit from pod.json, and answers { ok: true } or { ok: false, error }. When the choice rests on readings, pass { why, from: [row, ...], calc? } in place of why, so people learn when it needs another look. from takes the row objects pe.consume answered in this Page, not copies; anything else is refused, and a Revit operation's value has no rows to pass. Every value of those rows is kept as it was read, so when your Pod publishes the rows itself, base the choice on a reading that holds only what it rests on, not the choice's own result. calc is your name for the calculation, such as "pipe-sizes.velocity@2"; it is kept in the file and not compared. review is null for a value recorded without from. Otherwise it is { state: "unchanged" }, { state: "changed", changes: [{ label, field, recorded, current }] } with recorded and current as { value, unit }, or { state: "cant-check", reason } when a reading is unavailable, older than the model or no longer in consumes. Show the last two beside the value. For a review that stays current, call cells.recorded again from pe.followReading of each reading used. It is checked against what your last cells.recorded(name) read, so call that first and show who recorded what. If a coworker has recorded something you have not read, nothing is written and error says what it is: call cells.recorded again, show it, and let the person decide. It is also refused when the cell is not marked, when nothing is chosen, when the model has no project folder, and when this computer has never seen an Autodesk sign-in. A recorded value never changes what cells.get answers: to use one, set it. Record only when a person presses something that says so. cells.undo() does not take back a recorded value.
+
+A reading is a set of rows about elements that others use by name. pod.json declares the names a Pod publishes and consumes.
+- await pe.consume(name, { request, expectedDocument }) reads a declared name for the Page's model and never throws for a missing one: it answers { ok: false, reason }, so show reason. Another Pod's or a built-in product's reading (rooms.cfm) answers { ok: true, fields, rows, modelChanged? } with rows of { element, label, values: { <field>: { value, unit } }, facts? }. modelChanged: true means the model was edited, saved, synchronized or reopened after another Pod's Page published these rows, so they may be old: say so beside them, for example "The model changed since these were read. Open <the Pod>'s Page to update them." It is absent otherwise. A read-only Revit operation (mep.system.members) answers { ok: true, value }, the same value pe.read gives; request is its input and expectedDocument is optional, as in pe.read. It answers { ok: false, reason } too when Revit refuses the request or expectedDocument is no longer the opening. A name missing from consumes is refused, except one this Pod publishes itself.
+- pe.followReading(name, listener) calls listener() when that reading may have changed: its rows were replaced or withdrawn, the model changed, a Pod was added or edited, or the Page reconnected. It does not say which, and one edit in Revit can call it several times, so on a large model do not read each time: say the numbers are old and let the person read again. To know that the model really changed since your last read, follow and consume this Pod's own published name and look at modelChanged. It returns an unsubscribe function.
+- await pe.publish(name, rows) replaces the whole reading for the Page's model. rows are { element, label, values, facts? }: element is a UniqueId listed once, values holds every declared field and no other, as { value, unit }, with exactly the declared unit (leave unit out when none is declared) and value a number, text, true, false, or null when it is not known. It answers { ok: true }, or { ok: false, error } naming the row and field, and then the earlier rows stand. Publish again after every change, for example at the end of render, and after every new read of the model even when the rows came out equal: that is what clears modelChanged. Rows count as read at the model state this Page last read: its last Revit operation read, or the end of its last successful script, so a script's own edit does not mark them and somebody else's later edit does. Publishing again without a new read does not clear the mark. Equal rows with no mark to clear notify nobody. After a script edits the model, withdraw and publish nothing until a new read succeeds: rows built from the earlier read would count as read after the script.
+- await pe.withdraw(name) takes the rows back.
+- An operation's fields: pe.find("<operation>") (for you, pe_find with key "op:<operation>") answers a row whose description, input and output hold its limits and JSON Schemas. Read them before you write the request. mep.system.members and mep.segment.sizes refuse a system or catalog above the maximum in the request instead of cutting it short, so ok: true is always the whole answer.
+Published rows live in the running host only. After Pe restarts, or before the Page has been opened on that model, a consumer gets { ok: false, reason }, never empty rows; rows: [] means the Page looked and found none. A Pod that is removed, turned off or stops declaring the name is withdrawn.
 `,
   },
   {
@@ -85,8 +261,8 @@ description: Author C# Revit scripts offline or run them against a connected mod
   TransactGroup("Update views", () => { Transact("Rename", rename); Transact("Tag", tag); });
   An exception escaping either helper rolls back its work. Earlier commits outside it can survive a throw, Stop or timeout. Dispose native transactions you open.
 - Stop and timeout are cooperative. Call ThrowIfCancelled() inside loops and pass ct to cancellable APIs. Pea runs suppress Revit dialogs. Check dialog diagnostics, avoid branching on an automatic answer and never block on a custom window.
-- Runs are real by default. To preview, put rollback: true beside scriptContent in input, or add --rollback to pea script execute. Only the target document's transaction group rolls back. The script runs inside Revit and can still change other documents or write files.
-- Check diagnostics, failures, changes.summary, changes.kept and changes.otherDocuments even after a failure. A null or missing kept means retention is unknown. A failed run can still report kept commits. The ids may describe rolled-back edits and each list stops at 2,000 (check total). Read back the affected documents before reporting success or retrying.
+- Runs are real by default. To preview, put rollback: true beside scriptContent in input, or add --rollback to pea script execute. Only the target document's transaction group rolls back. A workshared model must be a detached copy to preview. The script runs inside Revit and can still change other documents or write files.
+- Check diagnostics, failures, changes.summary, changes.kept and changes.otherDocuments even after a failure. A null or missing kept means retention is unknown. A failed run can still report kept commits. added, modified and deleted each list elements as { id, uniqueId }, may describe rolled-back edits and stop at 2,000 (check total, and unknown for elements with no uniqueId). Read back the affected documents before reporting success or retrying.
 - Scope every collector to the categories or classes you need. When you must read parameters across many elements, iterate element.ReadableParameters(), never element.Parameters: some models carry hidden built-in parameters whose StorageType read kills Revit outright, and no catch or rollback survives it.
 - Use Result(value) once for JSON data, WriteLine for short diagnostics, Notify for progress and Artifacts.WriteJson/WriteCsv/WriteText for durable evidence. Report the script, target, preview or real execution, observed effects and verification gaps.
 
@@ -142,7 +318,7 @@ A built family still owes the checks under Method step 5 before you call it done
 
 1. Read the cut sheet or submittal and cite the page, table, or detail behind each modeled value. Tables give sizes, and drawings give sides, offsets, and which openings exist.
 2. Inventory before building, then align on it: every size column is a type; every opening drawn is a connector (supply, return, outside air, each pipe, drain, power); every option is a Yes/No toggle; every clearance zone is a block. A ruling about one axis never removes items on another: "no three-phase" removes electrical variants, not cabinet sizes. Ask.
-3. Parameters: search the parameters service cache for PE_ shared parameters first (PE_G_Dim_*, PE_M_Fan_AirFlow, PE_M_PerfCool_CapacityRated, PE_M_Fan_Filter, PE_E_*). Create a family parameter only when no PE parameter fits, and name it in your report. Sheet dimensions are type parameters.
+3. Parameters: search the parameters service cache for the firm's shared parameters first. Create a family parameter only when none of them fits, and name it in your report. Sheet dimensions are type parameters.
 4. Clearances: nest the company clearance family (!Mechanical Equipment_Clearance_Rectangular_UH in the PE library, or the one the user names) once per zone, always on. Ask before modeling clearance as plain solids.
 5. Verify after every geometry write: family.look with the family's Yes/No toggles, then read the plan and the connection-side elevation beside the matching page. Check in its census that every inventory connector exists in every type and toggle state. Before calling it done, run family.loadTest and read its warnings, duplicate names, and images. Do not report the family done until both family.look and family.loadTest pass and you have read their outputs.
 
@@ -198,29 +374,51 @@ You can write the Pod and declare scripts offline. Bootstrap supplies machine re
 
 ## What a Pod is
 
-A Pod is one folder under Pods/<folder>/ in a content home. It holds pod.json and authored files: C# scripts, Pages, skills, settings, assets and guides. Everything a tool needs travels in that folder. A folder without pod.json is not a Pod. The host admits one bounded membership set; build debris, run output, Page state is machine state and never sit in the Pod.
+A Pod is one folder under Pods/<folder>/ in a content home. It holds pod.json and authored files: C# scripts, Pages, skills, settings, assets and guides. Everything a tool needs travels in that folder. A folder without pod.json is not a Pod. The host admits one bounded membership set; build debris, run output and the values a Page keeps are machine state and never sit in the Pod.
 
-pod.json holds schemaVersion (2), id, name, version, description, entrypoints, and an optional for; write nothing else in it. Libraries offer operations for JSON members; do not bind a JSON file to an operation in the manifest.
+pod.json holds schemaVersion (2), id, name, version, description, entrypoints, an optional for, and optional cells and readings; write nothing else in it. cells declares the values a Pod keeps: "cells": { "<name>": { "home": "setting" | "work", "domain": <domain>, "label"?, "default"?, "per"?: "subject", "record"?: true } }. A setting cell is one value per user, firm and project tier and appears under the Pod's id in Settings. A work cell is a saved draft per model; per: "subject" keeps one value per element, and record: true, with per: "subject" only, lets a person record that value for the team with cells.record. A domain is { "kind": "number", "unit"?, "min"?, "exclusiveMin"?, "max"? }, { "kind": "text", "shape": { "type": "string" } }, { "kind": "enum", "shape": { "enum": [...] } }, { "kind": "value", "shape": <JSON Schema> } for anything else (a boolean is { "type": "boolean" }), or { "kind": "object", "fields": { "<field>": <domain> } }. Cell names are letters and digits starting with a letter. readings declares { "publishes"?: { "<this pod's id>.<name>": { "fields": { "<field>": { "label"?, "unit"?, "tolerance"? } } } }, "consumes"?: ["<name>"] }. A published name starts with this Pod's own id and a dot, in lowercase letters, digits and hyphens; any other name is refused with its owner. A field name is any text that is not empty. tolerance is the difference that does not count as a change when a recorded value is checked against it. consumes lists published names (rooms.cfm, <other pod>.<name>) and any read-only Revit operation (mep.system.members, mep.segment.sizes). The grid shows every published field beside the cells, so do not publish a cell's own value again unless another Pod needs it. The Pod id is also its Work route and setting owner, so an id equal to a built-in screen, Work route or setting owner is refused with the reason, and one bad cell is reported by name while the others keep working. Values already saved outlive a broken pod.json: they stay readable and refuse edits with the reason until the file is mended. Libraries offer operations for JSON members; do not bind a JSON file to an operation in the manifest.
 
 ### Scripts: one key, every door
 
 Declare each runnable file in entrypoints, for example { "sourcePath": "src/Compare.cs", "name": "Compare", "description": "Compare two sizes" }. Use one concrete PeScriptContainer with public override void Execute() or a bare statement body. Other .cs declarations compile alongside. A .csx compiles only when selected. The host captures the source for each run.
 
+- System, System.Linq, System.Collections.Generic, Autodesk.Revit.DB and its Plumbing, Mechanical, Electrical, Architecture and Structure namespaces need no using line.
 - Read arguments with Arg<T>("name") or Arg<T>("name", fallback). Input is a Newtonsoft.Json.Linq.JObject (at most 256 KiB). PodFile("assets/Tag.rfa") resolves a live file under this Pod. Call Result(value) once for JSON data. On pe_do success read result.response.data.
 - The script owns its transactions. Read directly. Use Transact for an edit and TransactGroup to roll back multiple commits together on error or cooperative cancellation. See skill:@product/skills/write-revit-csharp-script.
 - Pea runs every script with pe_do, even a report. For example, pe_do({ key: "script:@<id>/src/Compare.cs", documentKey, input: { input: { a, b }, timeoutSeconds: 120 } }). Put rollback: true alongside timeoutSeconds to preview.
 - On a Page, capture expectedDocument with await pe.documentAct() before preparing input. Use await pe.script("src/Compare.cs", { input: { a, b }, expectedDocument }). Use pe.do("script:@<id>/src/Compare.cs", { input: { a, b } }, expectedDocument) by key. Bare paths and / start at the Pod root, ./ and ../ beside index.html. Multiline inline source is for scratch probes without a key.
-- pe.script returns the Result value. Check pe.lastRun for the run record or error.run on script failure. Options include timeoutSeconds (default 120) and rollback: true for a target-document preview. Other documents and files can still change. Omit rollback for a real run.
+- pe.script returns the Result value. Check pe.lastRun for the run record or error.run on script failure. Options include timeoutSeconds (default 120) and rollback: true for a target-document preview (a workshared model must be a detached copy). Other documents and files can still change. Omit rollback for a real run.
 
 ### Pages: files in the Pod
 
-A Pod's Page is the file pages/<page>/index.html: plain HTML that loads /pages/pe.js. To see a working one, read a shipped example Pod in the Pods folder of the home you write to (pe_find kind page lists them, for example page:@document-profiler/pages/profile). Never model on a source checkout: an installed machine has none, and the host's status path is not a place to read. Write and edit it with your file tools in the Pod folder, with any files it needs beside it. The pe_do Page call writes scratch Pages only and cannot place a Page in a Pod. The key is page:@<id>/pages/<page>; find it with pe_find after writing and open the address that row gives. Nothing restarts: a Pod or a file you write is seen on the next discovery. A Pod may hold several Pages; each has its own key and event log, and none reads another's.
+A Pod's Page is the file pages/<page>/index.html: plain HTML that loads /pages/pe.js. To see a working one, read a shipped example Pod in the Pods folder of the home you write to (pe_find kind page lists them, for example page:@document-profiler/pages/profile). Never model on a source checkout: an installed machine has none, and the host's status path is not a place to read. Write and edit it with your file tools in the Pod folder, with any files it needs beside it. The pe_do Page call writes scratch Pages only and cannot place a Page in a Pod. The key is page:@<id>/pages/<page>; find it with pe_find after writing and open the address that row gives. Nothing restarts: a Pod or a file you write is seen on the next discovery. A Pod may hold several Pages; each has its own key, and all of them read the cells pod.json declares.
 
-Page code is what skill:@product/skills/make-page steps 3 and 4 describe (pe.target, pe.read, pe.do, pe.state, and pe.fetch, pe.find, pe.reading, pe.picture, pe.diff and pe.script). Three rules make a Page something you can use as well as a person:
+Page code is what skill:@product/skills/make-page describes in step 3 and after its numbered steps (pe.target, pe.read, pe.do, pe.cells, pe.fetch, pe.find, pe.reading, pe.picture, pe.diff and pe.script). Two rules make a Page something you can use as well as a person:
 
 - It draws with no target without throwing, and never names another document than its address's. Whoever opens it names the document; it declares <meta name="pe-needs" content="document"> when it needs one.
-- What a script answered goes into the event log unchanged, for example await k.fire({ type: "compared", rows }), so the rows on screen are the rows you get from the same key.
-- Its HTML declares the events you may append in a <script type="application/json" id="pe-agent"> block (make-page step 4), and its describe text says what the Page currently shows.
+- A value you may set is a cell, so you read and stage it by the Pod's Work or setting while the person has the Page open; show what a script answered unchanged, so the rows on screen are the rows you get from the same key.
+
+### The grid beside a Page
+
+You write no grid. When pod.json declares at least one per: "subject" cell and at least one published reading, the app shows a grid beside the Pod's Page on a model. Its rows are the elements the Page published, with the label and fields read-only, followed by one column per per-element cell that a person types into. Number, text and enum cells are edited there; value and object cells are shown and edited on the Page. Both sides edit the same drafts: a value typed in the grid calls the Page's render(cells), and undo works from either. An element with a chosen value that the Page no longer lists stays in the grid under its UniqueId. Until the Page publishes, the grid says so. A Pod without both shows no grid, and neither does a Page opened alone at its /pages/ address or with no model.
+
+### A complete example
+
+A setting, a recorded per-element cell, one reading published, one consumed, and the grid. pod.json:
+
+${podExample.manifest}
+
+pages/sizes/index.html:
+
+${podExample.page}
+
+### Change the model: check, apply once, read again
+
+A document act names one opening of the model. Editing the model does not change it; closing and reopening does. So compare what you read as well, and let the script check each element's old value once more before it writes. In this pattern publish() is the Page's own and returns at once while current is false: until a new read succeeds, rows built from the old one would reach other Pods with nothing to say they are old.
+
+${podApplyExample}
+
+A script that fails throws: error.message ends with the script's own message, and error.run can be null. Read the model again to learn what it holds; never run the script a second time to find out.
 
 ### Pages on the Revit toolbar
 
@@ -238,7 +436,7 @@ Find page:@starter-toolbar/pages/quick-command in the catalog when the example P
 
 ### Skills: what you will know next time
 
-skills/<name>/SKILL.md, with name and description front matter, is the only guidance in a Pod that reaches an agent. AGENTS.md and README.md are for people reading the folder. Write one skill per Pod: its keys, each entrypoint's input and answer, the events its Page accepts, and what it must never be used for.
+skills/<name>/SKILL.md, with name and description front matter, is the only guidance in a Pod that reaches an agent. AGENTS.md and README.md are for people reading the folder. Write one skill per Pod: its keys, each entrypoint's input and answer, the cells its Pages keep, and what it must never be used for.
 
 ## Identity: three facts
 
@@ -289,10 +487,11 @@ description: Edit shared tool Work and apply it through the same semantic comman
 # Edit shared Work
 
 1. Discover the tool and read route:<tool> with an explicit documentKey, or, for a route whose Work is one file (route:pods, route:settings), file "<home>/<path>": a Pods member is pod:<id>/<member path> from op:pod.list; Settings is user, firm or project:<id>, then Settings/<owner>.json.
-2. Read the revision and schema. Call route:<tool>.edit with expectedRevision and patches to the cell's one staged edit. A patch path is an array, such as ["cells", "<key>", "edit"]. Set {value: ...}; clear with null. Host stamps the author, time and base revision. Never patch observation, basis, readback or receipts.
-3. Either author may knowingly replace the current edit. A stale revision refuses; reread and submit a new explicit edit. Suggestions are optional review content, available to either author.
+2. Read the revision. Call route:<tool>.edit with expectedRevision and edits: each names a cell by its write target and gives text, value or clear. Targets: {at: "parameter", element: <UniqueId>, parameter}, {at: "setting", tier, owner, path} or {at: "cell", product, cell, subject?}. Text is read as a person's typing would be; a measured cell takes a plain number in its declared unit. One call may span drafts: pass the other Work handles you read as seen. All of it stages or none does, and a refusal names each cell. Host stamps the author, time and base revision. Use patches only for Work that has no cells, and never patch observation, basis, readback or receipts.
+2a. The read's peaMay says what the user allows you there without being asked: stage (the default) or apply. It is their setting pea standing <tool> at the user tier. Plan before any apply either way.
+3. What you stage waits for review: one call is one group, shown with old and new values. The person accepts or rejects it on the tool's page; rejecting brings back their own staged value. A cell a person accepted needs review again once you change it. A stale revision refuses; reread and submit a new explicit edit.
 4. For Families, set scope.edit with exact loaded family names before writing its cells. Keys are the SubjectRef name:["<familyName>","<typeName>"]#field:<parameter>. The host validates those identities against Revit.
-5. Run the semantic apply/save/push/sync command yourself when the user authorized execution. Family apply accepts {source, include: "all"}, several sources, a prior preview plan id, or the reviewed Work drafts when no source is supplied. The host plans, checks freshness, applies, reads back and retires only unchanged consumed edits. Preview is optional inspection, never an actor gate.
+5. After staging, stop and say what is waiting. Run the semantic apply/save/push/sync command yourself only when the user asked for it or peaMay is apply. Family apply accepts {source, include: "all"}, several sources, a prior preview plan id, or the reviewed Work drafts when no source is supplied. The host plans, checks freshness, applies, reads back and retires only unchanged consumed edits. Preview is optional inspection, never an actor gate.
 6. Apply does not imply synchronization. Sync, save over or discard changes only when the user intends that action on that document. Stop blocks queued work and requests cancellation of dispatched Revit operations. Committed changes can remain. Keep the original actionId through retries. After Stop or an uncertain result, use it to recover the receipt and read back what changed. Never submit a replacement while the outcome is unknown. Sending a file outside takes effect immediately, with one notice naming the file and destination.
 7. Report completed work and exact tool/Work links. If accepted commands still run, say so. Work is shared. Undo applies to your own edits and can refuse conflicts.
 `,

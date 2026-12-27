@@ -75,6 +75,10 @@ internal sealed class RevitDataRequestService {
     private static TakeoffCandidatesData GetTakeoffCandidatesCore(TakeoffCandidatesRequest request, ProjectDocument activeDocument) =>
         RunTakeoff(activeDocument.Value, document => new TakeoffCandidatesData(TakeoffAtlas.CandidateRegions(document, request)));
 
+    [Op("rooms.envelope", OpSubject.View, OpTouches.Geometry, Does = "Read the building envelope of the rooms drawn on plan views for a heating and cooling load: room faces with true direction and what is behind them, ceiling heights, what is above and below, windows, doors and skylights with size and overhang, and the construction types in use. Anything it cannot read says unresolved.", Title = "Read Rooms Envelope", Finds = ["rooms", "envelope", "loads", "manual-j", "windows", "orientation", "true-north", "overhang", "ceiling-height"], Cost = OpCost.Expensive)]
+    private static RoomsEnvelopeResponse GetRoomsEnvelopeCore(RoomsEnvelopeRequest request, ProjectDocument activeDocument) =>
+        RunTakeoff(activeDocument.Value, document => new RoomsEnvelopeResponse(DocumentReading.Here(document), RoomsEnvelope.Read(document, request)));
+
     [Op("takeoffs.record-replacements", OpSubject.Document, OpTouches.Metadata, Internal = true, Does = "Read replacement evidence for unreadable Rooms and Takeoff registry records.", Title = "Read Takeoff Record Replacements", Finds = ["takeoffs", "rooms", "records", "replacement"], Cost = OpCost.Bounded)]
     private static TakeoffRecordReplacements GetTakeoffRecordReplacements(NoRequest _, ProjectDocument document) =>
         TakeoffRecords.Replacements(document.Value);
@@ -104,13 +108,13 @@ internal sealed class RevitDataRequestService {
         Does = "Read plan views and level elevations without region boundaries.", Cost = OpCost.Cheap)]
     private static RoomsSnapshotData GetRoomsRoster(NoRequest _, ProjectDocument document) => Rooms.Roster(document.Value);
 
-    [Op("rooms.snapshot", OpSubject.View, OpTouches.Geometry, Does = "Read zones, rooms and held regions on one plan view by view UniqueId, with geometry and provenance. rooms.roster lists available views without geometry.", Title = "Get Rooms Snapshot", Finds = ["rooms", "snapshot", "levels", "room-regions", "filled-regions"], Cost = OpCost.Bounded)]
+    [Op("rooms.snapshot", OpSubject.View, OpTouches.Geometry, Does = "Read zones, rooms and held regions with geometry and provenance, on one plan view by view UniqueId, or on every plan of the document in one call when View is absent. rooms.roster lists available views without geometry.", Title = "Get Rooms Snapshot", Finds = ["rooms", "snapshot", "levels", "room-regions", "filled-regions"], Cost = OpCost.Bounded)]
     private static RoomsSnapshotData GetRoomsSnapshotCore(RoomsReadRequest request, ProjectDocument activeDocument) =>
         RunTakeoff(activeDocument.Value, doc => Rooms.Snapshot(doc, request.View));
 
     [Op("ducts.snapshot.roster", OpSubject.Document, OpTouches.Topology, Does = "Read equipment, terminal parameters and port identities without positions or connector frames.", Cost = OpCost.Bounded)]
     private static DuctSnapshotData GetDuctRoster(DuctSnapshotRequest request, ProjectDocument document) =>
-        Lib.Mep.DuctSnapshots.Snapshot(document.Value, request.Slots, request.LabelParameter,
+        Lib.Mep.DuctSnapshots.Snapshot(document.Value, request.Slots,
             new DuctSnapshotSelector(Kind: DuctSelectorKind.Roster), metadataOnly: true);
 
     [Op("ducts.snapshot.walk", OpSubject.Elements, OpTouches.Geometry, Does = "Read a capped connector walk or explicit elements or systems, including geometry.", Cost = OpCost.Bounded)]
@@ -120,7 +124,7 @@ internal sealed class RevitDataRequestService {
             || selector.Kind == DuctSelectorKind.Ids && selector.Ids is not { Count: > 0 and <= 4096 }
             || selector.Kind == DuctSelectorKind.Systems && selector.SystemIds is not { Count: > 0 and <= 32 })
             throw BridgeOperationExceptions.BadRequest("A walk requires a start unit, explicit element ids or system ids.");
-        return Lib.Mep.DuctSnapshots.Snapshot(document.Value, request.Slots, request.LabelParameter, selector);
+        return Lib.Mep.DuctSnapshots.Snapshot(document.Value, request.Slots, selector);
     }
 
     [Op("ducts.ports", OpSubject.Elements, OpTouches.Topology, Does = "Read every physical HVAC connector of 1 to 32 explicit element IDs in this exact open project document: connector ids, origin and raw connector frame in host-model feet (BasisZ is approach orientation, not airflow), shape and inches, connected state, all physical peers, element level, connector system and system type, direction, Revit-calculated and assigned connector flow, and the family's associated airflow parameter. Each optional fact is value, absent or error, never a silent zero; Revit-calculated flow is withheld under network-based calculations. A detail read for exact connections; reread after regeneration. Use ducts.snapshot for whole networks. Read-only.", Title = "Inspect Duct Ports", Finds = ["ducts", "ports", "connectors", "equipment", "terminals", "geometry", "flow"], Cost = OpCost.Bounded, Example = "{ \"elementIds\": [6049638, 6894092] }")]
@@ -160,6 +164,14 @@ internal sealed class RevitDataRequestService {
             Serilog.Log.Error(ex, "ducts.apply failed outside a stage");
             throw BridgeOperationExceptions.Unexpected("DuctsApplyException", ex, "Run ducts.apply.plan and read each refusal, then retry.");
         }
+    }
+
+    [Op("ducts.put-back", OpSubject.Elements, OpTouches.Metadata, Internal = true, Writes = ["ductLosses"], Does = "Set duct parameter values that ducts.apply wrote back to what they were. Send each change's was and wrote from the apply receipt. A value goes back only if Revit still holds wrote at write time; otherwise it is refused, nothing is written for it, and current holds what Revit has now. Pe's record of the value it wrote is removed in the same undo step. A value on a family type changes every element of that type.", Title = "Put Back Duct Values", Finds = ["ducts", "fans", "put back", "undo", "restore", "receipt"], Cost = OpCost.Mutation)]
+    private static DuctPutBackResult PutBackDuctsCore(DuctPutBackRequest request, ProjectDocument activeDocument, ModelWrite scope) {
+        if (activeDocument.Value.IsReadOnly)
+            throw BridgeOperationExceptions.Conflict("The project document is read-only. Open a writable document and retry.");
+        try { return Lib.Mep.DuctPutBack.Run(activeDocument.Value, request); }
+        catch (ArgumentException exception) { throw BridgeOperationExceptions.BadRequest(exception.Message); }
     }
 
     [Op("ducts.heal", OpSubject.Document, OpTouches.Geometry, Internal = true, Does = "Heal duct geometry so the model itself is whole: cap a dangling open end with its duct type's Caps routing rule, connect coincident same-size ends, and close a same-size gap of at most 3 in with a union (two ducts) or by extending the duct (duct to part). Each item names connector keys elementId:connectorIndex from ducts.snapshot; the op refuses size changes, cross-class or cross-system joins, equipment, and longer gaps (a person's, in Revit). Every item must pass Pe's own post-check (connected, sizes equal, origins within 1/16 in, no system split or merged) or it is refused and rolled back alone. ducts.heal.preview runs everything and rolls it back; a real heal commits one transaction per group. Returns per-item outcomes with created and replaced element ids (Revit gives new ids to what it rebuilds; read ducts.snapshot again) and the touched systems' Revit critical path before and after.", Title = "Heal Duct Geometry", Finds = ["ducts", "heal", "cap", "open-end", "connect", "union", "repair", "mutation"], Cost = OpCost.Mutation, Example = "{ \"groups\": [{ \"group\": \"g12345\", \"items\": [{ \"key\": \"cap:12345:1\", \"kind\": \"cap\", \"end\": \"12345:1\" }, { \"key\": \"join:12350:0|12351:1\", \"kind\": \"join\", \"end\": \"12350:0\", \"other\": \"12351:1\" }] }] }")]
@@ -346,10 +358,11 @@ internal sealed class RevitDataRequestService {
             throw BridgeOperationExceptions.BadRequest("symbolId must name a family type in the active project.");
         if (!ui.CanPlaceElementType(symbol))
             throw BridgeOperationExceptions.Conflict("Revit cannot place this family type interactively.");
-        if (!symbol.IsActive) scope.Transact("Activate family type", () => {
+        if (!symbol.IsActive) {
+            using var transaction = DocumentSandbox.BeginCommit(activeDocument.Value, "Activate family type", DocumentTx.RejectErrors);
             symbol.Activate();
-            return true;
-        });
+            _ = transaction.CommitOrThrow();
+        }
         try {
             ui.PostRequestForElementTypePlacement(symbol);
         } catch (Exception error) when (error is Autodesk.Revit.Exceptions.ArgumentException or Autodesk.Revit.Exceptions.InvalidOperationException) {
@@ -378,9 +391,9 @@ internal sealed class RevitDataRequestService {
             if (transactionName == null)
                 return run(document);
 
-            using var sandbox = DocumentSandbox.BeginCommit(document, transactionName);
+            using var transaction = DocumentSandbox.BeginCommit(document, transactionName, DocumentTx.RejectErrors, [document.ProjectInformation.Id]);
             var result = run(document);
-            sandbox.Complete();
+            _ = transaction.CommitOrThrow();
             return result;
         } catch (BridgeOperationException) {
             throw;
@@ -589,7 +602,7 @@ internal sealed class RevitDataRequestService {
         }
 
         try {
-            using var sandbox = DocumentSandbox.BeginCommit(document, "Pe Apply Schedule");
+            using var transaction = DocumentSandbox.BeginCommit(document, "Pe Apply Schedule", DocumentTx.RejectErrors);
             var warnings = new List<string>();
 
             var result = DataTableEngine.Apply(document, request.Table, warnings);
@@ -599,7 +612,7 @@ internal sealed class RevitDataRequestService {
                 result = result with { Placement = DataTableEngine.Place(document, schedule, request.Placement) };
 
             if (!request.DryRun)
-                sandbox.Complete();
+                _ = transaction.CommitOrThrow();
 
             return result with { DryRun = request.DryRun };
         } catch (BridgeOperationException) {
@@ -918,17 +931,16 @@ internal sealed class RevitDataRequestService {
         var family = document.GetElement(request.FamilyId.ToElementId()) as Family
             ?? throw new InvalidOperationException("Loaded family was not found in the selected project.");
         var diagnostics = new List<(bool IsError, string Message)>();
-        var receipt = document.HandleFamilyCopyFailures(family,
-            () => OwnedTemporaryDocuments.Acquire(RevitUiSession.CurrentUIApplication, tracker, request.AcquisitionId,
-                $"{trackedSource.Key.Value}:{request.FamilyId}", () => {
-                    var editor = document.EditFamily(family);
-                    var tracked = tracker.Track(editor);
-                    var row = PeDocumentIdentity.ReadSnapshot().Documents.SingleOrDefault(row => row.Fence.OpenId == tracked.OpenId);
-                    if (row is not null)
-                        tracked.State(_ => new TemporaryAcquisitionActs())[request.AcquisitionId] =
-                            new(row.Key.Value, ProductOpDispatcher.ProjectFence(row.Fence)!);
-                    return editor;
-                }), diagnostics);
+        var receipt = OwnedTemporaryDocuments.Acquire(RevitUiSession.CurrentUIApplication, tracker, request.AcquisitionId,
+            $"{trackedSource.Key.Value}:{request.FamilyId}", () => {
+                var editor = document.OpenFamilyForEdit(family, diagnostics);
+                var tracked = tracker.Track(editor);
+                var row = PeDocumentIdentity.ReadSnapshot().Documents.SingleOrDefault(row => row.Fence.OpenId == tracked.OpenId);
+                if (row is not null)
+                    tracked.State(_ => new TemporaryAcquisitionActs())[request.AcquisitionId] =
+                        new(row.Key.Value, ProductOpDispatcher.ProjectFence(row.Fence)!);
+                return editor;
+            });
         return TemporaryResult(receipt);
     }
 
@@ -986,10 +998,11 @@ internal sealed class RevitDataRequestService {
                 act = null;
         }
         return new(receipt.AcquisitionId, receipt.Status,
-            act, receipt.RecoveryId, receipt.Detail, receipt.RecordedStatus);
+            act, receipt.RecoveryId, receipt.Status == "failed" ? $"{receipt.Detail} This acquisition stays failed; acquire again with a new acquisitionId." : receipt.Detail,
+            receipt.RecordedStatus);
     }
 
-    [Op("family.open", OpSubject.Elements, OpTouches.Metadata, Does = "Open a loaded family from the active project in the Revit family editor and activate it (saves to a scratch .rfa to make activation possible).", Title = "Open Family In Editor", Finds = ["family-editor", "family", "open", "edit-family", "activate"], Cost = OpCost.Mutation)]
+    [Op("family.open", OpSubject.Elements, OpTouches.Metadata, Does = "Open a loaded family from the active project in the Revit family editor and activate it. A family that is already open is brought forward with its unsaved changes; otherwise a new scratch .rfa is saved and opened. The message says which.", Title = "Open Family In Editor", Finds = ["family-editor", "family", "open", "edit-family", "activate"], Cost = OpCost.Mutation)]
     private FamilyOpenData OpenFamilyCore(FamilyOpenRequest request, ProjectDocument activeDocument, SessionWrite scope) {
         var document = activeDocument.Value;
         var uiApp = RevitUiSession.CurrentUIApplication;
@@ -1020,22 +1033,36 @@ internal sealed class RevitDataRequestService {
         }
 
         var scratchDir = Path.Combine(ProductRuntimeLayout.Current.ScratchPath, "pe-family-editor");
-        _ = Directory.CreateDirectory(scratchDir);
-        var scratchPath = Path.Combine(scratchDir, family.Name + ".rfa");
+        var projectDir = Path.Combine(scratchDir, PeDocumentIdentity.KeyOf(document).Value.GetHashCode().ToString("x8"));
+        var fileName = family.Name + ".rfa";
+        if (uiApp.GetOpenDocuments().FirstOrDefault(open => open.PathName.StartsWith(projectDir, StringComparison.OrdinalIgnoreCase)
+                && open.PathName.EndsWith(Path.DirectorySeparatorChar + fileName, StringComparison.OrdinalIgnoreCase)) is { } scratch)
+            return BringFamilyForward(uiApp, scratch, family.Name);
 
-        if (uiApp.FindOpenDocumentByPath(scratchPath) == null) {
-            var familyDocument = document.EditFamily(family);
-            try {
-                if (File.Exists(scratchPath))
-                    File.Delete(scratchPath);
-                familyDocument.SaveAs(scratchPath);
-            } finally {
-                _ = familyDocument.Close(false);
-            }
+        var (familyDocument, wasOpen) = document.EditFamilyOrFindOpen(family);
+        if (wasOpen) return BringFamilyForward(uiApp, familyDocument, family.Name);
+        var scratchPath = Path.Combine(projectDir, Guid.NewGuid().ToString("N"), fileName);
+        string? older;
+        try {
+            _ = Directory.CreateDirectory(Path.GetDirectoryName(scratchPath)!);
+            older = Directory.EnumerateFiles(scratchDir, fileName, SearchOption.AllDirectories).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+            familyDocument.SaveAs(scratchPath);
+        } finally {
+            _ = familyDocument.Close(false);
         }
 
         var opened = this.OpenLocalRevitDocument(uiApp, scratchPath);
-        return new FamilyOpenData(family.Name, opened.Title, scratchPath);
+        return new FamilyOpenData(family.Name, opened.Title, scratchPath, $"Opened a new copy of '{family.Name}' from the project."
+            + (older is null ? "" : $" An earlier scratch file of a family with this name is kept at {older}; it may hold an older state or another project's family."));
+    }
+
+    private static FamilyOpenData BringFamilyForward(UIApplication uiApp, Autodesk.Revit.DB.Document open, string familyName) {
+        var why = "it has no file path, which Revit needs for that";
+        if (!open.Equals(uiApp.GetActiveDocument()) && open.PathName.Length > 0)
+            try { why = $"Revit shows '{uiApp.OpenAndActivateDocument(open.PathName).Document.Title}' instead"; } catch (Exception ex) { why = ex.Message; }
+        if (!open.Equals(uiApp.GetActiveDocument()))
+            throw BridgeOperationExceptions.Conflict($"'{familyName}' is already open in Revit as '{open.Title}', but it could not be brought forward: {why}. Its unsaved changes are untouched.");
+        return new FamilyOpenData(familyName, open.Title, open.PathName, $"'{familyName}' was already open. It is in front now, with its unsaved changes.");
     }
 
     private Autodesk.Revit.DB.Document OpenLocalRevitDocument(UIApplication uiApp, string path) {
@@ -1052,10 +1079,6 @@ internal sealed class RevitDataRequestService {
                 ]
             );
         }
-
-        var alreadyOpen = uiApp.FindOpenDocumentByPath(path);
-        if (alreadyOpen != null)
-            return alreadyOpen;
 
         try {
             var modelPath = ModelPathUtils.ConvertUserVisiblePathToModelPath(path);
@@ -1318,8 +1341,7 @@ internal sealed class RevitDataRequestService {
         var view = new FilteredElementCollector(document).OfClass(typeof(View3D)).Cast<View3D>()
             .FirstOrDefault(v => !v.IsTemplate && v.Name == name);
         var created = view is null;
-        using var transaction = new Transaction(document, $"Lens: {name}");
-        transaction.Start();
+        using var transaction = DocumentSandbox.BeginCommit(document, $"Lens: {name}", DocumentTx.RejectErrors);
         if (view is null) {
             var family = new FilteredElementCollector(document).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>()
                 .First(x => x.ViewFamily == ViewFamily.ThreeDimensional);
@@ -1339,7 +1361,9 @@ internal sealed class RevitDataRequestService {
             Max = new XYZ(boxes.Max(b => b.Max.X), boxes.Max(b => b.Max.Y), boxes.Max(b => b.Max.Z)) + margin,
         });
         view.IsSectionBoxActive = true;
-        if (transaction.Commit() != TransactionStatus.Committed)
+        var kept = transaction.TryComplete();
+        _ = OperationMonitor.Raised(kept);
+        if (!kept.Committed)
             throw BridgeOperationExceptions.Conflict("Revit did not keep the lens.",
                 [BridgeOperationExceptions.Issue("$", "LensRefused", $"The transaction for '{name}' was not committed.",
                     "Close any modal dialog or edit mode in Revit and retry.")]);

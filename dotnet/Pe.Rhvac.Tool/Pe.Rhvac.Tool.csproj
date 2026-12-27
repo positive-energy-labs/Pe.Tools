@@ -1,6 +1,8 @@
 <Project Sdk="Pe.Revit.Sdk">
   <PropertyGroup>
     <PeProjectKind>Tool</PeProjectKind>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
     <OutputType>Exe</OutputType>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>

@@ -128,7 +128,7 @@ export function pageCapabilityRows(descriptors: readonly PageDescriptor[]): Capa
         kind: "page",
         icon: page.icon,
         title: page.title,
-        description: "Page shared state.",
+        description: "A Page. pe_read answers its HTML source.",
         needs: "nothing",
         effect: "query",
         mutates: false,

@@ -45,7 +45,7 @@ shims behind the run are in `LEDGER.md`.
    blobs in one Revit transaction; rooms flip to "in .r10".
 8. **Optional RHVAC proof (no headless calc exists)**: header → "open in RHVAC".
    Verify: rooms present with correct areas/loads; systems named; Load Preview runs; save;
-   re-extract if paranoid (`extract-rhvac.ps1`) and confirm inputs round-trip.
+   re-extract if paranoid (`node ts/apps/host/scripts/extract-rhvac.ts --path <file.r10> --output <file.json>`) and confirm inputs round-trip.
 9. **Reload proof**: refresh the browser, re-target — adopted zones, materialized rooms,
    decisions, detector flags, room types, and .r10 links must all survive (they live on FRs/blobs
    and the `PE_M___RoomType` FR parameter). Accepted identity re-binds by geometry.

@@ -1,12 +1,16 @@
 import { implement } from "@pe/host-internal/product";
-import { product } from "@pe/rooms-contract/product";
+import { product, REPORT_CHANGES, ROOMS_CFM } from "@pe/rooms-contract/product";
 import { emits, files, http, local } from "./bodies.ts";
+import { houseRead, publishRoomsCfm, roomDecisions } from "./house.ts";
+import { loadsRead, publishReportChanges, reportChangesRead } from "./loads.ts";
 import { readings } from "./readings.ts";
 import { roomWrite, roomsSheet } from "./rooms.ts";
 import { takeoffWrite, takeoffSync, type Deps } from "./takeoffs.ts";
 export const host = implement<typeof product, Deps>(product, {
-  readings,
+  readings: { ...readings, house: houseRead, reportChanges: reportChangesRead, loads: loadsRead },
+  publishes: { [ROOMS_CFM]: publishRoomsCfm, [REPORT_CHANGES]: publishReportChanges },
   commands: {
+    ...roomDecisions,
     "rooms.partition": (deps) => roomWrite("rooms.partition", false, deps),
     "rooms.partition.preview": (deps) => roomWrite("rooms.partition", true, deps),
     "rooms.draw": (deps) => roomWrite("rooms.draw", false, deps),

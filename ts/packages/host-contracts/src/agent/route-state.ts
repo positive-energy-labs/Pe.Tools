@@ -2,6 +2,7 @@ import { routeStatePatchSchema, type RouteStatePatch } from "./draft.ts";
 import type { Author } from "./author.ts";
 import type { GraphJsonValue as JsonValue } from "./route-graph.ts";
 import { z } from "zod";
+import { editMetaSchema, type EditMeta } from "./edit-meta.ts";
 import { productPathNames } from "../contracts/product.ts";
 import { shellTimelineActorSchema, type ShellTimelineActor } from "./caller.ts";
 import { packageIdSchema, packageMemberPathSchema } from "./contribution.ts";
@@ -18,8 +19,6 @@ export interface RouteStateSpec<TSchema extends z.ZodType> {
   schema: TSchema;
   schemaVersion?: number;
   editable?: readonly import("./command.ts").WorkPath[];
-  validateEdit?: (next: unknown, prior: unknown, by: Author) => string | null;
-  reconcileEdit?: (next: unknown, patches: readonly RouteStatePatch[]) => unknown;
   authoredThrough?: string;
 }
 
@@ -173,6 +172,7 @@ export type WorkWriteAck = {
   by: Author | "unknown";
   author: string | null;
   actor: ShellTimelineActor | null;
+  surface?: EditMeta["surface"];
   press: string | null;
   label?: string;
   meta?: JsonValue;
@@ -188,6 +188,7 @@ export type WorkWriteAck = {
 export const workEditRecordSchema = z.object({
   kind: z.enum(["apply", "restore", "publish", "retire"]),
   actor: z.lazy(() => shellTimelineActorSchema),
+  surface: editMetaSchema.shape.surface.optional(),
   at: z.number().int(),
   changes: z.array(
     z.object({
@@ -216,12 +217,20 @@ export interface WorkEdit {
 
 export type { RouteWriteKind } from "./route-doc.ts";
 
+export const workProblemSchema = z.object({
+  path: z.array(z.union([z.string(), z.number()])).readonly(),
+  message: z.string(),
+  stored: z.unknown().optional(),
+});
+export type WorkProblem = z.output<typeof workProblemSchema>;
+
 export type RouteStateWriteResult =
   | {
       ok: true;
       revision: number;
       handle: import("./command.ts").WorkHandle;
       doc?: unknown;
+      problems: readonly WorkProblem[];
       result?: unknown;
       write: WorkWriteAck;
     }

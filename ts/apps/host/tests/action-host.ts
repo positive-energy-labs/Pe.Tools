@@ -1,4 +1,4 @@
-import { hostProcessIdentity } from "@pe/host-contracts/contracts";
+import { PE_MCP_PATH, hostProcessIdentity } from "@pe/host-contracts/contracts";
 import {
   type ServiceHostHandle,
   serviceCredentials,
@@ -26,6 +26,7 @@ import {
   RevitFleet,
   RevitTransport,
   RunRegistry,
+  type RhvacRunner,
   type RevitSessionRef,
   type WireRequest,
 } from "@pe/host-core";
@@ -131,6 +132,10 @@ export async function bootHost(options: {
   }) => void;
   readonly onRequest?: (req: IncomingMessage, res: ServerResponse) => boolean;
   readonly projectHome?: string | null;
+  readonly documentPath?: string;
+  readonly secondModel?: { readonly key: DocumentKey; readonly title: string };
+  readonly rhvacRunner?: Layer.Layer<RhvacRunner>;
+  readonly asksProjectHome?: true;
   readonly revitState?: (homes: {
     isolatedRoot: string;
     stateDir: string;
@@ -184,12 +189,28 @@ export async function bootHost(options: {
               source: DOC_KEY,
               fence,
               title: "Hospital.rvt",
-              path: "/models/Hospital.rvt",
+              path: options.documentPath ?? "/models/Hospital.rvt",
               isActive: true,
               isFamilyDocument: false,
               changeRevision,
-              projectHome: options.projectHome ?? null,
+              ...(options.asksProjectHome ? {} : { projectHome: options.projectHome ?? null }),
             },
+            ...(options.secondModel
+              ? [
+                  {
+                    openId: `${fence.openId}-second`,
+                    key: options.secondModel.key,
+                    source: options.secondModel.key,
+                    fence: { ...fence, openId: `${fence.openId}-second` },
+                    title: options.secondModel.title,
+                    path: `/models/${options.secondModel.title}`,
+                    isActive: false,
+                    isFamilyDocument: false,
+                    changeRevision: 1,
+                    projectHome: null,
+                  },
+                ]
+              : []),
           ],
     });
   await settle(Queue.offer(sseQueue, makeDocFrame()));
@@ -220,6 +241,7 @@ export async function bootHost(options: {
       cacheDb: { path: join(stateDir, "cache.db") },
       blobs: { rootDir: join(stateDir, "blobs") },
       revitTransportLayer: transportLayer,
+      ...(options.rhvacRunner && { rhvacRunner: options.rhvacRunner }),
       principalVerifier: {
         authenticateRequest: options.authenticateRequest,
         port: () => port,
@@ -280,7 +302,9 @@ export async function bootHost(options: {
   const documents = async () => (await settle(fleet.roster)).documents;
   const waitForOpening = async (changeRevision: number) =>
     expect
-      .poll(documents, { timeout: 5000 })
+      .poll(async () => (await documents()).filter(({ act }) => act.key === DOC_KEY), {
+        timeout: 5000,
+      })
       .toMatchObject([{ act: { key: DOC_KEY, fence: currentFence }, changeRevision }]);
   await waitForOpening(1);
 
@@ -288,6 +312,14 @@ export async function bootHost(options: {
     sseSeq++;
     await settle(Queue.offer(sseQueue, makeDocFrame(currentFence, revision, event)));
     await waitForOpening(revision);
+  };
+  const loseEvents = async (revision: number) => {
+    sseSeq += 2;
+    await settle(Queue.offer(sseQueue, makeDocFrame(currentFence, revision, "DocumentChanged")));
+    await expect
+      .poll(async () => (await settle(fleet.roster)).complete, { timeout: 5000 })
+      .toBe(false);
+    await updateDocument("snapshot", revision);
   };
   const reopenDocument = async (openId: string, keyEpoch: number, revision = 1) => {
     currentFence = { ...currentFence, openId, keyEpoch };
@@ -298,6 +330,11 @@ export async function bootHost(options: {
     sseSeq++;
     await settle(Queue.offer(sseQueue, makeDocFrame(currentFence, 1, "snapshot", true)));
     await expect.poll(documents, { timeout: 5000 }).toEqual([]);
+  };
+  const sendFrame = async (change: (frame: { documents: object[] }) => object) => {
+    sseSeq++;
+    const frame = JSON.parse(makeDocFrame(currentFence, 1, "snapshot"));
+    await settle(Queue.offer(sseQueue, JSON.stringify({ ...frame, ...change(frame) })));
   };
   const setSessions = async (sessions: ReadonlyArray<RevitSessionRef>) => {
     await settle(Queue.offer(rosterQueue, { sessions, complete: true }));
@@ -318,6 +355,7 @@ export async function bootHost(options: {
     fleet,
     inProc,
     readRuntime,
+    services: serviceContext,
     history: Context.get(serviceContext, CheckpointHistory),
     revitRead: Context.get(serviceContext, RevitRead),
     homeRead: Context.get(serviceContext, HomeRead),
@@ -327,8 +365,10 @@ export async function bootHost(options: {
     runs: Context.get(serviceContext, RunRegistry),
     authorityDb: Context.get(serviceContext, AuthorityDb),
     currentFence: () => currentFence,
+    loseEvents,
     reopenDocument,
     closeDocuments,
+    sendFrame,
     setSessions,
     close: async () => {
       await claimed.handle.release();
@@ -344,4 +384,66 @@ export async function bootHost(options: {
       closeSharedPeDb(dbPath);
     },
   };
+}
+
+export async function openMcpSession(
+  baseUrl: string,
+  headers: Record<string, string>,
+  clientName = "test-mcp-client",
+) {
+  const initRes = await rawHttp(`${baseUrl}${PE_MCP_PATH}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...headers,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: clientName, version: "1.0.0" },
+      },
+    }),
+  });
+  expect(initRes.status, initRes.text).toBe(200);
+  const sessionId = initRes.headers["mcp-session-id"];
+  expect(sessionId).toBeTruthy();
+
+  let nextId = 2;
+  const callTool = async (name: string, args: Record<string, unknown>) => {
+    const res = await rawHttp(`${baseUrl}${PE_MCP_PATH}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-session-id": sessionId!,
+        ...headers,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: nextId++,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    });
+    expect(res.status, res.text).toBe(200);
+    const rpc = JSON.parse(res.text) as {
+      result?: { isError?: boolean; content?: Array<{ text?: string }> };
+      error?: unknown;
+    };
+    const text = rpc.result?.content?.[0]?.text ?? "";
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      parsed = { raw: text };
+    }
+    return { isError: Boolean(rpc.result?.isError || parsed.isError), parsed, text };
+  };
+
+  return { sessionId: sessionId!, callTool };
 }

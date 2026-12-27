@@ -27,7 +27,12 @@ internal static class Program {
                 _ => throw new ArgumentException("Unknown command.")
             };
             AtomicWrite(outputPath, result); return 0;
-        } catch (Exception e) { Console.Error.WriteLine(new JObject { ["error"] = e.Message }.ToString(Formatting.None)); return 1; }
+        } catch (Exception e) {
+            var failure = new JObject { ["error"] = e.Message };
+            if (e is InvalidDataException) failure["code"] = "unreadable-report";
+            if (e is PlatformNotSupportedException) failure["code"] = "reader-unavailable";
+            Console.Error.WriteLine(failure.ToString(Formatting.None)); return 1;
+        }
     }
     internal static JObject Compare(JObject request) => Comparison.Compare(RequiredObject(request, "before"), RequiredObject(request, "after"), RequiredObject(request, "registry"));
     internal static JObject RequiredObject(JObject request, string field) => request[field] as JObject ?? throw new ArgumentException(field + " object required.");
@@ -35,7 +40,7 @@ internal static class Program {
     internal static JObject ReadObject(string path) => ParseObject(File.ReadAllText(path));
     internal static void AtomicWrite(string path, JToken value) {
         path = Path.GetFullPath(path); Directory.CreateDirectory(Path.GetDirectoryName(path)!); var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try { File.WriteAllText(temp, value.ToString(Formatting.None)); File.Move(temp, path, true); }
+        try { File.WriteAllText(temp, value.ToString(Formatting.None)); if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path); }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 }

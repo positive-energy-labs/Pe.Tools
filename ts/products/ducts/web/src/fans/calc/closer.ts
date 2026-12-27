@@ -1,7 +1,9 @@
 import type { CalcFitting } from "./model.ts";
 import type { FanCloser } from "@pe/ducts-contract/fans/fans-inputs";
+import { encounterKey } from "@pe/ducts-contract/finding-key.neutral";
 import type { Stated } from "@pe/ducts-contract/duct-inputs";
 import { ruleByKey, ruleWords } from "@pe/ducts-domain/loss-rules";
+import { MAX_RULED_JOIN_GAP_IN } from "@pe/ducts-domain/kernel/inferred-joins";
 import { tableMeaning } from "./fitting-groups.ts";
 import type { CalcBlocker } from "./tiers.ts";
 import { closerKind, healPair } from "./tiers.ts";
@@ -15,11 +17,11 @@ export type CloserAction =
   | { kind: "unitCfm"; unitId: number; value: number }
   | { kind: "price"; family: string; rule: string; table: string | null }
   | { kind: "table"; rule: string; table: string }
-  | { kind: "pathDrop"; key: string; value: number };
+  | { kind: "pathDrop"; key: string; value: number }
+  | { kind: "select"; ids: readonly number[] };
 
 export const DUCTS_FIXES: ReadonlySet<CloserAction["kind"]> = new Set([
   "encounter",
-  "rule",
   "cap",
   "price",
   "table",
@@ -35,6 +37,7 @@ export type CloserLink = { says: string; href: string };
 export type Closer = {
   blocker: CalcBlocker;
   link?: CloserLink | null;
+  says?: string;
   verb: string;
   refusal: string | null;
   input: CloserInput | null;
@@ -60,6 +63,7 @@ export type CloserContext = {
   terminalDrop: (Pick<Stated<number>, "value" | "source"> & { ref?: string | null }) | null;
   nameOf: (id: number) => string;
   wait: string | null;
+  settings: CloserLink;
   fix?: (blocker: CalcBlocker) => FanCloser | null;
   terminal?: (elementId: number) => boolean;
   fan?: { unitId: number; name: string } | null;
@@ -104,7 +108,7 @@ function priceChoices(
 }
 
 const candidateId = (blocker: CalcBlocker): number | null =>
-  blocker.closer.candidate?.toElementId ?? blocker.proposal?.to.elementId ?? null;
+  blocker.proposal?.to.elementId ?? blocker.closer.candidate?.toElementId ?? null;
 
 export function describeCloser(
   blocker: CalcBlocker,
@@ -113,12 +117,12 @@ export function describeCloser(
 ): Closer {
   const closer = describeBase(blocker, typed, context);
   const crossing = blocker.closer.crossing;
-  if (!crossing) return closer;
+  if (!crossing || crossing.distanceIn > MAX_RULED_JOIN_GAP_IN) return closer;
   const near = blocker.closer.candidate?.gapIn ?? blocker.proposal?.gapIn;
   return {
     ...closer,
     crossing: {
-      verb: `accept join → ${context.nameOf(crossing.toElementId)} (crosses ${crossing.classes[0]}→${crossing.classes[1]} air)`,
+      verb: `Treat as joined with ${context.nameOf(crossing.toElementId)} (crosses ${crossing.classes[0]}→${crossing.classes[1]} air)`,
       refusal: context.wait,
       action: { kind: "rule", pair: crossing.pair },
       distanceIn: crossing.distanceIn,
@@ -143,42 +147,41 @@ function describeBase(blocker: CalcBlocker, typed: number | null, context: Close
   if (fix?.kind === "encounter")
     return live("rule encounter", {
       kind: "encounter",
-      key: `encounter:${fix.encounter.elementId}:${fix.encounter.connector}`,
+      key: encounterKey(fix.encounter),
     });
   const cell = fix?.kind === "cell" ? fix : null;
   const terminal = cell
     ? cell.target.segment === "terminalDrops" || cell.target.segment === "flows"
     : (context.terminal?.(blocker.elementId) ?? false);
   const pair = healPair(blocker);
+  const says = `${blocker.detail}. ${blocker.closer.note}`;
   const to = candidateId(blocker);
   const toName = to == null ? null : context.nameOf(to);
 
   switch (blocker.kind) {
-    case "open-end": {
-      const cap: CloserAction | null =
-        blocker.connector == null
-          ? null
-          : { kind: "cap", end: { elementId: blocker.elementId, connector: blocker.connector } };
-      if (pair && toName)
-        return {
-          ...live(`heal → ${toName}`, { kind: "rule", pair }),
-          secondary: cap && { verb: "rule capped", refusal: context.wait, action: cap },
-        };
-      return cap
-        ? live("rule capped", cap)
-        : refuse("rule in Revit", "No heal candidate and no connector; rule the open end in Revit");
-    }
+    case "open-end":
     case "inferred-join": {
       const cap: CloserAction | null =
         blocker.connector == null
           ? null
           : { kind: "cap", end: { elementId: blocker.elementId, connector: blocker.connector } };
       const secondary = cap && { verb: "rule capped", refusal: context.wait, action: cap };
-      return pair && toName
-        ? { ...live(`accept join → ${toName}`, { kind: "rule", pair }), secondary }
-        : cap
-          ? live("rule capped", cap)
-          : refuse("accept join", "No candidate pair to rule");
+      const gap = blocker.proposal?.gapIn ?? blocker.closer.candidate?.gapIn;
+      const near = `${gap?.toFixed(1)} in gap to ${toName}`;
+      if (pair && to != null && blocker.proposal && gap! <= MAX_RULED_JOIN_GAP_IN)
+        return {
+          ...live("Treat as joined", { kind: "rule", pair }),
+          secondary,
+          says: `for this calculation only, nothing changes in Revit · ${near}, ${blocker.proposal.fittingChange ? "offset or resized" : "in line"}`,
+        };
+      if (pair && to != null)
+        return {
+          ...live("Select in Revit", { kind: "select", ids: [blocker.elementId, to] }),
+          says: `${near}${gap! > MAX_RULED_JOIN_GAP_IN ? " is too far to treat as joined" : ""}; draw it in Revit`,
+        };
+      return cap
+        ? live("rule capped", cap)
+        : refuse("rule in Revit", "No candidate and no connector; rule the end in Revit");
     }
     case "not-priced":
     case "implausible-loss": {
@@ -186,13 +189,18 @@ function describeBase(blocker: CalcBlocker, typed: number | null, context: Close
       if (!row) return refuse(`rule ${blocker.kind}`, blocker.closer.note || "Read inputs detail");
       const choices = priceChoices(row, context.tableTitles);
       const input: CloserInput = { unit: "in-wg", placeholder: null };
-      const toward = row.proposed?.toward;
+      const { toward = null, towardConnector } = row.proposed ?? {};
+      const port = towardConnector == null ? "" : ` port ${towardConnector}`;
+      const refused =
+        blocker.kind === "implausible-loss" && row.table
+          ? `Priced with ${row.table}, but the result was refused as implausible; ${choices.length ? "choose another table or " : ""}type ${row.proposed ? "this path's" : "its"} drop in in-wg`
+          : null;
       const typedVerb =
         typed == null
           ? null
           : row.proposed
             ? {
-                verb: `set path drop ${typed} in-wg${toward == null ? " (straight)" : ` → ${context.nameOf(toward)}`}`,
+                verb: `set path drop ${typed} in-wg${toward == null ? " (straight)" : ` → ${context.nameOf(toward)}${port}`}`,
                 refusal: context.wait,
                 action: { kind: "pathDrop" as const, key: row.key, value: typed },
               }
@@ -215,15 +223,17 @@ function describeBase(blocker: CalcBlocker, typed: number | null, context: Close
           action: null,
           secondary: typedVerb,
           choices,
+          ...(refused && { says: refused }),
         };
       return typedVerb
         ? { ...live(typedVerb.verb, typedVerb.action, input) }
         : {
             ...refuse(
               row.proposed ? "set path drop" : "set drop",
-              row.proposed
-                ? "No table prices this path; type its drop in in-wg"
-                : "No table fits this fitting; type its drop in in-wg",
+              refused ??
+                (row.proposed
+                  ? "No table prices this path; type its drop in in-wg"
+                  : "No table fits this fitting; type its drop in in-wg"),
             ),
             input,
           };
@@ -251,35 +261,31 @@ function describeBase(blocker: CalcBlocker, typed: number | null, context: Close
             input,
           );
     }
+    case "write-target":
+      return { ...base, verb: context.settings.says, refusal: null, link: context.settings, says };
     case "no-flow": {
+      const secondary = {
+        verb: context.settings.says,
+        refusal: null,
+        action: null,
+        link: context.settings,
+      };
       const input: CloserInput = { unit: "cfm", placeholder: null };
-      const receiving = context.receiving?.(blocker);
-      if (receiving)
-        return typed != null
-          ? live(
-              `set ${receiving.name} design flow ${typed} cfm`,
-              { kind: "unitCfm", unitId: receiving.unitId, value: typed },
-              input,
-            )
-          : { ...refuse(`set ${receiving.name} design flow`, "Type the unit's design cfm"), input };
-      if (context.fan && cell?.target.segment === "equipmentFlows")
-        return typed != null
-          ? live(
-              `set ${context.fan.name} design flow ${typed} cfm`,
-              { kind: "unitCfm", unitId: context.fan.unitId, value: typed },
-              input,
-            )
-          : {
-              ...refuse(`set ${context.fan.name} design flow`, "Type the unit's design cfm"),
-              input,
-            };
-      return typed != null
-        ? live(
-            `set flow ${typed} cfm`,
-            { kind: "cfm", elementId: blocker.elementId, value: typed },
-            input,
-          )
-        : { ...refuse("set flow", "Type the cfm"), input };
+      const own =
+        context.receiving?.(blocker) ??
+        (cell?.target.segment === "equipmentFlows" ? context.fan : null);
+      const verb = own ? `set ${own.name} design flow` : "set flow";
+      if (typed == null)
+        return {
+          ...refuse(verb, own ? "Type the unit's design cfm" : "Type the cfm"),
+          input,
+          secondary,
+          says,
+        };
+      const action: CloserAction = own
+        ? { kind: "unitCfm", unitId: own.unitId, value: typed }
+        : { kind: "cfm", elementId: blocker.elementId, value: typed };
+      return { ...live(`${verb} ${typed} cfm`, action, input), secondary, says };
     }
     default:
       if (pair && toName) return live(`accept ruling → ${toName}`, { kind: "rule", pair });

@@ -10,7 +10,12 @@ export * from "./contribution.ts";
 export * from "./discovery-machine.ts";
 export * from "../build-receipt.ts";
 export * from "./design-alternatives.ts";
+export * from "./cell-edit.ts";
+export * from "./cell-kind.ts";
+export * from "./decision.ts";
+export * from "./decision-key.ts";
 export * from "./draft.ts";
+export * from "./edit-meta.ts";
 export * from "./families.ts";
 export * from "./family-actions.ts";
 export * from "./feed.ts";
@@ -24,6 +29,7 @@ export * from "./page-keys.ts";
 export * from "./parameter-links.ts";
 export * from "./plugin.ts";
 export * from "./reading.ts";
+export * from "./reading-handle.ts";
 export * from "./receipts.ts";
 export * from "./route-address.ts";
 export * from "./route-directory.ts";
@@ -42,6 +48,7 @@ export * from "./schedule-grid-data.ts";
 export * from "./sdk-session.ts";
 export * from "./semantic-actions.ts";
 export * from "./settings.ts";
+export * from "./documents.ts";
 export * from "./target.ts";
 export * from "./thread-work.ts";
 export * from "./turn-element-names.ts";
@@ -96,7 +103,15 @@ export { native } from "./catalog-work.ts";
 
 export { type Routes } from "./command-catalog.ts";
 
-export { CALLER_META, ONE_WRITE, deletableRung, oneWrite } from "./draft.ts";
+export {
+  CALLER_META,
+  HOST_STAMPS,
+  ONE_WRITE,
+  deletableRung,
+  oneWrite,
+  unreviewed,
+  type Change,
+} from "./draft.ts";
 export { type Safety } from "./handle.ts";
 export { updateEvidence } from "./machine.ts";
 export { inventoryKnown, type MentionMachine } from "./mention.ts";

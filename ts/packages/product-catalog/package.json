@@ -20,8 +20,10 @@
   "dependencies": {
     "@pe/ducts-contract": "workspace:*",
     "@pe/host-contracts": "workspace:*",
+    "@pe/loads-contract": "workspace:*",
     "@pe/rooms-contract": "workspace:*",
     "@pe/runtime": "workspace:*",
+    "@pe/sizing-contract": "workspace:*",
     "effect": "catalog:",
     "zod": "catalog:"
   },
@@ -31,7 +33,9 @@
   "pe": {
     "generatedProductDependencies": [
       "@pe/ducts-contract",
-      "@pe/rooms-contract"
+      "@pe/loads-contract",
+      "@pe/rooms-contract",
+      "@pe/sizing-contract"
     ]
   }
 }

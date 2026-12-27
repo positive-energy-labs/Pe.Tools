@@ -59,12 +59,9 @@ public enum DuctIssueKind {
 }
 
 [Description(
-    "Optional: which parameters carry the designer-stated values (absent reads the defaults), and LabelParameter, the\n" +
-    "instance parameter whose string value names equipment for people (absent reads the firm tag, PE_G___TagInstance:\n" +
-    "PE's alternative to the built-in Mark, never the Mark itself).\n            ")]
+    "Optional: which parameters carry the designer-stated values and the equipment label (absent reads the defaults).")]
 public sealed record DuctSnapshotRequest(
     DuctParameterSlotOverrides? Slots = null,
-    string? LabelParameter = "PE_G___TagInstance",
     DuctSnapshotSelector? Selector = null);
 
 [JsonConverter(typeof(StringEnumConverter))]
@@ -141,6 +138,22 @@ public sealed record DuctParameterMember(long ElementId, string UniqueId);
 [Description("Document-wide membership, including off-walk instances. Basis is the snapshot Document.ReadAt in round-trip format.")]
 public sealed record DuctFanParameterCohort(string Parameter, DuctParameterOwner Owner, IReadOnlyList<DuctParameterMember> Members, string Basis, bool Complete);
 
+[Description(
+    "Whether Pe can write a fan's required static pressure to the parameter Slots.RequiredEsp names. Present: it can.\n" +
+    "Missing: neither the instance nor its type has the parameter. WrongKind: it is not an HVAC pressure. ReadOnly: a\n" +
+    "formula or Revit drives it. SharedType: it is writable but on a type that holds more than one unit, so a write must\n" +
+    "give every unit the same value. Unset: no parameter is named, so Pe leaves the pressure out of a write.\n            ")]
+[JsonConverter(typeof(StringEnumConverter))]
+public enum DuctWriteTargetState {
+    [EnumMember(Value = "present")] Present,
+    [EnumMember(Value = "missing")] Missing,
+    [EnumMember(Value = "wrong-kind")] WrongKind,
+    [EnumMember(Value = "read-only")] ReadOnly,
+    [EnumMember(Value = "shared-type")] SharedType,
+    [EnumMember(Value = "unset")] Unset
+}
+public sealed record DuctWriteTarget(long ElementId, DuctWriteTargetState State);
+
 [Description("One open end the walk stopped at and what the candidate box around it held (CandidateCount first, cheap; CandidateIds only under the cap).")]
 public sealed record DuctOpenEnd(long ElementId, int Connector, double[] Point, int CandidateCount, IReadOnlyList<long> CandidateIds);
 
@@ -148,7 +161,8 @@ public sealed record DuctOpenEnd(long ElementId, int Connector, double[] Point, 
     "Parameter names the census reads, instance first and then type. RequiredEsp (in-wg) and FanFlow (CFM) on HVAC\n" +
     "equipment, ComponentDrop (in-wg) on accessories, TerminalDrop (in-wg) and TerminalFlow (CFM) on terminals,\n" +
     "FittingCoefficient (a number) on fittings: the family's own loss coefficient, which the Pe loss server reads\n" +
-    "live (the configurable door, kaitpw 2026-10-08).\n            ")]
+    "live (the configurable door, kaitpw 2026-10-08). Label is the instance parameter whose value names an element for\n" +
+    "people. Equipment without one is named by Mark.\n            ")]
 public sealed record DuctParameterSlotOverrides(
     string? RequiredEsp = null,
     string? RatedEsp = null,
@@ -156,10 +170,12 @@ public sealed record DuctParameterSlotOverrides(
     string? ComponentDrop = null,
     string? TerminalDrop = null,
     string? FittingCoefficient = null,
-    string? TerminalFlow = null) {
+    string? TerminalFlow = null,
+    string? Label = null) {
     private static readonly DuctParameterSlots Defaults = new(
         "PE_M_Fan_ExternalStaticPressure", null, "PE_M_Fan_AirFlowDesign", "Pressure Drop",
-        "PE_M_Grd_ExternalStaticPressure", DuctParameterSlots.DefaultFittingCoefficient, "PE_M_Grd_AirFlow");
+        "PE_M_Grd_ExternalStaticPressure", DuctParameterSlots.DefaultFittingCoefficient, "PE_M_Grd_AirFlow",
+        "PE_G___TagInstance");
 
     public DuctParameterSlots Resolve() {
         var required = this.RequiredEsp ?? Defaults.RequiredEsp;
@@ -173,11 +189,12 @@ public sealed record DuctParameterSlotOverrides(
         Name(this.ComponentDrop, Defaults.ComponentDrop),
         Name(this.TerminalDrop, Defaults.TerminalDrop),
         Name(this.FittingCoefficient, Defaults.FittingCoefficient),
-        Name(this.TerminalFlow, Defaults.TerminalFlow));
+        Name(this.TerminalFlow, Defaults.TerminalFlow),
+        Name(this.Label, Defaults.Label));
     }
 
     private static string Name(string? authored, string fallback) =>
-        !string.IsNullOrWhiteSpace(authored) ? authored : fallback;
+        !string.IsNullOrWhiteSpace(authored) ? authored!.Trim() : fallback;
 }
 
 [Description("Complete parameter names after request override and C# default resolution.")]
@@ -188,7 +205,8 @@ public sealed record DuctParameterSlots(
     string ComponentDrop,
     string TerminalDrop,
     string FittingCoefficient,
-    string TerminalFlow) {
+    string TerminalFlow,
+    string Label) {
     public const string DefaultFittingCoefficient = "Pe_C";
 }
 
@@ -220,7 +238,8 @@ public sealed record DuctSnapshotData(
     DuctReach? Reach = null,
     IReadOnlyList<DuctFanParameterCohort>? ParameterCohorts = null,
     OwnerBlobReplacement? StoreReplacement = null,
-    DuctEvidence? Evidence = null) {
+    DuctEvidence? Evidence = null,
+    IReadOnlyList<DuctWriteTarget>? RequiredEspTargets = null) {
     public DuctFanVocabulary Vocabulary => DuctFanVocabulary.All;
 }
 

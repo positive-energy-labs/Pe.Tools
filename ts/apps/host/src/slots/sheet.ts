@@ -37,7 +37,7 @@ import {
 import type { RouteWorkspace } from "@pe/runtime";
 import { projectReader } from "../fleet-helpers.ts";
 
-function schemaOfData(domain: z.output<typeof domainDataSchema>): z.ZodType {
+export function schemaOfData(domain: z.output<typeof domainDataSchema>): z.ZodType {
   if ("shape" in domain) return z.fromJSONSchema(domain.shape);
   if (domain.kind === "object")
     return z.strictObject(

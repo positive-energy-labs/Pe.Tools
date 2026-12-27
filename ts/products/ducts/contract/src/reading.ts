@@ -34,11 +34,6 @@ const snapshotInput = z.strictObject({
     .nullish()
     .transform((value) => (value && Object.keys(value).length ? value : undefined))
     .optional(),
-  labelParameter: z
-    .string()
-    .nullish()
-    .transform((value) => value ?? undefined)
-    .optional(),
   selector: ductsSnapshotSelectorSchema,
 });
 export const snapshotReading = contract("ducts.snapshot", {

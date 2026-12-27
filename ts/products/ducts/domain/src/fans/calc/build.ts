@@ -69,11 +69,13 @@ import {
   type DuctsInputs,
   type Resolved,
 } from "@pe/ducts-contract/duct-inputs";
+import { subjectKey } from "@pe/ducts-contract/finding-key.neutral";
 import { resolveValue } from "@pe/host-contracts/agent/work-value";
 import { hashCanonical, type Capture } from "../../capture.ts";
 import { elementSubject } from "../../work-subject.ts";
 import { peerTarget } from "../../kernel/inferred-joins.ts";
 import { coverageOf } from "../../calc/coverage.ts";
+import { writeTarget } from "./write-target.ts";
 import { observed, PROPOSED_KEY, sourced, terminalCfmOf } from "../../calc/inputs.ts";
 import type {
   CoverageGap,
@@ -190,7 +192,7 @@ class Pricer {
     );
     return [...this.fittings.values()].filter((f) => keys.has(f.key));
   }
-  private healPaths = new Map<string, Map<number, string>>();
+  private healPaths = new Map<string, Map<string, string>>();
   private cause: string | undefined;
   readonly choices: Choices;
   readonly input: PricingInput;
@@ -970,7 +972,7 @@ class Pricer {
     this.legs[extension.id] = extension;
     this.priced.set(extension.id, { p, blockerIds: ids });
     const legs = [extension];
-    const paths = new Map<number, string>();
+    const paths = new Map<string, string>();
     if (proposal.fittingChange) {
       const directions = this.healDirections(w, flows, h);
       for (const d of directions) {
@@ -995,7 +997,7 @@ class Pricer {
         flows.leg.has(legKey(landing, c.index))
           ? [
               {
-                toward: peerTarget(c)?.elementId ?? el.id,
+                toward: this.wayOut(el, c.index),
                 cfm: crossing(w, flows, landing, c.index),
               },
             ]
@@ -1009,41 +1011,48 @@ class Pricer {
         .map((o) => (o === "" ? undefined : Number(o)));
       const each = outs.map((o) => crossing(w, flows, k, o));
       return {
-        toward: w.states[k]!.el.id,
+        toward: String(w.states[k]!.el.id),
         cfm: each.some((v) => v == null) ? null : each.reduce<number>((a, v) => a + v!, 0),
       };
     });
   }
 
-  private towardOf(w: Walk, h: Walk["heals"][number], chain: number[], e: End): number | null {
+  private wayOut(el: Node | Segment, out: number | undefined): string {
+    const port = el.connectors.find((c) => c.index === out);
+    const next = port && peerTarget(port)?.elementId;
+    return next != null && this.g.byId.has(next) ? String(next) : `${el.id}:${out}`;
+  }
+
+  private towardOf(w: Walk, h: Walk["heals"][number], chain: number[], e: End): string | null {
     const at = chain.findIndex(
       (s) => w.states[s]!.parent === h.state && w.states[s]!.via === h.out,
     );
     if (at < 0) return null;
     const kid = w.states[chain[at]!]!;
-    if (h.proposal.kind !== "tap") return kid.el.id;
+    if (h.proposal.kind !== "tap") return String(kid.el.id);
     const out = at + 1 < chain.length ? w.states[chain[at + 1]!]!.via : e.out;
-    const outPort = kid.el.connectors.find((c) => c.index === out);
-    return (outPort && peerTarget(outPort)?.elementId) ?? kid.el.id;
+    return this.wayOut(kid.el, out);
   }
 
   private proposedBranch(
     side: Side,
     h: Walk["heals"][number],
     source: Node | Segment,
-    d: { toward: number; cfm: number | null },
-    directions: readonly { toward: number; cfm: number | null }[],
+    d: { toward: string; cfm: number | null },
+    directions: readonly { toward: string; cfm: number | null }[],
     flowSource: string,
   ): Leg {
     const { proposal } = h;
     const pairText = proposal.pair.join(" to ");
     const straight = proposal.kind === "transition";
-    const key = PROPOSED_KEY(proposal.pair, straight ? "straight" : d.toward);
+    const key = PROPOSED_KEY(this.g.byId, proposal.pair, straight ? "straight" : d.toward);
+    const [toward, towardConnector] = d.toward.split(":").map(Number);
     const proposed: ProposedPath = {
       pair: proposal.pair,
       kind: proposal.kind,
       path: straight ? "straight" : "branch",
-      toward: straight ? null : d.toward,
+      toward: straight ? null : toward!,
+      ...(towardConnector == null ? {} : { towardConnector }),
     };
     const leg: Leg = {
       id: `heal:${proposal.pair.join("|")}:fitting>${d.toward}`,
@@ -1261,7 +1270,7 @@ class Pricer {
       const into = `${kid.el.id}:${kid.in}`;
       const site = sites.find((x) => x.ends.includes(from) && x.ends.includes(into));
       if (!site) continue;
-      const key = PROPOSED_KEY(site.pair, "straight");
+      const key = PROPOSED_KEY(this.g.byId, site.pair, "straight");
       const id = `tee:${site.pair.join("|")}:straight`;
       const cfm = flows.leg.get(legKey(chain[k - 1]!, kid.via))?.cfm ?? null;
       const typed = this.input.inputs.fittingDrops[key];
@@ -1539,6 +1548,7 @@ function buildCalcPass(
   if (b) markSiblings(swap ? a : b, "return");
   const flowOpts: FlowOptions = {
     terminalFlowNote: input.terminalFlowNote,
+    slots: input.snapshot.slots,
     name: g.name,
     terminalCfm,
     unitCfm: (unitId) => {
@@ -1792,7 +1802,7 @@ function buildCalcPass(
         (g.byId.has(host.unitId) && input.roster.some((p) => fanKey(p) === fanKey(host))
           ? buildHost(host)
           : "absent"));
-  const met = encountersOf(input.fan, paths, pricer.legs, input.encounterRulings);
+  const met = encountersOf(input.fan, paths, pricer.legs, g.byId, input.encounterRulings);
   for (const m of met) {
     if (m.encounter.tiedHosts && m.encounter.tiedHosts.length > 1) {
       notes.push(
@@ -1831,8 +1841,8 @@ function buildCalcPass(
       elementId: u.elementId,
       ref:
         u.reason === "excluded" && u.target
-          ? `${u.elementId}:${u.connector} (excluded peer ${u.target.elementId}:${u.target.connector})`
-          : `${u.elementId}:${u.connector} (${u.reason})`,
+          ? `connector ${u.connector}, excluded peer #${u.target.elementId}:${u.target.connector}`
+          : `connector ${u.connector}, ${u.reason} peer`,
     });
   }
   const deadheads = new Map<string, string>();
@@ -1872,8 +1882,8 @@ function buildCalcPass(
       });
   }
   if (directionMismatch)
-    pricer.blockers.set(`direction-mismatch:${unit.id}`, {
-      id: `direction-mismatch:${unit.id}`,
+    pricer.blockers.set(subjectKey("direction-mismatch", unit), {
+      id: subjectKey("direction-mismatch", unit),
       kind: "direction-mismatch",
       elementId: unit.id,
       effectInWg: null,
@@ -1883,6 +1893,8 @@ function buildCalcPass(
         note: "correct the family's connector direction, or have the mismatch ruled",
       },
     });
+  const target = writeTarget(input.snapshot, unit);
+  const targetId = target && pricer.block(target.blocker);
   const cited = new Set(paths.flatMap((p) => p.blockerIds));
   const backflow = new Set(
     met.filter((m) => m.policy.backflow).map((m) => backflowId(m.encounter)),
@@ -1895,7 +1907,7 @@ function buildCalcPass(
     paths,
     legs: pricer.legs,
     blockingIds: blockers
-      .filter((b) => !backflow.has(b.id) || deadheads.has(b.id))
+      .filter((b) => b.id !== targetId && (!backflow.has(b.id) || deadheads.has(b.id)))
       .map((b) => b.id),
     coverage: coverageOf(input.snapshot, walked),
     gaps,
@@ -1903,7 +1915,7 @@ function buildCalcPass(
     allowanceInWg: allowance,
   });
   const required = claim.kind === "complete" ? claim.requiredEspInWg : null;
-  const blocking = new Set(claim.blockingIds);
+  const blocking = new Set([...claim.blockingIds, ...(target?.stops ? [targetId!] : [])]);
   const unitId = String(unit.id);
   return {
     engineVersion: CALC_ENGINE_VERSION,
@@ -2060,21 +2072,23 @@ export function buildChain(input: BuildChainInput): Chain {
   else {
     const flows = flowsOf(
       w,
-      { terminalCfm: () => null, only: { end: at, cfm: input.flowCfm ?? null, source: "typed" } },
+      {
+        slots: input.snapshot.slots,
+        terminalCfm: () => null,
+        only: { end: at, cfm: input.flowCfm ?? null, source: "typed" },
+      },
       pricer.block,
     );
     path = pricer.paths(w, flows, input.direction, [w.ends[at]!])[0]!;
   }
   let searchOmissionId: string | null = null;
   if (w.searchBoundExceeded) {
-    searchOmissionId = `search-bound:${input.start.elementId}${input.start.connector == null ? "" : `:${input.start.connector}`}`;
-    const startEl = g.byId.get(input.start.elementId);
-    const subject = startEl ? elementSubject(startEl) : undefined;
+    searchOmissionId = subjectKey("search-bound", start, input.start.connector);
     pricer.blockers.set(searchOmissionId, {
       id: searchOmissionId,
       kind: "open-end",
       elementId: input.start.elementId,
-      ...(subject ? { subject } : {}),
+      subject: elementSubject(start),
       ...(input.start.connector == null ? {} : { connector: input.start.connector }),
       effectInWg: null,
       detail: w.searchBoundExceeded.detail,

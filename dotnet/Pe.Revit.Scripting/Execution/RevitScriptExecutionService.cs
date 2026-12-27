@@ -9,6 +9,7 @@ using Pe.Revit.Scripting.References;
 using Pe.Revit.Scripting.Storage;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.Product;
+using Pe.Shared.RevitData.Rehearsal;
 using Pe.Shared.Scripting.Analysis;
 using Pe.Shared.Scripting.Diagnostics;
 using Pe.Shared.Scripting.Execution;
@@ -91,8 +92,9 @@ public sealed class RevitScriptExecutionService(
             framework = RevitRuntimeTargetFramework.Resolve(version);
             RequireTargetLifetime(ui, document);
             ScriptInputBounds.Require(request.Input);
-            if (request.Rollback && document is not { IsReadOnly: false, IsModifiable: false })
-                throw new ArgumentException("A rollback preview requires a writable document without an open transaction.");
+            if (request.Rollback && RehearsalPolicy.ScriptPreviewRefusal(document is { IsWorkshared: true, IsDetached: false },
+                    document?.IsReadOnly ?? true, document?.IsModifiable ?? false) is { } refusal)
+                throw new ArgumentException(refusal);
 
             var inline = !string.IsNullOrWhiteSpace(request.ScriptContent);
             if (inline && (!string.IsNullOrWhiteSpace(request.SourcePath) || request.SourceBundle != null || request.PodDirectory != null))
@@ -178,10 +180,10 @@ public sealed class RevitScriptExecutionService(
             diagnostics.Insert(0, ScriptDiagnosticFactory.Error("cancel", $"{message} {output.Changes?.Summary}", typeName));
             return Finish(cancellation.IsTimeout ? ScriptExecutionStatus.TimedOut : ScriptExecutionStatus.Cancelled);
         } catch (Exception ex) {
-            if (ex is ArgumentException { ParamName: PodManifestValidator.DiagnosticStage }) stage = PodManifestValidator.DiagnosticStage;
+            if (ex is ArgumentException { ParamName: PodManifest.DiagnosticStage }) stage = PodManifest.DiagnosticStage;
             diagnostics.Insert(0, ScriptDiagnosticFactory.Error(stage, stage is "runtime" or "instantiate" ? ex.ToString() : ex.Message, typeName));
             return Finish(stage switch {
-                "normalize" or PodManifestValidator.DiagnosticStage => ScriptExecutionStatus.Rejected,
+                "normalize" or PodManifest.DiagnosticStage => ScriptExecutionStatus.Rejected,
                 "resolve" => ScriptExecutionStatus.ReferenceResolutionFailed,
                 "compile" => ScriptExecutionStatus.CompilationFailed,
                 _ => ScriptExecutionStatus.RuntimeFailed
@@ -209,7 +211,7 @@ public sealed class RevitScriptExecutionService(
         }
         bool Work() => request.Rollback ? window.Preview(Run) : Run();
 
-        context.ObserveFailures = accessor => report.Observe(accessor, true);
+        context.ObserveFailure = (accessor, failure) => report.Observe(accessor, true, failure);
         application.FailuresProcessing += report.OnFailures;
         var finished = false;
         try {

@@ -1,7 +1,7 @@
 import type { FinalUpdateOutcome, Machine, Reading } from "@pe/host-contracts/agent";
 import { useBusy } from "@pe/ui/pane";
 import { Button, OutcomeLine, Switch } from "@pe/ui/write";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { refreshResource } from "#/host/environment-state";
 import {
   recheckUpdate,
@@ -14,20 +14,48 @@ import { updateStatus } from "./update-state";
 import { useUpdateConsent } from "./use-machine";
 
 const mb = (bytes: number) => `${Math.round(bytes / 1_048_576)} MB`;
+function useRefreshMachine(reading: Reading<Machine>) {
+  const settle = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (reading.state !== "loading") {
+      settle.current?.();
+      settle.current = null;
+    }
+  }, [reading]);
+  useEffect(
+    () => () => {
+      settle.current?.();
+      settle.current = null;
+    },
+    [],
+  );
+  return () => {
+    const done = new Promise<void>((resolve) => {
+      settle.current?.();
+      settle.current = resolve;
+    });
+    refreshResource({ kind: "machine" });
+    return done;
+  };
+}
+
 function useUpdateOp() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useBusy(busy, "saving…");
-  const wrap = async (work: () => Promise<void>, after?: () => void) => {
+  const wrap = async (work: () => Promise<void>, after?: () => unknown) => {
     setBusy(true);
     try {
       await work();
     } finally {
-      after?.();
-      setBusy(false);
+      try {
+        await after?.();
+      } finally {
+        setBusy(false);
+      }
     }
   };
-  const run = (work: () => Promise<void>, after?: () => void) => {
+  const run = (work: () => Promise<void>, after?: () => unknown) => {
     if (busy) return;
     setError(null);
     void wrap(work, after).catch((err) =>
@@ -40,6 +68,7 @@ function useUpdateOp() {
 export function AutomaticUpdates({ reading }: { reading: Reading<Machine> }) {
   const machine = machineOf(reading);
   const op = useUpdateOp();
+  const refreshMachine = useRefreshMachine(reading);
   if (!machine) return null;
   const { pausedVersion } = machine.update;
   const off = disconnected(reading) ? "Tools is disconnected." : null;
@@ -50,12 +79,7 @@ export function AutomaticUpdates({ reading }: { reading: Reading<Machine> }) {
         label="Update automatically"
         says="Installs a new version once no Revit has been open for two minutes and Pea is idle"
         checked={machine.update.automatic}
-        act={(enabled) =>
-          op.wrap(
-            () => setAutomaticUpdates(enabled),
-            () => refreshResource({ kind: "machine" }),
-          )
-        }
+        act={(enabled) => op.wrap(() => setAutomaticUpdates(enabled), refreshMachine)}
         refusal={off}
       />
       {machine.update.automatic && pausedVersion ? (
@@ -113,6 +137,7 @@ export function UpdateGroup({
   const consent = useUpdateConsent(reading);
   const check = useUpdateOp();
   const abandon = useUpdateOp();
+  const refreshMachine = useRefreshMachine(reading);
   if (!machine) return null;
   const { lifecycle, applyRefusal } = machine.update;
   const status = updateStatus(machine, check.busy || checking);
@@ -123,7 +148,7 @@ export function UpdateGroup({
         hint="Check for updates and whether the installer can run."
         refusal={gap ? "Tools is disconnected." : null}
         busy={check.busy}
-        onPress={() => check.run(recheckUpdate, () => refreshResource({ kind: "machine" }))}
+        onPress={() => check.run(recheckUpdate, refreshMachine)}
       />
       {check.error ? <OutcomeLine kind="error" text="The update check failed." /> : null}
     </>

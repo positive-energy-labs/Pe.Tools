@@ -17,6 +17,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
+import { webClient } from "../../../scripts/web-paths.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { makePeAppLayer } from "../src/app.ts";
 import { resolveHostVersion } from "../src/host-lifecycle.ts";
@@ -30,8 +31,6 @@ import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { createUpdateReader, type UpdateRunner } from "../src/update-reader.ts";
 import { updateAdmissionKind } from "../src/update-record.ts";
 import { settle } from "./effect-test.ts";
-
-const webRoot = process.env.PE_UPDATE_WEB_ROOT ?? "";
 
 import { automaticOffKind } from "../src/update-route.ts";
 import { env, makePlan, writeProgress } from "./update-fixture.ts";
@@ -85,7 +84,7 @@ async function startHostServer(options: {
       capabilities: { ...toDesktopCapabilities(hostOwnership), revit: false },
       lifecycle: { handle },
       updateReader: reader,
-      webRoot,
+      webRoot: webClient,
     },
     actualPort,
   );
@@ -140,158 +139,159 @@ async function startHostServer(options: {
   };
 }
 
-test.skipIf(!webRoot || !existsSync(join(webRoot, "index.html")))(
-  "Settings blocks unsafe updates, saves consent, and follows a restart outside Settings",
-  async () => {
-    const isolatedDir = mkdtempSync(join(tmpdir(), "pe-update-browser-"));
-    let blockedByRevit = true;
-    let planId = randomUUID();
-    const applyGate = Promise.withResolvers<void>();
-    let admittedRequestId: string | null = null;
-    let admittedPlanId: string | null = null;
+test("Settings blocks unsafe updates, saves consent, and follows a restart outside Settings", async () => {
+  const owner = join(webClient, "pe-web-build.json");
+  expect(
+    existsSync(owner) && (JSON.parse(readFileSync(owner, "utf8")) as { service: string }).service,
+    `Run 'PE_WEB_CHECKOUT_HOST=1 pnpm --dir ts --filter @pe/web build' first (${webClient})`,
+  ).toBe(resolveDesktopHostConfig().serviceName);
+  const isolatedDir = mkdtempSync(join(tmpdir(), "pe-update-browser-"));
+  let blockedByRevit = true;
+  let planId = randomUUID();
+  const applyGate = Promise.withResolvers<void>();
+  let admittedRequestId: string | null = null;
+  let admittedPlanId: string | null = null;
 
-    const host1 = await startHostServer({
+  const host1 = await startHostServer({
+    isolatedDir,
+    port: 0,
+    processId: process.pid + 1,
+    run: async (args) => {
+      if (args.includes("check")) {
+        planId = randomUUID();
+        return env(makePlan(planId, blockedByRevit));
+      }
+      if (args.includes("apply")) {
+        const saved = JSON.parse(readFileSync(host1.updateFile.path, "utf8")) as {
+          requestId: string;
+          planId: string;
+        };
+        admittedRequestId = saved.requestId;
+        admittedPlanId = saved.planId;
+        await applyGate.promise;
+        throw Error("origin closed");
+      }
+      return env(null, 2);
+    },
+  });
+
+  let host2: Awaited<ReturnType<typeof startHostServer>> | null = null;
+  const browser = await openBrowser({ mode: "headless" });
+  try {
+    const base = `http://127.0.0.1:${host1.port}`;
+    const page = await browser.page();
+    await page.send("Page.enable");
+
+    const bodyText = () => page.evaluate(() => document.body.innerText);
+    const input = gestures(page);
+    const clickButton = async (name: string) =>
+      expect
+        .poll(() => input.click({ role: "button", name: new RegExp(name, "i") }))
+        .toMatchObject({
+          outcome: "done",
+        });
+    const clickSwitch = () =>
+      expect.poll(() => input.click('input[role="switch"]')).toMatchObject({ outcome: "done" });
+    const navigate = async (url: string) => page.send("Page.navigate", { url });
+
+    await navigate(`${base}/settings?section=update`);
+    const planText = () =>
+      page.evaluate(
+        () => document.querySelector<HTMLElement>('[aria-label="update plan"]')?.innerText ?? "",
+      );
+    await expect
+      .poll(planText)
+      .toContain("Close Revit to update Pe.Tools, then check for updates again.");
+    await expect(host1.reader.apply(planId, "web")).rejects.toThrow("Close Revit");
+    await expect(host1.reader.apply(planId, "automatic")).rejects.toThrow("Close Revit");
+    expect(admittedRequestId).toBeNull();
+
+    const blockedBtn = await page.evaluate(() => {
+      const btn = [
+        ...document.querySelectorAll<HTMLButtonElement>('[aria-label="update plan"] button'),
+      ].find((el) => el.textContent?.trim() === "Update");
+      return btn
+        ? { disabled: btn.disabled || btn.getAttribute("aria-disabled") === "true" }
+        : null;
+    });
+    expect(blockedBtn).toEqual({ disabled: true });
+
+    blockedByRevit = false;
+    await clickButton("recheck");
+    await expect
+      .poll(planText)
+      .toContain("Pe.Tools will close to install the update and restart automatically.");
+
+    const switchState = () =>
+      page.evaluate(() => {
+        const el = document.querySelector<HTMLInputElement>('input[role="switch"]');
+        return el ? { checked: el.checked, busy: el.getAttribute("aria-busy") } : null;
+      });
+    await clickSwitch();
+    await expect.poll(() => existsSync(host1.automaticOff.path)).toBe(true);
+    await expect.poll(switchState).toEqual({ checked: false, busy: null });
+    await clickSwitch();
+    await expect.poll(() => existsSync(host1.automaticOff.path)).toBe(false);
+    await expect.poll(switchState).toEqual({ checked: true, busy: null });
+
+    await clickButton("^update$");
+    await expect.poll(() => admittedRequestId).toBeTruthy();
+    const dialogText = () =>
+      page.evaluate(
+        () =>
+          document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')?.innerText ??
+          "",
+      );
+    await expect.poll(dialogText).toContain("Updating to 0.7.43");
+
+    await navigate(`${base}/`);
+    await expect.poll(dialogText).toContain("Updating to 0.7.43");
+
+    const port = host1.port;
+    applyGate.resolve();
+    await host1.close();
+    await expect
+      .poll(dialogText, { timeout: 15_000 })
+      .toContain("This window lost its connection. The update may still be running.");
+
+    writeProgress(isolatedDir, admittedRequestId!, admittedPlanId!, process.pid + 1, "ok");
+    const reloaded = new Promise<void>((resolve) => {
+      const stop = page.subscribe((event) => {
+        if (event.method === "Page.loadEventFired") {
+          stop();
+          resolve();
+        }
+      });
+    });
+
+    host2 = await startHostServer({
       isolatedDir,
-      port: 0,
-      processId: process.pid + 1,
-      run: async (args) => {
-        if (args.includes("check")) {
-          planId = randomUUID();
-          return env(makePlan(planId, blockedByRevit));
-        }
-        if (args.includes("apply")) {
-          const saved = JSON.parse(readFileSync(host1.updateFile.path, "utf8")) as {
-            requestId: string;
-            planId: string;
-          };
-          admittedRequestId = saved.requestId;
-          admittedPlanId = saved.planId;
-          await applyGate.promise;
-          throw Error("origin closed");
-        }
-        return env(null, 2);
+      port,
+      processId: process.pid,
+      run: async () => {
+        return env({ ...makePlan(randomUUID(), false), available: false, latest: null });
       },
     });
 
-    let host2: Awaited<ReturnType<typeof startHostServer>> | null = null;
-    const browser = await openBrowser({ mode: "headless" });
-    try {
-      const base = `http://127.0.0.1:${host1.port}`;
-      const page = await browser.page();
-      await page.send("Page.enable");
+    await reloaded;
+    await expect.poll(bodyText, { timeout: 15_000 }).toContain("Updated to 0.7.43.");
+    expect(await bodyText()).not.toContain("Revit started.");
+    expect(await bodyText()).not.toContain("Revit documents reopened.");
+    await expect.poll(bodyText).toContain("Pe.Tools restarted.");
+    await expect.poll(dialogText).toBe("");
 
-      const bodyText = () => page.evaluate(() => document.body.innerText);
-      const input = gestures(page);
-      const clickButton = async (name: string) =>
-        expect
-          .poll(() => input.click({ role: "button", name: new RegExp(name, "i") }))
-          .toMatchObject({
-            outcome: "done",
-          });
-      const clickSwitch = () =>
-        expect.poll(() => input.click('input[role="switch"]')).toMatchObject({ outcome: "done" });
-      const navigate = async (url: string) => page.send("Page.navigate", { url });
-
-      await navigate(`${base}/settings?section=update`);
-      const planText = () =>
-        page.evaluate(
-          () => document.querySelector<HTMLElement>('[aria-label="update plan"]')?.innerText ?? "",
-        );
-      await expect
-        .poll(planText)
-        .toContain("Close Revit to update Pe.Tools, then check for updates again.");
-      await expect(host1.reader.apply(planId, "web")).rejects.toThrow("Close Revit");
-      await expect(host1.reader.apply(planId, "automatic")).rejects.toThrow("Close Revit");
-      expect(admittedRequestId).toBeNull();
-
-      const blockedBtn = await page.evaluate(() => {
-        const btn = [
-          ...document.querySelectorAll<HTMLButtonElement>('[aria-label="update plan"] button'),
-        ].find((el) => el.textContent?.trim() === "Update");
-        return btn
-          ? { disabled: btn.disabled || btn.getAttribute("aria-disabled") === "true" }
-          : null;
-      });
-      expect(blockedBtn).toEqual({ disabled: true });
-
-      blockedByRevit = false;
-      await clickButton("recheck");
-      await expect
-        .poll(planText)
-        .toContain("Pe.Tools will close to install the update and restart automatically.");
-
-      const switchState = () =>
-        page.evaluate(() => {
-          const el = document.querySelector<HTMLInputElement>('input[role="switch"]');
-          return el ? { checked: el.checked, busy: el.getAttribute("aria-busy") } : null;
-        });
-      await clickSwitch();
-      await expect.poll(() => existsSync(host1.automaticOff.path)).toBe(true);
-      await expect.poll(switchState).toEqual({ checked: false, busy: null });
-      await clickSwitch();
-      await expect.poll(() => existsSync(host1.automaticOff.path)).toBe(false);
-      await expect.poll(switchState).toEqual({ checked: true, busy: null });
-
-      await clickButton("^update$");
-      await expect.poll(() => admittedRequestId).toBeTruthy();
-      const dialogText = () =>
-        page.evaluate(
-          () =>
-            document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')?.innerText ??
-            "",
-        );
-      await expect.poll(dialogText).toContain("Updating to 0.7.43");
-
-      await navigate(`${base}/`);
-      await expect.poll(dialogText).toContain("Updating to 0.7.43");
-
-      const port = host1.port;
-      applyGate.resolve();
-      await host1.close();
-      await expect
-        .poll(dialogText, { timeout: 15_000 })
-        .toContain("This window lost its connection. The update may still be running.");
-
-      writeProgress(isolatedDir, admittedRequestId!, admittedPlanId!, process.pid + 1, "ok");
-      const reloaded = new Promise<void>((resolve) => {
-        const stop = page.subscribe((event) => {
-          if (event.method === "Page.loadEventFired") {
-            stop();
-            resolve();
-          }
-        });
-      });
-
-      host2 = await startHostServer({
-        isolatedDir,
-        port,
-        processId: process.pid,
-        run: async () => {
-          return env({ ...makePlan(randomUUID(), false), available: false, latest: null });
-        },
-      });
-
-      await reloaded;
-      await expect.poll(bodyText, { timeout: 15_000 }).toContain("Updated to 0.7.43.");
-      expect(await bodyText()).not.toContain("Revit started.");
-      expect(await bodyText()).not.toContain("Revit documents reopened.");
-      await expect.poll(bodyText).toContain("Pe.Tools restarted.");
-      await expect.poll(dialogText).toBe("");
-
-      await expect
-        .poll(() => {
-          const persisted = JSON.parse(readFileSync(host2!.updateFile.path, "utf8")) as {
-            bannerShownAtUtc?: string | null;
-          };
-          return persisted.bannerShownAtUtc;
-        })
-        .toBeTruthy();
-    } finally {
-      await browser.close();
-      await host2?.close().catch(() => {});
-      await host1.close().catch(() => {});
-      rmSync(isolatedDir, { recursive: true, force: true });
-    }
-  },
-  60_000,
-);
+    await expect
+      .poll(() => {
+        const persisted = JSON.parse(readFileSync(host2!.updateFile.path, "utf8")) as {
+          bannerShownAtUtc?: string | null;
+        };
+        return persisted.bannerShownAtUtc;
+      })
+      .toBeTruthy();
+  } finally {
+    await browser.close();
+    await host2?.close().catch(() => {});
+    await host1.close().catch(() => {});
+    rmSync(isolatedDir, { recursive: true, force: true });
+  }
+}, 60_000);

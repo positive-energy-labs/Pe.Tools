@@ -1,14 +1,22 @@
 import {
+  bindFile,
   bindWork,
   documentKeySchema,
+  personKeySchema,
   draftCellSchema,
   type Caller,
+  settingsRouteState,
   type StepRef,
+  type WorkKey,
   workTimelineSchema,
   type RouteStatePatch,
 } from "@pe/host-contracts/agent";
 import { createHomeWriteTimelineSource, writeSettingTier } from "../src/tiered-settings.ts";
+import { chmodSync, mkdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { commands } from "@pe/product-catalog/actions";
+import { createRouteRegistrations } from "../src/catalog/routes.ts";
+import { settingsFileBytes, settingsFileExecutors } from "../src/settings-file-work.ts";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { hostTimeline, withTimelineCaller } from "../src/reads/work-timeline.ts";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
@@ -18,6 +26,9 @@ import {
   PrincipalVerifier,
   Refused,
   defineCommand,
+  type AttemptOutcome,
+  RevitFleet,
+  valueHashOf,
   workAuthor,
   WorkRead,
   WorkWrite,
@@ -29,7 +40,7 @@ import {
 import { RouteWorkspace } from "@pe/runtime";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
@@ -46,12 +57,13 @@ const schema = z.object({
   values: z.record(z.string(), z.json()).default({}),
 });
 const person = { kind: "human", via: "local" } as const;
-const other = { ...person, login: "other" };
+const other = { ...person, person: personKeySchema.parse("other") };
 const cell = (name: string, value: number): RouteStatePatch => ({
   path: ["rows", "a", name, "edit"],
   value: { value },
 });
 const folder = () => mkdtempSync(join(tmpdir(), "pe-undo-"));
+let revit = async (): Promise<AttemptOutcome> => ({ kind: "succeeded", result: null });
 async function open(dir = folder()) {
   const scope = Scope.makeUnsafe();
   const ctx = await settle(
@@ -61,6 +73,16 @@ async function open(dir = folder()) {
           authorityDb: { path: join(dir, "pe.db") },
           cacheDb: { path: join(dir, "cache.db") },
           blobs: { rootDir: join(dir, "blobs") },
+          contributions: {
+            steps: [
+              {
+                kind: "model",
+                dispatch: () => Effect.promise(() => revit()),
+                opState: () => Effect.promise(() => revit()),
+                cancel: () => Effect.void,
+              },
+            ],
+          },
         },
       }),
       scope,
@@ -89,8 +111,8 @@ async function open(dir = folder()) {
     const run =
       caller.kind === "pea"
         ? caller.run
-        : caller.kind === "page"
-          ? caller.initiator?.run
+        : caller.kind === "page" && caller.initiator.kind === "pea"
+          ? caller.initiator.run
           : undefined;
     if (run) await settle(runs.open(run, [], false));
     return settle(
@@ -212,10 +234,10 @@ const callers = (turn: string): Caller[] => [
   other,
   thread("one", turn),
   thread("two", turn),
-  ...["west", "east"].map((pod) => ({
+  ...(["west", "east"] as const).map((pod) => ({
     kind: "page" as const,
     page: `page:@${pod}/pages/check`,
-    initiator: thread("one", turn),
+    initiator: thread(pod, turn),
     load: { id: crypto.randomUUID(), document: key.target, expiresAt: Date.now() + 10000 },
   })),
   ...pairings.map((device) => ({
@@ -234,7 +256,7 @@ const inspect = (dir: string, fn: (db: DatabaseSync) => void) => {
   }
 };
 
-test("a person, two threads, two Pages with the same initiator and equally labelled pairings keep separate steps across reconnect", async () => {
+test("two people, two threads, two threads acting through Pages and equally labelled pairings keep separate steps across reconnect", async () => {
   const dir = folder();
   let h = await open(dir);
   try {
@@ -269,15 +291,7 @@ test("a person, two threads, two Pages with the same initiator and equally label
       ).toEqual(ids),
     );
     h = await open(dir);
-    const reloaded = await Promise.all(
-      callers("second").map((caller) =>
-        caller.kind === "external-mcp"
-          ? settle(
-              verified(paired(caller.device)).pipe(Effect.flatMap(writer), Effect.provide(h.ctx)),
-            )
-          : h.mint(caller),
-      ),
-    );
+    const reloaded = await Promise.all(callers("second").map(h.mint));
     expect(reloaded.slice(-2).map((by) => workAuthor(by.caller))).toEqual(authors.slice(-2));
     expect(await Promise.all(reloaded.map(h.read))).toEqual(before);
     for (const [i, by] of reloaded.entries()) {
@@ -304,7 +318,7 @@ test("a person, two threads, two Pages with the same initiator and equally label
       }),
     ).rejects.toMatchObject({ problem: "device.unpaired" });
     const page = again[4]!;
-    await settle(h.runs.apply({ type: "stop-requested", thread: "one", turn: "third" }));
+    await settle(h.runs.apply({ type: "stop-requested", thread: "west", turn: "third" }));
     expect(await h.step(page, "undo", (await h.read(page)).undo!)).toMatchObject({ ok: false });
   } finally {
     await h.close();
@@ -377,7 +391,7 @@ test("a group preflights every member before undo and cannot clobber a scalar pa
   }
 });
 
-test("a failed second group commit resumes after reopen and redo uses accepted restores in forward order", async () => {
+test("an interrupted group restores nothing, and the whole step runs after reopen in forward order", async () => {
   const dir = folder();
   let h = await open(dir);
   try {
@@ -389,18 +403,22 @@ test("a failed second group commit resumes after reopen and redo uses accepted r
         `CREATE TRIGGER pause_restore BEFORE INSERT ON work_edit WHEN NEW.revision=4 BEGIN SELECT RAISE(ABORT,'group interrupted'); END`,
       ),
     );
-    const interrupted = await h.step(by, "undo", (await h.read(by)).undo!);
+    const undo = (await h.read(by)).undo!;
+    const interrupted = await h.step(by, "undo", undo);
     expect(interrupted).toMatchObject({
       ok: false,
       error: expect.stringMatching(/work.undo failed/),
     });
-    expect((await h.view()).doc).toMatchObject({ rows: { a: { left: { edit: { value: 1 } } } } });
+    expect(await h.view()).toMatchObject({
+      revision: 2,
+      doc: { rows: { a: { left: { edit: { value: 2 } } } } },
+    });
     await h.close();
     inspect(dir, (db) => db.exec("DROP TRIGGER pause_restore"));
     h = await open(dir);
     const reloaded = await h.mint(person);
     const remaining = await h.read(reloaded);
-    expect(remaining.undo).toHaveProperty("step");
+    expect(remaining.undo).toEqual(undo);
     expect(await h.step(reloaded, "undo", remaining.undo!)).toMatchObject({
       ok: true,
       revision: 4,
@@ -416,21 +434,13 @@ test("a failed second group commit resumes after reopen and redo uses accepted r
       ok: false,
       error: expect.stringMatching(/work.undo failed/),
     });
-    expect(await h.view()).toMatchObject({
-      revision: 5,
-      doc: { rows: { a: { left: { edit: { value: 1 } } } } },
-    });
+    expect(await h.view()).toMatchObject({ revision: 4, doc: { rows: {}, units: "mm" } });
     await h.close();
     inspect(dir, (db) => db.exec("DROP TRIGGER pause_redo"));
     h = await open(dir);
     const resumed = await h.mint(person);
-    const remainingRedo = (await h.read(resumed)).redo!;
-    expect(remainingRedo).not.toEqual(redo);
+    expect((await h.read(resumed)).redo).toEqual(redo);
     expect(await h.step(resumed, "redo", redo)).toMatchObject({
-      ok: false,
-      code: "stale_revision",
-    });
-    expect(await h.step(resumed, "redo", remainingRedo)).toMatchObject({
       ok: true,
       revision: 6,
       doc: { rows: { a: { left: { edit: { value: 2 } } } } },
@@ -473,35 +483,6 @@ test("ambiguous flattened Pea and null stamps retain their past without granting
     const signed = await h.read(reloaded);
     expect(signed.rows.slice(0, 2)).toMatchObject([{ state: "superseded" }, { state: "applied" }]);
     expect(await h.ws.timeline([key], null)).toEqual(signed);
-  } finally {
-    await h.close();
-  }
-});
-
-test("a legacy person tuple recovers only its matching author after reopen", async () => {
-  const dir = folder();
-  let h = await open(dir);
-  try {
-    const me = await h.mint(person);
-    await h.put(me, [cell("left", 1)]);
-    await h.put(await h.mint(other), [cell("right", 2)]);
-    const before = (await h.read(me)).undo!;
-    await h.close();
-    inspect(dir, (db) => db.prepare("UPDATE work_edit SET by=?").run('human:["local",null,null]'));
-    h = await open(dir);
-    const mine = await h.mint(person);
-    const theirs = await h.mint(other);
-    expect((await h.view()).history!.acks.map((a) => a.author)).toEqual([
-      workAuthor(person)!.key,
-      null,
-    ]);
-    expect((await h.read(mine)).undo).toEqual(before);
-    expect((await h.read(theirs)).undo).toBeNull();
-    expect(await h.step(theirs, "undo", before)).toMatchObject({ ok: false });
-    expect(await h.step(mine, "undo", before)).toMatchObject({ ok: true, revision: 3 });
-    expect(schema.parse((await h.view()).doc).rows.a).toEqual({
-      right: expect.objectContaining({ edit: expect.objectContaining({ value: 2 }) }),
-    });
   } finally {
     await h.close();
   }
@@ -785,6 +766,530 @@ test("an unpressed write never joins a literal revision label, and a longer pres
     });
     expect(schema.parse((await h.view()).doc).rows).toEqual({});
     expect((await h.read(me)).undo).not.toBeNull();
+  } finally {
+    await h.close();
+  }
+});
+
+const settingsFile = bindFile({ home: "user", path: "Settings/pea.json" });
+const layout = bindWork("layout", key.target);
+const cellPath = ["rows", "a", "left", "edit"];
+const target = (product: string) => ({ at: "cell" as const, product, cell: "rows.a.left" });
+
+async function pasted(
+  cells: readonly string[] = ["left"],
+  works = [key, layout, settingsFile],
+  dir = folder(),
+) {
+  revit = async () => ({ kind: "succeeded", result: null });
+  const h = await open(dir);
+  const services = <A, E>(effect: Effect.Effect<A, E, any>) =>
+    settle(
+      effect.pipe(Effect.provide(h.ctx), Effect.provide(FeedDepsNoopLayer)) as Effect.Effect<A, E>,
+    );
+  h.ws.register({
+    spec: {
+      route: layout.route,
+      title: "Layout",
+      description: "Layout",
+      scopeKind: "document",
+      schema,
+    },
+  });
+  h.ws.register(
+    createRouteRegistrations(services).find(({ spec }) => spec.route === settingsFile.route)!,
+  );
+  const me = await h.mint(person);
+  const at = async (work: WorkKey) => (await h.ws.view(work, work.route))!;
+  const saved = settingsFileBytes({ owner: "pea", tier: "user", pointer: null });
+  const staged = await h.ws.stage(
+    await Promise.all(
+      works.map(async (work) => ({
+        key: work,
+        seen: (await at(work)).revision,
+        ...(work === settingsFile && {
+          basis: () => ({
+            file: settingsFile.binding === "file" && settingsFile.file,
+            rawContent: saved.rawContent ?? "{}",
+            sha256: saved.sha256,
+          }),
+        }),
+        cells:
+          work === settingsFile
+            ? [
+                {
+                  target: target(work.route),
+                  patches: [
+                    {
+                      path: ["fields", "/standing/fans", "edit"],
+                      value: { value: saved.rawContent?.includes("apply") ? "stage" : "apply" },
+                    },
+                  ],
+                },
+              ]
+            : cells.map((name) => ({ target: target(work.route), patches: [cell(name, 450)] })),
+      })),
+    ),
+    me,
+    { id: "paste", label: "Paste 2 cells" },
+  );
+  expect(staged, JSON.stringify(staged)).toMatchObject({ ok: true });
+  const journal = Context.get(h.ctx, ActionJournal);
+  const write = (
+    work: WorkKey,
+    id = `write-${work.route}`,
+    by = me,
+    fail = false,
+    names = ["left"],
+  ) =>
+    services(
+      journal.execute(
+        defineCommand(
+          { key: `${work.route}.apply` },
+          {
+            bind: () =>
+              Effect.gen(function* () {
+                const { doc, revision } = yield* (yield* WorkRead).get(work);
+                const cells = names.map((name) => ({
+                  work,
+                  consumedAt: revision,
+                  path: ["rows", "a", name, "edit"],
+                  valueHash: valueHashOf(schema.parse(doc).rows.a![name]!.edit!),
+                }));
+                return {
+                  prepared: cells,
+                  claims: [],
+                  retirementCells: cells,
+                  consumes: [
+                    {
+                      kind: "work" as const,
+                      probe: { handle: { key: work, revision }, paths: [] },
+                      expected: z.json().parse(doc),
+                    },
+                  ],
+                  footprint: [{ kind: "document" as const, key: key.target }],
+                };
+              }),
+            run: (written, step) =>
+              Effect.gen(function* () {
+                const sent = yield* step.contributed({ kind: "model", key: "write", input: {} });
+                if (sent.outcome.kind !== "succeeded") return {};
+                yield* step.retire(written, { kind: "op-attempt", stepId: sent.stepId });
+                if (fail)
+                  return yield* new Refused({
+                    problem: "model.after",
+                    status: 500,
+                    message: "The write landed and the rest failed",
+                  });
+                return { result: { written: true } };
+              }),
+          },
+        ),
+        {},
+        by,
+        { id },
+      ),
+    );
+  const save = async () =>
+    services(
+      journal.execute(
+        settingsFileExecutors(Context.get(h.ctx, RevitFleet), {
+          homesServices: h.ctx,
+          workspace: h.ws,
+        })["settings.apply"],
+        commands["settings.apply"].input.parse({
+          work: { key: settingsFile, revision: (await at(settingsFile)).revision },
+        }),
+        me,
+      ),
+    );
+  const timeline = async (order: readonly WorkKey[] = works) =>
+    workTimelineSchema.parse(await h.timeline.read([...order], workAuthor(me.caller)!.key));
+  const press = (
+    direction: "undo" | "redo",
+    expected: StepRef,
+    order: readonly WorkKey[] = works,
+  ) => h.timeline.step({ works: [...order], direction, expected }, me);
+  const drafted = async (work: WorkKey) => {
+    const { doc } = await at(work);
+    return work === settingsFile
+      ? settingsRouteState.schema.parse(doc).fields["/standing/fans"]?.edit != null
+      : schema.parse(doc).rows.a?.left?.edit != null;
+  };
+  return { ...h, me, at, write, save, timeline, press, drafted, path: saved.path };
+}
+const both = [key, settingsFile];
+
+test("when the model took its half and the file did not, Undo takes back the file's draft and names what it left", async () => {
+  const h = await pasted(["left"], both);
+  try {
+    const whole = (await h.timeline()).undo!;
+    expect(whole.label).toBe("Paste 2 cells");
+    expect(await h.write(key)).toMatchObject({ state: "succeeded" });
+    mkdirSync(dirname(h.path), { recursive: true });
+    chmodSync(dirname(h.path), 0o555);
+    expect(await h.save().finally(() => chmodSync(dirname(h.path), 0o755))).toMatchObject({
+      state: "failed",
+    });
+    const written = await h.at(key);
+    expect([await h.drafted(key), await h.drafted(settingsFile)]).toEqual([false, true]);
+
+    const left = "Paste 2 cells (leaves design, already written)";
+    const { undo, refusal } = await h.timeline();
+    expect({ label: undo?.label, refusal: refusal.undo }).toEqual({ label: left, refusal: null });
+    expect(await h.press("undo", whole)).toMatchObject({ ok: false, code: "stale_revision" });
+    expect(await h.drafted(settingsFile)).toBe(true);
+    expect(await h.press("undo", undo!)).toMatchObject({ ok: true });
+    expect(await h.drafted(settingsFile)).toBe(false);
+
+    const after = await h.timeline();
+    expect(after.undo).toBeNull();
+    expect(after.refusal.undo).toMatch(/a write \(write-design\) already consumed it/);
+    expect(after.redo?.label).toBe("Paste 2 cells");
+    expect(await h.press("redo", after.redo!)).toMatchObject({ ok: true });
+    expect(await h.drafted(settingsFile)).toBe(true);
+    expect((await h.timeline()).undo?.label).toBe(left);
+    expect(await h.at(key)).toEqual(written);
+  } finally {
+    await h.close();
+  }
+});
+
+test("written members may be any of the paste's, in any order, and a paste written whole is refused", async () => {
+  const orders = [
+    [key, layout, settingsFile],
+    [settingsFile, key, layout],
+    [key, settingsFile, layout],
+  ];
+  const h = await pasted();
+  try {
+    expect(await h.save()).toMatchObject({ state: "succeeded" });
+    for (const order of orders)
+      expect((await h.ws.timeline(order, workAuthor(h.me.caller)!.key)).undo?.label).toBe(
+        "Paste 2 cells (leaves user Settings/pea.json, already written)",
+      );
+    await h.write(key);
+    for (const order of orders) {
+      const { undo } = await h.ws.timeline(order, workAuthor(h.me.caller)!.key);
+      expect(undo?.label).toMatch(/^Paste 2 cells \(leaves .*, already written\)$/);
+      expect(undo?.label).toContain("design");
+      expect(undo?.label).toContain("user Settings/pea.json");
+      expect(await h.ws.step(order, h.me, "undo", undo!)).toMatchObject({ ok: true });
+      expect(await h.drafted(layout)).toBe(false);
+      const { redo } = await h.ws.timeline(order, workAuthor(h.me.caller)!.key);
+      expect(await h.ws.step(order, h.me, "redo", redo!)).toMatchObject({ ok: true });
+    }
+    await h.write(layout);
+    const { undo, refusal } = await h.ws.timeline(orders[0]!, workAuthor(h.me.caller)!.key);
+    expect(undo).toBeNull();
+    expect(refusal.undo).toMatch(/already consumed it/);
+  } finally {
+    await h.close();
+  }
+});
+
+const refuses = async (h: Awaited<ReturnType<typeof pasted>>, why: RegExp) => {
+  const before = await Promise.all(both.map(h.at));
+  for (const order of [both, both.toReversed()]) {
+    const { undo, refusal } = await h.timeline(order);
+    expect(undo).toBeNull();
+    expect(refusal.undo).toMatch(why);
+  }
+  expect(await Promise.all(both.map(h.at))).toEqual(before);
+};
+
+test("a write that is running, unknown, incomplete or no longer on record refuses the whole paste", async () => {
+  const running = await pasted(["left"], both);
+  try {
+    const gate = Promise.withResolvers<AttemptOutcome>();
+    const sent = Promise.withResolvers<void>();
+    revit = () => (sent.resolve(), gate.promise);
+    const whole = (await running.timeline()).undo!;
+    const writing = running.write(key);
+    await sent.promise;
+    await refuses(running, /write-design/);
+    expect(await running.press("undo", whole)).toMatchObject({ ok: false });
+    gate.resolve({ kind: "unknown", dispatched: true, message: "Revit did not answer" });
+    expect(await writing).toMatchObject({ state: "unknown" });
+    await refuses(running, /write-design/);
+    revit = async () => ({ kind: "succeeded", result: null });
+    expect(await running.write(key, "again")).toMatchObject({ state: "succeeded" });
+    expect(await running.drafted(key)).toBe(false);
+    await refuses(running, /write-design|again/);
+    expect(await running.drafted(settingsFile)).toBe(true);
+  } finally {
+    await running.close();
+  }
+  const incomplete = await pasted(["left"], both);
+  try {
+    expect(await incomplete.write(key, "half", incomplete.me, true)).toMatchObject({
+      state: "incomplete",
+      retirements: [{ route: "design" }],
+    });
+    await refuses(incomplete, /half/);
+  } finally {
+    await incomplete.close();
+  }
+  const dir = folder();
+  const forgotten = await pasted(["left"], both, dir);
+  try {
+    await forgotten.write(key);
+    expect((await forgotten.timeline()).undo).not.toBeNull();
+    inspect(dir, (db) =>
+      db.exec("UPDATE command SET receipt_json=json_set(receipt_json, '$.consumes', json('[]'))"),
+    );
+    await refuses(forgotten, /write-design/);
+  } finally {
+    await forgotten.close();
+  }
+});
+
+test("a half written member, and a member changed elsewhere, refuse the whole paste", async () => {
+  const partly = await pasted(["left", "right"], both);
+  try {
+    expect(await partly.write(key)).toMatchObject({ state: "succeeded" });
+    await refuses(partly, /write-design/);
+  } finally {
+    await partly.close();
+  }
+  const theirs: [WorkKey, RouteStatePatch][] = [
+    [key, cell("left", 500)],
+    [settingsFile, { path: ["fields", "/standing/fans", "edit"], value: { value: "stage" } }],
+  ];
+  for (const [work, patch] of theirs) {
+    const h = await pasted(["left"], both);
+    try {
+      await h.write(key);
+      const undo = (await h.timeline()).undo!;
+      const result = await h.ws.write(work, work.route, await h.mint(other), {
+        kind: "apply",
+        press: "theirs",
+        patches: [patch],
+        expectedRevision: (await h.at(work)).revision,
+      });
+      expect(result).toMatchObject({ ok: true });
+      await refuses(h, work === key ? /write-design/ : /changed elsewhere/);
+      expect(await h.press("undo", undo)).toMatchObject({ ok: false });
+    } finally {
+      await h.close();
+    }
+  }
+});
+
+test("a write vouches only for an edit it read, never for the same value drafted again later", async () => {
+  const design = (doc: unknown) => schema.parse(doc).rows.a?.left?.edit;
+  const setting = (doc: unknown) =>
+    settingsRouteState.schema.parse(doc).fields["/standing/fans"]!.edit!;
+  const seen: unknown[] = [];
+  for (const [again, between] of [
+    ["typed", []],
+    ["typed", [500]],
+    ["put back", []],
+    ["put back", [500]],
+  ] as const) {
+    const h = await pasted(["left"], both);
+    try {
+      const first = design((await h.at(key)).doc)!;
+      const second = setting((await h.at(settingsFile)).doc);
+      const receipt = await h.write(key);
+      expect(receipt).toMatchObject({ state: "succeeded" });
+      expect(await h.press("undo", (await h.timeline()).undo!)).toMatchObject({ ok: true });
+      for (const value of between) {
+        await h.put(h.me, [cell("left", value)], `between-${value}`);
+        expect(await h.write(key, `write-${value}`)).toMatchObject({ state: "succeeded" });
+      }
+      const [model, file] = await Promise.all(both.map(h.at));
+      const typed = ({ value }: { value?: unknown }) => ({ value });
+      const [a, b] = again === "typed" ? [typed(first), typed(second)] : [first, second];
+      if (again === "typed")
+        expect(
+          await h.ws.stage(
+            [
+              {
+                key,
+                seen: model!.revision,
+                cells: [{ target: target("design"), patches: [{ path: cellPath, value: a }] }],
+              },
+              {
+                key: settingsFile,
+                seen: file!.revision,
+                cells: [
+                  {
+                    target: target("settings"),
+                    patches: [{ path: ["fields", "/standing/fans", "edit"], value: b }],
+                  },
+                ],
+              },
+            ],
+            h.me,
+            { id: "again", label: "Paste again" },
+          ),
+        ).toMatchObject({ ok: true });
+      else
+        await settle(
+          h.workWrite.putAll(
+            [
+              { key, seen: model!, patches: [{ path: cellPath, value: a }] },
+              {
+                key: settingsFile,
+                seen: file!,
+                patches: [{ path: ["fields", "/standing/fans", "edit"], value: b }],
+              },
+            ].map(({ key: work, seen, patches }) => ({
+              key: work,
+              update: {
+                patches,
+                expectedRevision: seen.revision,
+                press: "again",
+                label: "Paste again",
+              },
+            })),
+            h.me,
+          ),
+        );
+      const { undo } = await h.timeline();
+      expect(await h.press("undo", undo!)).toMatchObject({ ok: true });
+      seen.push([again, between.length, undo!.label, await h.drafted(key)]);
+      expect(await h.drafted(settingsFile)).toBe(false);
+      expect(await settle(Context.get(h.ctx, ActionJournal).wait("write-design"))).toEqual(receipt);
+    } finally {
+      await h.close();
+    }
+  }
+  expect(seen).toEqual([
+    ["typed", 0, "Paste again", false],
+    ["typed", 1, "Paste again", false],
+    ["put back", 0, "Paste again", false],
+    ["put back", 1, "Paste again", false],
+  ]);
+});
+
+const failSave = async (h: Awaited<ReturnType<typeof pasted>>) => {
+  mkdirSync(dirname(h.path), { recursive: true });
+  chmodSync(dirname(h.path), 0o555);
+  expect(await h.save().finally(() => chmodSync(dirname(h.path), 0o755))).toMatchObject({
+    state: "failed",
+  });
+};
+const choose = (h: Awaited<ReturnType<typeof pasted>>, press = "choice") =>
+  h.put(h.me, [cell("choice", 1)], press);
+const applyAll = (h: Awaited<ReturnType<typeof pasted>>, names = ["left", "choice"]) =>
+  h.write(key, "write-all", h.me, false, names);
+
+test("Undo reaches a half-written paste beneath the written choice staged after it, and only its draft moves", async () => {
+  const h = await pasted(["left"], both);
+  try {
+    await choose(h);
+    expect(await applyAll(h)).toMatchObject({ state: "succeeded" });
+    await failSave(h);
+    const written = await h.at(key);
+    const left = "Paste 2 cells (leaves design, already written)";
+    for (const order of [both, both.toReversed()])
+      expect((await h.timeline(order)).undo?.label).toBe(left);
+
+    expect(await h.press("undo", (await h.timeline()).undo!)).toMatchObject({ ok: true });
+    expect(await h.drafted(settingsFile)).toBe(false);
+    const after = await h.timeline();
+    expect(after.undo).toBeNull();
+    expect(after.refusal.undo).toMatch(/^Cannot undo "Edit Work": a write \(write-all\)/);
+
+    expect(await h.press("redo", after.redo!)).toMatchObject({ ok: true });
+    expect(await h.drafted(settingsFile)).toBe(true);
+    expect((await h.timeline()).undo?.label).toBe(left);
+    expect(await h.at(key)).toEqual(written);
+  } finally {
+    await h.close();
+  }
+});
+
+test("the same Work's own draft beneath a written choice undoes, redoes and undoes again", async () => {
+  const h = await pasted(["left"], [key]);
+  try {
+    await choose(h);
+    expect(await applyAll(h, ["choice"])).toMatchObject({ state: "succeeded" });
+    for (let i = 0; i < 2; i++) {
+      const { undo } = await h.timeline();
+      expect(undo?.label).toBe("Paste 2 cells");
+      expect(await h.press("undo", undo!)).toMatchObject({ ok: true });
+      expect(await h.drafted(key)).toBe(false);
+      const { undo: again, redo, refusal } = await h.timeline();
+      expect(again).toBeNull();
+      expect(refusal.undo).toMatch(/already consumed it/);
+      expect(await h.press("redo", redo!)).toMatchObject({ ok: true });
+      expect(await h.drafted(key)).toBe(true);
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+test("with every step written, Undo still answers for the newest one", async () => {
+  const h = await pasted(["left"], [key]);
+  try {
+    await h.ws.write(key, key.route, h.me, {
+      kind: "apply",
+      press: "choice",
+      label: "Choose the schedule",
+      patches: [cell("choice", 1)],
+      expectedRevision: (await h.at(key)).revision,
+    });
+    expect(await applyAll(h)).toMatchObject({ state: "succeeded" });
+    expect(await h.timeline()).toMatchObject({
+      undo: null,
+      refusal: {
+        undo: 'Cannot undo "Choose the schedule": a write (write-all) already consumed it',
+      },
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test("Undo never reaches past a choice that is running, unknown, incomplete, half written or edited by someone else", async () => {
+  for (const held of ["running", "unknown", "incomplete", "half", "foreign"] as const) {
+    const h = await pasted(["left"], both);
+    try {
+      const gate = Promise.withResolvers<AttemptOutcome>();
+      const sent = Promise.withResolvers<void>();
+      expect(await h.write(key)).toMatchObject({ state: "succeeded" });
+      await failSave(h);
+      await h.put(
+        h.me,
+        [cell("choice", 1), ...(held === "half" ? [cell("other", 2)] : [])],
+        "choice",
+      );
+      if (held === "running" || held === "unknown") revit = () => (sent.resolve(), gate.promise);
+      const writing = h.write(key, "choose", h.me, held === "incomplete", ["choice"]);
+      if (held === "running" || held === "unknown") await sent.promise;
+      if (held === "unknown")
+        gate.resolve({ kind: "unknown", dispatched: true, message: "Revit did not answer" });
+      if (held !== "running") await writing;
+      if (held === "foreign") await h.put(await h.mint(other), [cell("choice", 9)], "theirs");
+      const { undo, refusal } = await h.timeline();
+      expect({ held, undo, refusal: refusal.undo }).toEqual({
+        held,
+        undo: null,
+        refusal: expect.stringMatching(/a write \(choose\) already consumed it/),
+      });
+      expect(await h.drafted(settingsFile)).toBe(true);
+      gate.resolve({ kind: "succeeded", result: null });
+      await writing;
+    } finally {
+      await h.close();
+    }
+  }
+});
+
+test("Undo beneath a written choice stops at a paste someone else changed, and never takes their step", async () => {
+  const h = await pasted(["left"], both);
+  try {
+    await choose(h);
+    expect(await applyAll(h)).toMatchObject({ state: "succeeded" });
+    await h.put(await h.mint(other), [cell("left", 500)], "theirs");
+    const { undo, refusal } = await h.timeline();
+    expect(undo).toBeNull();
+    expect(refusal.undo).toMatch(/already consumed it/);
+    expect(await h.drafted(settingsFile)).toBe(true);
   } finally {
     await h.close();
   }

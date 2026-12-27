@@ -1,4 +1,6 @@
+import revitAnswers from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
 import { request as nodeHttpRequest } from "node:http";
+import { wrote } from "./write-record.ts";
 import {
   bootHost,
   DOC_KEY,
@@ -92,18 +94,20 @@ function probeSse(
 async function bootLiveHost(options: {
   readonly exchange: ExchangeFn;
   readonly settingsFixture?: "readable-user" | "denied-user";
+  readonly asksProjectHome?: true;
 }) {
   const projectPointer = "Hospital";
   let projectHome = "";
   const host = await bootHost({
     exchange: options.exchange,
+    ...(options.asksProjectHome ? { asksProjectHome: true } : {}),
     projectHome: options.settingsFixture ? projectPointer : null,
     setupHomes({ isolatedRoot, firmHome, userHome }) {
       projectHome = join(isolatedRoot, "shared-drive", projectPointer, "Pe.Tools");
       if (options.settingsFixture) {
         for (const [home, settings] of [
           [firmHome, { designFriction: 0.08 }],
-          [projectHome, {}],
+          [projectHome, { parameters: { label: "Equipment Mark" } }],
           [userHome, options.settingsFixture === "denied-user" ? { designFriction: 0.23 } : {}],
         ] as const) {
           mkdirSync(join(home, "Settings"), { recursive: true });
@@ -166,7 +170,7 @@ describe("Desktop actions and reads", () => {
             requestId,
             key: opKey,
             verdict: "ok",
-            touched: { kind: "wrote", transactions: ["Edit"], added: 1, modified: 0, deleted: 0 },
+            touched: wrote(["Edit"], { added: [1] }),
             result: {
               status: "Succeeded",
               output: "checkpoint-write-ok",
@@ -447,6 +451,7 @@ describe("Desktop actions and reads", () => {
     let tableCalls = 0;
 
     const host = await bootLiveHost({
+      asksProjectHome: true,
       exchange: (_sessionId, request) => {
         const body = request.body ? JSON.parse(request.body) : {};
         const opKey = String(body.key ?? body.operationKey ?? "");
@@ -474,6 +479,13 @@ describe("Desktop actions and reads", () => {
             result: volatileSnapshot,
           });
         }
+        if (opKey === "project.home.get")
+          return jsonReply({
+            requestId,
+            key: opKey,
+            verdict: "ok",
+            result: revitAnswers.unbound,
+          });
         if (opKey === "ducts.tables") {
           tableCalls++;
           return jsonReply({
@@ -723,7 +735,7 @@ describe("Desktop actions and reads", () => {
             key: opKey,
             verdict: "ok",
             ranOn: body.target,
-            touched: { kind: "wrote", transactions: ["Edit"], added: 0, modified: 1, deleted: 0 },
+            touched: wrote(["Edit"], { modified: [1] }),
             result: {
               previewOnly: false,
               writes: [{ kind: "store", id: 0, outcome: "written" }],
@@ -877,7 +889,7 @@ describe("Desktop actions and reads", () => {
         if (opKey === "ducts.snapshot.roster" || opKey === "ducts.snapshot.walk") {
           if (opKey === "ducts.snapshot.roster") {
             seenRosterLabelParams.push(
-              (body.body as { labelParameter?: string } | undefined)?.labelParameter,
+              (body.body as { slots?: { label?: string } } | undefined)?.slots?.label,
             );
           }
           return jsonReply({
@@ -951,15 +963,11 @@ describe("Desktop actions and reads", () => {
           body: JSON.stringify({
             expectedRevision: initialDucts.revision,
             press: "press-d013-stage-ducts",
-            label: "Stage rule table and labelParameter for D-013 witness",
+            label: "Stage rule table for D-013 witness",
             patches: [
               {
                 path: ["rules", "elbow-round-smooth", "edit"],
                 value: { value: { table: "CD3-21" } },
-              },
-              {
-                path: ["labelParameter", "edit"],
-                value: { value: "PE_Equipment_Mark" },
               },
             ],
           }),
@@ -972,7 +980,7 @@ describe("Desktop actions and reads", () => {
 
       const fanSubjectCode = subjectCode({
         keyKind: "UniqueId",
-        key: uniqueIdSchema.parse("fixture:100"),
+        key: uniqueIdSchema.parse("fixture-100"),
       });
       const applyFansRes = await rawHttp(
         `${host.baseUrl}/pe/route-state/fans/apply?target=${encodeURIComponent(DOC_KEY)}`,
@@ -1004,13 +1012,10 @@ describe("Desktop actions and reads", () => {
           ["fans", stagedFans.revision],
         ] as const) {
           const row = inspectDb
-            .prepare("SELECT revision, schema_version, doc_json FROM subject WHERE kind = ?")
-            .get(kind) as
-            | { revision: number; schema_version: number; doc_json: string }
-            | undefined;
+            .prepare("SELECT revision, doc_json FROM subject WHERE kind = ?")
+            .get(kind) as { revision: number; doc_json: string } | undefined;
           expect(row).toBeDefined();
           expect(row!.revision).toBe(expectedRev);
-          expect(row!.schema_version).toBeGreaterThanOrEqual(1);
           const stored = JSON.parse(row!.doc_json) as Record<string, unknown>;
           for (const envelopeKey of ["version", "schemaVersion", "revision", "doc"])
             expect(stored).not.toHaveProperty(envelopeKey);
@@ -1031,7 +1036,7 @@ describe("Desktop actions and reads", () => {
           ?.ratedEspInWg,
       ).toBe(1.75);
       expect(seenRosterLabelParams.length).toBeGreaterThan(0);
-      expect(new Set(seenRosterLabelParams)).toEqual(new Set(["PE_Equipment_Mark"]));
+      expect(new Set(seenRosterLabelParams)).toEqual(new Set(["Equipment Mark"]));
       const held = JSON.parse(pressures.text) as { seq: number; deps: string[] };
       const expectStaleAfterSettingChange = async (
         answer: typeof held,
@@ -1057,7 +1062,7 @@ describe("Desktop actions and reads", () => {
 
       writeFileSync(
         join(host.projectHome, "Settings", "ducts.json"),
-        JSON.stringify({ designFriction: 0.21 }),
+        JSON.stringify({ designFriction: 0.21, parameters: { label: "Equipment Mark" } }),
       );
       await expectStaleAfterSettingChange(held, "project");
       if (!denyUserTier) {
@@ -1133,7 +1138,7 @@ describe("Desktop actions and reads", () => {
       expect(fanRow).toBeDefined();
       expect(fanRow!.ratedEspInWg).toBe(1.75);
 
-      expect(seenRosterLabelParams).toEqual(["PE_Equipment_Mark"]);
+      expect(seenRosterLabelParams).toEqual(["Equipment Mark"]);
       seenRosterLabelParams.length = 0;
       const overviewRes = await rawHttp(`${host.baseUrl}/pe/reads/value`, {
         method: "POST",
@@ -1144,7 +1149,7 @@ describe("Desktop actions and reads", () => {
         }),
       });
       expect(overviewRes.status).toBe(200);
-      expect(seenRosterLabelParams).toContain("PE_Equipment_Mark");
+      expect(seenRosterLabelParams).toContain("Equipment Mark");
     } finally {
       if (denyUserTier && existsSync(userSettings)) chmodSync(userSettings, 0o600);
       retireContext(humanContext);
@@ -1496,11 +1501,11 @@ describe("Desktop actions and reads", () => {
       });
       expect(pageEdit).toMatchObject({
         ok: true,
-        doc: { rules: { "elbow-round-smooth": { edit: { by: "page" } } } },
+        doc: { rules: { "elbow-round-smooth": { edit: { by: "pea" } } } },
       });
       const pagePlan = await sheetAction("sheet.plan", (await current()).revision);
       expect((await settle(host.journal.wait(pagePlan))).state).toBe("succeeded");
-      expect((await timeline(pea)).undo).toBeNull();
+      expect((await timeline(pea)).undo).not.toBeNull();
       const offered = await ws.timeline([ductsKey], workAuthor(page.caller)!.key);
       expect(await ws.step([ductsKey], page, "undo", offered.undo!)).toMatchObject({ ok: true });
 

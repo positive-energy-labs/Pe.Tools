@@ -1,4 +1,10 @@
-import type { Emitting, ExecutionTarget } from "@pe/host-contracts/agent";
+import type {
+  DocumentKey,
+  Emitting,
+  ExecutionTarget,
+  ReadingName,
+  SettingTierRead,
+} from "@pe/host-contracts/agent";
 import type {
   FileBody,
   HostBodies,
@@ -15,6 +21,8 @@ import {
   type RevitRead,
   type RhvacRunner,
 } from "@pe/host-core";
+import type { DocumentDecisions } from "@pe/host-core/decisions";
+import type { ReadingPublisher, Readings } from "@pe/host-core/readings";
 import type { RegisteredRead } from "@pe/host-core/reads";
 import type { CaptureKinds } from "./kept-captures.ts";
 import {
@@ -42,15 +50,23 @@ type OwedBodies<P extends ProductDeclaration, Bodies> = Undeclared<P> &
     >
   >;
 
+type JsonFile = Pick<SettingTierRead, "sha256" | "json" | "error">;
 export type HostOffer = {
+  readonly decisions: DocumentDecisions;
+  readonly cited: (document: DocumentKey, sha256: string) => Effect.Effect<string, Refused>;
   readonly captures: { readonly kept: CaptureKinds };
+  readonly jsonFiles: {
+    readonly firmSettings: (owner: string) => JsonFile;
+    readonly at: (path: string) => JsonFile;
+  };
 };
 export type HostOffers = HostOffer & {
   rhvac?: RhvacRunner["Service"];
   readonly documentMark?: ProductDocumentMark;
   cache?: HeavyReadCache["Service"];
+  readonly readings?: Readings["Service"];
 };
-type Dependencies = Pick<HostOffers, "cache">;
+type Dependencies = Pick<HostOffers, "cache" | "rhvac">;
 
 export type CommandBody<D = Dependencies> = (deps: D) => CoreCommand<any, any>;
 export type LocalRun = Effect.Effect<unknown, unknown, RhvacRunner>;
@@ -92,6 +108,9 @@ type ProductBodies<P extends ProductDeclaration, D> = Omit<
   "local" | "emits"
 > & {
   readonly commands: { [K in keyof P["commands"]]: CommandBody<D> };
+  readonly publishes?: {
+    readonly [K in keyof NonNullable<P["publishes"]>]: (deps: D) => ReadingPublisher;
+  };
   readonly local?: {
     [K in keyof P["local"]]: P["local"][K] extends { effect: "SessionWrite" }
       ? LocalStep
@@ -124,6 +143,7 @@ type ProductMount<P extends ProductDeclaration, D> = {
       }
   >;
   files: Record<string, FileBody<D>>;
+  publish: (readings: Readings["Service"], deps: D) => void;
   emitters: Record<string, Emitter<D>>;
 };
 export function implement<P extends ProductDeclaration, D = Dependencies>(
@@ -205,6 +225,13 @@ export function implement<P extends ProductDeclaration, D = Dependencies>(
       ),
     ),
     files: { ...bodies.files },
+    publish(readings, deps) {
+      for (const [name, declaration] of Object.entries(product.publishes ?? {})) {
+        const body = bodies.publishes?.[name as ReadingName];
+        if (!body) throw Error(`No host body for the published reading ${name}`);
+        readings.publish(name as ReadingName, declaration!, body(deps));
+      }
+    },
     emitters: Object.fromEntries(
       Object.entries(product.readings).flatMap(([name, { emits, load }]) => {
         if (emits === undefined) return [];

@@ -5,6 +5,7 @@ import {
   documentLineageEventSchema,
   nativeReceiptSchema,
   observedSchema,
+  openFenceSchema,
   sameOpenFence,
   touchedSchema,
   type Address,
@@ -17,7 +18,7 @@ import {
   BridgeWireRoutes,
   BridgeWireVerdictsAll,
 } from "@pe/host-contracts/pe-revit-contract";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import type { AttemptOutcome, NativeStepEvidence } from "../ports.ts";
 import type { ReportedOpening } from "../services.ts";
 
@@ -106,6 +107,21 @@ const sseDocumentWireSchema = Schema.Struct({
   hosts: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
 });
 
+const nullWhenOmitted = Schema.NullOr(Schema.String).pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed(null)),
+);
+
+export const projectBindingSchema = Schema.Struct({
+  state: Schema.Literals(["unbound", "rebind", "bound", "moved-or-copy"]),
+  path: nullWhenOmitted,
+  set: nullWhenOmitted,
+  from: nullWhenOmitted,
+  username: Schema.String,
+});
+export type ProjectBinding = typeof projectBindingSchema.Type;
+export const liveProjectHome = ({ state, path }: ProjectBinding): string | null =>
+  state === "bound" || state === "moved-or-copy" ? path : null;
+
 export const sseInventoryFrameSchema = Schema.Struct({
   event: Schema.optional(Schema.String),
   incarnationId: Schema.String,
@@ -123,6 +139,43 @@ export function decodeDocumentAddress(row: SseDocumentRow): Address | null {
   return addressSchema.safeParse(candidate).data ?? null;
 }
 
+const KNOWN_LINEAGE_KINDS = new Set<string>(documentLineageEventSchema.unwrap().shape.kind.options);
+
+function decodeUnknownLineageEvent(item: unknown): DocumentLineageEvent | null {
+  if (typeof item !== "object" || item === null) return null;
+  const raw = item as Record<string, unknown>;
+  if (
+    typeof raw.lineageId !== "string" ||
+    raw.lineageId.length === 0 ||
+    typeof raw.incarnationId !== "string" ||
+    raw.incarnationId.length === 0 ||
+    typeof raw.seq !== "number" ||
+    !Number.isInteger(raw.seq) ||
+    raw.seq < 0 ||
+    typeof raw.kind !== "string" ||
+    raw.kind.length === 0 ||
+    KNOWN_LINEAGE_KINDS.has(raw.kind)
+  ) {
+    return null;
+  }
+  const fromKey =
+    documentKeySchema.safeParse(raw.fromKey).data ?? ("" as DocumentLineageEvent["fromKey"]);
+  const toKey =
+    documentKeySchema.safeParse(raw.toKey).data ?? ("" as DocumentLineageEvent["toKey"]);
+  const fromFence = openFenceSchema.safeParse(raw.fromFence).data ?? null;
+  const toFence = openFenceSchema.safeParse(raw.toFence).data ?? null;
+  return {
+    lineageId: raw.lineageId,
+    seq: raw.seq,
+    incarnationId: raw.incarnationId,
+    kind: raw.kind as DocumentLineageEvent["kind"],
+    fromKey,
+    toKey,
+    fromFence,
+    toFence,
+  };
+}
+
 export function decodeLineageEvents(
   raw: ReadonlyArray<unknown> | undefined,
 ): ReadonlyArray<DocumentLineageEvent> {
@@ -130,7 +183,12 @@ export function decodeLineageEvents(
   const events: DocumentLineageEvent[] = [];
   for (const item of raw) {
     const parsed = documentLineageEventSchema.safeParse(item);
-    if (parsed.success) events.push(parsed.data);
+    if (parsed.success) {
+      events.push(parsed.data);
+      continue;
+    }
+    const unknown = decodeUnknownLineageEvent(item);
+    if (unknown) events.push(unknown);
   }
   return events;
 }

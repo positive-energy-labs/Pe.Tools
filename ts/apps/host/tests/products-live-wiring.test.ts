@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { ReadDoor, Refused, RequestIdentity, RhvacRunner } from "@pe/host-core";
+import { readRhvacFile } from "@pe/host-internal/rhvac-file";
 import { rhvacRunnerOps } from "@pe/rooms-host/rhvac";
 import { Context, Deferred, Effect, Exit, Layer, Option, Scope } from "effect";
 import { HttpRouter } from "effect/http";
@@ -29,6 +30,24 @@ function withTempDir<T>(prefix: string, run: (dir: string) => Promise<T>): Promi
   });
 }
 
+test.skipIf(process.platform === "win32")(
+  "a load report refuses off Windows and says why",
+  async () => {
+    await withTempDir("pe-loads-report-", async (dir) => {
+      const path = join(dir, "report.r10");
+      writeFileSync(path, "report");
+      const refused = await settle(
+        readRhvacFile(path).pipe(
+          Effect.provide(desktopRhvacRunnerLayer(resolveDesktopHostConfig())),
+          Effect.flip,
+        ),
+      );
+      expect(refused).toMatchObject({ problem: "rhvac.unavailable", status: 501 });
+      expect(refused.message).toContain("needs Windows");
+    });
+  },
+);
+
 test("P-035 & live /pe/history: live RHVAC ops run through desktopHostLayer + makePeAppLayer and GET /pe/history returns 200 JSON", async () => {
   const hostOwnership = resolveDesktopHostConfig();
   await withTempDir("pe-p035-rhvac-", async (dir) => {
@@ -44,8 +63,7 @@ test("P-035 & live /pe/history: live RHVAC ops run through desktopHostLayer + ma
       JSON.stringify({ matches: [{ oracleNumber: 1, candidate: "101" }], skip: [] }),
     );
 
-    const roots = { sourceRoot: hostOwnership.sourceRoot, rootPath: hostOwnership.rootPath };
-    const rhvacLayer = desktopRhvacRunnerLayer(roots);
+    const rhvacLayer = desktopRhvacRunnerLayer(hostOwnership);
 
     const listed = await settle(rhvacRunnerOps.list({ dir }).pipe(Effect.provide(rhvacLayer)));
     expect(listed.exists).toBe(true);

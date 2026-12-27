@@ -7,8 +7,13 @@ import {
   refusalText,
   staleUnder,
   workKey,
+  workProblemSchema,
   workQuery,
   type WorkStepRequest,
+  type CellEditRequest,
+  type CellEditResult,
+  type CellRefusal,
+  type CellWrite,
   type DocumentKey,
   type FeedFact,
   type FileAddress,
@@ -16,10 +21,12 @@ import {
   type RouteStatePatch,
   type RouteStateWriteResult,
   type WorkKey,
+  type WorkProblem,
 } from "@pe/host-contracts/agent";
 import { peClient } from "#/host/pe-client";
 import { feed, type FeedClient } from "./feed";
 import { createLiveRead, mountable } from "./live-read";
+import type { CommandOutcome } from "./use-command";
 
 export type WorkBinding = { readonly target: DocumentKey } | { readonly file: FileAddress } | null;
 
@@ -30,7 +37,12 @@ export interface WorkTool<TSchema extends z.ZodType = z.ZodType> {
 
 export type WorkOutcome =
   | { readonly ok: true; readonly revision: number }
-  | { readonly ok: false; readonly stale: boolean; readonly error: string };
+  | {
+      readonly ok: false;
+      readonly stale: boolean;
+      readonly error: string;
+      readonly cells?: readonly CellRefusal[];
+    };
 
 interface WorkEdit {
   readonly label?: string;
@@ -45,6 +57,7 @@ export interface WorkDoor {
   readonly loading: boolean;
   readonly error: string | null;
   readonly apply: (patches: readonly RouteStatePatch[], edit?: WorkEdit) => Promise<WorkOutcome>;
+  readonly edit: (edits: readonly CellWrite[], label?: string) => Promise<WorkOutcome>;
   readonly restore: (
     patches: readonly RouteStatePatch[],
     edit: Omit<WorkEdit, "kind"> & { readonly pointId: string },
@@ -54,6 +67,7 @@ export interface WorkDoor {
 
 interface Held<T> {
   readonly doc: T;
+  readonly problems: readonly WorkProblem[];
   readonly revision: number;
   readonly seq: number;
 }
@@ -69,7 +83,12 @@ interface WorkPorts {
   readonly client: Pick<typeof peClient, "response">;
 }
 
-const viewSchema = z.object({ doc: z.unknown(), revision: z.number(), seq: z.number() });
+const viewSchema = z.object({
+  doc: z.unknown(),
+  problems: z.array(workProblemSchema),
+  revision: z.number(),
+  seq: z.number(),
+});
 
 async function writeResult(response: Response): Promise<RouteStateWriteResult> {
   const wire = await response.json().catch(() => null);
@@ -107,6 +126,13 @@ export function openWork<TSchema extends z.ZodType>(
   const deps = [feedDep.work(workKey(key))];
   const input = { params: { route: key.route }, query: workQuery(key) };
 
+  const read = async (signal?: AbortSignal): Promise<Held<Doc>> => {
+    const response = await client.response("work.get", input, { signal });
+    if (!response.ok) throw Error(`Work read refused (${response.status})`);
+    const view = viewSchema.parse(await response.json());
+    return { ...view, doc: schema.parse(view.doc) };
+  };
+
   let written: Promise<unknown> = Promise.resolve();
   let latestHeld: Held<Doc> | undefined;
 
@@ -120,10 +146,7 @@ export function openWork<TSchema extends z.ZodType>(
     isAuthoritative: (state) => state.error === null,
     async fetch(signal, _startedSeq, current) {
       try {
-        const response = await client.response("work.get", input, { signal });
-        if (!response.ok) throw Error(`Work read refused (${response.status})`);
-        const view = viewSchema.parse(await response.json());
-        const value = { doc: schema.parse(view.doc), revision: view.revision, seq: view.seq };
+        const value = await read(signal);
         if (!signal.aborted) latestHeld = value;
         return { value, error: null, loading: false };
       } catch (error: unknown) {
@@ -167,7 +190,14 @@ export function openWork<TSchema extends z.ZodType>(
     return {
       result: { ok: true as const, revision: result.revision },
       ...(doc.success
-        ? { value: { ...held, doc: doc.data, revision: result.revision } }
+        ? {
+            value: {
+              ...held,
+              doc: doc.data,
+              problems: result.problems,
+              revision: result.revision,
+            },
+          }
         : { reload: true }),
     };
   };
@@ -193,12 +223,44 @@ export function openWork<TSchema extends z.ZodType>(
         });
         return adopt(held, await writeResult(response));
       }),
+    edit: (edits: readonly CellWrite[], label?: string) =>
+      write<WorkOutcome>(async (held) => {
+        if (!held) return unloaded;
+        const response = await client.response("cells.edit", {
+          body: {
+            product: key.route,
+            edits: [...edits],
+            seen: [{ key, revision: held.revision }],
+            meta: {
+              surface: { kind: "route", id: key.route },
+              gestureId: crypto.randomUUID(),
+            },
+            ...(label && { label }),
+          } satisfies CellEditRequest,
+        });
+        const wire: CellEditResult | null = await response.json().catch(() => null);
+        if (wire?.ok) {
+          const mine = wire.drafts.find((draft) => workKey(draft.key) === workKey(key));
+          const revision = mine?.revision ?? held.revision;
+          latestHeld = { ...held, revision };
+          return { result: { ok: true, revision }, reload: true };
+        }
+        const stale = wire?.code === "stale_revision";
+        return {
+          result: {
+            ok: false,
+            stale,
+            error: wire?.error ?? `The edit was refused (${response.status})`,
+            cells: wire?.cells ?? [],
+          },
+          reload: stale,
+        };
+      }),
     restore: (
       patches: readonly RouteStatePatch[],
       { pointId, ...edit }: Omit<WorkEdit, "kind"> & { readonly pointId: string },
     ) =>
-      write<WorkOutcome>(async (held) => {
-        if (!held) return unloaded;
+      write<WorkOutcome>(async () => {
         const restoreHeaders = { headers: { "x-pe-history-restore": pointId } };
         const liveRes = await client.response("work.get", input, restoreHeaders);
         if (!liveRes.ok) {
@@ -239,11 +301,18 @@ export function openWork<TSchema extends z.ZodType>(
       }),
     step: (body: WorkStepRequest) =>
       write<string | null>(async (held) => {
-        if (!held) return { result: unloaded.result.error };
         const response = await submitStep(client, key, body);
         const answer = response.answer;
         if (!answer || workKey(answer.handle.key) !== workKey(key)) return response;
-        return { ...adopt(held, answer), result: null };
+        return held ? { ...adopt(held, answer), result: null } : { result: null, reload: true };
+      }),
+    save: (send: () => Promise<CommandOutcome>, landed: (doc: Doc) => void) =>
+      write<CommandOutcome>(async () => {
+        const result = await send();
+        const value = result.kind === "done" && (await read().catch(() => null));
+        if (!value) return { result, reload: true };
+        landed(value.doc);
+        return { result, value };
       }),
   };
 }
@@ -261,8 +330,10 @@ const closedWork = {
   subscribe: () => () => {},
   mount: () => undefined,
   apply: closedOutcome,
+  edit: closedOutcome,
   restore: closedOutcome,
   step: async (_body: WorkStepRequest) => "No Work is open",
+  save: (send: () => Promise<CommandOutcome>) => send(),
 };
 
 export function useWork<TSchema extends z.ZodType>(
@@ -289,8 +360,11 @@ export function useWork<TSchema extends z.ZodType>(
       key: capturedKey,
       ...mounted,
       apply: ((p, e) => live().apply(p, e)) satisfies WorkDoor["apply"],
+      edit: ((edits, label) => live().edit(edits, label)) satisfies WorkDoor["edit"],
       restore: ((p, e) => live().restore(p, e)) satisfies WorkDoor["restore"],
       step: (request: WorkStepRequest) => live().step(request),
+      save: (send: () => Promise<CommandOutcome>, landed: (doc: z.infer<TSchema>) => void) =>
+        live().save(send, landed),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [address, tool.schema, ports.feed, ports.client]);
@@ -299,12 +373,15 @@ export function useWork<TSchema extends z.ZodType>(
   return {
     key: work.key,
     doc: value?.doc,
+    problems: value?.problems ?? [],
     revision: value?.revision,
     seq: value?.seq,
     loading,
     error,
     apply: work.apply,
+    edit: work.edit,
     restore: work.restore,
     step: work.step,
+    save: work.save,
   };
 }

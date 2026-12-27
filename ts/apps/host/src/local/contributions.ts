@@ -1,4 +1,4 @@
-import { statusForRhvacError } from "@pe/rooms-host/rhvac";
+import { statusForRhvacError } from "@pe/host-internal/rhvac-file";
 import { NodeServices } from "@effect/platform-node";
 import { documentActTargetSchema, type DocumentActTarget } from "@pe/host-contracts/agent";
 import { opResultArgv } from "@pe/host-contracts/pe-revit-contract";
@@ -19,10 +19,10 @@ import type {
   RhvacSyncRequest,
 } from "@pe/rooms-contract/local-operations";
 import {
-  rhvacAssembliesDesktop,
+  rhvacHashDesktop,
+  rhvacInspectDesktop,
   rhvacLaunchDesktop,
   rhvacListDesktop,
-  rhvacOpenDesktop,
   rhvacSyncDesktop,
   rhvacTakeoffDesktop,
   type RhvacRoots,
@@ -39,7 +39,7 @@ import {
   type SdkOpRead,
 } from "./sdk-cli-step.ts";
 
-function classifyRhvacError(op: RhvacOp, error: unknown): RhvacError {
+export function classifyRhvacError(op: RhvacOp, error: unknown): RhvacError {
   if (error instanceof RhvacError) return error;
   const status = error instanceof LocalOpError ? error.statusCode : undefined;
   const message =
@@ -48,6 +48,8 @@ function classifyRhvacError(op: RhvacOp, error: unknown): RhvacError {
       : error instanceof Error
         ? error.message
         : String(error);
+  const refusal = /^REFUSED: .*\S/m.exec(message)?.[0];
+  if (refusal) return new RhvacError({ op, code: "invalid", message: refusal });
   if (status === 501 || /unavailable|32-bit PowerShell not found/i.test(message)) {
     return new RhvacError({ op, code: "unavailable", message });
   }
@@ -68,10 +70,10 @@ export function desktopRhvacRunnerLayer(roots: RhvacRoots): Layer.Layer<RhvacRun
       ): Effect.fn.Return<unknown, RhvacError> {
         const execute = (): Effect.Effect<unknown, LocalOpError, NodeServices.NodeServices> => {
           switch (request.op) {
-            case "open":
-              return rhvacOpenDesktop(roots, request.input as RhvacPathRequest);
-            case "assemblies":
-              return rhvacAssembliesDesktop(roots, request.input as RhvacPathRequest);
+            case "hash":
+              return rhvacHashDesktop(request.input as RhvacPathRequest);
+            case "inspect":
+              return rhvacInspectDesktop(roots, request.input as RhvacPathRequest);
             case "sync":
               return rhvacSyncDesktop(
                 roots,

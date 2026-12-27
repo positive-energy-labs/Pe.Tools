@@ -69,6 +69,18 @@ export class PictureCaptures {
     return sha;
   }
 
+  async adoptWithPath(bytes: Buffer): Promise<{
+    readonly sha: string;
+    readonly path: string;
+    readonly url: string;
+    readonly byteSize: number;
+  }> {
+    const sha = sha256Hex(bytes);
+    await this.write(sha, bytes);
+    const { path } = pictureKind.in(this.storage, sha);
+    return { sha, path, url: `/captures/${sha}.png`, byteSize: bytes.length };
+  }
+
   async list(): Promise<CaptureReceipt[]> {
     return readKvLog(this.storage, CAPTURE_RECEIPTS_NS, this.scope, captureReceiptSchema).reverse();
   }

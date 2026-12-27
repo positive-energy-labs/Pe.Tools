@@ -14,7 +14,7 @@ const valueRung = <V extends z.ZodType>(value: V) =>
   z.object({ value, delete: z.never().optional() });
 export const deletableRung = <V extends z.ZodType>(value: V) =>
   z.object({ value: value.optional(), delete: z.literal(true).optional() });
-export const oneWrite = (rung: { value?: unknown; delete?: true }) =>
+export const oneWrite = (rung: { readonly [key: string]: unknown }) =>
   (rung.delete === true) !== Object.hasOwn(rung, "value");
 export const ONE_WRITE = { error: "a rung sets a value or deletes the property: exactly one" };
 export { authorLabel, authorSchema, type Author } from "./author.ts";
@@ -29,33 +29,28 @@ export const CALLER_META = {
   note: z.string().nullish(),
   confidence: z.enum(["high", "low"]).nullish(),
 };
-const CHANGE_META = { ...CALLER_META, by: authorSchema };
+export const HOST_STAMPS = ["by", "at", "base", "acceptedBy", "gesture", "prior"] as const;
+const CHANGE_META = {
+  ...CALLER_META,
+  by: authorSchema,
+  acceptedBy: authorSchema.optional(),
+  gesture: z.string().min(1).optional(),
+};
+const cellOf = <S extends z.ZodRawShape>(held: z.ZodObject<S, z.core.$strict>) =>
+  z
+    .object({
+      invalid: z.string().min(1).optional(),
+      edit: held
+        .extend({ prior: held.refine(oneWrite, ONE_WRITE).optional() })
+        .refine(oneWrite, ONE_WRITE)
+        .nullish(),
+    })
+    .strict()
+    .refine((cell) => !cell.invalid || cell.edit == null, "invalid cells cannot carry an edit");
 const valueCell = <V extends z.ZodType, E extends z.ZodRawShape>(value: V, extra: E) =>
-  z
-    .object({
-      invalid: z.string().min(1).optional(),
-      edit: valueRung(value)
-        .extend(CHANGE_META)
-        .extend(extra)
-        .strict()
-        .refine(oneWrite, ONE_WRITE)
-        .nullish(),
-    })
-    .strict()
-    .refine((cell) => !cell.invalid || cell.edit == null, "invalid cells cannot carry an edit");
+  cellOf(valueRung(value).extend(CHANGE_META).extend(extra).strict());
 const deletableCell = <V extends z.ZodType, E extends z.ZodRawShape>(value: V, extra: E) =>
-  z
-    .object({
-      invalid: z.string().min(1).optional(),
-      edit: deletableRung(value)
-        .extend(CHANGE_META)
-        .extend(extra)
-        .strict()
-        .refine(oneWrite, ONE_WRITE)
-        .nullish(),
-    })
-    .strict()
-    .refine((cell) => !cell.invalid || cell.edit == null, "invalid cells cannot carry an edit");
+  cellOf(deletableRung(value).extend(CHANGE_META).extend(extra).strict());
 
 export function draftCellSchema<V extends z.ZodType, E extends z.ZodRawShape = {}>(
   value: V,
@@ -77,14 +72,20 @@ interface Rung {
   delete?: true;
 }
 
-type Change = Rung & {
+export type Change = Rung & {
   by?: Author;
   ref?: string;
   at?: string | null;
   base?: number | null;
   note?: string | null;
   confidence?: "high" | "low" | null;
+  acceptedBy?: Author;
+  gesture?: string;
+  prior?: Omit<Change, "prior">;
 };
+export const unreviewed = <E extends Pick<Change, "by" | "acceptedBy">>(
+  edit: E | null | undefined,
+): edit is E & { by: "pea" } => edit?.by === "pea" && edit.acceptedBy === undefined;
 export interface CellLike {
   edit?: Change | null | undefined;
 }

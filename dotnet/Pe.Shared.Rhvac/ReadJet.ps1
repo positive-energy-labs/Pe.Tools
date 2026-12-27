@@ -1,7 +1,7 @@
-param([Parameter(Mandatory=$true)][string]$InputPath,[Parameter(Mandatory=$true)][string]$OutputPath)
 $ErrorActionPreference='Stop'
 if([IntPtr]::Size -ne 4){throw 'Jet reader requires a 32-bit process.'}
 Add-Type -AssemblyName System.Data
+function Read-Database([string]$InputPath,[string]$OutputPath){
 $builder = New-Object System.Data.Odbc.OdbcConnectionStringBuilder
 $builder['Driver']='Microsoft Access Driver (*.mdb)'
 $builder['Dbq']=[IO.Path]::GetFullPath($InputPath)
@@ -37,3 +37,17 @@ try {
  }
  [IO.File]::WriteAllText($OutputPath,($tables | ConvertTo-Json -Depth 30),[Text.UTF8Encoding]::new($false))
 }finally{$connection.Dispose()}
+}
+while($null -ne ($name=[Console]::In.ReadLine())){
+ $output=Join-Path $PSScriptRoot ($name+'.json')
+ try{Read-Database (Join-Path $PSScriptRoot ($name+'.mdb')) $output;$reply='ok'}
+ catch{
+  $cause=$_.Exception.GetBaseException();$message=$cause.Message;$reply='failed'
+  if($cause -is [System.Data.Odbc.OdbcException] -and $cause.Errors.Count -gt 0){
+   $message=$cause.Errors[0].Message
+   $reply=if($cause.Errors[0].SQLState.StartsWith('IM')){'driver'}else{'database'}
+  }
+  [IO.File]::WriteAllText($output,$message,[Text.UTF8Encoding]::new($false))
+ }
+ [Console]::Out.WriteLine($reply)
+}

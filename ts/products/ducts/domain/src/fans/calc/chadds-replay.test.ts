@@ -1,3 +1,4 @@
+import { keyed, recorded, uidIn } from "../../snapshot.fixture.ts";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it } from "vite-plus/test";
@@ -164,7 +165,9 @@ function portSummary(calc: ReturnType<typeof buildCalc>) {
 }
 
 const fc4AssumedVacant = () =>
-  withHealth(withAssumedVacantUnresolved(nativeResponseSchema("ducts.snapshot.walk").parse(fc4)));
+  withHealth(
+    withAssumedVacantUnresolved(nativeResponseSchema("ducts.snapshot.walk").parse(recorded(fc4))),
+  );
 
 it("publishes the friction evidence from FC-4's proposed return extension (explicit assumed-vacant control)", () => {
   const capture = toCapture(fc4AssumedVacant());
@@ -189,7 +192,7 @@ it("publishes the friction evidence from FC-4's proposed return extension (expli
 
 it("F1: 20 seeded permutations (plus connector 32/33 swap and node reversal) preserve digest, roster, paths, blockers, coverage, pressure and basis across MUAS-local, MUAS-real, Manual D and FC-4", () => {
   const fixtures: [string, DuctSnapshot][] = [
-    ["fc4", nativeResponseSchema("ducts.snapshot.walk").parse(fc4)],
+    ["fc4", nativeResponseSchema("ducts.snapshot.walk").parse(recorded(fc4))],
     ["muas-local", muasLocal as unknown as DuctSnapshot],
     ["muas-real", muasReal as unknown as DuctSnapshot],
     ["manual-d", manualD as unknown as DuctSnapshot],
@@ -730,7 +733,7 @@ it("F3: capture.digest detects every meaningful model, geometry, omission, box-c
 });
 
 it("F4: unresolved and excluded peers never infer joints, never propose heals/tees, never count as open ends, and emit native-peer gaps (vacant control still joins)", () => {
-  const baseFc4 = nativeResponseSchema("ducts.snapshot.walk").parse(fc4);
+  const baseFc4 = nativeResponseSchema("ducts.snapshot.walk").parse(recorded(fc4));
 
   const buildVariant = (
     peerOf6811111:
@@ -770,7 +773,7 @@ it("F4: unresolved and excluded peers never infer joints, never propose heals/te
     c2.peer = { kind: "vacant" };
     const vacant = peerOf6811111.kind === "vacant";
     s.issues.push({
-      id: "open-end:6811131:2",
+      id: keyed("open-end:6811131:2", uidIn(fc4)),
       kind: "open-end",
       elementId: 6811131,
       connector: 2,
@@ -794,7 +797,7 @@ it("F4: unresolved and excluded peers never infer joints, never propose heals/te
     });
     if (vacant) {
       s.issues.push({
-        id: "open-end:6811111:0",
+        id: keyed("open-end:6811111:0", uidIn(fc4)),
         kind: "open-end",
         elementId: 6811111,
         connector: 0,
@@ -981,7 +984,7 @@ it("F4: unresolved and excluded peers never infer joints, never propose heals/te
 
 it("F6: FC-4 replays 3 in vs 4 in under one digest, search-bound blocker ID does not collide with open-end, and native 3 in repair limit is preserved", () => {
   const capture = toCapture(fc4AssumedVacant());
-  const openEnd = capture.issues.find((i) => i.id === "open-end:6034271:3");
+  const openEnd = capture.issues.find((i) => i.id === keyed("open-end:6034271:3", uidIn(fc4)));
   const fr1Port = openEnd?.near?.ports.find((p) => p.elementId === 6404729 && p.connector === 4);
   expect(fr1Port).toBeDefined();
   expect(fr1Port!.gapIn).toBeCloseTo(3.95374287, 6);
@@ -1014,14 +1017,14 @@ it("F6: FC-4 replays 3 in vs 4 in under one digest, search-bound blocker ID does
   const at3 = runAt(capture, 3);
   const at4 = runAt(capture, 4);
 
-  expect(at3.blockers.map((b) => b.id)).toContain("inferred-join:6034271:3");
-  expect(at3.blockers.find((b) => b.id === "inferred-join:6034271:3")?.detail).toContain(
-    "axial -3.000 in overlap, lateral 2.575 in",
-  );
+  expect(at3.blockers.map((b) => b.id)).toContain(keyed("inferred-join:6034271:3", uidIn(fc4)));
+  expect(
+    at3.blockers.find((b) => b.id === keyed("inferred-join:6034271:3", uidIn(fc4)))?.detail,
+  ).toContain("axial -3.000 in overlap, lateral 2.575 in");
   expect(at3.notes.some((n) => n.kind === "auto-join")).toBe(false);
   expect(at3.totals.requiredEspInWg).toBeNull();
 
-  expect(at4.blockers.map((b) => b.id)).not.toContain("inferred-join:6034271:3");
+  expect(at4.blockers.map((b) => b.id)).not.toContain(keyed("inferred-join:6034271:3", uidIn(fc4)));
   expect(
     at4.notes.some(
       (n) =>
@@ -1061,8 +1064,12 @@ it("F6: FC-4 replays 3 in vs 4 in under one digest, search-bound blocker ID does
     direction: "return",
     flowCfm: 100,
   });
-  expect(chainCombined.blockers.map((b) => b.id)).toContain("open-end:6034271:3");
-  expect(chainCombined.blockers.map((b) => b.id)).toContain("search-bound:6034271:3");
+  expect(chainCombined.blockers.map((b) => b.id)).toContain(
+    keyed("open-end:6034271:3", uidIn(fc4)),
+  );
+  expect(chainCombined.blockers.map((b) => b.id)).toContain(
+    keyed("search-bound:6034271:3", uidIn(fc4)),
+  );
   expect(chainCombined.notes.some((n) => n.text.includes("exceeds capture search box 36 in"))).toBe(
     true,
   );
@@ -1127,17 +1134,21 @@ it("review-3 S2: phase filtering preserves occupied peer as excluded and never i
     kind: "excluded",
     target: { elementId: 6811131, connector: 2 },
   });
-  expect(filtered.findings.some((f) => f.id === "out-of-phase:6811131")).toBe(true);
+  expect(filtered.findings.some((f) => f.id === keyed("out-of-phase:6811131", uidIn(fc4)))).toBe(
+    true,
+  );
 
   const tol = tolerated(cap, work);
   expect(tol.joints.some((j) => j.a === "6811111:0" || j.b === "6811111:0")).toBe(false);
-  expect(tol.findings.some((f) => f.id === "proximity:6404729:5|6811111:0")).toBe(false);
-  expect(tol.findings.some((f) => f.id === "out-of-phase:6811131")).toBe(true);
+  expect(
+    tol.findings.some((f) => f.id === keyed("proximity:6404729:5|6811111:0", uidIn(fc4))),
+  ).toBe(false);
+  expect(tol.findings.some((f) => f.id === keyed("out-of-phase:6811131", uidIn(fc4)))).toBe(true);
 });
 
 it("review-3 L1: the generated wire decoder rejects inconsistent DuctPeer combinations", () => {
   const schema = nativeResponseSchema("ducts.snapshot.walk");
-  const base = structuredClone(fc4);
+  const base = structuredClone(recorded(fc4));
   const invalidPeers = [
     { kind: "element" },
     { kind: "element", target: null },
@@ -1154,7 +1165,7 @@ it("review-3 L1: the generated wire decoder rejects inconsistent DuctPeer combin
 });
 
 it("review-3 L2: historical pre-DuctPeer captures preserve unresolved peers and absent uncoveredPeers without invented certainty", () => {
-  const rawFc4 = toCapture(nativeResponseSchema("ducts.snapshot.walk").parse(fc4));
+  const rawFc4 = toCapture(nativeResponseSchema("ducts.snapshot.walk").parse(recorded(fc4)));
   const fc4Port3 = rawFc4.nodes
     .find((n) => n.id === 6034271)!
     .connectors.find((c) => c.index === 3)!;

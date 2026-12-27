@@ -10,27 +10,22 @@ Keep the main thread clear for judgment, synthesis, and discussion. Delegate sus
 
 ## Sizing: reasoning effort first
 
-Lower reasoning on a strong model usually beats higher reasoning on a weaker one at similar cost. **Default ceiling: `high`.** To change effort alone, set only `target.options`.
+Lower reasoning on a frontier model usually beats higher reasoning on a weaker one at similar cost. **Default ceiling: `high`.** To change effort alone, set only `target.options`.
 
-- **`low` (default for quick bounded children):** targeted reads, single-module edits, focused checks, straightforward tasks with a clear brief.
-- **`medium`:** grinding execution, multi-file design, nuanced reviews, complex debugging, or work requiring real taste.
-- **`high`:** only when the problem is genuinely hard or deeply ambiguous. Rarely `xhigh`, never `max` or `ultrathink`.
-- **No 1-child deputy layers.** Only add a lead/coordinator layer when it manages real parallelism—never to supervise one serial child.
+- **`low` (default for quick bounded children):** targeted reads, single-module edits, focused checks, straightforward tasks.
+- **`medium`:** grinding execution, multi-file design, nuanced reviews, complex debugging, or work requiring taste.
+- **`high`:** only when genuinely hard or deeply ambiguous. Rarely `xhigh`, never `max` or `ultrathink`.
+- **No 1-child deputy layers.** Add a coordinator only when managing real parallelism—never to supervise one serial child.
 
 ## Briefs, counsel & handoffs
 
-- **Don't bias the reader.** Give research and review agents the question, primary evidence, and constraints—never the conclusion you hope they confirm.
-- **Cold readers as a first-class tool.** A cold reader is a fresh thread with zero author history, given only primary artifacts (code, diff, contract) and a sharp question. Use one before briefing writers on a messy seam, for a review `AGENTS.md` requires, or to redraw a design that a fix round did not settle.
-- **Preempt structural smells with a 5-Line Seam Contract (never line-by-line blueprints).** For briefs touching state, lifecycle, persistence, or cross-stack contracts, settle 5 invariants in ~60–100 words: (1) **Source of Truth** (single canonical owner), (2) **Identity Key** (exact unit of work/state), (3) **Effect Stamper & Durability** (what persists before dispatch/stamping and how uncertainty surfaces), (4) **Wire/Package Boundary** (single generated schema; off-limits internals), (5) **Deleted Owner** (old check/fallback that dies). If you cannot write those 5 lines in 2 minutes, run a 10-minute pre-code cold smeller before writing code.
-- **Reviews follow `AGENTS.md`.** Give the reviewer the Seam Contract to check against.
-- **Real counsel means objections, not transcript reading.** For contested architecture or cross-thread alignment, gather sealed independent readings first, then relay each side's concrete objections back and forth until positions converge or the split is sharp. Reading another thread's log is not consulting it.
-- **Parallel-first DAG launch with contract-first forking.** On any multi-part request, map disjoint leaves upfront and launch all unblocked worktrees in the same turn. Land any shared contract (types, schema, or 5-Line Seam Contract) on a base commit first, cut every writer's worktree from that exact SHA with a disjoint file set, and share settled contracts verbatim. Never cherry-pick a child's work—merge cleanly.
-- **One focused ask per follow-up.** Reuse a primed thread for follow-ups on the same terrain; start a fresh thread for independent readings or checks.
-- **Primary sources for research.** Read official docs, specs, or locally cloned source; cite concrete paths/lines.
-- **Handoffs (delegate reporting back to parent):** A subagent started as a child will wake the parent with a closing response. Rely on this as the primary communication channel rather than sending messages. A partial progress update or a report send before ending generation is noise.
-- **Handoffs (passing a session across threads):** Produce a copyable block with only the goal, hard facts, **active worktree path(s), repo scope, latest dated owner rulings, existing artifacts**, exact pointers (paths, SHAs, ledger lines), first command, and open questions—no opinions of your own, in the owner's voice when requested, and redact secrets.
+- **Settle seams upfront, grant autonomy underneath.** Line-by-line blueprints waste judgment and still miss edge cases, while fanning out without settled boundaries produces colliding slices. Before launching parallel writers on shared state, lifecycle, persistence, or cross-stack contracts, land the shared contract on a base commit and make five things unmistakable: (1) **Source of Truth** (single canonical owner), (2) **Identity Key** (exact unit of work/state), (3) **Durability & Stamper** (what persists before dispatch/stamping), (4) **Wire/Package Boundary** (generated schema; off-limits internals), and (5) **Deleted Owner** (what old path dies). If those five aren't crisp yet, run a cold reader on the seam before writing code. Cut disjoint worktrees from that exact base SHA; merge child branches cleanly—never cherry-pick.
+- **Unbiased cold readers & real counsel.** A cold reader is a fresh thread with zero author history given only primary evidence (code, diff, contract) and a sharp question—never the conclusion you hope it confirms. Use one before briefing a messy seam, for required reviews (`AGENTS.md`, checking against the Seam Contract), or to redraw a stalled design. For contested architecture, gather sealed independent readings first, then trade concrete objections until positions converge or the split is sharp—reading another thread's log is not consulting it.
+- **Freshness vs. follow-up:** Reuse a primed thread only for a narrow follow-up on the exact same terrain; start a fresh thread for every independent reading, new slice, or rebuild so stale assumptions don't compound.
+- **Primary sources:** Ground research in official docs, specs, or locally cloned source, citing concrete paths/lines.
+- **Reporting & session handoffs:** A child wakes its parent on completion—partial progress pings are noise. When handing a session across threads, emit a clean copyable block with only the goal, hard facts, active worktree path(s), repo scope, dated owner rulings, existing artifacts, exact pointers (paths, SHAs, ledger lines), first command, and open questions (no opinions, secrets redacted).
 
 ## This repo
 
-- **Who does the work:** Leave `target` out, so the child runs on your own provider. Name another provider only for an outside opinion (cold read, review, contested design) or when the owner asks. Fable is rationed: say why in one line. Sol is for mechanical work, not code.
-- **OS and desktop capabilities this host lacks** (`windows-desk` for Revit, WPF, MSI): hand off the committed SHA through your environment's remote dispatcher, or report the exit-5 `NEEDS` line (`execute`).
+- **Model routing:** Leave `target` out so children run on your own provider. Name another provider only for an outside opinion (cold read, review, contested design) or when the owner asks. Prefer frontier models at low/medium for non-trivial code and new seams; use smaller/cheaper models for bounded or mechanical work; ration Fable and state why in one line.
+- **Missing OS/desktop capabilities** (`windows-desk` for Revit, WPF, MSI): dispatch the committed SHA via your environment's remote dispatcher or report the exit-5 `NEEDS` line (`execute`).

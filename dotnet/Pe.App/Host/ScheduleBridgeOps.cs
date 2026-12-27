@@ -12,6 +12,7 @@ using Pe.Revit.SettingsRuntime.Json;
 using Pe.Revit.SettingsRuntime.Json.ContractResolvers;
 using Pe.Revit.SettingsRuntime.Modules;
 using Pe.Revit.SettingsRuntime.Modules.Schedules;
+using Pe.Revit.Tasks;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.StorageRuntime.Modules;
@@ -80,23 +81,15 @@ internal static class ScheduleBridgeOps {
                 System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(source.BytesBase64)), specJson, $"{source.Id}:{source.Path}");
             EngineEdge.RequireReachableCentral(document);
             result = RevitDialogs.NoModal(handled, () => {
-                using var transaction = new Transaction(document, $"Apply Schedule: {spec.Name}");
-                _ = transaction.Start();
-                var options = transaction.GetFailureHandlingOptions();
-                _ = options.SetFailuresPreprocessor(PeToolsFailureHandling.CreatePreprocessor(handled));
-                _ = options.SetClearAfterRollback(true);
-                _ = options.SetForcedModalHandling(true);
-                transaction.SetFailureHandlingOptions(options);
+                using var transaction = DocumentSandbox.BeginCommit(document, $"Apply Schedule: {spec.Name}", DocumentTx.RejectErrors);
                 var created = document.ApplyScheduleProfile(spec);
                 mayHaveCommitted = true;
                 commitRisk?.Invoke(true);
-                var status = transaction.Commit();
-                if (status == TransactionStatus.RolledBack) {
+                if (transaction.TryComplete().Status == TransactionStatus.RolledBack) {
                     mayHaveCommitted = false;
                     commitRisk?.Invoke(false);
                 }
-                if (status != TransactionStatus.Committed)
-                    throw new InvalidOperationException($"Apply Schedule '{spec.Name}' did not commit. Revit posted: {string.Join("; ", handled.Where(h => h.IsError).Select(h => h.Message).DefaultIfEmpty("no message"))}");
+                _ = transaction.CommitOrThrow(handled);
                 return created;
             });
         } catch (Exception exception) when (!mayHaveCommitted) {

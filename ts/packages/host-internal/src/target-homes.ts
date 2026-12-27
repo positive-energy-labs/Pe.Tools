@@ -358,6 +358,7 @@ export interface TargetDocumentRow {
   readonly isFamilyDocument?: boolean;
   readonly address?: Address | null;
   readonly projectHome?: string | null;
+  readonly projectBinding?: { readonly state: string; readonly path: string | null };
 }
 
 export interface TargetRosterSource {

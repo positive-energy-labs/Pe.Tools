@@ -1,18 +1,14 @@
-import { authorSchema, type Author } from "@pe/host-contracts/agent";
+import { unreviewed, type Change } from "@pe/host-contracts/agent/draft";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import type { DuctsApply, DuctsAssignFan, DuctsHeal } from "@pe/host-contracts/generated";
 import { fanApplyRows } from "@pe/ducts-domain/staged";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import type { HealPlan } from "@pe/ducts-domain/heal";
+import { putBackLimits } from "@pe/ducts-contract/fans/put-back";
 import { healSystems, healWords, networkWord, outcomeWords } from "@pe/ducts-domain/words";
 type ReviewEvidence = {
   readonly heal?: import("@pe/host-contracts/agent").Immutable<Pick<HealPlan, "groups">> | null;
   readonly page?: { readonly stage?: "network" | "calc" };
-  readonly work?:
-    | import("@pe/host-contracts/agent").Immutable<
-        import("@pe/ducts-contract/system-work").DuctsRouteDocument
-      >
-    | null;
   readonly readings: {
     readonly ducts?: { readonly value?: unknown };
     readonly calcSnapshot?: { readonly value?: unknown };
@@ -20,12 +16,9 @@ type ReviewEvidence = {
       readonly value?: Readonly<
         Record<
           string,
-          | Readonly<Record<string, { readonly edit?: { readonly by?: string } } | undefined>>
-          | undefined
+          Readonly<Record<string, { readonly edit?: Change | null } | undefined>> | undefined
         >
-      > & {
-        readonly componentDrops?: Readonly<Record<string, { readonly edit?: unknown } | undefined>>;
-      };
+      >;
     };
   };
 };
@@ -93,11 +86,9 @@ export function presentHeal(result: unknown, scope: ReviewEvidence) {
       };
     }),
   );
-  const author = intentAuthor(scope);
-  const lines = response.groups.flatMap((group) =>
+  const rows = response.groups.flatMap((group) =>
     group.items.map((item) => {
       const target = targets.find((t) => t.key === item.key)!;
-      const planned = plan?.groups.some((g) => g.items.some((i) => i.key === item.key));
       const subjects = [target.end, target.other]
         .filter((end): end is string => !!end)
         .map((end) => {
@@ -114,19 +105,9 @@ export function presentHeal(result: unknown, scope: ReviewEvidence) {
         })
         .join(" to ");
       const tail = `${item.outcome}${item.reason || item.check ? ` · ${item.reason ?? item.check}` : ""}`;
-      return {
-        row: `${item.kind === "cap" ? "Place a cap on" : `Join by ${item.how ?? target.how}`} ${subjects}: ${tail}`,
-        cell: {
-          key: item.key,
-          label: subjects,
-          before: planned ? (item.kind === "cap" ? "open end" : "disconnected") : null,
-          after: `${item.kind === "cap" ? "capped" : `joined by ${item.how ?? target.how}`} · ${tail}`,
-          author,
-        },
-      };
+      return `${item.kind === "cap" ? "Place a cap on" : `Join by ${item.how ?? target.how}`} ${subjects}: ${tail}`;
     }),
   );
-  const rows = lines.map((line) => line.row);
   const group = response.groups[0]?.group ?? "";
   const system = snapshot
     ? (healSystems(
@@ -141,13 +122,7 @@ export function presentHeal(result: unknown, scope: ReviewEvidence) {
       ) ?? networkWord(snapshot, group))
     : "Duct network";
   const sentence = `${system}: ${healWords(response)}`;
-  return { sentence, rows, cells: lines.map((line) => line.cell) };
-}
-
-function intentAuthor(scope: ReviewEvidence): Author | null {
-  const by = (scope.work as { writeIntent?: { edit?: { by?: string } } } | null | undefined)
-    ?.writeIntent?.edit?.by;
-  return authorSchema.safeParse(by).data ?? null;
+  return { sentence, rows };
 }
 
 const METHODS: Record<string, string> = {
@@ -172,6 +147,20 @@ const spoken = (value: string | null | undefined) =>
     (m) => METHODS[m]!,
   );
 
+export function revitWarnings(result: unknown): string | null {
+  const { warnings } = responseOf<{ warnings?: readonly string[] | null }>(result);
+  const { note } = result as { note?: string };
+  return (
+    [note, warnings?.length && `Revit warned: ${warnings.join(" ")}`].filter(Boolean).join(" ") ||
+    null
+  );
+}
+
+export const withWarnings = <S extends { says: string | null; blocked?: boolean }>(
+  status: S,
+  warned: string | null,
+): S => (warned && !status.blocked ? { ...status, says: warned, detail: warned } : status);
+
 export function presentLosses(result: unknown, scope: ReviewEvidence) {
   const response = responseOf<DuctsApply.Res.Response>(result);
   const envelope = result as {
@@ -185,7 +174,7 @@ export function presentLosses(result: unknown, scope: ReviewEvidence) {
     snapshotOf(scope) ?? (scope.readings.calcSnapshot?.value as DuctSnapshot | undefined);
   const slots = { ...snapshot?.slots, ...request?.slots };
   const name = snapshot ? subjectNamer(snapshot, { unique: true }) : () => null;
-  const lines = response.writes.flatMap((write) => {
+  const rows = response.writes.flatMap((write) => {
     const proposed =
       write.kind === "component"
         ? request?.components?.find((r) => r.id === write.id)
@@ -228,33 +217,20 @@ export function presentLosses(result: unknown, scope: ReviewEvidence) {
             : proposed && "coefficient" in proposed
               ? `C = ${proposed.coefficient}`
               : null;
-    const source =
+    const source = sourceWords(
+      write.id == null ? null : fanEdit(scope, write.kind, write.id),
       proposed && "source" in proposed
-        ? (proposed.source ?? "Work")
+        ? proposed.source
         : proposed && "table" in proposed
           ? proposed.table
-          : proposed
-            ? "Work"
-            : "derived Work";
+          : null,
+    );
     const tail = `${write.outcome}${write.reason ? ` · ${write.reason}` : ""}`;
     const before = spoken(write.before) ?? null;
-    const key = `${write.kind}:${write.id ?? write.key ?? ""}`;
     if (write.id == null && write.kind === "slot") {
-      const label = `Pe loss record (Project Information): ${SLOT_WORDS[write.key ?? ""] ?? write.key} slot`;
-      return {
-        row: `${label} ${before ?? "none"} → ${spoken(write.after) ?? "none"} · ${tail}`,
-        cell: {
-          key,
-          label,
-          group: "Pe loss record",
-          before,
-          after: `${spoken(write.after) ?? "none"} · ${tail}`,
-          author: null,
-        },
-      };
+      return `Pe loss record (Project Information): ${SLOT_WORDS[write.key ?? ""] ?? write.key} slot ${before ?? "none"} → ${spoken(write.after) ?? "none"} · ${tail}`;
     }
     if (write.id == null) {
-      const label = "Pe loss record (Project Information)";
       const from = write.before === "absent" ? "none yet" : before;
       const after =
         write.outcome === "unchanged"
@@ -262,24 +238,9 @@ export function presentLosses(result: unknown, scope: ReviewEvidence) {
           : write.before === "absent"
             ? "created"
             : "updated";
-      return {
-        row: `${label}: ${write.outcome === "unchanged" ? after : `${from ?? "not available"} → ${after}`} · ${tail}`,
-        cell: {
-          key,
-          label,
-          group: "Pe loss record",
-          before: from,
-          after: `${after} · ${tail}`,
-          author: null,
-        },
-      };
+      return `Pe loss record (Project Information): ${write.outcome === "unchanged" ? after : `${from ?? "not available"} → ${after}`} · ${tail}`;
     }
     const element = `${write.elementLabel ?? name(write.id) ?? "element"} · ${write.id}`;
-    const group =
-      write.kind === "component" &&
-      !scope.readings.fansWork?.value?.componentDrops?.[fanSubject(scope, write.id) ?? ""]?.edit
-        ? "Computed losses written back"
-        : "Your edits";
     const changes = write.changes?.length
       ? write.changes
       : [
@@ -289,7 +250,7 @@ export function presentLosses(result: unknown, scope: ReviewEvidence) {
             after: write.after ?? next,
           },
         ];
-    return changes.map((change, index) => {
+    return changes.map((change) => {
       const label = `${element} · ${change.parameter}${write.scope ? ` (${write.scope})` : ""}`;
       const reported =
         change.parameter === "Specific Loss" && write.reportedPressureDropInWg != null
@@ -301,48 +262,46 @@ export function presentLosses(result: unknown, scope: ReviewEvidence) {
         write.outcome === "refused" && /neither|missing|no .*parameter/i.test(write.reason ?? "")
           ? "; add the missing parameter to the family or map to an existing writable parameter"
           : "";
-      return {
-        row: `${label}: ${before ?? "unavailable"} → ${after} · source: ${source} · ${tail}${remedy}`,
-        cell: {
-          key: changes.length === 1 ? key : `${key}:${index}`,
-          label,
-          group,
-          before,
-          after: `${after} · ${source} · ${tail}${remedy}`,
-          author: fanAuthor(scope, write.kind, write.id!),
-        },
-      };
+      return `${label}: ${before ?? "unavailable"} → ${after} · ${source} · ${tail}${remedy}`;
     });
   });
+  const limits = response.previewOnly ? putBackLimits(response.writes) : null;
   return {
     sentence:
       (slots.requiredEsp === "" ? "Required ESP writes nowhere. " : "") +
       (response.writes.length
         ? response.previewOnly && response.writes.every((write) => write.outcome === "unchanged")
           ? "Nothing to write: all native targets are unchanged."
-          : `${response.writes.length} Revit target${response.writes.length === 1 ? "" : "s"}: ${outcomeWords(response)}`
-        : "Nothing to write: no native targets were derived from this Work in the selected scope."),
-    rows: lines.map((line) => line.row),
-    cells: lines
-      .map((line) => line.cell)
-      .sort(
-        (a, b) =>
-          ["Your edits", "Computed losses written back", "Pe loss record"].indexOf(a.group) -
-          ["Your edits", "Computed losses written back", "Pe loss record"].indexOf(b.group),
-      ),
+          : `${response.writes.length} Revit target${response.writes.length === 1 ? "" : "s"}: ${outcomeWords(response)}.`
+        : "Nothing to write: no native targets were derived from this Work in the selected scope.") +
+      (limits ? ` ${limits}` : ""),
+    rows,
   };
 }
 
+const SOURCE_WORDS: Record<string, string> = {
+  Work: "a staged value",
+  run: "a value for this run",
+  "model-store": "Pe's record in the model",
+  model: "the value in Revit",
+  user: "your setting",
+  project: "the project setting",
+  firm: "the firm setting",
+  default: "Pe's default",
+};
+const sourceWords = (edit: Change | null, source: string | null | undefined) => {
+  if (unreviewed(edit)) return "from Pea, not reviewed";
+  if (edit?.acceptedBy) return "from Pea, accepted";
+  if (edit) return "your value";
+  const named = source && (SOURCE_WORDS[source.split(":")[0]!] ?? source);
+  return named ? `from ${named}` : "computed";
+};
+
 const FAN_SEGMENT = new Map<string, string>(fanApplyRows.map(({ kind, cell }) => [kind, cell]));
-function fanAuthor(scope: ReviewEvidence, kind: string, id: number): Author | null {
+function fanEdit(scope: ReviewEvidence, kind: string, id: number): Change | null {
   const segment = FAN_SEGMENT.get(kind);
-  const work = scope.readings.fansWork?.value as
-    | Readonly<Record<string, Readonly<Record<string, { edit?: { by?: string } }>> | undefined>>
-    | null
-    | undefined;
   const key = fanSubject(scope, id);
-  const by = segment && key ? work?.[segment]?.[key]?.edit?.by : undefined;
-  return authorSchema.safeParse(by).data ?? null;
+  return (segment && key && scope.readings.fansWork?.value?.[segment]?.[key]?.edit) || null;
 }
 
 function fanSubject(scope: ReviewEvidence, id: number) {
@@ -372,16 +331,7 @@ export function presentFan(result: unknown, scope: ReviewEvidence) {
   const system = snapshot?.systems.find((s) => s.id === response.systemId)?.name ?? "Duct system";
   const unit = snapshot ? subjectNamer(snapshot)(response.unitId) : null;
   return {
-    sentence: `${system}: ${fanWords(response)}`,
+    sentence: `${system}: ${fanWords(response)}${response.previewOnly && response.outcome === "planned" ? ". Pe cannot put this back." : ""}`,
     rows: [`Make ${unit ?? "the unit"} the fan of ${system}: ${response.outcome}`],
-    cells: [
-      {
-        key: `fan:${response.systemId}`,
-        label: `${system} fan`,
-        before: null,
-        after: `${unit ?? "the unit"} · ${response.outcome}`,
-        author: intentAuthor(scope),
-      },
-    ],
   };
 }

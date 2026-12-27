@@ -11,8 +11,7 @@ public sealed class DocumentChangesProofTests {
     [Test]
     public void OnlyAnUnchangedDocumentWithCompleteHistoryCanReuseItsBasis(UIApplication uiApplication) {
         using var tracker = new DocumentTracker(uiApplication);
-        _ = OpRegistry.RegisterFrom(typeof(DocumentChangeOps).Assembly);
-        Assert.That(OpRegistry.TryGet("revit.context.document-changes", out var op), Is.True);
+        var op = OpRegistry.Read([typeof(DocumentChangeOps).Assembly])["revit.context.document-changes"];
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
             var before = PeDocumentIdentity.Observe(doc);

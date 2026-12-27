@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 export async function fixtureServer() {
   const html = await readFile(new URL("./page.html", import.meta.url));
   const gesturesHtml = await readFile(new URL("./gestures.html", import.meta.url));
+  const pressHtml = await readFile(new URL("./press.html", import.meta.url));
   const appIcon = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAMAAAADAAQMAAABoEv5EAAAABlBMVEUiiMwAAABSDrcfAAAAHElEQVR4nO3BMQEAAADCoPVPbQ0PoAAAAADg1wASwAAB0sGsvgAAAABJRU5ErkJggg==",
     "base64",
@@ -78,6 +79,19 @@ export async function fixtureServer() {
     } else if (request.url === "/gestures") {
       response.setHeader("content-type", "text/html");
       response.end(gesturesHtml);
+    } else if (request.url === "/press") {
+      response.setHeader("content-type", "text/html");
+      response.end(pressHtml);
+    } else if (request.url === "/press-frame") {
+      response.setHeader("content-type", "text/html");
+      response.end(
+        '<body style="margin:0"><button style="width:100%;height:60px" onclick="parent.document.getElementById(\'log\').textContent+=\'frame;\'">In frame</button>',
+      );
+    } else if (request.url === "/press-frame-asks") {
+      response.setHeader("content-type", "text/html");
+      response.end(
+        "<body style='margin:0'><button style='width:100%;height:60px' onpointerdown='setTimeout(confirm)'>Ask</button>",
+      );
     } else if (request.url === "/popup") {
       response.setHeader("content-type", "text/html");
       response.end("<h1>Native popup</h1>");

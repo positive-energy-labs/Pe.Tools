@@ -1871,9 +1871,11 @@ describe("defineCommand: bound edits and partial retirement", () => {
                         sha256: w!.sha256,
                       })),
                     );
-                const other = yield* asWrite(host, { kind: "human", via: "local", login: "other" })(
-                  save,
-                );
+                const other = yield* asWrite(host, {
+                  kind: "human",
+                  via: "local",
+                  login: "other",
+                })(save);
                 const own = yield* save(by);
                 const errors = [
                   yield* refusal(step.retire([cell], other)),

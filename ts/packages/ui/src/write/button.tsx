@@ -22,7 +22,11 @@ type Look = Pass & {
   hint?: string;
   refusal?: string | null;
 };
-export type Plan = { sentence: string; rows: readonly ReactNode[]; apply: Act };
+export type Plan = {
+  sentence: string;
+  rows: readonly ReactNode[];
+  apply: Act;
+};
 type Local = { onPress?: () => void; busy?: boolean; pressed?: boolean };
 type Shared = { name: CommandName } & (
   | { act: Act }
@@ -77,7 +81,7 @@ export function OutcomeLine(
     <output
       {...{ role: p.kind === "error" ? "alert" : "status", "data-outcome": p.kind }}
       {...{ "data-tone": tone[p.kind], "aria-busy": p.kind === "busy" || undefined }}
-      className="inline-flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1"
+      className="inline-flex max-h-fit min-w-0 flex-1 flex-wrap items-baseline gap-x-1"
     >
       {p.by === "pea" && <span data-tone="pea">pea</span>}
       <span
@@ -107,7 +111,6 @@ function Named(p: Look & Shared) {
     "act" in p
       ? p.act
       : async (input, by) => {
-          if (plan) return show();
           const next = await p.plan(input, by);
           return "kind" in next ? next : setPlan(next);
         };
@@ -119,7 +122,7 @@ function Named(p: Look & Shared) {
       <OutcomeLine {...(s.outcome ?? blank)} />
       {plan && (
         <Popover id={id} label={p.label} trigger={() => null}>
-          <div className="grid max-w-sm gap-gutter p-gutter">
+          <div className="grid max-w-128 gap-gutter p-gutter whitespace-normal">
             <p>{plan.sentence}</p>
             <ul className="text-ink-2">
               {plan.rows.map((row, i) => (

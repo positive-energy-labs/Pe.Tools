@@ -82,7 +82,7 @@ internal sealed class FamilyModelCapturer {
         foreach (var issue in snapshot.Parameters?.Issues.Where(issue => issue.Code == "FamilyParameterDescriptionReadFailed") ?? [])
             this.Add(UnmodeledReason.ParameterMetadataUnreadable, $"$.parameters.{issue.ParameterName}.tooltip",
                 ("code", issue.Code), ("message", issue.Message));
-        var typeNames = this._fm.Types.Cast<FamilyType>().Select(t => t.Name).ToList();
+        var typeNames = this._fm.Types.Cast<FamilyType>().Select(t => this._d.TypeName(t)).ToList();
         var projected = FamilyModelParameterProjection.Project(
             (snapshot.Parameters?.Data ?? []).Select(p => p.ToCanonical()), typeNames);
         this._un.AddRange(projected.Unmodeled);

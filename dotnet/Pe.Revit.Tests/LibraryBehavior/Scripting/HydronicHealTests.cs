@@ -61,7 +61,7 @@ public sealed class HydronicHealTests {
             var words = string.Join("; ", result.Diagnostics.Select(d => d.Message));
             if (stale >= 0) {
                 Assert.Multiple(() => {
-                    Assert.That(words, Does.Contain("Diameter changed. Read the system again"));
+                    Assert.That(words, Does.Contain("The diameter changed after it was read"));
                     Assert.That(result.Status, Is.Not.EqualTo(ScriptExecutionStatus.Succeeded), words);
                     Assert.That(Snapshot(), Is.EqualTo(before), "refusal changed a user's pipes");
                 });

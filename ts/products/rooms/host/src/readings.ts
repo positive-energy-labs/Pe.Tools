@@ -10,14 +10,14 @@ import {
   type ObservedOpening,
 } from "@pe/host-core";
 import { readValue, defineRead, recordFeedDeps } from "@pe/host-core/reads";
-import { product, takeoffsWork } from "@pe/rooms-contract/product";
+import { product, regionCode, takeoffsWork } from "@pe/rooms-contract/product";
 import {
-  stagedAdoptChoices,
   takeoffCaptureSchema,
   takeoffCaptureSummarySchema,
+  withStagedAdoption,
 } from "@pe/rooms-contract/takeoffs";
 import { readZoneMeta } from "./takeoff-adoption.ts";
-import { roomsCoreReads, planGone } from "./index.ts";
+import { roomsCoreReads, planGone, ring } from "./index.ts";
 
 const file = Effect.fn("Rooms.file")(function* <K extends keyof typeof product.files>(
   name: K,
@@ -67,7 +67,7 @@ export const readings = {
         });
       const doc = { kind: "document" as const, ...document.act };
       const work = yield* (yield* WorkRead).get(bindWork("takeoffs", target));
-      const choices = stagedAdoptChoices(takeoffsWork.schema.parse(work.doc ?? {}));
+      const staged = takeoffsWork.schema.parse(work.doc ?? {});
       const roster = views.length
         ? yield* revit.native("rooms.roster", { via: null, target: doc, request: {} })
         : null;
@@ -140,27 +140,29 @@ export const readings = {
         );
       }
       return {
-        rows: candidates.flatMap(({ body, view }) =>
-          body.regions.map((row) => {
-            const adopted = row.role === "zoning-region";
-            const meta = adopted && !row.unreadable ? readZoneMeta(row.blob) : null;
-            const key = `${view}:${row.elementId}`;
-            return {
-              key,
-              view,
-              viewName: row.view,
-              elementId: row.elementId,
-              uniqueId: row.uniqueId,
-              typeName: row.typeName,
-              sqft: row.sqft,
-              adopted,
-              checked: adopted,
-              name: meta?.name || row.typeName || `${row.view} · ${row.elementId}`,
-              systemTag: meta?.systemTag ?? "",
-              unreadable: row.unreadable ?? null,
-              ...choices[key],
-            };
-          }),
+        rows: withStagedAdoption(
+          candidates.flatMap(({ body, view }) =>
+            body.regions.map((row) => {
+              const adopted = row.role === "zoning-region";
+              const meta = adopted && !row.unreadable ? readZoneMeta(row.blob) : null;
+              return {
+                key: regionCode(row.uniqueId),
+                view,
+                viewName: row.view,
+                elementId: row.elementId,
+                uniqueId: row.uniqueId,
+                loops: row.loops.map(ring),
+                typeName: row.typeName,
+                sqft: row.sqft,
+                adopted,
+                checked: adopted,
+                name: meta?.name || row.typeName || `${row.view} · ${row.elementId}`,
+                systemTag: meta?.systemTag ?? "",
+                unreadable: row.unreadable ?? null,
+              };
+            }),
+          ),
+          staged,
         ),
         unreadable: (snapshot.unreadable ?? []).map(({ parameter, reason }) => ({
           parameter,

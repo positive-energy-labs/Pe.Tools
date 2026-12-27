@@ -1,6 +1,5 @@
 import {
   humanViaSchema,
-  pageKeySchema,
   pairingIdSchema,
   type Caller,
   type Author,
@@ -57,6 +56,18 @@ export const identify: (
           verified.role !== "owner",
         );
       }
+
+      case "mcp-client":
+        return identity(
+          requestId,
+          {
+            kind: "external-mcp",
+            context: `t3:mcp:${verified.device}`,
+            label: verified.label,
+            device: verified.device,
+          },
+          verified.readOnly,
+        );
 
       case "agent": {
         if (verified.initiator === "guest")
@@ -120,24 +131,23 @@ export const writerFromContext: Effect.Effect<Writer, Refused, RequestIdentity |
     return yield* writer(yield* RequestIdentity);
   });
 
-export function workAuthor(caller: ShellTimelineActor): { key: string; by: Author } | null {
-  const stamp = (by: Author, identity: unknown) => ({
+export function workAuthor(
+  caller: Caller | ShellTimelineActor,
+): { key: string; by: Author } | null {
+  if (caller.kind === "page") return workAuthor(caller.initiator);
+  const stamp = (by: Author, identity: string | null) => ({
     by,
     key: `work:${by}:${sha256Hex(JSON.stringify(identity))}`,
   });
-  if (
-    (caller.kind === "human" || caller.kind === "external-mcp") &&
-    caller.device !== undefined &&
-    pairingIdSchema.safeParse(caller.device).success
-  )
-    return stamp("device", caller.device);
   switch (caller.kind) {
     case "human":
-      return stamp("human", [caller.via, caller.login ?? null, caller.device ?? null]);
+      return stamp("human", caller.ownsUnnamed ? null : (caller.person ?? null));
     case "pea":
       return caller.thread ? stamp("pea", caller.thread) : null;
-    case "page":
-      return pageKeySchema.safeParse(caller.page).success ? stamp("page", caller.page) : null;
+    case "external-mcp":
+      return caller.device !== undefined && pairingIdSchema.safeParse(caller.device).success
+        ? stamp("device", caller.device)
+        : null;
     default:
       return null;
   }

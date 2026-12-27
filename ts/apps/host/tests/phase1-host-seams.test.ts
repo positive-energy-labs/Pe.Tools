@@ -1,6 +1,6 @@
 import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 import { NodeHttpServer } from "@effect/platform-node";
-import { documentKeySchema } from "@pe/host-contracts/agent";
+import { ADMISSION_RESEND_HEADER, documentKeySchema } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/operation-types";
@@ -11,6 +11,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, test } from "vite-plus/test";
 import { HOST_RPC_DOCUMENT_FENCE_HEADER } from "../src/session-inventory.ts";
 
@@ -126,7 +127,7 @@ describe("Wave 2 Phase 1 desktop seams", () => {
     });
   });
 
-  test("scripting.execute via POST /call is refused as operation.mutation (readOnlyScript backdoor retired)", async () => {
+  test("scripting.execute via POST /call is refused as operation.mutation, and only a refusal that proves it claims never dispatched", async () => {
     const encoder = new TextEncoder();
     const docKey = documentKeySchema.parse("doc-ro-script-phase1");
     const docFence = { incarnationId: "inc-ro", openId: "open-ro-1", keyEpoch: 1 };
@@ -301,7 +302,74 @@ describe("Wave 2 Phase 1 desktop seams", () => {
       expect(refusedBody.error?.code, refusedText).toBe("operation.mutation");
       expect(sent.filter((s) => s.key === "scripting.execute")).toHaveLength(0);
 
+      const refusal = async (path: string, body: object, headers: object = {}) => {
+        const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+          method: "POST",
+          headers: { ...baseHeaders(), ...headers },
+          body: JSON.stringify(body),
+        });
+        const answer = (await response.json()) as {
+          code?: string;
+          error?: { code: string; details: { notDispatched?: true } };
+        };
+        return {
+          code: answer.error?.code ?? answer.code,
+          claimsUnsent:
+            response.headers.get("x-pe-not-dispatched") === "1" ||
+            answer.error?.details.notDispatched === true,
+        };
+      };
+      failNext = true;
+      expect(await refusal("/call", { key: "revit.catalog.loaded-families", request: {} })).toEqual(
+        { code: "native.failed", claimsUnsent: false },
+      );
+      expect(sent.map((s) => s.key)).toEqual(["revit.catalog.loaded-families"]);
+
+      const staleAdmission = {
+        id: "stale-admission",
+        key: "scripting.execute",
+        target: { kind: "document", key: docKey, fence: { ...docFence, openId: "closed" } },
+        input: { scriptContent: "Console.WriteLine(42);" },
+      };
+      const firstSend = await refusal("/actions", staleAdmission);
+      expect(firstSend.claimsUnsent, firstSend.code).toBe(true);
+      expect(
+        await refusal("/actions", staleAdmission, {
+          [ADMISSION_RESEND_HEADER]: new Date().toISOString(),
+        }),
+      ).toEqual({ code: firstSend.code, claimsUnsent: false });
+      expect(sent).toHaveLength(1);
       expect(await settle(journal.read({ document: docKey }))).toHaveLength(0);
+
+      const script = (scriptContent: string) => ({
+        id: "0b8f3c52-6a4e-4d0f-9c1a-2f6f0d9e7a11",
+        target: { kind: "document", key: docKey, fence: docFence, session: "revit-ro-session" },
+        input: { scriptContent },
+      });
+      const admitted = await fetch(`http://127.0.0.1:${port}/actions`, {
+        method: "POST",
+        headers: baseHeaders(),
+        body: JSON.stringify({ key: "scripting.execute", ...script("first") }),
+      });
+      expect(admitted.status, await admitted.text()).toBe(202);
+      await expect.poll(() => sent.length).toBe(2);
+      const bothDoors = async () => [
+        await refusal("/actions", { key: "scripting.execute", ...script("second") }),
+        await refusal("/pe/do", { key: "op:scripting.execute", ...script("second") }),
+      ];
+      const reused = { code: "action.id-reused", claimsUnsent: false };
+      expect(await bothDoors()).toEqual([reused, reused]);
+
+      const db = new DatabaseSync(join(isolatedStateDir, "pe.db"));
+      try {
+        db.exec("ALTER TABLE command RENAME TO command_away");
+        const storage = { code: "journal.storage", claimsUnsent: false };
+        expect(await bothDoors()).toEqual([storage, storage]);
+      } finally {
+        db.exec("ALTER TABLE command_away RENAME TO command");
+        db.close();
+      }
+      expect(sent).toHaveLength(2);
     } finally {
       retireContext(ctxToken);
       server.close();

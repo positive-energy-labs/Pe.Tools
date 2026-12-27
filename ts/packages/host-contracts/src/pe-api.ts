@@ -25,9 +25,32 @@ export const pagePublicationResultSchema = z.strictObject({
   slug: z.string(),
   title: z.string(),
   openUrl: z.url(),
+  openPath: z.string().startsWith("/pe/").optional(),
+  capturePath: z.string().min(1).optional(),
+  captureUrl: z.url().optional(),
+  captureError: z.string().min(1).optional(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
 });
 const pageKeyShape =
   /^page:@(?:pages\/[A-Za-z0-9](?:[A-Za-z0-9._]|-(?!-)){0,99}|[a-z0-9]+(?:-[a-z0-9]+)*\/pages\/[a-z0-9]+(?:-[a-z0-9]+)*)$/;
+export const pageCaptureRequestSchema = z.strictObject({
+  key: z.string().max(240).regex(pageKeyShape),
+  documentKey: z.string().min(1).max(300).optional(),
+  width: z.number().int().min(320).max(2000).optional(),
+});
+export const pageCaptureResultSchema = z.strictObject({
+  ok: z.literal(true),
+  key: z.string().max(240).regex(pageKeyShape),
+  openUrl: z.url(),
+  openPath: z.string().startsWith("/pe/"),
+  capturePath: z.string().min(1),
+  captureUrl: z.url(),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  byteSize: z.number().int().positive(),
+});
 export const pageSeenSchema = z.strictObject({
   page: z.string().max(240).regex(pageKeyShape),
   surface: z.enum(["web", "pwa", "tray", "revit-strip", "revit-pane"]),

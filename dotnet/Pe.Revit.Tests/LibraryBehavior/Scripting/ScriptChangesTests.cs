@@ -30,8 +30,8 @@ public sealed class ScriptChangesTests {
             Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded), Words(result));
             Assert.That(result.Changes, Is.Not.Null);
             Assert.That(walls, Has.Count.EqualTo(2));
-            Assert.That(result.Changes!.Added.Ids, Is.SupersetOf(walls), "both walls are in the added ids");
-            Assert.That(result.Changes.Added.Total, Is.EqualTo(result.Changes.Added.Ids.Count));
+            Assert.That(result.Changes!.Added.Elements.Select(element => element.Id), Is.SupersetOf(walls), "both walls are in the added ids");
+            Assert.That(result.Changes.Added.Total, Is.EqualTo(result.Changes.Added.Elements.Count));
             Assert.That(result.Changes.Transactions, Is.EqualTo(new[] { "Wall at 100", "Wall at 105" }));
             Assert.That(result.Changes.Kept, Is.True);
             Assert.That(result.Changes.Undo, Is.EqualTo("Two walls"));
@@ -106,7 +106,7 @@ public sealed class ScriptChangesTests {
             Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded), Words(result));
             Assert.That(document.ProjectInformation.Name, Is.EqualTo(name));
             Assert.That(result.Changes!.Kept, Is.False);
-            Assert.That(result.Changes.Modified.Ids, Does.Contain(document.ProjectInformation.Id.Value));
+            Assert.That(result.Changes.Modified.Elements.Select(element => element.Id), Does.Contain(document.ProjectInformation.Id.Value));
             Assert.That(result.Changes.Transactions, Does.Contain("Preview"));
             Assert.That(result.Changes.Undo, Is.Null);
             Assert.That(result.Changes.Summary, Does.Contain("rolled back"));
@@ -122,7 +122,7 @@ public sealed class ScriptChangesTests {
         Assert.Multiple(() => {
             Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded), Words(result));
             Assert.That(document.ProjectInformation.Name, Is.EqualTo("__pe_host_owned__"));
-            Assert.That(result.Changes!.Modified.Ids, Does.Contain(document.ProjectInformation.Id.Value));
+            Assert.That(result.Changes!.Modified.Elements.Select(element => element.Id), Does.Contain(document.ProjectInformation.Id.Value));
             Assert.That(result.Changes.Transactions, Is.EqualTo(new[] { "Rename" }));
             Assert.That(result.Changes.Undo, Is.EqualTo("Rename"));
         });
@@ -287,7 +287,7 @@ public sealed class ScriptChangesTests {
             Assert.That(result.Failures[0].Severity, Is.EqualTo("Warning"));
             Assert.That(result.Failures[0].DefinitionId, Is.EqualTo(JToken.FromObject(result.Data!).Value<string>("definition")));
             Assert.That(result.Changes!.Kept, Is.EqualTo(!preview));
-            Assert.That(result.Changes.Modified.Ids, Does.Contain(document.ProjectInformation.Id.Value()));
+            Assert.That(result.Changes.Modified.Elements.Select(element => element.Id), Does.Contain(document.ProjectInformation.Id.Value()));
             Assert.That(result.Changes.Overlapped, Is.False);
             Assert.That(result.Changes.Summary, Does.Not.Contain("Revit rolled back"));
             Assert.That(result.Changes.Summary.Contains("Changes rolled back"), Is.EqualTo(preview));

@@ -1,51 +1,41 @@
 import type { ModelRoom, StagedRoomEdit } from "@pe/rooms-contract/takeoffs";
-import { RhvacError, RhvacRunner, type RhvacRequest } from "@pe/host-core/contributions";
+import {
+  readRhvacFile,
+  rhvacFileName,
+  runRhvac,
+  type RhvacFile,
+} from "@pe/host-internal/rhvac-file";
+import type { HostOffers } from "@pe/host-internal/product";
 import { Refused } from "@pe/host-core";
 import { Effect } from "effect";
 import type {
-  RhvacAssemblyCatalogData,
-  RhvacExtractData,
   RhvacInsertRoomData,
   RhvacListData,
   RhvacListRequest,
   RhvacPathRequest,
   RhvacTakeoffData,
 } from "@pe/rooms-contract/local-operations";
+import { rhvacAssemblies, rhvacInputs } from "./rhvac-inputs.ts";
 
-export const statusForRhvacError = (code: RhvacError["code"]): number => {
-  switch (code) {
-    case "unavailable":
-      return 501;
-    case "invalid":
-      return 400;
-    case "not-found":
-      return 404;
-    case "timeout":
-      return 504;
-    case "failed":
-      return 500;
-  }
-};
-
-const toRefusedRhvac = (error: RhvacError): Refused =>
-  new Refused({
-    problem: `rhvac.${error.code}`,
-    status: statusForRhvacError(error.code),
-    message: error.message,
-  });
-
-const runRhvacOp = <T>(request: RhvacRequest): Effect.Effect<T, Refused, RhvacRunner> =>
-  Effect.gen(function* () {
-    const runner = yield* RhvacRunner;
-    return (yield* runner.run(request).pipe(Effect.mapError(toRefusedRhvac))) as T;
-  });
+type Cached = Pick<HostOffers, "cache">;
+const project =
+  <T>(view: (file: RhvacFile, fileName: string) => T) =>
+  ({ path }: RhvacPathRequest, { cache }: Cached = {}) =>
+    readRhvacFile(path, cache).pipe(
+      Effect.flatMap((file) =>
+        Effect.try({
+          try: () => view(file, rhvacFileName(path)),
+          catch: (error) =>
+            new Refused({ problem: "rhvac.unreadable", status: 422, message: String(error) }),
+        }),
+      ),
+    );
 
 export const rhvacRunnerOps = {
-  open: (input: RhvacPathRequest) => runRhvacOp<RhvacExtractData>({ op: "open", input }),
-  assemblies: (input: RhvacPathRequest) =>
-    runRhvacOp<RhvacAssemblyCatalogData>({ op: "assemblies", input }),
-  list: (input: RhvacListRequest) => runRhvacOp<RhvacListData>({ op: "list", input }),
-  takeoff: (input: RhvacPathRequest) => runRhvacOp<RhvacTakeoffData>({ op: "takeoff", input }),
+  open: project(rhvacInputs),
+  assemblies: project(rhvacAssemblies),
+  list: (input: RhvacListRequest) => runRhvac<RhvacListData>({ op: "list", input }),
+  takeoff: (input: RhvacPathRequest) => runRhvac<RhvacTakeoffData>({ op: "takeoff", input }),
 } as const;
 
 const WALL_ASSEMBLY =

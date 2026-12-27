@@ -91,7 +91,6 @@ export function stateTree(root: string): StateRoot & {
   const paths = {
     state: state(),
     work: state("Work"),
-    pages: state("Pages"),
     runs: state(productPathNames.runsDirectoryName),
     podlessRuns: state(
       productPathNames.runsDirectoryName,

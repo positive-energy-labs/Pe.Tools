@@ -37,6 +37,7 @@ import type { Run } from "../../legs.ts";
 import { labelOfNode, legsOf } from "../../legs.ts";
 import type { Split } from "@pe/ducts-domain/duct-systems/loss-split";
 import { activeName, namesOf, systemCode } from "../../identity.ts";
+import { subjectsOf } from "@pe/ducts-contract/finding-key.neutral";
 import { DuctsOverlay, linesOf, useEquipment } from "../../picture-content.tsx";
 import { indexOf, sceneOf, subjectScene } from "../../scene.ts";
 import { Schematic } from "../../schematic.tsx";
@@ -113,14 +114,8 @@ const ductsFocus = (
 
 export function DuctsPicture(props: DuctsPictureProps & DuctsPictureExtra) {
   const { snapshot } = props;
-  if (!snapshot) {
-    const read = props.pane.network;
-    return "value" in read ? (
-      <p className="p-3 text-ink-2">No snapshot</p>
-    ) : (
-      <ReadingAbsent reading={read} />
-    );
-  }
+  const read = props.pane.network;
+  if (!snapshot) return "value" in read ? null : <ReadingAbsent reading={read} />;
   return <Content {...props} snapshot={snapshot} />;
 }
 
@@ -321,10 +316,13 @@ function Content({
       scopeTerminals
         ? issues
             .flatMap((i) => i.findings)
-            .flatMap((f) => (f.startsWith("flow:no-flow:") ? [Number(f.slice(13))] : []))
+            .flatMap((f) => subjectsOf("flow:no-flow", f))
+            .flatMap(
+              ({ uniqueId }) => snapshot.nodes.find((n) => n.uniqueId === uniqueId)?.id ?? [],
+            )
             .filter((t, k, all) => scopeTerminals.has(t) && all.indexOf(t) === k)
         : [],
-    [issues, scopeTerminals],
+    [issues, scopeTerminals, snapshot],
   );
 
   const pick = (id: number | null) => {
@@ -345,6 +343,7 @@ function Content({
       groups={groups}
       members={members}
       targets={reviewTargets}
+      flows={priced?.flows}
       encoding={scale.encoding}
       onSelect={(id) => pick(id)}
       size={size}

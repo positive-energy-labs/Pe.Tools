@@ -6,6 +6,8 @@ import {
   actionStatusSchema,
   blobUploadSchema,
   documentKeySchema,
+  LastPerson,
+  sameOpenFence,
   workKeySchema,
   type ActionAdmission,
   type ActionReceipt,
@@ -15,7 +17,7 @@ import {
 } from "@pe/host-contracts/agent";
 import type { HomesServices } from "./home-apply.ts";
 import { receiptsForWork } from "./host-facts.ts";
-import { refusalJson } from "./http-problems.ts";
+import { logDoorFailure, refusalJson } from "./http-problems.ts";
 import { MachineOwner } from "./machine.ts";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 
@@ -34,6 +36,7 @@ import {
 import {
   ActionJournal,
   AuthorityDb,
+  CacheDb,
   ContentStore,
   HeavyReadCache,
   HomeRead,
@@ -48,11 +51,13 @@ import {
   executionTargetScope,
   WorkRead,
   documentFreshnessVersion,
+  provesNeverSent,
   resolveOpenDocument,
   writer,
   type FleetRoster,
   type RequestIdentityValue,
 } from "@pe/host-core";
+import { Readings } from "@pe/host-core/readings";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { dispatchRehearsal } from "./local/rehearsal-dispatch.ts";
 import {
@@ -65,7 +70,7 @@ import { answerSpace, ingestSpaceStaging } from "@pe/host-core/space";
 import { syncImpact } from "./sync-impact.ts";
 import { compareSyncOccurrences } from "./sync-store.ts";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
-import { readSettingTiers } from "@pe/host-internal/settings-files";
+import { jsonFiles, readSettingTiers } from "@pe/host-internal/settings-files";
 import { productTry } from "@pe/host-internal/product-command";
 import { checkDocumentKind } from "./gateway-catalog.ts";
 import { targetHomes } from "@pe/host-internal/target-homes";
@@ -79,10 +84,7 @@ import { Context, Effect, FiberSet, Layer, Schema } from "effect";
 import { HttpRouter, HttpServerResponse as Response, type HttpServerRequest } from "effect/http";
 import { z } from "zod";
 import { put as putBlob } from "./action-blobs.ts";
-import { autodeskCall, makeAutodeskSignIn } from "./autodesk-sign-in.ts";
-import { pageMayNotRun } from "./capability-act.ts";
 import { PictureCaptureStore } from "./captures-route.ts";
-import { cloudVersionDownloader } from "./cloud-version.ts";
 import {
   bindCommandRuntime,
   hostDoor,
@@ -92,6 +94,7 @@ import {
   type CommandRuntime,
   type Offer,
 } from "./command-registry.ts";
+import { citedFile, documentDecisions } from "./decisions-verbs.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { notifyCaptureChanged } from "./feed.ts";
 import { projectReader } from "./fleet-helpers.ts";
@@ -220,7 +223,6 @@ type LocalCall = {
   readonly held?: boolean;
   readonly scope: HostSessionScope;
   readonly identity: RequestIdentityValue;
-  readonly aps: ReturnType<typeof makeAutodeskSignIn>;
   readonly pointers: ThreadPointers;
 };
 
@@ -367,14 +369,6 @@ const localReadEntries = {
         yield* homesOf(call),
       );
     }),
-  "aps.auth.status": (call: LocalCall) =>
-    Effect.flatMap(decodeRequest("aps.auth.status", call.request), (input) =>
-      autodeskCall(() => call.aps.status(input)),
-    ),
-  "aps.auth.token": (call: LocalCall) =>
-    Effect.flatMap(decodeRequest("aps.auth.token", call.request), (input) =>
-      autodeskCall(() => call.aps.token(input)),
-    ),
 } satisfies Record<
   ReadOnlyLocalOperationKey,
   (call: LocalCall) => Effect.Effect<unknown, unknown, unknown>
@@ -454,12 +448,7 @@ const refuseMutationOnCall = () =>
     "Submit the original exact admission to /actions; raw mutation dispatch is retired",
   );
 
-const runReadOperation = (
-  aps: ReturnType<typeof makeAutodeskSignIn>,
-  pointers: ThreadPointers,
-  offer: Offer,
-  kept: CaptureKinds,
-) =>
+const runReadOperation = (pointers: ThreadPointers, offer: Offer, kept: CaptureKinds) =>
   Effect.fn("Call.readOperation")(function* ({
     key,
     request,
@@ -472,12 +461,6 @@ const runReadOperation = (
     const { caller } = identity;
     if (key.startsWith("pod.") && !isAnyOperationKey(key))
       return yield* refuse("permission.undeclared", 403, `Pod query has no admitted route: ${key}`);
-    if (caller.kind === "page" && pageMayNotRun(key))
-      return yield* refuse(
-        "grant.context-cannot-hold",
-        403,
-        `A Page cannot obtain the Autodesk token ('${key}').`,
-      );
     if (Object.hasOwn(productLocal, key)) {
       const localOp = productLocal[key]!;
       if (localOp.effect === "SessionWrite") return yield* refuseMutationOnCall();
@@ -510,7 +493,6 @@ const runReadOperation = (
             held,
             scope,
             identity,
-            aps,
             pointers,
           })) ?? null,
       };
@@ -571,24 +553,39 @@ const runReadOperation = (
   });
 
 const actionsAdmit = (runtime: CommandRuntime) =>
-  Effect.fn("Actions.admit")(function* (req: HttpServerRequest.HttpServerRequest) {
-    yield* requireLive(req.headers);
-    const identity = yield* RequestIdentity;
-    const by = yield* writer(identity);
-    const body = yield* req.json;
-    const admission = yield* Effect.try({
-      try: () => actionAdmissionSchema.parse(body),
-      catch: (error) => invalid("actions.admit", said(error)),
-    });
-    const sentAt = req.headers[ADMISSION_RESEND_HEADER];
-    const row = yield* runtime
-      .execute(admission, by, {
-        wait: false,
-        ...(sentAt !== undefined ? { resent: true, sentAt } : {}),
-      })
-      .pipe(Effect.provide(FeedDepsNoopLayer));
-    return Response.jsonUnsafe(row, { status: row.state === "running" ? 202 : 200 });
-  });
+  Effect.fn("Actions.admit")(
+    function* (req: HttpServerRequest.HttpServerRequest) {
+      yield* requireLive(req.headers);
+      const identity = yield* RequestIdentity;
+      const by = yield* writer(identity);
+      const body = yield* req.json;
+      const admission = yield* Effect.try({
+        try: () => actionAdmissionSchema.parse(body),
+        catch: (error) => invalid("actions.admit", said(error)),
+      });
+      const sentAt = req.headers[ADMISSION_RESEND_HEADER];
+      const row = yield* runtime
+        .execute(admission, by, {
+          wait: false,
+          ...(sentAt !== undefined ? { resent: true, sentAt } : {}),
+        })
+        .pipe(Effect.provide(FeedDepsNoopLayer));
+      return Response.jsonUnsafe(row, { status: row.state === "running" ? 202 : 200 });
+    },
+    (admitted, req) =>
+      Effect.catchTag(admitted, "Refused", (error) =>
+        Effect.as(
+          logDoorFailure(error),
+          Response.jsonUnsafe(
+            ...refusalJson(
+              "call",
+              error,
+              provesNeverSent(error, req.headers[ADMISSION_RESEND_HEADER]),
+            ),
+          ),
+        ),
+      ),
+  );
 
 const WAIT_MAX_MS = 30_000;
 
@@ -645,7 +642,16 @@ const answered =
     ) => Effect.Effect<Response.HttpServerResponse, E, R>,
   ) =>
   (req: HttpServerRequest.HttpServerRequest) =>
-    handle(req).pipe(Effect.catch((error) => Effect.succeed(problemResponse(error))));
+    handle(req).pipe(
+      Effect.catch((error) => {
+        const response = problemResponse(error);
+        const problem = error instanceof Refused ? error.problem : "call.failed";
+        return Effect.as(
+          logDoorFailure({ problem, status: response.status, message: said(error) }),
+          response,
+        );
+      }),
+    );
 
 const route = <E, R>(
   id: string,
@@ -672,8 +678,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       Error("Host forwarding is disabled: execution requires this runtime's own host and Revit."),
     );
   const machine = yield* MachineOwner;
-  const aps = makeAutodeskSignIn();
-  yield* Effect.addFinalizer(() => Effect.sync(aps.close));
   const config = yield* DesktopHostConfig;
   const fleet = yield* RevitFleet;
   const revitRead = yield* RevitRead;
@@ -686,13 +690,19 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
   const pictures = yield* PictureCaptureStore;
   const captureReads = yield* FiberSet.make();
   const runCallback = yield* FiberSet.runtimePromise(captureReads)();
+  const blobs = yield* DesktopBlobStore;
   const kept = new CaptureKinds({
     db: authorityDb,
-    blobs: yield* DesktopBlobStore,
+    blobs,
     roster: fleet.roster,
     run: runCallback,
   });
-  const offer: Offer = { cache, captures: { kept } };
+  const decisionServices = yield* Effect.context<
+    CacheDb | ContentStore | LastPerson | RevitFleet
+  >();
+  const decisions = documentDecisions(decisionServices);
+  const cited = citedFile(decisionServices, blobs);
+  const offer: Offer = { cache, captures: { kept }, decisions, cited, jsonFiles };
   composition.readRuntime.productFile = (name, args, opening) =>
     Effect.gen(function* () {
       const file = productFiles[name];
@@ -781,11 +791,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
         const ctx = yield* homesCtxFor(localScope);
         return yield* saveMember(input, ctx).pipe(Effect.provideService(RequestIdentity, identity));
       }),
-    "aps.auth.login": (localInput) =>
-      Effect.flatMap(decodeRequest("aps.auth.login", localInput), (input) =>
-        autodeskCall(() => aps.login(input)),
-      ),
-    "aps.auth.logout": () => autodeskCall(aps.logout),
   };
 
   const localDispatch: import("./gateway-actions.ts").GatewayLocal = (
@@ -839,8 +844,9 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       nativeRead: revitRead,
       placementBuild: yield* dispatchPlacementBuild,
       rhvac: yield* RhvacRunner,
-      downloadVersion: cloudVersionDownloader(aps),
+      readings: yield* Readings,
       findings,
+      decisions: decisionServices,
     },
     localDispatch,
     composition.origin,
@@ -981,7 +987,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     );
   });
 
-  const executeRead = runReadOperation(aps, composition.pointers, offer, kept);
+  const executeRead = runReadOperation(composition.pointers, offer, kept);
   const serviceContext = yield* Effect.context<
     | Exclude<Effect.Services<ReturnType<typeof executeRead>>, import("@pe/host-core").FeedDeps>
     | ActionJournal
@@ -993,6 +999,28 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     executeRead(input).pipe(
       Effect.provide(FeedDepsNoopLayer),
       Effect.provideContext(serviceContext),
+    );
+  const { roster } = yield* RevitFleet;
+  composition.readRuntime.operation = ({ key, request, document }, identity) =>
+    Effect.gen(function* () {
+      const { documents } = yield* roster;
+      const answer = yield* callRead({
+        key,
+        request,
+        held: false,
+        scope: document && isTsOnlyOperationKey(key) ? { documentKey: document } : {},
+        named:
+          document &&
+          ((!isTsOnlyOperationKey(key) && !Object.hasOwn(productLocal, key)) || targetedRead(key))
+            ? { kind: "document", key: document }
+            : undefined,
+        identity,
+      });
+      const fence = answer.target && "fence" in answer.target ? answer.target.fence : undefined;
+      const opening = fence && documents.find(({ act }) => sameOpenFence(act.fence, fence));
+      return { ...answer, revision: opening?.changeRevision };
+    }).pipe(
+      Effect.mapError((e) => (e instanceof Refused ? e : refuse("operation.read", 409, said(e)))),
     );
   const tryHeader = <A>(key: string, f: () => A) =>
     Effect.try({ try: f, catch: (e) => invalid(key, said(e)) });

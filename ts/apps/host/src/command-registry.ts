@@ -58,12 +58,14 @@ import { podsExecutors } from "./pods-actions.ts";
 import {
   familyCommandsFor,
   productExecutors,
+  publishProducts,
   productLocal,
 } from "./product-executors.generated.ts";
 import { readMember, writeMemberWithEvidence } from "./settings.ts";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { productRefusal, stepResult } from "@pe/host-internal/product-command";
 import { settingsFileExecutors } from "./settings-file-work.ts";
+import { decisionsExecutors, type DecisionServices } from "./decisions-verbs.ts";
 import { findingsExecutors, type FindingsRuntimeValue } from "./slots/findings.ts";
 import { sheetExecutors } from "./slots/sheet.ts";
 import { workStartExecutor } from "./work-start.ts";
@@ -135,6 +137,7 @@ function localMounts() {
     { method: "POST", path: "/api/revit/observations", kind: "Act" },
     { method: "GET", path: "/ops", kind: "Reading" },
     { method: "GET", path: "/find", kind: "Reading" },
+    { method: "GET", path: "/.well-known/oauth-protected-resource/pe/mcp", kind: "Reading" },
     { method: "*", path: "/pe/mcp", kind: "Command" },
     { method: "GET", path: "/pe/bridge", kind: "Reading" },
     { method: "*", path: "/demo/instances/*", kind: "Act" },
@@ -182,7 +185,9 @@ export { nativeDispatchDeclaration } from "@pe/host-internal/native-declaration"
 export const operationDeclaration = (key: string) => linkedCatalog().entries.get(key)?.call;
 
 type CommandDependencies = PodDependencies &
-  Pick<HostOffers, "rhvac"> & { nativeRead: RevitRead["Service"] } & InstancesActionDependencies & {
+  Pick<HostOffers, "rhvac" | "readings"> & {
+    nativeRead: RevitRead["Service"];
+  } & InstancesActionDependencies & {
     machine: MachineOwner["Service"];
     families?: FamiliesReader["Service"];
     pictures: PictureCaptureStore["Service"];
@@ -192,6 +197,7 @@ type CommandDependencies = PodDependencies &
     >;
     homesServices: Context.Context<HomesServices>;
     findings?: FindingsRuntimeValue;
+    decisions?: DecisionServices;
   };
 
 export interface Offer extends HostOffer {
@@ -237,7 +243,13 @@ export function bindCommandRuntime(
 ): CommandRuntime {
   const documentMark: HostOffers["documentMark"] = async (act) =>
     documentMarkOf((await fleetCurrentDocument(fleet, act, false)).document);
-  const products = productExecutors({ ...deps, ...offer, documentMark });
+  const offers = {
+    ...deps,
+    ...offer,
+    documentMark,
+  };
+  const products = productExecutors(offers);
+  if (deps.readings) publishProducts(deps.readings, offers);
   const localFile = <A>(effect: Effect.Effect<A, unknown, FileSystem.FileSystem>) =>
     effect.pipe(Effect.provide(NodeFileSystem.layer), Effect.mapError(toRefused));
   const native: Record<string, CoreCommand<any, any>> = {
@@ -269,6 +281,7 @@ export function bindCommandRuntime(
     "page.publish": pagePublicationExecutor(productPagesRoots, origin, pageLibrary, {
       config: deps.config,
       homesServices: deps.homesServices,
+      captures: deps.pictures,
     }),
   };
   for (const group of [
@@ -277,6 +290,7 @@ export function bindCommandRuntime(
     sheetExecutors(fleet, deps, documentMark),
     catalogWorkExecutors(fleet, documentMark),
     findingsExecutors(deps.workspace, fleet, deps.config, deps.findings),
+    decisionsExecutors(deps.decisions, deps.config),
     settingsFileExecutors(fleet, deps),
   ]) {
     for (const [key, cmd] of Object.entries(group)) {

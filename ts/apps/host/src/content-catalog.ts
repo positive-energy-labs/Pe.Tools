@@ -363,6 +363,8 @@ export function createContributionContent(options: {
     scopedPackages: async (pointer?: string | null) => (await scopedInventory(pointer)).pods,
     member: async (key: string, sha256?: string) => {
       const ref = parseContributionKey(key);
+      if (!sha256 && ref?.packageId === "pages")
+        rememberScratchPages((await collectPages([], pagesRoots())).rows);
       if (ref && (admitted.some((pod) => pod.id === ref.packageId) || !latest.has(key))) {
         const listing = await (options.packages ?? listPackages)({ packageId: ref.packageId });
         const [pod, ...duplicates] = listing.packages.filter((pod) => pod.id === ref.packageId);

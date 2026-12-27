@@ -481,20 +481,19 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         const response = await fetch(booted.baseUrl + path, { headers: pageHeaders });
         expect(response.status, path).toBe(400);
       }
-      for (const path of ["/pages/sec-test/events", "/pages/sec-test/text"]) {
-        const response = await fetch(booted.baseUrl + path, {
-          method: path.endsWith("text") ? "PUT" : "POST",
-          headers: { ...pageHeaders, "x-pe-history-point": "held" },
-          body: JSON.stringify({ seq: 0, text: "held" }),
-        });
-        expect(response.status, path).toBe(409);
-      }
-      for (const forbiddenKey of [
-        "host.shell.open",
-        "settings.tiers.write",
-        "pod.member.write",
-        "aps.auth.token",
-      ]) {
+      const publication = JSON.stringify({
+        kind: "page",
+        slug: "sec-publish",
+        title: "Security",
+        html: "<!doctype html><h1>sec-publish</h1>",
+      });
+      const held = await fetch(`${booted.baseUrl}/pe/pages/publish`, {
+        method: "POST",
+        headers: { ...pageHeaders, "x-pe-history-point": "held" },
+        body: publication,
+      });
+      expect(held.status, await held.text()).toBe(409);
+      for (const forbiddenKey of ["host.shell.open", "settings.tiers.write", "pod.member.write"]) {
         const res = await fetch(`${booted.baseUrl}/call`, {
           method: "POST",
           headers: pageHeaders,
@@ -678,39 +677,18 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         expect(peaRes.status, `pea ${path}`).toBe(403);
       }
 
-      for (const [method, path, body] of [
-        ["PUT", "/pages/sec-test/text", JSON.stringify({ seq: 0, text: "hi" })],
-        ["POST", "/pages/sec-test/events", JSON.stringify({ type: "note" })],
+      const anonymous = { "content-type": "application/json", "x-test-auth": "absent" };
+      for (const [who, headers, status] of [
+        ["anonymous", anonymous, 401],
+        ["client", clientHeaders, 403],
       ] as const) {
-        const anon = await fetch(`${booted.baseUrl}${path}`, {
-          method,
-          headers: { "content-type": "application/json", "x-test-auth": "absent" },
-          body,
+        const refused = await fetch(`${booted.baseUrl}/pe/pages/publish`, {
+          method: "POST",
+          headers,
+          body: publication,
         });
-        expect(anon.status, `anon ${method} ${path}`).toBe(401);
-
-        const client = await fetch(`${booted.baseUrl}${path}`, {
-          method,
-          headers: clientHeaders,
-          body,
-        });
-        expect(client.status, `client ${method} ${path}`).toBe(403);
+        expect(refused.status, `${who} ${await refused.text()}`).toBe(status);
       }
-      for (const [method, path, body] of [
-        ["PUT", "/pages/sec-test/text", JSON.stringify({ seq: 0, text: "hi" })],
-      ] as const) {
-        const peaRes = await fetch(`${booted.baseUrl}${path}`, {
-          method,
-          headers: {
-            "content-type": "application/json",
-            [HOST_CONTEXT_HEADER]: reveal(peaToken),
-            "x-test-auth": "absent",
-          },
-          body,
-        });
-        expect(peaRes.status, `pea ${method} ${path}`).toBe(403);
-      }
-
       for (const offPath of ["/call", "/actions", "/host/update"]) {
         const svcRes = await fetch(`${booted.baseUrl}${offPath}`, {
           method: "POST",
@@ -755,7 +733,6 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         caller: { kind: "human" as const, via: "local" as const },
         target: { kind: "document" as const, key: DOC_KEY, fence: DOC_FENCE },
         input: {},
-        basis: null,
         prepared: { state: "ready" as const, value: {} },
         recovery: [],
         retirements: "none" as const,
@@ -1529,14 +1506,14 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       }
 
       const readResource = booted.readRuntime.resource!;
-      let machineAttempts = 0;
-      let machinePausedResolve!: () => void;
-      const machinePaused = new Promise<void>((resolve) => {
-        machinePausedResolve = resolve;
+      let settingsAttempts = 0;
+      let settingsPausedResolve!: () => void;
+      const settingsPaused = new Promise<void>((resolve) => {
+        settingsPausedResolve = resolve;
       });
-      let machineReleaseResolve!: () => void;
-      const machineRelease = new Promise<void>((resolve) => {
-        machineReleaseResolve = resolve;
+      let settingsReleaseResolve!: () => void;
+      const settingsRelease = new Promise<void>((resolve) => {
+        settingsReleaseResolve = resolve;
       });
       let workAttempts = 0;
       let workPausedResolve!: () => void;
@@ -1547,16 +1524,26 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       const workRelease = new Promise<void>((resolve) => {
         workReleaseResolve = resolve;
       });
-      let gateMode: "none" | "machine" | "work" = "machine";
+      let gateMode: "none" | "settings" | "work" = "settings";
 
+      const readFleet = booted.readRuntime.fleet!;
+      booted.readRuntime.fleet = {
+        ...readFleet,
+        roster: readFleet.roster.pipe(
+          Effect.tap(() =>
+            Effect.promise(async () => {
+              if (gateMode === "settings" && ++settingsAttempts === 1) {
+                settingsPausedResolve();
+                await settingsRelease;
+              }
+            }),
+          ),
+        ),
+      };
       booted.readRuntime.resource = (req) =>
         readResource(req).pipe(
           Effect.tap(() =>
             Effect.promise(async () => {
-              if (gateMode === "machine" && req.kind === "machine" && ++machineAttempts === 1) {
-                machinePausedResolve();
-                await machineRelease;
-              }
               if (gateMode === "work" && req.kind === "work" && ++workAttempts === 1) {
                 workPausedResolve();
                 await workRelease;
@@ -1570,12 +1557,12 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       const heldSettingsPromise = fetch(`${booted.baseUrl}/pe/reads/value`, {
         method: "POST",
         headers: cliHeaders,
-        body: JSON.stringify({ read: "settings.machine", args: {} }),
+        body: JSON.stringify({ read: "settings.machine", args: { document: DOC_KEY } }),
         signal: AbortSignal.timeout(5000),
       });
       await Promise.race([
-        machinePaused,
-        new Promise((_, rej) => setTimeout(() => rej(new Error("timeout: machinePaused")), 4000)),
+        settingsPaused,
+        new Promise((_, rej) => setTimeout(() => rej(new Error("timeout: settingsPaused")), 4000)),
       ]);
 
       const f1cActionId = "00000000-0000-4000-8000-000000000741";
@@ -1615,7 +1602,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         await new Promise((r) => setTimeout(r, 10));
       }
       expect(f1cClockMoved).toBe(true);
-      machineReleaseResolve();
+      settingsReleaseResolve();
 
       const f1cReadRes = await heldSettingsPromise;
       const f1cReadRaw = await f1cReadRes.text();
@@ -1632,13 +1619,14 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           };
         };
       };
-      expect(machineAttempts).toBe(2);
+      expect(settingsAttempts).toBe(2);
       const f1cFirmTier = f1cRead.value.settings.ducts.find((t) => t.tier === "firm");
       expect(f1cFirmTier?.value?.designFriction ?? f1cFirmTier?.json?.designFriction).toBe(0.12);
 
       expect(f1cRead.deps).toContain(feedDep.settings("user", "ducts"));
       expect(f1cRead.deps).toContain(feedDep.settings("firm", "ducts"));
       expect(f1cRead.deps).toContain(feedDep.settings("project", "ducts"));
+      expect(f1cRead.deps).not.toContain(feedDep.machine);
 
       const f1dDir = mkdtempSync(join(tmpdir(), "pe-f1d-check-"));
       try {
@@ -1744,6 +1732,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       expect(f2cRead.value.revision).toBe(f2cApplied.revision);
       gateMode = "none";
       booted.readRuntime.resource = readResource;
+      booted.readRuntime.fleet = readFleet;
 
       const userHome = homes().find((h) => h.tier === "user")!.root;
       const pagesDir = join(userHome, "Pages", "p079-page");

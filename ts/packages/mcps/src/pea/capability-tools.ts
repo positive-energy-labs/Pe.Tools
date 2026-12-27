@@ -1,7 +1,7 @@
 import * as Agent from "@pe/host-contracts/agent";
 import { createPeClient, httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { documentRequestSchema } from "@pe/host-contracts/agent/target";
-import { timelineReads } from "@pe/product-catalog/contracts";
+import { productCells, timelineReads } from "@pe/product-catalog/contracts";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { mentionOf, readDocumentMention } from "./mention.ts";
@@ -63,7 +63,6 @@ async function callCatalogRoute(
   });
 }
 
-const pageAfterSchema = z.strictObject({ after: z.number().int().nonnegative().optional() });
 const requireDocumentKey = (needs: string, key: string | undefined) => {
   if (needs !== "nothing" && needs !== "session" && !Agent.documentKeySchema.safeParse(key).success)
     throw Error("Target choose: missing. Pass documentKey from pe_find.");
@@ -104,23 +103,59 @@ function routeWorkScope(target: DocumentRequest, catalog?: Agent.CapabilityCatal
   };
 }
 
-const PE_FIND_KEYS = [
-  "key",
-  "kind",
-  "title",
-  "description",
-  "needs",
-  "mutates",
-  "input",
-  "package",
-  "projection",
-] as const;
+type InputSchema = {
+  const?: unknown;
+  properties?: Record<string, InputSchema>;
+  anyOf?: InputSchema[];
+  oneOf?: InputSchema[];
+};
+const inputNames = ({ properties = {}, anyOf = [], oneOf = [] }: InputSchema): string[] => [
+  ...new Set([...Object.keys(properties), ...[...anyOf, ...oneOf].flatMap(inputNames)]),
+];
+const compactRow = ({ key, kind, title, description, needs, effect, input }: Agent.Capability) => ({
+  key,
+  kind,
+  title,
+  summary: description.split(/(?<=[.!?])\s/, 1)[0]!.slice(0, 200),
+  needs,
+  effect,
+  inputs: inputNames(input),
+});
+
+const isBinaryMember = (content: unknown, bytesBase64: unknown) =>
+  typeof bytesBase64 === "string" &&
+  bytesBase64.length > 0 &&
+  (typeof content !== "string" || !content || content.includes("\0") || content.includes("\uFFFD"));
+
+function compactReason(reason: string): string {
+  const parts = [...new Set(reason.split("; ").filter(Boolean))];
+  let out = "";
+  for (const [i, part] of parts.entries()) {
+    const next = out ? `${out}; ${part}` : part;
+    if (next.length + (i < parts.length - 1 ? 16 : 0) <= 240) out = next;
+    else if (out) return `${out} (+${parts.length - i} more)`;
+    else return `${part.slice(0, 220)}...${parts.length > 1 ? ` (+${parts.length - 1} more)` : ""}`;
+  }
+  return out || reason;
+}
+const compactSources = (sources: Agent.CapabilityCatalog["sources"]) =>
+  Object.fromEntries(
+    Object.entries(sources).map(([name, source]) => [
+      name,
+      source.reason ? { ...source, reason: compactReason(source.reason) } : source,
+    ]),
+  );
 
 export const peFind = createTool({
   id: "pe_find",
   description:
-    "Find a capability. No query returns the map: connected Revit sessions with their active document and custody, counts per kind, top rows per kind, and which sources answered. A query ranks rows across host operations (op:), the collaborative route documents you co-edit with the user and their commands (route:), packaged scripts (script:@), Pages (page:@), skills (skill:@), and read-only members (member:@), documents open in Revit (the same SDK document key the user @-mentions; each match's observedAt is when the census last saw it open, or unknown: an old one may be closed now), and Revit's recent documents, not open (recent:<path> or recent:cloud:<region>/<project>/<model>). Filter with kind, needs, mutates. Every row you may run is visible; nothing is tiered, and human and Pea share semantic commands. Each row declares effect query or command; pe_read runs queries and pe_do runs either.",
+    "Find a capability. No query returns the map: connected Revit sessions with their active document and custody, counts per kind, top rows per kind, and which sources answered. A query ranks rows across host operations (op:), the collaborative route documents you co-edit with the user and their commands (route:), packaged scripts (script:@), Pages (page:@), skills (skill:@), and read-only members (member:@), documents open in Revit (the same SDK document key the user @-mentions; each match's observedAt is when the census last saw it open, or unknown: an old one may be closed now), and Revit's recent documents, not open (recent:<path> or recent:cloud:<region>/<project>/<model>). Filter with kind, needs, mutates. Every row you may run is visible; nothing is tiered, and human and Pea share semantic commands. Matches are short: a one-sentence summary and input field names. Pass key for one row's full description and its input and output schemas before you first call it. Each row declares effect query or command; pe_read runs queries and pe_do runs either.",
   inputSchema: z.object({
+    key: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("One exact capability key: answers that row with its full schemas."),
     query: z.string().optional().describe("Keywords describing what you need."),
     kind: Agent.capabilityKindSchema.optional(),
     needs: Agent.capabilityNeedsSchema
@@ -134,28 +169,33 @@ export const peFind = createTool({
   execute: async (input, { host }) => {
     const catalog = await readCatalog(host.baseUrl);
     if ("isError" in catalog) return catalog;
-    const filtered = input.query || input.kind || input.needs || input.mutates !== undefined;
+    const filtered =
+      input.key || input.query || input.kind || input.needs || input.mutates !== undefined;
     if (!filtered)
       return {
         at: catalog.at,
         bridgeSessionId: catalog.bridgeSessionId,
         machine: catalog.machine,
-        sources: catalog.sources,
+        sources: compactSources(catalog.sources),
         source: await peSourceTree(),
         diagnostics: catalog.diagnostics,
         map: capabilityMap(catalog.capabilities),
-        hint: "Query pe_find for rows. pe_read runs queries; pe_do runs commands and queries. Pass documentKey for every document capability, and session from pe_find if the key is ambiguous. Synchronize stays separate from Apply; Pea may synchronize, save over, or discard project state when directed on the intended target. Files sent outward go at once with a notice. Draft edits and receipts remain immediate. Unknown effects refuse. Scripts own their Revit transactions natively (Transact) and can reach sibling open documents; rollback: true previews only the target document and does not undo changes to sibling documents or external files.",
+        hint: "Query pe_find for rows, then pass one row's key for its schemas. pe_read runs queries; pe_do runs commands and queries. Pass documentKey for every document capability, and session from pe_find if the key is ambiguous. Synchronize stays separate from Apply; Pea may synchronize, save over, or discard project state when directed on the intended target. Files sent outward go at once with a notice. Draft edits and receipts remain immediate. Unknown effects refuse. Scripts own their Revit transactions natively (Transact) and can reach sibling open documents; rollback: true previews only the target document and does not undo changes to sibling documents or external files.",
       };
     const rows = Agent.findCapabilities(catalog.capabilities, input);
     const documentsObservedAt = catalog.machine.legs.attachments?.observedAtUtc ?? "unknown";
+    if (input.key && !rows.length) return refuse(input.key, unknownCapability(input.key));
     return {
-      at: catalog.at,
-      sources: catalog.sources,
-      diagnostics: catalog.diagnostics,
       matches: rows.map((r) => ({
-        ...Object.fromEntries(PE_FIND_KEYS.map((k) => [k, r[k]])),
+        ...(input.key ? r : compactRow(r)),
         ...(r.kind === "document" && { observedAt: documentsObservedAt }),
       })),
+      ...(!input.key && {
+        hint: "inputs lists field names only. Call pe_find with its key only when a row has inputs whose schema you need; rows with empty inputs can be called directly.",
+      }),
+      at: catalog.at,
+      sources: compactSources(catalog.sources),
+      diagnostics: catalog.diagnostics,
     };
   },
 });
@@ -227,7 +267,7 @@ const peDoInputSchema = z
 export const peRead = createTool({
   id: "pe_read",
   description:
-    "Run one capability that does not mutate: an op: row with mutates false, a route: document read, a skill: body, or a doc: row's mention (its document key and custody, read now), or a recent: row's mention (its path, year and the openWith source that opens it). Refuses mutating rows with a hint to use pe_do. Split from pe_do so reads never wait on an approval prompt. The result names the resolved target.",
+    "Run one capability that does not mutate: an op: row with mutates false, a route: document read, a skill: body, a page: row's HTML source, or a doc: row's mention (its document key and custody, read now), or a recent: row's mention (its path, year and the openWith source that opens it). Refuses mutating rows with a hint to use pe_do. Split from pe_do so reads never wait on an approval prompt. The result names the resolved target.",
   inputSchema: runInputSchema,
   execute: (input, context) =>
     executeTool(input, context, (row) =>
@@ -240,7 +280,7 @@ export const peRead = createTool({
 export const peDo = createTool({
   id: "pe_do",
   description:
-    "Publish a Page with {kind: 'page', slug, title, html}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Synchronize stays separate from Apply; synchronize, save over, or discard project state only when directed on the intended target. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address; pass documentKey with a Page event to stamp the row with the document you worked on. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
+    "Publish a Page with {kind: 'page', slug, title, html}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Synchronize stays separate from Apply; synchronize, save over, or discard project state only when directed on the intended target. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
   inputSchema: peDoInputSchema,
   execute: async (input, context) => {
     if (input.kind === "page") {
@@ -311,26 +351,6 @@ export const peDo = createTool({
   },
 });
 
-const pageMutationKey = z
-  .string()
-  .refine((key) => Agent.pageSlugOf(key) !== null, "Expected a Page key");
-export const pePageAppend = createTool({
-  id: "pe_page_append",
-  description:
-    "Append one event to the shared state of a Page. Pass documentKey to stamp the row with the document you worked on; a Page's log is one log for every document it is open on.",
-  inputSchema: z.strictObject({
-    key: pageMutationKey,
-    event: z.record(z.string(), z.unknown()),
-    documentKey: z.string().min(1).optional(),
-  }),
-  execute: ({ key, event, documentKey }, { host }) =>
-    createPeClient(host.baseUrl, fetch).call("page.append", {
-      params: { slug: Agent.pageSlugOf(key)! },
-      body: event,
-      ...(documentKey ? { query: { target: documentKey } } : {}),
-    }),
-});
-
 async function executeTool(
   input: RunInput,
   context: McpToolContext,
@@ -362,35 +382,35 @@ async function executeTool(
     const response = await createPeClient(host.baseUrl, fetch).response("contributions.read", {
       query: { key: input.key },
     });
-    const result = await response.json();
+    const { bytesBase64, ...rest } = (await response.json()) as Record<string, unknown>;
     return {
       ok: response.ok,
       key: input.key,
       target: { session: null },
-      result,
+      result: isBinaryMember(rest.content, bytesBase64) ? { ...rest, bytesBase64 } : rest,
     };
   }
-  // TODO: docs/features/routes/LEDGER.md#s7-6f559ec645 with no Target, a row that needs a document is absent from the catalog and refuses as
-  // TODO: 2026-12-21 Report a missing document when a document-bound capability disappears from the catalog without a target.
-  if (!row) return refuse(input.key, `Unknown capability '${input.key}'. Find keys with pe_find.`);
+  if (!row) return refuse(input.key, unknownCapability(input.key));
   const caller = host.caller;
-  if (
-    row.kind === "page" &&
-    input.input &&
-    !pageAfterSchema.safeParse(coerceJsonObject(input.input)).success
-  )
-    return refuse(row.key, "pe_read reads a Page. Use pe_page_append to append an event.");
+  if (row.kind === "page" && JSON.stringify(coerceJsonObject(input.input ?? {})) !== "{}")
+    return refuse(row.key, "pe_read of a Page answers its HTML and takes no input.");
   const refusal = gate(row);
   if (refusal) return refuse(row.key, refusal);
   if (
     input.target !== undefined &&
     row.kind !== "op" &&
     row.kind !== "script" &&
+    row.key !== VALUE_READ &&
+    !(row.source === "browser Page" && row.key.endsWith(".set")) &&
     !(row.kind === "route-doc" && row.needs === "document")
   )
     return refuse(
       row.key,
-      "Target overrides are supported by op: capabilities, Pages and document-owned route Work only.",
+      `${row.key} takes no document: omit documentKey, session and target.${
+        row.source === "browser Page"
+          ? ` It reads the Place on screen, and its answer names that Place's document. To open this tool on a document, pass documentKey to ${row.key.replace(/view$/, "set")}.`
+          : ""
+      }`,
     );
   try {
     requireDocumentKey(row.needs, documentTarget(input.target)?.key);
@@ -442,6 +462,42 @@ type Outcome = {
   bytesBase64?: string;
 };
 
+const VALUE_READ = "route:reads.value";
+const unknownCapability = (key: string) => `Unknown capability '${key}'. Find keys with pe_find.`;
+
+function keyOnlyDocument(
+  key: string,
+  target: RunInput["target"],
+  catalog?: Agent.CapabilityCatalog,
+): Agent.DocumentKey | undefined {
+  const doc = documentTarget(target);
+  if (target && !doc) throw Error(`${key} takes a documentKey, not a session target.`);
+  const elsewhere =
+    doc?.session &&
+    catalog &&
+    Agent.machineAttachments(catalog.machine).find(
+      ({ session, documents }) =>
+        session !== doc.session && documents?.some((open) => open.key === doc.key),
+    );
+  if (elsewhere)
+    throw Error(
+      `${key} finds a document by its key alone, and '${doc.key}' is open in session ${elsewhere.session}. Omit session to use it there.`,
+    );
+  return doc?.key;
+}
+
+function valueReadInput(schema: InputSchema, payload: Record<string, unknown>, target: string) {
+  const read = schema.anyOf?.find((one) => one.properties?.read?.const === payload.read);
+  if (read?.properties?.args && !inputNames(read.properties.args).includes("target"))
+    throw Error(`${String(payload.read)} takes no document: omit documentKey and session.`);
+  const args = { target, ...(payload.args as object | undefined) };
+  if (args.target !== target)
+    throw Error(
+      `documentKey '${target}' and args.target '${args.target}' name different documents. Pass one.`,
+    );
+  return { ...payload, args };
+}
+
 async function dispatch(
   host: PeaToolHost,
   row: Agent.Capability,
@@ -454,7 +510,16 @@ async function dispatch(
     coerced && typeof coerced === "object" ? (coerced as Record<string, unknown>) : {};
   const scopeTarget: ResolvedTarget = { session: null };
   if (linkedCatalog().entries.get(row.key)?.discovery?.key === row.key) {
-    const response = await callCatalogRoute(host.baseUrl, row.key, payload, fetch);
+    const document = row.key === VALUE_READ && keyOnlyDocument(row.key, input.target, catalog);
+    const body = document ? valueReadInput(row.input, payload, document) : payload;
+    let response = await callCatalogRoute(host.baseUrl, row.key, body, fetch);
+    for (const delay of row.key === VALUE_READ ? [150, 300, 600] : []) {
+      if (response.status !== 409 || response.headers.get("x-pe-refusal") !== "read.refresh-needed")
+        break;
+      await response.body?.cancel();
+      await new Promise((ok) => setTimeout(ok, delay));
+      response = await callCatalogRoute(host.baseUrl, row.key, body, fetch);
+    }
     const result = await response.json();
     if (response.ok && result.artifact?.url)
       result.artifact.url = new URL(result.artifact.url, host.publicBaseUrl).toString();
@@ -495,24 +560,27 @@ async function dispatch(
       return { ok: true, target: scopeTarget, result: mentionOf(row, catalog) };
     }
     case "page": {
-      if (input.target) throw Error("A Page shelf takes no Revit target override.");
-      const slug = Agent.pageSlugOf(row.key);
-      if (slug === null) throw Error(`Invalid Page key '${row.key}'.`);
-      const res = await createPeClient(host.baseUrl, fetch).response("page.state", {
-        params: { slug },
-        query: pageAfterSchema.parse(payload),
-      });
-      return { ok: res.ok, result: await res.json(), target: scopeTarget };
+      const { content, sha256 } = await contributionRead(host, row.key);
+      return {
+        ok: true,
+        target: scopeTarget,
+        result: content,
+        ...(row.package && { source: { ...row.package, sha256 } }),
+      };
     }
     case "skill":
     case "member": {
-      const answer = await contributionRead(host, row);
+      if (!row.package) throw Error("Contribution has no admitted source");
+      const answer = await contributionRead(host, row.key, row.package.sha256);
       return {
         ok: true,
         target: scopeTarget,
         result: answer.content,
         source: row.package,
-        bytesBase64: answer.bytesBase64,
+        ...(row.kind === "member" &&
+          isBinaryMember(answer.content, answer.bytesBase64) && {
+            bytesBase64: answer.bytesBase64,
+          }),
       };
     }
     case "route-doc":
@@ -539,13 +607,17 @@ async function dispatch(
               ? Agent.routeAddress(builtin).agent.patch.safeParse(rest).data
               : undefined;
           let place = typeof named === "string" ? named : undefined;
+          const document = keyOnlyDocument(row.key, input.target, catalog);
+          if (place !== undefined && document)
+            throw Error(
+              "place names a Place that already has its document: omit documentKey, or omit place to open the tool on documentKey.",
+            );
           let opened: Record<string, unknown> | undefined;
           if (place === undefined) {
-            const doc = documentTarget(input.target);
             const openBody = {
               ...(await readPlaceOpening(host.baseUrl)),
               thread: viewThread,
-              ...(doc && { target: doc.key }),
+              ...(document && { target: document }),
               ...(subject && { subject }),
               ...(facing && { facing }),
             };
@@ -621,6 +693,7 @@ async function dispatch(
           : { query: "", target: scopeTarget };
       if (parsed.member === undefined) {
         const result = peaWorkValue(
+          parsed.route,
           await routeFetch(host, parsed.route, scope.query),
           payload.schema === true,
         );
@@ -685,8 +758,52 @@ async function dispatch(
           );
           return { ok: !("isError" in res), target: scope.target, result: res };
         }
+        const key = file ?? (document && Agent.bindWork(parsed.route, document.key));
+        if (Array.isArray(payload.edits) && key) {
+          const response = await createPeClient(host.baseUrl, fetch).response("cells.edit", {
+            body: Agent.cellEditRequestSchema.parse({
+              product: parsed.route,
+              edits: payload.edits,
+              seen: [
+                { key, revision: input.expectedRevision },
+                ...(Array.isArray(payload.seen) ? payload.seen : []),
+              ],
+              meta: {
+                surface: { kind: "route", id: parsed.route },
+                gestureId: crypto.randomUUID(),
+              },
+              ...(typeof payload.label === "string" && { label: payload.label }),
+            }),
+          });
+          const result = (await response.json()) as Agent.CellEditResult;
+          const names = !result.ok ? Object.keys(productCells(parsed.route) ?? {}) : [];
+          if (
+            !result.ok &&
+            names.length &&
+            (result.hint.includes("Unknown field") ||
+              result.cells.some((cell) => cell.reason.includes("Unknown field")))
+          )
+            result.hint = `${result.hint} Declared cells for route:${parsed.route}: ${names.join(", ")}.`;
+          return { ok: result.ok, target: scope.target, result };
+        }
+        const patches: unknown[] = Array.isArray(payload.patches) ? payload.patches : [];
+        const declared =
+          parsed.route === Agent.settingsRouteState.route
+            ? [["fields"]]
+            : Object.keys(productCells(parsed.route) ?? {}).map((cell) => cell.split("."));
+        const onCell = patches
+          .map((patch) => (patch as { path?: unknown }).path)
+          .find(
+            (path) =>
+              Array.isArray(path) &&
+              declared.some((cell) => cell.every((at, i) => i >= path.length || path[i] === at)),
+          );
+        if (onCell)
+          throw new Error(
+            `${JSON.stringify(onCell)} is a declared cell of route:${parsed.route}, and patches do not edit cells: send payload {edits: [{target, text | value | clear: true}]}.`,
+          );
         const res = await routeFetch(host, parsed.route, scope.query, {
-          patches: Array.isArray(payload.patches) ? payload.patches : [],
+          patches,
           expectedRevision: input.expectedRevision,
           press: null,
           kind: "apply",
@@ -701,19 +818,52 @@ async function dispatch(
   }
 }
 
-function peaWorkValue(result: Record<string, unknown>, withSchema = false) {
-  if (withSchema || "isError" in result || !("schema" in result)) return result;
-  const { schema: _, ...work } = result;
+function peaWorkValue(route: string, result: Record<string, unknown>, withSchema = false) {
+  if ("isError" in result) return result;
+  const declared = Object.entries(productCells(route) ?? {});
+  const cells = declared.length
+    ? Object.fromEntries(
+        declared.map(([n, { label, per, domain: d }]) => [
+          n,
+          {
+            label,
+            per,
+            domain: {
+              kind: d.kind,
+              ...("unit" in d && d.unit && { unit: d.unit }),
+              ...("fields" in d && d.fields && { fields: Object.keys(d.fields) }),
+            },
+          },
+        ]),
+      )
+    : undefined;
+  if (withSchema) {
+    const { graph: _, history, ...rest } = result;
+    const h = history as { from?: unknown; acks?: unknown[] } | undefined;
+    return {
+      ...rest,
+      ...(cells && { cells }),
+      ...(Array.isArray(h?.acks) && { history: { from: h.from, count: h.acks.length } }),
+    };
+  }
+  const { schema: _, graph, ...work } = result;
+  const g =
+    cells && graph && typeof graph === "object"
+      ? (({ fields: _f, ...r }) => r)(graph as Record<string, unknown>)
+      : graph;
   return {
     ...work,
-    schemaHint: "Pass input {schema: true} to this read for the Work JSON Schema.",
+    ...(cells && { cells }),
+    ...(g !== undefined && { graph: g }),
+    ...("schema" in result && {
+      schemaHint: "Pass input {schema: true} to this read for the Work JSON Schema.",
+    }),
   };
 }
 
-async function contributionRead(host: PeaToolHost, row: Agent.Capability) {
-  if (!row.package) throw Error("Contribution has no admitted source");
+async function contributionRead(host: PeaToolHost, key: string, sha256?: string) {
   const res = await createPeClient(host.baseUrl, fetch).response("contributions.read", {
-    query: { key: row.key, sha256: row.package.sha256 },
+    query: { key, sha256 },
   });
   const ans = (await res.json()) as {
     content: string;
@@ -721,7 +871,7 @@ async function contributionRead(host: PeaToolHost, row: Agent.Capability) {
     sha256: string;
     error?: string;
   };
-  if (!res.ok || ans.sha256 !== row.package.sha256)
+  if (!res.ok || (sha256 && ans.sha256 !== sha256))
     throw Error(ans.error ?? "Admitted contribution revision unavailable");
   return ans;
 }
@@ -846,7 +996,8 @@ async function routeFetch(
           body: peRoutes[write].body.parse(body) as never,
         });
   const wire = (await res.json()) as Record<string, unknown>;
-  if (body === undefined && res.ok) wire.graph = await routeGraph(host, route);
+  const graph = body === undefined && res.ok && (await valueOnce(host, `route:${route}`, {}));
+  if (graph && graph.ok) wire.graph = graph.value;
   const payload = res.ok
     ? wire
     : ((wire.error as { details?: Record<string, unknown> })?.details ?? wire);

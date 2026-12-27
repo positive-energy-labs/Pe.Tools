@@ -17,6 +17,7 @@ import {
   type ContentAddress,
   type ContentEntry,
   type ContentFolder,
+  type ContentStores,
   type Expect,
   type HomeRef,
   type HomeTier,
@@ -47,6 +48,7 @@ interface HomeRecord {
   readonly publicId: string | null;
   readonly ref: HomeRef;
   readonly root: string;
+  readonly shownAt?: ContentAddress;
 }
 
 const errnoOf = (error: unknown): string =>
@@ -69,6 +71,8 @@ const isDenied = (error: unknown): boolean => {
 
 function toContentError(op: ContentOp, error: unknown): ContentError {
   if (error instanceof ContentError) return error;
+  if (op === "write" || op === "remove")
+    console.warn(`Could not ${op} a home file: ${String(error)}`);
   return new ContentError({ op, code: isDenied(error) ? "denied" : "io", cause: error });
 }
 
@@ -117,6 +121,43 @@ async function readBytesOrNull(path: string): Promise<Uint8Array | null> {
     throw error;
   }
 }
+
+export const nameMatch = (name: string) => {
+  const dot = Math.max(name.lastIndexOf("."), 0);
+  const parts = [name.slice(0, dot), name.slice(dot)];
+  const numbered = parts.map((part) => `${RegExp.escape(part)}(?: \\(\\d{1,2}\\)| \\d{1,2})*`);
+  return new RegExp(`^${numbered.join("")}$`, sep === "\\" ? "i" : "");
+};
+
+export async function storeFolders(root: string, segments: readonly string[]) {
+  let target = dirname(root);
+  let folders = [target];
+  for (const name of [basename(root), ...segments]) {
+    const match = nameMatch(name);
+    const found = await Promise.all(
+      folders.map(async (folder) =>
+        (await readdir(folder, { withFileTypes: true }))
+          .filter((entry) => entry.isDirectory() && match.test(entry.name))
+          .map((entry) => (relative(entry.name, name) ? entry.name : name))
+          .sort((a, b) => Number(b === name) - Number(a === name) || (a < b ? -1 : 1))
+          .map((entry) => join(folder, entry)),
+      ),
+    );
+    target = found[folders.indexOf(target)]?.[0] ?? join(target, name);
+    folders = found.flat();
+  }
+  return { target, folders };
+}
+
+export const reaches = (path: string, event: string, name: string | null) => {
+  if (name === null) return true;
+  const [parts, seen] = [path.split(sep), name.split(sep)];
+  if (seen.length > parts.length || (seen.length < parts.length && event !== "rename"))
+    return false;
+  return seen.every((entry, depth) =>
+    parts[depth] === "*" ? !entry.endsWith(".tmp") : nameMatch(parts[depth]!).test(entry),
+  );
+};
 
 const inside = (base: string, path: string) => {
   const rel = relative(base, path);
@@ -196,63 +237,58 @@ export function desktopContentStoreLayer(
     Effect.gen(function* () {
       const idToRecord = new Map<string, HomeRecord>();
       const changesPubSub = yield* PubSub.sliding<ContentAddress>(256);
-      const watchedSettings = new Map<string, FSWatcher>();
+      const watches = new Map<
+        string,
+        { watcher: FSWatcher; lost: () => void; paths: Map<string, ContentAddress> }
+      >();
       const published = new Map<string, Sha256 | null>();
       const remember = (path: string, sha: Sha256 | null) => {
-        if (watchedSettings.has(path)) published.set(path, sha);
+        if ([...watches.values()].some(({ paths }) => paths.has(path))) published.set(path, sha);
       };
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
-          for (const watcher of watchedSettings.values()) watcher.close();
-          watchedSettings.clear();
+          for (const { watcher } of watches.values()) watcher.close();
+          watches.clear();
         }),
       );
-      const watchSetting = (at: ContentAddress, path: string) => {
-        if (at.tier === "firm" || !HOME_SETTINGS_FILE.test(at.relPath)) return;
-        if (watchedSettings.has(path)) return;
-        let base = dirname(path);
-        while (!existsSync(base) && dirname(base) !== base) base = dirname(base);
-        const next = relative(base, path).split(sep)[0];
-        const release = () => {
-          watcher.close();
-          watchedSettings.delete(path);
+      const watchHome = (at: ContentAddress, home: HomeRecord, path: string) => {
+        const root = at.tier === "project" ? dirname(home.root) : home.root;
+        const held = watches.get(root);
+        if (held) return void held.paths.set(path, at);
+        const paths = new Map([[path, at]]);
+        let watcher: FSWatcher;
+        try {
+          watcher = watch(root, { persistent: false, recursive: true });
+        } catch {
+          return;
+        }
+        const invalidate = (at: ContentAddress, path: string) => {
           published.delete(path);
-        };
-        const watcher = watch(base, { persistent: false }, (event, name) => {
-          if (watchedSettings.get(path) !== watcher) return;
-          const moved = event === "rename" && name === basename(base);
-          if (name !== null && name !== next && !moved) return;
-          const own = published.has(path)
-            ? published.get(path)
-            : base !== dirname(path)
-              ? null
-              : undefined;
-          if (base !== dirname(path) || moved || !existsSync(base)) {
-            release();
-            try {
-              watchSetting(at, path);
-              if (own !== undefined) remember(path, own);
-            } catch {
-              PubSub.publishUnsafe(changesPubSub, at);
-              return;
-            }
-          }
-          const invalidate = () => {
-            published.delete(path);
-            PubSub.publishUnsafe(changesPubSub, at);
-          };
-          if (own === undefined) return invalidate();
-          void readBytesOrNull(path).then((bytes) => {
-            if (published.get(path) === own && (bytes === null ? null : sha256Hex(bytes)) !== own)
-              invalidate();
-          }, invalidate);
-        });
-        watcher.on("error", () => {
-          if (watchedSettings.get(path) !== watcher) return;
-          release();
           PubSub.publishUnsafe(changesPubSub, at);
+        };
+        const lost = () => {
+          if (watches.get(root)?.watcher !== watcher) return;
+          watches.delete(root);
+          watcher.close();
+          paths.forEach(invalidate);
+        };
+        watcher.on("error", lost).on("change", (event, name) => {
+          if (name === "") return lost();
+          for (const [path, at] of paths) {
+            if (!reaches(relative(root, path), event, name && String(name))) continue;
+            const own = published.get(path);
+            if (own === undefined) invalidate(at, path);
+            else
+              void readBytesOrNull(path).then(
+                (bytes) => {
+                  const now = bytes === null ? null : sha256Hex(bytes);
+                  if (published.get(path) === own && now !== own) invalidate(at, path);
+                },
+                () => invalidate(at, path),
+              );
+          }
         });
-        watchedSettings.set(path, watcher);
+        watches.set(root, { watcher, lost, paths });
       };
       const contextConfig = Option.getOrUndefined(yield* Effect.serviceOption(DesktopHostConfig));
       const readStateRoot =
@@ -338,7 +374,10 @@ export function desktopContentStoreLayer(
           },
           catch: (error) => toContentError("locate", error),
         });
-        if (found.kind === "refused") return Option.none();
+        if (found.kind === "refused") {
+          for (const [root, { lost }] of watches) if (!existsSync(root)) lost();
+          return Option.none();
+        }
         const { root, publicId, storageId, label } = desktopProject(found);
         return Option.some(
           registerHome({
@@ -357,7 +396,8 @@ export function desktopContentStoreLayer(
         const target = yield* resolveTargetPath("read", home, segments);
         const bytes = yield* Effect.tryPromise({
           try: () => {
-            watchSetting(at, target);
+            if (at.tier !== "firm" && HOME_SETTINGS_FILE.test(at.relPath))
+              watchHome(at, home, target);
             return readBytesOrNull(target);
           },
           catch: (error) => toContentError("read", error),
@@ -414,6 +454,38 @@ export function desktopContentStoreLayer(
             return entries;
           },
           catch: (error) => toContentError("list", error),
+        });
+      });
+
+      const stores = Effect.fn("DesktopContentStore.stores")(function* (
+        under: ContentAddress,
+      ): Effect.fn.Return<ContentStores, ContentError> {
+        const segments = yield* validateRelPath("list", under.relPath, false);
+        const home = yield* resolveHome("list", under);
+        const own = yield* resolveTargetPath("list", home, segments);
+        return yield* Effect.tryPromise({
+          try: async () => {
+            const { target, folders } = await storeFolders(home.root, segments);
+            const at = (folder: string): ContentAddress => {
+              if (folder === own) return under;
+              const { tier, label } = home.ref;
+              const homeId = desktopHomeId("store", folder);
+              const ref = { tier, homeId, label, writable: folder === target };
+              registerHome({ root: dirname(folder), publicId: null, shownAt: under, ref });
+              return { tier, homeId, relPath: basename(folder) };
+            };
+            watchHome(under, home, join(own, "*"));
+            const list = async (folder: string) => {
+              const entries = await readdir(folder, { withFileTypes: true });
+              const names = entries.flatMap((entry) => (entry.isFile() ? [entry.name] : []));
+              return { at: at(folder), names };
+            };
+            return { target: at(target), folders: await Promise.all(folders.map(list)) };
+          },
+          catch: (error) =>
+            isMissing(error)
+              ? new ContentError({ op: "list", code: "home-unavailable", cause: error })
+              : toContentError("list", error),
         });
       });
 
@@ -476,7 +548,7 @@ export function desktopContentStoreLayer(
         });
 
         remember(target, result.sha256);
-        if (!(yield* JournaledHomeWrite)) yield* PubSub.publish(changesPubSub, at);
+        if (!(yield* JournaledHomeWrite)) yield* PubSub.publish(changesPubSub, home.shownAt ?? at);
         return result;
       });
 
@@ -534,6 +606,7 @@ export function desktopContentStoreLayer(
             });
           }),
         list,
+        stores,
         write,
         remove,
         changes: Stream.fromPubSub(changesPubSub),

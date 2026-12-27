@@ -299,6 +299,9 @@ export function toCapture<T extends CalcSnapshot>(snapshot: T): Capture<T> {
     reach: opt(s.reach, (r) =>
       present({ ...r, uncoveredPeers: opt(r.uncoveredPeers, sortUncoveredPeers) }),
     ),
+    requiredEspTargets: opt(s.requiredEspTargets, (v) =>
+      [...v].sort((a, b) => a.elementId - b.elementId),
+    ),
     parameterCohorts: opt(s.parameterCohorts, (v) =>
       v
         .map((cohort) => ({

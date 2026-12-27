@@ -29,6 +29,9 @@ public enum ProbePurpose { Obstructions, RoomHeights }
     "the tallest band it emitted and the distinct reasons behind all of them.\n            ")]
 public sealed record Extrusion(double MaxHeightFt, IReadOnlyList<string> Reasons);
 
+[Description(
+    "One element's triangles. Box is their tight bounds. Extent also holds the box Revit reports for the whole element,\n" +
+    "so it covers faces the triangles miss. Null means no independent box, or a failed or partial read.")]
 public sealed record PrimRow(
     int Source,
     long ElementId,
@@ -39,7 +42,8 @@ public sealed record PrimRow(
     int Triangles,
     string? Layer = null,
     Extrusion? Extrusion = null,
-    HeightRole HeightRole = HeightRole.None
+    HeightRole HeightRole = HeightRole.None,
+    Aabb? Extent = null
 ) {
     [Newtonsoft.Json.JsonIgnore] public string? Proposal { get; init; }
 }

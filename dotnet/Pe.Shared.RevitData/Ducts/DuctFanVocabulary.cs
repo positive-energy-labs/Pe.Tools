@@ -28,7 +28,8 @@ public enum FanBlockerKind {
     [EnumMember(Value = "implausible-loss")] ImplausibleLoss,
     [EnumMember(Value = "equipment-pairing")] EquipmentPairing,
     [EnumMember(Value = "backflow")] Backflow,
-    [EnumMember(Value = "direction-mismatch")] DirectionMismatch
+    [EnumMember(Value = "direction-mismatch")] DirectionMismatch,
+    [EnumMember(Value = "write-target")] WriteTarget
 }
 
 [Description("Native words published in the snapshot catalog, projected by host-typegen.")]

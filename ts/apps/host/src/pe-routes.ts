@@ -7,7 +7,11 @@ import {
   type DeclaredPeRoute,
   type ParsedPeInput,
 } from "@pe/host-contracts/pe-api";
+import { cellEditor } from "./cell-edit.ts";
+import { readTier } from "@pe/host-internal/settings-files";
+import { peaStanding } from "@pe/product-catalog/contracts";
 import { fileHomes, type FileHomes } from "./file-homes.ts";
+import type { ReadingPublication } from "./pod-readings.ts";
 import type { SpaceServices, ThreadPresence } from "./pe-services.ts";
 import type { PlaceOpenIdentity } from "./shell-state.ts";
 import type { TurnElementNamesObservation, TurnElementNamesRequest } from "./turn-element-names.ts";
@@ -43,15 +47,31 @@ import {
 } from "effect/http";
 import { z } from "zod";
 import { apertureStatus, saveApertureGateway } from "./aperture-gateway.ts";
+import {
+  createShareCode,
+  isShareRefusal,
+  revokeShareClient,
+  setShareEnabled,
+  shareStatus,
+  type ShareRefusal,
+} from "./share-service.ts";
 import { catalogOpening } from "./host-catalog.ts";
 import { resolvedTargetHeaders } from "./call-route.ts";
+import { OPERATION_READ } from "./reads/desktop-reads.ts";
 import { actCapability, actRefusal, type CapabilityActPorts } from "./capability-act.ts";
 import { requireHostMount, requirePeMount } from "./command-registry.ts";
 import { homesStatus, writeHomesConfig } from "./content-roots.ts";
 import { familySpecAsset } from "./family-spec.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
-import { InvalidRead, doorProblemJson, isDoorFailure, refusalJson } from "./http-problems.ts";
+import {
+  InvalidRead,
+  type DoorFailure,
+  doorProblemJson,
+  isDoorFailure,
+  logDoorFailure,
+  refusalJson,
+} from "./http-problems.ts";
 import { readThreadWork } from "./navigation.ts";
 import { PackageDiscoveryExceeded, podIconResponse, type AdmittedPackage } from "./pod-index.ts";
 import { historyHeaders, historyReadOnly, pointSelection } from "@pe/host-core/selection";
@@ -144,14 +164,24 @@ interface PeRoutesOptions {
   timeline: ReturnType<typeof hostTimeline>;
   runRouteEffect: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
   runSpace: <A>(work: Effect.Effect<A, Refused, SpaceServices>) => Promise<A>;
+  openCitation: (sha256: string, query: unknown) => Promise<Response>;
   workspace: RouteWorkspace;
   seq: () => number;
   observe: (body: z.infer<typeof Agent.activityObserveSchema>) => Promise<number | null>;
   openDocuments: () => Promise<unknown>;
+  listDocuments?: () => Promise<Agent.ComposerDocumentsResponse>;
+  capturePage?: (input: {
+    readonly key: string;
+    readonly documentKey?: string;
+    readonly width?: number;
+    readonly origin: string;
+  }) => Promise<unknown>;
+  projectFolders?: Parameters<typeof fileHomes>[2];
   turnElementNames: (
     request: TurnElementNamesRequest,
     identity: RequestIdentityValue,
   ) => Promise<TurnElementNamesObservation>;
+  freshPods: () => Promise<void>;
   capabilityCatalog: Pick<CapabilityCatalogSource, "read" | "search">;
   capabilityAct: Omit<CapabilityActPorts, "tool" | "open">;
   podIconPackages: (scope: HostSessionScope) => Promise<readonly AdmittedPackage[]>;
@@ -167,12 +197,15 @@ interface PeRoutesOptions {
     headers: Headers,
     identity: RequestIdentityValue,
   ) => Promise<unknown>;
+  publishReading: (pod: string, publication: ReadingPublication) => Promise<string | null>;
   noticesPresence: (caller: string, presence: ThreadPresence) => void;
   homesServices: Context.Context<HomesServices>;
+  shareStateDir: string;
 }
 
 interface PeRouteInvocation {
   readonly identity: RequestIdentityValue;
+  readonly recorded?: unknown;
   readonly mintWriter: () => Promise<
     | { readonly ok: true; readonly writer: import("@pe/host-core").Writer }
     | { readonly ok: false; readonly response: Response }
@@ -184,6 +217,7 @@ type PeMatchedRoute = {
   readonly route: DeclaredPeRoute;
   readonly params: Record<string, string>;
   readonly input: ParsedPeInput;
+  readonly recorded?: unknown;
 };
 
 export type PeOwnerRouteHandler = (
@@ -193,6 +227,10 @@ export type PeOwnerRouteHandler = (
 ) => Promise<Response>;
 
 const json = (value: unknown, status = 200) => Response.json(value, { status });
+const shareJson = (value: object | ShareRefusal) =>
+  isShareRefusal(value)
+    ? json({ error: { code: "share.refused", message: value.message } }, value.status)
+    : json(value);
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const HISTORICAL_PE_ROUTES = new Set([
@@ -209,7 +247,13 @@ const asInvalidRead = (error: Refused) =>
 const placeRefusal = (result: Agent.ShellActResult) =>
   result.kind !== "refused"
     ? { error: `unexpected ${result.kind}` }
-    : { reason: result.reason, error: Agent.shellRefusalText(result.reason) };
+    : {
+        reason: result.reason,
+        error: [
+          Agent.shellRefusalText(result.reason),
+          ...("error" in result ? [result.error] : []),
+        ].join(" "),
+      };
 
 type RouteContext<B = unknown> = {
   readonly id: string;
@@ -271,7 +315,14 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
   const openDocuments = async () => z.array(documentRowSchema).parse(await options.openDocuments());
   // TODO: 2026-12-21 Pass the same Pods roots as command admission before supporting custom roots in route options.
-  const homes = fileHomes(openDocuments);
+  const homes = fileHomes(openDocuments, undefined, options.projectFolders);
+
+  const editCells = cellEditor({
+    workspace: work,
+    documents: openDocuments,
+    admit: homes.admit,
+    closed: (route) => hostAuthoredRefusal(work.spec(route)) ?? work.closed(route) ?? null,
+  });
 
   const runWorkWrite =
     <T>(
@@ -280,6 +331,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
           scope: Agent.WorkKey;
           route: string;
           writer: Writer;
+          recorded: unknown;
         },
         write: T,
       ) => Promise<unknown>,
@@ -292,7 +344,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
       const scope = await workKey(url, route, "write", homes);
       if (scope instanceof Response) return scope;
       try {
-        return json(await run({ scope, route, writer: minted.writer }, body));
+        return json(
+          await run({ scope, route, writer: minted.writer, recorded: invocation.recorded }, body),
+        );
       } catch (error) {
         return json(
           {
@@ -324,9 +378,26 @@ export function createPeRoutes(options: PeRoutesOptions) {
     };
 
   const graphHandler: RouteHandler = async ({ request, invocation }) => {
-    return json(
-      await options.readGraph(await request.json(), request.headers, invocation.identity),
-    );
+    const asked = await request.json();
+    const answer = await options.readGraph(asked, request.headers, invocation.identity);
+    if (asked?.read !== OPERATION_READ) return json(answer);
+    const { value, target, revision } = (
+      answer as {
+        value: { value: unknown; target?: Agent.ExecutionTarget; revision?: number };
+      }
+    ).value;
+    const fence = request.headers.get("x-pe-document-fence");
+    const headers: Record<string, string> = {
+      ...(target && resolvedTargetHeaders(target)),
+      ...(revision !== undefined && { "x-pe-resolved-revision": `${revision}` }),
+    };
+    if (fence && fence !== headers["x-pe-resolved-fence"])
+      throw new InvalidRead({
+        message: "The document opening changed. Read it again before acting.",
+        status: 409,
+        problem: "document.reopened",
+      });
+    return Response.json({ ...(answer as object), value }, { headers });
   };
 
   const routeHandlers: RouteHandlers = {
@@ -341,6 +412,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
           )
         : json({ stored });
     },
+
+    "decisions.citation": ({ params, url }) =>
+      options.openCitation(params.sha256!, Object.fromEntries(url.searchParams)),
     "space.pin": async ({ body }) => json(await options.runSpace(saveSpacePin(body))),
     "space.pin-read": async ({ params }) => json(await options.runSpace(readSpacePin(params.id!))),
     "space.scene-artifact": async ({ params }) => {
@@ -394,8 +468,13 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     },
 
-    "homes.put": async ({ request }) => {
+    "homes.put": async ({ request, caller }) => {
       const body = await request.json();
+      if (Object.hasOwn(body, "user") && caller.kind !== "human") {
+        const error =
+          "Only the person can move the user home, because it holds what Pea may do without asking. Nothing was moved. Ask them to change it in Settings › Host.";
+        return json({ error }, 403);
+      }
       try {
         return json(await writeHomesConfig(body));
       } catch (error) {
@@ -425,6 +504,19 @@ export function createPeRoutes(options: PeRoutesOptions) {
         ? json({ error: { code: "aperture.refused", message: saved.message } }, saved.status)
         : json(saved);
     },
+
+    "share.get": async () => shareJson(await shareStatus(options.shareStateDir)),
+
+    "share.put": async ({ request }) =>
+      shareJson(
+        await setShareEnabled(options.shareStateDir, await request.json().catch(() => null)),
+      ),
+
+    "share.create-code": async ({ request }) =>
+      shareJson(await createShareCode(await request.json().catch(() => null))),
+
+    "share.revoke": async ({ request }) =>
+      shareJson(await revokeShareClient(await request.json().catch(() => null))),
 
     "notices.presence": async ({ params, body, request, url }) => {
       if (params.caller === undefined)
@@ -481,6 +573,24 @@ export function createPeRoutes(options: PeRoutesOptions) {
         return json(await readThreadWork(work, options.openDocuments));
       } catch (error) {
         return json({ error: message(error) }, 502);
+      }
+    },
+
+    "documents.list": async () => {
+      try {
+        if (!options.listDocuments) return json({ documents: [], cloudStatus: "disabled" });
+        return json(await options.listDocuments());
+      } catch (error) {
+        return json({ error: message(error) }, 502);
+      }
+    },
+
+    "pages.capture": async ({ body, url }) => {
+      try {
+        if (!options.capturePage) return json({ error: "Page capture is unavailable." }, 503);
+        return json(await options.capturePage({ ...body, origin: url.origin }));
+      } catch (error) {
+        return json({ error: message(error) }, 422);
       }
     },
 
@@ -611,6 +721,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
             sdk === undefined ? undefined : Agent.sdkSessionSelectionSchema.parse(JSON.parse(sdk)),
         };
         const searching = Object.keys(filters).length > 0;
+        await options.freshPods();
         const observe = async () => {
           if (!target || !(searching || session || sdk)) return;
           return catalogOpening(
@@ -770,23 +881,52 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
     "work.get": async ({ params, url }) => {
       const route = params.route!;
+      if (!Agent.builtinViewRoute(route)) await options.freshPods();
       const scope = await workKey(url, route, "read", homes);
       if (scope instanceof Response) return scope;
       try {
         const seq = options.seq();
         const view = await work.view(scope, route);
-        return view ? json({ ...view, seq }) : json({ error: `unknown route '${route}'` }, 404);
+        const standing = peaStanding(route);
+        const peaMay =
+          standing &&
+          Agent.serveSetting(
+            [readTier("user", "pea", null)],
+            standing.home.tiers,
+            standing.home.path,
+            standing.domain.shape,
+            "stage",
+          ).value;
+        return view
+          ? json({ ...view, seq, ...(peaMay && { peaMay }) })
+          : json({ error: `unknown route '${route}'` }, 404);
       } catch (error) {
         if (isDoorFailure(error)) throw error;
         return json({ error: message(error) }, 403);
       }
     },
 
-    "work.apply": runWorkWrite(({ scope, route, writer }, write) => {
+    "work.apply": runWorkWrite(({ scope, route, writer, recorded }, write) => {
       const hostAuthored = hostAuthoredRefusal(work.spec(route));
       if (hostAuthored) throw Error(hostAuthored);
-      return work.write(scope, route, writer, write);
+      return work.write(scope, route, writer, write, recorded);
     }),
+
+    "cells.edit": async ({ body, invocation }) => {
+      const minted = await invocation.mintWriter();
+      return minted.ok ? json(await editCells(body, minted.writer)) : minted.response;
+    },
+
+    "readings.publish": async ({ body, caller, invocation }) => {
+      const minted = await invocation.mintWriter();
+      if (!minted.ok) return minted.response;
+      const pod =
+        caller.kind === "page" ? Agent.parseContributionKey(caller.page)?.packageId : undefined;
+      const error = pod
+        ? await options.publishReading(pod, body)
+        : "Only a Page inside a Pod publishes a reading.";
+      return json(error === null ? { ok: true } : { ok: false, error });
+    },
 
     "work.history": runWorkWrite(({ writer }, write) => options.timeline.step(write, writer)),
   };
@@ -833,6 +973,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     const identity = Context.get(context, RequestIdentity);
     return dispatch(matched.id, matched.input, request, {
       identity,
+      recorded: matched.recorded,
       mintWriter: async () => {
         const minted = await options.runRouteEffect(
           writer(identity).pipe(Effect.provideContext(context), Effect.result),
@@ -892,6 +1033,7 @@ export const addPeHttpRoutes = (
           const context = yield* Effect.context<RequestIdentity | RunRegistry>();
           const rawParams = yield* HttpRouter.params;
           const held = historyHeaders(request.headers);
+          let recorded: unknown;
           if (held.point !== null && !HISTORICAL_PE_ROUTES.has(id)) {
             const restoring = id === "work.apply" && held.restore;
             if (!selections || (id !== "work.get" && !restoring))
@@ -911,26 +1053,31 @@ export const addPeHttpRoutes = (
             const saved = yield* selections
               .savedWork(selection, rawParams.route)
               .pipe(Effect.mapError(asInvalidRead));
+            if (restoring) recorded = saved.doc;
             if (id === "work.get" && !held.restore)
               return HttpServerResponse.jsonUnsafe({
                 route: rawParams.route,
                 doc: saved.doc,
+                problems: saved.problems,
                 revision: saved.revision,
                 handle: Agent.workHandle(saved.key, saved.revision),
                 schemaVersion: null,
                 seq: 0,
               });
           }
+          const failures: DoorFailure[] = [];
           const response = yield* HttpEffect.fromWebHandler((web) =>
             serveDeclaredRoute(id, route, rawParams, web, (req, params, input) =>
-              handle(req, context, { id, route, params, input }).catch((error) => {
+              handle(req, context, { id, route, params, input, recorded }).catch((error) => {
                 if (error instanceof StateUnavailable)
                   return json({ error: "Could not read saved state. Try again shortly." }, 503);
                 if (!isDoorFailure(error)) throw error;
+                failures.push(error);
                 return Response.json(...doorProblemJson(error));
               }),
             ),
           );
+          yield* Effect.forEach(failures, logDoorFailure);
           if (response.status >= 400) normalizedPeResponses.add(response);
           return response;
         }),

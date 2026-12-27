@@ -20,5 +20,17 @@
       "name": "Duct annotation experiment",
       "description": "Changes the model: on a disposable copy only, writes each duct's computed velocity and size into its Comments and reads them back."
     }
-  ]
+  ],
+  "cells": {
+    "note": {
+      "home": "work",
+      "label": "Shared note",
+      "domain": {
+        "kind": "text",
+        "shape": {
+          "type": "string"
+        }
+      }
+    }
+  }
 }

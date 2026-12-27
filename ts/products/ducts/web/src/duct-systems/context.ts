@@ -10,17 +10,19 @@ import type {
 } from "@pe/host-contracts/agent";
 import { product } from "@pe/ducts-contract/product/duct-systems";
 import type { FanScope } from "@pe/ducts-contract/fan-scope.neutral";
+import type { RecordInput } from "@pe/web-kernel/decisions";
 import type { WorkPatchError } from "../context.ts";
 
 export const {
   fields,
   core: pricing,
-  reads: { roster, network },
+  reads: { roster, network, roomTerminals },
 } = product.routes["duct-systems"];
 
 export type DuctsPricingData = z.output<typeof pricing.output>["value"];
 export type DuctsNetworkData = z.output<typeof network.output>["value"];
 export type DuctsRosterData = z.output<typeof roster.output>["value"];
+export type RoomTerminalsData = z.output<typeof roomTerminals.output>["value"];
 export type DuctsWorkDoc = z.output<typeof product.work.schema>;
 
 export type CellHandle = {
@@ -46,6 +48,11 @@ export interface DuctsPaneProps {
   readonly pricing: ReadingState<DuctsPricingData>;
   readonly network: ReadingState<DuctsNetworkData>;
   readonly work: DuctsWorkAccess;
+  readonly record: (input: RecordInput) => Promise<string | null>;
+  readonly rooms: {
+    readonly reading: ReadingState<RoomTerminalsData> | null;
+    readonly ask: () => void;
+  };
   readonly system: Many<SubjectRefCode>;
   readonly fan: FanScope | null;
   readonly pose: Pick<PicturePage, "layers" | "encoding">;

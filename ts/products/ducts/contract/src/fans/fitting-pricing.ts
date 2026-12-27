@@ -21,6 +21,7 @@ export const proposedPathSchema = z.object({
   kind: z.enum(["join", "tee", "tap", "transition"]),
   path: z.enum(["branch", "straight"]),
   toward: elementId.nullable(),
+  towardConnector: z.number().int().nonnegative().optional(),
 });
 export const fittingPricingSchema = z.union([
   z.object({

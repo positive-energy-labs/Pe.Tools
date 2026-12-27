@@ -1,3 +1,4 @@
+import revitAnswers from "./project-home-answers.json" with { type: "json" };
 import {
   documentKeySchema,
   feedDep,
@@ -11,7 +12,19 @@ import {
   BridgeWireFields,
   BridgeWireRoutes,
 } from "@pe/host-contracts/pe-revit-contract";
-import { Clock, Context, Deferred, Effect, Fiber, Layer, Option, Queue, Ref, Stream } from "effect";
+import {
+  Clock,
+  Context,
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Logger,
+  Option,
+  Queue,
+  Ref,
+  Stream,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vite-plus/test";
 import {
@@ -41,7 +54,7 @@ import {
 import { FeedDeps } from "../src/services.ts";
 import { effectTest } from "./effect-test.ts";
 import { createInMemoryTestLayer, decodeWireJson } from "./in-memory-layer.ts";
-import { sdkOpCancelPath, sdkOpPath } from "../src/fleet/wire.ts";
+import { decodeLineageEvents, sdkOpCancelPath, sdkOpPath } from "../src/fleet/wire.ts";
 
 const DOC_KEY_1 = documentKeySchema.parse("cloud:model-11111111-1111-1111-1111-111111111111");
 const DOC_KEY_2 = documentKeySchema.parse("cloud:model-22222222-2222-2222-2222-222222222222");
@@ -2216,7 +2229,10 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           changeRevision: 7,
         };
         const before = "/projects/original";
-        const body = { path: "/projects/returned" };
+        const body = {
+          ...revitAnswers.bound,
+          path: "/projects/returned",
+        };
         const frames = yield* Queue.unbounded<string>();
         yield* Queue.offer(
           frames,
@@ -2290,16 +2306,18 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         const expectedHome = expected === "Success" ? body.path : before;
         expect((yield* fleet.roster).documents[0]!.projectHome).toBe(expectedHome);
 
-        for (const [seq, key, openId, keyEpoch, home] of [
-          [1, opening.key, row.openId, 1, expectedHome],
-          [2, DOC_KEY_2, row.openId, 1, undefined],
-          [3, opening.key, "reopened", 1, undefined],
-          [4, opening.key, row.openId, 2, undefined],
+        const { incarnationId } = opening.fence;
+        for (const [seq, incarnation, key, openId, keyEpoch, home] of [
+          [1, incarnationId, opening.key, row.openId, 1, expectedHome],
+          [2, incarnationId, DOC_KEY_2, row.openId, 1, undefined],
+          [3, incarnationId, opening.key, "reopened", 1, undefined],
+          [4, incarnationId, opening.key, row.openId, 2, undefined],
+          [5, "inc-restarted", opening.key, row.openId, 1, undefined],
         ] as const) {
           yield* Queue.offer(
             frames,
             sseSnapshot(
-              opening.fence.incarnationId,
+              incarnation,
               seq,
               [{ ...row, key, openId, keyEpoch, changeRevision: row.changeRevision + seq }],
               { event: "snapshot" },
@@ -2318,6 +2336,84 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
       }),
     );
   }
+
+  effectTest(
+    "An answer about a project folder that cannot be used is logged once, by operation and field and without what it said",
+    () =>
+      Effect.gen(function* () {
+        const session = makeSession("s-d018", 1801);
+        const said: string[] = [];
+        const answers: Record<string, object> = {
+          "project.home.get": { ...revitAnswers.bound, path: 7, state: "bound" },
+          "project.home.answer": { ...revitAnswers.bound, state: "secret state" },
+          "revit.read.commands.list": { state: "secret state" },
+        };
+        const transport = Layer.succeed(
+          RevitTransport,
+          RevitTransport.of({
+            roster: Stream.make({ sessions: [session], complete: true }).pipe(
+              Stream.concat(Stream.never),
+            ),
+            events: () =>
+              Stream.make(
+                sseSnapshot(opening.fence.incarnationId, 0, [
+                  {
+                    openId: opening.fence.openId,
+                    key: opening.key,
+                    title: "Clinic.rvt",
+                    isActive: true,
+                    changeRevision: 1,
+                  },
+                ]),
+              ).pipe(Stream.concat(Stream.never)),
+            exchange: (_sessionId, request) => {
+              const { requestId, key } = JSON.parse(request.body!);
+              const frame = { requestId, key, verdict: "ok", result: answers[key] };
+              return Effect.succeed({
+                status: 200,
+                body: new TextEncoder().encode(JSON.stringify(frame)),
+              });
+            },
+          }),
+        );
+        const mem = createInMemoryTestLayer({ serviceName: "fleet-d018" });
+        const ctx = yield* Layer.build(
+          fleetLayer.pipe(
+            Layer.provide(Layer.mergeAll(mem.layer, transport)),
+            Layer.provide(
+              Logger.layer([
+                Logger.make(({ logLevel, message }) => {
+                  if (logLevel === "Warn") said.push([message].flat().join(" "));
+                }),
+              ]),
+            ),
+          ),
+        );
+        const fleet = Context.get(ctx, RevitFleet);
+        yield* fleet.events.pipe(
+          Stream.filter((event) => event.type === "roster" && event.roster.documents.length === 1),
+          Stream.runHead,
+        );
+        for (const key of Object.keys(answers))
+          expect(
+            (yield* fleet.dispatch({
+              requestId: `req-${key}`,
+              intentSha: sha256Hex(key),
+              sessionId: session.sessionId,
+              key,
+              body: {},
+              target: opening,
+              via: null,
+            })).outcome.kind,
+          ).toBe("succeeded");
+        expect(said).toHaveLength(2);
+        expect(said[0]).toMatch(/project\.home\.get .*Expected string.*\["path"\]/s);
+        expect(said[1]).toMatch(/project\.home\.answer .*\["state"\]/s);
+        const { path, set, username } = revitAnswers.bound;
+        for (const kept of [path, set, username, "secret"]) expect(said.join()).not.toContain(kept);
+        expect((yield* fleet.roster).documents[0]!.projectHome).toBeUndefined();
+      }),
+  );
 
   effectTest(
     "16. P-109: RevitRead.native stamps pre-dispatch document revision so an in-flight DocumentChanged never mislabels revision 1 data as revision 2",
@@ -2684,6 +2780,199 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         ]);
       }),
   );
+
+  effectTest(
+    "19. Shared native Reads coalesce across different callers at the same document version, split on revision change, and never coalesce TransactRead",
+    () =>
+      Effect.gen(function* () {
+        const mem = createInMemoryTestLayer({ serviceName: "fleet-share-callers" });
+        const encoder = new TextEncoder();
+        const sseQueue = yield* Queue.unbounded<string>();
+        const s1 = makeSession("s-share", 1701);
+        yield* Queue.offer(
+          sseQueue,
+          sseSnapshot("inc-share", 0, [
+            {
+              openId: "open-share",
+              key: DOC_KEY_1,
+              title: "Hospital.rvt",
+              isActive: true,
+              changeRevision: 1,
+              keyEpoch: 1,
+            },
+          ]),
+        );
+
+        let walkDispatches = 0;
+        let transactDispatches = 0;
+        let firstWalkStarted = yield* Deferred.make<void>();
+        let releaseWalk = yield* Deferred.make<void>();
+        let firstTransactStarted = yield* Deferred.make<void>();
+        let releaseTransact = yield* Deferred.make<void>();
+
+        const transport = Layer.succeed(
+          RevitTransport,
+          RevitTransport.of({
+            roster: Stream.make({ sessions: [s1], complete: true }).pipe(
+              Stream.concat(Stream.never),
+            ),
+            events: () => Stream.fromQueue(sseQueue),
+            exchange: (_sessionId, request) =>
+              Effect.gen(function* () {
+                const wire = JSON.parse(request.body ?? "{}") as Record<string, unknown>;
+                const key = wire[BridgeWireFields.Key];
+                let callNumber = 0;
+                if (key === "ducts.snapshot.walk") {
+                  walkDispatches += 1;
+                  callNumber = walkDispatches;
+                  yield* Deferred.succeed(firstWalkStarted, undefined);
+                  yield* Deferred.await(releaseWalk);
+                } else if (key === "rehearsal.native-run") {
+                  transactDispatches += 1;
+                  callNumber = transactDispatches;
+                  if (callNumber === 1) {
+                    yield* Deferred.succeed(firstTransactStarted, undefined);
+                    yield* Deferred.await(releaseTransact);
+                  }
+                }
+                return {
+                  status: 200,
+                  body: encoder.encode(
+                    JSON.stringify({
+                      requestId: wire[BridgeWireFields.RequestId],
+                      key,
+                      verdict: "ok",
+                      result: { echoedKey: key, call: callNumber },
+                    }),
+                  ),
+                };
+              }),
+          }),
+        );
+
+        const ctx = yield* Layer.build(
+          fleetLayer.pipe(Layer.provideMerge(Layer.mergeAll(mem.layer, transport))),
+        );
+        const fleet = Context.get(ctx, RevitFleet);
+        const read = Context.get(ctx, RevitRead);
+        const eventQueue = yield* Queue.unbounded<FleetEvent>();
+        yield* fleet.events.pipe(
+          Stream.runForEach((ev) => Queue.offer(eventQueue, ev).pipe(Effect.asVoid)),
+          Effect.forkScoped,
+        );
+        yield* nextEventMatching(
+          eventQueue,
+          (e) => e.type === "roster" && e.roster.documents.some((d) => d.act.key === DOC_KEY_1),
+        );
+
+        const makeEnv = (caller: "human" | "anonymous") => {
+          const deps: FeedDep[] = [];
+          const env = Layer.mergeAll(
+            Layer.succeed(
+              FeedDeps,
+              FeedDeps.of({
+                record: (dep) =>
+                  Effect.sync(() => {
+                    deps.push(dep);
+                  }),
+                consume: () => Effect.void,
+              }),
+            ),
+            Layer.succeed(RequestIdentity, {
+              requestId: `req-${caller}`,
+              caller: { kind: caller, via: "local" },
+              readOnly: true,
+            }),
+          );
+          return { deps, env };
+        };
+
+        const human = makeEnv("human");
+        const anonymous = makeEnv("anonymous");
+        const walkArgs = {
+          via: null,
+          request: { selector: { kind: "from", unitId: 6059308, candidateBoxIn: 36 } } as never,
+          target: { kind: "document" as const, key: DOC_KEY_1 },
+          share: true as const,
+        };
+
+        const fHuman = yield* Effect.forkChild(
+          read.native("ducts.snapshot.walk", walkArgs).pipe(Effect.provide(human.env)),
+        );
+        yield* Deferred.await(firstWalkStarted);
+        const fAnon = yield* Effect.forkChild(
+          read.native("ducts.snapshot.walk", walkArgs).pipe(Effect.provide(anonymous.env)),
+        );
+        yield* Effect.repeat(Effect.yieldNow, { times: 20 });
+
+        yield* Queue.offer(
+          sseQueue,
+          sseSnapshot(
+            "inc-share",
+            1,
+            [
+              {
+                openId: "open-share",
+                key: DOC_KEY_1,
+                title: "Hospital.rvt",
+                isActive: true,
+                changeRevision: 2,
+                keyEpoch: 1,
+              },
+            ],
+            { event: "DocumentChanged" },
+          ),
+        );
+        yield* nextEventMatching(
+          eventQueue,
+          (e) => e.type === "document-changed" && e.document.changeRevision === 2,
+        );
+
+        const rev2Env = makeEnv("anonymous");
+        const fRev2 = yield* Effect.forkChild(
+          read.native("ducts.snapshot.walk", walkArgs).pipe(Effect.provide(rev2Env.env)),
+        );
+        yield* Effect.repeat(Effect.yieldNow, { times: 20 });
+
+        yield* Deferred.succeed(releaseWalk, undefined);
+        const [rHuman, rAnon, rRev2] = yield* Effect.all([
+          Fiber.join(fHuman),
+          Fiber.join(fAnon),
+          Fiber.join(fRev2),
+        ]);
+
+        expect(walkDispatches).toBe(2);
+        expect(rHuman.body).toEqual({ echoedKey: "ducts.snapshot.walk", call: 1 });
+        expect(rAnon.body).toEqual(rHuman.body);
+        expect(rHuman.version).toBe("doc:inc-share:open-share:1:1");
+        expect(rAnon.version).toBe("doc:inc-share:open-share:1:1");
+        expect(rRev2.body).toEqual({ echoedKey: "ducts.snapshot.walk", call: 2 });
+        expect(rRev2.version).toBe("doc:inc-share:open-share:1:2");
+        expect(human.deps).toContain(feedDep.document(DOC_KEY_1));
+        expect(anonymous.deps).toContain(feedDep.document(DOC_KEY_1));
+        expect(rev2Env.deps).toContain(feedDep.document(DOC_KEY_1));
+
+        const transactArgs = {
+          via: "rehearsal.run",
+          request: { kind: "duct-heal" as const, ductHeal: { groups: [] } },
+          target: { kind: "document" as const, key: DOC_KEY_1 },
+          share: true as const,
+        };
+        const t1 = yield* Effect.forkChild(
+          read.native("rehearsal.native-run", transactArgs).pipe(Effect.provide(human.env)),
+        );
+        yield* Deferred.await(firstTransactStarted);
+        const t2 = yield* Effect.forkChild(
+          read.native("rehearsal.native-run", transactArgs).pipe(Effect.provide(anonymous.env)),
+        );
+        yield* Effect.repeat(Effect.yieldNow, { times: 20 });
+        yield* Deferred.succeed(releaseTransact, undefined);
+        const [tr1, tr2] = yield* Effect.all([Fiber.join(t1), Fiber.join(t2)]);
+        expect(transactDispatches).toBe(2);
+        expect(tr1.body).toEqual({ echoedKey: "rehearsal.native-run", call: 1 });
+        expect(tr2.body).toEqual({ echoedKey: "rehearsal.native-run", call: 2 });
+      }),
+  );
 });
 
 describe("Live settlement is bounded separately from transport-loss recovery", () => {
@@ -2929,6 +3218,66 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
         const { value, polls } = yield* settle(run, 6);
         expect(value.outcome).toMatchObject({ kind: "unknown", dispatched: true });
         expect(polls).toBeLessThanOrEqual(3);
+      }),
+  );
+
+  effectTest(
+    "decodeLineageEvents preserves unknown future kinds with valid identity/seq and drops malformed events",
+    () =>
+      Effect.sync(() => {
+        const events = decodeLineageEvents([
+          {
+            lineageId: "lin-1",
+            seq: 1,
+            incarnationId: "inc-1",
+            kind: "future-sdk-kind",
+            fromKey: DOC_KEY_1,
+            toKey: DOC_KEY_1,
+            fromFence: null,
+            toFence: null,
+          },
+          {
+            lineageId: "lin-2",
+            seq: 2,
+            incarnationId: "inc-1",
+            kind: "save-as",
+            fromKey: DOC_KEY_1,
+            toKey: DOC_KEY_2,
+            fromFence: { incarnationId: "inc-1", openId: "o-1", keyEpoch: 0 },
+            toFence: { incarnationId: "inc-1", openId: "o-1", keyEpoch: 1 },
+          },
+          {
+            lineageId: "lin-3",
+            seq: 3,
+            incarnationId: "inc-1",
+            kind: "save-as",
+            fromKey: "",
+            toKey: DOC_KEY_2,
+            fromFence: null,
+            toFence: null,
+          },
+          {
+            lineageId: "",
+            seq: 4,
+            incarnationId: "inc-1",
+            kind: "future-sdk-kind",
+          },
+        ]);
+        expect(events).toHaveLength(2);
+        expect(events[0]).toMatchObject({
+          lineageId: "lin-1",
+          seq: 1,
+          incarnationId: "inc-1",
+          kind: "future-sdk-kind",
+        });
+        expect(events[1]).toMatchObject({
+          lineageId: "lin-2",
+          seq: 2,
+          incarnationId: "inc-1",
+          kind: "save-as",
+          fromKey: DOC_KEY_1,
+          toKey: DOC_KEY_2,
+        });
       }),
   );
 });

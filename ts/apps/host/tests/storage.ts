@@ -16,7 +16,6 @@ export const seedWorkFixture = (
         kind: work.route,
         scopeKey: work.address,
         revision: 1,
-        schemaVersion: 1,
         sink: "work",
         docJson: JSON.stringify(work.doc),
         updatedMs: Date.now(),

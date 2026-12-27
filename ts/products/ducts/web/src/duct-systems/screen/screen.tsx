@@ -12,7 +12,10 @@ import { subscribe as knobsChanged } from "@pe/web-kernel/knobs/knobs";
 import { useRevitSubjectProps } from "@pe/web-kernel/revit/element-menu";
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 import {
+  cellPatches,
   subjectCode,
+  type DecisionKey,
+  type DecisionsReading,
   type ListSearch,
   type ReadingState,
   type RouteStatePatch,
@@ -34,7 +37,15 @@ import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { groupLabels } from "@pe/ducts-domain/words";
 import * as Atom from "effect/reactivity/Atom";
 import type { ReactNode } from "react";
-import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { z } from "zod";
 import type { DuctsPaneProps, DuctsRosterData } from "../context.ts";
 import { refusalOf } from "../../context.ts";
@@ -60,7 +71,14 @@ import { DUCTS_MULTI } from "../../selection.ts";
 import type { EditMeta } from "../../calc/input-history.neutral.ts";
 import { EMPTY_SNAPSHOT } from "@pe/ducts-domain/calc/scoped-snapshot";
 import { noRunParts, subjectNamer } from "../../subject-text.tsx";
-import { withStoredRulings } from "@pe/ducts-domain/rulings";
+import {
+  decidedRuling,
+  pendingRulings,
+  rulingDecision,
+  withRecorded,
+  type RulingDraft,
+} from "@pe/ducts-domain/rulings";
+import { Decisions, type RecordInput } from "@pe/web-kernel/decisions";
 import type { systemList } from "@pe/ducts-domain/duct-systems/system-list";
 import type { SystemNote } from "@pe/ducts-domain/duct-systems/system-list-search";
 import { systemReadCoverage } from "@pe/ducts-domain/system-reads";
@@ -71,6 +89,11 @@ import { useGroupEncoding } from "../../encoding/use-encoding.ts";
 import { BarRules, systemNoteCount, systemRowParts } from "./bar.tsx";
 import { FanFacts, fanFacts, type FanFact } from "./fan-sections.tsx";
 import { Inbox, type FanVerbs } from "./inbox.tsx";
+import { ductEnds, endsOf } from "@pe/ducts-domain/ruling-review";
+import type { RulingReview } from "@pe/ducts-contract/duct-systems/ducts-read";
+import { RulingReviewLine } from "./ruling-review.tsx";
+import { RoomAirflow } from "./room-airflow.tsx";
+import { isRoomTerminals } from "@pe/ducts-domain/room-terminals";
 import { useDrawing } from "./words.tsx";
 import { grilleLabels } from "./labels.ts";
 import { DuctsPicture } from "./picture.tsx";
@@ -82,6 +105,7 @@ function useNetworkData(pane: DuctsPaneProps) {
   const { pricing, network: networkRead, target, work: workAccess } = pane;
   const held = "value" in pricing ? pricing.value : undefined;
   const workDoc = held?.design ?? null;
+  const decisions = (held?.decisions ?? null) as DecisionsReading | null;
   const system = namesOf(pane.system);
   const fanScope = system !== "all" && !system.length ? pane.fan : null;
   const hasScope = system !== "all" && (system.length > 0 || fanScope !== null);
@@ -100,7 +124,7 @@ function useNetworkData(pane: DuctsPaneProps) {
     [priced],
   );
   const edit = useMemo(() => stagedValues(workDoc ?? null, workDoc ?? neutralFansWork), [workDoc]);
-  const seen = held ? withStoredRulings(workDoc, held.network.store, held.network) : null;
+  const seen = held ? withRecorded(workDoc, decisions) : null;
   const attentionDoc = doc ?? "ducts:unbound";
   const selection = useMemo(
     () => Atom.make<ReadonlySet<SubjectKey>>(new Set(selectedKeys(pane.selected))),
@@ -201,7 +225,11 @@ function useNetworkData(pane: DuctsPaneProps) {
       networkRead.state === "ready" && doc && version ? { document: doc, version } : null,
     scopeCommand,
     fanRoster: held?.fanRows ?? [],
-    edit: pendingCount(workDoc ?? null, snapshot?.store, snapshot ?? { nodes: [], segments: [] }),
+    decisions,
+    rulingReviews: (held?.rulingReviews ?? []) as RulingReview[],
+    roomTerminals: held?.roomTerminals,
+    draft: workDoc,
+    edit: pendingCount(workDoc),
     search,
     coverage: coverage
       ? {
@@ -471,6 +499,28 @@ export function InboxBody({
     <p className="p-3 text-ink-2">Choose a system to see its rulings.</p>
   );
 }
+export function decisionLabels(snapshot: Pick<DuctSnapshot, "nodes" | "segments">) {
+  const elements = ductElements(snapshot);
+  const nameOf = subjectNamer(snapshot);
+  const resolve = (decision: DecisionKey) => {
+    const ends = endsOf(decision);
+    const names = ends.flatMap((code) => {
+      const id = elements.idOf(code);
+      return Number.isNaN(id) ? [] : [`${nameOf(id)} · #${id}`];
+    });
+    return { ends, names, prefix: `${decision.ruling?.replace(/[-.]/g, " ") ?? "role"} at` };
+  };
+  return {
+    live: (decision: DecisionKey) => {
+      const { ends, names, prefix } = resolve(decision);
+      return names.length === ends.length ? `${prefix} ${names.join(" and ")}` : undefined;
+    },
+    labelOf: (decision: DecisionKey) => {
+      const { names, prefix } = resolve(decision);
+      return `${prefix} ${names.join(" and ") || "an element outside this read"}`;
+    },
+  };
+}
 function ScopedInbox({
   pane,
   data,
@@ -492,24 +542,97 @@ function ScopedInbox({
     data.criteria,
   );
   const inboxWork = useMemo(
-    () => ({ ...work, store: snapshot.store ?? null }),
-    [work.doc, work.revision, work.write, snapshot],
+    () => ({ ...work, doc: data.draft, decisions: data.decisions }),
+    [data.draft, work.revision, work.write, data.decisions],
   );
   const focused = inbox
     ? focusRow(
         issueOf(selected) || selected,
-        new Set(
-          [...inbox.fix, ...inbox.set, ...inbox.check, ...inbox.diagnostics].map((row) => row.key),
-        ),
+        new Set([...inbox.fix, ...inbox.set, ...inbox.diagnostics].map((row) => row.key)),
       )
     : null;
   const handles: FanVerbs = { render: commands };
+  const [role, setRole] = useState<RulingDraft | null>(null);
+  const reading = data.decisions && {
+    ...data.decisions,
+    decisions: data.decisions.decisions.filter(
+      ({ key }) => key.product === "ducts" && !isRoomTerminals(key),
+    ),
+  };
+  const drafts = [...pendingRulings(data.draft, data.decisions), ...(role ? [role] : [])];
+  const onlyRooms =
+    !!data.roomTerminals?.length &&
+    !!reading &&
+    !reading.problem &&
+    !reading.unusable &&
+    !reading.decisions.length &&
+    !drafts.length;
+  const { live: liveLabelOf, labelOf } = decisionLabels(snapshot);
+  const ends = ductEnds(snapshot);
+  const drafted = ({ segment, key, to }: RulingDraft) => {
+    const decision = rulingDecision(segment, key);
+    return {
+      key: decision,
+      label: labelOf(decision),
+      value: to,
+      by: data.draft?.[segment][key]?.edit?.by,
+      ...ends.evidence(decision),
+    };
+  };
+  const record = async (input: RecordInput) => {
+    const error = await pane.record(input);
+    const at = decidedRuling(input.decision.key);
+    if (!error && at?.segment === "roles") setRole(null);
+    if (error || at?.segment !== "assumptions") return error;
+    const cell = data.draft?.assumptions[at.key];
+    const verdict = cell?.edit?.value?.kind === "verdict" ? cell.edit.value.verdict : null;
+    if (!cell?.edit || (verdict !== null && verdict !== "ignore")) return null;
+    const left = await work.write(cellPatches(["assumptions"], at.key, cell, { kind: "clear" }));
+    return left
+      ? "Recorded for the team, but the draft on this computer could not be cleared."
+      : null;
+  };
   return (
     <NetworkFrame data={data}>
+      {reading && !onlyRooms && (
+        <Decisions
+          reading={reading}
+          at={{ target: pane.target }}
+          drafts={drafts.map(drafted)}
+          labelOf={liveLabelOf}
+          review={(standing) => {
+            const review = data.rulingReviews.find(
+              ({ ruling }) => ruling === standing.inEffect?.sha256,
+            );
+            return (
+              review && (
+                <RulingReviewLine
+                  key={review.ruling}
+                  standing={standing}
+                  review={review}
+                  labelOf={labelOf}
+                  refusal={reading.problem?.message ?? null}
+                  record={record}
+                />
+              )
+            );
+          }}
+          record={record}
+        />
+      )}
+      {data.roomTerminals && (
+        <RoomAirflow
+          recorded={data.roomTerminals}
+          offer={pane.rooms}
+          refusal={reading?.problem?.message ?? null}
+          record={pane.record}
+        />
+      )}
       {inbox && (
         <Inbox
           groups={inbox}
           work={inboxWork}
+          onRole={setRole}
           onFocusCell={(cell) => select(cellFocusSubject(snapshot, systems, cell))}
           write={{ control: commands({ kind: "price" }), row: inbox.write }}
           heal={handles}
@@ -574,9 +697,7 @@ function ScopedNetworkPicture({
     () =>
       new Map(
         inbox
-          ? [...inbox.fix, ...inbox.set, ...inbox.check, ...inbox.diagnostics].map(
-              (row) => [row.key, row] as const,
-            )
+          ? [...inbox.fix, ...inbox.set, ...inbox.diagnostics].map((row) => [row.key, row] as const)
           : [],
       ),
     [inbox],
@@ -640,7 +761,7 @@ function ScopedNetworkPicture({
     <NetworkFrame data={data} jump={jump}>
       <DuctsPicture
         pane={pane}
-        snapshot={data.snapshotRead.state === "ready" ? snapshot : null}
+        snapshot={"value" in data.snapshotRead ? snapshot : null}
         priced={priced}
         analysis={analysis}
         source={{

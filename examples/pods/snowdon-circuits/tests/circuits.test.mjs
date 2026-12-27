@@ -94,7 +94,7 @@ test("ambiguous, parallel and unsupported conductor facts require explicit overr
   assert.equal(circuitCalculation(aluminum, { material: "Copper" }, 3).status, "above");
 });
 
-test("versioned replay selects real facts, keeps overrides per circuit and invalidates proposals", () => {
+test("versioned replay selects real facts and ignores another version's events", () => {
   const rows = adaptCircuits(catalog, values);
   const events = [
     {
@@ -108,21 +108,12 @@ test("versioned replay selects real facts, keeps overrides per circuit and inval
       },
     },
     { v: SCHEMA_VERSION, type: "select", id: 91 },
-    { v: 99, type: "set", key: "amps", value: "999" },
-    { v: SCHEMA_VERSION, type: "override", id: 92, key: "size", value: "10" },
+    { v: 99, type: "select", id: 92 },
   ];
   const state = events.reduce(circuitReduce, initialCircuitState);
   assert.equal(state.selectedId, 91);
-  assert.equal(state.overrides[92].size, "10");
-  assert.equal(state.overrides[91], undefined);
   assert.equal(state.reading.document.key, "fixture:model");
-  assert.equal(
-    circuitReduce(
-      { ...state, proposal: {} },
-      { v: 1, type: "override", id: 91, key: "size", value: "8" },
-    ).proposal,
-    null,
-  );
+  assert.equal(circuitReduce({ ...state, proposal: {} }, { v: 1, type: "select", id: 92 }).proposal, null);
 });
 
 test("wire proposals carry exact reviewed evidence and never invent a writable parameter", () => {
@@ -138,13 +129,12 @@ test("wire proposals carry exact reviewed evidence and never invent a writable p
   assert.deepEqual(proposal.input.edits[0].expected, evidence);
 });
 
-test("overrides and selection cannot cross into another document with reused element ids", () => {
+test("selection cannot cross into another document with reused element ids", () => {
   const rows = adaptCircuits(catalog, values);
   const state = {
     ...initialCircuitState,
     reading: { document: { key: "fixture:one" }, rows },
     selectedId: 91,
-    overrides: { 91: { size: "10" } },
   };
   const next = circuitReduce(state, {
     v: SCHEMA_VERSION,
@@ -152,5 +142,4 @@ test("overrides and selection cannot cross into another document with reused ele
     reading: { document: { key: "fixture:two" }, rows },
   });
   assert.equal(next.selectedId, null);
-  assert.deepEqual(next.overrides, {});
 });

@@ -12,7 +12,7 @@ import {
 import type { podsValue } from "@pe/host-contracts/agent/reads/pods";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { Button, Chip, Input, OutcomeLine } from "@pe/ui/write";
-import { workCellAt, type WorkDoor } from "#/work/cell-handle";
+import { workCell, type WorkDoor } from "#/work/cell-handle";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { useCommand } from "#/work/use-command";
 import {
@@ -72,10 +72,15 @@ export function PodActionsPanel({
     if (!Number.isInteger(parsedId))
       return setActionError("Enter a Revit schedule element ID before capturing.");
     try {
-      const edit = workCellAt(work, ["writeIntent", "schedule.capture"]).editOf({
-        value: { pod, scheduleId: parsedId },
-      });
-      const staged = await work.apply(edit.patches, { label: edit.label });
+      const staged = await work.edit(
+        [
+          {
+            target: workCell(key.route, ["writeIntent", "schedule.capture"]),
+            value: { pod, scheduleId: parsedId },
+          },
+        ],
+        "Edit schedule.capture",
+      );
       if (!staged.ok) return setActionError(staged.error);
       const outcome = await captureCmd.run(handle("schedule.capture"), target, {
         work: { key, revision: staged.revision },

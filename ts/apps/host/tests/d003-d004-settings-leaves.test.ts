@@ -1,3 +1,5 @@
+import revitAnswers from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
+import { wrote } from "./write-record.ts";
 import {
   actionReceiptSchema,
   bindFile,
@@ -601,37 +603,48 @@ test("RHVAC local writes reach one journal-owned contribution and act on real te
     clientName: "",
     stamp: "0123456789abcdef",
   };
-  const currentRoom = {
-    identifier: 101,
-    number: 1,
-    name: "Office",
-    systemNumber: 1,
-    zoneNumber: 1,
-    areaSquareFeet: 100,
-    ceilingHeightFeet: 8,
-    people: 2,
-    lightingWatts: 0,
-    equipmentSensibleBtuh: 0,
-    equipmentLatentBtuh: 0,
-    ventilationCfm: 0,
-    floors: [],
-    roofs: [],
-    walls: [],
-    glass: [],
-    doors: [],
+  const tables = {
+    Room: {
+      rows: [
+        {
+          Identifier: 101,
+          Number: 1,
+          Description: "Office",
+          SystemNumber: 1,
+          ZoneNumber: 1,
+          Length: 100,
+          Width: 1,
+          Height: 8,
+          PeopleNumber: 2,
+          LightingWatts: 0,
+          EquipmentSensible: 0,
+          EquipmentLatent: 0,
+          VentilationCFM: 0,
+          FloorLength: null,
+          RoofLength: null,
+          WallLength: null,
+          GlassWidth: null,
+          DoorWidth: null,
+        },
+      ],
+    },
+    System: { rows: [{ Number: 1, Description: "System 1" }] },
   };
+  const inspected: string[] = [];
+  const versionOf = (input: unknown) =>
+    sha256Hex(
+      readFileSync(Schema.decodeUnknownSync(localOperations["rhvac.open"].request)(input).path),
+    );
   const rhvacRunner = Layer.succeed(RhvacRunner, {
     run: ({ op, input, expectedVersion }) =>
       Effect.try({
         try: () => {
-          if (op === "open")
-            return {
-              sourceFile: file,
-              fileIdentity,
-              building: {},
-              systems: [{ number: 1, name: "System 1" }],
-              rooms: [currentRoom],
-            };
+          if (op === "hash") return versionOf(input);
+          if (op === "inspect") {
+            const sha256 = versionOf(input);
+            inspected.push(sha256);
+            return { schemaVersion: 1, source: { sha256 }, tables };
+          }
           if (op === "sync") {
             const request = Schema.decodeUnknownSync(localOperations["rhvac.sync"].request)(input);
             const prior = readFileSync(request.targetPath);
@@ -831,6 +844,7 @@ test("RHVAC local writes reach one journal-owned contribution and act on real te
       Context.get(host.serviceContext, WorkRead).get(work).pipe(Effect.provide(FeedDepsNoopLayer)),
     );
     expect(takeoffsWork.schema.parse(live.doc).edits[addr]?.edit).toBeUndefined();
+    expect(inspected).toHaveLength(1);
     const appliedFile = readFileSync(file);
     expect(JSON.parse(appliedFile.toString())).toMatchObject([{ identifier: 101, people: 6 }]);
 
@@ -1205,22 +1219,8 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
     );
     expect(familiesRouteState.schema.parse(afterPartial.doc).patch).toEqual(patch);
     const namedPlanId = randomUUID();
-    const reviewed = await settle(
-      writes.put(
-        work,
-        {
-          doc: familiesRouteState.schema.parse({
-            ...familiesRouteState.schema.parse(afterPartial.doc),
-            writeIntent: {
-              "families.apply": { edit: { by: "human", value: { plan: namedPlanId } } },
-            },
-          }),
-          expectedRevision: afterPartial.revision,
-        },
-        by,
-      ),
-    );
-    const namedInput = await readScope(reviewed.revision);
+    const namedInput = await readScope(afterPartial.revision);
+    const namedRequest = { ...namedInput, plan: namedPlanId };
     expect(
       await peaClient.execute("families.plan", namedInput, exactTarget, namedPlanId),
     ).toMatchObject({
@@ -1229,14 +1229,14 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
       result: { sealedPlan: { kind: "batch" } },
     });
     convergedPatch = true;
-    const shared = await peaClient.execute("families.apply.preview", namedInput);
+    const shared = await peaClient.execute("families.apply.preview", namedRequest);
     expect(shared).toMatchObject({
       state: "succeeded",
       caller: planner,
       result: { seal: { caller: planner } },
     });
     const author = { kind: "human", via: "cli" };
-    expect(await client.execute("families.apply", namedInput)).toMatchObject({
+    expect(await client.execute("families.apply", namedRequest)).toMatchObject({
       state: "succeeded",
       caller: author,
       result: { seal: { caller: author } },
@@ -1387,7 +1387,7 @@ for (const mode of ["lagging", "delivered", "foreign", "foreign-delivered"] as c
           if (mode.endsWith("delivered")) await deliver();
           return reply({
             verdict: "ok",
-            touched: { kind: "wrote", transactions: ["apply"], added: 0, modified: 1, deleted: 0 },
+            touched: wrote(["apply"], { modified: [1] }),
             evidence,
             result: {
               diagnostics: [],
@@ -2339,7 +2339,10 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
               requestId,
               verdict: "ok",
               ranOn: target,
-              result: { path: `Projects/Epoch${target?.fence.keyEpoch}` },
+              result: {
+                ...revitAnswers.bound,
+                path: `Projects/Epoch${target?.fence.keyEpoch}`,
+              },
             }),
           ),
         };
@@ -2447,4 +2450,125 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       await host.close();
     }
   });
+});
+
+async function bootHostWithBusyFirstProbe(firstAnswer: Promise<void>) {
+  const change = Deferred.makeUnsafe<void>();
+  const frame = (changeRevision: number) =>
+    JSON.stringify({
+      event: changeRevision === 1 ? "snapshot" : "DocumentChanged",
+      incarnationId: DOC_FENCE.incarnationId,
+      seq: changeRevision,
+      documents: [
+        {
+          key: DOC_KEY,
+          source: DOC_KEY,
+          openId: DOC_FENCE.openId,
+          fence: DOC_FENCE,
+          title: "Hospital.rvt",
+          path: "/models/Hospital.rvt",
+          isActive: true,
+          isFamilyDocument: false,
+          changeRevision,
+        },
+      ],
+    });
+  let probes = 0;
+  const host = await bootLiveHost({
+    revit: true,
+    inventory: Stream.make(frame(1)).pipe(
+      Stream.concat(Stream.fromEffect(Deferred.await(change).pipe(Effect.as(frame(2))))),
+      Stream.concat(Stream.never),
+    ),
+    exchangeHandler: async (_session, req) => {
+      const { key, requestId, target } = JSON.parse(req.body!);
+      const failed = key === "project.home.get" && ++probes === 1;
+      if (failed) await firstAnswer;
+      return {
+        status: failed ? 409 : 200,
+        body: new TextEncoder().encode(
+          JSON.stringify(
+            failed
+              ? { key, requestId, verdict: "failed", code: "Unavailable", detail: "busy" }
+              : {
+                  key,
+                  requestId,
+                  verdict: "ok",
+                  ranOn: target,
+                  result: {
+                    ...revitAnswers.bound,
+                    path: "Projects/Hospital",
+                  },
+                },
+          ),
+        ),
+      };
+    },
+  });
+  const fleet = Context.get(host.serviceContext, RevitFleet);
+  return {
+    host,
+    fleet,
+    probes: () => probes,
+    changeModel: () => Deferred.doneUnsafe(change, Effect.void),
+    home: async () => (await settle(fleet.roster)).documents[0]?.projectHome,
+  };
+}
+
+test("A model whose project folder could not be read when it opened is asked again at its next change", async () => {
+  const { host, probes, changeModel, home } = await bootHostWithBusyFirstProbe(Promise.resolve());
+  try {
+    await expect.poll(probes).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(probes()).toBe(1);
+    changeModel();
+    await expect.poll(home).toBe("Projects/Hospital");
+  } finally {
+    await host.close();
+  }
+});
+
+test("A model that changes while its project folder read is still failing is asked again without another change", async () => {
+  const answer = Promise.withResolvers<void>();
+  const { host, fleet, probes, changeModel, home } = await bootHostWithBusyFirstProbe(
+    answer.promise,
+  );
+  try {
+    await expect.poll(probes).toBe(1);
+    await settle(
+      fleet.events.pipe(
+        Stream.tap(() => Effect.sync(changeModel)),
+        Stream.takeUntil((event) => event.type === "document-changed"),
+        Stream.runDrain,
+      ),
+    );
+    expect(probes()).toBe(1);
+    answer.resolve();
+    await expect.poll(home).toBe("Projects/Hospital");
+    expect(probes()).toBe(2);
+  } finally {
+    answer.resolve();
+    await host.close();
+  }
+});
+
+test("A project folder opens through /actions with no Revit running and shows its decision sets", async () => {
+  const host = await bootLiveHost({ seedProjectHome: true });
+  const token = mintContext({ kind: "human", via: "cli" });
+  try {
+    const set = "c".repeat(32);
+    mkdirSync(join(host.projectPeRoot!, ".pe", "decisions", set), { recursive: true });
+    const receipt = await commandClient(host, token).execute(
+      "decisions.folders",
+      { open: resolve(host.projectPeRoot!, "..") },
+      { kind: "host" },
+    );
+    expect(receipt).toMatchObject({
+      state: "succeeded",
+      result: [{ folder: "Projects/Hospital", sets: [set] }],
+    });
+  } finally {
+    retireContext(token);
+    await host.close();
+  }
 });

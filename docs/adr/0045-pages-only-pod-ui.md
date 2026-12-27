@@ -1,6 +1,6 @@
 # Pages are the only Pod UI
 
-Amended by [ADR 0078](0078-pod-typescript-jobs-and-observed-activity.md): a Pod may also carry TypeScript jobs.
+Amended by [ADR 0081](0081-pod-typescript-jobs-and-observed-activity.md): a Pod may also carry TypeScript jobs.
 
 ## Context
 

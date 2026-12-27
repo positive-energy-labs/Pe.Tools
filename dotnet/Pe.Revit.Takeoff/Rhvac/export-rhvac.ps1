@@ -3,7 +3,7 @@
 # See README.md in this folder for the format spec.
 #
 # ASCII ONLY: the 32-bit lane runs PowerShell 5.1, which parses these scripts under the ANSI
-# codepage — any non-ASCII character breaks parsing. Keep every script in this folder ASCII-only.
+# codepage -- any non-ASCII character breaks parsing. Keep every script in this folder ASCII-only.
 #
 # MUST run 32-bit (r10 files are Access 97 Jet; only the WOW64 Jet driver opens them):
 #   C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe -File export-rhvac.ps1 `
@@ -27,15 +27,17 @@
 # seed room. The seed room goes LAST because the insert lane clones assembly code fields out of the
 # rows already in the file, and in the firm template the seed room is the only such row.
 #
-# Updates rewrite only the modeled columns (Number/Description/scalars + the five category blob
-# groups); every other column in the row stays untouched -- the file remains truth for everything
-# the editor does not model. Deletes refuse if duct-design rows reference the room (see README).
+# Updates patch only the cells whose modeled value changed; the file remains truth for everything the
+# editor does not model (overhangs, shading, temperature differences...). An update that would have to
+# change such a value prints one "REFUSED: ..." line and exits 2. Deletes refuse if duct-design rows
+# reference the room (see README).
 # Every lane copies the input file and writes the copy; the original is never written in place.
 #
 # Assembly resolution, in order: (1) a row already in the target file using that assembly Name --
 # its Manual-J code fields are cloned; (2) assembly-presets.json next to this script (a SHIM
 # catalog, see its header); (3) neither -- the room's whole category is written as one explicit zero
-# row and the room+category is reported as a fallback. The lane never invents code fields.
+# row and the room+category is reported as a fallback (an update refuses instead). The lane never
+# invents code fields.
 [CmdletBinding(DefaultParameterSetName = 'Insert')]
 param(
     [Parameter(Mandatory, ParameterSetName = 'Insert')][string]$RoomsJson,
@@ -59,7 +61,7 @@ $isSync = $lane -eq 'Sync'
 # --- VB6 variant array blob codec (spec in README.md) ---
 
 function Read-Serialized([object]$raw) {
-    if ($null -eq $raw -or $raw -is [DBNull]) { return $null }
+    if ($null -eq $raw -or $raw -is [DBNull] -or $raw.Length -eq 0) { return $null }
     $bytes = [byte[]]$raw
     if ($bytes.Length -ge 16 -and [BitConverter]::ToUInt16($bytes, 6) -eq 1) {
         $variantType = [BitConverter]::ToUInt16($bytes, 4)
@@ -165,6 +167,9 @@ $placeholderZeroColumns = @{
 }
 # JSON catalog category key per blob category prefix.
 $catalogCategoryKeys = @{ Floor = 'floors'; Roof = 'roofs'; Wall = 'walls'; Glass = 'glass'; Door = 'doors' }
+$categories = 'Floor', 'Roof', 'Wall', 'Glass', 'Door'   # walls before the openings that reference them
+# Material columns that follow the assembly; every other one describes the exposure it sits on.
+$assemblyCodePattern = '(Description|ConstructionMaterial|Category|CLTDIndex|GroupCode|GlazingArrangement)$'
 
 if ($isEdit) {
     $edits = Get-Content -LiteralPath $EditsJson -Raw | ConvertFrom-Json
@@ -241,7 +246,7 @@ try {
     while ($reader.Read()) {
         [void]$existingNumbers.Add($reader.GetInt32(1))
         $numberByIdentifier[$reader.GetInt32(0)] = $reader.GetInt32(1)
-        foreach ($category in 'Floor', 'Roof', 'Wall', 'Glass', 'Door') {
+        foreach ($category in $categories) {
             if (!$seedIndex.ContainsKey($category)) { $seedIndex[$category] = @{} }
             $decoded = Read-Serialized $reader.GetValue($reader.GetOrdinal("${category}Description"))
             if ($null -eq $decoded) { continue }
@@ -257,19 +262,32 @@ try {
     $reader.Dispose()
     $command.Dispose()
 
+    function Read-RoomRow([int]$identifier) {
+        $rowCommand = $connection.CreateCommand()
+        $rowCommand.CommandText = "SELECT * FROM [Room] WHERE Identifier = $identifier"
+        $rowAdapter = [System.Data.Odbc.OdbcDataAdapter]::new($rowCommand)
+        $rowTable = [System.Data.DataTable]::new()
+        [void]$rowAdapter.Fill($rowTable)
+        $rowAdapter.Dispose()
+        $rowCommand.Dispose()
+        return $rowTable.Rows[0]
+    }
+
     function Get-SeedRow([int]$identifier) {
         $cacheKey = "$identifier"
-        if (!$seedRowCache.ContainsKey($cacheKey)) {
-            $rowCommand = $connection.CreateCommand()
-            $rowCommand.CommandText = "SELECT * FROM [Room] WHERE Identifier = $identifier"
-            $rowAdapter = [System.Data.Odbc.OdbcDataAdapter]::new($rowCommand)
-            $rowTable = [System.Data.DataTable]::new()
-            [void]$rowAdapter.Fill($rowTable)
-            $seedRowCache[$cacheKey] = $rowTable.Rows[0]
-            $rowAdapter.Dispose()
-            $rowCommand.Dispose()
-        }
+        if (!$seedRowCache.ContainsKey($cacheKey)) { $seedRowCache[$cacheKey] = Read-RoomRow $identifier }
         return $seedRowCache[$cacheKey]
+    }
+
+    function Get-RowCells([string]$category, [System.Data.DataRow]$row, [int]$rowIndex) {
+        $cells = @{}
+        foreach ($column in $materialColumns[$category]) {
+            $decoded = Read-Serialized $row[$column]
+            if ($null -eq $decoded -or $decoded.Values.Count -eq 0) { throw "Room $($row['Identifier']) has no value for $column" }
+            # Real files trim parallel arrays; a single value applies to all rows (README quirks).
+            $cells[$column] = @{ VariantType = $decoded.VariantType; Value = $decoded.Values[[Math]::Min($rowIndex, $decoded.Values.Count - 1)] }
+        }
+        return $cells
     }
 
     function Get-AssemblyCells([string]$category, [string]$assemblyName) {
@@ -280,17 +298,7 @@ try {
         $cells = $null
         if ($seedIndex[$category].ContainsKey($assemblyName)) {
             $seed = $seedIndex[$category][$assemblyName]
-            $row = Get-SeedRow $seed.Identifier
-            $cells = @{}
-            foreach ($column in $materialColumns[$category]) {
-                $decoded = Read-Serialized $row[$column]
-                if ($null -eq $decoded -or $decoded.Values.Count -eq 0) {
-                    throw "Seed room $($seed.Identifier) has no value for $column"
-                }
-                # Real files trim parallel arrays; a single value applies to all rows (README quirks).
-                $valueIndex = [Math]::Min($seed.RowIndex, $decoded.Values.Count - 1)
-                $cells[$column] = @{ VariantType = $decoded.VariantType; Value = $decoded.Values[$valueIndex] }
-            }
+            $cells = Get-RowCells $category (Get-SeedRow $seed.Identifier) $seed.RowIndex
         } elseif ($presets.ContainsKey($category) -and $presets[$category].ContainsKey($assemblyName)) {
             $cells = $presets[$category][$assemblyName]
         }
@@ -298,14 +306,15 @@ try {
         return $cells
     }
 
-    function Build-CategoryBlobs([string]$category, [object[]]$assemblyNames, [hashtable]$overrides) {
-        # One blob per column: material columns replicated from each row's resolved assembly,
-        # overrides as given. Returns $null when any assembly is unresolvable.
+    function Build-CategoryBlobs([string]$category, [object[]]$rows) {
+        # One blob per column: material columns replicated from each row's resolved assembly, geometry
+        # as given. Returns Missing when any assembly is unresolvable.
         $resolved = @()
         $missing = @()
-        foreach ($name in $assemblyNames) {
-            $cells = Get-AssemblyCells $category ([string]$name)
-            if ($null -eq $cells) { $missing += [string]$name } else { $resolved += ,$cells }
+        foreach ($row in $rows) {
+            $name = $row["${category}Description"]
+            $cells = Get-AssemblyCells $category $name
+            if ($null -eq $cells) { $missing += $name } else { $resolved += ,$cells }
         }
         if ($missing.Count -gt 0) { return @{ Missing = @($missing | Sort-Object -Unique) } }
         $blobs = @{}
@@ -313,9 +322,9 @@ try {
             $perRow = @(foreach ($cells in $resolved) { $cells[$column].Value })
             $blobs[$column] = Write-Serialized $resolved[0][$column].VariantType $perRow
         }
-        foreach ($column in $overrides.Keys) {
-            $spec = $overrides[$column]   # @{ Type = uint16; Values = object[] }
-            $blobs[$column] = Write-Serialized $spec.Type $spec.Values
+        foreach ($column in $geometryColumns[$category]) {
+            $perRow = @(foreach ($row in $rows) { $row[$column] })
+            $blobs[$column] = Write-Serialized $(if ($perRow[0] -is [int]) { 0x2003 } else { 0x2004 }) $perRow
         }
         return @{ Blobs = $blobs }
     }
@@ -352,107 +361,177 @@ try {
         return $blobs
     }
 
-    $single = [uint16]0x2004
-    $integer = [uint16]0x2003
+    function Get-RoomRows([object]$room) {
+        # The five categories of one RhvacRoom-shaped object: a hashtable per row, keyed by column.
+        $rows = @{ Floor = @(); Roof = @(); Wall = @(); Glass = @(); Door = @() }
+        foreach ($floor in @($room.Floors)) {
+            $rows.Floor += @{
+                FloorDescription = [string]$floor.Assembly.Name; FloorUValue = [single]$floor.Assembly.UValue
+                FloorLength = [single]$floor.AreaSquareFeet; FloorWidth = [single]1; FloorPerimeter = [single]$floor.ExposedPerimeterFeet
+            }
+        }
+        foreach ($roof in @($room.Roofs)) {
+            $rows.Roof += @{
+                RoofDescription = [string]$roof.Assembly.Name; RoofUValue = [single]$roof.Assembly.UValue
+                RoofLength = [single]$roof.AreaSquareFeet; RoofWidth = [single]$roof.AreaMultiplier
+            }
+        }
+        foreach ($wall in @($room.Walls)) {
+            $rows.Wall += @{
+                WallDescription = [string]$wall.Assembly.Name; WallUValue = [single]$wall.Assembly.UValue
+                WallLength = [single]$wall.LengthFeet; WallHeight = [single]$wall.HeightFeet; WallDirection = [int]$wall.Direction
+            }
+            foreach ($window in @($wall.Windows)) {
+                $rows.Glass += @{
+                    GlassDescription = [string]$window.Assembly.Name; GlassUValue = [single]$window.Assembly.UValue
+                    GlassSHGC = [single]$window.SolarHeatGainCoefficient; GlassWidth = [single]$window.WidthFeet
+                    GlassHeight = [single]$window.HeightFeet; GlassReference = [int]$rows.Wall.Count; GlassOccurrences = [int]$window.Occurrences
+                }
+            }
+            foreach ($door in @($wall.Doors)) {
+                $rows.Door += @{
+                    DoorDescription = [string]$door.Assembly.Name; DoorUValue = [single]$door.Assembly.UValue
+                    DoorWidth = [single]$door.WidthFeet; DoorHeight = [single]$door.HeightFeet; DoorReference = [int]$rows.Wall.Count
+                }
+            }
+        }
+        return $rows
+    }
 
     function Build-RoomBlobs([object]$room) {
-        # The five category blob groups for one RhvacRoom-shaped object; shared by every lane.
         # A category whose assemblies cannot be resolved lands as one explicit zero row and is
         # reported in Fallbacks -- never guessed.
+        $rows = Get-RoomRows $room
         $blobs = @{}
         $fallbacks = @()
-
-        function Add-Category([string]$category, [object[]]$assemblyNames, [hashtable]$overrides) {
-            $built = Build-CategoryBlobs $category $assemblyNames $overrides
+        foreach ($category in $categories) {
+            $built = if ($rows[$category].Count) { Build-CategoryBlobs $category $rows[$category] } else { @{} }
             if ($built.ContainsKey('Missing')) {
-                $script:categoryFallback = $built.Missing
-                return Build-PlaceholderBlobs $category
+                $fallbacks += ,@{ category = $catalogCategoryKeys[$category]; assemblies = $built.Missing }
+                $rows[$category] = @()
+                # Without walls the ordinals glass/doors reference no longer exist.
+                if ($category -eq 'Wall') { $rows.Glass = @(); $rows.Door = @() }
             }
-            $script:categoryFallback = $null
-            return $built.Blobs
+            $blobs += $(if ($built.ContainsKey('Blobs')) { $built.Blobs } else { Build-PlaceholderBlobs $category })
         }
+        return @{ Blobs = $blobs; Rows = $rows; Fallbacks = @($fallbacks) }
+    }
 
-        $floors = @($room.Floors)
-        if ($floors.Count -eq 0) { $blobs += Build-PlaceholderBlobs 'Floor' }
-        else {
-            $blobs += Add-Category 'Floor' @($floors | ForEach-Object { $_.Assembly.Name }) @{
-                FloorUValue = @{ Type = $single; Values = @($floors | ForEach-Object { [single]$_.Assembly.UValue }) }
-                FloorLength = @{ Type = $single; Values = @($floors | ForEach-Object { [single]$_.AreaSquareFeet }) }
-                FloorWidth = @{ Type = $single; Values = @($floors | ForEach-Object { [single]1 }) }
-                FloorPerimeter = @{ Type = $single; Values = @($floors | ForEach-Object { [single]$_.ExposedPerimeterFeet }) }
+    # --- Updates: patch what changed, refuse what would disturb a value nobody asked to change ---
+
+    function Test-SameNumber([double]$left, [double]$right) { [Math]::Abs($left - $right) -le 1e-6 * [Math]::Abs($right) }
+
+    function Get-FileRows([System.Data.DataRow]$row) {
+        # Get-RoomRows as the file holds it, without zero-size padding rows. Index is the array
+        # position, Ordinal the wall's place among real walls (0 = no such wall).
+        $rows = @{}
+        foreach ($category in $categories) {
+            $cells = @{}
+            foreach ($column in @("${category}Description") + $geometryColumns[$category]) {
+                $decoded = Read-Serialized $row[$column]
+                $cells[$column] = @(if ($decoded) { $decoded.Values })
             }
-            if ($script:categoryFallback) { $fallbacks += ,@{ category = 'floors'; assemblies = $script:categoryFallback } }
-        }
-
-        $roofs = @($room.Roofs)
-        if ($roofs.Count -eq 0) { $blobs += Build-PlaceholderBlobs 'Roof' }
-        else {
-            $blobs += Add-Category 'Roof' @($roofs | ForEach-Object { $_.Assembly.Name }) @{
-                RoofUValue = @{ Type = $single; Values = @($roofs | ForEach-Object { [single]$_.Assembly.UValue }) }
-                RoofLength = @{ Type = $single; Values = @($roofs | ForEach-Object { [single]$_.AreaSquareFeet }) }
-                RoofWidth = @{ Type = $single; Values = @($roofs | ForEach-Object { [single]$_.AreaMultiplier }) }
-            }
-            if ($script:categoryFallback) { $fallbacks += ,@{ category = 'roofs'; assemblies = $script:categoryFallback } }
-        }
-
-        $walls = @($room.Walls)
-        $glassRows = @()
-        $doorRows = @()
-        for ($wallOrdinal = 1; $wallOrdinal -le $walls.Count; $wallOrdinal++) {
-            $wall = $walls[$wallOrdinal - 1]
-            foreach ($window in @($wall.Windows)) { $glassRows += ,@($window, $wallOrdinal) }
-            foreach ($door in @($wall.Doors)) { $doorRows += ,@($door, $wallOrdinal) }
-        }
-
-        if ($walls.Count -eq 0) { $blobs += Build-PlaceholderBlobs 'Wall' }
-        else {
-            $blobs += Add-Category 'Wall' @($walls | ForEach-Object { $_.Assembly.Name }) @{
-                WallUValue = @{ Type = $single; Values = @($walls | ForEach-Object { [single]$_.Assembly.UValue }) }
-                WallLength = @{ Type = $single; Values = @($walls | ForEach-Object { [single]$_.LengthFeet }) }
-                WallHeight = @{ Type = $single; Values = @($walls | ForEach-Object { [single]$_.HeightFeet }) }
-                WallDirection = @{ Type = $integer; Values = @($walls | ForEach-Object { [int]$_.Direction }) }
-            }
-            if ($script:categoryFallback) {
-                $fallbacks += ,@{ category = 'walls'; assemblies = $script:categoryFallback }
-                # Walls fell back to a zero row, so the ordinals glass/doors reference no longer
-                # exist. Their categories go to zero rows too rather than dangle.
-                $walls = @()
-                $glassRows = @()
-                $doorRows = @()
+            $size = if ($category -in 'Glass', 'Door') { "${category}Width" } else { "${category}Length" }
+            $rows[$category] = @(for ($index = 0; $index -lt $cells[$size].Count; $index++) {
+                $held = @{ Index = $index }
+                foreach ($column in $cells.Keys) {
+                    $held[$column] = if ($index -lt $cells[$column].Count) { $cells[$column][$index] }
+                        elseif ($column -like '*Description') { '' }
+                        elseif ($column -in 'FloorWidth', 'RoofWidth', 'GlassOccurrences') { 1 } else { 0 }
+                }
+                if ($category -eq 'Floor') {
+                    $held.DrawnWidth = $held.FloorWidth
+                    $held.FloorLength = [double]$held.FloorLength * $held.FloorWidth
+                    $held.FloorWidth = 1
+                }
+                if ($held[$size] -ne 0 -or $held.FloorPerimeter) { $held }
+            })
+            if ($category -in 'Glass', 'Door') {
+                $wallNumbers = @($rows.Wall | ForEach-Object { $_.Index + 1 })
+                foreach ($held in $rows[$category]) { $held.Ordinal = [array]::IndexOf($wallNumbers, [int]$held["${category}Reference"]) + 1 }
+                $rows[$category] = @($rows[$category] | Sort-Object { $_.Ordinal }, { $_.Index })
             }
         }
+        return $rows
+    }
 
-        if ($glassRows.Count -eq 0) { $blobs += Build-PlaceholderBlobs 'Glass' }
-        else {
-            $blobs += Add-Category 'Glass' @($glassRows | ForEach-Object { $_[0].Assembly.Name }) @{
-                GlassUValue = @{ Type = $single; Values = @($glassRows | ForEach-Object { [single]$_[0].Assembly.UValue }) }
-                GlassSHGC = @{ Type = $single; Values = @($glassRows | ForEach-Object { [single]$_[0].SolarHeatGainCoefficient }) }
-                GlassWidth = @{ Type = $single; Values = @($glassRows | ForEach-Object { [single]$_[0].WidthFeet }) }
-                GlassHeight = @{ Type = $single; Values = @($glassRows | ForEach-Object { [single]$_[0].HeightFeet }) }
-                GlassReference = @{ Type = $integer; Values = @($glassRows | ForEach-Object { [int]$_[1] }) }
-                GlassOccurrences = @{ Type = $integer; Values = @($glassRows | ForEach-Object { [int]$_[0].Occurrences }) }
-            }
-            if ($script:categoryFallback) {
-                $fallbacks += ,@{ category = 'glass'; assemblies = $script:categoryFallback }
-                $glassRows = @()
-            }
+    function Compare-Cells([string]$category, [hashtable]$left, [hashtable]$right, [bool]$sameAssembly) {
+        foreach ($column in $materialColumns[$category]) {
+            if (!$sameAssembly -and $column -match $assemblyCodePattern) { continue }
+            $a = $left[$column].Value
+            $b = $right[$column].Value
+            if ($(if ($a -is [string]) { $a -cne $b } else { [single]$a -ne [single]$b })) { $column }
         }
+    }
 
-        if ($doorRows.Count -eq 0) { $blobs += Build-PlaceholderBlobs 'Door' }
-        else {
-            $blobs += Add-Category 'Door' @($doorRows | ForEach-Object { $_[0].Assembly.Name }) @{
-                DoorUValue = @{ Type = $single; Values = @($doorRows | ForEach-Object { [single]$_[0].Assembly.UValue }) }
-                DoorWidth = @{ Type = $single; Values = @($doorRows | ForEach-Object { [single]$_[0].WidthFeet }) }
-                DoorHeight = @{ Type = $single; Values = @($doorRows | ForEach-Object { [single]$_[0].HeightFeet }) }
-                DoorReference = @{ Type = $integer; Values = @($doorRows | ForEach-Object { [int]$_[1] }) }
+    function Deny-Update([object]$room, [string]$category, [object[]]$columns, [string]$reason) {
+        [Console]::Out.WriteLine("REFUSED: room $($room.Number) '$($room.Name)' $category [$(($columns | Sort-Object -Unique) -join ', ')]: $reason The file was not changed; make this edit in RHVAC.")
+        exit 2
+    }
+
+    function Build-UpdateBlobs([object]$room, [System.Data.DataRow]$before) {
+        $rows = Get-RoomRows $room
+        $file = Get-FileRows $before
+        $blobs = @{}
+        $positions = @{}
+        $wallsMoved = $false
+        foreach ($category in $categories) {
+            $nameColumn = "${category}Description"
+            $referenceColumn = "${category}Reference"
+            $isOpening = $category -in 'Glass', 'Door'
+            $new = $rows[$category]
+            $old = $file[$category]
+            if (@($old | Where-Object { $_.Ordinal -eq 0 }).Count) { Deny-Update $room $category $referenceColumn 'an existing row points at a wall that has no length.' }
+            foreach ($row in $new) {
+                if ($isOpening) { $row[$referenceColumn] = [int]$positions.Wall[$row[$referenceColumn] - 1] + 1 }
+                $size = if ($isOpening) { "${category}Width" } else { "${category}Length" }
+                if (!$row[$size] -and !$row.FloorPerimeter) { Deny-Update $room $category $size 'a row has no size; leave it out to remove it.' }
             }
-            if ($script:categoryFallback) {
-                $fallbacks += ,@{ category = 'doors'; assemblies = $script:categoryFallback }
-                $doorRows = @()
+            $sameShape = (@($new | ForEach-Object { $_[$nameColumn] }) -join "`n") -ceq (@($old | ForEach-Object { $_[$nameColumn] }) -join "`n") -and $new.Count -eq $old.Count
+            $disturbed = @()
+            if ($sameShape) {
+                $positions[$category] = @($old | ForEach-Object { $_.Index })
+                $changes = @(for ($i = 0; $i -lt $new.Count; $i++) {
+                    foreach ($column in $geometryColumns[$category]) {
+                        $basis = if ($column -eq 'FloorWidth' -and $old[$i].DrawnWidth -ne 1) { 'FloorLength' } else { $column }
+                        if (!(Test-SameNumber $new[$i][$basis] $old[$i][$basis])) { @{ Row = $i; Column = $column } }
+                    }
+                })
+                if ($category -eq 'Wall') { $wallsMoved = @($changes | ForEach-Object { $_.Row } | Sort-Object -Unique).Count -gt 1 }
+                if (!$changes.Count -and !($isOpening -and $wallsMoved)) { continue }
+                # Rows of one assembly are told apart by position alone, so their other values must agree.
+                for ($i = 1; $i -lt $old.Count; $i++) {
+                    $twin = 0
+                    while ($old[$twin][$nameColumn] -cne $old[$i][$nameColumn]) { $twin++ }
+                    $disturbed += Compare-Cells $category (Get-RowCells $category $before $old[$twin].Index) (Get-RowCells $category $before $old[$i].Index) $true
+                }
+                if ($disturbed.Count) { Deny-Update $room $category $disturbed 'rows of the same assembly hold different values here, so the edit cannot tell which row keeps which.' }
+                foreach ($group in @($changes | Group-Object { $_.Column })) {
+                    $decoded = Read-Serialized $before[$group.Name]
+                    $values = @(if ($decoded) { $decoded.Values })
+                    if ($values.Count -le ($positions[$category] | Measure-Object -Maximum).Maximum) { Deny-Update $room $category $group.Name 'the file stores fewer values than rows.' }
+                    foreach ($change in $group.Group) { $values[$positions[$category][$change.Row]] = $new[$change.Row][$change.Column] }
+                    $blobs[$group.Name] = Write-Serialized $decoded.VariantType $values
+                }
+                continue
             }
+            if ($category -eq 'Wall') { $wallsMoved = $true }
+            $positions[$category] = @(for ($i = 0; $i -lt $new.Count; $i++) { $i })
+            $built = if ($new.Count) { Build-CategoryBlobs $category $new } else { @{ Blobs = Build-PlaceholderBlobs $category } }
+            if ($built.ContainsKey('Missing')) { Deny-Update $room $category $nameColumn "assembly '$($built.Missing -join "', '")' is not in the file or the preset catalog." }
+            for ($i = 0; $i -lt $old.Count; $i++) {
+                $own = Get-RowCells $category $before $old[$i].Index
+                $seed = Get-AssemblyCells $category $old[$i][$nameColumn]
+                $disturbed += if ($seed) { Compare-Cells $category $own $seed $true } else { $nameColumn }
+                if ($category -eq 'Floor' -and $old[$i].DrawnWidth -ne 1) { $disturbed += 'FloorWidth' }
+                if ($i -lt $new.Count -and $new[$i][$nameColumn] -cne $old[$i][$nameColumn]) {
+                    $disturbed += Compare-Cells $category $own (Get-AssemblyCells $category $new[$i][$nameColumn]) $false
+                }
+            }
+            if ($disturbed.Count) { Deny-Update $room $category $disturbed 'adding, removing, reordering or retyping rows would replace values set in RHVAC.' }
+            $blobs += $built.Blobs
         }
-
-        return @{ Blobs = $blobs; Walls = $walls; GlassRows = $glassRows; DoorRows = $doorRows; Fallbacks = @($fallbacks) }
+        return @{ Blobs = $blobs; Rows = $rows; File = $file; Positions = $positions }
     }
 
     function Write-RoomBlobColumns([object]$transaction, [int]$identifier, [hashtable]$blobs, [string]$label) {
@@ -472,8 +551,8 @@ try {
         $update.Dispose()
     }
 
-    function Assert-RoomReadBack([int]$identifier, [object]$room, [hashtable]$built) {
-        # Read-back verification: counts and references must match the input exactly.
+    function Assert-RoomReadBack([int]$identifier, [object]$room, [hashtable]$built, [System.Data.DataRow]$before) {
+        # Read-back verification: the row must hold the input exactly and, after an update, nothing else new.
         $verify = $connection.CreateCommand()
         $verify.CommandText = "SELECT Number, Description, Length, Height, VentilationCFM, WallLength, WallDirection, GlassReference, DoorReference FROM [Room] WHERE Identifier = $identifier"
         $verifyReader = $verify.ExecuteReader()
@@ -493,8 +572,37 @@ try {
         if ($backVentilation -ne [double]$room.InternalLoads.VentilationCfm) {
             throw "Read-back mismatch for room $($room.Number): ventilation"
         }
-        if ($built.Walls.Count -gt 0) {
-            $expectedDirections = (@($built.Walls | ForEach-Object { [int]$_.Direction }) -join ',')
+        if ($before) {
+            $after = Read-RoomRow $identifier
+            $requested = @('Number', 'Description', 'SystemNumber', 'ZoneNumber', 'Height', 'PeopleNumber', 'LightingWatts',
+                'EquipmentSensible', 'EquipmentLatent', 'VentilationCFM') + @($built.Blobs.Keys) + @(if ($built.AreaChanged) { 'Length', 'Width' })
+            foreach ($column in $after.Table.Columns) {
+                $name = $column.ColumnName
+                if ($requested -notcontains $name -and "$($before[$name])" -cne "$($after[$name])") {
+                    throw "Read-back mismatch for room $($room.Number): $name changed without being asked to"
+                }
+            }
+            $file = Get-FileRows $after
+            foreach ($category in $categories) {
+                $rows = $built.Rows[$category]
+                if ($file[$category].Count -ne $rows.Count) { throw "Read-back mismatch for room $($room.Number): $category row count" }
+                for ($i = 0; $i -lt $rows.Count; $i++) {
+                    $nameColumn = "${category}Description"
+                    $position = $built.Positions[$category][$i]
+                    $held = $file[$category] | Where-Object { $_.Index -eq $position }
+                    $wrong = @($geometryColumns[$category] | Where-Object { !(Test-SameNumber $held[$_] $rows[$i][$_]) })
+                    if ($held[$nameColumn] -cne $rows[$i][$nameColumn]) { $wrong += $nameColumn }
+                    if (@($materialColumns[$category] | Where-Object { $built.Blobs.ContainsKey($_) }).Count -and $i -lt $built.File[$category].Count) {
+                        $was = $built.File[$category][$i]
+                        $wrong += Compare-Cells $category (Get-RowCells $category $before $was.Index) (Get-RowCells $category $after $position) ($was[$nameColumn] -ceq $rows[$i][$nameColumn])
+                    }
+                    if ($wrong.Count) { throw "Read-back mismatch for room $($room.Number): $category row $($i + 1) [$($wrong -join ', ')]" }
+                }
+            }
+            return
+        }
+        if ($built.Rows.Wall.Count -gt 0) {
+            $expectedDirections = (@($built.Rows.Wall | ForEach-Object { $_.WallDirection }) -join ',')
             if (($backDirections.Values -join ',') -ne $expectedDirections) {
                 throw "Read-back mismatch for room $($room.Number): wall directions"
             }
@@ -505,10 +613,10 @@ try {
                 throw "Read-back mismatch for room $($room.Number): expected zero placeholder wall, got [$($backWalls.Values -join ',')]"
             }
         }
-        if ($built.GlassRows.Count -gt 0 -and (($backGlassRefs.Values -join ',') -ne (@($built.GlassRows | ForEach-Object { $_[1] }) -join ','))) {
+        if ($built.Rows.Glass.Count -gt 0 -and (($backGlassRefs.Values -join ',') -ne (@($built.Rows.Glass | ForEach-Object { $_.GlassReference }) -join ','))) {
             throw "Read-back mismatch for room $($room.Number): glass references"
         }
-        if ($built.DoorRows.Count -gt 0 -and (($backDoorRefs.Values -join ',') -ne (@($built.DoorRows | ForEach-Object { $_[1] }) -join ','))) {
+        if ($built.Rows.Door.Count -gt 0 -and (($backDoorRefs.Values -join ',') -ne (@($built.Rows.Door | ForEach-Object { $_.DoorReference }) -join ','))) {
             throw "Read-back mismatch for room $($room.Number): door references"
         }
     }
@@ -598,7 +706,7 @@ WHERE Identifier = ?
         $numberByIdentifier[$identifier] = [int]$room.Number
         Add-AssemblyFallbacks $room $built
         $script:lastInsertedIdentifier = $identifier
-        "Room $($room.Number) '$($room.Name)': identifier=$identifier walls=$($built.Walls.Count) glass=$($built.GlassRows.Count) doors=$($built.DoorRows.Count) floors=$(@($room.Floors).Count) roofs=$(@($room.Roofs).Count) OK"
+        "Room $($room.Number) '$($room.Name)': identifier=$identifier walls=$($built.Rows.Wall.Count) glass=$($built.Rows.Glass.Count) doors=$($built.Rows.Door.Count) floors=$(@($room.Floors).Count) roofs=$(@($room.Roofs).Count) OK"
     }
 
     function Update-Room([object]$room) {
@@ -609,34 +717,25 @@ WHERE Identifier = ?
                 throw "Room number $($room.Number) already belongs to Identifier $($pair.Key)."
             }
         }
-        $built = Build-RoomBlobs $room
-
-        # Jet's bulk LONGBINARY update mangles adjacent LONGCHAR values, so read the room's
-        # notes up front and rewrite them verbatim after the blob write (Description gets the
-        # edited name).
-        $notesCommand = $connection.CreateCommand()
-        $notesCommand.CommandText = "SELECT RoomNotes, RoomNotesPlainText FROM [Room] WHERE Identifier = $identifier"
-        $notesReader = $notesCommand.ExecuteReader()
-        [void]$notesReader.Read()
-        $roomNotes = $notesReader.GetValue(0)
-        $roomNotesPlain = $notesReader.GetValue(1)
-        $notesReader.Dispose()
-        $notesCommand.Dispose()
+        # Get-SeedRow caches the row, so later rooms still clone assemblies from its original state.
+        $before = Get-SeedRow $identifier
+        $built = Build-UpdateBlobs $room $before
+        $built.AreaChanged = !(Test-SameNumber $room.AreaSquareFeet ([double]$before['Length'] * [double]$before['Width']))
 
         $transaction = $connection.BeginTransaction()
 
         $scalar = $connection.CreateCommand()
         $scalar.Transaction = $transaction
         # [Number] must be bracketed: it is a Jet reserved word in SET position.
-        $scalar.CommandText = @'
+        $scalar.CommandText = @"
 UPDATE [Room]
-SET [Number] = ?, [SystemNumber] = ?, [ZoneNumber] = ?, [Length] = ?, [Width] = 1, [Height] = ?,
+SET [Number] = ?, [SystemNumber] = ?, [ZoneNumber] = ?, $(if ($built.AreaChanged) { '[Length] = ?, [Width] = 1, ' })[Height] = ?,
     [PeopleNumber] = ?, [LightingWatts] = ?, [EquipmentSensible] = ?, [EquipmentLatent] = ?, [VentilationCFM] = ?
 WHERE [Identifier] = ?
-'@
+"@
         $loads = $room.InternalLoads
-        foreach ($value in @([int]$room.Number, [int]$room.SystemNumber, [int]$room.ZoneNumber,
-                [double]$room.AreaSquareFeet, [double]$room.CeilingHeightFeet, [int]$loads.People,
+        foreach ($value in @([int]$room.Number, [int]$room.SystemNumber, [int]$room.ZoneNumber) +
+                @(if ($built.AreaChanged) { [double]$room.AreaSquareFeet }) + @([double]$room.CeilingHeightFeet, [int]$loads.People,
                 [double]$loads.LightingWatts, [double]$loads.SensibleEquipmentBtuh,
                 [double]$loads.LatentEquipmentBtuh, [double]$loads.VentilationCfm, $identifier)) {
             $parameter = $scalar.CreateParameter()
@@ -648,6 +747,7 @@ WHERE [Identifier] = ?
 
         Write-RoomBlobColumns $transaction $identifier $built.Blobs "Identifier $identifier"
 
+        # Jet's bulk LONGBINARY update mangles adjacent LONGCHAR values, so rewrite the notes verbatim.
         $name = $connection.CreateCommand()
         $name.Transaction = $transaction
         $name.CommandText = 'UPDATE [Room] SET [Description] = ?, [RoomNotes] = ?, [RoomNotesPlainText] = ? WHERE [Identifier] = ?'
@@ -656,8 +756,8 @@ WHERE [Identifier] = ?
         [void]$name.Parameters.Add('@notesPlain', [System.Data.Odbc.OdbcType]::Text)
         [void]$name.Parameters.Add('@identifier', [System.Data.Odbc.OdbcType]::Int)
         $name.Parameters[0].Value = [string]$room.Name
-        $name.Parameters[1].Value = $roomNotes
-        $name.Parameters[2].Value = $roomNotesPlain
+        $name.Parameters[1].Value = $before['RoomNotes']
+        $name.Parameters[2].Value = $before['RoomNotesPlainText']
         $name.Parameters[3].Value = $identifier
         if ($name.ExecuteNonQuery() -ne 1) { throw "Name update failed for room Identifier $identifier" }
         $name.Dispose()
@@ -665,10 +765,9 @@ WHERE [Identifier] = ?
         $transaction.Commit()
         $transaction.Dispose()
 
-        Assert-RoomReadBack $identifier $room $built
+        Assert-RoomReadBack $identifier $room $built $before
         $numberByIdentifier[$identifier] = [int]$room.Number
-        Add-AssemblyFallbacks $room $built
-        "Updated Identifier=$identifier number=$($room.Number) '$($room.Name)': walls=$($built.Walls.Count) glass=$($built.GlassRows.Count) doors=$($built.DoorRows.Count) floors=$(@($room.Floors).Count) roofs=$(@($room.Roofs).Count) OK"
+        "Updated Identifier=$identifier number=$($room.Number) '$($room.Name)': walls=$($built.Rows.Wall.Count) glass=$($built.Rows.Glass.Count) doors=$($built.Rows.Door.Count) floors=$(@($room.Floors).Count) roofs=$(@($room.Roofs).Count)$(if ($built.AreaChanged) { "; Length and Width replaced: $($before['Length']) x $($before['Width']) -> $($room.AreaSquareFeet) x 1" }) OK"
     }
 
     function Remove-Room([int]$identifier) {

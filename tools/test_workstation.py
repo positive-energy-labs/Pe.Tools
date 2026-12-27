@@ -4,7 +4,9 @@ import json
 import ntpath
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -131,6 +133,17 @@ class WorkstationTests(unittest.TestCase):
             keys = {el.get("key"): el.get("value") for el in tree.findall("./packageSources/add")}
             self.assertEqual(workstation.FEED, keys[workstation.FEED_NAME])
             self.assertNotIn("pe-revit-sdk", keys)
+
+    def test_the_nuget_config_outlives_the_command(self):
+        # A kept Revit restores with it again on its next restart (2026-12-25).
+        show = "import os; print(os.environ['RestoreConfigFile'])"
+        done = [subprocess.run([sys.executable, "tools/workstation.py", "with-sdk-source", "--", sys.executable, "-c", show],
+                               cwd=workstation.ROOT, capture_output=True, text=True) for _ in range(2)]
+        paths = {run.stdout.strip().splitlines()[-1] for run in done if run.returncode == 0}
+        if not paths:
+            self.skipTest(done[0].stderr)
+        self.assertEqual(len(paths), 1)
+        self.assertNotIn("Password", Path(paths.pop()).read_text(encoding="utf-8"))
 
     def test_doctor_json_exits_zero_without_revit_on_portable_windows(self):
         def fake_probe(*args, **_kwargs):
@@ -277,6 +290,50 @@ class SdkSourceDisplayTests(unittest.TestCase):
             self.assertIn("github", shown)
 
 
+class GeneratedFileMergeTests(unittest.TestCase):
+    TABLE = "ts/packages/host-contracts/src/agent/generated/command-axes.generated.ts"
+
+    def merge(self, ours, theirs, old_driver=False):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        table = root / self.TABLE
+        table.parent.mkdir(parents=True)
+        shutil.copy(Path(workstation.__file__).parents[1] / ".gitattributes", root)
+        git(root, "init", "-q", "-b", "ours")
+        for key, value in {"user.name": "t", "user.email": "t@example.invalid", "core.hooksPath": ""}.items():
+            git(root, "config", key, value)
+        if old_driver:
+            git(root, "config", "merge.regen.driver", "true")
+
+        def commit(rows):
+            table.write_text("".join(f"{row}\n" for row in rows), encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "--allow-empty", "-m", "rows")
+
+        base = ["a", "b", "c", "d", "e", "f"]
+        commit(base)
+        git(root, "switch", "-q", "-c", "theirs")
+        commit(base + theirs)
+        git(root, "switch", "-q", "ours")
+        commit(ours + base)
+        code = subprocess.run(["git", "merge", "-q", "--no-edit", "theirs"], cwd=root, capture_output=True).returncode
+        unmerged = workstation.git_text(root, "diff", "--name-only", "--diff-filter=U")
+        rows = table.read_text(encoding="utf-8").split()
+        return code, unmerged, [row for row in rows if row not in base]
+
+    def test_both_sides_changed_stops_with_a_conflict(self):
+        for old_driver in (False, True):
+            with self.subTest(old_driver=old_driver):
+                self.assertEqual((1, self.TABLE, ["ours"]), self.merge(["ours"], ["theirs"], old_driver))
+
+    def test_one_side_changed_merges_clean(self):
+        for old_driver in (False, True):
+            with self.subTest(old_driver=old_driver):
+                self.assertEqual((0, "", ["theirs"]), self.merge([], ["theirs"], old_driver))
+                self.assertEqual((0, "", ["ours"]), self.merge(["ours"], [], old_driver))
+
+
 class CloneWiringTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -297,10 +354,11 @@ class CloneWiringTests(unittest.TestCase):
         self.assertEqual("", self.config("core.hooksPath"), "a check must not write")
         self.assertFalse(os.path.lexists(self.root / ".claude/skills"), "a check must not write")
 
+        git(self.root, "config", "merge.regen.driver", "true")
         fixed = {w.check: w for w in workstation.clone_wiring(self.root, fix=True)}
         self.assertEqual({"fixed"}, {w.state for w in fixed.values()})
         self.assertEqual(self.hooks, self.config("core.hooksPath"))
-        self.assertEqual("true", self.config("merge.regen.driver"))
+        self.assertEqual("", self.config("merge.regen.driver"), "setup removes the driver older setups wrote")
         link = self.root / ".claude/skills"
         self.assertTrue(workstation.is_link(link))
         self.assertTrue((link / "demo/SKILL.md").is_file())
@@ -462,6 +520,40 @@ class SavedPathTests(unittest.TestCase):
         lookup = fake_lookup(SHIM_FILES | {node}, {(node, ("--version",)): "v20.1.0\n"})
         self.assertEqual("ok", rows_of("", f"{SHIMS};D:\\tools", lookup)["node"][0])
         self.assertEqual("block", rows_of(r"D:\tools", SHIMS, lookup)["node"][0])
+
+
+class BuildLaneTests(unittest.TestCase):
+    def test_only_builds_take_the_build_lane(self):
+        pe_revit = ["dotnet", "tool", "run", "pe-revit", "--"]
+        for command, laned in (
+            (["dotnet", "build", "dotnet/Pe.App/Pe.App.csproj"], True),
+            ([*pe_revit, "test", "--project", "dotnet/Pe.Shared.Tests/Pe.Shared.Tests.csproj"], True),
+            ([*pe_revit, "test", "--project", "dotnet/Pe.Revit.Tests/Pe.Revit.Tests.csproj"], False),
+            ([*pe_revit, "test"], False),
+            ([*pe_revit, "session", "start", "--project", "Pe.App"], False),
+            (["python", "tools/drives/fans-ready.py"], False),
+            ([sys.executable, "tools/acceptance.py", "setup", "check"], False),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(laned, workstation.takes_build_lane(command))
+
+
+@unittest.skipIf(os.name == "nt", "POSIX signals")
+class StopTests(unittest.TestCase):
+    def test_sigterm_stops_the_command_it_wraps(self):
+        with tempfile.TemporaryDirectory() as temp:
+            env = {**os.environ, "PE_SDK_FEED": temp, "PE_MACHINE_RESERVATION_HOME": temp}
+            wrapper = subprocess.Popen(
+                [sys.executable, workstation.__file__, "with-sdk-source", "--", sys.executable, "-c",
+                 "import os, signal, sys, time; signal.signal(signal.SIGTERM, lambda *_: sys.exit(0));"
+                 "print(os.getpid(), flush=True); time.sleep(60)"],
+                env=env, stdout=subprocess.PIPE, text=True)
+            command = int(next(line for line in wrapper.stdout if line.strip().isdigit()))
+            wrapper.terminate()
+            self.assertEqual(143, wrapper.wait(timeout=10))
+            wrapper.stdout.close()
+            with self.assertRaises(ProcessLookupError):
+                os.kill(command, 0)
 
 
 if __name__ == "__main__":

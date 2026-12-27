@@ -1,7 +1,7 @@
 """Score whether a PSC1 scene artifact can read as a building (MINED M8). Deterministic, stdlib only.
 
 Usage: python -I tools/scene_readability.py <scene.bin> [<scene.bin> ...]
-Scenes live in %LOCALAPPDATA%/Positive Energy/Pe.Tools/cache/space-scenes/. Format: ts/apps/web/src/scene/psc1.ts.
+The host serves scenes at /pe/space/scenes/<id>/artifact. Format: ts/apps/web/src/scene/psc1.ts.
 Prints one JSON report per file. Counts describe the artifact, not the model it came from.
 """
 import collections

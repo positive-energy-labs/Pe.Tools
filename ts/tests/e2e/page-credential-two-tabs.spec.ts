@@ -15,6 +15,9 @@ import {
   stopOwned,
   wait,
 } from "./owned-runtime.ts";
+import { takeLane } from "../../scripts/lane.ts";
+
+await takeLane("suite");
 
 const built = process.argv.includes("--built");
 const root = await mkdtemp(join(tmpdir(), "pe-page-two-tabs-"));
@@ -34,63 +37,61 @@ pe-do button{bottom:0}
 <script>
   const documentId = String(crypto.getRandomValues(new Uint32Array(2)));
   document.body.dataset.documentId = documentId;
-  const kernel = pe.state({
-    base: 0, reduce: (count) => count + 1, render: count => document.body.dataset.count = count,
-    describe: () => documentId,
-  });
   const command = document.querySelector("pe-do");
   const button = document.querySelector("#note");
-  button.addEventListener("click", async () => {
-    await (await kernel).fire({type: "note", documentId});
+  let by = "status";
+  button.addEventListener("click", () => {
+    by = "note";
+    command.press();
   });
-  kernel.then(() => {
-    const ready = () => {
-      if (command.dataset.state === "ready") {
-        button.disabled = false;
-        observer.disconnect();
-      }
-    };
-    const observer = new MutationObserver(ready);
-    observer.observe(command, { attributes: true, attributeFilter: ["data-state"] });
-    ready();
-  });
-  command.addEventListener("pe-do", async ({ detail }) => {
-    await (await kernel).fire({type: "host-status", documentId, state: detail.state});
+  const ready = () => {
+    if (command.dataset.state !== "ready") return;
+    button.disabled = false;
+    observer.disconnect();
+  };
+  const observer = new MutationObserver(ready);
+  observer.observe(command, { attributes: true, attributeFilter: ["data-state"] });
+  ready();
+  command.addEventListener("pe-do", ({ detail }) => {
+    document.body.dataset[by] = detail.state;
+    by = "status";
   });
 </script>`;
 
-type PageState = {
-  text: string | null;
-  events: { origin: string; event: { type: string; documentId: string; state?: string } }[];
-};
+const bodyData = (tab: BrowserPage, name: string) =>
+  tab.evaluate(
+    (pageSlug, key) =>
+      document.querySelector<HTMLIFrameElement>(`iframe[title="Page ${pageSlug}"]`)?.contentDocument
+        ?.body?.dataset[key] ?? null,
+    slug,
+    name,
+  );
 
-async function readState(origin: string): Promise<PageState> {
-  const response = await fetch(`${origin}/pages/${slug}/state`, {
-    signal: AbortSignal.timeout(10_000),
-  });
-  assert.equal(response.status, 200);
-  return response.json();
+async function freshDocument(tab: BrowserPage, previous: string | null) {
+  return wait(
+    async () => {
+      const id = await bodyData(tab, "documentId");
+      const ready = await tab.evaluate(
+        (pageSlug) =>
+          document
+            .querySelector<HTMLIFrameElement>(`iframe[title="Page ${pageSlug}"]`)
+            ?.contentDocument?.querySelector<HTMLButtonElement>("#note")?.disabled === false,
+        slug,
+      );
+      return id && id !== previous && ready ? id : undefined;
+    },
+    "same-origin Page drew a new document",
+    30_000,
+  );
 }
 
 async function openPage(tab: BrowserPage, origin: string, previous: string | null) {
   const navigation = await tab.send("Page.navigate", { url: `${origin}/pages/${slug}/` });
   assert.equal(navigation.errorText, undefined);
-  return wait(
-    async () => {
-      const id = await tab.evaluate(
-        (pageSlug) =>
-          document.querySelector<HTMLIFrameElement>(`iframe[title="Page ${pageSlug}"]`)
-            ?.contentDocument?.body?.dataset.documentId ?? null,
-        slug,
-      );
-      return id && id !== previous && (await readState(origin)).text === id ? id : undefined;
-    },
-    "same-origin Page wrote a new document ID",
-    30_000,
-  );
+  return freshDocument(tab, previous);
 }
 
-async function write(tab: BrowserPage, origin: string, documentId: string) {
+async function write(tab: BrowserPage, origin: string) {
   await tab.evaluate((pageSlug) => {
     const frame = document.querySelector<HTMLIFrameElement>(`iframe[title="Page ${pageSlug}"]`)!;
     function observe(event: MessageEvent) {
@@ -114,9 +115,8 @@ async function write(tab: BrowserPage, origin: string, documentId: string) {
   );
   assert.deepEqual(message, { mounted: true, origin, data: { kind: "pe.focus-return" } });
   await wait(
-    async () =>
-      (await readState(origin)).events.find(({ event }) => event.documentId === documentId),
-    `Page document ${documentId} committed its note`,
+    async () => ((await bodyData(tab, "note")) === "succeeded" ? true : undefined),
+    "the note ran host.status as this Page",
     15_000,
   );
 }
@@ -135,12 +135,17 @@ function observeRequests(tab: BrowserPage) {
     const { pathname, searchParams } = new URL(request.url);
     const headers = new Headers(request.headers);
     runtime ??= headers.get("x-pe-runtime-service");
-    if (/^\/pages\/[^/]+\/(call|act|find|actions)\b/.test(pathname)) retired.push(pathname);
+    if (pathname === "/call" || /^\/pages\/[^/]+\/(call|act|find|actions)\b/.test(pathname))
+      retired.push(pathname);
     const page = headers.get("x-pe-page");
-    if (pathname === "/pe/do" || pathname === "/call")
+    if (pathname === "/pe/do")
       calls.push([`${pathname} ${JSON.parse(request.postData!).key}`, page]);
-    if (pathname === "/pe/reads/value" && request.postData?.includes("page-open"))
-      calls.push([`/pe/reads/value ${JSON.parse(request.postData).read}`, page]);
+    if (pathname === "/pe/reads/value") {
+      const { read, args } = JSON.parse(request.postData!);
+      if (read === "operation") calls.push([`/pe/reads/value operation ${args.key}`, page]);
+      else if (request.postData!.includes("page-open"))
+        calls.push([`/pe/reads/value ${read}`, page]);
+    }
     if (pathname === "/pe/capabilities" && searchParams.get("query") === "host.status")
       calls.push(["/pe/capabilities host.status", page]);
     if (pathname.startsWith("/pe/route-state/takeoffs/")) calls.push([pathname, page]);
@@ -162,11 +167,12 @@ function observeRequests(tab: BrowserPage) {
         ]);
       assert.deepEqual(calls, [
         ["/pe/do op:host.status", slug],
+        ["/pe/do op:host.status", slug],
         ["/pe/route-state/takeoffs/apply", slug],
         ["/pe/route-state/takeoffs/apply", null],
         ["/pe/capabilities host.status", slug],
-        ["/call host.status", slug],
-        ["/pe/do op:aps.auth.token", slug],
+        ["/pe/reads/value operation host.status", slug],
+        ["/pe/do op:instances.inspect-copy", slug],
         ["/pe/reads/value host.resource", slug],
         ["/pe/do page:@pages/opened-visible", slug],
       ]);
@@ -182,7 +188,7 @@ async function verifyPageCalls(tab: BrowserPage, origin: string) {
     const pe = Reflect.get(frame, "pe");
     const found = await pe.find("host.status");
     await pe.read("host.status");
-    const denied = await pe.do("op:aps.auth.token").then(
+    const denied = await pe.do("op:instances.inspect-copy").then(
       () => null,
       (error: Error) => error.message,
     );
@@ -195,7 +201,7 @@ async function verifyPageCalls(tab: BrowserPage, origin: string) {
   console.log("Page origin, find and refusal", result);
   assert.equal(result.origin, origin);
   assert.equal(result.found, true);
-  assert.match(result.denied, /Page cannot obtain the Autodesk token/);
+  assert.match(result.denied, /does not declare Internal leaf/);
 }
 
 async function verifyWork(tab: BrowserPage, service: string, reopened: boolean) {
@@ -225,7 +231,7 @@ async function verifyWork(tab: BrowserPage, service: string, reopened: boolean) 
       body ? JSON.stringify(body) : null,
     );
 
-  const page = ["Studio", "page"] as const;
+  const page = ["Studio", "human"] as const;
   const human = ["Office", "human"] as const;
   async function check(revision: number, left: typeof page | null, right: typeof human | null) {
     const view = await request("human", url());
@@ -240,10 +246,9 @@ async function verifyWork(tab: BrowserPage, service: string, reopened: boolean) 
   async function submit(by: Author, suffix: string, body: unknown) {
     const answer: RouteStateWriteResult = await request(by, url(suffix), body);
     assert.ok(answer.ok, JSON.stringify(answer));
-    assert.equal(answer.write.by, by);
-    assert.equal(answer.write.actor?.kind, by);
-    if (answer.write.actor?.kind === "page")
-      assert.equal(answer.write.actor.page, `page:@pages/${slug}`);
+    assert.equal(answer.write.by, "human");
+    assert.equal(answer.write.actor?.kind, "human");
+    assert.equal(answer.write.surface?.id, by === "page" ? `page:@pages/${slug}` : undefined);
     console.log(suffix, by, answer.write.revision, answer.write.restoreOf ?? "");
   }
   if (!reopened) {
@@ -268,11 +273,11 @@ async function verifyWork(tab: BrowserPage, service: string, reopened: boolean) 
       [page, human],
     );
     const expected = timeline[direction];
-    assert.equal(expected?.label, by === "page" ? page[0] : human[0]);
+    assert.equal(expected?.label, human[0]);
     await submit(by, "/history", { works, direction, expected });
   }
   await step("page", "undo");
-  await check(3, null, human);
+  await check(3, page, null);
   await step("page", "redo");
   await check(4, page, human);
   await step("human", "undo");
@@ -353,7 +358,6 @@ async function visit(reopened: boolean) {
       await first.send("Network.enable");
       if (reopened) {
         await openPage(first, origin, null);
-        assert.equal((await readState(origin)).events.length, 3);
         await verifyWork(first, wire.service(), true);
         wire.check(true);
         return;
@@ -362,49 +366,18 @@ async function visit(reopened: boolean) {
       assert.notEqual(first.targetId, second.targetId);
       const firstDocument = await openPage(first, origin, null);
       const secondDocument = await openPage(second, origin, firstDocument);
-      await write(first, origin, firstDocument);
-      await write(second, origin, secondDocument);
-
-      const { events } = await readState(origin);
-      assert.deepEqual(
-        events.map((row) => [row.origin, row.event]),
-        [
-          ["page", { type: "note", documentId: firstDocument }],
-          ["page", { type: "note", documentId: secondDocument }],
-        ],
-      );
+      await write(first, origin);
+      await write(second, origin);
       await clickFrame(first, slug, "pe-do button");
-      const observed = await wait(
-        async () =>
-          (await readState(origin)).events.find(({ event }) => event.type === "host-status"),
-        "same-origin <pe-do> received its host.status result and wrote it to Page state",
+      await wait(
+        async () => ((await bodyData(first, "status")) === "succeeded" ? true : undefined),
+        "same-origin <pe-do> received its host.status result after the second tab opened",
         15_000,
       );
-      assert.deepEqual(observed.event, {
-        type: "host-status",
-        documentId: firstDocument,
-        state: "succeeded",
-      });
-      const count = (tab: BrowserPage) =>
-        tab.evaluate(
-          (pageSlug) =>
-            document.querySelector<HTMLIFrameElement>(`iframe[title="Page ${pageSlug}"]`)
-              ?.contentDocument?.body?.dataset.count ?? null,
-          slug,
-        );
-      await wait(
-        async () => ((await count(second)) === "3" ? true : undefined),
-        "the other tab applied the event stream",
-        5000,
-      );
-      await openPage(second, origin, secondDocument);
-      assert.equal(await count(second), "3", "a fresh Page replayed all three events");
-      console.log(
-        "Two tabs committed and replayed three events",
-        firstDocument,
-        secondDocument,
-        observed.event,
-      );
+      await writeFile(join(home, "Pages", slug, "index.html"), `${fixture}\n<!-- again -->`);
+      await freshDocument(first, firstDocument);
+      await freshDocument(second, secondDocument);
+      console.log("Two tabs acted as the Page and both reloaded when its file changed");
       await verifyWork(first, wire.service(), false);
       await verifyPageCalls(first, origin);
       await observeFocus(first, slug);
@@ -481,13 +454,13 @@ try {
   try {
     const actors = db
       .prepare(`SELECT json_extract(record_json, '$.actor.kind') AS kind,
-      json_extract(record_json, '$.actor.page') AS page FROM work_edit ORDER BY revision`)
+      json_extract(record_json, '$.surface.id') AS page FROM work_edit ORDER BY revision`)
       .all();
     console.log("Stopped Host", paths[0], actors);
     assert.deepEqual(
       actors.map(({ kind, page }) => [kind, page]),
       [
-        ["page", `page:@pages/${slug}`],
+        ["human", `page:@pages/${slug}`],
         ["human", null],
       ],
     );
@@ -502,5 +475,5 @@ try {
   });
 }
 console.log(
-  "Two Chromium tabs replayed Page events and opened another Page. Page and person each undid their own Work after Host restart.",
+  "Two Chromium tabs acted as one Page, reloaded with its file and opened another Page. One person undid their Work from the Page and the app after Host restart.",
 );

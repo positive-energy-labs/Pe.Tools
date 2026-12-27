@@ -9,6 +9,7 @@ const COMMANDS = {
   close: "instances.close",
   stop: "instances.stop",
   restart: "instances.restart",
+  sync: "instances.save",
 } as const;
 const isVerb = (id: string): id is keyof typeof COMMANDS => Object.hasOwn(COMMANDS, id);
 
@@ -21,7 +22,7 @@ export function OpenControls({ children }: { children: ReactNode }) {
       busy: () => busy,
       control: (id, input) => ({
         async run(): Promise<OpenOutcome> {
-          const refused = (message: string) => ({ state: "refused", refusal: { message } });
+          const refused = (label: string): OpenOutcome => ({ kind: "refused", label });
           if (input.refusal) return refused(input.refusal);
           if (!isVerb(id)) return refused(`${id} is not a machine control`);
           if (running.current) return refused("Another Revit command is still running");
@@ -31,9 +32,16 @@ export function OpenControls({ children }: { children: ReactNode }) {
             const key = COMMANDS[id];
             const request = { ...input.request };
             const outcome = await run({ key }, commandTarget(key, request), request);
-            if (outcome.kind === "done") return { state: "done", outcome: { state: "succeeded" } };
-            if (outcome.kind === "failed") return refused(outcome.error);
-            return refused("This window stopped waiting. The command's receipt is in History.");
+            if (outcome.kind === "done")
+              return { kind: "ok", label: "Revit finished the request." };
+            if (outcome.kind === "failed" && !outcome.mayHaveRun) return refused(outcome.error);
+            return {
+              kind: "advisory",
+              label:
+                outcome.kind === "failed"
+                  ? `This may have run. ${outcome.error}`
+                  : "This window stopped waiting. The command's receipt is in History.",
+            };
           } catch (error) {
             return refused(error instanceof Error ? error.message : String(error));
           } finally {

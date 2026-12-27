@@ -23,6 +23,7 @@ const { values } = parseArgs({
     "no-revit": { type: "boolean" },
     "no-tray": { type: "boolean" },
     "take-over-host": { type: "boolean" },
+    "tailscale-serve": { type: "boolean" },
     open: { type: "boolean" },
     show: { type: "boolean" },
     help: { type: "boolean", short: "h" },
@@ -170,6 +171,10 @@ const env = {
   T3_BOOT_SERVICE_UNIT: undefined,
   T3_SERVICE_LAUNCHER_CONTEXT: undefined,
   T3CODE_HOME: baseDir,
+  T3CODE_TELEMETRY_ENABLED: "false",
+  T3CODE_RELAY_URL: undefined,
+  T3CODE_CLERK_PUBLISHABLE_KEY: undefined,
+  T3CODE_HOSTED_APP_URL: undefined,
   T3CODE_PLUGIN_ENTRY: inputs.plugin.path,
   PE_TOOLS_WEB_DIST: source ? undefined : inputs.web.path,
   PE_DEV_FRONTEND: frontend ? "1" : undefined,
@@ -353,7 +358,10 @@ if (runtime)
       t3Home: baseDir,
       desktopBootstrapToken: "derived-from-secret",
       desktopBootstrapSecret: randomBytes(32).toString("base64url"),
-      tailscaleServeEnabled: false,
+      tailscaleServeEnabled:
+        Boolean(values["tailscale-serve"]) ||
+        process.env.T3CODE_TAILSCALE_SERVE === "true" ||
+        process.env.T3CODE_TAILSCALE_SERVE === "1",
       tailscaleServePort: 443,
     }) + "\n",
   );

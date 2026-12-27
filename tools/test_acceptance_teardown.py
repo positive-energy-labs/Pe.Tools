@@ -169,6 +169,36 @@ class TeardownTests(unittest.TestCase):
         self.assertFalse(owned.exists())
         self.assertEqual(sentinel.read_text(), "external survives")
 
+    def test_checkout_residue_ignores_ancestors_and_keeps_unrelated_processes(self):
+        checkout = Path("/repo/Pe.Tools")
+        parent = os.getppid()
+        grandparent = parent + 100000
+        leaked = parent + 200000
+        rows = [
+            {"ProcessId": parent, "ParentProcessId": grandparent, "Name": "python.exe",
+             "CommandLine": "python tools/drives/sample.py"},
+            {"ProcessId": grandparent, "ParentProcessId": 1, "Name": "python.exe",
+             "CommandLine": f"python {checkout}/tools/workstation.py with-sdk-source -- python sample.py"},
+            {"ProcessId": leaked, "ParentProcessId": 1, "Name": "node.exe",
+             "CommandLine": f"node {checkout}/ts/apps/host/scripts/run-t3-pe.ts"},
+        ]
+        self.assertEqual([p["ProcessId"] for p in a.checkout_residue(rows, checkout)], [leaked])
+
+    def test_teardown_does_not_wait_on_ancestor_checkout_process(self):
+        checkout = Path("/repo/Pe.Tools")
+        parent = os.getppid()
+        grandparent = parent + 100000
+        rows = [
+            {"ProcessId": parent, "ParentProcessId": grandparent, "Name": "python.exe", "CommandLine": "python drive.py"},
+            {"ProcessId": grandparent, "ParentProcessId": 1, "Name": "python.exe",
+             "CommandLine": f"python {checkout}/tools/workstation.py with-sdk-source -- python drive.py"},
+        ]
+        self.state["checkout"] = str(checkout)
+        with patch.object(a, "processes", return_value=rows) as procs:
+            a.teardown("fixture")
+        # Once in the wait loop (breaks immediately) and once in teardown_receipt.
+        self.assertEqual(procs.call_count, 2)
+
 
 if __name__ == "__main__":
     print(f"{platform.platform()}; Python {sys.version}", flush=True)

@@ -73,7 +73,7 @@ public sealed class RehearsalDeltaCompletenessProofTests {
                 var revit = events.SelectMany(e => new[] { "added", "modified", "deleted" }.SelectMany(k => e[k]!.Values<long>())).ToHashSet();
                 var sdk = observed.SelectMany(c => c.Added.Concat(c.Modified).Concat(c.Deleted)).ToHashSet();
                 var monitor = window.Changes.Where(c => c.Ids is not null)
-                    .SelectMany(c => c.Ids!.Added.Concat(c.Ids.Modified).Concat(c.Ids.Deleted)).ToHashSet();
+                    .SelectMany(c => c.Ids!.Added.Concat(c.Ids.Modified).Select(e => e.Id).Concat(c.Ids.Deleted)).ToHashSet();
                 var basisAfter = p.Read("basis.after", () => PeDocumentIdentity.Observe(doc).Revision);
                 var interval = basisBefore is null ? null : PeDocumentIdentity.ChangesSince(doc, basisBefore);
                 rows.Add(new JObject {

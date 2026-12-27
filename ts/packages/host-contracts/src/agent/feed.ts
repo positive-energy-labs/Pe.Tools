@@ -6,7 +6,7 @@ export const FEED_PATH = "/feed";
 
 export const feedDepSchema = z
   .string()
-  .regex(/^(?:(?:work|document|receipts):.+|file:[^/\s]+\/.+|machine|inventory|shell)$/)
+  .regex(/^(?:(?:work|document|receipts|reading):.+|file:[^/\s]+\/.+|machine|inventory|shell)$/)
   .brand<"FeedDep">();
 export type FeedDep = z.infer<typeof feedDepSchema>;
 const homeIdSchema = z.string().regex(/^[^/\s]+$/);
@@ -27,6 +27,7 @@ export const feedDep = {
     if (!owner) throw Error(`No watcher publishes a change of ${home}/${path}`);
     return feedDep.settings(home === "user" || home === "firm" ? home : "project", owner);
   },
+  reading: (name: string, subject: string) => feedDepSchema.parse(`reading:${name}/${subject}`),
   receipts: (document: DocumentKey) => feedDepSchema.parse(`receipts:${document}`),
   capture: (store: "family" | "families-reading" | "families-matrix" | "kept", id?: string) =>
     fileDep("captures", id === undefined ? store : `${store}/${id}`),

@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import { noRunBranches } from "./no-runs.ts";
 import { systemScope } from "../system-scope.ts";
-import { connOf, groupOf, nodeOf, snapshotOf, type Node } from "../snapshot.fixture.ts";
+import { connOf, factOf, groupOf, nodeOf, snapshotOf, type Node } from "../snapshot.fixture.ts";
 import type { CalcRun } from "../calc-runs.ts";
 
 const part = (id: number, kind: Node["kind"], to: (number | null)[], systemName = "SA 1") =>
@@ -63,4 +63,14 @@ it("a run on any fan's calc clears its branch; no calc leaves the whole scope wi
   expect([...none.keys()].sort()).toEqual([2, 3, 4, 5, 7, 8]);
   const other = solved.map((run) => ({ ...run, path: [9, 2, 3] }));
   expect([...noRunBranches(snapshot, other, scope, flows).keys()].sort()).toEqual([4, 5, 7, 8]);
+});
+
+it("takes a terminal's flow from the one resolver, never from the raw Revit fact", () => {
+  const raw = structuredClone(snapshot);
+  raw.nodes.find((n) => n.id === 3)!.facts = [factOf("flow", 100)];
+  const scope = systemScope(raw, "SA 1");
+  expect(noRunBranches(raw, solved, scope, new Map()).get(3)?.reasons[0]?.kind).toBe(
+    "flowless-terminal",
+  );
+  expect(noRunBranches(raw, solved, scope, { 3: { cfm: 80 } }).has(3)).toBe(false);
 });

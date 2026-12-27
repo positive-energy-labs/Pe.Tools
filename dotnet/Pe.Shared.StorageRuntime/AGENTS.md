@@ -2,7 +2,7 @@
 
 ## Scope
 
-Owns shared storage/runtime infrastructure over the product layout: structural module descriptors, root bindings, storage path composition, runtime state stores, pod output stores, product preferences, APS credential lookup, and small schema metadata contracts exported to host contracts.
+Owns shared storage/runtime infrastructure over the product layout: structural module descriptors, root bindings, storage path composition, runtime state stores, pod output stores, product preferences, and small schema metadata contracts exported to host contracts.
 
 ## Purpose
 

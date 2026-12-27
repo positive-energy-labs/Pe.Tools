@@ -4,7 +4,7 @@ import {
 } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { PictureCaptureStore } from "../src/captures-route.ts";
-import { Cause, Context, Effect, Exit, Layer, Logger, References, Scope } from "effect";
+import { Cause, Context, Effect, Exit, Layer, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { onTestFinished, test, type TestContext } from "vite-plus/test";
 
@@ -48,19 +48,6 @@ effectTest.skipIf =
       runRoot(body),
       timeout,
     );
-
-export const captureLogs = () => {
-  const lines: { message: unknown; annotations: Record<string, unknown> }[] = [];
-  const layer = Logger.layer([
-    Logger.make((options) => {
-      lines.push({
-        message: options.message,
-        annotations: { ...options.fiber.getRef(References.CurrentLogAnnotations) },
-      });
-    }),
-  ]);
-  return { lines, layer };
-};
 
 const testScoped = <S, E>(layer: Layer.Layer<S, E>) => {
   const scope = Scope.makeUnsafe();

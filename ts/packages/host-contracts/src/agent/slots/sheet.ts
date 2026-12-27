@@ -125,7 +125,7 @@ const placementSchema = z.discriminatedUnion("at", [
     tiers: z.array(z.enum(SETTING_TIERS)).min(1).readonly(),
   }),
 ]);
-const sheetSlotDataSchema = z.strictObject({
+export const sheetSlotDataSchema = z.strictObject({
   draft: z.literal(true).optional(),
   bindings: z.record(
     z.string(),
@@ -149,7 +149,7 @@ const sheetSlotDataSchema = z.strictObject({
   ),
 });
 export type SheetSlotData = z.output<typeof sheetSlotDataSchema>;
-const domainData = (domain: Domain): DomainData => {
+export const domainData = (domain: Domain): DomainData => {
   switch (domain.kind) {
     case "text":
     case "value":
@@ -182,6 +182,33 @@ const domainData = (domain: Domain): DomainData => {
   }
 };
 
+export const domainOfData = (data: DomainData): Domain => {
+  switch (data.kind) {
+    case "number":
+      return data;
+    case "object":
+      return {
+        kind: "object",
+        fields: Object.fromEntries(
+          Object.entries(data.fields).map(([key, value]) => [key, domainOfData(value)]),
+        ),
+      };
+    case "options":
+      throw Error("an options domain needs a compiled product");
+    case "enum": {
+      const values: unknown = data.shape.enum;
+      if (!Array.isArray(values) || !values.length)
+        throw Error("an enum domain lists its values in shape.enum");
+      const [first, ...rest] = values.map((value) => ({ value, label: String(value) }));
+      return { kind: "enum", shape: z.fromJSONSchema(data.shape), choices: [first!, ...rest] };
+    }
+    case "text":
+      return { kind: "text", shape: z.fromJSONSchema(data.shape) as z.ZodType<string | null> };
+    case "value":
+      return { kind: "value", shape: z.fromJSONSchema(data.shape) };
+  }
+};
+
 const stateCellSourceSchema = z.enum([
   ...authorSchema.options,
   "unknown",
@@ -205,7 +232,12 @@ export const stateCellSchema = z.strictObject({
   value: z.unknown(),
   model: z.unknown(),
   pending: z
-    .strictObject({ by: authorSchema, value: z.unknown(), at: z.string().nullable() })
+    .strictObject({
+      by: authorSchema,
+      acceptedBy: authorSchema.optional(),
+      value: z.unknown(),
+      at: z.string().nullable(),
+    })
     .nullable(),
   drift: cellDriftSchema,
   freshness: z.enum(["fresh", "stale", "unverified", "never"]),
@@ -230,6 +262,7 @@ const same = (left: unknown, right: unknown) =>
 const stagedEditSchema = z.object({
   value: z.unknown(),
   by: authorSchema,
+  acceptedBy: authorSchema.optional(),
   at: z.string().nullish(),
 });
 const stagedEdit = (held: unknown) => {
@@ -273,11 +306,13 @@ export function stateCells(slot: SheetSlot, input: StateCellsInput): readonly St
               : false
             : (layer?.drift ?? "unknown");
       const stagedDiffersFromModel =
-        !edit || home.at === "local"
+        edit === undefined
           ? false
           : layer && layer.value !== undefined
             ? !same(edit.value, layer.value)
-            : "unknown";
+            : home.at === "local"
+              ? false
+              : "unknown";
       const layerSource = (): StateCellSource =>
         layer?.source === "work" ? (layer.by ?? "unknown") : (layer?.source ?? "model");
       const source: StateCellSource = edit
@@ -296,7 +331,7 @@ export function stateCells(slot: SheetSlot, input: StateCellsInput): readonly St
         domain,
         value: edit ? edit.value : (layer?.value ?? fallback ?? null),
         model,
-        pending: edit ? { by: edit.by, value: edit.value, at: edit.at ?? null } : null,
+        pending: edit ? { ...edit, at: edit.at ?? null } : null,
         drift: { modelDrift, stagedDiffersFromModel },
         freshness:
           home.at === "setting"

@@ -10,12 +10,14 @@
     "./takeoff-projection": "./src/takeoff-ops.ts"
   },
   "scripts": {
-    "check": "vp exec tsc --noEmit"
+    "check": "vp exec tsc --noEmit",
+    "test": "vp test run"
   },
   "dependencies": {
     "@pe/host-contracts": "workspace:*",
     "@pe/host-core": "workspace:*",
     "@pe/host-internal": "workspace:*",
+    "@pe/loads-contract": "workspace:*",
     "@pe/rooms-contract": "workspace:*",
     "effect": "catalog:",
     "zod": "4.3.6"

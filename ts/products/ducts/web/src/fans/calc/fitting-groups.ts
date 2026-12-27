@@ -53,8 +53,8 @@ const endOf = (end: string) => {
 function memberSubject(f: CalcFitting): SubjectPart[] {
   if (!f.proposed) return [{ id: f.elementId! }];
   const [a, b] = f.proposed.pair.map(endOf);
-  const toward = f.proposed.toward;
-  return [a!, " to ", b!, ...(toward == null ? [] : [" → ", { id: toward }])];
+  const { toward, towardConnector: connector } = f.proposed;
+  return [a!, " to ", b!, ...(toward == null ? [] : [" → ", { id: toward, connector }])];
 }
 const idsOf = (parts: readonly SubjectPart[]) =>
   parts.flatMap((p) => (typeof p === "string" ? [] : [p.id]));

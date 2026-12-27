@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { subjectRefCodeSchema } from "./subject-ref.ts";
-import type { RouteStateSpec, RouteWriteAdmission } from "./route-state.ts";
+import type { RouteStateSpec, RouteWriteAdmission, WorkKey } from "./route-state.ts";
 import type { Immutable } from "./immutable.ts";
 export type { Immutable } from "./immutable.ts";
 
@@ -41,6 +41,7 @@ export interface EntryContract {
 export interface HostWorkRegistration {
   spec: RouteStateSpec<z.ZodType>;
   admit?: RouteWriteAdmission;
+  refuses?: (key: WorkKey, caller: import("./caller.ts").Caller) => string | null;
 }
 
 export const workFingerprintSchema = z.string().regex(/^[0-9a-f]{64}$/);

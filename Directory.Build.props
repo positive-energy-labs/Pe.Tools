@@ -26,7 +26,9 @@
         <Configuration Condition="'$(Configuration)' == ''">Debug.R25</Configuration>
     </PropertyGroup>
     <PropertyGroup Condition="'$(BuildingInsideVisualStudio)' != 'true' AND '$(BuildingByReSharper)' != 'true' AND '$(PeIsolatedBuild)' != 'false'">
-        <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory).artifacts\obj\$(MSBuildProjectName)\$(Configuration)\</BaseIntermediateOutputPath>
+        <_PeObjRoot Condition="'$(PeArtifactsRoot)' != ''">$(PeArtifactsRoot)</_PeObjRoot>
+        <_PeObjRoot Condition="'$(PeArtifactsRoot)' == ''">$(MSBuildThisFileDirectory).artifacts\</_PeObjRoot>
+        <BaseIntermediateOutputPath>$(_PeObjRoot)obj\$(MSBuildProjectName)\$(Configuration)\</BaseIntermediateOutputPath>
         <!-- Base already carries the configuration; stock MSBuild would append it again -->
         <IntermediateOutputPath>$(BaseIntermediateOutputPath)</IntermediateOutputPath>
     </PropertyGroup>

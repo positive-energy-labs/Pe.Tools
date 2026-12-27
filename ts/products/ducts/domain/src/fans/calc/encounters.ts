@@ -1,4 +1,5 @@
 import type { CoverageGap, Encounter, FanClaim } from "@pe/ducts-contract/fans/fans-inputs";
+import { subjectKey } from "@pe/ducts-contract/finding-key.neutral";
 import type { SourcedValue } from "@pe/host-contracts/agent/work-value";
 import {
   coverageGaps,
@@ -32,8 +33,8 @@ export const ENCOUNTERS: Readonly<Record<`${Side}>${Reached}`, Policy>> = {
 
 import { ENCOUNTER_KEY, type EncounterRuling } from "../../encounter-ruling.ts";
 export { ENCOUNTER_KEY, type EncounterRuling } from "../../encounter-ruling.ts";
-export const backflowId = (e: Pick<Encounter, "elementId" | "connector">) =>
-  `backflow:${e.elementId}:${e.connector}`;
+export const backflowId = (e: Pick<Encounter, "uniqueId" | "connector">) =>
+  subjectKey("backflow", e, e.connector);
 
 export interface Met {
   encounter: Encounter;
@@ -45,19 +46,24 @@ export function encountersOf(
   fan: FanPortRef,
   paths: readonly CalcPath[],
   legs: Readonly<Record<string, Leg>>,
+  elements: ReadonlyMap<number, { readonly uniqueId: string }>,
   rulings: readonly EncounterRuling[] = [],
 ): Met[] {
   return paths.flatMap((p, path): Met[] => {
     const host = p.end.fan;
     if (!host || host.unitId === fan.unitId) return [];
     const last = legs[p.legIds.at(-1) ?? ""];
+    const elementId = last?.elementId ?? p.end.elementId;
+    const element = elements.get(elementId);
+    if (!element) throw Error(`The tie-in at element ${elementId} is not in this read`);
     const at = {
-      elementId: last?.elementId ?? p.end.elementId,
+      elementId,
+      uniqueId: element.uniqueId,
       connector: last?.outConnector ?? p.end.connector ?? 0,
     };
     const policy = ENCOUNTERS[`${p.side}>${p.end.reached ?? "unknown"}`];
     const ruled = rulings.find(
-      (r) => r.at.elementId === at.elementId && r.at.connector === at.connector,
+      (r) => r.at.uniqueId === at.uniqueId && r.at.connector === at.connector,
     );
     return [
       {

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { cellFor, type workSchema, type Cell } from "@pe/host-contracts/agent/work-schema";
+import { putBackInput } from "@pe/host-contracts/put-back-input";
 import { DUCT_UNIT_ROLES } from "./duct-inputs.ts";
 
 export const cell = cellFor();
@@ -21,6 +22,7 @@ export const fanCells = {
     "route",
     { label: "Write scope" },
   ),
+  putBack: cell({ kind: "value", shape: putBackInput }, "route", { label: "Put back" }),
   roles: cell(
     {
       kind: "object",
@@ -36,17 +38,18 @@ export const fanCells = {
       },
     },
     "subject",
+    { label: "Unit role" },
   ),
-  equipmentFlows: cell(cfm, "subject"),
-  ratedEsp: cell(esp, "subject"),
-  flows: cell(cfm, "subject"),
-  terminalDrops: cell(drop, "subject"),
-  componentDrops: cell(drop, "subject"),
+  equipmentFlows: cell(cfm, "subject", { label: "Unit airflow" }),
+  ratedEsp: cell(esp, "subject", { label: "Unit rated ESP" }),
+  flows: cell(cfm, "subject", { label: "Terminal airflow" }),
+  terminalDrops: cell(drop, "subject", { label: "Terminal drop" }),
+  componentDrops: cell(drop, "subject", { label: "Part drop" }),
 };
 export type FansWorkSchema = ReturnType<typeof workSchema<typeof fanCells>>;
 
 export const fanWrites = {
-  losses: ["roles"],
+  losses: [],
   fittingResults: [],
   specificCoefficient: [],
   specificLoss: ["componentDrops"],
@@ -67,5 +70,4 @@ function subjectCells(cells: Readonly<Record<string, Cell>>) {
 }
 export const fanSubjectCells = subjectCells(fanCells);
 
-export const ductSystemWrites = { losses: ["rules", "assumptions"] } as const;
-export const ductSystemWriteSegments = Object.values(ductSystemWrites).flat();
+export const ductSystemWrites = { losses: ["rules"] } as const;

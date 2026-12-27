@@ -10,6 +10,7 @@ import { tools } from "@pe/product-catalog/actions";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { Effect } from "effect";
 import { z } from "zod";
+import { settingsWorkRefusal } from "../settings-file-work.ts";
 import { familiesAdmission, type RunAdmission } from "./families-admission.ts";
 
 const workTools = Object.values(tools).flatMap((tool) =>
@@ -22,6 +23,7 @@ export function createRouteRegistrations(run: RunAdmission): HostWorkRegistratio
   return workTools.map(({ spec, name }) => ({
     spec,
     ...(name === "families" ? { admit: familiesAdmission(run) } : {}),
+    ...(name === "settings" ? { refuses: settingsWorkRefusal } : {}),
   }));
 }
 
@@ -30,6 +32,13 @@ const routes = new Set([
   ...workTools.map(({ spec }) => spec.route),
   ...(Object.keys(catalogWorks) as (keyof typeof catalogWorks)[]),
 ]);
+
+const compactSchema = (schema: unknown): unknown =>
+  JSON.parse(
+    JSON.stringify(schema, (key, value) =>
+      key === "$schema" || (key === "additionalProperties" && value === false) ? undefined : value,
+    ),
+  );
 
 export const routeGraphReads = [...routes].map((key) => {
   const page = routeManifest.find((route) => route.key === key);
@@ -48,14 +57,18 @@ export const routeGraphReads = [...routes].map((key) => {
         fields: Object.fromEntries(
           (page ? Object.entries(routeAddress(page.key).fields) : []).map(([name, field]) => [
             name,
-            { agent: field.agent, schema: z.toJSONSchema(field.schema, { io: "input" }) },
+            {
+              agent: field.agent,
+              schema: compactSchema(z.toJSONSchema(field.schema, { io: "input" })),
+            },
           ]),
         ),
         verbs: Object.fromEntries(
           entries.map((entry) => {
             const verb = linkedCatalog().entries.get(`command:${entry}`)?.discovery;
             if (!verb) throw Error(`Route ${key}: missing command schema for ${entry}`);
-            return [entry, { entry, ...verb }];
+            const { title: _title, input, ...rest } = verb;
+            return [entry, { ...rest, input: compactSchema(input) }];
           }),
         ),
       })),

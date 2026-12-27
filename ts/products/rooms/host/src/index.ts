@@ -1,13 +1,6 @@
 import { bindWork, type DocumentKey } from "@pe/host-contracts/agent";
 import { stateCells } from "@pe/host-contracts/agent/slots";
-import {
-  HeavyReadCache,
-  RevitRead,
-  WorkRead,
-  sha256Hex,
-  type Refused,
-  type CacheCodec,
-} from "@pe/host-core";
+import { HeavyReadCache, RevitRead, WorkRead, type Refused, type CacheCodec } from "@pe/host-core";
 import { defineRead } from "@pe/host-core/reads";
 import { product, regionCode } from "@pe/rooms-contract/product";
 import { roomsSheetSlot } from "@pe/rooms-contract/slots";
@@ -40,7 +33,7 @@ const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 const point2 = z.tuple([z.number(), z.number()]);
 const xy = (point: readonly number[]) => point2.parse(point.slice(0, 2));
-const ring = (points: readonly (readonly number[])[]) => points.map(xy);
+export const ring = (points: readonly (readonly number[])[]) => points.map(xy);
 const unreadable = (rows: readonly { parameter: string; reason: string }[] | null | undefined) =>
   (rows ?? []).map(({ parameter, reason }) => ({ parameter, reason }));
 const doc = (key: DocumentKey) => ({ kind: "document" as const, key });
@@ -213,5 +206,3 @@ export const latestTakeoff = defineRead({
       return yield* cache.latest("takeoff", target, takeoffCaptureCodec);
     }),
 });
-
-export const takeoffContentDigest = (text: string) => sha256Hex(text);

@@ -1,42 +1,14 @@
 import {
   holdingsReadingSchema,
+  type HoldingsReadingResult,
   type Machine,
-  type SdkSessionSelection,
 } from "@pe/host-contracts/agent";
-import type { DocumentKey } from "@pe/host-contracts/agent/subject-ref";
-import type { HeldElement, ProcessIdentity } from "@pe/host-contracts/pe-revit-contract";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { MachineLeg } from "./machine.ts";
 
 import { machineAttachments } from "@pe/host-contracts/agent";
 
 type HoldingsReading = z.infer<typeof holdingsReadingSchema>;
-
-type HoldingsReadingResult =
-  | { state: "refused"; code: string; detail: string }
-  | {
-      state: "ok";
-      process: ProcessIdentity;
-      session: SdkSessionSelection;
-      key: DocumentKey;
-      title: string;
-      observedAtUtc: string;
-      leg: MachineLeg;
-      source: string;
-      digest: string;
-      empty: boolean;
-      savedNotSynced: boolean | null;
-      unsaved: boolean;
-      workshared: boolean;
-      section: "elements" | "worksets";
-      total: number;
-      elementCount: number;
-      worksetCount: number;
-      offset: number;
-      rows: readonly HeldElement[] | readonly string[];
-      nextCursor: string | null;
-    };
 
 export function readHoldings(machine: Machine, request: HoldingsReading): HoldingsReadingResult {
   const refuse = (code: string, detail: string) => ({ state: "refused" as const, code, detail });
@@ -126,7 +98,10 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
   const { elements, worksets, ...facts } = document.holdings;
   const ordered = [...elements]
     .map((element) => ({ ...element, requesters: [...element.requesters].sort() }))
-    .sort((a, b) => a.id - b.id);
+    .sort(
+      (a, b) =>
+        Number(b.changedSinceSync === true) - Number(a.changedSinceSync === true) || a.id - b.id,
+    );
   const sortedWorksets = [...worksets].sort();
   const selected = request.section === "worksets" ? sortedWorksets : ordered;
   const digest = createHash("sha256")
@@ -179,6 +154,8 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
     section: request.section,
     total: selected.length,
     elementCount: ordered.length,
+    changedCount: ordered.filter((element) => element.changedSinceSync === true).length,
+    changeUnknownCount: ordered.filter((element) => element.changedSinceSync === null).length,
     worksetCount: worksets.length,
     offset,
     rows,

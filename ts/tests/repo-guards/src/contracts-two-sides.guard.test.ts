@@ -133,6 +133,7 @@ const insulation = [
     side: "web",
     reason: "Web keeps its current contract imports.",
     declarations: [
+      ["agent/author.ts", "authorLabel"],
       ["agent/contribution.ts", "pageAddress"],
       ["agent/document-key.ts", "unsaved"],
       ["agent/families.ts", "showFamilyCell"],
@@ -170,7 +171,6 @@ const insulation = [
       ["agent/schedule-grid-data.ts", "MeasuredDisplayUnit"],
       ["agent/schedule-grid-data.ts", "MeasuredValue"],
       ["agent/settings.ts", "FileWorkDocument"],
-      ["agent/settings.ts", "settingsFieldPointer"],
       ["agent/shell-state.ts", "ShellCut"],
       ["agent/slots/picture.ts", "Mark"],
       ["agent/slots/picture.ts", "PictureScope"],
@@ -193,7 +193,6 @@ const insulation = [
     declarations: [
       ["agent/product-homes.ts", "entity"],
       ["agent/product-homes.ts", "familyParameter"],
-      ["agent/product-homes.ts", "homeFile"],
       ["agent/product-homes.ts", "productRead"],
       ["agent/product-homes.ts", "revitEntity"],
     ],
@@ -227,6 +226,20 @@ const toolingOnly = [
   ["node/service-identity.ts#devFrontendPort", "apps/web/vite.config.ts"],
   ["node/service-identity.ts#devT3Home", "apps/host/scripts/run-t3-pe.ts"],
 ] as const;
+
+const awaitingConsumers = {
+  reason:
+    "Crusade foundations-20261224 settled these contracts before the slices that consume them. Crusade engineering-20261225 moved putBackWords here before Sizing's write uses it, and WAS_BLANK before Schedules' put-back does. An entry is stale once every export under it has two sides.",
+  prefixes: [
+    "agent/cell-kind.ts#",
+    "agent/decision-key.ts#",
+    "agent/decision.ts#",
+    "agent/product.ts#StoredWork",
+    "agent/reading-handle.ts#",
+    "put-back.ts#putBackWords",
+    "put-back.ts#WAS_BLANK",
+  ],
+} as const;
 
 function protectedPath(file: string) {
   return /^(?:apps\/web\/src\/|packages\/web-kernel\/src\/|products\/[^/]+\/(?:domain|contract|web)\/|packages\/(?:browser\/|ui\/|runtime\/src\/basis\.ts$|host-core\/src\/ports\.ts$|product-catalog\/src\/client\/))/.test(
@@ -559,6 +572,7 @@ test("each host-contracts export serves at least two production sides", () => {
     }
   }
 
+  const stillAwaited = new Set<string>();
   for (const [key, symbol] of definitions) {
     const callers = [...(sides.get(symbol) ?? [])].sort();
     const roots = [...(origins.get(symbol) ?? [])];
@@ -572,10 +586,18 @@ test("each host-contracts export serves at least two production sides", () => {
       continue;
     if (crossModule.has(symbol) && roots.length && roots.every((origin) => allowed.has(origin)))
       continue;
+    const awaited = awaitingConsumers.prefixes.find((prefix) => key.startsWith(prefix));
+    if (awaited) {
+      stillAwaited.add(awaited);
+      continue;
+    }
     const subpaths = [...(entries.get(symbol) ?? [])].sort();
     violations.push(
       `${contracts}${key} [${subpaths.join(", ") || "package-private export"}]: ${callers.join(", ") || "no production side"}${callers.length && !demanded ? " (same-file only)" : ""}`,
     );
   }
+  for (const prefix of awaitingConsumers.prefixes)
+    if (!stillAwaited.has(prefix))
+      violations.push(`${contracts}${prefix}: stale awaiting-consumers entry`);
   expect(violations.sort()).toEqual([]);
 });

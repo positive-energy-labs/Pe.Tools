@@ -10,7 +10,7 @@ Support needs useful product logs when a machine is offline. Analytics can lose 
 
 1. ActionJournal and SDK receipts own outcomes. Neither a click, an HTTP response nor telemetry proves a mutation.
 2. Send telemetry and feedback directly to PostHog on a best-effort basis. Drop offline events. Keep no delivery outbox, browser retry or opaque ID mapping.
-3. Export only allowlisted product logs in the support ZIP. Exclude credentials and private activity logs, and mask recognizable tokens. Do not collect arbitrary machine state.
+3. The support ZIP collects the named failure records that debugging needs: product logs, SDK update and session records (command responses in them can contain model data), installer logs, Windows installer and crash events, journal summaries and add-in manifest names (owner, 2026-12-23). Exclude credentials, sign-in stores, screenshots, raw journals and private activity logs, and mask recognizable tokens on a best-effort basis. Walk no state tree it does not name.
 4. Keep model content, raw logs, credentials and personal window titles out of automatic telemetry. [ADR 0073](0073-installed-users-and-pcs-are-named-in-posthog.md) covers installed account and machine names.
 5. Explicit UI feedback and [agent feedback](0019-agents-report-on-their-own-tooling.md) can include user-supplied content.
 6. **Dev lane.** Lane selects configuration before keys are read: dev emits only with the explicit preferences key and never falls back to the installed manifest key.

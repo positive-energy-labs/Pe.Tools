@@ -14,10 +14,11 @@ namespace Pe.Revit.Tests.Proofs;
 
 [TestFixture]
 public sealed class ReviewedStepChainProofTests {
+    private static IReadOnlyDictionary<string, Op> _ops = null!;
+
     [OneTimeSetUp]
     public void RegisterOps() {
-        _ = OpRegistry.RegisterFromLoadedPeAssemblies();
-        _ = OpRegistry.Bind(new RevitDataRequestService());
+        _ops = OpRegistry.Read([typeof(Pe.App.Host.ParameterBridgeOps).Assembly]);
     }
 
     [Test]
@@ -26,8 +27,8 @@ public sealed class ReviewedStepChainProofTests {
         var document = ui.Application.NewProjectDocument(UnitSystem.Imperial);
         try {
             var info = document.ProjectInformation.Id.Value();
-            var detail = OpRegistry.All.Single(op => op.Key == "revit.detail.parameter-values");
-            var apply = OpRegistry.All.Single(op => op.Key == "revit.apply.parameter-values");
+            var detail = _ops["revit.detail.parameter-values"];
+            var apply = _ops["revit.apply.parameter-values"];
             using var queue = new RevitTaskQueue(ui);
             var serializer = JsonSerializer.Create(SdkOperations.Json);
 

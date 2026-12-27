@@ -23,6 +23,19 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
     private CapabilityTarget? _target;
     private ContextMenu? _menu;
     private readonly Dictionary<string, LeadingControl> _controls = new();
+
+    private static (string Label, (string Header, JObject? Input)[] Choices)? Question(RibbonRead read) => read.ProjectHome switch {
+        "needs-folder" => (ChooseFolder, []),
+        "rebind" => ("Confirm this project's folder", [
+            ($"Keep {read.ProjectFolder} as this project's folder", new() { ["path"] = read.ProjectFolder }),
+            ("Choose a different folder…", null)
+        ]),
+        "moved-or-copy" => ("Was this model moved or copied?", [
+            ("It was moved or renamed. Keep its recorded decisions.", new() { ["answer"] = "moved" }),
+            ("It is a copy. Give it its own decisions, starting from the original's.", new() { ["answer"] = "copy" })
+        ]),
+        _ => null
+    };
     internal bool IsTarget(CapabilityTarget target) => this._target == target;
     internal CapabilityTarget? Target => this._target;
 
@@ -76,16 +89,16 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
             if (!this._controls.TryGetValue(wire, out var control)) {
                 control = new();
                 control.Button.Click += async (_, _) => {
-                    if (control.ChoosingFolder) await this.PickFolderAsync(app, target, control, opening);
+                    if (control.Choices is { } choices) await this.AskAsync(app, target, control, opening, choices);
                     else await this.PickAsync(app, target, wire, control, opening);
                 };
                 this._controls.Add(wire, control);
             }
-            var choosingFolder = tier == HomeTier.Project && read.ProjectHome == "needs-folder";
-            if (choosingFolder && this._menu is { } menu && menu.PlacementTarget == control.Button)
+            var question = tier == HomeTier.Project ? Question(read) : null;
+            if (question?.Label != control.Asking && this._menu is { } menu && menu.PlacementTarget == control.Button)
                 menu.IsOpen = false;
-            control.Present(choosingFolder, title, row.Refusal);
-            var page = choosingFolder ? null : ToolbarPageNavigation.SameOrigin(read.Host, row.Href);
+            control.Present(question?.Label, question?.Choices, title, row.Refusal);
+            var page = question is null ? ToolbarPageNavigation.SameOrigin(read.Host, row.Href) : null;
             if (page is not null && target.Session is { } session)
                 page = ToolbarPageNavigation.InView(page, "revit-strip", session);
             strip.SetContent(page, control, async gear => await this.PickAsync(app, target, wire, control, opening, gear));
@@ -106,7 +119,7 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
                 ["tier"] = tier, ["keys"] = new JArray(pages.Select(page => page.Key))
             });
             if (!await this.CurrentAsync(app, target, ct) || !opening.CanRender(revision) ||
-                control.ChoosingFolder || !gear.IsVisible)
+                control.Asking is not null || !gear.IsVisible)
                 return;
             var setting = read.Tiers.Single(row => row.Tier == tier);
             var eligible = (read.Eligible ?? []).ToHashSet(StringComparer.Ordinal);
@@ -144,11 +157,30 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
             gear.IsEnabled = true;
             menu.IsOpen = true;
         } catch (Exception error) {
-            if (await this.CurrentAsync(app, target, ct) && opening.CanRender(revision) && !control.ChoosingFolder && gear.IsVisible)
+            if (await this.CurrentAsync(app, target, ct) && opening.CanRender(revision) && control.Asking is null && gear.IsVisible)
                 control.Report(error.Message, failed: true);
         } finally {
             gear.IsEnabled = true;
         }
+    }
+
+    private async Task AskAsync(UIApplication app, CapabilityTarget target, LeadingControl control,
+        ToolbarOpening opening, (string Header, JObject? Input)[] choices) {
+        if (choices.Length == 0) {
+            await this.PickFolderAsync(app, target, control, opening);
+            return;
+        }
+        if (!opening.CanAct) return;
+        if (this._menu is { } previous) previous.IsOpen = false;
+        var menu = this._menu = new ContextMenu { PlacementTarget = control.Button, Placement = PlacementMode.Bottom };
+        foreach (var (header, input) in choices) {
+            var item = new MenuItem { Header = header };
+            item.Click += async (_, _) => await (input is null
+                ? this.PickFolderAsync(app, target, control, opening)
+                : this.ApplyAsync(app, target, control, input.ContainsKey("answer") ? "project.home.answer" : "project.home.set", input, opening));
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
     }
 
     private async Task PickFolderAsync(UIApplication app, CapabilityTarget target,
@@ -167,14 +199,14 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
         control.Button.IsEnabled = false;
         try {
             if (!await this.CurrentAsync(app, target, ct)) return;
-            var folder = key == "project.home.set";
-            control.Report(folder ? "Setting project folder…" : null, failed: false);
+            var folder = key != "settings.tiers.write";
+            control.Report(folder ? "Writing to Project Information…" : null, failed: false);
             var problem = await ToolbarContentClient.ApplyAsync(key, target, input, this._lifetime.Token);
             var read = problem is null && !ct.IsCancellationRequested
                 ? await ToolbarContentClient.ReadAsync(target, ct) : null;
             if (!await this.CurrentAsync(app, target, ct)) return;
             if (folder && read is { ProjectHome: not "ready" })
-                problem = "The folder was saved. The toolbar has yet to confirm the project home.";
+                problem = "Project Information was written. The toolbar has yet to confirm the project home.";
             control.Report(problem, failed: problem is not null);
             if (problem is null && read is not null)
                 this.Render(app, target, read, opening);
@@ -206,15 +238,16 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
         }
 
         internal Button Button { get; } = new() { HorizontalAlignment = HorizontalAlignment.Left };
-        internal bool ChoosingFolder { get; private set; }
+        internal string? Asking { get; private set; }
+        internal (string Header, JObject? Input)[]? Choices { get; private set; }
 
-        internal void Present(bool choosingFolder, string title, string? refusal) {
-            this.ChoosingFolder = choosingFolder;
-            this.Margin = new Thickness(choosingFolder ? 4 : 0);
-            this._label.Text = choosingFolder ? ChooseFolder : "⚙";
-            this.Button.Width = choosingFolder ? double.NaN : 24;
-            this.Button.Height = choosingFolder ? double.NaN : 24;
-            AutomationProperties.SetName(this.Button, choosingFolder ? ChooseFolder : $"{title} toolbar settings");
+        internal void Present(string? asking, (string Header, JObject? Input)[]? choices, string title, string? refusal) {
+            (this.Asking, this.Choices) = (asking, choices);
+            this.Margin = new Thickness(asking is null ? 0 : 4);
+            this._label.Text = asking ?? "⚙";
+            this.Button.Width = asking is null ? 24 : double.NaN;
+            this.Button.Height = asking is null ? 24 : double.NaN;
+            AutomationProperties.SetName(this.Button, asking ?? $"{title} toolbar settings");
             this._refusal = refusal;
             this.UpdateHelp();
         }

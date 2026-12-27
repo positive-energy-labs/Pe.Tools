@@ -106,15 +106,10 @@ class AdmissionTests(unittest.TestCase):
             barriers(stack)
             stack.enter_context(patch.object(a, "require_setup_admission"))
             stack.enter_context(patch.object(a, "run_dir", return_value=root))
-            stack.enter_context(patch.object(a.shutil, "which", return_value="pnpm"))
-            install = stack.enter_context(patch.object(
-                a.subprocess, "run", return_value=subprocess.CompletedProcess([], 9),
-            ))
+            install = stack.enter_context(patch.object(a, "run_command", return_value=9))
             with self.assertRaisesRegex(SystemExit, "Frozen workspace install failed with exit 9"):
                 a.setup("guard", ["--host-only"])
-            install.assert_called_once_with(
-                ["pnpm", "install", "--frozen-lockfile", "--prefer-offline"], cwd=a.CHECKOUT / "ts", env=None,
-            )
+            install.assert_called_once_with("pnpm", "install", "--frozen-lockfile", "--prefer-offline", cwd=a.CHECKOUT / "ts")
             self.assertFalse(root.exists())
 
     def test_resume_is_also_gated(self):
@@ -136,6 +131,7 @@ class AdmissionTests(unittest.TestCase):
             adopt.assert_called_once()
             session.assert_called_once()
 
+    @unittest.skipUnless(sys.platform == "win32", "acceptance.main requires Windows")
     def test_help_bypasses_admission_and_sdk_help_is_forwarded(self):
         with ExitStack() as stack:
             barriers(stack)
@@ -148,6 +144,7 @@ class AdmissionTests(unittest.TestCase):
             sdk.assert_called_once_with("guard", "guide", ["session", "--help"])
             command.assert_not_called()
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows PowerShell pipeline and acceptance.main")
     def test_outer_shell_pipeline_cannot_bypass_internal_hold(self):
         script = str(Path(__file__).resolve()).replace("'", "''")
         python = sys.executable.replace("'", "''")

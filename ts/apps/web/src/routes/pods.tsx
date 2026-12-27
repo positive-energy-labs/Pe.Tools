@@ -13,9 +13,9 @@ import { hostRead } from "@pe/host-contracts/agent/route";
 import { Pane, Split } from "@pe/ui/pane";
 import { Button, type CommandName } from "@pe/ui/write";
 import { podMemberOfCode, GoalBody, MemberBody, MembersBody, RunsBody } from "#/pods/bodies";
-import { said } from "#/work/command-button";
+import { saveFile } from "#/work/file-editor";
 import { useCommand } from "#/work/use-command";
-import { useDisplayedRead, useRead } from "#/work/use-read";
+import { useDisplayedRead, useRead, type ReadResult } from "#/work/use-read";
 import { WorkRoute, openSet, type WorkSurface, type WorkView } from "#/work/work-route";
 
 const loaded = hostRead(author);
@@ -122,6 +122,7 @@ function usePodsScreen(s: Surface): WorkView {
         key={verb.name}
         target={hostTarget}
         work={work}
+        read={author}
         refusal={refusal ?? verb.refusal ?? null}
       />
     )),
@@ -222,7 +223,8 @@ interface PodVerb {
 function HostVerb(
   p: PodVerb & {
     target: ExecutionTarget;
-    work: Pick<Surface["work"], "key" | "revision">;
+    work: Surface["work"];
+    read: ReadResult<z.output<typeof podsValue>>;
   },
 ) {
   const cmd = useCommand();
@@ -231,13 +233,20 @@ function HostVerb(
       name={p.name}
       label={p.label}
       refusal={p.refusal}
-      act={async () => {
-        const { key, revision } = p.work;
-        if (!key || revision === undefined) return { kind: "refused", text: "Reading Work…" };
-        return said(
-          await cmd.run(handle(p.command), p.target, { ...p.input?.(), work: { key, revision } }),
-        );
-      }}
+      act={() =>
+        saveFile({
+          work: p.work,
+          run: (input) => cmd.run(handle(p.command), p.target, { ...p.input?.(), ...input }),
+          read: p.read,
+          put: ({ member, ...data }, { sha256, rawContent }, over) => ({
+            ...data,
+            member:
+              member && sha256 && member.sha256 === over
+                ? { ...member, sha256, content: rawContent }
+                : member,
+          }),
+        })
+      }
     />
   );
 }

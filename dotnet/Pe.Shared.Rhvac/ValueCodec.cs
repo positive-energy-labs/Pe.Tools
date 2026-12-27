@@ -68,11 +68,6 @@ public static class ValueCodec {
         }
     }
     private static void Require(byte[] bytes, int offset, int size) { if (offset > bytes.Length - size) throw new FormatException("Truncated variant array."); }
-    public static JToken CarryForward(JArray values, int index) {
-        if (index < 0) throw new ArgumentOutOfRangeException(nameof(index));
-        if (values.Count == 0) throw new InvalidOperationException("An empty array has no carry-forward value.");
-        return values[Math.Min(index, values.Count - 1)].DeepClone();
-    }
     public static bool Equal(JToken? a, JToken? b) => JToken.DeepEquals(a, b);
     public static JObject ArrayDifference(JArray before, JArray after) {
         var indexes = new JArray();
@@ -87,5 +82,4 @@ public static class ValueCodec {
 
 public static class RhvacValueCodec {
     public static DecodeResult Decode(byte[]? bytes) => ValueCodec.Decode(bytes);
-    public static JToken CarryForward(JArray values, int index) => ValueCodec.CarryForward(values, index);
 }

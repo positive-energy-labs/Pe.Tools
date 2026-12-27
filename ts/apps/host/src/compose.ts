@@ -99,6 +99,7 @@ export function localPortsLayer(
     options.rhvacRunner ??
     desktopRhvacRunnerLayer({
       sourceRoot: config.sourceRoot,
+      installedRoot: config.installedRoot,
       rootPath: config.rootPath,
     });
   return Layer.mergeAll(

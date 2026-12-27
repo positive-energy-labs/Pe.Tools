@@ -1,6 +1,8 @@
+import { personKeySchema } from "@pe/host-contracts/agent";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { Clock, Context, Deferred, Effect, Fiber, Layer, Option } from "effect";
+import { openCoreLayer } from "./open-work-routes.ts";
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vite-plus/test";
 import {
@@ -13,7 +15,6 @@ import {
 import {
   AuthorityDb,
   CheckpointHistory,
-  hostCoreLayer,
   RevitFleet,
   RevitTransport,
   defineCommand,
@@ -401,12 +402,13 @@ describe("journal + Stop on two in-process hosts", () => {
         work.put(familiesWork, { doc: { cells: { A: { edit: 1 } } }, expectedRevision: 0 }, by),
       );
       host.controls.revit.failNextExchange(SESSION, "uncertain", { admitBeforeFail: true });
-      yield* asWrite(host, { kind: "human", via: "local", login: "other" })((by) =>
-        journal.execute(familiesApplyCmd("lost-cell"), { families: ["A"] }, by, {
-          id: "lost",
-          target: docTarget,
-          wait: false,
-        }),
+      yield* asWrite(host, { kind: "human", via: "local", person: personKeySchema.parse("other") })(
+        (by) =>
+          journal.execute(familiesApplyCmd("lost-cell"), { families: ["A"] }, by, {
+            id: "lost",
+            target: docTarget,
+            wait: false,
+          }),
       );
       expect((yield* journal.wait("lost")).state).toBe("unknown");
       expect(yield* refusal(me((by) => work.undo(familiesWork, by, { restoreOf: 1 })))).toBe(
@@ -997,7 +999,7 @@ describe("journal + Stop on two in-process hosts", () => {
         const dbCtx = yield* Layer.build(mem.layer);
         const baseDb = Context.get(dbCtx, AuthorityDb);
         const baseFleet = yield* Layer.build(
-          hostCoreLayer().pipe(Layer.provide(Layer.succeedContext(dbCtx))),
+          openCoreLayer().pipe(Layer.provide(Layer.succeedContext(dbCtx))),
         );
         const realFleet = Context.get(baseFleet, RevitFleet);
 
@@ -1250,7 +1252,7 @@ describe("journal + Stop on two in-process hosts", () => {
         const portsLayer = Layer.succeedContext(
           Context.add(baseCtx, RevitTransport, countedTransport),
         );
-        const ctx = yield* Layer.build(hostCoreLayer().pipe(Layer.provideMerge(portsLayer)));
+        const ctx = yield* Layer.build(openCoreLayer().pipe(Layer.provideMerge(portsLayer)));
         const journal = Context.get(ctx, ActionJournal);
         const history = Context.get(ctx, CheckpointHistory);
         const fleet = Context.get(ctx, RevitFleet);
@@ -1384,30 +1386,34 @@ describe("journal + Stop on two in-process hosts", () => {
   );
 
   effectTest(
-    "13. Work rows store the bare doc under its route's schema stamp: another stamp reads absent, and every put runs the route's check",
+    "13. Work rows store the bare doc: an undeclared route reads and refuses a write, and every put runs the declared check",
     () =>
       Effect.gen(function* () {
         const host = yield* bootHost("work-stamp");
         const db = Context.get(host.ctx, AuthorityDb);
         const workRead = Context.get(host.ctx, WorkRead);
         const routes = Context.get(host.ctx, WorkRoutes);
-        const read = (key: WorkKey) => workRead.get(key).pipe(Effect.provide(FeedDepsNoopLayer));
+        const read = (key: WorkKey) =>
+          workRead.get(key).pipe(
+            Effect.provide(FeedDepsNoopLayer),
+            Effect.map(({ stored: doc, revision }) => ({ doc, revision })),
+          );
 
         const ductsKey = bindWork("duct-systems", DOC);
         const plainKey = bindWork("fans", DOC);
-        const staleKey = bindWork("families", DOC);
+        const goneKey = bindWork("retired-pod", DOC);
         routes.register("duct-systems", {
-          schemaVersion: 4,
-          check: (doc) =>
-            doc && typeof doc === "object" && "rules" in doc ? null : "rules missing",
+          problems: (doc) =>
+            doc && typeof doc === "object" && "rules" in doc
+              ? []
+              : [{ path: [], message: "rules missing" }],
         });
         const ductsDoc = { rules: { "elbow-round-smooth": { table: "CD3-21" } } };
         const plainDoc = { cells: { fanA: { cfm: 1200 } } };
-        const row = (key: WorkKey, revision: number, schemaVersion: number, doc: unknown) => ({
+        const row = (key: WorkKey, revision: number, doc: unknown) => ({
           kind: key.route,
           scopeKey: workKey(key),
           revision,
-          schemaVersion,
           sink: "work" as const,
           docJson: JSON.stringify(doc),
           updatedMs: 1_700_000_000_000,
@@ -1415,9 +1421,9 @@ describe("journal + Stop on two in-process hosts", () => {
         yield* db.tx("seed-work-stamps", (tx) => {
           tx.insert(peDbSchema.subject)
             .values([
-              row(ductsKey, 3, 4, ductsDoc),
-              row(plainKey, 2, 1, plainDoc),
-              row(staleKey, 5, 2, { stale: true }),
+              row(ductsKey, 3, ductsDoc),
+              row(plainKey, 2, plainDoc),
+              row(goneKey, 5, { kept: true }),
             ])
             .returning({ id: peDbSchema.subject.id })
             .all();
@@ -1426,18 +1432,20 @@ describe("journal + Stop on two in-process hosts", () => {
         expect(yield* read(ductsKey)).toEqual({ doc: ductsDoc, revision: 3 });
         expect(yield* read(plainKey)).toEqual({ doc: plainDoc, revision: 2 });
 
-        expect(yield* read(staleKey)).toEqual({ doc: null, revision: 0 });
-        yield* asWrite(
-          host,
-          human,
-        )((by) =>
-          Context.get(host.ctx, WorkWrite).put(
-            staleKey,
-            { doc: { fresh: 1 }, expectedRevision: 0 },
-            by,
+        const undeclared = yield* Effect.flip(
+          asWrite(
+            host,
+            human,
+          )((by) =>
+            Context.get(host.ctx, WorkWrite).put(
+              goneKey,
+              { doc: { fresh: 1 }, expectedRevision: 5 },
+              by,
+            ),
           ),
         );
-        expect((yield* read(staleKey)).doc).toEqual({ fresh: 1 });
+        expect(undeclared.problem).toBe("work.route-unknown");
+        expect(yield* read(goneKey)).toEqual({ doc: { kept: true }, revision: 5 });
 
         const refused = yield* Effect.flip(
           asWrite(

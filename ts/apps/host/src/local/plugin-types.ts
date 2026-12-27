@@ -10,6 +10,22 @@ export type T3PluginAuthResult =
       readonly pairingId?: string;
     };
 
+export type T3PluginMcpClientAuthResult =
+  | { readonly kind: "absent" }
+  | { readonly kind: "rejected" }
+  | {
+      readonly kind: "authenticated";
+      readonly label: string;
+      readonly access:
+        | "read-only"
+        | "approval-required"
+        | "auto-accept-edits"
+        | "auto"
+        | "full-access";
+      readonly pairingId: string;
+      readonly peerLink: boolean;
+    };
+
 export interface T3RunRef {
   readonly thread: string;
   readonly turn: string;

@@ -2,6 +2,7 @@ using Newtonsoft.Json;
 using Autodesk.Revit.DB.ExtensibleStorage;
 using Autodesk.Revit.DB.ExternalService;
 using Autodesk.Revit.DB.Mechanical;
+using Pe.Revit.DocumentData.Parameters;
 using Pe.Revit.Failures;
 using Pe.Revit.Parameters;
 using Pe.Revit.Tasks;
@@ -62,6 +63,9 @@ public static class DuctApplier {
         public Func<string>? Write { get; set; }
         public Element? Element { get; init; }
         public ElementId? Owner { get; init; }
+        public ParameterTarget? Was { get; init; }
+        public Func<Parameter?>? Live { get; init; }
+        public ParameterTarget? Wrote { get; set; }
         public (Guid Server, Schema Schema, IReadOnlyList<(string Field, string Value)> Fields)? Loss { get; init; }
 
         public Item Refuse(string reason) {
@@ -99,12 +103,16 @@ public static class DuctApplier {
         var items = new List<Item>();
         var seen = new HashSet<(string, long)>();
         Item? Duplicate(string kind, long id) => seen.Add((kind, id)) ? null : new Item(id, kind, null).Refuse("the request names this id twice");
+        ParameterTarget? Labelled(ParameterTarget? read) =>
+            read is not null && doc.GetElement(read.UniqueId) is { } owner && DuctSnapshots.Label(owner, slots.Label) is { } label
+                ? read with { ElementLabel = label }
+                : read;
         Item Plan(string kind, long id, Func<Item> plan) {
             try {
                 var item = plan();
                 var element = item.Element ?? doc.GetElement(id.ToElementId());
                 return element is null ? item : item with {
-                    ElementLabel = ReviewLabel(element), UniqueId = element.UniqueId,
+                    ElementLabel = ReviewLabel(element, slots.Label), UniqueId = element.UniqueId, Was = Labelled(item.Was),
                     Parameter = item.Parameter ?? kind, Scope = item.Scope ?? "instance"
                 };
             } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex) || ex is ArgumentException) {
@@ -173,13 +181,16 @@ public static class DuctApplier {
             return $"revision {next.WorkRevision}";
         };
 
-        var failed = Execute(doc, items);
+        var warnings = new List<string>();
+        var failed = Execute(doc, items, warnings);
         if (failed is not null) {
             foreach (var i in items.Where(i => i.Outcome == "planned"))
                 i.Refuse($"not written: stage {failed} failed and the whole apply rolled back");
             return Result(false, items, null, storeRevision);
         }
 
+        foreach (var i in items.Where(i => i.Outcome == "written" && i.Live is not null))
+            i.Wrote = Try(i.Live!) is { } live ? Labelled(ParameterTargets.Read(live.Element, live)) : null;
         foreach (var i in items.Where(i => i.Outcome == "written" && i.Element is { IsValidObject: true } && i.Loss is not null))
             if (Pressure(i.Element!.get_Parameter(BuiltInParameter.RBS_DUCT_PRESSURE_DROP)) is { } effective)
                 i.After += $"; reported effective pressure {effective:0.#####} in-wg";
@@ -191,7 +202,9 @@ public static class DuctApplier {
             .OrderBy(m => m.Name, StringComparer.Ordinal)
             .Select(DuctSnapshots.RevitSystem)
             .ToList();
-        return Result(false, items, systems, store.Outcome == "written" ? next.WorkRevision : storeRevision);
+        return Result(false, items, systems, store.Outcome == "written" ? next.WorkRevision : storeRevision) with {
+            Warnings = warnings.Count > 0 ? warnings : null
+        };
     }
 
     private static IEnumerable<Item> StoreEntries(Document doc, DuctLossStore? stored, DuctLossStore next) {
@@ -211,8 +224,6 @@ public static class DuctApplier {
         foreach (var (name, before, after) in names)
             if (!string.Equals(before, after, StringComparison.Ordinal))
                 yield return Entry(null, "slot", name, before ?? "none", after ?? "none");
-        foreach (var e in Changes("verdict", stored?.Verdicts, next.Verdicts, v => v.Verdict, FirstId)) yield return e;
-        foreach (var e in Changes("role", stored?.Roles, next.Roles, v => v.Role)) yield return e;
         foreach (var e in Changes("store-rule", stored?.Rules, next.Rules, v => v.Table ?? "none")) yield return e;
         foreach (var e in Changes("store-instance", stored?.Instances, next.Instances, v => $"{v.Table ?? "no table"} c={v.Coefficient:0.#####}")) yield return e;
         foreach (var e in Changes("store-drop", stored?.Terminals, next.Terminals, v => $"{v.InWg:0.#####} in-wg ({v.Source ?? "no source"})")) yield return e;
@@ -222,14 +233,14 @@ public static class DuctApplier {
         static string FlowReceipt(DuctFlowRecord v) => $"{v.Cfm:0.###} cfm to {v.Parameter ?? "unknown parameter"} ({v.Source ?? "no source"})";
 
         IEnumerable<Item> Changes<TValue>(string kind, IReadOnlyDictionary<string, TValue>? had, IReadOnlyDictionary<string, TValue> will,
-            Func<TValue, string> show, Func<string, long?>? semanticId = null) {
+            Func<TValue, string> show) {
             had ??= new Dictionary<string, TValue>();
             foreach (var key in had.Keys.Union(will.Keys).OrderBy(key => key, StringComparer.Ordinal)) {
                 var before = had.TryGetValue(key, out var b) ? show(b) : "none";
                 var after = will.TryGetValue(key, out var a) ? show(a) : "none";
                 if (before == after) continue;
-                if (kind is "verdict" or "store-rule") {
-                    yield return Entry(semanticId?.Invoke(key), kind, key, before, after);
+                if (kind is "store-rule") {
+                    yield return Entry(null, kind, key, before, after);
                     continue;
                 }
 
@@ -258,19 +269,13 @@ public static class DuctApplier {
             : $"the request authors provenance with no write of its own ({string.Join(", ", unbacked)}); provenance records only writes that land, so stage the write or delete the entry";
     }
 
-    private static long? FirstId(string key) =>
-        key.Split(':', '|').Skip(1).FirstOrDefault(part => part.Length > 0 && part.All(char.IsDigit)) is { } id
-        && long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
-            ? value
-            : null;
-
     internal static void RequireHomes(IEnumerable<Guid> servers, bool store) {
         foreach (var server in servers)
             HomeDoor.Require("entity", server == PeLossServer.Id ? DuctLossResult.Owner.Guid : server);
         if (store) HomeDoor.Require("owner-blob", DuctLossStore.Owner.Guid);
     }
 
-    private static string? Execute(Document doc, List<Item> items) {
+    private static string? Execute(Document doc, List<Item> items, List<string> warnings) {
         var planned = items.Where(i => i.Outcome == "planned").ToList();
         var lossy = planned.Where(i => i.Loss is not null).ToList();
         RequireHomes(lossy.Select(i => i.Loss!.Value.Server).Distinct(), planned.Any(i => i.Kind == "store"));
@@ -299,19 +304,14 @@ public static class DuctApplier {
             }
         }));
 
+        var writes = planned.Select(i => i.Element?.Id).Append(doc.ProjectInformation?.Id).OfType<ElementId>().ToList();
         using var group = new TransactionGroup(doc, "Pe Apply Duct Losses");
         _ = group.Start();
         foreach (var (name, run) in stages) {
-            var diagnostics = new List<(bool IsError, string Message)>();
             try {
-                using var sandbox = DocumentSandbox.BeginCommit(doc, $"Pe Duct Losses ({name})");
-                var options = sandbox.Transaction.GetFailureHandlingOptions();
-                _ = options.SetFailuresPreprocessor(new DelegatingFailuresPreprocessor(a => PeToolsFailureHandling.RejectErrors(a, diagnostics)));
-                _ = options.SetClearAfterRollback(true);
-                _ = options.SetForcedModalHandling(false);
-                sandbox.Transaction.SetFailureHandlingOptions(options);
+                using var transaction = DocumentSandbox.BeginCommit(doc, $"Pe Duct Losses ({name})", DocumentTx.RejectErrors, writes);
                 run();
-                sandbox.Complete();
+                warnings.AddRange(transaction.CommitOrThrow().Warnings());
             } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex) || ex is ArgumentException) {
                 Log.Error(ex, "ducts.apply stage {Stage} failed", name);
                 try {
@@ -320,8 +320,7 @@ public static class DuctApplier {
                     Log.Error(rollback, "ducts.apply group rollback after stage {Stage}", name);
                 }
                 foreach (var i in items.Where(i => i.Outcome == "written")) i.Outcome = "planned";
-                var detail = string.Join("; ", diagnostics.Where(d => d.IsError).Select(d => d.Message));
-                return detail.Length > 0 ? $"{name} ({ex.Message}: {detail})" : $"{name} ({ex.Message})";
+                return $"{name} ({ex.Message})";
             }
         }
         if (group.Assimilate() == TransactionStatus.Committed) return null;
@@ -358,9 +357,9 @@ public static class DuctApplier {
         }
     }
 
-    private static string ReviewLabel(Element e) {
+    private static string ReviewLabel(Element e, string label) {
         string? Text(Parameter? p) => p is { HasValue: true, StorageType: StorageType.String } ? p.AsString() : null;
-        var mark = Text(e.LookupParameter("PE_G___TagInstance"));
+        var mark = DuctSnapshots.Label(e, label);
         if (string.IsNullOrWhiteSpace(mark)) mark = Text(e.get_Parameter(BuiltInParameter.ALL_MODEL_MARK));
         if (string.IsNullOrWhiteSpace(mark) && e is FamilyInstance fi)
             mark = Text(fi.Symbol.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_MARK));
@@ -445,6 +444,8 @@ public static class DuctApplier {
             return item.Refuse($"the instance has no writable number parameter '{named}' (the TerminalDrop slot)");
         var value = UnitUtils.ConvertToInternalUnits(w.InWg, InWg);
         return item with {
+            Was = bound is null ? null : ParameterTargets.Read(e, bound),
+            Live = bound is null ? null : () => doc.GetElement(e.Id)?.LookupParameter(slots.TerminalDrop!),
             After = bound is null ? $"connector {w.InWg:0.#####} in-wg" : $"'{bound.Definition.Name}' {w.InWg:0.#####} in-wg",
             Write = () => {
                 if (bound is null) {
@@ -461,7 +462,8 @@ public static class DuctApplier {
                 _ = bound.Set(value);
                 doc.Regenerate();
                 if (Read() is { } read && Math.Abs(read - w.InWg) < 1e-6) {
-                    _ = sub.Commit();
+                    if (sub.Commit() is not TransactionStatus.Committed and var status)
+                        throw new InvalidOperationException($"it did not keep '{slots.TerminalDrop}' (the sub-transaction ended {status}); nothing kept");
                     return $"'{bound.Definition.Name}' {read:0.#####} in-wg; connector reads it";
                 }
                 _ = sub.RollBack();
@@ -483,7 +485,7 @@ public static class DuctApplier {
             if (owner is not FamilySymbol type)
                 reason = $"'{owner?.Name ?? set.Key.ToString(CultureInfo.InvariantCulture)}' owns the parameter and is not a family type; a write there moves elements this Work does not name";
             else {
-                var members = new FilteredElementCollector(doc).WherePasses(new FamilyInstanceFilter(doc, type.Id)).ToElements();
+                var members = ParameterValueApplier.PlacedUnits(type);
                 var unnamed = members.Where(m => !value.ContainsKey(m.Id.Value())).ToList();
                 if (unnamed.Count > 0)
                     reason = $"type '{type.FamilyName}: {type.Name}' holds this parameter for {members.Count} units; the request names {set.Count()} and would also move {string.Join(", ", unnamed.Select(Unit))}. Stage every unit of the type with one value, or give the family an instance parameter";
@@ -503,26 +505,26 @@ public static class DuctApplier {
     public static DuctFanParameterCohort? ParameterCohort(Document doc, long elementId, string name, string basis, Func<FamilySymbol, IList<Element>>? membersOf = null) {
         var e = doc.GetElement(elementId.ToElementId());
         if (e is null) return null;
-        var p = ResolveFanParameter(e, name);
+        var p = ParameterValueApplier.FindOnUnitOrType(e, name);
         if (p is null) return null;
         var owner = p.Element;
         var instance = owner.Id == e.Id;
         var members = instance ? new List<Element> { e }
-            : owner is FamilySymbol type ? (membersOf ?? (t => TypeMembers(doc, t)))(type) : new List<Element>();
+            : owner is FamilySymbol type ? (membersOf ?? ParameterValueApplier.PlacedUnits)(type) : new List<Element>();
         return new DuctFanParameterCohort(p.Definition.Name,
             new DuctParameterOwner(instance ? DuctParameterOwnerKind.Instance : DuctParameterOwnerKind.Type, owner.Id.Value()),
             members.OrderBy(m => m.Id.Value()).Select(m => new DuctParameterMember(m.Id.Value(), m.UniqueId)).ToList(),
             basis, members.Count > 0 && members.Any(m => m.Id == e.Id));
     }
 
-    internal static IList<Element> TypeMembers(Document doc, FamilySymbol type) =>
-        new FilteredElementCollector(doc).OfCategoryId(type.Category.Id).WherePasses(new FamilyInstanceFilter(doc, type.Id)).ToElements();
-
     private static Item Equipment(Document doc, DuctEquipmentWrite w, DuctParameterSlots slots) =>
         FanParameter(doc, "equipment", w.Id, w.ExternalStaticInWg, slots.RequiredEsp!, nameof(DuctParameterSlots.RequiredEsp), SpecTypeId.HvacPressure, InWg, "in-wg", "static");
 
-    internal static Parameter? ResolveFanParameter(Element e, string name) =>
-        e.LookupParameter(name) ?? (e as FamilyInstance)?.Symbol?.LookupParameter(name);
+    internal static DuctWriteTargetState TargetState(Parameter? p, ForgeTypeId spec) =>
+        p is null ? DuctWriteTargetState.Missing
+        : p.StorageType != StorageType.Double || p.Definition.GetDataType() != spec ? DuctWriteTargetState.WrongKind
+        : p.IsReadOnly ? DuctWriteTargetState.ReadOnly
+        : DuctWriteTargetState.Present;
 
     private static Item EquipmentFlow(Document doc, DuctFlowWrite w, DuctParameterSlots slots) =>
         FanParameter(doc, "equipment-flow", w.Id, w.Cfm, slots.FanFlow, nameof(DuctParameterSlots.FanFlow), SpecTypeId.AirFlow, Cfm, "cfm", "flow");
@@ -530,21 +532,25 @@ public static class DuctApplier {
     private static Item FanParameter(Document doc, string kind, long id, double value, string name, string slot, ForgeTypeId spec, ForgeTypeId unit, string unitText, string noun) {
         var e = doc.GetElement(id.ToElementId());
         if (e is null) return new Item(id, kind, null).Refuse($"element {id} is not in the document");
-        var p = ResolveFanParameter(e, name);
+        var p = ParameterValueApplier.FindOnUnitOrType(e, name);
         var where = p is null || p.Element.Id == e.Id ? "instance" : "type";
         var item = new Item(id, kind, p is { HasValue: true, StorageType: StorageType.Double } ? $"{Shown(p, unit):0.####} {unitText}" : p is null ? null : "unset") { Element = e, Owner = p?.Element.Id, Parameter = p?.Definition.Name ?? name, Scope = where };
         if (e.Category.ToBuiltInCategory() != BuiltInCategory.OST_MechanicalEquipment) return item.Refuse($"not mechanical equipment ({e.Category?.Name ?? "no category"})");
         if (p is null) return item.Refuse($"neither the instance nor its type has '{name}'");
-        if (p.StorageType != StorageType.Double || p.Definition.GetDataType() != spec)
+        var state = TargetState(p, spec);
+        if (state == DuctWriteTargetState.WrongKind)
             return item.Refuse($"'{name}' on the {where} is not {(spec == SpecTypeId.AirFlow ? "an air flow" : "an HVAC pressure")} parameter");
-        if (p.IsReadOnly) return item.Refuse($"'{name}' on the {where} is read-only (a formula, a reporting parameter or a built-in drives it)");
+        if (state == DuctWriteTargetState.ReadOnly) return item.Refuse($"'{name}' on the {where} is read-only (a formula, a reporting parameter or a built-in drives it)");
         if (!Finite(value) || value < 0) return item.Refuse($"the {noun} must be a finite number of 0 or more");
         var after = $"{where} '{name}' {value:0.####} {unitText}";
         if (p.HasValue && Math.Abs(Shown(p, unit) - value) < 1e-6 * Math.Max(1, Math.Abs(value))) return item.Unchanged(after);
+        Parameter? Live() => doc.GetElement(item.Owner!)?.LookupParameter(name);
         return item with {
             After = after,
+            Was = ParameterTargets.Read(p.Element, p),
+            Live = Live,
             // FOOTGUN: Revit Regenerate can invalidate the planned Parameter wrapper before the write.
-            Write = () => doc.GetElement(item.Owner!)?.LookupParameter(name)
+            Write = () => Live()
                 ?.Set(UnitUtils.ConvertToInternalUnits(value, unit)) == true
                 ? after
                 : throw new InvalidOperationException($"Revit rejected '{name}' ({slot} slot) on the {where}")
@@ -572,9 +578,12 @@ public static class DuctApplier {
         if (!Finite(w.Cfm) || w.Cfm < 0) return item.Refuse("the flow must be a finite number of 0 or more");
         var after = $"'{slot}' {w.Cfm:0.####} cfm";
         if (p.HasValue && Math.Abs(Shown(p, Cfm) - w.Cfm) < 1e-6 * Math.Max(1, Math.Abs(w.Cfm))) return item.Unchanged(after);
+        Parameter? Live() => Parameters(e).FirstOrDefault(x => !x.IsReadOnly && IsAirFlow(x));
         return item with {
             After = after,
-            Write = () => Parameters(e).FirstOrDefault(x => !x.IsReadOnly && IsAirFlow(x))
+            Was = ParameterTargets.Read(e, p),
+            Live = Live,
+            Write = () => Live()
                 ?.Set(UnitUtils.ConvertToInternalUnits(w.Cfm, Cfm)) == true
                 ? after
                 : throw new InvalidOperationException($"Revit rejected '{slot}'")
@@ -610,8 +619,6 @@ public static class DuctApplier {
         foreach (var kv in asked.Unknown ?? new Dictionary<string, Newtonsoft.Json.Linq.JToken>()) unknown[kv.Key] = kv.Value;
         return new DuctLossStore {
             Version = DuctLossStore.CurrentVersion, Rules = rules, Instances = instances, Terminals = drops, TerminalFlows = terminalFlows, EquipmentFlows = equipmentFlows,
-            Verdicts = DuctLossStore.Overlay(stored?.Verdicts, asked.Verdicts, deletes.Verdicts, StringComparer.Ordinal),
-            Roles = DuctLossStore.Overlay(stored?.Roles, asked.Roles, deletes.Roles),
             Slots = new DuctParameterSlotOverrides(slots.RequiredEsp ?? "", slots.RatedEsp, slots.FanFlow, slots.ComponentDrop,
                 slots.TerminalDrop, slots.FittingCoefficient, slots.TerminalFlow), WorkRevision = revision, AppliedAt = now, Unknown = unknown
         };
@@ -626,9 +633,7 @@ public static class DuctApplier {
         Instances = s.Instances.ToDictionary(kv => kv.Key, kv => kv.Value with { AppliedAt = default }),
         Terminals = s.Terminals.ToDictionary(kv => kv.Key, kv => kv.Value with { AppliedAt = default }),
         TerminalFlows = s.TerminalFlows.ToDictionary(kv => kv.Key, kv => kv.Value with { AppliedAt = default }),
-        EquipmentFlows = s.EquipmentFlows.ToDictionary(kv => kv.Key, kv => kv.Value with { AppliedAt = default }),
-        Verdicts = s.Verdicts.ToDictionary(kv => kv.Key, kv => kv.Value with { RuledAt = default }, StringComparer.Ordinal),
-        Roles = s.Roles.ToDictionary(kv => kv.Key, kv => kv.Value with { RuledAt = default })
+        EquipmentFlows = s.EquipmentFlows.ToDictionary(kv => kv.Key, kv => kv.Value with { AppliedAt = default })
     }).ToJson();
 
     private static WorksharingDisclosure? Borrows(Document doc, List<Item> items) {
@@ -645,7 +650,8 @@ public static class DuctApplier {
     private static DuctApplyResult Result(bool preview, List<Item> items, IReadOnlyList<DuctSystem>? systems, int revision) => new(
         preview,
         items.Select(i => new DuctWrite(i.Id, i.Kind, i.Outcome, i.Reason, i.Before, i.Outcome == "refused" ? null : i.After, i.Key,
-            i.ElementLabel, i.UniqueId, i.Parameter, i.Scope, i.Changes, i.ReportedPressureDropInWg)).ToList(),
+            i.ElementLabel, i.UniqueId, i.Parameter, i.Scope,
+            i.Was is not null && i.Outcome is ("planned" or "written") ? [new(i.Parameter!, i.Before, i.After, i.Was, i.Wrote)] : i.Changes, i.ReportedPressureDropInWg)).ToList(),
         new DuctApplyCounts(
             items.Count(i => i.Outcome == "planned"),
             items.Count(i => i.Outcome == "written"),

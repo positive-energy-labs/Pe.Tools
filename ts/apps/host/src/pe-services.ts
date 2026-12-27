@@ -4,6 +4,7 @@ import {
   sdkReadingSchema,
   shellTimelineArgsSchema,
   type FeedDep,
+  type MachineSession,
 } from "@pe/host-contracts/agent";
 import { outwardSendsKind } from "@pe/host-contracts/node/outward-sends";
 import type { OutwardSend } from "@pe/host-contracts/outward-sends";
@@ -54,15 +55,21 @@ import {
 import { openHostCatalog } from "./host-catalog.ts";
 import { openShellState } from "./places.ts";
 
-import { projectHomeKey } from "@pe/host-core/fleet";
-import { Context, Effect, FiberSet, Layer, Stream } from "effect";
+import { projectHomeKey, type FleetDocument } from "@pe/host-core/fleet";
+import { Clock, Context, Effect, FiberSet, Layer, Schedule, Stream } from "effect";
 import { randomUUID } from "node:crypto";
 import { unwatchFile, watchFile } from "node:fs";
 import { join } from "node:path";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { createContributionContent } from "./content-catalog.ts";
+import { createDocumentsCatalog } from "./documents-catalog.ts";
+import { captureLivePage } from "./page-capture.ts";
+import { runPeRevitCliWithConfig } from "./local/sdk-cli-step.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { publishFeedSources } from "./feed.ts";
+import { openedProjectFolders } from "./file-homes.ts";
+import { openCitation, type DecisionService } from "./decisions-verbs.ts";
+import { lastPersonState, signInKeeper } from "./last-person.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { importShippedPods } from "./installed-pods.ts";
 import { MachineOwner, machineSources } from "./machine.ts";
@@ -77,6 +84,8 @@ import {
 } from "./pe-routes.ts";
 import { createPluginsHandler } from "./plugins-handler.ts";
 import { bindPodIndex, stopPackageDiscovery } from "./pod-index.ts";
+import { podReadings } from "./pod-readings.ts";
+import { Readings } from "@pe/host-core/readings";
 import { readResource, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { serveReadDoorValue } from "./reads/door.ts";
 import {
@@ -149,12 +158,14 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   readRuntime: DesktopReadRuntime,
   callOwners: CallRouteOwners,
   readInstances: (request: SdkReading) => Effect.Effect<unknown, unknown>,
+  localOrigin?: () => string,
 ) {
   const config = yield* DesktopHostConfig;
   const fleet = yield* RevitFleet;
   const revitRead = yield* RevitRead;
   const spaceObservations = yield* SpaceObservations;
   const space = yield* Effect.context<SpaceServices>();
+  const decisionServices = yield* Effect.context<DecisionService>();
   const journal = yield* ActionJournal;
   const readDoor = yield* ReadDoor;
   const history = yield* CheckpointHistory;
@@ -182,39 +193,55 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     Context.make(AuthorityDb, yield* AuthorityDb).pipe(Context.add(BlobStore, yield* BlobStore)),
   );
   const probedProjectHomes = new Set<string>();
+  const probeProjectHomes = (documents: readonly FleetDocument[]) => {
+    for (const doc of documents) {
+      if (doc.isFamilyDocument !== false || doc.projectHome !== undefined) continue;
+      const probeKey = projectHomeKey(doc.act);
+      if (probedProjectHomes.has(probeKey)) continue;
+      probedProjectHomes.add(probeKey);
+      const probeAgainIfChanged = Effect.map(fleet.roster, (roster) => {
+        probedProjectHomes.delete(probeKey);
+        probeProjectHomes(
+          roster.documents.filter(
+            (now) =>
+              projectHomeKey(now.act) === probeKey && now.changeRevision !== doc.changeRevision,
+          ),
+        );
+      });
+      forkCallback(
+        revitRead
+          .native("project.home.get", {
+            via: null,
+            request: {},
+            target: {
+              kind: "document",
+              key: doc.act.key,
+              fence: doc.act.fence,
+              session: doc.sessionId,
+            },
+          })
+          .pipe(
+            Effect.provide(FeedDepsNoopLayer),
+            Effect.provideService(RequestIdentity, {
+              requestId: randomUUID(),
+              caller: { kind: "human", via: "local" },
+              readOnly: true,
+            }),
+            Effect.tapError(() => probeAgainIfChanged),
+            Effect.ignore,
+          ),
+      );
+    }
+  };
+  const machineState = lastPersonState(config);
+  const keepSignIns = signInKeeper(machineState);
   yield* Effect.forkScoped(
     Stream.runForEach(fleet.events, (event) =>
       Effect.sync(() => {
         if (event.type === "roster") {
           importSyncs();
-          for (const doc of event.roster.documents) {
-            if (doc.isFamilyDocument !== false || doc.projectHome !== undefined) continue;
-            const probeKey = projectHomeKey(doc.act);
-            if (probedProjectHomes.has(probeKey)) continue;
-            probedProjectHomes.add(probeKey);
-            forkCallback(
-              revitRead
-                .native("project.home.get", {
-                  via: null,
-                  request: {},
-                  target: {
-                    kind: "document",
-                    key: doc.act.key,
-                    fence: doc.act.fence,
-                    session: doc.sessionId,
-                  },
-                })
-                .pipe(
-                  Effect.provide(FeedDepsNoopLayer),
-                  Effect.provideService(RequestIdentity, {
-                    requestId: randomUUID(),
-                    caller: { kind: "human", via: "local" },
-                    readOnly: true,
-                  }),
-                  Effect.ignore,
-                ),
-            );
-          }
+          keepSignIns(event.roster.documents);
+          probeProjectHomes(event.roster.documents);
         }
       }),
     ),
@@ -436,7 +463,12 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     hostWork,
     runRouteEffect,
   });
+  const published = podReadings(yield* Readings, (name, document) =>
+    canonical(feedDep.reading(name, document)),
+  );
+  void content.lifecycle.ready.then(published.follow);
   contributionChanged = () => {
+    published.follow();
     contributionPublication = catalog.changed({ kind: "content" });
     canonical(feedDep.home("pods"));
   };
@@ -454,11 +486,37 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     openDocuments,
     createHomeWriteTimelineSource(homesServices),
   );
+  const hostConfig = yield* DesktopHostConfig;
+  const documentsCatalog = createDocumentsCatalog({
+    machine: machine.current,
+    readRecents: () => runRouteEffect(readRecents),
+    readCloudSearch: (selector) =>
+      runRouteEffect(
+        runPeRevitCliWithConfig(hostConfig, [
+          "doc",
+          "list",
+          "--cloud",
+          "--search",
+          ...(selector.sessionId ? ["--id", selector.sessionId] : []),
+          ...(selector.pid ? ["--pid", String(selector.pid)] : []),
+          "--json",
+        ]).pipe(Effect.map((stdout) => JSON.parse(stdout) as unknown)),
+      ),
+  });
   const routes = createPeRoutes({
     shell,
     timeline,
     runRouteEffect,
     workspace: hostWork.workspace,
+    listDocuments: () => documentsCatalog.list(),
+    capturePage: (input) =>
+      captureLivePage({
+        ...input,
+        fetchOrigin: localOrigin?.(),
+        runtimeService: hostConfig.serviceName,
+        captures: pictures,
+      }),
+    openCitation: (...cited) => runPort(openCitation(decisionServices)(...cited)),
     runSpace: (work) => runPort(Effect.provideContext(work, space)),
     seq: () => facts.last,
     observe: (body) =>
@@ -467,23 +525,31 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       ),
     readGraph: (raw, headers, identity) =>
       runRouteEffect(
-        serveReadDoorValue(readDoor, history, raw, headers).pipe(
-          Effect.provideService(RequestIdentity, identity),
-        ),
+        serveReadDoorValue(readDoor, history, raw, headers, ({ target, run, requestId }) =>
+          telemetry
+            .recordEffect(
+              { kind: "document-read", target, run },
+              { requestId, ...telemetry.callerReceiptJoin(identity.caller) },
+            )
+            .pipe(Effect.asVoid, Effect.ignore),
+        ).pipe(Effect.provideService(RequestIdentity, identity)),
       ),
     turnElementNames: (request, identity) =>
       runRouteEffect(
-        readJournalTurnElementNames(request, (operation, req, target) =>
-          revitRead
-            .native(operation, {
-              via: null,
-              request: req,
-              target: { kind: "document", key: target.key, fence: target.fence },
-            })
-            .pipe(
-              Effect.map((value) => ({ value, target: { ranOn: target } })),
-              Effect.provide(FeedDepsNoopLayer),
-            ),
+        readJournalTurnElementNames(
+          request,
+          (operation, req, target) =>
+            revitRead
+              .native(operation, {
+                via: null,
+                request: req,
+                target: { kind: "document", key: target.key, fence: target.fence },
+              })
+              .pipe(
+                Effect.map((answer) => ({ value: answer.body, target: { ranOn: target } })),
+                Effect.provide(FeedDepsNoopLayer),
+              ),
+          () => fleet.roster.pipe(Effect.map((roster) => roster.documents.map((doc) => doc.act))),
         ).pipe(
           Effect.provideService(ActionJournal, journal),
           Effect.provideService(AuthorityDb, authorityDb),
@@ -491,6 +557,12 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
         ),
       ),
     openDocuments,
+    projectFolders: () => openedProjectFolders(machineState),
+    freshPods: async () => {
+      if (!(await content.lifecycle.catchUp())) return;
+      await content.settled();
+      await contributionPublication;
+    },
     capabilityCatalog: catalog,
     podIconPackages: async (scope) => content.scopedPackages(await scopedPointer(scope)),
     revitCommandIcon: catalog.revitCommandIcon,
@@ -501,6 +573,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       journal,
       runs,
       workspace: hostWork.workspace,
+      machine: machine.current,
       readInstances,
       pages: async (scope) => {
         const pointer = scope.documentKey ? await scopedPointer(scope) : null;
@@ -516,8 +589,13 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     telemetry,
     navigationLog: (receipt, join) =>
       log(Effect.logInfo("Place navigation", { ...receipt, ...join })),
+    publishReading: async (pod, body) => {
+      await content.settled();
+      return published.put(pod, body, (await runRouteEffect(fleet.roster)).documents);
+    },
     noticesPresence: (caller, presence) => register.beat(caller, presence),
     homesServices,
+    shareStateDir: hostState().state,
   });
   readRuntime.resource = (request) =>
     readResource(request, {
@@ -528,6 +606,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       openDocuments,
       catalog,
       machine,
+      recents: readRecents,
       pointers,
     });
   readRuntime.workspace = routes.workspace;
@@ -594,6 +673,26 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       changed();
     };
   });
+  const dialogSig = (rows: readonly MachineSession["row"][] | undefined) =>
+    (rows ?? [])
+      .flatMap((r) =>
+        r.case === "controlled-active" && r.dialogs
+          ? [JSON.stringify([r.process.pid, r.dialogs])]
+          : [],
+      )
+      .join("|");
+  yield* Effect.forkScoped(
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const published = dialogSig(machine.current().revit.sessions?.map((s) => s.row));
+      const running = (yield* journal.read({})).some(
+        (r) => r.state === "running" && now - Date.parse(r.startedAt) >= 3_000,
+      );
+      if (!running && !published) return;
+      const rows = yield* machine.scanSessions().pipe(Effect.catch(() => Effect.succeed(null)));
+      if (rows && dialogSig(rows) !== published) machine.notify();
+    }).pipe(Effect.repeat(Schedule.spaced("3 seconds"))),
+  );
   yield* bindShellInventory(
     fleet,
     shell,

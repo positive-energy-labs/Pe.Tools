@@ -16,6 +16,7 @@
     "type-sweep": "node ../../scripts/type-sweep.mjs",
     "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp build",
     "preview": "vp preview",
+    "test": "vp test run",
     "check": "vp check"
   },
   "dependencies": {
@@ -23,10 +24,13 @@
     "@pe/ducts-contract": "workspace:*",
     "@pe/ducts-web": "workspace:*",
     "@pe/host-contracts": "workspace:*",
+    "@pe/loads-contract": "workspace:*",
     "@pe/product-catalog": "workspace:*",
     "@pe/rooms-contract": "workspace:*",
     "@pe/rooms-web": "workspace:*",
     "@pe/runtime": "workspace:*",
+    "@pe/sizing-contract": "workspace:*",
+    "@pe/sizing-web": "workspace:*",
     "@pe/ui": "workspace:*",
     "@pe/web-kernel": "workspace:*",
     "@tanstack/react-devtools": "0.10.11",
@@ -66,8 +70,11 @@
     "generatedProductDependencies": [
       "@pe/ducts-contract",
       "@pe/ducts-web",
+      "@pe/loads-contract",
       "@pe/rooms-contract",
-      "@pe/rooms-web"
+      "@pe/rooms-web",
+      "@pe/sizing-contract",
+      "@pe/sizing-web"
     ]
   }
 }
