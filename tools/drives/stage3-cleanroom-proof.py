@@ -541,43 +541,49 @@ def main() -> int:
         )
         rr1 = hr1.get("reloadResult") or {}
         print(f"[proof 2] g1->g2 hr result: {json.dumps(hr1)}", flush=True)
+        proof2_failed_msg = None
         if not rr1.get("oldAlcCollected"):
             dump_alc_gcroots(r26_pid, tmp_root)
-        assert hr1.get("applied") is True, f"g1->g2 reload failed: {hr1}"
-        assert hr1.get("restarted") is False, f"g1->g2 unexpectedly restarted: {hr1}"
-        assert rr1.get("retirementVerified") is True, f"g1 retirement not verified: {rr1}"
-        assert rr1.get("oldAlcCollected") is True, f"g1 ALC remained pinned! {rr1}"
-        assert rr1.get("oldAssemblyCollected") is True, f"g1 Assembly remained pinned! {rr1}"
-        assert rr1.get("shadowFilesTotal", 0) > 0 and rr1.get("shadowFilesDeleted") == rr1.get("shadowFilesTotal"), f"Shadow DLLs not deleted: {rr1}"
+        if os.environ.get("PE_STAGE3_DIAG_CONTINUE") == "1" and not (hr1.get("applied") is True and rr1.get("oldAlcCollected") is True):
+            proof2_failed_msg = f"g1->g2 reload remained pinned: {rr1.get('diagnostic')}"
+            print(f"[proof 2] FAIL (continuing for full matrix diagnostics): {proof2_failed_msg}", flush=True)
+            GEN_CS.write_text(orig_gen_cs, encoding="utf-8")
+            report["steps"]["proof2_collectible_alc_reload"] = {"ok": False, "g1_to_g2": hr1}
+        else:
+            assert hr1.get("applied") is True, f"g1->g2 reload failed: {hr1}"
+            assert hr1.get("restarted") is False, f"g1->g2 unexpectedly restarted: {hr1}"
+            assert rr1.get("retirementVerified") is True, f"g1 retirement not verified: {rr1}"
+            assert rr1.get("oldAlcCollected") is True, f"g1 ALC remained pinned! {rr1}"
+            assert rr1.get("oldAssemblyCollected") is True, f"g1 Assembly remained pinned! {rr1}"
+            assert rr1.get("shadowFilesTotal", 0) > 0 and rr1.get("shadowFilesDeleted") == rr1.get("shadowFilesTotal"), f"Shadow DLLs not deleted: {rr1}"
 
-        # Invoke live new op in g2!
-        probe_res, _ = pe_revit(
-            "ops", "invoke",
-            "--launch", r26_launch_id,
-            "--op", "pe.stage3.reload-probe",
-            "--input", "{}",
-            "--json",
-            state_root=state_root,
-        )
-        print(f"[proof 2] live g2 probe op result: {json.dumps(probe_res)}", flush=True)
-        assert "stage3-live-gen2" in json.dumps(probe_res), f"Updated g2 behavior did not execute live: {probe_res}"
+            probe_res, _ = pe_revit(
+                "ops", "invoke",
+                "--launch", r26_launch_id,
+                "--op", "pe.stage3.reload-probe",
+                "--input", "{}",
+                "--json",
+                state_root=state_root,
+            )
+            print(f"[proof 2] live g2 probe op result: {json.dumps(probe_res)}", flush=True)
+            assert "stage3-live-gen2" in json.dumps(probe_res), f"Updated g2 behavior did not execute live: {probe_res}"
 
-        # Restore original PeAppGeneration.cs and reload g2 -> g3 to prove g2 ALSO unloads cleanly & probe op unbinds!
-        GEN_CS.write_text(orig_gen_cs, encoding="utf-8")
-        hr2, _ = pe_revit(
-            "session", "hr",
-            "--launch", r26_launch_id,
-            "--project", str(PE_GEN_CSPROJ),
-            "--configuration", "Debug.R26",
-            "--json",
-            state_root=state_root,
-            timeout=240,
-        )
-        rr2 = hr2.get("reloadResult") or {}
-        print(f"[proof 2] g2->g3 hr result: {json.dumps(hr2)}", flush=True)
-        assert hr2.get("applied") is True and rr2.get("oldAlcCollected") is True and rr2.get("oldAssemblyCollected") is True
-        assert rr2.get("shadowFilesDeleted") == rr2.get("shadowFilesTotal")
-        report["steps"]["proof2_collectible_alc_reload"] = {"g1_to_g2": hr1, "g2_probe": probe_res, "g2_to_g3": hr2}
+            GEN_CS.write_text(orig_gen_cs, encoding="utf-8")
+            hr2, _ = pe_revit(
+                "session", "hr",
+                "--launch", r26_launch_id,
+                "--project", str(PE_GEN_CSPROJ),
+                "--configuration", "Debug.R26",
+                "--json",
+                state_root=state_root,
+                check=False,
+                timeout=240,
+            )
+            rr2 = hr2.get("reloadResult") or {}
+            print(f"[proof 2] g2->g3 hr result: {json.dumps(hr2)}", flush=True)
+            assert hr2.get("applied") is True and rr2.get("oldAlcCollected") is True and rr2.get("oldAssemblyCollected") is True
+            assert rr2.get("shadowFilesDeleted") == rr2.get("shadowFilesTotal")
+            report["steps"]["proof2_collectible_alc_reload"] = {"ok": True, "g1_to_g2": hr1, "g2_probe": probe_res, "g2_to_g3": hr2}
 
         # --- PROOF 3: Live pe-revit test STA NUnit on R2026.5 net10.0 ---
         print("[proof 3] running live STA NUnit Pe.Revit.Tests on R2026.5 net10.0...", flush=True)
@@ -762,6 +768,10 @@ def main() -> int:
     assert len(stray_revits) == 0, f"Stray Revit PIDs: {stray_revits}"
     assert len(stray_badges) == 0, f"Stray badge PIDs: {stray_badges}"
     assert addins_identical, "APPDATA Revit Addins mutated!"
+
+    if proof2_failed_msg:
+        print(f"STAGE3_LIVE_REVIT_PROOF_PARTIAL_FAIL_PROOF2: {proof2_failed_msg}", flush=True)
+        return 2
 
     print("STAGE3_LIVE_REVIT_PROOF_PASS " + json.dumps(summary), flush=True)
     return 0
