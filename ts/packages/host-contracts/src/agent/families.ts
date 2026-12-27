@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { nativeResponseSchema } from "../decoders.ts";
+import { nativeResponseSchema } from "../native-schemas.ts";
 import { authorSchema } from "./author.ts";
 import { documentChangeSpanSchema, documentKeySchema, documentMarkSchema } from "./document-key.ts";
 import { familiesReadProgressSchema } from "./families-progress.ts";

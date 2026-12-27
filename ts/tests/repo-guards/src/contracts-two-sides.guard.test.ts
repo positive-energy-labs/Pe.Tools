@@ -133,7 +133,6 @@ const insulation = [
     side: "web",
     reason: "Web keeps its current contract imports.",
     declarations: [
-      ["agent/document-key.ts", "unsaved"],
       ["agent/family-actions.ts", "familyReadingRoute"],
       ["agent/feed.ts", "feedCursorSchema"],
       ["agent/feed.ts", "staleUnder"],
@@ -243,11 +242,15 @@ function protectedPath(file: string) {
 function forwarded(entry: string, origin: string) {
   switch (entry) {
     case `${contracts}sdk-contract.ts`:
-      return /\/node_modules\/@pe\/revit-client\/generated\/pe-revit-contract\.ts$/.test(origin);
-    case `${contracts}node/sdk-cli.ts`:
-      return /\/node_modules\/@pe\/revit-client\/pe-revit-cli\.ts$/.test(origin);
-    case `${contracts}node/service-credentials.ts`:
-      return /\/node_modules\/@pe\/revit-client\/pe-service\.ts$/.test(origin);
+      return (
+        /\/node_modules\/@pe\/revit-client\/dist\/(?:generated\/(?:protocol|operator-protocol)|outcome|session-discovery)\.d\.ts$/.test(
+          origin,
+        ) || /\/node_modules\/zod\//.test(origin)
+      );
+    case `${contracts}node/service-identity.ts`:
+      return /\/node_modules\/@pe\/revit-client\/dist\/(?:pe-service|pe-service-host|session-discovery|process-identity)\.d\.ts$/.test(
+        origin,
+      );
     case `${contracts}agent/catalog.ts`:
       return origin === `${contractPackage}generated/host-ops.generated.ts`;
     default:

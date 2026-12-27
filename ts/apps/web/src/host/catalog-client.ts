@@ -1,4 +1,4 @@
-import { generatedJsonSchema } from "@pe/host-contracts/decoders";
+import { generatedJsonSchema } from "@pe/host-contracts/native-schemas";
 import type { z } from "zod";
 
 const decoders = new Map<string, Promise<z.ZodType>>();
@@ -8,7 +8,7 @@ export function opResponseSchema(key: string): Promise<z.ZodType> {
     decoder = Promise.all([
       import("@pe/host-contracts/catalog"),
       import("@pe/product-catalog/operations"),
-      import("@pe/host-contracts/decoders"),
+      import("@pe/host-contracts/native-schemas"),
     ]).then(
       ([
         { hostOpCatalog },

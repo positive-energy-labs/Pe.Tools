@@ -1,5 +1,4 @@
-import type { MachineSession } from "@pe/host-contracts/agent";
-import type { RecentDocument } from "@pe/host-contracts/pe-revit-contract";
+import type { CapabilityRecent, MachineSession } from "@pe/host-contracts/agent";
 
 type HeldModel = NonNullable<MachineSession["documents"]>[number];
 
@@ -15,7 +14,7 @@ interface DocRow {
   readonly openIn: { readonly session: MachineSession; readonly document: HeldModel } | null;
 }
 
-const docSelectorOf = (recent: RecentDocument): string =>
+const docSelectorOf = (recent: CapabilityRecent): string =>
   !recent.isCloud
     ? recent.path
     : recent.region && recent.projectGuid && recent.modelGuid
@@ -28,7 +27,7 @@ const same = (a: string | null | undefined, b: string | null | undefined) =>
   !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
 function cloudIdentity(value: {
-  path: string | null;
+  path?: string | null;
   region?: string | null;
   projectGuid?: string | null;
   modelGuid?: string | null;
@@ -45,7 +44,7 @@ function cloudIdentity(value: {
 
 export function modelRows(
   sessions: readonly MachineSession[],
-  recents: readonly RecentDocument[],
+  recents: readonly CapabilityRecent[],
 ): DocRow[] {
   const held = sessions.flatMap((session) =>
     (session.documents ?? []).map((document) => ({ session, document })),
@@ -63,8 +62,14 @@ export function modelRows(
     const open =
       held.find((entry) =>
         identity
-          ? identity === cloudIdentity(entry.document)
-          : same(entry.document.path, recent.path),
+          ? identity ===
+            cloudIdentity({
+              path: entry.document.key.modelPath,
+              region: entry.document.key.cloudRegion,
+              projectGuid: entry.document.key.cloudProjectGuid,
+              modelGuid: entry.document.key.cloudModelGuid,
+            })
+          : same(entry.document.key.modelPath, recent.path),
       ) ?? null;
     if (open) claimed.add(open);
     rows.push({
@@ -74,19 +79,19 @@ export function modelRows(
       selector: docSelectorOf(recent),
       cloud: recent.isCloud,
       savedYear: recent.savedYear,
-      savedYearFailure: recent.savedYearFailure,
+      savedYearFailure: null,
       lastYear: recent.year,
       openIn: open,
     });
   }
   for (const entry of held)
-    if (!claimed.has(entry) && entry.document.path)
+    if (!claimed.has(entry) && entry.document.key.modelPath)
       rows.push({
-        key: entry.document.path,
-        title: entry.document.title ?? entry.document.path,
-        path: entry.document.path,
-        selector: entry.document.path,
-        cloud: entry.document.persistence === "cloud",
+        key: entry.document.key.modelPath,
+        title: entry.document.key.title ?? entry.document.key.modelPath,
+        path: entry.document.key.modelPath,
+        selector: entry.document.key.modelPath,
+        cloud: Boolean(entry.document.key.cloudModelGuid),
         savedYear: null,
         savedYearFailure: null,
         lastYear: null,
@@ -95,4 +100,4 @@ export function modelRows(
   return rows;
 }
 
-export type Recents = { result?: { recents?: RecentDocument[] } };
+export type Recents = { result?: { recents?: CapabilityRecent[] } };

@@ -58,6 +58,3 @@ export const documentLineageEventSchema = z
   })
   .readonly();
 export type DocumentLineageEvent = z.infer<typeof documentLineageEventSchema>;
-
-export const unsaved = (doc: { readonly stamp?: { readonly isModified: boolean } | null }) =>
-  doc.stamp?.isModified !== false;

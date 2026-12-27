@@ -212,7 +212,7 @@ test("families.save-draft refuses a saved Pod file instead of saving an empty on
 
 test.each([
   ["no patch", { content: "{}" }, "Supply JSON for the native Family Foundry patches schema"],
-  ["a field too many", { ...source([SUPPLY]), note: "x" }, "Supply a saved Pod file as { pod,"],
+  ["a field too many", { ...source([SUPPLY]), note: "x" }, "patch.edit.value.note: Unknown field"],
 ])("a draft with %s is refused where Pea stages it, with the reason", async (_, draft, reason) => {
   const world = await reviewed();
   const value = { value: { path: "edit/pea.json", ...draft } };

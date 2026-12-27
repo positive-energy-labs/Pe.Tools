@@ -2,7 +2,7 @@ import { NodeHttpServer, NodeWS } from "@effect/platform-node";
 import { appRouteByPath } from "@pe/host-contracts/agent";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { PE_MCP_PATH, PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-identity";
 
 import { AuthorityDb, RevitFleet } from "@pe/host-core";
 import { closeSharedPeDb, sharedPeDb } from "@pe/host-internal/sqlite";
@@ -419,7 +419,9 @@ export default async function registerPePlugin(
     const hasWebRoot = Boolean(webRoot && existsSync(webRoot));
     const updates =
       config.lane === "installed"
-        ? yield* hostUpdateLifecycle(telemetry, () => boundPort || null, requestShutdown)
+        ? yield* hostUpdateLifecycle(telemetry, () => boundPort || null, requestShutdown).pipe(
+            Effect.provide(coreLayer),
+          )
         : undefined;
     const runTray = yield* FiberSet.makeRuntimePromise();
     const activity = updates ? new ActivityHistory(sharedPeDb(peDbPath)) : undefined;

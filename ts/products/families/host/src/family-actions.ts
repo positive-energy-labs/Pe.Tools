@@ -31,7 +31,7 @@ import { z } from "zod";
 
 import { builtinTools } from "@pe/host-contracts/agent/semantic-actions";
 
-import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import {
   editCell,
   consumedWork,

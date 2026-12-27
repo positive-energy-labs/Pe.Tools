@@ -206,20 +206,22 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
     needs,
     effect: "command",
     mutates: true,
-    input: z.toJSONSchema(
-      cellEditRequestSchema
-        .pick({ edits: true, seen: true, label: true, into: true })
-        .partial()
-        .extend({
-          patches: z
-            .array(
-              z.object({ path: z.array(z.union([z.string(), z.number()])), value: z.unknown() }),
-            )
-            .min(1)
-            .optional(),
-        }),
-      { unrepresentable: "any" },
-    ) as Record<string, unknown>,
+    input: (({ $schema: _s, ...rest }) => rest)(
+      z.toJSONSchema(
+        cellEditRequestSchema
+          .pick({ edits: true, seen: true, label: true, into: true })
+          .partial()
+          .extend({
+            patches: z
+              .array(
+                z.object({ path: z.array(z.union([z.string(), z.number()])), value: z.unknown() }),
+              )
+              .min(1)
+              .optional(),
+          }),
+        { unrepresentable: "any" },
+      ) as Record<string, unknown>,
+    ),
     source: "route registry",
     rank: 1,
   };

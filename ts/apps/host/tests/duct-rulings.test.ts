@@ -12,7 +12,8 @@ import {
 import { elementSubject } from "../../../products/ducts/domain/src/work-subject.ts";
 import { snapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
 import { bindWork, documentKeySchema, type DecisionsReading } from "@pe/host-contracts/agent";
-import { BridgeWireFields } from "@pe/host-contracts/pe-revit-contract";
+import { SSE_EVENT_TYPES } from "@pe/host-contracts/pe-revit-contract";
+import { makeLegacyRevitTransport, makeSseEvent, makeTrackedDoc } from "./test-revit-wire.ts";
 import {
   ContentStore,
   ReadDoor,
@@ -50,7 +51,6 @@ const network = {
       elementId: 6,
       connector: 1,
       note: "end 1 is open",
-      groupId: "g1",
     },
   ],
 };
@@ -63,54 +63,64 @@ const revit = (binding: object, model: () => object = () => network) => ({
     networkCalcsBody,
     ductsCoreReads.catalogs,
   ],
-  transport: Layer.succeed(RevitTransport, {
-    roster: Stream.make({ sessions: [session("clinic")], complete: true }).pipe(
-      Stream.concat(Stream.never),
-    ),
-    events: () =>
-      Stream.make(
-        JSON.stringify({
-          event: "snapshot",
-          incarnationId: fence.incarnationId,
-          seq: 1,
-          documents: [
-            {
+  transport: Layer.succeed(
+    RevitTransport,
+    makeLegacyRevitTransport({
+      roster: Stream.make({ sessions: [session("clinic")], complete: true }).pipe(
+        Stream.concat(Stream.never),
+      ),
+      events: () =>
+        Stream.make(
+          makeSseEvent(
+            1,
+            SSE_EVENT_TYPES.docOpened,
+            makeTrackedDoc({
               key,
-              source: "central",
-              fence,
-              openId: fence.openId,
+              openIncarnationId: fence.incarnationId,
+              openSequence: Number(fence.openId) || 1,
+              revisionSequence: 1,
               title: "Clinic",
               isActive: true,
-              changeRevision: 1,
-            },
-          ],
-        }),
-      ).pipe(Stream.concat(Stream.never)),
-    exchange: (_, request) =>
-      Effect.sync(() => {
-        const envelope = JSON.parse(request.body!);
-        const op = envelope[BridgeWireFields.Key];
-        const answers: Record<string, unknown> = {
-          "ducts.snapshot.roster": model(),
-          "ducts.snapshot.walk": model(),
-          "ducts.tables": { folder: "/ashrae", tables: {}, missing: [], unsupported: {} },
-          "project.home.get": binding,
-          "revit.context.document-changes": { unchanged: false, verdict: "Unknown" },
-        };
-        if (!(op in answers)) throw Error(`Unexpected native operation ${op}`);
-        return {
-          status: 200,
-          body: new TextEncoder().encode(
-            JSON.stringify({
-              requestId: envelope[BridgeWireFields.RequestId],
-              key: op,
-              verdict: "ok",
-              result: answers[op],
-            }),
+            }) as never,
           ),
-        };
-      }),
-  }),
+        ).pipe(Stream.concat(Stream.never)),
+      listDocs: () =>
+        Effect.succeed([
+          makeTrackedDoc({
+            key,
+            openIncarnationId: fence.incarnationId,
+            openSequence: Number(fence.openId) || 1,
+            revisionSequence: 1,
+            title: "Clinic",
+            isActive: true,
+          }),
+        ]),
+      exchange: (_, request) =>
+        Effect.sync(() => {
+          const envelope = JSON.parse(request.body!);
+          const op = envelope.key;
+          const answers: Record<string, unknown> = {
+            "ducts.snapshot.roster": model(),
+            "ducts.snapshot.walk": model(),
+            "ducts.tables": { folder: "/ashrae", tables: {}, missing: [], unsupported: {} },
+            "project.home.get": binding,
+            "revit.context.document-changes": { unchanged: false, verdict: "Unknown" },
+          };
+          if (!(op in answers)) throw Error(`Unexpected native operation ${op}`);
+          return {
+            status: 200,
+            body: new TextEncoder().encode(
+              JSON.stringify({
+                requestId: envelope.requestId,
+                key: op,
+                verdict: "ok",
+                result: answers[op],
+              }),
+            ),
+          };
+        }),
+    }),
+  ),
 });
 const BOUND = { ...revitAnswers.bound, path: FOLDER, set: SET_A };
 

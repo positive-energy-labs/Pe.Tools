@@ -3,7 +3,7 @@ import { actionStatusSchema, actionReceiptSchema } from "../action-receipts.ts";
 import { contract } from "../handle.ts";
 
 import { z } from "zod";
-import { effectDecoder } from "../../decoders.ts";
+import { effectDecoder } from "../../native-schemas.ts";
 import { hostOperationDefinitionSchema } from "../../contracts/index.ts";
 
 export const opsData = z.object({

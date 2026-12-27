@@ -19,7 +19,7 @@ export const KEY = documentKeySchema.parse("project:ctr");
 export const BASIS = {
   key: KEY,
   source: KEY,
-  fence: { incarnationId: "i", openId: "o", keyEpoch: 0 },
+  fence: { incarnationId: "i", openId: "1", keyEpoch: 0 },
   revision: 3,
 };
 const placedAt = (basis: typeof BASIS) => ({

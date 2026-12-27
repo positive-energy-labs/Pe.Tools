@@ -1,4 +1,4 @@
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-identity";
 import { NodeHttpServer } from "@effect/platform-node";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

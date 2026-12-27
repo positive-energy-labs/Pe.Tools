@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { Effect, Layer } from "effect";
 import { Refused, RevitRead, RequestIdentity } from "@pe/host-core";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import {
   callPolicies,
   captureReceiptSchema,

@@ -4,6 +4,7 @@ import { containsPath, stateTree } from "@pe/host-contracts/node/service-identit
 import type { HostLane, RuntimeOwner } from "@pe/host-contracts/runtime-owner";
 import type { StateDirectory, StatePath, StateRoot } from "@pe/host-contracts/storage-types";
 import type { HostConfig } from "@pe/host-core";
+import { STATE_ROOT_ENV_VAR } from "@pe/revit-client/session-discovery";
 import type { PeaRuntimeCapabilities } from "@pe/runtime";
 import { resolveRuntimeOwner } from "@pe/runtime/runtime-owner";
 import { Context, Layer } from "effect";
@@ -23,8 +24,6 @@ export function trayOwnerArguments(owner: RuntimeOwner): string[] {
 
 export const checkoutLayout = { ts: "ts", dotnet: "dotnet" } as const;
 
-export const osLocalAppDataRoot = (): string | null => process.env.LOCALAPPDATA?.trim() || null;
-
 export type { HostLane } from "@pe/host-contracts/runtime-owner";
 
 type DesktopStateTree = ReturnType<typeof stateTree>;
@@ -36,10 +35,11 @@ type DesktopRevitState =
   | {
       readonly kind: "isolated";
       readonly recentsFile: string;
+      readonly stateRoot: string;
       readonly sessionFilesRoot: string;
       readonly sdkEnv: {
-        readonly PE_SESSION_FILES_ROOT: string;
-        readonly PE_SESSION_REGISTRY_ROOT: string;
+        readonly [STATE_ROOT_ENV_VAR]: string;
+        readonly [key: string]: string | undefined;
       };
     };
 
@@ -83,16 +83,16 @@ export function resolveDesktopHostConfig(
   if (userHome?.found === "override" && owner.rootPath.includes(";")) {
     throw Error("The isolated home path cannot contain the SDK session-root separator (;).");
   }
-  const isolatedSessionFilesRoot = join(owner.rootPath, "sdk", "files");
+  const isolatedStateRoot = join(owner.rootPath, "sdk", "state");
   const revitState: DesktopRevitState =
     userHome?.found === "override"
       ? Object.freeze({
           kind: "isolated" as const,
           recentsFile: join(userHome.path, "Revit", "recents.json"),
-          sessionFilesRoot: isolatedSessionFilesRoot,
+          stateRoot: isolatedStateRoot,
+          sessionFilesRoot: isolatedStateRoot,
           sdkEnv: Object.freeze({
-            PE_SESSION_FILES_ROOT: isolatedSessionFilesRoot,
-            PE_SESSION_REGISTRY_ROOT: join(owner.rootPath, "sdk", "registry"),
+            [STATE_ROOT_ENV_VAR]: isolatedStateRoot,
           }),
         })
       : Object.freeze({ kind: "machine" as const });

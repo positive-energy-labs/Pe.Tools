@@ -1,12 +1,12 @@
 import {
   holdingsReadingSchema,
+  machineAttachments,
   type HoldingsReadingResult,
   type Machine,
 } from "@pe/host-contracts/agent";
+import { formatProcessStartUtc } from "@pe/host-contracts/node/service-identity";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-
-import { machineAttachments } from "@pe/host-contracts/agent";
 
 type HoldingsReading = z.infer<typeof holdingsReadingSchema>;
 
@@ -20,19 +20,15 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
     return refuse("holdings.sessions-unavailable", "Session census is unread or failed.");
   const sessions = machine.revit.sessions;
   const current = sessions.flatMap((session) => {
-    const { row } = session;
-    const process =
-      row.case === "controlled-active" || row.case === "observed-active"
-        ? row.process
-        : row.case === "controlled-pending" && row.attempt.attempt === "launched"
-          ? row.attempt.process
-          : null;
-    return process ? [{ session, process }] : [];
+    const proc = session.row.process;
+    if (!proc) return [];
+    const processStartUtc = formatProcessStartUtc(proc.startTimeUtcTicks);
+    return [{ session, rawProcess: proc, process: { pid: proc.pid, processStartUtc } }];
   });
   const open = sessions.flatMap((session) =>
     session.documentsLeg.observedAtUtc && !session.documentsLeg.error
       ? (session.documents ?? [])
-          .filter((doc) => doc.key === request.key)
+          .filter((doc) => doc.key.id === request.key)
           .map((document) => ({ session, document }))
       : [],
   );
@@ -53,7 +49,7 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
           session === held.session &&
           process.pid === bridged.attachment.pid &&
           Date.parse(process.processStartUtc) === bridged.attachment.processStartUtcUnixMs &&
-          held.document.openId === bridged.document.openId,
+          String(held.document.fence.openSequence) === bridged.document.openId,
       ))
   )
     return refuse("ambiguous", "Several open documents hold this key.");
@@ -76,43 +72,36 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
     return refuse("holdings.document-missing", "This document has no open SDK roster row.");
   const session = held.session;
   const row = session.row;
-  const process = current.find((candidate) => candidate.session === session)?.process;
-  if (!process) return refuse("holdings.session-missing", "The document has no observed process.");
-  if (row.execution?.allowed !== true)
+  const found = current.find((candidate) => candidate.session === session);
+  const process = found?.process;
+  if (!found || !process)
+    return refuse("holdings.session-missing", "The document has no observed process.");
+  if (row.execution?.allowed === false)
     return refuse(
       "holdings.foreign-runtime",
       row.execution?.detail ?? "Runtime ownership is not verified.",
     );
-  const openId = held.document.openId;
   if (!session.holdingsLeg.observedAtUtc || session.holdingsLeg.error || session.holdings === null)
     return refuse(
       "holdings.unavailable",
       session.holdingsLeg.error ?? "Holdings have not been observed.",
     );
-  const document = session.holdings.find((doc) => doc.openId === openId);
+  const document = session.holdings.find((doc) => doc.documentKeyId === request.key);
   if (!document)
     return refuse(
       "holdings.document-unobserved",
       "The holdings observation does not name this document.",
     );
-  const { elements, worksets, ...facts } = document.holdings;
-  const ordered = [...elements]
-    .map((element) => ({ ...element, requesters: [...element.requesters].sort() }))
-    .sort(
-      (a, b) =>
-        Number(b.changedSinceSync === true) - Number(a.changedSinceSync === true) || a.id - b.id,
-    );
-  const sortedWorksets = [...worksets].sort();
+  const ordered = [...document.borrowedElementIds].sort((a, b) => a - b);
+  const sortedWorksets = [...document.checkedOutWorksetIds].sort((a, b) => a - b);
   const selected = request.section === "worksets" ? sortedWorksets : ordered;
   const digest = createHash("sha256")
     .update(
       JSON.stringify({
         process,
         key: request.key,
-        openId,
-        facts,
-        elements: ordered,
-        worksets: sortedWorksets,
+        openId: String(held.document.fence.openSequence),
+        document,
         section: request.section,
       }),
     )
@@ -142,21 +131,22 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
   const next = offset + rows.length;
   return {
     state: "ok" as const,
-    process,
-    session: "id" in row ? { id: row.id } : { pid: process.pid },
+    process: found.rawProcess,
+    session: { id: row.launchId },
     key: request.key,
-    title: document.title,
+    title: held.document.key.title ?? request.key,
     observedAtUtc: session.holdingsLeg.observedAtUtc,
     leg: session.holdingsLeg,
-    source: "SDK doc list --holdings via canonical Machine",
+    source: "SDK docs.holdings via canonical Machine",
     digest,
-    ...facts,
+    empty: ordered.length === 0 && sortedWorksets.length === 0,
+    savedNotSynced: document.hasSavedNotSyncedChanges ?? null,
+    unsaved: document.hasUnsavedChanges,
+    workshared: document.isWorkshared,
     section: request.section,
     total: selected.length,
     elementCount: ordered.length,
-    changedCount: ordered.filter((element) => element.changedSinceSync === true).length,
-    changeUnknownCount: ordered.filter((element) => element.changedSinceSync === null).length,
-    worksetCount: worksets.length,
+    worksetCount: sortedWorksets.length,
     offset,
     rows,
     nextCursor:

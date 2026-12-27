@@ -18,6 +18,7 @@ import {
 import type { HomesServices } from "./home-apply.ts";
 import { receiptsForWork } from "./host-facts.ts";
 import { logDoorFailure, refusalJson } from "./http-problems.ts";
+import { RevitOperatorClient } from "./local/revit-transport.ts";
 import { MachineOwner } from "./machine.ts";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 
@@ -678,6 +679,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       Error("Host forwarding is disabled: execution requires this runtime's own host and Revit."),
     );
   const machine = yield* MachineOwner;
+  const operator = yield* RevitOperatorClient;
   const config = yield* DesktopHostConfig;
   const fleet = yield* RevitFleet;
   const revitRead = yield* RevitRead;
@@ -837,6 +839,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     {
       config,
       machine,
+      operator,
       workspace: composition.workspace,
       pictures,
       families: composition.families,

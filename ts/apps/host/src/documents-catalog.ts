@@ -73,11 +73,12 @@ function activeCloudSessionSelector(
   machine: Agent.Machine,
 ): { readonly key: string; readonly sessionId?: string; readonly pid?: number } | null {
   for (const session of machine.revit.sessions ?? []) {
-    if (session.row.case === "observed-active") {
+    if (session.row.state === "stopped" || session.row.state === "failed") continue;
+    if (session.row.custody === "observed" && session.row.process) {
       return { key: `pid:${session.row.process.pid}`, pid: session.row.process.pid };
     }
-    if (session.row.case === "controlled-active") {
-      return { key: `id:${session.row.id}`, sessionId: session.row.id };
+    if (session.row.custody === "controlled") {
+      return { key: `id:${session.row.launchId}`, sessionId: session.row.launchId };
     }
   }
   return null;
@@ -164,34 +165,35 @@ export function createDocumentsCatalog(options: DocumentsCatalogOptions) {
       const seenIds = new Set<string>();
 
       for (const session of machine.revit.sessions ?? []) {
-        const year = session.row.year;
+        const year = session.row.revitMajorYear;
         const sessionLabel = `Revit ${year}`;
         const attachedDocs = session.attachment?.documents ?? [];
         for (const doc of attachedDocs) {
           if (!doc.key || seenIds.has(`open:${doc.key}`)) continue;
           const matchingHeld = (session.documents ?? []).find(
             (held) =>
-              (held.path && doc.address && samePath(held.path) === samePath(doc.address)) ||
-              held.title === doc.title,
+              (held.key.modelPath &&
+                doc.address &&
+                samePath(held.key.modelPath) === samePath(doc.address)) ||
+              held.key.title === doc.title,
           );
           const cloudId = cloudIdentity({
-            path: doc.address ?? matchingHeld?.path,
-            region: matchingHeld && "region" in matchingHeld ? matchingHeld.region : null,
-            projectGuid:
-              matchingHeld && "projectGuid" in matchingHeld ? matchingHeld.projectGuid : null,
-            modelGuid: matchingHeld && "modelGuid" in matchingHeld ? matchingHeld.modelGuid : null,
+            path: doc.address ?? matchingHeld?.key.modelPath,
+            region: matchingHeld?.key.cloudRegion ?? null,
+            projectGuid: matchingHeld?.key.cloudProjectGuid ?? null,
+            modelGuid: matchingHeld?.key.cloudModelGuid ?? null,
           });
           if (doc.address) seenPaths.add(samePath(doc.address));
-          if (matchingHeld?.path) seenPaths.add(samePath(matchingHeld.path));
+          if (matchingHeld?.key.modelPath) seenPaths.add(samePath(matchingHeld.key.modelPath));
           if (cloudId) seenCloudIds.add(cloudId);
           seenIds.add(`open:${doc.key}`);
           documents.push({
             id: `open:${doc.key}`,
             title: doc.title,
             source: "open",
-            cloud: matchingHeld?.persistence === "cloud" || cloudId !== null,
+            cloud: Boolean(matchingHeld?.key.cloudModelGuid) || cloudId !== null,
             year,
-            path: doc.address ?? matchingHeld?.path ?? doc.title,
+            path: doc.address ?? matchingHeld?.key.modelPath ?? doc.title,
             selector: doc.key,
             reference: formatDocumentReference("open", doc.title, doc.key),
             isActive: doc.isActive,

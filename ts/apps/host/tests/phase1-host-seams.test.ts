@@ -1,4 +1,5 @@
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-identity";
+import { SSE_EVENT_TYPES, type SseEventEnvelope } from "@pe/host-contracts/pe-revit-contract";
 import { NodeHttpServer } from "@effect/platform-node";
 import { ADMISSION_RESEND_HEADER, documentKeySchema } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
@@ -25,11 +26,12 @@ import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home
 import { makePeAppLayer } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";
 import { resolveDesktopHostConfig, toDesktopCapabilities } from "../src/desktop-config.ts";
-import { makeRevitLaunchStep } from "../src/local/contributions.ts";
-import { classifyRevitCliReply, SDK_REQUEST_ID } from "../src/local/sdk-cli-step.ts";
+import { makeRevitOperatorStep } from "../src/local/contributions.ts";
+import type { RevitOperatorService } from "../src/local/revit-transport.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { settle } from "./effect-test.ts";
+import { makeLegacyRevitTransport, makeSseEvent, makeTrackedDoc } from "./test-revit-wire.ts";
 
 describe("Wave 2 Phase 1 desktop seams", () => {
   test("catalog readers require a single owner and match their declared reading", () => {
@@ -42,34 +44,29 @@ describe("Wave 2 Phase 1 desktop seams", () => {
     );
   });
 
-  test("pe-revit-cli StepContribution enforces pre-send document fence and preserves expectSession/keepEnvelope classification", async () => {
+  test("pe-revit-operator StepContribution enforces pre-send document fence and requires verifier", async () => {
     const doc = {
       key: documentKeySchema.parse("doc-fence-test"),
-      fence: { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 },
+      fence: { incarnationId: "inc-1", openId: "1", keyEpoch: 0 },
     };
     const proc = { pid: 9999, processStartUtc: "2026-12-13T00:00:00Z" };
+    const noopOperator = {} as unknown as RevitOperatorService;
     let fenceChecked = 0;
-    const step = makeRevitLaunchStep(
-      "pe-revit-cli",
-      {
-        lane: "dev",
-        sourceRoot: "/nonexistent-must-not-spawn",
-        revitState: { kind: "machine" },
+    const step = makeRevitOperatorStep(noopOperator, {
+      verifyDocumentFence: () => {
+        fenceChecked++;
+        return Effect.fail({ message: "The document key or open fence changed" });
       },
-      {
-        verifyDocumentFence: () => {
-          fenceChecked++;
-          return Effect.fail({ message: "The document key or open fence changed" });
-        },
-      },
-    );
+    });
 
     const outcome = await settle(
       step.dispatch({
         requestId: "req-fence-1",
         key: "instances.save",
         input: {
-          argv: ["doc", "save", "--request-id", SDK_REQUEST_ID],
+          rpc: "docs.save",
+          pipeName: "pipe-1",
+          params: {},
           document: doc,
           process: proc,
         },
@@ -78,17 +75,15 @@ describe("Wave 2 Phase 1 desktop seams", () => {
     expect(fenceChecked).toBe(1);
     expect(outcome).toEqual({ kind: "refused", message: "The document key or open fence changed" });
 
-    const unverifiedStep = makeRevitLaunchStep("pe-revit-cli", {
-      lane: "dev",
-      sourceRoot: "/nonexistent-must-not-spawn",
-      revitState: { kind: "machine" },
-    });
+    const unverifiedStep = makeRevitOperatorStep(noopOperator);
     const closedOutcome = await settle(
       unverifiedStep.dispatch({
         requestId: "req-fence-missing-verifier",
         key: "instances.save",
         input: {
-          argv: ["doc", "save", "--request-id", SDK_REQUEST_ID],
+          rpc: "docs.save",
+          pipeName: "pipe-1",
+          params: {},
           document: doc,
           process: proc,
         },
@@ -96,41 +91,14 @@ describe("Wave 2 Phase 1 desktop seams", () => {
     );
     expect(closedOutcome).toEqual({
       kind: "refused",
-      message: "Document and process fence verification is required before running pe-revit.",
-    });
-
-    const rawArgv = ["session", "start", "--year", "2026", "--request-id", SDK_REQUEST_ID];
-    const args = ["session", "start", "--year", "2026", "--request-id", "req-1"];
-    const okEnvelope = {
-      exitCode: 0,
-      diagnostics: [],
-      result: { state: "ok", requestId: "req-1", session: { id: "s1" } },
-    };
-    expect(
-      classifyRevitCliReply(rawArgv, args, "req-1", okEnvelope, { keepEnvelope: true }),
-    ).toEqual({ kind: "succeeded", result: okEnvelope });
-    expect(
-      classifyRevitCliReply(
-        rawArgv,
-        args,
-        "req-1",
-        {
-          exitCode: 1,
-          diagnostics: [{ code: "op.stale-expectation", detail: "session exists" }],
-          result: { state: "refused", requestId: "req-1" },
-        },
-        { expectSession: "absent" },
-      ),
-    ).toMatchObject({
-      kind: "refused",
-      message: expect.stringContaining("Revit 2026 already has a session"),
+      message: "Document and process fence verification is required before running this step.",
     });
   });
 
   test("scripting.execute via POST /call is refused as operation.mutation, and only a refusal that proves it claims never dispatched", async () => {
     const encoder = new TextEncoder();
     const docKey = documentKeySchema.parse("doc-ro-script-phase1");
-    const docFence = { incarnationId: "inc-ro", openId: "open-ro-1", keyEpoch: 1 };
+    const docFence = { incarnationId: "inc-ro", openId: "1", keyEpoch: 0 };
     const sessionRef: RevitSessionRef = {
       sessionId: "revit-ro-session",
       process: { id: process.pid, startUtcUnixMs: 1_700_000_000_000, instanceId: "inst-ro" },
@@ -146,29 +114,18 @@ describe("Wave 2 Phase 1 desktop seams", () => {
     }> = [];
     let failNext = false;
 
-    const sseQueue = await settle(Queue.unbounded<string>());
+    const trackedDoc = makeTrackedDoc({
+      key: docKey,
+      openIncarnationId: docFence.incarnationId,
+      openSequence: 1,
+      revisionSequence: 1,
+      title: "ReadOnly.rvt",
+      path: "/models/ReadOnly.rvt",
+      isActive: true,
+    });
+    const sseQueue = await settle(Queue.unbounded<SseEventEnvelope>());
     await settle(
-      Queue.offer(
-        sseQueue,
-        JSON.stringify({
-          incarnationId: docFence.incarnationId,
-          seq: 1,
-          documents: [
-            {
-              openId: docFence.openId,
-              key: docKey,
-              source: docKey,
-              fence: docFence,
-              title: "ReadOnly.rvt",
-              path: "/models/ReadOnly.rvt",
-              isActive: true,
-              isFamilyDocument: false,
-              changeRevision: 1,
-              projectHome: null,
-            },
-          ],
-        }),
-      ),
+      Queue.offer(sseQueue, makeSseEvent(1, SSE_EVENT_TYPES.docOpened, trackedDoc as never)),
     );
     const rosterQueue = await settle(
       Queue.unbounded<{
@@ -179,9 +136,10 @@ describe("Wave 2 Phase 1 desktop seams", () => {
     await settle(Queue.offer(rosterQueue, { sessions: [sessionRef], complete: true }));
     const transportLayer = Layer.succeed(
       RevitTransport,
-      RevitTransport.of({
+      makeLegacyRevitTransport({
         roster: Stream.fromQueue(rosterQueue),
         events: () => Stream.fromQueue(sseQueue),
+        listDocs: () => Effect.succeed([trackedDoc]),
         exchange: (_sessionId, req) => {
           const parsed = req.body ? (JSON.parse(req.body) as Record<string, unknown>) : {};
           const requestId = String(parsed.requestId ?? "");
@@ -323,7 +281,9 @@ describe("Wave 2 Phase 1 desktop seams", () => {
       expect(await refusal("/call", { key: "revit.catalog.loaded-families", request: {} })).toEqual(
         { code: "native.failed", claimsUnsent: false },
       );
-      expect(sent.map((s) => s.key)).toEqual(["revit.catalog.loaded-families"]);
+      expect(sent.map((s) => s.key).filter((k) => k !== "project.home.get")).toEqual([
+        "revit.catalog.loaded-families",
+      ]);
 
       const staleAdmission = {
         id: "stale-admission",
@@ -338,7 +298,7 @@ describe("Wave 2 Phase 1 desktop seams", () => {
           [ADMISSION_RESEND_HEADER]: new Date().toISOString(),
         }),
       ).toEqual({ code: firstSend.code, claimsUnsent: false });
-      expect(sent).toHaveLength(1);
+      expect(sent.filter((s) => s.key !== "project.home.get")).toHaveLength(1);
       expect(await settle(journal.read({ document: docKey }))).toHaveLength(0);
 
       const script = (scriptContent: string) => ({
@@ -369,7 +329,7 @@ describe("Wave 2 Phase 1 desktop seams", () => {
         db.exec("ALTER TABLE command_away RENAME TO command");
         db.close();
       }
-      expect(sent).toHaveLength(2);
+      expect(sent.filter((s) => s.key !== "project.home.get")).toHaveLength(2);
     } finally {
       retireContext(ctxToken);
       server.close();

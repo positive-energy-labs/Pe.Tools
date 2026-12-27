@@ -12,7 +12,7 @@ import {
   parameterValuesWork,
   type FamiliesObservation,
 } from "@pe/host-contracts/agent";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import { view, type familiesViewData } from "@pe/host-contracts/agent/reads/families";
 import type { RevitApplyParameterValues } from "@pe/host-contracts/generated";
 import { applyOutcome, applyTally } from "./families-outcome.ts";

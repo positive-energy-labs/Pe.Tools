@@ -1,49 +1,43 @@
 import * as Agent from "@pe/host-contracts/agent";
-import { machineSessionObservationSchema, sdkSchema } from "@pe/host-contracts/decoders";
+import { DOCUMENT_IDENTITY_AUTHORITY, productIdentity } from "@pe/host-contracts/contracts";
+import {
+  discoverService,
+  formatProcessStartUtc,
+  readServiceFile,
+  wrapServiceToken,
+} from "@pe/host-contracts/node/service-identity";
 import { filesystemPath, windowsPath } from "@pe/host-contracts/node/windows-path";
+import type {
+  DocumentHoldings,
+  TrackedDocumentSummary,
+} from "@pe/host-contracts/pe-revit-contract";
+import type { StateDirectory } from "@pe/host-contracts/storage-types";
+import type { RevitFleet } from "@pe/host-core";
 import { execHostFile } from "@pe/host-internal/host-child";
 import { Cause, Clock, Context, Deferred, Effect, Layer, Queue, Schedule, Schema } from "effect";
 import { readdir } from "node:fs/promises";
 import { z } from "zod";
-import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
-
-import { DOCUMENT_IDENTITY_AUTHORITY, productIdentity } from "@pe/host-contracts/contracts";
-import type { StateDirectory } from "@pe/host-contracts/storage-types";
-import { readKvJson, writeKvJson } from "./pe-db-kv.ts";
-
-import {
-  decodeVerbEnvelope,
-  docListArgv,
-  doctorArgv,
-  sessionDialogsArgv,
-  sessionListArgv,
-  type DocHoldingsListResult,
-  type DocListResult,
-  type DoctorResult,
-  type Envelope,
-  type ProcessIdentity,
-  type SessionDialogsResult,
-  type SessionObservation as SdkSessionObservation,
-} from "@pe/host-contracts/pe-revit-contract";
-
-import type { RevitFleet } from "@pe/host-core";
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
 import type { HostLifecycle } from "./host-lifecycle.ts";
-import { runPeRevitCliWithConfig } from "./local/sdk-cli-step.ts";
-import { unreadLeg, type UpdateReader } from "./update-reader.ts";
+import {
+  findPeProduct,
+  sessionOwnedByConfig,
+  type RevitOperatorService,
+} from "./local/revit-transport.ts";
+import { readKvJson, writeKvJson } from "./pe-db-kv.ts";
+import { unreadLeg, type UpdateReader } from "./update-route.ts";
 
-export type UpdateSource = z.infer<typeof Agent.updateSourceSchema>;
-
-export type MachineLeg = z.infer<typeof Agent.machineLegSchema>;
+type MachineLeg = z.infer<typeof Agent.machineLegSchema>;
 type MachinePeer = z.infer<typeof Agent.machinePeerSchema>;
 type MachineHost = z.infer<typeof Agent.machineHostSchema>;
-export type MachineUpdate = z.infer<typeof Agent.machineUpdateSchema>;
-
 type MachineReadingLeg = z.infer<typeof Agent.machineReadingLegSchema>;
-
 type SessionObservation = Agent.MachineSession["row"];
-
 export type AttachmentRead = z.infer<typeof Agent.machineAttachmentSchema>;
+
+export interface MachineProcessRef {
+  readonly pid: number;
+  readonly processStartUtc: string;
+}
 
 export interface MachineSources {
   host(this: void): Effect.Effect<Omit<MachineHost, "peers">, unknown>;
@@ -51,17 +45,17 @@ export interface MachineSources {
   sessions(this: void): Effect.Effect<readonly SessionObservation[], unknown>;
   documents(
     this: void,
-    process: ProcessIdentity,
-  ): Effect.Effect<Pick<DocListResult, "state" | "documents">, unknown>;
+    row: SessionObservation,
+  ): Effect.Effect<readonly TrackedDocumentSummary[], unknown>;
   holdings(
     this: void,
-    process: ProcessIdentity,
-  ): Effect.Effect<Agent.MachineSession["holdings"], unknown>;
+    row: SessionObservation,
+  ): Effect.Effect<readonly DocumentHoldings[], unknown>;
   attachments(this: void): Effect.Effect<readonly AttachmentRead[], unknown>;
   years(this: void): Effect.Effect<readonly number[], unknown>;
-  readonly update: Omit<
+  readonly update: Pick<
     UpdateReader["Service"],
-    "resumeHandoff" | "respond" | "refuseApply" | "resumeAutomatic" | "handoffPending"
+    "current" | "refresh" | "apply" | "observe" | "announce"
   >;
 }
 
@@ -71,7 +65,6 @@ const UPDATE_PERIOD_MS = 30 * 60_000;
 const FEED_RETRY_MS = 2 * 60_000;
 const ATTEMPT_CAP_MS = 6 * 60 * 60_000;
 const NO_REVIT_QUIET_MS = 120_000;
-const SDK_DEADLINE_MS = 60_000;
 
 class LegDeadline extends Schema.TaggedError<LegDeadline>()("LegDeadline", {
   key: Schema.String,
@@ -313,6 +306,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       ],
       { concurrency: "unbounded" },
     );
+
     const policy = options.automaticUpdates;
     const tickAt = yield* Clock.currentTimeMillis;
     if (
@@ -324,9 +318,15 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     )
       noRevitSince = null;
     else noRevitSince ??= tickAt;
+
     const offered = sources.update.current();
-    const latestVersion = offered.plan?.latest;
-    if (policy && offered.plan?.available && latestVersion && latestVersion !== announced) {
+    const latestVersion = offered.check?.targetSemVer ?? null;
+    if (
+      policy &&
+      Agent.isOfferedUpdate(offered.check) &&
+      latestVersion &&
+      latestVersion !== announced
+    ) {
       announced = latestVersion;
       sources.update.announce({
         kind: "available",
@@ -334,6 +334,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
         automatic: offered.automatic,
       });
     }
+
     const eligible =
       policy !== undefined &&
       offered.automatic &&
@@ -357,18 +358,18 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
         ),
       );
     eligibleBefore = eligible;
+
     if (eligible && policy && !policy.peaActive() && !closed) {
       const update = sources.update.current();
-      const plan = update.plan;
-      const candidate = plan?.latest ?? plan?.planId ?? "";
+      const check = update.check;
+      const candidate = check?.targetSemVer ?? check?.planId ?? "";
       if (
-        plan &&
-        Agent.isOfferedUpdate(plan) &&
-        !Agent.updatePlanRefusal(plan) &&
+        Agent.isOfferedUpdate(check) &&
+        !Agent.updatePlanRefusal(check) &&
         !update.planLeg.error &&
-        plan.latest !== update.pausedVersion &&
+        check.targetSemVer !== update.pausedVersion &&
         (attemptState?.candidate !== candidate || tickAt >= attemptState.notBefore) &&
-        !Agent.updateInProgress(update.lifecycle)
+        !Agent.updateInProgress(update.phase)
       ) {
         const count = attemptState?.candidate === candidate ? attemptState.count + 1 : 1;
         attemptState = {
@@ -376,7 +377,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
           count,
           notBefore: tickAt + Math.min(ATTEMPT_CAP_MS, updatePeriodMs * 2 ** (count - 1)),
         };
-        const applying = yield* parsed(() => sources.update.apply(plan.planId, "automatic")).pipe(
+        const applying = yield* parsed(() => sources.update.apply(check.planId, "automatic")).pipe(
           Effect.catch((error) => automaticFault(error).pipe(Effect.as(null))),
         );
         if (applying)
@@ -385,18 +386,20 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
           );
       }
     }
+
     if (censusRead)
       yield* Effect.forEach(
         sessions ?? [],
         (row) =>
           Effect.gen(function* () {
-            const process = processOf(row);
-            if (!process) return;
-            const key = processKey(process);
-            if (row.execution?.allowed === true && bridgeAnswering(row)) {
+            const proc = processOf(row);
+            if (!proc) return;
+            const key = processKey(proc);
+            const answering = sessionAnswering(row);
+            if (row.execution?.allowed !== false && answering) {
               yield* read(
                 "holdings",
-                sources.holdings(process),
+                sources.holdings(row),
                 (value) => holdings.set(key, value),
                 `holdings:${key}`,
               );
@@ -404,95 +407,74 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
               holdings.delete(key);
               delete legs[`holdings:${key}`];
             }
-            if (row.execution?.allowed !== true || row.case === "controlled-pending") {
+            if (row.execution?.allowed === false || !answering) {
               documents.delete(key);
               return;
             }
             const attemptedAtUtc = yield* nowIso;
             const previous = documents.get(key) ?? { value: null, leg: unreadLeg() };
-            if (row.case === "controlled-active") {
-              documents.set(
-                key,
-                row.bridge.bridge === "ready"
-                  ? {
-                      value: row.bridge.documents,
-                      leg: { observedAtUtc: row.observedAtUtc, attemptedAtUtc, error: null },
-                    }
-                  : {
-                      ...previous,
-                      leg: {
-                        ...previous.leg,
-                        attemptedAtUtc,
-                        error: "SDK bridge is not answering.",
-                      },
-                    },
-              );
-            } else if (row.case === "observed-active" && bridgeAnswering(row)) {
-              const liveAttachment = attachments.find((a) => matches(a, process));
-              const sig =
-                liveAttachment?.documentIdentity === DOCUMENT_IDENTITY_AUTHORITY &&
-                liveAttachment.documents
-                  ? Agent.canonicalRouteInput(
-                      liveAttachment.documents.map((d) => [d.openId, d.key, d.fence, d.isActive]),
-                    )
-                  : undefined;
-              if (sig !== undefined && previous.value !== null && previous.attachmentSig === sig) {
-                return;
-              }
-              yield* deadline(sources.documents(process), `documents:${key}`).pipe(
-                Effect.flatMap((result) =>
-                  nowIso.pipe(
-                    Effect.map((observedAtUtc) =>
-                      documents.set(key, {
-                        value: result.documents.map((doc) => ({ ...doc, persistence: null })),
-                        leg: { observedAtUtc, attemptedAtUtc, error: null },
-                        attachmentSig: sig,
-                      }),
-                    ),
-                  ),
-                ),
-                Effect.catchCause((cause) =>
-                  Effect.sync(() =>
+            const liveAttachment = attachments.find((a) => matches(a, proc));
+            const sig =
+              liveAttachment?.documentIdentity === DOCUMENT_IDENTITY_AUTHORITY &&
+              liveAttachment.documents
+                ? Agent.canonicalRouteInput(
+                    liveAttachment.documents.map((d) => [d.openId, d.key, d.fence, d.isActive]),
+                  )
+                : undefined;
+            if (sig !== undefined && previous.value !== null && previous.attachmentSig === sig) {
+              return;
+            }
+            yield* deadline(sources.documents(row), `documents:${key}`).pipe(
+              Effect.flatMap((docs) =>
+                nowIso.pipe(
+                  Effect.map((observedAtUtc) =>
                     documents.set(key, {
-                      ...previous,
-                      leg: {
-                        ...previous.leg,
-                        attemptedAtUtc,
-                        error: legError(Cause.squash(cause)),
-                      },
+                      value: docs,
+                      leg: { observedAtUtc, attemptedAtUtc, error: null },
+                      attachmentSig: sig,
                     }),
                   ),
                 ),
-              );
-            } else documents.delete(key);
+              ),
+              Effect.catchCause((cause) =>
+                Effect.sync(() =>
+                  documents.set(key, {
+                    ...previous,
+                    leg: {
+                      ...previous.leg,
+                      attemptedAtUtc,
+                      error: legError(Cause.squash(cause)),
+                    },
+                  }),
+                ),
+              ),
+            );
           }),
         { concurrency: "unbounded", discard: true },
       );
+
     const classified = new Set<AttachmentRead>();
     const rows =
       sessions?.map((row): Agent.MachineSession => {
-        const process = processOf(row);
-        const matched = process
-          ? attachments.filter((attachment) => matches(attachment, process))
-          : [];
+        const proc = processOf(row);
+        const matched = proc ? attachments.filter((attachment) => matches(attachment, proc)) : [];
         const attachment = matched.length === 1 ? matched[0]! : null;
         if (attachment) classified.add(attachment);
-        const held = process ? documents.get(processKey(process)) : undefined;
+        const held = proc ? documents.get(processKey(proc)) : undefined;
         return {
           row,
           attachment,
           documents: held?.value ?? null,
           documentsLeg: held?.leg ?? unreadLeg(),
-          holdings: process ? (holdings.get(processKey(process)) ?? null) : null,
-          holdingsLeg: process
-            ? (legs[`holdings:${processKey(process)}`] ?? unreadLeg())
-            : unreadLeg(),
+          holdings: proc ? (holdings.get(processKey(proc)) ?? null) : null,
+          holdingsLeg: proc ? (legs[`holdings:${processKey(proc)}`] ?? unreadLeg()) : unreadLeg(),
         };
       }) ?? null;
+
     const currentKeys = new Set(
       (sessions ?? []).flatMap((row) => {
-        const process = processOf(row);
-        return process ? [processKey(process)] : [];
+        const proc = processOf(row);
+        return proc ? [processKey(proc)] : [];
       }),
     );
     for (const key of documents.keys()) if (!currentKeys.has(key)) documents.delete(key);
@@ -500,6 +482,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     for (const key of Object.keys(legs))
       if (key.startsWith("holdings:") && !currentKeys.has(key.slice("holdings:".length)))
         delete legs[key];
+
     latest = {
       observedAtUtc: yield* nowIso,
       host: host ? { ...host, peers } : null,
@@ -523,7 +506,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     const unupdate = sources.update.observe((update) => {
       latest = { ...latest, update };
       lastPublishShell?.(latest);
-      notify();
     });
     yield* Effect.forkScoped(
       Queue.take(kick).pipe(Effect.andThen(collect(capture)), Effect.forever),
@@ -569,14 +551,14 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   ) {
     const machine = readRetainedYears();
     const session = machine.revit.sessions?.find((row) =>
-      row.documents?.some((document) => document.key === key),
+      row.documents?.some((document) => document.key.id === key),
     );
-    const process = session && processOf(session.row);
-    if (!session || !process || session.row.execution?.allowed !== true) return machine;
+    const proc = session && processOf(session.row);
+    if (!session || !proc || session.row.execution?.allowed === false) return machine;
     const attemptedAtUtc = yield* nowIso;
     const fresh = yield* deadline(
-      sources.holdings(process),
-      `holdings:${processKey(process)}`,
+      sources.holdings(session.row),
+      `holdings:${processKey(proc)}`,
     ).pipe(
       Effect.map((value) => ({
         holdings: value,
@@ -593,10 +575,10 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
         }),
       ),
     );
-    const sessions = machine.revit.sessions!.map((row) =>
+    const nextSessions = machine.revit.sessions!.map((row) =>
       row === session ? { ...session, ...fresh } : row,
     );
-    return { ...machine, revit: { ...machine.revit, sessions } };
+    return { ...machine, revit: { ...machine.revit, sessions: nextSessions } };
   });
 
   return {
@@ -625,68 +607,39 @@ export function processCustody(
   if (!machine || !pid) return null;
   const latest = machine.current();
   const row = latest.revit.sessions?.find((session) => {
-    const process = receiptProcessOf(session.row);
+    const proc = processOf(session.row);
     return (
-      process?.pid === pid &&
-      (processStartUtcUnixMs == null ||
-        Date.parse(process.processStartUtc) === processStartUtcUnixMs)
+      proc?.pid === pid &&
+      (processStartUtcUnixMs == null || Date.parse(proc.processStartUtc) === processStartUtcUnixMs)
     );
   });
-  return row ? (row.row.case === "observed-active" ? "observed" : "controlled") : null;
+  return row ? Agent.mapSdkCustody(row.row.custody) : null;
 }
 
-export const sessionMayBeLive = (row: SessionObservation | SdkSessionObservation) =>
-  row.case !== "gone-receipt" &&
-  row.case !== "stopped-receipt" &&
-  (row.case !== "failed-receipt" || row.failure.source === "journal");
+export const sessionMayBeLive = (row: Pick<SessionObservation, "state">) =>
+  row.state !== "stopped" && row.state !== "failed";
 
-export const receiptProcessOf = (row: SessionObservation): ProcessIdentity | null =>
-  row.case === "failed-receipt" && row.failure.source === "journal"
-    ? row.failure.process
-    : processOf(row);
-
-function processOf(row: SessionObservation): ProcessIdentity | null {
-  return row.case === "controlled-active" || row.case === "observed-active"
-    ? row.process
-    : row.case === "controlled-pending" && row.attempt.attempt === "launched"
-      ? row.attempt.process
-      : null;
+export function processOf(row: Pick<SessionObservation, "process">): MachineProcessRef | null {
+  if (!row.process) return null;
+  const processStartUtc = formatProcessStartUtc(row.process.startTimeUtcTicks);
+  return { pid: row.process.pid, processStartUtc };
 }
-const processKey = (process: ProcessIdentity) => `${process.pid}:${process.processStartUtc}`;
-const bridgeAnswering = (row: SessionObservation) =>
-  (row.case === "controlled-active" &&
-    row.bridge.bridge === "ready" &&
-    !row.bridge.unresponsive &&
-    !row.dialogs) ||
-  (row.case === "observed-active" && row.bridge.bridge === "answering");
-const matches = (
-  attachment: AttachmentRead,
-  process: Pick<ProcessIdentity, "pid" | "processStartUtc">,
-) =>
-  attachment.pid === process.pid &&
+
+const processKey = (proc: MachineProcessRef) => `${proc.pid}:${proc.processStartUtc}`;
+
+const sessionAnswering = (row: SessionObservation) =>
+  sessionMayBeLive(row) && Boolean(findPeProduct(row)?.pipeName) && !(row.dialogs?.length ?? 0);
+
+const matches = (attachment: AttachmentRead, proc: MachineProcessRef) =>
+  attachment.pid === proc.pid &&
   attachment.processStartUtcUnixMs !== null &&
-  attachment.processStartUtcUnixMs === Date.parse(process.processStartUtc);
-
-const sdk = Effect.fn("machine.sdk")(function* <A>(
-  config: Pick<DesktopHostConfigValue, "lane" | "sourceRoot" | "revitState">,
-  args: string[],
-  acceptedExitCodes = [0],
-) {
-  const stdout = yield* runPeRevitCliWithConfig(config, args).pipe(Effect.timeout(SDK_DEADLINE_MS));
-  const envelope = yield* parsed(() => JSON.parse(stdout) as Envelope<A>);
-  if (!acceptedExitCodes.includes(envelope.exitCode))
-    return yield* new MachineReadFailed({
-      message:
-        envelope.diagnostics.map((d) => `${d.code}: ${d.detail}`).join("; ") ||
-        `SDK exit ${envelope.exitCode}`,
-    });
-  return envelope;
-});
+  attachment.processStartUtcUnixMs === Date.parse(proc.processStartUtc);
 
 const unreadable = (message: string) => new MachineReadFailed({ message });
 
 export function machineSources(
   fleet: RevitFleet["Service"],
+  operator: RevitOperatorService,
   update: MachineSources["update"],
   config: DesktopHostConfigValue,
   claim: HostLifecycle["Service"]["handle"],
@@ -695,7 +648,7 @@ export function machineSources(
     host: Effect.fn("machine.host")(function* () {
       yield* Deferred.await(claim);
       const file = yield* attempt(() =>
-        serviceCredentials.readServiceFile(config.rootPath, config.serviceName),
+        readServiceFile(config.rootPath, config.serviceName, wrapServiceToken),
       );
       if (!file || file.pid !== config.processId)
         return yield* unreadable("This host has no matching SDK service identity.");
@@ -714,7 +667,10 @@ export function machineSources(
         instanceId: file.instanceId,
         version: file.version,
         payload: config.lane === "dev" ? ("checkout" as const) : ("installed" as const),
-        process: { pid: file.pid, processStartUtc: file.processStartUtc },
+        process: {
+          pid: file.pid,
+          processStartUtc: file.processStartUtc ?? formatProcessStartUtc(file.processStartUtcTicks),
+        },
         port: file.port,
         startedBy: null,
         autostart: yield* attempt(() => readAutostart(config.executablePath, config.lane)),
@@ -726,105 +682,45 @@ export function machineSources(
     }),
     peers: () => attempt(() => readMachinePeers(config.rootPath, config.serviceName)),
     sessions: Effect.fn("machine.sessions")(function* () {
-      const envelope = yield* sdk<unknown>(config, sessionListArgv({ all: true }));
-      const { result } = yield* parsed(() => decodeVerbEnvelope("session list", envelope));
-      if (!("sessions" in result))
-        return yield* unreadable("SDK session census has no sessions array.");
-      if (result.processReadErrors.length)
-        return yield* unreadable(
-          `SDK process census incomplete: ${result.processReadErrors
-            .map((error) => `PID ${error.candidatePid}: ${error.detail}`)
-            .join("; ")}`,
-        );
-      const rows = yield* parsed(() =>
-        result.sessions.map((row) => machineSessionObservationSchema.parse(row)),
-      );
-      return yield* Effect.forEach(rows, (row): Effect.Effect<SessionObservation> => {
-        if (
-          row.case !== "controlled-active" ||
-          row.dialogs ||
-          row.bridge.bridge !== "ready" ||
-          row.bridge.phase !== "dialog-waiting"
-        )
-          return Effect.succeed(row);
-        const m = row.bridge.modal;
-        const fallback = [
-          {
-            childTexts: [],
-            handle: String(m?.handle ?? ""),
-            identity: null,
-            modal: true,
-            title: m?.title ?? "",
-            windowClass: m?.class ?? "",
-          },
-        ];
-        return sdk<SessionDialogsResult>(config, sessionDialogsArgv({ pid: row.process.pid })).pipe(
-          Effect.map(({ result: d }) =>
-            d.state === "ok" &&
-            d.pid === row.process.pid &&
-            d.processStartUtc === row.process.processStartUtc
-              ? (d.windows ?? []).filter((w) => w.modal)
-              : [],
-          ),
-          Effect.catch(() => Effect.succeed([])),
-          Effect.map((wins) => ({
-            ...row,
-            dialogs: { state: "ok", windows: wins.length ? wins : fallback },
-          })),
+      const observed = yield* attempt(() => operator.listSessions());
+      return yield* Effect.forEach(observed, (obs): Effect.Effect<SessionObservation> => {
+        const custody = Agent.mapSdkCustody(obs.custody);
+        const owned = sessionOwnedByConfig(obs, config);
+        const execution = {
+          allowed: owned,
+          detail: owned ? null : "Session belongs to a different Pe.Tools runtime.",
+        };
+        if (custody !== "controlled" || !obs.process || !sessionMayBeLive(obs)) {
+          return Effect.succeed({ ...obs, custody, execution, dialogs: null });
+        }
+        return attempt(() => operator.seatDialogs(obs.process!.pid)).pipe(
+          Effect.map((result) => {
+            const modal = result.dialogs.filter((d) => d.isModal);
+            return { ...obs, custody, execution, dialogs: modal.length ? modal : null };
+          }),
+          Effect.catch(() => Effect.succeed({ ...obs, custody, execution, dialogs: null })),
         );
       });
     }),
-    documents: Effect.fn("machine.documents")(function* (process: ProcessIdentity) {
-      const envelope = yield* sdk<DocListResult>(config, docListArgv({ pid: process.pid }));
-      if (envelope.diagnostics.length)
-        return yield* unreadable("SDK reported an incomplete document census.");
-      if (
-        envelope.resolved?.pid !== process.pid ||
-        envelope.resolved.processStartUtc !== process.processStartUtc
-      )
-        return yield* unreadable("Document read resolved a different process incarnation.");
-      return yield* parsed(() =>
-        z
-          .object({
-            state: z.literal("ok"),
-            documents: z.array(sdkSchema("SessionDocument")),
-          })
-          .parse(envelope.result),
-      );
+    documents: Effect.fn("machine.documents")(function* (row: SessionObservation) {
+      const pipeName = findPeProduct(row)?.pipeName;
+      if (!pipeName) return yield* unreadable("Session has no ready product pipe.");
+      return yield* attempt(() => operator.listDocs(pipeName));
     }),
-    holdings: Effect.fn("machine.holdings")(function* (process: ProcessIdentity) {
-      const envelope = yield* sdk<DocHoldingsListResult>(
-        config,
-        docListArgv({ pid: process.pid, holdings: true }),
+    holdings: Effect.fn("machine.holdings")(function* (row: SessionObservation) {
+      const pipeName = findPeProduct(row)?.pipeName;
+      if (!pipeName) return yield* unreadable("Session has no ready product pipe.");
+      const docs = yield* attempt(() => operator.listDocs(pipeName));
+      return yield* Effect.forEach(docs, (doc) =>
+        attempt(() => operator.getDocumentHoldings(pipeName, { documentKeyId: doc.key.id })),
       );
-      if (
-        envelope.resolved?.pid !== process.pid ||
-        envelope.resolved.processStartUtc !== process.processStartUtc
-      )
-        return yield* unreadable("Holdings read resolved a different process incarnation.");
-      if (
-        envelope.result.state !== "ok" ||
-        !(envelope.result.documents === null || Array.isArray(envelope.result.documents))
-      )
-        return yield* unreadable("SDK holdings census has no document evidence.");
-      return envelope.result.documents;
     }),
     attachments: () => fleetAttachments(fleet),
     years: Effect.fn("machine.years")(function* () {
       if (config.revitState.kind === "isolated") return [];
-      const { result } = yield* sdk<DoctorResult>(
-        config,
-        doctorArgv({ deadline: "5s" }),
-        [0, 1, 3],
-      );
-      if (result.partial.some((check) => check.startsWith("revit-installs")))
-        return yield* unreadable("SDK doctor did not reach the Revit installs check.");
-      return yield* Effect.forEach(result.revitYears, (year) => {
-        const number = Number(year);
-        return Number.isInteger(number)
-          ? Effect.succeed(number)
-          : Effect.fail(unreadable(`Invalid SDK Revit year ${year}`));
-      });
+      const observed = yield* attempt(() => operator.listSessions());
+      const years = [...new Set(observed.map((s) => s.revitMajorYear).filter(Number.isInteger))];
+      return years.sort((a, b) => a - b);
     }),
     update,
   };
@@ -864,7 +760,7 @@ async function readMachinePeers(
   appBase: string,
   ownServiceName: string,
 ): Promise<readonly MachinePeer[]> {
-  const names = await readdir(filesystemPath.join(appBase, "state", "service")).catch(
+  const names = await readdir(filesystemPath.join(appBase, "services")).catch(
     (error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return [];
       throw error;
@@ -876,10 +772,11 @@ async function readMachinePeers(
       .map(async (filename) => {
         const serviceName = filename.slice(0, -5);
         if (serviceName === ownServiceName) return null;
-        const file = await serviceCredentials.readServiceFile(appBase, serviceName);
+        const file = await readServiceFile(appBase, serviceName, wrapServiceToken);
         if (!file || file.lane !== "dev") return null;
-        const live = await serviceCredentials.discoverService(appBase, serviceName, {
+        const live = await discoverService(appBase, serviceName, {
           verifyOwner: true,
+          wrapToken: wrapServiceToken,
         });
         let reachable = false;
         if (live?.instanceId === file.instanceId && file.health) {
@@ -898,7 +795,11 @@ async function readMachinePeers(
           instanceId: file.instanceId,
           version: file.version,
           sourceRoot: file.sourceRoot ?? null,
-          process: { pid: file.pid, processStartUtc: file.processStartUtc },
+          process: {
+            pid: file.pid,
+            processStartUtc:
+              file.processStartUtc ?? formatProcessStartUtc(file.processStartUtcTicks),
+          },
           url: `http://127.0.0.1:${file.port}`,
           reachable,
         } satisfies MachinePeer;

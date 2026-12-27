@@ -9,7 +9,6 @@ export const generatedSources = new Set([
   "ts/apps/host/src/product-executors.generated.ts",
   "ts/apps/web/src/routeTree.gen.ts",
   "ts/packages/host-contracts/src/agent/generated/command-axes.generated.ts",
-  "ts/packages/host-contracts/src/vendor/generated/pe-revit-wire.ts",
   "ts/packages/host-contracts/src/vendor/generated/product.g.ts",
   "ts/packages/product-catalog/src/core-skills.generated.ts",
   "ts/packages/product-catalog/src/guides.generated.ts",

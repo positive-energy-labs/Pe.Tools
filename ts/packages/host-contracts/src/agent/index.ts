@@ -82,7 +82,6 @@ export {
   documentLineageEventSchema,
   encodeDocumentKeyForUrl,
   openFenceSchema,
-  unsaved,
   type DocumentActTarget,
   type DocumentBasisRef,
   type DocumentKey,
@@ -115,7 +114,7 @@ export {
   type Change,
 } from "./draft.ts";
 export { type Safety } from "./handle.ts";
-export { updateEvidence } from "./machine.ts";
+export { mapSdkCustody, updateFailure } from "./machine.ts";
 export { inventoryKnown, type MentionMachine } from "./mention.ts";
 export { type Emitting } from "./product-bodies.ts";
 export {

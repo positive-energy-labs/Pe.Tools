@@ -2,7 +2,7 @@ import { keyed, recorded, uidIn } from "../../snapshot.fixture.ts";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it } from "vite-plus/test";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import { ductsFanCalcSchema } from "@pe/ducts-contract/fans/fan-calc-data";
 import { toCapture } from "../../capture.ts";
 import { noRunBranches } from "../../duct-systems/no-runs.ts";

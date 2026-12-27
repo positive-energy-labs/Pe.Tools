@@ -1,4 +1,19 @@
 import type { DocumentBasisRef } from "@pe/host-contracts/agent";
+import {
+  ERROR_CODES,
+  SSE_EVENT_TYPES,
+  type EffectClass,
+  type EffectKnowledge,
+  type JsonValue,
+  type OpEnvelope,
+  type OpRequestEnvelope,
+  type OpVerdict,
+  type OpsCancelResult,
+  type PeError,
+  type ResponseAvailability,
+  type SseEventEnvelope,
+  type TrackedDocumentSummary,
+} from "@pe/revit-client/protocol";
 import { JournaledHomeWrite } from "../src/homes/index.ts";
 import { drizzle } from "drizzle-orm/node-sqlite";
 import { Deferred, Effect, Layer, Option, PubSub, Ref, Stream } from "effect";
@@ -9,6 +24,7 @@ import {
   syncSqliteTransaction,
 } from "../../host-internal/src/sqlite/error.ts";
 import { peDbSchema } from "../../host-internal/src/sqlite/pe-db.schema.ts";
+import { PE_TOOLS_PRODUCT_ID } from "../src/fleet/wire.ts";
 import {
   AuthorityDb,
   BlobError,
@@ -40,7 +56,6 @@ import {
   type Sha256,
   type Sync,
   type Verified,
-  type WireRequest,
 } from "../src/index.ts";
 
 export { cacheDbSchema, peDbSchema };
@@ -143,29 +158,127 @@ function validateRelPath(
   return Effect.succeed(relPath);
 }
 
+const DEFAULT_NOW_ISO = "2026-01-01T00:00:00.000Z";
+
+export function makeOpEnvelope(input: {
+  readonly requestId: string;
+  readonly opName?: string;
+  readonly productId?: string;
+  readonly verdict: OpVerdict;
+  readonly effectKnowledge?: EffectKnowledge;
+  readonly responseAvailability?: ResponseAvailability;
+  readonly effectClass?: EffectClass;
+  readonly result?: JsonValue;
+  readonly error?: PeError | null;
+  readonly metadata?: JsonValue;
+}): OpEnvelope {
+  const effectKnowledge: EffectKnowledge =
+    input.effectKnowledge ??
+    (input.verdict === "committed"
+      ? "confirmed"
+      : input.verdict === "pending" || input.verdict === "running" || input.verdict === "abandoned"
+        ? "unknown"
+        : "unchanged");
+  const responseAvailability: ResponseAvailability =
+    input.responseAvailability ??
+    (input.verdict === "committed"
+      ? "available"
+      : input.verdict === "pending" || input.verdict === "running"
+        ? "pending"
+        : "unavailable");
+  return {
+    productId: input.productId ?? PE_TOOLS_PRODUCT_ID,
+    requestId: input.requestId,
+    opName: input.opName ?? "op.test",
+    requestDigest: sha256Hex(input.requestId),
+    verdict: input.verdict,
+    effectKnowledge,
+    responseAvailability,
+    effectClass: input.effectClass ?? "documentMutating",
+    ...(input.result !== undefined ? { result: input.result } : {}),
+    ...(input.error !== undefined ? { error: input.error } : {}),
+    admittedAtUtc: DEFAULT_NOW_ISO,
+    ...(input.verdict !== "pending" && input.verdict !== "running"
+      ? { settledAtUtc: DEFAULT_NOW_ISO }
+      : {}),
+    ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
+  };
+}
+
+export function makeTrackedDoc(input: {
+  readonly key: string;
+  readonly openIncarnationId: string;
+  readonly openSequence: number;
+  readonly revisionSequence: number;
+  readonly title?: string;
+  readonly isActive?: boolean;
+  readonly path?: string | null;
+  readonly centralPath?: string | null;
+  readonly isFamily?: boolean;
+  readonly isWorkshared?: boolean;
+  readonly isDetached?: boolean;
+  readonly cloudModelGuid?: string | null;
+}): TrackedDocumentSummary {
+  const isFamily = input.isFamily ?? false;
+  return {
+    key: {
+      id: input.key,
+      kind: isFamily ? "family" : "project",
+      title: input.title ?? "Model.rvt",
+      modelPath: input.path ?? null,
+      centralPath: input.centralPath ?? null,
+      cloudModelGuid: input.cloudModelGuid ?? null,
+      isDetached: input.isDetached ?? false,
+      isWorkshared: input.isWorkshared ?? false,
+      isCentral: false,
+    },
+    fence: {
+      documentKeyId: input.key,
+      openIncarnationId: input.openIncarnationId,
+      openSequence: input.openSequence,
+      revisionSequence: input.revisionSequence,
+    },
+    isActive: input.isActive ?? true,
+    openedAtUtc: DEFAULT_NOW_ISO,
+  };
+}
+
+export function makeSseEvent(
+  cursor: number,
+  eventType: string,
+  payload?: JsonValue,
+  agentId = "agent-test",
+): SseEventEnvelope {
+  return {
+    cursor,
+    eventType,
+    timestampUtc: DEFAULT_NOW_ISO,
+    productId: PE_TOOLS_PRODUCT_ID,
+    agentId,
+    ...(payload !== undefined ? { payload } : {}),
+  };
+}
+
 interface FakeOpRecord {
   readonly requestId: string;
-  readonly key: string;
-  readonly body: unknown;
-  verdict: "running" | "ok" | "failed" | "cancelled";
-  result?: unknown;
-  detail?: string;
+  readonly opName: string;
+  readonly input: JsonValue;
+  verdict: "running" | "committed" | "failed" | "cancelled";
+  result?: JsonValue;
+  metadata?: JsonValue;
+  error?: PeError;
 }
 
-interface InventoryRow {
-  readonly key: DocumentBasisRef["key"];
-  readonly source: DocumentBasisRef["source"];
-  readonly fence: DocumentBasisRef["fence"];
-  readonly changeRevision: number;
-}
-
-type EventSignal = { readonly kind: "data"; readonly text: string } | { readonly kind: "end" };
+type EventSignal =
+  | { readonly kind: "data"; readonly event: SseEventEnvelope }
+  | { readonly kind: "end" };
 
 interface OpHold {
   readonly started: Deferred.Deferred<void>;
   readonly gate: Deferred.Deferred<{
-    readonly verdict?: "ok" | "failed";
+    readonly verdict?: "committed" | "failed" | "ok";
     readonly result?: unknown;
+    readonly metadata?: JsonValue;
   }>;
 }
 
@@ -180,8 +293,9 @@ interface FakeRevitControls {
   readonly holdOp: (requestId: string) => Effect.Effect<{
     readonly started: Deferred.Deferred<void>;
     readonly release: (outcome?: {
-      verdict?: "ok" | "failed";
+      verdict?: "committed" | "failed" | "ok";
       result?: unknown;
+      metadata?: JsonValue;
     }) => Effect.Effect<void>;
   }>;
   readonly failNextExchange: (
@@ -190,13 +304,24 @@ interface FakeRevitControls {
     options?: { readonly admitBeforeFail?: boolean },
   ) => void;
   readonly executionCount: (sessionId: string, requestId: string) => number;
-  readonly pushEvent: (sessionId: string, jsonText: string) => Effect.Effect<void>;
+  readonly setDocs: (
+    sessionId: string,
+    docs: ReadonlyArray<TrackedDocumentSummary>,
+  ) => Effect.Effect<void>;
+  readonly pushEvent: (sessionId: string, event: SseEventEnvelope) => Effect.Effect<void>;
   readonly endEvents: (sessionId: string) => Effect.Effect<void>;
   readonly setLinks: (
     sessionId: string,
     hostKey: string,
     links: ReadonlyArray<FakeLink> | null,
   ) => void;
+  readonly setHandler: (
+    sessionId: string,
+    handler: (
+      sessionId: string,
+      request: OpRequestEnvelope,
+    ) => Effect.Effect<OpEnvelope, TransportLost>,
+  ) => Effect.Effect<void>;
 }
 
 interface FakeLink {
@@ -262,13 +387,7 @@ export type InMemoryHostServices =
   | HostContributions
   | RhvacRunner;
 
-const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
-
-const jsonWireResponse = (status: number, payload: unknown) => ({
-  status,
-  body: textEncoder.encode(JSON.stringify(payload)),
-});
 
 export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}): {
   readonly layer: Layer.Layer<InMemoryHostServices>;
@@ -662,8 +781,12 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
       const opHolds = new Map<string, OpHold>();
       const nextFaults = new Map<string, NextFault>();
       const eventPubSubs = new Map<string, PubSub.PubSub<EventSignal>>();
-      const sessionDocs = new Map<string, ReadonlyArray<InventoryRow>>();
+      const sessionDocs = new Map<string, Map<string, TrackedDocumentSummary>>();
       const loadedLinks = new Map<string, ReadonlyArray<FakeLink> | null>();
+      const sessionHandlers = new Map<
+        string,
+        (sessionId: string, request: OpRequestEnvelope) => Effect.Effect<OpEnvelope, TransportLost>
+      >();
 
       const getOrCreateEventPubSub = (
         sessionId: string,
@@ -675,6 +798,38 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
           eventPubSubs.set(sessionId, created);
           return created;
         });
+
+      const getOrCreateDocs = (sessionId: string): Map<string, TrackedDocumentSummary> => {
+        let docs = sessionDocs.get(sessionId);
+        if (!docs) {
+          docs = new Map();
+          sessionDocs.set(sessionId, docs);
+        }
+        return docs;
+      };
+
+      const applyEventToDocs = (sessionId: string, event: SseEventEnvelope) => {
+        const docs = getOrCreateDocs(sessionId);
+        if (
+          event.eventType === SSE_EVENT_TYPES.docOpened ||
+          event.eventType === SSE_EVENT_TYPES.docChanged
+        ) {
+          const payload = event.payload as TrackedDocumentSummary | undefined;
+          if (payload?.key?.id && payload.fence) {
+            docs.set(String(payload.fence.openSequence), payload);
+          }
+        } else if (event.eventType === SSE_EVENT_TYPES.docClosed) {
+          const payload = event.payload as
+            | { readonly documentKeyId?: string; readonly removedOpenIds?: readonly string[] }
+            | undefined;
+          const removed = new Set(payload?.removedOpenIds ?? []);
+          for (const [openId, doc] of [...docs.entries()]) {
+            if (removed.has(openId) || doc.key.id === payload?.documentKeyId) {
+              docs.delete(openId);
+            }
+          }
+        }
+      };
 
       latestRevit = {
         setRoster: (roster) =>
@@ -699,8 +854,9 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
           Effect.gen(function* () {
             const started = yield* Deferred.make<void>();
             const gate = yield* Deferred.make<{
-              readonly verdict?: "ok" | "failed";
+              readonly verdict?: "committed" | "failed" | "ok";
               readonly result?: unknown;
+              readonly metadata?: JsonValue;
             }>();
             opHolds.set(requestId, { started, gate });
             return {
@@ -713,14 +869,17 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
         },
         executionCount: (sessionId, requestId) =>
           sessionExecCounts.get(sessionId)?.get(requestId) ?? 0,
-        pushEvent: (sessionId, jsonText) =>
+        setDocs: (sessionId, docs) =>
+          Effect.sync(() => {
+            const map = getOrCreateDocs(sessionId);
+            map.clear();
+            for (const doc of docs) map.set(String(doc.fence.openSequence), doc);
+          }),
+        pushEvent: (sessionId, event) =>
           Effect.gen(function* () {
-            const frame = JSON.parse(jsonText) as {
-              readonly documents?: ReadonlyArray<InventoryRow>;
-            };
-            if (Array.isArray(frame.documents)) sessionDocs.set(sessionId, frame.documents);
+            applyEventToDocs(sessionId, event);
             const pubsub = yield* getOrCreateEventPubSub(sessionId);
-            yield* PubSub.publish(pubsub, { kind: "data", text: jsonText });
+            yield* PubSub.publish(pubsub, { kind: "data", event });
           }),
         endEvents: (sessionId) =>
           Effect.gen(function* () {
@@ -730,11 +889,15 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
         setLinks: (sessionId, hostKey, links) => {
           loadedLinks.set(`${sessionId}\0${hostKey}`, links);
         },
+        setHandler: (sessionId, handler) =>
+          Effect.sync(() => {
+            sessionHandlers.set(sessionId, handler);
+          }),
       };
 
-      const spaceStatus = (sessionId: string, target: { readonly key?: string } | undefined) => {
-        const hostKey = target?.key ?? "";
-        const row = sessionDocs.get(sessionId)?.find((d) => d.key === hostKey);
+      const spaceStatus = (sessionId: string, hostKey: string) => {
+        const docs = sessionDocs.get(sessionId);
+        const row = docs ? [...docs.values()].find((d) => d.key.id === hostKey) : undefined;
         const links = loadedLinks.get(`${sessionId}\0${hostKey}`) ?? [];
         if (!row || links === null) return null;
         const source = (
@@ -755,15 +918,19 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
           openWorksets: "",
         });
         const host: DocumentBasisRef = {
-          key: row.key,
-          source: row.source,
-          fence: row.fence,
-          revision: row.changeRevision,
+          key: row.key.id as DocumentBasisRef["key"],
+          source: row.key.id as DocumentBasisRef["source"],
+          fence: {
+            incarnationId: row.fence.openIncarnationId,
+            openId: String(row.fence.openSequence),
+            keyEpoch: 0,
+          },
+          revision: row.fence.revisionSequence,
         };
         return {
           evidence: {
             documentKey: hostKey,
-            revision: row.changeRevision,
+            revision: row.fence.revisionSequence,
             sources: [
               source(host, null, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
               ...links.map((l) => source(l.basis, l.linkUniqueId, l.toHost)),
@@ -780,14 +947,29 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
         }),
       );
 
-      const exchange = Effect.fn("FakeRevitTransport.exchange")(function* (
+      const recordToEnvelope = (record: FakeOpRecord): OpEnvelope =>
+        makeOpEnvelope({
+          requestId: record.requestId,
+          opName: record.opName,
+          verdict: record.verdict,
+          ...(record.result !== undefined ? { result: record.result } : {}),
+          ...(record.metadata !== undefined ? { metadata: record.metadata } : {}),
+          ...(record.error !== undefined ? { error: record.error } : {}),
+        });
+
+      const ensureSession = (sessionId: string) =>
+        Effect.gen(function* () {
+          const current = yield* Ref.get(rRef);
+          if (!current.sessions.some((s) => s.sessionId === sessionId)) {
+            return yield* new TransportLost({ sessionId, sent: "not-sent" });
+          }
+        });
+
+      const invokeOp = Effect.fn("FakeRevitTransport.invokeOp")(function* (
         sessionId: string,
-        request: WireRequest,
-      ): Effect.fn.Return<{ readonly status: number; readonly body: Uint8Array }, TransportLost> {
-        const current = yield* Ref.get(rRef);
-        if (!current.sessions.some((s) => s.sessionId === sessionId)) {
-          return yield* new TransportLost({ sessionId, sent: "not-sent" });
-        }
+        request: OpRequestEnvelope,
+      ): Effect.fn.Return<OpEnvelope, TransportLost> {
+        yield* ensureSession(sessionId);
 
         const fault = nextFaults.get(sessionId);
         if (fault && !fault.admitBeforeFail) {
@@ -806,126 +988,157 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
           sessionExecCounts.set(sessionId, counts);
         }
 
-        if (request.method === "POST" && request.path === "/op/run") {
-          const parsed = JSON.parse(request.body ?? "{}") as {
-            readonly requestId?: string;
-            readonly key?: string;
-            readonly body?: unknown;
-            readonly target?: { readonly key?: string };
-          };
-          const requestId = parsed.requestId ?? "";
-          const key = parsed.key ?? "";
+        const requestId = request.requestId;
+        const opName = request.opName;
 
-          if (key === "revit.detail.space-status") {
-            const result = spaceStatus(sessionId, parsed.target);
-            return result
-              ? jsonWireResponse(200, { requestId, key, verdict: "ok", result })
-              : jsonWireResponse(500, {
-                  requestId,
-                  key,
-                  verdict: "failed",
-                  error: { code: "space.status", message: "Revit could not read its sources." },
-                });
-          }
-
-          const existing = ops.get(requestId);
-          if (existing) {
-            return jsonWireResponse(200, {
-              requestId: existing.requestId,
-              key: existing.key,
-              verdict: existing.verdict,
-              ...(existing.result !== undefined ? { result: existing.result } : {}),
-            });
-          }
-
-          const record: FakeOpRecord = {
-            requestId,
-            key,
-            body: parsed.body,
-            verdict: "running",
-          };
-          ops.set(requestId, record);
-          counts.set(requestId, (counts.get(requestId) ?? 0) + 1);
-
-          if (fault && fault.admitBeforeFail) {
-            nextFaults.delete(sessionId);
-            record.verdict = "ok";
-            record.result = { echoedKey: key, recovered: true };
-            return yield* new TransportLost({ sessionId, sent: fault.sent });
-          }
-
-          const hold = opHolds.get(requestId);
-          if (hold) {
-            yield* Deferred.succeed(hold.started, undefined);
-            const outcome = yield* Deferred.await(hold.gate);
-            opHolds.delete(requestId);
-            if (record.verdict === "running") {
-              record.verdict = outcome.verdict ?? "ok";
-              record.result = outcome.result ?? { echoedKey: key };
-            }
-          } else {
-            record.verdict = "ok";
-            record.result = { echoedKey: key };
-          }
-
-          return jsonWireResponse(200, {
-            requestId: record.requestId,
-            key: record.key,
-            verdict: record.verdict,
-            ...(record.result !== undefined ? { result: record.result } : {}),
-          });
+        if (opName === "revit.detail.space-status") {
+          const metaKey =
+            request.metadata &&
+            typeof request.metadata === "object" &&
+            !Array.isArray(request.metadata) &&
+            typeof (request.metadata as { readonly key?: unknown }).key === "string"
+              ? (request.metadata as { readonly key: string }).key
+              : (request.expectedFence?.documentKeyId ?? "");
+          const result = spaceStatus(sessionId, metaKey);
+          return result
+            ? makeOpEnvelope({
+                requestId,
+                opName,
+                verdict: "committed",
+                result: result as unknown as JsonValue,
+              })
+            : makeOpEnvelope({
+                requestId,
+                opName,
+                verdict: "failed",
+                error: {
+                  code: ERROR_CODES.INTERNAL_ERROR,
+                  message: "Revit could not read its sources.",
+                  retryable: false,
+                },
+              });
         }
 
-        const cancelMatch = /^\/op\/([^/]+)\/cancel$/.exec(request.path);
-        if (request.method === "POST" && cancelMatch) {
-          const requestId = decodeURIComponent(cancelMatch[1]!);
-          const record = ops.get(requestId);
-          if (!record) {
-            return jsonWireResponse(404, {
-              requestId,
-              verdict: "refused",
-              code: "op.unknown-request",
-            });
-          }
+        const customHandler = sessionHandlers.get(sessionId);
+        if (customHandler) {
+          return yield* customHandler(sessionId, request);
+        }
+
+        const existing = ops.get(requestId);
+        if (existing) return recordToEnvelope(existing);
+
+        const record: FakeOpRecord = {
+          requestId,
+          opName,
+          input: request.input ?? null,
+          verdict: "running",
+        };
+        ops.set(requestId, record);
+        counts.set(requestId, (counts.get(requestId) ?? 0) + 1);
+
+        if (fault && fault.admitBeforeFail) {
+          nextFaults.delete(sessionId);
+          record.verdict = "committed";
+          record.result = { echoedKey: opName, recovered: true };
+          return yield* new TransportLost({ sessionId, sent: fault.sent });
+        }
+
+        const hold = opHolds.get(requestId);
+        if (hold) {
+          yield* Deferred.succeed(hold.started, undefined);
+          const outcome = yield* Deferred.await(hold.gate);
+          opHolds.delete(requestId);
           if (record.verdict === "running") {
-            record.verdict = "cancelled";
+            record.verdict = outcome.verdict === "failed" ? "failed" : "committed";
+            record.result = (outcome.result ?? { echoedKey: opName }) as JsonValue;
+            if (outcome.metadata !== undefined) record.metadata = outcome.metadata;
           }
-          return jsonWireResponse(200, {
-            requestId,
-            key: record.key,
-            verdict: record.verdict,
-          });
+        } else {
+          record.verdict = "committed";
+          record.result = { echoedKey: opName };
         }
 
-        const getMatch = /^\/op\/([^/]+)$/.exec(request.path);
-        if (request.method === "GET" && getMatch) {
-          const requestId = decodeURIComponent(getMatch[1]!);
-          const record = ops.get(requestId);
-          if (!record) {
-            return jsonWireResponse(404, {
-              requestId,
-              verdict: "refused",
-              code: "op.unknown-request",
-            });
-          }
-          return jsonWireResponse(200, {
-            requestId: record.requestId,
-            key: record.key,
-            verdict: record.verdict,
-            ...(record.result !== undefined ? { result: record.result } : {}),
-          });
-        }
-
-        return jsonWireResponse(404, { error: "not-found", path: request.path });
+        return recordToEnvelope(record);
       });
 
-      const events = (sessionId: string, _path: string): Stream.Stream<string, TransportLost> =>
+      const getOp = Effect.fn("FakeRevitTransport.getOp")(function* (
+        sessionId: string,
+        requestId: string,
+      ): Effect.fn.Return<OpEnvelope, TransportLost> {
+        yield* ensureSession(sessionId);
+        const fault = nextFaults.get(sessionId);
+        if (fault && !fault.admitBeforeFail) {
+          nextFaults.delete(sessionId);
+          return yield* new TransportLost({ sessionId, sent: fault.sent });
+        }
+        const record = sessionOps.get(sessionId)?.get(requestId);
+        if (!record) {
+          return makeOpEnvelope({
+            requestId,
+            opName: "op.unknown",
+            verdict: "rejected",
+            error: {
+              code: ERROR_CODES.OP_NOT_FOUND,
+              message: `Unknown request '${requestId}'.`,
+              retryable: false,
+            },
+          });
+        }
+        return recordToEnvelope(record);
+      });
+
+      const cancelOp = Effect.fn("FakeRevitTransport.cancelOp")(function* (
+        sessionId: string,
+        requestId: string,
+      ): Effect.fn.Return<OpsCancelResult, TransportLost> {
+        yield* ensureSession(sessionId);
+        const record = sessionOps.get(sessionId)?.get(requestId);
+        if (!record) {
+          return {
+            requestId,
+            productId: PE_TOOLS_PRODUCT_ID,
+            cancelRequested: false,
+            alreadySettled: false,
+            currentEnvelope: makeOpEnvelope({
+              requestId,
+              opName: "op.unknown",
+              verdict: "rejected",
+              error: {
+                code: ERROR_CODES.OP_NOT_FOUND,
+                message: `Unknown request '${requestId}'.`,
+                retryable: false,
+              },
+            }),
+          };
+        }
+        const wasSettled = record.verdict !== "running";
+        if (record.verdict === "running") {
+          record.verdict = "cancelled";
+        }
+        return {
+          requestId,
+          productId: PE_TOOLS_PRODUCT_ID,
+          cancelRequested: !wasSettled,
+          alreadySettled: wasSettled,
+          currentEnvelope: recordToEnvelope(record),
+        };
+      });
+
+      const listDocs = Effect.fn("FakeRevitTransport.listDocs")(function* (
+        sessionId: string,
+      ): Effect.fn.Return<ReadonlyArray<TrackedDocumentSummary>, TransportLost> {
+        yield* ensureSession(sessionId);
+        const docs = sessionDocs.get(sessionId);
+        return docs ? [...docs.values()] : [];
+      });
+
+      const events = (
+        sessionId: string,
+        _afterCursor?: number,
+      ): Stream.Stream<SseEventEnvelope, TransportLost> =>
         Stream.unwrap(
           Effect.gen(function* () {
-            const current = yield* Ref.get(rRef);
-            if (!current.sessions.some((s) => s.sessionId === sessionId)) {
-              return yield* new TransportLost({ sessionId, sent: "not-sent" });
-            }
+            yield* ensureSession(sessionId);
             const pubsub = yield* getOrCreateEventPubSub(sessionId);
             const subscription = yield* PubSub.subscribe(pubsub);
             const decoded = Stream.fromSubscription(subscription).pipe(
@@ -933,7 +1146,7 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
               Stream.flatMap((signal) =>
                 signal.kind === "end"
                   ? Stream.fail(new TransportLost({ sessionId, sent: "uncertain" }))
-                  : Stream.succeed(signal.text),
+                  : Stream.succeed(signal.event),
               ),
               Stream.catch((cause) =>
                 cause instanceof TransportLost
@@ -948,7 +1161,7 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
           }),
         );
 
-      return RevitTransport.of({ roster, exchange, events });
+      return RevitTransport.of({ roster, invokeOp, getOp, cancelOp, listDocs, events });
     }),
   );
 
@@ -1057,11 +1270,15 @@ export function createInMemoryTestLayer(options: InMemoryTestLayerOptions = {}):
       },
       executionCount: (sessionId, requestId) =>
         latestRevit?.executionCount(sessionId, requestId) ?? 0,
-      pushEvent: (sessionId, jsonText) =>
-        Effect.suspend(() => latestRevit?.pushEvent(sessionId, jsonText) ?? Effect.void),
+      setDocs: (sessionId, docs) =>
+        Effect.suspend(() => latestRevit?.setDocs(sessionId, docs) ?? Effect.void),
+      pushEvent: (sessionId, event) =>
+        Effect.suspend(() => latestRevit?.pushEvent(sessionId, event) ?? Effect.void),
       endEvents: (sessionId) =>
         Effect.suspend(() => latestRevit?.endEvents(sessionId) ?? Effect.void),
       setLinks: (sessionId, hostKey, links) => latestRevit?.setLinks(sessionId, hostKey, links),
+      setHandler: (sessionId, handler) =>
+        Effect.suspend(() => latestRevit?.setHandler(sessionId, handler) ?? Effect.void),
     },
     principal: {
       setVerifier: (fn) => {

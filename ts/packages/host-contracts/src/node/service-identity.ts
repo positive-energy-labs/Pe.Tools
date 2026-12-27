@@ -20,7 +20,63 @@ import {
 } from "./product-paths.ts";
 import { filesystemPath, productPath } from "./windows-path.ts";
 
-import { normalizeSourceRoot, sourceServiceName } from "@pe/revit-client/pe-service";
+import { credentialRegistry, reveal } from "../credential-read.ts";
+import {
+  normalizeSourceRoot,
+  sourceServiceName,
+  type ServiceTokenWrapper,
+} from "@pe/revit-client/pe-service";
+
+export {
+  SERVICE_FILE_SCHEMA_VERSION,
+  SHUTDOWN_TOKEN_HEADER,
+  createServiceFile,
+  createServiceToken,
+  deleteServiceFile,
+  discoverService,
+  discoverServiceSync,
+  formatProcessStartUtc,
+  isAuthorizedShutdown,
+  listServices,
+  normalizeSourceRoot,
+  parseProcessStartUtcToTicks,
+  publishServiceSidecar,
+  readServiceFile,
+  readServiceFileSync,
+  sameIncarnation,
+  serviceFilePath,
+  serviceOwnerState,
+  sourceServiceName,
+  sweepDeadServiceFiles,
+  writeServiceFile,
+  type DiscoverServiceOptions,
+  type ListServicesOptions,
+  type ServiceEntryProcess,
+  type ServiceFile,
+  type ServiceIncarnation,
+  type ServiceOwnerState,
+  type ServiceSidecar,
+  type ServiceToken,
+  type ServiceTokenWrapper,
+} from "@pe/revit-client/pe-service";
+export {
+  authorizeShutdownFor,
+  chooseServicePort,
+  claimServiceHost,
+  hostReplacementPolicy,
+  rememberServicePort,
+  type ClaimResult,
+  type ReplacementPolicy,
+  type ServiceHostDescriptor,
+  type ServiceHostHandle,
+} from "@pe/revit-client/pe-service-host";
+export { discoverPublicSessionsDetailed } from "@pe/revit-client/session-discovery";
+
+export const wrapServiceToken: ServiceTokenWrapper = (token, sourcePath) => {
+  if (!token) return () => "";
+  const secret = credentialRegistry.read(`service:${sourcePath ?? "local"}`, () => token);
+  return () => reveal(secret);
+};
 
 function stateRoot(
   lane: HostLane,
@@ -220,12 +276,6 @@ export function checkoutRootFrom(start: string): string | null {
     if (parent === dir) return null;
     dir = parent;
   }
-}
-
-export function hostServiceName(lane: HostLane, sourceRoot: string | null): string {
-  if (lane === "installed") return hostProcessIdentity.serviceName;
-  if (!sourceRoot) throw new Error("A dev host requires a source root for service identity.");
-  return sourceHostServiceName(sourceRoot);
 }
 
 export function runtimeOwnerRejection(

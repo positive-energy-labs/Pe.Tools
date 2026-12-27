@@ -46,10 +46,10 @@ async function start(waitMs: number) {
     revitState: () => ({
       kind: "isolated",
       recentsFile: join(dir, "recents.json"),
+      stateRoot: join(dir, "sdk"),
       sessionFilesRoot: join(dir, "sdk-files"),
       sdkEnv: {
-        PE_SESSION_FILES_ROOT: join(dir, "sdk-files"),
-        PE_SESSION_REGISTRY_ROOT: join(dir, "sdk-registry"),
+        PE_REVIT_STATE_ROOT: join(dir, "sdk"),
         PATH: sdk.path,
       },
     }),
@@ -80,7 +80,7 @@ async function start(waitMs: number) {
       machine: machine.kind === "success" ? "read" : machine.error,
     };
   };
-  const censuses = () => sdk.asked().filter((line) => line.startsWith("session list")).length;
+  const censuses = () => sdk.asked().filter((line) => line.startsWith("sessions.list")).length;
   return { host, shell, censuses };
 }
 const soon = { timeout: 12_000 };
@@ -95,7 +95,7 @@ test("the machine reading comes back after one inventory change, without the 60 
   await expect.poll(shell, soon).toEqual(opened(DOC_KEY, DOC_FENCE.openId));
   for (const epoch of [2, 3, 4]) {
     await host.reopenDocument(`open-b1-${epoch}`, epoch);
-    await expect.poll(shell, soon).toEqual(opened(DOC_KEY, `open-b1-${epoch}`));
+    await expect.poll(shell, soon).toEqual(opened(DOC_KEY, String(epoch)));
   }
   await host.closeDocuments();
   await expect.poll(shell, soon).toEqual({ revits: 1, documents: [], machine: "read" });
@@ -145,7 +145,7 @@ test("a run of inventory changes and an inventory that cannot commit each ask fo
   };
   let before = await settled();
   for (let epoch = 2; epoch < 32; epoch++) await host.reopenDocument(`open-b1-${epoch}`, epoch);
-  await expect.poll(shell, soon).toEqual(opened(DOC_KEY, "open-b1-31"));
+  await expect.poll(shell, soon).toEqual(opened(DOC_KEY, "31"));
   expect((await settled()) - before).toBeLessThanOrEqual(31);
 
   before = await settled();

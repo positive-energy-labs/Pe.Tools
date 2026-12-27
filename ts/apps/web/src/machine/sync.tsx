@@ -45,10 +45,6 @@ function Published({ documentKey }: { documentKey: DocumentActTarget["key"] }) {
   if (reading.state !== "ready") return <p>Reading what this sync will publish…</p>;
   const held = reading.observation;
   if (held.state === "refused") return <Unread why={held.detail} />;
-  const changed = held.rows.flatMap((row) =>
-    typeof row !== "string" && row.changedSinceSync ? [row] : [],
-  );
-  const unchanged = held.elementCount - held.changedCount - held.changeUnknownCount;
   return (
     <>
       <p className="font-strong">This sync will publish:</p>
@@ -58,26 +54,20 @@ function Published({ documentKey }: { documentKey: DocumentActTarget["key"] }) {
         {held.savedNotSynced === null && <li>unknown: whether saved edits are waiting to sync</li>}
         {!held.unsaved && held.savedNotSynced === false && <li>no edits that Revit reports</li>}
       </ul>
-      {held.changedCount > 0 && (
+      {held.elementCount > 0 && (
         <>
-          <p>{count(held.changedCount, "element")} you hold changed since the last sync:</p>
+          <p>You hold {count(held.elementCount, "borrowed element")}:</p>
           <ul>
-            {changed.map((row) => (
-              <li key={row.id}>{[row.category, row.name ?? row.id].filter(Boolean).join(" · ")}</li>
+            {held.rows.map((id) => (
+              <li key={id}>Element {id}</li>
             ))}
-            {held.changedCount > changed.length && (
-              <li>and {held.changedCount - changed.length} more</li>
+            {held.elementCount > held.rows.length && (
+              <li>and {held.elementCount - held.rows.length} more</li>
             )}
           </ul>
         </>
       )}
-      {held.changeUnknownCount > 0 && (
-        <p>
-          You hold {count(held.changeUnknownCount, "element")} that Revit can’t compare with the
-          last sync.
-        </p>
-      )}
-      {unchanged > 0 && <p>You also hold {count(unchanged, "element")} with no change.</p>}
+      {held.worksetCount > 0 && <p>You hold {count(held.worksetCount, "checked-out workset")}.</p>}
       <p>
         Held elements are not a full list of edits; deletions are not shown. You keep what you hold
         after the sync. Read at {hhmm(held.observedAtUtc)} UTC.
@@ -98,7 +88,14 @@ function SyncDocument({
   const [open, setOpen] = useState(false);
   const [outcome, setOutcome] = useState<OpenOutcome | null>(null);
   const owner = useOpenOwner();
-  const act = documentActTargetSchema.safeParse({ key: document.key, fence: document.fence }).data;
+  const act = documentActTargetSchema.safeParse({
+    key: document.key.id,
+    fence: {
+      incarnationId: document.fence.openIncarnationId,
+      openId: String(document.fence.openSequence),
+      keyEpoch: 0,
+    },
+  }).data;
   const blocked =
     refusal ??
     executionRefusal(session.row) ??
@@ -155,7 +152,10 @@ export function SyncDocuments({
   return documents.length ? (
     <ul aria-label="Documents that sync with central">
       {documents.map((document, index) => (
-        <SyncDocument key={document.openId ?? index} {...{ session, document, refusal }} />
+        <SyncDocument
+          key={document.fence.openSequence ?? index}
+          {...{ session, document, refusal }}
+        />
       ))}
     </ul>
   ) : null;

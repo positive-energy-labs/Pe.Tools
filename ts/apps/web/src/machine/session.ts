@@ -1,8 +1,18 @@
-import { unsaved } from "@pe/host-contracts/agent";
-import type { DiscoveryMachine, MachineSession } from "@pe/host-contracts/agent";
-import type { ProcessIdentity } from "@pe/host-contracts/pe-revit-contract";
+import { mapSdkCustody, type MachineSession } from "@pe/host-contracts/agent";
 
 type SessionObservation = MachineSession["row"];
+
+const DOTNET_EPOCH_DIFF_TICKS = 621_355_968_000_000_000n;
+
+function formatTicksUtc(ticks: string): string {
+  try {
+    const value = BigInt(ticks);
+    if (value > DOTNET_EPOCH_DIFF_TICKS) {
+      return new Date(Number((value - DOTNET_EPOCH_DIFF_TICKS) / 10_000n)).toISOString();
+    }
+  } catch {}
+  return new Date(0).toISOString();
+}
 
 export const PHASE_TONE = {
   ready: undefined,
@@ -15,89 +25,84 @@ export const PHASE_TONE = {
 } as const;
 export type Phase = keyof typeof PHASE_TONE;
 
-export function processOf(row: SessionObservation): ProcessIdentity | null {
-  switch (row.case) {
-    case "controlled-active":
-    case "observed-active":
-    case "gone-receipt":
-      return row.process;
-    case "stopped-receipt":
-      return null;
-    case "controlled-pending":
-      return row.attempt.attempt === "launched" ? row.attempt.process : null;
-    case "failed-receipt":
-      return row.failure.source === "journal" ? row.failure.process : null;
-    case "unverifiable-receipt":
-      return row.process;
-  }
+export interface SessionProcessRef {
+  readonly pid: number;
+  readonly processStartUtc: string;
+  readonly executable: string;
 }
 
-export const pidOf = (row: SessionObservation) => processOf(row)?.pid ?? null;
+export function processOf(row: SessionObservation): SessionProcessRef | null {
+  if (!row.process) return null;
+  return {
+    pid: row.process.pid,
+    processStartUtc: formatTicksUtc(row.process.startTimeUtcTicks),
+    executable: row.process.executablePath ?? "Revit.exe",
+  };
+}
+
+export const pidOf = (row: SessionObservation) => row.process?.pid ?? null;
 
 export const executionRefusal = (row: SessionObservation): string | null =>
   row.execution?.allowed === true
     ? null
     : (row.execution?.detail ?? "Runtime ownership has not been verified by the SDK.");
 
-export const custodyOf = (row: SessionObservation) =>
-  row.case === "observed-active" ? ("observed" as const) : ("controlled" as const);
+export const custodyOf = (row: SessionObservation): "controlled" | "observed" =>
+  mapSdkCustody(row.custody);
 
 export function phaseOf(row: SessionObservation): Phase {
-  switch (row.case) {
-    case "controlled-active":
-      if (row.bridge.bridge !== "ready" || row.bridge.unresponsive) return "unresponsive";
-      return row.dialogs ? "dialog" : "ready";
-    case "controlled-pending":
+  switch (row.state) {
+    case "launching":
       return "booting";
-    case "observed-active":
-      return row.bridge.bridge === "answering"
-        ? "ready"
-        : row.bridge.bridge === "missing-endpoint"
-          ? "no add-in"
-          : "unresponsive";
-    case "gone-receipt":
-    case "stopped-receipt":
+    case "stopping":
+    case "stopped":
       return "gone";
-    case "failed-receipt":
+    case "failed":
       return "failed";
-    case "unverifiable-receipt":
-      return "failed";
+    case "ready": {
+      const hasPipe = row.products.some((product) => Boolean(product.pipeName));
+      if (!hasPipe) return custodyOf(row) === "observed" ? "no add-in" : "unresponsive";
+      return row.dialogs?.length ? "dialog" : "ready";
+    }
   }
 }
 
 export const selectionOf = (row: SessionObservation): { pid: number } | { id: string } =>
-  row.case === "observed-active" ? { pid: row.process.pid } : { id: row.id };
+  custodyOf(row) === "observed" && row.process ? { pid: row.process.pid } : { id: row.launchId };
 
 export const selectorWords = (row: SessionObservation) =>
-  row.case === "observed-active" ? `--pid ${row.process.pid}` : `--id ${row.id}`;
+  custodyOf(row) === "observed" && row.process
+    ? `--pid ${row.process.pid}`
+    : `--id ${row.launchId}`;
 
 export const keyOf = (session: MachineSession) =>
-  session.row.case === "observed-active" ? `pid:${session.row.process.pid}` : session.row.id;
+  custodyOf(session.row) === "observed" && session.row.process
+    ? `pid:${session.row.process.pid}`
+    : session.row.launchId;
 
 export const nameOf = (row: SessionObservation) =>
-  row.case === "observed-active" ? "started from the Revit icon" : row.id;
+  custodyOf(row) === "observed" ? "started from the Revit icon" : row.launchId;
 
 export type OpenDocument = NonNullable<MachineSession["documents"]>[number];
-type HoldingsSummary = NonNullable<
-  NonNullable<DiscoveryMachine["revit"]["sessions"]>[number]["holdings"]
->[number];
 
 export const documentName = (document: OpenDocument) =>
-  document.title ?? document.path ?? "Untitled document";
+  document.key.title ?? document.key.modelPath ?? "Untitled document";
 
 export const canSync = (document: OpenDocument) =>
-  document.isWorkshared !== false && !document.isFamily && document.isDetached !== true;
+  document.key.isWorkshared && document.key.kind !== "family" && !document.key.isDetached;
 
 export function stakeOf(session: MachineSession, document: OpenDocument) {
-  const summaries = session.holdings as unknown as readonly HoldingsSummary[] | null;
   const facts = session.holdingsLeg.error
     ? undefined
-    : summaries?.find((row) => row.key !== null && row.key === document.key)?.holdings;
+    : session.holdings?.find((row) => row.documentKeyId === document.key.id);
   return {
-    unsaved: facts?.unsaved ?? document.stamp?.isModified ?? null,
+    unsaved: facts?.hasUnsavedChanges ?? null,
     unsynced:
-      canSync(document) && facts?.workshared !== false ? (facts?.savedNotSynced ?? null) : false,
+      canSync(document) && facts?.isWorkshared !== false
+        ? (facts?.hasSavedNotSyncedChanges ?? null)
+        : false,
   };
 }
 
-export const unsavedOf = (session: MachineSession) => (session.documents ?? []).filter(unsaved);
+export const unsavedOf = (session: MachineSession) =>
+  (session.documents ?? []).filter((document) => stakeOf(session, document).unsaved === true);

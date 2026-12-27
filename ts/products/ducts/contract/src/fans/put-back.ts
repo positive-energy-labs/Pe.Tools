@@ -1,5 +1,5 @@
 import type { ActionReceipt } from "@pe/host-contracts/agent";
-import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import type { DuctsApply } from "@pe/host-contracts/generated";
 import { latestWritten, type StepCell } from "@pe/host-contracts/put-back";
 import { z } from "zod";

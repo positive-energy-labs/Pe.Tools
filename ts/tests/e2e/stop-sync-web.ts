@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import type { DocumentInfo, DocumentLineageEvent } from "@pe/host-contracts/pe-revit-contract";
-import { openRevit, sessionCensus, type SdkReply } from "../isolated-home/fake-sdk.ts";
+import type { TrackedDocumentSummary } from "@pe/host-contracts/pe-revit-contract";
+import { openModel, openRevit, sessionCensus, type SdkReply } from "../isolated-home/fake-sdk.ts";
 import { log, press } from "./crossing-page.ts";
 import { sdkWorld, until } from "./sdk-page.ts";
 
@@ -16,115 +16,70 @@ const {
 const revit = { id: "sdk-stop", pid: 4242, processStartUtc: "2026-12-24T09:00:00.000Z" };
 const cloudRevit = { ...revit, id: "sdk-cloud", pid: 4243 };
 const frozenRevit = { ...revit, id: "sdk-frozen", pid: 4244 };
-const doc = (name: string, over: Partial<DocumentInfo> = {}): DocumentInfo => ({
-  centralFreshnessAtObservation: null,
-  centralPath: "/central.rvt",
-  changeRevision: 1,
-  fence: { incarnationId: "inc-1", keyEpoch: 1, openId: `open-${name}` },
-  hosts: null,
-  isActive: false,
-  isCloud: false,
-  isDetached: false,
-  isFamily: false,
+const doc = (name: string, over: Parameters<typeof openModel>[0] = {}): TrackedDocumentSummary =>
+  openModel({
+    key: `doc-${name}`,
+    title: name,
+    path: `/models/${name}.rvt`,
+    isWorkshared: true,
+    ...over,
+  });
+const held = (name: string, over: Record<string, unknown> = {}) => ({
+  documentKeyId: `doc-${name}`,
   isWorkshared: true,
-  key: `doc-${name}` as DocumentInfo["key"],
-  kind: "project",
-  modelGuid: null,
-  observedAtUtc: "2026-12-24T10:00:00.000Z",
-  openId: `open-${name}`,
-  path: `/models/${name}.rvt`,
-  persistence: null,
-  projectGuid: null,
-  region: null,
-  source: `doc-${name}` as DocumentInfo["source"],
-  stamp: { isModified: false, saves: 1 },
-  supportedActions: null,
-  title: name,
-  window: null,
+  isModified: false,
+  hasUnsavedChanges: false,
+  hasSavedNotSyncedChanges: false,
+  isDetached: false,
+  ownedElementCount: 0,
+  borrowedElementIds: [],
+  checkedOutWorksetIds: [],
   ...over,
 });
-const held = (name: string, over: object = {}) => ({
-  openId: `open-${name}`,
-  title: name,
-  holdings: {
-    elements: [],
-    empty: false,
-    savedNotSynced: false,
-    unsaved: false,
-    worksets: [],
-    workshared: true,
-    ...over,
-  },
-});
-const element = (id: number, name: string, changedSinceSync: boolean | null) => ({
-  category: "Ducts",
-  changedSinceSync,
-  id,
-  name,
-  requesters: [],
-});
 const unsaveable: SdkReply = {
-  exitCode: 3,
-  diagnostics: [
-    {
-      code: "session.unsaved-unsaveable",
-      detail:
-        "--unsaved keep cannot save 1 document(s); nothing was stopped: Tower openId open-Tower: save ended 'refused' [doc.save-needs-local-file]",
-    },
-  ],
-  result: {
-    id: revit.id,
-    state: "refused",
-    phase: "blocked",
-    legs: [{ name: "save", state: "refused", detail: "Tower" }],
+  error: {
+    message:
+      "session.unsaved-unsaveable: --unsaved keep cannot save 1 document(s); nothing was stopped: Tower openId open-Tower",
   },
 };
 const tower = doc("Tower");
-const annex = doc("Annex", { isWorkshared: false, stamp: { isModified: true, saves: 1 } });
-const cloud = doc("Cloud tower", { isCloud: true, stamp: { isModified: true, saves: 1 } });
-const frozen = [doc("Icebox"), { ...annex, title: "Frozen annex", openId: "open-frozen" }];
-const detached: DocumentLineageEvent = {
-  fromFence: null,
-  fromKey: "doc-Source" as DocumentInfo["key"] & string,
-  incarnationId: "inc-1",
-  kind: "detach",
-  lineageId: "lineage-1",
-  seq: 1,
-  toFence: { incarnationId: "inc-1", keyEpoch: 1, openId: "open-Detached" },
-  toKey: "doc-Detached" as DocumentInfo["key"] & string,
-};
+const annex = doc("Annex", { isWorkshared: false });
+const cloud = doc("Cloud tower", { isCloud: true });
+const frozen = [doc("Icebox"), doc("Frozen annex", { isWorkshared: false, openSequence: 2 })];
 const say = (towerHoldings: object | null) =>
   sdk.say({
     replies: {
       "session list": sessionCensus([
-        openRevit(revit, [tower, annex], { bridge: { lineage: [detached] } }),
+        openRevit(revit, [tower, annex]),
         openRevit(cloudRevit, [cloud]),
-        openRevit(frozenRevit, frozen, { bridge: { unresponsive: true } }),
+        openRevit(frozenRevit, frozen, { unresponsive: true }),
       ]),
-      [`doc list --holdings ${revit.pid}`]: towerHoldings
+      "doc list": { result: { documents: [tower, annex] } },
+      "op:docs.holdings": towerHoldings
         ? {
             result: {
-              state: "ok",
-              documents: [towerHoldings, held("Annex", { unsaved: true, workshared: false })],
+              requestId: "req-h",
+              opName: "docs.holdings",
+              productId: "Pe.Tools",
+              verdict: "committed",
+              effectKnowledge: "confirmed",
+              responseAvailability: "available",
+              admittedAtUtc: "2026-12-24T10:00:00.000Z",
+              settledAtUtc: "2026-12-24T10:00:00.000Z",
+              resultJson: JSON.stringify(towerHoldings),
             },
           }
-        : { exitCode: 1, result: { state: "failed", documents: null } },
-      [`doc list --holdings ${cloudRevit.pid}`]: {
-        result: { state: "ok", documents: [held("Cloud tower", { unsaved: true })] },
-      },
+        : { error: { message: "holdings unavailable" } },
       "session stop": unsaveable,
-      "session reset": { result: { id: frozenRevit.id, state: "ok", phase: "ready", legs: [] } },
-      [`session stop ${frozenRevit.id}`]: {
-        result: { id: frozenRevit.id, state: "ok", phase: "stopped", legs: [] },
+      "session reset": {
+        result: {
+          session: openRevit(frozenRevit, []),
+          readyReceipts: [],
+        },
       },
     },
   });
-say(
-  held("Tower", {
-    savedNotSynced: true,
-    elements: [element(1, "Unchanged duct", false), element(2, "Main riser", true)],
-  }),
-);
+say(held("Tower", { hasSavedNotSyncedChanges: true, borrowedElementIds: [1, 2] }));
 
 writeRecents([
   { title: "Riverside plant", year: 2026 },

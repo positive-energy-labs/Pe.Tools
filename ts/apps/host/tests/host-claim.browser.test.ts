@@ -1,17 +1,19 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { reveal } from "@pe/host-contracts/credential-read";
-import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
-import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
+import { dirname } from "node:path";
+import {
+  discoverService,
+  hostContextTokenPath,
+  serviceFilePath,
+} from "@pe/host-contracts/node/service-identity";
 import { expect, test, vi } from "vite-plus/test";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import registerPePlugin from "../src/plugin.ts";
 import { createMockPluginServer } from "./plugin-harness.ts";
 
 const { rootPath, serviceName } = resolveDesktopHostConfig();
-const portFile = join(rootPath, "state", "service", `${serviceName}.port`);
+const portFile = serviceFilePath(rootPath, serviceName).replace(/\.json$/, ".port");
 
 async function startHost() {
   const harness = createMockPluginServer(() => ({ kind: "absent" }));
@@ -27,16 +29,16 @@ test.skipIf(process.platform === "win32")(
   "the relay accepts the published token while the Host is still starting, and answers 503 once it stops",
   async () => {
     rmSync(portFile, { force: true });
-    mkdirSync(join(rootPath, "state", "service"), { recursive: true });
+    mkdirSync(dirname(portFile), { recursive: true });
     execFileSync("mkfifo", [portFile]);
     const { harness, port, relayStatus } = await startHost();
     try {
       const { token } = await vi.waitFor(async () => {
-        const receipt = await serviceCredentials.discoverService(rootPath, serviceName);
+        const receipt = await discoverService(rootPath, serviceName);
         if (receipt?.port !== port) throw Error("The Host has not published its receipt");
         return receipt;
       }, 10_000);
-      const headers = { "x-pe-service-token": reveal(token) };
+      const headers = { "x-pe-service-token": token() };
       await new Promise((done) => setTimeout(done, 300));
       const whileStarting = await relayStatus(headers);
       expect(await readFile(portFile, "utf8")).toBe(String(port));

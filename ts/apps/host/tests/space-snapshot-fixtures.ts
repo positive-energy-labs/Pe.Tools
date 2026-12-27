@@ -17,11 +17,11 @@ import {
 
 export const DOC = documentKeySchema.parse("doc-space-offline");
 export const LINK = "doc-space-offline-link";
-export const FENCE = { incarnationId: "inc-sp", openId: "open-sp-1", keyEpoch: 1 };
+export const FENCE = { incarnationId: "inc-sp", openId: "1", keyEpoch: 0 };
 const LINK_FENCE = {
   incarnationId: FENCE.incarnationId,
-  openId: "open-sp-link",
-  keyEpoch: 1,
+  openId: "2",
+  keyEpoch: 0,
 };
 export const linkPlacement = (placement: string, toHost: number[], revision = 5) => ({
   key: LINK,

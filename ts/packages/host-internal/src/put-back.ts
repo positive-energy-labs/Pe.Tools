@@ -6,7 +6,7 @@ import {
   type WrittenCell,
 } from "@pe/host-contracts/put-back";
 import { putBackInput } from "@pe/host-contracts/put-back-input";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import type { RevitDetailParameterValues } from "@pe/host-contracts/generated";
 import type { ActionReceipt } from "@pe/host-contracts/agent";
 import { RevitRead, parameterVerdicts } from "@pe/host-core";

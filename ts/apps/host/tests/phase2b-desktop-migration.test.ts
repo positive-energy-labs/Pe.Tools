@@ -8,7 +8,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { workAuthor } from "@pe/host-core/identity";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import { docDownloadArgv } from "@pe/host-contracts/pe-revit-contract";
+import { SSE_EVENT_TYPES, type SseEventEnvelope } from "@pe/host-contracts/pe-revit-contract";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { buildCapabilities } from "@pe/product-catalog/capability-rows";
 import { commandLeafRefusal } from "../src/fleet-helpers.ts";
@@ -52,8 +52,14 @@ import {
   type RequestIdentityValue,
   type RevitSessionRef,
   type StepContribution,
-  type WireRequest,
 } from "@pe/host-core";
+import {
+  makeLegacyRevitTransport,
+  makeSseEvent,
+  makeTrackedDoc,
+  type TestWireRequest,
+} from "./test-revit-wire.ts";
+import { fakeSdk, openRevit, sessionCensus } from "../../../tests/isolated-home/fake-sdk.ts";
 import { homesServiceLayer } from "@pe/host-core/homes";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { closeAllSharedPeDbs } from "@pe/host-internal/sqlite";
@@ -73,7 +79,8 @@ import { instancesExecutors } from "../src/instances-actions.ts";
 import { desktopAuthorityDbLayer } from "../src/local/authority-db.ts";
 import { desktopBlobStoreLayer } from "../src/local/blob-store.ts";
 import { desktopContentStoreLayer } from "../src/local/content-store.ts";
-import { makeRevitLaunchStep } from "../src/local/contributions.ts";
+import { makeRevitOperatorStep } from "../src/local/contributions.ts";
+import type { RevitOperatorService } from "../src/local/revit-transport.ts";
 import { MachineOwner, type AttachmentRead, type MachineSources } from "../src/machine.ts";
 import { settingsFileExecutors } from "../src/settings-file-work.ts";
 import { saveMember, writeMember } from "../src/settings.ts";
@@ -98,18 +105,25 @@ const makeTestMachineLayer = (overrides: { attachments?: readonly AttachmentRead
       } as never),
     peers: () => Effect.succeed([]),
     sessions: () => Effect.succeed([]),
-    documents: () =>
-      Effect.succeed({
-        state: "ok",
-        documents: [],
-      }),
-    holdings: () => Effect.succeed({ state: "none", holdings: [] } as never),
+    documents: () => Effect.succeed([]),
+    holdings: () => Effect.succeed([]),
     attachments: () => Effect.succeed(overrides.attachments ?? []),
     years: () => Effect.succeed([2026]),
     update: {
-      current: () => ({ status: "idle" }) as never,
-      check: () => Effect.succeed({ status: "idle" } as never),
-      subscribe: () => () => {},
+      current: () =>
+        ({
+          check: null,
+          status: null,
+          phase: null,
+          currentVersion: null,
+          planLeg: { observedAtUtc: null, attemptedAtUtc: null, error: null },
+          statusLeg: { observedAtUtc: null, attemptedAtUtc: null, error: null },
+          automatic: false,
+          applyRefusal: null,
+          pausedVersion: null,
+        }) as never,
+      refresh: async () => ({}) as never,
+      observe: () => () => {},
     } as never,
   };
   return MachineOwner.layer(sources, { periodMs: 600_000 });
@@ -125,7 +139,7 @@ const makeTestTransportLayer = async (opts: {
   }>;
   exchange: (
     sessionId: string,
-    request: WireRequest,
+    request: TestWireRequest,
   ) => Effect.Effect<{ readonly status: number; readonly body: Uint8Array }, TransportLost>;
 }) => {
   const session: RevitSessionRef = {
@@ -136,36 +150,32 @@ const makeTestTransportLayer = async (opts: {
     buildStamp: "test",
     selector: { lane: "dev", serviceName: null, sourceRoot: null, installedRoot: null },
   };
-  const sseQ = await settle(Queue.unbounded<string>());
-  await settle(
-    Queue.offer(
-      sseQ,
-      JSON.stringify({
-        incarnationId: opts.incarnationId,
-        seq: 1,
-        documents: opts.documents.map((d, idx) => ({
-          openId: d.act.fence.openId,
-          key: d.act.key,
-          source: d.act.key,
-          fence: d.act.fence,
-          title: d.title,
-          path: `/models/${d.title}`,
-          isActive: d.isActive ?? idx === 0,
-          isFamilyDocument: false,
-          changeRevision: 1,
-          projectHome: null,
-        })),
-      }),
-    ),
+  const docs = opts.documents.map((d, idx) =>
+    makeTrackedDoc({
+      key: d.act.key,
+      openIncarnationId: d.act.fence.incarnationId,
+      openSequence: Number.parseInt(d.act.fence.openId.replace(/^\D+/, ""), 10) || idx + 1,
+      revisionSequence: 1,
+      title: d.title,
+      path: `/models/${d.title}`,
+      isActive: d.isActive ?? idx === 0,
+    }),
   );
+  const sseQ = await settle(Queue.unbounded<SseEventEnvelope>());
+  for (let i = 0; i < docs.length; i++) {
+    await settle(
+      Queue.offer(sseQ, makeSseEvent(i + 1, SSE_EVENT_TYPES.docOpened, docs[i] as never)),
+    );
+  }
   return Layer.succeed(
     RevitTransport,
-    RevitTransport.of({
+    makeLegacyRevitTransport({
       roster: Stream.succeed({ sessions: [session], complete: true as const }).pipe(
         Stream.concat(Stream.never),
       ),
       events: () => Stream.fromQueue(sseQ),
-      exchange: opts.exchange,
+      listDocs: () => Effect.succeed(docs),
+      exchange: (sid, req) => opts.exchange(sid, req).pipe(Effect.orDie),
     }),
   );
 };
@@ -182,7 +192,7 @@ afterEach(() => {
 });
 
 const DOC_KEY = documentKeySchema.parse("doc-phase2b-witness");
-const DOC_FENCE = { incarnationId: "inc-2b", openId: "open-2b", keyEpoch: 3 };
+const DOC_FENCE = { incarnationId: "inc-2b", openId: "1", keyEpoch: 0 };
 const DOC_ACT: DocumentActTarget = { key: DOC_KEY, fence: DOC_FENCE };
 
 const makeRoster = (): FleetRoster => ({
@@ -210,7 +220,7 @@ const makeRoster = (): FleetRoster => ({
   complete: true,
 });
 
-async function copyJournal(dir: string, sdk: StepContribution = makeRevitLaunchStep()) {
+async function copyJournal(dir: string, sdk: StepContribution = makeRevitOperatorStep()) {
   const scope = Scope.makeUnsafe();
   const config = resolveDesktopHostConfig();
   const layer = desktopHostLayer(config, {
@@ -323,7 +333,8 @@ test("a disposable opening is explicit, exclusive, and recovered by action ID af
     expect(readdirSync(dir)).not.toContain("pea-work");
     const [row, retry] = await Promise.all([first.execute(input, id), first.execute(input, id)]);
     expect(row.state).toBe("failed");
-    if (row.state === "failed") expect(row.error).toContain("Desktop host config is required");
+    if (row.state === "failed")
+      expect(row.error).toContain("Revit operator stdio client is unavailable");
     expect(row.steps).toHaveLength(1);
     stepId = row.steps[0]!.id;
     expect(retry.steps[0]!.id).toBe(stepId);
@@ -342,15 +353,20 @@ test("a disposable opening is explicit, exclusive, and recovered by action ID af
     });
     const invocation = z
       .object({
-        argv: z.array(z.string()),
+        rpc: z.literal("session.start"),
+        params: z.object({
+          launchId: z.string(),
+          background: z.boolean(),
+          snapshot: z.boolean(),
+          projectPaths: z.array(z.string()).optional(),
+        }),
         copy: z.object({ sha256: z.string(), path: z.string() }),
       })
       .parse(row.steps[0]!.input);
-    expect(invocation.argv[invocation.argv.indexOf("--id") + 1]).toBe(slot);
-    expect(invocation.argv[invocation.argv.indexOf("--expect-session") + 1]).toBe("absent");
-    expect(invocation.argv).toContain("--background");
-    expect(invocation.argv).toContain("--snapshot");
-    expect(invocation.argv).not.toContain(source);
+    expect(invocation.params.launchId).toBe(slot);
+    expect(invocation.params.background).toBe(true);
+    expect(invocation.params.snapshot).toBe(true);
+    expect(invocation.params.projectPaths ?? []).not.toContain(source);
     expect(invocation.copy).toEqual({ sha256, path: destination });
     expect(readFileSync(destination)).toEqual(bytes);
     writeFileSync(destination, "edited");
@@ -525,53 +541,44 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
     const payload = Buffer.from("saved cloud version 3");
     const sha256 = createHash("sha256").update(payload).digest("hex");
     const proc = { pid: 4321, processStartUtc: "2026-12-24T00:00:00.0000000Z" };
-    const sent: string[][] = [];
+    const sent: Array<{ readonly rpc: string; readonly params?: Record<string, unknown> }> = [];
     let refusal: string | undefined;
-    let said = {};
+    let said: Record<string, unknown> = {};
     const sdk: StepContribution = {
-      kind: "pe-revit-cli",
+      kind: "pe-revit-operator",
       dispatch: ({ input }) =>
         Effect.sync(() => {
-          const { argv } = input as { argv: string[] };
-          const flag = (name: string) => argv[argv.indexOf(name) + 1]!;
-          sent.push(argv);
-          const id = flag("--id");
-          if (argv[0] === "session") {
+          const call = input as { rpc: string; params?: Record<string, unknown> };
+          sent.push(call);
+          if (call.rpc === "session.start") {
             expect(readdirSync(dir)).not.toContain("pea-work");
+            const id = String(call.params?.launchId ?? "copy-1");
+            const session = openRevit(
+              { id, pid: proc.pid, processStartUtc: proc.processStartUtc },
+              [],
+            );
             return {
               kind: "succeeded" as const,
               result: {
-                id,
-                session: {
-                  case: "controlled-active",
-                  custody: "controlled",
-                  id,
-                  year: 2026,
-                  execution: { allowed: true },
-                  process: { ...proc, executable: "Revit.exe" },
-                  receipt: { payload: "checkout", receiptPath: "/receipts/session.json" },
-                },
+                session,
+                readyReceipts: [{ pipeName: session.products[0]!.pipeName }],
               },
             };
           }
           if (refusal) return { kind: "refused" as const, message: refusal };
-          const hostPath = flag("--out");
-          expect(readdirSync(dirname(hostPath))).toEqual([]);
-          writeFileSync(hostPath, payload);
+          const targetPath = String(call.params?.targetPath ?? "");
+          expect(readdirSync(dirname(targetPath))).toEqual([]);
+          writeFileSync(targetPath, payload);
           return {
             kind: "succeeded" as const,
             result: {
-              resolved: { ...proc, id },
-              result: {
-                state: "ok",
-                projectId: flag("--project-id"),
-                itemId: flag("--item-id"),
-                version: { id: flag("--version-id") },
-                storageId: "urn:adsk.objects:os.object:wip/model.rvt",
-                hostPath,
-                sha256,
-                ...said,
-              },
+              targetPath,
+              versionId: String(call.params?.versionId ?? ""),
+              sha256Hex: sha256,
+              bytesWritten: payload.length,
+              itemId: cloudVersion.itemId,
+              wasCompositeZip: false,
+              ...said,
             },
           };
         }),
@@ -602,26 +609,19 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
       const good = await run();
       expect(good.error).toMatch(/Machine census is unavailable/);
       expect(readFileSync(good.path)).toEqual(payload);
-      expect(sent.map((argv) => argv.slice(0, 2).join(" "))).toEqual([
-        "session start",
-        "doc download",
-      ]);
-      expect(sent[1]).toEqual(
-        docDownloadArgv({
-          ...cloudVersion,
-          source,
-          out: good.path,
-          id: sent[0]![sent[0]!.indexOf("--id") + 1]!,
-        }),
-      );
+      expect(sent.map((c) => c.rpc)).toEqual(["session.start", "cloud.download"]);
+      expect(sent[1]?.params).toMatchObject({
+        projectId: cloudVersion.projectId,
+        versionId: cloudVersion.versionId,
+        targetPath: good.path,
+      });
 
-      said = { sha256: "0".repeat(64) };
+      said = { sha256Hex: "0".repeat(64) };
       expect((await run()).error).toMatch(/admitted bytes/);
       for (said of [
-        { version: { id: "another version" } },
+        { versionId: "another version" },
         { itemId: "another item" },
-        { projectId: "another project" },
-        { hostPath: join(dir, "elsewhere.rvt") },
+        { targetPath: join(dir, "elsewhere.rvt") },
       ])
         expect((await run()).error).toMatch(/did not attest the requested version/);
 
@@ -922,22 +922,20 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
       expect(finalCancelled.state).toBe("cancelled");
 
       let fenceCalled = 0;
-      const failFenceStep = makeRevitLaunchStep(
-        "pe-revit-cli",
-        { lane: "dev", sourceRoot: "/must-not-spawn", revitState: { kind: "machine" } },
-        {
-          verifyDocumentFence: () => {
-            fenceCalled++;
-            return Effect.fail({ message: "fence mismatch" });
-          },
+      const failFenceStep = makeRevitOperatorStep({} as unknown as RevitOperatorService, {
+        verifyDocumentFence: () => {
+          fenceCalled++;
+          return Effect.fail({ message: "fence mismatch" });
         },
-      );
+      });
       const fenceOut = await settle(
         failFenceStep.dispatch({
           requestId: "req-fence-fail",
           key: "instances.save",
           input: {
-            argv: ["doc", "save", "--request-id", "<request-id>"],
+            rpc: "docs.save",
+            pipeName: "pipe-1",
+            params: {},
             document: DOC_ACT,
             process: proc,
           },
@@ -1092,11 +1090,11 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
     const docKeyB = documentKeySchema.parse("doc-sheet-b");
     const actA: DocumentActTarget = {
       key: docKeyA,
-      fence: { incarnationId: "inc-sh", openId: "open-a", keyEpoch: 1 },
+      fence: { incarnationId: "inc-sh", openId: "1", keyEpoch: 0 },
     };
     const actB: DocumentActTarget = {
       key: docKeyB,
-      fence: { incarnationId: "inc-sh", openId: "open-b", keyEpoch: 1 },
+      fence: { incarnationId: "inc-sh", openId: "2", keyEpoch: 0 },
     };
     const subj = subjectCode({ keyKind: "UniqueId", key: uniqueIdSchema.parse("elem-mark-1") });
     const draftSheet: SheetSlotData = {
@@ -1362,55 +1360,19 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
     cleanup.push(dir);
     const scope = Scope.makeUnsafe();
 
-    const fakeBin = join(dir, "bin");
-    mkdirSync(fakeBin, { recursive: true });
     const procStart = "2026-12-13T10:00:00.000Z";
-    const censusLog = join(dir, "census.log");
-    const fakeDotnet = join(fakeBin, "dotnet");
-    writeFileSync(
-      fakeDotnet,
-      `#!/usr/bin/env node
-const args = process.argv.slice(2).join(" ");
-require("node:fs").appendFileSync(${JSON.stringify(censusLog)}, args + "\\n");
-const pid = ${process.pid};
-const startUtc = ${JSON.stringify(procStart)};
-const env = (result) => ({
-  binary: { assembly: null, hostExecutable: null, informationalVersion: "0.1.0-beta.242", origin: "checkout", sha256: null },
-  command: { commandManifest: null, commandRoot: process.cwd(), commandRule: "checkout", cwd: process.cwd() },
-  contract: { hash: "8e0437cb81519163c407924e78ebdb12d59225e153148408f8c3ee957bc5c3a4", sdkVersion: "0.1.0-beta.242" },
-  diagnostics: [],
-  effect: null,
-  exitCode: 0,
-  guide: "",
-  nextSteps: [],
-  related: [],
-  resolved: { buildStamp: "test", how: null, id: "sdk-uncontrolled", installedRoot: null, observedAtUtc: startUtc, origin: "checkout", payload: null, pid, processStartUtc: startUtc, sourceRoot: null },
-  result,
-});
-if (args.includes("session list")) {
-  process.stdout.write(JSON.stringify(env({
-    sessions: [{
-      case: "observed-active",
-      id: "sdk-uncontrolled",
-      custody: "observed", detail: "ok", dialogs: null,
-      execution: { allowed: true, code: null, detail: null },
-      observedAtUtc: startUtc, year: 2026,
-      bridge: { bridge: "answering", documents: [], lineage: null, modal: null, phase: "ready", privateBytes: null, queue: null, sessionDescriptor: "revit-unc", unresponsive: false },
-      process: { pid, processStartUtc: startUtc, executable: "Revit.exe" },
-    }],
-    processReadErrors: [],
-    unreadableReceipts: [],
-  })));
-  process.exit(0);
-}
-if (args.includes("doc list")) {
-  process.stdout.write(JSON.stringify(env({ state: "ok", documents: [] })));
-  process.exit(0);
-}
-process.exit(1);
-`,
+    const sdk = fakeSdk(dir);
+    const controlledRow = openRevit(
+      { id: "sdk-controlled", pid: process.pid, processStartUtc: procStart },
+      [],
+      { custody: "operator" },
     );
-    chmodSync(fakeDotnet, 0o755);
+    sdk.say({
+      replies: {
+        "session list": sessionCensus([controlledRow]),
+        "doc list": { result: { documents: [] } },
+      },
+    });
 
     const baseConfig = resolveDesktopHostConfig();
     const config = {
@@ -1418,11 +1380,11 @@ process.exit(1);
       revitState: {
         kind: "isolated" as const,
         recentsFile: join(dir, "recents.json"),
+        stateRoot: join(dir, "sdk"),
         sessionFilesRoot: join(dir, "sdk-files"),
         sdkEnv: {
-          PE_SESSION_FILES_ROOT: join(dir, "sdk-files"),
-          PE_SESSION_REGISTRY_ROOT: join(dir, "sdk-registry"),
-          PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
+          PE_REVIT_STATE_ROOT: join(dir, "sdk"),
+          PATH: sdk.path,
         },
       },
     };
@@ -1431,7 +1393,7 @@ process.exit(1);
     const sdkStepIds: string[] = [];
     let adoptOutcome: "unknown" | "succeeded" = "unknown";
     const sdkRunner: StepContribution = {
-      kind: "pe-revit-cli",
+      kind: "pe-revit-operator",
       dispatch: (step) => {
         sdkStepIds.push(step.requestId);
         return Effect.succeed({
@@ -1446,19 +1408,7 @@ process.exit(1);
             ? {
                 kind: "succeeded",
                 result: {
-                  resolved: {
-                    pid: process.pid,
-                    processStartUtc: procStart,
-                    id: "sdk-uncontrolled",
-                  },
-                  result: {
-                    id: "sdk-uncontrolled",
-                    session: {
-                      id: "sdk-uncontrolled",
-                      process: { pid: process.pid, processStartUtc: procStart },
-                      receipt: { payload: "ok", receiptPath: join(dir, "r.json") },
-                    },
-                  },
+                  session: controlledRow,
                 },
               }
             : { kind: "unknown", dispatched: true, message: "still unknown" },
@@ -1508,10 +1458,9 @@ process.exit(1);
       expect(parkedInst.state).toBe("unknown");
       expect(sdkStepIds).toHaveLength(1);
 
-      const reads = readFileSync(censusLog, "utf8").trim().split("\n");
-      expect(reads).toHaveLength(2);
-      expect(reads[0]).toContain(`session list --pid ${process.pid}`);
-      expect(reads[1]).toContain(`doc list --pid ${process.pid}`);
+      const reads = sdk.calls().map((c) => c.method);
+      expect(reads).toContain("sessions.list");
+      expect(reads).toContain("docs.list");
 
       adoptOutcome = "succeeded";
       await settle(journal.reconcile().pipe(Effect.provide(ctx)));
@@ -1520,7 +1469,7 @@ process.exit(1);
           .read({ id: parkedInst.id })
           .pipe(Effect.provide(ctx), Effect.provideService(RequestIdentity, humanIdentity)),
       );
-      expect(settledInst?.state).toBe("incomplete");
+      expect(settledInst?.state).toBe("succeeded");
       expect(settledInst?.steps[0]?.state).toBe("succeeded");
     } finally {
       await settle(Scope.close(scope, Exit.void));
@@ -1775,7 +1724,7 @@ process.exit(1);
     const ctx = await settle(Layer.build(ports).pipe(Scope.provide(scope)));
     try {
       const contribs = Context.get(ctx, HostContributions);
-      const revitCli = contribs.steps.find((s) => s.kind === "pe-revit-cli");
+      const revitCli = contribs.steps.find((s) => s.kind === "pe-revit-operator");
       expect(revitCli).toBeDefined();
       const outcome = await settle(
         revitCli!
@@ -1783,7 +1732,9 @@ process.exit(1);
             requestId: "req-compose-fence-1",
             key: "instances.save",
             input: {
-              argv: ["doc", "save", "--request-id", "req-compose-fence-1"],
+              rpc: "docs.save",
+              pipeName: "pipe-1",
+              params: {},
               document: DOC_ACT,
               process: { pid: 99999, processStartUtc: "2026-12-13T10:00:00.000Z" },
             },

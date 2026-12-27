@@ -9,7 +9,8 @@ import {
 } from "@pe/host-contracts/agent";
 import { homes } from "@pe/host-internal/target-homes";
 import { hostEventSchema, persistedReceiptSchema } from "../src/host-facts.ts";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import type { ServiceHostHandle } from "@pe/host-contracts/node/service-identity";
+import { SSE_EVENT_TYPES } from "@pe/host-contracts/pe-revit-contract";
 import { readFeedUntil } from "./feed-test.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import { once } from "node:events";
@@ -39,8 +40,14 @@ import {
   sha256Hex,
   type FleetRoster,
   type RevitSessionRef,
-  type WireRequest,
 } from "@pe/host-core";
+import {
+  makeLegacyRevitTransport,
+  makeSseEvent,
+  makeTrackedDoc,
+  type TestWireReply,
+  type TestWireRequest,
+} from "./test-revit-wire.ts";
 import { openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 import { createRouteRegistrations } from "../src/catalog/routes.ts";
 import { Context, Deferred, Effect, Layer, Schema, Scope, Stream } from "effect";
@@ -66,8 +73,8 @@ import { settle } from "./effect-test.ts";
 
 const DOC_KEY: DocumentKey = documentKeySchema.parse("doc-s2-project");
 const FAM_KEY: DocumentKey = documentKeySchema.parse("doc-s2-family");
-const DOC_FENCE = { incarnationId: "inc-s2", openId: "open-1", keyEpoch: 1 };
-const FAM_FENCE = { incarnationId: "inc-s2", openId: "open-2", keyEpoch: 1 };
+const DOC_FENCE = { incarnationId: "inc-s2", openId: "1", keyEpoch: 0 };
+const FAM_FENCE = { incarnationId: "inc-s2", openId: "2", keyEpoch: 0 };
 const SESSION_ID = "revit-s2-session";
 const encoder = new TextEncoder();
 
@@ -84,11 +91,9 @@ const makeSessionRef = (): RevitSessionRef => ({
   selector: { lane: "dev", serviceName: "s2-test", sourceRoot: null, installedRoot: null },
 });
 
-type TestWireReply = { readonly status: number; readonly body: Uint8Array };
-
 const makeFakeRevitTransport = (
   duplicate: boolean,
-  exchangeHandler?: (sessionId: string, request: WireRequest) => TestWireReply,
+  exchangeHandler?: (sessionId: string, request: TestWireRequest) => TestWireReply,
 ) => {
   const sessionRef = makeSessionRef();
   const sessions = [sessionRef];
@@ -99,39 +104,37 @@ const makeFakeRevitTransport = (
       sdkSessionId: "second-sdk",
       process: { ...sessionRef.process, id: process.pid + 1, instanceId: "second-instance" },
     });
-  const snapshot = JSON.stringify({
-    incarnationId: DOC_FENCE.incarnationId,
-    seq: 0,
-    documents: [
-      {
-        openId: DOC_FENCE.openId,
-        key: DOC_KEY,
-        source: DOC_KEY,
-        fence: DOC_FENCE,
-        title: "Hospital.rvt",
-        path: "/models/Hospital.rvt",
-        isActive: true,
-        isFamilyDocument: false,
-        changeRevision: 1,
-      },
-      {
-        openId: FAM_FENCE.openId,
-        key: FAM_KEY,
-        source: FAM_KEY,
-        fence: FAM_FENCE,
-        title: "AirTerminal.rfa",
-        path: "/families/AirTerminal.rfa",
-        isActive: false,
-        isFamilyDocument: true,
-        changeRevision: 1,
-      },
-    ],
-  });
+  const docs = [
+    makeTrackedDoc({
+      key: DOC_KEY,
+      openIncarnationId: DOC_FENCE.incarnationId,
+      openSequence: 1,
+      revisionSequence: 1,
+      title: "Hospital.rvt",
+      path: "/models/Hospital.rvt",
+      isActive: true,
+    }),
+    makeTrackedDoc({
+      key: FAM_KEY,
+      openIncarnationId: FAM_FENCE.incarnationId,
+      openSequence: 2,
+      revisionSequence: 1,
+      title: "AirTerminal.rfa",
+      path: "/families/AirTerminal.rfa",
+      isFamily: true,
+      isActive: false,
+    }),
+  ];
   return Layer.succeed(
     RevitTransport,
-    RevitTransport.of({
+    makeLegacyRevitTransport({
       roster: Stream.make({ sessions, complete: true }).pipe(Stream.concat(Stream.never)),
-      events: () => Stream.make(snapshot).pipe(Stream.concat(Stream.never)),
+      events: () =>
+        Stream.make(
+          makeSseEvent(1, SSE_EVENT_TYPES.docOpened, docs[0] as never),
+          makeSseEvent(2, SSE_EVENT_TYPES.docOpened, docs[1] as never),
+        ).pipe(Stream.concat(Stream.never)),
+      listDocs: () => Effect.succeed(docs),
       exchange: (sessionId, request) =>
         Effect.sync(() => {
           if (exchangeHandler) return exchangeHandler(sessionId, request);
@@ -238,7 +241,7 @@ const makeFakeRevitTransport = (
 async function bootCutoverHost(options: {
   readonly authenticateRequest?: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
   readonly revit?: boolean | "duplicate";
-  readonly exchangeHandler?: (sessionId: string, request: WireRequest) => TestWireReply;
+  readonly exchangeHandler?: (sessionId: string, request: TestWireRequest) => TestWireReply;
   readonly onRouteRegistrations?: () => void;
 }) {
   const isolatedStateDir = makeIsolatedTempDir(join(tmpdir(), "pe-s2-drives-"));

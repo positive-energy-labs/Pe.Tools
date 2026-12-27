@@ -5,21 +5,16 @@ export { desktopContentStoreLayer } from "./content-store.ts";
 export {
   desktopSpaceRunnerLayer,
   encodeSpaceReplayFrame,
-  makeRevitLaunchStep,
+  makeRevitOperatorStep,
   resolveSpaceRunnerExecutable,
   type DesktopSpaceRunnerOptions,
   type SpaceRunnerCommand,
 } from "./contributions.ts";
 export { type T3McpSession, type T3RunLifecycleEvent } from "./plugin-types.ts";
 export { desktopPrincipalVerifierLayer } from "./principal-verifier.ts";
-export { SdkBridgeDiscovery, type SdkBridgeSession } from "./revit-discovery.ts";
-export { desktopRevitTransportLayer } from "./revit-transport.ts";
 export {
-  classifyRevitCliOpState,
-  classifyRevitCliReply,
-  peRevitLaunchForConfig,
-  runPeRevitCliWithConfig,
-  SDK_REQUEST_ID,
-  sdkEnvelope,
-  type SdkCliLaunchConfig,
-} from "./sdk-cli-step.ts";
+  desktopRevitTransportLayer,
+  findPeProduct,
+  RevitOperatorClient,
+  type RevitOperatorService,
+} from "./revit-transport.ts";

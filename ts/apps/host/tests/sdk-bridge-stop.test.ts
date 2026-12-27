@@ -1,13 +1,10 @@
-import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";
-import { describe, expect, test } from "vite-plus/test";
 import type { Caller } from "@pe/host-contracts/agent";
-import { BridgeWireCodes, BridgeWireRoutes } from "@pe/host-contracts/pe-revit-contract";
+import {
+  ERROR_CODES,
+  type OpEnvelope,
+  type OpRequestEnvelope,
+  type OpsCancelResult,
+} from "@pe/host-contracts/pe-revit-contract";
 import {
   ActionJournal,
   HomeRead,
@@ -21,9 +18,17 @@ import {
   type RequestIdentityValue,
 } from "@pe/host-core";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
+import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, test } from "vite-plus/test";
+import { makeOpEnvelope } from "../../../packages/host-core/tests/in-memory-layer.ts";
+import { openRevit } from "../../../tests/isolated-home/fake-sdk.ts";
 import { desktopHostLayer } from "../src/compose.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
-import type { SdkBridgeSession } from "../src/local/revit-discovery.ts";
+import { RevitOperatorClient, type RevitOperatorService } from "../src/local/revit-transport.ts";
 import { settle, settleSync } from "./effect-test.ts";
 
 const OP_KEY = "test.stop.integrity";
@@ -38,107 +43,65 @@ const turnOf = (thread: string, turn: string): Caller => {
   return { kind: "pea", context: `ctx-${thread}`, thread, run, root: run };
 };
 
-function readRequestBody(req: IncomingMessage): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-    req.on("error", reject);
-  });
+interface MockBridge {
+  readonly sessionId: string;
+  readonly operator: RevitOperatorService;
 }
 
-function sendJson(res: ServerResponse, status: number, payload: unknown) {
-  res.writeHead(status, { "Content-Type": "application/json" });
-  res.end(JSON.stringify(payload));
-}
-
-interface LoopbackSdkBridge {
-  readonly endpoint: SdkBridgeSession;
-  readonly close: () => Promise<void>;
-}
-
-async function startLoopbackBridge(
-  handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>,
-): Promise<LoopbackSdkBridge> {
-  const token = `tok-${randomUUID()}`;
-  const sseStreams = new Set<ServerResponse>();
-  const tokenHeader = BridgeWireRoutes.TokenHeader.toLowerCase();
-  const server = createServer((req, res) => {
-    if (req.headers[tokenHeader] !== token) {
-      sendJson(res, 401, { verdict: "refused", code: BridgeWireCodes.Unauthorized });
-      return;
-    }
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === BridgeWireRoutes.Events) {
-      res.writeHead(200, {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache",
-        Connection: "keep-alive",
+function makeOperatorBridge(handlers: {
+  readonly invokeOp: (req: OpRequestEnvelope) => Promise<OpEnvelope>;
+  readonly cancelOp?: (requestId: string) => Promise<OpsCancelResult>;
+}): MockBridge {
+  const config = resolveDesktopHostConfig();
+  const sessionId = `bridge-${randomUUID()}`;
+  const obs = openRevit(
+    { id: sessionId, pid: process.pid, processStartUtc: new Date().toISOString() },
+    [],
+    { pipeName: `pipe-${sessionId}`, lane: config.lane, sourceRoot: config.sourceRoot },
+  );
+  const operator = {
+    listSessions: async () => [obs],
+    listDocs: async () => [],
+    watchEvents: async (
+      _pipe: string,
+      _afterCursor: number,
+      _onEvent: unknown,
+      signal?: AbortSignal,
+    ) => {
+      await new Promise<void>((resolve) => {
+        signal?.addEventListener("abort", () => resolve(), { once: true });
       });
-      sseStreams.add(res);
-      res.on("close", () => sseStreams.delete(res));
-      res.write(
-        `event: snapshot\nid: inc-stop-test:0\ndata: ${JSON.stringify({
-          incarnationId: "inc-stop-test",
-          seq: 0,
-          documents: [],
-          lineage: [],
-          modal: null,
-        })}\n\n`,
-      );
-      return;
-    }
-    void Promise.resolve(handler(req, res)).catch((error) => {
-      if (!res.headersSent) sendJson(res, 500, { verdict: "failed", detail: String(error) });
-    });
-  });
-
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  const now = Date.now();
-  const endpoint: SdkBridgeSession = {
-    sessionId: `bridge-${randomUUID()}`,
-    sdkSessionId: `sdk-${randomUUID()}`,
-    processId: process.pid,
-    processStartUtc: new Date(now).toISOString(),
-    processStartUtcUnixMs: now,
-    year: 2026,
-    instanceId: `inst-${randomUUID()}`,
-    buildStamp: "test-stamp",
-    port,
-    token,
-  };
-
-  return {
-    endpoint,
-    close: async () => {
-      for (const stream of sseStreams) stream.end();
-      sseStreams.clear();
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
     },
-  };
+    invokeOp: (_pipe: string, req: OpRequestEnvelope) => handlers.invokeOp(req),
+    getOp: async (_pipe: string, requestId: string) =>
+      makeOpEnvelope({
+        requestId,
+        opName: "op.unknown",
+        verdict: "rejected",
+        error: { code: ERROR_CODES.OP_NOT_FOUND, message: "Unknown", retryable: false },
+      }),
+    cancelOp: (_pipe: string, requestId: string) =>
+      handlers.cancelOp
+        ? handlers.cancelOp(requestId)
+        : Promise.resolve({
+            requestId,
+            productId: "Pe.Tools",
+            cancelRequested: false,
+            alreadySettled: false,
+          }),
+  } as unknown as RevitOperatorService;
+  return { sessionId, operator };
 }
 
-async function bootCoreWithBridge(
-  root: string,
-  endpoint: SdkBridgeSession,
-  scope: Scope.Closeable,
-) {
+async function bootCoreWithBridge(root: string, bridge: MockBridge, scope: Scope.Closeable) {
   const config = resolveDesktopHostConfig();
   const layer = desktopHostLayer(config, {
     ports: {
       authorityDb: { path: join(root, "pe.db"), walCheckpointInterval: null },
       cacheDb: { path: join(root, "cache.db") },
       blobs: { rootDir: join(root, "blobs") },
-      revitTransport: {
-        discover: Effect.succeed({
-          sessions: [endpoint],
-          unreadable: new Set<string>(),
-          complete: true,
-        }),
-        pollInterval: "50 millis",
-      },
+      revitOperatorLayer: Layer.succeed(RevitOperatorClient, bridge.operator),
+      revitTransport: { pollInterval: "50 millis" },
     },
   });
   const ctx = await settle(Layer.buildWithScope(layer, scope));
@@ -150,44 +113,41 @@ async function bootCoreWithBridge(
   const homeRead = Context.get(ctx, HomeRead);
   for (let i = 0; i < 100; i++) {
     const roster = await settle(fleet.roster);
-    if (roster.sessions.some((s) => s.sessionId === endpoint.sessionId)) break;
+    if (roster.sessions.some((s) => s.sessionId === bridge.sessionId)) break;
     await new Promise((r) => setTimeout(r, 20));
   }
   return { fleet, journal, runs, revitRead, workRead, homeRead };
 }
 
 describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-mock)", () => {
-  test("Witness 1 (J-M1): Stop winning before dispatch refuses 499 (notDispatched) and never sends POST /op/run", async () => {
+  test("Witness 1 (J-M1): Stop winning before dispatch refuses 499 (notDispatched) and never sends ops.invoke", async () => {
     const root = mkdtempSync(join(tmpdir(), "pe-p029-w1-"));
     const scope = Scope.makeUnsafe();
     let opRunCount = 0;
     const firstEntered = Deferred.makeUnsafe<void>();
     const releaseFirst = Deferred.makeUnsafe<void>();
 
-    const bridge = await startLoopbackBridge(async (req, res) => {
-      const url = new URL(req.url ?? "/", "http://127.0.0.1");
-      if (req.method === "POST" && url.pathname === BridgeWireRoutes.OpRun) {
+    const bridge = makeOperatorBridge({
+      invokeOp: async (req) => {
         opRunCount++;
-        const parsed = JSON.parse(await readRequestBody(req)) as { requestId: string; key: string };
         if (opRunCount === 1) {
           settleSync(Deferred.succeed(firstEntered, undefined));
           await settle(Deferred.await(releaseFirst));
         }
-        sendJson(res, 200, {
-          requestId: parsed.requestId,
-          key: parsed.key,
-          verdict: "ok",
+        return makeOpEnvelope({
+          requestId: req.requestId,
+          opName: req.opName,
+          verdict: "committed",
+          effectKnowledge: "confirmed",
           result: { count: opRunCount },
         });
-        return;
-      }
-      sendJson(res, 404, { verdict: "refused", code: BridgeWireCodes.UnknownRequest });
+      },
     });
 
     try {
       const { journal, runs, revitRead, workRead, homeRead } = await bootCoreWithBridge(
         root,
-        bridge.endpoint,
+        bridge,
         scope,
       );
       const by = await settle(writer(HUMAN_ID).pipe(Effect.provideService(RunRegistry, runs)));
@@ -202,13 +162,13 @@ describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-
                   claims: [],
                   consumes: [],
                   footprint: [],
-                  target: { kind: "session", session: bridge.endpoint.sessionId },
+                  target: { kind: "session", session: bridge.sessionId },
                 }),
               run: (_p, step) =>
                 step
                   .native({
                     key: OP_KEY,
-                    sessionId: bridge.endpoint.sessionId,
+                    sessionId: bridge.sessionId,
                     body: input,
                     target: null,
                   })
@@ -216,7 +176,7 @@ describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-
             },
             input,
             by,
-            { id, target: { kind: "session", session: bridge.endpoint.sessionId }, wait: false },
+            { id, target: { kind: "session", session: bridge.sessionId }, wait: false },
           )
           .pipe(
             Effect.provideService(RevitRead, revitRead),
@@ -249,36 +209,32 @@ describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-
     } finally {
       settleSync(Deferred.succeed(releaseFirst, undefined));
       await settle(Scope.close(scope, Exit.void));
-      await bridge.close();
       rmSync(root, { recursive: true, force: true });
     }
   }, 15_000);
 
-  test("Witness 1b (J-M2 / L-M2): run-level Stop blocks an uncommitted step with 499 (notDispatched) and never sends POST /op/run", async () => {
+  test("Witness 1b (J-M2 / L-M2): run-level Stop blocks an uncommitted step with 499 (notDispatched) and never sends ops.invoke", async () => {
     const root = mkdtempSync(join(tmpdir(), "pe-p029-w1b-"));
     const scope = Scope.makeUnsafe();
     let opRunCount = 0;
 
-    const bridge = await startLoopbackBridge(async (req, res) => {
-      const url = new URL(req.url ?? "/", "http://127.0.0.1");
-      if (req.method === "POST" && url.pathname === BridgeWireRoutes.OpRun) {
+    const bridge = makeOperatorBridge({
+      invokeOp: async (req) => {
         opRunCount++;
-        const parsed = JSON.parse(await readRequestBody(req)) as { requestId: string; key: string };
-        sendJson(res, 200, {
-          requestId: parsed.requestId,
-          key: parsed.key,
-          verdict: "ok",
+        return makeOpEnvelope({
+          requestId: req.requestId,
+          opName: req.opName,
+          verdict: "committed",
+          effectKnowledge: "confirmed",
           result: {},
         });
-        return;
-      }
-      sendJson(res, 404, { verdict: "refused", code: BridgeWireCodes.UnknownRequest });
+      },
     });
 
     try {
       const { journal, runs, revitRead, workRead, homeRead } = await bootCoreWithBridge(
         root,
-        bridge.endpoint,
+        bridge,
         scope,
       );
       const pea = turnOf("thread-lm2", "turn-lm2");
@@ -294,7 +250,7 @@ describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-
         key: OP_KEY,
         bind: () =>
           Effect.succeed({
-            target: { kind: "session", session: bridge.endpoint.sessionId },
+            target: { kind: "session", session: bridge.sessionId },
             claims: [],
             consumes: [],
             footprint: [],
@@ -309,7 +265,7 @@ describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-
             });
             const dispatched = yield* step.native({
               key: OP_KEY,
-              sessionId: bridge.endpoint.sessionId,
+              sessionId: bridge.sessionId,
               body: {},
               target: null,
             });
@@ -340,46 +296,44 @@ describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-
       expect(opRunCount).toBe(0);
     } finally {
       await settle(Scope.close(scope, Exit.void));
-      await bridge.close();
       rmSync(root, { recursive: true, force: true });
     }
   }, 15_000);
 
-  test("Witness 2 (J-M3): cancel posts POST /op/:id/cancel concurrently with held POST /op/run and settles cancelled", async () => {
+  test("Witness 2 (J-M3): cancel sends ops.cancel concurrently with held ops.invoke and settles cancelled", async () => {
     const root = mkdtempSync(join(tmpdir(), "pe-p029-w2-"));
     const scope = Scope.makeUnsafe();
     const runStarted = Deferred.makeUnsafe<string>();
     const releaseRun = Deferred.makeUnsafe<void>();
     const cancelHits: string[] = [];
 
-    const bridge = await startLoopbackBridge(async (req, res) => {
-      const url = new URL(req.url ?? "/", "http://127.0.0.1");
-      if (req.method === "POST" && url.pathname === BridgeWireRoutes.OpRun) {
-        const parsed = JSON.parse(await readRequestBody(req)) as { requestId: string; key: string };
-        settleSync(Deferred.succeed(runStarted, parsed.requestId));
+    const bridge = makeOperatorBridge({
+      invokeOp: async (req) => {
+        settleSync(Deferred.succeed(runStarted, req.requestId));
         await settle(Deferred.await(releaseRun));
-        sendJson(res, 200, {
-          requestId: parsed.requestId,
-          key: parsed.key,
+        return makeOpEnvelope({
+          requestId: req.requestId,
+          opName: req.opName,
           verdict: "cancelled",
+          effectKnowledge: "unchanged",
         });
-        return;
-      }
-      const match = /^\/op\/([^/]+)\/cancel$/.exec(url.pathname);
-      if (req.method === "POST" && match) {
-        const id = decodeURIComponent(match[1]!);
-        cancelHits.push(id);
+      },
+      cancelOp: async (requestId) => {
+        cancelHits.push(requestId);
         settleSync(Deferred.succeed(releaseRun, undefined));
-        sendJson(res, 200, { requestId: id, verdict: "cancelled" });
-        return;
-      }
-      sendJson(res, 404, { verdict: "refused", code: BridgeWireCodes.UnknownRequest });
+        return {
+          requestId,
+          productId: "Pe.Tools",
+          cancelRequested: true,
+          alreadySettled: false,
+        };
+      },
     });
 
     try {
       const { journal, runs, revitRead, workRead, homeRead } = await bootCoreWithBridge(
         root,
-        bridge.endpoint,
+        bridge,
         scope,
       );
       const by = await settle(writer(HUMAN_ID).pipe(Effect.provideService(RunRegistry, runs)));
@@ -396,13 +350,13 @@ describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-
                   claims: [],
                   consumes: [],
                   footprint: [],
-                  target: { kind: "session", session: bridge.endpoint.sessionId },
+                  target: { kind: "session", session: bridge.sessionId },
                 }),
               run: (_p, step) =>
                 step
                   .native({
                     key: OP_KEY,
-                    sessionId: bridge.endpoint.sessionId,
+                    sessionId: bridge.sessionId,
                     body: {},
                     target: null,
                   })
@@ -412,7 +366,7 @@ describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-
             by,
             {
               id: actId,
-              target: { kind: "session", session: bridge.endpoint.sessionId },
+              target: { kind: "session", session: bridge.sessionId },
               wait: false,
             },
           )
@@ -435,50 +389,48 @@ describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-
     } finally {
       settleSync(Deferred.succeed(releaseRun, undefined));
       await settle(Scope.close(scope, Exit.void));
-      await bridge.close();
       rmSync(root, { recursive: true, force: true });
     }
   }, 15_000);
 
-  test("Witness 2b (L-M4): cancel racing before POST /op/run finishes reaches Revit and cancels the live attempt", async () => {
+  test("Witness 2b (L-M4): cancel racing before ops.invoke finishes reaches Revit and cancels the live attempt", async () => {
     const root = mkdtempSync(join(tmpdir(), "pe-p029-w2b-"));
     const scope = Scope.makeUnsafe();
     const runStarted = Deferred.makeUnsafe<string>();
     const releaseRun = Deferred.makeUnsafe<void>();
     let cancelCount = 0;
 
-    const bridge = await startLoopbackBridge(async (req, res) => {
-      const url = new URL(req.url ?? "/", "http://127.0.0.1");
-      if (req.method === "POST" && url.pathname === BridgeWireRoutes.OpRun) {
-        const parsed = JSON.parse(await readRequestBody(req)) as { requestId: string; key: string };
-        settleSync(Deferred.succeed(runStarted, parsed.requestId));
+    const bridge = makeOperatorBridge({
+      invokeOp: async (req) => {
+        settleSync(Deferred.succeed(runStarted, req.requestId));
         await settle(Deferred.await(releaseRun));
-        sendJson(res, 200, {
-          requestId: parsed.requestId,
-          key: parsed.key,
+        return makeOpEnvelope({
+          requestId: req.requestId,
+          opName: req.opName,
           verdict: "cancelled",
+          effectKnowledge: "unchanged",
         });
-        return;
-      }
-      const match = /^\/op\/([^/]+)\/cancel$/.exec(url.pathname);
-      if (req.method === "POST" && match) {
+      },
+      cancelOp: async (requestId) => {
         cancelCount++;
-        const id = decodeURIComponent(match[1]!);
         settleSync(Deferred.succeed(releaseRun, undefined));
-        sendJson(res, 200, { requestId: id, verdict: "cancelled" });
-        return;
-      }
-      sendJson(res, 404, { verdict: "refused", code: BridgeWireCodes.UnknownRequest });
+        return {
+          requestId,
+          productId: "Pe.Tools",
+          cancelRequested: true,
+          alreadySettled: false,
+        };
+      },
     });
 
     try {
-      const { fleet } = await bootCoreWithBridge(root, bridge.endpoint, scope);
+      const { fleet } = await bootCoreWithBridge(root, bridge, scope);
       const reqId = `req-lm4-${randomUUID()}`;
       const dispatchPromise = settle(
         fleet.dispatch({
           requestId: reqId,
           intentSha: "a".repeat(64) as never,
-          sessionId: bridge.endpoint.sessionId,
+          sessionId: bridge.sessionId,
           key: OP_KEY,
           body: {},
           target: null,
@@ -493,7 +445,6 @@ describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-
     } finally {
       settleSync(Deferred.succeed(releaseRun, undefined));
       await settle(Scope.close(scope, Exit.void));
-      await bridge.close();
       rmSync(root, { recursive: true, force: true });
     }
   }, 15_000);

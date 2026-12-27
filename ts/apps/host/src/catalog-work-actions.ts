@@ -12,7 +12,7 @@ import {
   type WriteBoundaryBinding,
 } from "@pe/host-contracts/agent";
 import type { RouteStateSpec } from "@pe/host-contracts/agent/route-state";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import type { Command as CoreCommand, RevitFleet } from "@pe/host-core";
 import {
   productRefusal,

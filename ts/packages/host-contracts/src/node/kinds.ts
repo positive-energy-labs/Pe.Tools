@@ -6,7 +6,6 @@ export {
   read,
   readState,
   sha256Hex,
-  StateRejected,
   StateUnavailable,
   stateValue,
   storedFiles,

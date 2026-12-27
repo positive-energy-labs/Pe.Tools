@@ -12,7 +12,7 @@ const shaSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
 export const revitWindowCapturePath = "/captures/revit-window";
 
-export const revitWindowFrameSchema = z.object({
+const revitWindowFrameSchema = z.object({
   evidenceKind: z.literal("untouched"),
   observationId: z.string().min(1),
   capturedAt: z.iso.datetime({ offset: true }),

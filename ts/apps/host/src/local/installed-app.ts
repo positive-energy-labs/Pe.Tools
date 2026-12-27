@@ -3,7 +3,9 @@ import { isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 
 const manifestSchema = z.object({
-  payloads: z.array(z.object({ type: z.string(), name: z.string(), entry: z.unknown() })),
+  payloads: z.array(
+    z.object({ type: z.string(), name: z.string(), entry: z.unknown().optional() }),
+  ),
 });
 const entrySchema = z.string().regex(/^(?!.*\.\.)[^\\/:]+$/);
 

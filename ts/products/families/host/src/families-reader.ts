@@ -13,13 +13,6 @@ import {
 } from "@pe/host-contracts/agent";
 import type { RevitMatrixLoadedFamilies } from "@pe/host-contracts/generated";
 import {
-  docOpenArgv,
-  sessionStartArgv,
-  sessionStopArgv,
-  type SessionStartResult,
-  type DocOpResult,
-} from "@pe/host-contracts/pe-revit-contract";
-import {
   documentMarkOf,
   HeavyReadCache,
   RevitFleet,
@@ -112,8 +105,17 @@ export interface FamiliesReaderPorts {
     sdkSession: string,
     openId: string,
   ) => Effect.Effect<Target | undefined>;
-  readonly sdk: <T>(args: string[]) => Effect.Effect<T, Error>;
-  readonly workerLaunch: { project?: string; snapshot: boolean };
+  readonly worker: {
+    readonly start: (input: {
+      readonly id: string;
+      readonly year: number;
+    }) => Effect.Effect<{ readonly ready: boolean }, Error>;
+    readonly open: (input: {
+      readonly id: string;
+      readonly path: string;
+    }) => Effect.Effect<{ readonly openId: string }, Error>;
+    readonly stop: (input: { readonly id: string }) => Effect.Effect<void, Error>;
+  };
   readonly scratch: () => Promise<ScratchFolder>;
   readonly canStartWorker: () => boolean;
   readonly schedule: (options: {
@@ -159,7 +161,6 @@ type Reader = {
   runs: Map<string, Run>;
   run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>;
   lifecycle: <T>(operation: () => Promise<T>) => Promise<T>;
-  sdk: <T>(args: string[]) => Promise<T>;
   now: () => number;
   sleep: (ms: number) => Promise<void>;
 };
@@ -190,7 +191,7 @@ async function readFamiliesProgressively(
   const { readId, work, document, selection, filter, documentTitle } = options;
   const fleet = options.fleet ?? reader.fleet;
   const cache = options.cache ?? reader.cache;
-  const { ports, runs, run: runEffect, lifecycle, sdk, now, sleep } = reader;
+  const { ports, runs, run: runEffect, lifecycle, now, sleep } = reader;
   const store = ports.store(cache, () => new Date(now()).toISOString());
   if (
     runs.has(readId) ||
@@ -384,36 +385,18 @@ async function readFamiliesProgressively(
         let acquired = false;
         const stop = async () => {
           if (acquired) {
-            await lifecycle(() =>
-              sdk(
-                sessionStopArgv({
-                  id,
-                  unsaved: "discard",
-                  force: true,
-                  requestId: crypto.randomUUID(),
-                }),
-              ),
-            );
+            await lifecycle(() => runEffect(ports.worker.stop({ id })));
             acquired = false;
           }
         };
         try {
-          const start = {
-            id,
-            year: Number(source.revitVersion),
-            background: true,
-            ...ports.workerLaunch,
-          };
           const launched = await lifecycle(async () => {
             if (!useful()) return null;
-            await sdk(sessionStartArgv({ ...start, plan: true }));
             acquired = true;
-            return sdk<SessionStartResult>(
-              sessionStartArgv({ ...start, requestId: crypto.randomUUID() }),
-            );
+            return runEffect(ports.worker.start({ id, year: Number(source.revitVersion) }));
           });
           if (!launched) return null;
-          if (launched.phase !== "ready") throw Error("Worker Revit did not become ready.");
+          if (!launched.ready) throw Error("Worker Revit did not become ready.");
           workerStartupMs = costs.startupMs = Math.max(costs.startupMs, now() - startedAt);
           if (!useful()) {
             await stop();
@@ -421,18 +404,8 @@ async function readFamiliesProgressively(
           }
           folder ??= ports.scratch();
           const file = await (await folder).copy(source.copyPath!, id);
-          const opened = await sdk<DocOpResult>(
-            docOpenArgv({
-              id,
-              source: file,
-              detach: true,
-              window: "headless",
-              links: "allow",
-              requestId: crypto.randomUUID(),
-              deadline: "4m",
-            }),
-          );
-          const openId = opened.document?.openId;
+          const opened = await runEffect(ports.worker.open({ id, path: file }));
+          const openId = opened.openId;
           if (!openId) throw Error("Worker document has no SDK open id.");
           if (!useful()) {
             await stop();
@@ -541,7 +514,6 @@ const makeFamiliesReader = Effect.fn("FamiliesReader.make")(function* (ports: Fa
     runs: new Map(),
     run,
     lifecycle: (operation) => run(lock.withPermits(1)(Effect.promise(operation))),
-    sdk: <T>(args: string[]) => run(ports.sdk<T>(args)),
     now: () => clock.currentTimeMillisUnsafe(),
     sleep: (ms) => run(Effect.sleep(ms)),
   };

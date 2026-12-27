@@ -19,23 +19,24 @@ function SessionHealth({ session, refusal }: { session: MachineSession; refusal:
   const row = session.row;
   const phase = phaseOf(row);
   const pid = pidOf(row);
+  const custody = custodyOf(row);
   const execution = executionRefusal(row);
   return (
     <section
       className="flex flex-col gap-1 border-b border-line py-2"
-      aria-label={`Revit ${row.year} ${nameOf(row)}`}
+      aria-label={`Revit ${row.revitMajorYear} ${nameOf(row)}`}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-strong">Revit {row.year}</span>
+        <span className="font-strong">Revit {row.revitMajorYear}</span>
         <span className="font-mono">{nameOf(row)}</span>
         {pid && <PidChip pid={pid} />}
         <span data-tone={PHASE_TONE[phase]}>{phase}</span>
         <span className="text-ink-2">
-          {custodyOf(row)} · {row.shape.payload}
+          {custody} · {row.shape}
         </span>
         <span className="ml-auto flex gap-1">{verbs}</span>
       </div>
-      {row.case === "controlled-active" && row.dialogs && (
+      {custody === "controlled" && row.dialogs && row.dialogs.length > 0 && (
         <p data-tone="caution">
           Revit waits on {dialogWords(row.dialogs)}. Answer it in Revit before running another
           action.

@@ -35,7 +35,7 @@ import {
 } from "@pe/ducts-domain/fans/calc/index";
 import type { Chain, Calc as DomainCalc, CalcPath } from "@pe/ducts-domain/fans/calc/types";
 import { calcBreakdown } from "@pe/ducts-domain/fans/calc/calc-breakdown";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import { rosterInputs } from "@pe/ducts-domain/roster-inputs";
 import { z } from "zod";
 import { firmLayer, workLayer } from "../ducts-inputs.ts";

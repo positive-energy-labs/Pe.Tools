@@ -7,7 +7,7 @@ import {
 } from "../reading-handle.ts";
 import { podMemberSchema, settingsRouteState } from "../settings.ts";
 import { subjectRefCodeSchema } from "../subject-ref.ts";
-import { effectDecoder } from "../../decoders.ts";
+import { effectDecoder } from "../../native-schemas.ts";
 import {
   podListResponseSchema,
   podRunsResponseSchema,

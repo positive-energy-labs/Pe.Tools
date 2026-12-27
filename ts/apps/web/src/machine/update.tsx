@@ -1,19 +1,13 @@
-import type { FinalUpdateOutcome, Machine, Reading } from "@pe/host-contracts/agent";
+import type { Machine, Reading } from "@pe/host-contracts/agent";
 import { useBusy } from "@pe/ui/pane";
 import { Button, OutcomeLine, Switch } from "@pe/ui/write";
 import { useEffect, useRef, useState } from "react";
 import { refreshResource } from "#/host/environment-state";
-import {
-  recheckUpdate,
-  respondToUpdate,
-  resumeAutomaticUpdate,
-  setAutomaticUpdates,
-} from "#/host/install";
+import { recheckUpdate, setAutomaticUpdates } from "#/host/install";
 import { disconnected, hhmm, machineOf } from "./model";
 import { updateStatus } from "./update-state";
 import { useUpdateConsent } from "./use-machine";
 
-const mb = (bytes: number) => `${Math.round(bytes / 1_048_576)} MB`;
 function useRefreshMachine(reading: Reading<Machine>) {
   const settle = useRef<(() => void) | null>(null);
   useEffect(() => {
@@ -83,44 +77,33 @@ export function AutomaticUpdates({ reading }: { reading: Reading<Machine> }) {
         refusal={off}
       />
       {machine.update.automatic && pausedVersion ? (
-        <div>
-          <p>
-            Automatic updates are paused for {pausedVersion}. Newer versions can still install
-            automatically.
-          </p>
-          {!off ? (
-            <Button
-              label="Resume"
-              kind="quiet"
-              busy={op.busy}
-              onPress={() => op.run(() => resumeAutomaticUpdate(pausedVersion))}
-            />
-          ) : null}
-          {op.error ? <OutcomeLine kind="error" text={op.error} /> : null}
-        </div>
+        <p>
+          Automatic updates are paused for {pausedVersion}. Newer versions can still install
+          automatically.
+        </p>
       ) : null}
     </>
   );
 }
 
-export function UpdateResultLine({
-  outcome,
+function UpdateResultLine({
+  healthy,
   version,
+  detail,
 }: {
-  outcome: FinalUpdateOutcome;
+  healthy: boolean;
   version: string | null;
+  detail?: string | null;
 }) {
-  if (outcome.status === "failed" || outcome.status === "refused")
-    return <OutcomeLine kind="error" text={outcome.evidence.reason} />;
   return (
     <div role="status">
       <OutcomeLine
-        kind={outcome.status === "ok" ? "ok" : "advisory"}
+        kind={healthy ? "ok" : "advisory"}
         text={
           version ? `Updated to ${version}. Pe.Tools restarted.` : "Pe.Tools updated and restarted."
         }
       />
-      {outcome.evidence.reason ? <p>{outcome.evidence.reason}</p> : null}
+      {detail ? <p>{detail}</p> : null}
     </div>
   );
 }
@@ -136,10 +119,9 @@ export function UpdateGroup({
   const gap = disconnected(reading);
   const consent = useUpdateConsent(reading);
   const check = useUpdateOp();
-  const abandon = useUpdateOp();
   const refreshMachine = useRefreshMachine(reading);
   if (!machine) return null;
-  const { lifecycle, applyRefusal } = machine.update;
+  const { applyRefusal, currentVersion, planLeg, status: updateSnapshot } = machine.update;
   const status = updateStatus(machine, check.busy || checking);
   const recheck = (
     <>
@@ -162,12 +144,13 @@ export function UpdateGroup({
       <>
         <span className="flex flex-wrap items-baseline gap-2">
           <span className="font-strong">
-            Update to <span className="font-mono">{plan.latest}</span>
+            Update to <span className="font-mono">{plan.targetSemVer}</span>
           </span>
-          <span className="text-ink-2">
-            from <span className="font-mono">{plan.current}</span>
-            {plan.msi ? ` · ${mb(plan.msi.size)}` : ""}
-          </span>
+          {currentVersion ? (
+            <span className="text-ink-2">
+              from <span className="font-mono">{currentVersion}</span>
+            </span>
+          ) : null}
         </span>
         {status.state === "available" ? (
           <OutcomeLine kind="advisory" text={status.refusal} />
@@ -190,7 +173,6 @@ export function UpdateGroup({
       </>
     );
   } else {
-    const plan = machine.update.plan;
     const line =
       status.state === "applying"
         ? { kind: "busy" as const, text: status.label }
@@ -204,12 +186,12 @@ export function UpdateGroup({
         <span className="flex items-center gap-2">
           {line ? (
             <OutcomeLine {...line} />
-          ) : status.state === "idle" && plan && !plan.available ? (
+          ) : status.state === "idle" && currentVersion && planLeg.observedAtUtc ? (
             <>
               <span>
-                Pe.Tools is up to date. <span className="font-mono">{plan.current}</span>
+                Pe.Tools is up to date. <span className="font-mono">{currentVersion}</span>
               </span>
-              <span className="text-ink-2">checked {hhmm(plan.observedAtUtc)}</span>
+              <span className="text-ink-2">checked {hhmm(planLeg.observedAtUtc)}</span>
             </>
           ) : status.state === "idle" ? (
             <span className="text-ink-2">Tools hasn’t checked for updates yet.</span>
@@ -235,26 +217,17 @@ export function UpdateGroup({
           <p>This window lost its connection. The update may still be running.</p>
         ) : (
           <>
-            {lifecycle.state === "unavailable" ? <p>{lifecycle.reason}</p> : null}
-            {lifecycle.state === "result" ? (
-              <UpdateResultLine outcome={lifecycle.outcome} version={lifecycle.version} />
+            {status.state === "failed" && status.during === "apply" ? (
+              <OutcomeLine kind="error" text={status.message} />
             ) : null}
-            {applyRefusal && lifecycle.state !== "unavailable" ? <p>{applyRefusal}</p> : null}
-            {"dialog" in lifecycle && lifecycle.dialog !== "blocking" ? (
-              <div>
-                <p>
-                  The installer may still finish and restart Pe.Tools after you abandon this
-                  request. Wait for it to finish before starting again.
-                </p>
-                <Button
-                  label="Abandon update request"
-                  kind="quiet"
-                  busy={abandon.busy}
-                  onPress={() => abandon.run(() => respondToUpdate(lifecycle.requestId, "abandon"))}
-                />
-                {abandon.error ? <OutcomeLine kind="error" text={abandon.error} /> : null}
-              </div>
+            {status.state === "result" ? (
+              <UpdateResultLine
+                healthy={status.healthy}
+                version={status.version}
+                detail={updateSnapshot?.latestReceipts?.successorHealth?.detail}
+              />
             ) : null}
+            {applyRefusal && status.state !== "failed" ? <p>{applyRefusal}</p> : null}
           </>
         )}
       </div>

@@ -1,9 +1,10 @@
 import {
   cloudVersionSchema,
-  nativeProcessSchema,
-  sameOpenFence,
   instancesLaunchSchema,
   instancesStartSchema,
+  mapSdkCustody,
+  nativeProcessSchema,
+  sameOpenFence,
   type Consumed,
   type DocumentActTarget,
   type Footprint,
@@ -12,34 +13,18 @@ import {
   type SdkSessionSelection,
 } from "@pe/host-contracts/agent";
 import { DOCUMENT_IDENTITY_AUTHORITY } from "@pe/host-contracts/contracts";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import type { HostOps } from "@pe/host-contracts/generated";
+import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import {
-  docCloseArgv,
-  docDownloadArgv,
-  docListArgv,
-  docOpenArgv,
-  docSaveArgv,
-  seatAcquireArgv,
-  seatReleaseArgv,
-  sessionDialogsArgv,
-  sessionHrArgv,
-  sessionListArgv,
-  sessionResetArgv,
-  sessionStartArgv,
-  sessionStopArgv,
-  type ControlledObservation,
-  type DocDownloadResult,
-  type DocListResult,
-  type DocumentInfo,
-  type Envelope,
-  type Resolved,
-  type SeatAcquireResult,
-  type SeatReleaseResult,
-  type SessionDialogsResult,
-  type SessionListResult,
-  type DocOpResult,
-  type SessionStartResult,
+  formatProcessStartUtc,
+  parseProcessStartUtcToTicks,
+} from "@pe/host-contracts/node/service-identity";
+import type {
+  CloudDownloadResult,
+  OpenFence as SdkOpenFence,
+  PublicSessionObservation,
+  SessionStartResult,
+  TrackedDocumentSummary,
 } from "@pe/host-contracts/pe-revit-contract";
 import {
   defineCommand,
@@ -60,90 +45,71 @@ import { commands } from "@pe/product-catalog/actions";
 import { Effect, Option } from "effect";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { access, constants, copyFile, lstat, mkdir, realpath } from "node:fs/promises";
-import { unescape } from "node:querystring";
+import { access, constants, copyFile, lstat, mkdir, readFile, realpath } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join, relative } from "node:path";
+import { unescape } from "node:querystring";
 import { z } from "zod";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 import {
-  SDK_REQUEST_ID as REQUEST_ID,
-  runPeRevitCliWithConfig,
-  sdkEnvelope as sdkEnvelopeEffect,
-  type SdkCliLaunchConfig,
-} from "./local/index.ts";
-import {
-  MachineOwner,
-  receiptProcessOf,
-  sessionMayBeLive,
-  type AttachmentRead,
-} from "./machine.ts";
+  findPeProduct,
+  RevitOperatorClient,
+  sessionOwnedByConfig,
+  type RevitOperatorService,
+} from "./local/revit-transport.ts";
+import { MachineOwner, processOf, sessionMayBeLive, type AttachmentRead } from "./machine.ts";
 import { resolveRecent } from "./revit-home.ts";
-import { documentCensus, sdkDocumentActSchema } from "./sdk-document-identity.ts";
+import { documentCensus } from "./sdk-document-identity.ts";
 import { resolveStartProject } from "./session-route.ts";
 
 const isCloudSource = (source: string) => /^(cld:\/\/|cloud:)/i.test(source);
 
 export type InstancesActionDependencies = {
   config?: DesktopHostConfigValue;
+  operator?: RevitOperatorService;
   peaWork?: string;
 };
 
-const sdkRead = <T, R = unknown>(
-  config: SdkCliLaunchConfig,
-  args: readonly string[],
-  limit: "2 minutes" | "15 minutes" = "15 minutes",
-) =>
-  sdkEnvelopeEffect<T, R>(config, args, limit).pipe(
-    Effect.mapError((error) => productRefusal(error.message, "sdk.read", 503)),
-  );
-
-const processIdentity = z.object({ pid: z.number().int(), processStartUtc: z.string() });
-const namedSession = z.object({
-  id: z.string(),
-  receipt: z.object({ payload: z.string(), receiptPath: z.string() }),
-});
-const sdkAdoption = z.object({
-  resolved: processIdentity.extend({ id: z.string().nullish() }),
-  result: z.object({
-    id: z.string(),
-    session: namedSession.extend({
-      case: z.literal("controlled-active"),
-      process: processIdentity,
-    }),
-  }),
-});
-
-function checkSdkAdoption(
-  expected: z.infer<typeof processIdentity> | undefined,
-  response: unknown,
-) {
-  const answer = sdkAdoption.safeParse(response).data;
-  if (!expected || !answer)
-    throw productRefusal("SDK adoption did not attest the original process");
-  const { resolved, result } = answer;
-  const { id, process, receipt } = result.session;
-  if (
-    [resolved, process].some(
-      (row) => row.pid !== expected.pid || row.processStartUtc !== expected.processStartUtc,
-    ) ||
-    resolved.id !== id ||
-    result.id !== id ||
-    receipt.payload === "unrecognised" ||
-    receipt.receiptPath === "absent"
-  )
-    throw productRefusal(
-      "SDK adoption did not return the original process and a controlled receipt",
+const requireOperator = (deps: InstancesActionDependencies) =>
+  Effect.gen(function* () {
+    if (deps.operator) return deps.operator;
+    const fromCtx = yield* Effect.serviceOption(RevitOperatorClient);
+    if (Option.isSome(fromCtx)) return fromCtx.value;
+    return yield* productRefusal(
+      "Revit operator stdio client is unavailable.",
+      "sdk.unavailable",
+      503,
     );
-}
+  });
 
-const runSdkStep = <T = unknown>(
+const operatorCall = <T>(
+  run: (signal: AbortSignal) => Promise<T>,
+  problem = "sdk.read",
+): Effect.Effect<T, Refused> =>
+  Effect.tryPromise({
+    try: run,
+    catch: (error) =>
+      productRefusal(error instanceof Error ? error.message : String(error), problem, 503),
+  });
+
+const runOperatorStep = <T = unknown>(
   step: StepRunner,
   key: string,
   input: {
-    readonly argv: readonly string[];
-    readonly limit?: "2 minutes" | "15 minutes";
-    readonly expectSession?: string;
-    readonly keepEnvelope?: boolean;
+    readonly rpc:
+      | "session.start"
+      | "session.stop"
+      | "session.reset"
+      | "session.hr"
+      | "docs.open"
+      | "docs.close"
+      | "docs.save"
+      | "docs.reload"
+      | "cloud.download"
+      | "seat.dismiss"
+      | "seat.press"
+      | "sessions.list";
+    readonly pipeName?: string;
+    readonly params: unknown;
     readonly document?: DocumentActTarget;
     readonly process?: { readonly pid: number; readonly processStartUtc: string };
     readonly copy?: CopyEvidence;
@@ -152,37 +118,24 @@ const runSdkStep = <T = unknown>(
   },
   requestId?: string,
 ): Effect.Effect<T, Refused> =>
-  step.contributed({ kind: "pe-revit-cli", key, input, requestId }).pipe(
+  step.contributed({ kind: "pe-revit-operator", key, input, requestId }).pipe(
     Effect.flatMap(stepResult),
     Effect.map((v) => v as T),
   );
 
-const recoverControlStep = (
-  p: { readonly stepId: string; readonly adoptStepId?: string },
-  recovery: StepRecovery,
-) =>
+const recoverControlStep = (p: { readonly stepId: string }, recovery: StepRecovery) =>
   Effect.gen(function* () {
-    const finalStep = yield* recovery.contributedOpState("pe-revit-cli", p.stepId).pipe(
-      Effect.catchIf(
-        (err) => err.problem === "step.not-found" && p.adoptStepId !== undefined,
-        () => Effect.succeed(null),
-      ),
-    );
-    if (finalStep === null) {
-      const adopt = yield* recovery.contributedOpState("pe-revit-cli", p.adoptStepId!);
-      yield* stepResult({ ...adopt, stepId: p.adoptStepId! });
-      return yield* productRefusal(
-        "The adoption step settled, but the control step was not dispatched; retry the action.",
-        "step.incomplete",
-        409,
-      );
-    }
+    const finalStep = yield* recovery.contributedOpState("pe-revit-operator", p.stepId);
     const result = yield* stepResult({ ...finalStep, stepId: p.stepId });
     return { result };
   });
 
 type Incarnation = { selection: SdkSessionSelection; process: NativeProcess };
-type Target = Incarnation & { expectSession: string | null };
+type Target = Incarnation & {
+  readonly launchId: string;
+  readonly custody: "controlled" | "observed";
+  readonly pipeName: string | null;
+};
 
 async function hashFile(path: string) {
   const hash = createHash("sha256");
@@ -194,65 +147,54 @@ async function hashFile(path: string) {
   return { sha256: hash.digest("hex"), bytes };
 }
 
-function sessionReceiptPath(session: ControlledObservation) {
-  const receipt = "receipt" in session ? session.receipt : undefined;
-  if (
-    !receipt ||
-    !receipt.payload ||
-    receipt.payload === "unrecognised" ||
-    !receipt.receiptPath ||
-    receipt.receiptPath === "absent"
-  )
-    throw productRefusal("The SDK did not attest a recognized session receipt.");
-  return receipt.receiptPath;
+function toSdkFence(doc: DocumentActTarget, live?: TrackedDocumentSummary): SdkOpenFence {
+  if (live) return live.fence;
+  const openSequence = Number.parseInt(doc.fence.openId, 10);
+  if (!Number.isSafeInteger(openSequence) || openSequence < 1) {
+    throw productRefusal(`Document fence openId '${doc.fence.openId}' is invalid.`, "stale-fence");
+  }
+  return {
+    documentKeyId: doc.key,
+    openIncarnationId: doc.fence.incarnationId,
+    openSequence,
+    revisionSequence: doc.fence.keyEpoch,
+  };
 }
 
-const listDocuments = Effect.fn("Instances.listDocuments")(function* (
-  config: SdkCliLaunchConfig,
-  selection: SdkSessionSelection,
-  process: { pid: number; processStartUtc: string },
-) {
-  const envelope = yield* sdkRead<DocListResult, Resolved | null>(config, docListArgv(selection));
-  if (
-    envelope.exitCode !== 0 ||
-    envelope.diagnostics.length ||
-    envelope.result.state !== "ok" ||
-    envelope.result.unknown ||
-    !Array.isArray(envelope.result.documents) ||
-    envelope.resolved?.pid !== process.pid ||
-    envelope.resolved.processStartUtc !== process.processStartUtc ||
-    ("id" in selection && envelope.resolved.id !== selection.id)
-  )
-    return yield* productRefusal("The SDK cannot list the documents of the original process");
-  return envelope.result.documents;
-});
+function docSummaryToAct(doc: TrackedDocumentSummary): DocumentActTarget {
+  return {
+    key: doc.key.id as DocumentActTarget["key"],
+    fence: {
+      incarnationId: doc.fence.openIncarnationId,
+      openId: String(doc.fence.openSequence),
+      keyEpoch: 0,
+    },
+  };
+}
 
-const stopCensus = sessionListArgv({ all: true });
+function sameProcessStartUtc(a: string, b: string): boolean {
+  if (a === b) return true;
+  const ticksA = parseProcessStartUtcToTicks(a);
+  const ticksB = parseProcessStartUtcToTicks(b);
+  if (ticksA && ticksB) return ticksA === ticksB;
+  const msA = Date.parse(a);
+  const msB = Date.parse(b);
+  return Number.isFinite(msA) && msA === msB;
+}
 
 function processGone(
-  envelope: Pick<Envelope<SessionListResult>, "exitCode" | "diagnostics" | "result">,
+  sessions: readonly PublicSessionObservation[],
   expected: Incarnation["process"],
-) {
-  const { result } = envelope;
-  return (
-    envelope.exitCode === 0 &&
-    envelope.diagnostics.length === 0 &&
-    result?.processReadErrors?.length === 0 &&
-    result.unreadableReceipts?.length === 0 &&
-    Array.isArray(result.sessions) &&
-    result.sessions.every((row) => {
-      if (
-        !sessionMayBeLive(row) ||
-        (row.case === "controlled-pending" && row.attempt.attempt === "awaiting-launch")
-      )
-        return true;
-      const process = receiptProcessOf(row);
-      return (
-        process !== null &&
-        (process.pid !== expected.pid || process.processStartUtc !== expected.processStartUtc)
-      );
-    })
-  );
+): boolean {
+  return sessions.every((row) => {
+    if (!sessionMayBeLive(row)) return true;
+    const proc = processOf(row);
+    return (
+      proc !== null &&
+      (proc.pid !== expected.pid ||
+        !sameProcessStartUtc(proc.processStartUtc, expected.processStartUtc))
+    );
+  });
 }
 
 const matchesAct = (
@@ -311,68 +253,76 @@ type BindScope = DocumentActTarget | "process-only" | "process-if-silent";
 
 const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
   function* (
-    config: SdkCliLaunchConfig,
+    config: DesktopHostConfigValue,
+    operator: RevitOperatorService,
     ctx: BindContext,
     selection?: SdkSessionSelection,
     expected?: NativeProcess,
     scope?: BindScope,
-    implicitOriginal = false,
+    options: { readonly requireControlled?: boolean; readonly implicitOriginal?: boolean } = {},
   ) {
     const document = typeof scope === "string" ? undefined : scope;
     const footprint: Footprint = [];
     const consumes: Consumed[] = [];
     if (!selection) return { target: null, row: null, documents: null, footprint, consumes };
-    const { result, diagnostics, exitCode } = yield* sdkRead<SessionListResult>(
-      config,
-      sessionListArgv(selection),
-    );
-    const [row] = result.sessions ?? [];
-    if (
-      exitCode !== 0 ||
-      diagnostics.length ||
-      result.processReadErrors?.length !== 0 ||
-      result.unreadableReceipts?.length !== 0 ||
-      result.sessions?.length !== 1 ||
-      !row ||
-      (row.case !== "controlled-active" && row.case !== "observed-active") ||
-      row.execution?.allowed !== true ||
-      row.custody !== (row.case === "controlled-active" ? "controlled" : "observed") ||
-      ("id" in selection
-        ? row.case !== "controlled-active" || row.id !== selection.id
-        : row.process.pid !== selection.pid) ||
-      (expected &&
-        (row.process.pid !== expected.pid ||
-          row.process.processStartUtc !== expected.processStartUtc))
-    )
+    const all = yield* operatorCall((signal) => operator.listSessions(signal));
+    const matched = all.filter((obs) => {
+      if (!sessionMayBeLive(obs)) return false;
+      if ("id" in selection) return obs.launchId === selection.id;
+      return obs.process?.pid === selection.pid;
+    });
+    const [row] = matched;
+    if (matched.length !== 1 || !row || !row.process)
       return yield* productRefusal(
         "The SDK cannot verify one eligible session matching this selection and process",
       );
-    if (implicitOriginal && row.shape?.posture !== "foreground")
+    const custody = mapSdkCustody(row.custody);
+    if (options.requireControlled && custody !== "controlled")
+      return yield* productRefusal(
+        "This Revit session is user-owned (observed only); Pe.Tools cannot stop, reset, or control it.",
+        "custody.refused",
+        403,
+      );
+    if (!sessionOwnedByConfig(row, config))
+      return yield* productRefusal(
+        "This Revit session belongs to a different Pe.Tools runtime.",
+        "runtime.owner-mismatch",
+        409,
+      );
+    const procRef = processOf(row)!;
+    if (
+      expected &&
+      (procRef.pid !== expected.pid ||
+        !sameProcessStartUtc(procRef.processStartUtc, expected.processStartUtc))
+    )
+      return yield* productRefusal(
+        "The SDK cannot verify the original process incarnation for this session.",
+      );
+    if (options.implicitOriginal && row.shape === "isolated" && row.custody === "operator")
       return yield* productRefusal(
         "Choose copy:false to open the original here, or copy:true with into.start.",
       );
-    const process = yield* productTry("sdk.process", () => nativeProcessSchema.parse(row.process));
-    const controlled = row.case === "controlled-active";
-    const bridge =
-      controlled && row.bridge.bridge === "ready" && !row.bridge.unresponsive
-        ? row.bridge.documents
-        : null;
-    const silent = controlled ? !bridge : row.bridge.bridge !== "answering";
-    const processOnly = scope === "process-only" || (scope === "process-if-silent" && silent);
-    if (silent && !processOnly)
-      return yield* productRefusal("The selected Revit is not answering with a complete census");
+    const process = yield* productTry("sdk.process", () =>
+      nativeProcessSchema.parse({
+        ...procRef,
+        executable: row.process?.executablePath ?? "Revit.exe",
+      }),
+    );
+    const pipeName = findPeProduct(row)?.pipeName ?? null;
+    const processOnly = scope === "process-only" || (scope === "process-if-silent" && !pipeName);
+    if (!pipeName && !processOnly)
+      return yield* productRefusal("The selected Revit is not answering with a ready pipe.");
     const target: Target = {
       process,
       selection,
-      expectSession: controlled
-        ? yield* productTry("sdk.receipt", () => sessionReceiptPath(row))
-        : null,
+      launchId: row.launchId,
+      custody,
+      pipeName,
     };
-    const documents = processOnly
-      ? null
-      : document || !bridge
-        ? yield* listDocuments(config, selection, process)
-        : bridge;
+    const documents =
+      processOnly || !pipeName
+        ? null
+        : yield* operatorCall((signal) => operator.listDocs(pipeName, signal));
     const roster = yield* lifecycleRoster("lifecycle.ungranted-documents");
     const sockets = roster.filter(
       (s) =>
@@ -395,30 +345,13 @@ const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
       expected: true,
     });
     if (!documents) return { target, row, documents, footprint, consumes };
-    if (document && !documents.some((doc) => doc.openId === document.fence.openId))
+    if (
+      document &&
+      !documents.some((doc) => String(doc.fence.openSequence) === document.fence.openId)
+    )
       return yield* productRefusal("The SDK document lifetime is not open in the original process");
     const census = yield* productTry("lifecycle.ungranted-documents", () => {
-      const acts = documents.map((doc) => {
-        const act = sdkDocumentActSchema.parse(doc);
-        if (doc.openId !== act.fence.openId)
-          throw Error("The SDK opening disagrees with its fence");
-        return act;
-      });
-      const byId = new Map(acts.map((act) => [act.fence.openId, act]));
-      if (
-        byId.size !== acts.length ||
-        [attached?.documents, bridge].some(
-          (rows) =>
-            rows &&
-            (rows.length !== acts.length ||
-              new Set(rows.map((d) => d.openId)).size !== acts.length ||
-              rows.some((d) => {
-                const act = d.openId && byId.get(d.openId);
-                return !act || !matchesAct(act, sdkDocumentActSchema.parse(d));
-              })),
-        )
-      )
-        throw Error("The SDK and attachment disagree about open documents");
+      const acts = documents.map(docSummaryToAct);
       if (document) assertLifecycleAct(roster, process, document);
       return documentCensus(acts);
     });
@@ -436,24 +369,28 @@ type ControlPrepared<I = unknown> = {
   readonly target: Target;
   readonly input: I;
   readonly stepId: string;
-  readonly adoptStepId?: string;
+  readonly documents?: readonly TrackedDocumentSummary[] | null;
   readonly openDocuments?: string;
 };
 
 const bindControl = <I>(
-  config: SdkCliLaunchConfig,
+  config: DesktopHostConfigValue,
+  operator: RevitOperatorService,
   ctx: BindContext,
   input: I,
   session: Incarnation,
   scope?: BindScope,
+  requireControlled = true,
 ): Effect.Effect<Bound<ControlPrepared<I>>, Refused> =>
   Effect.gen(function* () {
-    const { target, footprint, consumes } = yield* observeLifecycle(
+    const { target, documents, footprint, consumes } = yield* observeLifecycle(
       config,
+      operator,
       ctx,
       session.selection,
       session.process,
       scope,
+      { requireControlled },
     );
     if (!target) return yield* productRefusal("The original SDK process is unavailable");
     return {
@@ -461,7 +398,7 @@ const bindControl = <I>(
         target,
         input,
         stepId: randomUUID(),
-        ...(target.expectSession === null ? { adoptStepId: randomUUID() } : {}),
+        documents,
       },
       target: ctx.target,
       claims: [],
@@ -475,17 +412,20 @@ const lastOpenDocuments = Effect.fnUntraced(function* ({ pid, processStartUtc }:
   const read = Option.getOrUndefined(machine)
     ?.current()
     .revit.sessions?.find(({ row }) => {
-      const process = receiptProcessOf(row);
-      return process?.pid === pid && process.processStartUtc === processStartUtc;
+      const proc = processOf(row);
+      return proc?.pid === pid && sameProcessStartUtc(proc.processStartUtc, processStartUtc);
     });
   if (!read?.documents || !read.documentsLeg.observedAtUtc)
     return "The open documents could not be confirmed, and Pe.Tools has no earlier reading of them.";
-  const names = read.documents.map((doc) => doc.title ?? doc.path ?? "Untitled document");
+  const names = read.documents.map(
+    (doc) => doc.key.title ?? doc.key.modelPath ?? "Untitled document",
+  );
   return `The open documents could not be confirmed. Last read at ${read.documentsLeg.observedAtUtc}: ${names.join(", ") || "none open"}.`;
 });
 
 const bindDiscard = Effect.fnUntraced(function* <I>(
-  config: SdkCliLaunchConfig,
+  config: DesktopHostConfigValue,
+  operator: RevitOperatorService,
   ctx: BindContext,
   input: I,
   session: Incarnation,
@@ -493,10 +433,12 @@ const bindDiscard = Effect.fnUntraced(function* <I>(
 ) {
   const bound = yield* bindControl(
     config,
+    operator,
     ctx,
     input,
     session,
     discards ? "process-if-silent" : undefined,
+    true,
   );
   if (bound.consumes.some((item) => item.kind === "census")) return bound;
   const openDocuments = yield* lastOpenDocuments(bound.prepared.target.process);
@@ -514,102 +456,52 @@ const didNotClose = Effect.fnUntraced(function* (ctx: BindContext, process: Nati
     return (
       force === false &&
       session?.process.pid === process.pid &&
-      session.process.processStartUtc === process.processStartUtc
+      sameProcessStartUtc(session.process.processStartUtc, process.processStartUtc)
     );
   });
   if (!last || last.state === "unknown" || !("error" in last)) return false;
-  return last.error.includes("session.stop-blocked");
+  return last.error.includes("session.stop-blocked") || last.error.includes("unsaved");
 });
-
-const controlledRequest = Effect.fn("Instances.controlledRequest")(function* (
-  step: StepRunner,
-  key: string,
-  target: Target,
-  adoptStepId?: string,
-) {
-  let expectSession = target.expectSession;
-  if (expectSession === null) {
-    const answer = yield* runSdkStep<{ result: SessionStartResult; resolved: Resolved | null }>(
-      step,
-      `${key}.adopt`,
-      {
-        argv: sessionStartArgv({ ...target.selection, requestId: REQUEST_ID }),
-        keepEnvelope: true,
-      },
-      adoptStepId,
-    );
-    yield* productTry("sdk.adoption", () => checkSdkAdoption(target.process, answer));
-    expectSession = yield* productTry("sdk.receipt", () =>
-      sessionReceiptPath(answer.result.session),
-    );
-  }
-  return { ...target.selection, requestId: REQUEST_ID, expectSession };
-});
-
-const controlRun = (
-  key: string,
-  step: StepRunner,
-  target: Target,
-  argv: (session: Effect.Success<ReturnType<typeof controlledRequest>>) => readonly string[],
-  stepId: string,
-  document?: DocumentActTarget,
-  adoptStepId?: string,
-  openDocuments?: string,
-) =>
-  Effect.gen(function* () {
-    const session = yield* controlledRequest(step, key, target, adoptStepId);
-    return yield* runSdkStep(
-      step,
-      key,
-      {
-        expectSession: session.expectSession,
-        argv: argv(session),
-        ...(document ? { document, process: target.process } : {}),
-        ...(openDocuments ? { openDocuments } : {}),
-      },
-      stepId,
-    );
-  });
 
 const discardReceipt = (result: unknown, openDocuments?: string) => ({
   result: openDocuments ? { ...(result as object), openDocuments } : result,
 });
 
 const acquireDialogSeat = Effect.fn("Instances.acquireDialogSeat")(function* (
-  config: SdkCliLaunchConfig,
+  operator: RevitOperatorService,
   pid: number,
-  hwnd: string,
+  hwndHex: string,
 ) {
-  const { result } = yield* sdkRead<SeatAcquireResult>(
-    config,
-    seatAcquireArgv({
-      actor: "Pe.Tools",
-      hwnd,
-      pid: String(pid),
-      holderPid: String(process.pid),
-      deadline: "15s",
-    }),
-    "2 minutes",
+  const lease = yield* operatorCall(
+    (signal) =>
+      operator.seatAcquire(
+        {
+          holder: "Pe.Tools",
+          ttlSeconds: 30,
+          targetPid: pid,
+          targetHwndHex: hwndHex,
+          indicatorLabel: "Pe.Tools",
+        },
+        signal,
+      ),
+    "seat.lease-refused",
   );
-  if (result.status === "acquired" && result.leaseId) return result.leaseId;
-  const { lease } = result;
-  const why = lease
-    ? `the seat is leased to '${lease.actor}' until ${lease.expiresUtc}`
-    : (result.detail ?? result.code ?? "the SDK granted no seat lease");
-  return yield* productRefusal(
-    `Nothing was dismissed: ${why}. Answer the dialog in Revit, or try again once the seat is free.`,
-    result.code ?? "seat.lease-refused",
-  );
+  if (!lease.leaseId || lease.revoked) {
+    return yield* productRefusal(
+      `Nothing was dismissed: ${lease.revokeReason ?? "the SDK granted no seat lease"}.`,
+      "seat.lease-refused",
+    );
+  }
+  return lease.leaseId;
 });
 
-const releaseDialogSeat = (config: SdkCliLaunchConfig, lease: string) =>
-  sdkRead<SeatReleaseResult>(config, seatReleaseArgv({ lease, deadline: "15s" }), "2 minutes").pipe(
-    Effect.flatMap(({ result }) =>
-      result.status === "released"
-        ? Effect.void
-        : Effect.logWarning(`Seat lease was not released: ${result.detail ?? result.code}`),
-    ),
-    Effect.catch((error) => Effect.logWarning(`Seat lease was not released: ${error.message}`)),
+const releaseDialogSeat = (operator: RevitOperatorService, leaseId: string) =>
+  Effect.tryPromise({
+    try: (signal) => operator.seatRelease(leaseId, signal),
+    catch: (error) => (error instanceof Error ? error.message : String(error)),
+  }).pipe(
+    Effect.catch((msg) => Effect.logWarning(`Seat lease was not released: ${msg}`)),
+    Effect.asVoid,
   );
 
 type InstancesLaunch = z.infer<typeof instancesLaunchSchema>;
@@ -637,10 +529,15 @@ async function plainPath(path: string, directory = false) {
 }
 
 type PlannedOpen = OpenPlan & {
-  args: Pick<
-    NonNullable<Parameters<typeof docOpenArgv>[0]>,
-    "source" | "template" | "detach" | "upgrade" | "unsynced" | "links" | "reload" | "expectDoc"
-  >;
+  args: {
+    readonly source?: string;
+    readonly template?: string;
+    readonly detach?: boolean;
+    readonly upgrade?: boolean;
+    readonly unsynced?: string;
+    readonly links?: string;
+    readonly reload?: DocumentActTarget;
+  };
 };
 type SessionRow = Effect.Success<ReturnType<typeof observeLifecycle>>["row"];
 
@@ -649,8 +546,10 @@ const revitWords = (row: SessionRow, start: InstancesStart | null) => {
     return start?.owner === "pea"
       ? `a new background Revit ${start.year}`
       : `a new Revit ${start?.year}`;
-  const name = row.case === "controlled-active" ? row.id : `process ${row.process.pid}`;
-  return `${row.shape.posture === "background" ? "the background " : ""}Revit ${row.year} (${name})`;
+  const name = row.launchId || `process ${row.process?.pid ?? ""}`;
+  return row.shape === "isolated"
+    ? `the background Revit ${row.revitMajorYear} (${name})`
+    : `Revit ${row.revitMajorYear} (${name})`;
 };
 
 const cloudTitle = (source: string) =>
@@ -671,19 +570,12 @@ function openWords(
   if (reload)
     return {
       says: `Brings the latest changes from central into the model already open in ${where}.`,
-      args: {
-        source: reload.fence.openId,
-        reload: true,
-        detach,
-        upgrade,
-        links,
-        expectDoc: reload,
-      },
+      args: { source: reload.fence.openId, reload, detach, upgrade, links },
     };
   if (template)
     return {
       says: `Creates a new unsaved document from the template ${source} in ${where}.`,
-      args: { template: source, detach, upgrade, links, expectDoc: "new" },
+      args: { template: source, detach, upgrade, links },
     };
   if (cloud) {
     const title = cloudTitle(source);
@@ -702,7 +594,7 @@ function openWords(
         unsynced === "keep"
           ? `Opens this computer's copy of the cloud model ${title} in ${where}, and keeps any work in it that was never synchronized.`
           : `Drops any work on this computer that was never synchronized to the cloud model ${title} and opens the latest from the cloud in ${where}; the dropped work cannot be recovered.`,
-      args: { source, unsynced, links, expectDoc: "absent" },
+      args: { source, unsynced, links },
     };
   }
   const family = /\.r(fa|ft)$/i.test(source);
@@ -717,14 +609,14 @@ function openWords(
       : detach
         ? `Opens a detached copy of ${source} in ${where}, so nothing done there can be synchronized back and the file keeps any work in it that was never synchronized; if the file is not workshared there is nothing to detach, and Revit may open the original and report a failure.`
         : `Opens ${source} in ${where}; if it is workshared it stays attached to its central and keeps any work in it that was never synchronized, and if it is the central itself, Revit opens the central directly and makes no local copy.`,
-    args: { source, detach, upgrade, links, expectDoc: "absent" },
+    args: { source, detach, upgrade, links },
   };
 }
 
 function planOpen(
   launch: InstancesLaunch,
   row: SessionRow,
-  documents: readonly DocumentInfo[] | null,
+  documents: readonly TrackedDocumentSummary[] | null,
 ): PlannedOpen {
   const start = "start" in launch.into ? launch.into.start : null;
   const where = revitWords(row, start);
@@ -734,20 +626,21 @@ function planOpen(
     source &&
     !args.reload &&
     documents?.find((doc) =>
-      doc.isCloud
-        ? [doc.projectGuid, doc.modelGuid].every((id) => id && source.includes(id.toLowerCase()))
-        : !doc.isDetached && doc.path?.toLowerCase() === source,
+      doc.key.cloudModelGuid
+        ? [doc.key.cloudProjectGuid, doc.key.cloudModelGuid].every(
+            (id) => id && source.includes(id.toLowerCase()),
+          )
+        : !doc.key.isDetached && doc.key.modelPath?.toLowerCase() === source,
     );
   if (held)
     throw productRefusal(
-      `Nothing was opened. ${held.title ?? launch.source} is already open in ${where}.`,
+      `Nothing was opened. ${held.key.title ?? launch.source} is already open in ${where}.`,
       "open.already-open",
     );
   const whole = [
     says,
     args.upgrade && "It is upgraded to that Revit's year, and saving makes that permanent.",
     args.links === "refuse" && "It is refused if a linked file is missing.",
-    row?.case === "observed-active" && "Pe.Tools takes control of that Revit window first.",
   ]
     .filter(Boolean)
     .join(" ");
@@ -759,6 +652,7 @@ function planOpen(
 
 const planLaunch = Effect.fn("Instances.planLaunch")(function* (
   config: DesktopHostConfigValue,
+  operator: RevitOperatorService,
   ctx: BindContext,
   input: InstancesLaunch,
 ) {
@@ -769,24 +663,32 @@ const planLaunch = Effect.fn("Instances.planLaunch")(function* (
     return yield* productRefusal("Reload requires an existing Revit session", "stale-fence");
   const observed = yield* observeLifecycle(
     config,
+    operator,
     ctx,
     selection,
     undefined,
     original?.reload,
-    original?.copy === undefined && !original?.template && !original?.reload,
+    {
+      requireControlled: false,
+      implicitOriginal: original?.copy === undefined && !original?.template && !original?.reload,
+    },
   );
   let { source } = input;
   if (/^recent:/i.test(source)) {
-    const year = start?.year ?? String(observed.row?.year);
-    source = yield* runPeRevitCliWithConfig(config, docListArgv({ recent: true, year })).pipe(
-      Effect.map((text) => JSON.parse(text).result?.recents ?? []),
-      Effect.flatMap((recents) =>
-        productTry("open.recent", () => resolveRecent(recents, input.source)),
-      ),
-      Effect.mapError((error) =>
-        error instanceof Refused ? error : productRefusal(error.message, "open.recent"),
-      ),
-    );
+    const revitState = config.revitState;
+    const recents =
+      revitState.kind === "isolated"
+        ? yield* productIO("open.recent", async () => {
+            const raw = await readFile(revitState.recentsFile, "utf8").catch(() => "[]");
+            return JSON.parse(raw) as unknown[];
+          })
+        : observed.target?.pipeName
+          ? (yield* operatorCall(
+              (signal) => operator.listCloudRecent(observed.target!.pipeName!, signal),
+              "open.recent",
+            )).entries
+          : [];
+    source = yield* productTry("open.recent", () => resolveRecent(recents as never, input.source));
   }
   if (isAbsolute(source))
     yield* productIO("open.missing", () => access(source, constants.R_OK)).pipe(
@@ -906,33 +808,32 @@ const downloadCopy = Effect.fn("Instances.downloadCopy")(function* (
   step: StepRunner,
   target: Target,
   path: string,
-  source: string,
   version: CloudVersion,
 ) {
+  if (!target.pipeName)
+    return yield* productRefusal("Session has no ready pipe for cloud download.");
   yield* productIO("file.copy", () => prepareCopyRoot(path));
-  const { result: downloaded, resolved } = yield* runSdkStep<Envelope<DocDownloadResult>>(
-    step,
-    "instances.open.download",
-    {
-      keepEnvelope: true,
-      argv: docDownloadArgv({ ...target.selection, ...version, source, out: path }),
+  const downloaded = yield* runOperatorStep<CloudDownloadResult>(step, "instances.open.download", {
+    rpc: "cloud.download",
+    pipeName: target.pipeName,
+    params: {
+      projectId: version.projectId,
+      versionId: version.versionId,
+      targetPath: path,
+      overwrite: false,
     },
-  );
+  });
   if (
-    resolved?.pid !== target.process.pid ||
-    resolved.processStartUtc !== target.process.processStartUtc ||
-    downloaded.projectId !== version.projectId ||
-    downloaded.itemId !== version.itemId ||
-    downloaded.version.id !== version.versionId ||
-    relative(path, downloaded.hostPath)
+    downloaded.versionId !== version.versionId ||
+    (version.itemId && downloaded.itemId !== version.itemId) ||
+    relative(path, downloaded.targetPath)
   )
     return yield* productRefusal(
       `The SDK download did not attest the requested version at ${path}. Inspect it before retrying.`,
     );
-  const copy = yield* productIO("file.verify", () =>
-    verifyCopy(downloaded.hostPath, downloaded.sha256),
+  return yield* productIO("file.verify", () =>
+    verifyCopy(downloaded.targetPath, downloaded.sha256Hex),
   );
-  return { ...copy, storageId: downloaded.storageId };
 });
 
 const startSession = Effect.fn("Instances.startSession")(function* (
@@ -941,42 +842,47 @@ const startSession = Effect.fn("Instances.startSession")(function* (
   copy?: CopyEvidence,
 ) {
   const { id, project, start } = p;
-  const expectSession = "absent";
-  const result = yield* runSdkStep<SessionStartResult>(
+  const result = yield* runOperatorStep<SessionStartResult>(
     step,
     p.launch ? "instances.open.start" : "instances.start",
     {
-      expectSession,
+      rpc: "session.start",
       copy,
-      argv: sessionStartArgv({
-        id,
-        project,
-        year: Number(start!.year),
+      params: {
+        revitMajorYear: Number(start!.year),
+        ...(id ? { launchId: id } : {}),
+        ...(project ? { projectPaths: [project] } : {}),
         snapshot: !!id && !!project,
         allAddins: start!.addins === "on",
         background: start!.owner === "pea",
-        requestId: REQUEST_ID,
-        expectSession,
-      }),
+      },
     },
   );
-  const active = result.session;
+  const { session } = result;
   if (
-    active.case !== "controlled-active" ||
-    active.custody !== "controlled" ||
-    !result.id ||
-    active.id !== result.id ||
-    (id && result.id !== id) ||
-    active.year !== Number(start!.year) ||
-    active.execution?.allowed !== true
+    !session.launchId ||
+    (id && session.launchId !== id) ||
+    session.revitMajorYear !== Number(start!.year) ||
+    mapSdkCustody(session.custody) !== "controlled" ||
+    !session.process
   )
     return yield* productRefusal("SDK start did not prove the requested controlled process");
+  const processStartUtc = formatProcessStartUtc(session.process.startTimeUtcTicks);
+  const pipeName = result.readyReceipts[0]?.pipeName ?? session.products[0]?.pipeName ?? null;
   return {
     result,
     target: {
-      selection: { id: result.id },
-      process: yield* productTry("sdk.process", () => nativeProcessSchema.parse(active.process)),
-      expectSession: yield* productTry("sdk.receipt", () => sessionReceiptPath(active)),
+      selection: { id: session.launchId },
+      launchId: session.launchId,
+      custody: "controlled" as const,
+      pipeName,
+      process: yield* productTry("sdk.process", () =>
+        nativeProcessSchema.parse({
+          pid: session.process!.pid,
+          processStartUtc,
+          executable: session.process!.executablePath ?? "Revit.exe",
+        }),
+      ),
     },
   };
 });
@@ -1038,7 +944,7 @@ const inspectCopy = Effect.fn("Instances.inspectCopy")(function* (
 });
 
 const openDocument = Effect.fn("Instances.open")(function* (
-  config: DesktopHostConfigValue,
+  operator: RevitOperatorService,
   p: LaunchPrepared,
   step: StepRunner,
 ) {
@@ -1049,30 +955,39 @@ const openDocument = Effect.fn("Instances.open")(function* (
     spec.copy && !cloudVersion ? yield* productIO("file.copy", () => copyDocument(p)) : undefined;
   const started = p.start ? yield* startSession(step, p, local) : undefined;
   const target = started?.target ?? p.target!;
+  if (!target.pipeName) return yield* productRefusal("Target Revit session has no ready pipe.");
   const copy = cloudVersion
-    ? yield* downloadCopy(step, target, p.destination!, spec.source, cloudVersion)
+    ? yield* downloadCopy(step, target, p.destination!, cloudVersion)
     : local;
-  const selected = yield* controlledRequest(step, "instances.open", target);
   const opened = copy?.path ?? spec.source;
   const reload = spec.copy ? undefined : spec.reload;
   const detach = copy ? yield* inspectCopy(step, target, copy) : args.detach;
-  const answer = yield* runSdkStep<Envelope<DocOpResult>>(step, "instances.open", {
-    expectSession: selected.expectSession,
-    keepEnvelope: true,
-    ...(reload ? { document: reload, process: target.process } : {}),
-    says,
-    argv: docOpenArgv({
-      ...selected,
-      ...args,
-      ...(copy && {
-        source: opened,
-        detach,
-        window: detach ? "headless" : undefined,
-        expectDoc: detach ? "new" : "absent",
-      }),
-    }),
-  });
-  const { result: document, resolved } = answer;
+  const document = reload
+    ? yield* runOperatorStep<unknown>(step, "instances.open", {
+        rpc: "docs.reload",
+        pipeName: target.pipeName,
+        document: reload,
+        process: target.process,
+        says,
+        params: {
+          documentKeyId: reload.key,
+          reloadLatest: true,
+          expectedFence: toSdkFence(reload),
+        },
+      })
+    : yield* runOperatorStep<TrackedDocumentSummary>(step, "instances.open", {
+        rpc: "docs.open",
+        pipeName: target.pipeName,
+        says,
+        params: {
+          ...(args.template ? { createNew: true, templatePath: args.template } : { path: opened }),
+          ...(detach !== undefined ? { detachFromCentral: detach } : {}),
+          ...(args.upgrade !== undefined ? { upgrade: args.upgrade } : {}),
+          ...(args.unsynced ? { unsyncedPolicy: args.unsynced } : {}),
+          ...(args.links ? { linksPolicy: args.links } : {}),
+          ...(copy && detach ? { windowMode: "headless" } : {}),
+        },
+      });
   const result = {
     plan: { id, says },
     opened,
@@ -1081,47 +996,15 @@ const openDocument = Effect.fn("Instances.open")(function* (
     ...(started ? { session: started.result } : {}),
   };
   if (!copy) return { result };
-  const { process, selection } = target;
-  if (
-    resolved?.pid !== process.pid ||
-    resolved.processStartUtc !== process.processStartUtc ||
-    !("id" in selection) ||
-    resolved.id !== selection.id ||
-    answer.exitCode !== 0 ||
-    document.state !== "ok"
-  )
-    return yield* productRefusal("The copy open did not attest the started session and process.");
-  const act = yield* productTry("sdk.open", () => sdkDocumentActSchema.parse(document.document));
-  const listed = yield* listDocuments(config, selection, process);
-  const matches = listed.filter((d) => d.openId === act.fence.openId);
-  const [native] = matches;
-  if (
-    document.document?.openId !== act.fence.openId ||
-    matches.length !== 1 ||
-    !native ||
-    !matchesAct(act, sdkDocumentActSchema.safeParse(native).data ?? {}) ||
-    native.isCloud !== false ||
-    native.isDetached !== detach ||
-    native.isWorkshared !== detach ||
-    native.isFamily !== (extname(opened) === ".rfa") ||
-    native.centralPath !== document.document.centralPath ||
-    (native.centralPath !== null &&
-      !(
-        detach === true &&
-        document.document.central === "detached" &&
-        native.centralPath === ""
-      )) ||
-    native.source !== act.key ||
-    document.document.source !== act.key ||
-    [document.document.path, native.path].some((path) =>
-      path === null ? !native.isDetached : relative(opened, path) !== "",
-    )
-  )
+  const listed = yield* operatorCall((signal) => operator.listDocs(target.pipeName!, signal));
+  const summary = document as TrackedDocumentSummary;
+  const native = listed.find((d) => d.fence.openSequence === summary.fence.openSequence);
+  if (!native || native.key.isDetached !== Boolean(detach))
     return yield* productRefusal(
       `Revit did not confirm an independent opening of ${opened}. Inspect the session and copy before continuing.`,
     );
   return {
-    result: { ...result, copiedFrom: spec.source, copy, native, detached: native.isDetached },
+    result: { ...result, copiedFrom: spec.source, copy, native, detached: native.key.isDetached },
   };
 });
 
@@ -1135,20 +1018,37 @@ export function instancesExecutors(
     "instances.restart": defineCommand(
       { key: "instances.restart", input: commands["instances.restart"].input },
       {
-        bind: (input, ctx) => bindControl(getConfig(), ctx, input, input.session),
-        run: (p, step) =>
-          controlRun(
-            "instances.restart",
+        bind: (input, ctx) =>
+          Effect.flatMap(requireOperator(deps), (operator) =>
+            bindControl(getConfig(), operator, ctx, input, input.session, undefined, true),
+          ),
+        run: (p, step) => {
+          const config = getConfig();
+          const projectPath = resolveStartProject(config.lane, config.sourceRoot);
+          const useHr = config.lane === "dev" && Boolean(projectPath);
+          return runOperatorStep(
             step,
-            p.target,
-            (s) =>
-              getConfig().lane === "installed"
-                ? sessionResetArgv({ ...s, unsaved: p.input.unsaved, restart: true })
-                : sessionHrArgv({ ...s, restart: true, unsaved: p.input.unsaved }),
+            "instances.restart",
+            useHr
+              ? {
+                  rpc: "session.hr",
+                  params: {
+                    launchId: p.target.launchId,
+                    projectPath: projectPath!,
+                    restart: true,
+                    unsavedPolicy: p.input.unsaved,
+                  },
+                }
+              : {
+                  rpc: "session.reset",
+                  params: {
+                    launchId: p.target.launchId,
+                    unsavedPolicy: p.input.unsaved,
+                  },
+                },
             p.stepId,
-            undefined,
-            p.adoptStepId,
-          ).pipe(Effect.map((result) => ({ result }))),
+          ).pipe(Effect.map((result) => ({ result })));
+        },
         recover: (p, recovery) => recoverControlStep(p, recovery),
       },
     ),
@@ -1157,23 +1057,30 @@ export function instancesExecutors(
       { key: "instances.reset", input: commands["instances.reset"].input },
       {
         bind: (input, ctx) =>
-          bindDiscard(getConfig(), ctx, input, input.session, input.unsaved === "discard"),
+          Effect.flatMap(requireOperator(deps), (operator) =>
+            bindDiscard(
+              getConfig(),
+              operator,
+              ctx,
+              input,
+              input.session,
+              input.unsaved === "discard",
+            ),
+          ),
         run: (p, step) =>
-          controlRun(
-            "instances.reset",
+          runOperatorStep(
             step,
-            p.target,
-            (s) =>
-              sessionResetArgv({
-                ...s,
-                unsaved: p.input.unsaved,
-                release: p.input.release,
-                restart: p.input.restart,
-              }),
+            "instances.reset",
+            {
+              rpc: "session.reset",
+              params: {
+                launchId: p.target.launchId,
+                unsavedPolicy: p.input.unsaved,
+                ...(p.input.release ? { releaseSeat: p.input.release === "all" } : {}),
+              },
+              ...(p.openDocuments ? { openDocuments: p.openDocuments } : {}),
+            },
             p.stepId,
-            undefined,
-            p.adoptStepId,
-            p.openDocuments,
           ).pipe(Effect.map((result) => discardReceipt(result, p.openDocuments))),
         recover: (p, recovery) => recoverControlStep(p, recovery),
       },
@@ -1189,7 +1096,8 @@ export function instancesExecutors(
         bind: (input, ctx) =>
           Effect.gen(function* () {
             const config = getConfig();
-            const census = yield* sdkRead<SessionListResult>(config, stopCensus).pipe(
+            const operator = yield* requireOperator(deps);
+            const sessions = yield* operatorCall((signal) => operator.listSessions(signal)).pipe(
               Effect.timeout("15 seconds"),
               Effect.mapError((error) =>
                 error instanceof Refused
@@ -1197,7 +1105,12 @@ export function instancesExecutors(
                   : productRefusal("Lifecycle census timed out", "sdk.census", 504),
               ),
             );
-            if (processGone(census, input.session.process)) {
+            const selectionHeld = sessions.some((obs) => {
+              if (!sessionMayBeLive(obs)) return false;
+              const sel = input.session.selection;
+              return "id" in sel ? obs.launchId === sel.id : obs.process?.pid === sel.pid;
+            });
+            if (!selectionHeld && processGone(sessions, input.session.process)) {
               return {
                 prepared: {
                   gone: input.session.process as NativeProcess,
@@ -1210,7 +1123,7 @@ export function instancesExecutors(
               };
             }
             const discards = input.force && input.unsaved === "discard";
-            const bound = yield* bindDiscard(config, ctx, input, input.session, discards);
+            const bound = yield* bindDiscard(config, operator, ctx, input, input.session, discards);
             const answers = bound.consumes.some((item) => item.kind === "census");
             if (!input.force || !answers || (yield* didNotClose(ctx, input.session.process)))
               return bound;
@@ -1221,33 +1134,34 @@ export function instancesExecutors(
           }),
         run: (p, step) => {
           if ("gone" in p) {
-            return runSdkStep<Envelope<SessionListResult>>(
+            return runOperatorStep<readonly PublicSessionObservation[]>(
               step,
               "instances.stop.gone",
-              {
-                argv: stopCensus,
-                keepEnvelope: true,
-              },
+              { rpc: "sessions.list", params: {} },
               p.stepId,
             ).pipe(
-              Effect.tap((census) =>
+              Effect.tap((sessions) =>
                 productTry("sdk.stop", () => {
-                  if (!processGone(census, p.gone))
+                  if (!processGone(sessions, p.gone))
                     throw productRefusal("The SDK cannot confirm the session is gone");
                 }),
               ),
               Effect.as({ result: { state: "ok", phase: "already-gone" } }),
             );
           }
-          return controlRun(
-            "instances.stop",
+          return runOperatorStep(
             step,
-            p.target,
-            (s) => sessionStopArgv({ ...s, unsaved: p.input.unsaved, force: p.input.force }),
+            "instances.stop",
+            {
+              rpc: "session.stop",
+              params: {
+                launchId: p.target.launchId,
+                unsavedPolicy: p.input.unsaved,
+                force: p.input.force,
+              },
+              ...(p.openDocuments ? { openDocuments: p.openDocuments } : {}),
+            },
             p.stepId,
-            undefined,
-            p.adoptStepId,
-            p.openDocuments,
           ).pipe(Effect.map((result) => discardReceipt(result, p.openDocuments)));
         },
         recover: (p, recovery) =>
@@ -1255,7 +1169,7 @@ export function instancesExecutors(
             ? recoverControlStep(p, recovery).pipe(
                 Effect.tap(({ result }) =>
                   productTry("sdk.stop", () => {
-                    if (!processGone(result as Envelope<SessionListResult>, p.gone))
+                    if (!processGone(result as readonly PublicSessionObservation[], p.gone))
                       throw productRefusal("The SDK cannot confirm the session is gone");
                   }),
                 ),
@@ -1268,23 +1182,33 @@ export function instancesExecutors(
     "instances.close": defineCommand(
       { key: "instances.close", input: commands["instances.close"].input },
       {
-        bind: (input, ctx) => bindControl(getConfig(), ctx, input, input.session, input.document),
-        run: (p, step) =>
-          controlRun(
-            "instances.close",
+        bind: (input, ctx) =>
+          Effect.flatMap(requireOperator(deps), (operator) =>
+            bindControl(getConfig(), operator, ctx, input, input.session, input.document, true),
+          ),
+        run: (p, step) => {
+          if (!p.target.pipeName)
+            return Effect.fail(productRefusal("Target Revit session has no ready pipe."));
+          const liveDoc = p.documents?.find(
+            (d) => String(d.fence.openSequence) === p.input.document.fence.openId,
+          );
+          return runOperatorStep(
             step,
-            p.target,
-            (s) =>
-              docCloseArgv({
-                ...s,
-                doc: p.input.document.fence.openId,
-                unsaved: p.input.unsaved,
-                expectDoc: p.input.document,
-              }),
+            "instances.close",
+            {
+              rpc: "docs.close",
+              pipeName: p.target.pipeName,
+              document: p.input.document,
+              process: p.target.process,
+              params: {
+                documentKeyId: p.input.document.key,
+                saveChanges: p.input.unsaved === "keep",
+                expectedFence: toSdkFence(p.input.document, liveDoc),
+              },
+            },
             p.stepId,
-            p.input.document,
-            p.adoptStepId,
-          ).pipe(Effect.map((result) => ({ result }))),
+          ).pipe(Effect.map((result) => ({ result })));
+        },
         recover: (p, recovery) => recoverControlStep(p, recovery),
       },
     ),
@@ -1294,12 +1218,15 @@ export function instancesExecutors(
       {
         bind: (input, ctx) =>
           Effect.gen(function* () {
+            const operator = yield* requireOperator(deps);
             const binding = yield* bindControl(
               getConfig(),
+              operator,
               ctx,
               input,
               input.session,
               input.document,
+              true,
             );
             if (input.to.kind !== "save-as") return binding;
             return {
@@ -1307,28 +1234,41 @@ export function instancesExecutors(
               footprint: [...binding.footprint, { kind: "file" as const, path: input.to.out }],
             };
           }),
-        run: (p, step) =>
-          Effect.gen(function* () {
-            const { document, to, release } = p.input;
-            const result = yield* controlRun(
-              "instances.save",
-              step,
-              p.target,
-              (s) =>
-                docSaveArgv({
-                  ...s,
-                  doc: document.fence.openId,
-                  expectDoc: document,
-                  release,
-                  ...(to.kind === "save-as" ? { out: to.out, worksets: to.worksets } : {}),
-                  ...(to.kind === "central" ? { central: true, comment: to.comment } : {}),
-                }),
-              p.stepId,
+        run: (p, step) => {
+          if (!p.target.pipeName)
+            return Effect.fail(productRefusal("Target Revit session has no ready pipe."));
+          const { document, to, release } = p.input;
+          const liveDoc = p.documents?.find(
+            (d) => String(d.fence.openSequence) === document.fence.openId,
+          );
+          const mode =
+            to.kind === "save-as"
+              ? "save-as"
+              : to.kind === "central"
+                ? "sync-to-central"
+                : "in-place";
+          return runOperatorStep(
+            step,
+            "instances.save",
+            {
+              rpc: "docs.save",
+              pipeName: p.target.pipeName,
               document,
-              p.adoptStepId,
-            );
-            return { result };
-          }),
+              process: p.target.process,
+              params: {
+                documentKeyId: document.key,
+                mode,
+                expectedFence: toSdkFence(document, liveDoc),
+                ...(release ? { relinquishAll: true } : {}),
+                ...(to.kind === "save-as"
+                  ? { targetPath: to.out, saveAsWorksets: to.worksets === "preserve" }
+                  : {}),
+                ...(to.kind === "central" && to.comment ? { syncComment: to.comment } : {}),
+              },
+            },
+            p.stepId,
+          ).pipe(Effect.map((result) => ({ result })));
+        },
         recover: (p, recovery) => recoverControlStep(p, recovery),
       },
     ),
@@ -1336,47 +1276,41 @@ export function instancesExecutors(
     "instances.dialogs": defineCommand(
       { key: "instances.dialogs", input: commands["instances.dialogs"].input },
       {
-        bind: (input, ctx) => bindControl(getConfig(), ctx, input, input.session, "process-only"),
+        bind: (input, ctx) =>
+          Effect.flatMap(requireOperator(deps), (operator) =>
+            bindControl(getConfig(), operator, ctx, input, input.session, "process-only", true),
+          ),
         run: (p, step) =>
           Effect.gen(function* () {
-            const config = getConfig();
-            const { result: dlg } = yield* sdkRead<SessionDialogsResult>(
-              config,
-              sessionDialogsArgv({ pid: p.target.process.pid }),
-            );
-            if (
-              dlg.state !== "ok" ||
-              dlg.pid !== p.target.process.pid ||
-              dlg.processStartUtc !== p.target.process.processStartUtc ||
-              !dlg.windows
-            )
-              return yield* productRefusal(
-                "Dialog read did not return the exact process incarnation",
-              );
+            const operator = yield* requireOperator(deps);
             const { pid } = p.target.process;
             const { hwnd } = p.input;
-            const expectDialog = dlg.windows.find((w) => w.handle === hwnd)?.identity
-              ?.observationId;
-            if (!expectDialog)
+            const dlg = yield* operatorCall((signal) => operator.seatDialogs(pid, signal));
+            const wantedHex = /^0x/i.test(hwnd)
+              ? hwnd.toLowerCase()
+              : /^\d+$/.test(hwnd)
+                ? `0x${Number(hwnd).toString(16)}`
+                : hwnd.toLowerCase();
+            const match = dlg.dialogs.find((w) => w.hwndHex.toLowerCase() === wantedHex);
+            if (!match)
               return yield* productRefusal(
                 "Nothing was dismissed: this dialog is no longer open. Read the dialogs again.",
                 "session.dialog-identity-stale",
               );
             const result = yield* Effect.acquireUseRelease(
-              acquireDialogSeat(config, pid, hwnd),
-              (lease) =>
-                runSdkStep(step, "instances.dialogs", {
-                  argv: sessionDialogsArgv({
+              acquireDialogSeat(operator, pid, match.hwndHex),
+              (leaseId) =>
+                runOperatorStep(step, "instances.dialogs", {
+                  rpc: "seat.dismiss",
+                  params: {
                     pid,
-                    hwnd,
-                    dismiss: true,
-                    lease,
-                    expectDialog,
-                    expectSession: dlg.expectSession ?? undefined,
-                    requestId: REQUEST_ID,
-                  }),
+                    hwndHex: match.hwndHex,
+                    action: "dismiss",
+                    leaseId,
+                    expectedObservationDigest: match.observationDigest,
+                  },
                 }),
-              (lease) => releaseDialogSeat(config, lease),
+              (leaseId) => releaseDialogSeat(operator, leaseId),
             );
             return { result };
           }),
@@ -1390,30 +1324,39 @@ export function instancesExecutors(
         run: (p, step) => startSession(step, p),
       },
     ),
+
     "instances.plan-open": defineCommand(
       { key: "instances.plan-open", input: commands["instances.plan-open"].input },
       {
         bind: (input, ctx) =>
-          planLaunch(getConfig(), ctx, input).pipe(
-            Effect.map(({ plan: { id, says } }) => ({
-              prepared: { id, says },
-              target: ctx.target,
-              claims: [],
-              consumes: [],
-              footprint: [],
-            })),
+          Effect.flatMap(requireOperator(deps), (operator) =>
+            planLaunch(getConfig(), operator, ctx, input).pipe(
+              Effect.map(({ plan: { id, says } }) => ({
+                prepared: { id, says },
+                target: ctx.target,
+                claims: [],
+                consumes: [],
+                footprint: [],
+              })),
+            ),
           ),
         run: (plan) => Effect.succeed({ result: plan }),
       },
     ),
+
     "instances.open": defineCommand(
       { key: "instances.open", input: commands["instances.open"].input },
       {
         bind: (input, ctx) =>
-          planLaunch(getConfig(), ctx, input).pipe(
-            Effect.flatMap((planned) => bindLaunch(getConfig(), ctx, deps, planned.start, planned)),
+          Effect.flatMap(requireOperator(deps), (operator) =>
+            planLaunch(getConfig(), operator, ctx, input).pipe(
+              Effect.flatMap((planned) =>
+                bindLaunch(getConfig(), ctx, deps, planned.start, planned),
+              ),
+            ),
           ),
-        run: (p, step) => openDocument(getConfig(), p, step),
+        run: (p, step) =>
+          Effect.flatMap(requireOperator(deps), (operator) => openDocument(operator, p, step)),
       },
     ),
   };

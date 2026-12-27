@@ -25,7 +25,7 @@ import { lossSheetNative, product as ducts } from "../product.ts";
 import { admissionPreflight } from "./admission.ts";
 import { peaGuide } from "./pea/ducts-skill.ts";
 import { contract } from "@pe/host-contracts/agent/handle";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import { ductsDocumentSchema, ductSlotSourcesSchema } from "../system-work.ts";
 import { subjectRefCodeSchema } from "@pe/host-contracts/agent/subject-ref";
 import { settingTiersSchema } from "@pe/host-contracts/agent/tiered-setting";

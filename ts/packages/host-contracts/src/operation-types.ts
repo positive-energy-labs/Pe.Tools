@@ -6,7 +6,6 @@ import {
   type BuildReceipt,
 } from "./build-receipt.ts";
 import { Schema } from "effect";
-import type { OpenFence } from "./sdk-contract.ts";
 import { hostOpCatalog } from "../generated/host-catalog.generated.ts";
 import {
   hostOpSafety,
@@ -383,7 +382,13 @@ export type HostSessionScope = {
     | undefined;
   readonly bridgeSessionId?: string | undefined;
   readonly documentKey?: string | undefined;
-  readonly documentFence?: Readonly<OpenFence> | undefined;
+  readonly documentFence?:
+    | {
+        readonly incarnationId: string;
+        readonly openId: string;
+        readonly keyEpoch: number;
+      }
+    | undefined;
 };
 
 export const HostLogTarget = {

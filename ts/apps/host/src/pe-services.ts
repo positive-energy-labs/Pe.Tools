@@ -64,7 +64,7 @@ import { PictureCaptureStore } from "./captures-route.ts";
 import { createContributionContent } from "./content-catalog.ts";
 import { createDocumentsCatalog } from "./documents-catalog.ts";
 import { captureLivePage } from "./page-capture.ts";
-import { runPeRevitCliWithConfig } from "./local/sdk-cli-step.ts";
+import { findPeProduct, RevitOperatorClient } from "./local/revit-transport.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { publishFeedSources } from "./feed.ts";
 import { openedProjectFolders } from "./file-homes.ts";
@@ -101,7 +101,7 @@ import { createHomeWriteTimelineSource } from "./tiered-settings.ts";
 import { syncImporter } from "./sync-handoff.ts";
 import { timelineSyncs } from "./sync-store.ts";
 import { readJournalTurnElementNames } from "./turn-element-names.ts";
-import { UpdateReader } from "./update-reader.ts";
+import { UpdateReader } from "./update-route.ts";
 
 export type SpaceServices =
   | SpaceObservations
@@ -129,6 +129,7 @@ export const desktopMachineLayer = (peaActive?: () => boolean) =>
       const telemetry = yield* ReceiptExport;
       const sources = machineSources(
         yield* RevitFleet,
+        yield* RevitOperatorClient,
         yield* UpdateReader,
         config,
         (yield* HostLifecycle).handle,
@@ -486,21 +487,34 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     createHomeWriteTimelineSource(homesServices),
   );
   const hostConfig = yield* DesktopHostConfig;
+  const operator = yield* RevitOperatorClient;
   const documentsCatalog = createDocumentsCatalog({
     machine: machine.current,
     readRecents: () => runRouteEffect(readRecents),
-    readCloudSearch: (selector) =>
-      runRouteEffect(
-        runPeRevitCliWithConfig(hostConfig, [
-          "doc",
-          "list",
-          "--cloud",
-          "--search",
-          ...(selector.sessionId ? ["--id", selector.sessionId] : []),
-          ...(selector.pid ? ["--pid", String(selector.pid)] : []),
-          "--json",
-        ]).pipe(Effect.map((stdout) => JSON.parse(stdout) as unknown)),
-      ),
+    readCloudSearch: async (selector) => {
+      const sessions = await operator.listSessions();
+      const match = sessions.find((s) =>
+        selector.sessionId
+          ? s.launchId === selector.sessionId
+          : selector.pid
+            ? s.process?.pid === selector.pid
+            : false,
+      );
+      const pipeName = match ? findPeProduct(match)?.pipeName : null;
+      if (!pipeName) return { result: { entries: [] } };
+      const res = await operator.listCloudRecent(pipeName);
+      return {
+        result: {
+          entries: res.entries.map((entry) => ({
+            kind: "model",
+            name: entry.modelGuid,
+            path: entry.localPath,
+            selector: entry.modelGuid,
+            exactSource: entry.localPath,
+          })),
+        },
+      };
+    },
   });
   const routes = createPeRoutes({
     shell,
@@ -672,7 +686,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const dialogSig = (rows: readonly MachineSession["row"][] | undefined) =>
     (rows ?? [])
       .flatMap((r) =>
-        r.case === "controlled-active" && r.dialogs
+        r.custody === "controlled" && r.dialogs?.length && r.process
           ? [JSON.stringify([r.process.pid, r.dialogs])]
           : [],
       )

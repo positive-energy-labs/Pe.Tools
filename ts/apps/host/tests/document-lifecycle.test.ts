@@ -14,8 +14,8 @@ import { basis, fresh, lifetime, spool } from "./sync-spool-fixtures.ts";
 test("Timeline remembers each observed opening without claiming a vanished Revit session closed its model", async () => {
   const stateRoot = await mkdtemp(join(tmpdir(), "pe-document-lifecycle-"));
   const doc = "doc:two-copies";
-  const first = { incarnationId: "first", openId: "a", keyEpoch: 0 };
-  const second = { incarnationId: "second", openId: "b", keyEpoch: 0 };
+  const first = { incarnationId: "first", openId: "1", keyEpoch: 0 };
+  const second = { incarnationId: "second", openId: "2", keyEpoch: 0 };
   const boot = (sessions: boolean) =>
     bootSpaceHost({
       stateRoot,
@@ -45,11 +45,11 @@ test("Timeline remembers each observed opening without claiming a vanished Revit
   const live = await boot(true);
   let before: Awaited<ReturnType<typeof observed>>;
   try {
-    expect(await live.openings()).toEqual(["a", "b"]);
+    expect(await live.openings()).toEqual(["1", "2"]);
     await live.rosterChanged();
     before = await observed(live);
     await live.connectRevit();
-    expect(await live.openings()).toEqual(["a"]);
+    expect(await live.openings()).toEqual(["1"]);
   } finally {
     await live.close();
   }
@@ -65,7 +65,7 @@ test("Timeline remembers each observed opening without claiming a vanished Revit
   }
   const reconnected = await boot(true);
   try {
-    expect(await reconnected.openings()).toEqual(["a", "b"]);
+    expect(await reconnected.openings()).toEqual(["1", "2"]);
     await reconnected.rosterChanged();
     expect(await observed(reconnected)).toEqual(before);
   } finally {
@@ -78,7 +78,7 @@ test("a new document key on the same opening is one move, even after a repeated 
   const model = {
     stateRoot: await mkdtemp(join(tmpdir(), "pe-document-move-")),
     doc: original,
-    fence: { incarnationId: "session", openId: "opening", keyEpoch: 0 },
+    fence: { incarnationId: "session", openId: "1", keyEpoch: 0 },
     sessions: true,
     reply: () => null,
   };
@@ -89,7 +89,7 @@ test("a new document key on the same opening is one move, even after a repeated 
     model.fence = { ...model.fence, keyEpoch: 1 };
     await host.rosterChanged();
     await host.rosterChanged();
-    expect(await host.openings()).toEqual(["opening"]);
+    expect(await host.openings()).toEqual(["1"]);
     await expect
       .poll(async () => {
         const response = await host.http(
@@ -104,7 +104,7 @@ test("a new document key on the same opening is one move, even after a repeated 
       })
       .toMatchObject([
         {
-          source: { id: JSON.stringify(["session", "opening"]) },
+          source: { id: JSON.stringify(["session", "1"]) },
           target: { kind: "document", document: model.doc },
         },
       ]);
