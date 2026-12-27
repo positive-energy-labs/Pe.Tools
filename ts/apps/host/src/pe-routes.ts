@@ -47,6 +47,14 @@ import {
 } from "effect/http";
 import { z } from "zod";
 import { apertureStatus, saveApertureGateway } from "./aperture-gateway.ts";
+import {
+  createShareCode,
+  isShareRefusal,
+  revokeShareClient,
+  setShareEnabled,
+  shareStatus,
+  type ShareRefusal,
+} from "./share-service.ts";
 import { catalogOpening } from "./host-catalog.ts";
 import { resolvedTargetHeaders } from "./call-route.ts";
 import { OPERATION_READ } from "./reads/desktop-reads.ts";
@@ -191,6 +199,7 @@ interface PeRoutesOptions {
   publishReading: (pod: string, publication: ReadingPublication) => Promise<string | null>;
   noticesPresence: (caller: string, presence: ThreadPresence) => void;
   homesServices: Context.Context<HomesServices>;
+  shareStateDir: string;
 }
 
 interface PeRouteInvocation {
@@ -217,6 +226,10 @@ export type PeOwnerRouteHandler = (
 ) => Promise<Response>;
 
 const json = (value: unknown, status = 200) => Response.json(value, { status });
+const shareJson = (value: object | ShareRefusal) =>
+  isShareRefusal(value)
+    ? json({ error: { code: "share.refused", message: value.message } }, value.status)
+    : json(value);
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const HISTORICAL_PE_ROUTES = new Set([
@@ -481,6 +494,19 @@ export function createPeRoutes(options: PeRoutesOptions) {
         ? json({ error: { code: "aperture.refused", message: saved.message } }, saved.status)
         : json(saved);
     },
+
+    "share.get": async () => shareJson(await shareStatus(options.shareStateDir)),
+
+    "share.put": async ({ request }) =>
+      shareJson(
+        await setShareEnabled(options.shareStateDir, await request.json().catch(() => null)),
+      ),
+
+    "share.create-code": async ({ request }) =>
+      shareJson(await createShareCode(await request.json().catch(() => null))),
+
+    "share.revoke": async ({ request }) =>
+      shareJson(await revokeShareClient(await request.json().catch(() => null))),
 
     "notices.presence": async ({ params, body, request, url }) => {
       if (params.caller === undefined)

@@ -25,7 +25,14 @@ type ApertureFamily = (typeof apertureFamilies)[number];
 
 type ApertureStatus = z.infer<typeof apertureStatusSchema>;
 
-type SetupStatus = "skipped" | "checked" | "current" | "installed" | "updated" | "retry";
+type SetupStatus =
+  | "skipped"
+  | "checked"
+  | "current"
+  | "installed"
+  | "updated"
+  | "retry"
+  | "blocked";
 export interface T3ProviderInstances {
   read(): Promise<Readonly<Record<string, unknown>>>;
   apply(
@@ -66,7 +73,7 @@ export function bindT3ProviderInstances(seam: T3ProviderInstances, mcpServers?: 
   };
 }
 
-export type GatewayModel = {
+type GatewayModel = {
   id: string;
   requiresClientAuth?: boolean;
   locked?: boolean | "malformed";
@@ -114,7 +121,7 @@ async function readTextBounded(
   }
 }
 
-export type GatewayReading = { ok: true; models: GatewayModel[] } | { ok: false; problem: string };
+type GatewayReading = { ok: true; models: GatewayModel[] } | { ok: false; problem: string };
 
 async function readGatewayModels(
   gateway: string,
@@ -188,6 +195,7 @@ function laneModels(models: readonly GatewayModel[], family: ApertureFamily): st
   ].toSorted();
 }
 
+const antigravityInstanceId = "antigravity";
 const ownedId = /^aperture-(messages|responses)-[0-9a-f]{10}$/;
 async function clearManagedInstances(seam: T3ProviderInstances) {
   const existing = await seam.read();
@@ -565,7 +573,7 @@ function initialApertureModel(gateway: string, models: readonly GatewayModel[]) 
   })[0];
 }
 
-export async function refreshApertureOnStart(
+async function refreshAperture(
   log: (line: string) => void,
   release?: string,
   report?: (counters: {
@@ -628,27 +636,24 @@ export async function refreshApertureOnStart(
     if (Array.isArray(step)) {
       if (!release || !seam.maintain) return;
       await Promise.all(
-        step.map(async ({ instanceId, family }) => {
-          for (let retry = 0; retry < 5; retry++) {
-            if (t3 !== seam || savedGateway().gateway !== gateway) return;
-            const start = performance.now();
-            const observe = (setupStatus: SetupStatus | "started" | "failed") =>
-              report?.({
-                harness: family === "messages" ? "claude" : "codex",
-                setupStatus,
-                count: retry + 1,
-                durationMs: Math.round(performance.now() - start),
-              });
-            observe("started");
-            const result = await seam.maintain!({ instanceId, release }).catch(() => ({
-              status: "retry" as const,
-            }));
-            observe(result.status === "retry" && retry === 4 ? "failed" : result.status);
-            log(`aperture: ${instanceId} maintenance ${result.status}`);
-            if (result.status !== "retry" || retry === 4) return;
-            await delay(5000 * 2 ** retry, undefined, { ref: false });
-          }
-        }),
+        step.map(({ instanceId, family }) =>
+          maintainInstance({
+            seam,
+            instanceId,
+            release,
+            log,
+            stillValid: () => t3 === seam && savedGateway().gateway === gateway,
+            report:
+              report &&
+              ((setupStatus, count, durationMs) =>
+                report({
+                  harness: family === "messages" ? "claude" : "codex",
+                  setupStatus,
+                  count,
+                  durationMs,
+                })),
+          }),
+        ),
       );
       return;
     }
@@ -657,4 +662,75 @@ export async function refreshApertureOnStart(
     }
   }
   log("aperture: T3 settings never became ready; lanes left as they were");
+}
+
+async function maintainInstance(input: {
+  seam: T3ProviderInstances;
+  instanceId: string;
+  release: string;
+  log: (line: string) => void;
+  stillValid: () => boolean;
+  report?: (
+    setupStatus: SetupStatus | "started" | "failed",
+    count: number,
+    durationMs: number,
+  ) => void;
+}) {
+  const { seam, instanceId, release, log, stillValid, report } = input;
+  for (let retry = 0; retry < 5; retry++) {
+    if (!stillValid()) return;
+    const start = performance.now();
+    const observe = (setupStatus: SetupStatus | "started" | "failed") =>
+      report?.(setupStatus, retry + 1, Math.round(performance.now() - start));
+    observe("started");
+    const result: { status: SetupStatus; detail?: string } = await seam.maintain!({
+      instanceId,
+      release,
+    }).catch(() => ({ status: "retry" as const }));
+    observe(result.status === "retry" && retry === 4 ? "failed" : result.status);
+    if (result.status === "blocked") {
+      log(`aperture: ${instanceId} blocked: ${result.detail ?? "policy"}`);
+      return;
+    }
+    log(`aperture: ${instanceId} maintenance ${result.status}`);
+    if (result.status !== "retry" || retry === 4) return;
+    await delay(5000 * 2 ** retry, undefined, { ref: false });
+  }
+}
+
+async function maintainAntigravity(
+  seam: T3ProviderInstances,
+  release: string,
+  log: (line: string) => void,
+) {
+  try {
+    const instance = (await seam.read())[antigravityInstanceId];
+    const held = instance && typeof instance === "object" ? instance : {};
+    if ("enabled" in held && held.enabled === false) return;
+    if ("driver" in held && held.driver !== antigravityInstanceId) return;
+    await maintainInstance({
+      seam,
+      instanceId: antigravityInstanceId,
+      release,
+      log,
+      stillValid: () => t3 === seam,
+    });
+  } catch (error) {
+    log(
+      `aperture: ${antigravityInstanceId} maintenance failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+export async function refreshApertureOnStart(
+  log: (line: string) => void,
+  release?: string,
+  report?: Parameters<typeof refreshAperture>[2],
+) {
+  const seam = t3;
+  if (!seam) return;
+  await Promise.all([
+    release && seam.maintain ? maintainAntigravity(seam, release, log) : undefined,
+    refreshAperture(log, release, report),
+  ]);
 }

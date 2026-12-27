@@ -23,6 +23,7 @@ import {
   type T3McpServers,
   type T3ProviderInstances,
 } from "./aperture-gateway.ts";
+import { bindT3Sharing, type T3Sharing } from "./share-service.ts";
 import { makePeAppLayer, resolveWebRoot, RevitBridgeSocket } from "./app.ts";
 import { ActivityHistory } from "./activity.ts";
 import { createBrowserRelay } from "./browser-relay.ts";
@@ -146,6 +147,7 @@ export interface T3PluginHost {
   requestShutdown: () => void;
   providerInstances: T3ProviderInstances;
   readonly mcpServers?: T3McpServers;
+  readonly sharing?: T3Sharing;
 }
 
 const requiredHostMethods = [
@@ -621,6 +623,7 @@ export default async function registerPePlugin(
   });
 
   const unbindAperture = bindT3ProviderInstances(host.providerInstances, host.mcpServers);
+  const unbindSharing = bindT3Sharing(host.sharing);
   host.onListening(({ port }) => {
     boundPort = port;
     activePort = () => port;
@@ -683,6 +686,7 @@ export default async function registerPePlugin(
 
   host.onShutdown(async () => {
     unbindAperture();
+    unbindSharing();
     await browserRelay.closeAll().catch(() => undefined);
     await shutdownPlugin({ awaitClaim: true });
   });

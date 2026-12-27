@@ -85,7 +85,17 @@ const receiptUsageEventSchema = z.enum([
 const receiptCountersSchema = z.strictObject({
   harness: z.enum(["claude", "codex"]).optional(),
   setupStatus: z
-    .enum(["started", "skipped", "checked", "current", "installed", "updated", "retry", "failed"])
+    .enum([
+      "started",
+      "skipped",
+      "checked",
+      "current",
+      "installed",
+      "updated",
+      "retry",
+      "blocked",
+      "failed",
+    ])
     .optional(),
   count: count.optional(),
   durationMs: milliseconds.optional(),

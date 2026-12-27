@@ -28,6 +28,11 @@
       "import": "./src/aperture.ts",
       "default": "./src/aperture.ts"
     },
+    "./share": {
+      "types": "./src/share.ts",
+      "import": "./src/share.ts",
+      "default": "./src/share.ts"
+    },
     "./outward-sends": "./src/outward-sends.ts",
     "./operation-types": {
       "types": "./src/operation-types.ts",

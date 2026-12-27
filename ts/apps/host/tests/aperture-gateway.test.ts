@@ -183,4 +183,70 @@ describe("aperture gateway hiddenModels and MCP manager", () => {
       unbind();
     }
   });
+
+  const maintainSeam = (
+    instances: Record<string, unknown>,
+    maintain: NonNullable<T3ProviderInstances["maintain"]>,
+  ): T3ProviderInstances => ({
+    read: async () => instances,
+    apply: async () => instances,
+    maintain,
+  });
+
+  test("antigravity is maintained on start even when Aperture is off", async () => {
+    const calls: string[] = [];
+    const seam = maintainSeam({}, async ({ instanceId, release }) => {
+      calls.push(`${instanceId}@${release}`);
+      return { status: "current" };
+    });
+    const unbind = bindT3ProviderInstances(seam);
+    try {
+      await refreshApertureOnStart(() => {}, "1.2.3");
+      expect(calls).toEqual(["antigravity@1.2.3"]);
+    } finally {
+      unbind();
+    }
+  });
+
+  test("antigravity maintenance is skipped when disabled or when no release is known", async () => {
+    const calls: string[] = [];
+    const maintain = async ({ instanceId }: { instanceId: string }) => {
+      calls.push(instanceId);
+      return { status: "current" as const };
+    };
+    const disabled = bindT3ProviderInstances(
+      maintainSeam({ antigravity: { driver: "antigravity", enabled: false } }, maintain),
+    );
+    try {
+      await refreshApertureOnStart(() => {}, "1.2.3");
+    } finally {
+      disabled();
+    }
+    const unreleased = bindT3ProviderInstances(maintainSeam({}, maintain));
+    try {
+      await refreshApertureOnStart(() => {});
+    } finally {
+      unreleased();
+    }
+    expect(calls).toEqual([]);
+  });
+
+  test("a blocked maintenance result stops at once and is logged once", async () => {
+    let calls = 0;
+    const lines: string[] = [];
+    const seam = maintainSeam({}, async () => {
+      calls++;
+      return { status: "blocked", detail: "policy forbids PowerShell" };
+    });
+    const unbind = bindT3ProviderInstances(seam);
+    try {
+      await refreshApertureOnStart((line) => lines.push(line), "1.2.3");
+      expect(calls).toBe(1);
+      expect(lines.filter((line) => line.includes("blocked"))).toEqual([
+        "aperture: antigravity blocked: policy forbids PowerShell",
+      ]);
+    } finally {
+      unbind();
+    }
+  });
 });

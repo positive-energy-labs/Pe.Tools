@@ -6,6 +6,14 @@ import { actionAdmissionSchema, actionControls } from "./semantic-actions.ts";
 import { z } from "zod";
 import type { RevitMatrixLoadedFamilies } from "../../generated/host-ops.generated.ts";
 import { apertureSaveSchema, apertureStatusSchema } from "../aperture.ts";
+import {
+  shareCodeRequestSchema,
+  shareCodeSchema,
+  shareRevokeRequestSchema,
+  shareRevokeSchema,
+  shareStatusSchema,
+  shareToggleSchema,
+} from "../share.ts";
 import { homesPatchSchema, homesStatusSchema } from "../homes-config.ts";
 import { hostDescriptorSchema } from "../host-descriptor.ts";
 import { nativeResponseDefinitionSchema } from "../native-schemas.ts";
@@ -217,6 +225,22 @@ export const httpRoutes = {
     "/pe/aperture",
     apertureSaveSchema,
     apertureStatusSchema,
+    metadataWrite,
+  ),
+  "share.get": pe("GET", "/pe/share", none, shareStatusSchema, metadataRead),
+  "share.put": pe("PUT", "/pe/share", shareToggleSchema, shareStatusSchema, metadataWrite),
+  "share.create-code": pe(
+    "POST",
+    "/pe/share/code",
+    shareCodeRequestSchema,
+    shareCodeSchema,
+    metadataWrite,
+  ),
+  "share.revoke": pe(
+    "POST",
+    "/pe/share/revoke",
+    shareRevokeRequestSchema,
+    shareRevokeSchema,
     metadataWrite,
   ),
   "families.readings": gateway(

@@ -350,7 +350,12 @@ export const coreRequestIdentityMiddleware = (
             : required;
         }
 
-        if (!directLoopback && pathname.startsWith("/admin/")) {
+        if (
+          !directLoopback &&
+          (pathname.startsWith("/admin/") ||
+            pathname === "/pe/share" ||
+            pathname.startsWith("/pe/share/"))
+        ) {
           return identityRefusal(
             "identity.local-only",
             "This control is available only on the local loopback authority.",
