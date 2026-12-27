@@ -35,7 +35,8 @@ async function main() {
     const targetElementId = (ctx.result as any)?.activeView?.handle?.elementId as number | undefined;
     if (ctx.kind !== "committed" || !targetElementId) throw new Error(`Bad context summary: ${JSON.stringify(ctx)}`);
     const detailBody = { edits: [{ elementId: targetElementId, parameterName: "Title on Sheet", value: "Stage3 Live Shared Proof" }], dryRun: true, expectedDocumentKey: doc.key.id };
-    const detail = await call("revit.detail.parameter-values", beforeFence, detailBody);
+    const detailMeta = { via: "stage3-shared-proof" };
+    const detail = await call("revit.detail.parameter-values", beforeFence, detailBody, detailMeta);
     const current = (detail.result as any)?.results?.[0]?.current;
     if (detail.kind !== "committed" || !current) throw new Error(`Bad detail: ${JSON.stringify(detail)}`);
     const applyInput = {
@@ -52,10 +53,10 @@ async function main() {
     if (cell0 !== "committed" || cell1 !== "refused") throw new Error(`cell-proof mismatch: ${cell0}/${cell1}`);
     const docAfter = (await client.listDocs()).documents.find((d) => d.key.id === doc.key.id);
     if (!docAfter || docAfter.fence.revisionSequence <= beforeRev) throw new Error(`Revision did not advance: ${beforeRev}`);
-    const readback = await call("revit.detail.parameter-values", docAfter.fence, detailBody);
+    const readback = await call("revit.detail.parameter-values", docAfter.fence, detailBody, detailMeta);
     const observed = (readback.result as any)?.results?.[0]?.current?.rawValue ?? (readback.result as any)?.results?.[0]?.current?.displayValue;
     if (readback.kind !== "committed" || observed !== "Stage3 Live Shared Proof") throw new Error(`Readback mismatch: ${observed}`);
-    const stale = await call("revit.detail.parameter-values", beforeFence, detailBody);
+    const stale = await call("revit.detail.parameter-values", beforeFence, detailBody, detailMeta);
     if (stale.kind !== "refused_pre_effect" || stale.error?.code !== "DOC_FENCE_MISMATCH") throw new Error(`Bad stale refusal: ${JSON.stringify(stale)}`);
     const savedPath = path.join(process.env.PE_PROOF_TMP_DIR!, "stage3-saved.rvt");
     const saved = await client.saveDocument({ documentKeyId: docAfter.key.id, mode: "save-as", targetPath: savedPath, overwrite: true, expectedFence: docAfter.fence });
