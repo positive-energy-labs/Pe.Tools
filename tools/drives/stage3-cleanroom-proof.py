@@ -194,44 +194,12 @@ async function main() {
     if (ctxInterpreted.kind !== "committed" || !ctxInterpreted.result) {
       throw new Error(`revit.context.summary failed: ${JSON.stringify(ctxRes)}`);
     }
-
-    const infoRes = await client.invokeOp({
-      requestId: randomUUID(),
-      opName: "revit.catalog.project-index",
-      expectedFence: beforeFence,
-      input: {},
-      metadata: { via: "stage3-shared-proof" },
-    });
-    const infoInterpreted = interpretOpOutcome(infoRes);
-    if (infoInterpreted.kind !== "committed" || !infoInterpreted.result) {
-      throw new Error(`revit.catalog.project-index failed: ${JSON.stringify(infoRes)}`);
-    }
-    const indexPayload = infoInterpreted.result as Record<string, any>;
-    let targetElementId: number | undefined = indexPayload.levels?.[0]?.handle?.elementId;
-    let targetParamName = "Name";
-    let targetNewValue = "Stage3 Live Level";
-
+    const ctxPayload = ctxInterpreted.result as Record<string, any>;
+    const targetElementId: number | undefined = ctxPayload.activeView?.handle?.elementId;
+    const targetParamName = "Title on Sheet";
+    const targetNewValue = "Stage3 Live Shared Proof";
     if (!targetElementId) {
-      const scriptRes = await client.invokeOp({
-        requestId: randomUUID(),
-        opName: "revit.script.execute",
-        expectedFence: beforeFence,
-        input: {
-          scriptContent:
-            "using System;\nusing Autodesk.Revit.DB;\nusing Pe.Revit.Scripting.Context;\npublic sealed class Script : PeScriptContainer { public override void Execute() { Result(new { projectInfoId = Doc.ProjectInformation.Id.Value() }); } }\n",
-        },
-        metadata: { via: "stage3-shared-proof" },
-      });
-      const scriptInterpreted = interpretOpOutcome(scriptRes);
-      if (scriptInterpreted.kind === "committed" && scriptInterpreted.result) {
-        const sr = scriptInterpreted.result as Record<string, any>;
-        targetElementId = sr.data?.projectInfoId;
-        targetParamName = "Client Name";
-        targetNewValue = "Stage3 Live Shared Proof";
-      }
-    }
-    if (!targetElementId) {
-      throw new Error(`Could not locate editable target element from index=${JSON.stringify(indexPayload)}`);
+      throw new Error(`Missing activeView.handle.elementId in context summary: ${JSON.stringify(ctxPayload)}`);
     }
 
     const detailBody = {
