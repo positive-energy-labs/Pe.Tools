@@ -32,7 +32,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { reveal } from "@pe/host-contracts/credential-read";
-import { stateTree, parseProcessStartUtcToTicks } from "@pe/host-contracts/node/service-identity";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
+import { parseProcessStartUtcToTicks } from "@pe/revit-client/pe-service";
 import { workAuthor } from "@pe/host-core";
 import { PeaCliCommands, peDo, processToolHost, ScriptingTools } from "@pe/mcps";
 import { Deferred, Effect } from "effect";
@@ -55,8 +56,8 @@ import {
   jsonReply,
   openMcpSession,
   type TestWireReply,
+  type TestWireRequest,
 } from "./action-host.ts";
-import type { TestWireRequest } from "./test-revit-wire.ts";
 function defaultScriptExchange(
   dispatched: Array<{ key: string; requestId: string; body: unknown }>,
 ) {

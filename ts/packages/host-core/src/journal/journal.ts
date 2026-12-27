@@ -968,15 +968,16 @@ export const makeJournal = () =>
       if (!row || !step || (step.state !== "running" && step.state !== "unknown")) return false;
       const trusted = sha !== null;
       const unproven = { state: "unknown" as const, error: blocked.unproven, status: 503 };
-      const evidenceFields = (
-        o: Extract<AttemptOutcome, { kind: "succeeded" | "failed" | "cancelled" }>,
-      ): Partial<Step> => ({
-        ...(o.transport !== undefined ? { transport: o.transport } : {}),
-        ...(o.touched !== undefined ? { touched: o.touched } : {}),
-        ...(o.nativeEvidence !== undefined ? { nativeEvidence: o.nativeEvidence } : {}),
-        ...(o.opReceipt !== undefined ? { opReceipt: o.opReceipt } : {}),
-        ...(o.bridgeReply !== undefined ? { bridgeReply: o.bridgeReply } : {}),
-      });
+      const evidenceFields = (o: AttemptOutcome): Partial<Step> => {
+        const ev = o as NativeStepEvidence;
+        return {
+          ...(ev.transport !== undefined ? { transport: ev.transport } : {}),
+          ...(ev.touched !== undefined ? { touched: ev.touched } : {}),
+          ...(ev.nativeEvidence !== undefined ? { nativeEvidence: ev.nativeEvidence } : {}),
+          ...(ev.opReceipt !== undefined ? { opReceipt: ev.opReceipt } : {}),
+          ...(ev.bridgeReply !== undefined ? { bridgeReply: ev.bridgeReply } : {}),
+        };
+      };
       const next: Partial<Step> =
         outcome.kind === "succeeded"
           ? trusted
@@ -1017,8 +1018,35 @@ export const makeJournal = () =>
                       notDispatched: true,
                     }
                   : { state: "failed", error: outcome.message, status: 409, notDispatched: true }
-                : { ...unproven, error: outcome.message };
-      if (via === "recovery" && next.state === "unknown") return false;
+                : { ...unproven, error: outcome.message, ...evidenceFields(outcome) };
+      if (via === "recovery" && next.state === "unknown") {
+        if (!trusted) return false;
+        const ev = evidenceFields(outcome);
+        const existing = tx
+          .select({ evidenceSha: opAttempt.evidenceSha })
+          .from(opAttempt)
+          .where(and(eq(opAttempt.commandId, id), eq(opAttempt.id, stepId)))
+          .get();
+        if (
+          step.state === "unknown" &&
+          existing?.evidenceSha === sha &&
+          step.error === next.error &&
+          sameJson(
+            {
+              touched: step.touched,
+              nativeEvidence: step.nativeEvidence,
+              opReceipt: step.opReceipt,
+            },
+            {
+              touched: ev.touched,
+              nativeEvidence: ev.nativeEvidence,
+              opReceipt: ev.opReceipt,
+            },
+          )
+        ) {
+          return false;
+        }
+      }
       delete step.error;
       delete step.status;
       Object.assign(step, next);

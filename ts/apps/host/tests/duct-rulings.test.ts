@@ -12,8 +12,12 @@ import {
 import { elementSubject } from "../../../products/ducts/domain/src/work-subject.ts";
 import { snapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
 import { bindWork, documentKeySchema, type DecisionsReading } from "@pe/host-contracts/agent";
-import { SSE_EVENT_TYPES } from "@pe/host-contracts/pe-revit-contract";
-import { makeLegacyRevitTransport, makeSseEvent, makeTrackedDoc } from "./test-revit-wire.ts";
+import { ERROR_CODES, SSE_EVENT_TYPES, type JsonValue } from "@pe/host-contracts/pe-revit-contract";
+import {
+  makeOpEnvelope,
+  makeSseEvent,
+  makeTrackedDoc,
+} from "../../../packages/host-core/tests/in-memory-layer.ts";
 import {
   ContentStore,
   ReadDoor,
@@ -65,7 +69,7 @@ const revit = (binding: object, model: () => object = () => network) => ({
   ],
   transport: Layer.succeed(
     RevitTransport,
-    makeLegacyRevitTransport({
+    RevitTransport.of({
       roster: Stream.make({ sessions: [session("clinic")], complete: true }).pipe(
         Stream.concat(Stream.never),
       ),
@@ -95,10 +99,9 @@ const revit = (binding: object, model: () => object = () => network) => ({
             isActive: true,
           }),
         ]),
-      exchange: (_, request) =>
+      invokeOp: (_, request) =>
         Effect.sync(() => {
-          const envelope = JSON.parse(request.body!);
-          const op = envelope.key;
+          const op = request.opName;
           const answers: Record<string, unknown> = {
             "ducts.snapshot.roster": model(),
             "ducts.snapshot.walk": model(),
@@ -107,17 +110,29 @@ const revit = (binding: object, model: () => object = () => network) => ({
             "revit.context.document-changes": { unchanged: false, verdict: "Unknown" },
           };
           if (!(op in answers)) throw Error(`Unexpected native operation ${op}`);
-          return {
-            status: 200,
-            body: new TextEncoder().encode(
-              JSON.stringify({
-                requestId: envelope.requestId,
-                key: op,
-                verdict: "ok",
-                result: answers[op],
-              }),
-            ),
-          };
+          return makeOpEnvelope({
+            requestId: request.requestId,
+            opName: op,
+            verdict: "committed",
+            effectKnowledge: "confirmed",
+            result: answers[op] as JsonValue,
+          });
+        }),
+      getOp: (_, requestId) =>
+        Effect.succeed(
+          makeOpEnvelope({
+            requestId,
+            opName: "op.unknown",
+            verdict: "rejected",
+            error: { code: ERROR_CODES.OP_NOT_FOUND, message: "Unknown", retryable: false },
+          }),
+        ),
+      cancelOp: (_, requestId) =>
+        Effect.succeed({
+          requestId,
+          productId: "Pe.Tools",
+          cancelRequested: false,
+          alreadySettled: false,
         }),
     }),
   ),

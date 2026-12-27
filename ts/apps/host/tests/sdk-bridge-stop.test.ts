@@ -59,28 +59,29 @@ function makeOperatorBridge(handlers: {
     [],
     { pipeName: `pipe-${sessionId}`, lane: config.lane, sourceRoot: config.sourceRoot },
   );
-  const operator = {
-    listSessions: async () => [obs],
-    listDocs: async () => [],
-    watchEvents: async (
-      _pipe: string,
-      _afterCursor: number,
-      _onEvent: unknown,
-      signal?: AbortSignal,
-    ) => {
+  const pipeClient = {
+    listDocs: async () => ({ documents: [] }),
+    ping: async () => ({
+      ok: true,
+      agentId: "agent-1",
+      productId: "Pe.Tools",
+      apiThreadLatencyMs: 1,
+      timestampUtc: new Date().toISOString(),
+    }),
+    watchEvents: async function* (opts?: { signal?: AbortSignal }) {
       await new Promise<void>((resolve) => {
-        signal?.addEventListener("abort", () => resolve(), { once: true });
+        opts?.signal?.addEventListener("abort", () => resolve(), { once: true });
       });
     },
-    invokeOp: (_pipe: string, req: OpRequestEnvelope) => handlers.invokeOp(req),
-    getOp: async (_pipe: string, requestId: string) =>
+    invokeOp: (req: OpRequestEnvelope) => handlers.invokeOp(req),
+    getOp: async (requestId: string) =>
       makeOpEnvelope({
         requestId,
         opName: "op.unknown",
         verdict: "rejected",
         error: { code: ERROR_CODES.OP_NOT_FOUND, message: "Unknown", retryable: false },
       }),
-    cancelOp: (_pipe: string, requestId: string) =>
+    cancelOp: (requestId: string) =>
       handlers.cancelOp
         ? handlers.cancelOp(requestId)
         : Promise.resolve({
@@ -89,6 +90,10 @@ function makeOperatorBridge(handlers: {
             cancelRequested: false,
             alreadySettled: false,
           }),
+  };
+  const operator = {
+    listSessions: async () => [obs],
+    forPipe: () => pipeClient,
   } as unknown as RevitOperatorService;
   return { sessionId, operator };
 }

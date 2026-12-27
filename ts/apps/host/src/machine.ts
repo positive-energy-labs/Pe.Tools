@@ -1,11 +1,6 @@
 import * as Agent from "@pe/host-contracts/agent";
 import { DOCUMENT_IDENTITY_AUTHORITY, productIdentity } from "@pe/host-contracts/contracts";
-import {
-  discoverService,
-  formatProcessStartUtc,
-  readServiceFile,
-  wrapServiceToken,
-} from "@pe/host-contracts/node/service-identity";
+import { wrapServiceToken } from "@pe/host-contracts/node/service-identity";
 import { filesystemPath, windowsPath } from "@pe/host-contracts/node/windows-path";
 import type {
   DocumentHoldings,
@@ -14,6 +9,11 @@ import type {
 import type { StateDirectory } from "@pe/host-contracts/storage-types";
 import type { RevitFleet } from "@pe/host-core";
 import { execHostFile } from "@pe/host-internal/host-child";
+import {
+  discoverService,
+  formatProcessStartUtc,
+  readServiceFile,
+} from "@pe/revit-client/pe-service";
 import { Cause, Clock, Context, Deferred, Effect, Layer, Queue, Schedule, Schema } from "effect";
 import { readdir } from "node:fs/promises";
 import { z } from "zod";
@@ -21,6 +21,7 @@ import type { DesktopHostConfigValue } from "./desktop-config.ts";
 import type { HostLifecycle } from "./host-lifecycle.ts";
 import {
   findPeProduct,
+  PE_TOOLS_PRODUCT_ID,
   sessionOwnedByConfig,
   type RevitOperatorService,
 } from "./local/revit-transport.ts";
@@ -106,7 +107,7 @@ const installedYearsSchema = z.strictObject({
 const legError = (error: unknown) =>
   error instanceof Error && "_tag" in error ? `Error: ${error.message}` : String(error);
 
-const attempt = <A>(evaluate: () => PromiseLike<A>) =>
+const attempt = <A>(evaluate: (signal: AbortSignal) => PromiseLike<A>) =>
   Effect.tryPromise({ try: evaluate, catch: (error) => error });
 const parsed = <A>(parse: () => A) => Effect.try({ try: parse, catch: (error) => error });
 
@@ -682,7 +683,7 @@ export function machineSources(
     }),
     peers: () => attempt(() => readMachinePeers(config.rootPath, config.serviceName)),
     sessions: Effect.fn("machine.sessions")(function* () {
-      const observed = yield* attempt(() => operator.listSessions());
+      const observed = yield* attempt((signal) => operator.listSessions(undefined, signal));
       return yield* Effect.forEach(observed, (obs): Effect.Effect<SessionObservation> => {
         const custody = Agent.mapSdkCustody(obs.custody);
         const owned = sessionOwnedByConfig(obs, config);
@@ -693,7 +694,7 @@ export function machineSources(
         if (custody !== "controlled" || !obs.process || !sessionMayBeLive(obs)) {
           return Effect.succeed({ ...obs, custody, execution, dialogs: null });
         }
-        return attempt(() => operator.seatDialogs(obs.process!.pid)).pipe(
+        return attempt((signal) => operator.seatDialogs(obs.process!.pid, signal)).pipe(
           Effect.map((result) => {
             const modal = result.dialogs.filter((d) => d.isModal);
             return { ...obs, custody, execution, dialogs: modal.length ? modal : null };
@@ -705,22 +706,33 @@ export function machineSources(
     documents: Effect.fn("machine.documents")(function* (row: SessionObservation) {
       const pipeName = findPeProduct(row)?.pipeName;
       if (!pipeName) return yield* unreadable("Session has no ready product pipe.");
-      return yield* attempt(() => operator.listDocs(pipeName));
+      const result = yield* attempt((signal) =>
+        operator.forPipe(pipeName, PE_TOOLS_PRODUCT_ID).listDocs(signal),
+      );
+      return result.documents;
     }),
     holdings: Effect.fn("machine.holdings")(function* (row: SessionObservation) {
       const pipeName = findPeProduct(row)?.pipeName;
       if (!pipeName) return yield* unreadable("Session has no ready product pipe.");
-      const docs = yield* attempt(() => operator.listDocs(pipeName));
+      const pipe = operator.forPipe(pipeName, PE_TOOLS_PRODUCT_ID);
+      const { documents: docs } = yield* attempt((signal) => pipe.listDocs(signal));
       return yield* Effect.forEach(docs, (doc) =>
-        attempt(() => operator.getDocumentHoldings(pipeName, { documentKeyId: doc.key.id })),
+        attempt((signal) => pipe.getDocumentHoldings({ documentKeyId: doc.key.id }, { signal })),
       );
     }),
     attachments: () => fleetAttachments(fleet),
     years: Effect.fn("machine.years")(function* () {
       if (config.revitState.kind === "isolated") return [];
-      const observed = yield* attempt(() => operator.listSessions());
-      const years = [...new Set(observed.map((s) => s.revitMajorYear).filter(Number.isInteger))];
-      return years.sort((a, b) => a - b);
+      const installs = yield* attempt((signal) =>
+        operator.listRevitInstalls(undefined, signal),
+      ).pipe(Effect.catch(() => Effect.succeed(null)));
+      const installYears = (installs ?? [])
+        .map((install) => install.majorYear)
+        .filter(Number.isInteger);
+      if (installYears.length > 0) return [...new Set(installYears)].sort((a, b) => a - b);
+      const observed = yield* attempt((signal) => operator.listSessions(undefined, signal));
+      const sessionYears = observed.map((s) => s.revitMajorYear).filter(Number.isInteger);
+      return [...new Set(sessionYears)].sort((a, b) => a - b);
     }),
     update,
   };

@@ -17,8 +17,8 @@ try {
     $made = Invoke-Tool "$env:WINDIR\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$PSScriptRoot\SampleReport.ps1", '-Path', $Report)
     Need ($made.exitCode -eq 0) "The sample report was not written: $($made.stderr)"
   }
-  $reader = (Read-Json "$InstalledRoot\product.payloads.json").payloads | Where-Object { $_.type -eq 'VersionedApp' -and $_.name -eq 'rhvac' }
-  $executable = "$InstalledRoot\bin\rhvac\$($reader.entry)"
+  $reader = (Read-Json "$InstalledRoot\product.install.json").payloads | Where-Object { $_.type -eq 'VersionedApp' -and $_.name -eq 'rhvac' }
+  $executable = "$InstalledRoot\apps\rhvac\$($reader.entry)"
   Need ($reader -and (Test-Path -LiteralPath $executable -PathType Leaf)) "The install ships no load report reader at $executable"
   [IO.File]::WriteAllText("$work\request.json", (@{ filePath = $Report } | ConvertTo-Json))
   $run = Invoke-Tool $executable @('--lane', 'installed', '--root', $InstalledRoot, 'inspect', '--input', "$work\request.json", '--output', "$work\read.json")

@@ -111,21 +111,7 @@ public sealed class Scorecard
     public required List<RhvacEvalIssue> Violations { get; init; }
     public required List<RhvacEvalIssue> Warnings { get; init; }
 
-#if NET8_0_OR_GREATER
-    private static readonly System.Text.Json.JsonSerializerOptions WriteOptions = new() {
-        PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
-        WriteIndented = true,
-    };
-
-    public string ToJson() => System.Text.Json.JsonSerializer.Serialize(this, WriteOptions);
-#else
-    private static readonly JsonSerializerSettings WriteSettings = new() {
-        ContractResolver = new CamelCasePropertyNamesContractResolver(),
-        Formatting = Formatting.Indented,
-    };
-
-    public string ToJson() => JsonConvert.SerializeObject(this, WriteSettings);
-#endif
+    public string ToJson() => Pe.Revit.Json.CollectibleJson.Serialize(this, Pe.Revit.Json.CollectibleJson.CamelCaseIndented);
 
     public string ToText()
     {
@@ -500,25 +486,9 @@ public static class RhvacEval
         return null;
     }
 
-#if NET8_0_OR_GREATER
-    private static readonly System.Text.Json.JsonSerializerOptions ReadOptions = new() {
-        PropertyNameCaseInsensitive = true,
-    };
-
-    private static T Deserialize<T>(string path)
-    {
-        var json = File.ReadAllText(path);
-        return System.Text.Json.JsonSerializer.Deserialize<T>(json, ReadOptions)
+    private static T Deserialize<T>(string path) =>
+        Pe.Revit.Json.CollectibleJson.Deserialize<T>(File.ReadAllText(path))
             ?? throw new InvalidDataException($"{path}: deserialized to null.");
-    }
-#else
-    private static T Deserialize<T>(string path)
-    {
-        var json = File.ReadAllText(path);
-        return JsonConvert.DeserializeObject<T>(json)
-            ?? throw new InvalidDataException($"{path}: deserialized to null.");
-    }
-#endif
 
     private sealed record ToleranceFile(Dictionary<string, ToleranceProfile> Profiles);
 }

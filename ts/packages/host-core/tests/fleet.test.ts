@@ -69,6 +69,7 @@ import {
   classifyOpEnvelope,
   decodeLineagePayload,
   PE_TOOLS_PRODUCT_ID,
+  trackedDocumentToFleet,
 } from "../src/fleet/wire.ts";
 
 const DOC_KEY_1 = documentKeySchema.parse("cloud:model-11111111-1111-1111-1111-111111111111");
@@ -3225,19 +3226,131 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
           openSequence: 4,
           revisionSequence: 3,
         });
-        const fromSdk = decodeLineagePayload({
-          kind: "save-as",
-          document: sdkDoc,
-          removedOpenIds: ["4"],
-          reason: "saved as new file",
-        });
+        expect(
+          decodeLineagePayload({
+            kind: "opened",
+            document: sdkDoc,
+            reason: "initial open",
+          }),
+        ).toBeNull();
+
+        const fromSdk = decodeLineagePayload(
+          {
+            kind: "saved_as",
+            document: sdkDoc,
+            previousDocumentKeyId: DOC_KEY_1,
+            previousFence: {
+              documentKeyId: DOC_KEY_1,
+              openIncarnationId: "inc-2",
+              openSequence: 4,
+              revisionSequence: 2,
+            },
+            removedOpenIds: ["4"],
+            reason: "saved as new file",
+          },
+          { seq: 1, cursor: 10 },
+        );
         expect(fromSdk).toMatchObject({
           kind: "save-as",
+          seq: 1,
+          fromKey: DOC_KEY_1,
           toKey: DOC_KEY_2,
+          fromFence: { incarnationId: "inc-2", openId: "4", keyEpoch: 2 },
           toFence: { incarnationId: "inc-2", openId: "4", keyEpoch: 3 },
         });
 
+        const secondTransition = decodeLineagePayload(
+          {
+            kind: "key_changed",
+            document: makeTrackedDoc({
+              key: DOC_KEY_1,
+              openIncarnationId: "inc-2",
+              openSequence: 4,
+              revisionSequence: 4,
+            }),
+            previousDocumentKeyId: DOC_KEY_2,
+            previousFence: sdkDoc.fence,
+          },
+          { seq: 2, cursor: 11 },
+        );
+        expect(secondTransition).toMatchObject({
+          kind: "save-as",
+          seq: 2,
+          fromKey: DOC_KEY_2,
+          toKey: DOC_KEY_1,
+        });
+        expect(secondTransition?.lineageId).not.toBe(fromSdk?.lineageId);
+
         expect(decodeLineagePayload({ lineageId: "", seq: 4 })).toBeNull();
+      }),
+  );
+
+  effectTest(
+    "Astra #2: trackedDocumentToFleet derives canonical central source for non-detached workshared local models",
+    () =>
+      Effect.sync(() => {
+        const centralPath = "C:\\Central\\Hospital.rvt";
+        const expectedSource = `file:${sha256Hex(centralPath.toLowerCase()).slice(0, 24)}`;
+        const localDoc = makeTrackedDoc({
+          key: "file:aaaaaaaaaaaaaaaaaaaaaaaa",
+          openIncarnationId: "inc-ws",
+          openSequence: 1,
+          revisionSequence: 2,
+          path: "C:\\Local\\Hospital_user.rvt",
+          centralPath,
+          isWorkshared: true,
+          isDetached: false,
+        });
+        const fleetDoc = trackedDocumentToFleet("s1", localDoc);
+        expect(fleetDoc?.source).toBe(expectedSource);
+        expect(fleetDoc?.act.key).toBe("file:aaaaaaaaaaaaaaaaaaaaaaaa");
+
+        const detachedDoc = makeTrackedDoc({
+          key: "file:bbbbbbbbbbbbbbbbbbbbbbbb",
+          openIncarnationId: "inc-ws",
+          openSequence: 2,
+          revisionSequence: 1,
+          path: "C:\\Local\\Hospital_detached.rvt",
+          centralPath,
+          isWorkshared: true,
+          isDetached: true,
+        });
+        expect(trackedDocumentToFleet("s1", detachedDoc)?.source).toBe(
+          "file:bbbbbbbbbbbbbbbbbbbbbbbb",
+        );
+      }),
+  );
+
+  effectTest(
+    "Astra #7: classifyOpEnvelope retains evidence and marks storeEvidence:true on cancelled unknown outcomes",
+    () =>
+      Effect.sync(() => {
+        const touched = { kind: "unknown" as const, reason: "cancelled-mid-effect" as const };
+        const opReceipt = {
+          requestId: "r-cancel-mid",
+          key: "scripting.execute",
+          pid: 4242,
+          processStartUtc: "2026-12-24T09:00:00.000Z",
+          verdict: "cancelled",
+        };
+        const classified = classifyOpEnvelope(
+          makeOpEnvelope({
+            requestId: "r-cancel-mid",
+            opName: "scripting.execute",
+            verdict: "cancelled",
+            effectKnowledge: "unknown",
+            metadata: {
+              transport: "sdk",
+              opReceipt,
+              touched,
+            },
+          }),
+          { requestId: "r-cancel-mid", opName: "scripting.execute" },
+        );
+        expect(classified.storeEvidence).toBe(true);
+        expect(classified.outcome.kind).toBe("unknown");
+        expect((classified.outcome as { touched?: unknown }).touched).toEqual(touched);
+        expect((classified.outcome as { opReceipt?: unknown }).opReceipt).toEqual(opReceipt);
       }),
   );
 });

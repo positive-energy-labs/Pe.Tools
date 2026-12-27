@@ -37,6 +37,21 @@
         <ProjectReference Include="..\Pe.Shared.HostContracts\Pe.Shared.HostContracts.csproj" />
     </ItemGroup>
 
+    <Target Name="TrimDefaultAlcAssetsFromGeneration"
+            AfterTargets="ResolveReferences"
+            Condition="'$(TargetFramework)' != 'net48'">
+        <ItemGroup>
+            <_PeGenerationCollectible Include="@(ReferenceCopyLocalPaths)"
+                Condition="'%(Filename)' == 'Pe.Revit' Or '%(Filename)' == 'Pe.Space' Or ($([System.String]::Copy('%(Filename)').StartsWith('Pe.Revit.', System.StringComparison.OrdinalIgnoreCase)) And '%(Filename)' != 'Pe.Revit.ServiceClient' And '%(Filename)' != 'Pe.Revit.WebView')" />
+            <_PeGenerationSharedDependencies Include="@(ReferenceCopyLocalPaths)" Exclude="@(_PeGenerationCollectible)" />
+            <ReferenceCopyLocalPaths Remove="@(_PeGenerationSharedDependencies)" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="GetGenerationSharedDependencies"
+            DependsOnTargets="Build"
+            Returns="@(_PeGenerationSharedDependencies)" />
+
     <Target Name="GetCatalogMetadataInputs" DependsOnTargets="Build" Returns="@(_CatalogMetadataInput)">
         <ItemGroup>
             <_CatalogMetadataInput Include="$(TargetPath);@(ReferencePath->'%(FullPath)')" />

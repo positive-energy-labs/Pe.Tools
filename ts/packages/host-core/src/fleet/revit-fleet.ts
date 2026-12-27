@@ -129,6 +129,7 @@ interface SessionEntry {
     { readonly openId: string; readonly path: string | null; readonly binding?: ProjectBinding }
   >;
   lineage: DocumentLineageEvent[];
+  readonly lineageSeq: Map<string, number>;
   cursor: number;
   streamLost: boolean;
   connection: string;
@@ -335,8 +336,28 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         let polls = 0;
         let liveSince: number | null = null;
 
+        const recoverFinalClaim = Effect.fnUntraced(function* (fallbackMessage: string) {
+          const recovered = yield* Effect.result(
+            transport.getOp(attempt.sessionId, attempt.requestId),
+          );
+          if (recovered._tag !== "Success") return unknownDispatched(true, fallbackMessage);
+          const envelope = recovered.success;
+          if (isUnknownRequestEnvelope(envelope, attempt.requestId)) {
+            return unknownDispatched(true, fallbackMessage);
+          }
+          const classified = classifyOpEnvelope(envelope, {
+            requestId: attempt.requestId,
+            opName: attempt.key,
+          });
+          if (classified.awaitsSettlement) return unknownDispatched(true, fallbackMessage);
+          return yield* persistClassifiedEnvelope(envelope, classified);
+        });
+
         while (true) {
           if (entry.closed || sessions.get(attempt.sessionId) !== entry) {
+            if (!invoking) {
+              return yield* recoverFinalClaim("Revit session ended before this attempt settled.");
+            }
             return unknownDispatched(true, "Revit session ended before this attempt settled.");
           }
 
@@ -675,6 +696,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           if (resync.success && resync.data.latestCursor > entry.cursor) {
             entry.cursor = resync.data.latestCursor;
           }
+          entry.connection = crypto.randomUUID();
           yield* snapshotDocuments(entry);
           return;
         }
@@ -715,15 +737,23 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           return;
         }
         if (evt.eventType === SSE_EVENT_TYPES.docLineage) {
-          const ev = decodeLineagePayload(evt.payload);
-          if (ev) entry.lineage.push(ev);
-          const sdkLineage =
+          const sdkDoc =
             evt.payload && typeof evt.payload === "object" && "document" in evt.payload
               ? TrackedDocumentSummarySchema.safeParse(
                   (evt.payload as { readonly document?: unknown }).document,
                 )
               : null;
-          if (sdkLineage?.success) upsertTrackedDoc(entry, sdkLineage.data);
+          const incId = sdkDoc?.success ? sdkDoc.data.fence.openIncarnationId : undefined;
+          const nextSeq = incId ? (entry.lineageSeq.get(incId) ?? 0) + 1 : undefined;
+          const ev = decodeLineagePayload(evt.payload, { seq: nextSeq, cursor: evt.cursor });
+          if (ev) {
+            entry.lineageSeq.set(
+              ev.incarnationId,
+              Math.max(entry.lineageSeq.get(ev.incarnationId) ?? 0, ev.seq),
+            );
+            entry.lineage.push(ev);
+          }
+          if (sdkDoc?.success) upsertTrackedDoc(entry, sdkDoc.data);
           entry.streamLost = false;
           yield* publishEvent({ type: "roster", roster: buildRoster() });
         }
@@ -768,6 +798,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           documents: new Map(),
           projectHomes: new Map(),
           lineage: [],
+          lineageSeq: new Map(),
           cursor: 0,
           streamLost: false,
           connection: crypto.randomUUID(),

@@ -1,10 +1,6 @@
 import { PE_MCP_PATH, hostProcessIdentity } from "@pe/host-contracts/contracts";
-import {
-  claimServiceHost,
-  productRoot,
-  stateTree,
-  type ServiceHostHandle,
-} from "@pe/host-contracts/node/service-identity";
+import { productRoot, stateTree } from "@pe/host-contracts/node/service-identity";
+import { claimServiceHost, type ServiceHostHandle } from "@pe/revit-client/pe-service-host";
 import {
   SSE_EVENT_TYPES,
   type SseEventEnvelope,
@@ -50,16 +46,251 @@ import {
 import type { T3McpSession, T3PluginAuthResult } from "../src/local/plugin-types.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { expect } from "vite-plus/test";
-import { settle } from "./effect-test.ts";
 import {
-  makeLegacyRevitTransport,
+  ERROR_CODES,
+  type JsonValue,
+  type OpEnvelope,
+  type OpRequestEnvelope,
+  type PeErrorCode,
+} from "@pe/host-contracts/pe-revit-contract";
+import {
+  makeOpEnvelope,
   makeSseEvent,
   makeTrackedDoc,
-  type ExchangeFn,
-  type TestWireReply,
-} from "./test-revit-wire.ts";
+} from "../../../packages/host-core/tests/in-memory-layer.ts";
+import { settle } from "./effect-test.ts";
 
-export { type ExchangeFn, type TestWireReply };
+export interface TestWireRequest {
+  readonly method: "GET" | "POST";
+  readonly path: string;
+  readonly body?: string;
+}
+
+export interface TestWireReply {
+  readonly status: number;
+  readonly body: Uint8Array;
+}
+
+export type ExchangeFn = (
+  sessionId: string,
+  request: TestWireRequest,
+) => Effect.Effect<TestWireReply> | TestWireReply;
+
+const decoder = new TextDecoder();
+
+function replyToEnvelope(reply: TestWireReply, requestId: string, opName: string): OpEnvelope {
+  let obj: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(decoder.decode(reply.body));
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw Error();
+    obj = parsed as Record<string, unknown>;
+  } catch {
+    return makeOpEnvelope({
+      requestId,
+      opName,
+      verdict: "abandoned",
+      effectKnowledge: "unknown",
+      error: {
+        code: ERROR_CODES.CORRUPT_CLAIM,
+        message: `Malformed reply (${reply.status})`,
+        retryable: false,
+      },
+    });
+  }
+  const rid = typeof obj.requestId === "string" ? obj.requestId : requestId;
+  const key = typeof obj.key === "string" ? obj.key : opName;
+  const errObj =
+    typeof obj.error === "object" && obj.error !== null
+      ? (obj.error as Record<string, unknown>)
+      : null;
+  const rawCode = obj.code ?? errObj?.code;
+  const code: PeErrorCode =
+    typeof rawCode === "string" && rawCode in ERROR_CODES
+      ? (rawCode as PeErrorCode)
+      : rawCode === "stale-fence" || rawCode === "document.stale"
+        ? ERROR_CODES.DOC_FENCE_MISMATCH
+        : rawCode === "op.unknown"
+          ? ERROR_CODES.OP_NOT_FOUND
+          : rawCode === "cancelled"
+            ? ERROR_CODES.CANCELLED
+            : ERROR_CODES.INVALID_REQUEST;
+  const detail =
+    typeof obj.detail === "string"
+      ? obj.detail
+      : typeof errObj?.message === "string"
+        ? errObj.message
+        : undefined;
+  const metadata: Record<string, JsonValue> = {};
+  for (const field of [
+    "touched",
+    "evidence",
+    "nativeEvidence",
+    "opReceipt",
+    "ranOn",
+    "transport",
+  ] as const) {
+    if (obj[field] !== undefined) metadata[field] = obj[field] as JsonValue;
+  }
+  if (obj.touched !== undefined && obj.opReceipt === undefined && obj.transport !== "bridge") {
+    metadata.transport = "sdk";
+    metadata.opReceipt = {
+      requestId: rid,
+      key,
+      pid: process.pid,
+      processStartUtc: "2026-12-24T09:00:00.000Z",
+      verdict: typeof obj.verdict === "string" ? obj.verdict : "ok",
+    };
+  }
+  const metaOpt = Object.keys(metadata).length ? { metadata } : {};
+  if (reply.status === 404 || code === ERROR_CODES.OP_NOT_FOUND) {
+    return makeOpEnvelope({
+      requestId: rid,
+      opName: key,
+      verdict: "rejected",
+      effectKnowledge: "unchanged",
+      error: { code: ERROR_CODES.OP_NOT_FOUND, message: detail ?? "Unknown", retryable: false },
+    });
+  }
+  const v = obj.verdict;
+  if (v === "ok" || v === "committed") {
+    return makeOpEnvelope({
+      requestId: rid,
+      opName: key,
+      verdict: "committed",
+      effectKnowledge: "confirmed",
+      ...(obj.result !== undefined ? { result: obj.result as JsonValue } : {}),
+      ...metaOpt,
+    });
+  }
+  if (v === "refused" || v === "rejected") {
+    return makeOpEnvelope({
+      requestId: rid,
+      opName: key,
+      verdict: "rejected",
+      effectKnowledge: "unchanged",
+      error: { code, message: detail ?? "Refused", retryable: false },
+      ...metaOpt,
+    });
+  }
+  if (v === "failed") {
+    return makeOpEnvelope({
+      requestId: rid,
+      opName: key,
+      verdict: "failed",
+      effectKnowledge:
+        obj.effectKnowledge === "unknown" || obj.effectKnowledge === "confirmed"
+          ? obj.effectKnowledge
+          : "unchanged",
+      error: { code, message: detail ?? "Failed", retryable: false },
+      ...metaOpt,
+    });
+  }
+  if (v === "cancelled") {
+    return makeOpEnvelope({
+      requestId: rid,
+      opName: key,
+      verdict: "cancelled",
+      effectKnowledge: "unchanged",
+      ...metaOpt,
+    });
+  }
+  if (v === "running" || v === "pending" || v === "started") {
+    return makeOpEnvelope({
+      requestId: rid,
+      opName: key,
+      verdict: v === "started" ? "running" : v,
+      effectKnowledge: "none",
+      ...metaOpt,
+    });
+  }
+  return makeOpEnvelope({
+    requestId: rid,
+    opName: key,
+    verdict: "abandoned",
+    effectKnowledge: "unknown",
+    error: {
+      code: ERROR_CODES.CORRUPT_CLAIM,
+      message: `Unrecognized verdict (${reply.status})`,
+      retryable: false,
+    },
+  });
+}
+
+export function exchangeRevitTransport(options: {
+  readonly roster: Stream.Stream<import("@pe/host-core").RevitRoster>;
+  readonly events: (
+    sessionId: string,
+    sinceCursor?: number,
+  ) => Stream.Stream<SseEventEnvelope, import("@pe/host-core").TransportLost>;
+  readonly listDocs: (
+    sessionId: string,
+  ) => Effect.Effect<readonly TrackedDocumentSummary[], import("@pe/host-core").TransportLost>;
+  readonly exchange: ExchangeFn;
+}) {
+  const opNames = new Map<string, string>();
+  const run = (sid: string, req: TestWireRequest) => {
+    const out = options.exchange(sid, req);
+    return Effect.isEffect(out) ? out : Effect.succeed(out);
+  };
+  const toReq = (req: OpRequestEnvelope): TestWireRequest => {
+    const meta =
+      req.metadata && typeof req.metadata === "object" && !Array.isArray(req.metadata)
+        ? (req.metadata as Record<string, unknown>)
+        : {};
+    const target = req.expectedFence
+      ? {
+          key: req.expectedFence.documentKeyId,
+          fence: {
+            incarnationId: req.expectedFence.openIncarnationId,
+            openId: String(req.expectedFence.openSequence),
+            keyEpoch: 0,
+          },
+          ...(typeof meta.changeRevision === "number"
+            ? { changeRevision: meta.changeRevision }
+            : {}),
+          ...(typeof meta.source === "string" ? { source: meta.source } : {}),
+        }
+      : undefined;
+    return {
+      method: "POST",
+      path: "/op/run",
+      body: JSON.stringify({
+        requestId: req.requestId,
+        key: req.opName,
+        body: req.input ?? {},
+        ...(typeof meta.via === "string" ? { via: meta.via } : {}),
+        ...(target ? { target } : {}),
+      }),
+    };
+  };
+  return RevitTransport.of({
+    roster: options.roster,
+    events: options.events,
+    listDocs: options.listDocs,
+    invokeOp: (sid, req) => {
+      opNames.set(req.requestId, req.opName);
+      return Effect.map(run(sid, toReq(req)), (r) => replyToEnvelope(r, req.requestId, req.opName));
+    },
+    getOp: (sid, rid) =>
+      Effect.map(run(sid, { method: "GET", path: `/op/${encodeURIComponent(rid)}` }), (r) =>
+        replyToEnvelope(r, rid, opNames.get(rid) ?? "op.unknown"),
+      ),
+    cancelOp: (sid, rid) =>
+      Effect.map(
+        run(sid, {
+          method: "POST",
+          path: `/op/${encodeURIComponent(rid)}/cancel`,
+          body: JSON.stringify({ requestId: rid }),
+        }),
+        (r) => ({
+          requestId: rid,
+          productId: "Pe.Tools",
+          cancelRequested: r.status === 200 || r.status === 202,
+          alreadySettled: r.status === 409,
+        }),
+      ),
+  });
+}
 export const DOC_KEY: DocumentKey = documentKeySchema.parse("doc-b1-caller-ownership");
 export const SESSION_ID = "revit-b1-session";
 export const SDK_SESSION_ID = "sdk-b1-session";
@@ -231,7 +462,7 @@ export async function bootHost(options: {
   let seedingProjectHome = !options.asksProjectHome;
   const transportLayer = Layer.succeed(
     RevitTransport,
-    makeLegacyRevitTransport({
+    exchangeRevitTransport({
       roster: Stream.fromQueue(rosterQueue),
       events: () => Stream.fromQueue(sseQueue),
       listDocs: () => Effect.sync(() => buildTrackedDocs()),

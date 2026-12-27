@@ -585,11 +585,11 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
         const err = Cause.squash(noManifestExit.cause) as SpaceRunnerError;
         expect(err).toBeInstanceOf(SpaceRunnerError);
         expect(err.code).toBe("unavailable");
-        expect(err.message).toContain("product.payloads.json");
+        expect(err.message).toContain("product.install.json");
       }
 
       writeFileSync(
-        join(installedRoot, "product.payloads.json"),
+        join(installedRoot, "product.install.json"),
         JSON.stringify({ version: "0.7.43", payloads: [] }),
       );
       const missingEntryExit = await settleExit(
@@ -606,10 +606,17 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
       }
 
       writeFileSync(
-        join(installedRoot, "product.payloads.json"),
+        join(installedRoot, "product.install.json"),
         JSON.stringify({
           version: "0.7.43",
-          payloads: [{ type: "VersionedApp", name: "space", entry: "Pe.Space.Runner.exe" }],
+          payloads: [
+            {
+              type: "VersionedApp",
+              name: "space",
+              entry: "Pe.Space.Runner.exe",
+              entryPath: "apps/space/Pe.Space.Runner.exe",
+            },
+          ],
         }),
       );
       const missingExeExit = await settleExit(
@@ -622,10 +629,10 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
         const err = Cause.squash(missingExeExit.cause) as SpaceRunnerError;
         expect(err).toBeInstanceOf(SpaceRunnerError);
         expect(err.code).toBe("unavailable");
-        expect(err.message).toContain(join(installedRoot, "bin", "space", "Pe.Space.Runner.exe"));
+        expect(err.message).toContain(join(installedRoot, "apps", "space", "Pe.Space.Runner.exe"));
       }
 
-      const spaceBinDir = join(installedRoot, "bin", "space");
+      const spaceBinDir = join(installedRoot, "apps", "space");
       mkdirSync(spaceBinDir, { recursive: true });
       const installedExe = join(spaceBinDir, "Pe.Space.Runner.exe");
       writeFileSync(installedExe, "placeholder-exe");
@@ -959,10 +966,10 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
     }
   });
 
-  test("installed product root copy runs real Pe.Space.Runner via product.payloads.json with zero checkout", async () => {
+  test("installed product root copy runs real Pe.Space.Runner via product.install.json with zero checkout", async () => {
     const tempDir = mkdtempSync(join(tmpdir(), "pe-space-installed-copy-"));
     const installedRoot = join(tempDir, "product");
-    const spaceBinDir = join(installedRoot, "bin", "space");
+    const spaceBinDir = join(installedRoot, "apps", "space");
     try {
       mkdirSync(spaceBinDir, { recursive: true });
       cpSync(dirname(RUNNER_BINARY), spaceBinDir, { recursive: true });
@@ -970,10 +977,7 @@ describe("desktop SpaceRunner (real Pe.Space.Runner process)", () => {
       if (process.platform !== "win32") {
         renameSync(join(spaceBinDir, "Pe.Space.Runner"), join(spaceBinDir, "Pe.Space.Runner.exe"));
       }
-      cpSync(
-        join(REPO_ROOT, "product.payloads.json"),
-        join(installedRoot, "product.payloads.json"),
-      );
+      cpSync(join(REPO_ROOT, "product.payloads.json"), join(installedRoot, "product.install.json"));
 
       const layer = desktopSpaceRunnerLayer({
         config: { lane: "installed", installedRoot, sourceRoot: null },

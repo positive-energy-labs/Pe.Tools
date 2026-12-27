@@ -70,7 +70,7 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
   if (previous && previous.sdkSession.session !== session) return yield* stale();
 
   const all = yield* Effect.tryPromise({
-    try: (signal) => operator.listSessions(signal),
+    try: (signal) => operator.listSessions(undefined, signal),
     catch: sdkUnavailable,
   });
   const rows = all.filter(

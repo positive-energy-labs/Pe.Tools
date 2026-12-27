@@ -1,15 +1,13 @@
-import { hostProcessIdentity } from "@pe/host-contracts/contracts";
+import { hostProcessIdentity, productPathNames } from "@pe/host-contracts/contracts";
+import { runtimeOwnerRejection, wrapServiceToken } from "@pe/host-contracts/node/service-identity";
+import { readServiceFile, sweepDeadServiceFiles } from "@pe/revit-client/pe-service";
 import {
   authorizeShutdownFor,
   claimServiceHost,
-  readServiceFile,
   rememberServicePort,
-  runtimeOwnerRejection,
-  sweepDeadServiceFiles,
-  wrapServiceToken,
   type ServiceHostDescriptor,
   type ServiceHostHandle,
-} from "@pe/host-contracts/node/service-identity";
+} from "@pe/revit-client/pe-service-host";
 import { execHostFile, spawnHostChild } from "@pe/host-internal/host-child";
 import { Clock, Context, Deferred, Effect, Exit, Option, Schedule } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
@@ -62,17 +60,17 @@ export function resolveHostVersion(
   ownership: Pick<DesktopHostConfigValue, "lane" | "rootPath"> = resolveDesktopHostConfig(),
 ): string {
   if (ownership.lane !== "installed") return "dev";
-  const manifestPath = join(ownership.rootPath, "product.payloads.json");
+  const manifestPath = join(ownership.rootPath, productPathNames.installManifestFileName);
   let version: unknown;
   try {
     version = (JSON.parse(readFileSync(manifestPath, "utf8")) as { version?: unknown }).version;
   } catch (cause) {
-    throw new Error(`Installed host cannot read its payload manifest at ${manifestPath}.`, {
+    throw new Error(`Installed host cannot read its install manifest at ${manifestPath}.`, {
       cause,
     });
   }
   if (typeof version !== "string" || version.length === 0)
-    throw new Error(`Payload manifest ${manifestPath} has no usable "version".`);
+    throw new Error(`Install manifest ${manifestPath} has no usable "version".`);
   return version;
 }
 

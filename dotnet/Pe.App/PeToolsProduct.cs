@@ -69,7 +69,7 @@ public sealed class PeToolsProduct : IPeProduct {
         PeAppShell.CurrentHost = context.Host;
         PeAppShell.BuildStamp = context.BuildStamp;
         PeAppShell.ActiveAddInId = context.Application.ActiveAddInId;
-        PeAppShell.ConnectedSessionId = ComputeProcessSessionId();
+        PeAppShell.ConnectedSessionId = ResolveSessionId(context.Metadata.ProductId.Slug);
         PeAppShell.EnsureHostRunningSlot.Bind(() => {
             var r = TsHostLauncher.EnsureRunning();
             return new HostLaunchSummary(r.Success, r.AlreadyRunning, r.StartedProcess, r.Message, r.WatcherOwnsStartup);
@@ -130,7 +130,7 @@ public sealed class PeToolsProduct : IPeProduct {
 #if NET8_0_OR_GREATER
         var asmDir = context.AssemblyDirectory ?? Path.GetDirectoryName(typeof(PeToolsProduct).Assembly.Location) ?? AppContext.BaseDirectory;
         var generationDir = Path.Combine(asmDir, "generation");
-        EnsureDefaultSharedAssembliesLoaded(generationDir);
+        EnsureDefaultSharedAssembliesLoaded(asmDir);
         var genDllPath = Path.Combine(generationDir, "Pe.App.Generation.dll");
         var result = host.GenerationManager!
             .ReloadAsync(new GenerationReloadInput(genDllPath, Revision: "initial"), host)
@@ -148,26 +148,18 @@ public sealed class PeToolsProduct : IPeProduct {
     }
 
 #if NET8_0_OR_GREATER
-    private static void EnsureDefaultSharedAssembliesLoaded(string generationDir) {
-        _ = typeof(PeAppShell).Assembly;
-        _ = typeof(ProductRuntimeLayout).Assembly;
-        _ = typeof(HostEndpoint).Assembly;
-        _ = typeof(Pe.Shared.RevitData.DocumentOpenFence).Assembly;
-        _ = typeof(StorageClient).Assembly;
-        _ = typeof(Log).Assembly;
-        _ = typeof(Newtonsoft.Json.JsonConvert).Assembly;
-
-        if (!Directory.Exists(generationDir)) return;
+    private static void EnsureDefaultSharedAssembliesLoaded(string shellDir) {
+        if (!Directory.Exists(shellDir)) return;
         var loaded = new HashSet<string>(
             System.Runtime.Loader.AssemblyLoadContext.Default.Assemblies
                 .Where(static a => !a.IsDynamic && a.GetName().Name is { Length: > 0 })
                 .Select(static a => a.GetName().Name!),
             StringComparer.OrdinalIgnoreCase);
 
-        foreach (var dll in Directory.EnumerateFiles(generationDir, "*.dll", SearchOption.TopDirectoryOnly)) {
+        foreach (var dll in Directory.EnumerateFiles(shellDir, "*.dll", SearchOption.TopDirectoryOnly)) {
             var name = Path.GetFileNameWithoutExtension(dll);
             if (string.IsNullOrWhiteSpace(name) || loaded.Contains(name)) continue;
-            if (IsCollectibleGenerationAssembly(name)) continue;
+            if (IsCollectibleGenerationAssembly(name) || IsLazyHostAssembly(name)) continue;
             try {
                 _ = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(dll);
                 _ = loaded.Add(name);
@@ -175,6 +167,15 @@ public sealed class PeToolsProduct : IPeProduct {
             }
         }
     }
+
+    private static bool IsLazyHostAssembly(string simpleName) =>
+        string.Equals(simpleName, "Pe.App", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(simpleName, "Pe.Revit.WebView", StringComparison.OrdinalIgnoreCase)
+        || simpleName.StartsWith("PeSdk.", StringComparison.OrdinalIgnoreCase)
+        || simpleName.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase)
+        || simpleName.StartsWith("System.", StringComparison.OrdinalIgnoreCase)
+        || simpleName.StartsWith("RevitAPI", StringComparison.OrdinalIgnoreCase)
+        || simpleName.StartsWith("UIFramework", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsCollectibleGenerationAssembly(string simpleName) =>
         string.Equals(simpleName, "Pe.App.Generation", StringComparison.OrdinalIgnoreCase)
@@ -279,6 +280,41 @@ public sealed class PeToolsProduct : IPeProduct {
 
     private static void OnUnhandledException(object sender, UnhandledExceptionEventArgs args) =>
         Log.Fatal(args.ExceptionObject as Exception, "Domain unhandled exception");
+
+    private static string? ResolveSessionId(string? productSlug) =>
+        TryReadLaunchId(productSlug) ?? BuildUserOwnedLaunchId(productSlug) ?? ComputeProcessSessionId();
+
+    private static string? TryReadLaunchId(string? productSlug) {
+        try {
+            var intentDir = Environment.GetEnvironmentVariable("PE_REVIT_INTENT_DIR");
+            if (string.IsNullOrWhiteSpace(intentDir) || !Directory.Exists(intentDir)) return null;
+            var preferred = !string.IsNullOrWhiteSpace(productSlug)
+                ? Path.Combine(intentDir, $"{productSlug}.intent.json")
+                : null;
+            var path = preferred is not null && File.Exists(preferred)
+                ? preferred
+                : Directory.EnumerateFiles(intentDir, "*.intent.json", SearchOption.TopDirectoryOnly).FirstOrDefault();
+            if (path is null) return null;
+            var token = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(path))
+                .GetValue("launchId", StringComparison.OrdinalIgnoreCase);
+            return token is Newtonsoft.Json.Linq.JValue { Value: string launchId } && !string.IsNullOrWhiteSpace(launchId)
+                ? launchId.Trim()
+                : null;
+        } catch {
+            return null;
+        }
+    }
+
+    private static string? BuildUserOwnedLaunchId(string? productSlug) {
+        if (string.IsNullOrWhiteSpace(productSlug)) return null;
+        try {
+            using var process = Process.GetCurrentProcess();
+            var startTicks = process.StartTime.ToUniversalTime().Ticks;
+            return startTicks > 0 ? $"user-{productSlug}-{process.Id}-{startTicks}" : null;
+        } catch {
+            return null;
+        }
+    }
 
     private static string? ComputeProcessSessionId() {
         try {

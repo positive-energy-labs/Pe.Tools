@@ -72,6 +72,14 @@ const exchange: ExchangeFn = (_session, sent) => {
     requestId,
     key,
     verdict: "ok",
+    transport: "sdk",
+    opReceipt: {
+      requestId,
+      key,
+      pid: process.pid,
+      processStartUtc: "2026-12-24T09:00:00.000Z",
+      verdict: "ok",
+    },
     touched,
     ranOn: { key: DOC_KEY, fence: DOC_FENCE },
     result: {
@@ -102,7 +110,7 @@ test("an operation and a script that changed the same elements answer with one r
           via: null,
         }),
       );
-      expect(outcome).toMatchObject({ kind: "succeeded", bridgeReply: "touched" });
+      expect(outcome).toMatchObject({ kind: "succeeded" });
       answers.push("touched" in outcome ? outcome.touched : null);
     }
     expect(answers[0]).toEqual({ kind: "wrote", record: kept });

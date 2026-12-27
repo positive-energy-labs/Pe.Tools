@@ -25,7 +25,7 @@ import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config
 import { httpProblems } from "../src/http-problems.ts";
 import { pagesRoute } from "../src/pages-route.ts";
 import { addPeHttpRoutes } from "../src/pe-routes.ts";
-import { readServiceFile } from "@pe/host-contracts/node/service-identity";
+import { readServiceFile } from "@pe/revit-client/pe-service";
 import { effectTest } from "./effect-test.ts";
 
 const bootHostMount = (

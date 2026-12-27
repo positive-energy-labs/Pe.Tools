@@ -11,7 +11,7 @@ import {
   podMemberFile,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-identity";
+import type { ServiceHostHandle } from "@pe/revit-client/pe-service-host";
 import { SSE_EVENT_TYPES, type SseEventEnvelope } from "@pe/host-contracts/pe-revit-contract";
 import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node";
 import { feedDep, feedFactSchema, staleUnder } from "@pe/host-contracts/agent/feed";
@@ -48,13 +48,8 @@ import {
   writer,
   type RevitSessionRef,
 } from "@pe/host-core";
-import {
-  makeLegacyRevitTransport,
-  makeSseEvent,
-  makeTrackedDoc,
-  type TestWireReply,
-  type TestWireRequest,
-} from "./test-revit-wire.ts";
+import { makeSseEvent, makeTrackedDoc } from "../../../packages/host-core/tests/in-memory-layer.ts";
+import { exchangeRevitTransport, type TestWireReply, type TestWireRequest } from "./action-host.ts";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { closeSharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
@@ -190,7 +185,7 @@ const makeFakeRevitTransport = (options: {
   let seqCounter = 0;
   return Layer.succeed(
     RevitTransport,
-    makeLegacyRevitTransport({
+    exchangeRevitTransport({
       roster: Stream.make({ sessions: [sessionRef], complete: true }).pipe(
         Stream.concat(Stream.never),
       ),

@@ -27,8 +27,8 @@ $owner = {
 $shell = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'; $msiexec = 'C:\Windows\System32\msiexec.exe'
 foreach ($case in @(
     , @('old', '0.7.47', @($shell, "$install\bin\host\Pe.Host.exe"), '')
-    , @('candidate', '0.7.52', @($shell, "$install\bin\host\Pe.Host.exe"), '')
-    , @('candidate', $null, @("$install\bin\runtime\node.exe"), '')
+    , @('candidate', '0.7.54', @($shell, "$install\apps\host\Pe.Host.exe"), '')
+    , @('candidate', $null, @("$install\apps\runtime\node.exe"), '')
     , @('old', '0.7.52', @($shell, $msiexec), 'powershell.exe -EncodedCommand OLD')
     , @('candidate', '0.7.47', @($shell, $msiexec), 'powershell.exe -EncodedCommand NEW')
     , @('unattributed', '0.7.47', @($shell, $msiexec), 'powershell.exe -EncodedCommand OTHER')

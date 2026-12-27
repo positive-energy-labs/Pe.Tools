@@ -665,7 +665,7 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
   );
 
   effectTest(
-    "P-017: desktopRevitTransportLayer invokes ops and honors eventsSilenceTimeout via RevitOperatorClient",
+    "P-017: desktopRevitTransportLayer invokes ops, keeps quiet streams alive on ping, and fails only on verified pipe loss",
     () =>
       Effect.gen(function* () {
         const obs = openRevit(
@@ -674,10 +674,22 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
           { pipeName: "pipe-loopback" },
         );
         let watchMode: "hang" | "one-then-silent" = "hang";
-        const operator = {
-          listSessions: async () => [obs],
-          listDocs: async () => [],
-          invokeOp: async (_pipe: string, req: { requestId: string; opName: string }) =>
+        let pingOk = false;
+        let pingCalls = 0;
+        const pipeClient = {
+          listDocs: async () => ({ documents: [] }),
+          ping: async () => {
+            pingCalls++;
+            if (!pingOk) throw new Error("pipe disconnected");
+            return {
+              ok: true,
+              agentId: "agent-1",
+              productId: "Pe.Tools",
+              apiThreadLatencyMs: 1,
+              timestampUtc: "2026-12-12T00:00:00.000Z",
+            };
+          },
+          invokeOp: async (req: { requestId: string; opName: string }) =>
             makeOpEnvelope({
               requestId: req.requestId,
               opName: req.opName,
@@ -685,13 +697,18 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
               effectKnowledge: "confirmed",
               result: { ok: true },
             }),
-          events: () =>
-            watchMode === "one-then-silent"
-              ? Stream.concat(
-                  Stream.make(makeSseEvent(1, SSE_EVENT_TYPES.agentReady, { ok: true })),
-                  Stream.never,
-                )
-              : Stream.never,
+          watchEvents: async function* (opts?: { signal?: AbortSignal }) {
+            if (watchMode === "one-then-silent") {
+              yield makeSseEvent(1, SSE_EVENT_TYPES.agentReady, { ok: true });
+            }
+            await new Promise<void>((resolve) => {
+              opts?.signal?.addEventListener("abort", () => resolve(), { once: true });
+            });
+          },
+        };
+        const operator = {
+          listSessions: async () => [obs],
+          forPipe: () => pipeClient,
         } as unknown as RevitOperatorService;
 
         const ctx = yield* Layer.build(
@@ -711,6 +728,7 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
         expect(reply.verdict).toBe("committed");
 
         watchMode = "hang";
+        pingOk = false;
         const hangFiber = yield* Stream.runCollect(transport.events("sess-loopback", 0)).pipe(
           Effect.result,
           Effect.forkChild,
@@ -718,6 +736,7 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
         yield* Effect.yieldNow;
         yield* TestClock.adjust("150 millis");
         const hangResult = yield* Fiber.join(hangFiber);
+        expect(pingCalls).toBeGreaterThanOrEqual(1);
         expect(hangResult._tag).toBe("Failure");
         if (hangResult._tag === "Failure") {
           expect(hangResult.failure._tag).toBe("TransportLost");
@@ -725,11 +744,19 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
         }
 
         watchMode = "one-then-silent";
+        pingOk = true;
+        const pingsBeforeQuiet = pingCalls;
         const seen = yield* Queue.unbounded<SseEventEnvelope>();
         const sseFiber = yield* Stream.runForEach(transport.events("sess-loopback", 0), (ev) =>
           Queue.offer(seen, ev),
         ).pipe(Effect.result, Effect.forkChild);
         expect((yield* Queue.take(seen)).cursor).toBe(1);
+        yield* TestClock.adjust("150 millis");
+        yield* Effect.yieldNow;
+        expect(pingCalls).toBeGreaterThan(pingsBeforeQuiet);
+        expect(sseFiber.pollUnsafe()).toBeUndefined();
+
+        pingOk = false;
         yield* TestClock.adjust("150 millis");
         const sseResult = yield* Fiber.join(sseFiber);
         expect(sseResult._tag).toBe("Failure");

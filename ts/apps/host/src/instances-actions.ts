@@ -1,10 +1,12 @@
 import {
+  capabilityRecentSchema,
   cloudVersionSchema,
   instancesLaunchSchema,
   instancesStartSchema,
   mapSdkCustody,
   nativeProcessSchema,
   sameOpenFence,
+  type CapabilityRecent,
   type Consumed,
   type DocumentActTarget,
   type Footprint,
@@ -46,12 +48,14 @@ import { Effect, Option } from "effect";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { access, constants, copyFile, lstat, mkdir, readFile, realpath } from "node:fs/promises";
-import { dirname, extname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
 import { unescape } from "node:querystring";
 import { z } from "zod";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
+import { resolveSessionLaunchSpec } from "./local/installed-app.ts";
 import {
   findPeProduct,
+  PE_TOOLS_PRODUCT_ID,
   RevitOperatorClient,
   sessionOwnedByConfig,
   type RevitOperatorService,
@@ -62,6 +66,43 @@ import { documentCensus } from "./sdk-document-identity.ts";
 import { resolveStartProject } from "./session-route.ts";
 
 const isCloudSource = (source: string) => /^(cld:\/\/|cloud:)/i.test(source);
+
+const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function parseCloudSource(source: string): {
+  readonly cloudProjectGuid: string;
+  readonly cloudModelGuid: string;
+  readonly cloudRegion?: string;
+} | null {
+  const cld = /^cld:\/\/([^/]+)\/([^/]+)\/([^/]+)$/i.exec(source);
+  if (cld) {
+    const region = cld[1]?.trim();
+    const guidOf = (segment: string | undefined) =>
+      segment?.match(/^\{([^}]+)\}/)?.[1]?.trim() ?? segment?.trim();
+    const projectGuid = guidOf(cld[2]);
+    const modelGuid = guidOf(cld[3]);
+    if (
+      region &&
+      projectGuid &&
+      modelGuid &&
+      GUID_PATTERN.test(projectGuid) &&
+      GUID_PATTERN.test(modelGuid)
+    ) {
+      return { cloudProjectGuid: projectGuid, cloudModelGuid: modelGuid, cloudRegion: region };
+    }
+    return null;
+  }
+  const colon = /^cloud:([^:]+):([^:]+)(?::([^:]+))?$/i.exec(source);
+  if (colon) {
+    if (colon[3] && GUID_PATTERN.test(colon[2]!) && GUID_PATTERN.test(colon[3])) {
+      return { cloudRegion: colon[1]!, cloudProjectGuid: colon[2]!, cloudModelGuid: colon[3] };
+    }
+    if (!colon[3] && GUID_PATTERN.test(colon[1]!) && GUID_PATTERN.test(colon[2]!)) {
+      return { cloudProjectGuid: colon[1]!, cloudModelGuid: colon[2]! };
+    }
+  }
+  return null;
+}
 
 export type InstancesActionDependencies = {
   config?: DesktopHostConfigValue;
@@ -112,6 +153,11 @@ const runOperatorStep = <T = unknown>(
     readonly params: unknown;
     readonly document?: DocumentActTarget;
     readonly process?: { readonly pid: number; readonly processStartUtc: string };
+    readonly expectedProcess?: {
+      readonly pid: number;
+      readonly startTimeUtcTicks?: string;
+      readonly executablePath?: string;
+    };
     readonly copy?: CopyEvidence;
     readonly openDocuments?: string;
     readonly says?: string;
@@ -145,20 +191,6 @@ async function hashFile(path: string) {
     bytes += (chunk as Buffer).length;
   }
   return { sha256: hash.digest("hex"), bytes };
-}
-
-function toSdkFence(doc: DocumentActTarget, live?: TrackedDocumentSummary): SdkOpenFence {
-  if (live) return live.fence;
-  const openSequence = Number.parseInt(doc.fence.openId, 10);
-  if (!Number.isSafeInteger(openSequence) || openSequence < 1) {
-    throw productRefusal(`Document fence openId '${doc.fence.openId}' is invalid.`, "stale-fence");
-  }
-  return {
-    documentKeyId: doc.key,
-    openIncarnationId: doc.fence.incarnationId,
-    openSequence,
-    revisionSequence: doc.fence.keyEpoch,
-  };
 }
 
 function docSummaryToAct(doc: TrackedDocumentSummary): DocumentActTarget {
@@ -265,7 +297,7 @@ const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
     const footprint: Footprint = [];
     const consumes: Consumed[] = [];
     if (!selection) return { target: null, row: null, documents: null, footprint, consumes };
-    const all = yield* operatorCall((signal) => operator.listSessions(signal));
+    const all = yield* operatorCall((signal) => operator.listSessions(undefined, signal));
     const matched = all.filter((obs) => {
       if (!sessionMayBeLive(obs)) return false;
       if ("id" in selection) return obs.launchId === selection.id;
@@ -298,7 +330,7 @@ const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
       return yield* productRefusal(
         "The SDK cannot verify the original process incarnation for this session.",
       );
-    if (options.implicitOriginal && row.shape === "isolated" && row.custody === "operator")
+    if (options.implicitOriginal && row.shape === "isolated" && custody === "controlled")
       return yield* productRefusal(
         "Choose copy:false to open the original here, or copy:true with into.start.",
       );
@@ -322,7 +354,10 @@ const observeLifecycle = Effect.fn("Instances.observeLifecycle")(
     const documents =
       processOnly || !pipeName
         ? null
-        : yield* operatorCall((signal) => operator.listDocs(pipeName, signal));
+        : yield* operatorCall(
+            async (signal) =>
+              (await operator.forPipe(pipeName, PE_TOOLS_PRODUCT_ID).listDocs(signal)).documents,
+          );
     const roster = yield* lifecycleRoster("lifecycle.ungranted-documents");
     const sockets = roster.filter(
       (s) =>
@@ -513,7 +548,8 @@ type LaunchPrepared = {
   start: InstancesStart | null;
   launch: InstancesLaunch | null;
   plan: PlannedOpen | null;
-  project?: string;
+  reloadFence?: SdkOpenFence;
+  launchSpec?: ReturnType<typeof resolveSessionLaunchSpec>;
   id?: string;
   destination?: string;
   sha256?: string;
@@ -673,22 +709,49 @@ const planLaunch = Effect.fn("Instances.planLaunch")(function* (
       implicitOriginal: original?.copy === undefined && !original?.template && !original?.reload,
     },
   );
+  const reloadFence = original?.reload
+    ? observed.documents?.find(
+        (doc) =>
+          doc.key.id === original.reload!.key &&
+          doc.fence.openIncarnationId === original.reload!.fence.incarnationId &&
+          String(doc.fence.openSequence) === original.reload!.fence.openId,
+      )?.fence
+    : undefined;
+  if (original?.reload && !reloadFence)
+    return yield* productRefusal(
+      "The observed SDK open fence for reload is unavailable.",
+      "stale-fence",
+    );
   let { source } = input;
   if (/^recent:/i.test(source)) {
     const revitState = config.revitState;
-    const recents =
+    const recents: readonly Pick<CapabilityRecent, "title" | "isCloud" | "path">[] =
       revitState.kind === "isolated"
         ? yield* productIO("open.recent", async () => {
             const raw = await readFile(revitState.recentsFile, "utf8").catch(() => "[]");
-            return JSON.parse(raw) as unknown[];
+            return capabilityRecentSchema.array().parse(JSON.parse(raw));
           })
         : observed.target?.pipeName
           ? (yield* operatorCall(
-              (signal) => operator.listCloudRecent(observed.target!.pipeName!, signal),
+              (signal) =>
+                operator
+                  .forPipe(observed.target!.pipeName!, PE_TOOLS_PRODUCT_ID)
+                  .listCloudRecent({ signal }),
               "open.recent",
-            )).entries
+            )).entries.map((entry) => {
+              const normalizedLocal = entry.localPath ? entry.localPath.replace(/\\/g, "/") : "";
+              const title = normalizedLocal
+                ? basename(normalizedLocal, extname(normalizedLocal))
+                : entry.modelGuid;
+              const region = entry.region ?? "US";
+              return {
+                title,
+                isCloud: true,
+                path: `cld://${region}/{${entry.projectGuid}}p/{${entry.modelGuid}}${encodeURIComponent(title)}.rvt`,
+              };
+            })
           : [];
-    source = yield* productTry("open.recent", () => resolveRecent(recents as never, input.source));
+    source = yield* productTry("open.recent", () => resolveRecent(recents, input.source));
   }
   if (isAbsolute(source))
     yield* productIO("open.missing", () => access(source, constants.R_OK)).pipe(
@@ -708,7 +771,7 @@ const planLaunch = Effect.fn("Instances.planLaunch")(function* (
       `Nothing was opened, because what opening would do has changed. Now: ${plan.says}`,
       "open.plan-changed",
     );
-  return { ...observed, start, launch, plan };
+  return { ...observed, start, launch, plan, reloadFence };
 });
 
 const bindLaunch = Effect.fn("Instances.bindLaunch")(function* (
@@ -718,12 +781,13 @@ const bindLaunch = Effect.fn("Instances.bindLaunch")(function* (
   start: InstancesStart | null,
   planned: Effect.Success<ReturnType<typeof planLaunch>> | null,
 ): Effect.fn.Return<Bound<LaunchPrepared>, Refused> {
-  const { target, footprint, consumes, launch, plan } = planned ?? {
+  const { target, footprint, consumes, launch, plan, reloadFence } = planned ?? {
     target: null,
     footprint: [] as Footprint,
     consumes: [] as Consumed[],
     launch: null,
     plan: null,
+    reloadFence: undefined,
   };
   const id = start && (launch?.copy || start.owner === "pea") ? `pea-${randomUUID()}` : undefined;
   if (start) footprint.push({ kind: "session", session: id ?? `new:${ctx.admissionId}` });
@@ -754,11 +818,12 @@ const bindLaunch = Effect.fn("Instances.bindLaunch")(function* (
       target,
       launch,
       plan,
+      reloadFence,
       start,
       id,
       destination,
       sha256,
-      project: start ? resolveStartProject(config.lane, config.sourceRoot) : undefined,
+      launchSpec: start ? resolveSessionLaunchSpec(config, Number(start.year)) : undefined,
     },
     target: ctx.target,
     claims: start
@@ -841,7 +906,8 @@ const startSession = Effect.fn("Instances.startSession")(function* (
   p: LaunchPrepared,
   copy?: CopyEvidence,
 ) {
-  const { id, project, start } = p;
+  const { id, launchSpec, start } = p;
+  const hasProject = Boolean(launchSpec?.projectPaths?.length);
   const result = yield* runOperatorStep<SessionStartResult>(
     step,
     p.launch ? "instances.open.start" : "instances.start",
@@ -851,8 +917,9 @@ const startSession = Effect.fn("Instances.startSession")(function* (
       params: {
         revitMajorYear: Number(start!.year),
         ...(id ? { launchId: id } : {}),
-        ...(project ? { projectPaths: [project] } : {}),
-        snapshot: !!id && !!project,
+        ...(launchSpec?.projectPaths?.length ? { projectPaths: [...launchSpec.projectPaths] } : {}),
+        ...(launchSpec?.products?.length ? { products: [...launchSpec.products] } : {}),
+        snapshot: !!id && hasProject,
         allAddins: start!.addins === "on",
         background: start!.owner === "pea",
       },
@@ -868,7 +935,11 @@ const startSession = Effect.fn("Instances.startSession")(function* (
   )
     return yield* productRefusal("SDK start did not prove the requested controlled process");
   const processStartUtc = formatProcessStartUtc(session.process.startTimeUtcTicks);
-  const pipeName = result.readyReceipts[0]?.pipeName ?? session.products[0]?.pipeName ?? null;
+  const pipeName =
+    findPeProduct(session)?.pipeName ??
+    result.readyReceipts[0]?.pipeName ??
+    session.products[0]?.pipeName ??
+    null;
   return {
     result,
     target: {
@@ -892,13 +963,15 @@ const inspectCopy = Effect.fn("Instances.inspectCopy")(function* (
   target: Target,
   copy: CopyEvidence,
 ) {
-  const { process, selection } = target;
+  const { process, selection, launchId } = target;
   const key = "instances.inspect-copy";
   for (let attempt = 0; attempt < 40; attempt++) {
     const roster = yield* lifecycleRoster("copy.roster");
     const matches = roster.filter(
       (s) =>
-        s.pid === process.pid && s.processStartUtcUnixMs === Date.parse(process.processStartUtc),
+        s.session === launchId &&
+        s.pid === process.pid &&
+        s.processStartUtcUnixMs === Date.parse(process.processStartUtc),
     );
     const [socket] = matches;
     if (!socket) {
@@ -913,14 +986,14 @@ const inspectCopy = Effect.fn("Instances.inspectCopy")(function* (
     )
       return yield* productRefusal("Copy inspection requires one empty, identified session.");
     const body: HostOps[typeof key]["request"] = {
-      session: socket.session,
+      session: launchId,
       family: extname(copy.path) === ".rfa",
       sha256: copy.sha256,
     };
     const response = yield* step
       .native({
         key,
-        sessionId: socket.session,
+        sessionId: launchId,
         requestId: selection.id.slice("pea-".length),
         body,
         target: null,
@@ -962,6 +1035,20 @@ const openDocument = Effect.fn("Instances.open")(function* (
   const opened = copy?.path ?? spec.source;
   const reload = spec.copy ? undefined : spec.reload;
   const detach = copy ? yield* inspectCopy(step, target, copy) : args.detach;
+  const cloudTarget =
+    !reload && !args.template && !copy && isCloudSource(opened) ? parseCloudSource(opened) : null;
+  if (!reload && !args.template && !copy && isCloudSource(opened) && !cloudTarget) {
+    return yield* productRefusal(
+      "Cloud model source must carry valid region, project GUID, and model GUID.",
+      "open.cloud",
+    );
+  }
+  if (reload && !p.reloadFence) {
+    return yield* productRefusal(
+      "The observed SDK open fence for reload is unavailable.",
+      "stale-fence",
+    );
+  }
   const document = reload
     ? yield* runOperatorStep<unknown>(step, "instances.open", {
         rpc: "docs.reload",
@@ -972,7 +1059,7 @@ const openDocument = Effect.fn("Instances.open")(function* (
         params: {
           documentKeyId: reload.key,
           reloadLatest: true,
-          expectedFence: toSdkFence(reload),
+          expectedFence: p.reloadFence,
         },
       })
     : yield* runOperatorStep<TrackedDocumentSummary>(step, "instances.open", {
@@ -980,7 +1067,15 @@ const openDocument = Effect.fn("Instances.open")(function* (
         pipeName: target.pipeName,
         says,
         params: {
-          ...(args.template ? { createNew: true, templatePath: args.template } : { path: opened }),
+          ...(args.template
+            ? { createNew: true, templatePath: args.template }
+            : cloudTarget
+              ? {
+                  cloudProjectGuid: cloudTarget.cloudProjectGuid,
+                  cloudModelGuid: cloudTarget.cloudModelGuid,
+                  ...(cloudTarget.cloudRegion ? { cloudRegion: cloudTarget.cloudRegion } : {}),
+                }
+              : { path: opened }),
           ...(detach !== undefined ? { detachFromCentral: detach } : {}),
           ...(args.upgrade !== undefined ? { upgrade: args.upgrade } : {}),
           ...(args.unsynced ? { unsyncedPolicy: args.unsynced } : {}),
@@ -996,7 +1091,10 @@ const openDocument = Effect.fn("Instances.open")(function* (
     ...(started ? { session: started.result } : {}),
   };
   if (!copy) return { result };
-  const listed = yield* operatorCall((signal) => operator.listDocs(target.pipeName!, signal));
+  const listed = yield* operatorCall(
+    async (signal) =>
+      (await operator.forPipe(target.pipeName!, PE_TOOLS_PRODUCT_ID).listDocs(signal)).documents,
+  );
   const summary = document as TrackedDocumentSummary;
   const native = listed.find((d) => d.fence.openSequence === summary.fence.openSequence);
   if (!native || native.key.isDetached !== Boolean(detach))
@@ -1097,7 +1195,9 @@ export function instancesExecutors(
           Effect.gen(function* () {
             const config = getConfig();
             const operator = yield* requireOperator(deps);
-            const sessions = yield* operatorCall((signal) => operator.listSessions(signal)).pipe(
+            const sessions = yield* operatorCall((signal) =>
+              operator.listSessions(undefined, signal),
+            ).pipe(
               Effect.timeout("15 seconds"),
               Effect.mapError((error) =>
                 error instanceof Refused
@@ -1149,6 +1249,7 @@ export function instancesExecutors(
               Effect.as({ result: { state: "ok", phase: "already-gone" } }),
             );
           }
+          const startTimeUtcTicks = parseProcessStartUtcToTicks(p.target.process.processStartUtc);
           return runOperatorStep(
             step,
             "instances.stop",
@@ -1158,6 +1259,13 @@ export function instancesExecutors(
                 launchId: p.target.launchId,
                 unsavedPolicy: p.input.unsaved,
                 force: p.input.force,
+              },
+              expectedProcess: {
+                pid: p.target.process.pid,
+                ...(startTimeUtcTicks ? { startTimeUtcTicks } : {}),
+                ...(p.target.process.executable
+                  ? { executablePath: p.target.process.executable }
+                  : {}),
               },
               ...(p.openDocuments ? { openDocuments: p.openDocuments } : {}),
             },
@@ -1175,7 +1283,44 @@ export function instancesExecutors(
                 ),
                 Effect.as({ result: { state: "ok", phase: "already-gone" } }),
               )
-            : recoverControlStep(p, recovery),
+            : Effect.gen(function* () {
+                const finalStep = yield* recovery.contributedOpState("pe-revit-operator", p.stepId);
+                if (finalStep.outcome.kind !== "unknown") {
+                  return { result: yield* stepResult({ ...finalStep, stepId: p.stepId }) };
+                }
+                const operator = yield* requireOperator(deps);
+                const startTimeUtcTicks = parseProcessStartUtcToTicks(
+                  p.target.process.processStartUtc,
+                );
+                const verified = yield* operatorCall((signal) =>
+                  operator.verifyProcess(
+                    {
+                      pid: p.target.process.pid,
+                      expectedStartTimeUtcTicks: startTimeUtcTicks ?? null,
+                      expectedExecutablePath: p.target.process.executable ?? null,
+                    },
+                    signal,
+                  ),
+                );
+                if (!verified.alive || !verified.matched) {
+                  return {
+                    result: {
+                      launchId: p.target.launchId,
+                      processStop: {
+                        wasAlive: true,
+                        exitedCleanly: false,
+                        killed: true,
+                        confirmedDead: true,
+                      },
+                      verified,
+                    },
+                  };
+                }
+                return yield* productRefusal(
+                  "Revit process is still alive after interrupted teardown.",
+                  "session.stop-failed",
+                );
+              }),
       },
     ),
 
@@ -1192,6 +1337,13 @@ export function instancesExecutors(
           const liveDoc = p.documents?.find(
             (d) => String(d.fence.openSequence) === p.input.document.fence.openId,
           );
+          if (!liveDoc)
+            return Effect.fail(
+              productRefusal(
+                "The observed SDK open fence for close is unavailable.",
+                "stale-fence",
+              ),
+            );
           return runOperatorStep(
             step,
             "instances.close",
@@ -1203,7 +1355,7 @@ export function instancesExecutors(
               params: {
                 documentKeyId: p.input.document.key,
                 saveChanges: p.input.unsaved === "keep",
-                expectedFence: toSdkFence(p.input.document, liveDoc),
+                expectedFence: liveDoc.fence,
               },
             },
             p.stepId,
@@ -1241,6 +1393,10 @@ export function instancesExecutors(
           const liveDoc = p.documents?.find(
             (d) => String(d.fence.openSequence) === document.fence.openId,
           );
+          if (!liveDoc)
+            return Effect.fail(
+              productRefusal("The observed SDK open fence for save is unavailable.", "stale-fence"),
+            );
           const mode =
             to.kind === "save-as"
               ? "save-as"
@@ -1258,8 +1414,8 @@ export function instancesExecutors(
               params: {
                 documentKeyId: document.key,
                 mode,
-                expectedFence: toSdkFence(document, liveDoc),
-                ...(release ? { relinquishAll: true } : {}),
+                expectedFence: liveDoc.fence,
+                ...(release !== undefined ? { relinquishAll: release === "all" } : {}),
                 ...(to.kind === "save-as"
                   ? { targetPath: to.out, saveAsWorksets: to.worksets === "preserve" }
                   : {}),

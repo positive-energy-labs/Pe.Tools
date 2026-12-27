@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { redactDiagnosticText } from "@pe/host-contracts/agent/diagnostic-redaction";
+import { productPathNames } from "@pe/host-contracts/contracts";
 import { join } from "node:path";
 import { z } from "zod";
 import { resolveKey } from "@pe/host-contracts/node/shared-keys";
@@ -21,7 +22,7 @@ export function analyticsConfig(lane: "dev" | "installed"): AnalyticsConfig | nu
     lane === "dev"
       ? undefined
       : (
-          readJson(join(root, "product.payloads.json")) as
+          readJson(join(root, productPathNames.installManifestFileName)) as
             | { telemetry?: { posthog?: { apiKey: string; host: string } } }
             | undefined
         )?.telemetry?.posthog;

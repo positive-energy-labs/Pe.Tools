@@ -179,13 +179,21 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
           sourceRoot: config.sourceRoot,
           lane: config.lane,
         });
-        const operator = {
-          listSessions: async () => [obs],
-          listDocs: async () => [],
-          watchEvents: async () => {
-            await new Promise<void>(() => {});
+        const pipeClient = {
+          listDocs: async () => ({ documents: [] }),
+          ping: async () => ({
+            ok: true,
+            agentId: "agent-1",
+            productId: "Pe.Tools",
+            apiThreadLatencyMs: 1,
+            timestampUtc: nowIso,
+          }),
+          watchEvents: async function* (opts?: { signal?: AbortSignal }) {
+            await new Promise<void>((resolve) => {
+              opts?.signal?.addEventListener("abort", () => resolve(), { once: true });
+            });
           },
-          invokeOp: async (_pipe: string, req: OpRequestEnvelope): Promise<OpEnvelope> => {
+          invokeOp: async (req: OpRequestEnvelope): Promise<OpEnvelope> => {
             settleSync(Deferred.succeed(entered, req.requestId));
             await settle(Deferred.await(released));
             return makeOpEnvelope({
@@ -195,14 +203,14 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
               effectKnowledge: "unchanged",
             });
           },
-          getOp: async (_pipe: string, requestId: string): Promise<OpEnvelope> =>
+          getOp: async (requestId: string): Promise<OpEnvelope> =>
             makeOpEnvelope({
               requestId,
               opName: "op.unknown",
               verdict: "rejected",
               error: { code: ERROR_CODES.OP_NOT_FOUND, message: "Unknown", retryable: false },
             }),
-          cancelOp: async (_pipe: string, requestId: string) => {
+          cancelOp: async (requestId: string) => {
             cancels.push(requestId);
             settleSync(Deferred.succeed(released, undefined));
             return {
@@ -212,6 +220,10 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
               alreadySettled: false,
             };
           },
+        };
+        const operator = {
+          listSessions: async () => [obs],
+          forPipe: () => pipeClient,
         } as unknown as RevitOperatorService;
         const endpoint = { sessionId };
 

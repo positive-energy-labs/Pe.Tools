@@ -1,12 +1,11 @@
 import { webClient } from "../../../scripts/web-paths.ts";
+import { devT3Home, runtimeOwnerRejection } from "@pe/host-contracts/node/service-identity";
 import {
-  devT3Home,
   discoverService,
-  runtimeOwnerRejection,
   serviceFilePath,
   sweepDeadServiceFiles,
   type ServiceFile,
-} from "@pe/host-contracts/node/service-identity";
+} from "@pe/revit-client/pe-service";
 import { createJiti } from "jiti";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";

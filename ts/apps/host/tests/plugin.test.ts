@@ -1,10 +1,6 @@
-import {
-  claimServiceHost,
-  readServiceFile,
-  wrapServiceToken,
-} from "@pe/host-contracts/node/service-identity";
-
-import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
+import { hostContextTokenPath, wrapServiceToken } from "@pe/host-contracts/node/service-identity";
+import { readServiceFile } from "@pe/revit-client/pe-service";
+import { claimServiceHost } from "@pe/revit-client/pe-service-host";
 import { peDbFencePath } from "@pe/host-internal/sqlite";
 import { peaAgentInstructions } from "@pe/mcps";
 import { peRoutes } from "@pe/product-catalog/catalog";

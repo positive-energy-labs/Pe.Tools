@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { readServiceFile, serviceFilePath } from "@pe/host-contracts/node/service-identity";
+import { readServiceFile, serviceFilePath } from "@pe/revit-client/pe-service";
 import { hostServiceName } from "@pe/runtime/runtime-owner";
 
 test("the dev tray host recovers after a competing supervisor outlasts the first claim", async () => {

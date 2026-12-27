@@ -87,7 +87,8 @@ public sealed class PeAppGeneration : IPeShellGeneration {
                 registry.RegisterRootBindings(RevitSettingsRuntimeRegistration.RootBindings);
                 registry.RegisterModules(FamilyModelSettingsRegistration.StructuralModules);
                 registry.RegisterRootBindings(FamilyModelSettingsRegistration.RootBindings);
-            });
+            },
+            sessionId: PeAppShell.ConnectedSessionId);
 
         var modules = HostRuntime.RequireModuleRegistry();
         if (RevitUiSession.TryGetCurrentUIApplication() is { } uiApp)

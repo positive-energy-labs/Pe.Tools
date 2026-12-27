@@ -78,7 +78,9 @@ import {
 } from "./host-lifecycle.ts";
 import { identityRefusal, refusalJson } from "./http-problems.ts";
 import { getHostStatus } from "./local-ops.ts";
+import { resolveSessionLaunchSpec } from "./local/installed-app.ts";
 import { findPeProduct, RevitOperatorClient } from "./local/index.ts";
+import { PE_TOOLS_PRODUCT_ID } from "./local/revit-transport.ts";
 import { isDirectLoopback } from "./local/plugin-types.ts";
 import { MachineOwner } from "./machine.ts";
 import { mcpRoute, PE_MCP_PROTECTED_RESOURCE_PATH, requestPublicOrigin } from "./mcp-route.ts";
@@ -97,7 +99,7 @@ import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { historyRoutes } from "./reads/history-routes.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
 import { revitWindowCaptureRoute } from "./revit-window-capture.ts";
-import { instancesReadingsRoute, makeSdkReadings, resolveStartProject } from "./session-route.ts";
+import { instancesReadingsRoute, makeSdkReadings } from "./session-route.ts";
 import { settingsSchemaPath } from "./settings-schema.ts";
 import { staticSpaLayer } from "./static-spa.ts";
 import { servedWebStamp } from "./build-stamp.ts";
@@ -936,7 +938,6 @@ const familiesReaderLayer = FamiliesReader.layer(
     const cacheDb = yield* CacheDb;
     const operator = yield* RevitOperatorClient;
     const scratch = productScratchPath(config.rootPath);
-    const project = resolveStartProject(config.lane, config.sourceRoot);
     const timingKey = { ns: "families", key: "read-costs" };
     const readCosts = (db: CoreDb) =>
       db
@@ -945,6 +946,14 @@ const familiesReaderLayer = FamiliesReader.layer(
         .where(and(eq(cacheKv.ns, timingKey.ns), eq(cacheKv.key, timingKey.key)))
         .get()?.value;
     const workerPipes = new Map<string, string>();
+    const workerProcesses = new Map<
+      string,
+      {
+        readonly pid: number;
+        readonly startTimeUtcTicks: string;
+        readonly executablePath?: string | null;
+      }
+    >();
 
     return {
       store: makeFamiliesHeavyStore,
@@ -965,29 +974,32 @@ const familiesReaderLayer = FamiliesReader.layer(
         start: ({ id, year }) =>
           Effect.tryPromise({
             try: async (signal) => {
-              await operator.planSession(
-                {
-                  revitMajorYear: year,
-                  launchId: id,
-                  background: true,
-                  snapshot: config.lane === "dev",
-                  ...(project ? { projectPaths: [project] } : {}),
-                },
-                signal,
-              );
-              const started = await operator.startSession(
-                {
-                  revitMajorYear: year,
-                  launchId: id,
-                  background: true,
-                  snapshot: config.lane === "dev",
-                  ...(project ? { projectPaths: [project] } : {}),
-                },
-                signal,
-              );
+              const launchSpec = resolveSessionLaunchSpec(config, year);
+              const startReq = {
+                revitMajorYear: year,
+                launchId: id,
+                background: true,
+                snapshot: config.lane === "dev",
+                ...(launchSpec.projectPaths?.length
+                  ? { projectPaths: [...launchSpec.projectPaths] }
+                  : {}),
+                ...(launchSpec.products?.length ? { products: [...launchSpec.products] } : {}),
+              };
+              await operator.planSession(startReq, signal);
+              const started = await operator.startSession(startReq, signal);
               const pipeName =
-                started.readyReceipts[0]?.pipeName ?? started.session.products[0]?.pipeName ?? null;
+                findPeProduct(started.session)?.pipeName ??
+                started.readyReceipts[0]?.pipeName ??
+                started.session.products[0]?.pipeName ??
+                null;
               if (pipeName) workerPipes.set(id, pipeName);
+              if (started.session.process) {
+                workerProcesses.set(id, {
+                  pid: started.session.process.pid,
+                  startTimeUtcTicks: started.session.process.startTimeUtcTicks,
+                  executablePath: started.session.process.executablePath,
+                });
+              }
               return { ready: Boolean(pipeName) };
             },
             catch: (error) => (error instanceof Error ? error : Error(String(error))),
@@ -997,20 +1009,18 @@ const familiesReaderLayer = FamiliesReader.layer(
             try: async (signal) => {
               let pipeName = workerPipes.get(id) ?? null;
               if (!pipeName) {
-                const status = await operator.getSessionStatus(id, signal);
+                const status = await operator.getSessionStatus(id, undefined, signal);
                 pipeName = findPeProduct(status)?.pipeName ?? null;
               }
               if (!pipeName) throw new Error(`Worker '${id}' has no ready pipe.`);
-              const opened = await operator.openDocument(
-                pipeName,
+              const opened = await operator.forPipe(pipeName, PE_TOOLS_PRODUCT_ID).openDocument(
                 {
                   path,
                   detachFromCentral: true,
                   windowMode: "headless",
                   linksPolicy: "allow",
                 },
-                crypto.randomUUID(),
-                signal,
+                { requestId: crypto.randomUUID(), signal },
               );
               return { openId: String(opened.fence.openSequence) };
             },
@@ -1019,11 +1029,48 @@ const familiesReaderLayer = FamiliesReader.layer(
         stop: ({ id }) =>
           Effect.tryPromise({
             try: async (signal) => {
+              let result;
+              try {
+                result = await operator.stopSession(
+                  { launchId: id, unsavedPolicy: "discard", force: true },
+                  signal,
+                );
+              } catch (stopError) {
+                let proc = workerProcesses.get(id);
+                if (!proc) {
+                  const status = await operator
+                    .getSessionStatus(id, undefined, signal)
+                    .catch(() => null);
+                  if (status?.process) {
+                    proc = {
+                      pid: status.process.pid,
+                      startTimeUtcTicks: status.process.startTimeUtcTicks,
+                      executablePath: status.process.executablePath,
+                    };
+                  }
+                }
+                if (proc) {
+                  const verified = await operator.verifyProcess(
+                    {
+                      pid: proc.pid,
+                      expectedStartTimeUtcTicks: proc.startTimeUtcTicks,
+                      expectedExecutablePath: proc.executablePath ?? null,
+                    },
+                    signal,
+                  );
+                  if (!verified.alive || !verified.matched) {
+                    workerPipes.delete(id);
+                    workerProcesses.delete(id);
+                    return;
+                  }
+                }
+                throw stopError;
+              }
+              if (result.processStop.confirmedDead !== true) {
+                throw new Error(`Worker '${id}' teardown did not confirm process exit.`);
+              }
               workerPipes.delete(id);
-              await operator.stopSession(
-                { launchId: id, unsavedPolicy: "discard", force: true },
-                signal,
-              );
+              workerProcesses.delete(id);
             },
             catch: (error) => (error instanceof Error ? error : Error(String(error))),
           }),

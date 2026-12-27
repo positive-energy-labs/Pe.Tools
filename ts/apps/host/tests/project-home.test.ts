@@ -5,7 +5,11 @@ import { join } from "node:path";
 import { NodeFileSystem } from "@effect/platform-node";
 import { documentKeySchema } from "@pe/host-contracts/agent";
 import { SSE_EVENT_TYPES } from "@pe/host-contracts/pe-revit-contract";
-import { makeOpEnvelope, makeSseEvent, makeTrackedDoc } from "./test-revit-wire.ts";
+import {
+  makeOpEnvelope,
+  makeSseEvent,
+  makeTrackedDoc,
+} from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import {
   ActionJournal,

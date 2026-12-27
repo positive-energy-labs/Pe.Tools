@@ -1,12 +1,10 @@
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Pe.Bcl.Compat;
+using Pe.Revit.Json;
 using Pe.Revit.Scripting.Pods;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.StorageRuntime;
-#if NET8_0_OR_GREATER
-using System.Text.Json;
-#endif
 
 namespace Pe.Revit.Scripting.Storage;
 
@@ -57,11 +55,7 @@ public sealed class ScriptArtifactWriter {
     public ScriptArtifactData WriteJson<T>(string relativePath, T value) =>
         this.WriteArtifact(
             EnsureExtension(relativePath, ".json"),
-#if NET8_0_OR_GREATER
-            System.Text.Json.JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true }),
-#else
-            JsonConvert.SerializeObject(value, Formatting.Indented),
-#endif
+            CollectibleJson.Serialize(value, CollectibleJson.Indented),
             "application/json"
         );
 

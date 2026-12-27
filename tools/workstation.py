@@ -17,6 +17,7 @@ import sys
 import tempfile
 import tomllib
 import urllib.error
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -24,6 +25,8 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKSPACE_INSTALL = ("pnpm", "install", "--frozen-lockfile", "--prefer-offline")
 FEED = "https://nuget.pkg.github.com/positive-energy-labs/index.json"
 FEED_NAME = "PeRevitSdkGitHub"
+NPM_REGISTRY = "https://npm.pkg.github.com"
+NPM_PACKAGES = ("@positive-energy-labs/revit-client", "@pe/revit-client")
 CREDENTIAL_ENV = f"NuGetPackageSourceCredentials_{FEED_NAME}"
 AUTH_HINT = (
     "Run `gh auth refresh -s read:packages`, set "
@@ -155,6 +158,34 @@ def sdk_npm_tarball_destination():
     return ROOT / ".artifacts" / "sdk" / "pe-revit-client.tgz"
 
 
+def lockfile_npm_client_spec(lockfile=None):
+    path = Path(lockfile) if lockfile is not None else ROOT / "ts" / "pnpm-lock.yaml"
+    if not path.is_file():
+        return None, None
+    text = path.read_text(encoding="utf-8")
+    match = re.search(
+        r"^[ \t]*'@pe/revit-client@file:\.\./\.artifacts/sdk/pe-revit-client\.tgz':[ \t]*\r?\n"
+        r"((?:[ \t]+.*\r?\n)*)",
+        text,
+        re.M,
+    )
+    if not match:
+        return None, None
+    block = match.group(1)
+    integrity = re.search(r"integrity:\s*(sha(?:256|384|512)-[A-Za-z0-9+/=]+)", block)
+    version = re.search(r"^\s+version:\s*([^\s'\"#]+)", block, re.M)
+    return (integrity.group(1) if integrity else None), (version.group(1) if version else None)
+
+
+def verify_sri(data, expected_sri):
+    algo, _, _ = expected_sri.partition("-")
+    if algo not in ("sha256", "sha384", "sha512"):
+        return False, f"unsupported SRI algorithm: {expected_sri}"
+    digest = base64.b64encode(hashlib.new(algo, data).digest()).decode("ascii")
+    actual = f"{algo}-{digest}"
+    return actual == expected_sri, actual
+
+
 def locate_local_npm_tarball(feed_dir, pin):
     manifest_path = feed_dir / "feed-manifest.json"
     if manifest_path.is_file():
@@ -172,27 +203,150 @@ def locate_local_npm_tarball(feed_dir, pin):
     return direct if direct.is_file() else None
 
 
-def stage_npm_client(source=None):
+def local_feed_npm_sha256(feed_dir, pin):
+    manifest_path = feed_dir / "feed-manifest.json"
+    if not manifest_path.is_file():
+        return None
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if manifest.get("version") == pin:
+            for artifact in manifest.get("artifacts", []):
+                if artifact.get("kind") == "npm" and artifact.get("sha256"):
+                    return str(artifact["sha256"]).strip().lower()
+    except (OSError, json.JSONDecodeError):
+        pass
+    return None
+
+
+def locate_cached_nuget_npm_tarball(pin):
+    pkg_dir = nuget_cache() / "pe.revit.sdk" / pin.lower()
+    for rel in (f"npm/pe-revit-client-{pin}.tgz", f"clients/pe-revit-client-{pin}.tgz"):
+        candidate = pkg_dir / rel
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def npm_auth_token(source):
+    if source and source.token:
+        return source.token
+    _, env_token = parse_nuget_env_credential(os.environ.get(CREDENTIAL_ENV, ""))
+    return env_token or os.environ.get("NODE_AUTH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+
+
+def fetch_url_bytes(url, token=""):
+    request = urllib.request.Request(url, headers={"Accept": "application/json, application/octet-stream"})
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return response.read()
+
+
+def download_npm_client_bytes(pin, source):
+    token = npm_auth_token(source)
+    explicit_url = os.environ.get("PE_SDK_NPM_TARBALL_URL", "").strip()
+    if explicit_url:
+        try:
+            return fetch_url_bytes(explicit_url, token), f"PE_SDK_NPM_TARBALL_URL ({explicit_url})"
+        except (urllib.error.URLError, OSError) as error:
+            return None, f"failed downloading PE_SDK_NPM_TARBALL_URL ({explicit_url}): {error}"
+
+    if not token:
+        return None, f"no auth token available for GitHub Packages npm registry ({NPM_REGISTRY})"
+
+    registry = os.environ.get("PE_SDK_NPM_REGISTRY", NPM_REGISTRY).rstrip("/")
+    explicit_pkg = os.environ.get("PE_SDK_NPM_PACKAGE", "").strip()
+    packages = (explicit_pkg,) if explicit_pkg else NPM_PACKAGES
+    errors = []
+    for pkg in packages:
+        meta_url = f"{registry}/{urllib.parse.quote(pkg, safe='')}"
+        try:
+            meta = json.loads(fetch_url_bytes(meta_url, token).decode("utf-8"))
+        except (urllib.error.URLError, OSError, ValueError) as error:
+            errors.append(f"{pkg}: {error}")
+            continue
+        tarball_url = ((meta.get("versions") or {}).get(pin) or {}).get("dist", {}).get("tarball")
+        if not tarball_url:
+            errors.append(f"{pkg}: version {pin} not found in registry metadata")
+            continue
+        try:
+            return fetch_url_bytes(tarball_url, token), f"{pkg}@{pin} ({registry})"
+        except (urllib.error.URLError, OSError) as error:
+            errors.append(f"{tarball_url}: {error}")
+    return None, "; ".join(errors) or f"version {pin} not available at {registry}"
+
+
+def stage_npm_client(source=None, *, lockfile=None):
     source = source or resolve_sdk_source()
+    pin = sdk_pin()
     dest = sdk_npm_tarball_destination()
-    if source.kind != "local" or not source.feed:
-        if dest.is_file():
+    expected_sri, lock_version = lockfile_npm_client_spec(lockfile)
+    if lock_version and lock_version != pin:
+        print(
+            f"SDK version mismatch: global.json pins {pin} but ts/pnpm-lock.yaml locks @pe/revit-client@{lock_version}.",
+            file=sys.stderr,
+        )
+        return 1
+
+    if dest.is_file():
+        existing_bytes = dest.read_bytes()
+        if expected_sri:
+            ok, _ = verify_sri(existing_bytes, expected_sri)
+            if ok:
+                return 0
+        elif source.kind != "local":
             return 0
-        print(
-            f"Cannot stage @pe/revit-client tarball: SDK source is '{source.kind}' ({source.detail}). "
-            "Set PE_SDK_FEED or mirror ~/source/feeds/pe-revit-sdk.",
-            file=sys.stderr,
-        )
-        return 1
-    tarball = locate_local_npm_tarball(Path(source.feed), sdk_pin())
-    if tarball is None:
-        print(
-            f"Missing npm tarball for pinned SDK {sdk_pin()} under {source.feed}/npm/.",
-            file=sys.stderr,
-        )
-        return 1
+
+    src_bytes = None
+    origin = ""
+    if source.kind == "local" and source.feed:
+        feed_dir = Path(source.feed)
+        tarball = locate_local_npm_tarball(feed_dir, pin)
+        if tarball is None:
+            print(
+                f"Missing npm tarball for pinned SDK {pin} under {source.feed}/npm/.",
+                file=sys.stderr,
+            )
+            return 1
+        src_bytes = tarball.read_bytes()
+        origin = str(tarball)
+        expected_sha256 = local_feed_npm_sha256(feed_dir, pin)
+        if expected_sha256:
+            actual_sha256 = hashlib.sha256(src_bytes).hexdigest()
+            if actual_sha256 != expected_sha256:
+                print(
+                    f"Tarball SHA-256 mismatch for {tarball}: expected {expected_sha256} (feed-manifest.json), got {actual_sha256}.",
+                    file=sys.stderr,
+                )
+                return 1
+    else:
+        cached = locate_cached_nuget_npm_tarball(pin)
+        if cached is not None:
+            src_bytes = cached.read_bytes()
+            origin = str(cached)
+        else:
+            src_bytes, detail = download_npm_client_bytes(pin, source)
+            origin = detail
+            if src_bytes is None:
+                print(
+                    f"Cannot stage @pe/revit-client@{pin} tarball (SDK source '{source.kind}'): {detail}. "
+                    "Set PE_SDK_FEED, mirror ~/source/feeds/pe-revit-sdk, or publish @pe/revit-client to GitHub Packages.",
+                    file=sys.stderr,
+                )
+                return 1
+
+    if expected_sri:
+        ok, actual_sri = verify_sri(src_bytes, expected_sri)
+        if not ok:
+            actual_sha256 = hashlib.sha256(src_bytes).hexdigest()
+            print(
+                f"Tarball integrity mismatch for {origin} against ts/pnpm-lock.yaml: "
+                f"expected {expected_sri}, got {actual_sri} (sha256={actual_sha256}).",
+                file=sys.stderr,
+            )
+            return 1
+
     dest.parent.mkdir(parents=True, exist_ok=True)
-    src_bytes = tarball.read_bytes()
     if not dest.is_file() or dest.read_bytes() != src_bytes:
         with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
             staged = Path(temp) / dest.name

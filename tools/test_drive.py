@@ -185,11 +185,11 @@ elif verb == "teardown":
     out("teardown.json", {"hostAlive": dirty, "livePids": [999] if dirty else [], "sourceModelsUnchanged": True})
 elif verb == "sdk":
     name, action, code = rest[0], rest[2], Path("refuse.txt").read_text() if Path("refuse.txt").exists() else ""
-    if action == "list": answer = {"result": {"documents": [{"openId": "one"}]}}
+    if action == "list": answer = {"result": {"documents": [{"key": {"id": "one"}}]}}
     elif action == "close" and code: answer = {"exitCode": 1, "diagnostics": [{"code": code, "detail": Path("say.txt").read_text() if Path("say.txt").exists() else "refused"}]}
     elif action == "open":
         path_arg = rest[rest.index("--path") + 1] if "--path" in rest else rest[3]
-        answer = {"result": {"document": {"openId": Path(path_arg).stem, "centralPath": str(Path(path_arg).parent / "hub.rvt")}}}
+        answer = {"result": {"document": {"key": {"id": Path(path_arg).stem, "centralPath": str(Path(path_arg).parent / "hub.rvt")}}}}
     elif action == "hr": answer = {"applied": "--restart" in rest, "restarted": "--restart" in rest, "restartRequired": False}
     else: answer = {"result": {}}
     out(name + ".json", {"exitCode": 0, **answer} if "result" in answer or "exitCode" in answer else answer)
@@ -232,11 +232,11 @@ class StandInTest(unittest.TestCase):
                 self.wfile.write(json.dumps(answer).encode())
 
             def do_GET(self):
-                window = {"title": "Duplicate Types", "modal": True, "childTexts": ["Types already exist."], "buttons": [{"name": "OK"}]}
-                shown = [window | {"handle": handle} for handle in dialogs[:1]]
+                window = {"title": "Duplicate Types", "isModal": True, "bodyText": "Types already exist.", "buttons": [{"text": "OK"}]}
+                shown = [window | {"hwndHex": handle} for handle in dialogs[:1]]
                 if len(dialogs) > 1:
                     del dialogs[0]
-                body = [{"state": "running"}] if self.path.startswith("/actions") else {"result": {"windows": shown}}
+                body = [{"state": "running"}] if self.path.startswith("/actions") else {"dialogs": shown}
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(json.dumps(body).encode())
@@ -357,15 +357,6 @@ class StandInTest(unittest.TestCase):
         self.dialogs[:] = [str(handle) for handle in range(99)]
         done, _ = self.drive("import drive; drive.LOOK_EVERY = 0.2", "d.command('wait', 'python', '-c', 'import time; time.sleep(2)')")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-
-    def test_a_refused_close_of_the_active_model_sets_up_again(self):
-        self.drive("d.check('bad', False)")
-        (self.checkout / "refuse.txt").write_text("doc.no-active-replacement")
-        done, calls = self.drive("d.check('good', True)")
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual([c[0] for c in calls], ["sdk", "sdk", "teardown", "setup", "teardown"])
-        self.assertEqual(calls[3][2:], ["--model", "source.rvt"])
-        self.assertIn("setting up again, because Revit will not close its active model", done.stdout)
 
     def test_a_session_is_shared_by_drives_until_more_than_the_model_changes(self):
         shared = {"flags": ("--session", "a")}

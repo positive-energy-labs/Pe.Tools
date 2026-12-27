@@ -36,7 +36,7 @@ internal static class OpRunner {
         string? evidence = null;
         try {
             if (response is IEvidenced<IObserved> evidenced)
-                evidence = JsonConvert.SerializeObject(evidenced.Evidence, RevitDataJson.Wire);
+                evidence = ProductOpDispatcher.SerializeWire(evidenced.Evidence);
         } catch (Exception exception) {
             error ??= exception;
         }

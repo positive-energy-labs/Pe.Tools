@@ -57,8 +57,10 @@ CHECKOUT = Path(__file__).resolve().parents[1]
 QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MODEL_CATALOG = Path("models/catalog.json")
 ADDIN = "dotnet/Pe.App/Pe.App.csproj"
+ADDIN_GENERATION = "dotnet/Pe.App.Generation/Pe.App.Generation.csproj"
 DEV_REVIT_YEAR = "2026"
-PRODUCT_ID = "pe.tools"
+PRODUCT_ID = "Pe.Tools"
+PRODUCT_SLUG = "PeTools"
 COPIED = ["Pods", "Pages", ".agents", ".claude", ".codex", ".pea", "settings", "preferences.json", "AGENTS.md"]
 LOCAL = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Positive Energy" / "Pe.Tools"
 
@@ -488,8 +490,28 @@ def same_path(left: str | None, right: str) -> bool:
     return bool(left) and os.path.normcase(os.path.abspath(left)) == os.path.normcase(os.path.abspath(right))
 
 
+def installed_addin_manifest(year: str, install_root: Path | None = None, appdata: Path | None = None) -> Path:
+    root = install_root or LOCAL
+    roaming = appdata or Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    addins_dir = roaming / "Autodesk" / "Revit" / "Addins" / year
+    for name in ("Pe.App.addin", "PeTools.addin"):
+        candidate = addins_dir / name
+        if candidate.is_file():
+            return candidate
+    if addins_dir.is_dir():
+        for candidate in sorted(addins_dir.glob("*.addin")):
+            text = candidate.read_text(encoding="utf-8", errors="replace")
+            if "Pe.App.dll" in text or "PeTools" in text:
+                return candidate
+    staged_dir = root / "addins" / "Pe.App" / year
+    if staged_dir.is_dir():
+        for candidate in sorted(staged_dir.glob("*.addin")):
+            return candidate
+    raise RuntimeError(f"Missing installed Revit {year} add-in manifest under {addins_dir} or {staged_dir}")
+
+
 def installed_identity() -> dict:
-    manifest = LOCAL / "product.payloads.json"
+    manifest = LOCAL / "product.install.json"
     data = json.loads(manifest.read_text(encoding="utf8"))
     if data.get("product") != "Pe.Tools" or data.get("vendor") != "Positive Energy":
         raise RuntimeError(f"Unexpected installed manifest: {manifest}")
@@ -497,9 +519,21 @@ def installed_identity() -> dict:
     cli = next(p for p in payloads if p["type"] == "Cli" and p["name"] == "pe-revit")
     host = next(p for p in payloads if p["type"] == "VersionedApp" and p["name"] == "host")
     pea = next(p for p in payloads if p["type"] == "VersionedApp" and p["name"] == "pea")
-    paths = {"manifest": manifest, "sdk": LOCAL / "shims" / (cli["name"] + ".exe"),
-             "host": LOCAL / "bin" / host["name"] / host["entry"],
-             "pea": LOCAL / "bin" / pea["name"] / pea["entry"]}
+
+    def resolve_entry(entry: dict, default_dir: str, default_file: str) -> Path:
+        rel = entry.get("entryPath") or f"{default_dir}/{entry['name']}/{entry.get('entry') or default_file}"
+        return LOCAL / Path(str(rel).replace("\\", "/"))
+
+    paths = {
+        "manifest": manifest,
+        "sdk": resolve_entry(cli, "cli", cli["name"] + ".exe"),
+        "host": resolve_entry(host, "apps", host["entry"]),
+        "pea": resolve_entry(pea, "apps", pea["entry"]),
+    }
+    for updater_candidate in (LOCAL / "Pe.Revit.Updater.exe", LOCAL / "cli" / cli["name"] / "Pe.Revit.Updater.exe"):
+        if updater_candidate.is_file():
+            paths["updater"] = updater_candidate
+            break
     for path in paths.values():
         if not path.is_file() or not path.resolve().is_relative_to(LOCAL.resolve()):
             raise RuntimeError(f"Missing or noncanonical installed payload: {path}")
@@ -519,8 +553,10 @@ def setup_installed(run: str, state: dict, args: list[str]) -> None:
     if any(session_launch_id(row).lower() == session.lower() and session_active(row) for row in before):
         sys.exit(f"Session {session} already exists; choose a new run name")
     window = [] if "--foreground" in args else ["--background"]
+    reuse = ["--reuse"] if ("--reuse" in args or os.environ.get("PE_KEEP_WARM") == "1") else []
+    addin_path = installed_addin_manifest("2025", Path(state["installation"]["root"]))
     start = ["session", "start", "--lane", "installed", "--launch-id", session, "--year", "2025",
-             "--product", f"{PRODUCT_ID}:pe-tools:{state['installation']['root']}", *window]
+             "--product", f"{PRODUCT_ID}={PRODUCT_SLUG}:{addin_path}", *reuse, *window]
     plan_code, plan = sdk_call(run, "session-start-plan", [*start, "--plan"])
     if plan_code != 0 or not isinstance(plan, dict) or plan.get("lane") != "installed":
         sys.exit("Installed session plan did not establish installed payload; no session was started")
@@ -890,6 +926,8 @@ def setup(run: str, args: list[str]) -> None:
     if not installed and not host_only:
         state["devYear"] = year
         state["snapshot"] = snapshot
+        if "--reuse" in args or os.environ.get("PE_KEEP_WARM") == "1":
+            state["reuse"] = True
         if configuration:
             state["configuration"] = configuration
     save(run, state)
@@ -971,7 +1009,8 @@ def dev_session(run: str, state: dict, args: list[str], *, on_planned=None, befo
     session = f"acc-{run}"
     window = [] if "--foreground" in args else ["--background"]
     all_addins = "--all-addins" in args
-    expected_shape = "UserWithAddins" if all_addins else "Isolated"
+    expected_shape = "userWithAddins" if all_addins else "isolated"
+    reuse = "--reuse" in args or bool(state.get("reuse")) or os.environ.get("PE_KEEP_WARM") == "1"
     configs = value_list(args, "--configuration")
     configuration = configs[0].strip() if configs else state.get("configuration")
     if "--hot-reload" in args:
@@ -985,7 +1024,8 @@ def dev_session(run: str, state: dict, args: list[str], *, on_planned=None, befo
              "--project", ADDIN,
              *(["--configuration", configuration] if configuration else []),
              *(["--snapshot"] if snapshot else []),
-             *(["--all-addins"] if all_addins else []), *window]
+             *(["--all-addins"] if all_addins else []),
+             *(["--reuse"] if reuse else []), *window]
     plan_code, plan = sdk_call(run, "session-start-plan", [*start, "--plan"])
     if plan_code != 0 or not isinstance(plan, dict) or str(plan.get("shape") or "") != expected_shape:
         sys.exit(f"The start plan must confirm launch shape {expected_shape!r} before launch")

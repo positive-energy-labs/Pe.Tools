@@ -13,6 +13,7 @@ import {
 import { readHoldings } from "./holdings-reading.ts";
 import {
   findPeProduct,
+  PE_TOOLS_PRODUCT_ID,
   RevitOperatorClient,
   type RevitOperatorService,
 } from "./local/revit-transport.ts";
@@ -33,7 +34,7 @@ async function findSessionPipe(
   selection: SdkSessionSelector | undefined,
   signal?: AbortSignal,
 ): Promise<{ readonly pipeName: string; readonly pid?: number; readonly launchId: string } | null> {
-  const sessions = await operator.listSessions(signal);
+  const sessions = await operator.listSessions(undefined, signal);
   const match = sessions.find((s) => {
     if (s.state === "stopped" || s.state === "failed") return false;
     if (!selection) return true;
@@ -66,7 +67,7 @@ const readSdk = Effect.fn("Sdk.reading")(function* (
     try: async (signal): Promise<unknown> => {
       switch (request.read) {
         case "sessions": {
-          const all = await operator.listSessions(signal);
+          const all = await operator.listSessions(undefined, signal);
           const filtered = request.session
             ? all.filter((s) =>
                 "id" in request.session!
@@ -77,9 +78,20 @@ const readSdk = Effect.fn("Sdk.reading")(function* (
           return { sessions: filtered };
         }
         case "doctor": {
-          const sessions = await operator.listSessions(signal);
+          const [installs, sessions] = await Promise.all([
+            operator.listRevitInstalls(undefined, signal).catch(() => []),
+            operator.listSessions(undefined, signal),
+          ]);
+          const revitYears = [
+            ...new Set(
+              [
+                ...installs.map((install) => install.majorYear),
+                ...sessions.map((s) => s.revitMajorYear),
+              ].filter(Number.isInteger),
+            ),
+          ].sort((a, b) => a - b);
           return {
-            revitYears: [...new Set(sessions.map((s) => s.revitMajorYear))].sort((a, b) => a - b),
+            revitYears,
             sessionsCount: sessions.length,
           };
         }
@@ -91,13 +103,17 @@ const readSdk = Effect.fn("Sdk.reading")(function* (
           }
           const target = await findSessionPipe(operator, request.session, signal);
           if (!target) return { result: { recents: [] } };
-          const cloudRecent = await operator.listCloudRecent(target.pipeName, signal);
+          const cloudRecent = await operator
+            .forPipe(target.pipeName, PE_TOOLS_PRODUCT_ID)
+            .listCloudRecent({ signal });
           return { result: { recents: cloudRecent.entries } };
         }
         case "documents": {
           const target = await findSessionPipe(operator, request.session, signal);
           if (!target) throw new Error("No matching active Revit session found.");
-          const documents = await operator.listDocs(target.pipeName, signal);
+          const { documents } = await operator
+            .forPipe(target.pipeName, PE_TOOLS_PRODUCT_ID)
+            .listDocs(signal);
           return { launchId: target.launchId, documents };
         }
         case "dialogs": {

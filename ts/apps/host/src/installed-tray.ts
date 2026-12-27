@@ -3,8 +3,8 @@ import {
   formatProcessStartUtc,
   serviceFilePath,
   type ServiceFile,
-  type ServiceHostHandle,
-} from "@pe/host-contracts/node/service-identity";
+} from "@pe/revit-client/pe-service";
+import type { ServiceHostHandle } from "@pe/revit-client/pe-service-host";
 import { spawnHostChild } from "@pe/host-internal/host-child";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";

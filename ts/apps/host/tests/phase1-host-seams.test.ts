@@ -1,5 +1,14 @@
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-identity";
-import { SSE_EVENT_TYPES, type SseEventEnvelope } from "@pe/host-contracts/pe-revit-contract";
+import type { ServiceHostHandle } from "@pe/revit-client/pe-service-host";
+import {
+  ERROR_CODES,
+  SSE_EVENT_TYPES,
+  type SseEventEnvelope,
+} from "@pe/host-contracts/pe-revit-contract";
+import {
+  makeOpEnvelope,
+  makeSseEvent,
+  makeTrackedDoc,
+} from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import { ADMISSION_RESEND_HEADER, documentKeySchema } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
@@ -31,7 +40,6 @@ import type { RevitOperatorService } from "../src/local/revit-transport.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { settle } from "./effect-test.ts";
-import { makeLegacyRevitTransport, makeSseEvent, makeTrackedDoc } from "./test-revit-wire.ts";
 
 describe("Wave 2 Phase 1 desktop seams", () => {
   test("catalog readers require a single owner and match their declared reading", () => {
@@ -96,7 +104,6 @@ describe("Wave 2 Phase 1 desktop seams", () => {
   });
 
   test("scripting.execute via POST /call is refused as operation.mutation, and only a refusal that proves it claims never dispatched", async () => {
-    const encoder = new TextEncoder();
     const docKey = documentKeySchema.parse("doc-ro-script-phase1");
     const docFence = { incarnationId: "inc-ro", openId: "1", keyEpoch: 0 };
     const sessionRef: RevitSessionRef = {
@@ -136,41 +143,54 @@ describe("Wave 2 Phase 1 desktop seams", () => {
     await settle(Queue.offer(rosterQueue, { sessions: [sessionRef], complete: true }));
     const transportLayer = Layer.succeed(
       RevitTransport,
-      makeLegacyRevitTransport({
+      RevitTransport.of({
         roster: Stream.fromQueue(rosterQueue),
         events: () => Stream.fromQueue(sseQueue),
         listDocs: () => Effect.succeed([trackedDoc]),
-        exchange: (_sessionId, req) => {
-          const parsed = req.body ? (JSON.parse(req.body) as Record<string, unknown>) : {};
-          const requestId = String(parsed.requestId ?? "");
-          const key = String(parsed.key ?? "");
-          sent.push({ key, requestId, body: parsed.body });
+        invokeOp: (_sessionId, req) => {
+          sent.push({ key: req.opName, requestId: req.requestId, body: req.input });
           if (failNext) {
             failNext = false;
-            return Effect.succeed({
-              status: 422,
-              body: encoder.encode(
-                JSON.stringify({
-                  requestId,
-                  key,
-                  verdict: "failed",
-                  error: { code: "script.compile", message: "CS1002 syntax error" },
-                }),
-              ),
-            });
-          }
-          return Effect.succeed({
-            status: 200,
-            body: encoder.encode(
-              JSON.stringify({
-                requestId,
-                key,
-                verdict: "ok",
-                result: { status: "Succeeded", output: "count=42" },
+            return Effect.succeed(
+              makeOpEnvelope({
+                requestId: req.requestId,
+                opName: req.opName,
+                verdict: "failed",
+                effectKnowledge: "unchanged",
+                error: {
+                  code: ERROR_CODES.INVALID_REQUEST,
+                  message: "CS1002 syntax error",
+                  retryable: false,
+                },
               }),
-            ),
-          });
+            );
+          }
+          return Effect.succeed(
+            makeOpEnvelope({
+              requestId: req.requestId,
+              opName: req.opName,
+              verdict: "committed",
+              effectKnowledge: "confirmed",
+              result: { status: "Succeeded", output: "count=42" },
+            }),
+          );
         },
+        getOp: (_sessionId, requestId) =>
+          Effect.succeed(
+            makeOpEnvelope({
+              requestId,
+              opName: "op.unknown",
+              verdict: "rejected",
+              error: { code: ERROR_CODES.OP_NOT_FOUND, message: "Unknown", retryable: false },
+            }),
+          ),
+        cancelOp: (_sessionId, requestId) =>
+          Effect.succeed({
+            requestId,
+            productId: "Pe.Tools",
+            cancelRequested: false,
+            alreadySettled: false,
+          }),
       }),
     );
 

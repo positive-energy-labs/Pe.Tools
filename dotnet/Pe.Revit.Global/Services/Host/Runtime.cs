@@ -26,9 +26,10 @@ public static class HostRuntime {
     private static readonly object Sync = new();
     private static readonly Lazy<string?> ProcessSessionId = new(ComputeProcessSessionId);
     private static SettingsRuntimeRegistry? _moduleRegistry;
+    private static string? _connectedSessionId;
     private static int _generation;
 
-    public static string? ConnectedSessionId => _moduleRegistry is null ? null : ProcessSessionId.Value;
+    public static string? ConnectedSessionId => _moduleRegistry is null ? null : _connectedSessionId ?? ProcessSessionId.Value;
 
     public static int ConnectionGeneration => Volatile.Read(ref _generation);
 
@@ -39,7 +40,8 @@ public static class HostRuntime {
 
     public static void Initialize(
         RevitTaskQueue revitTaskQueue,
-        Action<SettingsRuntimeRegistry>? configureModules = null
+        Action<SettingsRuntimeRegistry>? configureModules = null,
+        string? sessionId = null
     ) {
         _ = revitTaskQueue ?? throw new ArgumentNullException(nameof(revitTaskQueue));
         lock (Sync) {
@@ -47,6 +49,7 @@ public static class HostRuntime {
             var registry = new SettingsRuntimeRegistry();
             configureModules?.Invoke(registry);
             _moduleRegistry = registry;
+            _connectedSessionId = string.IsNullOrWhiteSpace(sessionId) ? null : sessionId!.Trim();
             Interlocked.Increment(ref _generation);
             Log.Information(
                 "Host runtime initialized: Modules={ModuleCount}",
@@ -59,6 +62,7 @@ public static class HostRuntime {
         lock (Sync) {
             Log.Information("Host runtime shutdown.");
             _moduleRegistry = null;
+            _connectedSessionId = null;
         }
     }
 

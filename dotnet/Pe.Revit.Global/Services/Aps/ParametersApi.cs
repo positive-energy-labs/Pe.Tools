@@ -1,3 +1,4 @@
+using Pe.Revit.Json;
 #if NET8_0_OR_GREATER
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -151,22 +152,20 @@ public class ParametersApi {
                     return dashIndex > 0 ? parameterPart[..dashIndex] : parameterPart;
                 }
 
-                private static List<MetadataBinding>? ReadMetadataBindings(object? value) => value switch {
+                internal static List<MetadataBinding>? ReadMetadataBindings(object? value) => value switch {
                     List<MetadataBinding> bindings => bindings,
 #if NET8_0_OR_GREATER
-                    JsonElement { ValueKind: JsonValueKind.Array } el =>
-                        JsonSerializer.Deserialize<List<MetadataBinding>>(el.GetRawText(), Aps.Parameters.JsonOptions),
+                    JsonElement { ValueKind: JsonValueKind.Array } el => CollectibleJson.Deserialize<List<MetadataBinding>>(el.GetRawText()),
 #else
                     JArray array => array.ToObject<List<MetadataBinding>>(),
 #endif
                     _ => null
                 };
 
-                private static MetadataBinding? ReadMetadataBinding(object? value) => value switch {
+                internal static MetadataBinding? ReadMetadataBinding(object? value) => value switch {
                     MetadataBinding binding => binding,
 #if NET8_0_OR_GREATER
-                    JsonElement { ValueKind: JsonValueKind.Object } el =>
-                        JsonSerializer.Deserialize<MetadataBinding>(el.GetRawText(), Aps.Parameters.JsonOptions),
+                    JsonElement { ValueKind: JsonValueKind.Object } el => CollectibleJson.Deserialize<MetadataBinding>(el.GetRawText()),
 #else
                     JObject obj => obj.ToObject<MetadataBinding>(),
 #endif

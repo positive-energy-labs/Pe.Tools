@@ -49,11 +49,26 @@
                  Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);PeRevitClr=$(PeRevitClr)">
             <Output TaskParameter="TargetOutputs" PropertyName="_PeGenerationTargetDir" />
         </MSBuild>
+        <MSBuild Projects="..\Pe.App.Generation\Pe.App.Generation.csproj"
+                 Targets="GetGenerationSharedDependencies"
+                 Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);PeRevitClr=$(PeRevitClr)">
+            <Output TaskParameter="TargetOutputs" ItemName="_PeGenerationSharedDeps" />
+        </MSBuild>
+        <Copy SourceFiles="@(_PeGenerationSharedDeps)"
+              DestinationFiles="@(_PeGenerationSharedDeps->'$(TargetDir)%(Filename)%(Extension)')"
+              SkipUnchangedFiles="true"
+              Condition="'@(_PeGenerationSharedDeps)' != '' And !Exists('$(TargetDir)%(Filename)%(Extension)')">
+            <Output TaskParameter="CopiedFiles" ItemName="FileWrites" />
+        </Copy>
         <ItemGroup>
             <_PeGenerationFiles Include="$(_PeGenerationTargetDir)**\*" Exclude="$(_PeGenerationTargetDir)ref\**\*" />
+            <_PeGenerationDestFiles Include="@(_PeGenerationFiles->'$(TargetDir)generation\%(RecursiveDir)%(Filename)%(Extension)')" />
+            <_PeGenerationExisting Include="$(TargetDir)generation\**\*" />
+            <_PeGenerationStale Include="@(_PeGenerationExisting)" Exclude="@(_PeGenerationDestFiles)" />
         </ItemGroup>
+        <Delete Files="@(_PeGenerationStale)" Condition="'@(_PeGenerationStale)' != ''" />
         <Copy SourceFiles="@(_PeGenerationFiles)"
-              DestinationFiles="@(_PeGenerationFiles->'$(TargetDir)generation\%(RecursiveDir)%(Filename)%(Extension)')"
+              DestinationFiles="@(_PeGenerationDestFiles)"
               SkipUnchangedFiles="true">
             <Output TaskParameter="CopiedFiles" ItemName="FileWrites" />
         </Copy>

@@ -2,11 +2,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import {
-  discoverService,
-  hostContextTokenPath,
-  serviceFilePath,
-} from "@pe/host-contracts/node/service-identity";
+import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
+import { discoverService, serviceFilePath } from "@pe/revit-client/pe-service";
 import { expect, test, vi } from "vite-plus/test";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import registerPePlugin from "../src/plugin.ts";

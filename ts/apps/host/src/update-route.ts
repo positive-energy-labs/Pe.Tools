@@ -5,6 +5,7 @@ import {
   updatePlanRefusal,
   type Machine,
 } from "@pe/host-contracts/agent";
+import { productInstallLayout } from "@pe/host-contracts/contracts";
 import { stateKind, type StoredFile } from "@pe/host-contracts/node/kinds";
 import type {
   UpdateProgressPhase,
@@ -70,23 +71,47 @@ export class UpdateReader extends Context.Service<UpdateReader, UpdateReaderServ
   "pe/UpdateReader",
 ) {}
 
+export interface UpdateFeedConfig {
+  readonly manifestPath?: string;
+  readonly signaturePath?: string;
+  readonly policyPath?: string;
+}
+
 interface UpdateManifestPaths {
   readonly installedDir: string;
   readonly manifestPath: string;
+  readonly signaturePath: string;
   readonly policyPath: string;
-  readonly signaturePath?: string;
+  readonly missing: readonly string[];
 }
 
-function resolveManifestPaths(config: DesktopHostConfigValue): UpdateManifestPaths {
+function resolveManifestPaths(
+  config: DesktopHostConfigValue,
+  feed?: UpdateFeedConfig,
+): UpdateManifestPaths {
   const installedDir = config.installedRoot ?? config.rootPath;
-  const manifestPath = join(installedDir, "product.payloads.json");
-  const policyPath = join(installedDir, "update-policy.json");
-  const signatureCandidate = join(installedDir, "product.payloads.json.sig");
+  const manifestPath =
+    feed?.manifestPath?.trim() ||
+    process.env.PE_UPDATE_MANIFEST_PATH?.trim() ||
+    join(installedDir, "releases.json");
+  const signaturePath =
+    feed?.signaturePath?.trim() ||
+    process.env.PE_UPDATE_SIGNATURE_PATH?.trim() ||
+    `${manifestPath}.p7s`;
+  const policyPath =
+    feed?.policyPath?.trim() ||
+    process.env.PE_UPDATE_POLICY_PATH?.trim() ||
+    join(installedDir, "release-publisher-policy.json");
+  const missing: string[] = [];
+  if (!existsSync(manifestPath)) missing.push(`releases manifest (${manifestPath})`);
+  if (!existsSync(signaturePath)) missing.push(`detached CMS signature (${signaturePath})`);
+  if (!existsSync(policyPath)) missing.push(`publisher policy (${policyPath})`);
   return {
     installedDir,
     manifestPath,
+    signaturePath,
     policyPath,
-    ...(existsSync(signatureCandidate) ? { signaturePath: signatureCandidate } : {}),
+    missing,
   };
 }
 
@@ -138,6 +163,7 @@ function safeCurrentVersion(config: DesktopHostConfigValue): string | null {
 export function createInstalledUpdateReader(options: {
   readonly operator?: RevitOperatorService;
   readonly config?: DesktopHostConfigValue;
+  readonly feed?: UpdateFeedConfig;
   readonly fact?: (fact: UpdateFact) => void;
   readonly onShutdownRequested?: () => void;
   readonly now?: () => string;
@@ -198,15 +224,15 @@ export function createInstalledUpdateReader(options: {
     let check = state.check;
     let planLeg = state.planLeg;
     if (checkFeed) {
-      const paths = resolveManifestPaths(config);
-      if (existsSync(paths.manifestPath) && existsSync(paths.policyPath)) {
+      const paths = resolveManifestPaths(config, options.feed);
+      if (paths.missing.length === 0) {
         try {
           check = await options.operator.checkUpdate({
             productId: PE_TOOLS_PRODUCT_ID,
             installedDir: paths.installedDir,
             manifestPath: paths.manifestPath,
+            signaturePath: paths.signaturePath,
             policyPath: paths.policyPath,
-            ...(paths.signaturePath ? { signaturePath: paths.signaturePath } : {}),
             ...(currentVersion ? { currentVersion } : {}),
           });
           planLeg = { observedAtUtc: now(), attemptedAtUtc, error: null };
@@ -218,7 +244,11 @@ export function createInstalledUpdateReader(options: {
           };
         }
       } else {
-        planLeg = { observedAtUtc: attemptedAtUtc, attemptedAtUtc, error: null };
+        planLeg = {
+          ...planLeg,
+          attemptedAtUtc,
+          error: `Update feed is not configured: missing ${paths.missing.join(", ")}.`,
+        };
       }
     }
 
@@ -257,7 +287,14 @@ export function createInstalledUpdateReader(options: {
     if (refusal) {
       throw new Error(refusal);
     }
-    const paths = resolveManifestPaths(config);
+    const paths = resolveManifestPaths(config, options.feed);
+    if (paths.missing.length > 0) {
+      throw new Error(`Update feed is not configured: missing ${paths.missing.join(", ")}.`);
+    }
+    const launchTargetExecutable = join(
+      paths.installedDir,
+      productInstallLayout["VersionedApp:host"],
+    );
     applying = true;
     state = { ...state, phase: "installing", applyRefusal: null };
     emit();
@@ -266,11 +303,12 @@ export function createInstalledUpdateReader(options: {
         productId: PE_TOOLS_PRODUCT_ID,
         installedDir: paths.installedDir,
         manifestPath: paths.manifestPath,
+        signaturePath: paths.signaturePath,
         policyPath: paths.policyPath,
-        ...(paths.signaturePath ? { signaturePath: paths.signaturePath } : {}),
         ...(state.currentVersion ? { currentVersion: state.currentVersion } : {}),
         ...(offered.targetSemVer ? { targetVersion: offered.targetSemVer } : {}),
-        verifySuccessorHealth: true,
+        launchTargetExecutable,
+        verifySuccessorHealth: false,
       });
       applying = false;
       const nextPhase: UpdateProgressPhase = outcome.ok ? "succeeded" : "failed";

@@ -63,14 +63,30 @@ test("save-as lineage event advances shell watermark and relocates open places",
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const docA = documentKeySchema.parse("doc:before-save-as");
   const docB = documentKeySchema.parse("doc:after-save-as");
+  const docC = documentKeySchema.parse("doc:after-second-save-as");
   const fenceBefore = { incarnationId: "inc-1", openId: "1", keyEpoch: 0 };
-  const fenceAfter = { incarnationId: "inc-1", openId: "1", keyEpoch: 1 };
+  const docASummary = makeTrackedDoc({
+    key: docA,
+    openIncarnationId: "inc-1",
+    openSequence: 1,
+    revisionSequence: 0,
+    title: "Model A",
+    isActive: true,
+  });
   const docBSummary = makeTrackedDoc({
     key: docB,
     openIncarnationId: "inc-1",
     openSequence: 1,
     revisionSequence: 2,
     title: "Model B",
+    isActive: true,
+  });
+  const docCSummary = makeTrackedDoc({
+    key: docC,
+    openIncarnationId: "inc-1",
+    openSequence: 1,
+    revisionSequence: 3,
+    title: "Model C",
     isActive: true,
   });
   const mem = createInMemoryTestLayer();
@@ -93,30 +109,26 @@ test("save-as lineage event advances shell watermark and relocates open places",
         }),
         Stream.never,
       ),
-      listDocs: () => Effect.succeed([docBSummary]),
+      listDocs: () => Effect.succeed([docCSummary]),
       events: () =>
         Stream.concat(
           Stream.make(
             makeSseEvent(1, SSE_EVENT_TYPES.docLineage, {
-              lineageId: "lin-1",
-              seq: 1,
-              incarnationId: "inc-1",
-              kind: "unrecognised",
-              fromKey: docA,
-              toKey: docA,
-              fromFence: fenceBefore,
-              toFence: fenceBefore,
-            }),
+              kind: "opened",
+              document: docASummary,
+            } as never),
             makeSseEvent(2, SSE_EVENT_TYPES.docLineage, {
-              lineageId: "lin-2",
-              seq: 2,
-              incarnationId: "inc-1",
-              kind: "save-as",
-              fromKey: docA,
-              toKey: docB,
-              fromFence: fenceBefore,
-              toFence: fenceAfter,
-            }),
+              kind: "saved_as",
+              document: docBSummary,
+              previousDocumentKeyId: docA,
+              previousFence: docASummary.fence,
+            } as never),
+            makeSseEvent(3, SSE_EVENT_TYPES.docLineage, {
+              kind: "key_changed",
+              document: docCSummary,
+              previousDocumentKeyId: docB,
+              previousFence: docBSummary.fence,
+            } as never),
           ),
           Stream.never,
         ),
@@ -170,9 +182,10 @@ test("save-as lineage event advances shell watermark and relocates open places",
       }).pipe(Effect.provide(layer)),
     ),
   );
-  expect(listed.sessions[0]?.lineage?.some((ev) => ev.kind === "save-as" && ev.seq === 2)).toBe(
-    true,
-  );
-  expect(moved).toEqual([`${docA}->${docB}`]);
-  expect(shell.place(opened.place.id)?.document).toBe(docB);
+  const lineage = listed.sessions[0]?.lineage ?? [];
+  expect(lineage).toHaveLength(2);
+  expect(lineage.map((ev) => ev.seq)).toEqual([1, 2]);
+  expect(new Set(lineage.map((ev) => ev.lineageId)).size).toBe(2);
+  expect(moved).toEqual([`${docA}->${docB}`, `${docB}->${docC}`]);
+  expect(shell.place(opened.place.id)?.document).toBe(docC);
 });

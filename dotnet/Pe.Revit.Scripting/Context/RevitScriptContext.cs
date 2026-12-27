@@ -1,10 +1,8 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using Newtonsoft.Json.Linq;
+using Pe.Revit.Json;
 using Pe.Revit.Scripting.Storage;
-#if NET8_0_OR_GREATER
-using System.Text.Json;
-#endif
 
 namespace Pe.Revit.Scripting.Context;
 
@@ -52,18 +50,10 @@ public sealed class RevitScriptContext(
             if (typeof(T) == typeof(JObject) && token is JObject jo) return (T)(object)jo;
             if (typeof(T) == typeof(JArray) && token is JArray ja) return (T)(object)ja;
             var raw = token.ToString(Newtonsoft.Json.Formatting.None);
-#if NET8_0_OR_GREATER
-            var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-            return JsonSerializer.Deserialize<T>(raw, options) is { } value
-                ? value
-                : throw new JsonException("it converts to null");
-        } catch (Exception ex) when (ex is JsonException or Newtonsoft.Json.JsonException or FormatException or InvalidCastException or ArgumentException or OverflowException) {
-#else
-            return Newtonsoft.Json.JsonConvert.DeserializeObject<T>(raw) is { } value
+            return CollectibleJson.Deserialize<T>(raw) is { } value
                 ? value
                 : throw new Newtonsoft.Json.JsonException("it converts to null");
-        } catch (Exception ex) when (ex is Newtonsoft.Json.JsonException or FormatException or InvalidCastException or ArgumentException or OverflowException) {
-#endif
+        } catch (Exception ex) when (CollectibleJson.IsJsonException(ex) || ex is FormatException or InvalidCastException or ArgumentException or OverflowException) {
             throw new ArgumentException($"The argument '{name}' must be a {typeof(T).Name}; the input has {token.ToString(Newtonsoft.Json.Formatting.None)}. {ex.Message}");
         }
     }
@@ -85,12 +75,7 @@ public sealed class RevitScriptContext(
             } else if (value is JToken jt) {
                 result = jt.DeepClone();
             } else {
-#if NET8_0_OR_GREATER
-                var serialized = JsonSerializer.Serialize(value, value.GetType(), new JsonSerializerOptions());
-#else
-                var serialized = Newtonsoft.Json.JsonConvert.SerializeObject(value);
-#endif
-                result = JToken.Parse(serialized);
+                result = JToken.Parse(CollectibleJson.Serialize(value, value.GetType()));
             }
             if (result.ToString(Newtonsoft.Json.Formatting.None).Length > MaxResultCharacters)
                 throw new InvalidOperationException(

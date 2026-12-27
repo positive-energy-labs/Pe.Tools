@@ -64,7 +64,11 @@ import { PictureCaptureStore } from "./captures-route.ts";
 import { createContributionContent } from "./content-catalog.ts";
 import { createDocumentsCatalog } from "./documents-catalog.ts";
 import { captureLivePage } from "./page-capture.ts";
-import { findPeProduct, RevitOperatorClient } from "./local/revit-transport.ts";
+import {
+  findPeProduct,
+  PE_TOOLS_PRODUCT_ID,
+  RevitOperatorClient,
+} from "./local/revit-transport.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { publishFeedSources } from "./feed.ts";
 import { openedProjectFolders } from "./file-homes.ts";
@@ -502,7 +506,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       );
       const pipeName = match ? findPeProduct(match)?.pipeName : null;
       if (!pipeName) return { result: { entries: [] } };
-      const res = await operator.listCloudRecent(pipeName);
+      const res = await operator.forPipe(pipeName, PE_TOOLS_PRODUCT_ID).listCloudRecent();
       return {
         result: {
           entries: res.entries.map((entry) => ({

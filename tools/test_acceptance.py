@@ -491,13 +491,13 @@ class CleanroomCustodyTests(unittest.TestCase):
 
 class DevSessionStartupTests(unittest.TestCase):
     def test_all_addins_plan_must_confirm_policy_before_start(self):
-        for exit_code, shape in ((0, "Isolated"), (2, "UserWithAddins"), (0, None)):
+        for exit_code, shape in ((0, "isolated"), (2, "userWithAddins"), (0, None)):
             with self.subTest(exit_code=exit_code, shape=shape):
                 state = {"docs": ["sample.rvt"], "sessions": []}
                 plan = {"shape": shape, "snapshot": True}
                 with (patch.object(a, "sdk_call", return_value=(exit_code, plan)) as sdk_call,
                       patch.object(a, "save") as save, patch.object(a, "census")):
-                    with self.assertRaisesRegex(SystemExit, "launch shape 'UserWithAddins'"):
+                    with self.assertRaisesRegex(SystemExit, "launch shape 'userWithAddins'"):
                         a.dev_session("fixture", state, ["--all-addins"])
                 sdk_call.assert_called_once_with("fixture", "session-start-plan", [
                     "session", "start", "--lane", "dev", "--launch-id", "acc-fixture", "--year", "2026",
@@ -508,7 +508,7 @@ class DevSessionStartupTests(unittest.TestCase):
 
     def test_both_paths_require_a_ready_start_before_opening_docs(self):
         for opt_out in (False, True):
-            shape = "UserWithAddins" if opt_out else "Isolated"
+            shape = "userWithAddins" if opt_out else "isolated"
             plan = {"shape": shape, "snapshot": True}
             args = ["--all-addins"] if opt_out else []
             for exit_code, session_state in ((2, "Ready"), (0, "Launching"), (0, "Ready")):
@@ -532,17 +532,17 @@ class DevSessionStartupTests(unittest.TestCase):
                     self.assertEqual(state["sessions"], ["acc-fixture"])
 
     def test_opt_out_refuses_wrong_shape_seen_only_after_the_plan(self):
-        plan = {"shape": "UserWithAddins", "snapshot": True}
-        started = {"session": {"launchId": "acc-fixture", "state": "Ready", "shape": "Isolated"}}
+        plan = {"shape": "userWithAddins", "snapshot": True}
+        started = {"session": {"launchId": "acc-fixture", "state": "Ready", "shape": "isolated"}}
         state = {"docs": ["sample.rvt"], "sessions": []}
         with patch.object(a, "sdk_call", side_effect=[(0, plan), (0, started)]) as sdk_call, patch.object(a, "save"):
-            with self.assertRaisesRegex(SystemExit, "shape 'UserWithAddins'"):
+            with self.assertRaisesRegex(SystemExit, "shape 'userWithAddins'"):
                 a.dev_session("fixture", state, ["--all-addins"])
         self.assertEqual([call.args[1] for call in sdk_call.call_args_list], ["session-start-plan", "session-start"])
 
     def test_configuration_passes_through_to_plan_and_start(self):
-        plan = {"shape": "UserWithAddins", "snapshot": True}
-        started = {"session": {"launchId": "acc-fixture", "state": "Ready", "shape": "UserWithAddins"}}
+        plan = {"shape": "userWithAddins", "snapshot": True}
+        started = {"session": {"launchId": "acc-fixture", "state": "Ready", "shape": "userWithAddins"}}
         state = {"docs": ["sample.rvt"], "sessions": [], "devYear": "2025"}
         with (patch.object(a, "sdk_call", side_effect=[(0, plan), (0, started), (0, {})]) as sdk_call,
               patch.object(a, "save"), patch.object(a, "census")):
@@ -570,8 +570,8 @@ class DevSessionStartupTests(unittest.TestCase):
     def test_snapshot_default_and_hot_reload_opt_in(self):
         for args, expected_snapshot in (([], True), (["--snapshot"], True), (["--hot-reload"], False)):
             with self.subTest(args=args):
-                plan = {"shape": "Isolated", "snapshot": expected_snapshot}
-                started = {"session": {"launchId": "acc-fixture", "state": "Ready", "shape": "Isolated"}}
+                plan = {"shape": "isolated", "snapshot": expected_snapshot}
+                started = {"session": {"launchId": "acc-fixture", "state": "Ready", "shape": "isolated"}}
                 state = {"docs": ["sample.rvt"], "sessions": []}
                 with (patch.object(a, "sdk_call", side_effect=[(0, plan), (0, started), (0, {})]) as sdk_call,
                       patch.object(a, "save"), patch.object(a, "census")):
@@ -580,11 +580,23 @@ class DevSessionStartupTests(unittest.TestCase):
                 self.assertEqual("--snapshot" in start_argv, expected_snapshot)
                 self.assertEqual(sdk_call.call_args_list[0].args[2], [*start_argv, "--plan"])
 
-        wrong_plan = {"shape": "Isolated", "snapshot": False}
+        wrong_plan = {"shape": "isolated", "snapshot": False}
         with patch.object(a, "sdk_call", return_value=(0, wrong_plan)), patch.object(a, "save") as save:
             with self.assertRaisesRegex(SystemExit, "snapshot=True"):
                 a.dev_session("fixture", {"docs": ["sample.rvt"], "sessions": []}, [])
         save.assert_not_called()
+
+    def test_reuse_flag_and_keep_warm_forward_reuse_to_session_start(self):
+        plan = {"shape": "isolated", "snapshot": True}
+        started = {"session": {"launchId": "acc-fixture", "state": "Ready", "shape": "isolated"}}
+        for env_val, args in (("", ["--reuse"]), ("1", [])):
+            with self.subTest(env_val=env_val, args=args):
+                state = {"docs": ["sample.rvt"], "sessions": []}
+                with (patch.dict(os.environ, {"PE_KEEP_WARM": env_val}, clear=False),
+                      patch.object(a, "sdk_call", side_effect=[(0, plan), (0, started), (0, {})]) as sdk_call,
+                      patch.object(a, "save"), patch.object(a, "census")):
+                    a.dev_session("fixture", state, args)
+                self.assertIn("--reuse", sdk_call.call_args_list[1].args[2])
 
     def test_setup_validates_snapshot_and_hot_reload_options(self):
         cases = (
@@ -616,12 +628,12 @@ class DevSessionStartupTests(unittest.TestCase):
             def fake_sdk_call(run, name, argv):
                 events.append(("sdk", name))
                 if name == "session-start-plan":
-                    return 0, {"shape": "Isolated", "snapshot": True}
+                    return 0, {"shape": "isolated", "snapshot": True}
                 if name == "session-start":
                     current = a.load(run)
                     current["revitPids"] = [999]
                     a.save(run, current)
-                    return 0, {"session": {"launchId": "acc-parallel", "state": "Ready", "shape": "Isolated"}}
+                    return 0, {"session": {"launchId": "acc-parallel", "state": "Ready", "shape": "isolated"}}
                 return 0, {}
 
             def fake_start_host(run, state):
@@ -776,6 +788,73 @@ class BuildBeforeRevitTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "Refusing a fresh web build while owned Revit PID"):
                 a.restart_host("run-noweb", web=True, reuse_build=True)
             self.assertEqual(commands, [])
+
+
+class InstalledLayoutTests(unittest.TestCase):
+    def test_installed_identity_reads_wix5_product_install_layout(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            manifest = {
+                "product": "Pe.Tools",
+                "vendor": "Positive Energy",
+                "version": "0.7.54",
+                "lane": "installed",
+                "payloads": [
+                    {"type": "Cli", "name": "pe-revit", "source": "cli/pe-revit", "entry": "pe-revit.exe", "entryPath": "cli/pe-revit/pe-revit.exe"},
+                    {"type": "VersionedApp", "name": "host", "source": "apps/host", "entry": "Pe.Host.exe", "entryPath": "apps/host/Pe.Host.exe"},
+                    {"type": "VersionedApp", "name": "pea", "source": "apps/pea", "entry": "pea.exe", "entryPath": "apps/pea/pea.exe"},
+                ],
+            }
+            (root / "product.install.json").write_text(json.dumps(manifest), encoding="utf-8")
+            for rel in ("cli/pe-revit/pe-revit.exe", "apps/host/Pe.Host.exe", "apps/pea/pea.exe", "Pe.Revit.Updater.exe"):
+                touch(root / rel)
+            with patch.object(a, "LOCAL", root):
+                identity = a.installed_identity()
+            self.assertEqual(identity["version"], "0.7.54")
+            self.assertEqual(Path(identity["manifest"]), root / "product.install.json")
+            self.assertEqual(Path(identity["sdk"]), root / "cli/pe-revit/pe-revit.exe")
+            self.assertEqual(Path(identity["host"]), root / "apps/host/Pe.Host.exe")
+            self.assertEqual(Path(identity["pea"]), root / "apps/pea/pea.exe")
+            self.assertEqual(Path(identity["updater"]), root / "Pe.Revit.Updater.exe")
+            self.assertIn("updater", identity["sha256"])
+
+    def test_installed_addin_manifest_and_setup_installed_product_spec(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            install_root = root / "install"
+            appdata = root / "roaming"
+            addin = appdata / "Autodesk/Revit/Addins/2025/Pe.App.addin"
+            touch(addin)
+            resolved = a.installed_addin_manifest("2025", install_root=install_root, appdata=appdata)
+            self.assertEqual(resolved, addin)
+
+            run_root = root / "run"
+            (run_root / "ev").mkdir(parents=True)
+            state = {
+                "home": str(root / "home"),
+                "lane": "installed",
+                "docs": [],
+                "sessions": [],
+                "serviceBefore": None,
+                "revitBefore": [],
+                "installation": {"root": str(install_root), "version": "0.7.54", "sdk": str(install_root / "cli/pe-revit/pe-revit.exe"), "host": str(install_root / "apps/host/Pe.Host.exe")},
+            }
+            seen = []
+
+            def fake_sdk(run, label, argv):
+                seen.append((label, argv))
+                if label == "sessions-before":
+                    return 0, []
+                return 1, {"lane": "dev"}
+
+            with (patch.object(a, "run_dir", return_value=run_root),
+                  patch.object(a, "installed_addin_manifest", return_value=addin),
+                  patch.object(a, "sdk_call", side_effect=fake_sdk)):
+                with self.assertRaisesRegex(SystemExit, "Installed session plan"):
+                    a.setup_installed("inst", state, [])
+            plan_argv = seen[1][1]
+            idx = plan_argv.index("--product")
+            self.assertEqual(plan_argv[idx + 1], f"Pe.Tools=PeTools:{addin}")
 
 
 class Acquired(Exception):

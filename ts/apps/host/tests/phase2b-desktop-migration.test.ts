@@ -54,11 +54,15 @@ import {
   type StepContribution,
 } from "@pe/host-core";
 import {
-  makeLegacyRevitTransport,
+  ERROR_CODES,
+  type OpEnvelope,
+  type OpRequestEnvelope,
+} from "@pe/host-contracts/pe-revit-contract";
+import {
+  makeOpEnvelope,
   makeSseEvent,
   makeTrackedDoc,
-  type TestWireRequest,
-} from "./test-revit-wire.ts";
+} from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { fakeSdk, openRevit, sessionCensus } from "../../../tests/isolated-home/fake-sdk.ts";
 import { homesServiceLayer } from "@pe/host-core/homes";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
@@ -137,10 +141,10 @@ const makeTestTransportLayer = async (opts: {
     readonly title: string;
     readonly isActive?: boolean;
   }>;
-  exchange: (
+  invokeOp: (
     sessionId: string,
-    request: TestWireRequest,
-  ) => Effect.Effect<{ readonly status: number; readonly body: Uint8Array }, TransportLost>;
+    request: OpRequestEnvelope,
+  ) => Effect.Effect<OpEnvelope, TransportLost>;
 }) => {
   const session: RevitSessionRef = {
     sessionId: opts.sessionId,
@@ -169,21 +173,32 @@ const makeTestTransportLayer = async (opts: {
   }
   return Layer.succeed(
     RevitTransport,
-    makeLegacyRevitTransport({
+    RevitTransport.of({
       roster: Stream.succeed({ sessions: [session], complete: true as const }).pipe(
         Stream.concat(Stream.never),
       ),
       events: () => Stream.fromQueue(sseQ),
       listDocs: () => Effect.succeed(docs),
-      exchange: (sid, req) => opts.exchange(sid, req).pipe(Effect.orDie),
+      invokeOp: opts.invokeOp,
+      getOp: (_sid, requestId) =>
+        Effect.succeed(
+          makeOpEnvelope({
+            requestId,
+            opName: "op.unknown",
+            verdict: "rejected",
+            error: { code: ERROR_CODES.OP_NOT_FOUND, message: "Unknown", retryable: false },
+          }),
+        ),
+      cancelOp: (_sid, requestId) =>
+        Effect.succeed({
+          requestId,
+          productId: "Pe.Tools",
+          cancelRequested: false,
+          alreadySettled: false,
+        }),
     }),
   );
 };
-
-const jsonWireReply = (payload: unknown, status = 200) => ({
-  status,
-  body: new TextEncoder().encode(JSON.stringify(payload)),
-});
 
 const cleanup: string[] = [];
 afterEach(() => {
@@ -1144,15 +1159,9 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
         { act: actA, title: "ModelA.rvt", isActive: true },
         { act: actB, title: "ModelB.rvt", isActive: false },
       ],
-      exchange: (_sessionId, req) => {
-        const parsed = req.body
-          ? (JSON.parse(req.body) as {
-              requestId?: string;
-              key?: string;
-              body?: { edits: { value: string }[] };
-            })
-          : {};
-        if (parsed.key === "revit.detail.parameter-values") {
+      invokeOp: (_sessionId, req) => {
+        const body = (req.input ?? {}) as { edits?: { value: string }[] };
+        if (req.opName === "revit.detail.parameter-values") {
           const result = planMalformed
             ? { applied: 0, dryRun: true, results: [] }
             : {
@@ -1167,19 +1176,21 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
                 ],
               };
           return Effect.succeed(
-            jsonWireReply({
-              requestId: parsed.requestId ?? "req-plan",
-              key: parsed.key,
-              verdict: "ok",
+            makeOpEnvelope({
+              requestId: req.requestId,
+              opName: req.opName,
+              verdict: "committed",
+              effectKnowledge: "confirmed",
               result,
             }),
           );
         }
         return Effect.succeed(
-          jsonWireReply({
-            requestId: parsed.requestId ?? "req-apply",
-            key: parsed.key ?? "revit.apply.parameter-values",
-            verdict: "ok",
+          makeOpEnvelope({
+            requestId: req.requestId,
+            opName: req.opName,
+            verdict: "committed",
+            effectKnowledge: "confirmed",
             result: {
               applied: 1,
               dryRun: false,
@@ -1188,7 +1199,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
                   index: 0,
                   ok: true,
                   current,
-                  kept: { ...current, rawValue: parsed.body?.edits[0]?.value },
+                  kept: { ...current, rawValue: body.edits?.[0]?.value ?? "" },
                 },
               ],
             },

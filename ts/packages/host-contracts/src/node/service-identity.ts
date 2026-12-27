@@ -28,48 +28,13 @@ import {
 } from "@pe/revit-client/pe-service";
 
 export {
-  SERVICE_FILE_SCHEMA_VERSION,
-  SHUTDOWN_TOKEN_HEADER,
-  createServiceFile,
-  createServiceToken,
-  deleteServiceFile,
-  discoverService,
   discoverServiceSync,
   formatProcessStartUtc,
-  isAuthorizedShutdown,
-  listServices,
   normalizeSourceRoot,
   parseProcessStartUtcToTicks,
-  publishServiceSidecar,
-  readServiceFile,
-  readServiceFileSync,
-  sameIncarnation,
-  serviceFilePath,
-  serviceOwnerState,
   sourceServiceName,
-  sweepDeadServiceFiles,
-  writeServiceFile,
-  type DiscoverServiceOptions,
-  type ListServicesOptions,
-  type ServiceEntryProcess,
-  type ServiceFile,
-  type ServiceIncarnation,
-  type ServiceOwnerState,
-  type ServiceSidecar,
   type ServiceToken,
-  type ServiceTokenWrapper,
 } from "@pe/revit-client/pe-service";
-export {
-  authorizeShutdownFor,
-  chooseServicePort,
-  claimServiceHost,
-  hostReplacementPolicy,
-  rememberServicePort,
-  type ClaimResult,
-  type ReplacementPolicy,
-  type ServiceHostDescriptor,
-  type ServiceHostHandle,
-} from "@pe/revit-client/pe-service-host";
 export { discoverPublicSessionsDetailed } from "@pe/revit-client/session-discovery";
 
 export const wrapServiceToken: ServiceTokenWrapper = (token, sourcePath) => {
@@ -217,7 +182,7 @@ function installedNodeRoot(executablePath = process.execPath): string | null {
   const root = path.resolve(executablePath, ...node.split("/").map(() => ".."));
   if (normalizeSourceRoot(path.join(root, node)) !== normalizeSourceRoot(executablePath))
     return null;
-  const manifest = path.join(root, "product.payloads.json");
+  const manifest = path.join(root, productPathNames.installManifestFileName);
   if (!existsSync(manifest)) throw Error(`Installed Node has no SDK install manifest: ${manifest}`);
   const decoded: unknown = JSON.parse(readFileSync(manifest, "utf8"));
   if (

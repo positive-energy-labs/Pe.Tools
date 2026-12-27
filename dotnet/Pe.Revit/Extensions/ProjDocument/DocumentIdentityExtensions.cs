@@ -1,5 +1,4 @@
 using Autodesk.Revit.DB;
-using Autodesk.Revit.UI;
 using Pe.Revit.Public.Db;
 using Pe.Revit.Public.Identity;
 using Pe.Revit.Public.Ui;
@@ -14,13 +13,9 @@ public static class DocumentTrackerHost {
     public static IUiDocumentTracker? Current { get; set; }
 }
 
-public sealed record QueuedDocumentAct(DocumentKey Key, OpenFence Fence);
-
 public static class DocumentIdentityExtensions {
-    public static DocumentKey GetDocumentKey(this Document doc) {
-        if (doc == null) throw new ArgumentNullException(nameof(doc));
-        return DocumentTracker.GetOrBuildDocumentKey(DocumentTrackerHost.Current, doc);
-    }
+    public static DocumentKey GetDocumentKey(this Document doc) =>
+        DocumentTracker.GetOrBuildDocumentKey(DocumentTrackerHost.Current, doc ?? throw new ArgumentNullException(nameof(doc)));
 
     public static string DocumentKeyId(this Document doc) => doc.GetDocumentKey().Id;
 
@@ -48,25 +43,15 @@ public static class DocumentIdentityExtensions {
 
     public static string DocumentSourceKey(this Document doc) => SourceKeyOf(doc.GetDocumentKey());
 
-    public static string SourceKeyOf(DocumentKey key) {
-        if (!string.IsNullOrWhiteSpace(key.CloudProjectGuid) && !string.IsNullOrWhiteSpace(key.CloudModelGuid))
-            return $"cloud:{key.CloudProjectGuid}:{key.CloudModelGuid}";
-        if (!string.IsNullOrWhiteSpace(key.CentralPath))
-            return $"file:{HashPath(key.CentralPath!)}";
-        if (!string.IsNullOrWhiteSpace(key.ModelPath))
-            return $"file:{HashPath(key.ModelPath!)}";
-        return key.Id;
-    }
+    public static string SourceKeyOf(DocumentKey key) =>
+        !string.IsNullOrWhiteSpace(key.CloudProjectGuid) && !string.IsNullOrWhiteSpace(key.CloudModelGuid)
+            ? $"cloud:{key.CloudProjectGuid}:{key.CloudModelGuid}"
+            : SourceKeyFromPaths(key.Id, key.CentralPath, key.ModelPath);
 
-    public static string SourceKeyOf(DocumentBasis basis) {
-        if (basis.DocumentKeyId.StartsWith("cloud:", StringComparison.Ordinal))
-            return basis.DocumentKeyId;
-        if (!string.IsNullOrWhiteSpace(basis.Opening.CentralModelPath))
-            return $"file:{HashPath(basis.Opening.CentralModelPath!)}";
-        if (!string.IsNullOrWhiteSpace(basis.Opening.PathName))
-            return $"file:{HashPath(basis.Opening.PathName!)}";
-        return basis.DocumentKeyId;
-    }
+    public static string SourceKeyOf(DocumentBasis basis) =>
+        basis.DocumentKeyId.StartsWith("cloud:", StringComparison.Ordinal)
+            ? basis.DocumentKeyId
+            : SourceKeyFromPaths(basis.DocumentKeyId, basis.Opening.CentralModelPath, basis.Opening.PathName);
 
     public static DocumentBasis CaptureBasis(this Document doc) =>
         DocumentTracker.CaptureBasisOrUntracked(DocumentTrackerHost.Current, doc);
@@ -106,42 +91,9 @@ public static class DocumentIdentityExtensions {
         return false;
     }
 
-    public static QueuedDocumentAct CaptureQueuedAct(this Document doc, Func<string, Exception> refuse) =>
-        doc.TryGetOpenLifetime(out var key, out var fence)
-            ? new QueuedDocumentAct(key, fence)
-            : throw refuse("stale-fence");
-
-    public static Document ResolveQueuedAct(
-        this QueuedDocumentAct act,
-        UIApplication ui,
-        CancellationToken cancellationToken,
-        Func<string, Exception> refuse) {
-        cancellationToken.ThrowIfCancellationRequested();
-        var tracker = DocumentTrackerHost.Current;
-        if (tracker is not null) {
-            var resolution = tracker.ResolveActTarget(ui, act.Key.Id, act.Fence);
-            if (resolution.Resolved && resolution.Document is not null)
-                return resolution.Document;
-            var code = resolution.RefusalReason switch {
-                ActTargetRefusalReason.Ambiguous => "ambiguous",
-                ActTargetRefusalReason.LinkedReadOnly => "linked-read-only",
-                _ => "stale-fence"
-            };
-            throw refuse(code);
-        }
-        var active = ui.ActiveUIDocument?.Document;
-        if (active is { IsValidObject: true } && active.DocumentKeyId() == act.Key.Id)
-            return active;
-        throw refuse("stale-fence");
-    }
-
-    public static IEnumerable<(Definition definition, ElementBinding binding)> GetProjectParameterBindings(
-        this Document doc
-    ) {
-        if (doc == null)
-            throw new ArgumentNullException(nameof(doc));
-        if (doc.IsFamilyDocument)
-            yield break;
+    public static IEnumerable<(Definition definition, ElementBinding binding)> GetProjectParameterBindings(this Document doc) {
+        if (doc == null) throw new ArgumentNullException(nameof(doc));
+        if (doc.IsFamilyDocument) yield break;
 
         var iterator = doc.ParameterBindings.ForwardIterator();
         while (iterator.MoveNext()) {
@@ -151,15 +103,11 @@ public static class DocumentIdentityExtensions {
     }
 
     public static ModelPath? GetDocumentModelPath(this Document doc) {
-        if (doc == null)
-            throw new ArgumentNullException(nameof(doc));
-
+        if (doc == null) throw new ArgumentNullException(nameof(doc));
         try {
-            if (doc.IsWorkshared)
-                return doc.GetWorksharingCentralModelPath();
+            if (doc.IsWorkshared) return doc.GetWorksharingCentralModelPath();
         } catch {
         }
-
         return doc switch {
             { IsModelInCloud: true } => doc.GetCloudModelPath(),
             { PathName.Length: > 0 } => new FilePath(doc.PathName),
@@ -168,9 +116,7 @@ public static class DocumentIdentityExtensions {
     }
 
     public static string? GetDocumentPath(this Document doc) {
-        if (doc == null)
-            throw new ArgumentNullException(nameof(doc));
-
+        if (doc == null) throw new ArgumentNullException(nameof(doc));
         try {
             using var modelPath = doc.GetDocumentModelPath();
             if (modelPath != null) {
@@ -183,41 +129,19 @@ public static class DocumentIdentityExtensions {
     }
 
     public static string? GetCloudProjectGuid(this Document doc) {
-        if (doc == null)
-            throw new ArgumentNullException(nameof(doc));
-
-        try {
-            if (!doc.IsModelInCloud)
-                return null;
-
-            return doc.GetDocumentModelPath()?.GetProjectGUID().ToString("D");
-        } catch {
-            return null;
-        }
+        if (doc == null) throw new ArgumentNullException(nameof(doc));
+        try { return doc.IsModelInCloud ? doc.GetDocumentModelPath()?.GetProjectGUID().ToString("D") : null; } catch { return null; }
     }
 
     public static string? GetCloudModelGuid(this Document doc) {
-        if (doc == null)
-            throw new ArgumentNullException(nameof(doc));
-
-        try {
-            if (!doc.IsModelInCloud)
-                return null;
-
-            return doc.GetDocumentModelPath()?.GetModelGUID().ToString("D");
-        } catch {
-            return null;
-        }
+        if (doc == null) throw new ArgumentNullException(nameof(doc));
+        try { return doc.IsModelInCloud ? doc.GetDocumentModelPath()?.GetModelGUID().ToString("D") : null; } catch { return null; }
     }
 
     public static string? GetCloudModelUrn(this Document doc) {
-        if (doc == null)
-            throw new ArgumentNullException(nameof(doc));
-
+        if (doc == null) throw new ArgumentNullException(nameof(doc));
         try {
-            if (!doc.IsModelInCloud)
-                return null;
-
+            if (!doc.IsModelInCloud) return null;
             var urn = doc.GetCloudModelUrn();
             return string.IsNullOrWhiteSpace(urn) ? null : urn;
         } catch {
@@ -225,20 +149,12 @@ public static class DocumentIdentityExtensions {
         }
     }
 
-    public static string? TryGetCloudModelUrn(this Document doc) {
-        if (doc == null)
-            throw new ArgumentNullException(nameof(doc));
+    public static string? TryGetCloudModelUrn(this Document doc) => doc.GetCloudModelUrn();
 
-        try {
-            if (!doc.IsModelInCloud)
-                return null;
-
-            var urn = doc.GetCloudModelUrn();
-            return string.IsNullOrWhiteSpace(urn) ? null : urn;
-        } catch {
-            return null;
-        }
-    }
+    private static string SourceKeyFromPaths(string fallbackId, string? centralPath, string? pathName) =>
+        !string.IsNullOrWhiteSpace(centralPath) ? $"file:{HashPath(centralPath!)}"
+        : !string.IsNullOrWhiteSpace(pathName) ? $"file:{HashPath(pathName!)}"
+        : fallbackId;
 
     private static string HashPath(string path) {
         string normalized;

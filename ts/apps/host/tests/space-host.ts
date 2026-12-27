@@ -12,12 +12,8 @@ import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
-import {
-  claimServiceHost,
-  productRoot,
-  stateTree,
-  type ServiceHostHandle,
-} from "@pe/host-contracts/node/service-identity";
+import { productRoot, stateTree } from "@pe/host-contracts/node/service-identity";
+import { claimServiceHost, type ServiceHostHandle } from "@pe/revit-client/pe-service-host";
 import { SSE_EVENT_TYPES, type SseEventEnvelope } from "@pe/host-contracts/pe-revit-contract";
 import { RevitFleet, RevitTransport, type RevitSessionRef } from "@pe/host-core";
 import { closeSharedPeDb, sharedPeDb } from "@pe/host-internal/sqlite";
@@ -42,14 +38,18 @@ import {
 import { desktopSpaceRunnerLayer } from "../src/local/index.ts";
 import { mintContext } from "../src/page-identity.ts";
 import { logHttpResponse } from "../src/request-log.ts";
-import { captureLogs } from "./capture-logs.ts";
-import { settle } from "./settle.ts";
 import {
-  makeLegacyRevitTransport,
+  ERROR_CODES,
+  type JsonValue,
+  type OpRequestEnvelope,
+} from "@pe/host-contracts/pe-revit-contract";
+import {
+  makeOpEnvelope,
   makeSseEvent,
   makeTrackedDoc,
-  type TestWireRequest,
-} from "./test-revit-wire.ts";
+} from "../../../packages/host-core/tests/in-memory-layer.ts";
+import { captureLogs } from "./capture-logs.ts";
+import { settle } from "./settle.ts";
 import { RUNNER_BINARY } from "./space-fixtures.ts";
 import { DOC, FENCE } from "./space-snapshot-fixtures.ts";
 
@@ -214,79 +214,125 @@ export async function bootSpaceHost(options: {
     });
   }
   await settle(Queue.offer(roster, { sessions, complete: true }));
-  const exchange = (_sessionId: string, request: TestWireRequest) => {
-    const body = request.body ? (JSON.parse(request.body) as Record<string, unknown>) : {};
-    const key = String(body.key ?? "");
-    const requestId = String(body.requestId ?? "");
+  const invokeOp = (_sessionId: string, request: OpRequestEnvelope) => {
+    const key = request.opName;
+    const requestId = request.requestId;
+    const meta =
+      request.metadata && typeof request.metadata === "object" && !Array.isArray(request.metadata)
+        ? (request.metadata as Record<string, unknown>)
+        : {};
+    const target = request.expectedFence
+      ? {
+          key: request.expectedFence.documentKeyId,
+          fence: {
+            incarnationId: request.expectedFence.openIncarnationId,
+            openId: String(request.expectedFence.openSequence),
+            keyEpoch: 0,
+          },
+        }
+      : undefined;
     if (key === "revit.detail.space-status") {
       linkReads++;
       const result = status();
       return Effect.succeed(
         result
-          ? {
-              status: 200,
-              body: encoder.encode(JSON.stringify({ requestId, key, verdict: "ok", result })),
-            }
-          : {
-              status: 500,
-              body: encoder.encode(
-                JSON.stringify({
-                  requestId,
-                  key,
-                  verdict: "failed",
-                  error: { code: "space.status", message: "Revit could not read its links" },
-                }),
-              ),
-            },
+          ? makeOpEnvelope({
+              requestId,
+              opName: key,
+              verdict: "committed",
+              effectKnowledge: "confirmed",
+              result: result as unknown as JsonValue,
+            })
+          : makeOpEnvelope({
+              requestId,
+              opName: key,
+              verdict: "failed",
+              effectKnowledge: "unchanged",
+              error: {
+                code: ERROR_CODES.INTERNAL_ERROR,
+                message: "Revit could not read its links",
+                retryable: false,
+              },
+            }),
       );
     }
     if (key === "project.home.get") {
-      return Effect.succeed({
-        status: 200,
-        body: encoder.encode(
-          JSON.stringify({
-            requestId,
-            key,
-            verdict: "ok",
-            result: { state: "unbound", path: null, set: null, from: null, username: "test" },
-          }),
-        ),
-      });
+      return Effect.succeed(
+        makeOpEnvelope({
+          requestId,
+          opName: key,
+          verdict: "committed",
+          effectKnowledge: "confirmed",
+          result: { state: "unbound", path: null, set: null, from: null, username: "test" },
+        }),
+      );
     }
-    exchanged.push(key || request.path);
-    if (key === NATIVE_REHEARSAL) rehearsals.push({ via: body.via, target: body.target });
+    exchanged.push(key);
+    if (key === NATIVE_REHEARSAL) rehearsals.push({ via: meta.via, target });
     const result =
       key === "host.ops.catalog"
         ? {
             hostContractVersion: HOST_CONTRACT_VERSION,
             keys: ["host.ops.catalog", NATIVE_REHEARSAL],
           }
-        : (options.reply(key, body.body) ?? {});
+        : (options.reply(key, request.input) ?? {});
     const effects = options.effects?.(key);
-    return Effect.succeed({
-      status: effects?.verdict === "failed" ? 500 : 200,
-      body: encoder.encode(
-        JSON.stringify({
+    const metadata: Record<string, JsonValue> = {};
+    if (effects?.touched !== undefined) metadata.touched = effects.touched as JsonValue;
+    if (effects && target) metadata.ranOn = target as JsonValue;
+    if (effects?.verdict === "failed") {
+      return Effect.succeed(
+        makeOpEnvelope({
           requestId,
-          key,
-          verdict: "ok",
-          ...effects,
-          ...(effects ? { ranOn: body.target } : {}),
-          ...(effects?.verdict === "failed" ? {} : { result }),
+          opName: key,
+          verdict: "failed",
+          effectKnowledge: "unchanged",
+          error: {
+            code: ERROR_CODES.INTERNAL_ERROR,
+            message: String((effects as { detail?: unknown }).detail ?? "Failed"),
+            retryable: false,
+          },
+          ...(Object.keys(metadata).length ? { metadata } : {}),
         }),
-      ),
-    });
+      );
+    }
+    return Effect.succeed(
+      makeOpEnvelope({
+        requestId,
+        opName: key,
+        verdict: "committed",
+        effectKnowledge: "confirmed",
+        result: result as JsonValue,
+        ...(Object.keys(metadata).length ? { metadata } : {}),
+      }),
+    );
   };
   const transport = Layer.succeed(
     RevitTransport,
-    makeLegacyRevitTransport({
+    RevitTransport.of({
       roster: Stream.fromQueue(roster),
       events: (id) => Stream.fromQueue(id === SESSION ? sse : copyEvents),
       listDocs: (id) =>
         Effect.sync(() => [
           makeDoc(id === SESSION ? options.fence : (options.copy?.fence ?? options.fence)),
         ]),
-      exchange,
+      invokeOp,
+      getOp: (_id, requestId) =>
+        Effect.succeed(
+          makeOpEnvelope({
+            requestId,
+            opName: "op.unknown",
+            verdict: "rejected",
+            error: { code: ERROR_CODES.OP_NOT_FOUND, message: "Unknown", retryable: false },
+          }),
+        ),
+      cancelOp: (_id, requestId) =>
+        Effect.succeed({
+          requestId,
+          productId: "Pe.Tools",
+          cancelRequested: false,
+          alreadySettled: false,
+        }),
     }),
   );
 

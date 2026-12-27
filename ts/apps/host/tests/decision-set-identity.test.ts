@@ -28,7 +28,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
-import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
+import {
+  createInMemoryTestLayer,
+  makeOpEnvelope,
+  makeSseEvent,
+  makeTrackedDoc,
+} from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import {
   DesktopHostConfig,
@@ -46,9 +51,13 @@ import {
 } from "../src/last-person.ts";
 import { desktopContentStoreLayer } from "../src/local/content-store.ts";
 import { readRibbon } from "../src/ribbon-settings.ts";
-import { SSE_EVENT_TYPES, type SseEventEnvelope } from "@pe/host-contracts/pe-revit-contract";
+import {
+  ERROR_CODES,
+  SSE_EVENT_TYPES,
+  type JsonValue,
+  type SseEventEnvelope,
+} from "@pe/host-contracts/pe-revit-contract";
 import { settle } from "./effect-test.ts";
-import { makeLegacyRevitTransport, makeSseEvent, makeTrackedDoc } from "./test-revit-wire.ts";
 
 const SET_A = "a".repeat(32);
 const SET_B = "b".repeat(32);
@@ -150,32 +159,55 @@ test("A model open from somewhere else asks moved or copy, changes nothing until
     });
   const revit = Layer.succeed(
     RevitTransport,
-    makeLegacyRevitTransport({
+    RevitTransport.of({
       roster: Stream.make({ sessions: [session], complete: true }).pipe(
         Stream.concat(Stream.never),
       ),
       events: () => Stream.fromQueue(frames),
       listDocs: () => Effect.sync(() => [makeDoc()]),
-      exchange: (_session, request) => {
-        const sent = JSON.parse(request.body!);
-        asked.push(sent.key);
-        if (sent.key === "project.home.answer")
-          stamp = request.body!.includes('"copy"')
+      invokeOp: (_session, request) => {
+        asked.push(request.opName);
+        if (request.opName === "project.home.answer")
+          stamp = JSON.stringify(request.input ?? {}).includes('"copy"')
             ? { ...stamp, state: "bound", set: SET_B, from: SET_A }
             : { ...stamp, state: "bound" };
-        const reply = {
-          requestId: sent.requestId,
-          key: sent.key,
-          verdict: "ok",
-          result: stamp,
-          touched: { kind: "none" },
-          ranOn: sent.target,
-        };
-        return Effect.succeed({
-          status: 200,
-          body: new TextEncoder().encode(JSON.stringify(reply)),
-        });
+        const ranOn = request.expectedFence
+          ? {
+              key: request.expectedFence.documentKeyId,
+              fence: {
+                incarnationId: request.expectedFence.openIncarnationId,
+                openId: String(request.expectedFence.openSequence),
+                keyEpoch: 0,
+              },
+            }
+          : null;
+        return Effect.succeed(
+          makeOpEnvelope({
+            requestId: request.requestId,
+            opName: request.opName,
+            verdict: "committed",
+            effectKnowledge: "confirmed",
+            result: stamp as JsonValue,
+            metadata: { touched: { kind: "none" }, ...(ranOn ? { ranOn } : {}) },
+          }),
+        );
       },
+      getOp: (_session, requestId) =>
+        Effect.succeed(
+          makeOpEnvelope({
+            requestId,
+            opName: "op.unknown",
+            verdict: "rejected",
+            error: { code: ERROR_CODES.OP_NOT_FOUND, message: "Unknown", retryable: false },
+          }),
+        ),
+      cancelOp: (_session, requestId) =>
+        Effect.succeed({
+          requestId,
+          productId: "Pe.Tools",
+          cancelRequested: false,
+          alreadySettled: false,
+        }),
     }),
   );
   const scope = Scope.makeUnsafe();

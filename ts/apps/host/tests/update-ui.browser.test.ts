@@ -1,16 +1,9 @@
 import { NodeHttpServer } from "@effect/platform-node";
 import { gestures, openBrowser } from "@pe/browser";
-import { hostProcessIdentity } from "@pe/host-contracts/contracts";
-import {
-  claimServiceHost,
-  serviceFilePath,
-  stateTree,
-  type ServiceHostHandle,
-} from "@pe/host-contracts/node/service-identity";
-import type {
-  UpdaterExecutionOutcome,
-  UpdaterStatusSnapshot,
-} from "@pe/host-contracts/pe-revit-contract";
+import { hostProcessIdentity, productPathNames } from "@pe/host-contracts/contracts";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
+import { serviceFilePath } from "@pe/revit-client/pe-service";
+import { claimServiceHost, type ServiceHostHandle } from "@pe/revit-client/pe-service-host";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { Deferred, Effect, Layer, Scope } from "effect";
 import { HttpRouter } from "effect/http";
@@ -39,13 +32,21 @@ async function startHostServer(options: {
   readonly isolatedDir: string;
   readonly port: number;
   readonly processId: number;
-  readonly checkUpdate: () => Promise<UpdaterExecutionOutcome>;
-  readonly applyUpdate: () => Promise<UpdaterExecutionOutcome>;
-  readonly getUpdateStatus: () => Promise<UpdaterStatusSnapshot>;
+  readonly checkUpdate: RevitOperatorService["checkUpdate"];
+  readonly applyUpdate: RevitOperatorService["applyUpdate"];
+  readonly getUpdateStatus: RevitOperatorService["getUpdateStatus"];
 }) {
   mkdirSync(options.isolatedDir, { recursive: true });
-  writeFileSync(join(options.isolatedDir, "product.payloads.json"), "{}");
-  writeFileSync(join(options.isolatedDir, "update-policy.json"), "{}");
+  writeFileSync(
+    join(options.isolatedDir, productPathNames.installManifestFileName),
+    JSON.stringify({ product: "Pe.Tools", vendor: "Positive Energy", version: "0.7.54" }),
+  );
+  writeFileSync(
+    join(options.isolatedDir, "releases.json"),
+    JSON.stringify({ schemaVersion: 1, releases: [] }),
+  );
+  writeFileSync(join(options.isolatedDir, "releases.json.p7s"), "cms-signature-bytes");
+  writeFileSync(join(options.isolatedDir, "release-publisher-policy.json"), "{}");
   const baseOwnership = resolveDesktopHostConfig();
   const tree = stateTree(options.isolatedDir);
   const hostOwnership = {
@@ -185,7 +186,11 @@ test("Settings blocks unsafe updates, toggles automatic updates, and applies via
             isRollback: false,
           };
     },
-    applyUpdate: async () => {
+    applyUpdate: async (req) => {
+      expect(req.manifestPath).toBe(join(isolatedDir, "releases.json"));
+      expect(req.signaturePath).toBe(join(isolatedDir, "releases.json.p7s"));
+      expect(req.policyPath).toBe(join(isolatedDir, "release-publisher-policy.json"));
+      expect(req.verifySuccessorHealth).toBe(false);
       applyStarted = true;
       await applyGate.promise;
       return {

@@ -1,7 +1,5 @@
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using Pe.Shared.RevitData;
-using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.Global.Services.Host;
 
@@ -20,9 +18,7 @@ internal sealed record OpInvocationMetadata(
             long? changeRevision = obj["changeRevision"] is JValue { Type: JTokenType.Integer } revVal && revVal.Value<long>() is var r && r >= 0
                 ? r
                 : null;
-            var source = ReadString(obj["source"]);
-            var key = ReadString(obj["key"]);
-            return new OpInvocationMetadata(via, changeRevision, source, key);
+            return new OpInvocationMetadata(via, changeRevision, ReadString(obj["source"]), ReadString(obj["key"]));
         } catch (JsonException) {
             return Empty;
         }
@@ -30,14 +26,4 @@ internal sealed record OpInvocationMetadata(
 
     private static string? ReadString(JToken? node) =>
         node is JValue { Type: JTokenType.String, Value: string s } && !string.IsNullOrWhiteSpace(s) ? s : null;
-}
-
-internal sealed record SdkOperationTarget(string Key, DocumentOpenFence Fence) {
-    internal long? ChangeRevision { get; init; }
-    internal string? Source { get; init; }
-
-    internal void RequireMatch(TemporaryDocumentRef? expected) {
-        if (expected is null || this.Key != expected.Key || this.Fence != expected.Fence)
-            throw ProductOpDispatcher.DocumentActRefused("stale-fence");
-    }
 }

@@ -13,6 +13,7 @@ import {
 } from "@pe/host-core";
 import { classifyOpEnvelope } from "@pe/host-core/fleet";
 import { LocalOpError } from "@pe/host-internal/local-error";
+import { SessionStopResultSchema } from "@pe/revit-client/operator-protocol";
 import type {
   RhvacListRequest,
   RhvacPathRequest,
@@ -29,7 +30,11 @@ import {
 } from "./rhvac-runner.ts";
 import { Effect, Layer } from "effect";
 import { z } from "zod";
-import { RevitOperatorClient, type RevitOperatorService } from "./revit-transport.ts";
+import {
+  PE_TOOLS_PRODUCT_ID,
+  RevitOperatorClient,
+  type RevitOperatorService,
+} from "./revit-transport.ts";
 
 export function classifyRhvacError(op: RhvacOp, error: unknown): RhvacError {
   if (error instanceof RhvacError) return error;
@@ -89,6 +94,12 @@ export function desktopRhvacRunnerLayer(roots: RhvacRoots): Layer.Layer<RhvacRun
   );
 }
 
+const expectedProcessSchema = z.object({
+  pid: z.number().int(),
+  startTimeUtcTicks: z.string().optional(),
+  executablePath: z.string().optional(),
+});
+
 const operatorStepInput = z.object({
   rpc: z.enum([
     "session.start",
@@ -108,7 +119,13 @@ const operatorStepInput = z.object({
   params: z.unknown(),
   document: documentActTargetSchema.optional(),
   process: z.object({ pid: z.number().int(), processStartUtc: z.string() }).optional(),
+  expectedProcess: expectedProcessSchema.optional(),
 });
+
+type TeardownTarget = {
+  readonly launchId?: string;
+  readonly expectedProcess?: z.infer<typeof expectedProcessSchema>;
+};
 
 export interface RevitOperatorStepOptions {
   readonly verifyDocumentFence?: (
@@ -117,11 +134,73 @@ export interface RevitOperatorStepOptions {
   ) => Effect.Effect<void, { readonly message: string }>;
 }
 
+const reconcileTeardown = (
+  operator: RevitOperatorService,
+  target: TeardownTarget,
+  fallbackMessage: string,
+): Effect.Effect<AttemptOutcome> =>
+  Effect.tryPromise({
+    try: async (signal): Promise<AttemptOutcome> => {
+      let proc = target.expectedProcess;
+      if (!proc && target.launchId) {
+        const obs = await operator.getSessionStatus(target.launchId, undefined, signal);
+        if (obs.process) {
+          proc = {
+            pid: obs.process.pid,
+            startTimeUtcTicks: obs.process.startTimeUtcTicks,
+            ...(obs.process.executablePath ? { executablePath: obs.process.executablePath } : {}),
+          };
+        }
+      }
+      if (!proc) return { kind: "unknown", dispatched: true, message: fallbackMessage };
+      const verified = await operator.verifyProcess(
+        {
+          pid: proc.pid,
+          expectedStartTimeUtcTicks: proc.startTimeUtcTicks ?? null,
+          expectedExecutablePath: proc.executablePath ?? null,
+        },
+        signal,
+      );
+      if (!verified.alive || !verified.matched) {
+        return {
+          kind: "succeeded",
+          result: {
+            ...(target.launchId ? { launchId: target.launchId } : {}),
+            processStop: {
+              wasAlive: true,
+              exitedCleanly: false,
+              killed: true,
+              confirmedDead: true,
+            },
+            verified,
+          },
+        };
+      }
+      return {
+        kind: "failed",
+        status: 409,
+        message: "Revit process is still alive after teardown.",
+        payload: { verified },
+      };
+    },
+    catch: (error) => (error instanceof Error ? error.message : String(error)),
+  }).pipe(
+    Effect.catch((msg) =>
+      Effect.succeed<AttemptOutcome>({
+        kind: "unknown",
+        dispatched: true,
+        message: `${fallbackMessage} (${msg})`,
+      }),
+    ),
+  );
+
 export function makeRevitOperatorStep(
   operator?: RevitOperatorService,
   options?: RevitOperatorStepOptions,
   kind = "pe-revit-operator",
 ): StepContribution {
+  const teardownTargets = new Map<string, TeardownTarget>();
+
   const dispatch = Effect.fn("DesktopRevitOperatorStep.dispatch")(function* (step: {
     readonly requestId: string;
     readonly key: string;
@@ -134,7 +213,7 @@ export function makeRevitOperatorStep(
         kind: "refused",
         message: "Revit operator stdio client is unavailable.",
       };
-    const { rpc, pipeName, params, document, process: proc } = parsed.data;
+    const { rpc, pipeName, params, document, process: proc, expectedProcess } = parsed.data;
     if (document || proc) {
       if (!document || !proc || !options?.verifyDocumentFence)
         return {
@@ -144,6 +223,18 @@ export function makeRevitOperatorStep(
       const fenced = yield* options.verifyDocumentFence(proc, document).pipe(Effect.result);
       if (fenced._tag === "Failure") return { kind: "refused", message: fenced.failure.message };
     }
+    const stopLaunchId =
+      rpc === "session.stop" &&
+      typeof params === "object" &&
+      params !== null &&
+      "launchId" in params &&
+      typeof (params as { launchId?: unknown }).launchId === "string"
+        ? (params as { launchId: string }).launchId
+        : undefined;
+    const teardownTarget: TeardownTarget | undefined =
+      rpc === "session.stop" ? { launchId: stopLaunchId, expectedProcess } : undefined;
+    if (teardownTarget) teardownTargets.set(step.requestId, teardownTarget);
+
     const call = yield* Effect.tryPromise({
       try: (signal): Promise<unknown> => {
         switch (rpc) {
@@ -156,32 +247,53 @@ export function makeRevitOperatorStep(
           case "session.hr":
             return operator.hotReloadSession(params as never, signal);
           case "docs.open":
-            return operator.openDocument(pipeName!, params as never, step.requestId, signal);
+            return operator
+              .forPipe(pipeName!, PE_TOOLS_PRODUCT_ID)
+              .openDocument(params as never, { requestId: step.requestId, signal });
           case "docs.close":
-            return operator.closeDocument(pipeName!, params as never, step.requestId, signal);
+            return operator
+              .forPipe(pipeName!, PE_TOOLS_PRODUCT_ID)
+              .closeDocument(params as never, { requestId: step.requestId, signal });
           case "docs.save":
-            return operator.saveDocument(pipeName!, params as never, step.requestId, signal);
+            return operator
+              .forPipe(pipeName!, PE_TOOLS_PRODUCT_ID)
+              .saveDocument(params as never, { requestId: step.requestId, signal });
           case "docs.reload":
-            return operator.reloadDocument(pipeName!, params as never, step.requestId, signal);
+            return operator
+              .forPipe(pipeName!, PE_TOOLS_PRODUCT_ID)
+              .reloadDocument(params as never, { requestId: step.requestId, signal });
           case "cloud.download":
-            return operator.downloadCloudVersion(
-              pipeName!,
-              params as never,
-              step.requestId,
-              signal,
-            );
+            return operator
+              .forPipe(pipeName!, PE_TOOLS_PRODUCT_ID)
+              .downloadCloudVersion(params as never, { requestId: step.requestId, signal });
           case "seat.dismiss":
             return operator.seatDismiss(params as never, signal);
           case "seat.press":
             return operator.seatPress(params as never, signal);
           case "sessions.list":
-            return operator.listSessions(signal);
+            return operator.listSessions(undefined, signal);
         }
       },
       catch: (error) => (error instanceof Error ? error.message : String(error)),
     }).pipe(Effect.result);
-    if (call._tag === "Failure")
+
+    if (call._tag === "Failure") {
+      if (teardownTarget) {
+        return yield* reconcileTeardown(operator, teardownTarget, call.failure);
+      }
       return { kind: "unknown", dispatched: true, message: call.failure };
+    }
+    if (rpc === "session.stop") {
+      const stopParsed = SessionStopResultSchema.safeParse(call.success);
+      if (!stopParsed.success || stopParsed.data.processStop.confirmedDead !== true) {
+        return {
+          kind: "failed",
+          status: 409,
+          message: "Revit teardown did not confirm process exit.",
+          payload: call.success,
+        };
+      }
+    }
     return { kind: "succeeded", result: call.success };
   });
 
@@ -194,8 +306,22 @@ export function makeRevitOperatorStep(
         dispatched: true,
         message: "Revit operator stdio client is unavailable.",
       };
+    const teardownTarget = teardownTargets.get(requestId);
+    if (teardownTarget) {
+      return yield* reconcileTeardown(
+        operator,
+        teardownTarget,
+        "Teardown RPC was interrupted before returning.",
+      );
+    }
     const claim = yield* Effect.tryPromise({
-      try: (signal) => operator.getClaim(requestId, signal),
+      try: async (signal) => {
+        try {
+          return await operator.reconcileClaim(PE_TOOLS_PRODUCT_ID, requestId, undefined, signal);
+        } catch {
+          return await operator.getClaim(PE_TOOLS_PRODUCT_ID, requestId, undefined, signal);
+        }
+      },
       catch: (error) => (error instanceof Error ? error.message : String(error)),
     }).pipe(Effect.result);
     if (claim._tag === "Failure")

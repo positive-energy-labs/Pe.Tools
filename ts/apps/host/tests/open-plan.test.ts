@@ -1,11 +1,16 @@
 import { openPlanSchema } from "@pe/host-contracts/agent";
 import { DOCUMENT_IDENTITY_AUTHORITY } from "@pe/host-contracts/contracts";
-import { SSE_EVENT_TYPES, type TrackedDocumentSummary } from "@pe/host-contracts/pe-revit-contract";
+import {
+  ERROR_CODES,
+  SSE_EVENT_TYPES,
+  type TrackedDocumentSummary,
+} from "@pe/host-contracts/pe-revit-contract";
 import { RevitTransport, type StepContribution } from "@pe/host-core";
-import { Effect, Layer, Stream } from "effect";
+import { Effect, Layer, Queue, Stream } from "effect";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
+import { makeOpEnvelope, makeSseEvent } from "../../../packages/host-core/tests/in-memory-layer.ts";
 import {
   openModel,
   openRevit,
@@ -13,8 +18,8 @@ import {
   type SdkReply,
 } from "../../../tests/isolated-home/fake-sdk.ts";
 import type { AttachmentRead } from "../src/machine.ts";
+import { settle } from "./effect-test.ts";
 import { errorOf, sdkHost } from "./sdk-host.ts";
-import { makeLegacyRevitTransport, makeSseEvent } from "./test-revit-wire.ts";
 
 const revit = { id: "sdk-open", pid: 4242, processStartUtc: "2026-12-24T09:00:00.000Z" };
 const into = { session: { id: revit.id } };
@@ -100,6 +105,11 @@ describe("opening says what it will do, then does exactly that", () => {
     const receipt = await h.open({ source: cloud, unsynced, plan: plan.id });
     expect(receipt.state, errorOf(receipt)).toBe("succeeded");
     expect(h.opens()).toHaveLength(1);
+    const input = (h.opens()[0]?.params?.input ?? {}) as Record<string, unknown>;
+    expect(input.cloudRegion).toBe("US");
+    expect(input.cloudProjectGuid).toBe(PROJECT);
+    expect(input.cloudModelGuid).toBe(MODEL);
+    expect(input.path).toBeUndefined();
   });
 
   test("a cloud model without a choice is refused in words that explain both", async () => {
@@ -192,6 +202,29 @@ describe("opening says what it will do, then does exactly that", () => {
     const calls: string[] = [];
     let started: ReturnType<typeof openRevit> | null = null;
     let copy = { path: "", sha256: "" };
+    const rosterQueue = await settle(
+      Queue.unbounded<{
+        readonly sessions: ReadonlyArray<{
+          readonly sessionId: string;
+          readonly process: {
+            readonly id: number;
+            readonly startUtcUnixMs: number;
+            readonly instanceId: string;
+          };
+          readonly year: number;
+          readonly sdkSessionId: string;
+          readonly buildStamp: string;
+          readonly selector: {
+            readonly lane: string;
+            readonly serviceName: null;
+            readonly sourceRoot: null;
+            readonly installedRoot: null;
+          };
+        }>;
+        readonly complete: true;
+      }>(),
+    );
+    await settle(Queue.offer(rosterQueue, { sessions: [], complete: true }));
     const step: StepContribution = {
       kind: "pe-revit-operator",
       dispatch: ({ input }) =>
@@ -207,6 +240,28 @@ describe("opening says what it will do, then does exactly that", () => {
             const id = String(sent.params?.launchId ?? revit.id);
             started = openRevit({ ...revit, id }, []);
             h.sdk.say({ replies: { "session list": sessionCensus([started]) } });
+            Queue.offerUnsafe(rosterQueue, {
+              sessions: [
+                {
+                  sessionId: id,
+                  process: {
+                    id: revit.pid,
+                    startUtcUnixMs: Date.parse(revit.processStartUtc),
+                    instanceId: "inc-1",
+                  },
+                  year: 2026,
+                  sdkSessionId: id,
+                  buildStamp: "test",
+                  selector: {
+                    lane: "dev",
+                    serviceName: null,
+                    sourceRoot: null,
+                    installedRoot: null,
+                  },
+                },
+              ],
+              complete: true,
+            });
             return {
               kind: "succeeded",
               result: {
@@ -231,43 +286,40 @@ describe("opening says what it will do, then does exactly that", () => {
       opState: () => Effect.die("unused"),
       cancel: () => Effect.void,
     };
-    const bridge = {
-      sessionId: "bridge-open",
-      process: {
-        id: revit.pid,
-        startUtcUnixMs: Date.parse(revit.processStartUtc),
-        instanceId: "inc-1",
-      },
-      year: 2026,
-      sdkSessionId: revit.id,
-      buildStamp: "test",
-      selector: { lane: "dev", serviceName: null, sourceRoot: null, installedRoot: null },
-    } as const;
     const transport = Layer.succeed(
       RevitTransport,
-      makeLegacyRevitTransport({
-        roster: Stream.succeed({ sessions: [bridge], complete: true as const }).pipe(
-          Stream.concat(Stream.never),
-        ),
+      RevitTransport.of({
+        roster: Stream.fromQueue(rosterQueue),
         events: () =>
           Stream.succeed(makeSseEvent(1, SSE_EVENT_TYPES.agentReady, {})).pipe(
             Stream.concat(Stream.never),
           ),
         listDocs: () => Effect.succeed([]),
-        exchange: (_session, request) =>
-          Effect.sync(() => {
-            const { requestId, key } = JSON.parse(request.body || "{}");
-            return {
-              status: 200,
-              body: new TextEncoder().encode(
-                JSON.stringify({
-                  requestId,
-                  key,
-                  verdict: "ok",
-                  result: { path: copy.path, sha256: copy.sha256, workshared },
-                }),
-              ),
-            };
+        invokeOp: (_session, req) =>
+          Effect.succeed(
+            makeOpEnvelope({
+              requestId: req.requestId,
+              opName: req.opName,
+              verdict: "committed",
+              effectKnowledge: "confirmed",
+              result: { path: copy.path, sha256: copy.sha256, workshared },
+            }),
+          ),
+        getOp: (_session, requestId) =>
+          Effect.succeed(
+            makeOpEnvelope({
+              requestId,
+              opName: "op.unknown",
+              verdict: "rejected",
+              error: { code: ERROR_CODES.OP_NOT_FOUND, message: "Unknown", retryable: false },
+            }),
+          ),
+        cancelOp: (_session, requestId) =>
+          Effect.succeed({
+            requestId,
+            productId: "Pe.Tools",
+            cancelRequested: false,
+            alreadySettled: false,
           }),
       }),
     );
@@ -280,7 +332,7 @@ describe("opening says what it will do, then does exactly that", () => {
           started
             ? [
                 {
-                  session: bridge.sessionId,
+                  session: started.launchId,
                   pid: revit.pid,
                   processStartUtcUnixMs: Date.parse(revit.processStartUtc),
                   documents: [],

@@ -5,7 +5,6 @@ import {
   documentLineageEventSchema,
   nativeReceiptSchema,
   observedSchema,
-  openFenceSchema,
   sameOpenFence,
   touchedSchema,
   type Address,
@@ -29,6 +28,7 @@ import {
 import { Effect, Schema } from "effect";
 import type { AttemptOutcome, NativeStepEvidence } from "../ports.ts";
 import type { Attempt, FleetDocument, ReportedOpening } from "../services.ts";
+import { sha256Hex } from "../sha256.ts";
 
 export const PE_TOOLS_PRODUCT_ID = "Pe.Tools" as const;
 export const SDK_OP_BODY_LIMIT = 16 * 1024 * 1024;
@@ -41,7 +41,6 @@ export const encodeOpEnvelopeBytes = (envelope: OpEnvelope): Uint8Array =>
 const nullWhenOmitted = Schema.NullOr(Schema.String).pipe(
   Schema.withDecodingDefaultKey(Effect.succeed(null)),
 );
-
 export const projectBindingSchema = Schema.Struct({
   state: Schema.Literals(["unbound", "rebind", "bound", "moved-or-copy"]),
   path: nullWhenOmitted,
@@ -53,11 +52,26 @@ export type ProjectBinding = typeof projectBindingSchema.Type;
 export const liveProjectHome = ({ state, path }: ProjectBinding): string | null =>
   state === "bound" || state === "moved-or-copy" ? path : null;
 
+function hashNormalizedPath(rawPath: string): string {
+  const s = rawPath.replace(/\//g, "\\");
+  const unc = s.startsWith("\\\\");
+  const drive = !unc && /^[a-zA-Z]:/.test(s) ? s.slice(0, 2) : "";
+  const prefix = unc ? "\\\\" : drive ? `${drive}\\` : s.startsWith("\\") ? "\\" : "";
+  const body = unc ? s.slice(2) : (drive ? s.slice(2) : s).replace(/^\\+/, "");
+  const parts: string[] = [];
+  for (const seg of body.split("\\")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      if (parts.length > (unc ? 2 : 0)) parts.pop();
+    } else parts.push(seg);
+  }
+  return sha256Hex(`${prefix}${parts.join("\\")}`.replace(/\\+$/, "").toLowerCase()).slice(0, 24);
+}
+
 export function decodeDocumentActTarget(key: string, fence: OpenFence): DocumentActTarget | null {
   const parsedKey = documentKeySchema.safeParse(key);
   if (!parsedKey.success) return null;
-  const parsed = documentActTargetSchema.safeParse({ key: parsedKey.data, fence });
-  return parsed.success ? parsed.data : null;
+  return documentActTargetSchema.safeParse({ key: parsedKey.data, fence }).data ?? null;
 }
 
 export function trackedDocumentToFleet(
@@ -65,10 +79,9 @@ export function trackedDocumentToFleet(
   doc: TrackedDocumentSummary,
   cached?: { readonly path: string | null; readonly binding?: ProjectBinding },
 ): FleetDocument | null {
-  const openId = String(doc.fence.openSequence);
   const act = decodeDocumentActTarget(doc.key.id, {
     incarnationId: doc.fence.openIncarnationId,
-    openId,
+    openId: String(doc.fence.openSequence),
     keyEpoch: 0,
   });
   if (!act) return null;
@@ -87,6 +100,10 @@ export function trackedDocumentToFleet(
   const address: Address | null = candidateAddress
     ? (addressSchema.safeParse(candidateAddress).data ?? null)
     : null;
+  const source =
+    !isCloud && doc.key.isWorkshared && !doc.key.isDetached && centralPath
+      ? (documentKeySchema.safeParse(`file:${hashNormalizedPath(centralPath)}`).data ?? act.key)
+      : act.key;
   const cachedProjectHome = isFamily ? null : cached?.path;
   return {
     sessionId,
@@ -95,7 +112,7 @@ export function trackedDocumentToFleet(
     title: doc.key.title ?? doc.basis?.opening.title ?? doc.key.id,
     isActive: doc.isActive,
     changeRevision: doc.fence.revisionSequence,
-    source: act.key,
+    source,
     isFamilyDocument: isFamily,
     address,
     ...(cachedProjectHome !== undefined ? { projectHome: cachedProjectHome } : {}),
@@ -113,9 +130,7 @@ export function buildExpectedFence(
 ): SdkOpenFence {
   if (liveDoc?.sdkFence && sameOpenFence(liveDoc.act.fence, target.fence)) {
     return {
-      documentKeyId: liveDoc.sdkFence.documentKeyId,
-      openIncarnationId: liveDoc.sdkFence.openIncarnationId,
-      openSequence: liveDoc.sdkFence.openSequence,
+      ...liveDoc.sdkFence,
       revisionSequence: reviewed?.changeRevision ?? liveDoc.sdkFence.revisionSequence,
     };
   }
@@ -127,7 +142,7 @@ export function buildExpectedFence(
     documentKeyId: target.key,
     openIncarnationId: target.fence.incarnationId,
     openSequence,
-    revisionSequence: reviewed?.changeRevision ?? target.fence.keyEpoch,
+    revisionSequence: reviewed?.changeRevision ?? liveDoc?.changeRevision ?? target.fence.keyEpoch,
   };
 }
 
@@ -136,13 +151,13 @@ export function buildOpRequestEnvelope(
   liveDoc?: FleetDocument,
 ): OpRequestEnvelope {
   const via = attempt.via?.trim();
-  const metadata: Record<string, JsonValue> = {};
-  if (via) metadata.via = via;
-  if (attempt.reviewed) {
-    metadata.changeRevision = attempt.reviewed.changeRevision;
-    metadata.source = attempt.reviewed.source;
-  }
-  if (attempt.target) metadata.key = attempt.target.key;
+  const metadata: Record<string, JsonValue> = {
+    ...(via ? { via } : {}),
+    ...(attempt.reviewed
+      ? { changeRevision: attempt.reviewed.changeRevision, source: attempt.reviewed.source }
+      : {}),
+    ...(attempt.target ? { key: attempt.target.key } : {}),
+  };
   return {
     requestId: attempt.requestId,
     opName: attempt.key,
@@ -155,56 +170,61 @@ export function buildOpRequestEnvelope(
   };
 }
 
-export function decodeLineagePayload(raw: unknown): DocumentLineageEvent | null {
+const SDK_LINEAGE_KINDS: Readonly<Record<string, DocumentLineageEvent["kind"]>> = {
+  saved_as: "save-as",
+  "save-as": "save-as",
+  key_changed: "save-as",
+  detach: "detach",
+  detached: "detach",
+  clone: "clone",
+  cloned: "clone",
+};
+
+export function decodeLineagePayload(
+  raw: unknown,
+  context?: { readonly seq?: number; readonly cursor?: number },
+): DocumentLineageEvent | null {
   const direct = documentLineageEventSchema.safeParse(raw);
   if (direct.success) return direct.data;
-  if (typeof raw === "object" && raw !== null) {
-    const obj = raw as Record<string, unknown>;
-    if (
-      typeof obj.lineageId === "string" &&
-      obj.lineageId.length > 0 &&
-      typeof obj.incarnationId === "string" &&
-      obj.incarnationId.length > 0 &&
-      typeof obj.seq === "number" &&
-      Number.isInteger(obj.seq) &&
-      obj.seq >= 0 &&
-      typeof obj.kind === "string" &&
-      obj.kind.length > 0
-    ) {
-      return {
-        lineageId: obj.lineageId,
-        seq: obj.seq,
-        incarnationId: obj.incarnationId,
-        kind: obj.kind as DocumentLineageEvent["kind"],
-        fromKey: (documentKeySchema.safeParse(obj.fromKey).data ??
-          "") as DocumentLineageEvent["fromKey"],
-        toKey: (documentKeySchema.safeParse(obj.toKey).data ?? "") as DocumentLineageEvent["toKey"],
-        fromFence: openFenceSchema.safeParse(obj.fromFence).data ?? null,
-        toFence: openFenceSchema.safeParse(obj.toFence).data ?? null,
-      };
-    }
-  }
   const sdk = DocumentLineageEventSchema.safeParse(raw);
   if (!sdk.success || !sdk.data.document) return null;
+  const kind = SDK_LINEAGE_KINDS[sdk.data.kind];
+  if (!kind) return null;
   const doc = sdk.data.document;
   const toKey = documentKeySchema.safeParse(doc.key.id).data;
   if (!toKey) return null;
-  const kind =
-    sdk.data.kind === "save-as" || sdk.data.kind === "detach" || sdk.data.kind === "clone"
-      ? sdk.data.kind
-      : "save-as";
+  const prevKey = documentKeySchema.safeParse(
+    sdk.data.previousDocumentKeyId ?? sdk.data.previousFence?.documentKeyId,
+  ).data;
+  if (kind === "save-as" && (!prevKey || prevKey === toKey)) return null;
+  const prev = sdk.data.previousFence;
+  const fromFence: OpenFence | null = prev
+    ? {
+        incarnationId: prev.openIncarnationId,
+        openId: String(prev.openSequence),
+        keyEpoch: prev.revisionSequence,
+      }
+    : null;
+  const sameOpening =
+    fromFence !== null &&
+    fromFence.incarnationId === doc.fence.openIncarnationId &&
+    fromFence.openId === String(doc.fence.openSequence);
+  const seq = context?.seq && context.seq >= 1 ? context.seq : 1;
+  const tag = context?.cursor !== undefined ? `${context.cursor}:${seq}` : String(seq);
   return {
-    lineageId: `${doc.fence.openIncarnationId}:${doc.fence.openSequence}`,
-    seq: doc.fence.revisionSequence,
+    lineageId: `${doc.fence.openIncarnationId}:${doc.fence.openSequence}:${tag}`,
+    seq,
     incarnationId: doc.fence.openIncarnationId,
     kind,
-    fromKey: toKey,
+    fromKey: prevKey ?? toKey,
     toKey,
-    fromFence: null,
+    fromFence,
     toFence: {
       incarnationId: doc.fence.openIncarnationId,
       openId: String(doc.fence.openSequence),
-      keyEpoch: doc.fence.revisionSequence,
+      keyEpoch: sameOpening
+        ? Math.max(doc.fence.revisionSequence, fromFence.keyEpoch + 1)
+        : doc.fence.revisionSequence,
     },
   };
 }
@@ -214,48 +234,40 @@ export const isUnknownRequestEnvelope = (envelope: OpEnvelope, requestId: string
   envelope.verdict === "rejected" &&
   envelope.error?.code === ERROR_CODES.OP_NOT_FOUND;
 
-export function acceptsReportedOpening(
+export const acceptsReportedOpening = (
   target: DocumentActTarget,
   report: ReportedOpening,
-): boolean {
-  if (report.ranOn === null) return !report.ranOnMalformed;
-  return report.ranOn.key === target.key && sameOpenFence(report.ranOn.fence, target.fence);
-}
+): boolean =>
+  report.ranOn === null
+    ? !report.ranOnMalformed
+    : report.ranOn.key === target.key && sameOpenFence(report.ranOn.fence, target.fence);
 
 function parseMetadataObject(raw: unknown): Record<string, unknown> | null {
-  if (typeof raw === "string") {
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-        ? (parsed as Record<string, unknown>)
-        : null;
-    } catch {
-      return null;
-    }
-  }
-  return typeof raw === "object" && raw !== null && !Array.isArray(raw)
-    ? (raw as Record<string, unknown>)
+  const val =
+    typeof raw === "string"
+      ? (() => {
+          try {
+            return JSON.parse(raw) as unknown;
+          } catch {
+            return null;
+          }
+        })()
+      : raw;
+  return typeof val === "object" && val !== null && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
     : null;
-}
-
-function decodeReportedOpening(meta: Record<string, unknown> | null): ReportedOpening {
-  if (!meta || meta.ranOn === undefined) return { ranOn: null };
-  const parsed = documentActTargetSchema.safeParse(meta.ranOn);
-  return parsed.success ? { ranOn: parsed.data } : { ranOn: null, ranOnMalformed: true };
 }
 
 function extractStepEvidence(meta: Record<string, unknown> | null): NativeStepEvidence {
   if (!meta) return {};
-  const parsedTouched = meta.touched !== undefined ? touchedSchema.safeParse(meta.touched) : null;
+  const touched =
+    meta.touched !== undefined ? touchedSchema.safeParse(meta.touched).data : undefined;
   const rawEvidence = meta.nativeEvidence ?? meta.evidence;
-  const parsedEvidence = rawEvidence !== undefined ? observedSchema.safeParse(rawEvidence) : null;
-  const parsedReceipt =
-    meta.opReceipt !== undefined ? nativeReceiptSchema.safeParse(meta.opReceipt) : null;
-  const touched = parsedTouched?.success ? parsedTouched.data : undefined;
-  const nativeEvidence = parsedEvidence?.success ? parsedEvidence.data : undefined;
-  const opReceipt = parsedReceipt?.success ? parsedReceipt.data : undefined;
-  const transport =
-    meta.transport === "bridge" || meta.transport === "sdk" ? meta.transport : undefined;
+  const nativeEvidence =
+    rawEvidence !== undefined ? observedSchema.safeParse(rawEvidence).data : undefined;
+  const opReceipt =
+    meta.opReceipt !== undefined ? nativeReceiptSchema.safeParse(meta.opReceipt).data : undefined;
+  const transport = meta.transport === "sdk" ? ("sdk" as const) : undefined;
   if (opReceipt !== undefined && touched !== undefined) {
     return {
       ...(transport ? { transport } : {}),
@@ -264,24 +276,14 @@ function extractStepEvidence(meta: Record<string, unknown> | null): NativeStepEv
       ...(nativeEvidence !== undefined ? { nativeEvidence } : {}),
     };
   }
-  if (touched !== undefined || nativeEvidence !== undefined || meta.touched !== undefined) {
-    return {
-      transport: transport ?? "bridge",
-      bridgeReply:
-        meta.touched === undefined
-          ? "missing-touched"
-          : parsedTouched?.success
-            ? "touched"
-            : "invalid-touched",
-      ...(touched !== undefined ? { touched } : {}),
-      ...(nativeEvidence !== undefined ? { nativeEvidence } : {}),
-    };
-  }
   return transport ? { transport } : {};
 }
 
 const statusForPeError = (code: string | undefined): number =>
   code && code in ERROR_CODE_METADATA ? ERROR_CODE_METADATA[code as PeErrorCode].httpStatus : 502;
+
+const unknownWithEvidence = (message: string, evidence: NativeStepEvidence): AttemptOutcome =>
+  Object.assign({ kind: "unknown" as const, dispatched: true, message }, evidence);
 
 export type ClassifiedWireReply = ReportedOpening & {
   readonly outcome: AttemptOutcome;
@@ -313,103 +315,75 @@ export function classifyOpEnvelope(
       awaitsSettlement: false,
     };
   }
-
   const interpreted = interpretOpOutcome(envelope);
   const meta = parseMetadataObject(interpreted.metadata);
-  const opening = decodeReportedOpening(meta);
-  const stepEvidence = extractStepEvidence(meta);
+  const ranOnParsed =
+    meta && meta.ranOn !== undefined ? documentActTargetSchema.safeParse(meta.ranOn) : null;
+  const opening: ReportedOpening = !ranOnParsed
+    ? { ranOn: null }
+    : ranOnParsed.success
+      ? { ranOn: ranOnParsed.data }
+      : { ranOn: null, ranOnMalformed: true };
+  const ev = extractStepEvidence(meta);
+  const reply = (
+    outcome: AttemptOutcome,
+    requiresEvidence: boolean,
+    storeEvidence: boolean,
+    awaitsSettlement = false,
+    op: ReportedOpening = opening,
+  ): ClassifiedWireReply => ({
+    outcome,
+    ...op,
+    requiresEvidence,
+    storeEvidence,
+    awaitsSettlement,
+  });
 
   switch (interpreted.kind) {
     case "in_flight":
-      return {
-        outcome: { kind: "unknown", dispatched: true, message: interpreted.summary },
-        ...opening,
-        requiresEvidence: false,
-        storeEvidence: false,
-        awaitsSettlement: true,
-      };
+      return reply(
+        { kind: "unknown", dispatched: true, message: interpreted.summary },
+        false,
+        false,
+        true,
+      );
     case "committed":
-      if (!interpreted.hasResult) {
-        return {
-          outcome: { kind: "unknown", dispatched: true, message: interpreted.summary },
-          ...opening,
-          requiresEvidence: false,
-          storeEvidence: true,
-          awaitsSettlement: false,
-        };
-      }
-      return {
-        outcome: {
-          kind: "succeeded",
-          result: interpreted.result ?? null,
-          ...stepEvidence,
-        },
-        ...opening,
-        requiresEvidence: true,
-        storeEvidence: true,
-        awaitsSettlement: false,
-      };
+      return interpreted.hasResult
+        ? reply({ kind: "succeeded", result: interpreted.result ?? null, ...ev }, true, true)
+        : reply(unknownWithEvidence(interpreted.summary, ev), false, true);
     case "refused_pre_effect":
-      return {
-        outcome: {
-          kind: "refused",
-          message: interpreted.error?.message ?? interpreted.summary,
-        },
-        ranOn: null,
-        requiresEvidence: false,
-        storeEvidence: true,
-        awaitsSettlement: false,
-      };
+      return reply(
+        { kind: "refused", message: interpreted.error?.message ?? interpreted.summary },
+        false,
+        true,
+        false,
+        { ranOn: null },
+      );
     case "cancelled_unchanged":
-      return {
-        outcome: { kind: "cancelled", ...stepEvidence },
-        ...opening,
-        requiresEvidence: true,
-        storeEvidence: true,
-        awaitsSettlement: false,
-      };
+      return reply({ kind: "cancelled", ...ev }, true, true);
     case "failed_unchanged": {
       const payload =
         envelope.result !== undefined && envelope.result !== null
           ? envelope.result
           : interpreted.error?.detail;
-      return {
-        outcome: {
+      return reply(
+        {
           kind: "failed",
           status: statusForPeError(interpreted.error?.code),
           message: interpreted.error?.message ?? interpreted.summary,
           ...(payload !== undefined && payload !== null ? { payload } : {}),
-          ...stepEvidence,
+          ...ev,
         },
-        ...opening,
-        requiresEvidence: true,
-        storeEvidence: true,
-        awaitsSettlement: false,
-      };
+        true,
+        true,
+      );
     }
     case "confirmed_noncommit":
-      return {
-        outcome: {
-          kind: "unknown",
-          dispatched: true,
-          message: interpreted.error?.message ?? interpreted.summary,
-        },
-        ...opening,
-        requiresEvidence: false,
-        storeEvidence: true,
-        awaitsSettlement: false,
-      };
     case "uncertain_effect":
-      return {
-        outcome: {
-          kind: "unknown",
-          dispatched: true,
-          message: interpreted.error?.message ?? interpreted.summary,
-        },
-        ...opening,
-        requiresEvidence: false,
-        storeEvidence: false,
-        awaitsSettlement: false,
-      };
+      return reply(
+        unknownWithEvidence(interpreted.error?.message ?? interpreted.summary, ev),
+        false,
+        true,
+      );
   }
 }

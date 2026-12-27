@@ -76,6 +76,11 @@ jobs:
           git update-index --assume-unchanged nuget.config
           dotnet tool restore
 
+      - name: Stage @pe/revit-client tarball
+        env:
+          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+        run: python tools/workstation.py stage-npm-client
+
       - name: Install the TypeScript workspace
         run: pnpm --dir ts install --frozen-lockfile
 

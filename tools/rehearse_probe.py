@@ -695,7 +695,7 @@ def ex1(args: list[str]) -> int:
             body = script_body(root, f"ex1-{stage}", EX1_SCRIPT.replace("__STAGE__", stage).replace("__OWNER__", owner)
                                .replace("__CONNECTOR__", connector))
             call = accept_sdk(root, run_id, f"rehearse-ex1-{stage}",
-                              ["ops", "invoke", "--launch", f"acc-{run_id}", "--product-id", "pe.tools",
+                              ["ops", "invoke", "--launch", f"acc-{run_id}", "--product-id", "Pe.Tools",
                                "--op", "scripting.execute", "--input-json", f"@{body}", "--timeout-ms", "900000", "--json"])
             receipt = CHECKOUT / ".artifacts" / "accept" / run_id / "ev" / f"rehearse-ex1-{stage}.json"
             raw = receipt.read_text(encoding="utf8") if receipt.exists() else call["stdout"]
@@ -864,7 +864,7 @@ def worker(args: list[str]) -> int:
 
         def on_worker(name: str, script: str, extra: list[str] | None = None) -> tuple[dict, dict | None]:
             body = script_body(root, name, script)
-            call = pe_revit(root, ["ops", "invoke", "--launch", worker_id, "--product-id", "pe.tools",
+            call = pe_revit(root, ["ops", "invoke", "--launch", worker_id, "--product-id", "Pe.Tools",
                                    "--op", "scripting.execute", "--input-json", f"@{body}", "--timeout-ms", "900000",
                                    "--json", *(extra or [])])
             return call, find_marked(last_json(call["stdout"]) or call["stdout"])
@@ -872,7 +872,7 @@ def worker(args: list[str]) -> int:
         def in_place(name: str, script: str) -> tuple[dict, dict | None]:
             body = script_body(root, name, script)
             call = accept_sdk(root, run_id, name,
-                              ["ops", "invoke", "--launch", f"acc-{run_id}", "--product-id", "pe.tools",
+                              ["ops", "invoke", "--launch", f"acc-{run_id}", "--product-id", "Pe.Tools",
                                "--op", "scripting.execute", "--input-json", f"@{body}", "--timeout-ms", "900000", "--json"])
             receipt = CHECKOUT / ".artifacts" / "accept" / run_id / "ev" / f"{name}.json"
             raw = receipt.read_text(encoding="utf8") if receipt.exists() else call["stdout"]
@@ -898,11 +898,11 @@ def worker(args: list[str]) -> int:
                                  (i.get("flow_cfm"), i.get("is_well_connected"))} for w, i in zip(arm["options"], arm["in_place"])]
 
         body = script_body(root, "worker-cancel", option_script(4, 14, hold_ms=60_000))
-        queued = pe_revit(root, ["ops", "invoke", "--launch", worker_id, "--product-id", "pe.tools",
+        queued = pe_revit(root, ["ops", "invoke", "--launch", worker_id, "--product-id", "Pe.Tools",
                                  "--op", "scripting.execute", "--input-json", f"@{body}", "--no-wait", "--json"])
         request_id = dig(last_json(queued["stdout"]) or {}, "requestId") or (re.search(r"[0-9a-f]{8}-[0-9a-f-]{27}", queued["stdout"]) or [None])[0]
-        cancel = pe_revit(root, ["ops", "cancel", "--product-id", "pe.tools", "--request-id", str(request_id), "--json"])
-        waited = pe_revit(root, ["ops", "wait", "--product-id", "pe.tools", "--request-id", str(request_id), "--timeout-sec", "300", "--json"], 900)
+        cancel = pe_revit(root, ["ops", "cancel", "--product-id", "Pe.Tools", "--request-id", str(request_id), "--json"])
+        waited = pe_revit(root, ["ops", "wait", "--product-id", "Pe.Tools", "--request-id", str(request_id), "--timeout-sec", "300", "--json"], 900)
         timings["cancel_ms"] = ms_between(cancel["start"], waited["end"])
         _, after = on_worker("worker-after-cancel", option_script(0, 0))
         base = arm["options"][0]
@@ -966,7 +966,7 @@ python tools/rehearse_probe.py nunit --run lp-j1-nunit-{stamp}
 
 # 2. Arm 1B · Chadds EX 1 ({EX1_END}, system {EX1_SYSTEM}) on byte-identical A.rvt/B.rvt/C.rvt. Wraps, with teardown in finally:
 #    python tools/acceptance.py setup lp-j1-ex1-{stamp} --year 2025 --all-addins --model <chadds>=A.rvt --model <chadds>=B.rvt --model <chadds>=C.rvt
-#    python tools/acceptance.py sdk lp-j1-ex1-{stamp} rehearse-ex1-<A|B|C> ops invoke --launch acc-lp-j1-ex1-{stamp} --product-id pe.tools --op scripting.execute --input-json @<stage>.json
+#    python tools/acceptance.py sdk lp-j1-ex1-{stamp} rehearse-ex1-<A|B|C> ops invoke --launch acc-lp-j1-ex1-{stamp} --product-id Pe.Tools --op scripting.execute --input-json @<stage>.json
 #    python tools/acceptance.py teardown lp-j1-ex1-{stamp}
 python tools/rehearse_probe.py ex1 --run lp-j1-ex1-{stamp}
 
@@ -974,7 +974,7 @@ python tools/rehearse_probe.py ex1 --run lp-j1-ex1-{stamp}
 #    python tools/acceptance.py setup lp-j1-worker-{stamp} --year 2025 --all-addins --model <chadds>=A.rvt
 #    dotnet tool run pe-revit -- session start --snapshot --year 2025 --launch-id lp-j1-aux --project dotnet/Pe.App/Pe.App.csproj --background --all-addins
 #    dotnet tool run pe-revit -- docs open --launch lp-j1-aux --path <run>/docs/W.rvt --links allow
-#    dotnet tool run pe-revit -- ops invoke --launch lp-j1-aux --product-id pe.tools --op scripting.execute --input-json @<option>.json   (x3, + --no-wait/ops cancel)
+#    dotnet tool run pe-revit -- ops invoke --launch lp-j1-aux --product-id Pe.Tools --op scripting.execute --input-json @<option>.json   (x3, + --no-wait/ops cancel)
 #    finally: dotnet tool run pe-revit -- session stop --launch lp-j1-aux --unsaved discard --force ; python tools/acceptance.py teardown lp-j1-worker-{stamp}
 python tools/rehearse_probe.py worker --run lp-j1-worker-{stamp} --worker-id lp-j1-aux
 

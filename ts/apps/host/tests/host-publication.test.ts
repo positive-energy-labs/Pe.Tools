@@ -837,7 +837,6 @@ test("live SDK and bridge responses reject the retired write tag", async () => {
       expect(outcome.kind).toBe("failed");
       if (outcome.kind === "failed") {
         expect(outcome.touched).toBeUndefined();
-        if (key === "bridge") expect(outcome.bridgeReply).toBe("invalid-touched");
       }
     }
   } finally {

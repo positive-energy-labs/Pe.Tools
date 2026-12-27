@@ -90,6 +90,11 @@ jobs:
       - name: Compile Release.R25
         run: dotnet build Pe.Tools.slnx -c Release.R25 --no-restore -v:q -nologo
 
+      - name: Stage @pe/revit-client tarball
+        env:
+          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+        run: python tools/workstation.py stage-npm-client
+
       - name: Install the TypeScript workspace
         run: pnpm --dir ts install --frozen-lockfile
 
@@ -164,6 +169,11 @@ jobs:
           path: ${{ steps.pnpm.outputs.store }}
           key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'ts/pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Stage @pe/revit-client tarball
+        env:
+          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+        run: mise exec -- python tools/workstation.py stage-npm-client
 
       - name: Install Node dependencies
         run: |

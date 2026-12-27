@@ -50,7 +50,7 @@ $next = "$served\Pe.Tools-$later.msi"
 $broken = "$served\Pe.Tools-$later-failing.msi"
 $currentUpdate = '^sdk/sessions/updates/{0}\.progress\.json(\.tail)?$'
 $currentLog = 'sdk/sessions/updates/{0}\.progress\.json\.msi\.log(\.tail)?$'
-[PeWindows]::StartEvents("$root\product.payloads.json")
+[PeWindows]::StartEvents("$root\product.install.json")
 
 Phase 'candidate identity' @() {
   $hash = (Get-FileHash $candidate).Hash
@@ -76,7 +76,7 @@ Phase 'expected files' @('candidate identity') {
   $null = Invoke-Msi "/a `"$candidate`" TARGETDIR=`"$image`" LocalAppDataFolder=`"$image\LocalApp`" AppDataFolder=`"$image\AppData`"" 'extract'
   $now.expected = Read-Tree "$image\LocalApp\Positive Energy\Pe.Tools"
   (Read-Tree "$image\AppData\Autodesk\Revit\Addins" 'Addins/').GetEnumerator() | ForEach-Object { $now.expected[$_.Key] = $_.Value }
-  $manifest = Read-Json "$image\LocalApp\Positive Energy\Pe.Tools\product.payloads.json"
+  $manifest = Read-Json "$image\LocalApp\Positive Energy\Pe.Tools\product.install.json"
   $names = { param($rows) (@($rows | ForEach-Object { "$($_.type):$($_.name)" } | Sort-Object) -join ' ') }
   $promised = & $names $receipt.payloads
   Need ($promised -and $promised -eq (& $names $manifest.payloads) -and $promised -eq (& $names (Read-Json "$PSScriptRoot\..\..\product.payloads.json").payloads)) 'The receipt, the MSI and product.payloads.json name different payloads'
@@ -88,11 +88,11 @@ Phase 'expected files' @('candidate identity') {
   @{ files = $now.expected.Count; required = $now.required }
 }
 Phase 'later releases built' @('expected files') {
-  $manifest = "$image\LocalApp\Positive Energy\Pe.Tools\product.payloads.json"
+  $manifest = "$image\LocalApp\Positive Energy\Pe.Tools\product.install.json"
   New-LaterMsi $candidate $manifest $later $next
   New-LaterMsi $candidate $manifest $later $broken -Failing
   Copy-Item -LiteralPath $candidate -Destination $served
-  $server = Start-Process "$image\LocalApp\Positive Energy\Pe.Tools\bin\runtime\node.exe" -ArgumentList (Join-Arguments @("$sdkSandbox\staged-asset.mjs", $served, "$work\port.txt")) -WindowStyle Hidden -PassThru
+  $server = Start-Process "$image\LocalApp\Positive Energy\Pe.Tools\apps\runtime\node.exe" -ArgumentList (Join-Arguments @("$sdkSandbox\staged-asset.mjs", $served, "$work\port.txt")) -WindowStyle Hidden -PassThru
   $now.server = $server.Id
   $now.port = [int](Wait-Until 15 'The release server starting' { Get-Content "$work\port.txt" -ErrorAction Stop })
   @{ version = $later; port = $now.port }
@@ -129,7 +129,7 @@ Phase 'installed files match the MSI' @('clean install') {
 Phase 'PATH, autostart and shortcuts' @('clean install') {
   $found = Read-Profile
   Need ($found.path -eq 1) "Found $($found.path) shims entries in the user PATH"
-  Need ($found.autostart -eq "`"$root\bin\host\Pe.Host.exe`"") "Autostart is: $($found.autostart)"
+  Need ($found.autostart -eq "`"$root\apps\host\Pe.Host.exe`"") "Autostart is: $($found.autostart)"
   Need ($found.shortcuts.Count -eq 2) "Shortcuts: $($found.shortcuts -join ', ')"
   $found
 }
@@ -167,8 +167,8 @@ Phase 'installed Space runner answers' @('clean install') {
   }
   $json = [Text.Encoding]::UTF8.GetBytes(($request | ConvertTo-Json -Depth 12 -Compress))
   $frame = [Text.Encoding]::ASCII.GetBytes('PESR') + [BitConverter]::GetBytes(1) + [BitConverter]::GetBytes($json.Length) + $json + [BitConverter]::GetBytes(0)
-  $space = (Read-Json "$root\product.payloads.json").payloads | Where-Object name -eq 'space'
-  $run = Invoke-Tool "$root\bin\space\$($space.entry)" @() $frame
+  $space = (Read-Json "$root\product.install.json").payloads | Where-Object name -eq 'space'
+  $run = Invoke-Tool "$root\apps\space\$($space.entry)" @() $frame
   $answer = $run.stdout | ConvertFrom-Json
   Need ($run.exitCode -eq 0 -and $answer.status -eq 'answered' -and $answer.provenance.observationId -eq 'proof-corridor') "Space runner exited $($run.exitCode): $($run.stdout) $($run.stderr)"
   $answer.status
@@ -250,7 +250,7 @@ function Measure-Foreground([int]$Starts) {
         $null = Wait-Until 15 'Notepad coming to the front' { $front.Refresh(); [PeWindows]::BringToFront($front.MainWindowHandle); [PeWindows]::ForegroundProcess() -eq 'notepad' }
         Start-Sleep -Milliseconds 500
       }
-      Start-Process "$root\bin\host\Pe.Host.exe"
+      Start-Process "$root\apps\host\Pe.Host.exe"
       $seen = [PeWindows]::WatchForeground('Pe.Tools', 2000, 45000)
       Need $seen.WindowSeen 'The tray window was never created, so an unmoved foreground proves nothing'
       [pscustomobject]@{ start = $start; taken = @($seen.Taken); trayTookIt = $seen.Taken -contains 'Pe.Host.Tray'; endedOn = [PeWindows]::ForegroundProcess() }
@@ -411,7 +411,7 @@ Phase 'upgrade from 0.7.42 by hand' @('expected files') {
   $after = & $find $stale
   Need (!$after.Count) "Old manifests remain: $($after -join ', ')"
   $apps = & $find '^Pe\.App\.addin$'
-  $wanted = @((Read-Json "$root\product.payloads.json").years | ForEach-Object { "$_\Pe.App.addin" })
+  $wanted = @((Read-Json "$root\product.install.json").years | ForEach-Object { "$_\Pe.App.addin" })
   Need (!(Compare-Object $wanted $apps)) "Pe.App manifests: $($apps -join ', ')"
   Confirm-UserFiles $files
   Need (@(Get-InstalledProduct).Count -eq 1) 'Two Pe.Tools products are registered'
@@ -463,7 +463,7 @@ Phase 'support ZIP after the 0.7.47 update' @('0.7.47 updates itself to the cand
 Phase 'a candidate window still fails' @('0.7.47 updates itself to the candidate') -ExpectWindow {
   $older = @($windows | Where-Object owner -eq 'old')
   Need ($older.Count) '0.7.47 opened no console window, so this run cannot show that its windows are kept apart'
-  $console = Start-Process "$root\bin\runtime\node.exe" -ArgumentList '-e', '"setTimeout(()=>{},20000)"' -PassThru
+  $console = Start-Process "$root\apps\runtime\node.exe" -ArgumentList '-e', '"setTimeout(()=>{},20000)"' -PassThru
   try {
     $seen = Wait-Until 15 'The candidate window being recorded' { @(Read-ShownWindows 'deliberate candidate window')[0] }
     Need ($seen.owner -eq 'candidate') "The deliberate candidate window was attributed to: $($seen.owner)"

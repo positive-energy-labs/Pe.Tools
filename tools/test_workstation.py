@@ -614,6 +614,128 @@ class CleanroomSdkWorkstationTests(unittest.TestCase):
         self.assertEqual({"revit": ["2025", "2026"], "signing": 2}, inv)
         mocked.assert_called_once_with("dotnet", "tool", "run", "pe-revit", "--", "doctor", "--json")
 
+    def test_lockfile_npm_client_spec_reads_repo_lockfile(self):
+        sri, version = workstation.lockfile_npm_client_spec()
+        self.assertIsNotNone(sri)
+        self.assertTrue(sri.startswith("sha512-"), sri)
+        self.assertEqual(workstation.sdk_pin(), version)
+
+    def test_stage_npm_client_from_local_feed_verifies_sha256_and_lockfile_sri(self):
+        import base64
+        import hashlib
+
+        payload = b"fake-pe-revit-client-tarball-bytes"
+        sha256 = hashlib.sha256(payload).hexdigest()
+        sri = "sha512-" + base64.b64encode(hashlib.sha512(payload).digest()).decode("ascii")
+        pin = "2.0.0-cleanroom.22"
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            feed = root / "feed"
+            (feed / "npm").mkdir(parents=True)
+            tgz = feed / "npm" / f"pe-revit-client-{pin}.tgz"
+            tgz.write_bytes(payload)
+            (feed / "feed-manifest.json").write_text(
+                json.dumps({
+                    "version": pin,
+                    "artifacts": [{"kind": "npm", "relativePath": f"npm/pe-revit-client-{pin}.tgz", "sha256": sha256}],
+                }),
+                encoding="utf-8",
+            )
+            lockfile = root / "pnpm-lock.yaml"
+            lockfile.write_text(
+                "packages:\n"
+                "  '@pe/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
+                f"    resolution: {{integrity: {sri}, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}}\n"
+                f"    version: {pin}\n",
+                encoding="utf-8",
+            )
+            src = workstation.SdkSource("local", "local feed", str(feed))
+            with (
+                patch.object(workstation, "ROOT", root),
+                patch.object(workstation, "sdk_pin", return_value=pin),
+            ):
+                rc = workstation.stage_npm_client(src, lockfile=lockfile)
+                self.assertEqual(0, rc)
+                dest = workstation.sdk_npm_tarball_destination()
+                self.assertEqual(payload, dest.read_bytes())
+
+                # Stale/corrupted staged tarball is replaced cleanly from feed.
+                dest.write_bytes(b"corrupt")
+                self.assertEqual(0, workstation.stage_npm_client(src, lockfile=lockfile))
+                self.assertEqual(payload, dest.read_bytes())
+
+                # Tampered feed tarball fails lockfile integrity and does not overwrite dest.
+                tgz.write_bytes(b"tampered-bytes")
+                (feed / "feed-manifest.json").write_text(
+                    json.dumps({
+                        "version": pin,
+                        "artifacts": [{"kind": "npm", "relativePath": f"npm/pe-revit-client-{pin}.tgz", "sha256": hashlib.sha256(b"tampered-bytes").hexdigest()}],
+                    }),
+                    encoding="utf-8",
+                )
+                dest.unlink()
+                err = io.StringIO()
+                with patch("sys.stderr", err):
+                    self.assertEqual(1, workstation.stage_npm_client(src, lockfile=lockfile))
+                self.assertIn("integrity mismatch", err.getvalue())
+                self.assertFalse(dest.exists())
+
+                # Tampered feed-manifest sha256 fails before writing.
+                tgz.write_bytes(payload)
+                (feed / "feed-manifest.json").write_text(
+                    json.dumps({
+                        "version": pin,
+                        "artifacts": [{"kind": "npm", "relativePath": f"npm/pe-revit-client-{pin}.tgz", "sha256": "0" * 64}],
+                    }),
+                    encoding="utf-8",
+                )
+                err = io.StringIO()
+                with patch("sys.stderr", err):
+                    self.assertEqual(1, workstation.stage_npm_client(src, lockfile=lockfile))
+                self.assertIn("SHA-256 mismatch", err.getvalue())
+                self.assertFalse(dest.exists())
+
+    def test_stage_npm_client_from_github_packages_verifies_sri(self):
+        import base64
+        import hashlib
+
+        payload = b"github-packages-tgz-bytes"
+        sri = "sha512-" + base64.b64encode(hashlib.sha512(payload).digest()).decode("ascii")
+        pin = "2.0.0-cleanroom.22"
+        tarball_url = f"https://npm.pkg.github.com/download/@positive-energy-labs/revit-client/{pin}/abc.tgz"
+        meta_bytes = json.dumps({"versions": {pin: {"dist": {"tarball": tarball_url}}}}).encode("utf-8")
+        seen_urls = []
+
+        def fake_fetch(url, token=""):
+            seen_urls.append((url, token))
+            if url == tarball_url:
+                return payload
+            return meta_bytes
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            lockfile = root / "pnpm-lock.yaml"
+            lockfile.write_text(
+                "packages:\n"
+                "  '@pe/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
+                f"    resolution: {{integrity: {sri}, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}}\n"
+                f"    version: {pin}\n",
+                encoding="utf-8",
+            )
+            src = workstation.SdkSource("github", "GitHub Packages", workstation.FEED, "actor", "tok-123")
+            with (
+                patch.object(workstation, "ROOT", root),
+                patch.object(workstation, "sdk_pin", return_value=pin),
+                patch.object(workstation, "locate_cached_nuget_npm_tarball", return_value=None),
+                patch.object(workstation, "fetch_url_bytes", side_effect=fake_fetch),
+            ):
+                self.assertEqual(0, workstation.stage_npm_client(src, lockfile=lockfile))
+                self.assertEqual(payload, workstation.sdk_npm_tarball_destination().read_bytes())
+        self.assertEqual(2, len(seen_urls))
+        self.assertEqual("tok-123", seen_urls[0][1])
+        self.assertEqual(tarball_url, seen_urls[1][0])
+
 
 if __name__ == "__main__":
     unittest.main()

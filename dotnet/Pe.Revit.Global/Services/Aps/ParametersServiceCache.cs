@@ -1,5 +1,7 @@
 using Autodesk.Revit.DB;
+using Newtonsoft.Json.Linq;
 using Pe.Revit.Extensions.Id;
+using Pe.Revit.Json;
 using Pe.Shared.RevitData;
 using Pe.Shared.Product;
 using Pe.Shared.StorageRuntime;
@@ -8,13 +10,6 @@ using Serilog;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
-#if NET8_0_OR_GREATER
-using System.Text.Json;
-using System.Text.Json.Nodes;
-#else
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
-#endif
 
 namespace Pe.Revit.Global.Services.Aps;
 
@@ -58,11 +53,7 @@ public static class ParametersServiceCache {
             .GetParameters(null!, false)
             .ConfigureAwait(false);
         var rows = current.Results?.Where(parameter => !parameter.IsArchived).ToList() ?? [];
-#if NET8_0_OR_GREATER
-        var canonical = JsonSerializer.Serialize(rows.OrderBy(parameter => parameter.Id, StringComparer.Ordinal).ToList(), Parameters.JsonOptions);
-#else
-        var canonical = JsonConvert.SerializeObject(rows.OrderBy(parameter => parameter.Id, StringComparer.Ordinal).ToList());
-#endif
+        var canonical = CollectibleJson.Serialize(rows.OrderBy(parameter => parameter.Id, StringComparer.Ordinal).ToList());
         using var sha = SHA256.Create();
         var digest = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(canonical)))
             .Replace("-", string.Empty)
@@ -119,26 +110,7 @@ public static class ParametersServiceCache {
     private static void WriteCsv(List<EnrichedParameterData> data, string filePath) {
         if (data.Count == 0) return;
 
-#if NET8_0_OR_GREATER
-        var json = JsonSerializer.Serialize(data, Parameters.JsonOptions);
-        var jsonArray = JsonNode.Parse(json)?.AsArray() ?? [];
-
-        var properties = jsonArray
-            .OfType<JsonObject>()
-            .SelectMany(obj => obj.Select(pair => pair.Key))
-            .Distinct()
-            .ToList();
-
-        var lines = new List<string> { string.Join(",", properties.Select(EscapeCsvField)) };
-
-        foreach (var item in jsonArray.OfType<JsonObject>()) {
-            var values = properties.Select(prop => ConvertJsonValueToCsvField(item[prop]));
-            lines.Add(string.Join(",", values));
-        }
-#else
-        var json = JsonConvert.SerializeObject(data);
-        var jsonArray = JArray.Parse(json);
-
+        var jsonArray = JArray.Parse(CollectibleJson.Serialize(data));
         var properties = jsonArray
             .OfType<JObject>()
             .SelectMany(obj => obj.Properties().Select(prop => prop.Name))
@@ -151,7 +123,6 @@ public static class ParametersServiceCache {
             var values = properties.Select(prop => ConvertJsonValueToCsvField(item[prop]));
             lines.Add(string.Join(",", values));
         }
-#endif
 
         File.WriteAllText(filePath, string.Join(Environment.NewLine, lines));
     }
@@ -198,18 +169,6 @@ public static class ParametersServiceCache {
         File.WriteAllText(filePath, sb.ToString());
     }
 
-#if NET8_0_OR_GREATER
-    private static string ConvertJsonValueToCsvField(JsonNode? token) {
-        if (token == null) return string.Empty;
-
-        if (token is JsonArray array) {
-            var items = array.Select(t => t?.ToString() ?? string.Empty).OrderBy(s => s);
-            return EscapeCsvField(string.Join("; ", items));
-        }
-
-        return EscapeCsvField(token.ToString());
-    }
-#else
     private static string ConvertJsonValueToCsvField(JToken? token) {
         if (token == null || token.Type == JTokenType.Null) return string.Empty;
 
@@ -220,7 +179,6 @@ public static class ParametersServiceCache {
 
         return EscapeCsvField(token.ToString());
     }
-#endif
 
     private static string EscapeCsvField(string field) {
         if (string.IsNullOrEmpty(field)) return string.Empty;
@@ -350,46 +308,18 @@ public sealed class EnrichedParameterData {
     private static string? TryGetMetadataBindingId(
         IEnumerable<ParametersApi.Parameters.ParametersResult.RawMetadataValue> metadata,
         string metadataId) =>
-        metadata.FirstOrDefault(m => m.Id == metadataId)?.Value switch {
-            ParametersApi.Parameters.ParametersResult.ParameterDownloadOpts.MetadataBinding binding => binding.Id,
-#if NET8_0_OR_GREATER
-            JsonElement { ValueKind: JsonValueKind.Object } el =>
-                el.TryGetProperty("id", out var idProp) ? idProp.GetString()
-                : el.TryGetProperty("Id", out var upperId) ? upperId.GetString()
-                : null,
-#else
-            JObject obj => obj.GetValue("id", StringComparison.OrdinalIgnoreCase)?.Value<string>(),
-#endif
-            _ => null
-        };
+        ParametersApi.Parameters.ParametersResult.ParameterDownloadOpts
+            .ReadMetadataBinding(metadata.FirstOrDefault(m => m.Id == metadataId)?.Value)?.Id;
 
     private static List<string> GetMetadataBindingIds(
         IEnumerable<ParametersApi.Parameters.ParametersResult.RawMetadataValue> metadata,
         string metadataId) =>
-        metadata.FirstOrDefault(m => m.Id == metadataId)?.Value switch {
-            List<ParametersApi.Parameters.ParametersResult.ParameterDownloadOpts.MetadataBinding> bindings =>
-                bindings.Select(binding => binding.Id).Where(id => !string.IsNullOrWhiteSpace(id)).ToList()!,
-#if NET8_0_OR_GREATER
-            JsonElement { ValueKind: JsonValueKind.Array } el => el
-                .EnumerateArray()
-                .Where(item => item.ValueKind == JsonValueKind.Object)
-                .Select(item =>
-                    item.TryGetProperty("id", out var idProp) ? idProp.GetString()
-                    : item.TryGetProperty("Id", out var upperId) ? upperId.GetString()
-                    : null)
-                .Where(id => !string.IsNullOrWhiteSpace(id))
-                .Cast<string>()
-                .ToList(),
-#else
-            JArray arr => arr
-                .OfType<JObject>()
-                .Select(item => item.GetValue("id", StringComparison.OrdinalIgnoreCase)?.Value<string>())
-                .Where(id => !string.IsNullOrWhiteSpace(id))
-                .Cast<string>()
-                .ToList(),
-#endif
-            _ => []
-        };
+        (ParametersApi.Parameters.ParametersResult.ParameterDownloadOpts
+            .ReadMetadataBindings(metadata.FirstOrDefault(m => m.Id == metadataId)?.Value) ?? [])
+        .Select(binding => binding.Id)
+        .Where(id => !string.IsNullOrWhiteSpace(id))
+        .Cast<string>()
+        .ToList();
 
     private static string TryGetForgeLabel(string? forgeTypeId, string? parameterName, string metadataKind) {
         if (string.IsNullOrWhiteSpace(forgeTypeId))

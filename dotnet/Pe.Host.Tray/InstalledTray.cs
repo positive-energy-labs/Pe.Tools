@@ -5,7 +5,7 @@ namespace Pe.Host.Tray;
 
 internal static class InstalledTray {
     internal static async Task<int> ActivateAsync(string root, bool open, string mutexName) {
-        var host = Path.Combine(root, "bin", "host", "Pe.Host.exe");
+        var host = Path.Combine(root, "apps", "host", "Pe.Host.exe");
         Process? launcher = null;
         var retried = false;
         var waiting = Stopwatch.StartNew();

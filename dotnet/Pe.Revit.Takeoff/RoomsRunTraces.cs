@@ -1,12 +1,8 @@
 using System.Security.Cryptography;
+using Pe.Revit.Json;
 using Pe.Shared.StorageRuntime;
 using Newtonsoft.Json.Linq;
 using Serilog;
-#if NET8_0_OR_GREATER
-using System.Text.Json;
-#else
-using Newtonsoft.Json;
-#endif
 
 namespace Pe.Revit.Takeoff;
 
@@ -52,7 +48,7 @@ internal static class RoomsRunTraces
             var json = File.ReadAllText(path);
             return Hash(json) == digest ? TakeoffJson.Deserialize<Pe.Revit.Partition.Room>(json) : null;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException || CollectibleJson.IsJsonException(ex))
         {
             Log.Warning(ex, "Could not read Rooms solver original {Digest}", digest);
             return null;

@@ -12,13 +12,17 @@ import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
+import {
+  createInMemoryTestLayer,
+  makeOpEnvelope,
+  makeSseEvent,
+  makeTrackedDoc,
+} from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { fence, session } from "../../../packages/host-core/tests/journal-harness.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { desktopContentStoreLayer } from "../src/local/content-store.ts";
 import { productReads } from "../src/product-executors.generated.ts";
 import { SSE_EVENT_TYPES } from "@pe/host-contracts/pe-revit-contract";
-import { makeOpEnvelope, makeSseEvent, makeTrackedDoc } from "./test-revit-wire.ts";
 import { settle } from "./effect-test.ts";
 
 const fixture = readFileSync(

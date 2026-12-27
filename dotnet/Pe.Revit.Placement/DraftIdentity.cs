@@ -1,11 +1,7 @@
 using Autodesk.Revit.DB.ExtensibleStorage;
 using Pe.Revit.Extensions.ProjDocument;
+using Pe.Revit.Json;
 using Pe.Shared.RevitData.Placement;
-#if NET8_0_OR_GREATER
-using System.Text.Json;
-#else
-using Newtonsoft.Json;
-#endif
 
 namespace Pe.Revit.Placement;
 
@@ -34,7 +30,7 @@ internal static class DraftIdentity {
         if (Find(doc) != null) throw new PlacementRefusedException("A previous draft record survives; refusing to bind a second one.");
         var schema = Schema.Lookup(SchemaId) ?? CreateSchema();
         using var entity = new Entity(schema);
-        entity.Set(SolveField, SerializeSolve(solve));
+        entity.Set(SolveField, CollectibleJson.Serialize(solve, CollectibleJson.NamedFloats));
         entity.Set(DigestField, Digest(doc, solve, members));
         entity.Set<IList<string>>(OwnedField, members.Select(m => m.UniqueId).ToList());
         members[0].SetEntity(entity);
@@ -185,27 +181,9 @@ internal static class DraftIdentity {
         var owned = entity.Get<IList<string>>(OwnedField).ToArray();
         var members = owned.Select(id => holder.Document.GetElement(id)).Where(e => e != null)
             .OrderBy(e => e.UniqueId, StringComparer.Ordinal).ToArray();
-        return new(holder, DeserializeSolve(entity.Get<string>(SolveField)),
+        return new(holder, CollectibleJson.Deserialize<SolveDto>(entity.Get<string>(SolveField), CollectibleJson.NamedFloats),
             entity.Get<string>(DigestField), owned, members);
     }
-
-#if NET8_0_OR_GREATER
-    private static string SerializeSolve(SolveDto solve) =>
-        JsonSerializer.Serialize(solve, DraftIdentityJsonContext.Default.SolveDto);
-
-    private static SolveDto? DeserializeSolve(string json) =>
-        JsonSerializer.Deserialize(json, DraftIdentityJsonContext.Default.SolveDto);
-#else
-    private static readonly JsonSerializerSettings Net48SolveJson = new() {
-        FloatFormatHandling = FloatFormatHandling.String
-    };
-
-    private static string SerializeSolve(SolveDto solve) =>
-        JsonConvert.SerializeObject(solve, Net48SolveJson);
-
-    private static SolveDto? DeserializeSolve(string json) =>
-        JsonConvert.DeserializeObject<SolveDto>(json, Net48SolveJson);
-#endif
 
     private static List<Duct> Copies(Document doc, Active? draft) {
         if (Schema.Lookup(MemberSchemaId) is not { } schema) return [];
