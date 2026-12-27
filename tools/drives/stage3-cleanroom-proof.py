@@ -318,6 +318,7 @@ async function main() {
       runtimeTfm: status.runtimeTfm,
       genMode: genStatus.mode,
       genCurrent: genStatus.currentGeneration,
+      genLoadedMvid: (genStatus as Record<string, unknown>).loadedMvid ?? null,
       targetElementId,
       targetParamName,
       beforeRev,
@@ -492,7 +493,7 @@ def main() -> int:
             or start_res.get("session", {}).get("process", {}).get("pid")
             or start_res.get("process", {}).get("pid")
         )
-        print(f"[proof 1A] PASS: launch={r26_launch_id} pid={r26_pid}", flush=True)
+        print(f"[proof 1A] PASS: launch={r26_launch_id} pid={r26_pid} status={json.dumps(status_res)}", flush=True)
         report["steps"]["proof1A_dev_r26"] = {"launchId": r26_launch_id, "pid": r26_pid, "status": status_res}
 
         # --- PROOF 4: Live Shared-Editing Proof (stdio serve + interpretOpOutcome + cell-proof.ts) ---
@@ -560,8 +561,10 @@ def main() -> int:
             probe_res, _ = pe_revit(
                 "ops", "invoke",
                 "--launch", r26_launch_id,
+                "--product-id", "Pe.Tools",
+                "--request-id", f"stage3-reload-probe-{r26_launch_id}",
                 "--op", "pe.stage3.reload-probe",
-                "--input", "{}",
+                "--input-json", "{}",
                 "--json",
                 state_root=state_root,
             )
