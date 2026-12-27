@@ -11,6 +11,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { webClient } from "../../../scripts/web-paths.ts";
+import { DOC_KEY, SESSION_ID } from "./action-host.ts";
 import { bootRooms, FOLDER } from "./rooms-house-world.ts";
 
 const shots = join(import.meta.dirname, "../../../../.artifacts/decision-citations");
@@ -463,6 +464,80 @@ test("Chromium: manual PDF citation opens inline at its region, returns to exact
     });
     expect((await host.work("rooms")).revision).toBe(workBefore.revision);
     expect(host.asked.length).toBe(askedBefore);
+  } finally {
+    await browser.close();
+    await host.close();
+  }
+}, 120_000);
+
+test("Chromium: a Pea proposal is visible on its own and beside an existing decision until reviewed", async () => {
+  const host = await bootRooms({ webRoot: webClient, plans: [] });
+  const browser = await openBrowser({ mode: "headless" });
+  try {
+    const pea = await host.pea();
+    const key = decisionKey({
+      product: "rooms",
+      cell: "supply-cfm",
+      subject: decisionSubject({ keyKind: "UniqueId", key: uniqueIdSchema.parse("fan-1") }),
+    });
+    const read = async () =>
+      decisionsReadingSchema
+        .parse(await host.decisions())
+        .decisions.find((row) => row.key.subject === key.subject);
+    const propose = async (value: number) => {
+      const result = await pea.callTool("pe_do", {
+        key: "op:decisions.record",
+        documentKey: DOC_KEY,
+        session: SESSION_ID,
+        input: {
+          decision: {
+            kind: "value",
+            key,
+            label: "Fan flow",
+            value,
+            unit: "CFM",
+            why: "Schedule basis",
+          },
+          saw: (await read())?.replaces ?? [],
+        },
+      });
+      expect(result.parsed, result.text).toMatchObject({ ok: true });
+    };
+    await propose(200);
+    expect((await read())?.inEffect).toBeNull();
+    const page = await browser.page();
+    await page.send("Page.enable");
+    const input = gestures(page);
+    const text = () => page.evaluate(() => document.body.innerText);
+    await page.send("Page.navigate", { url: `${host.baseUrl}/settings?section=host` });
+    await expect
+      .poll(() => input.type({ role: "textbox", name: "Project folder" }, FOLDER))
+      .toMatchObject({ outcome: "done" });
+    await expect
+      .poll(() => input.click({ role: "button", name: "open folder" }))
+      .toMatchObject({ outcome: "done" });
+    await expect.poll(text).toContain("Pea suggestion awaiting review");
+    await expect
+      .poll(() => input.click({ role: "button", name: "Accept 200 CFM" }))
+      .toMatchObject({ outcome: "done" });
+    await expect.poll(read).toMatchObject({
+      waiting: null,
+      inEffect: {
+        decision: { value: 200, proposedBy: { kind: "pea" }, acceptedBy: expect.any(String) },
+      },
+    });
+    await propose(150);
+    await expect.poll(text).toContain("Accept 150 CFM");
+    expect(await read()).toMatchObject({
+      inEffect: { decision: { value: 200 } },
+      waiting: { decision: { value: 150 } },
+    });
+    await expect
+      .poll(() => input.click({ role: "button", name: "Keep 200 CFM" }))
+      .toMatchObject({ outcome: "done" });
+    await expect
+      .poll(read)
+      .toMatchObject({ waiting: null, inEffect: { decision: { value: 200 } } });
   } finally {
     await browser.close();
     await host.close();

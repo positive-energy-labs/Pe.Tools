@@ -1,6 +1,6 @@
 # 0028: Seven nouns; Pea and the web are two clients of one catalog
 
-Date: 2026-11-02. Status: accepted; items 3 (Page), 4 (Work) and 6 (Timeline) and the seal-at-preview sentence are amended by [ADR 0030](0030-pea-first-goal-core-plan-statecell.md); the `?at=` Owed is taken up by [ADR 0031](0031-recording-at-host-input-services-history-in-the-shell.md). Source: kaitpw ("agreed on all! and especially 34, cant emphasize that enough"), after the catalog muse, an adversarial review and two big-picture critics (`.artifacts/tmp/unification-2/`). Completes [ADR 0027](0027-one-route-one-subject-one-consent.md) with the technical end state of unification wave 2. Frontier and cutover: [routes MAP](../features/routes/MAP.md).
+Date: 2026-11-02. Status: accepted; items 3 (Page), 4 (Work) and 6 (Timeline) and the seal-at-preview sentence are amended by [ADR 0030](0030-pea-first-goal-core-plan-statecell.md); the `?at=` Owed is taken up by [ADR 0031](0031-recording-at-host-input-services-history-in-the-shell.md). Source: kaitpw ("agreed on all! and especially 34, cant emphasize that enough"), after the catalog muse, an adversarial review and two big-picture critics (`.artifacts/tmp/unification-2/`). Completes [ADR 0027](0027-one-route-one-subject-one-consent.md) with the technical end state of unification wave 2. Frontier and cutover: [routes map archive](../features/routes/LEDGER.md#owed).
 
 ## Context
 

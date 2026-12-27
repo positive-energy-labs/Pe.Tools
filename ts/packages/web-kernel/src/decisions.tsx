@@ -310,6 +310,8 @@ function DecisionRow({
       onPress={() => void send(decision(), by)}
     />
   );
+  const records = standing?.open ?? [];
+  const waiting = standing?.waiting;
   const canWithdraw = !draft && standing?.inEffect && !standing.contested;
   const activeValue =
     standing?.inEffect?.decision.kind === "value" ? standing.inEffect.decision : null;
@@ -331,7 +333,8 @@ function DecisionRow({
         {label}
         {standing?.contested && <span data-tone="caution"> · people disagree, newest is used</span>}
       </p>
-      {standing?.open.map(({ sha256, decision }) => {
+      {(waiting ? [...records, waiting] : records).map(({ sha256, decision }) => {
+        const pending = sha256 === waiting?.sha256;
         const discrepancies =
           decision.kind === "value" ? detectCitationDiscrepancies(decision, revisions) : [];
         return (
@@ -340,8 +343,10 @@ function DecisionRow({
               {valueOf(decision)}{" "}
               <span className="text-ink-2">
                 {decision.recordedBy}
-                {decision.proposedBy.kind === "pea" && " · proposed by Pea"} ·{" "}
-                {when(decision.recordedAt)}
+                {pending
+                  ? " · Pea suggestion awaiting review"
+                  : decision.proposedBy.kind === "pea" && " · proposed by Pea"}{" "}
+                · {when(decision.recordedAt)}
                 {decision.why && ` · ${decision.why}`}
               </span>
             </span>
@@ -362,11 +367,19 @@ function DecisionRow({
                 }}
               />
             )}
-            {standing.contested &&
-              act(
-                decision.kind === "withdrawal" ? "Keep withdrawn" : `Keep ${valueOf(decision)}`,
-                () => again(decision, label, why),
-              )}
+            {pending
+              ? act(
+                  decision.kind === "withdrawal"
+                    ? "Accept withdrawal"
+                    : `Accept ${valueOf(decision)}`,
+                  () => again(decision, label, why),
+                  "pea",
+                )
+              : (standing?.contested || waiting) &&
+                act(
+                  decision.kind === "withdrawal" ? "Keep withdrawn" : `Keep ${valueOf(decision)}`,
+                  () => again(decision, label, why),
+                )}
           </div>
         );
       })}
@@ -466,20 +479,13 @@ export function Decisions({
 
   const revisions = sourceRevisionsOf(decisions, [...(sourceRevisions ?? []), ...revisedSources]);
   const rows = new Map<string, Row>(
-    decisions.flatMap((standing) =>
-      standing.open[0] && !isSourceRevisionKey(standing.key)
-        ? [
-            [
-              decisionKeyCode(standing.key),
-              {
-                key: standing.key,
-                label: labelOf?.(standing.key) || standing.open[0].decision.label,
-                standing,
-              },
-            ] as const,
-          ]
-        : [],
-    ),
+    decisions.flatMap((standing) => {
+      const first = standing.open[0] ?? standing.waiting;
+      const { key } = standing;
+      if (!first || isSourceRevisionKey(key)) return [];
+      const label = labelOf?.(key) || first.decision.label;
+      return [[decisionKeyCode(key), { key, label, standing }] as const];
+    }),
   );
   for (const draft of drafts) {
     const code = decisionKeyCode(draft.key);
