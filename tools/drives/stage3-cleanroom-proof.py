@@ -191,7 +191,7 @@ async function main() {
       metadataJson: JSON.stringify({ via: "stage3-shared-proof" }),
     });
     const ctxInterpreted = interpretOpOutcome(ctxRes);
-    if (ctxInterpreted.kind !== "committed" || !ctxRes.resultJson) {
+    if (ctxInterpreted.kind !== "committed" || !ctxInterpreted.result) {
       throw new Error(`revit.context.summary failed: ${JSON.stringify(ctxRes)}`);
     }
 
@@ -203,10 +203,10 @@ async function main() {
       metadataJson: JSON.stringify({ via: "stage3-shared-proof" }),
     });
     const infoInterpreted = interpretOpOutcome(infoRes);
-    if (infoInterpreted.kind !== "committed" || !infoRes.resultJson) {
+    if (infoInterpreted.kind !== "committed" || !infoInterpreted.result) {
       throw new Error(`revit.catalog.project-index failed: ${JSON.stringify(infoRes)}`);
     }
-    const indexPayload = JSON.parse(infoRes.resultJson);
+    const indexPayload = infoInterpreted.result as Record<string, any>;
     let targetElementId: number | undefined = indexPayload.levels?.[0]?.handle?.elementId;
     let targetParamName = "Name";
     let targetNewValue = "Stage3 Live Level";
@@ -222,15 +222,16 @@ async function main() {
         }),
         metadataJson: JSON.stringify({ via: "stage3-shared-proof" }),
       });
-      if (scriptRes.resultJson) {
-        const sr = JSON.parse(scriptRes.resultJson);
+      const scriptInterpreted = interpretOpOutcome(scriptRes);
+      if (scriptInterpreted.kind === "committed" && scriptInterpreted.result) {
+        const sr = scriptInterpreted.result as Record<string, any>;
         targetElementId = sr.data?.projectInfoId;
         targetParamName = "Client Name";
         targetNewValue = "Stage3 Live Shared Proof";
       }
     }
     if (!targetElementId) {
-      throw new Error(`Could not locate editable target element from index=${infoRes.resultJson}`);
+      throw new Error(`Could not locate editable target element from index=${JSON.stringify(indexPayload)}`);
     }
 
     const detailBody = {
@@ -245,13 +246,14 @@ async function main() {
       inputJson: JSON.stringify(detailBody),
       metadataJson: JSON.stringify({ via: "stage3-shared-proof" }),
     });
-    if (interpretOpOutcome(detailEnv).kind !== "committed" || !detailEnv.resultJson) {
+    const detailInterpreted = interpretOpOutcome(detailEnv);
+    if (detailInterpreted.kind !== "committed" || !detailInterpreted.result) {
       throw new Error(`revit.detail.parameter-values failed: ${JSON.stringify(detailEnv)}`);
     }
-    const detailData = JSON.parse(detailEnv.resultJson);
+    const detailData = detailInterpreted.result as Record<string, any>;
     const currentTarget = detailData.results?.[0]?.current;
     if (!currentTarget) {
-      throw new Error(`Missing current target from detail: ${detailEnv.resultJson}`);
+      throw new Error(`Missing current target from detail: ${JSON.stringify(detailData)}`);
     }
 
     const applyInput = {
@@ -283,10 +285,10 @@ async function main() {
       }),
     });
     const applyOutcome = interpretOpOutcome(applyEnv);
-    if (applyOutcome.kind !== "committed" || !applyEnv.resultJson) {
+    if (applyOutcome.kind !== "committed" || !applyOutcome.result) {
       throw new Error(`Expected committed partial refusal envelope, got: ${JSON.stringify(applyEnv)}`);
     }
-    const applyResult = JSON.parse(applyEnv.resultJson);
+    const applyResult = applyOutcome.result;
     const proofFn = evidenceFor({
       key: "revit.apply.parameter-values",
       input: applyInput,
@@ -295,10 +297,10 @@ async function main() {
     const cell0 = proofFn({ parameter: 0 });
     const cell1 = proofFn({ parameter: 1 });
     if (cell0 !== "committed" || cell1 !== "refused") {
-      throw new Error(`cell-proof.ts mismatch: cell0=${cell0}, cell1=${cell1}, result=${applyEnv.resultJson}`);
+      throw new Error(`cell-proof.ts mismatch: cell0=${cell0}, cell1=${cell1}, result=${JSON.stringify(applyResult)}`);
     }
 
-    const meta = applyEnv.metadataJson ? JSON.parse(applyEnv.metadataJson) : null;
+    const meta = applyOutcome.metadata as Record<string, any> | null;
     const afterRevision = meta?.nativeEvidence?.after?.revision ?? meta?.nativeEvidence?.revision ?? null;
 
     const docsAfter = await client.listDocs();
@@ -313,22 +315,32 @@ async function main() {
       inputJson: JSON.stringify(detailBody),
       metadataJson: JSON.stringify({ via: "stage3-shared-proof" }),
     });
-    const readbackData = JSON.parse(readbackEnv.resultJson!);
+    const readbackInterpreted = interpretOpOutcome(readbackEnv);
+    if (readbackInterpreted.kind !== "committed" || !readbackInterpreted.result) {
+      throw new Error(`Independent readback failed: ${JSON.stringify(readbackEnv)}`);
+    }
+    const readbackData = readbackInterpreted.result as Record<string, any>;
     const observedValue = readbackData.results?.[0]?.current?.rawValue ?? readbackData.results?.[0]?.current?.displayValue;
     if (observedValue !== targetNewValue) {
       throw new Error(`Independent readback mismatch: expected '${targetNewValue}', got ${JSON.stringify(observedValue)}`);
     }
 
-    const staleEnv = await client.invokeOp({
-      requestId: randomUUID(),
-      opName: "revit.detail.parameter-values",
-      expectedFence: beforeFence,
-      inputJson: JSON.stringify(detailBody),
-      metadataJson: JSON.stringify({ via: "stage3-shared-proof" }),
-    });
+    let staleEnv;
+    try {
+      staleEnv = await client.invokeOp({
+        requestId: randomUUID(),
+        opName: "revit.detail.parameter-values",
+        expectedFence: beforeFence,
+        inputJson: JSON.stringify(detailBody),
+        metadataJson: JSON.stringify({ via: "stage3-shared-proof" }),
+      });
+    } catch (err: any) {
+      staleEnv = err?.opEnvelope;
+      if (!staleEnv) throw err;
+    }
     const staleOutcome = interpretOpOutcome(staleEnv);
-    if (staleOutcome.kind !== "rejected" || staleEnv.error?.code !== "DOC_FENCE_MISMATCH") {
-      throw new Error(`Expected DOC_FENCE_MISMATCH on stale fence, got: ${JSON.stringify(staleEnv)}`);
+    if (staleOutcome.kind !== "refused_pre_effect" || staleOutcome.error?.code !== "DOC_FENCE_MISMATCH") {
+      throw new Error(`Expected refused_pre_effect DOC_FENCE_MISMATCH on stale fence, got: ${JSON.stringify(staleOutcome)}`);
     }
 
     console.log(JSON.stringify({
@@ -346,7 +358,7 @@ async function main() {
       cell0,
       cell1,
       readbackValue: observedValue,
-      staleRefusalCode: staleEnv.error?.code,
+      staleRefusalCode: staleOutcome.error?.code,
     }));
   } finally {
     await client.close();
