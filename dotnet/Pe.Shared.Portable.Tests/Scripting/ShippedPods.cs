@@ -24,7 +24,10 @@ internal static class ShippedPods {
     public static string Id(string pod) => Manifest(pod).Value<string>("id")!;
 
     public static IReadOnlyList<string> Entrypoints(string pod) =>
-        (Manifest(pod)["entrypoints"] ?? new JArray()).Select(entry => entry.Value<string>("sourcePath")!).ToList();
+        (Manifest(pod)["entrypoints"] ?? new JArray())
+            .Select(entry => entry.Value<string>("sourcePath")!)
+            .Where(path => !path.EndsWith(".ts", StringComparison.Ordinal))
+            .ToList();
 
     public static ScriptPodSourceBundle Capture(string pod) => new(
         new[] { "pod.json", "PeScripts.csproj" }.Select(name => Path.Combine(Folder(pod), name)).Where(File.Exists)
@@ -37,7 +40,7 @@ internal static class ShippedPods {
 
     public static void AssertCompiles(string pod, IReadOnlyList<MetadataReference> references) => Assert.Multiple(() => {
         var compiler = new ScriptCompilationService(ScriptFileTemplates.DefaultUsings);
-        foreach (var entrypoint in Entrypoints(pod).Where(path => !path.EndsWith(".ts", StringComparison.Ordinal))) {
+        foreach (var entrypoint in Entrypoints(pod)) {
             ScriptSourceSet sources;
             try {
                 sources = ScriptPodSourceNormalizer.Normalize(Capture(pod), entrypoint).SourceSet;
