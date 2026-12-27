@@ -153,8 +153,8 @@ def find_pe_app_out(config: str, tfm: str) -> Path:
 
 
 def run_shared_editing_node_proof(launch_id: str, state_root: Path) -> dict:
-    probe_path = Path(tempfile.mkdtemp(prefix="pe-s3-node-")) / "shared-editing-proof.ts"
     host_dir = ROOT / "ts" / "apps" / "host"
+    probe_path = host_dir / ".stage3-live-proof.tmp.ts"
     script = r"""
 import { RevitAgentClient, interpretOpOutcome } from "@pe/revit-client";
 import { evidenceFor } from "@pe/host-core/journal";
@@ -195,11 +195,6 @@ async function main() {
       throw new Error(`revit.context.summary failed: ${JSON.stringify(ctxRes)}`);
     }
 
-    const detailReq = {
-      edits: [{ elementId: -1, parameterName: "Client Name", value: "Stage3 Live Shared Proof" }],
-      dryRun: true,
-      expectedDocumentKey: doc.key.id,
-    };
     const infoRes = await client.invokeOp({
       requestId: randomUUID(),
       opName: "revit.catalog.project-index",
@@ -212,53 +207,34 @@ async function main() {
       throw new Error(`revit.catalog.project-index failed: ${JSON.stringify(infoRes)}`);
     }
     const indexPayload = JSON.parse(infoRes.resultJson);
-    const projectInfoId: number | undefined =
-      indexPayload.projectInformationElementId ??
-      indexPayload.projectInfoElementId ??
-      indexPayload.elements?.find((e: { category?: string; elementId?: number }) =>
-        String(e.category ?? "").toLowerCase().includes("project information")
-      )?.elementId;
+    let targetElementId: number | undefined = indexPayload.levels?.[0]?.handle?.elementId;
+    let targetParamName = "Name";
+    let targetNewValue = "Stage3 Live Level";
 
-    // Locate ProjectInformation element via schedule/catalog or query; fallback to detail on known built-in if needed
-    let targetElementId = projectInfoId;
     if (!targetElementId) {
-      const catRes = await client.invokeOp({
-        requestId: randomUUID(),
-        opName: "revit.detail.elements",
-        expectedFence: beforeFence,
-        inputJson: JSON.stringify({ categoryName: "Project Information", limit: 1 }),
-        metadataJson: JSON.stringify({ via: "stage3-shared-proof" }),
-      });
-      if (catRes.resultJson) {
-        const parsed = JSON.parse(catRes.resultJson);
-        const first = parsed.elements?.[0] ?? parsed.items?.[0] ?? parsed.rows?.[0];
-        targetElementId = first?.elementId ?? first?.id;
-      }
-    }
-    if (!targetElementId) {
-      // Discover ProjectInformation elementId cleanly via revit.script.execute or active doc
       const scriptRes = await client.invokeOp({
         requestId: randomUUID(),
         opName: "revit.script.execute",
         expectedFence: beforeFence,
         inputJson: JSON.stringify({
-          code: "Result(new { projectInfoId = Doc.ProjectInformation.Id.Value() });",
+          scriptContent:
+            "using System;\nusing Autodesk.Revit.DB;\nusing Pe.Revit.Scripting.Context;\npublic sealed class Script : PeScriptContainer { public override void Execute() { Result(new { projectInfoId = Doc.ProjectInformation.Id.Value() }); } }\n",
         }),
         metadataJson: JSON.stringify({ via: "stage3-shared-proof" }),
       });
       if (scriptRes.resultJson) {
         const sr = JSON.parse(scriptRes.resultJson);
-        targetElementId = sr.result?.projectInfoId ?? sr.output?.projectInfoId ?? sr.data?.projectInfoId;
+        targetElementId = sr.data?.projectInfoId;
+        targetParamName = "Client Name";
+        targetNewValue = "Stage3 Live Shared Proof";
       }
     }
     if (!targetElementId) {
-      throw new Error("Could not locate ProjectInformation ElementId in live Revit document.");
+      throw new Error(`Could not locate editable target element from index=${infoRes.resultJson}`);
     }
 
     const detailBody = {
-      edits: [
-        { elementId: targetElementId, parameterName: "Client Name", value: "Stage3 Live Shared Proof" },
-      ],
+      edits: [{ elementId: targetElementId, parameterName: targetParamName, value: targetNewValue }],
       dryRun: true,
       expectedDocumentKey: doc.key.id,
     };
@@ -278,13 +254,12 @@ async function main() {
       throw new Error(`Missing current target from detail: ${detailEnv.resultJson}`);
     }
 
-    // Partial refusal: Edit 0 is valid (Client Name), Edit 1 targets a non-existent parameter!
     const applyInput = {
       edits: [
         {
           elementId: targetElementId,
           parameterId: currentTarget.parameterId,
-          value: "Stage3 Live Shared Proof",
+          value: targetNewValue,
           expected: currentTarget,
         },
         {
@@ -326,7 +301,6 @@ async function main() {
     const meta = applyEnv.metadataJson ? JSON.parse(applyEnv.metadataJson) : null;
     const afterRevision = meta?.nativeEvidence?.after?.revision ?? meta?.nativeEvidence?.revision ?? null;
 
-    // Independent readback on refreshed fence
     const docsAfter = await client.listDocs();
     const docAfter = docsAfter.documents.find((d) => d.key.id === doc.key.id);
     if (!docAfter || docAfter.fence.revisionSequence <= beforeRev) {
@@ -341,11 +315,10 @@ async function main() {
     });
     const readbackData = JSON.parse(readbackEnv.resultJson!);
     const observedValue = readbackData.results?.[0]?.current?.rawValue ?? readbackData.results?.[0]?.current?.displayValue;
-    if (observedValue !== "Stage3 Live Shared Proof") {
-      throw new Error(`Independent readback mismatch: expected 'Stage3 Live Shared Proof', got ${JSON.stringify(observedValue)}`);
+    if (observedValue !== targetNewValue) {
+      throw new Error(`Independent readback mismatch: expected '${targetNewValue}', got ${JSON.stringify(observedValue)}`);
     }
 
-    // Stale fence refusal check against pre-write fence
     const staleEnv = await client.invokeOp({
       requestId: randomUUID(),
       opName: "revit.detail.parameter-values",
@@ -365,6 +338,8 @@ async function main() {
       runtimeTfm: status.runtimeTfm,
       genMode: genStatus.mode,
       genCurrent: genStatus.currentGeneration,
+      targetElementId,
+      targetParamName,
       beforeRev,
       afterRev: docAfter.fence.revisionSequence,
       nativeEvidenceAfterRev: afterRevision,
@@ -398,7 +373,7 @@ main().catch((err) => {
         )
         return res
     finally:
-        shutil.rmtree(probe_path.parent, ignore_errors=True)
+        probe_path.unlink(missing_ok=True)
 
 
 def dump_boot_diagnostics(state_root: Path) -> None:
@@ -488,7 +463,12 @@ def main() -> int:
         assert_no_nonce(start_res, "r26 session start")
         status_res, _ = pe_revit("session", "status", "--launch", r26_launch_id, "--json", state_root=state_root)
         assert_no_nonce(status_res, "r26 session status")
-        r26_pid = status_res.get("process", {}).get("pid") or start_res.get("process", {}).get("pid")
+        r26_pid = (
+            status_res.get("session", {}).get("process", {}).get("pid")
+            or status_res.get("process", {}).get("pid")
+            or start_res.get("session", {}).get("process", {}).get("pid")
+            or start_res.get("process", {}).get("pid")
+        )
         print(f"[proof 1A] PASS: launch={r26_launch_id} pid={r26_pid}", flush=True)
         report["steps"]["proof1A_dev_r26"] = {"launchId": r26_launch_id, "pid": r26_pid, "status": status_res}
 
