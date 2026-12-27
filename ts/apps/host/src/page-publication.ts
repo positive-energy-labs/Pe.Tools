@@ -87,7 +87,7 @@ async function refusedIn<A>(phase: "check" | "capture", run: () => Promise<A>) {
   try {
     return await run();
   } catch (error) {
-    if (error instanceof Refused) throw error;
+    if (error instanceof Refused || error instanceof PageCaptureUnavailableError) throw error;
     const message = error instanceof Error ? error.message : String(error);
     throw new Refused({ problem: pageRefusalCodes[phase], status: 422, message });
   }
