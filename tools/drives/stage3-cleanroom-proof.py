@@ -535,6 +535,7 @@ def main() -> int:
             "--configuration", "Debug.R26",
             "--json",
             state_root=state_root,
+            check=False,
             timeout=240,
         )
         rr1 = hr1.get("reloadResult") or {}
