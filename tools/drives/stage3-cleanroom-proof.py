@@ -401,6 +401,34 @@ main().catch((err) => {
         shutil.rmtree(probe_path.parent, ignore_errors=True)
 
 
+def dump_boot_diagnostics(state_root: Path) -> None:
+    print("=== BOOT DIAGNOSTICS DUMP ===", flush=True)
+    for diag in sorted(state_root.rglob("*.json")):
+        if "diagnostics" in diag.parts or diag.name.endswith(".ready.json") or diag.name.endswith(".intent.json"):
+            try:
+                print(f"--- {diag.relative_to(state_root)} ---\n{diag.read_text(encoding='utf-8', errors='replace')[:3000]}", flush=True)
+            except Exception:
+                pass
+    for jrn in sorted(state_root.rglob("journal*.txt")):
+        try:
+            lines = jrn.read_text(encoding="utf-8", errors="replace").splitlines()
+            hits = [
+                f"{i + 1}: {ln}"
+                for i, ln in enumerate(lines)
+                if any(k in ln for k in ("PeTools", "Pe.App", "PeApp", "API_ERROR", "Exception", "ExternalApplication", "Failed", "Error", "AddIn", "TaskDialog", "generation"))
+            ]
+            print(f"--- {jrn.relative_to(state_root)} ({len(lines)} lines, {len(hits)} hits) ---", flush=True)
+            for h in hits[-60:]:
+                print(h, flush=True)
+        except Exception:
+            pass
+    for log_file in sorted(ROOT.glob(".artifacts/**/revit-app*.log")):
+        try:
+            print(f"--- {log_file.relative_to(ROOT)} ---\n{log_file.read_text(encoding='utf-8', errors='replace')[-3000:]}", flush=True)
+        except Exception:
+            pass
+
+
 def main() -> int:
     appdata_addins = Path(os.environ["APPDATA"]) / "Autodesk" / "Revit" / "Addins"
     addins_before = snapshot_dir_sha256(appdata_addins)
@@ -440,17 +468,22 @@ def main() -> int:
         # --- PROOF 1A: Dev R2026.5 net10.0 launch + Named Pipe agent.status ---
         print("[proof 1A] starting Pe.App dev session on R2026.5 net10.0...", flush=True)
         r26_launch_id = f"s3-r26-{int(time.time())}"
-        start_res, _ = pe_revit(
-            "session", "start",
-            "--project", str(PE_APP_CSPROJ),
-            "--year", "2026",
-            "--configuration", "Debug.R26",
-            "--launch-id", r26_launch_id,
-            "--background",
-            "--json",
-            state_root=state_root,
-            timeout=240,
-        )
+        try:
+            start_res, _ = pe_revit(
+                "session", "start",
+                "--project", str(PE_APP_CSPROJ),
+                "--year", "2026",
+                "--configuration", "Debug.R26",
+                "--launch-id", r26_launch_id,
+                "--timeout-sec", "90",
+                "--background",
+                "--json",
+                state_root=state_root,
+                timeout=180,
+            )
+        except Exception:
+            dump_boot_diagnostics(state_root)
+            raise
         started_launches.append(r26_launch_id)
         assert_no_nonce(start_res, "r26 session start")
         status_res, _ = pe_revit("session", "status", "--launch", r26_launch_id, "--json", state_root=state_root)
