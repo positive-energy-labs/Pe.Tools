@@ -2,7 +2,6 @@ import { useAddressVisit } from "#/route/url";
 import { useEffect, useRef, type ReactNode } from "react";
 import { GraduationCap } from "lucide-react";
 import { linkDocument, type MachineSession } from "@pe/host-contracts/agent";
-import { Scroll } from "@pe/ui/list";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 import { OpenControlScope } from "#/machine/context";
 import { useLifecycle } from "#/machine/lifecycle";
@@ -10,7 +9,7 @@ import { useDestination } from "#/navigation/state";
 import { HELP_CHORD, useFace } from "../desk";
 import { glyph } from "./desk";
 import { useShellLine, type ShellLine } from "../line-scope";
-import { RegisterRows } from "../register-rows";
+import { DeskBandView } from "./desk-band";
 import { OpenReview } from "./open-review";
 import { askOf, recentRefusal, recentRevitTargets, useDeskReadings, useRevitLaunch } from "./model";
 
@@ -65,73 +64,75 @@ function Body({
           onPress={() => toggle("tutorial")}
         />
       </div>
-      <Scroll className="flex-1">
-        <div ref={table} data-desk-whole="">
-          {outcome && <OutcomeLine kind={outcome.kind} text={outcome.label} />}
-          {Object.entries(failures).map(
-            ([text, why]) =>
-              why && <OutcomeLine key={text} kind="error" text={text} detail={why} />,
-          )}
-          {boards}
-          <section aria-label="Revit" data-desk-section="">
-            <h2>Revit</h2>
-            {!line.revits.length && (
-              <Empty story="scope" exit="start Revit below, or check Revit in Settings">
-                No Revit is connected
-              </Empty>
+      <DeskBandView
+        revealed={revealed}
+        workspace={
+          <div ref={table} data-desk-whole="">
+            {outcome && <OutcomeLine kind={outcome.kind} text={outcome.label} />}
+            {Object.entries(failures).map(
+              ([text, why]) =>
+                why && <OutcomeLine key={text} kind="error" text={text} detail={why} />,
             )}
-            {line.revits.map((revit) => (
-              <div key={revit.id} data-row={revit.id} data-desk-revit="">
-                <b>{revit.title}</b>
-                <span data-mono="">{revit.label}</span>
-                {sessions.map((session) =>
-                  session.attachment?.session === revit.id ? (
-                    <RevitVerbs key={revit.id} {...{ session, refusal }} />
-                  ) : null,
-                )}
-              </div>
-            ))}
-          </section>
-          <LooseWork />
-          <RegisterRows register={line.register} focus={revealed} />
-          {(idle.length > 0 || recents.length > 0) && (
-            <section aria-label="Open in Revit" data-desk-section="">
-              <h2>Open in Revit</h2>
-              {idle.map((year) => (
-                <div key={year} data-desk-recent="">
-                  <Button kind="quiet" label={`Start Revit ${year}`} onPress={() => start(year)}>
-                    Start Revit {year}
-                  </Button>
+            {boards}
+            <section aria-label="Revit" data-desk-section="">
+              <h2>Revit</h2>
+              {!line.revits.length && (
+                <Empty story="scope" exit="start Revit below, or check Revit in Settings">
+                  No Revit is connected
+                </Empty>
+              )}
+              {line.revits.map((revit) => (
+                <div key={revit.id} data-row={revit.id} data-desk-revit="">
+                  <b>{revit.title}</b>
+                  <span data-mono="">{revit.label}</span>
+                  {sessions.map((session) =>
+                    session.attachment?.session === revit.id ? (
+                      <RevitVerbs key={revit.id} {...{ session, refusal }} />
+                    ) : null,
+                  )}
                 </div>
               ))}
-              {recents.map((recent) => {
-                const refusal = recentRefusal(recent);
-                const targets = recentRevitTargets(recent, sessions, years);
-                return (
-                  <div key={recent.path} data-desk-recent="" className="flex-wrap">
-                    <b>{recent.title}</b>
-                    <span data-mono="">{recent.path}</span>
-                    {targets.map(({ into, label }) => (
-                      <Button
-                        key={JSON.stringify(into)}
-                        kind="quiet"
-                        label={`Open ${recent.title} in ${label}`}
-                        refusal={refusal}
-                        onPress={() => setAsk(askOf(recent, into))}
-                      >
-                        {label}
-                      </Button>
-                    ))}
-                    {!targets.length && (
-                      <span>{refusal ?? "No available Revit for this document"}</span>
-                    )}
-                  </div>
-                );
-              })}
             </section>
-          )}
-        </div>
-      </Scroll>
+            <LooseWork />
+            {(idle.length > 0 || recents.length > 0) && (
+              <section aria-label="Open in Revit" data-desk-section="">
+                <h2>Open in Revit</h2>
+                {idle.map((year) => (
+                  <div key={year} data-desk-recent="">
+                    <Button kind="quiet" label={`Start Revit ${year}`} onPress={() => start(year)}>
+                      Start Revit {year}
+                    </Button>
+                  </div>
+                ))}
+                {recents.map((recent) => {
+                  const refusal = recentRefusal(recent);
+                  const targets = recentRevitTargets(recent, sessions, years);
+                  return (
+                    <div key={recent.path} data-desk-recent="" className="flex-wrap">
+                      <b>{recent.title}</b>
+                      <span data-mono="">{recent.path}</span>
+                      {targets.map(({ into, label }) => (
+                        <Button
+                          key={JSON.stringify(into)}
+                          kind="quiet"
+                          label={`Open ${recent.title} in ${label}`}
+                          refusal={refusal}
+                          onPress={() => setAsk(askOf(recent, into))}
+                        >
+                          {label}
+                        </Button>
+                      ))}
+                      {!targets.length && (
+                        <span>{refusal ?? "No available Revit for this document"}</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </section>
+            )}
+          </div>
+        }
+      />
       <OpenReview launch={launch} />
       {foot}
     </>

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows.Automation;
 
@@ -18,11 +19,13 @@ internal sealed class ActivityDetail {
         Dictionary<string, string> detail = [];
         if (_reading is null or { IsCompleted: true }) {
             var reading = _reading = Task.Run(() => Settled(window, rows));
-            if (Task.WaitAny([reading], BudgetMs) == 0 && reading.IsCompletedSuccessfully)
+            if (Task.WaitAny([reading], BudgetMs) == 0 && reading.Status == TaskStatus.RanToCompletion)
                 detail = new(reading.Result);
         }
         if (window == _window && title == _title)
-            foreach (var (field, value) in _last) detail.TryAdd(field, value);
+            foreach (var entry in _last)
+                if (!detail.ContainsKey(entry.Key))
+                    detail[entry.Key] = entry.Value;
         (_window, _title, _last) = (window, title, detail);
         return detail;
     }
@@ -31,7 +34,8 @@ internal sealed class ActivityDetail {
         Dictionary<string, string> detail = [];
         foreach (var row in rows) {
             try {
-                if (Value(window, row) is { } value) detail.TryAdd(row.Field, value);
+                if (Value(window, row) is { } value && !detail.ContainsKey(row.Field))
+                    detail[row.Field] = value;
             } catch (Exception e) when (e is ElementNotAvailableException or InvalidOperationException
                                              or COMException or ArgumentException or TimeoutException
                                              or UnauthorizedAccessException) {
@@ -42,7 +46,7 @@ internal sealed class ActivityDetail {
     }
 
     private string? Value(nint window, DetailRow row) {
-        var now = Environment.TickCount64;
+        var now = Stopwatch.GetTimestamp() * 1000 / Stopwatch.Frequency;
         if (!_found.TryGetValue((window, row), out var hit) || (hit.Element is null && now - hit.At > RetryMissingMs)) {
             if (_found.Count >= 64) _found.Clear();
             var root = AutomationElement.FromHandle(window);
