@@ -106,12 +106,14 @@ type Current = {
 export class ActivityHistory {
   private readonly db: PeDb;
   private readonly limit: number;
+  readonly #onIdle?: (at: number) => void;
   #current?: Current;
   #capture = new Map<string, { key: string; row: Captured }>();
 
-  constructor(db: PeDb, limit = ACTIVITY_CAP) {
+  constructor(db: PeDb, limit = ACTIVITY_CAP, onIdle?: (at: number) => void) {
     this.db = db;
     this.limit = limit;
+    this.#onIdle = onIdle;
 
     if (!Number.isInteger(limit) || limit < 1 || limit > ACTIVITY_CAP)
       throw Error("Invalid activity retention");
@@ -223,6 +225,7 @@ export class ActivityHistory {
       });
     }
     this.#current = current;
+    if (!continuing && event.kind === "idle") this.#onIdle?.(at);
   }
 }
 

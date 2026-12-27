@@ -170,6 +170,11 @@ interface PeRoutesOptions {
   workspace: RouteWorkspace;
   seq: () => number;
   observe: (body: z.infer<typeof Agent.activityObserveSchema>) => Promise<number | null>;
+  peaRun?: (body: Agent.PeaRunRequest) => Promise<Agent.PeaRunResult>;
+  listAutomations?: () => Promise<Agent.AutomationsList>;
+  configureAutomations?: (
+    body: Agent.AutomationsConfigureRequest,
+  ) => Promise<Agent.AutomationsConfigureResult>;
   openDocuments: () => Promise<unknown>;
   listDocuments?: () => Promise<z.output<(typeof peRoutes)["documents.list"]["output"]>>;
   capturePage?: (input: {
@@ -429,6 +434,26 @@ export function createPeRoutes(options: PeRoutesOptions) {
           )
         : json({ stored });
     },
+
+    "pea.run": async ({ body }) => {
+      if (!options.peaRun)
+        return json({ error: "Pea thread launch is unavailable on this host." }, 503);
+      try {
+        return json(await options.peaRun(body));
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : String(error) }, 502);
+      }
+    },
+
+    "automations.list": async () =>
+      options.listAutomations
+        ? json(await options.listAutomations())
+        : json({ runnerScopes: [], automations: [] }),
+
+    "automations.configure": async ({ body }) =>
+      options.configureAutomations
+        ? json(await options.configureAutomations(body))
+        : json({ error: "Pod automations are unavailable on this host." }, 503),
 
     "decisions.citation": ({ params, url }) =>
       options.openCitation(params.sha256!, Object.fromEntries(url.searchParams)),

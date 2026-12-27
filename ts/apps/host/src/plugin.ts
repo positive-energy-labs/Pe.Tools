@@ -28,7 +28,8 @@ import { bindT3Sharing, type T3Sharing } from "./share-service.ts";
 import { makePeAppLayer, resolveWebRoot, RevitBridgeSocket } from "./app.ts";
 import { ActivityHistory } from "./activity.ts";
 import { createBrowserRelay } from "./browser-relay.ts";
-import { runPodJobs } from "./pod-jobs.ts";
+import { observeContentRoots } from "./content-roots.ts";
+import { createPodAutomations, type T3ThreadRun } from "./pod-jobs.ts";
 import { requireHostMount } from "./command-registry.ts";
 import { desktopHostLayer } from "./compose.ts";
 import { captureInstalledConsole } from "./console-log.ts";
@@ -148,7 +149,10 @@ export interface T3PluginHost {
   onShutdown: (cb: () => void | Promise<void>) => void;
   requestShutdown: () => void;
   providerInstances: T3ProviderInstances;
-  threads: { read: (span: { fromMs: number; toMs: number }) => Promise<unknown> };
+  threads: {
+    read: (span: { fromMs: number; toMs: number }) => Promise<unknown>;
+    run?: T3ThreadRun;
+  };
   readonly mcpServers?: T3McpServers;
   readonly sharing?: T3Sharing;
 }
@@ -426,7 +430,16 @@ export default async function registerPePlugin(
         ? yield* hostUpdateLifecycle(telemetry, () => boundPort || null, requestShutdown)
         : undefined;
     const runTray = yield* FiberSet.makeRuntimePromise();
-    const activity = updates ? new ActivityHistory(sharedPeDb(peDbPath)) : undefined;
+    const peDb = sharedPeDb(peDbPath);
+    const automations = createPodAutomations({
+      db: peDb,
+      runThread: host.threads.run ? (input) => host.threads.run!(input) : undefined,
+    });
+    const activity = updates
+      ? new ActivityHistory(peDb, undefined, (at) =>
+          automations.emitEvent({ kind: "tray.idle", detail: { at } }),
+        )
+      : undefined;
     const lifecycle: HostLifecycle["Service"] = {
       handle,
       onClaimRefused: async (_reason, claim) => {
@@ -467,6 +480,7 @@ export default async function registerPePlugin(
         updateReader: updates?.reader,
         peaActive: () => host.hasLiveRun(),
         peaTurns: (span) => host.threads.read(span),
+        automations,
         receipts: telemetry,
         activity,
         webRoot,
@@ -529,6 +543,7 @@ export default async function registerPePlugin(
       lifecycle,
       serviceLayer,
       telemetry,
+      automations,
       postUpdate: Boolean(updates?.recovering),
       webUrl,
     };
@@ -585,6 +600,13 @@ export default async function registerPePlugin(
     }
     if (pathname === "/pe/browser" || pathname?.startsWith("/pe/browser/")) {
       browserRelay.handleHttp(req, res, port);
+      return true;
+    }
+    if (pathname?.startsWith("/pe/hooks/")) {
+      runtime.automations.handleWebhook(req, res).catch(() => {
+        if (!res.headersSent) res.writeHead(500, { "cache-control": "no-store" });
+        res.end();
+      });
       return true;
     }
     if (pathname === "/connect-agent" && (req.method === "GET" || req.method === "HEAD")) {
@@ -689,9 +711,13 @@ export default async function registerPePlugin(
     });
   });
 
-  const stopJobs = runPodJobs();
+  const stopJobs = runtime.automations.start();
+  const stopRootsEvent = observeContentRoots(() =>
+    runtime.automations.emitEvent({ kind: "home.changed" }),
+  );
 
   host.onShutdown(async () => {
+    stopRootsEvent();
     stopJobs();
     unbindAperture();
     unbindSharing();

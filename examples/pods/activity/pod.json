@@ -40,6 +40,13 @@
       "name": "Copy Drive file activity",
       "description": "Adds an activity row for your latest view of each Drive file you opened, and its latest change, through the firm's gateway. More than five in one minute, as a sync makes, become one counted row. Drive keeps only the latest of each, so history builds up from repeated runs. Covers the last day, or the span given as {fromMs, toMs}.",
       "everyMinutes": 15
+    },
+    {
+      "sourcePath": "jobs/eod-wrapup.ts",
+      "name": "Daily activity wrap-up",
+      "description": "Checks today's recorded activity for free and wakes Pea in a fresh session to draft time entries only on active workdays (catches up on wake if the laptop slept past 17:00).",
+      "at": { "time": "17:00", "weekdays": [1, 2, 3, 4, 5], "catchUp": true },
+      "scope": "user"
     }
   ]
 }

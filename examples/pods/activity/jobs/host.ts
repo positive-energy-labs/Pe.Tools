@@ -77,6 +77,16 @@ export const emails = (value: unknown): string[] =>
     .filter(Boolean)
     .slice(0, 50);
 
+export async function runPea(input: {
+  prompt: string;
+  title?: string;
+  threadKey?: string;
+  threadMode?: "new_thread" | "fresh_session" | "continue";
+}) {
+  const host = await hostClient();
+  return (await host.call("pea.run", { body: input })) as { threadId: string; reused: boolean };
+}
+
 export function asked(days: number) {
   const input = JSON.parse(process.argv[2] ?? "{}") as { fromMs?: number; toMs?: number };
   const toMs = Number(input.toMs) > 0 ? Number(input.toMs) : Date.now();

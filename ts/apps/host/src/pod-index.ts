@@ -1,9 +1,15 @@
 import {
+  automationAtSchema,
+  automationEventSchema,
+  automationScopeSchema,
   contributionKey,
   defaultCapabilityIcon,
   message,
   packageIdSchema,
   packageMemberPathSchema,
+  type AutomationAt,
+  type AutomationEvent,
+  type AutomationScope,
   type CapabilityIcon,
 } from "@pe/host-contracts/agent";
 import type { MemberIssue } from "./local-ops.ts";
@@ -52,6 +58,9 @@ type Entrypoint = {
   description: string | null;
   icon?: string;
   everyMinutes?: number;
+  at?: AutomationAt;
+  on?: AutomationEvent[];
+  scope?: AutomationScope;
 };
 export type PackageMember = {
   path: string;
@@ -117,7 +126,16 @@ const FATAL = new Set(["PackageMemberInvalid", "DuplicatePodId", "PodIdTaken"]);
 const DEBRIS = new Set(
   ".state output bin obj node_modules .git .vs .idea .cache cache dist .artifacts".split(" "),
 );
-const ENTRYPOINT_KEYS = new Set(["sourcePath", "name", "description", "icon", "everyMinutes"]);
+const ENTRYPOINT_KEYS = new Set([
+  "sourcePath",
+  "name",
+  "description",
+  "icon",
+  "everyMinutes",
+  "at",
+  "on",
+  "scope",
+]);
 const MANIFEST_KEYS = new Set(
   "$schema schemaVersion id name version description entrypoints for cells readings".split(" "),
 );
@@ -358,8 +376,20 @@ function parseEntrypoints(
         throw Error("Invalid or duplicate script sourcePath");
       const everyMinutes =
         e.everyMinutes === undefined ? undefined : z.int().min(1).max(1440).parse(e.everyMinutes);
-      if (everyMinutes !== undefined && !path.endsWith(".ts"))
-        throw Error(`${path}: only a .ts script can run on an interval`);
+      const at = e.at === undefined ? undefined : automationAtSchema.parse(e.at);
+      const on =
+        e.on === undefined
+          ? undefined
+          : [...new Set(z.array(automationEventSchema).min(1).parse(e.on))];
+      const scope = e.scope === undefined ? undefined : automationScopeSchema.parse(e.scope);
+      if (
+        (everyMinutes !== undefined ||
+          at !== undefined ||
+          on !== undefined ||
+          scope !== undefined) &&
+        !path.endsWith(".ts")
+      )
+        throw Error(`${path}: only a .ts script can declare automation triggers or scope`);
       const icon = e.icon === undefined ? undefined : packageMemberPathSchema.parse(e.icon);
       if (icon !== undefined && (!imageMediaType(icon) || !members.some((m) => m.path === icon)))
         throw Error(`${path}: icon '${icon}' must be an admitted image member`);
@@ -369,6 +399,9 @@ function parseEntrypoints(
         description: typeof e.description === "string" ? e.description : null,
         ...(icon === undefined ? {} : { icon }),
         ...(everyMinutes === undefined ? {} : { everyMinutes }),
+        ...(at === undefined ? {} : { at }),
+        ...(on === undefined ? {} : { on }),
+        ...(scope === undefined ? {} : { scope }),
       });
       if (!members.some((m) => m.path === path))
         diagnostics.push(

@@ -87,6 +87,7 @@ import { nativeReceiptsRoute } from "./native-receipts-route.ts";
 import type { ActivityHistory } from "./activity.ts";
 import { bluebeamSessionsRoot } from "./bluebeam-sessions.ts";
 import { activityReader, type PeaTurns } from "./reads/shell-activity.ts";
+import type { PodAutomationsService } from "./pod-jobs.ts";
 import { RevitObservations, observeDocuments } from "./revit-observations.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
 import { contextCallerOf } from "./page-identity.ts";
@@ -731,6 +732,7 @@ interface PeAppOptions {
   readonly updateReader?: UpdateReader["Service"];
   readonly peaActive?: () => boolean;
   readonly peaTurns?: PeaTurns;
+  readonly automations?: PodAutomationsService;
   readonly updateFact?: (fact: UpdateFact) => void;
   readonly receipts?: ReceiptExporter;
   readonly activity?: ActivityHistory;
@@ -800,6 +802,16 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
     Effect.gen(function* () {
       const facts = yield* openHostFacts();
       facts.subscribe((yield* ReceiptExport).onFact);
+      if (options.automations) {
+        const automations = options.automations;
+        facts.subscribe(({ event }) => {
+          if (event.kind === "document-sync")
+            automations.emitEvent({
+              kind: "revit.sync",
+              detail: { id: event.id, document: event.document },
+            });
+        });
+      }
       readRuntime.shellActivity = activityReader(
         yield* AuthorityDb,
         facts,
@@ -891,6 +903,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
           callOwners,
           instancesRead,
           baseUrl,
+          options.automations,
         ),
         demoRoutes(),
         pagesRoute(undefined, undefined, inProcProxy),
