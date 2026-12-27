@@ -184,14 +184,15 @@ def main() -> int:
     try:
         run([sys.executable, "tools/workstation.py", "stage-npm-client"])
         run(["pnpm", "--dir", "ts", "install", "--frozen-lockfile", "--prefer-offline"])
-        run(["dotnet", "tool", "restore", *(["--configfile", os.environ["RestoreConfigFile"]] if "RestoreConfigFile" in os.environ else [])])
+        with_sdk = [sys.executable, "tools/workstation.py", "with-sdk-source", "--"]
+        run([*with_sdk, "dotnet", "tool", "restore"])
         for proj, cfg, extra in (
             (PE_APP_CSPROJ, "Debug.R26", ["-p:PeRevitClr=net10.0"]),
             (PE_GEN_CSPROJ, "Debug.R26", ["-p:PeRevitClr=net10.0"]),
             (PE_TESTS_CSPROJ, "Debug.R26", ["-p:PeRevitClr=net10.0"]),
             (PE_APP_CSPROJ, "Debug.R24", []),
         ):
-            run(["dotnet", "build", str(proj), "-c", cfg, *extra, "-v:q", "-nologo"])
+            run([*with_sdk, "dotnet", "build", str(proj), "-c", cfg, *extra, "-v:q", "-nologo"])
 
         r26_out, r24_out = find_pe_app_out("Debug.R26", "net10.0-windows"), find_pe_app_out("Debug.R24", "net48")
         assert (r26_out / "generation/Pe.App.Generation.dll").is_file() and not (r26_out / "Pe.Revit.Global.dll").is_file()
