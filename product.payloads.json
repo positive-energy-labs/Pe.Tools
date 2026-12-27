@@ -65,8 +65,8 @@
       "build": "python tools/stage_payload.py t3",
       "source": ".artifacts/publish/installer/t3",
       "entry": "dist/bin.mjs",
-      "archive": "https://github.com/positive-energy-labs/Pe.Tools/releases/download/t3-runtime-1f3c8dde9a/t3-win-x64-1f3c8dde9a557e059c813632e1a347e52a467cf8.tar.gz",
-      "sha256": "096c10d238d5798171a938a5a24189e2b2c2dc1bde7fd9ef0fa034f6ae584d58"
+      "archive": "https://github.com/positive-energy-labs/Pe.Tools/releases/download/t3-runtime-a6d1070759/t3-win-x64-a6d1070759ab3a4913e44d8aed4bda7f6e234cfd.tar.gz",
+      "sha256": "c07cec7f4c277eac2bd3eefabf73512cf5e44d52e5ffff4a49c9a7bc7df0c930"
     },
     {
       "type": "VersionedApp",
