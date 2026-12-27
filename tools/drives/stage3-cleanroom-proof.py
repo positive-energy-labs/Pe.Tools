@@ -47,7 +47,7 @@ def run(args, *, cwd=ROOT, env=None, check=True, timeout=300):
 
 def run_json(args, *, cwd=ROOT, env=None, check=True, timeout=300):
     proc = run(args, cwd=cwd, env=env, check=check, timeout=timeout)
-    text = proc.stdout.strip()
+    text = proc.stdout.strip() or (proc.stderr.strip() if not check else "")
     if not text:
         raise RuntimeError(f"Empty JSON output from: {' '.join(map(str, args))}\nSTDERR:\n{proc.stderr}")
     for line in reversed(text.splitlines()):
