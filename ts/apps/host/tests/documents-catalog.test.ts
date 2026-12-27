@@ -19,7 +19,12 @@ function fakeMachine(options?: {
     revit: {
       sessions: [
         {
-          row: { case: "registered", id: "revit-26", year: 2026, phase: "running" },
+          row: {
+            case: "controlled-active",
+            id: "revit-26",
+            year: 2026,
+            process: { pid: 4242, processStartUtc: "2026-12-27T00:00:00Z" },
+          },
           attachment: {
             session: "bridge-1",
             documents: [

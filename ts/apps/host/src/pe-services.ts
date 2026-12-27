@@ -157,6 +157,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   readRuntime: DesktopReadRuntime,
   callOwners: CallRouteOwners,
   readInstances: (request: SdkReading) => Effect.Effect<unknown, unknown>,
+  localOrigin?: () => string,
 ) {
   const config = yield* DesktopHostConfig;
   const fleet = yield* RevitFleet;
@@ -510,6 +511,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     capturePage: (input) =>
       captureLivePage({
         ...input,
+        fetchOrigin: localOrigin?.(),
         runtimeService: hostConfig.serviceName,
         captures: pictures,
       }),

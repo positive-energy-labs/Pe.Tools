@@ -72,9 +72,9 @@ function activeCloudSessionSelector(
 ): { readonly key: string; readonly sessionId?: string; readonly pid?: number } | null {
   for (const session of machine.revit.sessions ?? []) {
     if (session.row.case === "observed-active") {
-      return { key: `pid:${session.row.pid}`, pid: session.row.pid };
+      return { key: `pid:${session.row.process.pid}`, pid: session.row.process.pid };
     }
-    if (session.row.case === "registered" && session.row.phase === "running") {
+    if (session.row.case === "controlled-active") {
       return { key: `id:${session.row.id}`, sessionId: session.row.id };
     }
   }

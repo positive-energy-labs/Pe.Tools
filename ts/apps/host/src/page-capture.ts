@@ -271,6 +271,7 @@ export async function captureLivePage(input: {
   readonly documentKey?: string;
   readonly width?: number;
   readonly origin: string;
+  readonly fetchOrigin?: string;
   readonly runtimeService?: string;
   readonly captures: PictureCaptures;
 }): Promise<
@@ -285,8 +286,12 @@ export async function captureLivePage(input: {
   const rawOpenUrl = pageOpenUrl(input.key);
   if (!slug || !rawOpenUrl) throw Error(`Invalid Page key '${input.key}'`);
   const executablePath = findBrowserExecutable();
-  const targetUrl = new URL(rawOpenUrl, input.origin);
-  if (input.documentKey) targetUrl.searchParams.set("target", input.documentKey);
+  const navigationUrl = new URL(rawOpenUrl, input.fetchOrigin ?? input.origin);
+  const publicOpenUrl = new URL(rawOpenUrl, input.origin);
+  if (input.documentKey) {
+    navigationUrl.searchParams.set("target", input.documentKey);
+    publicOpenUrl.searchParams.set("target", input.documentKey);
+  }
   const openPath = `/pe${pageAddress(slug, input.documentKey ?? null)}`;
   let browser: BrowserSession | undefined;
   let unsubscribe: (() => void) | undefined;
@@ -329,7 +334,7 @@ export async function captureLivePage(input: {
           deviceScaleFactor: 2,
           mobile: false,
         });
-        const navigation = (await page.send("Page.navigate", { url: targetUrl.href })) as {
+        const navigation = (await page.send("Page.navigate", { url: navigationUrl.href })) as {
           errorText?: string;
         };
         if (navigation.errorText) throw Error(navigation.errorText);
@@ -340,7 +345,7 @@ export async function captureLivePage(input: {
         return {
           ok: true as const,
           key: input.key,
-          openUrl: targetUrl.href,
+          openUrl: publicOpenUrl.href,
           openPath,
           sha256: kept.sha,
           capturePath: kept.path,

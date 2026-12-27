@@ -869,6 +869,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
           readRuntime,
           callOwners,
           instancesRead,
+          baseUrl,
         ),
         demoRoutes(),
         pagesRoute(undefined, undefined, inProcProxy),
