@@ -3,21 +3,36 @@ import { runPea } from "./host.ts";
 
 const MIN_ACTIVE_MINUTES = 15;
 
-type ActivityRow = {
-  source: string;
-  at: number;
-  through?: number | null;
-  kind?: string;
-  app?: string;
-  title?: string;
-  from?: string;
-};
+type ActivityRow =
+  | {
+      source: "tray";
+      at: number;
+      through: number;
+      event: { kind: "foreground"; app: string; title: string } | { kind: "idle" | "locked" };
+    }
+  | {
+      source: "capture";
+      at: number;
+      through: number;
+    }
+  | {
+      source: "observed";
+      from: string;
+      at: number;
+      through: number;
+    }
+  | {
+      source: string;
+      at: number;
+      through?: number;
+    };
 
 type ActivityPage = {
   rows: ActivityRow[];
-  nextCursor: string | null;
+  next: unknown | null;
   coverage: {
-    observed: { from: string; syncedMs: number }[];
+    foregroundMs: number;
+    observed: { from: string; syncedMs: number; fromMs: number | null }[];
   };
 };
 
@@ -44,39 +59,42 @@ const toMs = Number(rawInput.toMs) > 0 ? Number(rawInput.toMs) : now.getTime();
 
 const host = await hostClient();
 const rows: ActivityRow[] = [];
-let cursor: string | null = null;
-let coverage: ActivityPage["coverage"] = { observed: [] };
+let after: unknown | null = null;
+let coverage: ActivityPage["coverage"] = { foregroundMs: 0, observed: [] };
 for (let page = 0; page < 20; page++) {
   const answer = (await host.call("reads.value", {
     body: {
       read: "shell.activity",
-      args: { fromMs, toMs, ...(cursor ? { cursor } : {}) },
+      args: { fromMs, toMs, ...(after ? { after } : {}) },
     },
   })) as { value: ActivityPage };
   rows.push(...answer.value.rows);
   coverage = answer.value.coverage;
-  cursor = answer.value.nextCursor;
-  if (!cursor) break;
+  after = answer.value.next;
+  if (!after) break;
 }
 
 const byApp = new Map<string, number>();
-let activeMs = 0;
+let trayForegroundMs = 0;
 let meetingCount = 0;
 for (const row of rows) {
-  if (row.source === "tray" && row.kind === "foreground") {
-    const dur = Math.max(0, (row.through ?? row.at) - row.at);
-    activeMs += dur;
-    const label = row.app || "unknown";
+  if (row.source === "tray" && "event" in row && row.event.kind === "foreground") {
+    const dur = Math.max(0, row.through - row.at);
+    trayForegroundMs += dur;
+    const label = row.event.app || "unknown";
     byApp.set(label, (byApp.get(label) ?? 0) + dur);
   }
   if (
     row.source === "capture" ||
-    (row.source === "observed" && (row.from === "google-meet" || row.from === "fireflies"))
+    (row.source === "observed" &&
+      "from" in row &&
+      (row.from === "google-meet" || row.from === "fireflies"))
   ) {
     meetingCount += 1;
   }
 }
 
+const activeMs = coverage.foregroundMs > 0 ? coverage.foregroundMs : trayForegroundMs;
 const activeMinutes = Math.round(activeMs / 60_000);
 if (!rawInput.force && activeMinutes < MIN_ACTIVE_MINUTES) {
   console.log(

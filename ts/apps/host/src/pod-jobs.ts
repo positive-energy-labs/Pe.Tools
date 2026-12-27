@@ -40,6 +40,7 @@ const THREAD_NS = "pod-automation-threads";
 const FIXED_TIME_GRACE_MS = 10 * 60_000;
 const SLEEP_JUMP_MS = 120_000;
 const MAX_WEBHOOK_BYTES = 256 * 1024;
+const WEBHOOK_BODY_TIMEOUT_MS = 10_000;
 const HOOK_PREFIX = "/pe/hooks/";
 
 const runnerConfigSchema = z.strictObject({
@@ -241,22 +242,39 @@ function defaultState(): StoredAutomationState {
   };
 }
 
-function readBody(req: IncomingMessage, maxBytes: number): Promise<Buffer | "too_large"> {
+function readBody(
+  req: IncomingMessage,
+  maxBytes: number,
+  timeoutMs = WEBHOOK_BODY_TIMEOUT_MS,
+): Promise<Buffer | "too_large" | "timeout"> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
-    let overflow = false;
+    let settled = false;
+    const finish = (value: Buffer | "too_large" | "timeout") => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish("timeout"), timeoutMs);
+    timer.unref();
     req.on("data", (chunk: Buffer) => {
-      if (overflow) return;
+      if (settled) return;
       total += chunk.length;
       if (total > maxBytes) {
-        overflow = true;
+        finish("too_large");
         return;
       }
       chunks.push(chunk);
     });
-    req.on("end", () => resolve(overflow ? "too_large" : Buffer.concat(chunks)));
-    req.on("error", reject);
+    req.on("end", () => finish(Buffer.concat(chunks)));
+    req.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
   });
 }
 
@@ -567,6 +585,10 @@ export function createPodAutomations(options: PodAutomationsOptions): PodAutomat
       return;
     }
     const rawBody = await readBody(req, MAX_WEBHOOK_BYTES);
+    if (rawBody === "timeout") {
+      sendJson(res, 408, { error: "Webhook request body timed out." });
+      return;
+    }
     if (rawBody === "too_large") {
       sendJson(res, 413, { error: "Webhook payload exceeds 256 KiB." });
       return;
