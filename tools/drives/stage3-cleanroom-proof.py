@@ -636,23 +636,10 @@ def main() -> int:
             "' Build: 2026\r\nDim Jrn\r\nSet Jrn = CrsJournalScript\r\n",
             encoding="utf-8",
         )
-        addin_xml = (
-            '<?xml version="1.0" encoding="utf-8"?>\n'
-            '<RevitAddIns>\n'
-            '  <AddIn Type="Application">\n'
-            '    <Name>Pe.App</Name>\n'
-            f'    <Assembly>{install_addin_dir / "Pe.App.dll"}</Assembly>\n'
-            '    <AddInId>43B12CEC-8FCF-4E33-AF86-904DCF056087</AddInId>\n'
-            '    <FullClassName>Pe.App.PeToolsRevitApplication</FullClassName>\n'
-            '    <VendorId>PE</VendorId>\n'
-            '    <VendorDescription>Positive Energy</VendorDescription>\n'
-            '    <AllowLoadingIntoExistingSession>No</AllowLoadingIntoExistingSession>\n'
-            '  </AddIn>\n'
-            '  <ManifestSettings>\n'
-            '    <UseRevitContext>False</UseRevitContext>\n'
-            '    <ContextName>Pe.Tools</ContextName>\n'
-            '  </ManifestSettings>\n'
-            '</RevitAddIns>\n'
+        sdk_addin = (install_addin_dir / "Pe.App.addin").read_text(encoding="utf-8")
+        addin_xml = sdk_addin.replace(
+            "<Assembly>Pe.App.dll</Assembly>",
+            f"<Assembly>{install_addin_dir / 'Pe.App.dll'}</Assembly>",
         )
         (journal_dir / "00_PeTools.addin").write_text(addin_xml, encoding="utf-8")
         revit26_exe = Path(r"C:\Program Files\Autodesk\Revit 2026\Revit.exe")
