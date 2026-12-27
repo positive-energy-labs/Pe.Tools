@@ -16,9 +16,19 @@ PE_GEN_CSPROJ = ROOT / "dotnet" / "Pe.App.Generation" / "Pe.App.Generation.cspro
 PE_TESTS_CSPROJ = ROOT / "dotnet" / "Pe.Revit.Tests" / "Pe.Revit.Tests.csproj"
 
 
+def resolve_args(args):
+    args = [str(a) for a in args]
+    if os.name != "nt" or not args:
+        return args
+    resolved = shutil.which(args[0])
+    if resolved and Path(resolved).suffix.lower() in {".cmd", ".bat"}:
+        return ["cmd.exe", "/d", "/c", resolved, *args[1:]]
+    return [resolved or args[0], *args[1:]]
+
+
 def run(args, *, cwd=ROOT, env=None, check=True, timeout=300):
     proc = subprocess.run(
-        args,
+        resolve_args(args),
         cwd=str(cwd),
         env=env,
         capture_output=True,
@@ -409,7 +419,7 @@ def main() -> int:
     try:
         print("[setup] staging @pe/revit-client, pnpm install, dotnet tool restore...", flush=True)
         run([sys.executable, "tools/workstation.py", "stage-npm-client"])
-        run(["pnpm.cmd" if os.name == "nt" else "pnpm", "--dir", "ts", "install", "--frozen-lockfile", "--prefer-offline"])
+        run(["pnpm", "--dir", "ts", "install", "--frozen-lockfile", "--prefer-offline"])
         run(["dotnet", "tool", "restore", "--configfile", os.environ["RestoreConfigFile"]] if "RestoreConfigFile" in os.environ else ["dotnet", "tool", "restore"])
 
         print("[build] building Pe.App (R26 net10.0 + R24 net48) and Pe.Revit.Tests (R26 net10.0)...", flush=True)
