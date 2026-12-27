@@ -58,7 +58,7 @@ public sealed class ParameterLinksService {
         Log.Information("Parameter Links: service initialized");
     }
 
-    public void Shutdown() {
+    public void Shutdown(bool clearShellUpdater = true) {
         if (this._documents != null) {
             this._documents.Opened -= this.OnDocumentOpened;
             this._documents.Changed -= this.OnDocumentChanged;
@@ -67,7 +67,8 @@ public sealed class ParameterLinksService {
         this._documents = null;
 
         if (this._shellUpdater != null) {
-            this._shellUpdater.Clear();
+            if (clearShellUpdater)
+                this._shellUpdater.Clear();
             this._shellUpdater = null;
         }
 

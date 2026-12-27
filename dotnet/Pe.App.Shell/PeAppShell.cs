@@ -70,9 +70,9 @@ public static class PeAppShell {
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void ClearGenerationSlotsIfOwner(long ownerToken) {
+    public static bool ClearGenerationSlotsIfOwner(long ownerToken) {
         if (Interlocked.CompareExchange(ref _currentOwner, 0, ownerToken) != ownerToken)
-            return;
+            return false;
         LossServerSlot.Clear();
         ParameterLinksUpdater?.Clear();
         CurrentRequestIdSlot.Clear();
@@ -83,5 +83,6 @@ public static class PeAppShell {
         CacheParametersServiceCommand.Clear();
         CloseModelCommand.Clear();
         PeToolsCommand.Clear();
+        return true;
     }
 }

@@ -112,10 +112,9 @@ public sealed class PeAppGeneration : IPeShellGeneration {
             ProductOpDispatcher.BindOperation(host.Catalog, op, queue, documents);
             boundKeys.Add(op.Key);
         }
+        this._ownerToken = PeAppShell.ClaimGenerationOwnership();
         OpRegistry.BoundKeys = boundKeys.ToArray();
         Log.Information("SDK op catalog bound {Count} product operations.", boundKeys.Count);
-
-        this._ownerToken = PeAppShell.ClaimGenerationOwnership();
         PeAppShell.LossServerSlot.Bind(PeLossServer.CalculateStatic);
         PeAppShell.CurrentRequestIdSlot.Bind(() => RevitReceiptTransport.CurrentRequestId);
 #if REVIT2025_OR_GREATER
@@ -153,8 +152,9 @@ public sealed class PeAppGeneration : IPeShellGeneration {
     public void Dispose() {
         if (Interlocked.Exchange(ref this._disposed, 1) != 0) return;
 
-        PeAppShell.ClearGenerationSlotsIfOwner(this._ownerToken);
-        OpRegistry.BoundKeys = null;
+        var wasOwner = PeAppShell.ClearGenerationSlotsIfOwner(this._ownerToken);
+        if (wasOwner)
+            OpRegistry.BoundKeys = null;
 
         if (this._documents is { } documents) {
             if (this._onChanged is not null) documents.Changed -= this._onChanged;
@@ -171,7 +171,7 @@ public sealed class PeAppGeneration : IPeShellGeneration {
         this._cacheWiring?.Dispose();
         this._cacheWiring = null;
 
-        ParameterLinksService.Instance.Shutdown();
+        ParameterLinksService.Instance.Shutdown(clearShellUpdater: wasOwner);
         RevitTabColorizer.Stop();
         OperationMonitor.Detach();
         HostRuntime.Shutdown();
