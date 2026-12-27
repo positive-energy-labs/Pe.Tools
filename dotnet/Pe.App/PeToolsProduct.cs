@@ -167,9 +167,7 @@ public sealed class PeToolsProduct : IPeProduct {
         foreach (var dll in Directory.EnumerateFiles(generationDir, "*.dll", SearchOption.TopDirectoryOnly)) {
             var name = Path.GetFileNameWithoutExtension(dll);
             if (string.IsNullOrWhiteSpace(name) || loaded.Contains(name)) continue;
-            if (!name.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase)
-                && !name.StartsWith("Pe.Shared.", StringComparison.OrdinalIgnoreCase))
-                continue;
+            if (IsCollectibleGenerationAssembly(name)) continue;
             try {
                 _ = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(dll);
                 _ = loaded.Add(name);
@@ -177,6 +175,14 @@ public sealed class PeToolsProduct : IPeProduct {
             }
         }
     }
+
+    private static bool IsCollectibleGenerationAssembly(string simpleName) =>
+        string.Equals(simpleName, "Pe.App.Generation", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(simpleName, "Pe.Revit", StringComparison.OrdinalIgnoreCase)
+        || (simpleName.StartsWith("Pe.Revit.", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(simpleName, "Pe.Revit.ServiceClient", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(simpleName, "Pe.Revit.WebView", StringComparison.OrdinalIgnoreCase))
+        || string.Equals(simpleName, "Pe.Space", StringComparison.OrdinalIgnoreCase);
 #endif
 
     private void StartHostReadiness() {
