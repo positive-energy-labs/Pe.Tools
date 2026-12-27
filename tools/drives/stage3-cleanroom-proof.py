@@ -187,8 +187,8 @@ async function main() {
       requestId: randomUUID(),
       opName: "revit.context.summary",
       expectedFence: beforeFence,
-      inputJson: JSON.stringify({}),
-      metadataJson: JSON.stringify({ via: "stage3-shared-proof" }),
+      input: {},
+      metadata: { via: "stage3-shared-proof" },
     });
     const ctxInterpreted = interpretOpOutcome(ctxRes);
     if (ctxInterpreted.kind !== "committed" || !ctxInterpreted.result) {
@@ -199,8 +199,8 @@ async function main() {
       requestId: randomUUID(),
       opName: "revit.catalog.project-index",
       expectedFence: beforeFence,
-      inputJson: JSON.stringify({}),
-      metadataJson: JSON.stringify({ via: "stage3-shared-proof" }),
+      input: {},
+      metadata: { via: "stage3-shared-proof" },
     });
     const infoInterpreted = interpretOpOutcome(infoRes);
     if (infoInterpreted.kind !== "committed" || !infoInterpreted.result) {
@@ -216,11 +216,11 @@ async function main() {
         requestId: randomUUID(),
         opName: "revit.script.execute",
         expectedFence: beforeFence,
-        inputJson: JSON.stringify({
+        input: {
           scriptContent:
             "using System;\nusing Autodesk.Revit.DB;\nusing Pe.Revit.Scripting.Context;\npublic sealed class Script : PeScriptContainer { public override void Execute() { Result(new { projectInfoId = Doc.ProjectInformation.Id.Value() }); } }\n",
-        }),
-        metadataJson: JSON.stringify({ via: "stage3-shared-proof" }),
+        },
+        metadata: { via: "stage3-shared-proof" },
       });
       const scriptInterpreted = interpretOpOutcome(scriptRes);
       if (scriptInterpreted.kind === "committed" && scriptInterpreted.result) {
@@ -243,8 +243,8 @@ async function main() {
       requestId: randomUUID(),
       opName: "revit.detail.parameter-values",
       expectedFence: beforeFence,
-      inputJson: JSON.stringify(detailBody),
-      metadataJson: JSON.stringify({ via: "stage3-shared-proof" }),
+      input: detailBody,
+      metadata: { via: "stage3-shared-proof" },
     });
     const detailInterpreted = interpretOpOutcome(detailEnv);
     if (detailInterpreted.kind !== "committed" || !detailInterpreted.result) {
@@ -278,11 +278,11 @@ async function main() {
       requestId: randomUUID(),
       opName: "revit.apply.parameter-values",
       expectedFence: beforeFence,
-      inputJson: JSON.stringify(applyInput),
-      metadataJson: JSON.stringify({
+      input: applyInput,
+      metadata: {
         via: "stage3-shared-proof",
         changeRevision: beforeRev,
-      }),
+      },
     });
     const applyOutcome = interpretOpOutcome(applyEnv);
     if (applyOutcome.kind !== "committed" || !applyOutcome.result) {
@@ -312,8 +312,8 @@ async function main() {
       requestId: randomUUID(),
       opName: "revit.detail.parameter-values",
       expectedFence: docAfter.fence,
-      inputJson: JSON.stringify(detailBody),
-      metadataJson: JSON.stringify({ via: "stage3-shared-proof" }),
+      input: detailBody,
+      metadata: { via: "stage3-shared-proof" },
     });
     const readbackInterpreted = interpretOpOutcome(readbackEnv);
     if (readbackInterpreted.kind !== "committed" || !readbackInterpreted.result) {
@@ -331,8 +331,8 @@ async function main() {
         requestId: randomUUID(),
         opName: "revit.detail.parameter-values",
         expectedFence: beforeFence,
-        inputJson: JSON.stringify(detailBody),
-        metadataJson: JSON.stringify({ via: "stage3-shared-proof" }),
+        input: detailBody,
+        metadata: { via: "stage3-shared-proof" },
       });
     } catch (err: any) {
       staleEnv = err?.opEnvelope;
