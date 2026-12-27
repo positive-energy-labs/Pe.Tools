@@ -2,7 +2,9 @@ using Autodesk.Revit.DB.Mechanical;
 using Autodesk.Revit.DB.Structure;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 using Pe.Revit.Extensions.FamDocument;
 using Pe.Shared.RevitData.Ducts;
 using System.Diagnostics;
@@ -350,19 +352,21 @@ internal static class Rehearse {
 
     internal static (JObject Json, HashSet<long> Owned, HashSet<int> Worksets) Census(Document doc) {
         var watch = Stopwatch.StartNew();
-        var census = Ownership.Take(doc);
+        var holdings = DocumentHoldingsReader.Read(doc, doc.DocumentKeyId());
         var elapsed = watch.Elapsed.TotalMilliseconds;
-        var owned = census.Owned.Select(id => id.Value()).ToHashSet();
-        var worksets = census.Worksets.Where(w => string.Equals(w.Owner, doc.Application.Username, StringComparison.OrdinalIgnoreCase))
-            .Select(w => w.Id.IntegerValue).ToHashSet();
+        var owned = (holdings.BorrowedElementIds ?? []).ToHashSet();
+        var worksets = (holdings.CheckedOutWorksetIds ?? []).ToHashSet();
+        var wsList = doc.IsWorkshared
+            ? new FilteredWorksetCollector(doc).OfKind(WorksetKind.UserWorkset).ToList()
+            : [];
         var json = new JObject {
-            ["owned_count"] = census.Owned.Count,
-            ["owned"] = new JArray(census.Owned.Select(id => doc.GetElement(id) is { } e
-                ? new JObject { ["id"] = id.Value(), ["category"] = e.Category?.Name, ["class"] = e.GetType().Name }
-                : new JObject { ["id"] = id.Value(), ["category"] = null, ["class"] = "<gone>" })),
-            ["owned_by_others"] = census.OwnedByOthers,
-            ["scanned"] = census.Scanned,
-            ["worksets"] = new JArray(census.Worksets.Select(w => new JObject {
+            ["owned_count"] = holdings.OwnedElementCount,
+            ["owned"] = new JArray(owned.Select(id => doc.GetElement(id.ToElementId()) is { } e
+                ? new JObject { ["id"] = id, ["category"] = e.Category?.Name, ["class"] = e.GetType().Name }
+                : new JObject { ["id"] = id, ["category"] = null, ["class"] = "<gone>" })),
+            ["owned_by_others"] = 0,
+            ["scanned"] = holdings.OwnedElementCount,
+            ["worksets"] = new JArray(wsList.Select(w => new JObject {
                 ["id"] = w.Id.IntegerValue, ["name"] = w.Name, ["owner"] = w.Owner, ["editable"] = w.IsEditable
             })),
             ["worksets_owned_count"] = worksets.Count,

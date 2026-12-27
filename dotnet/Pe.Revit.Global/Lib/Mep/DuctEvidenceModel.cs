@@ -3,7 +3,7 @@ using System.Text;
 using Autodesk.Revit.DB.ExtensibleStorage;
 using Autodesk.Revit.DB.ExternalService;
 using Autodesk.Revit.DB.Mechanical;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Shared.RevitData.Ducts;
 
 namespace Pe.Revit.Global.Lib.Mep;
@@ -130,9 +130,9 @@ public static class DuctWritePreflight {
 
     private static DuctEvidenceOpening? Opening(Document doc) {
         try {
-            var basis = PeDocumentIdentity.Observe(doc);
-            var fence = basis.Fence;
-            return new DuctEvidenceOpening(basis.Key.Value, basis.Source.Value,
+            var basis = doc.CaptureBasis();
+            var fence = basis.Fence.ToWireFence();
+            return new DuctEvidenceOpening(basis.DocumentKeyId, DocumentIdentityExtensions.SourceKeyOf(basis),
                 new DuctEvidenceFence(fence.IncarnationId, fence.OpenId, fence.KeyEpoch), basis.Revision);
         } catch (Exception) {
             return null;

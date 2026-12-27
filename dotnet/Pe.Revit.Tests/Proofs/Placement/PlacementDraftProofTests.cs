@@ -1,5 +1,7 @@
 using Autodesk.Revit.DB.Mechanical;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 using Pe.Revit.Placement;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.RevitData.Placement;
@@ -331,19 +333,19 @@ public sealed class PlacementDraftProofTests {
         string[] before;
         using (var seed = new PlacementFixture(ui, root)) {
             seed.Doc.SaveAs(path);
-            key = PeDocumentIdentity.KeyOf(seed.Doc).Value;
+            key = seed.Doc.DocumentKeyId();
             seed.Solve(seed.Intent());
             before = seed.Snapshot();
             seed.Doc.Save();
         }
         using (var reopened = new PlacementFixture(ui, root, path)) {
-            Assert.That(PeDocumentIdentity.KeyOf(reopened.Doc).Value, Is.EqualTo(key));
+            Assert.That(reopened.Doc.DocumentKeyId(), Is.EqualTo(key));
             Assert.That(reopened.Snapshot(), Is.EqualTo(before));
             Assert.That(reopened.Write(reopened.Placer.Commit), Does.Contain("COMMITTED."));
         }
         using var copy = new PlacementFixture(ui, root, path);
         copy.Doc.SaveAs(Path.Combine(root, "Draft-copy.rvt"));
-        Assert.That(PeDocumentIdentity.KeyOf(copy.Doc).Value, Is.Not.EqualTo(key));
+        Assert.That(copy.Doc.DocumentKeyId(), Is.Not.EqualTo(key));
         var unchanged = copy.Snapshot();
         var refused = Assert.Throws<PlacementRefusedException>(() => copy.Write(copy.Placer.Commit));
         Assert.That(refused!.Message, Does.StartWith("stale draft"));

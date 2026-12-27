@@ -1,31 +1,49 @@
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
+using Pe.Revit.Public.Ui;
+using Pe.Revit.Public.Wire;
 using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Space;
 
 public static class SpaceWorld {
-    public static void Wire(IDocumentTracker documents) {
-        System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(SceneProjector).TypeHandle);
-        documents.Closed += key => {
-            GeometryLedger.Closed(key.Value);
-            SpaceAcquisitionStore.Closed(key.Value);
-            IfcLinkSource.InvalidateDocument(key.Value);
+    public static IDisposable Wire(IUiDocumentTracker documents) {
+        SceneProjector.EnsureInitialized();
+        Action<DocsCloseResult> onClosed = closed => {
+            GeometryLedger.Closed(closed.DocumentKeyId);
+            SpaceAcquisitionStore.Closed(closed.DocumentKeyId);
+            IfcLinkSource.InvalidateDocument(closed.DocumentKeyId);
         };
-        documents.KeyChanged += (tracked, oldKey) => {
-            GeometryLedger.Renamed(oldKey.Value, tracked.Key.Value);
-            SpaceAcquisitionStore.Renamed(oldKey.Value, tracked.Key.Value);
-            IfcLinkSource.InvalidateDocument(oldKey.Value);
+        Action<DocumentLineageEvent> onLineage = lineage => {
+            if (lineage.RemovedOpenIds is null || lineage.Document is not { } next) return;
+            foreach (var oldKey in lineage.RemovedOpenIds) {
+                GeometryLedger.Renamed(oldKey, next.Key.Id);
+                SpaceAcquisitionStore.Renamed(oldKey, next.Key.Id);
+                IfcLinkSource.InvalidateDocument(oldKey);
+            }
         };
+        documents.Closed += onClosed;
+        documents.LineageChanged += onLineage;
+        return new Unwire(() => {
+            documents.Closed -= onClosed;
+            documents.LineageChanged -= onLineage;
+        });
+    }
+
+    private sealed class Unwire(Action dispose) : IDisposable {
+        private int _disposed;
+        public void Dispose() {
+            if (Interlocked.Exchange(ref this._disposed, 1) == 0) dispose();
+        }
     }
 
     public static World Prepare(Document document) {
-        var world = new World(PeDocumentIdentity.KeyOf(document).Value);
+        var world = new World(document.DocumentKeyId());
         world.BuildAll(document);
         return world;
     }
 
     public static World Prepare(Document document, Aabb scope, IReadOnlyList<XYZ[]>? reach = null, bool curves = false) {
-        var world = new World(PeDocumentIdentity.KeyOf(document).Value, scope, curves);
+        var world = new World(document.DocumentKeyId(), scope, curves);
         world.BuildWithin(document, reach ?? [scope.Corners()]);
         return world;
     }
@@ -45,13 +63,13 @@ public static class SpaceWorld {
         }
         var scope = new Aabb(Math.Max(building.MinX, limit.MinX) - nearFt, Math.Max(building.MinY, limit.MinY) - nearFt, building.MinZ - belowFt,
             Math.Min(building.MaxX, limit.MaxX) + nearFt, Math.Min(building.MaxY, limit.MaxY) + nearFt, building.MaxZ + aboveFt);
-        var world = new World(PeDocumentIdentity.KeyOf(document).Value, scope, curves: false);
+        var world = new World(document.DocumentKeyId(), scope, curves: false);
         world.BuildWithin(document, [scope.Corners()], categories);
         return world;
     }
 
     internal static World SceneSources(Document document) {
-        var world = new World(PeDocumentIdentity.KeyOf(document).Value);
+        var world = new World(document.DocumentKeyId());
         world.InitializeSources(document);
         return world;
     }
@@ -102,7 +120,7 @@ public sealed class World {
     public IEnumerable<WorldFound> Found(IReadOnlyCollection<BuiltInCategory> categories) => this._partitions.SelectMany(p => p.Found(categories, this.Scope!.Value));
 
     internal void InitializeSources(Document host) {
-        var primary = new Partition(0, host, SourceKind.Host, null, Transform.Identity, PeDocumentIdentity.Observe(host).Revision);
+        var primary = new Partition(0, host, SourceKind.Host, null, Transform.Identity, host.CaptureBasis().Revision);
         this._partitions.Add(primary);
         this.CurrentEpoch = primary.SessionScope.Basis.Revision;
         this.HostFence = primary.SessionScope.Basis.Fence;
@@ -143,7 +161,7 @@ public sealed class World {
                 ? LinkAttachmentKind.Overlay
                 : LinkAttachmentKind.Attachment;
             var isNestedInHost = isHost && type?.IsNestedLink == true;
-            var loadedKey = linked is not null ? PeDocumentIdentity.KeyOf(linked).Value : null;
+            var loadedKey = linked is not null ? linked.DocumentKeyId() : null;
             if (isHost && !isNestedInHost && linked is not null)
                 topLevelTransforms[link.UniqueId] = transform;
             nodes.Add(new LinkPlacementNode<Document>(

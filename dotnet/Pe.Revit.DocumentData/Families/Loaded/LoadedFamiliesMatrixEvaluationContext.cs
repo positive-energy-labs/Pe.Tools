@@ -1,4 +1,4 @@
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Db;
 using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.DocumentData.Families.Loaded;
@@ -29,8 +29,9 @@ public sealed class LoadedFamiliesMatrixEvaluationContext : IDisposable {
         new(ElementIdEqualityComparer.Instance);
 
     public Dictionary<long, List<ProjectLoadedFamilyIssue>> IssuesByFamilyId { get; } = new();
-    private DocumentSandbox? _sandbox;
-    public Transaction? EvaluationTransaction => this._sandbox?.Transaction;
+    private DocumentSandboxScope? _sandbox;
+    private Transaction? _evaluationTransaction;
+    public Transaction? EvaluationTransaction => this._evaluationTransaction;
     public int PlacementAttempts { get; internal set; }
     public int PlacementSuccesses { get; internal set; }
 
@@ -53,14 +54,34 @@ public sealed class LoadedFamiliesMatrixEvaluationContext : IDisposable {
             : [];
 
     public void BeginTransaction(string transactionName) {
-        if (this._sandbox != null)
+        if (this._sandbox != null || this._evaluationTransaction != null)
             throw new InvalidOperationException("Evaluation transaction is already active.");
 
-        this._sandbox = DocumentSandbox.BeginRollback(this.ProjectDocument, transactionName);
+        var sandbox = DocumentSandbox.BeginRollback(this.ProjectDocument, transactionName);
+        var transaction = new Transaction(this.ProjectDocument, DocumentSandbox.FormatSandboxTransactionName(transactionName));
+        try {
+            if (transaction.Start() != TransactionStatus.Started)
+                throw new InvalidOperationException($"Evaluation transaction '{transactionName}' could not start.");
+        } catch {
+            transaction.Dispose();
+            sandbox.Dispose();
+            throw;
+        }
+        this._sandbox = sandbox;
+        this._evaluationTransaction = transaction;
         this.ResetPlacementState();
     }
 
     public void RollBackTransaction() {
+        if (this._evaluationTransaction != null) {
+            try {
+                if (this._evaluationTransaction.HasStarted() && !this._evaluationTransaction.HasEnded())
+                    _ = this._evaluationTransaction.RollBack();
+            } finally {
+                this._evaluationTransaction.Dispose();
+                this._evaluationTransaction = null;
+            }
+        }
         this._sandbox?.Dispose();
         this._sandbox = null;
         this.ResetPlacementState();

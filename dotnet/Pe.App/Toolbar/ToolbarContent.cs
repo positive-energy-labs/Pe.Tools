@@ -1,8 +1,9 @@
 using Microsoft.Win32;
-using Newtonsoft.Json.Linq;
 using Pe.App.Host;
+using Pe.App.Shell;
 using Pe.Shared.Product;
 using Serilog;
+using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -24,7 +25,7 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
     private ContextMenu? _menu;
     private readonly Dictionary<string, LeadingControl> _controls = new();
 
-    private static (string Label, (string Header, JObject? Input)[] Choices)? Question(RibbonRead read) => read.ProjectHome switch {
+    private static (string Label, (string Header, JsonObject? Input)[] Choices)? Question(RibbonRead read) => read.ProjectHome switch {
         "needs-folder" => (ChooseFolder, []),
         "rebind" => ("Confirm this project's folder", [
             ($"Keep {read.ProjectFolder} as this project's folder", new() { ["path"] = read.ProjectFolder }),
@@ -60,7 +61,8 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
     private async Task<bool> CurrentAsync(UIApplication app, CapabilityTarget target, CancellationToken ct) {
         try {
             return !ct.IsCancellationRequested && this._target == target &&
-                await AppCore.ApiQueue.Run(_ => CapabilityTarget.Capture(app), ct: ct) == target &&
+                PeAppShell.TaskQueue is { } queue &&
+                await queue.InvokeAsync((_, _) => CapabilityTarget.Capture(app), cancellationToken: ct) == target &&
                 !ct.IsCancellationRequested && this._target == target;
         } catch (Exception error) {
             if (!ct.IsCancellationRequested) Log.Debug(error, "Could not confirm the active Revit toolbar target");
@@ -115,8 +117,10 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
         try {
             var pages = (await CapabilityCatalogClient.FindAsync(target, ct))
                 .Where(row => row.Kind == "page").ToArray();
-            var read = await ToolbarContentClient.ReadAsync(target, ct, new() {
-                ["tier"] = tier, ["keys"] = new JArray(pages.Select(page => page.Key))
+            var keys = new JsonArray();
+            foreach (var page in pages) keys.Add(page.Key);
+            var read = await ToolbarContentClient.ReadAsync(target, ct, new JsonObject {
+                ["tier"] = tier, ["keys"] = keys
             });
             if (!await this.CurrentAsync(app, target, ct) || !opening.CanRender(revision) ||
                 control.Asking is not null || !gear.IsVisible)
@@ -131,9 +135,9 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
             if (setting.Refusal is { } refusal)
                 menu.Items.Add(new MenuItem { Header = refusal, IsEnabled = false });
             void AddPageItem(MenuItem item, string? key) {
-                JObject input = new() {
-                    ["owner"] = "toolbar", ["tier"] = tier, ["path"] = new JArray("ribbon"),
-                    ["value"] = key is null ? JValue.CreateNull() : new JValue(key), ["expectedSha256"] = setting.Sha256
+                JsonObject input = new() {
+                    ["owner"] = "toolbar", ["tier"] = tier, ["path"] = new JsonArray("ribbon"),
+                    ["value"] = key is null ? null : JsonValue.Create(key), ["expectedSha256"] = setting.Sha256
                 };
                 if (tier == "project") input["expectedHomeId"] = read.ProjectSettingsHomeId;
                 item.Click += async (_, _) => await this.ApplyAsync(app, target, control, "settings.tiers.write", input, opening);
@@ -165,7 +169,7 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
     }
 
     private async Task AskAsync(UIApplication app, CapabilityTarget target, LeadingControl control,
-        ToolbarOpening opening, (string Header, JObject? Input)[] choices) {
+        ToolbarOpening opening, (string Header, JsonObject? Input)[] choices) {
         if (choices.Length == 0) {
             await this.PickFolderAsync(app, target, control, opening);
             return;
@@ -193,7 +197,7 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
     }
 
     private async Task ApplyAsync(UIApplication app, CapabilityTarget target,
-        LeadingControl control, string key, JObject input, ToolbarOpening opening) {
+        LeadingControl control, string key, JsonObject input, ToolbarOpening opening) {
         if (!opening.TryBeginAction()) return;
         var ct = opening.Token;
         control.Button.IsEnabled = false;
@@ -239,9 +243,9 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
 
         internal Button Button { get; } = new() { HorizontalAlignment = HorizontalAlignment.Left };
         internal string? Asking { get; private set; }
-        internal (string Header, JObject? Input)[]? Choices { get; private set; }
+        internal (string Header, JsonObject? Input)[]? Choices { get; private set; }
 
-        internal void Present(string? asking, (string Header, JObject? Input)[]? choices, string title, string? refusal) {
+        internal void Present(string? asking, (string Header, JsonObject? Input)[]? choices, string title, string? refusal) {
             (this.Asking, this.Choices) = (asking, choices);
             this.Margin = new Thickness(asking is null ? 0 : 4);
             this._label.Text = asking ?? "⚙";

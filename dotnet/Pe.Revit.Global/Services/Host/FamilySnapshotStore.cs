@@ -1,9 +1,11 @@
 using Newtonsoft.Json;
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Shared.RevitData.Families;
 using Pe.Shared.StorageRuntime;
 using Serilog;
 using System.Security.Cryptography;
-using Pe.Revit.Loader.Documents;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using RevitDocument = Autodesk.Revit.DB.Document;
 
 namespace Pe.Revit.Global.Services.Host;
@@ -29,9 +31,9 @@ internal static class FamilySnapshotStore {
                 return;
 
             var baseVersionGuid = RevitDocument.GetDocumentVersion(document).VersionGUID;
-            var entries = new List<StoredFamilySnapshot>();
+            var entries = new JsonArray();
+            var count = 0;
             foreach (var record in records) {
-                // FOOTGUN: A second unsaved edit can change Revit geometry without changing Element.VersionGuid.
                 string versionGuid;
                 try {
                     if (document.GetElement(record.FamilyId.ToElementId()) is not Family family)
@@ -41,17 +43,25 @@ internal static class FamilySnapshotStore {
                     continue;
                 }
 
-                entries.Add(new StoredFamilySnapshot(record.FamilyId, versionGuid, record));
+                entries.Add(new JsonObject {
+                    ["FamilyId"] = record.FamilyId,
+                    ["VersionGuid"] = versionGuid,
+                    ["Record"] = JsonNode.Parse(JsonConvert.SerializeObject(record))
+                });
+                count++;
             }
 
-            var payload = new StorePayload(SchemaVersion, baseVersionGuid.ToString("D"), entries);
+            var payload = new JsonObject {
+                ["SchemaVersion"] = SchemaVersion,
+                ["BaseVersionGuid"] = baseVersionGuid.ToString("D"),
+                ["Entries"] = entries
+            };
             path = ResolveStorePath(document);
-            StoredFile.WriteAtomic(path, Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(payload)), overwrite: true);
+            StoredFile.WriteAtomic(path, Encoding.UTF8.GetBytes(payload.ToJsonString()), overwrite: true);
             Log.Debug(
                 "Family snapshot store persisted: Document={DocumentKey}, Entries={Entries}",
-                PeDocumentIdentity.KeyOf(document).Value,
-                entries.Count
-            );
+                document.DocumentKeyId(),
+                count);
         } catch (Exception ex) {
             Log.Debug(ex, "Family snapshot store persist failed (ignored).");
         }
@@ -71,11 +81,24 @@ internal static class FamilySnapshotStore {
                 return;
 
             var payload = StoredFile.Read(path, StoredPolicy.Discard, "Family snapshots", text => {
-                var value = JsonConvert.DeserializeObject<StorePayload>(text);
-                return value is { SchemaVersion: SchemaVersion, Entries: not null } ? value
-                    : throw new InvalidDataException("Invalid family snapshot store");
+                if (JsonNode.Parse(text) is not JsonObject root
+                    || root["SchemaVersion"]?.GetValue<int>() != SchemaVersion
+                    || root["BaseVersionGuid"]?.GetValue<string>() is not { } baseGuid
+                    || root["Entries"] is not JsonArray rawEntries)
+                    throw new InvalidDataException("Invalid family snapshot store");
+                var parsed = new List<(long FamilyId, string VersionGuid, AuthoredFamilySnapshot Record)>();
+                foreach (var node in rawEntries) {
+                    if (node is not JsonObject obj
+                        || obj["FamilyId"]?.GetValue<long>() is not { } fid
+                        || obj["VersionGuid"]?.GetValue<string>() is not { } vg
+                        || obj["Record"] is not { } recNode)
+                        continue;
+                    var rec = JsonConvert.DeserializeObject<AuthoredFamilySnapshot>(recNode.ToJsonString());
+                    if (rec is not null) parsed.Add((fid, vg, rec));
+                }
+                return (BaseVersionGuid: baseGuid, Entries: parsed);
             });
-            if (payload == null) return;
+            if (payload.BaseVersionGuid == null) return;
 
             var changedIds = new HashSet<long>();
             using (var difference = document.GetChangedElements(Guid.Parse(payload.BaseVersionGuid))) {
@@ -89,8 +112,8 @@ internal static class FamilySnapshotStore {
 
             var shadow = DocShadow.For(document);
             var seeded = 0;
-            foreach (var entry in payload.Entries!) {
-                if (entry?.Record == null || changedIds.Contains(entry.FamilyId))
+            foreach (var entry in payload.Entries) {
+                if (changedIds.Contains(entry.FamilyId))
                     continue;
 
                 if (document.GetElement(entry.FamilyId.ToElementId()) is not Family family)
@@ -104,10 +127,9 @@ internal static class FamilySnapshotStore {
 
             Log.Debug(
                 "Family snapshot store warm-start: Document={DocumentKey}, Seeded={Seeded} of {Persisted}",
-                PeDocumentIdentity.KeyOf(document).Value,
+                document.DocumentKeyId(),
                 seeded,
-                payload.Entries.Count
-            );
+                payload.Entries.Count);
         } catch (Exception ex) {
             Log.Debug(ex, "Family snapshot store warm-start failed; discarding store.");
             if (path != null) StoredFile.Refuse(path, StoredPolicy.Discard, "Family snapshots", ex);
@@ -117,22 +139,10 @@ internal static class FamilySnapshotStore {
     internal static string ResolveStorePath(RevitDocument document) {
         var directory = Path.Combine(StorageClient.Default.Global().State().DirectoryPath, "family-snapshots");
         _ = Directory.CreateDirectory(directory);
-        var keyBytes = Encoding.UTF8.GetBytes(PeDocumentIdentity.SourceOf(document).Value);
+        var keyBytes = Encoding.UTF8.GetBytes(document.DocumentSourceKey());
         string hash;
         using (var sha = SHA256.Create())
             hash = Convert.ToBase64String(sha.ComputeHash(keyBytes)).Replace('/', '-').Replace('+', '_').TrimEnd('=');
         return Path.Combine(directory, $"{hash}.json");
     }
-
-    private sealed record StorePayload(
-        int SchemaVersion,
-        string BaseVersionGuid,
-        List<StoredFamilySnapshot>? Entries
-    );
-
-    private sealed record StoredFamilySnapshot(
-        long FamilyId,
-        string VersionGuid,
-        AuthoredFamilySnapshot Record
-    );
 }

@@ -1,5 +1,5 @@
 using Pe.Revit.Failures;
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Db;
 using Autodesk.Revit.UI;
 using Pe.Shared.RevitData;
 
@@ -101,7 +101,7 @@ public static class UIDocumentShowExtensions {
         var view = threeDs.FirstOrDefault(v => v.Name == "{3D}") ?? threeDs.FirstOrDefault(v => v.Name == mine)
             ?? threeDs.FirstOrDefault(v => v.Name == "Pe 3D");
         var created = view is null;
-        using (var transaction = DocumentSandbox.BeginCommit(document, "Pe: box the 3D view", DocumentTx.RejectErrors)) {
+        using (var transaction = DocumentTx.Begin(document, "Pe: box the 3D view", DocumentTx.RejectErrors)) {
             view ??= CreateThreeD(document);
             var box = document.UnionBoundingBox(eligible, view)
                 ?? throw new InvalidOperationException("Model geometry became unavailable before boxing.");

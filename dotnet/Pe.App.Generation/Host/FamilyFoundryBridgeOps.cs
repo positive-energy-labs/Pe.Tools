@@ -86,10 +86,17 @@ internal static class FamilyFoundryBridgeOps {
         var parsed = FamilyModelJson.Parse(specJson);
         if (parsed.Value == null || parsed.Diagnostics.Count != 0)
             throw BridgeOperationExceptions.BadRequest(string.Join(Environment.NewLine, parsed.Diagnostics.Select(item => $"{item.Path}: {item.Message}")));
-        var (run, inputOutputs) = EngineEdge.StartRun(composed, new {
-            operation = "family.build",
-            target = new { kind = "new-family-document", process = EngineEdge.ProcessEvidence(), revitVersion = application.VersionNumber },
-            options = new { specPath, modelDirectory }
+        var (run, inputOutputs) = EngineEdge.StartRun(composed, new JObject {
+            ["operation"] = "family.build",
+            ["target"] = new JObject {
+                ["kind"] = "new-family-document",
+                ["process"] = EngineEdge.ProcessEvidence(),
+                ["revitVersion"] = application.VersionNumber
+            },
+            ["options"] = new JObject {
+                ["specPath"] = specPath,
+                ["modelDirectory"] = modelDirectory
+            }
         }, specJson, pods: pods);
         var outputPath = Path.Combine(run, $"{FileName(parsed.Value.Family.Name)}.rfa");
         var source = composed.Root;
@@ -144,15 +151,16 @@ internal static class FamilyFoundryBridgeOps {
         IReadOnlyDictionary<long, string> expectedPlanHashes, Document document, ExecutionOptions? executionOptions, LoadAndSaveOptions? loadAndSave = null,
         IReadOnlyDictionary<long, string>? familyNames = null, string? plan = null, CancellationToken cancellationToken = default, ScriptPodPreparationService? pods = null) {
         EngineEdge.RequireReachableCentral(document);
-        var (run, inputOutputs) = EngineEdge.StartRun(composed, new {
-            operation,
-            target = EngineEdge.RunTarget(document),
-            executionOptions,
-            selectedFamilyIds = expectedPlanHashes.Keys.OrderBy(id => id).ToList(),
-            expectedPlanHashes,
-            familyNames,
-            loadAndSave
-        }, specJson, plan, pods);
+        var metadata = new JObject {
+            ["operation"] = operation,
+            ["target"] = EngineEdge.RunTarget(document),
+            ["executionOptions"] = executionOptions is null ? null : JToken.FromObject(executionOptions),
+            ["selectedFamilyIds"] = new JArray(expectedPlanHashes.Keys.OrderBy(id => id)),
+            ["expectedPlanHashes"] = JToken.FromObject(expectedPlanHashes),
+            ["familyNames"] = familyNames is null ? null : JToken.FromObject(familyNames),
+            ["loadAndSave"] = loadAndSave is null ? null : JToken.FromObject(loadAndSave)
+        };
+        var (run, inputOutputs) = EngineEdge.StartRun(composed, metadata, specJson, plan, pods);
         var source = composed.Root;
         var handled = new List<(bool IsError, string Message)>();
         var artifacts = Path.Combine(ProductRuntimeLayout.Current.ScratchPath, "Pe.Tools", "family-apply", Guid.NewGuid().ToString("N"));
@@ -163,10 +171,17 @@ internal static class FamilyFoundryBridgeOps {
                 Reason = reason,
                 Receipts = data.Receipts.Select(r => r with { ArtifactDirectory = r.ArtifactDirectory is { } dir ? RunPath(artifacts, dir) : null }).ToList()
             };
+            var failureNodes = new System.Text.Json.Nodes.JsonArray();
+            foreach (var f in failures) {
+                failureNodes.Add(new System.Text.Json.Nodes.JsonObject {
+                    ["subject"] = f.Subject,
+                    ["message"] = f.Message
+                });
+            }
             var outputs = ArtifactFiles(artifacts)
                 .Select(file => (name: RunPath(artifacts, file), bytes: File.ReadAllBytes(file)))
                 .Append((name: "apply.json", bytes: System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(relative, Formatting.Indented))))
-                .Concat(failures.Count == 0 ? [] : [(name: "failures.json", bytes: System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(failures.Select(f => new { subject = f.Subject, message = f.Message }), Formatting.Indented)))])
+                .Concat(failures.Count == 0 ? [] : [(name: "failures.json", bytes: System.Text.Encoding.UTF8.GetBytes(failureNodes.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true })))])
                 .Concat(EngineEdge.WarningsOutput(handled));
             var (receiptPath, unsaved) = PodRuns.SettleReceiptIn(run, PodReceipt.ForSource(source, operation,
                     data.Receipts.Select(r => r.PlanHash).Where(h => h is not null).Distinct().ToList() is { Count: > 0 } hashes ? string.Join(",", hashes) : null,

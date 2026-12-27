@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
 using Pe.Revit.Failures;
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Db;
 using Serilog;
 using System.Threading;
 using PartitionVerbs = Pe.Revit.Partition.Verbs;
@@ -374,7 +374,7 @@ public static class Rooms
                     .FirstOrDefault(m => m.StartsWith("Solve.") || m.StartsWith("Rooms."));
                 var dump = Path.Combine(ProductRuntimeLayout.Current.ScratchPath, $"pe-rooms-{zone.Label}.json");
                 Directory.CreateDirectory(Path.GetDirectoryName(dump)!);
-                File.WriteAllText(dump, Newtonsoft.Json.JsonConvert.SerializeObject(new { input.ZoneLoops, input.Proposals }));
+                File.WriteAllText(dump, TakeoffJson.Serialize(new RoomsFailureDump(input.ZoneLoops, input.Proposals)));
                 failures.Add($"{zone.Label}: {ex.GetType().Name} {ex.Message} at {frame ?? "?"} (inputs {dump})");
                 return;
             }
@@ -385,8 +385,10 @@ public static class Rooms
                     "Rooms partition {View} finished zone {ZoneId} in {ElapsedMs:F3} ms including {HeightProbeMs:F3} ms of height probes, {ZonesDone}/{ZonesTotal} done",
                     request.View, zoneId, sw.Elapsed.TotalMilliseconds - zoneStart, probeMs, zonesDone, zonesTotal);
             }
-            traces.Write(zone.UniqueId, Newtonsoft.Json.Linq.JObject.FromObject(
-                new { ZoneUniqueId = zone.UniqueId, zone.Label, answer.Trace, answer.Accounting }, Newtonsoft.Json.JsonSerializer.Create(TraceJson)));
+            traces.Write(zone.UniqueId, Newtonsoft.Json.Linq.JObject.Parse(
+                System.Text.Json.JsonSerializer.Serialize(
+                    new RoomsZoneTraceEnvelope(zone.UniqueId, zone.Label, answer.Trace, answer.Accounting),
+                    TraceStjOptions)));
             if (answer.Hold != null) holds.Add($"{zone.Label}: {answer.Hold}");
             var (accepted, residues) = Results(answer);
             var mine = machine.Where(r => r.Provenance.Zone == zone.UniqueId).ToList();
@@ -466,8 +468,8 @@ public static class Rooms
                 Flags = row.Role == TakeoffRecords.RoleRoomRegion ? [.. row.Provenance.Flags, failureFlag] : row.Provenance.Flags,
             } });
         var obsolete = orphans.Concat(solved.SelectMany(zone => zone.Plan.Delete)).Select(r => r.ElementId.ToElementId()).Distinct().ToList();
-        using var transaction = record.BeforeMutation(() => DocumentSandbox.BeginCommit(doc, "Pe Partition Rooms", DocumentTx.RejectErrors,
-            retype.Select(fr => fr.Id).Concat(obsolete).Append(doc.ProjectInformation.Id)), pending);
+        using var transaction = record.BeforeMutation(() => DocumentTx.Begin(doc, "Pe Partition Rooms", DocumentTx.RejectErrors,
+            retype.Select(fr => fr.Id).Concat(obsolete).Append(doc.ProjectInformation.Id).ToList()), pending);
         double elevation = level.ProjectElevation;
         var frType = FindOrCreateRegionTypeByName(doc);
         foreach (var fr in retype.Distinct().Where(fr => fr.GetTypeId() != frType.Id))
@@ -552,6 +554,19 @@ public static class Rooms
     }
 
 
+    private static readonly System.Text.Json.JsonSerializerOptions TraceStjOptions = new()
+    {
+        PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
+        IncludeFields = true,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+    };
+
+    private sealed record RoomsZoneTraceEnvelope(
+        string ZoneUniqueId,
+        string Label,
+        Pe.Revit.Partition.Trace Trace,
+        Pe.Revit.Partition.Accounting Accounting);
+
     private static readonly Newtonsoft.Json.JsonSerializerSettings TraceJson = new()
     {
         ContractResolver = new Newtonsoft.Json.Serialization.CamelCasePropertyNamesContractResolver(),
@@ -611,7 +626,7 @@ public static class Rooms
 
         return CommitWrite(request, () =>
         {
-            using var transaction = DocumentSandbox.BeginCommit(doc, "Pe Write Room Fields", DocumentTx.RejectErrors, [doc.ProjectInformation.Id]);
+            using var transaction = DocumentTx.Begin(doc, "Pe Write Room Fields", DocumentTx.RejectErrors, [doc.ProjectInformation.Id]);
             var record = RoomsRegionRecord.Stage(doc, request.Replacing);
             foreach (var patch in request.Regions)
             {
@@ -851,4 +866,6 @@ public static class Rooms
 
     private static bool Intersects(Box2 a, Box2 b) =>
         a.MinX <= b.MaxX && a.MaxX >= b.MinX && a.MinY <= b.MaxY && a.MaxY >= b.MinY;
+
+    private sealed record RoomsFailureDump(double[][] ZoneLoops, IReadOnlyList<Pe.Revit.Partition.RoomProposal> Proposals);
 }

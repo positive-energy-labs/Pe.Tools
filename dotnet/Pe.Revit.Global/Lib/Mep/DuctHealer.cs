@@ -4,7 +4,7 @@ using Autodesk.Revit.DB.Structure;
 using Pe.Revit.Failures;
 using Pe.Revit.Operations;
 using Pe.Revit.Rehearsal;
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Db;
 using Pe.Shared.RevitData.Ducts;
 using Pe.Shared.RevitData.Rehearsal;
 using Serilog;
@@ -136,8 +136,8 @@ public static class DuctHealer {
         var outcomes = new List<DuctHealOutcome>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         try {
-            using var transaction = DocumentSandbox.BeginCommit(doc, (preview ? DocumentSandbox.TransactionNamePrefix : "") + $"Pe Heal Ducts ({group.Group})",
-                DocumentTx.RejectErrors, ElementIds(group.Items).Select(id => id.ToElementId()));
+            using var transaction = DocumentTx.Begin(doc, (preview ? DocumentSandbox.SandboxTransactionPrefix : "") + $"Pe Heal Ducts ({group.Group})",
+                DocumentTx.RejectErrors, ElementIds(group.Items).Select(id => id.ToElementId()).ToList());
             foreach (var item in group.Items) {
                 cancellationToken.ThrowIfCancellationRequested();
                 outcomes.Add(seen.Add(item.Key)

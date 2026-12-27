@@ -5,7 +5,7 @@ using Autodesk.Revit.DB.Mechanical;
 using Pe.Revit.DocumentData.Parameters;
 using Pe.Revit.Failures;
 using Pe.Revit.Parameters;
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Db;
 using Pe.Shared.Product;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Ducts;
@@ -309,7 +309,7 @@ public static class DuctApplier {
         _ = group.Start();
         foreach (var (name, run) in stages) {
             try {
-                using var transaction = DocumentSandbox.BeginCommit(doc, $"Pe Duct Losses ({name})", DocumentTx.RejectErrors, writes);
+                using var transaction = DocumentTx.Begin(doc, $"Pe Duct Losses ({name})", DocumentTx.RejectErrors, writes.ToList());
                 run();
                 warnings.AddRange(transaction.CommitOrThrow().Warnings());
             } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex) || ex is ArgumentException) {

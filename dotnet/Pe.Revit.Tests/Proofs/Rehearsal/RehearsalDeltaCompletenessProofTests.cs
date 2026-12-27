@@ -3,7 +3,9 @@ using Autodesk.Revit.DB.Mechanical;
 using Autodesk.Revit.DB.Structure;
 using Newtonsoft.Json.Linq;
 using Pe.Revit.Extensions.FamDocument;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 using Pe.Revit.Operations;
 using System.IO;
 
@@ -14,7 +16,8 @@ public sealed class RehearsalDeltaCompletenessProofTests {
     [Test]
     public void Event_ids_against_independent_enumeration(UIApplication ui) => Probe.Run("3-delta", p => {
         OperationMonitor.Attach(ui.Application);
-        using var tracker = new DocumentTracker(ui);
+        using var tracker = new UiDocumentTracker();
+        tracker.SyncWithUiApplication(ui);
         PlacementFixture? f = null;
         var events = new List<JObject>();
         var observed = new List<DocumentChange>();
@@ -25,9 +28,9 @@ public sealed class RehearsalDeltaCompletenessProofTests {
             ["modified"] = new JArray(e.GetModifiedElementIds().Select(id => id.Value())),
             ["deleted"] = new JArray(e.GetDeletedElementIds().Select(id => id.Value()))
         });
-        void OnObserved(TrackedDocument _, DocumentChange change) => observed.Add(change);
+        void OnObserved(DocumentChange change) => observed.Add(change);
         ui.Application.DocumentChanged += OnChanged;
-        tracker.Observed += OnObserved;
+        tracker.Changed += OnObserved;
         try {
             f = p.Phase("model_open", () => new PlacementFixture(ui));
             var doc = f.Doc;
@@ -61,7 +64,7 @@ public sealed class RehearsalDeltaCompletenessProofTests {
                 var before = p.Phase("fingerprint", () => Rehearse.Fingerprints(p, doc));
                 elements = before.Count;
                 DocumentBasis? basisBefore = null;
-                p.Read("basis.before", () => (basisBefore = PeDocumentIdentity.Observe(doc)).Revision);
+                p.Read("basis.before", () => (basisBefore = doc.CaptureBasis()).Revision);
                 events.Clear();
                 observed.Clear();
                 var mark = OperationMonitor.Mark();
@@ -71,11 +74,11 @@ public sealed class RehearsalDeltaCompletenessProofTests {
                 var changed = before.Keys.Union(after.Keys)
                     .Where(id => !before.TryGetValue(id, out var b) || !after.TryGetValue(id, out var a) || a != b).ToHashSet();
                 var revit = events.SelectMany(e => new[] { "added", "modified", "deleted" }.SelectMany(k => e[k]!.Values<long>())).ToHashSet();
-                var sdk = observed.SelectMany(c => c.Added.Concat(c.Modified).Concat(c.Deleted)).ToHashSet();
+                var sdk = observed.SelectMany(c => c.AddedElementIds.Concat(c.ModifiedElementIds).Concat(c.DeletedElementIds)).ToHashSet();
                 var monitor = window.Changes.Where(c => c.Ids is not null)
                     .SelectMany(c => c.Ids!.Added.Concat(c.Ids.Modified).Select(e => e.Id).Concat(c.Ids.Deleted)).ToHashSet();
-                var basisAfter = p.Read("basis.after", () => PeDocumentIdentity.Observe(doc).Revision);
-                var interval = basisBefore is null ? null : PeDocumentIdentity.ChangesSince(doc, basisBefore);
+                var basisAfter = p.Read("basis.after", () => doc.CaptureBasis().Revision);
+                var interval = basisBefore is null ? null : doc.ChangesSince(basisBefore);
                 rows.Add(new JObject {
                     ["mutation"] = name,
                     ["independent_changed"] = Ids(changed),
@@ -91,11 +94,11 @@ public sealed class RehearsalDeltaCompletenessProofTests {
                     ["revision_before"] = basisBefore?.Revision,
                     ["revision_after"] = basisAfter,
                     ["revision_delta"] = basisBefore is not null && basisAfter.Type == JTokenType.Integer ? basisAfter.Value<long>() - basisBefore.Revision : null,
-                    ["interval_complete"] = interval?.Complete,
-                    ["interval_changes"] = interval?.Changes.Count,
+                    ["interval_complete"] = interval is not null && interval.Verdict != DocumentChangeIntervalVerdict.Opaque,
+                    ["interval_changes"] = interval is null ? 0 : interval.AddedElementIds.Count + interval.ModifiedElementIds.Count + interval.DeletedElementIds.Count,
                     ["opaque"] = interval is null ? null : Opaque(interval),
                     ["sdk_changes"] = new JArray(observed.Select(c => new JObject {
-                        ["kind"] = c.Kind.ToString(), ["complete"] = c.Complete, ["ids"] = c.Added.Count + c.Modified.Count + c.Deleted.Count
+                        ["kind"] = c.SaveKind.ToString(), ["complete"] = !c.IsOpaque, ["ids"] = c.AddedElementIds.Count + c.ModifiedElementIds.Count + c.DeletedElementIds.Count
                     }))
                 });
             }
@@ -108,7 +111,7 @@ public sealed class RehearsalDeltaCompletenessProofTests {
             p.Body["counters"] = new JObject { ["elements"] = elements, ["mutations"] = rows.Count };
         } finally {
             ui.Application.DocumentChanged -= OnChanged;
-            tracker.Observed -= OnObserved;
+            tracker.Changed -= OnObserved;
             Rehearse.Cleanup(("close fixture", () => f?.Dispose()), Rehearse.Delete(f?.DirectoryPath ?? ""));
         }
     });
@@ -121,9 +124,11 @@ public sealed class RehearsalDeltaCompletenessProofTests {
         ["false_positive_ids"] = Ids(named.Except(changed).ToHashSet())
     };
 
-    private static bool Opaque(DocumentInterval interval) => !interval.Complete || interval.Changes.Any(c =>
-        c.Kind is not (DocumentChangeKind.Edit or DocumentChangeKind.Saved) || !c.Complete
-        || (c.Kind == DocumentChangeKind.Edit && c.Added.Count + c.Modified.Count + c.Deleted.Count == 0));
+    private static bool Opaque(DocumentChangeInterval interval) =>
+        interval.Verdict == DocumentChangeIntervalVerdict.Opaque
+        || (interval.Verdict == DocumentChangeIntervalVerdict.HasDelta
+            && interval.SaveKind is null or DocumentSaveKind.None
+            && interval.AddedElementIds.Count + interval.ModifiedElementIds.Count + interval.DeletedElementIds.Count == 0);
 
     private static void Commit(Document doc, string name, Action work) {
         using var tx = new Transaction(doc, "PE rehearsal " + name);

@@ -1,6 +1,6 @@
 using Autodesk.Revit.UI;
+using Nice3point.Revit.Extensions.UI;
 using Pe.App.Commands;
-using Pe.Revit.Loader;
 using Pe.App.Commands.PeTools;
 
 namespace Pe.App;
@@ -130,7 +130,7 @@ public sealed class ButtonRegistry {
     private static IButtonRegistration Register<TCommand>(ButtonRegistration<TCommand> registration)
         where TCommand : IExternalCommand, new() => registration;
 
-    public static void BuildRibbon(PePayloadContext context, string tabName) {
+    public static void BuildRibbon(UIControlledApplication application, string tabName) {
         var panels = new Dictionary<string, RibbonPanel>();
         var pulldowns = new Dictionary<string, PulldownButton>();
         var splitButtons = new Dictionary<string, SplitButton>();
@@ -148,17 +148,17 @@ public sealed class ButtonRegistry {
             .ToList();
 
         foreach (var panelName in panelNames)
-            panels[panelName] = context.Application.CreatePanel(panelName, tabName);
+            panels[panelName] = application.CreatePanel(panelName, tabName);
 
         var stacks = new HashSet<ButtonContainer.Stack>();
         foreach (var registration in Registrations) {
             if (registration.Container is not ButtonContainer.Stack stack) {
-                _ = registration.CreateButton(context.Commands, panels, pulldowns, splitButtons);
+                _ = registration.CreateButton(panels, pulldowns, splitButtons);
                 continue;
             }
             if (!stacks.Add(stack)) continue;
             var group = Registrations.Where(entry => entry.Container == stack).ToArray();
-            var data = group.Select(entry => entry.CreateData(context.Commands)).ToArray();
+            var data = group.Select(entry => entry.CreateData()).ToArray();
             var buttons = data.Length switch {
                 2 => panels[stack.PanelName].AddStackedItems(data[0], data[1]),
                 3 => panels[stack.PanelName].AddStackedItems(data[0], data[1], data[2]),
@@ -182,11 +182,10 @@ public sealed class ButtonRegistry {
     private interface IButtonRegistration {
         ButtonContainer Container { get; }
 
-        PeCommandTarget Bind(IPeCommandBinder binder);
-        PushButtonData CreateData(IPeCommandBinder binder);
+        PushButtonData CreateData();
         void HydrateButtonMetadata(PushButton button);
 
-        PushButton CreateButton(IPeCommandBinder binder,
+        PushButton CreateButton(
             Dictionary<string, RibbonPanel> panels,
             Dictionary<string, PulldownButton> pulldowns,
             Dictionary<string, SplitButton> splitButtons);
@@ -200,20 +199,14 @@ public sealed class ButtonRegistry {
         public string? LongDescription { get; init; }
         public ButtonContainer Container { get; init; } = new ButtonContainer.Panel(string.Empty);
 
-        public PeCommandTarget Bind(IPeCommandBinder binder) =>
-            binder.Bind(typeof(TCommand).FullName!, typeof(TCommand));
-
-        public PushButtonData CreateData(IPeCommandBinder binder) {
-            var target = this.Bind(binder);
-            return new PushButtonData(typeof(TCommand).FullName, this.Text, target.AssemblyPath, target.ClassName);
-        }
+        public PushButtonData CreateData() =>
+            new(typeof(TCommand).FullName, this.Text, typeof(TCommand).Assembly.Location, typeof(TCommand).FullName);
 
         public PushButton CreateButton(
-            IPeCommandBinder binder,
             Dictionary<string, RibbonPanel> panels,
             Dictionary<string, PulldownButton> pulldowns,
             Dictionary<string, SplitButton> splitButtons) {
-            var data = this.CreateData(binder);
+            var data = this.CreateData();
 
             var button = this.Container switch {
                 ButtonContainer.Panel panel => this.CreatePanelButton(panels, panel, data),

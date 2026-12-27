@@ -1,25 +1,36 @@
 using Pe.Revit.Parameters;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Serialization;
 using Newtonsoft.Json.Linq;
 using Pe.Shared.RevitData;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Pe.Revit.Takeoff;
 
 internal static class TakeoffJson
 {
-    private static readonly JsonSerializerSettings Settings = new()
+    internal static readonly JsonSerializerOptions Options = CreateOptions();
+
+    private static JsonSerializerOptions CreateOptions()
     {
-        ContractResolver = new DefaultContractResolver { NamingStrategy = new CamelCaseNamingStrategy() },
-        FloatFormatHandling = FloatFormatHandling.DefaultValue,
-        NullValueHandling = NullValueHandling.Include,
-    };
+        var opts = new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            PropertyNameCaseInsensitive = true,
+            IncludeFields = true,
+            NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
+        };
+        opts.Converters.Add(new RegionProvenanceJsonConverter());
+        return opts;
+    }
 
-    public static string Serialize(object value) =>
-        JsonConvert.SerializeObject(value, Formatting.None, Settings);
+    public static string Serialize<T>(T value) =>
+        JsonSerializer.Serialize(value, Options);
 
-    public static JObject Object(object value) => JObject.FromObject(value, JsonSerializer.Create(Settings));
+    public static T? Deserialize<T>(string json) =>
+        JsonSerializer.Deserialize<T>(json, Options);
 
+    public static JObject Object<T>(T value) =>
+        JObject.Parse(Serialize(value));
 }
 
 public sealed record TakeoffPlanReferenceArgs(
@@ -313,7 +324,7 @@ public static class TakeoffAtlas
             Area(fr, loops),
             row?.Role,
             fr.UniqueId,
-            provenance?.ToString(Formatting.None) ?? "",
+            provenance?.ToString(Newtonsoft.Json.Formatting.None) ?? "",
             loops,
             owner is { CropBoxActive: true } && loops.Count > 0 ? OwnerCrop(owner.CropBox, loops) : null,
             refusal);

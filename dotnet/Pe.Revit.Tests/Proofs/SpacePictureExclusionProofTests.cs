@@ -1,6 +1,8 @@
 using System.IO;
 using Newtonsoft.Json;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
 using Pe.Space;
@@ -58,7 +60,7 @@ public sealed class SpacePictureExclusionProofTests {
         } finally {
             SpaceStaging.RootOverride = null;
             if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true);
-            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            var docKey = doc.DocumentKeyId();
             SpaceAcquisitionStore.Closed(docKey);
             GeometryLedger.Closed(docKey);
             doc.Close(false);
@@ -119,7 +121,7 @@ public sealed class SpacePictureExclusionProofTests {
         } finally {
             SpaceStaging.RootOverride = null;
             if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true);
-            var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+            var docKey = doc.DocumentKeyId();
             SpaceAcquisitionStore.Closed(docKey);
             GeometryLedger.Closed(docKey);
             doc.Close(false);

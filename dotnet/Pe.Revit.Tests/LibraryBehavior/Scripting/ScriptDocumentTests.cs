@@ -1,4 +1,6 @@
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 using Pe.Revit.Global.Services.Host;
 using Pe.Revit.Scripting.Execution;
 using Pe.Shared.HostContracts.Scripting;
@@ -32,8 +34,8 @@ public sealed class ScriptDocumentTests {
     public void Preview_rolls_back_only_the_target_and_reports_the_other_write(UIApplication uiApplication) => Verify(uiApplication, true);
 
     private static void Verify(UIApplication uiApplication, bool preview) {
-        using var tracker = new DocumentTracker(uiApplication);
-        tracker.Observed += (tracked, change) => DocumentCacheMaintenance.Observe(tracked, change, false);
+        using var scope = new Pe.Revit.Tests.Proofs.ScopedTestTracker(uiApplication);
+        scope.Tracker.Changed += change => DocumentCacheMaintenance.Observe(change, false);
         var (target, sibling) = OpenPair(uiApplication);
         static bool Cached(Document doc) => DocShadow.For(doc).GetParameterEvidencePrimitives(doc, true).CacheHit;
         try {
@@ -47,12 +49,12 @@ public sealed class ScriptDocumentTests {
             Assert.That(target.ProjectInformation.Name, Is.EqualTo(preview ? Original : TargetChanged));
             Assert.That(result.Failures, Is.Empty);
             var changes = result.Changes!;
-            Assert.That(changes.After!.Basis.Key, Is.EqualTo(PeDocumentIdentity.KeyOf(target).Value));
+            Assert.That(changes.After!.Basis.Key, Is.EqualTo(target.DocumentKeyId()));
             Assert.That(changes.Kept, Is.EqualTo(!preview));
             Assert.That(changes.Modified.Elements.Select(element => element.Id), Does.Contain(target.ProjectInformation.Id.Value));
             Assert.That(changes.Transactions, Is.EqualTo(new[] { "Rename target" }));
             var other = changes.OtherDocuments!.Single();
-            Assert.That(other.DocumentKey, Is.EqualTo(PeDocumentIdentity.KeyOf(sibling).Value));
+            Assert.That(other.DocumentKey, Is.EqualTo(sibling.DocumentKeyId()));
             Assert.That(other.Transactions, Is.EqualTo(new[] { "Rename sibling" }));
             Assert.That(other.Kept, Is.True);
             Assert.That(Cached(target), Is.EqualTo(preview), "Only the previewed target was restored.");
@@ -81,7 +83,7 @@ public sealed class ScriptDocumentTests {
                 Assert.That(result.Output, Does.Contain("opened commit Committed"));
                 Assert.That(opened.ProjectInformation.Name, Is.EqualTo("__pe_opened_by_run__"), "the run's own document keeps its commit");
                 Assert.That(result.Failures, Is.Empty);
-                Assert.That(result.Changes!.OtherDocuments!.Single().DocumentKey, Is.EqualTo(PeDocumentIdentity.KeyOf(opened).Value));
+                Assert.That(result.Changes!.OtherDocuments!.Single().DocumentKey, Is.EqualTo(opened.DocumentKeyId()));
                 Assert.That(result.Changes.Summary, Does.Not.Contain("rolled back"));
                 Assert.That(sibling.ProjectInformation.Name, Is.EqualTo(Original));
             });

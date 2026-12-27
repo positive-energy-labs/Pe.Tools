@@ -1,5 +1,5 @@
 using Pe.Revit.Failures;
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Db;
 using Autodesk.Revit.ApplicationServices;
 using Pe.Shared.RevitData.Families;
 
@@ -52,7 +52,7 @@ public static class FamilyTemplate {
         var builtIn = ResolveCategory(header.Category);
         var category = Category.GetCategory(document, builtIn)
                        ?? throw new InvalidOperationException($"Category '{header.Category}' is not available in template '{header.Template}'.");
-        using var transaction = DocumentSandbox.BeginCommit(document, "Configure family model", DocumentTx.RejectErrors);
+        using var transaction = DocumentTx.Begin(document, "Configure family model", DocumentTx.RejectErrors);
         document.OwnerFamily.FamilyCategory = category;
         document.OwnerFamily.Name = header.Name.Trim();
         _ = transaction.CommitOrThrow();

@@ -1,5 +1,5 @@
 using System.Threading;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Space.Ifc;
 namespace Pe.Revit.Space;
 
@@ -20,7 +20,7 @@ internal sealed class Partition {
         this.LinkInstanceId = linkInstanceId;
         this.LinkInstanceUniqueId = linkInstanceUniqueId;
         this.Transform = transform;
-        this.DocumentKey = PeDocumentIdentity.KeyOf(doc).Value;
+        this.DocumentKey = doc.DocumentKeyId();
         this.Placement = new Placement(this.DocumentKey, linkInstanceUniqueId);
         this.Bvh = Bvh.Build([]);
         this._hostRevisionOverride = kind == SourceKind.Host ? hostRevision : null;

@@ -4,7 +4,9 @@ using Autodesk.Revit.DB.Structure;
 using Newtonsoft.Json.Linq;
 using Pe.App.Host;
 using Pe.Revit.Extensions.FamDocument;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 using Pe.Revit.Placement;
 using Pe.Shared.RevitData.Placement;
 using System.IO;
@@ -25,7 +27,7 @@ public sealed class PlacementBuildProofTests {
             levelKey,
             PlacementBuildMode.Manual,
             IntentJson: f.Intent(terminals: [terminalId]),
-            ExpectedDocumentKey: PeDocumentIdentity.KeyOf(f.Doc).Value,
+            ExpectedDocumentKey: f.Doc.DocumentKeyId(),
             ExpectedTerminalIds: [terminalId]));
         Assert.That(solved.State, Is.EqualTo(PlacementBuildState.Drafted));
         lookalike("Solve");
@@ -38,7 +40,7 @@ public sealed class PlacementBuildProofTests {
             PlacementBuildAction.Convert,
             levelKey,
             PlacementBuildMode.Manual,
-            ExpectedDocumentKey: PeDocumentIdentity.KeyOf(f.Doc).Value,
+            ExpectedDocumentKey: f.Doc.DocumentKeyId(),
             ExpectedTerminalIds: [terminalId],
             ExpectedGeneration: solved.Generation));
 
@@ -161,7 +163,7 @@ public sealed class PlacementBuildProofTests {
 
         using (var f = new PlacementFixture(ui, root)) {
             f.Doc.SaveAs(savedPath);
-            var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
+            var docKey = f.Doc.DocumentKeyId();
             var levelKey = f.Level.Id.Value().ToString();
             terminalId = f.Terminal();
 
@@ -258,7 +260,7 @@ public sealed class PlacementBuildProofTests {
 
     private static void KeepRefusesAfterTamper(UIApplication ui, PlacementFailureKind expected, Action<PlacementFixture, long> tamper) {
         using var f = new PlacementFixture(ui);
-        var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
+        var docKey = f.Doc.DocumentKeyId();
         var levelKey = f.Level.Id.Value().ToString();
         var terminalId = f.Terminal();
         var solved = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
@@ -337,7 +339,7 @@ public sealed class PlacementBuildProofTests {
     [Test]
     public void Keep_citing_a_rehearsed_draft_keeps_only_an_increment_converted_from_that_draft(UIApplication ui) {
         using var f = new PlacementFixture(ui);
-        var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
+        var docKey = f.Doc.DocumentKeyId();
         var levelKey = f.Level.Id.Value().ToString();
         var solved = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
             PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual, IntentJson: f.Intent(), ExpectedDocumentKey: docKey));
@@ -386,7 +388,7 @@ public sealed class PlacementBuildProofTests {
     [Test]
     public void A_solve_with_an_intent_still_binds_its_pinned_generation(UIApplication ui) {
         using var f = new PlacementFixture(ui);
-        var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
+        var docKey = f.Doc.DocumentKeyId();
         var levelKey = f.Level.Id.Value().ToString();
         var solved = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
             PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual, IntentJson: f.Intent(), ExpectedDocumentKey: docKey));
@@ -402,7 +404,7 @@ public sealed class PlacementBuildProofTests {
     }
 
     private static (string DocKey, string LevelKey, PlacementBuildOutcome Converted) ConvertTrunk(PlacementFixture f) {
-        var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
+        var docKey = f.Doc.DocumentKeyId();
         var levelKey = f.Level.Id.Value().ToString();
         var solved = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
             PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual, IntentJson: f.Intent(), ExpectedDocumentKey: docKey));
@@ -445,7 +447,7 @@ public sealed class PlacementBuildProofTests {
         var lookalike = PlantLookalike(f, out _);
         var terminalId = f.Terminal();
         var levelKey = f.Level.Id.Value().ToString();
-        var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
+        var docKey = f.Doc.DocumentKeyId();
 
         var solved = PlacementBuildOps.Execute(f.Doc, new PlacementBuildRequest(
             PlacementBuildAction.Solve, levelKey, PlacementBuildMode.Manual,
@@ -561,7 +563,7 @@ public sealed class PlacementBuildProofTests {
         var lookalike = PlantLookalike(f, out _);
         var terminalId = f.Terminal();
         var levelKey = f.Level.Id.Value().ToString();
-        var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
+        var docKey = f.Doc.DocumentKeyId();
 
         Pipe? blocker = null;
         f.Edit(() => blocker = f.CrossPipe(0, f.Z));

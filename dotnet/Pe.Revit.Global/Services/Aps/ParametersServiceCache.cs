@@ -1,6 +1,4 @@
 using Autodesk.Revit.DB;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using Pe.Revit.Extensions.Id;
 using Pe.Shared.RevitData;
 using Pe.Shared.Product;
@@ -10,6 +8,8 @@ using Serilog;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Pe.Revit.Global.Services.Aps;
 
@@ -53,7 +53,7 @@ public static class ParametersServiceCache {
             .GetParameters(null!, false)
             .ConfigureAwait(false);
         var rows = current.Results?.Where(parameter => !parameter.IsArchived).ToList() ?? [];
-        var canonical = JsonConvert.SerializeObject(rows.OrderBy(parameter => parameter.Id, StringComparer.Ordinal));
+        var canonical = JsonSerializer.Serialize(rows.OrderBy(parameter => parameter.Id, StringComparer.Ordinal).ToList(), Parameters.JsonOptions);
         using var sha = SHA256.Create();
         var digest = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(canonical)))
             .Replace("-", string.Empty)
@@ -78,7 +78,10 @@ public static class ParametersServiceCache {
         return new Parameters(httpClient, tokenProvider);
     }
 
-    private static string AcquireParameterServiceAccessToken() => Pe.Revit.Loader.RevitAutodeskAuth.GetAccessToken();
+    internal static string AcquireParameterServiceAccessToken() =>
+        Pe.Revit.Public.Ui.RevitSsoAuth.TryGetAccessToken(out var token, out var error) && !string.IsNullOrWhiteSpace(token)
+            ? token!
+            : throw new InvalidOperationException(error ?? "Autodesk SSO access token is unavailable.");
 
     private static IReadOnlyList<string> WriteAdditionalFormats(
         ParametersApi.Parameters parameters,
@@ -107,18 +110,18 @@ public static class ParametersServiceCache {
     private static void WriteCsv(List<EnrichedParameterData> data, string filePath) {
         if (data.Count == 0) return;
 
-        var json = JsonConvert.SerializeObject(data);
-        var jsonArray = JArray.Parse(json);
+        var json = JsonSerializer.Serialize(data, Parameters.JsonOptions);
+        var jsonArray = JsonNode.Parse(json)?.AsArray() ?? [];
 
         var properties = jsonArray
-            .SelectMany(obj => ((JObject)obj).Properties())
-            .Select(p => p.Name)
+            .OfType<JsonObject>()
+            .SelectMany(obj => obj.Select(pair => pair.Key))
             .Distinct()
             .ToList();
 
         var lines = new List<string> { string.Join(",", properties.Select(EscapeCsvField)) };
 
-        foreach (var item in jsonArray) {
+        foreach (var item in jsonArray.OfType<JsonObject>()) {
             var values = properties.Select(prop => ConvertJsonValueToCsvField(item[prop]));
             lines.Add(string.Join(",", values));
         }
@@ -168,11 +171,11 @@ public static class ParametersServiceCache {
         File.WriteAllText(filePath, sb.ToString());
     }
 
-    private static string ConvertJsonValueToCsvField(JToken? token) {
-        if (token == null || token.Type == JTokenType.Null) return string.Empty;
+    private static string ConvertJsonValueToCsvField(JsonNode? token) {
+        if (token == null) return string.Empty;
 
-        if (token.Type == JTokenType.Array) {
-            var items = token.Select(t => t.ToString()).OrderBy(s => s);
+        if (token is JsonArray array) {
+            var items = array.Select(t => t?.ToString() ?? string.Empty).OrderBy(s => s);
             return EscapeCsvField(string.Join("; ", items));
         }
 
@@ -254,7 +257,7 @@ internal sealed record ExplicitParametersServiceSettings(string AccountId, strin
 
 public static class ApsAuthActions {
     public static string RevitSignInStatusDetail() {
-        _ = Pe.Revit.Loader.RevitAutodeskAuth.GetAccessToken();
+        _ = ParametersServiceCache.AcquireParameterServiceAccessToken();
         return "Autodesk sign-in is available in Revit.";
     }
 }
@@ -309,7 +312,10 @@ public sealed class EnrichedParameterData {
         string metadataId) =>
         metadata.FirstOrDefault(m => m.Id == metadataId)?.Value switch {
             ParametersApi.Parameters.ParametersResult.ParameterDownloadOpts.MetadataBinding binding => binding.Id,
-            JObject valueObject => valueObject.Value<string>("id") ?? valueObject.Value<string>("Id"),
+            JsonElement { ValueKind: JsonValueKind.Object } el =>
+                el.TryGetProperty("id", out var idProp) ? idProp.GetString()
+                : el.TryGetProperty("Id", out var upperId) ? upperId.GetString()
+                : null,
             _ => null
         };
 
@@ -319,9 +325,13 @@ public sealed class EnrichedParameterData {
         metadata.FirstOrDefault(m => m.Id == metadataId)?.Value switch {
             List<ParametersApi.Parameters.ParametersResult.ParameterDownloadOpts.MetadataBinding> bindings =>
                 bindings.Select(binding => binding.Id).Where(id => !string.IsNullOrWhiteSpace(id)).ToList()!,
-            JArray valueArray => valueArray
-                .OfType<JObject>()
-                .Select(valueObject => valueObject.Value<string>("id") ?? valueObject.Value<string>("Id"))
+            JsonElement { ValueKind: JsonValueKind.Array } el => el
+                .EnumerateArray()
+                .Where(item => item.ValueKind == JsonValueKind.Object)
+                .Select(item =>
+                    item.TryGetProperty("id", out var idProp) ? idProp.GetString()
+                    : item.TryGetProperty("Id", out var upperId) ? upperId.GetString()
+                    : null)
                 .Where(id => !string.IsNullOrWhiteSpace(id))
                 .Cast<string>()
                 .ToList(),

@@ -1,24 +1,28 @@
 using Newtonsoft.Json;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Global.Services.Host;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData;
+using Pe.Shared.RevitData.Serialization;
 
 namespace Pe.Revit.Tests;
 
 public sealed class DocumentChangesProofTests {
     [Test]
     public void OnlyAnUnchangedDocumentWithCompleteHistoryCanReuseItsBasis(UIApplication uiApplication) {
-        using var tracker = new DocumentTracker(uiApplication);
+        using var scope = new Pe.Revit.Tests.Proofs.ScopedTestTracker(uiApplication);
         var op = OpRegistry.Read([typeof(DocumentChangeOps).Assembly])["revit.context.document-changes"];
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
-            var before = PeDocumentIdentity.Observe(doc);
+            scope.Tracker.SyncWithUiApplication(uiApplication);
+            var before = doc.CaptureBasis();
             Assert.That(Unchanged(before), Is.True);
 
-            var other = before with { Fence = before.Fence with { KeyEpoch = before.Fence.KeyEpoch + 1 } };
-            Assert.That(PeDocumentIdentity.ChangesSince(doc, other).Complete, Is.False);
+            var other = before with { Fence = before.Fence with { OpenSequence = before.Fence.OpenSequence + 1 } };
+            Assert.That(doc.ChangesSince(other).Verdict, Is.EqualTo(DocumentChangeIntervalVerdict.Opaque));
             Assert.That(Unchanged(other), Is.False);
 
             using (var transaction = new Transaction(doc, "Edit outside ductwork")) {
@@ -26,13 +30,13 @@ public sealed class DocumentChangesProofTests {
                 _ = Level.Create(doc, 42);
                 Assert.That(transaction.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
-            var after = PeDocumentIdentity.Observe(doc);
+            var after = doc.CaptureBasis();
             Assert.That(after.Revision, Is.GreaterThan(before.Revision));
             Assert.That(Unchanged(before), Is.False);
             Assert.That(Unchanged(after), Is.True);
             Assert.That(Check(before, DocumentChangeDomain.Ducts).Verdict, Is.EqualTo(DocumentChangeVerdict.Affected));
 
-            var beforeBox = PeDocumentIdentity.Observe(doc);
+            var beforeBox = doc.CaptureBasis();
             using (var transaction = new Transaction(doc, "Unrelated DirectShape edit")) {
                 transaction.Start();
                 _ = DirectShape.CreateElement(doc, new ElementId(BuiltInCategory.OST_GenericModel));
@@ -44,8 +48,8 @@ public sealed class DocumentChangesProofTests {
             Assert.That(Check(other, DocumentChangeDomain.Ducts).Verdict, Is.EqualTo(DocumentChangeVerdict.Unknown));
 
             DocumentChangesData Check(DocumentBasis since, DocumentChangeDomain? domain = null) {
-                var body = JsonConvert.SerializeObject(new DocumentChangesRequest(since.ToWire(), domain), SdkOperations.Json);
-                var ran = OpRunner.RunAsync(op, body, SdkOperations.Wrap(op.Definition.Needs, doc),
+                var body = JsonConvert.SerializeObject(new DocumentChangesRequest(since.ToWire(), domain), RevitDataJson.Wire);
+                var ran = OpRunner.RunAsync(op, body, ProductOpDispatcher.Wrap(op.Definition.Needs, doc),
                     CancellationToken.None).GetAwaiter().GetResult();
                 Assert.That(ran.Response, Is.InstanceOf<DocumentChangesData>(), ran.Error?.ToString());
                 return (DocumentChangesData)ran.Response!;

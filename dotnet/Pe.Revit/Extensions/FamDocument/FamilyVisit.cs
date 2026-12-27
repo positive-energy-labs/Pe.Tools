@@ -1,5 +1,5 @@
 using Pe.Revit.Failures;
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Db;
 
 namespace Pe.Revit.Extensions.FamDocument;
 
@@ -41,9 +41,9 @@ public sealed class FamilyVisitScope {
         try {
             if (doc.IsModifiable) this.EditInside(name, edit, diagnostics);
             else {
-                using var transaction = DocumentSandbox.BeginCommit(doc, name, this._options.Failures.Decide);
+                using var transaction = DocumentTx.Begin(doc, name, this._options.Failures.Decide);
                 edit(this.Document);
-                var result = transaction.TryComplete();
+                var result = transaction.TryCommit();
                 diagnostics.AddRange(this._options.Failures.Diagnostics(result));
                 RequireCommitted(result.Status, name, diagnostics);
             }
@@ -67,6 +67,14 @@ public sealed class FamilyVisitScope {
         });
         if (diagnostics.Any(d => d.IsError))
             throw new InvalidOperationException($"'{name}' reported commit errors: {string.Join("; ", diagnostics.Where(d => d.IsError).Select(d => d.Message))}");
+    }
+
+    internal static void RequireCommitted(DocumentTxStatus status, string name, List<(bool IsError, string Message)>? diagnostics = null) {
+        if (status == DocumentTxStatus.Committed) return;
+        var posted = diagnostics?.Where(d => d.IsError).Select(d => d.Message).Distinct().ToList() ?? [];
+        throw new InvalidOperationException(posted.Count == 0
+            ? $"'{name}' did not commit: {status}."
+            : $"'{name}' did not commit: {status}. Revit posted: {string.Join("; ", posted)}.");
     }
 
     internal static void RequireCommitted(TransactionStatus status, string name, List<(bool IsError, string Message)>? diagnostics = null) {
@@ -125,7 +133,8 @@ public static class FamilyVisit {
             try {
                 loaded = RevitFailureScope.Execute(project,
                     accessor => options.Failures.Apply(accessor, loadDiagnostics, options.SuppressWarnings),
-                    () => famDoc.LoadFamily(project, options.LoadOptions), famDoc.Document);
+                    () => famDoc.LoadFamily(project, options.LoadOptions),
+                    doc => DocumentTracker.AreSameDocument(doc, project) || DocumentTracker.AreSameDocument(doc, famDoc.Document));
             } catch (Exception) when (loadDiagnostics.Any(diagnostic => diagnostic.IsError)) {
                 return new FamilyVisitResult(FamilyVisitRefusal.None,
                     FamilyDocumentProcessFamily.LoadFailureText(loadDiagnostics.Where(diagnostic => diagnostic.IsError).Select(diagnostic => diagnostic.Message)),

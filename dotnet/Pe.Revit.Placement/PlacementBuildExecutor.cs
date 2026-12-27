@@ -1,4 +1,4 @@
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Shared.RevitData.Placement;
 
 namespace Pe.Revit.Placement;
@@ -15,7 +15,7 @@ internal sealed record PlacementResidueSnapshot(
 internal static class PlacementBuildExecutor {
     internal static PlacementBuildOutcome? Preflight(Document doc, PlacementBuildRequest request, out PlacementBuildPlan? plan) {
         plan = null;
-        var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+        var docKey = doc.DocumentKeyId();
         var level = TK.TryResolveLevel(doc, request.Level);
         PlacementBuildPlan decoded;
         try { decoded = PlacementBuildPlan.Of(request); }
@@ -155,7 +155,7 @@ internal static class PlacementBuildExecutor {
         PlacementBuildPlan plan
     ) {
         var request = plan.Request;
-        var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+        var docKey = doc.DocumentKeyId();
         if (Guard(doc, docKey, plan, level, out var recheck, out var activeDraft) is { } refusal) return refusal;
 
         var snapshot = CaptureResidueSnapshot(doc, plan);

@@ -3,9 +3,8 @@ using System.Runtime.ExceptionServices;
 using Autodesk.Revit.DB;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Failures;
-using Pe.Revit.Loader.Documents;
 using Pe.Revit.Operations;
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Db;
 using Pe.Shared.RevitData.Ducts;
 using Pe.Shared.RevitData.Rehearsal;
 using Pe.Shared.RevitData.Space;
@@ -27,7 +26,7 @@ internal sealed class RehearsalStepContext(Document document, RehearsalRunSpec s
 
     public T CommitStep<T>(string name, Func<T> work) {
         this.CancellationToken.ThrowIfCancellationRequested();
-        using var transaction = DocumentSandbox.BeginCommit(document, DocumentSandbox.TransactionNamePrefix + name, DocumentTx.RejectErrors);
+        using var transaction = DocumentTx.Begin(document, DocumentSandbox.SandboxTransactionPrefix + name, DocumentTx.RejectErrors);
         var result = work();
         _ = transaction.CommitOrThrow();
         this.CancellationToken.ThrowIfCancellationRequested();
@@ -47,9 +46,9 @@ internal static class RehearsalRunner {
         Document document, RehearsalRunSpec spec, Func<RehearsalStepContext, T> executeSteps,
         Func<RehearsalStepContext, T, IReadOnlyList<DuctSystem>>? readSystems = null
     ) {
-        var before = PeDocumentIdentity.Observe(document);
+        var before = document.CaptureBasis();
         var run = spec.RunId ?? Guid.NewGuid().ToString("D");
-        var key = PeDocumentIdentity.KeyOf(document).Value;
+        var key = document.DocumentKeyId();
         var fence = before.ToWire().Fence;
         var refusal = RehearsalPolicy.Refusal(document.IsWorkshared, document.IsReadOnly, document.IsModifiable, spec.OptionCount);
         if (refusal != null || spec.CancellationToken.IsCancellationRequested)
@@ -109,9 +108,9 @@ internal static class RehearsalRunner {
                 if (document.GetElement(id.ToElementId()) is null)
                     residue.Add(new(id, null, "still-missing", "A deleted element was not restored."));
             checks.Add("deleted-present");
-            var after = PeDocumentIdentity.Observe(document);
+            var after = document.CaptureBasis();
             revision = after.Revision;
-            opaque = DocumentIntervalPolicy.CheckInterval(PeDocumentIdentity.ChangesSince(document, before), before, after).IsOpaque;
+            opaque = DocumentIntervalPolicy.CheckInterval(document.ChangesSince(before), before, after).IsOpaque;
         } catch (Exception ex) {
             residue.Add(new(0, null, "restoration-uncertain", ex.Message));
         }

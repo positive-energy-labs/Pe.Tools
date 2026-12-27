@@ -39,7 +39,8 @@ public sealed class AssemblyLoadDiagnosticsTests {
             });
 
         var anchorAssemblies = new[] {
-            typeof(AssemblyLoadDiagnosticsTests).Assembly, typeof(AppCore).Assembly,
+            typeof(AssemblyLoadDiagnosticsTests).Assembly, typeof(PeToolsProduct).Assembly,
+            typeof(Pe.App.Generation.PeAppGeneration).Assembly,
             typeof(Pe.Revit.FamilyFoundry.OperationProcessor).Assembly
         };
 

@@ -1,4 +1,5 @@
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
 using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Extensions.ProjDocument;
@@ -10,37 +11,50 @@ public readonly record struct IntervalOpacity(bool IsOpaque, string? Reason) {
 
 public static class DocumentIntervalPolicy {
     public static bool IsOpaqueEdit(this DocumentChange change) =>
-        !change.Complete
-        || (change.Kind == DocumentChangeKind.Edit
-            && change.Added.Count == 0
-            && change.Modified.Count == 0
-            && change.Deleted.Count == 0);
+        change.IsOpaque
+        || (change.SaveKind is null or DocumentSaveKind.None
+            && !change.Synchronized
+            && change.AddedElementIds.Count == 0
+            && change.ModifiedElementIds.Count == 0
+            && change.DeletedElementIds.Count == 0);
 
-    public static DocumentIntervalKind ToPortable(this DocumentChangeKind kind) => kind switch {
-        DocumentChangeKind.Edit => DocumentIntervalKind.Edit,
-        DocumentChangeKind.Saved => DocumentIntervalKind.Saved,
-        DocumentChangeKind.SavedAs => DocumentIntervalKind.SavedAs,
-        DocumentChangeKind.Synchronized => DocumentIntervalKind.Synchronized,
-        DocumentChangeKind.Closed => DocumentIntervalKind.Closed,
-        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown DocumentChangeKind.")
-    };
+    public static DocumentIntervalKind ToPortableKind(this DocumentChangeInterval interval) {
+        if (interval.Synchronized || interval.SaveKind == DocumentSaveKind.SyncToCentral)
+            return DocumentIntervalKind.Synchronized;
+        if (interval.SaveKind == DocumentSaveKind.SaveAs)
+            return DocumentIntervalKind.SavedAs;
+        var hasElements = interval.AddedElementIds.Count > 0
+            || interval.ModifiedElementIds.Count > 0
+            || interval.DeletedElementIds.Count > 0;
+        if (!hasElements && interval.SaveKind == DocumentSaveKind.Save)
+            return DocumentIntervalKind.Saved;
+        return DocumentIntervalKind.Edit;
+    }
 
-    public static DocumentIntervalSnapshot ToPortable(this DocumentInterval interval) =>
-        new(
-            interval.Complete,
-            interval.Changes
-                .Select(c => new DocumentIntervalStep(
-                    c.Before.ToWire(),
-                    c.After.ToWire(),
-                    c.Kind.ToPortable(),
-                    c.Added,
-                    c.Modified,
-                    c.Deleted,
-                    c.Complete) { DeletedUniqueIds = c.DeletedUniqueIds })
-                .ToArray()
-        );
+    public static DocumentIntervalSnapshot ToPortable(this DocumentChangeInterval interval) {
+        if (interval.Verdict == DocumentChangeIntervalVerdict.Opaque)
+            return new DocumentIntervalSnapshot(false, []);
+        if (interval.Verdict == DocumentChangeIntervalVerdict.Unchanged)
+            return new DocumentIntervalSnapshot(true, []);
+        if (interval.BeforeBasis is null || interval.CurrentBasis is null)
+            return new DocumentIntervalSnapshot(false, []);
 
-    public static IntervalOpacity CheckInterval(DocumentInterval interval, DocumentBasis since, DocumentBasis after) {
+        var step = new DocumentIntervalStep(
+            interval.BeforeBasis.ToWire(),
+            interval.CurrentBasis.ToWire(),
+            interval.ToPortableKind(),
+            interval.AddedElementIds,
+            interval.ModifiedElementIds,
+            interval.DeletedElementIds,
+            true) {
+            DeletedUniqueIds = interval.DeletedUniqueIds ?? []
+        };
+        return new DocumentIntervalSnapshot(true, [step]);
+    }
+
+    public static IntervalOpacity CheckInterval(DocumentChangeInterval interval, DocumentBasis since, DocumentBasis after) {
+        if (interval.Verdict == DocumentChangeIntervalVerdict.Opaque)
+            return IntervalOpacity.Opaque(interval.OpaqueReason ?? "The edit history since the prior reading is incomplete.");
         var result = DocumentIntervalEvaluator.CheckOpacity(interval.ToPortable(), since.ToWire(), after.ToWire());
         return result.IsOpaque ? IntervalOpacity.Opaque(result.Reason!) : IntervalOpacity.Clear;
     }

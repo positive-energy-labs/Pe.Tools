@@ -1,9 +1,9 @@
 using Autodesk.Revit.DB;
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Failures;
-using Pe.Revit.Loader.Documents;
 using Pe.Revit.Operations;
 using Pe.Revit.Placement;
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Db;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData.Placement;
 
@@ -35,7 +35,7 @@ internal static class PlacementBuildOps {
         if (string.IsNullOrWhiteSpace(request.Level))
             throw BridgeOperationExceptions.BadRequest("placement.build requires level.");
 
-        var docKey = PeDocumentIdentity.KeyOf(doc).Value;
+        var docKey = doc.DocumentKeyId();
         if (DuctPlacer.PreflightBuild(doc, request, out var plan) is { } preflightRefusal)
             return preflightRefusal;
 
@@ -45,9 +45,9 @@ internal static class PlacementBuildOps {
         PlacementTargetRecheck NotPerformed(string reason) => new(
             Passed: false, DocumentKey: docKey, DocumentMatched: true, LevelResolved: false, SystemResolved: false,
             CheckedTerminals: [], Reason: "Live target recheck not performed: " + reason);
-        DocumentTx started;
+        DocumentTxScope started;
         try {
-            started = DocumentSandbox.BeginCommit(doc, $"Pe Placement {request.Action}", DocumentTx.RejectErrors);
+            started = DocumentTx.Begin(doc, $"Pe Placement {request.Action}", DocumentTx.RejectErrors);
         } catch (Exception ex) when (ex is InvalidOperationException or Autodesk.Revit.Exceptions.ApplicationException) {
             var (draftRetained, residueCount, liveGeneration) = measureAfterRollback();
             var reason = $"Revit could not start the placement build transaction: {ex.Message}";

@@ -111,11 +111,12 @@ public sealed class Scorecard
     public required List<RhvacEvalIssue> Violations { get; init; }
     public required List<RhvacEvalIssue> Warnings { get; init; }
 
-    private static readonly JsonSerializerSettings WriteSettings = new() {
-        ContractResolver = new CamelCasePropertyNamesContractResolver(),
+    private static readonly System.Text.Json.JsonSerializerOptions WriteOptions = new() {
+        PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
+        WriteIndented = true,
     };
 
-    public string ToJson() => JsonConvert.SerializeObject(this, Formatting.Indented, WriteSettings);
+    public string ToJson() => System.Text.Json.JsonSerializer.Serialize(this, WriteOptions);
 
     public string ToText()
     {
@@ -490,10 +491,14 @@ public static class RhvacEval
         return null;
     }
 
+    private static readonly System.Text.Json.JsonSerializerOptions ReadOptions = new() {
+        PropertyNameCaseInsensitive = true,
+    };
+
     private static T Deserialize<T>(string path)
     {
         var json = File.ReadAllText(path);
-        return JsonConvert.DeserializeObject<T>(json)
+        return System.Text.Json.JsonSerializer.Deserialize<T>(json, ReadOptions)
             ?? throw new InvalidDataException($"{path}: deserialized to null.");
     }
 

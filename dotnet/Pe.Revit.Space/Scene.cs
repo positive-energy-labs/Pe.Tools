@@ -1,6 +1,6 @@
 using System.IO;
 using System.Numerics;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
 
 namespace Pe.Revit.Space;
 
@@ -621,7 +621,7 @@ public static class Scene {
                         : null;
                     return new SceneSource(src.Placement, src.DocumentKey ?? "", p?.LinkInstanceId ?? unread?.LinkInstanceId,
                         src.ToHost, src.Availability, p?.Doc.Title ?? unread?.Name ?? "", srcRead,
-                        p is null ? null : PeDocumentIdentity.SourceOf(p.Doc).Value);
+                        p is null ? null : p.Doc.DocumentSourceKey());
                 }).ToList();
                 return (null!, null, new SceneMetadata(SceneProjector.Format, evidence, crop ?? writtenBounds, writtenTris,
                     sceneElements!, plan.RequestedIds, omitted, sceneSources,

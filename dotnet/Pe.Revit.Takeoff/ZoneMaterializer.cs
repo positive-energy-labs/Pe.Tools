@@ -1,4 +1,7 @@
-using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 namespace Pe.Revit.Takeoff;
 
@@ -8,32 +11,25 @@ public sealed record RegionProvenance(
     string SourceRoomId,
     double SourceSqft)
 {
-    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
     public Pe.Revit.Partition.Room? Partition { get; init; }
-    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
     internal string? OriginalTrace { get; init; }
     public RegionMeasurement? Measurement { get; init; }
 
-    [JsonProperty("r10")]
     public TakeoffRhvacLink? Rhvac { get; init; }
 
     public string? GeometryHash { get; init; }
     public string? WallHash { get; init; }
 
-    [JsonProperty("flags")]
     public List<string> Flags { get; init; } = [];
 
-    [JsonProperty("mergedFrom", NullValueHandling = NullValueHandling.Ignore)]
     public List<string>? MergedFrom { get; init; }
 
-    [JsonExtensionData]
-    public IDictionary<string, Newtonsoft.Json.Linq.JToken> Unknown { get; init; } = new Dictionary<string, Newtonsoft.Json.Linq.JToken>();
+    public IDictionary<string, JToken> Unknown { get; init; } = new Dictionary<string, JToken>();
 
     public string ToJson() => TakeoffJson.Serialize(this);
 
     public static RegionProvenance Default => new(null, Rooms.RunDrawn, "", 0);
 
-    [JsonIgnore]
     internal bool OriginalUnavailable => this.OriginalTrace != null && this.Partition == null;
 
     public static RegionProvenance FromJson(string json)
@@ -41,7 +37,7 @@ public sealed record RegionProvenance(
         RegionProvenance provenance;
         try
         {
-            provenance = JsonConvert.DeserializeObject<RegionProvenance>(json)
+            provenance = TakeoffJson.Deserialize<RegionProvenance>(json)
                          ?? throw new InvalidOperationException("provenance blob is empty");
         }
         catch (JsonException ex)
@@ -52,6 +48,127 @@ public sealed record RegionProvenance(
                                                   || string.Equals(key, "v", StringComparison.OrdinalIgnoreCase))
             ? throw new InvalidOperationException("provenance data holds a version; the version belongs to the envelope")
             : provenance;
+    }
+}
+
+internal sealed class RegionProvenanceJsonConverter : JsonConverter<RegionProvenance>
+{
+    public override RegionProvenance? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        using var doc = JsonDocument.ParseValue(ref reader);
+        if (doc.RootElement.ValueKind == JsonValueKind.Null) return null;
+        if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            throw new JsonException("RegionProvenance must be a JSON object.");
+
+        string? zone = null;
+        string runId = "";
+        string sourceRoomId = "";
+        double sourceSqft = 0;
+        Pe.Revit.Partition.Room? partition = null;
+        string? originalTrace = null;
+        RegionMeasurement? measurement = null;
+        TakeoffRhvacLink? rhvac = null;
+        string? geometryHash = null;
+        string? wallHash = null;
+        List<string> flags = [];
+        List<string>? mergedFrom = null;
+        var unknown = new Dictionary<string, JToken>(StringComparer.Ordinal);
+
+        foreach (var prop in doc.RootElement.EnumerateObject())
+        {
+            switch (prop.Name.ToLowerInvariant())
+            {
+                case "zone":
+                    zone = prop.Value.ValueKind == JsonValueKind.Null ? null : prop.Value.GetString();
+                    break;
+                case "runid":
+                    runId = prop.Value.GetString() ?? "";
+                    break;
+                case "sourceroomid":
+                    sourceRoomId = prop.Value.GetString() ?? "";
+                    break;
+                case "sourcesqft":
+                    sourceSqft = prop.Value.GetDouble();
+                    break;
+                case "partition":
+                    partition = prop.Value.ValueKind == JsonValueKind.Null ? null : prop.Value.Deserialize<Pe.Revit.Partition.Room>(options);
+                    break;
+                case "originaltrace":
+                    originalTrace = prop.Value.ValueKind == JsonValueKind.Null ? null : prop.Value.GetString();
+                    break;
+                case "measurement":
+                    measurement = prop.Value.ValueKind == JsonValueKind.Null ? null : prop.Value.Deserialize<RegionMeasurement>(options);
+                    break;
+                case "r10":
+                case "rhvac":
+                    rhvac = prop.Value.ValueKind == JsonValueKind.Null ? null : prop.Value.Deserialize<TakeoffRhvacLink>(options);
+                    break;
+                case "geometryhash":
+                    geometryHash = prop.Value.ValueKind == JsonValueKind.Null ? null : prop.Value.GetString();
+                    break;
+                case "wallhash":
+                    wallHash = prop.Value.ValueKind == JsonValueKind.Null ? null : prop.Value.GetString();
+                    break;
+                case "flags":
+                    flags = prop.Value.ValueKind == JsonValueKind.Null ? [] : prop.Value.Deserialize<List<string>>(options) ?? [];
+                    break;
+                case "mergedfrom":
+                    mergedFrom = prop.Value.ValueKind == JsonValueKind.Null ? null : prop.Value.Deserialize<List<string>>(options);
+                    break;
+                default:
+                    unknown[prop.Name] = JToken.Parse(prop.Value.GetRawText());
+                    break;
+            }
+        }
+
+        return new RegionProvenance(zone, runId, sourceRoomId, sourceSqft)
+        {
+            Partition = partition,
+            OriginalTrace = originalTrace,
+            Measurement = measurement,
+            Rhvac = rhvac,
+            GeometryHash = geometryHash,
+            WallHash = wallHash,
+            Flags = flags,
+            MergedFrom = mergedFrom,
+            Unknown = unknown,
+        };
+    }
+
+    public override void Write(Utf8JsonWriter writer, RegionProvenance value, JsonSerializerOptions options)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("zone", value.Zone);
+        writer.WriteString("runId", value.RunId);
+        writer.WriteString("sourceRoomId", value.SourceRoomId);
+        writer.WriteNumber("sourceSqft", value.SourceSqft);
+        if (value.Partition is not null)
+        {
+            writer.WritePropertyName("partition");
+            JsonSerializer.Serialize(writer, value.Partition, options);
+        }
+        if (value.OriginalTrace is not null)
+            writer.WriteString("originalTrace", value.OriginalTrace);
+        writer.WritePropertyName("measurement");
+        JsonSerializer.Serialize(writer, value.Measurement, options);
+        writer.WritePropertyName("r10");
+        JsonSerializer.Serialize(writer, value.Rhvac, options);
+        writer.WriteString("geometryHash", value.GeometryHash);
+        writer.WriteString("wallHash", value.WallHash);
+        writer.WritePropertyName("flags");
+        JsonSerializer.Serialize(writer, value.Flags, options);
+        if (value.MergedFrom is not null)
+        {
+            writer.WritePropertyName("mergedFrom");
+            JsonSerializer.Serialize(writer, value.MergedFrom, options);
+        }
+        foreach (var pair in value.Unknown)
+        {
+            writer.WritePropertyName(pair.Key);
+            using var el = JsonDocument.Parse(pair.Value.ToString(Newtonsoft.Json.Formatting.None));
+            el.RootElement.WriteTo(writer);
+        }
+        writer.WriteEndObject();
     }
 }
 

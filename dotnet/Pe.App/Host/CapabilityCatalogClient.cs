@@ -1,36 +1,57 @@
 using Autodesk.Revit.UI;
-using Newtonsoft.Json.Linq;
-using Pe.Revit.Extensions.ProjDocument;
-using Pe.Revit.Global.Services.Host;
+using Pe.App.Shell;
+using Pe.Revit.Public.Db;
 using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.RevitData;
+using System.Globalization;
 using System.IO;
 using System.Net.Http;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 namespace Pe.App.Host;
 
+[JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
+[JsonSerializable(typeof(List<CapabilityCatalogRow>))]
+internal sealed partial class CapabilityCatalogJsonContext : JsonSerializerContext;
+
 internal sealed record CapabilityTarget(string? Session, string? DocumentKey, DocumentOpenFence? Fence) {
     internal static CapabilityTarget Capture(UIApplication uiapp) {
-        var session = HostRuntime.ConnectedSessionId;
+        var session = PeAppShell.ConnectedSessionId;
         if (uiapp.ActiveUIDocument?.Document is not { } doc) return new(session, null, null);
-        return doc.TryGetOpenLifetime(out var key, out var fence)
-            ? new(session, key.Value, new(fence.IncarnationId, fence.OpenId, fence.KeyEpoch))
-            : new(null, null, null);
+        var basis = PeAppShell.Documents?.CaptureBasis(doc)
+            ?? DocumentTracker.CaptureBasisOrUntracked(PeAppShell.Documents, doc);
+        return new(
+            session,
+            basis.DocumentKeyId,
+            new DocumentOpenFence(
+                basis.OpenIncarnationId,
+                basis.OpenSequence.ToString(CultureInfo.InvariantCulture),
+                0));
     }
 
     internal string RequireSession() => this.Session ??
         throw new InvalidOperationException("Waiting for the host to connect and identify this Revit target.");
 
-    internal JObject ToWire() {
+    internal JsonObject ToWire() {
         var session = this.RequireSession();
-        return this.DocumentKey is { } key && this.Fence is { } fence
-            ? JObject.FromObject(new {
-                kind = "document",
-                key,
-                session,
-                fence = new { incarnationId = fence.IncarnationId, openId = fence.OpenId, keyEpoch = fence.KeyEpoch }
-            })
-            : JObject.FromObject(new { kind = "session", session });
+        if (this.DocumentKey is { } key && this.Fence is { } fence) {
+            return new JsonObject {
+                ["kind"] = "document",
+                ["key"] = key,
+                ["session"] = session,
+                ["fence"] = new JsonObject {
+                    ["incarnationId"] = fence.IncarnationId,
+                    ["openId"] = fence.OpenId,
+                    ["keyEpoch"] = fence.KeyEpoch
+                }
+            };
+        }
+        return new JsonObject {
+            ["kind"] = "session",
+            ["session"] = session
+        };
     }
 }
 
@@ -47,7 +68,10 @@ internal static class CapabilityCatalogClient {
         var host = await ResolveHostAsync(ct).ConfigureAwait(false);
         using var request = Request(HttpMethod.Get, new(host, $"/pe/capabilities?{query}"), target);
         var result = await SendAsync(request, ct).ConfigureAwait(false);
-        return result["capabilities"]?.ToObject<List<CapabilityCatalogRow>>()
+        var rowsNode = result["capabilities"];
+        if (rowsNode is null)
+            throw new InvalidDataException("The host did not return a capability catalog.");
+        return JsonSerializer.Deserialize(rowsNode.ToJsonString(), CapabilityCatalogJsonContext.Default.ListCapabilityCatalogRow)
                ?? throw new InvalidDataException("The host did not return a capability catalog.");
     }
 
@@ -70,14 +94,16 @@ internal static class CapabilityCatalogClient {
         return request;
     }
 
-    internal static async Task<JObject> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
-        (JObject)await SendJsonAsync(request, ct).ConfigureAwait(false);
+    internal static async Task<JsonObject> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+        await SendJsonAsync(request, ct).ConfigureAwait(false) as JsonObject
+        ?? throw new InvalidDataException("Expected a JSON object response from the host.");
 
-    internal static async Task<JToken> SendJsonAsync(HttpRequestMessage request, CancellationToken ct) {
+    internal static async Task<JsonNode> SendJsonAsync(HttpRequestMessage request, CancellationToken ct) {
         using var response = await Http.SendAsync(request, ct).ConfigureAwait(false);
         var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        if (response.IsSuccessStatusCode) return JToken.Parse(body);
+        if (response.IsSuccessStatusCode)
+            return JsonNode.Parse(body) ?? throw new InvalidDataException("Host returned an empty JSON response.");
         throw TsHostCallException.FromProblemJson(request.RequestUri!.AbsolutePath, (int)response.StatusCode, body);
     }
 }

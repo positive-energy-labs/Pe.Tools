@@ -4,7 +4,6 @@ using System.Text;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
 using Pe.Revit.Extensions.ProjDocument;
-using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Takeoff;
 
@@ -66,9 +65,8 @@ internal static class RegionMeasurements
             var label = shape.InteriorPoint.Coordinate;
             // TODO: 2026-12-21 Sample multiple interior points before reporting variable room heights.
             var probe = Pe.Revit.Space.Verbs.Probe(world, new XYZ(label.X, label.Y, levelZ + 3.5), purpose: ProbePurpose.RoomHeights);
-            var basis = PeDocumentIdentity.Observe(doc);
-            var fence = basis.Fence;
-            probe.Evidence.RequireBasis(basis.Key.Value, basis.Revision, new(fence.IncarnationId, fence.OpenId, fence.KeyEpoch));
+            var basis = doc.CaptureBasis();
+            probe.Evidence.RequireBasis(basis.DocumentKeyId, basis.Revision, basis.Fence.ToWireFence());
             var floor = probe.Floor?.Z;
             var ceiling = probe.Ceiling?.Z;
             var knobs = Pe.Revit.Partition.Knobs.Default;

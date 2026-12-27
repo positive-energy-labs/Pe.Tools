@@ -1,7 +1,9 @@
 using Autodesk.Revit.DB.Structure;
 using Newtonsoft.Json;
 using Pe.Revit.DocumentData.Families.Extraction;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 using Pe.Revit.DocumentData.Families.Loaded.Collectors;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
@@ -77,7 +79,7 @@ public sealed class LoadedFamiliesReadTests {
     [Test]
     public void Check_verdicts_lead_to_the_reading_a_fresh_read_produces() {
         var application = this._ui.Application;
-        using var tracker = new DocumentTracker(this._ui);
+        using var scope = new Pe.Revit.Tests.Proofs.ScopedTestTracker(this._ui);
         var project = RevitFamilyFixtureHarness.CreateProjectDocument(application);
         try {
             var output = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(LoadedFamiliesReadTests));
@@ -92,12 +94,12 @@ public sealed class LoadedFamiliesReadTests {
             var filter = new LoadedFamiliesFilter { FamilyNames = [first.Name, second.Name] };
             var authored = ReadAuthored(project, filter);
             var prior = Matrix(project, filter, authored);
-            var basis = PeDocumentIdentity.Observe(project);
+            var basis = project.CaptureBasis();
             FamilyInstance placed = null!;
 
             void Step(string edit, FamiliesRelevanceVerdict expected, long[] familyIds, Action act) {
                 act();
-                var after = PeDocumentIdentity.Observe(project);
+                var after = project.CaptureBasis();
                 var check = FamiliesRelevance.Check(project, basis);
                 var freshAuthored = ReadAuthored(project, filter);
                 var fresh = Matrix(project, filter, freshAuthored);
@@ -125,7 +127,7 @@ public sealed class LoadedFamiliesReadTests {
                 Assert.That(check.Verdict, Is.Not.EqualTo(FamiliesRelevanceVerdict.Unaffected), $"{edit}: {check.Reason}");
                 if (check.Verdict == FamiliesRelevanceVerdict.Counts)
                     Assert.That(JsonConvert.SerializeObject(Matrix(project, filter, authored)), Is.EqualTo(JsonConvert.SerializeObject(fresh)), edit);
-                (authored, prior, basis) = (ReadAuthored(project, filter), fresh, PeDocumentIdentity.Observe(project));
+                (authored, prior, basis) = (ReadAuthored(project, filter), fresh, project.CaptureBasis());
             }
 
             Step("place an instance in empty space", FamiliesRelevanceVerdict.Counts, [], () => Edit(project, "place",
@@ -138,7 +140,7 @@ public sealed class LoadedFamiliesReadTests {
             Wall wall = null!;
             void Settle(Action act) {
                 act();
-                (authored, prior, basis) = (ReadAuthored(project, filter), FreshRead(project, filter), PeDocumentIdentity.Observe(project));
+                (authored, prior, basis) = (ReadAuthored(project, filter), FreshRead(project, filter), project.CaptureBasis());
             }
             Settle(() => Edit(project, "wall", () => wall = Wall.Create(project,
                 Line.CreateBound(new XYZ(200, 0, 0), new XYZ(220, 0, 0)), level.Id, false)));

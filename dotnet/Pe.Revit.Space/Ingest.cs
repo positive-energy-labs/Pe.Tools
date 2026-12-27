@@ -1,4 +1,4 @@
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
 namespace Pe.Revit.Space;
 
 internal static class Ingest {
@@ -97,7 +97,7 @@ internal static class Ingest {
         try { using (ge) {
             budget?.Check();
             if (ge is not null) Walk(ge, xf, prim, sink, ref sawSolid, false, budget, symbols,
-                symbols is null ? "" : ledger?.DocumentKey ?? PeDocumentIdentity.KeyOf(e.Document).Value, o.DetailLevel, miss);
+                symbols is null ? "" : ledger?.DocumentKey ?? e.Document.DocumentKeyId(), o.DetailLevel, miss);
         } } catch (SceneLimitException) { throw; }
         catch (OperationCanceledException) { throw; }
         catch {
@@ -105,7 +105,7 @@ internal static class Ingest {
             miss.Reason = AcquisitionReason.GeometryRead;
         } finally {
             if (sink.Count > before || (budget?.NativeTriangles ?? 0) > nativeBefore) {
-                (ledger ?? GeometryLedger.BeginSource(PeDocumentIdentity.Observe(e.Document).ToWire())).Touch(e.Id.Value());
+                (ledger ?? GeometryLedger.BeginSource(e.Document.CaptureBasis().ToWire())).Touch(e.Id.Value());
             }
         }
     }
@@ -342,7 +342,7 @@ internal static class Ingest {
             return;
         }
         using (geometry) Curves(import.Document, geometry, curves, failures, [], 0);
-        if (curves.Count > 0) (ledger ?? GeometryLedger.BeginSource(PeDocumentIdentity.Observe(import.Document).ToWire())).Touch(import.Id.Value());
+        if (curves.Count > 0) (ledger ?? GeometryLedger.BeginSource(import.Document.CaptureBasis().ToWire())).Touch(import.Id.Value());
     }
 
     internal static void Curves(

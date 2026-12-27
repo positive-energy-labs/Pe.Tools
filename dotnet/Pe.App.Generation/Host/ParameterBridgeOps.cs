@@ -1,6 +1,7 @@
-using Pe.Revit.Loader.Documents;
 using Pe.Revit.DocumentData.Parameters;
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Operations;
+using Pe.Revit.Public.Wire;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData;
 
@@ -16,7 +17,7 @@ internal static class ParameterBridgeOps {
         cancellationToken.ThrowIfCancellationRequested();
         if (request.DryRun)
             throw BridgeOperationExceptions.BadRequest("This entry writes. Read evidence through revit.detail.parameter-values.",
-                [BridgeOperationExceptions.Issue("$.dryRun", Pe.Revit.Loader.BridgeWire.Codes.BadBody, "Omit dryRun when applying values.", null)]);
+                [BridgeOperationExceptions.Issue("$.dryRun", PeErrorCodes.InvalidRequest, "Omit dryRun when applying values.", null)]);
         var target = document.Value;
         if (target.IsReadOnly)
             throw BridgeOperationExceptions.Conflict("The document is read-only. Open a writable document, or plan to read evidence.");
@@ -34,8 +35,8 @@ internal static class ParameterBridgeOps {
 
     private static ParameterValueApplyData Run(RevitDocument document, ParameterValueApplyRequest request) {
         var target = document.Value;
-        if (!PeDocumentIdentity.TryGetKey(target, out var key))
+        if (!target.TryGetDocumentKey(out var key))
             throw BridgeOperationExceptions.Conflict("The active document has no stable key. Reopen it before editing parameters.");
-        return ParameterValueApplier.Apply(target, request with { ExpectedDocumentKey = request.ExpectedDocumentKey ?? key.Value });
+        return ParameterValueApplier.Apply(target, request with { ExpectedDocumentKey = request.ExpectedDocumentKey ?? key.Id });
     }
 }

@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
 
 namespace Pe.Revit.Space;
 
@@ -39,7 +39,7 @@ public static class Levels {
                 }
                 documents.Add(document, data);
             }
-            sources.Add(new SceneLevelSource(source, PeDocumentIdentity.KeyOf(document).Value, instanceId, name, "loaded",
+            sources.Add(new SceneLevelSource(source, document.DocumentKeyId(), instanceId, name, "loaded",
                 data.Count, data.Missing, data.Missing.Count == 0 ? null : "Counted level ids could not be read."));
             var normal = transform.OfVector(XYZ.BasisZ).Normalize();
             foreach (var level in data.Levels) {
