@@ -128,9 +128,10 @@ public sealed class PeToolsProduct : IPeProduct {
     private void LoadInitialGeneration(PeProductStartupContext context) {
         var host = context.Host ?? throw new InvalidOperationException("PeProductHost is required during startup.");
 #if NET8_0_OR_GREATER
-        EnsureDefaultSharedAssembliesLoaded();
         var asmDir = context.AssemblyDirectory ?? Path.GetDirectoryName(typeof(PeToolsProduct).Assembly.Location) ?? AppContext.BaseDirectory;
-        var genDllPath = Path.Combine(asmDir, "generation", "Pe.App.Generation.dll");
+        var generationDir = Path.Combine(asmDir, "generation");
+        EnsureDefaultSharedAssembliesLoaded(generationDir);
+        var genDllPath = Path.Combine(generationDir, "Pe.App.Generation.dll");
         var result = host.GenerationManager!
             .ReloadAsync(new GenerationReloadInput(genDllPath, Revision: "initial"), host)
             .GetAwaiter()
@@ -147,7 +148,7 @@ public sealed class PeToolsProduct : IPeProduct {
     }
 
 #if NET8_0_OR_GREATER
-    private static void EnsureDefaultSharedAssembliesLoaded() {
+    private static void EnsureDefaultSharedAssembliesLoaded(string generationDir) {
         _ = typeof(PeAppShell).Assembly;
         _ = typeof(ProductRuntimeLayout).Assembly;
         _ = typeof(HostEndpoint).Assembly;
@@ -155,6 +156,26 @@ public sealed class PeToolsProduct : IPeProduct {
         _ = typeof(StorageClient).Assembly;
         _ = typeof(Log).Assembly;
         _ = typeof(Newtonsoft.Json.JsonConvert).Assembly;
+
+        if (!Directory.Exists(generationDir)) return;
+        var loaded = new HashSet<string>(
+            System.Runtime.Loader.AssemblyLoadContext.Default.Assemblies
+                .Where(static a => !a.IsDynamic && a.GetName().Name is { Length: > 0 })
+                .Select(static a => a.GetName().Name!),
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (var dll in Directory.EnumerateFiles(generationDir, "*.dll", SearchOption.TopDirectoryOnly)) {
+            var name = Path.GetFileNameWithoutExtension(dll);
+            if (string.IsNullOrWhiteSpace(name) || loaded.Contains(name)) continue;
+            if (!name.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase)
+                && !name.StartsWith("Pe.Shared.", StringComparison.OrdinalIgnoreCase))
+                continue;
+            try {
+                _ = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(dll);
+                _ = loaded.Add(name);
+            } catch {
+            }
+        }
     }
 #endif
 

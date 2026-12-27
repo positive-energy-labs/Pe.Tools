@@ -103,7 +103,16 @@ public sealed class PeAppGeneration : IPeShellGeneration {
         };
 
         var generationAssemblies = CollectOperationAssemblies();
-        var discovered = OpRegistry.Read(generationAssemblies, handlers);
+        IReadOnlyDictionary<string, Op> discovered;
+        try {
+            discovered = OpRegistry.Read(generationAssemblies, handlers);
+        } catch (ReflectionTypeLoadException rtle) {
+            var details = string.Join("; ", rtle.LoaderExceptions
+                .Where(static e => e is not null)
+                .Select(static e => $"{e!.GetType().Name}: {e.Message}")
+                .Distinct());
+            throw new InvalidOperationException($"OpRegistry.Read failed: {details}", rtle);
+        }
         this._ops = discovered;
 
         var boundKeys = new List<string>(discovered.Count);
