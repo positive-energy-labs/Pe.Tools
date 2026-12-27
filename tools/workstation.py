@@ -204,6 +204,14 @@ def stage_npm_client(source=None):
 def local_feed_has_pin(feed_dir, pin):
     if not feed_dir.is_dir():
         return False
+    manifest_path = feed_dir / "feed-manifest.json"
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if manifest.get("version") == pin:
+                return True
+        except (OSError, json.JSONDecodeError):
+            pass
     if (feed_dir / pin).is_dir():
         return True
     target = f"pe.revit.sdk.{pin.lower()}.nupkg"
@@ -670,6 +678,14 @@ def takes_build_lane(command):
     return verb == "test" and "--project" in command and not any("Revit.Tests" in a for a in command)
 
 
+def is_dotnet_tool_restore(command):
+    return (
+        len(command) >= 3
+        and Path(command[0]).stem.lower() == "dotnet"
+        and command[1:3] == ["tool", "restore"]
+    )
+
+
 def with_sdk_source(command):
     source = resolve_sdk_source()
     if source.kind == "missing":
@@ -681,7 +697,34 @@ def with_sdk_source(command):
         from reservation import take_lane
         take_lane("build", command)
     config, env = sdk_restore_environment(source)
-    return seed_sdk(config, env) or run_command(*command, cwd=Path.cwd(), env=env, pass_sigterm=True)
+    run_args = list(command)
+    if is_dotnet_tool_restore(run_args) and "--configfile" not in run_args:
+        run_args.extend(["--configfile", str(config)])
+    return seed_sdk(config, env) or run_command(*run_args, cwd=Path.cwd(), env=env, pass_sigterm=True)
+
+
+def windows_inventory():
+    sdk_doc = probe("dotnet", "tool", "run", "pe-revit", "--", "doctor", "--json")
+    if sdk_doc.returncode == 0 and sdk_doc.stdout.strip():
+        try:
+            data = json.loads(sdk_doc.stdout)
+            if isinstance(data, dict) and ("revitInstalls" in data or "codeSigningCertCount" in data):
+                years = sorted({
+                    str(item.get("majorYear") or item.get("year"))
+                    for item in (data.get("revitInstalls") or [])
+                    if isinstance(item, dict) and (item.get("majorYear") or item.get("year"))
+                })
+                signing = int(data.get("codeSigningCertCount") or len(data.get("codeSigningCerts") or []))
+                return {"revit": years, "signing": signing}
+        except (ValueError, TypeError):
+            pass
+    inventory_res = probe(*powershell(WINDOWS_INVENTORY))
+    if inventory_res.returncode == 0 and inventory_res.stdout.strip():
+        try:
+            return json.loads(inventory_res.stdout)
+        except ValueError:
+            pass
+    return None
 
 
 def probe_failure_detail(result, wanted):
@@ -781,9 +824,8 @@ def doctor(as_json=False):
         git_res = probe("git", "--version")
         git_ok, git_detail = check_windows_git(git_res.stdout if git_res.returncode == 0 else "")
         row("git", "ok" if git_ok else "block", git_detail)
-        inventory_res = probe(*powershell(WINDOWS_INVENTORY))
-        if inventory_res.returncode == 0 and inventory_res.stdout.strip():
-            inventory = json.loads(inventory_res.stdout)
+        inventory = windows_inventory()
+        if inventory is not None:
             years = inventory.get("revit") or []
             signing = inventory.get("signing", 0)
             row("Revit years", "ok" if years else "info", ", ".join(years) or "none installed (portable-only)")

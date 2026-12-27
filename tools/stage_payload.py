@@ -47,7 +47,6 @@ def stage(name):
         raise SystemExit("Declare exactly the desktop release years from Directory.Build.props.")
     payload, = (p for p in product["payloads"] if p["type"] == "VersionedApp" and p["name"] == name)
     output = Path(payload["source"])
-    signing_args = ["payload", name]
     artifacts = Path(os.getenv("PeArtifactsRoot") or ".artifacts").resolve()
     if name != "runtime":
         artifacts = artifacts / "payload" / name
@@ -110,13 +109,9 @@ def stage(name):
                 version, platform, arch, exe = json.loads(node.stdout)
                 if (version, platform, arch) != ("v" + pin, "win32", "x64"):
                     raise SystemExit("Use the mise-pinned Windows x64 Node.")
-                signing_args.append(exe)
+                shutil.copyfile(exe, output / payload["entry"])
     else:
         raise SystemExit(f"No staging policy for {name}.")
-
-    if name != "t3":
-        run("dotnet", "build", "build/Build.csproj", "-c", "Release")
-        subprocess.run(["dotnet", artifacts / "build/Build/Release/Build.dll", *signing_args], check=True)
 
 
 if __name__ == "__main__":

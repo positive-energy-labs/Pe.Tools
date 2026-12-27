@@ -1,6 +1,12 @@
 # Proves on any Windows machine, without installing anything, that the lifecycle's judgments can fail.
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot\Machine.ps1"
+$sdkSandbox = if ($env:PE_SDK_RELEASE_SANDBOX -and (Test-Path -LiteralPath $env:PE_SDK_RELEASE_SANDBOX -PathType Container)) { $env:PE_SDK_RELEASE_SANDBOX } else {
+  $pin = (Get-Content -Raw "$PSScriptRoot\..\..\global.json" | ConvertFrom-Json).'msbuild-sdks'.'Pe.Revit.Sdk'
+  $nuget = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.nuget\packages' }
+  Join-Path $nuget "pe.revit.sdk\$($pin.ToLowerInvariant())\tools\release-sandbox"
+}
+if (!(Test-Path -LiteralPath "$sdkSandbox\Machine.ps1" -PathType Leaf)) { throw "SDK release-sandbox not found at $sdkSandbox" }
+. "$sdkSandbox\Machine.ps1"
 function Refused([string]$What, [scriptblock]$Body, [string]$Message) {
   try { $null = & $Body } catch { Need ($_.Exception.Message -match $Message) "$What was refused for another reason: $($_.Exception.Message)"; return }
   throw "$What was accepted"

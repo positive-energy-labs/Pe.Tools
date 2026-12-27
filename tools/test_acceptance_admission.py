@@ -24,7 +24,7 @@ def trapped(*args, **kwargs):
 
 def barriers(stack):
     for name in ("owner_home", "main_checkout", "installed_identity", "pick_models", "owner_files",
-                 "copy_hashed", "sdk", "dev_session", "setup_installed", "adopt_host", "processes", "listeners",
+                 "copy_hashed", "sdk", "dev_session", "setup_installed", "adopt_host", "processes",
                  "revit_pids"):
         stack.enter_context(patch.object(a, name, side_effect=trapped))
     stack.enter_context(patch.object(a.subprocess, "Popen", side_effect=trapped))

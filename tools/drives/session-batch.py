@@ -111,7 +111,9 @@ def stage(name: str, *argv, limit: float = 1800, env: dict | None = None) -> boo
 
 def sandbox() -> None:
     """The shipped reader on a Windows with no checkout, .NET or network, against counts our reader did not make."""
-    run, tool = out / "sandbox", "tools/release-sandbox/sandbox.py"
+    import workstation
+    sdk_sandbox = workstation.nuget_cache() / "pe.revit.sdk" / workstation.sdk_pin().lower() / "tools" / "release-sandbox"
+    run, tool = out / "sandbox", str(sdk_sandbox / "sandbox.py")
     product, guest = run / "product", r"C:\Users\WDAGUtilityAccount\AppData\Local\Positive Energy\Pe.Tools"
     (run / "report").mkdir()
     shutil.copy("product.payloads.json", product)

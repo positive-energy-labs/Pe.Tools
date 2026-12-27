@@ -7,10 +7,14 @@
 
 NuGet reads the feed credential from the environment in the restore step; this script never sees it.
 """
+import os
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workstation
 
 SDK_FEED_NAME = "PeRevitSdkGitHub"
 SDK_FEED_URL = "https://nuget.pkg.github.com/positive-energy-labs/index.json"
@@ -22,13 +26,16 @@ def checkout_root():
 
 
 def configure_sdk_feed(root):
-    """Replace the local SDK source with the GitHub Packages feed."""
+    """Replace the local SDK source with PE_SDK_FEED (if set) or the GitHub Packages feed."""
+    explicit_feed = os.environ.get("PE_SDK_FEED", "").strip()
+    feed_key = "pe-revit-sdk" if explicit_feed else SDK_FEED_NAME
+    feed_url = str((root / Path(explicit_feed).expanduser()).resolve()) if explicit_feed else SDK_FEED_URL
     config = root / "nuget.config"
     tree = ET.parse(config, parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
     for source in tree.findall("./packageSources/add"):
         if source.get("key") in ("pe-revit-sdk", SDK_FEED_NAME):
-            source.set("key", SDK_FEED_NAME)
-            source.set("value", SDK_FEED_URL)
+            source.set("key", feed_key)
+            source.set("value", feed_url)
             tree.write(config, encoding="utf-8", xml_declaration=True)
             return
     raise SystemExit("nuget.config is missing the pe-revit-sdk source")
@@ -36,6 +43,9 @@ def configure_sdk_feed(root):
 
 def setup(root):
     configure_sdk_feed(root)
+    if os.environ.get("PE_SDK_FEED", "").strip():
+        if workstation.stage_npm_client() != 0:
+            raise SystemExit("Failed to stage @pe/revit-client tarball from PE_SDK_FEED")
     subprocess.run(["dotnet", "tool", "restore"], check=True, cwd=root)
     subprocess.run(["dotnet", "restore", "Pe.Tools.slnx", "-p:Configuration=Debug.R25"], check=True, cwd=root)
     # Workspace verification and Host tests build these configurations after the feed credential is gone.

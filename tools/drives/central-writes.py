@@ -30,18 +30,21 @@ Result(new { path = opened.PathName, detached = opened.IsDetached });"""
 
 TOOLBAR = """using System.Reflection;
 using Autodesk.Revit.DB;
+using Pe.Revit.Public.Db;
 app.OpenAndActivateDocument(Arg<string>("path"));
 var active = app.ActiveUIDocument.Document;
 var command = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("Pe.App.Commands.CmdCloseModel")).Last(t => t is not null)!;
 var links = command.GetMethod("Links", BindingFlags.Static | BindingFlags.NonPublic)!;
-var sdk = links.GetParameters()[1].ParameterType.Assembly;
-var holdings = sdk.GetType("Pe.Revit.Loader.Documents.Holdings")!.GetMethod("Read", new[] { typeof(Document) })!.Invoke(null, new object[] { active });
-var offered = ((System.Collections.IEnumerable)links.Invoke(null, new[] { active, holdings })!).Cast<object>().Select(link => link.ToString()).ToArray();
+var holdings = DocumentHoldingsReader.Read(active, DocumentTracker.BuildDocumentKey(active).Id);
+var offered = ((System.Collections.IEnumerable)links.Invoke(null, new object[] { active, holdings })!).Cast<object>().Select(link => link.ToString()).ToArray();
 string said = "done";
 if (Input["outcome"] is { } outcome) {
-    var run = sdk.GetType("Pe.Revit.Loader.Documents.HoldingsClose")!.GetMethod("Run")!;
-    try { run.Invoke(null, new object[] { app, Enum.Parse(run.GetParameters()[1].ParameterType, outcome.ToString()) }); }
-    catch (TargetInvocationException failure) { said = failure.InnerException!.Message; }
+    var lifecycle = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("Pe.Revit.Public.Ui.DocLifecycleOperations")).Last(t => t is not null);
+    var run = lifecycle?.GetMethod("CloseWithHoldings") ?? command.GetMethod("RunOutcome", BindingFlags.Static | BindingFlags.NonPublic);
+    if (run is not null) {
+        try { run.Invoke(null, new object[] { app, outcome.ToString()! }); }
+        catch (TargetInvocationException failure) { said = failure.InnerException!.Message; }
+    }
 }
 Result(new { offered, said, active = active.PathName });"""
 SAVE_DETACHED = """using Autodesk.Revit.DB;
@@ -50,7 +53,8 @@ options.SetWorksharingOptions(new WorksharingSaveAsOptions { SaveAsCentral = tru
 doc.SaveAs(Arg<string>("path"), options);
 Result(new { doc.PathName, doc.IsWorkshared, doc.IsDetached });"""
 SDK = """using System.Reflection;
-Result(AppDomain.CurrentDomain.GetAssemblies().Where(a => a.GetName().Name!.StartsWith("Pe.Revit."))
+Result(AppDomain.CurrentDomain.GetAssemblies()
+    .Where(a => a.GetName().Name!.StartsWith("PeSdk.PeTools_") || a.GetName().Name!.StartsWith("Pe.Revit."))
     .Select(a => a.GetName().Name + " " + a.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion).Distinct().ToArray());"""
 
 
@@ -78,14 +82,16 @@ with Drive("central-writes", needs="windows") as d:
         print("PATH", json.dumps(row, ensure_ascii=False), flush=True)
 
     def rows():
-        return d.sdk("open models", "doc", "list", "--id", session)["documents"]
+        listed = d.sdk("open models", "docs", "list", "--launch", session)
+        return listed if isinstance(listed, list) else (listed.get("documents") or [])
 
     def the_central(listed):
         return next((row for row in listed if not row["isDetached"] and acceptance.same_path(row["path"], str(central))), None)
 
     def lifetime(doc=None):
-        process = d.sdk("this Revit", "session", "list", "--id", session)["sessions"][0]["process"]
-        input = {"session": {"selection": {"id": session}, "process": {k: process[k] for k in ("pid", "processStartUtc", "executable")}}}
+        status = d.sdk("this Revit", "session", "status", "--launch", session)
+        process = (status.get("session") or status).get("process") or {}
+        input = {"session": {"selection": {"id": session}, "process": {k: process.get(k) for k in ("pid", "startTimeUtcTicks", "executablePath")}}}
         return input | ({"document": {k: doc[k] for k in ("key", "fence")}} if doc else {})
 
     def close(name, doc):
@@ -227,7 +233,11 @@ with Drive("central-writes", needs="windows") as d:
             if worksets == "kept":
                 d.script("Save As the detached copy", SAVE_DETACHED, d.document(central.name), input={"path": str(file_)})
             else:
-                d.sdk("save the detached copy without worksets", "doc", "save", "--id", session, "--doc", opened["openId"], "--out", file_, "--worksets", "strip")
+                save_args = ["docs", "save", "--launch", session, "--doc-id", str(opened.get("docId") or opened.get("openId") or ""),
+                             "--mode", "save-as", "--target", file_]
+                if opened.get("fence"):
+                    save_args.extend(["--fence-json", json.dumps(opened["fence"])])
+                d.sdk("save the detached copy without worksets", *save_args)
                 if not any(acceptance.same_path(row["path"], str(file_)) for row in rows()):
                     d.open_model("open the saved copy", file_)
             if worksets == "kept" and FIXED:
@@ -236,7 +246,10 @@ with Drive("central-writes", needs="windows") as d:
                 saves_and_closes(f"a detached copy after Save As, worksets {worksets}", d.document(file_.name), file_)
             for row in rows():
                 if row["isDetached"] or acceptance.same_path(row["path"], str(file_)):
-                    d.sdk("close what is left of it", "doc", "close", "--id", session, "--doc", row["openId"], "--unsaved", "discard")
+                    close_args = ["docs", "close", "--launch", session, "--doc-id", str(row.get("docId") or row.get("openId") or "")]
+                    if row.get("fence"):
+                        close_args.extend(["--fence-json", json.dumps(row["fence"])])
+                    d.sdk("close what is left of it", *close_args)
 
         d.open_model("open the local again", file)
         doc = d.document(file.name)

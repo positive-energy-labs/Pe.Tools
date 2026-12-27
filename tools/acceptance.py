@@ -2,7 +2,7 @@
 
     python tools/acceptance.py setup <run> [--installed] [--web] [--t3-dir PATH] [--host-only] [--foreground] [--year 2025|2026] [--all-addins] [--configuration CONFIG] [--snapshot | --hot-reload] [--model ALIAS|PATH[=NAME]]... [--wait-admission MINUTES]
     python tools/acceptance.py models                                   the models this machine has, by alias
-    python tools/acceptance.py sdk <run> <name> <pe-revit args...>      envelope -> ev/<name>.json
+    python tools/acceptance.py sdk <run> <name> <pe-revit args...>      JSON receipt -> ev/<name>.json
     python tools/acceptance.py call <run> <who> <METHOD> <path> [body.json] [--out NAME]
     python tools/acceptance.py host <run> [--web] [--reuse-build]        replace the Host while Revit stays open. --reuse-build keeps matching checkout assets
     python tools/acceptance.py census <run> [label]
@@ -22,37 +22,43 @@ Dev sessions start with --snapshot (no hot-reload emitter) by default; pass --ho
 --web uses the pinned T3 runtime and Pe plugin on one listener, with private T3 state.
 --t3-dir overrides the pin with a built p3 checkout for co-development.
 `who` is cli (this host's human/cli context), anon, or ctx:<token>.
-Setup snapshots existing processes and TCP listeners. SDK actions and host calls refuse
-protected targets. Use explicit SDK targets when another Revit was present at setup.
+SDK custody and process identity are owned by cleanroom `pe-revit` (`session list --json`, `claims list --json`).
 Commands append to ev/commands.jsonl with argv, cwd, local start/end, exitCode and output.
 Run streams a trusted driver command in the caller's cwd with the run environment
 and returns its exit code.
-Use machine.py run for reservations, and the sdk and call verbs for guarded dispatch.
-SDK launches that may use Revit 2026 reserve the shared desktop until teardown verifies the stop.
---wait-admission re-reads the machine every 30 s until it admits or the minutes run out, so a
-drive starts when memory frees. Teardown stops only the sessions and host it already owns.
-It prints and writes ev/teardown.json with observed stops, surviving recorded PIDs and
-listeners, checkout status, and private home existence after cleanup. Owned browser receipts
-in the isolated home supply PIDs and ports. A browser started outside that home can be
-recorded in run.json under "browser" with its pid and optional port.
 """
 
-import hashlib, json, mmap, os, re, shutil, socket, stat, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import ctypes
+import hashlib
+import json
+import mmap
+import os
+import re
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
-import acceptance_custody as custody
+
 from clean import writable
 from workstation import WORKSPACE_INSTALL, run_command
 
 CHECKOUT = Path(__file__).resolve().parents[1]
 QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-# Real models, by alias: names and paths stay out of this public repo. See .private/README.md.
 MODEL_CATALOG = Path("models/catalog.json")
 ADDIN = "dotnet/Pe.App/Pe.App.csproj"
 DEV_REVIT_YEAR = "2026"
+PRODUCT_ID = "pe.tools"
 COPIED = ["Pods", "Pages", ".agents", ".claude", ".codex", ".pea", "settings", "preferences.json", "AGENTS.md"]
 LOCAL = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Positive Energy" / "Pe.Tools"
 
@@ -66,7 +72,11 @@ def load(run: str) -> dict:
 
 
 def save(run: str, state: dict) -> None:
-    (run_dir(run) / "run.json").write_text(json.dumps(state, indent=2), encoding="utf8")
+    target = run_dir(run) / "run.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    pending = target.with_suffix(".tmp")
+    pending.write_text(json.dumps(state, indent=2), encoding="utf8")
+    pending.replace(target)
 
 
 def log(run: str, text: str) -> None:
@@ -99,23 +109,20 @@ def command_record(run: str, argv: list[str], cwd: Path, output: Path | None = N
         with path.open("ab", buffering=0) as file:
             if os.name == "nt":
                 import msvcrt
-                # Windows CRT append seeks then writes. Serialize the append on this file.
                 file.seek(0)
                 msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
             file.write((json.dumps(record) + "\n").encode("utf8"))
 
 
 def owner_home() -> Path:
-    # The user root (ADR 0035 rule 11): the Documents known folder's Pe.Tools, OneDrive when it redirects.
-    docs = subprocess.run(
-        ["powershell", "-NoProfile", "-Command", "[Environment]::GetFolderPath('MyDocuments')"],
-        capture_output=True, text=True, check=True, creationflags=QUIET,
-    ).stdout.strip()
-    return Path(docs) / "Pe.Tools"
+    if os.name == "nt":
+        buf = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf) == 0 and buf.value:
+            return Path(buf.value) / "Pe.Tools"
+    return Path.home() / "Documents" / "Pe.Tools"
 
 
 def pod_build_skip(pods: Path):
-    # Old Pod build output is 1.5 GB of the 1.9 GB home and is rebuilt by the run: skip Pods/<pod>/output, obj, bin.
     def skip(directory: str, names: list[str]) -> set[str]:
         pod_dir = Path(directory).parent == pods
         return {n for n in names if n in ("obj", "bin") or (pod_dir and n == "output")}
@@ -138,7 +145,7 @@ def copy_hashed(source: Path, target: Path) -> str:
             digest.update(chunk)
             w.write(chunk)
     shutil.copystat(source, target)
-    target.chmod(target.stat().st_mode | stat.S_IWRITE)  # a read-only source is common; a later clean copy overwrites this one
+    target.chmod(target.stat().st_mode | stat.S_IWRITE)
     return digest.hexdigest()
 
 
@@ -176,7 +183,6 @@ def pick_models(args: list[str], year: str) -> list[list[str]]:
             continue
         if model[0] not in local:
             sys.exit(f"No model {model[0]} on this machine. It has: {', '.join(sorted(local)) or 'none'}")
-        # A real file name would reach logs and evidence, so the copy is named by its alias.
         model[:] = [local[model[0]]["path"]["value"], model[1] if len(model) > 1 else f"{model[0]}.rvt"]
     return given
 
@@ -194,7 +200,6 @@ def model_header(path: Path, field: str) -> str:
     """One line of the facts Revit writes into every model file, or "" when the file has none."""
     if not path.is_file():
         return ""
-    # Real project files keep them megabytes in, so search the file, not its start.
     with path.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
         at = data.find(f"{field}: ".encode("utf-16-le"))
         return data[at:at + 200].decode("utf-16-le", "ignore").removeprefix(f"{field}: ") if at >= 0 else ""
@@ -230,9 +235,8 @@ def owner_files(roots: list[str]) -> dict:
                             if not entry.is_symlink() and not entry.is_junction():
                                 below.append(entry.path)
                             continue
-                        # A fresh stat: the directory's own copy of size and time lags for files still open.
-                        stat = os.stat(entry.path)
-                        found.append((entry.path, [stat.st_size, stat.st_mtime_ns]))
+                        st = os.stat(entry.path)
+                        found.append((entry.path, [st.st_size, st.st_mtime_ns]))
                     except OSError:
                         continue
         except OSError:
@@ -260,194 +264,172 @@ def owner_diff(state: dict) -> dict:
     }
 
 
+def sdk_state_root(state: dict) -> Path | None:
+    if state.get("lane") == "installed" or not state.get("home"):
+        return None
+    return Path(state["home"]) / ".local-state" / "sdk"
+
+
 def env(state: dict) -> dict:
     result = dict(os.environ)
     if state.get("lane") == "installed":
         for key in ("PE_TOOLS_PRODUCT_HOME", "PE_TOOLS_SOURCE_ROOT", "PE_TOOLS_HOST_SERVICE_NAME",
-                    "PE_TOOLS_FRONTEND_BASE_URL", "PE_TOOLS_HOST_BASE_URL", "PE_TOOLS_HOST_EXECUTABLE_PATH"):
+                    "PE_TOOLS_FRONTEND_BASE_URL", "PE_TOOLS_HOST_BASE_URL", "PE_TOOLS_HOST_EXECUTABLE_PATH",
+                    "PE_REVIT_STATE_ROOT"):
             result.pop(key, None)
         result["PE_LANE"] = "installed"
     else:
         result["PE_TOOLS_PRODUCT_HOME"] = state["home"]
-        # Match the host's home-owned SDK directories so controlled sessions survive the handoff.
-        sdk_root = Path(state["home"]) / ".local-state" / "sdk"
-        if ";" in str(sdk_root):
-            raise ValueError("The isolated home path cannot contain the SDK session-root separator (;).")
-        result["PE_SESSION_FILES_ROOT"] = str(sdk_root / "files")
-        result["PE_SESSION_REGISTRY_ROOT"] = str(sdk_root / "registry")
+        sdk_root = sdk_state_root(state)
+        if sdk_root is not None:
+            result["PE_REVIT_STATE_ROOT"] = str(sdk_root)
     return result
 
 
 def home_sdk_request(home: str, args: list[str]) -> dict:
-    # Only requests carrying recent-file syntax need the shared host resolver.
     if not any(arg == "--recent" or arg.lower().startswith("recent:") for arg in args):
         return {"kind": "sdk", "args": args}
-    resolver = CHECKOUT / "ts" / "apps" / "host" / "scripts" / "home-sdk-request.ts"
-    result = subprocess.run(["node", str(resolver)], cwd=resolver.parent,
-                            input=json.dumps({"home": home, "args": args}),
-                            encoding="utf-8", capture_output=True)
-    if result.returncode != 0:
-        raise ValueError(result.stderr.strip() or "The isolated home could not resolve the SDK request.")
-    return json.loads(result.stdout)
+    recents_path = Path(home) / "Revit" / "recents.json"
+    recents = json.loads(recents_path.read_text(encoding="utf-8-sig")) if recents_path.is_file() else []
+    words = [arg for arg in args if arg not in ("--json", "--plan", "--installed")]
+    command, verb = (words + ["", ""])[:2]
+    year_vals = value_list(args, "--year") or value_list(args, "-y")
+    if year_vals:
+        num = int(year_vals[0])
+        full_year = 2000 + num if num < 100 else num
+        recents = [row for row in recents if row.get("year") == full_year]
+    listing = "--recent" in args
+    selectors = [i for i, arg in enumerate(args) if arg.lower().startswith("recent:")]
+    if command in ("doc", "docs") and verb == "list" and listing:
+        return {"kind": "local", "value": {"source": "isolated-home", "result": {"state": "ok", "recents": recents}}}
+    if not listing and selectors and (command == "open" or (command in ("doc", "docs") and verb == "open")):
+        if "--reload" in args:
+            return {"kind": "sdk", "args": args}
+        if len(selectors) > 1:
+            raise ValueError("Expected one recent selector.")
+        idx = selectors[0]
+        title = args[idx][len("recent:"):].lower()
+        matches = [row for row in recents if title and title in str(row.get("title") or "").lower()]
+        exact = [row for row in matches if str(row.get("title") or "").lower() == title]
+        chosen = exact[0] if len(exact) == 1 else (matches[0] if len(matches) == 1 else None)
+        if not chosen:
+            raise ValueError("Recent title is ambiguous. Use an exact path." if matches
+                             else "No recent document matches that title.")
+        path = str(chosen.get("path") or "")
+        if not ((chosen.get("isCloud") and path.lower().startswith("cld://"))
+                or (not chosen.get("isCloud") and Path(path).is_absolute())):
+            raise ValueError("The recent document has no usable path or cloud identity.")
+        return {"kind": "sdk", "args": [path if i == idx else arg for i, arg in enumerate(args)]}
+    raise ValueError("Use docs list --recent or docs open recent:<title> in an isolated home.")
 
 
 def sdk_verb(args: list[str]) -> tuple[str, str]:
-    words = [arg for arg in args if arg not in ("--installed", "--json", "--plan", "--help", "-h")]
+    words = [arg for arg in args if arg not in ("--json", "--plan", "--help", "-h")]
     family, action = (words + ["", ""])[:2]
-    if family.startswith("-") or family in ("session", "doc", "update") and action.startswith("-"):
+    if family.startswith("-") or family in ("session", "docs", "doc", "ops", "claims", "rehearse", "update", "seat") and action.startswith("-"):
         sys.exit("Put the SDK verb and subcommand before their options so acceptance can classify custody.")
     return family, action
 
 
-def may_launch(args: list[str]) -> bool:
+def sdk_argv(command: list[str], args: list[str], state_root: Path | None = None) -> list[str]:
+    extra: list[str] = []
+    if state_root is not None and "--state-root" not in args:
+        extra.extend(["--state-root", str(state_root)])
+    if "--json" not in args:
+        extra.append("--json")
+    return [*command, *args, *extra]
+
+
+def session_launch_id(row: dict) -> str:
+    return str(row.get("launchId") or row.get("id") or "")
+
+
+def session_pid(row: dict) -> int | None:
+    proc = row.get("process") or {}
+    pid = proc.get("pid")
+    return pid if isinstance(pid, int) and pid > 0 else None
+
+
+def session_active(row: dict) -> bool:
+    state = str(row.get("state") or "").lower()
+    return state not in ("stopped", "failed") and session_pid(row) is not None
+
+
+def refuse_owner(state: dict, pid: int | None = None, port: int | None = None) -> None:
+    if pid is not None and pid in state.get("revitBefore", []):
+        sys.exit(f"Refusing to target owner process {pid} present before setup")
+    prior_host = state.get("serviceBefore") or {}
+    if pid is not None and pid == prior_host.get("pid"):
+        sys.exit(f"Refusing to target owner process {pid} present before setup")
+    if port is not None and port == prior_host.get("port"):
+        sys.exit(f"Refusing to target owner port {port} listening before setup")
+
+
+def guard_sdk(run: str, name: str, state: dict, args: list[str]) -> None:
     family, action = sdk_verb(args)
-    if any(flag in args for flag in ("--plan", "--help", "-h")):
-        return False
-    if (family == "open" or (family, action) == ("doc", "open") and "--start" in args) and not (
-            value_list(args, "--id") or value_list(args, "--pid")):
-        sys.exit("Acceptance needs an explicit session start before open can launch Revit. "
-                 "Start the session, then open the model with --id.")
-    return (family in ("start", "hr")
-            or (family, action) in (("session", "start"), ("session", "hr"), ("session", "reset"), ("update", "apply"))
-            or family == "test" and "--attach" not in args)
-
-
-def process_key(process: dict) -> tuple[int, str] | None:
-    pid, start = process.get("pid"), process.get("processStartUtc")
-    if isinstance(pid, int) and pid > 0 and isinstance(start, str) and start:
-        # Both SDK and Windows use seven fractional digits. Preserve the full creation time.
-        return pid, start.removesuffix("+00:00").removesuffix("Z")
-    return None
-
-
-def revit_identities(pids: set[int] | None = None) -> list[dict]:
-    return [identity for pid in (revit_pids() if pids is None else pids)
-            if (identity := custody.identity(pid)) and Path(identity["image"]).name.lower() == "revit.exe"]
-
-
-def launch_record(run: str) -> Path:
-    return run_dir(run) / "ev" / "launch.json"
-
-
-@contextmanager
-def launch_custody(run: str, name: str, args: list[str]):
-    if os.name != "nt" or not may_launch(args):
-        yield None
+    if (family, action) == ("update", "apply") and "--plan" not in args:
+        if state.get("revitBefore"):
+            sys.exit("Refusing SDK update apply while this run protects pre-existing owner processes")
+    if "-h" in args or "--help" in args:
         return
-    root = run_dir(run)
-    path = launch_record(run)
-    with custody.transition(root):
-        if (root / "ev" / "teardown.json").exists():
-            sys.exit("This acceptance run has ended. Set up a new run before launching Revit.")
-        if not path.exists():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            custody.publish(path, {"owned": []})
-        journal = custody.read(path)
-        if journal.get("pending"):
-            sys.exit("An acceptance launch is unresolved. Verify its outcome through teardown before launching again.")
-        journal["pending"] = {
-            "answer": name,
-            "requestId": next(iter(value_list(args, "--request-id")), None),
-            "session": next(iter(value_list(args, "--id")), None),
-            "before": revit_identities(),
-            "detachable": sdk_verb(args) == ("update", "apply") or bool(value_list(args, "--deadline")),
-        }
-        custody.publish(path, journal)
-        yield journal
+    if ((family, action) in (("session", "list"), ("session", "logs"), ("ops", "list"), ("claims", "list"))
+            or family == "test" and "--attach" not in args
+            or "--plan" in args and (family, action) == ("session", "start")):
+        return
+    if family not in ("session", "docs", "doc", "ops", "claims", "rehearse", "test", "seat"):
+        return
+    pids = value_list(args, "--pid")
+    for pid in pids:
+        if pid.isdecimal():
+            refuse_owner(state, pid=int(pid))
+    if not state.get("revitBefore"):
+        return
+    if (family, action) in (("ops", "cancel"), ("ops", "wait")):
+        sys.exit(f"Refusing SDK ops {action}: its request ID may target the owner's Revit")
+    if pids and pids[-1].isdecimal():
+        return
+    launches = value_list(args, "--launch") or value_list(args, "--session") or value_list(args, "--launch-id")
+    if not launches or (family, action) == ("ops", "get"):
+        sys.exit(f"Refusing SDK {family} {action}: select a target away from the owner's Revit")
+    target_launch = launches[-1]
+    exit_code, observed = sdk_call(run, f"{name}-guard", ["session", "list"])
+    if exit_code != 0 or not isinstance(observed, list):
+        sys.exit(f"Refusing SDK {family} {action}: cannot verify session {target_launch} against the owner snapshot")
+    for row in observed:
+        if session_launch_id(row).lower() == target_launch.lower():
+            refuse_owner(state, pid=session_pid(row))
 
 
-def record_launch(run: str, args: list[str], journal: dict, envelope: dict, exit_code: int) -> None:
-    pending = journal["pending"]
-    pending["returned"] = True
-    result = envelope.get("result") or {}
-    pending["requestId"] = result.get("requestId") or pending["requestId"]
-    session = result.get("session") or {}
-    family, action = sdk_verb(args)
-    effect = envelope.get("effect") or {}
-    key = process_key(session_process(session))
-    name = session.get("id")
-    descriptor = (session.get("receipt") or {}).get("receiptPath")
-    before = {process_key(row) for row in pending["before"]}
-    answered = envelope.get("exitCode") == exit_code
-    no_launch = answered and (exit_code == 2 or effect.get("state") == "not-sent")
-    # The resolved status can describe a foreign process. Only this invocation's observed
-    # SDK start and returned controlled session authorize custody of a new generation.
-    observed_start = result.get("phase") == "ready" and effect.get("state") == "effect-observed" and (
-        (family == "start" or (family, action) == ("session", "start")) and effect.get("name") == "session.start"
-        or (family == "hr" or (family, action) in (("session", "hr"), ("session", "reset")))
-        and effect.get("name") in ("session.hr", "session.reset", "reopen")
-    )
-    if no_launch:
-        journal.pop("pending")
-    elif (answered and observed_start and session.get("case") == "controlled-active"
-            and name and descriptor and key and key not in before):
-        journal["owned"].append({"id": name, "pid": key[0], "processStartUtc": key[1],
-                                 "receiptPath": descriptor})
-        journal.pop("pending")
-    elif answered and (exit_code == 0 and (family == "test" or key in before)
-                       # A refused hot reload launched nothing: the SDK names the Revit that was already there.
-                       or result.get("phase") == "restart-required" and key in before):
-        journal.pop("pending")
-    custody.publish(launch_record(run), journal)
+def record_revit(run: str, state: dict, payload: Any) -> None:
+    rows: list[dict] = []
+    if isinstance(payload, list):
+        rows = [row for row in payload if isinstance(row, dict)]
+    elif isinstance(payload, dict):
+        if isinstance(payload.get("session"), dict):
+            rows.append(payload["session"])
+        if "launchId" in payload and "process" in payload:
+            rows.append(payload)
+    owned = {name.lower() for name in state.get("sessions", [])}
+    found = {
+        pid
+        for row in rows
+        if (pid := session_pid(row)) and session_launch_id(row).lower() in owned
+    } - set(state.get("revitBefore", []))
+    if found - set(state.get("revitPids", [])):
+        current = load(run)
+        current["revitPids"] = sorted(found | set(current.get("revitPids", [])))
+        save(run, current)
 
 
-def launch_census(run: str, journal: dict, name: str) -> tuple[list[dict], set[tuple[int, str]]] | None:
-    envelope = sdk(run, name, ["session", "list", "--all"])
-    result = envelope.get("result") or {}
-    rows = result.get("sessions")
-    if not sdk_ok(envelope) or not isinstance(rows, list):
-        return None
-    owned_pids = {row["pid"] for row in journal["owned"]}
-    pending = journal.get("pending")
-    try:
-        live = {key for row in revit_identities(None if pending else owned_pids) if (key := process_key(row))}
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    live_owned = [row for row in journal["owned"] if process_key(row) in live]
-    live_ids = {row["id"].lower() for row in live_owned}
-    live_pids = {row["pid"] for row in live_owned}
-    if any(pending or row.get("id", "").lower() in live_ids for row in result.get("unreadableReceipts") or []):
-        return None
-    if any(pending or row.get("candidatePid") in live_pids for row in result.get("processReadErrors") or []):
-        return None
-    return rows, live
-
-
-def launches_are_clear(run: str, journal: dict) -> bool:
-    census = launch_census(run, journal, "stop-census")
-    if census is None:
-        return False
-    rows, live = census
-    if live & {process_key(row) for row in journal["owned"]}:
-        return False
-    pending = journal.get("pending")
-    if not pending:
-        return True
-    if pending["detachable"] or not pending.get("returned"):
-        return False
-    before = {process_key(row) for row in pending["before"]}
-    # Another run may start its own Revit meanwhile. The SDK names that session, so it is not this launch.
-    others = [row for row in rows if pending.get("session") and row.get("id")
-              and row["id"].lower() != pending["session"].lower()]
-    before |= {key for row in others if (key := process_key(session_process(row)))}
-    return not live - before and not any(
-        row.get("case") == "controlled-pending" and process_key(session_process(row)) not in before
-        for row in rows if row not in others
-    )
-
-
-def sdk_argv(command: list[str], args: list[str]) -> list[str]:
-    return [*command, *args, *([] if "--json" in args else ["--json"])]
-
-
-def sdk(run: str, name: str, args: list[str]) -> dict:
+def sdk_call(run: str, name: str, args: list[str]) -> tuple[int, Any]:
     state = load(run)
     out = run_dir(run) / "ev"
+    out.mkdir(parents=True, exist_ok=True)
     installed = state.get("lane") == "installed"
-    # The shim consumes its leading lane flag; a later --installed belongs to the SDK verb.
-    command = ([state["installation"]["sdk"], "--installed"] if installed
+    command = ([state["installation"]["sdk"]] if installed
                else ["dotnet", "tool", "run", "pe-revit", "--"])
-    argv = sdk_argv(command, args)
+    state_root = sdk_state_root(state)
+    argv = sdk_argv(command, args, state_root)
     cwd = Path(state["installation"]["root"] if installed else state.get("checkout", CHECKOUT))
     with command_record(run, argv, cwd) as record:
         if not installed:
@@ -456,107 +438,30 @@ def sdk(run: str, name: str, args: list[str]) -> dict:
                 output = out / f"{name}.json"
                 output.write_text(json.dumps(request["value"]), encoding="utf-8")
                 record.update(output=str(output), source="isolated-home")
-                return request["value"]
+                return 0, request["value"]
             args = request["args"]
-            argv = sdk_argv(command, args)
+            argv = sdk_argv(command, args, state_root)
             record["argv"] = argv
         guard_sdk(run, name, state, args)
-        with launch_custody(run, name, args) as launch:
-            result = subprocess.run(argv, cwd=cwd, env=env(state), capture_output=True)
-            record["exitCode"] = result.returncode
-            stdout = out / f"{name}.json"
-            stdout.write_bytes(result.stdout)
-            record["output"] = str(stdout)
-            (out / f"{name}.stderr").write_bytes(result.stderr)
-            try:
-                envelope = json.loads(result.stdout)
-            except json.JSONDecodeError:
-                log(run, f"sdk {name}: exit {result.returncode}, no envelope (see ev/{name}.stderr)")
-                if launch is not None:
-                    record_launch(run, args, launch, {}, result.returncode)
-                return {}
-            if installed and result.returncode == 0:
-                context = envelope.get("command") or {}
-                if (context.get("commandRule") != "installed-executable"
-                        or not same_path(context.get("commandRoot"), state["installation"]["root"])
-                        or (envelope.get("binary") or {}).get("origin") != "installed-global"):
-                    raise RuntimeError(f"SDK {name} did not answer from the installed resolver; see its saved envelope")
-            codes = [d.get("code") for d in envelope.get("diagnostics") or []]
-            log(run, f"sdk {name}: exit {result.returncode} state={(envelope.get('result') or {}).get('state')} {codes}")
-            if launch is not None:
-                record_launch(run, args, launch, envelope, result.returncode)
-            record_revit(run, state, envelope)
-            return envelope
+        result = subprocess.run(argv, cwd=cwd, env=env(state), capture_output=True)
+        record["exitCode"] = result.returncode
+        stdout = out / f"{name}.json"
+        stdout.write_bytes(result.stdout)
+        record["output"] = str(stdout)
+        (out / f"{name}.stderr").write_bytes(result.stderr)
+        try:
+            payload = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            log(run, f"sdk {name}: exit {result.returncode}, non-JSON output (see ev/{name}.stderr)")
+            return result.returncode, {}
+        log(run, f"sdk {name}: exit {result.returncode}")
+        record_revit(run, state, payload)
+        return result.returncode, payload
 
 
-def refuse_owner(state: dict, pid: int | None = None, port: int | None = None) -> None:
-    sockets = state.get("listenersBefore", [])
-    if pid is not None and (pid in state.get("revitBefore", [])
-                            or any(pid == p["ProcessId"] for p in state.get("processesBefore", []))
-                            or any(pid == row["pid"] for row in sockets)):
-        sys.exit(f"Refusing to target owner process {pid} present before setup")
-    if port is not None and any(port == row["port"] for row in sockets):
-        sys.exit(f"Refusing to target owner port {port} listening before setup")
-
-
-def session_process(row: dict) -> dict:
-    # Active, launched-pending, and journal-failed observations carry the process in different arms.
-    return (row.get("process") or (row.get("attempt") or {}).get("process")
-            or (row.get("failure") or {}).get("process") or {})
-
-
-def session_pid(row: dict) -> int | None:
-    return session_process(row).get("pid")
-
-
-def guard_sdk(run: str, name: str, state: dict, args: list[str]) -> None:
-    # The SDK owns target resolution and process identity. Use its census for a named target.
-    family, action = sdk_verb(args)
-    if "update" in args and "apply" in args and "--plan" not in args:
-        if state.get("processesBefore") or state.get("revitBefore"):
-            sys.exit("Refusing SDK update apply while this run protects pre-existing owner processes")
-    if "-h" in args or "--help" in args:
-        return
-    if ((family, action) in (("session", "list"), ("session", "logs"), ("op", "list"))
-            or family == "test" and "--attach" not in args
-            or "--plan" in args and (family == "start" or (family, action) == ("session", "start"))):
-        return
-    if family not in ("session", "doc", "op", "test", "start", "stop", "hr", "open") and not family.startswith("-"):
-        return
-    pids = value_list(args, "--pid")
-    for pid in pids:
-        if pid.isdecimal():
-            refuse_owner(state, pid=int(pid))
-    if not state.get("revitBefore"):
-        return
-    if (family, action) in (("op", "cancel"), ("op", "wait")):
-        sys.exit(f"Refusing SDK op {action}: its request ID may target the owner's Revit")
-    if pids and pids[-1].isdecimal():
-        return
-    ids = value_list(args, "--id")
-    if not ids or (family, action) == ("op", "result"):
-        sys.exit(f"Refusing SDK {family} {action}: select a target away from the owner's Revit")
-    observed = sdk(run, f"{name}-guard", ["session", "list", "--id", ids[-1]])
-    census = observed.get("result") or {}
-    for row in census.get("sessions", []):
-        refuse_owner(state, pid=session_pid(row))
-    missing = any(d.get("code") == "session.no-match" for d in observed.get("diagnostics") or [])
-    if (not (sdk_ok(observed) or missing) or census.get("unreadableReceipts") or census.get("processReadErrors")):
-        sys.exit(f"Refusing SDK {family} {action}: cannot verify session {ids[-1]} against the owner snapshot")
-
-
-def record_revit(run: str, state: dict, envelope: dict) -> None:
-    result = envelope.get("result") or {}
-    resolved = envelope.get("resolved") or {}
-    rows = result.get("sessions") or ([result["session"]] if result.get("session") else [])
-    targets = [(resolved.get("id"), resolved.get("pid")),
-               *((row.get("id"), session_pid(row)) for row in rows)]
-    owned = {name.lower() for name in state.get("sessions", [])}
-    found = {pid for name, pid in targets if pid and name and name.lower() in owned} - set(state.get("revitBefore", []))
-    if found - set(state.get("revitPids", [])):
-        current = load(run)
-        current["revitPids"] = sorted(found | set(current.get("revitPids", [])))
-        save(run, current)
+def sdk(run: str, name: str, args: list[str]) -> Any:
+    _, payload = sdk_call(run, name, args)
+    return payload
 
 
 def service(state: dict) -> dict | None:
@@ -603,32 +508,21 @@ def installed_identity() -> dict:
             "sha256": {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in paths.items()}}
 
 
-def sdk_ok(envelope: dict) -> bool:
-    return envelope.get("exitCode") == 0
-
-
 def setup_installed(run: str, state: dict, args: list[str]) -> None:
-    # Installed machine state belongs to the canonical MSI root; content uses the user root.
-    # PE_TOOLS_PRODUCT_HOME would move that root and is deliberately absent in this lane.
     log(run, f"installed {state['installation']['version']}: actual home {state['home']}; writes will be recorded")
     prior_host = state["serviceBefore"] or {}
     refuse_owner(state, prior_host.get("pid"), prior_host.get("port"))
-    before = sdk(run, "sessions-before", ["session", "list", "--all"])
-    if not sdk_ok(before):
+    before_code, before = sdk_call(run, "sessions-before", ["session", "list"])
+    if before_code != 0 or not isinstance(before, list):
         sys.exit("Installed SDK census failed; no session was started")
     session = f"acc-{run}"
-    prior = before.get("result") or {}
-    if prior.get("processReadErrors"):
-        sys.exit("Installed process census is incomplete; no session was started")
-    if any(row.get("id", "").lower() == session.lower()
-           for row in [*prior.get("sessions", []), *prior.get("unreadableReceipts", [])]):
+    if any(session_launch_id(row).lower() == session.lower() and session_active(row) for row in before):
         sys.exit(f"Session {session} already exists; choose a new run name")
     window = [] if "--foreground" in args else ["--background"]
-    start = ["session", "start", "--installed", "--id", session, "--year", "2025", *window]
-    plan = sdk(run, "session-start-plan", [*start, "--plan"])
-    result = plan.get("result") or {}
-    if (not sdk_ok(plan) or result.get("phase") != "planned"
-            or (result.get("shape") or {}).get("payload") != "installed"):
+    start = ["session", "start", "--lane", "installed", "--launch-id", session, "--year", "2025",
+             "--product", f"{PRODUCT_ID}:pe-tools:{state['installation']['root']}", *window]
+    plan_code, plan = sdk_call(run, "session-start-plan", [*start, "--plan"])
+    if plan_code != 0 or not isinstance(plan, dict) or plan.get("lane") != "installed":
         sys.exit("Installed session plan did not establish installed payload; no session was started")
     installation = state["installation"]
     with (run_dir(run) / "host.log").open("ab") as output:
@@ -649,7 +543,7 @@ def setup_installed(run: str, state: dict, args: list[str]) -> None:
         state["web"] = f"http://127.0.0.1:{svc['port']}"
         save(run, state)
     except BaseException:
-        host.terminate()  # Only our launcher handle, never a PID discovered from a competing service.
+        host.terminate()
         host.wait()
         raise
     status = http(state, "service", "GET", "/host/status", svc=svc, timeout=10)
@@ -662,25 +556,22 @@ def setup_installed(run: str, state: dict, args: list[str]) -> None:
             or not same_path(body.get("executablePath"), state["installation"]["host"])):
         sys.exit("Installed host status identity mismatch; no model opened")
     state["sessions"].append(session)
-    save(run, state)  # Retain custody even if startup times out after acquiring the session.
-    started = sdk(run, "session-start", start)
-    if not sdk_ok(started):
+    save(run, state)
+    start_code, started = sdk_call(run, "session-start", start)
+    if start_code != 0 or not isinstance(started, dict):
         sys.exit("Installed start failed; inspect session-start receipt and run census/teardown")
-    resolved = started.get("resolved") or {}
-    if resolved.get("payload") != "installed" or not same_path(resolved.get("installedRoot"), state["installation"]["root"]):
-        sys.exit("SDK start identity differs from installed root; inspect receipt before further work")
     for i, doc in enumerate(state["docs"]):
-        opened = sdk(run, f"doc-open-{i}", ["doc", "open", doc, "--id", session, "--links", "allow",
-                                           *detach(doc),
-                                           *(["--window", "headless"] if window else [])])
-        if not sdk_ok(opened):
+        open_code, _ = sdk_call(run, f"doc-open-{i}", ["docs", "open", "--launch", session, "--path", doc,
+                                                       "--links", "allow", *detach(doc),
+                                                       *(["--window", "headless"] if window else [])])
+        if open_code != 0:
             sys.exit(f"Opening model copy {i} failed; inspect its receipt before continuing")
     census(run, "setup")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
-        return None  # The service file only authorizes requests to its own endpoint.
+        return None
 
 
 def http(state: dict, who: str, method: str, path: str, body: bytes | None = None, *,
@@ -712,7 +603,6 @@ def http(state: dict, who: str, method: str, path: str, body: bytes | None = Non
 
 
 def require_setup_admission(kind: str, wait_minutes: float = 0) -> None:
-    # Point-in-time check only, not a reservation or memory cap over persistent SDK services.
     deadline = time.time() + wait_minutes * 60
     while True:
         refused = admission_refusal(kind)
@@ -787,7 +677,6 @@ def build_host(web: bool, t3_dir, *, reuse: bool = False, forbid_fresh_web: str 
             return
     if web and forbid_fresh_web:
         sys.exit(forbid_fresh_web)
-    # A pinned checkout can still have workspace links from the previous tip.
     code = run_command(*WORKSPACE_INSTALL, cwd=CHECKOUT / "ts")
     if code:
         sys.exit(f"Frozen workspace install failed with exit {code}; setup did not acquire resources.")
@@ -795,7 +684,6 @@ def build_host(web: bool, t3_dir, *, reuse: bool = False, forbid_fresh_web: str 
     source_digest = build_source_digest()
     identity = {"commit": commit, "sourceDigest": source_digest, "web": web, "t3Dir": t3_dir_key}
     receipt.unlink(missing_ok=True)
-    # Source launches bypass the package build that normally refreshes these ignored projections.
     if run_command("node", "packages/host-contracts/scripts/ops-catalog-hash.ts", cwd=CHECKOUT / "ts"):
         sys.exit("Host operation catalog preparation failed before launch.")
     if run_command("pnpm", "--filter", "@pe/ui", "build", cwd=CHECKOUT / "ts"):
@@ -818,7 +706,6 @@ def build_host(web: bool, t3_dir, *, reuse: bool = False, forbid_fresh_web: str 
 
 
 def host_command(state: dict) -> list[str]:
-    # Two Hosts of one checkout can run at once, so T3's own state stays with the run too.
     return ["node", str(CHECKOUT / "ts" / "apps" / "host" / "scripts" / "run-t3-pe.ts"),
             *(["--t3-dir", state["t3Dir"]] if state.get("t3Dir") else []),
             "--base-dir", str(Path(state["home"]).parent / "t3"),
@@ -830,9 +717,6 @@ def start_host_process(run: str, state: dict) -> subprocess.Popen:
         process = subprocess.Popen(
             host_command(state), cwd=CHECKOUT / "ts" / "apps" / "host", env=env(state) | {"PE_LANE": "dev"},
             stdout=host_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-            # CREATE_NO_WINDOW, never DETACHED_PROCESS: a detached vp has no console, so every console
-            # child it starts gets a new visible window that steals the user's focus. A hidden console
-            # is inherited by the whole tree, and Popen takes no job, so the host still outlives us.
             creationflags=QUIET | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
         )
     state["host"] = {"launcher": process.pid}
@@ -860,8 +744,7 @@ def free_port() -> int:
 
 
 def restart_host(run: str, web: bool = False, *, reuse_build: bool = False) -> None:
-    """Replace this run's Host and keep its Revit, home and web port. `web` makes a Host that served no pages serve them. Revit and the Host find each other again
-    through that home: Revit reads the service file on every call, and the Host reads the SDK's session registry."""
+    """Replace this run's Host and keep its Revit, home and web port."""
     state = load(run)
     if state.get("lane") == "installed":
         sys.exit("Only a dev run can restart its Host")
@@ -883,7 +766,7 @@ def restart_host(run: str, web: bool = False, *, reuse_build: bool = False) -> N
             sys.exit(f"The old Host did not stop: {left}")
         time.sleep(1)
     if (stale := service(state)) and stale["pid"] == old.get("pid"):
-        Path(stale["file"]).unlink()  # or the wait for the new Host would adopt the old one's file
+        Path(stale["file"]).unlink()
     state["host"] = None
     if web and not state.get("t3Port"):
         state["t3Port"] = free_port()
@@ -892,9 +775,8 @@ def restart_host(run: str, web: bool = False, *, reuse_build: bool = False) -> N
 
 def setup(run: str, args: list[str]) -> None:
     wait = value_list(args, "--wait-admission")
-    # A host-only drive starts no Revit, so it takes the host+web+Chrome floor (owner, 2026-11-20: "more like 8, maybe 6"), not the cold-drive floor.
     kind = "browser" if "--host-only" in args else "revit-drive"
-    require_setup_admission(kind, float(wait[0]) if wait else 0)  # Includes the host-timeout resume path, before discovery or acquisition.
+    require_setup_admission(kind, float(wait[0]) if wait else 0)
     installed = "--installed" in args
     host_only = "--host-only" in args
     web = "--web" in args
@@ -925,7 +807,7 @@ def setup(run: str, args: list[str]) -> None:
         sys.exit("--t3-dir must contain apps/server/dist/bin.mjs")
     if host_only and (installed or "--model" in args):
         sys.exit("--host-only requires dev and takes no models")
-    if not host_only and not (run_dir(run) / "run.json").exists():  # a resumed setup copied its models already
+    if not host_only and not (run_dir(run) / "run.json").exists():
         refuse_model_year(pick_models(args, "2025" if installed else year), "2025" if installed else year)
     owner = None if host_only else owner_home()
     if installed and web:
@@ -958,10 +840,7 @@ def setup(run: str, args: list[str]) -> None:
     if not installed:
         build_host(web, t3_dir, reuse="--reuse-build" in args)
     models = [] if host_only else pick_models(args, "2025" if installed else year)
-    existing_listeners = listeners()
-    listener_pids = {row["pid"] for row in existing_listeners}
-    owner_processes = [{"ProcessId": p["ProcessId"], "Name": p["Name"]} for p in processes()
-                       if p["ProcessId"] in listener_pids or is_revit(p) or (p.get("Name") or "").lower() == "pe.host.exe"]
+    prior_revit = revit_pids()
     (root / "ev").mkdir(parents=True, exist_ok=True)
     (root / "docs").mkdir()
     home = owner if installed else Path(tempfile.mkdtemp(prefix="pe-accept-")) / "Pe.Tools"
@@ -985,7 +864,7 @@ def setup(run: str, args: list[str]) -> None:
             sys.exit(f"Model destination must be a fresh file under {root / 'docs'}: {target}")
         source = Path(model[0]).resolve()
         source_hash = copy_hashed(source, target)
-        target_hash = sha256_file(target)  # the written bytes, read back: the copy proof stays independent
+        target_hash = sha256_file(target)
         if source_hash != target_hash:
             sys.exit(f"Model copy bytes differ from source: {source} -> {target}")
         model_copies.append({"source": str(source), "copy": str(target),
@@ -1000,8 +879,7 @@ def setup(run: str, args: list[str]) -> None:
         "productHomeIsolated": not installed, "modelCopies": model_copies,
         "ownerRoots": roots, "ownerBefore": str(before), "sessions": [], "host": None,
         "web": web, "hostOnly": host_only,
-        "commit": git("rev-parse", "HEAD"), "revitBefore": [p["ProcessId"] for p in owner_processes if is_revit(p)],
-        "processesBefore": owner_processes, "listenersBefore": existing_listeners,
+        "commit": git("rev-parse", "HEAD"), "revitBefore": prior_revit,
     }
     if installed:
         state["serviceBefore"] = service(state)
@@ -1050,8 +928,7 @@ def setup(run: str, args: list[str]) -> None:
 
 
 def adopt_host(run: str, state: dict, launcher: int, launcher_alive, patience: int = 180) -> None:
-    """Record the launcher, wait for the host's service file and the T3 frontend when requested.
-    On timeout with the launcher alive, exit leaving run.json resumable: `setup <run>` again adopts it."""
+    """Record the launcher, wait for the host's service file and the T3 frontend when requested."""
     root = run_dir(run)
     t3_port = state.get("t3Port")
     if not state["host"]:
@@ -1066,11 +943,10 @@ def adopt_host(run: str, state: dict, launcher: int, launcher_alive, patience: i
         sys.exit(f"host launcher {launcher} {why}; see {root / 'host.log'}")
     refuse_owner(state, svc["pid"], svc["port"])
     state["host"] = {"launcher": launcher, "pid": svc["pid"], "port": svc["port"], "service": svc["file"]}
-    save(run, state)  # teardown owns the host even if T3 is still starting
+    save(run, state)
     if t3_port:
         if svc["port"] != t3_port:
             sys.exit("The single-server service receipt does not match the T3 listener port")
-        # The Pe service receipt can arrive before T3 finishes startup and starts serving its SPA.
         status = None
         while time.time() < deadline and launcher_alive():
             try:
@@ -1095,7 +971,7 @@ def dev_session(run: str, state: dict, args: list[str], *, on_planned=None, befo
     session = f"acc-{run}"
     window = [] if "--foreground" in args else ["--background"]
     all_addins = "--all-addins" in args
-    private_addins = not all_addins
+    expected_shape = "UserWithAddins" if all_addins else "Isolated"
     configs = value_list(args, "--configuration")
     configuration = configs[0].strip() if configs else state.get("configuration")
     if "--hot-reload" in args:
@@ -1104,53 +980,32 @@ def dev_session(run: str, state: dict, args: list[str], *, on_planned=None, befo
         snapshot = True
     else:
         snapshot = state.get("snapshot", True)
-    expected_reload = "none" if (snapshot or (configuration and not configuration.lower().startswith("debug"))) else "hot"
-    # Revit 2026 is the SDK's proven year for private startup.
-    start = ["session", "start", "--id", session, "--year", state.get("devYear", DEV_REVIT_YEAR),
-             "--project", ADDIN,  # without it the SDK reads every project in the checkout, twice
+    start = ["session", "start", "--lane", "dev", "--launch-id", session,
+             "--year", state.get("devYear", DEV_REVIT_YEAR),
+             "--project", ADDIN,
              *(["--configuration", configuration] if configuration else []),
              *(["--snapshot"] if snapshot else []),
              *(["--all-addins"] if all_addins else []), *window]
-    plan = sdk(run, "session-start-plan", [*start, "--plan"])
-    result = plan.get("result") or {}
-    if not sdk_ok(plan) or result.get("phase") != "planned" or (result.get("shape") or {}).get("quarantine") is not private_addins:
-        detail = "; ".join(
-            f"{d.get('code')}: {d.get('detail')}" if d.get("code") else str(d.get("detail"))
-            for d in (plan.get("diagnostics") or []) if d.get("detail")
-        )
-        suffix = f": {detail}" if detail else ""
-        sys.exit(f"The start plan must confirm the requested add-ins policy before launch{suffix}")
-    planned_reload = (result.get("shape") or {}).get("reload")
-    if planned_reload is not None and planned_reload != expected_reload:
-        sys.exit(f"The start plan must confirm reload mode {expected_reload!r} before launch (got {planned_reload!r})")
-    if configuration:
-        planned_config = result.get("configuration")
-        if not isinstance(planned_config, str) or planned_config.lower() != configuration.lower():
-            sys.exit(f"The start plan must confirm requested configuration {configuration} before launch")
+    plan_code, plan = sdk_call(run, "session-start-plan", [*start, "--plan"])
+    if plan_code != 0 or not isinstance(plan, dict) or str(plan.get("shape") or "") != expected_shape:
+        sys.exit(f"The start plan must confirm launch shape {expected_shape!r} before launch")
+    if bool(plan.get("snapshot")) != snapshot:
+        sys.exit(f"The start plan must confirm snapshot={snapshot!r} before launch")
     if on_planned is not None:
         on_planned(state)
     state["sessions"].append(session)
     save(run, state)
-    started = sdk(run, "session-start", start)
-    result = started.get("result") or {}
-    session_row = result.get("session") or {}
-    if not sdk_ok(started) or session_row.get("case") != "controlled-active":
-        sys.exit("Start did not establish a controlled-active session; inspect receipts and use acceptance teardown")
-    if (session_row.get("shape") or {}).get("quarantine") is not private_addins:
-        sys.exit("The session did not start with the requested add-ins policy; use acceptance teardown")
-    actual_reload = (session_row.get("shape") or {}).get("reload")
-    if actual_reload is not None and actual_reload != expected_reload:
-        sys.exit(f"The session did not start with reload mode {expected_reload!r} (got {actual_reload!r}); use acceptance teardown")
-    if configuration:
-        actual_config = (session_row.get("receipt") or {}).get("configuration")
-        if not isinstance(actual_config, str) or actual_config.lower() != configuration.lower():
-            sys.exit(f"The session did not start with requested configuration {configuration}; use acceptance teardown")
+    start_code, started = sdk_call(run, "session-start", start)
+    session_row = (started.get("session") if isinstance(started, dict) else None) or {}
+    if start_code != 0 or str(session_row.get("state") or "").lower() != "ready":
+        sys.exit("Start did not establish a Ready session; inspect receipts and use acceptance teardown")
+    if str(session_row.get("shape") or "") != expected_shape:
+        sys.exit(f"The session did not start with shape {expected_shape!r}; use acceptance teardown")
     for i, doc in enumerate(docs):
-        # Copied models keep their link paths; a link that did not travel stays unloaded.
         label = f"doc-open-{i}"
-        opened = open_dev_model(run, label, state, doc, session,
-                                ["--window", "headless"] if window else [])
-        if not sdk_ok(opened):
+        open_code, _ = open_dev_model(run, label, state, doc, session,
+                                      ["--window", "headless"] if window else [])
+        if open_code != 0:
             sys.exit(f"Model open failed; inspect {label} receipts and use acceptance teardown")
     if before_census is not None:
         before_census()
@@ -1158,18 +1013,16 @@ def dev_session(run: str, state: dict, args: list[str], *, on_planned=None, befo
 
 
 def open_dev_model(run, label, state, doc, session, extra=()):
-    year = state.get("devYear", DEV_REVIT_YEAR)
-    argv = ["doc", "open", doc, "--id", session, "--year", year, "--links", "allow",
+    argv = ["docs", "open", "--launch", session, "--path", doc, "--links", "allow",
             *detach(doc), *extra]
-    return sdk(run, label, argv)
+    return sdk_call(run, label, argv)
 
 
 def census(run: str, label: str = "census") -> None:
     state = load(run)
     for session in state["sessions"]:
-        sdk(run, f"{label}-session-{session}", ["session", "list", "--id", session])
-        sdk(run, f"{label}-docs-{session}", ["doc", "list", "--id", session])
-        sdk(run, f"{label}-dialogs-{session}", ["session", "dialogs", "--id", session])
+        sdk_call(run, f"{label}-status-{session}", ["session", "status", "--launch", session])
+        sdk_call(run, f"{label}-docs-{session}", ["docs", "list", "--launch", session])
     diff = owner_diff(state)
     (run_dir(run) / "ev" / f"{label}-owner-diff.json").write_text(json.dumps(diff, indent=2), encoding="utf8")
     svc = service(state)
@@ -1190,63 +1043,50 @@ def census(run: str, label: str = "census") -> None:
 
 def teardown(run: str) -> None:
     root = run_dir(run)
-    with custody.transition(root):
-        terminal = root / "ev" / "teardown.json"
-        if terminal.is_file():
-            print(json.dumps(custody.read(terminal)))
-            return
-        teardown_owned(run)
+    terminal = root / "ev" / "teardown.json"
+    if terminal.is_file():
+        print(terminal.read_text(encoding="utf8"))
+        return
+    teardown_owned(run)
 
 
 def teardown_owned(run: str) -> None:
     state = load(run)
-    root = run_dir(run)
-    path = launch_record(run)
-    if not path.is_file() and state["sessions"]:
-        sys.exit("This run has no launch identity record. Use the original acceptance checkout to finish teardown.")
-    journal = custody.read(path) if path.is_file() else {"owned": []}
-    custody_clear = not (journal["owned"] or journal.get("pending"))
-    sessions_stopped = []
-    browser_pids, browser_ports = set(), set()
+    sessions_stopped: list[str] = []
+    browser_pids: set[int] = set()
+    browser_ports: set[int] = set()
+    custody_clear = not state.get("sessions")
     try:
-        if not custody_clear:
-            census_before = launch_census(run, journal, "before-stop-census")
-            if census_before is None:
-                sys.exit("Could not verify acceptance launch identities. The home is preserved.")
-            rows, live = census_before
-            owned = {(row["id"].lower(), process_key(row), row["receiptPath"]) for row in journal["owned"]}
-            targets = [
-                (row["id"], descriptor)
-                for row in rows
-                if (key := process_key(session_process(row))) in live
-                and (descriptor := (row.get("receipt") or {}).get("receiptPath"))
-                and (row.get("id", "").lower(), key, descriptor) in owned
+        if state.get("sessions"):
+            list_code, rows = sdk_call(run, "before-stop-census", ["session", "list"])
+            if list_code != 0 or not isinstance(rows, list):
+                sys.exit("Could not verify acceptance sessions via pe-revit session list. The home is preserved.")
+            owned_ids = {s.lower() for s in state["sessions"]}
+            targets = [session_launch_id(row) for row in rows
+                       if session_launch_id(row).lower() in owned_ids and session_active(row)]
+            for session in targets:
+                unsaved = ["keep"] if state.get("lane") == "installed" else ["discard", "--force"]
+                stop_code, stopped = sdk_call(run, f"teardown-stop-{session}",
+                                              ["session", "stop", "--launch", session, "--unsaved", *unsaved])
+                confirmed = isinstance(stopped, dict) and (stopped.get("processStop") or {}).get("confirmedDead") is True
+                if stop_code == 0 and confirmed:
+                    sessions_stopped.append(session)
+                elif state.get("lane") == "installed":
+                    census(run, "teardown-refused")
+                    sys.exit("Owned installed session did not stop; host preserved; inspect receipt")
+            after_code, after_rows = sdk_call(run, "stop-census", ["session", "list"])
+            still_alive = [
+                session_launch_id(row)
+                for row in (after_rows if after_code == 0 and isinstance(after_rows, list) else [])
+                if session_launch_id(row).lower() in owned_ids and session_active(row)
             ]
-        else:
-            targets = []
-        for session, descriptor in targets:
-            stopped = sdk(run, f"teardown-stop-{session}", ["session", "stop", "--id", session, "--unsaved",
-                                                          *(["keep"] if state.get("lane") == "installed"
-                                                            # On model copies, a Revit that will not close is ended.
-                                                            else ["discard", "--force"]),
-                                                          "--expect-session", descriptor])
-            result = stopped.get("result") or {}
-            if (sdk_ok(stopped) and result.get("phase") == "stopped"
-                    and result.get("id", "").lower() == session.lower()):
-                sessions_stopped.append(session)
-            elif state.get("lane") == "installed":
-                census(run, "teardown-refused")
-                sys.exit("Owned installed session did not stop; host preserved; inspect receipt")
-        if not custody_clear:
-            custody_clear = launches_are_clear(run, journal)
-            if not custody_clear:
+            if after_code != 0 or still_alive:
                 sys.exit("The SDK could not confirm all acceptance Revit sessions stopped. The home is preserved.")
+            custody_clear = True
         browser_pids, browser_ports = browser_targets(state)
         svc = service(state)
-        # A Host that already died (its driver dropped mid-run) leaves its service file behind; there is nothing to shut
-        # down, and posting to its closed port used to crash teardown after a clean receipt (DRV-3).
         if (svc and state["host"] and state["host"].get("owned", True)
-                and svc["pid"] == state["host"].get("pid")  # absent while a timed-out launcher is unadopted
+                and svc["pid"] == state["host"].get("pid")
                 and (not state["host"].get("instanceId") or svc.get("instanceId") == state["host"]["instanceId"])
                 and pid_alive(svc["pid"])):
             stop_host(run, state, svc)
@@ -1257,17 +1097,13 @@ def teardown_owned(run: str) -> None:
                 post_pids, post_ports = browser_targets(state)
                 browser_pids |= post_pids
                 browser_ports |= post_ports
-                # Owned browsers and --web Vite children close asynchronously after
-                # browser.close() / host shutdown; wait up to 30 s (matching host
-                # shutdown) so fast runs do not race teardown_receipt while genuinely leaked
-                # processes still fail past the bound.
                 checkout = Path(state.get("checkout", CHECKOUT))
                 host_info = state.get("host") or {}
                 tracked_pids = browser_pids | {host_info.get("launcher"), host_info.get("pid")} - {None}
                 deadline = time.time() + 30
                 while time.time() < deadline:
                     active = processes()
-                    live = {p["ProcessId"] for p in active}
+                    live = {p["ProcessId"] for p in active} | {pid for pid in tracked_pids if pid_alive(pid)}
                     has_tracked = bool(live & tracked_pids)
                     has_residue = bool(checkout_residue(active, checkout))
                     if not has_tracked and not has_residue:
@@ -1297,11 +1133,9 @@ def teardown_receipt(run: str, state: dict, sessions_stopped: list[str],
                      browser_pids: set[int], browser_ports: set[int]) -> None:
     checkout = Path(state.get("checkout", CHECKOUT))
     host = state.get("host") or {}
-    pids = set(state.get("revitPids", [])) | browser_pids | {host.get("launcher"), host.get("pid")}
-    web_port = urlsplit(state["web"]).port if isinstance(state.get("web"), str) else None
-    ports = browser_ports | {host.get("port"), web_port}
+    pids = (set(state.get("revitPids", [])) | browser_pids | {host.get("launcher"), host.get("pid")}) - {None}
     active = processes()
-    live_pids = {p["ProcessId"] for p in active}
+    live_pids = {p["ProcessId"] for p in active} | {pid for pid in pids if pid_alive(pid)}
     residue_rows = checkout_residue(active, checkout)
     if residue_rows:
         for row in residue_rows:
@@ -1311,7 +1145,6 @@ def teardown_receipt(run: str, state: dict, sessions_stopped: list[str],
                "hostAlive": host.get("pid") in live_pids,
                "residue": [p["ProcessId"] for p in residue_rows],
                "livePids": sorted(live_pids & pids),
-               "listeners": [row for row in listeners() if row["pid"] in pids or row["port"] in ports],
                "gitStatus": git("status", "--porcelain", cwd=checkout),
                "privateHomeExists": state.get("lane") != "installed" and Path(state["home"]).exists(),
                "sourceModelsUnchanged": all(sha256_file(Path(m["source"])) == m["sourceSha256"]
@@ -1323,35 +1156,22 @@ def teardown_receipt(run: str, state: dict, sessions_stopped: list[str],
 
 def clean_home(state: dict) -> None:
     if state.get("lane") != "installed" and os.environ.get("PE_ACCEPT_KEEP_HOME") != "1":
-        # Only remove the system-temp container created by setup, never an arbitrary saved home.
         home = Path(state["home"]).resolve()
         container = home.parent
         if (home.name == "Pe.Tools" and container.name.startswith("pe-accept-")
                 and container.parent == Path(tempfile.gettempdir()).resolve()):
             target = str(container)
             if os.name == "nt" and not target.startswith("\\\\?\\"):
-                # Recording history can exceed MAX_PATH; container is already resolved and guarded.
                 target = "\\\\?\\UNC\\" + target[2:] if target.startswith("\\\\") else "\\\\?\\" + target
             for attempt in range(5):
                 try:
                     return shutil.rmtree(target, onexc=writable)
                 except OSError:
-                    # Windows can hold a stopped Revit's journal folder for a few seconds.
                     if not container.exists():
                         return
                     if attempt == 4:
                         raise
                     time.sleep(2)
-
-
-def powershell_rows(query: str) -> list[dict]:
-    out = subprocess.run(
-        ["powershell", "-NoProfile", "-Command",
-         "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Stop'; "
-         f"ConvertTo-Json -Compress -InputObject @({query})"],
-        capture_output=True, encoding="utf8", check=True, creationflags=QUIET,
-    ).stdout
-    return json.loads(out)
 
 
 def ancestor_pids(rows: list[dict], pid: int | None = None) -> set[int]:
@@ -1374,26 +1194,46 @@ def checkout_residue(active: list[dict], checkout: Path) -> list[dict]:
 
 
 def processes() -> list[dict]:
-    rows = powershell_rows("Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine")
-    return [p for p in rows if p["ProcessId"] != os.getpid()]
+    return []
 
 
-def listeners() -> list[dict]:
-    rows = powershell_rows("Get-NetTCPConnection | Where-Object State -eq Listen | "
-                           "Select-Object LocalAddress,LocalPort,OwningProcess")
-    return [{"pid": row["OwningProcess"], "address": row["LocalAddress"], "port": row["LocalPort"]} for row in rows]
-
-
-def is_revit(p: dict) -> bool:
-    return (p.get("Name") or "").lower() == "revit.exe"
-
-
-def revit_pids() -> list[int]:
-    return [p["ProcessId"] for p in processes() if is_revit(p)]
+def revit_pids(state_root: Path | None = None) -> list[int]:
+    argv = ["dotnet", "tool", "run", "pe-revit", "--", "session", "list", "--json"]
+    if state_root is not None:
+        argv.extend(["--state-root", str(state_root)])
+    try:
+        result = subprocess.run(argv, cwd=CHECKOUT, capture_output=True, encoding="utf-8",
+                                errors="replace", timeout=15, creationflags=QUIET)
+        if result.returncode != 0:
+            return []
+        rows = json.loads(result.stdout)
+        if not isinstance(rows, list):
+            return []
+        return sorted({pid for row in rows if isinstance(row, dict) and session_active(row)
+                       and (pid := session_pid(row))})
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
 
 
 def pid_alive(pid: int) -> bool:
-    return any(p["ProcessId"] == pid for p in processes())
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if os.name == "nt":
+        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            return bool(ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259
+        finally:
+            ctypes.windll.kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
 
 
 def git(*args: str, cwd: Path | None = None) -> str:

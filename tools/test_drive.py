@@ -187,10 +187,12 @@ elif verb == "sdk":
     name, action, code = rest[0], rest[2], Path("refuse.txt").read_text() if Path("refuse.txt").exists() else ""
     if action == "list": answer = {"result": {"documents": [{"openId": "one"}]}}
     elif action == "close" and code: answer = {"exitCode": 1, "diagnostics": [{"code": code, "detail": Path("say.txt").read_text() if Path("say.txt").exists() else "refused"}]}
-    elif action == "open": answer = {"result": {"document": {"openId": Path(rest[3]).stem, "centralPath": str(Path(rest[3]).parent / "hub.rvt")}}}
-    elif action == "hr": answer = {"result": {"phase": "ready" if "--restart" in rest else "no-change"}}
+    elif action == "open":
+        path_arg = rest[rest.index("--path") + 1] if "--path" in rest else rest[3]
+        answer = {"result": {"document": {"openId": Path(path_arg).stem, "centralPath": str(Path(path_arg).parent / "hub.rvt")}}}
+    elif action == "hr": answer = {"applied": "--restart" in rest, "restarted": "--restart" in rest, "restartRequired": False}
     else: answer = {"result": {}}
-    out(name + ".json", {"exitCode": 0, **answer})
+    out(name + ".json", {"exitCode": 0, **answer} if "result" in answer or "exitCode" in answer else answer)
 """
 
 
@@ -279,7 +281,7 @@ class StandInTest(unittest.TestCase):
                 self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
                 self.assertIn("(wait): Revit is waiting on the dialog 'Duplicate Types', with buttons ['OK']", done.stdout)
                 self.assertIn("Types already exist.", done.stdout)
-                self.assertIn("session dialogs --id acc-", done.stdout)
+                self.assertIn("seat dialogs --pid", done.stdout)
         self.assertEqual([c[0] for c in calls], ["teardown", "setup"])
         self.assertIn("setting up again, because its Revit is waiting on the dialog 'Duplicate Types'", done.stdout)
         self.dialogs.clear()
@@ -374,7 +376,7 @@ class StandInTest(unittest.TestCase):
         swap = f"d.setup('--model', {str(self.checkout / 'other.rvt') + '=B.rvt'!r})"
         done, calls = self.drive("d.check('bad', False)", name="two", setup=swap, **shared)
         self.assertEqual((done.returncode, {c[0] for c in calls}), (1, {"sdk"}), done.stdout + done.stderr)
-        self.assertEqual([Path(c[5]).name for c in calls if c[4] == "open"], ["B.rvt"])
+        self.assertEqual([Path(c[c.index("--path") + 1]).name for c in calls if c[4] == "open"], ["B.rvt"])
         root = next((self.checkout / ".artifacts/accept").glob("a-*"))
         self.assertEqual((root / "docs/B.rvt").read_bytes(), (self.checkout / "other.rvt").read_bytes())
         self.assertEqual([Path(m["source"]).name for m in json.loads((root / "run.json").read_text())["modelCopies"]], ["source.rvt", "other.rvt"])
@@ -751,7 +753,7 @@ class StandInTest(unittest.TestCase):
         done, calls = self.drive("hub = d.central('hub')", "d.check('two', [r['key'] for r in hub['locals']] == ['hub-local-1.rvt', 'hub-local-2.rvt'], hub)")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         sdk = [c[3:] for c in calls if c[0] == "sdk"]
-        self.assertEqual([(c[1], Path(c[2]).name, "--detach" in c) for c in sdk if c[1] == "open"],
+        self.assertEqual([(c[1], Path(c[c.index("--path") + 1]).name, "--detach" in c) for c in sdk if c[1] == "open"],
                          [("open", "hub-start.rvt", True), ("open", "hub-local-1.rvt", False), ("open", "hub-local-2.rvt", False)])
         self.assertEqual([c[1] for c in sdk], ["open", "save", "open", "open"])
         self.assertNotIn(str(self.checkout / "source.rvt"), [word for c in sdk for word in c])

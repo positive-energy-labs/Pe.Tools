@@ -18,9 +18,15 @@ $phases = [Collections.Generic.List[object]]::new()
 $windows = [Collections.Generic.List[object]]::new()
 $secrets = [Collections.Generic.HashSet[string]]::new()
 $now = @{}
-. "$PSScriptRoot\Machine.ps1"
-. "$PSScriptRoot\Msi.ps1"
-Add-Type -Path "$PSScriptRoot\Windows.cs" -ReferencedAssemblies System
+$sdkSandbox = if ($env:PE_SDK_RELEASE_SANDBOX -and (Test-Path -LiteralPath $env:PE_SDK_RELEASE_SANDBOX -PathType Container)) { $env:PE_SDK_RELEASE_SANDBOX } elseif (Test-Path -LiteralPath "$PSScriptRoot\Machine.ps1" -PathType Leaf) { $PSScriptRoot } else {
+  $pin = (Get-Content -Raw "$PSScriptRoot\..\..\global.json" | ConvertFrom-Json).'msbuild-sdks'.'Pe.Revit.Sdk'
+  $nuget = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.nuget\packages' }
+  Join-Path $nuget "pe.revit.sdk\$($pin.ToLowerInvariant())\tools\release-sandbox"
+}
+if (!(Test-Path -LiteralPath "$sdkSandbox\Machine.ps1" -PathType Leaf)) { throw "SDK release-sandbox not found at $sdkSandbox" }
+. "$sdkSandbox\Machine.ps1"
+. "$sdkSandbox\Msi.ps1"
+Add-Type -Path "$sdkSandbox\Windows.cs" -ReferencedAssemblies System
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
 # Windows Terminal retitles consoles and hosts them elsewhere. The watcher needs the classic console.
@@ -86,7 +92,7 @@ Phase 'later releases built' @('expected files') {
   New-LaterMsi $candidate $manifest $later $next
   New-LaterMsi $candidate $manifest $later $broken -Failing
   Copy-Item -LiteralPath $candidate -Destination $served
-  $server = Start-Process "$image\LocalApp\Positive Energy\Pe.Tools\bin\runtime\node.exe" -ArgumentList (Join-Arguments @("$PSScriptRoot\staged-asset.mjs", $served, "$work\port.txt")) -WindowStyle Hidden -PassThru
+  $server = Start-Process "$image\LocalApp\Positive Energy\Pe.Tools\bin\runtime\node.exe" -ArgumentList (Join-Arguments @("$sdkSandbox\staged-asset.mjs", $served, "$work\port.txt")) -WindowStyle Hidden -PassThru
   $now.server = $server.Id
   $now.port = [int](Wait-Until 15 'The release server starting' { Get-Content "$work\port.txt" -ErrorAction Stop })
   @{ version = $later; port = $now.port }

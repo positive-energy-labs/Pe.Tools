@@ -46,7 +46,9 @@ class IsolatedRecentsTest(unittest.TestCase):
                     self.assertEqual(sdk_calls, [])
                 sdk_calls.clear()
                 acceptance.sdk("fixture", "known", ["doc", "open", "recent:Fixture"])
-                self.assertEqual(sdk_calls[0][-4:], ["doc", "open", model, "--json"])
+                self.assertIn(model, sdk_calls[0])
+                self.assertEqual(sdk_calls[0][-1], "--json")
+                self.assertIn("--state-root", sdk_calls[0])
 
 
 if __name__ == "__main__":

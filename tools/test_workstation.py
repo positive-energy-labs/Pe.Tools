@@ -172,6 +172,8 @@ class WorkstationTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0, "Python 3.13.5\n", "")
             if args[0] == "powershell.exe":
                 return subprocess.CompletedProcess(args, 0, '{"revit":[],"signing":0}\n', "")
+            if args[:4] == ("dotnet", "tool", "run", "pe-revit"):
+                return subprocess.CompletedProcess(args, 1, "", "")
             return subprocess.CompletedProcess(args, 0, "", "")
 
         with tempfile.TemporaryDirectory() as temp:
@@ -563,6 +565,54 @@ class StopTests(unittest.TestCase):
             wrapper.stdout.close()
             with self.assertRaises(ProcessLookupError):
                 os.kill(command, 0)
+
+
+class CleanroomSdkWorkstationTests(unittest.TestCase):
+    def test_local_feed_has_pin_reads_feed_manifest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            feed = Path(temp)
+            (feed / "feed-manifest.json").write_text(
+                json.dumps({"version": "2.0.0-cleanroom.20", "artifacts": []}),
+                encoding="utf-8",
+            )
+            self.assertTrue(workstation.local_feed_has_pin(feed, "2.0.0-cleanroom.20"))
+            self.assertFalse(workstation.local_feed_has_pin(feed, "2.0.0-cleanroom.99"))
+
+    def test_with_sdk_source_auto_passes_configfile_to_dotnet_tool_restore(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cfg = Path(temp) / "nuget-test.config"
+            cfg.write_text("<configuration/>", encoding="utf-8")
+            with (
+                patch.object(
+                    workstation,
+                    "resolve_sdk_source",
+                    return_value=workstation.SdkSource("local", "local", temp),
+                ),
+                patch.object(workstation, "takes_build_lane", return_value=False),
+                patch.object(workstation, "sdk_restore_environment", return_value=(cfg, {})),
+                patch.object(workstation, "seed_sdk", return_value=0),
+                patch.object(workstation, "run_command", return_value=0) as run_cmd,
+            ):
+                rc = workstation.with_sdk_source(["dotnet", "tool", "restore"])
+            self.assertEqual(0, rc)
+            self.assertEqual(
+                ("dotnet", "tool", "restore", "--configfile", str(cfg)),
+                run_cmd.call_args.args,
+            )
+
+    def test_windows_inventory_delegates_to_pe_revit_doctor_json(self):
+        payload = {
+            "revitInstalls": [{"majorYear": 2025}, {"majorYear": 2026}],
+            "codeSigningCertCount": 2,
+        }
+        with patch.object(
+            workstation,
+            "probe",
+            return_value=subprocess.CompletedProcess([], 0, json.dumps(payload), ""),
+        ) as mocked:
+            inv = workstation.windows_inventory()
+        self.assertEqual({"revit": ["2025", "2026"], "signing": 2}, inv)
+        mocked.assert_called_once_with("dotnet", "tool", "run", "pe-revit", "--", "doctor", "--json")
 
 
 if __name__ == "__main__":
