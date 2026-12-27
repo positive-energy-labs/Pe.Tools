@@ -627,9 +627,12 @@ def main() -> int:
         )
         journal_dir = tmp_root / "user-owned-journal"
         journal_dir.mkdir(parents=True, exist_ok=True)
-        (journal_dir / "AddInsSettings.json").write_text("{}", encoding="utf-8")
+        (journal_dir / "AddInsSettings.json").write_text(
+            '{"DisableAllAddIns":false,"AddInItemSettings":[]}',
+            encoding="utf-8",
+        )
         (journal_dir / "journal.0000.txt").write_text(
-            "' \nDim Jrn\nSet Jrn = CrsJournalScript\n",
+            "' Build: 2026\r\nDim Jrn\r\nSet Jrn = CrsJournalScript\r\n",
             encoding="utf-8",
         )
         addin_xml = (
@@ -645,14 +648,14 @@ def main() -> int:
             '  </AddIn>\n'
             '</RevitAddIns>\n'
         )
-        (journal_dir / "PeTools.addin").write_text(addin_xml, encoding="utf-8")
+        (journal_dir / "00_PeTools.addin").write_text(addin_xml, encoding="utf-8")
         revit26_exe = Path(r"C:\Program Files\Autodesk\Revit 2026\Revit.exe")
         user_env = {
             **os.environ,
-            "PE_REVIT_STATE_ROOT": str(state_root),
             "PE_REVIT_DISABLE_BADGE": "1",
         }
         user_env.pop("PE_REVIT_INTENT_DIR", None)
+        user_env.pop("PE_REVIT_STATE_ROOT", None)
         user_proc = subprocess.Popen(
             [str(revit26_exe), str(journal_dir / "journal.0000.txt")],
             cwd=str(journal_dir),
@@ -662,7 +665,7 @@ def main() -> int:
         user_session = None
         deadline = time.time() + 180
         while time.time() < deadline:
-            listed, _ = pe_revit("session", "list", "--json", state_root=state_root)
+            listed, _ = pe_revit("session", "list", "--json")
             sessions = listed if isinstance(listed, list) else listed.get("sessions", [])
             for s in sessions:
                 if s.get("process", {}).get("pid") == user_proc.pid:
@@ -677,7 +680,6 @@ def main() -> int:
         assert user_session.get("custody") == "user_owned", f"Expected custody=user_owned, got {user_session}"
         refused_stop, refused_proc = pe_revit(
             "session", "stop", "--launch", user_launch_id, "--json",
-            state_root=state_root,
             check=False,
         )
         print(f"[proof 1B] user-owned stop refusal (exit={refused_proc.returncode}): {json.dumps(refused_stop)}", flush=True)
@@ -687,6 +689,10 @@ def main() -> int:
         kill_pid(user_proc.pid)
         user_proc.wait(timeout=30)
         manual_pids.remove(user_proc.pid)
+        default_session_file = Path(os.environ["LOCALAPPDATA"]) / "Pe.Revit.Sdk" / "sessions" / f"{user_launch_id}.json"
+        default_session_file.unlink(missing_ok=True)
+        default_receipt_file = Path(os.environ["LOCALAPPDATA"]) / "Pe.Revit.Sdk" / "sessions" / "user-receipts" / f"{user_launch_id}.PeTools.ready.json"
+        default_receipt_file.unlink(missing_ok=True)
         report["steps"]["proof1B_user_owned_custody"] = {
             "launchId": user_launch_id,
             "pid": user_proc.pid,
