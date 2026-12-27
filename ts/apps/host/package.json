@@ -34,6 +34,7 @@
     "@pe/loads-host": "workspace:*",
     "@pe/mcps": "workspace:*",
     "@pe/product-catalog": "workspace:*",
+    "@pe/revit-client": "file:../../../.artifacts/sdk/pe-revit-client.tgz",
     "@pe/rooms-contract": "workspace:*",
     "@pe/rooms-host": "workspace:*",
     "@pe/runtime": "workspace:*",
@@ -50,7 +51,6 @@
   },
   "devDependencies": {
     "@pe/loads-contract": "workspace:*",
-    "@pe/revit-client": "file:../../../sdk/pe-revit-client-0.1.0-beta.261.tgz",
     "@types/node": "^25.6.2",
     "@types/ws": "catalog:",
     "tsx": "catalog:",

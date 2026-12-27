@@ -4,8 +4,11 @@
     <PropertyGroup>
         <PeRevitYears>2023;2024;2025;2026</PeRevitYears>
         <PeDefaultRevitYear>2025</PeDefaultRevitYear>
+        <PeProductId>Pe.Tools</PeProductId>
+        <PeProductSlug>PeTools</PeProductSlug>
         <PeProductVendorName>Positive Energy</PeProductVendorName>
         <PeProductName>Pe.Tools</PeProductName>
+        <PeSdkCompanionVersion>$(PeSdkVersion)</PeSdkCompanionVersion>
         <!-- English only: Roslyn's 13 translated resource folders were 6 MB per Revit year. -->
         <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
 

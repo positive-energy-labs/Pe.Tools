@@ -151,6 +151,56 @@ def sdk_model():
     return nuget_cache() / "pe.revit.sdk" / sdk_pin().lower() / "models/DocFenceContract.tla"
 
 
+def sdk_npm_tarball_destination():
+    return ROOT / ".artifacts" / "sdk" / "pe-revit-client.tgz"
+
+
+def locate_local_npm_tarball(feed_dir, pin):
+    manifest_path = feed_dir / "feed-manifest.json"
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if manifest.get("version") == pin:
+                for artifact in manifest.get("artifacts", []):
+                    if artifact.get("kind") == "npm" and artifact.get("relativePath"):
+                        candidate = (feed_dir / artifact["relativePath"]).resolve()
+                        if candidate.is_file():
+                            return candidate
+        except (OSError, json.JSONDecodeError):
+            pass
+    direct = feed_dir / "npm" / f"pe-revit-client-{pin}.tgz"
+    return direct if direct.is_file() else None
+
+
+def stage_npm_client(source=None):
+    source = source or resolve_sdk_source()
+    dest = sdk_npm_tarball_destination()
+    if source.kind != "local" or not source.feed:
+        if dest.is_file():
+            return 0
+        print(
+            f"Cannot stage @pe/revit-client tarball: SDK source is '{source.kind}' ({source.detail}). "
+            "Set PE_SDK_FEED or mirror ~/source/feeds/pe-revit-sdk.",
+            file=sys.stderr,
+        )
+        return 1
+    tarball = locate_local_npm_tarball(Path(source.feed), sdk_pin())
+    if tarball is None:
+        print(
+            f"Missing npm tarball for pinned SDK {sdk_pin()} under {source.feed}/npm/.",
+            file=sys.stderr,
+        )
+        return 1
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    src_bytes = tarball.read_bytes()
+    if not dest.is_file() or dest.read_bytes() != src_bytes:
+        with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
+            staged = Path(temp) / dest.name
+            staged.write_bytes(src_bytes)
+            os.replace(staged, dest)
+    return 0
+
+
 def local_feed_has_pin(feed_dir, pin):
     if not feed_dir.is_dir():
         return False
@@ -764,7 +814,9 @@ def setup():
     ensure_hook_modes(ROOT)
     hide_artifacts_from_search(ROOT)
 
-    failed = run(*WORKSPACE_INSTALL, cwd=ROOT / "ts")
+    source = resolve_sdk_source()
+    failed = stage_npm_client(source)
+    failed |= run(*WORKSPACE_INSTALL, cwd=ROOT / "ts")
     if BROWSER.is_dir() and not chromium_launches():
         failed |= run("node", str(BROWSER / "cli.js"), "install", "chromium")
     elif not BROWSER.is_dir():
@@ -772,7 +824,6 @@ def setup():
     else:
         print("Setup: Chromium already launches.")
 
-    source = resolve_sdk_source()
     if source.kind == "missing":
         print(f"Setup: private NuGet restore skipped. {source.error}", file=sys.stderr)
         failed = 1
@@ -829,6 +880,7 @@ def main(argv=None):
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("doctor").add_argument("--json", action="store_true", help="emit doctor results as JSON")
     actions.add_parser("setup")
+    actions.add_parser("stage-npm-client", help="stage @pe/revit-client tarball from the local SDK feed into .artifacts/sdk/")
     sdk_source = actions.add_parser("with-sdk-source", help="run a command with the pinned SDK's NuGet source")
     sdk_source.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
@@ -836,6 +888,8 @@ def main(argv=None):
         return doctor(args.json)
     if args.action == "setup":
         return setup()
+    if args.action == "stage-npm-client":
+        return stage_npm_client()
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
         sdk_source.error("a command is required")
