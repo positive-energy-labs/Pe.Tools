@@ -1,36 +1,8 @@
 import { z } from "zod";
+import type { RevitDetailParameterValues } from "../../generated/host-ops.generated.ts";
+import { nativeResponseDefinitionSchema } from "../native-schemas.ts";
 
-export const measuredValueSchema = z.object({
-  value: z.string(),
-  unit: z.string(),
-  display: z.string().optional(),
-});
-export type MeasuredValue = z.infer<typeof measuredValueSchema>;
-
-const unitLabel = (unit: string): string => {
-  const name = /^autodesk\.unit\.unit:([^-]+)-[\d.]+$/.exec(unit)?.[1];
-  if (!name) return unit;
-  return name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
-};
-
-export const showCellValue = (value: unknown): string => {
-  if (typeof value === "string") return value;
-  if (value === undefined) return "(absent)";
-  if (
-    value !== null &&
-    typeof value === "object" &&
-    "value" in value &&
-    typeof value.value === "string"
-  ) {
-    const cell = value as { value: string; unit?: unknown; display?: unknown };
-    return typeof cell.display === "string"
-      ? cell.display
-      : typeof cell.unit === "string"
-        ? `${cell.value} ${unitLabel(cell.unit)}`
-        : cell.value;
-  }
-  return JSON.stringify(value);
-};
+export { measuredValueSchema } from "./canonical-target.ts";
 
 export const measuredDisplayUnitSchema = z.object({
   specTypeId: z.string(),
@@ -39,7 +11,6 @@ export const measuredDisplayUnitSchema = z.object({
   symbol: z.string().nullish(),
   refusal: z.string().nullish(),
 });
-export type MeasuredDisplayUnit = z.infer<typeof measuredDisplayUnitSchema>;
 
 const scheduleColumnSchema = z.object({
   columnNumber: z.number().int(),
@@ -52,19 +23,11 @@ const scheduleColumnSchema = z.object({
     .nullish(),
 });
 
-const scheduleCellBindingTargetSchema = z.object({
-  elementId: z.number().int(),
-  parameterId: z.number().int(),
-  parameterName: z.string().nullish(),
-  storageType: z.string(),
-  isReadOnly: z.boolean(),
-  hasValue: z.boolean(),
-  rawValue: z.string().nullable(),
-  elementLabel: z.string().nullish(),
-  uniqueId: z.string().nullish(),
-  scope: z.string().nullish(),
-  displayValue: z.string().nullish(),
-});
+export const parameterTargetSchema =
+  nativeResponseDefinitionSchema<RevitDetailParameterValues.Res.ParameterTarget>(
+    "revit.detail.parameter-values",
+    "ParameterTarget",
+  );
 
 const scheduleCellBindingSchema = z.object({
   columnNumber: z.number().int(),
@@ -76,9 +39,10 @@ const scheduleCellBindingSchema = z.object({
   displayValue: z.string().nullish(),
   isTypeParameter: z.boolean().default(false),
   isEditable: z.boolean().default(false),
+  blockerReason: z.string().nullish(),
   blocker: z.string().default("None"),
   hasMixedValues: z.boolean().default(false),
-  targets: z.array(scheduleCellBindingTargetSchema),
+  targets: z.array(parameterTargetSchema),
   displayUnit: measuredDisplayUnitSchema.nullish(),
 });
 

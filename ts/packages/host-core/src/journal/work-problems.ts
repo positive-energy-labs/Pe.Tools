@@ -19,7 +19,7 @@ export const problemText = ({ path, message }: WorkProblem) =>
   path.length ? `${path.join(".")}: ${message}` : message;
 
 const throughEdit = (path: WorkPath): WorkPath => {
-  const edit = path.indexOf("edit");
+  const edit = path.findIndex((key) => key === "edit" || key === "suggestion");
   return edit < 0 ? path : path.slice(0, edit + 1);
 };
 
@@ -48,7 +48,7 @@ export function introducedProblem(
 }
 
 function heldCell(doc: unknown, path: WorkPath): WorkPath {
-  const edit = path.indexOf("edit");
+  const edit = path.findIndex((key) => key === "edit" || key === "suggestion");
   let cell = edit > 0 ? path.slice(0, edit) : path;
   while (
     cell.length &&

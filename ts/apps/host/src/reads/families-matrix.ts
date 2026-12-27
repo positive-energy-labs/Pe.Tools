@@ -1,50 +1,84 @@
 import { familyCellValueSchema } from "@pe/host-contracts/agent";
+import { loadedFamilyCellSchema } from "@pe/host-contracts/agent/reads/families";
 import type {
+  LoadedFamilyCell,
   TypeValues,
   TypeRow,
   ParamColumn,
   PivotRow,
   PivotFamily,
 } from "@pe/host-contracts/agent/reads/families";
-import type { RevitMatrixLoadedFamilies } from "@pe/host-contracts/generated";
+import type {
+  RevitApplyParameterValues,
+  RevitCatalogLoadedFamilies,
+  RevitMatrixLoadedFamilies,
+} from "@pe/host-contracts/generated";
+
 type FamilySnapshotRecord = RevitMatrixLoadedFamilies.Res.FamilySnapshotRecord;
+type CatalogFamily = RevitCatalogLoadedFamilies.Res.LoadedFamilyCatalogEntry;
+type LoadedType = RevitCatalogLoadedFamilies.Res.LoadedFamilyTypeEntry;
+type KeptTarget = RevitApplyParameterValues.Res.ParameterTarget;
+
 const visibleParameters = (family: FamilySnapshotRecord) =>
   family.parameters.filter((p) => p.excludedReason == null);
 const cellText = (value: string | null | undefined) => value ?? "";
-const typeRowKey = (family: { familyName: string }, typeName: string) =>
-  JSON.stringify([family.familyName, typeName]);
+const typeRowKey = (family: { familyName: string }, type: LoadedType) =>
+  type.typeUniqueId || JSON.stringify([family.familyName, type.typeName]);
 const isYesNo = (id: string | null | undefined) =>
   id?.startsWith("autodesk.spec:spec.bool") === true;
-export function matrixModel(families: readonly FamilySnapshotRecord[]) {
+export const keptCellKey = (uniqueId: string, parameterId: number) => `${uniqueId}\0${parameterId}`;
+
+const resolvedTypes = (
+  family: FamilySnapshotRecord,
+  catalogByUid: ReadonlyMap<string, CatalogFamily>,
+): readonly LoadedType[] =>
+  family.types?.length
+    ? family.types
+    : (catalogByUid.get(family.familyUniqueId)?.types ??
+      family.typeNames.map((typeName) => ({
+        typeName,
+        typeId: 0,
+        typeUniqueId: "",
+        placedInstanceCount: 0,
+      })));
+
+export function matrixModel(
+  families: readonly FamilySnapshotRecord[],
+  catalogFamilies: readonly CatalogFamily[] = [],
+  keptTargets?: ReadonlyMap<string, KeptTarget>,
+) {
+  const catalogByUid = new Map(catalogFamilies.map((f) => [f.familyUniqueId, f]));
   const params = new Map<string, ParamColumn & { seen: Set<string> }>();
   const rows: TypeRow[] = [];
   for (const family of families) {
     const visible = visibleParameters(family);
     for (const param of visible) {
       const key = param.definition.identity.key;
-      let entry = params.get(key);
-      if (!entry) {
-        entry = {
-          key,
-          name: param.definition.identity.name,
-          kind: param.kind,
-          isInstance: param.definition.isInstance ?? false,
-          isBuiltIn: param.definition.identity.kind === "BuiltInParameter",
-          isProjectOnly: param.kind === "ProjectParameter",
-          familyCount: 0,
-          yesNo: isYesNo(param.definition.dataTypeId),
-          displayUnit: param.displayUnit ?? null,
-          seen: new Set<string>(),
-        };
-        params.set(key, entry);
-      }
+      const entry =
+        params.get(key) ??
+        params
+          .set(key, {
+            key,
+            name: param.definition.identity.name,
+            kind: param.kind,
+            isInstance: param.definition.isInstance ?? false,
+            isBuiltIn: param.definition.identity.kind === "BuiltInParameter",
+            isProjectOnly: param.kind === "ProjectParameter",
+            familyCount: 0,
+            yesNo: isYesNo(param.definition.dataTypeId),
+            displayUnit: param.displayUnit ?? null,
+            seen: new Set<string>(),
+          })
+          .get(key)!;
       if (!entry.seen.has(family.familyUniqueId)) {
         entry.seen.add(family.familyUniqueId);
         entry.familyCount += 1;
       }
     }
-    for (const typeName of family.typeNames) {
+    const types = resolvedTypes(family, catalogByUid);
+    for (const type of types) {
       const values: TypeRow["values"] = {};
+      const cells: Record<string, LoadedFamilyCell> = {};
       const scopes: TypeRow["scopes"] = {};
       const formulas: TypeRow["formulas"] = {};
       const storageTypes: TypeRow["storageTypes"] = {};
@@ -52,23 +86,55 @@ export function matrixModel(families: readonly FamilySnapshotRecord[]) {
       const yesNos: NonNullable<TypeRow["yesNos"]> = {};
       for (const param of visible) {
         const key = param.definition.identity.key;
-        values[key] = cellText(param.valuesPerType[typeName]);
+        const snap = type.typeUniqueId ? param.cellsByTypeUniqueId?.[type.typeUniqueId] : undefined;
+        const kept =
+          snap?.scope === "type" && type.typeUniqueId
+            ? keptTargets?.get(keptCellKey(type.typeUniqueId, snap.parameterId))
+            : undefined;
+        const src = kept ?? snap;
+        const displayUnit = src?.displayUnit ?? param.displayUnit ?? null;
+        const specTypeId = src?.specTypeId ?? param.definition.dataTypeId ?? null;
+        values[key] = cellText(
+          kept
+            ? kept.hasValue
+              ? (kept.displayValue ?? kept.rawValue ?? "")
+              : ""
+            : (snap?.displayValue ?? param.valuesPerType[type.typeName] ?? null),
+        );
+        if (snap && src) {
+          cells[key] = {
+            parameterId: snap.parameterId,
+            scope: loadedFamilyCellSchema.shape.scope.parse(snap.scope),
+            rawValue: src.rawValue ?? null,
+            isReadOnly: snap.scope === "instance" || src.isReadOnly,
+            hasValue: src.hasValue,
+            displayValue: src.displayValue ?? null,
+            displayUnit,
+            specTypeId,
+            ...(src.identity !== undefined ? { identity: src.identity } : {}),
+          };
+        }
         scopes[key] = param.scope;
         formulas[key] = param.formulaState;
         storageTypes[key] = familyCellValueSchema.shape.storageType.safeParse(
           param.storageType,
         ).data;
-        displayUnits[key] = param.displayUnit ?? null;
-        yesNos[key] = isYesNo(param.definition.dataTypeId);
+        displayUnits[key] = displayUnit;
+        yesNos[key] = isYesNo(specTypeId);
       }
       rows.push({
-        key: typeRowKey(family, typeName),
+        key: typeRowKey(family, type),
         familyId: family.familyId,
+        familyUniqueId: family.familyUniqueId,
         familyName: family.familyName,
         categoryName: family.categoryName ?? "",
-        typeName,
-        typeCount: family.typeNames.length,
+        typeId: type.typeId,
+        typeUniqueId: type.typeUniqueId,
+        typeName: type.typeName,
+        placedInstanceCount: type.placedInstanceCount,
+        typeCount: types.length,
         values,
+        cells,
         scopes,
         formulas,
         storageTypes,
@@ -131,7 +197,7 @@ export function buildPivot(
     familyUniqueId: family.familyUniqueId,
     name: family.familyName,
     category: family.categoryName ?? "",
-    types: family.typeNames.length,
+    types: family.types?.length || family.typeNames.length,
     placed: family.placedInstanceCount ?? 0,
     params: pivotRows.filter((row) => Object.hasOwn(row.filledByFamily, family.familyName)).length,
   }));

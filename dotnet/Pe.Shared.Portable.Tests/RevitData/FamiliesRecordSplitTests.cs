@@ -79,6 +79,19 @@ public sealed class FamiliesRecordSplitTests {
             Issues: [],
             IsPartial: false
         );
+        var matrixCell = new LoadedFamilyCellSnapshot(
+            ParameterId: 901,
+            Scope: "type",
+            RawValue: "2",
+            IsReadOnly: false,
+            HasValue: true,
+            DisplayValue: "2'-0\"",
+            DisplayUnit: new MeasuredDisplayUnit("autodesk.spec.aec:length-2.0.0", "autodesk.unit.unit:feetFractionalInches-1.0.1", "Feet and fractional inches", null),
+            SpecTypeId: "autodesk.spec.aec:length-2.0.0"
+        );
+        var matrixParam = SampleParameter("Width", "2'-0\"") with {
+            CellsByTypeUniqueId = new Dictionary<string, LoadedFamilyCellSnapshot> { ["sym-uid-1"] = matrixCell }
+        };
         var matrixRecord = new FamilySnapshotRecord(
             FamilyId: 42,
             FamilyUniqueId: "uid-42",
@@ -86,11 +99,12 @@ public sealed class FamiliesRecordSplitTests {
             CategoryName: "Mechanical Equipment",
             VersionGuid: null,
             TypeNames: ["Standard"],
-            Parameters: [SampleParameter("Width", "2'-0\"")],
+            Parameters: [matrixParam],
             Issues: [new RevitDataIssue("ProjectValuesCollected", RevitDataIssueSeverity.Info, "VAV Box")],
             IsPartial: false,
             PlacedInstanceCount: 5,
-            ScheduleNames: ["Mechanical Equipment Schedule"]
+            ScheduleNames: ["Mechanical Equipment Schedule"],
+            Types: [new LoadedFamilyTypeEntry("Standard", 101, "sym-uid-1", 5)]
         );
 
         var extractResponse = new LoadedFamiliesMatrixData([], [], ElapsedMs: 12.5, AuthoredSnapshots: [authored]);
@@ -115,7 +129,15 @@ public sealed class FamiliesRecordSplitTests {
             Assert.That(roundtrippedMatrix.Families, Has.Count.EqualTo(1));
             Assert.That(roundtrippedMatrix.Families[0].PlacedInstanceCount, Is.EqualTo(5));
             Assert.That(roundtrippedMatrix.Families[0].ScheduleNames, Is.EqualTo(new[] { "Mechanical Equipment Schedule" }));
+            Assert.That(roundtrippedMatrix.Families[0].Types, Has.Count.EqualTo(1));
+            Assert.That(roundtrippedMatrix.Families[0].Types![0].TypeUniqueId, Is.EqualTo("sym-uid-1"));
+            Assert.That(roundtrippedMatrix.Families[0].Types![0].PlacedInstanceCount, Is.EqualTo(5));
             Assert.That(roundtrippedMatrix.Families[0].Parameters.Single().ValuesPerType["Standard"], Is.EqualTo("2'-0\""));
+            Assert.That(roundtrippedMatrix.Families[0].Parameters.Single().CellsByTypeUniqueId!["sym-uid-1"].ParameterId, Is.EqualTo(901));
+            Assert.That(roundtrippedMatrix.Families[0].Parameters.Single().CellsByTypeUniqueId!["sym-uid-1"].RawValue, Is.EqualTo("2"));
+            Assert.That(roundtrippedMatrix.Families[0].Parameters.Single().CellsByTypeUniqueId!["sym-uid-1"].IsReadOnly, Is.False);
+            Assert.That(roundtrippedMatrix.Families[0].Parameters.Single().CellsByTypeUniqueId!["sym-uid-1"].SpecTypeId, Is.EqualTo("autodesk.spec.aec:length-2.0.0"));
+            Assert.That(roundtrippedMatrix.Families[0].Parameters.Single().CellsByTypeUniqueId!["sym-uid-1"].DisplayUnit?.TypeId, Is.EqualTo("autodesk.unit.unit:feetFractionalInches-1.0.1"));
 
             Assert.That(roundtrippedRequest.Snapshots, Has.Count.EqualTo(1));
             Assert.That(roundtrippedRequest.Snapshots![0].AuthoredParameters.Single().Definition.Identity.Name, Is.EqualTo("Width"));

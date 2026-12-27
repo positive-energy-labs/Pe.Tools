@@ -5,7 +5,7 @@ import { historyListSchema, type DocumentKey, type Reading } from "@pe/host-cont
 import { createBasisRatchet, revisionBasis, type ReadingOutcome } from "@pe/runtime/basis";
 import { List, useCollection } from "@pe/ui/list";
 import { Button, Chip, Empty } from "@pe/ui/write";
-import { commitAddress, useAddressVisit, type Visit } from "#/route/url";
+import { browserAddress, commitAddress, useAddressVisit, type Visit } from "#/route/url";
 import { compareQuery, liveReturn } from "./decision";
 import {
   HistoryUnavailableError,
@@ -31,6 +31,48 @@ type HistoryReading = { document: DocumentKey } & Extract<
 
 const lastHistoryList = (reading: HistoryReading | null) =>
   reading?.state === "ready" ? reading.observation : reading?.previous;
+
+export function recordedPointRows(
+  points: HistoryList | undefined,
+  route: string,
+  currentSearch: URLSearchParams,
+  pathname: string,
+) {
+  return (points?.points ?? []).flatMap((point) => {
+    const poses = point.history.poses.filter((p) => p.route === route);
+    const label = { afterWrite: "After write", synced: "Synced", captured: "Captured" }[
+      point.reason.kind
+    ];
+    if (poses.length) {
+      return poses.map((pose) => ({
+        key: `${point.id}:${pose.instance}`,
+        item: {
+          label,
+          at: new Date(point.at).toLocaleString(),
+          href: pointHref(point, pose.instance),
+          refusal: points!.unavailable.find(
+            (item) => item.point === point.id && item.instance === pose.instance,
+          )?.reason,
+        },
+      }));
+    }
+    const params = new URLSearchParams(currentSearch);
+    params.set("at", point.id);
+    params.set("target", point.document);
+    params.delete("atInstance");
+    return [
+      {
+        key: `${point.id}:document`,
+        item: {
+          label,
+          at: new Date(point.at).toLocaleString(),
+          href: `${pathname}?${params.toString()}`,
+          refusal: undefined,
+        },
+      },
+    ];
+  });
+}
 
 export function HistoryBoundary({
   address,
@@ -156,28 +198,16 @@ export function RecordedPoints({
     address.view(search, visit);
   };
   const points = lastHistoryList(reading);
+  const currentSearch = address.read().toString();
   const rows = useMemo(
     () =>
-      (points?.points ?? []).flatMap((point) => {
-        const poses = point.history.poses.filter((p) => p.route === route);
-        const label = { afterWrite: "After write", synced: "Synced", captured: "Captured" }[
-          point.reason.kind
-        ];
-        return (poses.length ? poses : [undefined]).map((pose) => ({
-          key: `${point.id}:${pose?.instance ?? "unavailable"}`,
-          item: {
-            label,
-            at: new Date(point.at).toLocaleString(),
-            href: pose && pointHref(point, pose.instance),
-            refusal: pose
-              ? points!.unavailable.find(
-                  (item) => item.point === point.id && item.instance === pose.instance,
-                )?.reason
-              : "This route was never published at this point",
-          },
-        }));
-      }),
-    [points, route],
+      recordedPointRows(
+        points,
+        route,
+        new URLSearchParams(currentSearch),
+        browserAddress().pathname,
+      ),
+    [points, route, currentSearch],
   );
   const open = (href: string) => {
     const visit = visitAtPress();

@@ -102,6 +102,11 @@ test("no native read sends an Internal == true Read without derived-command prov
   const calls = found.flatMap((f) => f.calls);
   expect(calls.filter((c) => c.key !== null && internal.has(c.key))).toEqual([
     expect.objectContaining({
+      at: expect.stringMatching(/^apps\/host\/src\/cell-edit\.ts:/),
+      key: "revit.detail.parameter-values",
+      via: '"sheet.plan"',
+    }),
+    expect.objectContaining({
       at: expect.stringMatching(/^apps\/host\/src\/host-catalog\.ts:/),
       key: "revit.read.commands.list",
       via: '"route:capabilities.find"',
@@ -110,6 +115,11 @@ test("no native read sends an Internal == true Read without derived-command prov
       at: expect.stringMatching(/^apps\/host\/src\/local\/rehearsal-dispatch\.ts:/),
       key: "rehearsal.native-run",
       via: '"rehearsal.run"',
+    }),
+    expect.objectContaining({
+      at: expect.stringMatching(/^packages\/host-internal\/src\/put-back\.ts:/),
+      key: "revit.detail.parameter-values",
+      via: "command",
     }),
     expect.objectContaining({
       at: expect.stringMatching(/^products\/rooms\/host\/src\/takeoffs\.ts:/),

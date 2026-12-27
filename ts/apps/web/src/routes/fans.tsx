@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, useState, type ComponentProps } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { cellPatches, type CellWrite, type Consumed } from "@pe/host-contracts/agent";
+import { type CellWrite, type Consumed } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { routeDeclarations } from "@pe/host-contracts/agent/route-manifest";
 import { fanWriteScopeMessage, fansDocumentSchema } from "@pe/ducts-contract/fans/fans";
@@ -19,11 +19,10 @@ import {
 } from "@pe/ducts-web/fans/context";
 import { LedgerBody, RosterBody } from "@pe/ducts-web/fans/mount";
 import { Loading, Pane, Split } from "@pe/ui/pane";
-import { PutBack } from "@pe/web-kernel/put-back";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { cellWords } from "#/work/cell-words";
-import { ReviewList, unreviewedNote } from "#/work/review-list";
-import { useCommand } from "#/work/use-command";
+import { WorkPutBack } from "#/work/parameter-work";
+import { ReviewList, unreviewedNote } from "@pe/ui/parameters";
 import { useDisplayedRead, useRead } from "#/work/use-read";
 import { ModelPictureView } from "#/work/picture";
 import { Sheet } from "#/work/sheet";
@@ -115,11 +114,15 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
             ? rows.find((row) => stableFanKey(row) === fan.ids[0])
             : undefined;
       if (!port) throw Error(fanWriteScopeMessage);
-      const patches = cellPatches([], "writeIntent", (hvac.work.doc?.writeIntent ?? {}) as never, {
-        kind: "set",
-        rung: { value: { walk: { unitId: port.unitId, portIndex: port.portIndex } } },
-      });
-      const outcome = await hvac.work.apply(patches, { label: "Write scope" });
+      const outcome = await hvac.work.edit(
+        [
+          {
+            target: { at: "cell", product: "fans", cell: "writeIntent" },
+            value: { walk: { unitId: port.unitId, portIndex: port.portIndex } },
+          },
+        ],
+        "Write scope",
+      );
       if (!outcome.ok) {
         hvac.say(outcome.error);
         throw Error(outcome.error);
@@ -145,40 +148,20 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
     },
   } satisfies ComponentProps<typeof ReviewedCommandButton>;
 
-  const command = useCommand();
-  const putBack = target && !hvac.readOnly && (
-    <PutBack
+  const putBack = (
+    <WorkPutBack
       key="put-back"
+      work={hvac.work}
+      target={target}
+      readOnly={hvac.readOnly}
       empty="This computer has no written fan values to put back."
-      reach={({ wrote }) =>
-        wrote.scope === "type" ? "On the type: changes every fan of this type." : null
-      }
-      list={async () => {
-        const outcome = await command.run(handle("fans.written"), target);
-        if (outcome.kind !== "done")
-          throw Error(outcome.kind === "failed" ? outcome.error : "This tab stopped waiting");
-        return writtenFanValuesSchema.parse(outcome.result).values;
-      }}
-      putBack={async ({ receipt, value }) => {
-        const { uniqueId, parameterId } = value.wrote;
-        const patches = cellPatches([], "putBack", (hvac.work.doc?.putBack ?? {}) as never, {
-          kind: "set",
-          rung: { value: { values: [{ receipt, uniqueId, parameterId }] } },
-        });
-        const staged = await hvac.work.apply(patches, { label: "Put back" });
-        if (!staged.ok) return { kind: "error", text: staged.error };
-        const planned = await command.plan(handle("fans.put-back"), target, {
-          work: { key: hvac.work.key, revision: staged.revision },
-        });
-        const outcome = planned.kind === "done" ? await command.apply() : planned;
-        if (outcome.kind === "failed") return { kind: "error", text: outcome.error };
-        if (outcome.kind === "detached")
-          return { kind: "advisory", text: "Still running. Open this list again to check." };
-        const told = putBackOutcome(value, outcome.result);
-        return {
-          ...told,
-          text: [told.text, revitWarnings(outcome.result)].filter(Boolean).join(" "),
-        };
+      typeReach="On the type: changes every fan of this type."
+      written={handle("fans.written")}
+      putBack={handle("fans.put-back")}
+      parse={(raw) => writtenFanValuesSchema.parse(raw).values}
+      formatOutcome={(value, result) => {
+        const told = putBackOutcome(value, result);
+        return { ...told, text: [told.text, revitWarnings(result)].filter(Boolean).join(" ") };
       }}
     />
   );
@@ -201,7 +184,7 @@ function useFansScreen(hvac: WorkSurface<"fans", typeof fansDocumentSchema>): Wo
       hvac.statusOf(calc, "Loading Fans…"),
       warned ?? calc.data?.rulings.note ?? null,
     ),
-    verbs: [<ReviewedCommandButton key="losses" {...writeVerb} />, ...(putBack ? [putBack] : [])],
+    verbs: [<ReviewedCommandButton key="losses" {...writeVerb} />, putBack],
     subject: fanSubject.door,
     attention,
     panes: (

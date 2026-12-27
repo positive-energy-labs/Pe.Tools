@@ -39,6 +39,9 @@ export const RECEIPTS_STAY =
   "Receipts stay on the computer that wrote them, so values written from another computer can only be put back there.";
 export const WAS_BLANK = "was blank; can't be put back";
 
+export const writtenTargetKey = ({ documentKey, uniqueId, parameterId, scope }: ParameterTarget) =>
+  JSON.stringify([documentKey, uniqueId, parameterId, scope]);
+
 export function latestWritten<R extends Receipt, V extends WrittenCell>(
   newestFirst: readonly R[],
   cellsOf: CellsOf<R, V>,
@@ -49,8 +52,7 @@ export function latestWritten<R extends Receipt, V extends WrittenCell>(
       if (step.state !== "succeeded") continue;
       for (const cell of cellsOf(step as Succeeded<R>, receipt)) {
         if (cell.act === "put-back" && !cell.answer?.putBack) continue;
-        const { uniqueId, parameterId } = cell.value.wrote;
-        const key = `${uniqueId}:${parameterId}`;
+        const key = writtenTargetKey(cell.value.wrote);
         if (!latest.has(key))
           latest.set(
             key,

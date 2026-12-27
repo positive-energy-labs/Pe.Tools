@@ -277,11 +277,10 @@ internal static class ScheduleCollectorSupport {
         field.DisplayType == ScheduleFieldDisplayType.Standard
         && !field.IsCombinedParameterField
         && !field.IsCalculatedField
-#if !REVIT2023
-        && field.FieldType != ScheduleFieldType.CustomField;
-#else
-    ;
-#endif
+        && IsSubjectField(field);
+
+    public static bool IsSubjectField(ScheduleField field) =>
+        field.FieldType is ScheduleFieldType.Instance or ScheduleFieldType.ElementType;
 
     public static HashSet<string> GetMultipleValueTexts(ScheduleField field) {
         var texts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

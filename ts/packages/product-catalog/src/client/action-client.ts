@@ -296,7 +296,9 @@ export function receiptForModel(row: unknown): unknown {
 }
 export function actionResult(row: ActionReceipt | DetachedAction): unknown {
   if (row.state !== "succeeded") throw new ActionResultError(row);
-  return row.result;
+  return row.targets
+    ? { ...(row.result as object), targets: row.targets, actionId: row.id }
+    : row.result;
 }
 
 export const inspectRetainedActions = () => structuredClone([...retained.values()]);

@@ -213,6 +213,7 @@ async function readFamiliesProgressively(
   const capturedAt = new Date(now()).toISOString();
   const records = new Map<string, AuthoredSnapshot>();
   const placed = new Map<string, number>();
+  const typesByFamily = new Map<string, Item["types"]>();
   const base: Pick<
     ObservationInput,
     "work" | "document" | "documentTitle" | "filter" | "capturedAt" | "documentMark"
@@ -233,6 +234,7 @@ async function readFamiliesProgressively(
     ...record,
     parameters: authoredParameters,
     placedInstanceCount: placed.get(record.familyUniqueId) ?? 0,
+    types: typesByFamily.get(record.familyUniqueId) ?? [],
   });
   const result = (): Matrix => ({
     families: [...records.values()].map(previewFamily),
@@ -333,7 +335,10 @@ async function readFamiliesProgressively(
     if (!prepared.source) throw Error("The connected Revit does not supply bounded family reads.");
     const source = prepared.source;
     total = source.families.length;
-    for (const f of source.families) placed.set(f.familyUniqueId, f.placedInstanceCount);
+    for (const f of source.families) {
+      placed.set(f.familyUniqueId, f.placedInstanceCount);
+      typesByFamily.set(f.familyUniqueId, f.types);
+    }
     for (const record of prepared.authoredSnapshots ?? [])
       records.set(record.familyUniqueId, record);
     message = source.copyRefusal ?? undefined;

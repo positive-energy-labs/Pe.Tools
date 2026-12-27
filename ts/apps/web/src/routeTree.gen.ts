@@ -24,7 +24,9 @@ import { Route as PageRouteImport } from "./routes/page";
 import { Route as PeaRouteImport } from "./routes/pea";
 import { Route as PodsRouteImport } from "./routes/pods";
 import { Route as RoomsRouteImport } from "./routes/rooms";
+import { Route as SchedulesRouteImport } from "./routes/schedules";
 import { Route as SettingsRouteImport } from "./routes/settings";
+import { Route as SheetRouteImport } from "./routes/sheet";
 import { Route as SizingRouteImport } from "./routes/sizing";
 import { Route as TakeoffsRouteImport } from "./routes/takeoffs";
 import { Route as VersionsRouteImport } from "./routes/versions";
@@ -105,9 +107,19 @@ const RoomsRoute = RoomsRouteImport.update({
   path: "/rooms",
   getParentRoute: () => rootRouteImport,
 } as any);
+const SchedulesRoute = SchedulesRouteImport.update({
+  id: "/schedules",
+  path: "/schedules",
+  getParentRoute: () => rootRouteImport,
+} as any);
 const SettingsRoute = SettingsRouteImport.update({
   id: "/settings",
   path: "/settings",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const SheetRoute = SheetRouteImport.update({
+  id: "/sheet",
+  path: "/sheet",
   getParentRoute: () => rootRouteImport,
 } as any);
 const SizingRoute = SizingRouteImport.update({
@@ -147,7 +159,9 @@ export interface FileRoutesByFullPath {
   "/pea": typeof PeaRoute;
   "/pods": typeof PodsRoute;
   "/rooms": typeof RoomsRoute;
+  "/schedules": typeof SchedulesRoute;
   "/settings": typeof SettingsRoute;
+  "/sheet": typeof SheetRoute;
   "/sizing": typeof SizingRoute;
   "/takeoffs": typeof TakeoffsRoute;
   "/versions": typeof VersionsRoute;
@@ -169,7 +183,9 @@ export interface FileRoutesByTo {
   "/pea": typeof PeaRoute;
   "/pods": typeof PodsRoute;
   "/rooms": typeof RoomsRoute;
+  "/schedules": typeof SchedulesRoute;
   "/settings": typeof SettingsRoute;
+  "/sheet": typeof SheetRoute;
   "/sizing": typeof SizingRoute;
   "/takeoffs": typeof TakeoffsRoute;
   "/versions": typeof VersionsRoute;
@@ -192,7 +208,9 @@ export interface FileRoutesById {
   "/pea": typeof PeaRoute;
   "/pods": typeof PodsRoute;
   "/rooms": typeof RoomsRoute;
+  "/schedules": typeof SchedulesRoute;
   "/settings": typeof SettingsRoute;
+  "/sheet": typeof SheetRoute;
   "/sizing": typeof SizingRoute;
   "/takeoffs": typeof TakeoffsRoute;
   "/versions": typeof VersionsRoute;
@@ -216,7 +234,9 @@ export interface FileRouteTypes {
     | "/pea"
     | "/pods"
     | "/rooms"
+    | "/schedules"
     | "/settings"
+    | "/sheet"
     | "/sizing"
     | "/takeoffs"
     | "/versions"
@@ -238,7 +258,9 @@ export interface FileRouteTypes {
     | "/pea"
     | "/pods"
     | "/rooms"
+    | "/schedules"
     | "/settings"
+    | "/sheet"
     | "/sizing"
     | "/takeoffs"
     | "/versions"
@@ -260,7 +282,9 @@ export interface FileRouteTypes {
     | "/pea"
     | "/pods"
     | "/rooms"
+    | "/schedules"
     | "/settings"
+    | "/sheet"
     | "/sizing"
     | "/takeoffs"
     | "/versions"
@@ -283,7 +307,9 @@ export interface RootRouteChildren {
   PeaRoute: typeof PeaRoute;
   PodsRoute: typeof PodsRoute;
   RoomsRoute: typeof RoomsRoute;
+  SchedulesRoute: typeof SchedulesRoute;
   SettingsRoute: typeof SettingsRoute;
+  SheetRoute: typeof SheetRoute;
   SizingRoute: typeof SizingRoute;
   TakeoffsRoute: typeof TakeoffsRoute;
   VersionsRoute: typeof VersionsRoute;
@@ -397,11 +423,25 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof RoomsRouteImport;
       parentRoute: typeof rootRouteImport;
     };
+    "/schedules": {
+      id: "/schedules";
+      path: "/schedules";
+      fullPath: "/schedules";
+      preLoaderRoute: typeof SchedulesRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
     "/settings": {
       id: "/settings";
       path: "/settings";
       fullPath: "/settings";
       preLoaderRoute: typeof SettingsRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/sheet": {
+      id: "/sheet";
+      path: "/sheet";
+      fullPath: "/sheet";
+      preLoaderRoute: typeof SheetRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/sizing": {
@@ -451,7 +491,9 @@ const rootRouteChildren: RootRouteChildren = {
   PeaRoute: PeaRoute,
   PodsRoute: PodsRoute,
   RoomsRoute: RoomsRoute,
+  SchedulesRoute: SchedulesRoute,
   SettingsRoute: SettingsRoute,
+  SheetRoute: SheetRoute,
   SizingRoute: SizingRoute,
   TakeoffsRoute: TakeoffsRoute,
   VersionsRoute: VersionsRoute,

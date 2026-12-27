@@ -1,6 +1,6 @@
 # 0035: Five route slots, one SubjectRef, one notice feed
 
-Date: 2026-11-10. Status: accepted. Source: kaitpw's rulings in the kernel crusade thread after two rounds with four adjacent threads (Space, findings, UI triage, kernel audit) and two code censuses. Evidence: `.artifacts/runs/kernel-crusade-20261110/DIRECTION-r1..r3.md` and each thread's last two replies (Space 2727, Findings 91, Triage 228, Audit 1015). Amends [ADR 0026](0026-one-route-shell.md), [ADR 0027](0027-one-route-one-subject-one-consent.md) rule 15 and [ADR 0030](0030-pea-first-goal-core-plan-statecell.md) rules 9 and 10. [ADR 0034](0034-timeline-per-work-places-on-host.md) stands. Frontier: [routes MAP](../features/routes/MAP.md).
+Date: 2026-11-10. Status: accepted. Source: kaitpw's rulings in the kernel crusade thread after two rounds with four adjacent threads (Space, findings, UI triage, kernel audit) and two code censuses. Evidence: `.artifacts/runs/kernel-crusade-20261110/DIRECTION-r1..r3.md` and each thread's last two replies (Space 2727, Findings 91, Triage 228, Audit 1015). Amends [ADR 0026](0026-one-route-shell.md), [ADR 0027](0027-one-route-one-subject-one-consent.md) rule 15 and [ADR 0030](0030-pea-first-goal-core-plan-statecell.md) rules 9 and 10. [ADR 0034](0034-timeline-per-work-places-on-host.md) stands. Frontier: [routes map archive](../features/routes/LEDGER.md#owed).
 
 Pod-route promotion and Pod slots are superseded by [ADR 0045](0045-pages-only-pod-ui.md). Builtin kernel behavior remains.
 

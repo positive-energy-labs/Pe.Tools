@@ -40,7 +40,7 @@ import { Loading, Pane, Split } from "@pe/ui/pane";
 import { useShellNavigation } from "#/frame/navigation";
 import { cellWords, proposals, type CellWords } from "#/work/cell-words";
 import { ReviewedCommandButton } from "#/work/command-button";
-import { ReviewList } from "#/work/review-list";
+import { ReviewList } from "@pe/ui/parameters";
 import { useDisplayedRead, useRead } from "#/work/use-read";
 import { recordDecision } from "#/work/recorded-decisions";
 import { ModelPictureView } from "#/work/picture";

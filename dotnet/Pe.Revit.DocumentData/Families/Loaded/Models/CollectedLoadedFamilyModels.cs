@@ -1,8 +1,12 @@
+using Pe.Shared.RevitData.Families;
+
 namespace Pe.Revit.DocumentData.Families.Loaded.Models;
 
 public sealed record CollectedLoadedFamilyTypeRecord(
     string TypeName,
-    long TypeId
+    long TypeId,
+    string TypeUniqueId = "",
+    int PlacedInstanceCount = 0
 );
 
 public enum CollectedIssueSeverity {
@@ -59,6 +63,8 @@ public sealed record CollectedFamilyParameterRecord : RevitParameterDefinition {
     public CollectedFormulaState FormulaState { get; init; }
     public string? Formula { get; init; }
     public Dictionary<string, string?> ValuesByType { get; init; } = new(StringComparer.Ordinal);
+    public Dictionary<string, LoadedFamilyCellSnapshot> CellsByTypeUniqueId { get; init; } =
+        new(StringComparer.Ordinal);
     public CollectedExcludedParameterReason? ExcludedReason { get; init; }
 
 }

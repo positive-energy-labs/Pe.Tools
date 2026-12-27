@@ -12,6 +12,7 @@ import {
   type WorkWriteAck,
 } from "@pe/host-contracts/agent/route-state";
 import type { SheetSlotData } from "@pe/host-contracts/agent/slots";
+import type { DesignAlternatives } from "@pe/host-core/history";
 import { workAuthor, type Writer } from "@pe/host-core/identity";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import type {
@@ -60,16 +61,12 @@ function checkInput(
   const key = path.at(-1);
   if (
     mode !== "publish" &&
-    path.at(-2) === "edit" &&
-    ["acceptedBy", "gesture", "prior"].includes(String(key))
+    (key === "suggestion" ||
+      (path.at(-2) === "edit" && Agent.HOST_STAMPS.some((stamp) => stamp === key)))
   )
     throw Error(`Caller edits cannot supply ${key}`);
   if (key === "invalid") throw Error("Caller edits cannot supply invalid markers");
-  if (
-    mode !== "publish" &&
-    key === "by" &&
-    (path.at(-2) === "edit" || (path.length === 3 && path[0] === "excluded"))
-  )
+  if (mode !== "publish" && key === "by" && path.length === 3 && path[0] === "excluded")
     throw Error("Caller edits cannot supply by");
   if (mode === "seed" && key === "edit" && value != null) seedEdit.parse(value);
   if (Array.isArray(value) || isRecord(value))
@@ -79,19 +76,31 @@ function checkInput(
 type ReviewPatch = {
   readonly path: RouteStatePatch["path"];
   readonly review: "accept" | "reject";
+  readonly expectedVersion?: string;
 };
 type DraftPatch = RouteStatePatch | ReviewPatch;
 
-function reviewed(stored: unknown, { path, review }: ReviewPatch, by: Agent.WorkAuthor) {
+function reviewed(
+  stored: unknown,
+  { path, review, expectedVersion }: ReviewPatch,
+  by: Agent.WorkAuthor,
+) {
   if (by === "pea") throw Error("Only a person reviews what Pea staged");
-  const held = path.reduce<unknown>(
+  const suggestion = [...path.slice(0, -1), "suggestion"];
+  const held = suggestion.reduce<unknown>(
     (at, key) => (isRecord(at) && Object.hasOwn(at, key) ? at[key] : undefined),
     stored,
   );
   const edit = isRecord(held) ? (held as Agent.Change) : null;
   if (!Agent.unreviewed(edit)) throw Error("Pea has nothing here waiting for review");
-  const { prior = null, ...proposed } = edit;
-  return { path, value: review === "accept" ? { ...proposed, acceptedBy: by } : prior };
+  if (expectedVersion !== Agent.cellEditVersion(edit))
+    throw Error(
+      "The suggestion changed. Read the current suggestion and send its exact expectedVersion.",
+    );
+  return [
+    { path: suggestion },
+    ...(review === "accept" ? [{ path, value: { ...edit, acceptedBy: by } }] : []),
+  ];
 }
 
 type Stamps = {
@@ -100,6 +109,7 @@ type Stamps = {
   readonly at: string;
   readonly gesture?: string;
   readonly trusted: boolean;
+  readonly permission?: "asked" | "standing";
 };
 
 function applyPatches(
@@ -108,19 +118,22 @@ function applyPatches(
     by,
     gesture,
     trusted,
+    permission,
     recorded,
-  }: Pick<Stamps, "by" | "gesture" | "trusted"> & {
+  }: Pick<Stamps, "by" | "gesture" | "trusted" | "permission"> & {
     readonly recorded?: unknown;
   },
   patches: readonly DraftPatch[],
   check: (next: unknown) => string | null,
 ): { ok: true; doc: unknown } | Agent.RouteRefusal {
+  if (permission === "asked" && by !== "pea")
+    return refuse("refused", "Only Pea can mark requested edits", "Omit asked.");
   const draft = structuredClone(prior.stored) as Record<string, unknown>;
   const reviews: RouteStatePatch[] = [];
   for (const patch of patches) {
     if ("review" in patch) {
       try {
-        reviews.push(reviewed(prior.stored, patch, by));
+        reviews.push(...reviewed(prior.stored, patch, by));
       } catch (error) {
         return refuse("refused", "Nothing was reviewed", message(error));
       }
@@ -138,6 +151,10 @@ function applyPatches(
       return refuse("refused", message(error), "Submit the value without host stamps.");
     }
     try {
+      if (!trusted && patch.path.slice(0, -1).some((k) => k === "edit" || k === "suggestion"))
+        throw Error("Replace the whole edit");
+      if (patch.path.at(-1) === "edit" && patch.value == null)
+        applyPatch(draft, { path: [...patch.path.slice(0, -1), "suggestion"] });
       applyPatch(draft, structuredClone(patch));
     } catch (error) {
       return refuse("error", message(error), "patch paths must address plain document keys.");
@@ -146,10 +163,16 @@ function applyPatches(
   const doc = stampChanges(
     draft,
     prior.stored,
-    { by, base: prior.revision, at: new Date().toISOString(), gesture, trusted },
+    { by, base: prior.revision, at: new Date().toISOString(), gesture, trusted, permission },
     recorded,
   );
   for (const patch of reviews) applyPatch(doc as Record<string, unknown>, patch);
+  if (by === "pea" && !trusted && lostEdit(prior.stored, doc))
+    return refuse(
+      "refused",
+      "A person's value would be removed",
+      "Name each cell to suggest a replacement.",
+    );
   const problem = check(doc);
   return problem
     ? refuse(
@@ -158,6 +181,16 @@ function applyPatches(
         problem.includes(".edit") ? problem + CELL_EDIT_HINT : problem,
       )
     : { ok: true, doc };
+}
+
+function lostEdit(prior: unknown, next: unknown): boolean {
+  if (!isRecord(prior)) return false;
+  const after = isRecord(next) ? next : {};
+  if (isRecord(prior.edit) && (prior.edit.by !== "pea" || prior.edit.acceptedBy))
+    return Agent.canonicalRouteInput(prior.edit) !== Agent.canonicalRouteInput(after.edit);
+  return Object.entries(prior).some(
+    ([key, value]) => key !== "suggestion" && key !== "edit" && lostEdit(value, after[key]),
+  );
 }
 
 const CELL_EDIT_HINT =
@@ -194,26 +227,6 @@ const authored = (edit: unknown) =>
       )
     : null;
 
-function stampEdit(next: unknown, held: unknown, stamps: Stamps, recorded: unknown): unknown {
-  const old = isRecord(held) ? (held as Agent.Change) : null;
-  const proposing = stamps.by === "pea" && !stamps.trusted;
-  if (next == null && proposing && Agent.unreviewed(old)) return old.prior ?? next;
-  if (!isRecord(next) || !(Object.hasOwn(next, "value") || next.delete === true)) return next;
-  if (Agent.canonicalRouteInput(next) === Agent.canonicalRouteInput(held)) return next;
-  if (isRecord(recorded) && authored(next) === authored(recorded)) return recorded;
-  const { by, base, at, gesture } = stamps;
-  const { prior: under, ...own } = old ?? {};
-  const prior = Agent.unreviewed(old) ? under : old && own;
-  return {
-    ...next,
-    by,
-    at,
-    base,
-    ...(gesture && { gesture }),
-    ...(proposing && prior && { prior }),
-  };
-}
-
 function stampChanges(
   next: unknown,
   prior: unknown,
@@ -234,6 +247,39 @@ function stampChanges(
   if (!isRecord(next)) return next;
   const old = isRecord(prior) ? prior : {};
   const saved = isRecord(recorded) ? recorded : {};
+  const { by, base, at, gesture, permission, trusted } = stamps;
+  const { edit } = next;
+  if (
+    isRecord(recorded) &&
+    ("edit" in saved || "suggestion" in saved) &&
+    authored(edit) === authored(saved.edit)
+  )
+    return saved;
+  if (
+    Object.hasOwn(next, "edit") &&
+    (edit === null || isRecord(edit)) &&
+    Agent.canonicalRouteInput(edit) !== Agent.canonicalRouteInput(old.edit)
+  ) {
+    const held = isRecord(old.edit) ? old.edit : null;
+    const proposing =
+      by === "pea" && !trusted && (!permission || (held && (held.by !== "pea" || held.acceptedBy)));
+    const stamped = edit && {
+      ...edit,
+      by,
+      base,
+      at,
+      ...(gesture && { gesture }),
+      ...(by === "pea" && !proposing && permission === "asked" && { asked: true }),
+    };
+    const { suggestion: _, ...cell } = proposing && held ? old : next;
+    return proposing
+      ? {
+          ...cell,
+          edit: held,
+          ...(stamped && !Agent.sameValue(edit, held) && { suggestion: stamped }),
+        }
+      : { ...cell, edit: stamped };
+  }
   return Object.fromEntries(
     Object.entries(next).map(([key, value]) => {
       if (
@@ -257,12 +303,7 @@ function stampChanges(
           ),
         ];
       }
-      if (
-        key === "edit" &&
-        (value === null ||
-          (isRecord(value) && (Object.hasOwn(value, "value") || value.delete === true)))
-      )
-        return [key, stampEdit(value, old[key], stamps, saved[key])];
+      if (key === "edit" || key === "suggestion") return [key, value];
       return [key, stampChanges(value, old[key], stamps, saved[key], depth + 1)];
     }),
   );
@@ -321,7 +362,7 @@ function editableCells(
 function workCounts(doc: unknown, paths: readonly Agent.WorkPath[]) {
   const cells = editableCells(doc, paths).map((entry) => entry.cell);
   return {
-    unfinished: cells.filter((cell) => cell.edit != null).length,
+    unfinished: cells.filter((cell) => cell.edit != null || cell.suggestion).length,
   };
 }
 
@@ -382,6 +423,7 @@ export type RouteWorkspaceEvent = {
 export type RouteWorkspaceOptions = {
   registrations: readonly RouteWorkspaceRegistration[];
   derived?: Derived;
+  alternatives?: DesignAlternatives["Service"];
   workRead: WorkRead["Service"];
   workWrite: CoreWorkWrite["Service"];
   workRoutes: WorkRoutes["Service"];
@@ -568,13 +610,26 @@ export class RouteWorkspace {
       receiptId,
     );
   }
-  write(scope: WorkKey, route: string, writer: Writer, input: WorkWrite, recorded?: unknown) {
-    return this.#apply(scope, route, writer, input, false, undefined, recorded);
+  write(
+    scope: WorkKey,
+    route: string,
+    writer: Writer,
+    input: WorkWrite,
+    recorded?: unknown,
+    standing = false,
+  ) {
+    return this.#apply(scope, route, writer, input, false, undefined, recorded, standing);
   }
   stage(
     drafts: readonly StagedDraft[],
     writer: Writer,
-    gesture: { readonly id: string; readonly label?: string },
+    gesture: {
+      readonly id: string;
+      readonly label?: string;
+      readonly asked?: true;
+      readonly standing?: (route: string) => boolean;
+    },
+    alternative?: { id: string },
   ): Promise<Agent.CellEditResult> {
     const no = (
       error: string,
@@ -592,10 +647,33 @@ export class RouteWorkspace {
     const by = workAuthor(writer.caller)?.by;
     if (!by) return Promise.resolve(no("Work needs an identified writer", []));
     return this.#serialized(async () => {
+      const alternatives = this.options.alternatives;
+      const failed = (reason: string) =>
+        no(
+          reason,
+          drafts.flatMap(({ cells }) => cells.map(({ target }) => ({ target, reason }))),
+        );
+      if (alternative && !alternatives) return failed("Alternative storage is unavailable");
+      const loaded =
+        alternative &&
+        alternatives &&
+        (await this.options.run(Effect.result(alternatives.get(alternative.id))));
+      if (loaded?._tag === "Failure") return failed(loaded.failure.message);
+      const branch = loaded?.success;
       const held = [];
       for (const draft of drafts) {
         const registration = this.#registry.get(draft.key.route);
-        const envelope = registration && (await this.#load(draft.key, registration.spec));
+        if (branch && (draft.key.binding !== "document" || draft.key.target !== branch.document))
+          return failed("The alternative is of another document");
+        const doc =
+          branch &&
+          (branch.docs.find(({ key }) => Agent.workKey(key) === Agent.workKey(draft.key))?.doc ??
+            this.options.workRoutes.defaults(draft.key.route));
+        const envelope =
+          registration &&
+          (branch
+            ? { revision: branch.revision, stored: doc, doc, problems: [] }
+            : await this.#load(draft.key, registration.spec));
         if (!envelope)
           return no(
             `No Work is registered for '${draft.key.route}'`,
@@ -621,7 +699,16 @@ export class RouteWorkspace {
         const patched = (patches: readonly DraftPatch[]) =>
           applyPatches(
             envelope,
-            { by, gesture: gesture.id, trusted: false },
+            {
+              by,
+              gesture: gesture.id,
+              trusted: false,
+              permission: gesture.asked
+                ? "asked"
+                : gesture.standing?.(route)
+                  ? "standing"
+                  : undefined,
+            },
             patches,
             (next) =>
               this.options.workRoutes.check(
@@ -671,6 +758,27 @@ export class RouteWorkspace {
           },
         });
       }
+      if (branch && alternatives && alternative) {
+        const revised = await this.options.run(
+          Effect.result(
+            alternatives.revise(
+              alternative.id,
+              {
+                expectedDocument: branch.document,
+                expectedRevision: branch.revision,
+                work: puts.map(({ key, update }) => ({ key, doc: update.doc })),
+              },
+              writer,
+            ),
+          ),
+        );
+        if (revised._tag === "Failure") return failed(revised.failure.message);
+        return {
+          ok: true,
+          gestureId: gesture.id,
+          drafts: puts.map(({ key }) => Agent.workHandle(key, revised.success.revision)),
+        };
+      }
       const outcome = await this.options.run(
         Effect.result(this.options.workWrite.putAll(puts, writer)),
       );
@@ -697,6 +805,7 @@ export class RouteWorkspace {
     trusted: boolean,
     receiptId?: string,
     recorded?: unknown,
+    standing = false,
   ): Promise<Agent.RouteStateWriteResult> {
     const { patches, expectedRevision, press, kind, restoreOf, label } = input;
     const author = workAuthor(writer.caller);
@@ -762,9 +871,17 @@ export class RouteWorkspace {
           ),
           revision: envelope.revision,
         };
+      if (input.asked && patches.some(({ path }) => path.at(-1) !== "edit"))
+        return refuse("refused", "Name each requested edit", "Patch the named cell's edit.");
       const applied = applyPatches(
         envelope,
-        { by, trusted, recorded, ...(press && { gesture: press }) },
+        {
+          by,
+          trusted,
+          recorded,
+          permission: input.asked ? "asked" : standing ? "standing" : undefined,
+          ...(press && { gesture: press }),
+        },
         patches,
         (next) =>
           this.options.workRoutes.check(

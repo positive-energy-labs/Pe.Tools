@@ -15,10 +15,12 @@
     "./teach": "./src/teach/index.tsx",
     "./editor": "./src/editor/index.tsx",
     "./tactile": "./src/tactile/index.tsx",
+    "./parameters": "./src/grid/parameters.tsx",
     "./grid": "./src/grid/index.tsx"
   },
   "scripts": {
     "build": "vp build",
+    "test": "vp test run",
     "check": "vp check"
   },
   "dependencies": {

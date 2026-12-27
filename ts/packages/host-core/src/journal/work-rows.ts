@@ -174,6 +174,7 @@ function changesBetween(
 ): Change[] {
   const atomic =
     path.at(-1) === "edit" ||
+    path.at(-1) === "suggestion" ||
     (path.length === 2 && (path[0] === "excluded" || path[0] === "findings"));
   if (
     !atomic &&
@@ -341,10 +342,10 @@ export function retireWork(
   retirement: WorkRetirement,
   caller: Caller,
   now: number,
-): { readonly revision: number; readonly retired: WorkPath[]; readonly fulfilled: WorkPath[] } {
+) {
   const stored = readWork(db, key);
   const fulfilled = retirement.paths.map((path) => [...path]);
-  if (stored.id === null) return { revision: 0, retired: [], fulfilled };
+  if (stored.id === null) return { revision: 0, retired: [], changed: fulfilled };
   const history = rows(db, stored.id);
   const covered = (history[0]?.base ?? stored.revision) <= retirement.consumedAt;
   const movedSince = (path: WorkPath) =>
@@ -357,16 +358,16 @@ export function retireWork(
   const retired = fulfilled.filter((path, i) => {
     const cur = valueAt(stored.doc, path);
     if (cur === undefined || movedSince(path)) return false;
-    const expectedHash = retirement.valueHashes?.[i];
-    return expectedHash === undefined || sha256Hex(canonicalJson(cur)) === expectedHash;
+    return sha256Hex(canonicalJson(cur)) === retirement.valueHashes[i];
   });
+  const changed = fulfilled.filter((path) => !retired.includes(path));
   for (const edit of history)
     if (
       edit.revision <= retirement.consumedAt &&
       edit.record.changes.some((c) => retired.some((path) => overlaps(c.path, path)))
     )
       rewrite(db, edit, { ...edit.record, consumedBy: retirement.receiptId });
-  if (!retired.length) return { revision: stored.revision, retired, fulfilled };
+  if (!retired.length) return { revision: stored.revision, retired, changed };
   const doc = retired.reduce<unknown>((at, path) => setAt(at, path, undefined), stored.doc);
   const next = commit(
     db,
@@ -382,7 +383,7 @@ export function retireWork(
     },
     workAuthor(caller)?.key ?? null,
   );
-  return { revision: next.revision, retired, fulfilled };
+  return { revision: next.revision, retired, changed };
 }
 
 export function documentWorks(

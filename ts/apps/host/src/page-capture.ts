@@ -1,17 +1,9 @@
-import { openBrowser, type BrowserSession } from "@pe/browser";
+import { BrowserError, findBrowserExecutable, openBrowser, type BrowserSession } from "@pe/browser";
 import { pageAddress, pageKeyOf, pageSlugOf } from "@pe/host-contracts/agent";
 import { HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
-import { existsSync } from "node:fs";
 import { createServer } from "node:net";
 import type { PictureCaptures } from "./captures-route.ts";
 import { pageOpenUrl } from "./page-libraries.ts";
-
-const BROWSER_CANDIDATES = [
-  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
-  "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
-  "C:/Program Files/Google/Chrome/Application/chrome.exe",
-  "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
-];
 
 const DEFAULT_CAPTURE_WIDTH = 960;
 const MAX_CAPTURE_HEIGHT = 10_000;
@@ -56,14 +48,21 @@ const bounded = async <T>(work: Promise<T>, ms: number, message: string): Promis
   }
 };
 
-function findBrowserExecutable(): string {
-  const found = BROWSER_CANDIDATES.find(existsSync);
-  if (!found) {
-    throw new PageCaptureUnavailableError(
-      "Page capture requires an installed Microsoft Edge or Chrome browser.",
-    );
+type CaptureWindow = Window & {
+  readonly pe?: {
+    readonly uiReady?: Promise<unknown>;
+  };
+};
+
+async function resolveCaptureBrowser(): Promise<string> {
+  try {
+    return await findBrowserExecutable();
+  } catch (error) {
+    if (error instanceof BrowserError && error.code === "ExecutableNotFound") {
+      throw new PageCaptureUnavailableError(error.message);
+    }
+    throw error;
   }
-  return found;
 }
 
 async function settleAndScreenshot(
@@ -72,13 +71,8 @@ async function settleAndScreenshot(
   extraSettleMs: number,
 ): Promise<{ readonly bytes: Buffer; readonly width: number; readonly height: number }> {
   await page.evaluate(async (settleMs: number) => {
-    const pe = (
-      globalThis as unknown as {
-        pe?: { uiReady?: Promise<unknown>; kitReady?: Promise<unknown> };
-      }
-    ).pe;
+    const pe = (window as CaptureWindow).pe;
     if (pe?.uiReady) await pe.uiReady.catch(() => undefined);
-    if (pe?.kitReady) await pe.kitReady.catch(() => undefined);
     if (document.fonts?.ready) await document.fonts.ready.catch(() => undefined);
     if (settleMs > 0) await new Promise((resolve) => setTimeout(resolve, settleMs));
     await new Promise<void>((resolve) =>
@@ -127,7 +121,7 @@ export async function captureScratchPageHtml(input: {
 }): Promise<PageCaptureArtifact> {
   const pageKey = pageKeyOf(input.slug);
   if (!pageKey) throw Error(`Invalid Page slug '${input.slug}'`);
-  const executablePath = findBrowserExecutable();
+  const executablePath = await resolveCaptureBrowser();
   const deny = createServer((socket) => socket.destroy());
   await new Promise<void>((resolve, reject) => {
     deny.once("error", reject);
@@ -242,9 +236,9 @@ export async function captureScratchPageHtml(input: {
         const navigation = (await page.send("Page.navigate", { url })) as { errorText?: string };
         if (navigation.errorText) throw Error(navigation.errorText);
         await load;
-        await Promise.all([...pending]);
+        await Promise.all(pending);
         const shot = await settleAndScreenshot(page, width, 0);
-        await Promise.all([...pending]);
+        await Promise.all(pending);
         if (failures.length > 0) throw Error(failures[0]!);
         const kept = await input.captures.adoptWithPath(shot.bytes);
         return {
@@ -285,7 +279,7 @@ export async function captureLivePage(input: {
   const slug = pageSlugOf(input.key);
   const rawOpenUrl = pageOpenUrl(input.key);
   if (!slug || !rawOpenUrl) throw Error(`Invalid Page key '${input.key}'`);
-  const executablePath = findBrowserExecutable();
+  const executablePath = await resolveCaptureBrowser();
   const navigationUrl = new URL(rawOpenUrl, input.fetchOrigin ?? input.origin);
   const publicOpenUrl = new URL(rawOpenUrl, input.origin);
   if (input.documentKey) {

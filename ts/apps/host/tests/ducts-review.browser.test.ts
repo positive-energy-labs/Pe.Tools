@@ -232,7 +232,7 @@ test("Chromium: a person reviews every kind of value Pea stages on the Ducts pag
     await go(ducts);
     await waiting(2);
     expect((await items()).toSorted()).toEqual([
-      "Flex Duct Round · Flex roughness not read → removed",
+      "Flex Duct Round · Flex roughness not read → cleared",
       "Old Flex · Flex roughness no roughness set → 0.004 ft Replaces your draft",
     ]);
     await shoot("8-deletes");
@@ -328,10 +328,10 @@ test("Chromium: a person reviews every kind of value Pea stages on the Ducts pag
     await go(ducts);
     await press(/^Undo /);
     await expect
-      .poll(async () => (await host.doc(DUCTS)).rules["elbow-1d-le10"].edit.acceptedBy, {
+      .poll(async () => (await host.doc(DUCTS)).rules["elbow-1d-le10"], {
         timeout: 8_000,
       })
-      .toBeUndefined();
+      .toEqual(proposed.rules["elbow-1d-le10"]);
     expect(firstReads).not.toEqual([]);
     expect(await items()).toEqual([]);
     await page.send("Fetch.disable");

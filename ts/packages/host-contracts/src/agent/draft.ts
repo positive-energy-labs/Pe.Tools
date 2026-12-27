@@ -29,24 +29,26 @@ export const CALLER_META = {
   note: z.string().nullish(),
   confidence: z.enum(["high", "low"]).nullish(),
 };
-export const HOST_STAMPS = ["by", "at", "base", "acceptedBy", "gesture", "prior"] as const;
+export const HOST_STAMPS = ["by", "at", "base", "acceptedBy", "gesture", "asked"] as const;
 const CHANGE_META = {
   ...CALLER_META,
   by: authorSchema,
   acceptedBy: authorSchema.optional(),
+  asked: z.literal(true).optional(),
   gesture: z.string().min(1).optional(),
 };
 const cellOf = <S extends z.ZodRawShape>(held: z.ZodObject<S, z.core.$strict>) =>
   z
     .object({
       invalid: z.string().min(1).optional(),
-      edit: held
-        .extend({ prior: held.refine(oneWrite, ONE_WRITE).optional() })
-        .refine(oneWrite, ONE_WRITE)
-        .nullish(),
+      edit: held.refine(oneWrite, ONE_WRITE).nullish(),
+      suggestion: held.refine(oneWrite, ONE_WRITE).optional(),
     })
     .strict()
-    .refine((cell) => !cell.invalid || cell.edit == null, "invalid cells cannot carry an edit");
+    .refine(
+      (cell) => !cell.invalid || (cell.edit == null && !cell.suggestion),
+      "invalid cells cannot carry an edit",
+    );
 const valueCell = <V extends z.ZodType, E extends z.ZodRawShape>(value: V, extra: E) =>
   cellOf(valueRung(value).extend(CHANGE_META).extend(extra).strict());
 const deletableCell = <V extends z.ZodType, E extends z.ZodRawShape>(value: V, extra: E) =>
@@ -81,13 +83,21 @@ export type Change = Rung & {
   confidence?: "high" | "low" | null;
   acceptedBy?: Author;
   gesture?: string;
-  prior?: Omit<Change, "prior">;
+  asked?: true;
 };
-export const unreviewed = <E extends Pick<Change, "by" | "acceptedBy">>(
+export const cellEditVersion = (edit: Change): string => canonicalRouteInput(edit);
+export const unreviewed = <E extends Pick<Change, "by" | "acceptedBy" | "asked">>(
   edit: E | null | undefined,
-): edit is E & { by: "pea" } => edit?.by === "pea" && edit.acceptedBy === undefined;
+): edit is E & { by: "pea" } => edit?.by === "pea" && edit.acceptedBy === undefined && !edit.asked;
+export function suggestionsWaiting(value: unknown): number {
+  if (!value || typeof value !== "object") return 0;
+  if ((value as CellLike).suggestion?.by === "pea") return 1;
+  if ("edit" in value) return 0;
+  return Object.values(value).reduce<number>((n, v) => n + suggestionsWaiting(v), 0);
+}
 export interface CellLike {
   edit?: Change | null | undefined;
+  suggestion?: Change;
 }
 
 type CellWrite =

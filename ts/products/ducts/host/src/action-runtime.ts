@@ -48,8 +48,8 @@ import { acquireFreshDuctWalk, type WalkRequest } from "./walk-owner.ts";
 
 import type { DuctsApply } from "@pe/host-contracts/generated";
 import { ROOMS_CFM } from "@pe/ducts-contract/duct-systems/ducts-read";
-import { recordedRooms, roomRows } from "@pe/ducts-domain/room-terminals";
-import { rulesRequest, rulingsNote, withRecorded } from "@pe/ducts-domain/rulings";
+import { recordedRooms, roomRows, isRoomTerminals } from "@pe/ducts-domain/room-terminals";
+import { rulesRequest, rulingsNote, withRecorded, decidedRuling } from "@pe/ducts-domain/rulings";
 import { ductWriteEvidence } from "@pe/ducts-domain/write-evidence";
 import { ductWriteExpect } from "@pe/ducts-domain/write-expect";
 
@@ -106,12 +106,11 @@ export interface DuctAction {
     rehearsalPlan?: "ducts.plan-heal" | "ducts.plan-assign-fan";
     intentPath?: WorkPath;
     refusePlan: ((value: unknown) => string | null) | null;
-    retires: (
-      input: Record<string, unknown>,
-      value: unknown,
+    proof?: (
+      path: WorkPath,
       subjects: Record<string, string>,
-      cells: [string, string][],
-    ) => readonly import("@pe/host-contracts/agent").WorkPath[];
+      input: Record<string, unknown>,
+    ) => import("@pe/host-contracts/agent").CellProof | undefined;
   };
 }
 
@@ -136,15 +135,7 @@ const rulesDoor: DuctAction = {
         .writes.some((w) => w.outcome === "refused")
         ? "refused"
         : null,
-    retires: (_input, value, _subjects, cells) => {
-      const { previewOnly, writes } = nativeResponseSchema("ducts.apply").parse(value);
-      return !previewOnly &&
-        writes.some(
-          (w) => w.kind === "store" && (w.outcome === "written" || w.outcome === "unchanged"),
-        )
-        ? cells
-        : [];
-    },
+    proof: () => ({ kind: "store" }),
   },
 };
 export function ductActionBody(
@@ -218,8 +209,23 @@ export function ductActionBody(
               .pipe(Effect.ignore);
             ({ projectHome } = (yield* resolveOpenDocument(ctx.target)).openDoc);
           }
-          const decisions = action.ruled ? yield* (yield* HomeRead).decisions(ctx.act.key) : null;
-          const rooms = recordedRooms(decisions).length
+          const journal = action.ruled ? yield* (yield* HomeRead).decisions(ctx.act.key) : null;
+          const recorded = recordedRooms(journal);
+          const rulings = journal?.decisions.filter(
+            ({ key }) =>
+              decidedRuling(key) ||
+              isRoomTerminals(key) ||
+              (key.product === "rooms" &&
+                key.cell === "supply-cfm" &&
+                recorded.some((row) => row.key.subject === key.subject)),
+          );
+          if (isApply && rulings?.some((row) => row.waiting))
+            return yield* productRefusal(
+              "Review Pea’s proposed decisions before writing.",
+              "work.suggestions-waiting",
+            );
+          const decisions = journal && rulings ? { ...journal, decisions: rulings } : null;
+          const rooms = recorded.length
             ? roomRows(
                 decisions,
                 deps.readings
@@ -320,26 +326,19 @@ export function ductActionBody(
             );
           const expect = yield* productTry("ducts.expect", () => ductWriteExpect(measuredReads));
           const request = z.record(z.string(), z.unknown()).parse({ ...p.input, expect });
-          const cells = (p.cells ?? []).map(([field, subject]): [string, string] => [
-            field,
-            subject,
-          ]);
-          const paths = action.entry.intentPath ? [action.entry.intentPath] : cells;
-          const edits = new Map(
-            paths.map((path) => [
-              JSON.stringify(path),
-              owner.work.editable.some((pattern) => pattern[0] === path[0])
-                ? ctx.bindEdit(path)
-                : undefined,
-            ]),
-          );
+          const paths = action.entry.intentPath ? [action.entry.intentPath] : (p.cells ?? []);
+          const edits = paths.flatMap((path) => {
+            const proof = action.entry.proof?.(path, p.subjects ?? {}, request);
+            return proof && owner.work.editable.some((pattern) => pattern[0] === path[0])
+              ? ctx.bindEdit(path, proof)
+              : [];
+          });
           return {
             ...p,
             note: rulingsNote(decisions),
             request,
             evidence: p.dependencies,
             replacement,
-            cells,
             edits,
             consumes: [
               primary.key.route === ductsRoute
@@ -371,22 +370,13 @@ export function ductActionBody(
                 const answer = yield* step.native({
                   key: isApply ? action.entry.key : action.entry.native,
                   body: input,
+                  cells: p.edits,
                   sessionId: opening.sessionId,
                   target: opening.act,
                 });
                 const value = yield* stepResult(answer);
                 if (isApply) {
                   yield* invalidate(opening);
-                  const confirmed = action.entry.retires(
-                    p.request,
-                    value,
-                    p.subjects ?? {},
-                    p.cells,
-                  );
-                  yield* step.retire(
-                    confirmed.flatMap((path) => p.edits.get(JSON.stringify(path)) ?? []),
-                    { kind: "op-attempt", stepId: answer.stepId },
-                  );
                 } else if (action.entry.refusePlan?.(value)) {
                   return {
                     value,

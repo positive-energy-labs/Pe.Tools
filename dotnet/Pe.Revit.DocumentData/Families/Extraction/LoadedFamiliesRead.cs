@@ -24,7 +24,9 @@ public static class LoadedFamiliesRead {
                     : null;
         return new LoadedFamiliesMatrixData([], [], Source: new LoadedFamiliesReadSource(
             catalog.Select(f => new LoadedFamilyCatalogEntry(f.FamilyId, f.FamilyUniqueId, f.FamilyName,
-                f.CategoryName, f.Types.Count, f.PlacedInstanceCount, [])).ToList(),
+                f.CategoryName, f.Types.Count, f.PlacedInstanceCount,
+                f.Types.Select(t => new LoadedFamilyTypeEntry(t.TypeName, t.TypeId, t.TypeUniqueId,
+                    t.PlacedInstanceCount)).ToList())).ToList(),
             document.Application.VersionNumber,
             InputRevision(catalog.Select(f => (Family)document.GetElement(f.FamilyId.ToElementId()))),
             refusal is null ? document.PathName : null,

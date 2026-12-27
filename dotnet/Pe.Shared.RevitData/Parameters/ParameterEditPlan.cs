@@ -12,7 +12,17 @@ public enum EditRefusalCode {
     [EnumMember(Value = "target-evidence-missing")] TargetEvidenceMissing,
     [EnumMember(Value = "target-unresolved")] TargetUnresolved,
     [EnumMember(Value = "admission-group-refused")] AdmissionGroupRefused,
-    [EnumMember(Value = "alias-conflict")] AliasConflict
+    [EnumMember(Value = "alias-conflict")] AliasConflict,
+    [EnumMember(Value = "read-only")] ReadOnly,
+    [EnumMember(Value = "ambiguous-parameter-name")] AmbiguousParameterName,
+    [EnumMember(Value = "element-reference-mismatch")] ElementReferenceMismatch,
+    [EnumMember(Value = "locked-group")] LockedGroup,
+    [EnumMember(Value = "invalid-value")] InvalidValue,
+    [EnumMember(Value = "invalid-unit")] InvalidUnit,
+    [EnumMember(Value = "ambiguous-bare-number")] AmbiguousBareNumber,
+    [EnumMember(Value = "cannot-clear")] CannotClear,
+    [EnumMember(Value = "revit-rejected")] RevitRejected,
+    [EnumMember(Value = "document-mismatch")] DocumentMismatch
 }
 
 public static class ParameterEditPlan {
@@ -71,6 +81,9 @@ public static class ParameterEditPlan {
 
     private static bool SameEvidence(ParameterTarget expected, ParameterTarget current) =>
         expected.UniqueId == current.UniqueId && expected.ParameterId == current.ParameterId &&
+        expected.Scope == current.Scope &&
+        (expected.DocumentKey == null || expected.DocumentKey == current.DocumentKey) &&
+        (expected.Identity == null || expected.Identity.Key == current.Identity?.Key) &&
         expected.ParameterName == current.ParameterName && expected.StorageType == current.StorageType &&
         expected.IsReadOnly == current.IsReadOnly && expected.HasValue == current.HasValue &&
         expected.RawValue == current.RawValue;
@@ -82,6 +95,9 @@ public static class ParameterEditPlan {
         }
         Check("uniqueId", expected.UniqueId, current.UniqueId);
         Check("parameterId", expected.ParameterId, current.ParameterId);
+        Check("scope", expected.Scope, current.Scope);
+        if (expected.DocumentKey != null) Check("documentKey", expected.DocumentKey, current.DocumentKey);
+        if (expected.Identity != null) Check("identity", expected.Identity.Key, current.Identity?.Key);
         Check("parameterName", expected.ParameterName, current.ParameterName);
         Check("storageType", expected.StorageType, current.StorageType);
         Check("isReadOnly", expected.IsReadOnly, current.IsReadOnly);
@@ -93,7 +109,8 @@ public static class ParameterEditPlan {
 
     private static string Show<T>(T value) => value switch { null => "null", string text => $"'{text}'", _ => value.ToString()! };
 
-    private static (long, long) Key(ParameterTarget target) => (target.ElementId, target.ParameterId);
+    private static (string UniqueId, long? Fallback, long ParameterId) Key(ParameterTarget target) =>
+        (target.UniqueId, string.IsNullOrEmpty(target.UniqueId) ? target.ElementId : null, target.ParameterId);
 
     private static (string?, string?, bool, bool) Payload(ParameterValueEdit edit) => (edit.Value, edit.Unit, edit.RawInternal, edit.Clear);
 

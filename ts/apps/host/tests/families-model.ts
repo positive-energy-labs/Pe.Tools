@@ -12,7 +12,9 @@ import { bootRooms } from "./rooms-house-world.ts";
 export const SUPPLY = "Supply Diffuser";
 export const GRILLE = "Return Grille";
 export const EXHAUST = "Exhaust Grille";
+export const FAN = "Exhaust Fan";
 export const TYPE = "24x24";
+export const FAN_TYPE = "EF-1";
 const NAMES = [SUPPLY, GRILLE, EXHAUST];
 export const CATEGORY = "Air Terminals";
 export const PATCHES = "/schemas/settings/FamilyFoundry/patches.json";
@@ -20,18 +22,45 @@ export const MODELS = "/schemas/settings/FamilyFoundry/models.json";
 
 type Values = Record<string, string>;
 const TEXT = { storageType: "String" };
-const KINDS: Record<string, object> = {
+const CFM_UNIT = {
+  specTypeId: "autodesk.spec.aec.hvac:airFlow-2.0.0",
+  typeId: "autodesk.unit.unit:cubicFeetPerMinute-1.0.1",
+  label: "CFM",
+  symbol: "CFM",
+};
+const PARAM_IDS: Record<string, number> = {
+  Model: 101,
+  Manufacturer: 102,
+  Quantity: 103,
+  Width: 104,
+  Flow: 901,
+  Mark: 902,
+};
+const KINDS: Record<
+  string,
+  {
+    storageType: string;
+    displayUnit?: Omit<typeof CFM_UNIT, "symbol"> & { symbol: string | null };
+    specTypeId?: string;
+  }
+> = {
   Model: TEXT,
   Manufacturer: TEXT,
   Quantity: { storageType: "Integer" },
   Width: {
     storageType: "Double",
+    specTypeId: "autodesk.spec.aec:length-2.0.0",
     displayUnit: {
       specTypeId: "autodesk.spec.aec:length-2.0.0",
       typeId: "autodesk.unit.unit:inches-1.0.1",
       label: "Inches",
       symbol: null,
     },
+  },
+  Flow: {
+    storageType: "Double",
+    specTypeId: CFM_UNIT.specTypeId,
+    displayUnit: CFM_UNIT,
   },
 };
 type Root = { origin: string; id: string | null; path: string; sha256: string };
@@ -86,44 +115,137 @@ const diagnostic = (code: string, path: string, message: string) => ({
   suggestion: null,
 });
 
-function familyModel() {
+function familyModel(extra?: {
+  readonly includeFan?: boolean;
+  readonly projectBound?: readonly string[];
+}) {
+  const familyNames = extra?.includeFan ? [...NAMES, FAN] : [...NAMES];
   const held: Record<string, Values> = {
     [SUPPLY]: { Model: "SD-20", Manufacturer: "First" },
     [GRILLE]: { Model: "RG-10", Manufacturer: "First" },
     [EXHAUST]: { Model: "EG-10", Manufacturer: "First" },
+    ...(extra?.includeFan ? { [FAN]: { Flow: "500", Manufacturer: "Greenheck" } } : {}),
   };
-  const ids: Record<string, number> = { [SUPPLY]: 1, [GRILLE]: 2, [EXHAUST]: 3 };
+  const ids: Record<string, number> = {
+    [SUPPLY]: 1,
+    [GRILLE]: 2,
+    [EXHAUST]: 3,
+    ...(extra?.includeFan ? { [FAN]: 4 } : {}),
+  };
+  const typeNameOf = (name: string) => (name === FAN ? FAN_TYPE : TYPE);
+  const typeUidOf = (name: string) => `sym-uid-${ids[name]}`;
+  const placedOf = (name: string) => (name === FAN ? 6 : 2);
+  const unrelated = {
+    uniqueId: "inst-unrelated-1",
+    elementId: 888,
+    parameterId: PARAM_IDS.Mark!,
+    parameterName: "Mark",
+    rawValue: "M-1",
+  };
   const planned: string[][] = [];
   const applied: { families: string[]; types: Spec["patch"]["types"] }[] = [];
+  const parameterWrites: any[] = [];
   const sources: Root[] = [];
   const failing = new Set<string>();
   const unconverged = new Set<string>();
   const refusing = new Map<string, string>();
   const unread = new Set<string>();
   const now = { revision: 1 };
-  const nameOf = (id: number) => NAMES.find((name) => ids[name] === id)!;
+  const nameOf = (id: number) => familyNames.find((name) => ids[name] === id)!;
   const rowOf = (name: string) => ({
     familyId: ids[name]!,
     familyUniqueId: `uid-${ids[name]}`,
     familyName: name,
     categoryName: CATEGORY,
   });
+  const typeEntryOf = (name: string) => ({
+    typeId: ids[name]! + 10,
+    typeUniqueId: typeUidOf(name),
+    typeName: typeNameOf(name),
+    placedInstanceCount: placedOf(name),
+  });
+  const displayOf = (parameter: string, raw: string) => {
+    const kind = KINDS[parameter];
+    if (kind?.displayUnit?.symbol && raw !== "") return `${raw} ${kind.displayUnit.symbol}`;
+    return raw;
+  };
+  const targetOf = (uniqueId: string, parameterId: number) => {
+    if (uniqueId === unrelated.uniqueId && parameterId === unrelated.parameterId) {
+      return {
+        documentKey: DOC_KEY,
+        elementId: unrelated.elementId,
+        uniqueId: unrelated.uniqueId,
+        parameterId: unrelated.parameterId,
+        parameterName: unrelated.parameterName,
+        storageType: "String",
+        isReadOnly: false,
+        hasValue: true,
+        rawValue: unrelated.rawValue,
+        elementLabel: "Other Equipment",
+        scope: "instance",
+        displayValue: unrelated.rawValue,
+      };
+    }
+    const family = familyNames.find((name) => typeUidOf(name) === uniqueId);
+    const paramEntry = Object.entries(PARAM_IDS).find(([, id]) => id === parameterId);
+    if (!family || !paramEntry) return null;
+    const [parameter] = paramEntry;
+    const kind = KINDS[parameter] ?? TEXT;
+    const raw = held[family]?.[parameter] ?? "";
+    return {
+      documentKey: DOC_KEY,
+      elementId: ids[family]! + 10,
+      uniqueId,
+      parameterId,
+      parameterName: parameter,
+      storageType: kind.storageType,
+      isReadOnly: refusing.has(family),
+      readOnlyReason: refusing.get(family) ?? null,
+      hasValue: raw !== "",
+      rawValue: raw,
+      elementLabel: `${family} ${typeNameOf(family)}`,
+      scope: "type",
+      displayValue: raw === "" ? "unset" : displayOf(parameter, raw),
+      specTypeId: kind.specTypeId ?? null,
+      displayUnit: kind.displayUnit ?? null,
+    };
+  };
   const parameters = (name: string) =>
-    Object.entries(unread.has(name) ? {} : held[name]!).map(([parameter, value]) => ({
-      definition: {
-        identity: { key: `name:${parameter}`, kind: "NameFallback", name: parameter },
-        isInstance: false,
-      },
-      kind: "FamilyParameter",
-      scope: "Family",
-      ...KINDS[parameter],
-      formulaState: "None",
-      valuesPerType: { [TYPE]: value },
-    }));
+    Object.entries(unread.has(name) ? {} : held[name]!).map(([parameter, value]) => {
+      const kind = KINDS[parameter] ?? TEXT;
+      const display = displayOf(parameter, value);
+      return {
+        definition: {
+          identity: { key: `name:${parameter}`, kind: "NameFallback", name: parameter },
+          isInstance: false,
+          dataTypeId: kind.specTypeId ?? null,
+        },
+        kind: extra?.projectBound?.includes(parameter)
+          ? "ProjectSharedParameter"
+          : "FamilyParameter",
+        scope: extra?.projectBound?.includes(parameter) ? "ProjectBindingOnly" : "Family",
+        storageType: kind.storageType,
+        ...(kind.displayUnit ? { displayUnit: kind.displayUnit } : {}),
+        formulaState: "None",
+        valuesPerType: { [typeNameOf(name)]: display },
+        cellsByTypeUniqueId: {
+          [typeUidOf(name)]: {
+            parameterId: PARAM_IDS[parameter] ?? 500,
+            scope: "type",
+            rawValue: value,
+            isReadOnly: false,
+            hasValue: value !== "",
+            displayValue: display,
+            displayUnit: kind.displayUnit ?? null,
+            specTypeId: kind.specTypeId ?? null,
+          },
+        },
+      };
+    });
   const authored = (name: string) => ({
     ...rowOf(name),
     versionGuid: null,
-    typeNames: [TYPE],
+    typeNames: [typeNameOf(name)],
     issues: unread.has(name) ? [isOpen(name)] : [],
     isPartial: unread.has(name),
   });
@@ -162,11 +284,11 @@ function familyModel() {
       authoredSnapshots: [],
       issues: [],
       source: {
-        families: NAMES.map((name) => ({
+        families: familyNames.map((name) => ({
           ...rowOf(name),
           typeCount: 1,
-          placedInstanceCount: 2,
-          types: [],
+          placedInstanceCount: placedOf(name),
+          types: [typeEntryOf(name)],
         })),
         revitVersion: "2026",
         version: "saved",
@@ -184,14 +306,15 @@ function familyModel() {
       };
     },
     Matrix: ({ filter }) => {
-      const names = NAMES.filter(
+      const names = familyNames.filter(
         (name) => !filter?.familyNames?.length || filter.familyNames.includes(name),
       );
       return {
         families: names.map((name) => ({
           ...authored(name),
+          types: [typeEntryOf(name)],
           parameters: parameters(name),
-          placedInstanceCount: 2,
+          placedInstanceCount: placedOf(name),
           scheduleNames: [],
         })),
         issues: [],
@@ -203,23 +326,84 @@ function familyModel() {
     "settings.schema": () => ({ schemaJson: JSON.stringify({ type: "object" }) }),
     "settings.validate": () => ({ isConfigured: true, issues: [] }),
     "revit.catalog.loaded-families": () => ({
-      families: NAMES.map((name) => ({
+      families: familyNames.map((name) => ({
         ...rowOf(name),
         typeCount: 1,
-        placedInstanceCount: 2,
-        types: [{ typeId: ids[name]! + 10, typeName: TYPE }],
+        placedInstanceCount: placedOf(name),
+        types: [typeEntryOf(name)],
       })),
       summary: {
-        totalFamilies: 3,
-        placedFamilies: 3,
+        totalFamilies: familyNames.length,
+        placedFamilies: familyNames.length,
         unplacedFamilies: 0,
-        totalTypes: 3,
-        totalPlacedInstances: 6,
+        totalTypes: familyNames.length,
+        totalPlacedInstances: familyNames.reduce((sum, name) => sum + placedOf(name), 0),
         truncated: false,
       },
       issues: [],
     }),
     "revit.matrix.loaded-families": (body) => phases[body.phase ?? "Matrix"]!(body),
+    "revit.resolve.unit-value": ({ text }: { text: string }) => {
+      const trimmed = text.trim();
+      const match = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:\s*(?:cfm|in))?$/i.exec(trimmed);
+      if (!match) return { ok: false, refusal: `Revit could not read "${text}"` };
+      return { ok: true, value: Number(match[1]) };
+    },
+    "revit.detail.parameter-values": ({ edits }: { edits: any[] }) => {
+      const typeUids = new Set<string>();
+      const results = edits.map((edit, index) => {
+        const paramId = edit.parameterId ?? PARAM_IDS[edit.parameterName];
+        const current = targetOf(edit.uniqueId, paramId);
+        if (!current) return { index, ok: false, error: `Unknown target ${edit.uniqueId}` };
+        if (current.scope === "type") typeUids.add(current.uniqueId);
+        if (current.isReadOnly)
+          return { index, ok: false, current, error: current.readOnlyReason ?? "Read-only" };
+        if (edit.clear && current.storageType !== "String")
+          return { index, ok: false, current, error: "Numeric parameter cannot be cleared" };
+        if (
+          current.storageType === "Integer" &&
+          edit.value &&
+          !/^[+-]?\d+$/.test(String(edit.value))
+        )
+          return { index, ok: false, current, error: "Enter a whole number" };
+        return { index, ok: true, current };
+      });
+      const types = [...typeUids].map((uid) => {
+        const name = familyNames.find((n) => typeUidOf(n) === uid)!;
+        const count = placedOf(name);
+        return {
+          uniqueId: uid,
+          name: `${name} ${typeNameOf(name)}`,
+          affectedCount: count,
+          placedUniqueIds: Array.from({ length: count }, (_, i) => `${uid}-inst-${i + 1}`),
+        };
+      });
+      return { dryRun: true, applied: 0, documentKey: DOC_KEY, types, results };
+    },
+    "revit.apply.parameter-values": (request: { edits: any[] }) => {
+      parameterWrites.push(request);
+      const results = request.edits.map((edit, index) => {
+        const was = targetOf(edit.uniqueId, edit.parameterId);
+        if (!was) return { index, ok: false, error: "Target not found" };
+        if (was.isReadOnly || (edit.expected && edit.expected.rawValue !== was.rawValue))
+          return { index, ok: false, current: was, error: was.readOnlyReason ?? "Changed" };
+        const nextVal = edit.clear ? "" : String(edit.value ?? "");
+        if (was.uniqueId === unrelated.uniqueId) {
+          unrelated.rawValue = nextVal;
+        } else {
+          const family = familyNames.find((n) => typeUidOf(n) === was.uniqueId)!;
+          held[family]![was.parameterName] = nextVal;
+        }
+        const kept = targetOf(edit.uniqueId, edit.parameterId)!;
+        return { index, ok: true, current: was, kept, canPutBack: true };
+      });
+      return {
+        dryRun: false,
+        documentKey: DOC_KEY,
+        applied: results.filter((r) => r.ok).length,
+        results,
+      };
+    },
     "families.plan": ({ specJson, familyNames }: { specJson: string; familyNames?: string[] }) => {
       if (!familyNames) throw Error("The stand-in does not match families by select");
       planned.push(familyNames);
@@ -323,11 +507,37 @@ function familyModel() {
       };
     },
   };
-  return { held, planned, applied, sources, failing, unconverged, refusing, unread, now, native };
+  return {
+    held,
+    planned,
+    applied,
+    parameterWrites,
+    typeUidOf,
+    paramIdOf: (name: string) => PARAM_IDS[name]!,
+    unrelated,
+    sources,
+    failing,
+    unconverged,
+    refusing,
+    unread,
+    now,
+    native,
+  };
 }
 
-export async function familiesHost(options: { readonly webRoot?: string } = {}) {
-  const model = familyModel();
+export async function familiesHost(
+  options: {
+    readonly webRoot?: string;
+    readonly transport?: Parameters<typeof bootRooms>[0]["transport"];
+    readonly isolatedRoot?: string;
+    readonly includeFan?: boolean;
+    readonly projectBound?: readonly string[];
+  } = {},
+) {
+  const model = familyModel({
+    includeFan: options.includeFan,
+    projectBound: options.projectBound,
+  });
   const pods = { root: "" };
   const host = await bootRooms({
     documentPath: "C:/models/Clinic.rvt",
@@ -338,26 +548,29 @@ export async function familiesHost(options: { readonly webRoot?: string } = {}) 
     },
     ...options,
   });
-  onTestFinished(() => host.close());
+  if (!options.transport) onTestFinished(() => host.close());
   pods.root = join(host.userHome, "Pods");
   const pea = await host.pea();
   const at = { documentKey: DOC_KEY, session: SESSION_ID };
-  const peaStages = async (patches: { path: string[]; value?: unknown }[]) => {
+  const peaStages = async (patches: { path: string[]; value?: unknown }[], asked = true) => {
     const { revision: expectedRevision } = await host.work("families");
     const said = await pea.callTool("pe_do", {
       key: "route:families.edit",
       ...at,
       expectedRevision,
-      input: { patches },
+      input: { patches, ...(asked && { asked: true }) },
     });
     expect(said.parsed, said.text).toMatchObject({ ok: true });
   };
-  await peaStages([
-    {
-      path: ["scope", "edit"],
-      value: { value: { categoryNames: [CATEGORY], familyNames: [], placementScope: "AllLoaded" } },
-    },
-  ]);
+  if (!options.isolatedRoot)
+    await peaStages([
+      {
+        path: ["scope", "edit"],
+        value: {
+          value: { categoryNames: [CATEGORY], familyNames: [], placementScope: "AllLoaded" },
+        },
+      },
+    ]);
   return {
     ...model,
     host,
@@ -394,6 +607,21 @@ export async function familiesHost(options: { readonly webRoot?: string } = {}) 
     async doc() {
       const read = await pea.callTool("pe_read", { key: "route:families", ...at });
       return (read.parsed.result as { doc: any }).doc;
+    },
+    async paramWork() {
+      const read = await pea.callTool("pe_read", { key: "route:parameter-values", ...at });
+      return read.parsed.result as { doc: any; revision: number; handle: any };
+    },
+    async peaEditsParams(edits: object[], asked = false) {
+      const { revision: expectedRevision } = await this.paramWork();
+      const said = await pea.callTool("pe_do", {
+        key: "route:parameter-values.edit",
+        ...at,
+        expectedRevision,
+        input: { edits, ...(asked && { asked }) },
+      });
+      expect(said.parsed, said.text).toMatchObject({ ok: true });
+      return said.parsed.result;
     },
   };
 }

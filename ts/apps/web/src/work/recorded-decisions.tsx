@@ -4,9 +4,11 @@ import {
   decisionsReadingSchema,
   linkedElement,
   uniqueIdSchema,
+  type CellAnchor,
   type DecisionKey,
   type DecisionsReading,
   type ExecutionTarget,
+  type SourceRevision,
 } from "@pe/host-contracts/agent";
 import { decode } from "@pe/host-contracts/agent/subject-ref";
 import { Decisions, type RecordInput } from "@pe/web-kernel/decisions";
@@ -50,11 +52,17 @@ export function RecordedDecisions({
   folder,
   set,
   about,
+  cellAnchorOf,
+  revisedSources,
+  onReturnToCell,
 }: {
   target: ExecutionTarget;
   folder?: string;
   set?: string;
   about?: { readonly key: DecisionKey; readonly label: string };
+  cellAnchorOf?: (key: DecisionKey) => CellAnchor | null | undefined;
+  revisedSources?: readonly SourceRevision[];
+  onReturnToCell?: (cell: CellAnchor) => void;
 }) {
   const latest = useRef(0);
   const [reading, setReading] = useState<DecisionsReading>();
@@ -102,6 +110,9 @@ export function RecordedDecisions({
         reading={reading}
         at={{ ...place, target }}
         drafts={about && text.trim() ? [{ ...about, value: text.trim() }] : []}
+        cellAnchorOf={cellAnchorOf}
+        revisedSources={revisedSources}
+        onReturnToCell={onReturnToCell}
         record={async (input) => {
           const error = await record(input);
           await read();

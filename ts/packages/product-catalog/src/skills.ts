@@ -7,6 +7,18 @@ export interface BundledPeaSkill {
   content: string;
 }
 
+export const parameterTableExample = String.raw`const ui = await pe.uiReady;
+const params = await pe.parameters();
+window.addEventListener("pagehide", () => params.dispose(), { once: true });
+const root = ui.createRoot(document.getElementById("table"));
+async function render() {
+  const rows = await readRows();
+  root.render(ui.h(params.Table, {
+    rows, columns, getRowId, bind, ariaLabel: "Parameters", onDone: render,
+  }));
+}
+await render();`;
+
 export const podExample = {
   manifest: String.raw`{
   "schemaVersion": 2,
@@ -204,6 +216,8 @@ A Page inside a Pod keeps the values people and you choose in the cells its pod.
 
 What those calls answer: staged is a list of { tier, value, by }, the user's first, with value null for a clear that is waiting; take the entry with tier "user" for this person's own edit. by is "default", "user", "firm" or "project" on a setting, and "human" or "pea" on a work value and in staged. A staged setting survives a restart, but nothing else uses it until it is saved in Settings. Typed text is accepted for a number cell and a refusal says why it is not a number; get answers a number. A work cell without per takes no at: cells.set(name, value), cells.get(name). cells.problems() is a list of { path, message }.
 
+For editable Revit parameters, await pe.uiReady and render the Table returned by await pe.parameters(). See the complete binding recipe in skill:@product/skills/build-pod. This edits the document's shared drafts without a Pod cell declaration.
+
 pe.ui holds h (React's createElement), Fragment, useState, useEffect, createRoot, Button, Input, Switcher, Code, ArtifactFrame and HintHost. Button takes label, onPress, busy and refusal: a refusal text stops the press and is shown as its reason, so render one HintHost. With thousands of rows, do not redraw on each key: leave the typed text in the input (defaultValue) and give each key to field.type without redrawing.
 
 Recording shares a chosen value with the team. A draft stays on this computer; a recorded value is a file in the project folder that coworkers read. Only a per-element cell declared with "record": true can be recorded. await cells.recorded(name) reads the folder and answers { ok: true, values, unusable } or { ok: false, error }. values lists { element, value, unit, by, at, why, contested, review }; contested is true when people recorded different values and value is then the newest. unusable above 0 means a coworker's file may still be arriving. Nothing tells the Page when a coworker records, so read again before you rely on it. await cells.record(name, uniqueId, why) records the value chosen for that element now, with the cell's label and unit from pod.json, and answers { ok: true } or { ok: false, error }. When the choice rests on readings, pass { why, from: [row, ...], calc? } in place of why, so people learn when it needs another look. from takes the row objects pe.consume answered in this Page, not copies; anything else is refused, and a Revit operation's value has no rows to pass. Every value of those rows is kept as it was read, so when your Pod publishes the rows itself, base the choice on a reading that holds only what it rests on, not the choice's own result. calc is your name for the calculation, such as "pipe-sizes.velocity@2"; it is kept in the file and not compared. review is null for a value recorded without from. Otherwise it is { state: "unchanged" }, { state: "changed", changes: [{ label, field, recorded, current }] } with recorded and current as { value, unit }, or { state: "cant-check", reason } when a reading is unavailable, older than the model or no longer in consumes. Show the last two beside the value. For a review that stays current, call cells.recorded again from pe.followReading of each reading used. It is checked against what your last cells.recorded(name) read, so call that first and show who recorded what. If a coworker has recorded something you have not read, nothing is written and error says what it is: call cells.recorded again, show it, and let the person decide. It is also refused when the cell is not marked, when nothing is chosen, when the model has no project folder, and when this computer has never seen an Autodesk sign-in. A recorded value never changes what cells.get answers: to use one, set it. Record only when a person presses something that says so. cells.undo() does not take back a recorded value.
@@ -398,6 +412,16 @@ Page code is what skill:@product/skills/make-page describes in step 3 and after 
 - It draws with no target without throwing, and never names another document than its address's. Whoever opens it names the document; it declares <meta name="pe-needs" content="document"> when it needs one.
 - A value you may set is a cell, so you read and stage it by the Pod's Work or setting while the person has the Page open; show what a script answered unchanged, so the rows on screen are the rows you get from the same key.
 
+### Editing Revit parameters
+
+Follow page:@equipment-schedule/pages/table. Load /pages/pe.js and add <div id="table"></div>. In a module script define readRows() returning the visible rows, columns as [{ key, label, width }], getRowId(row) returning a stable string, and bind(row, column, index). Then run:
+
+${parameterTableExample}
+
+For schedule Data rows use column keys String(columnNumber) in schedule order and bind = pe.ui.scheduleCell after awaiting pe.uiReady. Request rows, cell values and bindings in revit.detail.schedules. For any other table return { value: observed.displayValue, observed } from bind with one complete ParameterTarget from Revit, or { value, lockReason } for an uncertain owner. Never guess scope from a header.
+
+Enter stages edits. Delete drops a draft, Shift+Delete clears. Review Pea's visible suggestions. Preview calls params.plan({ targets }) for visible edited keys and shows before, after and type reach. Apply passes that same plan, including previewRef, to params.apply(plan). Inspect each target in the outcome details. Fix refused cells and check unknown ones in Revit before any retry. Put back previews the selected receipts and checks the written values again on confirmation.
+
 ### The grid beside a Page
 
 You write no grid. When pod.json declares at least one per: "subject" cell and at least one published reading, the app shows a grid beside the Pod's Page on a model. Its rows are the elements the Page published, with the label and fields read-only, followed by one column per per-element cell that a person types into. Number, text and enum cells are edited there; value and object cells are shown and edited on the Page. Both sides edit the same drafts: a value typed in the grid calls the Page's render(cells), and undo works from either. An element with a chosen value that the Page no longer lists stays in the grid under its UniqueId. Until the Page publishes, the grid says so. A Pod without both shows no grid, and neither does a Page opened alone at its /pages/ address or with no model.
@@ -489,9 +513,9 @@ description: Edit shared tool Work and apply it through the same semantic comman
 1. Discover the tool and read route:<tool> with an explicit documentKey, or, for a route whose Work is one file (route:pods, route:settings), file "<home>/<path>": a Pods member is pod:<id>/<member path> from op:pod.list; Settings is user, firm or project:<id>, then Settings/<owner>.json.
 2. Read the revision. Call route:<tool>.edit with expectedRevision and edits: each names a cell by its write target and gives text, value or clear. Targets: {at: "parameter", element: <UniqueId>, parameter}, {at: "setting", tier, owner, path} or {at: "cell", product, cell, subject?}. Text is read as a person's typing would be; a measured cell takes a plain number in its declared unit. One call may span drafts: pass the other Work handles you read as seen. All of it stages or none does, and a refusal names each cell. Host stamps the author, time and base revision. Use patches only for Work that has no cells, and never patch observation, basis, readback or receipts.
 2a. The read's peaMay says what the user allows you there without being asked: stage (the default) or apply. It is their setting pea standing <tool> at the user tier. Plan before any apply either way.
-3. What you stage waits for review: one call is one group, shown with old and new values. The person accepts or rejects it on the tool's page; rejecting brings back their own staged value. A cell a person accepted needs review again once you change it. A stale revision refuses; reread and submit a new explicit edit.
+3. When explicitly asked to stage effective values, pass asked: true for just those named cells. Typed or accepted values stay protected. Otherwise your suggestions wait for review: one call is one group, shown with old and new values. The person accepts or rejects it on the tool's page; rejecting brings back their own staged value. A cell a person accepted needs review again once you change it. A stale revision refuses; reread and submit a new explicit edit.
 4. For Families, set scope.edit with exact loaded family names before writing its cells. Keys are the SubjectRef name:["<familyName>","<typeName>"]#field:<parameter>. The host validates those identities against Revit.
-5. After staging, stop and say what is waiting. Run the semantic apply/save/push/sync command yourself only when the user asked for it or peaMay is apply. Family apply accepts {source, include: "all"}, several sources, a prior preview plan id, or the reviewed Work drafts when no source is supplied. The host plans, checks freshness, applies, reads back and retires only unchanged consumed edits. Preview is optional inspection, never an actor gate.
+5. After staging, stop and say what is waiting. Run the semantic apply/save/push/sync command yourself only when the user asked for it or peaMay is apply. Family apply accepts {source, include: "all"}, several sources, a prior preview plan id, or the reviewed Work drafts when no source is supplied. The host plans, checks freshness, applies, reads back and retires only unchanged consumed edits. For commands with a plan, send that plan's exact receipt id as input.previewRef on apply. Parameter writes require explicit targets. Waiting suggestions block writes.
 6. Apply does not imply synchronization. Sync, save over or discard changes only when the user intends that action on that document. Stop blocks queued work and requests cancellation of dispatched Revit operations. Committed changes can remain. Keep the original actionId through retries. After Stop or an uncertain result, use it to recover the receipt and read back what changed. Never submit a replacement while the outcome is unknown. Sending a file outside takes effect immediately, with one notice naming the file and destination.
 7. Report completed work and exact tool/Work links. If accepted commands still run, say so. Work is shared. Undo applies to your own edits and can refuse conflicts.
 `,

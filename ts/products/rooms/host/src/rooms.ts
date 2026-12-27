@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { RevitRead, valueHashOf } from "@pe/host-core";
+import { RevitRead } from "@pe/host-core";
 import { builtinCommands } from "@pe/host-contracts/agent/semantic-actions";
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
 import {
@@ -52,7 +52,7 @@ export const roomWrite = (
       return {
         request: { ...input, replacing: replacement.regions ?? undefined },
         evidence: replacement,
-        edit: ctx.bindEdit(["writeIntent", key]),
+        edit: ctx.bindEdit(["writeIntent", key], "success"),
       };
     }),
     preview
@@ -64,10 +64,9 @@ export const roomWrite = (
               sessionId: opening.sessionId,
               target: opening.act,
               body: p.request,
+              cells: p.edit,
             });
-            const result = yield* stepResult(answer);
-            if (p.edit) yield* step.retire([p.edit], { kind: "op-attempt", stepId: answer.stepId });
-            return result;
+            return yield* stepResult(answer);
           }),
   );
 
@@ -110,6 +109,8 @@ export const roomsSheet =
                 reason: "The region is missing from the document.",
               })),
         );
+        for (const { uniqueId, field } of refused)
+          ctx.bindEdit([field, regionCode(uniqueId)], "refused");
         const request = yield* productDecode(
           nativeRequestSchema("rooms.write"),
           {
@@ -117,17 +118,11 @@ export const roomsSheet =
           },
           "native.input",
         );
-        const cells = new Map(
-          request.regions.flatMap(({ uniqueId, ...fields }) =>
-            Object.entries(fields)
-              .filter(([, value]) => value !== undefined)
-              .map(
-                ([field, value]) =>
-                  [
-                    JSON.stringify([uniqueId, field]),
-                    { hash: valueHashOf(value), edit: ctx.bindEdit([field, regionCode(uniqueId)]) },
-                  ] as const,
-              ),
+        const cells = request.regions.flatMap(({ uniqueId, ...fields }) =>
+          Object.entries(fields).flatMap(([field, value]) =>
+            value === undefined
+              ? []
+              : ctx.bindEdit([field, regionCode(uniqueId)], { uniqueId, field, value }),
           ),
         );
         return { request, evidence: { ...replacement, refused }, refused, cells };
@@ -150,6 +145,7 @@ export const roomsSheet =
             );
           const answer = yield* step.native({
             key: "rooms.write",
+            cells: p.cells,
             body: p.request,
             target: opening.act,
             sessionId: opening.sessionId,
@@ -159,17 +155,6 @@ export const roomsSheet =
             yield* stepResult(answer),
             "native.result",
           );
-          const confirmed = result.cells.filter(
-            (cell) =>
-              p.cells.get(JSON.stringify([cell.uniqueId, cell.field]))?.hash ===
-              valueHashOf(cell.value),
-          );
-          yield* step.retire(
-            confirmed.flatMap(
-              ({ uniqueId, field }) => p.cells.get(JSON.stringify([uniqueId, field]))?.edit ?? [],
-            ),
-            { kind: "op-attempt", stepId: answer.stepId },
-          );
-          return { ...result, confirmed, refused: p.refused };
+          return { ...result, refused: p.refused };
         }),
     );

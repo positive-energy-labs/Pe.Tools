@@ -1,8 +1,8 @@
 import { z } from "zod";
 
-export const shareAccessSchema = z.enum(["full-access", "read-only"]);
+const shareAccessSchema = z.enum(["full-access", "read-only"]);
 
-export const shareClientSchema = z.strictObject({
+const shareClientSchema = z.strictObject({
   id: z.string(),
   label: z.string(),
   access: shareAccessSchema,

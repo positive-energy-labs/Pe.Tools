@@ -7,7 +7,7 @@ import {
   type DeclaredPeRoute,
   type ParsedPeInput,
 } from "@pe/host-contracts/pe-api";
-import { cellEditor } from "./cell-edit.ts";
+import { cellEditor, type CellEditDeps } from "./cell-edit.ts";
 import { readTier } from "@pe/host-internal/settings-files";
 import { peaStanding } from "@pe/product-catalog/contracts";
 import { fileHomes, type FileHomes } from "./file-homes.ts";
@@ -154,12 +154,14 @@ type RequestContext = Context.Context<RequestIdentity | RunRegistry>;
 const callerThread = (caller: Agent.Caller) => (caller.kind === "pea" ? caller.thread : null);
 
 export interface HostWork {
+  parameters?: CellEditDeps["parameters"];
   workspace: RouteWorkspace;
   registrations: readonly RouteWorkspaceRegistration[];
   pointers: ThreadPointerPort;
 }
 
 interface PeRoutesOptions {
+  parameters?: CellEditDeps["parameters"];
   shell: ShellState;
   timeline: ReturnType<typeof hostTimeline>;
   runRouteEffect: <A, E>(work: Effect.Effect<A, E>) => Promise<A>;
@@ -169,7 +171,7 @@ interface PeRoutesOptions {
   seq: () => number;
   observe: (body: z.infer<typeof Agent.activityObserveSchema>) => Promise<number | null>;
   openDocuments: () => Promise<unknown>;
-  listDocuments?: () => Promise<Agent.ComposerDocumentsResponse>;
+  listDocuments?: () => Promise<z.output<(typeof peRoutes)["documents.list"]["output"]>>;
   capturePage?: (input: {
     readonly key: string;
     readonly documentKey?: string;
@@ -317,7 +319,22 @@ export function createPeRoutes(options: PeRoutesOptions) {
   // TODO: 2026-12-21 Pass the same Pods roots as command admission before supporting custom roots in route options.
   const homes = fileHomes(openDocuments, undefined, options.projectFolders);
 
+  const permission = (route: string) => {
+    const standing = peaStanding(route);
+    return (
+      standing &&
+      Agent.serveSetting(
+        [readTier("user", "pea", null)],
+        standing.home.tiers,
+        standing.home.path,
+        standing.domain.shape,
+        "stage",
+      ).value
+    );
+  };
   const editCells = cellEditor({
+    standing: (route) => permission(route) === "apply",
+    parameters: options.parameters,
     workspace: work,
     documents: openDocuments,
     admit: homes.admit,
@@ -887,16 +904,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       try {
         const seq = options.seq();
         const view = await work.view(scope, route);
-        const standing = peaStanding(route);
-        const peaMay =
-          standing &&
-          Agent.serveSetting(
-            [readTier("user", "pea", null)],
-            standing.home.tiers,
-            standing.home.path,
-            standing.domain.shape,
-            "stage",
-          ).value;
+        const peaMay = permission(route);
         return view
           ? json({ ...view, seq, ...(peaMay && { peaMay }) })
           : json({ error: `unknown route '${route}'` }, 404);
@@ -907,9 +915,16 @@ export function createPeRoutes(options: PeRoutesOptions) {
     },
 
     "work.apply": runWorkWrite(({ scope, route, writer, recorded }, write) => {
+      if (
+        route === Agent.PARAMETER_VALUES_ROUTE &&
+        !recorded &&
+        write.kind === "apply" &&
+        write.patches.some(({ path }) => path[0] !== "putBack")
+      )
+        throw Error("Stage parameters through cells.edit with the current Work handle.");
       const hostAuthored = hostAuthoredRefusal(work.spec(route));
       if (hostAuthored) throw Error(hostAuthored);
-      return work.write(scope, route, writer, write, recorded);
+      return work.write(scope, route, writer, write, recorded, permission(route) === "apply");
     }),
 
     "cells.edit": async ({ body, invocation }) => {

@@ -146,6 +146,7 @@ export function roomRows(
     return {
       ...roomTerminals(room, parts, row(room), blocked),
       recorded: true,
+      author: standing.inEffect?.decision.proposedBy.kind === "person" ? "human" : "pea",
       contested,
       saw: replaces,
     };
@@ -154,13 +155,13 @@ export function roomRows(
 
 export const roomFlows = (rooms: readonly RoomTerminals[]): DuctsDesign["flows"] =>
   Object.fromEntries(
-    rooms.flatMap(({ label, blocked, decision, terminals }) =>
+    rooms.flatMap(({ label, blocked, decision, terminals, author }) =>
       terminals.flatMap(({ terminal, cfm }): [string, DuctsDesign["flows"][string]][] =>
         blocked
           ? [[terminal, { invalid: `${label}: ${blocked}` }]]
-          : cfm === null
+          : !author || cfm === null
             ? []
-            : [[terminal, { edit: { value: cfm, by: "human", ref: `${ROOM_FLOW}${decision}` } }]],
+            : [[terminal, { edit: { value: cfm, by: author, ref: `${ROOM_FLOW}${decision}` } }]],
       ),
     ),
   );

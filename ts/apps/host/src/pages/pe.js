@@ -403,8 +403,12 @@
     }
     const row = await act(key, input, expectedDocument);
     if (row.state !== "succeeded")
-      throw new Error(`${key} ${row.state}: ${row.message || row.error || ""}`.trim());
-    return row.result;
+      throw Object.assign(
+        new Error(`${key} ${row.state}: ${row.message || row.error || ""}`.trim()),
+        { actionId: row.id, targets: row.targets, state: row.state },
+      );
+    if (row.targets) return { ...row.result, targets: row.targets, actionId: row.id };
+    return row.result?.previewOnly ? { ...row.result, previewRef: row.id } : row.result;
   };
 
   const scriptKey = (path) => {
@@ -1193,28 +1197,278 @@
   };
   pe.publish = (name, rows) => publish(name, [...rows]);
   pe.withdraw = (name) => publish(name, null);
+  const view = (route, query) =>
+    whenDiscovered(() => client.response("work.get", { params: { route }, query })).then((r) =>
+      r.status === 404 ? null : json(r),
+    );
+  const inTurn = (run) => {
+    let running = Promise.resolve();
+    let waiting = null;
+    return () =>
+      (waiting ??= running = running
+        .catch(() => {})
+        .then(() => {
+          waiting = null;
+          return run();
+        }));
+  };
+  const editCells = (edits, seen, label, product) =>
+    sendAct(() =>
+      client.response("cells.edit", {
+        body: {
+          product,
+          edits,
+          seen,
+          meta: { surface: { kind: "page", id: pe.page }, gestureId: crypto.randomUUID() },
+          ...(label && { label }),
+        },
+      }),
+    ).then(json);
+  const timeline = (works) => pe.read("work.timeline", { works });
+  const step = async (works, direction, refresh) => {
+    const [first] = works;
+    if (!first) return { ok: false, error: "This Page keeps no drafts" };
+    const history = await timeline(works);
+    const expected = history[direction];
+    if (!expected)
+      return {
+        ok: false,
+        error: history.refusal[direction] ?? `You have nothing to ${direction} here`,
+      };
+    const answer = await sendAct(() =>
+      client.response("work.history", {
+        params: { route: first.route },
+        query: first.file
+          ? { file: `${first.file.home}/${first.file.path}` }
+          : { target: first.target },
+        body: { works, direction, expected },
+      }),
+    ).then(json);
+    await refresh();
+    return { ...answer, ok: answer.ok !== false, label: expected.label };
+  };
+  pe.parameters = async ({ onChange } = {}) => {
+    if (target === null) throw Error(noModel);
+    const route = "parameter-values";
+    const listeners = new Set(onChange ? [onChange] : []);
+    let draft;
+    const refresh = inTurn(async () => {
+      const next = await view(route, { target });
+      if (!next) throw Error("Parameter Work is unavailable");
+      if (draft?.handle.revision === next.handle.revision) return;
+      draft = next;
+      for (const listener of listeners) listener(parameters);
+    });
+    const changed = (key) => {
+      if (!key || (key.route === route && key.target === target)) refresh().catch(console.error);
+    };
+    const stage = async (edits, label, seen) => {
+      const answer = await editCells(edits, [seen], label).catch((e) => ({
+        ok: false,
+        error: String(e),
+      }));
+      await refresh();
+      return {
+        ...answer,
+        refused: answer.cells ?? [],
+        revision: draft.handle.revision,
+        stale: answer.code === "stale_revision",
+      };
+    };
+    const edit = (changes, label, seen = draft.handle) =>
+      stage(
+        changes.map(({ target: owner, ...write }) => ({
+          ...write,
+          target: { ...(owner.ownerKind ? { canonical: owner } : owner), at: "parameter" },
+        })),
+        label,
+        seen,
+      );
+    const preview = async (command, input) => ({
+      ...(await pe.do(command, input)),
+      input,
+    });
+    const apply = async (command, plan) => {
+      try {
+        return await pe.do(
+          command,
+          { ...plan.input, previewRef: plan.previewRef },
+          plan.seal.documentMark,
+        );
+      } finally {
+        await refresh().catch(console.error);
+      }
+    };
+    function Table({ ariaLabel, height = 220, onDone, ...grid }) {
+      const {
+        h,
+        useEffect,
+        useState,
+        useSyncExternalStore,
+        Button,
+        Grid,
+        PutBackList,
+        OutcomeLine,
+      } = pe.ui;
+      const snapshot = useSyncExternalStore(parameters.subscribe, parameters.getSnapshot);
+      const [name] = useState(() => `--pe.parameters.write-${crypto.randomUUID()}`);
+      const [history, setHistory] = useState();
+      const [written, setWritten] = useState();
+      const [outcome, setOutcome] = useState();
+      const report = (r) =>
+        setOutcome(r.ok ? null : { kind: "refused", text: r.cells?.[0]?.reason ?? r.error });
+      const fail = (e) => setOutcome(pe.ui.targetOutcome(e.targets, String(e)));
+      const table = pe.ui.useParameterTable(parameters, grid, report);
+      useEffect(() => {
+        let live = true;
+        const read = async () => {
+          const [timeline, receipts] = await Promise.all([
+            parameters.timeline(),
+            parameters.written(),
+          ]);
+          if (!live) return;
+          setHistory(timeline);
+          setWritten(receipts.values);
+        };
+        read().catch((e) => live && fail(e));
+        return () => {
+          live = false;
+        };
+      }, [snapshot]);
+      const move = (dir) => parameters[dir]().then(report, fail);
+      const confirm = async (plan, rows) => {
+        try {
+          const r = await (rows ? parameters.putBack(plan) : parameters.apply(plan));
+          return rows ? pe.ui.restored(rows, r, r.targets) : pe.ui.targetOutcome(r.targets);
+        } catch (e) {
+          return pe.ui.targetOutcome(e.targets, String(e));
+        } finally {
+          onDone?.();
+        }
+      };
+      return h(
+        pe.ui.Fragment,
+        null,
+        h(
+          "div",
+          { className: "flex flex-wrap items-center gap-gutter" },
+          h(
+            "span",
+            { "data-work-rev": parameters.revision },
+            `rev ${parameters.revision} · ${table.targets.length} staged`,
+          ),
+          ...["undo", "redo"].map((dir) =>
+            h(Button, {
+              key: dir,
+              "data-action": dir,
+              label: dir === "undo" ? "Undo" : "Redo",
+              kind: "quiet",
+              refusal: history?.[dir] ? null : (history?.refusal[dir] ?? "No history"),
+              onPress: () => move(dir),
+            }),
+          ),
+          outcome && h(OutcomeLine, outcome),
+          h(Button, {
+            name,
+            label: "Preview",
+            "data-action": "preview",
+            refusal: table.refusal,
+            plan: async () => {
+              setOutcome(null);
+              const plan = await parameters.plan({ targets: table.targets });
+              return { ...table.present(plan), apply: () => confirm(plan) };
+            },
+          }),
+        ),
+        h(Grid, { ...table.grid, ariaLabel, height, onUndo: () => move("undo") }),
+        table.review,
+        written &&
+          h(PutBackList, {
+            rows: written,
+            all: true,
+            empty: "No confirmed writes yet.",
+            plan: async (values) => {
+              const plan = await parameters.planPutBack({ values });
+              return async () => {
+                const result = await confirm(plan, values);
+                setOutcome(result);
+                return result;
+              };
+            },
+          }),
+      );
+    }
+    const parameters = {
+      Table,
+      get handle() {
+        return draft.handle;
+      },
+      get key() {
+        return draft.handle.key;
+      },
+      get revision() {
+        return draft.handle.revision;
+      },
+      get doc() {
+        return draft.doc;
+      },
+      get targets() {
+        return draft.doc.targets;
+      },
+      getSnapshot: () => draft,
+      refresh,
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      dispose() {
+        workListeners.delete(changed);
+        listeners.clear();
+      },
+      edit,
+      stage: edit,
+      timeline: () => timeline([draft.handle.key]),
+      undo: () => step([draft.handle.key], "undo", refresh),
+      redo: () => step([draft.handle.key], "redo", refresh),
+      plan: ({ targets } = {}) => {
+        if (!Array.isArray(targets)) throw Error("Choose the visible parameter targets first");
+        return preview("sheet.plan", { work: draft.handle, targets });
+      },
+      apply: (plan) => apply("sheet.apply", plan),
+      written: (input) => pe.do("sheet.written", input),
+      async planPutBack({ values: selected }) {
+        const values = selected.map(({ receipt, value, ...target }) => {
+          const { uniqueId, parameterId } = value?.wrote ?? target;
+          return { receipt, uniqueId, parameterId };
+        });
+        const to = { at: "cell", product: route, cell: "putBack" };
+        const staged = await stage([{ target: to, value: { values } }], "Put back", draft.handle);
+        if (!staged.ok) throw Object.assign(Error(staged.error), staged);
+        return preview("sheet.plan-put-back", { work: staged.drafts[0] });
+      },
+      putBack: (plan) => apply("sheet.put-back", plan),
+      evidence: (input) => pe.do("decisions.read", input),
+      citationUrl: ({ sha256, page }) =>
+        streamUrl(
+          client.url("decisions.citation", { params: { sha256 }, query: { document: target } }),
+        ) + (page ? `#page=${page}` : ""),
+    };
+    workListeners.add(changed);
+    try {
+      await refresh();
+      return parameters;
+    } catch (error) {
+      parameters.dispose();
+      throw error;
+    }
+  };
   pe.cells = async (render = () => {}) => {
     const pod = podOf(
       "pe.cells",
       `A scratch Page stores nothing. For a diagram or an explainer that is right: keep the choice in a variable while the Page is open. If this is a tool, or must remember a choice after a reload, it takes two steps. 1. Run op:pod.promote with { page: "${pe.slug}", id: "<pod-id>" }, which moves it into a new Pod. 2. Declare each value under cells in that Pod's pod.json, then call pe.cells in its Page. Promotion alone declares no cells.`,
     );
-    const view = (route, query) =>
-      whenDiscovered(() => client.response("work.get", { params: { route }, query })).then((r) =>
-        r.status === 404 ? null : json(r),
-      );
     const held = { work: null, settings: null, product: null, drafts: {} };
     const setting = (name) => held.settings?.declared?.[`${pod}.${name}`]?.home;
-    const inTurn = (run) => {
-      let running = Promise.resolve();
-      let waiting = null;
-      return () =>
-        (waiting ??= running = running
-          .catch(() => {})
-          .then(() => {
-            waiting = null;
-            return run();
-          }));
-    };
     const loadDrafts = inTurn(async () => {
       const { settings } = held;
       const work = target === null ? null : await view(pod, { target });
@@ -1286,19 +1540,7 @@
         });
       }
       if (refused.length) return { ok: false, error: "A cell was refused.", refused };
-      const response = await sendAct(() =>
-        client.response("cells.edit", {
-          body: {
-            product: pod,
-            edits,
-            seen: [...seen.values()],
-            meta: { surface: { kind: "page", id: pe.page }, gestureId: crypto.randomUUID() },
-            ...(label && { label }),
-          },
-        }),
-      );
-      const wire = await response.json().catch(() => null);
-      if (!wire) return fail(response);
+      const wire = await editCells(edits, [...seen.values()], label, pod);
       for (const { key, revision } of wire.drafts ?? []) own.set(named(key), revision);
       await loadDrafts();
       render(cells);
@@ -1342,6 +1584,14 @@
       } catch (failure) {
         return { ok: false, error: failure.message };
       }
+    };
+    const visible = (cell) => {
+      const { edit, suggestion } = cell ?? {};
+      if (!edit && !suggestion) return;
+      return {
+        ...(edit && { value: edit.value ?? null, by: edit.by }),
+        ...(suggestion && { suggestion: { value: suggestion.value ?? null, by: suggestion.by } }),
+      };
     };
     const cells = {
       async recorded(name) {
@@ -1396,7 +1646,7 @@
           };
         await sending.catch(() => {});
         const chosen = cells.get(name, element);
-        if (held.product?.cells[name]?.record && !chosen)
+        if (held.product?.cells[name]?.record && !chosen?.by)
           return { ok: false, error: "Nothing is chosen for this element yet" };
         const subject = subjectOf(element);
         const { result, ...answer } = await team(name, "decisions.record", ({ label, unit }) => ({
@@ -1424,21 +1674,19 @@
         if (home) {
           const saved = held.settings.cells.find((cell) => cell.binding === `${pod}.${name}`);
           const staged = Object.entries(held.drafts).flatMap(([tier, draft]) => {
-            const edit = draft?.doc?.fields?.[`/${home.path.join("/")}`]?.edit;
-            return edit ? [{ tier, value: edit.value ?? null, by: edit.by }] : [];
+            const cell = visible(draft?.doc?.fields?.[`/${home.path.join("/")}`]);
+            return cell ? [{ tier, ...cell }] : [];
           });
           return { value: saved?.value, by: saved?.source, ...(staged.length && { staged }) };
         }
         const kept = held.work?.doc?.[name];
-        const edit = (element === undefined ? kept : kept?.[subjectOf(element)])?.edit;
-        return edit ? { value: edit.value, by: edit.by } : undefined;
+        return visible(element === undefined ? kept : kept?.[subjectOf(element)]);
       },
       elements(name) {
-        return Object.entries(held.work?.doc?.[name] ?? {}).flatMap(([subject, cell]) =>
-          cell?.edit
-            ? [{ element: elementOf(subject), value: cell.edit.value, by: cell.edit.by }]
-            : [],
-        );
+        return Object.entries(held.work?.doc?.[name] ?? {}).flatMap(([subject, cell]) => {
+          const shown = visible(cell);
+          return shown ? [{ element: elementOf(subject), ...shown }] : [];
+        });
       },
       set: (name, value, at) => cells.edit([{ cell: name, value, at }]),
       edit: (changes, label) => inOrder(() => send(changes, label)),
@@ -1447,16 +1695,34 @@
         if (fields.has(id)) return fields.get(id);
         const kept = () => {
           const cell = cells.get(name, at);
-          return cell?.staged?.find((e) => e.tier === (at ?? "user") && e.value !== null) ?? cell;
+          return (
+            cell?.staged?.find(
+              (e) => e.tier === (at ?? "user") && (e.suggestion || e.value !== null),
+            ) ?? cell
+          );
         };
-        const now = () => String((part ? kept()?.value?.[part] : kept()?.value) ?? "");
+        const now = () => {
+          const cell = kept();
+          const value = (cell?.suggestion ?? cell)?.value;
+          return String((part ? value?.[part] : value) ?? "");
+        };
         let text, from, clash, trouble, sent;
         const field = {
+          get suggestion() {
+            return kept()?.suggestion;
+          },
           get text() {
             return text ?? (now() || null);
           },
           get says() {
-            if (!clash) return trouble ?? "";
+            if (!clash) {
+              if (text !== undefined || !field.suggestion) return trouble ?? "";
+              const proposed = now();
+              if (part && !proposed && !kept()?.value?.[part]) return "";
+              return proposed
+                ? `Pea proposes ${proposed} for ${label}.`
+                : `Pea proposes clearing ${label}.`;
+            }
             return `${label} ${from ? `changed to ${from}` : "was cleared"} while you were typing. Press ${clash} to ${text ? `save ${text}` : "clear it"}.`;
           },
           type(next) {
@@ -1490,7 +1756,7 @@
                 }
               }
               clash = trouble = undefined;
-              from = kept()?.by === "pea" ? typed : now();
+              from = field.suggestion ? typed : now();
               if (text === typed) text = undefined;
             };
             await inOrder(settle).catch((e) => text === typed && (trouble = e.message));
@@ -1506,25 +1772,10 @@
         const works = [held.work, ...Object.values(held.drafts)].flatMap((draft) =>
           draft ? [draft.handle.key] : [],
         );
-        if (!works.length) return { ok: false, error: "This Page keeps no drafts" };
-        const scope = { works };
-        const { undo, refusal } = await pe.read("work.timeline", scope);
-        if (!undo) return { ok: false, error: refusal.undo ?? "You have nothing to undo here" };
-        const [first] = works;
-        const answer = await json(
-          await sendAct(() =>
-            client.response("work.history", {
-              params: { route: first.route },
-              query: first.file
-                ? { file: `${first.file.home}/${first.file.path}` }
-                : { target: first.target },
-              body: { ...scope, direction: "undo", expected: undo },
-            }),
-          ),
-        );
-        await loadDrafts();
-        render(cells);
-        return { ok: answer.ok !== false, label: undo.label };
+        return step(works, "undo", async () => {
+          await loadDrafts();
+          render(cells);
+        });
       },
       refresh: async () => {
         await load();

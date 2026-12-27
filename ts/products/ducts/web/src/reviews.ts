@@ -1,4 +1,4 @@
-import { unreviewed, type Change } from "@pe/host-contracts/agent/draft";
+import type { Change } from "@pe/host-contracts/agent/draft";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import type { DuctsApply, DuctsAssignFan, DuctsHeal } from "@pe/host-contracts/generated";
 import { fanApplyRows } from "@pe/ducts-domain/staged";
@@ -290,7 +290,7 @@ const SOURCE_WORDS: Record<string, string> = {
   default: "Pe's default",
 };
 const sourceWords = (edit: Change | null, source: string | null | undefined) => {
-  if (unreviewed(edit)) return "from Pea, not reviewed";
+  if (edit?.by === "pea" && !edit.acceptedBy) return "from Pea";
   if (edit?.acceptedBy) return "from Pea, accepted";
   if (edit) return "your value";
   const named = source && (SOURCE_WORDS[source.split(":")[0]!] ?? source);

@@ -4,7 +4,7 @@ import {
   canonicalRouteInput,
   HOME_SETTINGS_FILE,
   settingsCandidate,
-  unreviewed,
+  suggestionsWaiting,
   type Caller,
   type FileAddress,
   type SettingTier,
@@ -142,6 +142,7 @@ const parseJsonObject = (text: () => string) => {
 export function settingsFileExecutors(
   fleet: Pick<RevitFleet["Service"], "roster">,
   deps: SettingsFileDependencies = {},
+  fields?: readonly string[],
 ) {
   const publishSettings = (
     key: Extract<WorkHandle["key"], { binding: "file" }>,
@@ -183,7 +184,10 @@ export function settingsFileExecutors(
             return yield* productRefusal(
               "The settings file changed; read it and adopt the current bytes",
             );
-          if (!input.replaceEdits && Object.values(doc.fields).some((cell) => cell.edit))
+          if (
+            !input.replaceEdits &&
+            Object.values(doc.fields).some((cell) => cell.edit || cell.suggestion)
+          )
             return yield* productRefusal(
               "Pending edits retain their original basis; explicitly replace edits to adopt another baseline",
             );
@@ -226,7 +230,24 @@ export function settingsFileExecutors(
       bind: (input, ctx) =>
         Effect.gen(function* () {
           const handle = yield* fileHandleOf(input.work);
-          const doc = yield* readProductWork(tools.settings.work.schema, handle);
+          const live = yield* readProductWork(tools.settings.work.schema, handle);
+          if (suggestionsWaiting(fields ? fields.map((field) => live.fields[field]) : live.fields))
+            return yield* productRefusal(
+              "Review Pea’s settings before writing.",
+              "work.suggestions-waiting",
+            );
+          if (
+            fields &&
+            (new Set(fields).size !== fields.length ||
+              fields.some((field) => !live.fields[field]?.edit))
+          )
+            return yield* productRefusal("Choose each staged setting once and plan again.");
+          const doc = fields
+            ? {
+                ...live,
+                fields: Object.fromEntries(fields.map((field) => [field, live.fields[field]!])),
+              }
+            : live;
           const { basis } = doc;
           if (!basis)
             return yield* productRefusal(
@@ -240,7 +261,10 @@ export function settingsFileExecutors(
             return yield* productRefusal(
               `${at.owner} settings are managed through ${owner.managedBy}; apply them there.`,
             );
-          if (owner.personOnly && Object.values(doc.fields).some(({ edit }) => unreviewed(edit)))
+          if (
+            owner.personOnly &&
+            Object.values(doc.fields).some(({ edit }) => edit?.by === "pea" && !edit.acceptedBy)
+          )
             return yield* productRefusal(
               "Pea staged a change to its own permission, so nothing was saved. Discard the staged edits, then choose the value yourself.",
             );
@@ -287,7 +311,11 @@ export function settingsFileExecutors(
             },
             claims: [],
             consumes: [
-              consumedWork(handle, doc),
+              consumedWork(
+                handle,
+                doc,
+                fields?.map((field) => ["fields", field, "edit"]),
+              ),
               { kind: "file" as const, probe: { path: saved.path }, expected: basis.sha256 },
             ],
             footprint: [{ kind: "file" as const, path: saved.path }],

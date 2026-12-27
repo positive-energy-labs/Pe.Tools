@@ -517,7 +517,10 @@ public enum ScheduleCellBindingBlocker {
     CombinedParameterField,
     NonStandardDisplay,
     ParameterNotFound,
-    ReadOnlyParameter
+    ReadOnlyParameter,
+    RelatedElementField,
+    AmbiguousMembership,
+    MixedScope
 }
 
 [Description(
@@ -538,7 +541,8 @@ public record ScheduleCellBinding(
     [property: JsonProperty(Required = Required.Always)] IReadOnlyList<ParameterTarget> Targets,
     ScheduleCellBindingBlocker Blocker = ScheduleCellBindingBlocker.None,
     bool HasMixedValues = false,
-    MeasuredDisplayUnit? DisplayUnit = null
+    MeasuredDisplayUnit? DisplayUnit = null,
+    string? BlockerReason = null
 );
 
 public record ScheduleRenderedRow(

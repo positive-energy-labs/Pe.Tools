@@ -513,13 +513,14 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
         for (const proxyHeader of proxyHeaders) {
           expect(yield* verifier.verify(loopbackReq("tok-owner", proxyHeader), "local")).toEqual({
             kind: "rejected",
+            reason: "local-only",
           });
         }
 
         for (const badHost of ["localhost:4123", "127.0.0.1:9999", "evil.example:4123"]) {
           expect(
             yield* verifier.verify(loopbackReq("tok-owner", { host: badHost }), "local"),
-          ).toEqual({ kind: "rejected" });
+          ).toEqual({ kind: "rejected", reason: "local-only" });
         }
         expect(
           yield* verifier.verify(
@@ -528,7 +529,7 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
             }),
             "local",
           ),
-        ).toEqual({ kind: "rejected" });
+        ).toEqual({ kind: "rejected", reason: "local-only" });
 
         expect(
           yield* verifier.verify(
@@ -545,13 +546,17 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
 
         expect(yield* verifier.verify(loopbackReq("tok-owner"), "tailnet")).toEqual({
           kind: "rejected",
+          reason: "local-only",
         });
         const spoofedSocketReq = loopbackReq("tok-owner");
         rawMap.set(spoofedSocketReq, {
           headers: { host: "127.0.0.1:4123", authorization: "Bearer tok-owner" },
           socket: { remoteAddress: "100.64.0.5" },
         } as unknown as IncomingMessage);
-        expect(yield* verifier.verify(spoofedSocketReq, "local")).toEqual({ kind: "rejected" });
+        expect(yield* verifier.verify(spoofedSocketReq, "local")).toEqual({
+          kind: "rejected",
+          reason: "local-only",
+        });
 
         expect(yield* verifier.verify(loopbackReq("tok-boom"), "local")).toEqual({
           kind: "rejected",
@@ -588,7 +593,7 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
             loopbackReq("tok-owner"),
             "local",
           ),
-        ).toEqual({ kind: "rejected" });
+        ).toEqual({ kind: "rejected", reason: "local-only" });
       }),
   );
 

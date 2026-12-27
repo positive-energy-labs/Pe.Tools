@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="pe-needs" content="document" />
+    <title>Equipment Schedule</title>
+    <script src="/pages/pe.js"></script>
+    <style>
+      html,
+      body,
+      #root {
+        margin: 0;
+        height: 100%;
+      }
+      .eq-shell {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 12px;
+        height: 100%;
+        box-sizing: border-box;
+        font-family: var(--font-sans, system-ui, sans-serif);
+        font-size: 13px;
+      }
+      .eq-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      .eq-title {
+        font-weight: 600;
+        margin: 0;
+        font-size: 14px;
+      }
+      .eq-citation-box {
+        margin: 4px 0 0;
+        padding: 6px 8px;
+        border: 1px solid var(--line, #d4d4d8);
+        border-radius: 4px;
+        white-space: pre-wrap;
+        font-family: var(--font-mono, monospace);
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      const {
+        h,
+        useEffect,
+        useMemo,
+        useState,
+        createRoot,
+        Button,
+        Empty,
+        OutcomeLine,
+        Switcher,
+        HintHost,
+        scheduleCell,
+      } = await pe.uiReady;
+
+      const fetchSchedule = async (requestedName) => {
+        const catalog = await pe
+          .read("revit.catalog.schedules", { includeTemplates: false })
+          .catch(() => ({ entries: [] }));
+        const entries = catalog?.entries ?? [];
+        const preferred =
+          requestedName ||
+          entries.find((e) => !e.isTemplate && /pump|ahu|equipment|air/i.test(e.name))?.name ||
+          entries.find((e) => !e.isTemplate && e.visibleBodyRowCount > 0)?.name ||
+          entries[0]?.name ||
+          null;
+        if (!preferred) return { entries, schedule: null };
+        const detail = await pe.read("revit.detail.schedules", {
+          query: {
+            kind: "ScheduleNames",
+            scheduleNames: [preferred],
+            projection: {
+              view: "Full",
+              includeColumns: true,
+              includeSubjects: true,
+              includeCellValues: true,
+              includeRows: true,
+              includeBindings: true,
+            },
+          },
+        });
+        return { entries, schedule: detail?.entries?.[0] ?? null };
+      };
+
+      function App({ params }) {
+        const [scheduleName, setScheduleName] = useState(
+          new URLSearchParams(location.search).get("schedule"),
+        );
+        const [catalog, setCatalog] = useState([]);
+        const [schedule, setSchedule] = useState(null);
+        const [decisions, setDecisions] = useState([]);
+        const [error, setError] = useState(null);
+        const [version, setVersion] = useState(0);
+        const refresh = () => setVersion((n) => n + 1);
+        useEffect(() => {
+          let live = true;
+          fetchSchedule(scheduleName)
+            .then(({ entries, schedule }) => {
+              if (!live) return;
+              setCatalog(entries);
+              setSchedule(schedule);
+              setError(null);
+            })
+            .catch((e) => live && setError(e.message));
+          params
+            .evidence()
+            .then(({ decisions }) => {
+              if (live) setDecisions(decisions.flatMap((d) => d.inEffect?.decision ?? []));
+            })
+            .catch((e) => live && setError(e.message));
+          return () => {
+            live = false;
+          };
+        }, [params, scheduleName, version]);
+
+        const dataRows = useMemo(
+          () => (schedule?.rows ?? []).filter((row) => row.kind === "Data"),
+          [schedule],
+        );
+
+        const columns = useMemo(() => {
+          if (!schedule) return [];
+          return schedule.columns.map((col, idx) => {
+            const sample = dataRows
+              .map((row) => row.bindings?.find((b) => b.columnNumber === col.columnNumber))
+              .find(Boolean);
+            const numeric = sample?.storageType === "Double" || sample?.storageType === "Integer";
+            const unit = sample?.displayUnit?.symbol || sample?.displayUnit?.label || undefined;
+            const scopeTag = sample ? (sample.isTypeParameter ? " (Type)" : "") : "";
+            return {
+              key: String(col.columnNumber),
+              label: `${col.headerText || col.fieldName}${scopeTag}`,
+              unit,
+              kind: numeric ? "number" : "text",
+              width: idx === 0 ? 110 : numeric ? 140 : 170,
+              pinned: idx === 0,
+            };
+          });
+        }, [schedule, dataRows]);
+
+        return h(
+          "div",
+          { className: "eq-shell" },
+          h(
+            "div",
+            { className: "eq-bar" },
+            h("h1", { className: "eq-title" }, schedule?.scheduleName ?? "Equipment Schedule"),
+            catalog.length > 1
+              ? h(Switcher, {
+                  label: "Schedule",
+                  value: schedule?.scheduleName ?? "",
+                  options: catalog.map((e) => ({ value: e.name, label: e.name })),
+                  onChange: setScheduleName,
+                })
+              : null,
+            h(Button, { label: "Refresh", kind: "quiet", onPress: refresh }),
+            error && h(OutcomeLine, { kind: "error", text: error }),
+          ),
+          h(HintHost),
+          schedule
+            ? h(params.Table, {
+                key: schedule.scheduleName,
+                columns,
+                rows: dataRows,
+                getRowId: (row) => String(row.rowNumber),
+                bind: scheduleCell,
+                ariaLabel: schedule.scheduleName,
+                onDone: refresh,
+              })
+            : h(
+                Empty,
+                { story: "scope", exit: "Open a Revit model with an equipment schedule." },
+                "No equipment schedule loaded.",
+              ),
+          h(
+            "section",
+            { "data-panel": "evidence" },
+            h("h2", null, `Evidence (${decisions.length})`),
+            ...decisions.map((d) =>
+              h(
+                "div",
+                { key: JSON.stringify(d.key), "data-decision": d.label },
+                h("div", null, `${d.label}: ${d.value ?? ""} — ${d.why ?? ""}`),
+                ...(d.citations ?? []).map((c) => h(Citation, { key: c.sha256, citation: c, params })),
+              ),
+            ),
+          ),
+        );
+      }
+
+      function Citation({ citation, params }) {
+        const [text, setText] = useState(null);
+        const href = params.citationUrl(citation);
+        useEffect(() => {
+          fetch(href)
+            .then((r) => (r.ok && r.headers.get("content-type")?.startsWith("text/") ? r.text() : null))
+            .then(setText)
+            .catch(() => setText(null));
+        }, [href]);
+        return h(
+          "div",
+          null,
+          h(
+            "a",
+            { href, target: "_blank", rel: "noreferrer", "data-citation-link": "" },
+            citation.label || "Citation",
+            citation.page && `, page ${citation.page}`,
+          ),
+          text && h("pre", { className: "eq-citation-box", "data-citation-text": "" }, text),
+        );
+      }
+
+      const root = createRoot(document.getElementById("root"));
+      try {
+        const params = await pe.parameters();
+        window.addEventListener("pagehide", () => params.dispose(), { once: true });
+        root.render(h(App, { params }));
+      } catch (error) {
+        root.render(h(OutcomeLine, { kind: "error", text: error.message }));
+      }
+    </script>
+  </body>
+</html>

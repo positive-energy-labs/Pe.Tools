@@ -1,3 +1,4 @@
+using Pe.Revit.Loader.Documents;
 using Pe.Revit.DocumentData.Parameters;
 using Pe.Revit.Operations;
 using Pe.Shared.HostContracts.Operations;
@@ -20,14 +21,21 @@ internal static class ParameterBridgeOps {
         if (target.IsReadOnly)
             throw BridgeOperationExceptions.Conflict("The document is read-only. Open a writable document, or plan to read evidence.");
         EngineEdge.RequireReachableCentral(target);
-        try { return ParameterValueApplier.Apply(target, request); }
+        try { return Run(document, request); }
         catch (ArgumentException exception) { throw BridgeOperationExceptions.BadRequest(exception.Message); }
     }
 
     [Op("revit.detail.parameter-values", OpSubject.Elements, OpTouches.Metadata, Internal = true, Does = "Read the evidence revit.apply.parameter-values needs, without a transaction: resolve each edit (element by UniqueId or ElementId; parameterId exactly on that element, or parameterName on the element and then on its type), parse its value in the parameter's units, and return Current per edit (element, parameter id, storage, read-only, hasValue, raw value) and the parsed raw and display values. Current is the value now; nothing is written, so there is no kept. canPutBack false means the value is blank now and could not be made blank again after a write. Types lists each type an edit would change with the placed units it reaches, or why they could not be counted. Send Current back as each wet edit's expected, and write to the element Current names.", Title = "Plan Parameter Values", Finds = ["parameters", "plan", "evidence", "elements", "dry run"], Cost = OpCost.Bounded, Example = "{ \"edits\": [{ \"elementId\": 0, \"uniqueId\": \"<UniqueId>\", \"parameterName\": \"Diameter\", \"value\": \"25\", \"unit\": \"Millimeters\" }] }")]
     private static ParameterValueApplyData Plan(ParameterValueApplyRequest request, RevitDocument document, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
-        try { return ParameterValueApplier.Apply(document.Value, request with { DryRun = true }); }
+        try { return Run(document, request with { DryRun = true }); }
         catch (ArgumentException exception) { throw BridgeOperationExceptions.BadRequest(exception.Message); }
+    }
+
+    private static ParameterValueApplyData Run(RevitDocument document, ParameterValueApplyRequest request) {
+        var target = document.Value;
+        if (!PeDocumentIdentity.TryGetKey(target, out var key))
+            throw BridgeOperationExceptions.Conflict("The active document has no stable key. Reopen it before editing parameters.");
+        return ParameterValueApplier.Apply(target, request with { ExpectedDocumentKey = request.ExpectedDocumentKey ?? key.Value });
     }
 }

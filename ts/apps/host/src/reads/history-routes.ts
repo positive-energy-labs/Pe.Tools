@@ -276,4 +276,4 @@ export const historyRoutes = (history?: CheckpointHistory["Service"]) =>
         }),
       );
     }),
-  ).pipe(Layer.merge(alternativeRoutes), Layer.merge(buildRoutes), Layer.provide(httpProblems));
+  ).pipe(Layer.merge(alternativeRoutes()), Layer.merge(buildRoutes), Layer.provide(httpProblems));

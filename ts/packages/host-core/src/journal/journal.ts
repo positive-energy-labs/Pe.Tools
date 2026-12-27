@@ -1,4 +1,5 @@
 import type { NativeStepEvidence } from "../ports.ts";
+import { evidenceFor } from "./cell-proof.ts";
 import { z } from "zod";
 import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import {
@@ -30,6 +31,8 @@ import type {
 } from "@pe/host-contracts/agent";
 import {
   documentChangeSpanSchema,
+  suggestionsWaiting,
+  isRecord,
   normalizePersistedReceipt,
   retainedAttempt,
   workKeySchema,
@@ -82,7 +85,7 @@ import {
 import { FactClock } from "../reads/fact-clock.ts";
 import { workInput } from "../selection/inputs.ts";
 import { sha256Hex } from "../sha256.ts";
-import { canonicalJson, sameJson, valueAt, workAddress } from "./json.ts";
+import { canonicalJson, sameJson, valueAt, workAddress, overlaps } from "./json.ts";
 import { projectWorks } from "./work-timeline.ts";
 import { agentOf, makeRunBook, runKey } from "./runs.ts";
 import {
@@ -138,6 +141,7 @@ interface Draft {
   readonly recovery: [];
   steps: Step[];
   state: CommandState;
+  targets?: ActionReceipt["targets"];
   retirements: ActionReceipt["retirements"];
   previewRef?: string;
   boundRetirement?: PersistedBoundRetirement;
@@ -221,7 +225,7 @@ function attemptState(step: Step) {
   }
 }
 
-function conclude(draft: Draft, open: boolean) {
+function conclude(draft: Draft, open = false) {
   delete draft.result;
   delete draft.error;
   delete draft.status;
@@ -247,20 +251,6 @@ function conclude(draft: Draft, open: boolean) {
     draft.state = "incomplete";
     draft.result = null;
   }
-}
-
-function decide(draft: Draft, open = false): CommandState {
-  conclude(draft, open);
-  const state: CommandState = draft.state;
-  if (
-    state !== "running" &&
-    state !== "unknown" &&
-    state !== "succeeded" &&
-    draft.retirements === "undecided" &&
-    !draft.boundRetirement?.confirmed.length
-  )
-    draft.retirements = [];
-  return state;
 }
 
 const blockPending = (draft: Draft, error: string) => {
@@ -408,7 +398,7 @@ function requestCancel(
 ) {
   row.draft.cancellationRequested = true;
   const queued = blockPending(row.draft, reason);
-  decide(row.draft, open);
+  conclude(row.draft, open);
   save(db, row, at, undefined, onFact);
   const inFlight = row.draft.steps.filter((step) => step.state === "running" && step.dispatchedAt);
   return { receipt: row.draft, inFlight, queued };
@@ -545,7 +535,7 @@ function retireCells(
   onFact?: FactCollector,
 ): ActionReceipt["retirements"] {
   return plans.map((plan) => {
-    const { fulfilled, retired, revision } = retireWork(
+    const { changed, retired, revision } = retireWork(
       db,
       plan.key,
       {
@@ -569,7 +559,12 @@ function retireCells(
         onFact,
       );
     }
-    return { work: plan.key, route: plan.key.route, paths: fulfilled.map((path) => [...path]) };
+    return {
+      work: plan.key,
+      route: plan.key.route,
+      paths: retired.map((path) => [...path]),
+      ...(changed.length && { changed }),
+    };
   });
 }
 
@@ -597,6 +592,31 @@ function remark(db: CoreDb, draft: Draft, ran: boolean) {
 
 const refuse = (problem: string, message: string, status = 409) =>
   new Refused({ problem, status, message });
+function workRefusal(db: CoreDb, draft: Draft) {
+  if (!draft.effects.length && !draft.previewRef) return null;
+  for (const item of draft.consumes) {
+    if (item.kind !== "work") continue;
+    const { handle, paths } = item.probe;
+    const live = readWork(db, handle.key);
+    const scope = paths.map((path) => (path.at(-1) === "edit" ? path.slice(0, -1) : path));
+    const cells = scope.length ? scope.map((path) => valueAt(live.doc, path)) : live.doc;
+    if (suggestionsWaiting(cells))
+      return refuse(
+        "work.suggestions-waiting",
+        `Review Pea’s values in ${handle.key.route} before writing.`,
+      );
+    if (live.revision === handle.revision) continue;
+    const history = workHistory(db, live);
+    const changed = history.some(
+      ({ revision, record }) =>
+        revision > handle.revision &&
+        record.changes.some((change) => scope.some((path) => overlaps(change.path, path))),
+    );
+    if (!scope.length || (history[0]?.base ?? live.revision) > handle.revision || changed)
+      return refuse("preview.stale", "Work changed during planning. Plan again.");
+  }
+  return null;
+}
 const maxHomeWriteSeq = (db: CoreDb) =>
   Number(
     db
@@ -686,7 +706,7 @@ const verifyWriteEvidence = (
       ev.stepId.trim().length > 0 &&
       (ev.stepId === extraStep || hasExactSucceededOpAttempt(db, draft.id, ev.stepId))
     : cell.stepId === undefined && findValidHomeWrite(db, draft, cell.work, ev) !== null;
-function retireConfirmedCells(
+function settleCells(
   db: CoreDb,
   draft: Draft,
   at: number,
@@ -694,7 +714,44 @@ function retireConfirmedCells(
   extraStep?: string,
 ): ActionReceipt["retirements"] {
   const br = draft.boundRetirement;
-  if (!br || br.mode !== "tokens" || !br.confirmed.length) return [];
+  if (!br) return "none";
+  if (
+    draft.state === "succeeded" &&
+    br.cells.some((c) => c.proof) &&
+    br.cells.some(
+      (c, i) => c.work.binding === "file" && !br.confirmed.some((e) => e.cellIndex === i),
+    )
+  )
+    Object.assign(draft, {
+      state: "incomplete",
+      error: "The parameter step settled, but the settings write was not confirmed.",
+      status: 409,
+    });
+  const proofs = new Map(
+    draft.steps.filter((s) => s.state === "succeeded").map((s) => [s.id, evidenceFor(s)]),
+  );
+  const targets = br.cells.flatMap(({ proof, stepId, path }, cellIndex) => {
+    if (!proof) return [];
+    const step = draft.steps.find((s) => s.id === stepId);
+    const state =
+      proof === "refused" || step?.state === "failed" || step?.state === "cancelled"
+        ? ("refused" as const)
+        : (proofs.get(stepId ?? "")?.(proof) ?? ("unknown" as const));
+    const states = Array.isArray(state) ? state : [state];
+    if (
+      stepId &&
+      states.every((s) => s === "committed") &&
+      !br.confirmed.some((c) => c.cellIndex === cellIndex)
+    )
+      br.confirmed.push({ cellIndex, evidence: { kind: "op-attempt", stepId } });
+    return states.map((state, i) => ({
+      path: states.length === 1 ? [...path] : [...path, "value", "values", i],
+      state,
+    }));
+  });
+  if (targets.length) draft.targets = targets;
+  if (unsettled(draft)) return draft.retirements;
+
   const grouped = new Map<
     string,
     { key: WorkKey; consumedAt: number; paths: WorkPath[]; valueHashes: Sha256[] }
@@ -728,18 +785,21 @@ function strand(
 ) {
   const mark = executeMark(db, draft.id);
   if (!mark || draft.state === "running") return;
+  const bound = draft.boundRetirement?.cells.some((c) => c.proof);
   if (draft.state === "succeeded" && !mark.ran) {
-    delete draft.result;
-    Object.assign(draft, { state: "unknown", error: blocked.stranded, status: 503 });
+    if (bound) Object.assign(draft, { state: "incomplete", error: blocked.stranded, status: 503 });
+    else {
+      delete draft.result;
+      Object.assign(draft, { state: "unknown", error: blocked.stranded, status: 503 });
+    }
   }
-  const br = draft.boundRetirement;
-  if (br?.mode === "tokens" && br.confirmed.length > 0 && !Array.isArray(draft.retirements)) {
-    const retired = retireConfirmedCells(db, draft, at, onFact, extraEvidencedStepId);
-    if (Array.isArray(retired) && retired.length) draft.retirements = retired;
-    else if (draft.retirements === "undecided" && !unsettled(draft)) draft.retirements = [];
-  } else if (draft.state === "succeeded" || draft.retirements === "undecided") {
-    draft.retirements = "unrecorded";
-  }
+  draft.retirements =
+    !bound &&
+    !draft.boundRetirement?.confirmed.length &&
+    draft.retirements === "undecided" &&
+    draft.state === "unknown"
+      ? "unrecorded"
+      : settleCells(db, draft, at, onFact, extraEvidencedStepId);
   remark(db, draft, mark.ran);
 }
 
@@ -959,10 +1019,12 @@ export const makeJournal = () =>
                   : { state: "failed", error: outcome.message, status: 409, notDispatched: true }
                 : { ...unproven, error: outcome.message };
       if (via === "recovery" && next.state === "unknown") return false;
+      delete step.error;
+      delete step.status;
       Object.assign(step, next);
       if (next.state !== "succeeded") blockPending(row.draft, blocked.failed);
       if (via === "recovery") blockPending(row.draft, blocked.restart);
-      const state = decide(row.draft, executing.has(id));
+      conclude(row.draft, executing.has(id));
       if (!owned(id))
         strand(
           tx,
@@ -972,7 +1034,7 @@ export const makeJournal = () =>
           next.state === "succeeded" && sha && trusted ? stepId : undefined,
         );
       save(tx, row, at, sha && trusted ? { step: stepId, sha } : undefined, onFact);
-      return state === "running";
+      return row.draft.state === "running";
     }
 
     interface Begun {
@@ -1074,6 +1136,7 @@ export const makeJournal = () =>
         readonly key: string;
         readonly input: unknown;
         readonly requestId: string | undefined;
+        readonly cells?: readonly RetirementCellSpec[];
         readonly route: StepRoute | Refused;
         readonly via?: string;
         readonly commandVia?: string | null;
@@ -1102,6 +1165,20 @@ export const makeJournal = () =>
                 message: `Step ${stepId} was already sent; a step is never sent twice`,
                 status: 409,
               });
+            if (spec.cells?.length) {
+              const cells = new Map(
+                row.draft.boundRetirement?.cells.map((c) => [canonicalJson(c), c]),
+              );
+              for (const cell of spec.cells) {
+                const bound = cells.get(canonicalJson(cell));
+                if (!bound?.proof || bound.stepId)
+                  return refuse(
+                    "retirement.unbound",
+                    "This step has no unspent proof for that Work cell",
+                  );
+                Object.assign(bound, { stepId });
+              }
+            }
             const { route } = spec;
             const stopped =
               book.refusal(row.draft.caller, "continue") ??
@@ -1202,7 +1279,7 @@ export const makeJournal = () =>
               const seen = new Set(br.confirmed.map((entry) => entry.cellIndex));
               for (const cell of cells) {
                 const cellIndex = indices.get(canonicalJson(cell));
-                if (cellIndex === undefined)
+                if (cellIndex === undefined || cell.proof)
                   return refuse("retirement.unbound", "This Work cell was not bound to the action");
                 if (!verifyWriteEvidence(tx, row.draft, br.cells[cellIndex]!, evidence))
                   return refuse("retirement.unproven", "Write evidence could not be verified");
@@ -1224,6 +1301,7 @@ export const makeJournal = () =>
           key: step.key,
           input: step.body,
           requestId: step.requestId,
+          cells: step.cells,
           route: step.sessionId
             ? { session: step.sessionId }
             : new Refused({
@@ -1240,6 +1318,7 @@ export const makeJournal = () =>
           key: step.key,
           input: step.input,
           requestId: step.requestId,
+          cells: step.cells,
           route: runner ? { runner } : unavailable(step.kind),
           via: step.kind,
           act: null,
@@ -1331,7 +1410,7 @@ export const makeJournal = () =>
             if (!row || (row.draft.state !== "running" && row.draft.state !== "unknown"))
               return null;
             const { draft } = row;
-            decide(draft);
+            conclude(draft);
             if (Exit.isFailure(exit) && draft.state === "succeeded") {
               const failure = failureOf(exit.cause);
               const cancelled = draft.cancellationRequested === true;
@@ -1341,18 +1420,16 @@ export const makeJournal = () =>
                 state: landed ? "incomplete" : cancelled ? "cancelled" : "failed",
                 error: failure.message,
                 status: cancelled ? CANCELLED : failure.status,
-                ...(landed ? { result: null } : { notDispatched: true }),
+                ...(landed ? { result: failure.result ?? null } : { notDispatched: true }),
               });
-              if (draft.retirements === "undecided") draft.retirements = [];
             }
-            const answer = Exit.isSuccess(exit) ? exit.value : undefined;
-            const br = draft.boundRetirement;
-            if (draft.state === "succeeded") {
-              if (answer?.result !== undefined) draft.result = answer.result;
-              draft.retirements = br?.cells.length ? [] : "none";
-            }
-            if (br?.confirmed.length && draft.state !== "unknown" && draft.state !== "running")
-              draft.retirements = retireConfirmedCells(tx, draft, at, onFact);
+            if (
+              draft.state === "succeeded" &&
+              Exit.isSuccess(exit) &&
+              exit.value.result !== undefined
+            )
+              draft.result = exit.value.result;
+            draft.retirements = settleCells(tx, draft, at, onFact);
             remark(tx, draft, ran);
             save(tx, row, at, undefined, onFact);
             if (draft.state === "unknown") parked.set(id, park);
@@ -1389,7 +1466,9 @@ export const makeJournal = () =>
             ),
           { discard: true },
         );
-        return yield* finish(id, park);
+        const failed =
+          Exit.isFailure(park.exit) && failureOf(park.exit.cause).problem === "step.unknown";
+        return yield* finish(id, failed ? { ...park, exit: Exit.succeed({}) } : park);
       }).pipe(
         Effect.ensuring(Effect.sync(() => executing.delete(id))),
         Effect.catchCause((cause) =>
@@ -1488,13 +1567,17 @@ export const makeJournal = () =>
         const prior = yield* recoverIntent(id, intentSha, caller, options);
         if (prior) return yield* answer(prior);
 
+        const requested =
+          isRecord(input) && typeof input.previewRef === "string"
+            ? input.previewRef
+            : options?.previewRef;
         const bound = yield* cmd
           .bind(input, {
             by,
             requestId: by.requestId,
             admissionId: id,
             ...(options?.target !== undefined ? { target: options.target } : {}),
-            ...(options?.previewRef !== undefined ? { previewRef: options.previewRef } : {}),
+            previewRef: requested,
             incarnation: db.incarnation,
             readReceipts: read,
           })
@@ -1540,7 +1623,10 @@ export const makeJournal = () =>
               .tx("journal.execute", (tx) => {
                 const replay = replayOf(tx, id, intentSha, caller);
                 if (replay) return replay;
-                const refused = book.refusal(caller, "admit") ?? claimConflict(tx, draft.claims);
+                const refused =
+                  book.refusal(caller, "admit") ??
+                  claimConflict(tx, draft.claims) ??
+                  workRefusal(tx, draft);
                 if (refused) return { kind: "refused" as const, refused };
                 if (cells.data.length) {
                   draft.boundRetirement = {
@@ -1685,7 +1771,7 @@ export const makeJournal = () =>
               const row = load(tx, attempt.commandId);
               if (!row || row.draft.state !== "running") return;
               blockPending(row.draft, blocked.restart);
-              decide(row.draft);
+              conclude(row.draft);
               strand(tx, row.draft, at, onFact);
               save(tx, row, at, undefined, onFact);
             });
@@ -1734,7 +1820,7 @@ export const makeJournal = () =>
           yield* db.tx("journal.recover-stranded", (tx) => {
             const row = load(tx, id);
             if (!row || row.draft.state !== "running") return;
-            decide(row.draft);
+            conclude(row.draft);
             strand(tx, row.draft, at, onFact);
             save(tx, row, at, undefined, onFact);
           });

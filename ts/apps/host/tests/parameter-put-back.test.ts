@@ -7,6 +7,7 @@ import { product } from "@pe/ducts-contract/product/fans";
 import { Effect } from "effect";
 import { afterEach, expect, test } from "vite-plus/test";
 import { DOC_KEY } from "./action-host.ts";
+import { lossyTransport } from "./late-reply.ts";
 import { settle } from "./effect-test.ts";
 import { bootFans, fanWorld } from "./fans-put-back-world.ts";
 
@@ -18,6 +19,7 @@ interface Held {
   readonly text?: true;
   readonly clears?: true;
   keeps?: string;
+  intervening?: string;
   unread?: true;
 }
 const APPLY = "revit.apply.parameter-values";
@@ -44,6 +46,7 @@ function parameterWorld(held: Record<string, Held>) {
   const write = (edit: Edit, index: number): Result => {
     const id = edit.uniqueId!;
     const cell = held[id]!;
+    if (cell.intervening) cell.raw = cell.intervening;
     const current = read(id);
     const canPutBack = current.hasValue || cell.text === true || cell.clears === true;
     const no = (error: string) => ({ index, ok: false, error, current, canPutBack });
@@ -56,7 +59,22 @@ function parameterWorld(held: Record<string, Held>) {
     return { index, ok: true, parsedRaw: edit.value ?? "", current, canPutBack, ...kept };
   };
   const sent: Edit[][] = [];
+  const reach = [{ uniqueId: "mark", name: "Type", affectedCount: 0, placedUniqueIds: [] }];
   const native = {
+    "revit.detail.parameter-values": ({
+      edits,
+      expectedDocumentKey,
+    }: RevitApplyParameterValues.Req.Request) => ({
+      applied: 0,
+      dryRun: true,
+      documentKey: expectedDocumentKey,
+      types: reach,
+      results: edits.map(({ uniqueId }, index) =>
+        held[uniqueId!]
+          ? { index, ok: true, current: read(uniqueId!) }
+          : { index, ok: false, error: "Owner deleted" },
+      ),
+    }),
     [APPLY]: ({ edits }: { edits: Edit[] }): RevitApplyParameterValues.Res.Response => {
       sent.push(edits);
       const results = edits.map(write);
@@ -80,7 +98,7 @@ function parameterWorld(held: Record<string, Held>) {
     const expected = read(id);
     return { elementId: 0, uniqueId: id, parameterId: 901, value, rawInternal: true, expected };
   };
-  return { native, sent, editOf };
+  return { native, sent, editOf, reach };
 }
 
 let host: Awaited<ReturnType<typeof bootFans>>;
@@ -118,25 +136,37 @@ const puttingBack = (key: "fans.plan-put-back" | "fans.put-back") =>
     }),
   });
 
-async function boot(held: Record<string, Held>) {
+async function boot(held: Record<string, Held>, loss?: ReturnType<typeof lossyTransport>) {
   const world = parameterWorld(held);
-  host = await bootFans(fanWorld(null, {}, world.native));
+  const model = fanWorld(null, {}, world.native);
+  const revit = loss ? { ...model, exchange: loss.wrap(model.exchange) } : model;
+  host = await bootFans(revit);
+  const restart = async () => {
+    await host.close();
+    host = await bootFans(revit, undefined, host.root);
+  };
   const written = async () => {
     const receipts = await settle(host.journal.read({ document: DOC_KEY }));
     return latestWritten(receipts, cellsOf);
   };
-  const putBack = async (values: readonly { receipt: string; uniqueId: string }[]) => {
+  const planBack = async (values: readonly { receipt: string; uniqueId: string }[]) => {
     await host.stage("Put back", [
       {
         path: ["putBack", "edit"],
         value: { value: { values: values.map((value) => ({ ...value, parameterId: 901 })) } },
       },
     ]);
-    const plan = await host.run(puttingBack("fans.plan-put-back"), await host.workHandle());
-    expect(plan.state).toBe("succeeded");
-    return host.run(puttingBack("fans.put-back"), await host.workHandle());
+    return host.run(puttingBack("fans.plan-put-back"), await host.workHandle());
   };
-  return { ...world, written, putBack };
+  const putBack = async (values: Parameters<typeof planBack>[0]) => {
+    const plan = await planBack(values);
+    expect(plan.state).toBe("succeeded");
+    return host.run(puttingBack("fans.put-back"), {
+      ...(await host.workHandle()),
+      previewRef: plan.id,
+    });
+  };
+  return { ...world, written, putBack, planBack, restart };
 }
 
 test("values written by a schedule cell and by name go back one by one, and only where nobody changed them", async () => {
@@ -180,7 +210,7 @@ test("values written by a schedule cell and by name go back one by one, and only
   ]);
 
   delete held.drop!.keeps;
-  held.mark!.raw = "M-3";
+  held.mark!.intervening = "M-3";
   const before = world.sent.length;
   const named = (uniqueId: string) => ({ receipt: first.id, uniqueId });
   await expect(world.putBack([named("note"), named("plain")])).rejects.toThrow(
@@ -189,7 +219,14 @@ test("values written by a schedule cell and by name go back one by one, and only
   expect(world.sent).toHaveLength(before);
 
   const done = await world.putBack(["mark", "note", "hidden", "drop"].map(named));
-  expect(done).toMatchObject({ state: "succeeded" });
+  expect(done).toMatchObject({ state: "succeeded", retirements: [] });
+  expect(done.targets?.map((t) => t.state)).toEqual([
+    "refused",
+    "committed",
+    "committed",
+    "committed",
+  ]);
+  expect((await host.doc()).putBack.edit).toBeDefined();
   expect(world.sent.at(-1)!.map(({ value, clear }) => value ?? { clear })).toEqual([
     "M-1",
     "",
@@ -210,6 +247,14 @@ test("values written by a schedule cell and by name go back one by one, and only
     "mark",
     "plain",
   ]);
+  delete held.mark!.intervening;
+  held.mark!.raw = "M-2";
+  expect(await world.putBack([named("mark")])).toMatchObject({
+    state: "succeeded",
+    retirements: [{ paths: [["putBack", "edit"]] }],
+  });
+  expect((await host.doc()).putBack.edit).toBeUndefined();
+  expect(held.mark!.raw).toBe("M-1");
 }, 60_000);
 
 test("a put-back Revit cannot take in one call is refused before anything is sent", async () => {
@@ -220,3 +265,42 @@ test("a put-back Revit cannot take in one call is refused before anything is sen
   await expect(world.putBack(many)).rejects.toThrow("Revit takes at most 500 values at once");
   expect(world.sent).toHaveLength(sent);
 }, 60_000);
+
+test("put-back reads the live owner and rejects drift, deletion and duplicate selections before writing", async () => {
+  const held: Record<string, Held> = { mark: { raw: "a", text: true } };
+  const world = await boot(held);
+  const { id } = await host.run(writing, [{ key: APPLY, edits: [world.editOf("mark", "b")] }]);
+  const ask = { receipt: id, uniqueId: "mark" };
+  const plan = await world.planBack([ask]);
+  expect(plan).toMatchObject({
+    state: "succeeded",
+    result: { evidence: { types: world.reach, before: [{ rawValue: "b" }] } },
+  });
+  await expect(world.planBack([ask, ask])).rejects.toThrow("Choose each parameter once");
+  held.mark!.raw = "changed";
+  await expect(world.planBack([ask])).rejects.toThrow("The written value changed");
+  delete held.mark;
+  await expect(world.planBack([ask])).rejects.toThrow("Owner deleted");
+  expect(world.sent).toHaveLength(1);
+  expect(await world.written()).toHaveLength(1);
+});
+
+for (const unread of [false, true])
+  test(`recovered parameter put-back retires only with readback, unread=${unread}`, async () => {
+    const loss = lossyTransport(APPLY, undefined, 1);
+    const mark: Held = { raw: "M-1", text: true };
+    const world = await boot({ mark }, loss);
+    const first = await host.run(writing, [{ key: APPLY, edits: [world.editOf("mark", "M-2")] }]);
+    if (unread) mark.unread = true;
+    const back = await world.putBack([{ receipt: first.id, uniqueId: "mark" }]);
+    expect(back.state).toBe("unknown");
+    await world.restart();
+    loss.prove();
+    await settle(host.journal.reconcile());
+    const receipt = await settle(host.journal.wait(back.id));
+    expect(receipt.targets?.map((t) => t.state)).toEqual([unread ? "unknown" : "committed"]);
+    expect(Boolean((await host.doc()).putBack.edit)).toBe(unread);
+    expect(mark.raw).toBe("M-1");
+    expect(world.sent).toHaveLength(2);
+    expect(await world.written()).toEqual([]);
+  });

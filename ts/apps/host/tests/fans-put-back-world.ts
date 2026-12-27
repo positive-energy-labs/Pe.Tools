@@ -2,7 +2,11 @@ import revitAnswers from "../../../packages/host-core/tests/project-home-answers
 import { calc } from "@pe/ducts-contract/product/fans";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import type { DuctsApply, DuctsPutBack } from "@pe/host-contracts/generated";
+import type {
+  DuctsApply,
+  DuctsPutBack,
+  RevitDetailParameterValues,
+} from "@pe/host-contracts/generated";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import type { WrittenFanValue } from "@pe/ducts-contract/fans/put-back";
@@ -14,6 +18,7 @@ import { Effect } from "effect";
 import { settle } from "./effect-test.ts";
 import {
   bindWork,
+  cellEditVersion,
   executionTargetSchema,
   subjectCode,
   uniqueIdSchema,
@@ -179,7 +184,20 @@ export function fanWorld(
   const walk = (model.walk ?? walkOf(model)) as ReturnType<typeof walkOf>;
   const units = { equipment: "in-wg", "equipment-flow": "CFM" } as const;
   type Kind = keyof typeof units;
-  const held: Record<Kind, number | null> = { equipment: 0.1, "equipment-flow": 80 };
+  const live: Record<Kind, number | null> = { equipment: 0.1, "equipment-flow": 80 };
+  let flowAtPutBack: number | null | undefined;
+  const held = {
+    get equipment() {
+      return live.equipment;
+    },
+    get "equipment-flow"() {
+      return live["equipment-flow"];
+    },
+    set "equipment-flow"(value: number | null) {
+      if (flowAtPutBack === undefined) live["equipment-flow"] = value;
+      else flowAtPutBack = value;
+    },
+  };
   const read = (kind: Kind): Target => ({
     elementId: kind === "equipment" ? 77 : unit.id,
     uniqueId: kind === "equipment" ? "fixture-type-77" : unit.uniqueId,
@@ -187,11 +205,11 @@ export function fanWorld(
     parameterName: kind === "equipment" ? ESP : FLOW,
     storageType: "Double",
     isReadOnly: false,
-    hasValue: held[kind] !== null,
-    rawValue: held[kind] === null ? null : String(held[kind]),
+    hasValue: live[kind] !== null,
+    rawValue: live[kind] === null ? null : String(live[kind]),
     elementLabel: "FC-1",
     scope: kind === "equipment" ? "type" : "instance",
-    displayValue: held[kind] === null ? "unset" : `${held[kind]} ${units[kind]}`,
+    displayValue: live[kind] === null ? "unset" : `${live[kind]} ${units[kind]}`,
   });
   const apply = (request: DuctsApply.Req.Request, preview: boolean): DuctsApply.Res.Response => {
     const asked: [Kind, number][] = [
@@ -200,7 +218,10 @@ export function fanWorld(
     ];
     const writes = asked.map(([kind, value]): Write => {
       const was = read(kind);
-      if (!preview) held[kind] = value;
+      if (!preview) {
+        live[kind] = value;
+        if (kind === "equipment-flow") flowAtPutBack = value;
+      }
       const after = `${value} ${units[kind]}`;
       return {
         id: unit.id,
@@ -248,12 +269,41 @@ export function fanWorld(
       ...(!preview && { warnings: ["Elements have duplicate 'Mark' values. (element 100, 4)"] }),
     };
   };
+  const detail = ({
+    edits,
+  }: RevitDetailParameterValues.Req.Request): RevitDetailParameterValues.Res.Response => {
+    const targets = [read("equipment"), read("equipment-flow")];
+    const results = edits.map(({ uniqueId, parameterId }, index) => {
+      const current = targets.find((t) => t.uniqueId === uniqueId && t.parameterId === parameterId);
+      return current ? { index, ok: true, current } : { index, ok: false, error: "Owner deleted" };
+    });
+    return {
+      applied: 0,
+      dryRun: true,
+      documentKey: DOC_KEY,
+      results,
+      types: results.some((r) => r.current?.scope === "type")
+        ? [
+            {
+              uniqueId: targets[0]!.uniqueId,
+              name: "Fan Coil",
+              affectedCount: 1,
+              placedUniqueIds: [unit.uniqueId],
+            },
+          ]
+        : [],
+    };
+  };
   const putBack = ({ values }: DuctsPutBack.Req.Request): DuctsPutBack.Res.Response => ({
     values: values.map(({ kind, was, wrote }) => {
+      if (kind === "equipment-flow" && flowAtPutBack !== undefined) {
+        live[kind] = flowAtPutBack;
+        flowAtPutBack = undefined;
+      }
       const current = read(kind as Kind);
       if (current.rawValue !== wrote.rawValue)
         return { putBack: false, reason: "Expected target evidence is stale", current };
-      held[kind as Kind] = Number(was.rawValue);
+      live[kind as Kind] = Number(was.rawValue);
       return { putBack: true, current: read(kind as Kind) };
     }),
   });
@@ -273,6 +323,7 @@ export function fanWorld(
       "ducts.tables": () => ({ folder: "/ashrae", tables: {}, missing: [], unsupported: {} }),
       "ducts.apply.plan": () => apply(body, true),
       "ducts.apply": () => apply(body, false),
+      "revit.detail.parameter-values": () => detail(body),
       "ducts.put-back": () => putBack(body),
       ...Object.fromEntries(Object.entries(native).map(([key, run]) => [key, () => run(body)])),
     };
@@ -295,15 +346,21 @@ export function fanWorld(
   };
   return {
     held,
+    live,
     exchange,
   };
 }
 
 const target = { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID };
 
-export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: string) {
+export async function bootFans(
+  world: ReturnType<typeof fanWorld>,
+  webRoot?: string,
+  isolatedRoot?: string,
+) {
   const host = await bootHost({
     exchange: world.exchange,
+    isolatedRoot,
     asksProjectHome: true,
     ...(webRoot && { webRoot }),
   });
@@ -323,9 +380,9 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
       headers: headersOf(by),
       body: JSON.stringify(body),
     });
-  const act = async (key: string, input: object = {}) => {
+  const act = async (key: string, input: object = {}, by = context) => {
     const id = randomUUID();
-    const sent = await post("/actions", { id, key, target, input });
+    const sent = await post("/actions", { id, key, target, input }, by);
     if (sent.status !== 202) return { id, state: "refused", error: sent.text, result: null };
     const receipt = await settle(host.journal.wait(id));
     return {
@@ -342,7 +399,7 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
   const work = async () => ({
     work: { key: bindWork("fans", DOC_KEY), revision: (await view()).revision as number },
   });
-  const send = async (label: string, patches: unknown, product: string, by = context) =>
+  const send = async (label: string, patches: unknown, product: string, by = context, extra = {}) =>
     post(
       `/pe/route-state/${product}/apply${at}`,
       {
@@ -350,6 +407,7 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
         press: randomUUID(),
         label,
         patches,
+        ...extra,
       },
       by,
     );
@@ -365,14 +423,20 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
   const key = bindWork("fans", DOC_KEY);
   const asked = { person: context, pea };
   type By = keyof typeof asked;
-  async function edit(by: By, edits: CellWrite[], label: string, product = "fans") {
+  async function edit(by: By, edits: CellWrite[], label: string, product = "fans", extra = {}) {
     const key = bindWork(product, DOC_KEY);
-    const { revision } = await view(product);
+    const { revision, doc } = await view(product);
     const answer = await post(
       "/pe/cells/edit",
       {
         product,
-        edits,
+        ...extra,
+        edits: edits.map((e) => {
+          if (!("review" in e) || e.expectedVersion || e.target.at !== "cell") return e;
+          const { cell, subject } = e.target;
+          const held = subject ? doc[cell][subject] : doc[cell];
+          return { ...e, expectedVersion: cellEditVersion(held.suggestion) };
+        }),
         seen: [{ key, revision }],
         meta: { surface: { kind: "route", id: product }, gestureId: randomUUID() },
         label,
@@ -407,8 +471,14 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
     places: async (): Promise<readonly Place[]> =>
       JSON.parse((await rawHttp(`${host.baseUrl}/pe/places`, { headers })).text).places,
     stage,
-    peaStages: (label: string, patches: unknown, product: string) =>
-      send(label, patches, product, pea),
+    root: host.isolatedRoot,
+    workInput: work,
+    documentChanged: host.emitDocumentChanged,
+    receipts: async (key: string) =>
+      (await settle(host.journal.read({ document: DOC_KEY }))).filter((r) => r.key === key),
+    peaActs: (key: string, input: object) => act(key, input, pea),
+    peaStages: (label: string, patches: unknown, product: string, extra = {}) =>
+      send(label, patches, product, pea, extra),
     edit,
     timeline,
     undo,
@@ -445,19 +515,22 @@ export async function bootFans(world: ReturnType<typeof fanWorld>, webRoot?: str
     baseUrl: host.baseUrl,
     stateDir: host.stateDir,
     act,
-    async putBack(rows: readonly WrittenFanValue[]) {
+    async putBack(rows: readonly WrittenFanValue[], between?: () => Promise<void>) {
       await stage("Put back", [
         { path: ["putBack", "edit"], value: { value: { values: rows.map(named) } } },
       ]);
       const plan = await act("fans.plan-put-back", await work());
-      return plan.state === "succeeded" ? act("fans.put-back", await work()) : plan;
+      await between?.();
+      return plan.state === "succeeded"
+        ? act("fans.put-back", { ...(await work()), previewRef: plan.id })
+        : plan;
     },
     written: async () => (await act("fans.written")).result.values as WrittenFanValue[],
     async write(cfm: number) {
       await stageFlow(cfm);
       const plan = await act("sheet.plan", await work());
       expect(plan, plan.error).toMatchObject({ state: "succeeded" });
-      const applied = await act("sheet.apply", await work());
+      const applied = await act("sheet.apply", { ...(await work()), previewRef: plan.id });
       expect(applied, applied.error).toMatchObject({ state: "succeeded" });
       expect(applied.result.value.warnings).toEqual([
         "Elements have duplicate 'Mark' values. (element 100, 4)",

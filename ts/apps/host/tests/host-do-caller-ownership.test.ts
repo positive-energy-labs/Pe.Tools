@@ -644,7 +644,7 @@ describe("Host action ownership", () => {
         ],
       });
       await web(
-        text.map(({ target }) => ({ target, clear: true })),
+        text.map(({ target }) => ({ target, drop: true })),
         byWeb.revisions,
       );
       expect((await staged()).cells).toEqual([null, null]);
@@ -684,7 +684,7 @@ describe("Host action ownership", () => {
       expect(patched.text).toContain("send payload {edits:");
       expect((await staged()).revisions).toEqual([2, 2]);
 
-      const done = await edit({ edits: text, seen: [{ key: firm, revision: 2 }] });
+      const done = await edit({ asked: true, edits: text, seen: [{ key: firm, revision: 2 }] });
       expect(done.parsed, done.text).toMatchObject({ ok: true, result: { ok: true } });
       const byPea = await staged();
       expect(byPea.cells.map((cell) => cell.value)).toEqual(byWeb.cells.map((cell) => cell.value));
@@ -777,7 +777,9 @@ describe("Host action ownership", () => {
         headers: { [HOST_CONTEXT_HEADER]: reveal(human) },
       });
       const { doc } = JSON.parse(read.text);
-      expect(Object.keys(doc.edits).filter((id) => doc.edits[id].edit)).toEqual(["agent", "blair"]);
+      expect(
+        Object.keys(doc.edits).filter((id) => doc.edits[id].edit || doc.edits[id].suggestion),
+      ).toEqual(["agent", "blair"]);
       signIn("blair");
       expect(await undo()).toMatchObject({ label: expect.any(String) });
       expect((await timeline()).undo).toBeNull();
@@ -857,6 +859,18 @@ describe("Host action ownership", () => {
       bootHost({
         isolatedRoot,
         exchange: defaultScriptExchange([]),
+        mcpSessions: new Map<string, T3McpSession>([
+          [
+            "reader",
+            {
+              thread: "client",
+              turn: "read",
+              stopRequested: false,
+              ancestors: [],
+              initiatingRole: "client",
+            },
+          ],
+        ]),
         authenticateRequest: async (req) => {
           const profile = req.headers["x-test-auth"];
           const sessionKind = "dpop-access-token";
@@ -915,8 +929,8 @@ describe("Host action ownership", () => {
       expect((await direct("guest", route())).status).toBe(403);
       expect((await direct("client", route())).status).toBe(200);
       expect((await direct("client", route("/apply"), edit("one", 0))).status).toBe(403);
-      const unpaired = await openMcpSession(host.baseUrl, {});
-      const denied = await viaMcp(unpaired, "one", 0);
+      const reader = await openMcpSession(host.baseUrl, { authorization: "Bearer reader" });
+      const denied = await viaMcp(reader, "one", 0);
       expect(denied.parsed, denied.text).toMatchObject({
         ok: false,
         result: { isError: true, refusal: { code: "auth.read-only" } },

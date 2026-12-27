@@ -1,5 +1,7 @@
 import {
   cellEditRequestSchema,
+  PARAMETER_VALUES_ROUTE,
+  workKeySchema,
   defaultCapabilityIcon,
   isDoToolRoute,
   packageProjectionSchema,
@@ -174,9 +176,12 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
     : spec.finds
       ? [...spec.finds]
       : undefined;
-  const cellGuide = cells.length
-    ? ` Cells: ${cells.map(([n, c]) => `${n} (${[c.label, ...domainUnits(c.domain), `per ${c.per}`].filter(Boolean).join(", ")})`).join(", ")}. Stage with {edits: [{target: {at: "cell", product: "${spec.route}", cell: "<cell>", subject: "UniqueId:<uniqueId>"}, value}]}.`
-    : "";
+  const cellGuide =
+    spec.route === PARAMETER_VALUES_ROUTE
+      ? ' Stage edits with {edits:[{target:{at:"parameter",element:"<UniqueId>",parameter:"Flow"},text:"450 CFM"}]}. Alternatively supply target.canonical from Work instead of element and parameter. clear blanks Revit on apply. drop removes the draft. Preview and apply with op:sheet.plan and op:sheet.apply. Use op:sheet.written for restores.'
+      : cells.length
+        ? ` Cells: ${cells.map(([n, c]) => `${n} (${[c.label, ...domainUnits(c.domain), `per ${c.per}`].filter(Boolean).join(", ")})`).join(", ")}. Stage with {edits: [{target: {at: "cell", product: "${spec.route}", cell: "<cell>", subject: "UniqueId:<uniqueId>"}, value}]}.`
+        : "";
   const read: Capability = {
     key: `route:${spec.route}`,
     kind: "route-doc",
@@ -203,7 +208,7 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
     mutates: true,
     input: z.toJSONSchema(
       cellEditRequestSchema
-        .pick({ edits: true, seen: true, label: true })
+        .pick({ edits: true, seen: true, label: true, into: true })
         .partial()
         .extend({
           patches: z
@@ -228,10 +233,15 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
     needs,
     effect: "command",
     mutates: true,
-    input: z.toJSONSchema(z.object({ direction: z.enum(["undo", "redo"]) })) as Record<
-      string,
-      unknown
-    >,
+    input: z.toJSONSchema(
+      z.object({
+        direction: z.enum(["undo", "redo"]),
+        works: z
+          .array(workKeySchema)
+          .optional()
+          .describe("Additional Work keys in a mixed gesture."),
+      }),
+    ) as Record<string, unknown>,
     source: "route registry",
     rank: 0,
   };

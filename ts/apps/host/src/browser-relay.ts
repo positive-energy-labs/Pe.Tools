@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { dirname, join } from "node:path";
 import type { Duplex } from "node:stream";
 import { NodeWS } from "@effect/platform-node";
 import {
   assertValidSessionId,
   BrowserError,
+  browserHome,
   discoverDailyDebugEndpoint,
   getBrowserEndpoint,
   isDailyBrowserKind,
@@ -20,6 +23,7 @@ import { isDirectLoopback } from "./local/plugin-types.ts";
 const BrowserRelaySocket = observedNodeWebSocket("Browser relay", "127.0.0.1");
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_CDP_FRAME = 256 * 1024 * 1024;
+const DEVTOOLS_AUTH_TOKEN_TTL_MS = 30 * 60 * 1000;
 
 type RawWs = InstanceType<typeof BrowserRelaySocket>;
 
@@ -111,14 +115,74 @@ function normalizeEndpointKey(rawUrl: string): string {
   }
 }
 
-function openUpstreamSocket(url: string, pending: Set<RawWs>): Promise<RawWs> {
+function authTokenStorePath(): string {
+  return join(browserHome(), "devtools-auth-tokens.json");
+}
+
+async function readDevToolsAuthToken(key: string): Promise<string | undefined> {
+  try {
+    const raw = await readFile(authTokenStorePath(), "utf8");
+    const parsed = JSON.parse(raw) as Record<string, { token?: string; savedAt?: number }>;
+    const entry = parsed[key];
+    if (!entry?.token || typeof entry.savedAt !== "number") return undefined;
+    if (Date.now() - entry.savedAt > DEVTOOLS_AUTH_TOKEN_TTL_MS) return undefined;
+    return entry.token;
+  } catch {
+    return undefined;
+  }
+}
+
+async function saveDevToolsAuthToken(key: string, token: string): Promise<void> {
+  const path = authTokenStorePath();
+  const entries: Record<string, { token: string; savedAt: number }> = {};
+  const now = Date.now();
+  try {
+    const raw = await readFile(path, "utf8");
+    const parsed = JSON.parse(raw) as Record<string, { token?: string; savedAt?: number }>;
+    for (const [k, v] of Object.entries(parsed)) {
+      if (
+        v?.token &&
+        typeof v.savedAt === "number" &&
+        now - v.savedAt <= DEVTOOLS_AUTH_TOKEN_TTL_MS
+      ) {
+        entries[k] = { token: v.token, savedAt: v.savedAt };
+      }
+    }
+  } catch {}
+  entries[key] = { token, savedAt: now };
+  await mkdir(dirname(path), { recursive: true });
+  const tempPath = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tempPath, JSON.stringify(entries, null, 2), { encoding: "utf8", mode: 0o600 });
+    await rename(tempPath, path);
+  } catch (error) {
+    await rm(tempPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+function openUpstreamSocket(
+  url: string,
+  pending: Set<RawWs>,
+  authToken?: string,
+): Promise<{ ws: RawWs; issuedToken?: string }> {
   return new Promise((resolveWs, rejectWs) => {
-    const ws = new BrowserRelaySocket(url, { maxPayload: MAX_CDP_FRAME, perMessageDeflate: false });
+    let issuedToken: string | undefined;
+    const ws = new BrowserRelaySocket(url, {
+      headers: authToken ? { "X-DevTools-Auth-Token": authToken } : undefined,
+      maxPayload: MAX_CDP_FRAME,
+      perMessageDeflate: false,
+    });
     pending.add(ws);
+    ws.once("upgrade", (res: IncomingMessage) => {
+      const header = res.headers["x-devtools-auth-token"];
+      const value = Array.isArray(header) ? header[0] : header;
+      if (typeof value === "string" && value.trim()) issuedToken = value.trim();
+    });
     const onOpen = () => {
       pending.delete(ws);
       ws.off("error", onError);
-      resolveWs(ws);
+      resolveWs({ ws, issuedToken });
     };
     const onError = (cause: unknown) => {
       pending.delete(ws);
@@ -337,6 +401,7 @@ export function createBrowserRelay(
   async function acquireUpstream(
     upstreamUrl: string,
     timeoutMs: number,
+    tokenKey?: string,
   ): Promise<UpstreamConnection> {
     const key = normalizeEndpointKey(upstreamUrl);
     const existing = upstreams.get(key);
@@ -345,7 +410,16 @@ export function createBrowserRelay(
     let pending = inflightUpstreams.get(key);
     if (!pending) {
       const started = (async () => {
-        const upstream = await openUpstreamSocket(upstreamUrl, pendingSockets);
+        const authKey = tokenKey ?? key;
+        const cachedToken = await readDevToolsAuthToken(authKey);
+        const { ws: upstream, issuedToken } = await openUpstreamSocket(
+          upstreamUrl,
+          pendingSockets,
+          cachedToken,
+        );
+        if (issuedToken) {
+          await saveDevToolsAuthToken(authKey, issuedToken).catch(() => undefined);
+        }
         let version: { product?: string; userAgent?: string };
         try {
           version = await queryVersion(upstream, 10_000);
@@ -574,7 +648,7 @@ export function createBrowserRelay(
           ? assertValidSessionId(body.id)
           : randomUUID().slice(0, 12);
 
-      const conn = await acquireUpstream(upstreamUrl, timeoutMs);
+      const conn = await acquireUpstream(upstreamUrl, timeoutMs, profile);
 
       if (entries.has(id) || reservedIds.has(id)) {
         throw new BrowserError("SessionExists", `Relay session '${id}' already exists.`, {

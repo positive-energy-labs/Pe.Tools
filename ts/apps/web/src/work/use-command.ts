@@ -126,7 +126,7 @@ export interface CommandRef {
   readonly key: string;
   readonly plan?: { readonly key: string };
 }
-export type CommandOutcome =
+export type CommandOutcome = { readonly targets?: ActionReceipt["targets"] } & (
   | { readonly kind: "done"; readonly id: string; readonly result: unknown }
   | {
       readonly kind: "failed";
@@ -134,7 +134,8 @@ export type CommandOutcome =
       readonly error: string;
       readonly mayHaveRun?: true;
     }
-  | { readonly kind: "detached"; readonly id: string };
+  | { readonly kind: "detached"; readonly id: string }
+);
 export interface CommandReview {
   readonly command: CommandRef;
   readonly target: ExecutionTarget;
@@ -158,10 +159,12 @@ export function outcomeOf(
 ): CommandOutcome {
   if (row.state === "answered") return { kind: "done", id, result: row.result };
   if (row.state === "detached") return { kind: "detached", id: row.id };
-  if (row.state === "succeeded") return { kind: "done", id: row.id, result: row.result };
+  if (row.state === "succeeded")
+    return { kind: "done", id: row.id, result: row.result, targets: row.targets };
   return {
     kind: "failed",
     id: row.id,
+    targets: row.targets,
     error: "error" in row ? row.error : `Command ${row.state}`,
     ...(row.state === "unknown" ? { mayHaveRun: true } : {}),
   };
@@ -214,7 +217,12 @@ export function useCommand(submit: SubmitCommand = submitAction) {
       if (outcome.kind !== "done") return settle(outcome);
       const preview = writePreviewSchema.safeParse(outcome.result);
       return preview.success
-        ? settle(outcome, { command, target, input, preview: preview.data })
+        ? settle(outcome, {
+            command,
+            target,
+            input: { ...input, previewRef: outcome.id },
+            preview: preview.data,
+          })
         : settle({ kind: "failed", id: outcome.id, error: "The plan is not a write preview" });
     },
     [send],

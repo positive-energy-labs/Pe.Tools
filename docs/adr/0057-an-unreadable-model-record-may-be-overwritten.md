@@ -1,6 +1,6 @@
 # 0057: An unreadable model record may be overwritten after its bytes are kept and one notice is posted
 
-Date: 2026-11-20. Status: accepted. Source: kaitpw's ruling 5 of the product-declaration muse, 2026-11-19, and the owner's words in the [homes ledger](../features/homes/LEDGER.md) (Decided, 2026-11-19). Supersedes the in-model clause of [ADR 0039](0039-two-failure-policies-by-class.md) rule 1, the words "and in-model owner blobs" in its `keep` list. The rest of ADR 0039 stands. Slice S8b of the [product-declaration map](../features/routes/MAP.md) records the landing.
+Date: 2026-11-20. Status: accepted. Source: kaitpw's ruling 5 of the product-declaration muse, 2026-11-19, and the owner's words in the [homes ledger](../features/homes/LEDGER.md) (Decided, 2026-11-19). Supersedes the in-model clause of [ADR 0039](0039-two-failure-policies-by-class.md) rule 1, the words "and in-model owner blobs" in its `keep` list. The rest of ADR 0039 stands. Slice S8b of the [product-declaration map archive](../features/routes/LEDGER.md#owed) records the landing.
 
 ## Context
 

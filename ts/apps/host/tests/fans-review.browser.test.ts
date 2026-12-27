@@ -1,7 +1,12 @@
 import { gestures, openBrowser } from "@pe/browser";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { routeAddress, subjectRefCodeSchema, type CellWrite } from "@pe/host-contracts/agent";
+import {
+  cellEditVersion,
+  routeAddress,
+  subjectRefCodeSchema,
+  type CellWrite,
+} from "@pe/host-contracts/agent";
 import { expect, test } from "vite-plus/test";
 import { webClient } from "../../../scripts/web-paths.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
@@ -127,7 +132,17 @@ test("Chromium: a person reviews Pea's Fans edits as one group, and undo, record
     await summary("Nobody has reviewed 3 values from Pea.", "2-summary-3");
 
     const proposed = await host.doc();
-    const refused = await host.edit("pea", [{ target: flow, review: "accept" }], "Accept");
+    const refused = await host.edit(
+      "pea",
+      [
+        {
+          target: flow,
+          review: "accept",
+          expectedVersion: cellEditVersion(proposed.equipmentFlows[FAN].suggestion),
+        },
+      ],
+      "Accept",
+    );
     expect(refused).toMatchObject({ ok: false });
     const peas = (await host.timeline("pea")).undo;
     expect(peas).toMatchObject({ label: "Size FC-1" });
@@ -308,13 +323,26 @@ test("Chromium: Restore recorded Work stays under the pointer while the History 
         "Size FC-1",
       ),
     ).toMatchObject({ ok: true });
+    const staged = await host.doc();
     expect(
       await host.edit(
         "person",
         [
-          { target: flow, review: "accept" },
-          { target: esp, review: "accept" },
-          { target: terminal, review: "accept" },
+          {
+            target: flow,
+            review: "accept",
+            expectedVersion: cellEditVersion(staged.equipmentFlows[FAN].suggestion),
+          },
+          {
+            target: esp,
+            review: "accept",
+            expectedVersion: cellEditVersion(staged.ratedEsp[FAN].suggestion),
+          },
+          {
+            target: terminal,
+            review: "accept",
+            expectedVersion: cellEditVersion(staged.terminalDrops[TERMINAL].suggestion),
+          },
         ],
         "Accept all 3",
       ),

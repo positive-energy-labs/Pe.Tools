@@ -8,7 +8,7 @@ public static class LoadedFamiliesCatalogCollector {
         Document doc,
         LoadedFamiliesFilter? filter = null
     ) {
-        var placedInstanceCounts = GetPlacedInstanceCounts(doc);
+        var (placedByFamily, placedBySymbol) = LoadedFamiliesCollectorSupport.GetPlacedInstanceCounts(doc);
         var families = new FilteredElementCollector(doc)
             .OfClass(typeof(Family))
             .Cast<Family>()
@@ -19,8 +19,8 @@ public static class LoadedFamiliesCatalogCollector {
                 FamilyUniqueId = family.UniqueId,
                 FamilyName = family.Name,
                 CategoryName = family.FamilyCategory?.Name,
-                PlacedInstanceCount = placedInstanceCounts.TryGetValue(family.Id.Value(), out var count) ? count : 0,
-                Types = GetFamilyTypes(family)
+                PlacedInstanceCount = placedByFamily.TryGetValue(family.Id.Value(), out var count) ? count : 0,
+                Types = GetFamilyTypes(family, placedBySymbol)
             })
             .OrderBy(family => family.FamilyName, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -95,7 +95,10 @@ public static class LoadedFamiliesCatalogCollector {
         || !string.IsNullOrWhiteSpace(filter.CategoryNameContains)
         || filter.PlacementScope != LoadedFamilyPlacementScope.AllLoaded;
 
-    private static List<CollectedLoadedFamilyTypeRecord> GetFamilyTypes(Family family) {
+    private static List<CollectedLoadedFamilyTypeRecord> GetFamilyTypes(
+        Family family,
+        IReadOnlyDictionary<long, int> placedBySymbol
+    ) {
         var symbolIds = family.GetFamilySymbolIds();
         if (symbolIds == null || symbolIds.Count == 0)
             return [];
@@ -103,18 +106,14 @@ public static class LoadedFamiliesCatalogCollector {
         return symbolIds
             .Select(id => family.Document.GetElement(id) as FamilySymbol)
             .Where(symbol => symbol != null)
-            .Select(symbol => new CollectedLoadedFamilyTypeRecord(symbol!.Name, symbol.Id.Value()))
+            .Select(symbol => new CollectedLoadedFamilyTypeRecord(
+                symbol!.Name,
+                symbol.Id.Value(),
+                symbol.UniqueId,
+                placedBySymbol.TryGetValue(symbol.Id.Value(), out var count) ? count : 0))
             .OrderBy(type => type.TypeName, StringComparer.Ordinal)
             .ToList();
     }
-
-    private static Dictionary<long, int> GetPlacedInstanceCounts(Document doc) =>
-        new FilteredElementCollector(doc)
-            .OfClass(typeof(FamilyInstance))
-            .Cast<FamilyInstance>()
-            .Where(instance => instance.Symbol?.Family != null)
-            .GroupBy(instance => instance.Symbol.Family.Id.Value())
-            .ToDictionary(group => group.Key, group => group.Count());
 
     private static LoadedFamilyCatalogEntry ToCatalogEntry(
         CollectedLoadedFamilyRecord family,
@@ -134,7 +133,7 @@ public static class LoadedFamiliesCatalogCollector {
             family.CategoryName,
             family.Types.Count,
             family.PlacedInstanceCount,
-            types.Select(type => new LoadedFamilyTypeEntry(type.TypeName, type.TypeId)).ToList()
+            types.Select(t => new LoadedFamilyTypeEntry(t.TypeName, t.TypeId, t.TypeUniqueId, t.PlacedInstanceCount)).ToList()
         );
     }
 }

@@ -13,6 +13,7 @@ import {
   type MouseEvent,
   type PointerEvent,
   type ReactNode,
+  type Ref,
   type RefObject,
 } from "react";
 import {
@@ -28,18 +29,27 @@ import { Field } from "../write/field.tsx";
 import {
   afterCommit,
   boundsOf,
+  canTriggerGridUndo,
   clampCell,
+  clearIntentOf,
   edgesOf,
   fromTsv,
   inBounds,
   initialGridState,
   isPrintableKey,
+  planGridReveal,
+  planPaste,
   reduceGrid,
+  resolveGridSelection,
   sameCell,
   toTsv,
   type GridAction,
+  type GridBounds,
+  type GridCellAddress,
   type GridCellCoord,
   type GridDraft,
+  type GridEditIntent,
+  type GridRevealTarget,
   type GridSize,
   type GridState,
 } from "./grid-core.ts";
@@ -78,6 +88,7 @@ export interface GridCellData {
   readonly pending?: boolean;
   readonly drift?: GridCellDrift | null;
   readonly editable?: boolean;
+  readonly lockReason?: string;
   readonly hint?: string;
   readonly trail?: ReactNode;
   readonly pick?: (choose: (text: string) => void) => ReactNode;
@@ -88,6 +99,18 @@ export interface GridCellEdit {
   readonly columnKey: string;
   readonly coord: GridCellCoord;
   readonly value: string;
+  readonly intent: GridEditIntent;
+  readonly locked?: boolean;
+  readonly lockReason?: string;
+}
+
+export type { GridCellAddress, GridRevealTarget } from "./grid-core.ts";
+
+export interface GridHandle {
+  readonly restoreSelection: (cell?: GridCellAddress | null) => boolean;
+  readonly revealCell: (target: GridRevealTarget) => boolean;
+  readonly clearSelection: (intent?: Exclude<GridEditIntent, "value">) => void;
+  readonly getSelectedCell: () => GridCellAddress | null;
 }
 
 export interface GridRefusal {
@@ -120,15 +143,20 @@ export interface GridActiveCell<TRow> {
 }
 
 export interface GridProps<TRow> {
+  readonly ref?: Ref<GridHandle>;
   readonly columns: readonly GridColumn<TRow>[];
   readonly rows: readonly TRow[];
   readonly getRowId: (row: TRow) => string;
   readonly getCell: (row: TRow, column: GridColumn<TRow>, coord: GridCellCoord) => GridCellData;
   readonly isRowLocked?: (row: TRow) => boolean;
   readonly onCommit?: (edits: readonly GridCellEdit[]) => void | Promise<void>;
+  readonly onUndo?: () => void | Promise<void>;
+  readonly onRefusal?: (refusal: GridRefusal, edits: readonly GridCellEdit[]) => void;
   readonly refusal?: GridRefusal | null;
   readonly bands?: readonly GridBand[];
-  readonly landed?: { readonly rowId: string; readonly columnKey: string } | null;
+  readonly landed?: GridCellAddress | null;
+  readonly reveal?: GridRevealTarget | null;
+  readonly selectedCell?: GridCellAddress | null;
   readonly rowAttrs?: (row: TRow) => Readonly<Record<`data-${string}`, string | undefined>>;
   readonly empty?: ReactNode;
   readonly onActiveCellChange?: (active: GridActiveCell<TRow> | null) => void;
@@ -250,6 +278,11 @@ function reduceTrackedGrid(state: TrackedGridState, action: TrackedGridAction): 
   };
 }
 
+interface GridScrollTarget {
+  readonly row: number;
+  readonly col?: number;
+}
+
 interface GridBodyProps {
   readonly count: number;
   readonly rowHeight: number;
@@ -261,7 +294,7 @@ interface GridBodyProps {
   readonly getItemKey: (index: number) => string;
   readonly keepRows: readonly (number | null)[];
   readonly keepCols: readonly (number | null)[];
-  readonly reveal: RefObject<((cell: GridCellCoord) => void) | null>;
+  readonly reveal: RefObject<((cell: GridScrollTarget) => void) | null>;
   readonly children: (
     items: readonly VirtualItem[],
     totalSize: number,
@@ -312,7 +345,7 @@ function GridBody(p: GridBodyProps) {
     p.reveal,
     () => (cell) => {
       down.scrollToIndex(cell.row);
-      across.scrollToIndex(cell.col);
+      if (cell.col !== undefined) across.scrollToIndex(cell.col);
     },
     [down, across],
   );
@@ -324,15 +357,20 @@ function GridBody(p: GridBodyProps) {
 }
 
 export function Grid<TRow>({
+  ref,
   columns,
   rows,
   getRowId,
   getCell,
   isRowLocked,
   onCommit,
+  onUndo,
+  onRefusal,
   refusal = null,
   bands,
   landed = null,
+  reveal: revealProp = null,
+  selectedCell = undefined,
   rowAttrs,
   empty,
   onActiveCellChange,
@@ -347,10 +385,16 @@ export function Grid<TRow>({
 }: GridProps<TRow>) {
   const [tracked, rawDispatch] = useReducer(reduceTrackedGrid, initialTrackedGridState);
   const [notice, setNotice] = useState<string | null>(null);
-  const reveal = useRef<((cell: GridCellCoord) => void) | null>(null);
+  const [localRefusal, setLocalRefusal] = useState<GridRefusal | null>(null);
+  const [imperativeReveal, setImperativeReveal] = useState<GridRevealTarget | null>(null);
+  const [focusNonce, setFocusNonce] = useState(0);
+  const reveal = useRef<((cell: GridScrollTarget) => void) | null>(null);
   const pickId = useId();
   const claimFocus = useRef(false);
   const located = useRef<string | null>(null);
+  const revealedRef = useRef<string | null>(null);
+  const selectedPropRef = useRef<string | null | undefined>(undefined);
+  const lastActiveIdRef = useRef<GridCellIdentity | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const lastRefusalId = useRef<string | number | null>(null);
   const hadDraft = useRef(false);
@@ -360,6 +404,10 @@ export function Grid<TRow>({
   getCellRef.current = getCell;
   const getRowIdRef = useRef(getRowId);
   getRowIdRef.current = getRowId;
+  const onUndoRef = useRef(onUndo);
+  onUndoRef.current = onUndo;
+  const onRefusalRef = useRef(onRefusal);
+  onRefusalRef.current = onRefusal;
   const onActiveCellChangeRef = useRef(onActiveCellChange);
   onActiveCellChangeRef.current = onActiveCellChange;
   const onActiveRowChangeRef = useRef(onActiveRowChange);
@@ -458,6 +506,17 @@ export function Grid<TRow>({
   const bounds = boundsOf(state);
   const activeRow = state.active?.row ?? null;
   const draftRow = state.draft?.cell.row ?? null;
+  const activeReveal = revealProp ?? imperativeReveal;
+  const revealPlan = planGridReveal(
+    activeReveal,
+    rowIndexById,
+    colIndexByKey,
+    state.active?.col ?? null,
+  );
+  const revealRow = revealPlan?.row;
+  const revealCol = revealPlan?.col;
+  const activeRefusal = refusal ?? localRefusal;
+  if (tracked.activeId) lastActiveIdRef.current = tracked.activeId;
   const getItemKey = useCallback((index: number) => getRowIdRef.current(rows[index]!), [rows]);
   const initialRect = useMemo(
     () => ({ width: Math.min(Math.max(totalWidth, 320), 1920), height: rowHeight * pageSize }),
@@ -493,32 +552,69 @@ export function Grid<TRow>({
       const baseline = draft.originalValue ?? getCellRef.current(row, col, coord).value;
       if (rawText === baseline) return;
       setNotice(null);
-      commitEdits([{ rowId: draft.rowId, columnKey: draft.columnKey, coord, value: rawText }]);
+      setLocalRefusal(null);
+      commitEdits([
+        { rowId: draft.rowId, columnKey: draft.columnKey, coord, value: rawText, intent: "value" },
+      ]);
     },
     [rows, columns, canEditCell, commitEdits],
   );
 
   const commitBlock = useCallback(
-    (start: GridCellCoord, matrix: readonly (readonly string[])[]) => {
-      const edits: GridCellEdit[] = [];
-      for (let dr = 0; dr < matrix.length; dr++) {
-        const line = matrix[dr]!;
-        for (let dc = 0; dc < line.length; dc++) {
-          const coord: GridCellCoord = { row: start.row + dr, col: start.col + dc };
-          const row = rows[coord.row];
-          const col = columns[coord.col];
-          if (!row || !col || !canEditCell(coord)) continue;
-          edits.push({
-            rowId: getRowIdRef.current(row),
+    (
+      targetBounds: GridBounds,
+      matrix: readonly (readonly string[])[],
+      intentForCell: (cell: GridCellData) => GridEditIntent = () => "value",
+    ) => {
+      const planned = planPaste({
+        bounds: targetBounds,
+        matrix,
+        size,
+        isLocked: (coord) => !canEditCell(coord),
+      });
+      if (planned.cells.length === 0) return;
+      const allEdits: GridCellEdit[] = [];
+      const refusedItems: Omit<GridRefusal, "id">[] = [];
+      for (const item of planned.cells) {
+        const row = rows[item.coord.row]!;
+        const col = columns[item.coord.col]!;
+        const rowId = getRowIdRef.current(row);
+        const cell = getCellRef.current(row, col, item.coord);
+        const locked = !canEditCell(item.coord);
+        const lockReason = locked
+          ? (cell.lockReason ??
+            cell.hint ??
+            (isRowLocked?.(row) ? "Row is locked" : `${col.label} is read-only`))
+          : undefined;
+        allEdits.push({
+          rowId,
+          columnKey: col.key,
+          coord: item.coord,
+          value: item.value,
+          intent: intentForCell(cell),
+          ...(locked ? { locked: true, lockReason } : {}),
+        });
+        if (locked) {
+          refusedItems.push({
+            rowId,
             columnKey: col.key,
-            coord,
-            value: line[dc]!,
+            text: item.value,
+            reason: lockReason!,
           });
         }
       }
-      commitEdits(edits);
+      if (refusedItems.length > 0) {
+        const blockRefusal = gridRefusalOf(refusedItems);
+        if (blockRefusal) {
+          setLocalRefusal(blockRefusal);
+          onRefusalRef.current?.(blockRefusal, allEdits);
+        }
+        return;
+      }
+      setLocalRefusal(null);
+      commitEdits(allEdits);
     },
-    [rows, columns, canEditCell, commitEdits],
+    [size, rows, columns, isRowLocked, canEditCell, commitEdits],
   );
 
   useEffect(() => {
@@ -561,6 +657,14 @@ export function Grid<TRow>({
     identityOf,
   ]);
 
+  useEffect(() => {
+    if (refusal) setLocalRefusal(null);
+  }, [refusal]);
+
+  useEffect(() => {
+    if (revealProp) setImperativeReveal(null);
+  }, [revealProp]);
+
   const landedRow = landed ? rowIndexById.get(landed.rowId) : undefined;
   const landedCol = landed ? colIndexByKey.get(landed.columnKey) : undefined;
   const landedKey =
@@ -575,6 +679,42 @@ export function Grid<TRow>({
     dispatch({ type: "focus", cell: { row: landedRow!, col: landedCol! } });
   });
 
+  const revealResolved = activeReveal !== null && revealPlan !== null;
+  const revealKey = revealResolved
+    ? `${activeReveal.rowId}\n${activeReveal.columnKey ?? ""}\n${revealPlan.focus ? "1" : "0"}`
+    : null;
+  useLayoutEffect(() => {
+    const was = revealedRef.current;
+    revealedRef.current = revealKey;
+    if (revealKey === null || revealKey === was || !revealPlan) return;
+    if (rows.length > 0) {
+      reveal.current?.(
+        revealPlan.col !== undefined
+          ? { row: revealPlan.row, col: revealPlan.col }
+          : { row: revealPlan.row },
+      );
+    }
+    if (revealPlan.focusCoord) {
+      claimFocus.current = true;
+      dispatch({ type: "focus", cell: revealPlan.focusCoord });
+      setFocusNonce((n) => n + 1);
+    }
+  });
+
+  const selectedCoord = resolveGridSelection(selectedCell, rowIndexById, colIndexByKey);
+  const selectedKey =
+    selectedCell && selectedCoord ? `${selectedCell.rowId}\n${selectedCell.columnKey}` : null;
+  useLayoutEffect(() => {
+    const was = selectedPropRef.current;
+    selectedPropRef.current = selectedKey;
+    if (selectedKey === null || selectedKey === was || !selectedCoord) return;
+    if (was !== undefined) {
+      claimFocus.current = true;
+      setFocusNonce((n) => n + 1);
+    }
+    dispatch({ type: "focus", cell: selectedCoord });
+  }, [selectedKey, selectedCoord, dispatch]);
+
   useLayoutEffect(() => {
     const closing = hadDraft.current && state.draft === null;
     hadDraft.current = state.draft !== null;
@@ -582,14 +722,72 @@ export function Grid<TRow>({
     const within =
       closing || claimFocus.current || rootRef.current?.contains(document.activeElement);
     claimFocus.current = false;
-    if (rows.length > 0) reveal.current?.(state.active);
+    if (rows.length > 0 && within) reveal.current?.(state.active);
     const el = rootRef.current?.querySelector<HTMLElement>(
       `[data-grid-cell="${state.active.row}:${state.active.col}"]`,
     );
     if (within && el && document.activeElement !== el) {
       el.focus({ preventScroll: true });
     }
-  }, [state.active, state.draft, rows.length, landedKey]);
+  }, [state.active, state.draft, rows.length, landedKey, focusNonce]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      restoreSelection: (cell) => {
+        const coord = resolveGridSelection(
+          cell ?? lastActiveIdRef.current ?? tracked.activeId,
+          rowIndexById,
+          colIndexByKey,
+        );
+        if (!coord) return false;
+        claimFocus.current = true;
+        if (rows.length > 0) reveal.current?.(coord);
+        dispatch({ type: "focus", cell: coord });
+        setFocusNonce((n) => n + 1);
+        return true;
+      },
+      revealCell: (target) => {
+        const plan = planGridReveal(target, rowIndexById, colIndexByKey, state.active?.col ?? null);
+        if (!plan) return false;
+        setImperativeReveal(target);
+        if (rows.length > 0) {
+          reveal.current?.(
+            plan.col !== undefined ? { row: plan.row, col: plan.col } : { row: plan.row },
+          );
+        }
+        if (plan.focusCoord) {
+          claimFocus.current = true;
+          dispatch({ type: "focus", cell: plan.focusCoord });
+          setFocusNonce((n) => n + 1);
+        }
+        return true;
+      },
+      clearSelection: (intent) => {
+        if (!bounds) return;
+        commitBlock(
+          bounds,
+          [[""]],
+          (cell) => intent ?? clearIntentOf(cell.stagedBy !== undefined, false),
+        );
+      },
+      getSelectedCell: () => {
+        const current = identityOf(state.active) ?? lastActiveIdRef.current;
+        return current ? { rowId: current.rowId, columnKey: current.columnKey } : null;
+      },
+    }),
+    [
+      tracked.activeId,
+      rowIndexById,
+      colIndexByKey,
+      rows.length,
+      dispatch,
+      state.active,
+      bounds,
+      commitBlock,
+      identityOf,
+    ],
+  );
 
   const activeRowObj = state.active ? rows[state.active.row] : undefined;
   const activeColObj = state.active ? columns[state.active.col] : undefined;
@@ -640,27 +838,39 @@ export function Grid<TRow>({
   ]);
 
   useEffect(() => {
-    if (!refusal || refusal.id === lastRefusalId.current) return;
+    if (!activeRefusal || activeRefusal.id === lastRefusalId.current) return;
     if (state.draft !== null) return;
-    const rowIndex = rowIndexById.get(refusal.rowId);
-    const colIndex = colIndexByKey.get(refusal.columnKey);
+    const rowIndex = rowIndexById.get(activeRefusal.rowId);
+    const colIndex = colIndexByKey.get(activeRefusal.columnKey);
     if (rowIndex === undefined || colIndex === undefined) return;
     const row = rows[rowIndex];
     const col = columns[colIndex];
     if (!row || !col) return;
-    lastRefusalId.current = refusal.id;
-    draftSettledRef.current = false;
+    lastRefusalId.current = activeRefusal.id;
     const coord: GridCellCoord = { row: rowIndex, col: colIndex };
+    claimFocus.current = true;
     dispatch({ type: "focus", cell: coord });
+    setFocusNonce((n) => n + 1);
+    if (!canEditCell(coord)) return;
+    draftSettledRef.current = false;
     dispatch({
       type: "edit",
-      text: refusal.text,
-      refused: refusal.reason,
-      rowId: refusal.rowId,
-      columnKey: refusal.columnKey,
+      text: activeRefusal.text,
+      refused: activeRefusal.reason,
+      rowId: activeRefusal.rowId,
+      columnKey: activeRefusal.columnKey,
       originalValue: getCellRef.current(row, col, coord).value,
     });
-  }, [refusal, state.draft, rowIndexById, colIndexByKey, rows, columns, dispatch]);
+  }, [
+    activeRefusal,
+    state.draft,
+    rowIndexById,
+    colIndexByKey,
+    rows,
+    columns,
+    canEditCell,
+    dispatch,
+  ]);
 
   const beginEdit = (cell: GridCellCoord, text?: string): boolean => {
     if (!canEditCell(cell)) return false;
@@ -668,6 +878,7 @@ export function Grid<TRow>({
     const col = columns[cell.col]!;
     const currentValue = getCell(row, col, cell).value;
     draftSettledRef.current = false;
+    setLocalRefusal(null);
     dispatch({
       type: "edit",
       text: text ?? currentValue,
@@ -687,6 +898,7 @@ export function Grid<TRow>({
       const action = { type: "key" as const, key, shift, ctrl, size };
       const next = reduceGrid(state, action);
       if (next === state) return false;
+      setLocalRefusal(null);
       const far = shift && key !== "Tab" ? next.extent : next.active;
       if (far) reveal.current?.(far);
       dispatch(action);
@@ -697,22 +909,57 @@ export function Grid<TRow>({
         beginEdit(active) ||
         dispatch({ type: "focus", cell: afterCommit(active, "Enter", shift, size) }),
     );
-  const clear = at(() => {
-    if (!bounds) return false;
-    const emptyMatrix = Array.from({ length: bounds.bottom - bounds.top + 1 }, () =>
-      Array<string>(bounds.right - bounds.left + 1).fill(""),
-    );
-    commitBlock({ row: bounds.top, col: bounds.left }, emptyMatrix);
-  });
+  const clear = (explicitClear: boolean) =>
+    at(() => {
+      if (!bounds) return false;
+      commitBlock(bounds, [[""]], (cell) =>
+        clearIntentOf(cell.stagedBy !== undefined, explicitClear),
+      );
+    });
   const keys: Bindings = {
     Enter: enter(false),
     "Shift+Enter": enter(true),
     F2: at((active) => void beginEdit(active)),
-    Delete: clear,
-    Backspace: clear,
+    Delete: clear(false),
+    Backspace: clear(false),
+    "Shift+Delete": clear(true),
+    "Shift+Backspace": clear(true),
+    "Mod+Z": (e) => {
+      const inTextControl =
+        e.target instanceof Element &&
+        Boolean(
+          e.target.closest(
+            "input, textarea, select, [contenteditable=''], [contenteditable='true']",
+          ),
+        );
+      if (
+        !canTriggerGridUndo({
+          hasHandler: Boolean(onUndoRef.current),
+          editing: state.draft !== null,
+          shiftKey: e.shiftKey,
+          inTextControl,
+        })
+      ) {
+        return false;
+      }
+      setLocalRefusal(null);
+      void onUndoRef.current!();
+    },
     Tab: move("Tab"),
     "Shift+Tab": move("Tab", true),
-    Escape: move("Escape"),
+    Escape: at(() => {
+      if (localRefusal) {
+        setLocalRefusal(null);
+        if (state.anchor) {
+          dispatch({ type: "key", key: "Escape", shift: false, ctrl: false, size });
+        }
+        return;
+      }
+      const action = { type: "key" as const, key: "Escape", shift: false, ctrl: false, size };
+      const next = reduceGrid(state, action);
+      if (next === state) return false;
+      dispatch(action);
+    }),
     "Shift+Space": move(" ", true),
     "Mod+Space": move(" ", false, true),
     "Mod+A": move("a", false, true),
@@ -761,6 +1008,7 @@ export function Grid<TRow>({
     if (!coord) return;
     if ((e.target as HTMLElement).closest("[data-control]")) return;
 
+    setLocalRefusal(null);
     dispatch({ type: "focus", cell: coord, shift: e.shiftKey });
     target.focus({ preventScroll: true });
 
@@ -804,7 +1052,7 @@ export function Grid<TRow>({
     const text = e.clipboardData.getData("text/plain");
     if (!text) return;
     e.preventDefault();
-    commitBlock({ row: bounds.top, col: bounds.left }, fromTsv(text));
+    commitBlock(bounds, fromTsv(text), () => "value");
   };
 
   const tabbableCell = state.active ?? { row: 0, col: 0 };
@@ -846,10 +1094,11 @@ export function Grid<TRow>({
           overscan={overscan}
           initialRect={initialRect}
           getItemKey={getItemKey}
-          keepRows={[activeRow, draftRow]}
+          keepRows={[activeRow, draftRow, revealRow ?? null]}
           keepCols={[
             state.active?.col ?? null,
             state.draft?.cell.col ?? null,
+            revealCol ?? null,
             ...pins.map((left, i) => (left === null ? null : i)),
           ]}
           reveal={reveal}
@@ -907,6 +1156,10 @@ export function Grid<TRow>({
                   if (!row) return null;
                   const rowId = getRowId(row);
                   const locked = isRowLocked?.(row) ?? false;
+                  const rowRevealed =
+                    revealResolved &&
+                    activeReveal.rowId === rowId &&
+                    activeReveal.columnKey === undefined;
                   return (
                     <div
                       key={rowId}
@@ -915,6 +1168,7 @@ export function Grid<TRow>({
                       className="pe-grid-row"
                       data-subject={rowId}
                       data-grid-locked={locked ? "" : undefined}
+                      data-grid-revealed={rowRevealed ? "" : undefined}
                       {...rowAttrs?.(row)}
                       style={{
                         gridTemplateColumns: template,
@@ -933,9 +1187,13 @@ export function Grid<TRow>({
                             ? state.draft
                             : null;
                         const refused =
-                          refusal !== null &&
-                          refusal.rowId === rowId &&
-                          refusal.columnKey === col.key;
+                          activeRefusal !== null &&
+                          activeRefusal.rowId === rowId &&
+                          activeRefusal.columnKey === col.key;
+                        const cellRevealed =
+                          revealResolved &&
+                          activeReveal.rowId === rowId &&
+                          activeReveal.columnKey === col.key;
                         const displayValue = col.format ? col.format(cell.value, row) : cell.value;
                         const driftText = cell.drift
                           ? (cell.drift.label ??
@@ -972,6 +1230,7 @@ export function Grid<TRow>({
                                 ? ""
                                 : undefined
                             }
+                            data-grid-revealed={cellRevealed ? "" : undefined}
                             data-grid-edge={
                               isSelected && bounds ? edgesOf(bounds, coord) : undefined
                             }
@@ -1060,6 +1319,15 @@ export function Grid<TRow>({
                                   </span>
                                 ) : null}
                                 {cell.trail}
+                                {refused && activeRefusal ? (
+                                  <span
+                                    className="pe-grid-refusal-note"
+                                    role="alert"
+                                    data-tone="alarm"
+                                  >
+                                    {activeRefusal.reason}
+                                  </span>
+                                ) : null}
                               </>
                             )}
                           </div>

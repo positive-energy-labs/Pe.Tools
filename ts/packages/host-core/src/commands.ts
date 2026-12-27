@@ -9,9 +9,9 @@ import {
   workKey,
   writePreviewSchema,
 } from "@pe/host-contracts/agent";
-import { canonicalJson, sameJson } from "./journal/json.ts";
+import { canonicalJson, overlaps, sameJson, setAt, valueAt } from "./journal/json.ts";
 import type * as S from "./services.ts";
-import { Refused, RevitRead } from "./services.ts";
+import { Refused, RevitRead, WorkRead } from "./services.ts";
 import { sha256Hex } from "./sha256.ts";
 
 type WriteSeal = z.infer<typeof writeSealSchema>;
@@ -48,6 +48,46 @@ export function defineCommand<I, P = unknown>(
 const uniq = <T>(xs: ReadonlyArray<T>): T[] =>
   [...new Set(xs.map((v) => canonicalJson(v)))].sort().map((v) => JSON.parse(v) as T);
 
+export const consumedWorkSubset = Effect.fn("Command.consumedWorkSubset")(function* (
+  handle: A.WorkHandle,
+  doc: unknown,
+  paths: readonly A.WorkPath[],
+  liveRevision: number,
+) {
+  const read = yield* WorkRead;
+  if (handle.revision !== liveRevision) {
+    const history = yield* read.history(handle.key);
+    if (
+      handle.revision > liveRevision ||
+      (history[0]?.base ?? liveRevision) > handle.revision ||
+      history.some(
+        ({ revision, record }) =>
+          revision > handle.revision &&
+          record.changes.some((change) => paths.some((path) => overlaps(change.path, path))),
+      )
+    )
+      return yield* refuse(
+        "preview.stale",
+        "A reviewed cell changed. Plan the current Work again.",
+      );
+  }
+  const expected = paths.reduce<unknown>((subset, path) => {
+    const cell = path.at(-1) === "edit" ? path.slice(0, -1) : path;
+    return setAt(subset, cell, valueAt(doc, cell));
+  }, {});
+  const cells = paths.map((path) => ({
+    work: handle.key,
+    path,
+    consumedAt: handle.revision,
+    valueHash: valueHashOf(valueAt(doc, path)),
+  }));
+  const probe = { handle, paths: paths.map((path) => [...path]) };
+  return {
+    consumed: { kind: "work" as const, probe, expected: z.json().parse(expected) },
+    cells,
+  };
+});
+
 export function computeWriteSeal(a: {
   caller: WriteSeal["caller"];
   request: unknown;
@@ -58,6 +98,10 @@ export function computeWriteSeal(a: {
   consumed: ReadonlyArray<Exclude<A.Consumed, { kind: "document-mark" }>>;
   evidence: unknown;
 }): WriteSeal {
+  const input =
+    a.input && typeof a.input === "object" && !Array.isArray(a.input)
+      ? Object.fromEntries(Object.entries(a.input).filter(([key]) => key !== "previewRef"))
+      : a.input;
   const deps = uniq(
     a.consumed.map((i) =>
       i.kind !== "work"
@@ -74,9 +118,7 @@ export function computeWriteSeal(a: {
     work: { handle: a.work, consumed: deps.filter((i) => i.kind === "work") },
     documentMark: a.documentMark,
     incarnation: a.incarnation,
-    dependencies: sha256Hex(
-      canonicalJson({ input: a.input, dependencies: deps, evidence: a.evidence }),
-    ),
+    dependencies: sha256Hex(canonicalJson({ input, dependencies: deps, evidence: a.evidence })),
   };
 }
 
@@ -155,22 +197,28 @@ export const selectPreviewReceipt = Effect.fn("Command.selectPreviewReceipt")(fu
   { act, sessionId }: { act: A.DocumentActTarget; sessionId: string },
   work: A.WorkHandle,
 ) {
-  const rows = yield* readReceipts({ id: previewRef, document: act.key });
-  const preview = rows.find((r) => {
-    if (
-      r.key !== previewKey ||
-      r.target.kind !== "document" ||
-      !("fence" in r.target) ||
-      !sameOpenFence(r.target.fence, act.fence) ||
-      (r.target.session && r.target.session !== sessionId)
-    )
-      return false;
-    if (previewRef) return true;
-    const handle = workHandleSchema.safeParse(r.input.work).data;
-    return handle && workKey(handle.key) === workKey(work.key);
-  });
+  if (!previewRef)
+    return yield* refuse(
+      "preview.missing",
+      "Pass previewRef with the receipt ID of the plan you reviewed.",
+    );
+  const [preview] = yield* readReceipts({ id: previewRef, document: act.key });
+  const handle = workHandleSchema.safeParse(preview?.input.work).data;
   const plan = preview?.state === "succeeded" && reviewedPlan.safeParse(preview.result).data;
-  if (!preview || !plan) return yield* refuse("preview.stale", "Plan the current Work first");
+  if (
+    !preview ||
+    !plan ||
+    preview.id !== previewRef ||
+    preview.key !== previewKey ||
+    preview.target.kind !== "document" ||
+    preview.target.key !== act.key ||
+    !("fence" in preview.target) ||
+    !sameOpenFence(preview.target.fence, act.fence) ||
+    preview.target.session !== sessionId ||
+    !handle ||
+    workKey(handle.key) !== workKey(work.key)
+  )
+    return yield* refuse("preview.stale", "Plan the current Work first");
   if (plan.planRefusal)
     return yield* refuse(plan.planRefusalCode ?? "preview.refused", plan.planRefusal);
   return { preview, seal: plan.seal };

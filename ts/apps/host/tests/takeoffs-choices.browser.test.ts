@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { webClient } from "../../../scripts/web-paths.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
-import { DOC_KEY } from "./action-host.ts";
+import { DOC_KEY, SESSION_ID } from "./action-host.ts";
+import { regionCode } from "@pe/rooms-contract/product";
 import { bootRooms } from "./rooms-house-world.ts";
 
 const shots =
@@ -238,6 +239,60 @@ test(
       const { rows } = await host.value("takeoffs.adoption", { views: [VIEW] });
       expect(rows).toMatchObject([{ name: NORTH }, { name: SOUTH }]);
       await expect.poll(drawn, { timeout: 8_000 }).toEqual([row(NORTH), row(SOUTH)]);
+    }),
+  120_000,
+);
+
+test(
+  "Chromium: a suggested region name waits for review before adopt",
+  () =>
+    withTakeoffs("pea-suggests", async ({ host, input, drawn, reloaded, press, sent }) => {
+      const pea = await host.pea();
+      const suggest = async (index: number, value: string) => {
+        const revision = (await host.work("takeoffs")).revision;
+        const answer = await pea.callTool("pe_do", {
+          key: "route:takeoffs.edit",
+          documentKey: DOC_KEY,
+          session: SESSION_ID,
+          expectedRevision: revision,
+          input: {
+            edits: [
+              {
+                target: {
+                  at: "cell",
+                  product: "takeoffs",
+                  cell: "adoptName",
+                  subject: regionCode(`region-${index}`),
+                },
+                value,
+              },
+            ],
+          },
+        });
+        expect(answer.parsed, answer.text).toMatchObject({ ok: true });
+        await reloaded(revision + 1);
+      };
+      expect(await input.type(field(0, "Name"), " wing")).toMatchObject(done);
+      await input.press("Tab");
+      await reloaded(1);
+      await input.click(field(0, "Select"));
+      await reloaded(2);
+      await suggest(0, "Pea lobby");
+      await input.click({ role: "button", name: "adopt" });
+      expect((await host.doc("takeoffs")).writeIntent?.["takeoffs.adopt"]).toBeUndefined();
+      expect(await drawn()).toEqual([row(`${NORTH} wing`, "", true), row(SOUTH)]);
+      await press(`Reject Pea's values for ${NORTH} wing`);
+      await reloaded(4);
+      await suggest(1, "Pea store");
+      await press(`Accept Pea's values for ${SOUTH}`);
+      await reloaded(6);
+      await input.click(field(1, "Select"));
+      await reloaded(7);
+      await press("adopt");
+      await press("apply");
+      await expect
+        .poll(() => sent[0]?.items)
+        .toMatchObject([{ name: `${NORTH} wing` }, { name: "Pea store" }]);
     }),
   120_000,
 );

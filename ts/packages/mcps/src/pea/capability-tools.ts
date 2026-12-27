@@ -217,7 +217,12 @@ const runInputSchema = z.object({
       "File Work address <home>/<path>, for a route whose Work is one file (route:pods, route:settings). Pods: pod:<id>/<member path> from op:pod.list. Settings: user, firm or project:<id>, then Settings/<owner>.json.",
     ),
   key: z.string().min(1).describe("A capability key from pe_find."),
-  input: z.unknown().optional().describe("Matches the row's input schema."),
+  input: z
+    .unknown()
+    .optional()
+    .describe(
+      "Matches the row's input schema. Pass asked: true only for explicitly requested named edits. For writes with a plan, pass its receipt id as previewRef.",
+    ),
   documentKey: Agent.documentKeySchema
     .optional()
     .describe("Required for document capabilities. Use the key returned by pe_find."),
@@ -440,7 +445,9 @@ function formatDoOutcome(key: string, outcome: Agent.CapabilityActOutcome) {
   if (outcome.result.kind === "immediate") return { ok: true, key, result: outcome.result.data };
   const receipt = outcome.result.receipt;
   return {
-    ok: receipt.state === "succeeded" || Object.hasOwn(Agent.actionControls, key.slice(3)),
+    ok:
+      (receipt.state === "succeeded" && !receipt.targets?.some((t) => t.state !== "committed")) ||
+      Object.hasOwn(Agent.actionControls, key.slice(3)),
     key,
     target: {
       session: receipt.target.kind === "session" ? receipt.target.session : null,
@@ -755,6 +762,7 @@ async function dispatch(
             direction,
             input.expectedRevision,
             scope.target,
+            z.array(Agent.workKeySchema).default([]).parse(payload.works),
           );
           return { ok: !("isError" in res), target: scope.target, result: res };
         }
@@ -764,6 +772,8 @@ async function dispatch(
             body: Agent.cellEditRequestSchema.parse({
               product: parsed.route,
               edits: payload.edits,
+              asked: payload.asked,
+              into: payload.into,
               seen: [
                 { key, revision: input.expectedRevision },
                 ...(Array.isArray(payload.seen) ? payload.seen : []),
@@ -788,9 +798,11 @@ async function dispatch(
         }
         const patches: unknown[] = Array.isArray(payload.patches) ? payload.patches : [];
         const declared =
-          parsed.route === Agent.settingsRouteState.route
-            ? [["fields"]]
-            : Object.keys(productCells(parsed.route) ?? {}).map((cell) => cell.split("."));
+          parsed.route === Agent.PARAMETER_VALUES_ROUTE
+            ? [["targets"]]
+            : parsed.route === Agent.settingsRouteState.route
+              ? [["fields"]]
+              : Object.keys(productCells(parsed.route) ?? {}).map((cell) => cell.split("."));
         const onCell = patches
           .map((patch) => (patch as { path?: unknown }).path)
           .find(
@@ -804,6 +816,7 @@ async function dispatch(
           );
         const res = await routeFetch(host, parsed.route, scope.query, {
           patches,
+          asked: payload.asked,
           expectedRevision: input.expectedRevision,
           press: null,
           kind: "apply",
@@ -947,6 +960,7 @@ async function timelineStep(
   direction: "undo" | "redo",
   expectedRevision: number,
   target: ResolvedTarget,
+  related: Agent.WorkKey[],
 ): Promise<Record<string, unknown>> {
   const view = await routeFetch(host, route, queryString);
   const key = Agent.workHandleSchema.safeParse(view.handle).data?.key;
@@ -960,7 +974,7 @@ async function timelineStep(
       ? ((await valueOnce(host, place, { target: target.documentKey }).catch(() => null))?.works ??
         [])
       : [];
-  const works = [...new Map([key, ...read].map((m) => [Agent.workKey(m), m])).values()];
+  const works = [...new Map([key, ...read, ...related].map((m) => [Agent.workKey(m), m])).values()];
   const { status, value } = await valueOnce(host, Agent.WORK_TIMELINE_READ, { works });
   const timeline = Agent.workTimelineSchema.safeParse(value).data;
   if (!timeline) throw Error(`The Timeline for route:${route} could not be read (${status}).`);

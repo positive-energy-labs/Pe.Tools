@@ -1,8 +1,7 @@
 import {
   canonicalTargetKey,
-  canonicalTargetSchema,
   scheduleGridSnapshotSchema,
-  targetsStageRequestSchema,
+  type ParameterValuesDoc,
   type CanonicalTarget,
   type TargetResolution,
   type ViewCell,
@@ -14,31 +13,6 @@ type ScheduleCellBinding = ScheduleGridSnapshot["rows"][number]["bindings"][numb
 export type TargetOccurrence = Extract<TargetResolution, { kind: "target" }>["occurrences"][number];
 type TargetRefusalCode = Extract<TargetResolution, { kind: "refused" }>["code"];
 
-const parameterValueSchema = targetsStageRequestSchema.shape.value.unwrap();
-export type ParameterValue = z.infer<typeof parameterValueSchema>;
-
-export const parameterValuesDocSchema = z
-  .strictObject({
-    targets: z.record(
-      z.string(),
-      z.strictObject({
-        target: canonicalTargetSchema,
-        name: z.string().nullable(),
-        value: parameterValueSchema,
-      }),
-    ),
-  })
-  .superRefine((doc, ctx) => {
-    for (const [key, entry] of Object.entries(doc.targets))
-      if (key !== canonicalTargetKey(entry.target))
-        ctx.addIssue({
-          code: "custom",
-          path: ["targets", key],
-          message: "A staged value is keyed by its canonical target",
-        });
-  });
-export type ParameterValuesDoc = z.infer<typeof parameterValuesDocSchema>;
-
 export interface ScheduleView {
   readonly reading: string;
   readonly snapshot: ScheduleGridSnapshot;
@@ -49,6 +23,9 @@ type Owned =
   | { readonly kind: "refused"; readonly code: TargetRefusalCode; readonly message: string };
 
 const blockers: Record<string, readonly [TargetRefusalCode, string]> = {
+  RelatedElementField: ["read-only", "This field belongs to a related element"],
+  AmbiguousMembership: ["no-target", "The row does not identify its owners"],
+  MixedScope: ["no-target", "The group mixes type and instance parameters"],
   CalculatedField: ["calculated", "A calculated field has no parameter to write"],
   CombinedParameterField: ["combined", "A combined field joins several parameters; edit each one"],
   NonStandardDisplay: ["non-standard-display", "The cell shows a formatted value, not a parameter"],
@@ -64,12 +41,26 @@ const refused = (code: TargetRefusalCode, message: string): Owned => ({
 
 export function ownerOf(binding: ScheduleCellBinding): Owned {
   const blocked = blockers[binding.blocker];
-  if (blocked) return refused(...blocked);
+  if (blocked) return refused(blocked[0], binding.blockerReason ?? blocked[1]);
   if (binding.parameterId == null)
     return refused("parameter-missing", "The cell names no parameter");
   if (!binding.isEditable) return refused("read-only", "The cell is not editable");
-  const owners = [...new Set(binding.targets.map((t) => t.uniqueId ?? null))];
-  if (owners.length === 0 || owners.includes(null))
+  const locked = binding.targets.find((member) => member.isReadOnly || member.readOnlyReason);
+  if (locked)
+    return refused(
+      "read-only",
+      locked.readOnlyReason ?? `Parameter on ${locked.uniqueId} is read-only`,
+    );
+  if (
+    binding.targets.some(
+      (member) =>
+        member.parameterId !== binding.parameterId ||
+        (member.scope != null && member.scope !== (binding.isTypeParameter ? "type" : "instance")),
+    )
+  )
+    return refused("no-target", "The cell and its member disagree on the parameter owner");
+  const owners = [...new Set(binding.targets.map((t) => t.uniqueId))];
+  if (owners.length === 0 || owners.includes(""))
     return refused("no-target", "The reading kept no stable owner for this cell");
   const type = binding.isTypeParameter;
   if (owners.length > 1 || binding.hasMixedValues)
@@ -160,9 +151,9 @@ export function stagedAt(
   row: number,
   column: number,
   work: ParameterValuesDoc | null,
-): ParameterValue | null {
+) {
   const found = cellAt(view, row, column);
   const owned = found ? ownerOf(found.binding) : null;
   if (!owned || owned.kind !== "target" || !work) return null;
-  return work.targets[canonicalTargetKey(owned.target)]?.value ?? null;
+  return work.targets[canonicalTargetKey(owned.target)]?.edit?.value ?? null;
 }

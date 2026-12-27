@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "id": "equipment-schedule",
+  "name": "Equipment Schedule",
+  "version": "1.0.0",
+  "description": "Review and edit Revit equipment schedules over shared parameter Work with type-impact previews, receipts, put-back, and evidence citations.",
+  "entrypoints": []
+}

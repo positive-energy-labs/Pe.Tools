@@ -18,6 +18,125 @@ public sealed class ParameterValueApplyProofTests {
     private static readonly long TypeCommentsParameterId = (long)BuiltInParameter.ALL_MODEL_TYPE_COMMENTS;
 
     [Test]
+    public void One_type_write_reaches_six_placed_fans_and_leaves_the_control_unchanged(UIApplication uiApplication) {
+        RunWithPlacedInstances(uiApplication, "SixFans", (doc, fixture) => {
+            var symbol = (FamilySymbol)doc.GetElement(fixture.SymbolId.ToElementId());
+            var flowId = BindShared(doc, "PE Fan Flow", SpecTypeId.AirFlow, false, false);
+            var guid = ((SharedParameterElement)doc.GetElement(flowId.ToElementId())).GuidValue;
+            var level = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().First();
+            var fans = fixture.InstanceIds.Select(id => (FamilyInstance)doc.GetElement(id.ToElementId())).ToList();
+            FamilyInstance control = null!;
+            FamilySymbol spare = null!;
+            Commit(doc, () => {
+                _ = symbol.get_Parameter(guid)!.Set(UnitUtils.ConvertToInternalUnits(500, UnitTypeId.CubicFeetPerMinute));
+                var other = (FamilySymbol)symbol.Duplicate("Control");
+                spare = (FamilySymbol)symbol.Duplicate("Unplaced");
+                if (!other.IsActive) other.Activate();
+                FamilyInstance Place(int index, FamilySymbol type) =>
+                    doc.Create.NewFamilyInstance(new XYZ(index * 10, 0, 0), type, level, StructuralType.NonStructural);
+                for (var i = 2; i < 6; i++) fans.Add(Place(i, symbol));
+                control = Place(6, other);
+            });
+            double Flow(FamilyInstance fan) => UnitUtils.ConvertFromInternalUnits(
+                doc.GetElement(fan.GetTypeId()).get_Parameter(guid)!.AsDouble(), UnitTypeId.CubicFeetPerMinute);
+            Assert.That(Flow(control), Is.EqualTo(500).Within(1e-8));
+            var edit = new ParameterValueEdit(symbol.Id.Value(), flowId, Value: "450", Unit: "CFM", UniqueId: symbol.UniqueId);
+            var plan = ParameterValueApplier.Apply(doc, new([edit, edit with { ElementId = 0, UniqueId = spare.UniqueId }], DryRun: true));
+            Assert.That(plan.Results.Select(r => r.Ok), Is.All.True, string.Join(" / ", plan.Results.Select(r => r.Error)));
+            var target = plan.Results[0].Current!;
+            var reach = plan.Types!.Single(type => type.UniqueId == symbol.UniqueId);
+            var zero = plan.Types!.Single(type => type.UniqueId == spare.UniqueId);
+            Assert.Multiple(() => {
+                Assert.That(target.Scope, Is.EqualTo("type"));
+                Assert.That(target.Identity!.Key, Is.EqualTo($"shared:{guid:D}"));
+                Assert.That(target.SpecTypeId, Is.EqualTo(SpecTypeId.AirFlow.TypeId));
+                Assert.That(target.DisplayUnit, Is.Not.Null);
+                Assert.That(target.DocumentKey, Is.EqualTo(plan.DocumentKey).And.Not.Null);
+                Assert.That(reach.AffectedCount, Is.EqualTo(6));
+                Assert.That(reach.PlacedUniqueIds, Is.EquivalentTo(fans.Select(fan => fan.UniqueId)));
+                Assert.That(zero.AffectedCount, Is.Zero);
+                Assert.That(zero.PlacedUniqueIds, Is.Empty);
+                Assert.That(zero.Uncounted, Is.Null);
+            });
+            var request = new ParameterValueApplyRequest([edit with { Expected = target }], ExpectedDocumentKey: plan.DocumentKey, Atomic: true);
+            var wrong = ParameterValueApplier.Apply(doc, request with { ExpectedDocumentKey = "other" });
+            Assert.That(wrong.Results.Single().Code, Is.EqualTo(EditRefusalCode.DocumentMismatch));
+            Assert.That(Flow(fans[0]), Is.EqualTo(500).Within(1e-8));
+            var write = ParameterValueApplier.Apply(doc, request);
+            Assert.That(write.Applied, Is.EqualTo(1), write.Results.Single().Error);
+            Assert.That(write.Results.Single().Kept!.UniqueId, Is.EqualTo(symbol.UniqueId));
+            var changed = fans.Count(fan => Math.Abs(Flow(fan) - 450) < 1e-8);
+            TestContext.WriteLine($"Fan instances edited {changed}/{fans.Count}, type writes {write.Applied}/1, control {Flow(control)} CFM.");
+            Assert.That(changed, Is.EqualTo(6));
+            Assert.That(Flow(control), Is.EqualTo(500).Within(1e-8));
+        });
+    }
+
+    [Test]
+    public void Duplicate_labels_mismatched_references_and_deleted_owners_are_refused(UIApplication uiApplication) {
+        RunWithPlacedInstances(uiApplication, "ExactOwners", (doc, fixture) => {
+            var first = doc.GetElement(fixture.InstanceIds[0].ToElementId());
+            var second = doc.GetElement(fixture.InstanceIds[1].ToElementId());
+            _ = BindShared(doc, "Mark", SpecTypeId.String.Text, false);
+            _ = BindShared(doc, "Type Comments", SpecTypeId.String.Text, false);
+            var edit = new ParameterValueEdit(first.Id.Value(), MarkParameterId, Value: "Changed", UniqueId: first.UniqueId);
+            var plan = ParameterValueApplier.Apply(doc, new([
+                edit, edit with { ParameterId = null, ParameterName = "Mark" },
+                edit with { ParameterId = null, ParameterName = "Type Comments" }
+            ], DryRun: true));
+            Assert.That(plan.Results.Skip(1).Select(result => result.Code), Is.All.EqualTo(EditRefusalCode.AmbiguousParameterName));
+            edit = edit with { Expected = plan.Results[0].Current };
+            var mismatch = ParameterValueApplier.Apply(doc, new([edit with { ElementId = second.Id.Value() }]));
+            Assert.That(mismatch.Results.Single().Code, Is.EqualTo(EditRefusalCode.ElementReferenceMismatch));
+            Assert.That(ReadInstanceMark(doc, fixture.InstanceIds[0]), Is.EqualTo(MarkA));
+            Commit(doc, () => doc.Delete(first.Id));
+            var deleted = ParameterValueApplier.Apply(doc, new([edit]));
+            Assert.That(deleted.Results.Single().Code, Is.EqualTo(EditRefusalCode.TargetUnresolved));
+            Assert.That(ReadInstanceMark(doc, fixture.InstanceIds[1]), Is.EqualTo(MarkB));
+        });
+    }
+
+    [Test]
+    public void Atomic_edits_normalize_aliases_and_refuse_a_locked_member_before_writing(UIApplication uiApplication) {
+        RunWithPlacedInstances(uiApplication, "AtomicOwners", (doc, fixture) => {
+            var first = doc.GetElement(fixture.InstanceIds[0].ToElementId());
+            var second = doc.GetElement(fixture.InstanceIds[1].ToElementId());
+            var length = first.LookupParameter(LengthParameterName)!;
+            var edit = new ParameterValueEdit(first.Id.Value(), length.Id.Value(), Value: "2' 6\"", Expected: ParameterTargets.Read(first, length));
+            var mark = new ParameterValueEdit(second.Id.Value(), MarkParameterId, Value: "Changed",
+                Expected: ParameterTargets.Read(second, second.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)!));
+            var result = ParameterValueApplier.Apply(doc, new([edit, edit with { Value = "30", Unit = "Inches" }, mark], Atomic: true));
+            Assert.That(result.Results.Select(r => r.Ok), Is.All.True, string.Join(" / ", result.Results.Select(r => r.Error)));
+            Assert.That(first.LookupParameter(LengthParameterName)!.AsDouble(), Is.EqualTo(2.5));
+            Assert.That(ReadInstanceMark(doc, fixture.InstanceIds[1]), Is.EqualTo("Changed"));
+            Commit(doc, () => {
+                var group = doc.Create.NewGroup([first.Id]);
+                doc.Regenerate();
+                _ = doc.Create.PlaceGroup(new XYZ(60, 0, 0), group.GroupType);
+                second.Pinned = true;
+            });
+            var allowed = ApplyReviewed(doc,
+                new ParameterValueEdit(first.Id.Value(), MarkParameterId, Value: "Allowed"),
+                new ParameterValueEdit(second.Id.Value(), (long)BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS, Value: "Pinned"));
+            Assert.That(allowed.Applied, Is.EqualTo(2), string.Join(" / ", allowed.Results.Select(r => r.Error)));
+            Assert.That(ReadInstanceMark(doc, first.Id.Value()), Is.EqualTo("Allowed"));
+            Assert.That(second.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)!.AsString(), Is.EqualTo("Pinned"));
+            var type = doc.GetElement(fixture.SymbolId.ToElementId());
+            var comments = type.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_COMMENTS)!;
+            var valid = new ParameterValueEdit(fixture.SymbolId, TypeCommentsParameterId, Value: "Must not write", Expected: ParameterTargets.Read(type, comments));
+            var member = first.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)!;
+            var locked = new ParameterValueEdit(first.Id.Value(), member.Id.Value(), Value: "Must not write", Expected: ParameterTargets.Read(first, member));
+            var refused = ParameterValueApplier.Apply(doc, new([valid, locked], Atomic: true));
+            Assert.That(refused.Applied, Is.Zero);
+            Assert.That(member.AsString(), Is.Null.Or.Empty);
+            Assert.That(refused.Results[0].CauseCode, Is.EqualTo(EditRefusalCode.LockedGroup));
+            Assert.That(refused.Results[1].Code, Is.EqualTo(EditRefusalCode.LockedGroup));
+            Assert.That(type.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_COMMENTS)!.AsString(), Is.EqualTo(TypeComment));
+            Assert.That(first.LookupParameter(LengthParameterName)!.AsDouble(), Is.EqualTo(2.5));
+        });
+    }
+
+    [Test]
     public void Batch_write_sets_instance_mark_and_fans_type_comments_out_through_the_symbol(
         UIApplication uiApplication
     ) {
@@ -115,6 +234,7 @@ public sealed class ParameterValueApplyProofTests {
                 Assert.Multiple(() => {
                     Assert.That(data.Applied, Is.EqualTo(1));
                     Assert.That(data.Results[0].Ok, Is.False);
+                    Assert.That(data.Results[0].Code, Is.EqualTo(EditRefusalCode.ReadOnly));
                     Assert.That(data.Results[0].Error, Does.Contain("read-only"));
                     Assert.That(data.Results[1].Ok, Is.True, data.Results[1].Error);
                     Assert.That(ReadInstanceMark(projectDocument, fixture.InstanceIds[0]), Is.EqualTo("PE-EDITED"));
@@ -209,7 +329,7 @@ public sealed class ParameterValueApplyProofTests {
                     new ParameterValueEdit(fixture.InstanceIds[0], lengthParameterId, Value: "2.5", RawInternal: true));
 
                 Assert.Multiple(() => {
-                    Assert.That(bare.Results[0].Ok, Is.False);
+                    Assert.That(bare.Results[0].Code, Is.EqualTo(EditRefusalCode.AmbiguousBareNumber));
                     Assert.That(bare.Results[0].Error, Does.Contain("ambiguous"));
                     Assert.That(both.Results[0].Ok, Is.False);
                     Assert.That(both.Results[0].Error, Does.Contain("mutually exclusive"));
@@ -232,8 +352,7 @@ public sealed class ParameterValueApplyProofTests {
                     ApplyReviewed(projectDocument, new ParameterValueEdit(fixture.InstanceIds[0], Probe(name).Id.Value(), Value: value)).Results.Single();
 
                 var (numberName, _) = BareProbes()[0];
-                Assert.That(UnitUtils.GetValidUnits(SpecTypeId.Number).Select(unit => unit.TypeId), Is.EqualTo(new[] { UnitTypeId.General.TypeId }),
-                    "Revit offers only General for Number");
+                Assert.That(projectDocument.GetUnits().GetFormatOptions(SpecTypeId.Number).GetUnitTypeId(), Is.EqualTo(UnitTypeId.General));
                 Assert.That(UnitUtils.GetValidUnits(BareProbes()[1].Spec).Select(unit => unit.TypeId), Does.Contain(UnitTypeId.Percentage.TypeId), "the percent probe can mean 7 or 7%");
                 foreach (var (value, expected) in new[] { ("7", 7.0), ("0.5", 0.5) }) {
                     var written = Write(numberName, value);
@@ -280,7 +399,7 @@ public sealed class ParameterValueApplyProofTests {
                     DryRun: true));
 
                 Assert.Multiple(() => {
-                    Assert.That(wrongUnit.Results[0].Ok, Is.False);
+                    Assert.That(wrongUnit.Results[0].Code, Is.EqualTo(EditRefusalCode.InvalidUnit));
                     Assert.That(wrongUnit.Results[0].Error, Does.Contain("not valid"));
                     Assert.That(wrongUnit.Results[0].Error, Does.Contain("Feet").IgnoreCase);
 
@@ -516,6 +635,7 @@ public sealed class ParameterValueApplyProofTests {
             Assert.That(plan.Select(result => result.Current!.HasValue), Is.All.False, "Fixture precondition: new shared numbers have no value.");
             Assert.That(plan.Select(result => result.CanPutBack), Is.EqualTo(new bool?[] { true, false }));
             var written = ApplyReviewed(doc, edits).Results;
+            Assert.That(written.Select(result => result.Ok), Is.All.True, string.Join(" / ", written.Select(result => result.Error)));
             var empty = ApplyReviewed(doc, new ParameterValueEdit(fixture.InstanceIds[0], hidden, Value: "")).Results.Single();
             var back = written.Select(result => PutBack(doc, result)).ToList();
             Assert.Multiple(() => {
@@ -523,7 +643,7 @@ public sealed class ParameterValueApplyProofTests {
                 Assert.That(empty.Error, Does.Contain("A value is required"), "an empty value never clears");
                 Assert.That(back[0].Ok, Is.True, back[0].Error);
                 Assert.That(back[0].Kept!.HasValue, Is.False);
-                Assert.That(back[1].Ok, Is.False);
+                Assert.That(back[1].Code, Is.EqualTo(EditRefusalCode.CannotClear));
                 Assert.That(back[1].Error, Does.Contain("cannot be made blank"));
                 Assert.That(Live(doc, written[1].Kept!).RawValue, Is.EqualTo("7"));
             });
@@ -546,12 +666,12 @@ public sealed class ParameterValueApplyProofTests {
             : element.Parameters.Cast<Parameter>().Single(parameter => parameter.Id.Value() == target.ParameterId));
     }
 
-    private static long BindShared(Document doc, string name, ForgeTypeId spec, bool hideWhenNoValue) {
+    private static long BindShared(Document doc, string name, ForgeTypeId spec, bool hideWhenNoValue, bool instance = true) {
         using var file = new TempSharedParamFile(doc);
         var definition = (ExternalDefinition)file.TempGroup.Definitions.Create(
             new ExternalDefinitionCreationOptions(name, spec) { GUID = Guid.NewGuid(), HideWhenNoValue = hideWhenNoValue });
         _ = RevitFamilyFixtureHarness.AddOrUpdateProjectParameterBinding(
-            doc, definition, true, GroupTypeId.Data, BuiltInCategory.OST_MechanicalEquipment);
+            doc, definition, instance, GroupTypeId.Data, BuiltInCategory.OST_MechanicalEquipment);
         return SharedParameterElement.Lookup(doc, definition.GUID).Id.Value();
     }
 

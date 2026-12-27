@@ -126,7 +126,13 @@ export function AttentionScope(p: ScopeProps) {
       const [doc, key] = IDENTITY.map((name, i) => node.getAttribute(name) ?? (i ? null : p.doc));
       return doc && key ? { doc, key: key as SubjectKey } : null;
     };
-    const release = (node: Element) => (enrolled.get(node)?.stop(), enrolled.delete(node));
+    const release = (node: Element) => {
+      const entry = enrolled.get(node);
+      if (!entry) return;
+      entry.stop();
+      enrolled.delete(node);
+      node.removeAttribute("data-reach");
+    };
     const enroll = (node: Element) => {
       release(node);
       const ref = refOf(node);

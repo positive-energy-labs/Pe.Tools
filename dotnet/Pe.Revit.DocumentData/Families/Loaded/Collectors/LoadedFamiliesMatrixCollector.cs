@@ -219,33 +219,27 @@ public static class LoadedFamiliesMatrixCollector {
             .OrderBy(parameter => parameter.Identity.Name, StringComparer.OrdinalIgnoreCase)
             .ThenByDescending(parameter => parameter.IsInstance)
             .AsEnumerable();
-        var typeNames = family.Types.Select(type => type.TypeName).AsEnumerable();
+        var familyTypes = family.Types.AsEnumerable();
         var scheduleNames = family.ScheduleNames.AsEnumerable();
         if (maxSamplesPerEntry is > 0) {
-            typeNames = typeNames.Take(maxSamplesPerEntry.Value);
+            familyTypes = familyTypes.Take(maxSamplesPerEntry.Value);
             scheduleNames = scheduleNames.Take(maxSamplesPerEntry.Value);
             visibleParameters = visibleParameters.Take(maxSamplesPerEntry.Value);
             excludedParameters = excludedParameters.Take(maxSamplesPerEntry.Value);
         }
-
+        var selectedTypes = familyTypes.Select(t => new LoadedFamilyTypeEntry(t.TypeName, t.TypeId, t.TypeUniqueId, t.PlacedInstanceCount)).ToList();
+        var selectedUids = selectedTypes.Select(t => t.TypeUniqueId).Where(id => !string.IsNullOrEmpty(id)).ToHashSet(StringComparer.Ordinal);
         return new FamilySnapshotRecord(
-            family.FamilyId,
-            family.FamilyUniqueId,
-            family.FamilyName,
-            family.CategoryName,
-            VersionGuid: null,
-            typeNames.ToList(),
-            visibleParameters.Concat(excludedParameters)
-                .Select(parameter => ToParameterSnapshot(parameter, maxSamplesPerEntry, projectUnits))
-                .ToList(),
+            family.FamilyId, family.FamilyUniqueId, family.FamilyName, family.CategoryName, VersionGuid: null,
+            selectedTypes.Select(t => t.TypeName).ToList(),
+            visibleParameters.Concat(excludedParameters).Select(p => ToParameterSnapshot(p, maxSamplesPerEntry, projectUnits, selectedUids)).ToList(),
             family.Issues.Select(LoadedFamiliesCollectorSupport.ToContractIssue).ToList(),
             IsPartial: family.Issues.Any(issue => issue.Severity == CollectedIssueSeverity.Error),
-            family.PlacedInstanceCount,
-            scheduleNames.ToList()
+            family.PlacedInstanceCount, scheduleNames.ToList(), selectedTypes
         );
     }
 
-    private static FamilyParameterSnapshot ToParameterSnapshot(CollectedFamilyParameterRecord parameter, int? maxSamplesPerEntry, Units projectUnits) =>
+    private static FamilyParameterSnapshot ToParameterSnapshot(CollectedFamilyParameterRecord parameter, int? maxSamplesPerEntry, Units projectUnits, HashSet<string> selectedUids) =>
         new(
             ToDefinition(parameter),
             LoadedFamiliesCollectorSupport.ToContractParameterKind(parameter.Kind),
@@ -253,14 +247,15 @@ public static class LoadedFamiliesMatrixCollector {
             parameter.StorageType,
             LoadedFamiliesCollectorSupport.ToContractFormulaState(parameter.FormulaState),
             parameter.Formula,
-            (maxSamplesPerEntry is > 0
-                ? parameter.ValuesByType.Take(maxSamplesPerEntry.Value)
-                : parameter.ValuesByType)
-            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal),
-            parameter.ExcludedReason == null
+            (maxSamplesPerEntry is > 0 ? parameter.ValuesByType.Take(maxSamplesPerEntry.Value) : parameter.ValuesByType)
+                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal),
+            parameter.ExcludedReason == null ? null : LoadedFamiliesCollectorSupport.ToContractExcludedReason(parameter.ExcludedReason.Value),
+            MeasuredUnitReader.Read(projectUnits, parameter.DataTypeId),
+            parameter.CellsByTypeUniqueId.Count == 0
                 ? null
-                : LoadedFamiliesCollectorSupport.ToContractExcludedReason(parameter.ExcludedReason.Value),
-            MeasuredUnitReader.Read(projectUnits, parameter.DataTypeId)
+                : parameter.CellsByTypeUniqueId
+                    .Where(pair => selectedUids.Count == 0 || selectedUids.Contains(pair.Key))
+                    .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
         );
 
     private static ParameterDefinitionDescriptor ToDefinition(CollectedFamilyParameterRecord parameter) =>

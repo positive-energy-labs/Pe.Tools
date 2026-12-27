@@ -1,4 +1,12 @@
-import { bindWork, workKey, type Consumed, type Tool } from "@pe/host-contracts/agent";
+import {
+  bindWork,
+  workKey,
+  PARAMETER_VALUES_ROUTE,
+  parameterValuesDocSchema,
+  type ParameterValuesDoc,
+  type Consumed,
+  type Tool,
+} from "@pe/host-contracts/agent";
 import { SHEET_COMMANDS, type SheetSlotData } from "@pe/host-contracts/agent/slots";
 import { domainDataSchema, schemaOf } from "@pe/host-contracts/agent/slots/sheet";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
@@ -12,7 +20,10 @@ import type {
   RevitDetailParameterValues,
 } from "@pe/host-contracts/generated";
 import {
+  parameterVerdicts,
   computeWriteSeal,
+  consumedWorkSubset,
+  WorkRead,
   defineCommand,
   Refused,
   sealDiff,
@@ -23,19 +34,23 @@ import {
   type RevitFleet,
 } from "@pe/host-core";
 import {
-  editCell,
   verifyDocumentMark,
-  consumedWork,
   openProductDocument,
   productDecode,
   productRefusal,
   productTry,
-  readProductWork,
   stepResult,
   type ProductDocumentMark,
 } from "@pe/host-internal/product-command";
-import type { RouteWorkspace } from "@pe/runtime";
-import { projectReader } from "../fleet-helpers.ts";
+import { settingsFileExecutors, type SettingsFileDependencies } from "../settings-file-work.ts";
+import { latestWritten } from "@pe/host-contracts/put-back";
+import {
+  planParameterValues,
+  putBackParameterValues,
+  putBackWrite,
+  writtenCells,
+} from "@pe/host-internal/put-back";
+import { fleetCurrentDocumentEffect } from "../fleet-helpers.ts";
 
 export function schemaOfData(domain: z.output<typeof domainDataSchema>): z.ZodType {
   if ("shape" in domain) return z.fromJSONSchema(domain.shape);
@@ -49,13 +64,16 @@ export function schemaOfData(domain: z.output<typeof domainDataSchema>): z.ZodTy
   return schemaOf(domain);
 }
 
-const PLAN_LEAF = "revit.detail.parameter-values";
 const APPLY_LEAF = "revit.apply.parameter-values";
 
 type Edit = RevitDetailParameterValues.Req.ParameterValueEdit;
 interface SheetWrite {
   readonly binding: string;
-  readonly subject: SubjectRefCode;
+  readonly subject: string;
+  readonly parameterId?: number;
+  readonly scope?: string;
+  readonly expected?: Edit["expected"];
+  readonly clear?: true;
   readonly uniqueId: string;
   readonly parameter: string;
   readonly value: unknown;
@@ -107,7 +125,7 @@ function sheetWrites(sheet: SheetSlotData, doc: unknown): readonly SheetWrite[] 
         : [
             {
               binding,
-              subject: subject as SubjectRefCode,
+              subject,
               uniqueId: uniqueIdOf(subject),
               parameter: home.parameter,
               value,
@@ -120,15 +138,51 @@ function sheetWrites(sheet: SheetSlotData, doc: unknown): readonly SheetWrite[] 
   });
 }
 
+function sharedWrites(doc: ParameterValuesDoc): SheetWrite[] {
+  return Object.entries(doc.targets).flatMap(([subject, { target, name, observed, edit }]) => {
+    if (!edit) return [];
+    const value = edit.value;
+    return [
+      {
+        binding: "targets",
+        subject,
+        uniqueId: target.stableTargetId,
+        scope: target.scope,
+        parameter: name ?? String(target.parameterId),
+        parameterId: target.parameterId,
+        expected: observed,
+        value: typeof value === "object" ? value.value : value,
+        ...(typeof value === "object" && { unit: value.unit }),
+        ...(edit.delete && { clear: true as const }),
+      },
+    ];
+  });
+}
+
+const change = (write: SheetWrite) =>
+  write.clear
+    ? { clear: true }
+    : {
+        value: String(write.value),
+        ...(write.unit ? { unit: write.unit } : {}),
+      };
+
 const planEdit = (write: SheetWrite): Edit => ({
-  elementId: 0,
+  elementId: write.expected?.elementId ?? 0,
   uniqueId: write.uniqueId,
-  parameterName: write.parameter,
-  value: String(write.value),
-  ...(write.unit ? { unit: write.unit } : {}),
+  ...(write.parameterId === undefined
+    ? { parameterName: write.parameter }
+    : { parameterId: write.parameterId, expected: write.expected }),
+  ...change(write),
 });
 
-type SheetDependencies = { workspace?: RouteWorkspace };
+const pathOf = (write: SheetWrite, draft: boolean) => [
+  ...write.binding.split("."),
+  write.subject,
+  ...(draft ? ["edit"] : []),
+];
+
+type SheetDependencies = SettingsFileDependencies;
 
 function parameterExecutor(
   fleet: RevitFleet["Service"],
@@ -137,6 +191,7 @@ function parameterExecutor(
   mark?: ProductDocumentMark,
 ): CoreCommand<any, any> {
   const contract = commands[key];
+  const settings = settingsFileExecutors(fleet, deps)["settings.apply"];
   const previewOnly = key === SHEET_COMMANDS.plan;
   return defineCommand(
     { key, input: contract.input },
@@ -154,107 +209,147 @@ function parameterExecutor(
               `Expected ${route} Work for the selected document.`,
               "work.target",
             );
-          const workSpec =
-            deps.workspace?.spec(route) ??
-            (Object.values(tools) as readonly Tool[]).find((t) => t.work?.route === route)?.work;
-          if (!workSpec)
-            return yield* productRefusal(
-              `No Work is registered for route ${route}`,
-              "work.unavailable",
-            );
-          const sheet = deps.workspace?.sheet(route);
-          if (!sheet)
-            return yield* productRefusal(
-              `Route ${route} declares no sheet slot`,
-              "sheet.undeclared",
-            );
-          const places = Object.values(sheet.bindings).map(({ home }) => home.at);
-          if (places.includes("store") || !places.includes("parameter"))
-            return yield* productRefusal(
-              `No sheet executor for Work route ${route}`,
-              "sheet.executor-unknown",
-            );
-          const doc = yield* readProductWork(workSpec.schema, handle);
           const selected = previewOnly
             ? undefined
             : yield* selectPreviewReceipt(ctx, SHEET_COMMANDS.plan, opening, handle);
-          const writes = yield* productTry("sheet.invalid", () => sheetWrites(sheet, doc));
+          const prior = selected?.preview.consumes.find((item) => item.kind === "work")?.probe;
+          const live = yield* (yield* WorkRead).get(handle.key);
+          if (handle.revision !== live.revision && handle.revision !== prior?.handle.revision)
+            return yield* productRefusal(
+              `Work changed to r${live.revision}.`,
+              "action.stale_revision",
+            );
+          const shared = route === PARAMETER_VALUES_ROUTE;
+          const targets = admission.targets;
+          if (!targets?.length)
+            return yield* productRefusal(
+              "Choose staged parameter targets explicitly.",
+              "sheet.empty",
+            );
+          const sheet = deps.workspace?.sheet(route);
+          let all: readonly SheetWrite[];
+          if (shared) {
+            const doc = yield* productDecode(parameterValuesDocSchema, live.doc, "work.invalid");
+            if (targets.some((key) => doc.targets[key]?.suggestion))
+              return yield* productRefusal(
+                "Review Pea’s parameter suggestions before writing.",
+                "work.suggestions-waiting",
+              );
+            all = sharedWrites(doc);
+          } else {
+            const workSpec =
+              deps.workspace?.spec(route) ??
+              (Object.values(tools) as readonly Tool[]).find((t) => t.work?.route === route)?.work;
+            if (!workSpec || !sheet)
+              return yield* productRefusal(
+                `Route ${route} declares no sheet slot`,
+                "sheet.undeclared",
+              );
+            const places = Object.values(sheet.bindings).map(({ home }) => home.at);
+            if (places.includes("store") || !places.includes("parameter"))
+              return yield* productRefusal(
+                `No sheet executor for Work route ${route} and selection`,
+                "sheet.executor-unknown",
+              );
+            const doc = yield* productDecode(workSpec.schema, live.doc, "work.invalid");
+            all = yield* productTry("sheet.invalid", () => sheetWrites(sheet, doc));
+          }
+          if (
+            admission.settings &&
+            (!shared ||
+              admission.settings.work.key.binding !== "file" ||
+              admission.settings.work.key.file.home !== "firm")
+          )
+            return yield* productRefusal(
+              "Only shared parameter Work can include a firm settings file.",
+            );
+          const file =
+            admission.settings &&
+            (yield* settingsFileExecutors(fleet, deps, admission.settings.fields)[
+              "settings.apply"
+            ].bind(commands["settings.apply"].input.parse({ work: admission.settings.work }), ctx));
+          const draft = shared || !!sheet?.draft;
+
+          const reviewed = prior && new Set(prior.paths.map((path) => JSON.stringify(path)));
+          const writes = all.filter(
+            (write) =>
+              targets.includes(write.subject) &&
+              (!reviewed || reviewed.has(JSON.stringify(pathOf(write, draft)))),
+          );
+          if (targets.length !== writes.length || (prior && prior.paths.length !== writes.length))
+            return yield* productRefusal(
+              "Choose each staged target once and plan again.",
+              "preview.stale",
+            );
           if (!writes.length)
             return yield* productRefusal(
               "Nothing to write: stage a parameter cell first",
               "sheet.empty",
             );
-          const reader = yield* projectReader(fleet, opening.act);
-          const rawRead = yield* reader.read(PLAN_LEAF, { edits: writes.map(planEdit) });
-          const read = yield* productDecode(
-            nativeResponseSchema(PLAN_LEAF),
-            rawRead,
-            "sheet.plan-invalid",
+          const reviewedWork = {
+            key: handle.key,
+            revision: prior?.handle.revision ?? handle.revision,
+          };
+          const subset = yield* consumedWorkSubset(
+            reviewedWork,
+            live.doc,
+            writes.map((write) => pathOf(write, draft)),
+            live.revision,
           );
-          const refusals = read.results.filter((r) => !r.ok);
-          if (refusals.length)
-            return yield* productRefusal(
-              refusals
-                .map((r) => {
-                  const write = writes[r.index];
-                  return write
-                    ? `${write.parameter} on ${write.uniqueId}: ${r.error}`
-                    : `edit #${r.index}: ${r.error}`;
-                })
-                .join("; "),
-              "sheet.plan-refused",
-            );
-          if (read.results.length !== writes.length)
-            return yield* productRefusal(
-              `Parameter plan returned ${read.results.length} result(s) for ${writes.length} edit(s).`,
-              "sheet.plan-invalid",
-              502,
-            );
+          const expectedDocumentKey = opening.act.key;
+          yield* fleetCurrentDocumentEffect(fleet, opening.target, "project");
+          const evidence = yield* planParameterValues(opening.target, key, writes.map(planEdit));
+          const { before } = evidence;
           const edits: RevitApplyParameterValues.Req.Request["edits"] = [];
-          const before: NonNullable<(typeof read.results)[number]["current"]>[] = [];
-          for (let i = 0; i < read.results.length; i++) {
-            const current = read.results[i]?.current;
-            const write = writes[i];
-            if (!current || !write)
+          for (const [i, current] of before.entries()) {
+            const write = writes[i]!;
+            if (
+              shared &&
+              (current.uniqueId !== write.uniqueId ||
+                current.parameterId !== write.parameterId ||
+                current.scope !== write.scope)
+            )
               return yield* productRefusal(
-                `Parameter plan omitted current value for edit #${i}.`,
-                "sheet.plan-invalid",
-                502,
+                "The reviewed parameter owner changed.",
+                "preview.stale",
               );
             edits.push({
-              ...planEdit(write),
+              ...change(write),
+              uniqueId: current.uniqueId,
               elementId: current.elementId,
               parameterId: current.parameterId,
               expected: current,
             });
-            before.push(current);
           }
-          const request: RevitApplyParameterValues.Req.Request = { edits };
-          const evidence = { before };
+          const request: RevitApplyParameterValues.Req.Request = {
+            edits,
+            expectedDocumentKey,
+            ...(file && { atomic: true }),
+          };
+          const consumed = [subset.consumed, ...(file?.consumes ?? [])].filter(
+            (item): item is Exclude<Consumed, { kind: "document-mark" }> =>
+              item.kind !== "document-mark",
+          );
           const retirementCells =
-            !previewOnly && sheet.draft
-              ? writes.flatMap(
-                  (write) =>
-                    editCell(handle, doc, [...write.binding.split("."), write.subject]) ?? [],
-                )
+            !previewOnly && draft
+              ? subset.cells.map((cell, parameter) => ({ ...cell, proof: { parameter } }))
               : [];
-          const editable =
-            "editable" in workSpec ? (workSpec.editable as readonly (readonly string[])[]) : [];
-          const consumes: Consumed[] = [consumedWork(handle, doc, [], editable)];
           yield* verifyDocumentMark(opening, mark);
-          const input = { doc, ...admission };
+          const input = {
+            work: reviewedWork,
+            readWorks: admission.readWorks,
+            cells: subset.cells,
+            ...(file && { settings: file.prepared.request }),
+          };
           const seal = computeWriteSeal({
             caller: ctx.by.caller,
             request,
             input,
-            work: handle,
+            work: reviewedWork,
             incarnation: { target: opening.target, host: ctx.incarnation },
             documentMark: opening.mark,
             evidence,
-            consumed: consumes.filter(
-              (item): item is Exclude<Consumed, { kind: "document-mark" }> =>
-                item.kind !== "document-mark",
-            ),
+            consumed,
           });
           const changed = selected ? sealDiff(selected.seal, seal) : [];
           if (changed.length)
@@ -265,8 +360,8 @@ function parameterExecutor(
           return {
             prepared: {
               opening,
-              writes: [...writes],
-              before,
+              file,
+              writes,
               derivedRequest: request,
               evidence,
               input,
@@ -274,27 +369,63 @@ function parameterExecutor(
               previewOnly,
               retirementCells,
             },
-            retirementCells,
+            retirementCells: previewOnly
+              ? []
+              : [...retirementCells, ...(file?.retirementCells ?? [])],
             target: opening.target,
             previewRef: selected?.preview.id,
             claims: [],
-            consumes: [...consumes, ...sealedMarkProbe(seal.documentMark)],
-            footprint: previewOnly ? [] : [{ kind: "document" as const, key: opening.act.key }],
+            consumes: [...consumed, ...sealedMarkProbe(seal.documentMark)],
+            footprint: previewOnly
+              ? []
+              : [{ kind: "document" as const, key: opening.act.key }, ...(file?.footprint ?? [])],
           };
         }),
       run: (p, step) =>
         Effect.gen(function* () {
           if (p.previewOnly)
-            return { result: workWriteEnvelope(p, { writes: p.writes, before: p.before }) };
+            return { result: workWriteEnvelope(p, { writes: p.writes, ...p.evidence }) };
           const dispatched = yield* step.native({
             key: APPLY_LEAF,
+            cells: p.retirementCells,
             sessionId: p.opening.sessionId,
             target: p.opening.act,
             body: p.derivedRequest,
           });
-          const body = yield* stepResult(dispatched);
-          yield* step.retire(p.retirementCells, { kind: "op-attempt", stepId: dispatched.stepId });
-          return { result: workWriteEnvelope(p, body) };
+          const body = yield* productDecode(
+            nativeResponseSchema(APPLY_LEAF),
+            yield* stepResult(dispatched),
+            "native.result",
+          );
+          if (body.dryRun || (body.documentKey != null && body.documentKey !== p.opening.act.key))
+            return yield* productRefusal(
+              "Revit did not confirm the write document.",
+              "document.stale",
+            );
+          if (!p.file) return { result: workWriteEnvelope(p, body) };
+          const partial = (error: string) =>
+            new Refused({
+              problem: "sheet.incomplete",
+              status: 409,
+              message: error,
+              result: workWriteEnvelope(p, { parameters: body, settings: { ok: false, error } }),
+            });
+          if (
+            parameterVerdicts(p.derivedRequest, body).filter((s) => s === "committed").length !==
+            p.retirementCells.length
+          )
+            return yield* partial(
+              "Revit did not confirm every reviewed parameter. Settings were not written.",
+            );
+          const saved = yield* settings
+            .run(p.file.prepared, step)
+            .pipe(Effect.mapError((failure) => partial(failure.message)));
+          return {
+            result: workWriteEnvelope(p, {
+              parameters: body,
+              settings: { ok: true, file: saved.result },
+            }),
+          };
         }),
     },
   );
@@ -305,7 +436,41 @@ export function sheetExecutors(
   deps: SheetDependencies,
   mark?: ProductDocumentMark,
 ): Record<string, CoreCommand<any, any>> {
-  return Object.fromEntries(
-    Object.values(SHEET_COMMANDS).map((key) => [key, parameterExecutor(fleet, deps, key, mark)]),
-  );
+  const cellsOf = writtenCells({ write: SHEET_COMMANDS.apply, putBack: "sheet.put-back" });
+  const restore = (key: "sheet.plan-put-back" | "sheet.put-back") =>
+    putBackWrite({
+      contract: { key, ...commands[key] },
+      work: {
+        route: PARAMETER_VALUES_ROUTE,
+        schema: parameterValuesDocSchema,
+        editable: [["putBack"]],
+      },
+      mark,
+      cellsOf,
+      ...(key === "sheet.put-back" && {
+        restore: {
+          send: putBackParameterValues("Pe Restore Parameter Values"),
+          settled: () => Effect.void,
+        },
+      }),
+    });
+  return {
+    ...Object.fromEntries(
+      Object.values(SHEET_COMMANDS).map((key) => [key, parameterExecutor(fleet, deps, key, mark)]),
+    ),
+    "sheet.written": defineCommand(
+      { key: "sheet.written", input: commands["sheet.written"].input },
+      {
+        bind: (_, ctx) =>
+          Effect.gen(function* () {
+            const { target, act } = yield* openProductDocument(ctx.target);
+            const prepared = latestWritten(yield* ctx.readReceipts({ document: act.key }), cellsOf);
+            return { prepared, target, footprint: [], claims: [], consumes: [] };
+          }),
+        run: (values) => Effect.succeed({ result: { values } }),
+      },
+    ),
+    "sheet.plan-put-back": restore("sheet.plan-put-back"),
+    "sheet.put-back": restore("sheet.put-back"),
+  };
 }

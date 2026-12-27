@@ -268,9 +268,12 @@ class Drive:
         return read_json(record) if record.is_file() else {}
 
     def record(self, args: list[str], ready: bool) -> None:
-        (self.root / "ev").mkdir(parents=True, exist_ok=True)
-        (self.root / "ev/open.json").write_text(json.dumps(
+        record = self.root / "ev/open.json"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        pending = record.with_suffix(".tmp")
+        pending.write_text(json.dumps(
             {"drive": self.name, "session": self.session, "owner": self.owner, "args": args, "ready": ready, "driver": os.getpid()}), encoding="utf-8")
+        pending.replace(record)
 
     def __enter__(self):
         if self.session and not (lock := hold(self.session, self.given)):

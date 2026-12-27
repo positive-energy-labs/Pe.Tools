@@ -348,6 +348,127 @@ export function toTsv(bounds: GridBounds, read: (cell: GridCellCoord) => string)
   ).join("\n");
 }
 
+export type GridEditIntent = "value" | "clear" | "drop-draft";
+
+export interface GridPasteCell {
+  readonly coord: GridCellCoord;
+  readonly value: string;
+}
+
+export interface GridPastePlan {
+  readonly cells: readonly GridPasteCell[];
+  readonly locked: readonly GridCellCoord[];
+}
+
+export interface PlanPasteArgs {
+  readonly bounds: GridBounds;
+  readonly matrix: readonly (readonly string[])[];
+  readonly size: GridSize;
+  readonly isLocked?: (coord: GridCellCoord) => boolean;
+}
+
+export interface GridCellAddress {
+  readonly rowId: string;
+  readonly columnKey: string;
+}
+
+export interface GridRevealTarget {
+  readonly rowId: string;
+  readonly columnKey?: string;
+  readonly focus?: boolean;
+}
+
+export interface GridRevealPlan {
+  readonly row: number;
+  readonly col?: number;
+  readonly focus: boolean;
+  readonly focusCoord: GridCellCoord | null;
+}
+
+export function clearIntentOf(
+  staged: boolean,
+  explicitClear: boolean,
+): Exclude<GridEditIntent, "value"> {
+  return explicitClear || !staged ? "clear" : "drop-draft";
+}
+
+export function canTriggerGridUndo(args: {
+  readonly hasHandler: boolean;
+  readonly editing: boolean;
+  readonly shiftKey: boolean;
+  readonly inTextControl: boolean;
+}): boolean {
+  return args.hasHandler && !args.editing && !args.shiftKey && !args.inTextControl;
+}
+
+export function resolveGridSelection(
+  target: GridCellAddress | null | undefined,
+  rowIndexById: ReadonlyMap<string, number>,
+  colIndexByKey: ReadonlyMap<string, number>,
+): GridCellCoord | null {
+  if (!target) return null;
+  const row = rowIndexById.get(target.rowId);
+  const col = colIndexByKey.get(target.columnKey);
+  if (row === undefined || col === undefined) return null;
+  return { row, col };
+}
+
+export function planGridReveal(
+  target: GridRevealTarget | null | undefined,
+  rowIndexById: ReadonlyMap<string, number>,
+  colIndexByKey: ReadonlyMap<string, number>,
+  activeCol: number | null = null,
+): GridRevealPlan | null {
+  if (!target) return null;
+  const row = rowIndexById.get(target.rowId);
+  if (row === undefined) return null;
+  const col = target.columnKey !== undefined ? colIndexByKey.get(target.columnKey) : undefined;
+  if (target.columnKey !== undefined && col === undefined) return null;
+  const focus = target.focus === true;
+  return {
+    row,
+    ...(col !== undefined ? { col } : {}),
+    focus,
+    focusCoord: focus ? { row, col: col ?? activeCol ?? 0 } : null,
+  };
+}
+
+export function planPaste({ bounds, matrix, size, isLocked }: PlanPasteArgs): GridPastePlan {
+  if (matrix.length === 0 || size.rows <= 0 || size.cols <= 0) {
+    return { cells: [], locked: [] };
+  }
+  const cells: GridPasteCell[] = [];
+  const locked: GridCellCoord[] = [];
+  const push = (coord: GridCellCoord, value: string) => {
+    cells.push({ coord, value });
+    if (isLocked?.(coord)) locked.push(coord);
+  };
+  const single = matrix.length === 1 && matrix[0]!.length === 1;
+  if (single) {
+    const value = matrix[0]![0]!;
+    const top = Math.max(0, bounds.top);
+    const bottom = Math.min(size.rows - 1, bounds.bottom);
+    const left = Math.max(0, bounds.left);
+    const right = Math.min(size.cols - 1, bounds.right);
+    for (let row = top; row <= bottom; row++) {
+      for (let col = left; col <= right; col++) {
+        push({ row, col }, value);
+      }
+    }
+    return { cells, locked };
+  }
+  for (let dr = 0; dr < matrix.length; dr++) {
+    const line = matrix[dr]!;
+    for (let dc = 0; dc < line.length; dc++) {
+      const row = bounds.top + dr;
+      const col = bounds.left + dc;
+      if (row < 0 || row >= size.rows || col < 0 || col >= size.cols) continue;
+      push({ row, col }, line[dc]!);
+    }
+  }
+  return { cells, locked };
+}
+
 export function fromTsv(text: string): string[][] {
   if (text.length === 0) return [];
   const rows: string[][] = [];
