@@ -54,12 +54,16 @@
                  Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);PeRevitClr=$(PeRevitClr)">
             <Output TaskParameter="TargetOutputs" ItemName="_PeGenerationSharedDeps" />
         </MSBuild>
-        <Copy SourceFiles="@(_PeGenerationSharedDeps)"
-              DestinationFiles="@(_PeGenerationSharedDeps->'$(TargetDir)%(Filename)%(Extension)')"
+        <ItemGroup>
+            <_PeOwnCopyLocalNames Include="@(ReferenceCopyLocalPaths->'%(Filename)%(Extension)')" />
+            <_PeGenerationSharedFiltered Include="@(_PeGenerationSharedDeps)"
+                Condition="!$([System.String]::Copy(';@(_PeOwnCopyLocalNames);').Contains(';%(Filename)%(Extension);'))" />
+            <_PeGenerationSharedDest Include="@(_PeGenerationSharedFiltered->'$(TargetDir)%(Filename)%(Extension)')" />
+        </ItemGroup>
+        <Copy SourceFiles="@(_PeGenerationSharedFiltered)"
+              DestinationFiles="@(_PeGenerationSharedDest)"
               SkipUnchangedFiles="true"
-              Condition="'@(_PeGenerationSharedDeps)' != '' And !Exists('$(TargetDir)%(Filename)%(Extension)')">
-            <Output TaskParameter="CopiedFiles" ItemName="FileWrites" />
-        </Copy>
+              Condition="'@(_PeGenerationSharedFiltered)' != ''" />
         <ItemGroup>
             <_PeGenerationFiles Include="$(_PeGenerationTargetDir)**\*" Exclude="$(_PeGenerationTargetDir)ref\**\*" />
             <_PeGenerationDestFiles Include="@(_PeGenerationFiles->'$(TargetDir)generation\%(RecursiveDir)%(Filename)%(Extension)')" />
@@ -69,9 +73,10 @@
         <Delete Files="@(_PeGenerationStale)" Condition="'@(_PeGenerationStale)' != ''" />
         <Copy SourceFiles="@(_PeGenerationFiles)"
               DestinationFiles="@(_PeGenerationDestFiles)"
-              SkipUnchangedFiles="true">
-            <Output TaskParameter="CopiedFiles" ItemName="FileWrites" />
-        </Copy>
+              SkipUnchangedFiles="true" />
+        <ItemGroup>
+            <FileWrites Include="@(_PeGenerationSharedDest);@(_PeGenerationDestFiles)" />
+        </ItemGroup>
     </Target>
 
     <ItemGroup>

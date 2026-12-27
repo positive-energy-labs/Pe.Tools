@@ -49,7 +49,7 @@
     </Target>
 
     <Target Name="GetGenerationSharedDependencies"
-            DependsOnTargets="Build"
+            DependsOnTargets="ResolveReferences;TrimDefaultAlcAssetsFromGeneration"
             Returns="@(_PeGenerationSharedDependencies)" />
 
     <Target Name="GetCatalogMetadataInputs" DependsOnTargets="Build" Returns="@(_CatalogMetadataInput)">
