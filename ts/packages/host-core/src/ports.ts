@@ -184,12 +184,18 @@ export interface AgentRunRef {
 }
 export type Verified =
   | { readonly kind: "absent" }
-  | { readonly kind: "rejected" }
+  | { readonly kind: "rejected"; readonly reason?: "local-only" }
   | {
       readonly kind: "person";
       readonly role: PersonRole;
       readonly login?: string;
       readonly device?: string;
+    }
+  | {
+      readonly kind: "mcp-client";
+      readonly label: string;
+      readonly readOnly: boolean;
+      readonly device: string;
     }
   | {
       readonly kind: "agent";

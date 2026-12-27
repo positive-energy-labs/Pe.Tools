@@ -48,6 +48,7 @@ export * from "./schedule-grid-data.ts";
 export * from "./sdk-session.ts";
 export * from "./semantic-actions.ts";
 export * from "./settings.ts";
+export * from "./documents.ts";
 export * from "./target.ts";
 export * from "./thread-work.ts";
 export * from "./turn-element-names.ts";

@@ -137,6 +137,7 @@ function localMounts() {
     { method: "POST", path: "/api/revit/observations", kind: "Act" },
     { method: "GET", path: "/ops", kind: "Reading" },
     { method: "GET", path: "/find", kind: "Reading" },
+    { method: "GET", path: "/.well-known/oauth-protected-resource/pe/mcp", kind: "Reading" },
     { method: "*", path: "/pe/mcp", kind: "Command" },
     { method: "GET", path: "/pe/bridge", kind: "Reading" },
     { method: "*", path: "/demo/instances/*", kind: "Act" },
@@ -280,6 +281,7 @@ export function bindCommandRuntime(
     "page.publish": pagePublicationExecutor(productPagesRoots, origin, pageLibrary, {
       config: deps.config,
       homesServices: deps.homesServices,
+      captures: deps.pictures,
     }),
   };
   for (const group of [

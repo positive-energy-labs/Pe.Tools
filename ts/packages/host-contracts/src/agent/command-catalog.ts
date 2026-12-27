@@ -6,11 +6,21 @@ import { actionAdmissionSchema, actionControls } from "./semantic-actions.ts";
 import { z } from "zod";
 import type { RevitMatrixLoadedFamilies } from "../../generated/host-ops.generated.ts";
 import { apertureSaveSchema, apertureStatusSchema } from "../aperture.ts";
+import {
+  shareCodeRequestSchema,
+  shareCodeSchema,
+  shareRevokeRequestSchema,
+  shareRevokeSchema,
+  shareStatusSchema,
+  shareToggleSchema,
+} from "../share.ts";
 import { homesPatchSchema, homesStatusSchema } from "../homes-config.ts";
 import { hostDescriptorSchema } from "../host-descriptor.ts";
 import { nativeResponseDefinitionSchema } from "../native-schemas.ts";
 import {
   definePeRouteApi,
+  pageCaptureRequestSchema,
+  pageCaptureResultSchema,
   pagePublicationResultSchema,
   pagePublicationSchema,
   pageSeenSchema,
@@ -61,6 +71,7 @@ import { workWriteSchema } from "./route-state.ts";
 import { routeViewOpenSchema, routeViewSetSchema } from "./route-view.ts";
 import { shellActResultSchema, shellActSchema } from "./shell-state.ts";
 import { spacePinInputSchema, spacePinReadSchema, spacePinSchema } from "./space-pin.ts";
+import { composerDocumentsResponseSchema } from "./documents.ts";
 import { threadWorkSnapshotSchema } from "./thread-work.ts";
 import {
   turnElementNamesObservationSchema,
@@ -214,6 +225,22 @@ export const httpRoutes = {
     apertureStatusSchema,
     metadataWrite,
   ),
+  "share.get": pe("GET", "/pe/share", none, shareStatusSchema, metadataRead),
+  "share.put": pe("PUT", "/pe/share", shareToggleSchema, shareStatusSchema, metadataWrite),
+  "share.create-code": pe(
+    "POST",
+    "/pe/share/code",
+    shareCodeRequestSchema,
+    shareCodeSchema,
+    metadataWrite,
+  ),
+  "share.revoke": pe(
+    "POST",
+    "/pe/share/revoke",
+    shareRevokeRequestSchema,
+    shareRevokeSchema,
+    metadataWrite,
+  ),
   "families.readings": gateway(
     "GET",
     "/families/readings",
@@ -290,6 +317,14 @@ export const httpRoutes = {
     axes("None", "SessionWrite", "Mutation"),
   ),
   "thread-work.get": pe("GET", "/pe/thread-work", none, threadWorkSnapshotSchema, sessionRead),
+  "documents.list": pe("GET", "/pe/documents", none, composerDocumentsResponseSchema, sessionRead),
+  "pages.capture": pe(
+    "POST",
+    "/pe/pages/capture",
+    pageCaptureRequestSchema,
+    pageCaptureResultSchema,
+    axes("None", "SessionWrite", "Expensive"),
+  ),
   "turn.element-names": pe(
     "POST",
     "/pe/turn-element-names",

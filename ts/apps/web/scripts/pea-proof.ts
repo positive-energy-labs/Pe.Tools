@@ -26,18 +26,26 @@ try {
     assert.deepEqual(await pane.locator("[data-chat-header]").evaluate(palette), desk);
   }
   await pane.getByRole("button", { name: "Toggle main sidebar" }).click();
-  await pane.getByRole("navigation", { name: "Conversation history" }).waitFor();
-  await page.keyboard.press("Escape");
+  await pane.locator('[data-slot="sidebar-wrapper"][data-sidebar-state="expanded"]').waitFor();
+  await pane.getByRole("button", { name: "Toggle main sidebar" }).click();
   await search.click();
   await pane.getByText("Pea settings", { exact: true }).waitFor();
   await page.keyboard.type("worktree");
   await pane.getByText("No matches", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
-  await pane.getByRole("link", { name: "Pea settings" }).click();
+  await pane.getByRole("button", { name: "Toggle main sidebar" }).click();
+  await pane.getByRole("button", { name: "Settings", exact: true }).click();
   const tabs = pane.getByRole("navigation", { name: "Settings", exact: true });
   await tabs.waitFor();
-  assert.deepEqual(await tabs.getByRole("link").allTextContents(), ["Chat", "Voice", "Providers"]);
-  for (const tab of ["Voice", "Providers"]) {
+  await pane.getByRole("combobox", { name: "Search settings" }).waitFor();
+  assert.deepEqual(await tabs.getByRole("link").allTextContents(), [
+    "Chat",
+    "Voice",
+    "Providers",
+    "Tools",
+    "Scheduled tasks",
+  ]);
+  for (const tab of ["Voice", "Providers", "Tools", "Scheduled tasks"]) {
     const link = tabs.getByRole("link", { name: tab });
     await link.click();
     await tabs.locator('a[aria-current="page"]').filter({ hasText: tab }).waitFor();

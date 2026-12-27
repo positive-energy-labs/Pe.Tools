@@ -10,6 +10,7 @@ import { OpenControlScope } from "./context";
 import { HomesSettings, HostGroup } from "./host";
 import { ProjectFolders } from "./project-folders";
 import { ApertureCard } from "../frame/aperture-card";
+import { ShareCard } from "../frame/share-card";
 import { AppearanceSettings } from "../navigation/options";
 import { SettingsActions } from "../navigation/options-actions";
 import { OsNoticeSettings } from "./os-notices";
@@ -105,6 +106,7 @@ export function SettingsBody({
               <HomesSettings refusal={refusal} />
               <ProjectFolders refusal={refusal} />
               <ApertureCard refusal={refusal} />
+              <ShareCard refusal={refusal} />
               <StartupSettings machine={machine} />
             </div>
           ),

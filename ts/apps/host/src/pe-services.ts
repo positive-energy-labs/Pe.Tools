@@ -62,6 +62,9 @@ import { unwatchFile, watchFile } from "node:fs";
 import { join } from "node:path";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { createContributionContent } from "./content-catalog.ts";
+import { createDocumentsCatalog } from "./documents-catalog.ts";
+import { captureLivePage } from "./page-capture.ts";
+import { runPeRevitCliWithConfig } from "./local/sdk-cli-step.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { publishFeedSources } from "./feed.ts";
 import { openedProjectFolders } from "./file-homes.ts";
@@ -154,6 +157,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   readRuntime: DesktopReadRuntime,
   callOwners: CallRouteOwners,
   readInstances: (request: SdkReading) => Effect.Effect<unknown, unknown>,
+  localOrigin?: () => string,
 ) {
   const config = yield* DesktopHostConfig;
   const fleet = yield* RevitFleet;
@@ -481,34 +485,67 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     openDocuments,
     createHomeWriteTimelineSource(homesServices),
   );
+  const hostConfig = yield* DesktopHostConfig;
+  const documentsCatalog = createDocumentsCatalog({
+    machine: machine.current,
+    readRecents: () => runRouteEffect(readRecents),
+    readCloudSearch: (selector) =>
+      runRouteEffect(
+        runPeRevitCliWithConfig(hostConfig, [
+          "doc",
+          "list",
+          "--cloud",
+          "--search",
+          ...(selector.sessionId ? ["--id", selector.sessionId] : []),
+          ...(selector.pid ? ["--pid", String(selector.pid)] : []),
+          "--json",
+        ]).pipe(Effect.map((stdout) => JSON.parse(stdout) as unknown)),
+      ),
+  });
   const routes = createPeRoutes({
     shell,
     timeline,
     parameters: hostWork.parameters,
     runRouteEffect,
     workspace: hostWork.workspace,
+    listDocuments: () => documentsCatalog.list(),
+    capturePage: (input) =>
+      captureLivePage({
+        ...input,
+        fetchOrigin: localOrigin?.(),
+        runtimeService: hostConfig.serviceName,
+        captures: pictures,
+      }),
     openCitation: (...cited) => runPort(openCitation(decisionServices)(...cited)),
     runSpace: (work) => runPort(Effect.provideContext(work, space)),
     seq: () => facts.last,
     readGraph: (raw, headers, identity) =>
       runRouteEffect(
-        serveReadDoorValue(readDoor, history, raw, headers).pipe(
-          Effect.provideService(RequestIdentity, identity),
-        ),
+        serveReadDoorValue(readDoor, history, raw, headers, ({ target, run, requestId }) =>
+          telemetry
+            .recordEffect(
+              { kind: "document-read", target, run },
+              { requestId, ...telemetry.callerReceiptJoin(identity.caller) },
+            )
+            .pipe(Effect.asVoid, Effect.ignore),
+        ).pipe(Effect.provideService(RequestIdentity, identity)),
       ),
     turnElementNames: (request, identity) =>
       runRouteEffect(
-        readJournalTurnElementNames(request, (operation, req, target) =>
-          revitRead
-            .native(operation, {
-              via: null,
-              request: req,
-              target: { kind: "document", key: target.key, fence: target.fence },
-            })
-            .pipe(
-              Effect.map((value) => ({ value, target: { ranOn: target } })),
-              Effect.provide(FeedDepsNoopLayer),
-            ),
+        readJournalTurnElementNames(
+          request,
+          (operation, req, target) =>
+            revitRead
+              .native(operation, {
+                via: null,
+                request: req,
+                target: { kind: "document", key: target.key, fence: target.fence },
+              })
+              .pipe(
+                Effect.map((answer) => ({ value: answer.body, target: { ranOn: target } })),
+                Effect.provide(FeedDepsNoopLayer),
+              ),
+          () => fleet.roster.pipe(Effect.map((roster) => roster.documents.map((doc) => doc.act))),
         ).pipe(
           Effect.provideService(ActionJournal, journal),
           Effect.provideService(AuthorityDb, authorityDb),
@@ -554,6 +591,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     },
     noticesPresence: (caller, presence) => register.beat(caller, presence),
     homesServices,
+    shareStateDir: hostState().state,
   });
   readRuntime.resource = (request) =>
     readResource(request, {

@@ -189,7 +189,7 @@ export const bundledPeaSkills: readonly BundledPeaSkill[] = [
     name: "make-page",
     content: String.raw`---
 name: make-page
-description: Use when a visual needs Revit, live model data, or a place the person will return to. The pe_do Page call validates and publishes a scratch Page and returns its canonical key and open URL. Build-pod owns Pages that belong to Pods.
+description: Use for diagrams, visual explainers, Revit UI facsimiles, or interactive model tools. The pe_do Page call validates, captures a 2x PNG, and publishes a scratch Page, returning capturePath and openPath to show inline in chat. capture_page snapshots existing Scratch or Pod Pages. Build-pod owns Pages that belong to Pods.
 ---
 
 # Make a Page
@@ -199,9 +199,7 @@ This skill makes scratch Pages: drafts under Pages/<slug>/ that only the Page ca
 Bare paths and leading / resolve from the Pod root; ./ and ../ resolve beside the Page's index.html.
 A Page no browser has rendered is reported as untested, with what was and was not checked.
 
-Use html_render with self-contained HTML for a plain explainer. The rv drawing kit is available in inline pictures.
-
-Use pe_do({kind: "page", slug, title, html}) for a new scratch Page. Send a complete self-contained HTML document with inline style and script. The host validates it and writes Pages/<slug>/index.html under its product home. Its result includes the canonical Page key and absolute openUrl. Close with a short caption that links openUrl and names the takeaway and any open choices. Keep one living Page on a stable slug and resubmit complete HTML through the same call for each update. Keep that HTML in the turn and use the Page call for writes. If the call refuses, fix the stated problem and resubmit the HTML.
+Use pe_do({kind: "page", slug, title, html}) for a new scratch Page (or capture_page({key, documentKey?}) to snapshot an existing Scratch or Pod Page). Send a complete self-contained HTML document with inline style and script. Draw real <svg> diagrams, spatial schematics, flat tables, or Revit 2025 Windows UI facsimiles (load <link rel="stylesheet" href="/pages/revit.css"> and <script src="/pages/revit.js"></script> for rv.render / rv.compare — rv draws Revit dialogs, Properties Palettes, ribbons, and task dialogs, not floor plans). Never wrap prose or data in card grids, tabs, accordions, or collapsible sections that hide information. The host validates, captures a 2x PNG via headless Edge, writes Pages/<slug>/index.html, and returns { key, openUrl, openPath, capturePath, width, height }. Embed the picture inline in chat with ![Title](<capturePath>) and link [Open Title](<openPath>) in a short caption naming the takeaway and any open choices. Keep one living Page on a stable slug and resubmit complete HTML through the same call for each update. Keep that HTML in the turn and use the Page call for writes. If the call refuses, fix the stated problem and resubmit the HTML.
 
 
 1. For adapting a prior Page from an earlier session, find its canonical key and read it first: pe_read page:@... answers its HTML source.

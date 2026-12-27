@@ -11,18 +11,22 @@ import {
   isDirectLoopback,
   type T3McpSession,
   type T3PluginAuthResult,
+  type T3PluginMcpClientAuthResult,
   type T3RunLifecycleEvent,
 } from "./plugin-types.ts";
 
 export interface DesktopPrincipalVerifierOptions {
   readonly port?: number | (() => number);
   readonly authenticateRequest?: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
+  readonly authenticateMcpClient?: (req: IncomingMessage) => Promise<T3PluginMcpClientAuthResult>;
   readonly resolveMcpSession?: (bearer: string) => Promise<T3McpSession | undefined>;
   readonly onRunLifecycle?: (cb: (event: T3RunLifecycleEvent) => void) => void | (() => void);
   readonly rawRequestOf?: (request: Request) => IncomingMessage | undefined;
 }
 
 const BEARER = /^Bearer\s+(\S+)$/i;
+const isMcpPathname = (pathname: string) =>
+  pathname === "/pe/mcp" || pathname.startsWith("/pe/mcp/");
 
 function isPersonRole(value: unknown): value is PersonRole {
   return value === "owner" || value === "client" || value === "guest";
@@ -96,43 +100,76 @@ export function desktopPrincipalVerifierLayer(
         const raw = options.rawRequestOf?.(request);
         const wireHeaders = headersFromRequest(request, raw);
         const bearer = wireHeaders.authorization?.match(BEARER)?.[1];
-        if (bearer && options.resolveMcpSession) {
+        if (bearer && (options.resolveMcpSession || options.authenticateMcpClient)) {
+          if (wireHeaders.origin !== undefined || wireHeaders["sec-fetch-site"] !== undefined) {
+            return { kind: "rejected" };
+          }
+          const pathname = new URL(request.url).pathname;
           const boundPort = typeof options.port === "function" ? options.port() : options.port;
           const peerAddress = raw
             ? raw.socket?.remoteAddress
             : via === "local"
               ? "127.0.0.1"
               : undefined;
-          if (
-            via !== "local" ||
-            boundPort === undefined ||
-            !Number.isInteger(boundPort) ||
-            boundPort <= 0 ||
-            !isDirectLoopback(wireHeaders, peerAddress, boundPort) ||
-            wireHeaders.origin !== undefined ||
-            wireHeaders["sec-fetch-site"] !== undefined
-          ) {
-            return { kind: "rejected" };
+          const directLoopback =
+            via === "local" &&
+            boundPort !== undefined &&
+            Number.isInteger(boundPort) &&
+            boundPort > 0 &&
+            isDirectLoopback(wireHeaders, peerAddress, boundPort);
+
+          if (directLoopback && options.resolveMcpSession) {
+            const session = yield* Effect.tryPromise({
+              try: () => options.resolveMcpSession!(bearer),
+              catch: () => "outage" as const,
+            }).pipe(Effect.result);
+            if (session._tag === "Success" && session.success) {
+              const resolved = session.success;
+              if (!isPersonRole(resolved.initiatingRole)) {
+                return { kind: "rejected" };
+              }
+              return {
+                kind: "agent",
+                thread: resolved.thread,
+                turn: resolved.turn,
+                stopRequested: resolved.stopRequested,
+                ancestors: resolved.ancestors.map((a) => ({ thread: a.thread, turn: a.turn })),
+                initiator: resolved.initiatingRole,
+              };
+            }
           }
-          const session = yield* Effect.tryPromise({
-            try: () => options.resolveMcpSession!(bearer),
-            catch: () => "outage" as const,
-          }).pipe(Effect.result);
-          if (session._tag === "Failure" || !session.success) {
-            return { kind: "rejected" };
+
+          if (isMcpPathname(pathname) && options.authenticateMcpClient) {
+            const incoming = raw ?? toIncomingMessageShim(request);
+            const mcpAuth = yield* Effect.tryPromise({
+              try: () => options.authenticateMcpClient!(incoming),
+              catch: () => ({ kind: "rejected" }) as const,
+            }).pipe(Effect.orElseSucceed(() => ({ kind: "rejected" }) as const));
+            if (mcpAuth.kind === "authenticated") {
+              const device = pairingIdSchema.safeParse(mcpAuth.pairingId).data;
+              if (!device) return { kind: "rejected" };
+              return {
+                kind: "mcp-client",
+                label: mcpAuth.label,
+                readOnly: mcpAuth.access === "read-only",
+                device,
+              };
+            }
           }
-          const resolved = session.success;
-          if (!isPersonRole(resolved.initiatingRole)) {
-            return { kind: "rejected" };
+
+          if (!directLoopback) {
+            if (!isMcpPathname(pathname) || !options.authenticateMcpClient) {
+              return { kind: "rejected", reason: "local-only" };
+            }
+            if (options.resolveMcpSession) {
+              const threadSession = yield* Effect.tryPromise({
+                try: () => options.resolveMcpSession!(bearer),
+                catch: () => undefined,
+              }).pipe(Effect.orElseSucceed(() => undefined));
+              if (threadSession) return { kind: "rejected", reason: "local-only" };
+            }
           }
-          return {
-            kind: "agent",
-            thread: resolved.thread,
-            turn: resolved.turn,
-            stopRequested: resolved.stopRequested,
-            ancestors: resolved.ancestors.map((a) => ({ thread: a.thread, turn: a.turn })),
-            initiator: resolved.initiatingRole,
-          };
+          return { kind: "rejected" };
         }
 
         if (!options.authenticateRequest) {

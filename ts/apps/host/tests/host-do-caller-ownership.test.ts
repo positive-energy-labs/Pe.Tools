@@ -475,28 +475,19 @@ describe("Host action ownership", () => {
     }
   });
 
-  test("Trap 4 (P-107): read-only external MCP client (label != 't3-client') fails closed on pe_do mutation while pe_read still works", async () => {
+  test("unpaired localhost external MCP client gets full read/write access on pe_do and pe_read", async () => {
     const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
     const host = await bootHost({ exchange: defaultScriptExchange(dispatched) });
     try {
-      const mcp = await openMcpSession(host.baseUrl, {}, "custom-readonly-agent");
+      const mcp = await openMcpSession(host.baseUrl, {}, "custom-local-agent");
 
       const doRes = await mcp.callTool("pe_do", {
         key: "op:scripting.execute",
         documentKey: DOC_KEY,
-        input: { scriptContent: 'WriteLine("p107");' },
+        input: { scriptContent: 'WriteLine("local-rw");' },
       });
-      expect(doRes.isError).toBe(true);
-      expect(doRes.text).toMatch(/read-only|auth\.read-only|403/i);
-      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
-
-      const db = new DatabaseSync(host.dbPath, { readOnly: true });
-      try {
-        const count = db.prepare("SELECT COUNT(*) AS n FROM command").get() as { n: number };
-        expect(count.n).toBe(0);
-      } finally {
-        db.close();
-      }
+      expect(doRes.isError, doRes.text).toBe(false);
+      expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(1);
 
       const readRes = await mcp.callTool("pe_read", { key: "op:host.status" });
       expect(readRes.isError, readRes.text).toBe(false);

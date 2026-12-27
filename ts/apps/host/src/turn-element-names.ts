@@ -15,7 +15,7 @@ import { receiptSchema } from "./host-facts.ts";
 
 import type { RevitDetailElements } from "@pe/host-contracts/generated";
 import { peDbSchema } from "@pe/host-internal/sqlite";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, like, sql } from "drizzle-orm";
 import { Clock, Effect } from "effect";
 
 export type TurnElementNamesRequest = z.infer<typeof turnElementNamesRequestSchema>;
@@ -44,6 +44,7 @@ const nativeNamesSchema = z.object({
         elementId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
         elementUniqueId: z.string().min(1).max(TURN_ELEMENT_UNIQUE_ID_MAX_LENGTH),
         name: z.string().max(TURN_ELEMENT_NAME_MAX_LENGTH),
+        effectiveIdentity: z.string().max(TURN_ELEMENT_NAME_MAX_LENGTH).optional(),
       }),
     )
     .max(TURN_ELEMENT_NAMES_LIMIT),
@@ -114,17 +115,18 @@ const readTurnElementNames = Effect.fn("TurnElementNames.resolve")(function* <E,
             .map((entry) => ({ ...entry, target: batch!.target })),
         );
         const hit = hits[0];
+        const label = hit?.effectiveIdentity?.trim() || hit?.name.trim() || "";
         entries.set(
           elementId,
           hits.length > 1
             ? { state: "ambiguous", elementId }
-            : hit && hit.name.trim()
+            : hit && label
               ? {
                   state: "resolved",
                   elementId,
                   target: hit.target,
                   uniqueId: hit.elementUniqueId,
-                  name: hit.name.trim(),
+                  name: label,
                 }
               : { state: "unresolved", elementId, reason: "missing" },
         );
@@ -140,58 +142,76 @@ const readTurnElementNames = Effect.fn("TurnElementNames.resolve")(function* <E,
 export const readJournalTurnElementNames = Effect.fn("TurnElementNames.read")(function* <E, R>(
   input: TurnElementNamesRequest,
   readNative: TurnElementNamesNativeRead<E, R>,
+  liveTargets?: () => Effect.Effect<readonly DocumentActTarget[], E, R>,
 ) {
   const request = turnElementNamesRequestSchema.parse(input);
   const journal = yield* ActionJournal;
   const db = yield* AuthorityDb;
   const { command, hostFact } = peDbSchema;
-  const run = `${request.thread}:${request.turnId}`;
-  const { actionIds, reads } = yield* db.read((tx) => ({
-    actionIds: tx
-      .select({ id: command.id })
-      .from(command)
-      .where(eq(command.runRef, run))
-      .orderBy(command.firstSeq)
-      .all(),
-    reads: tx
-      .select({ json: hostFact.payloadJson })
-      .from(hostFact)
-      .where(
-        and(
-          eq(hostFact.kind, "receipt"),
-          eq(hostFact.runRef, run),
-          eq(sql<string>`json_extract(${hostFact.payloadJson}, '$.body.kind')`, "document-read"),
-        ),
-      )
-      .orderBy(hostFact.seq)
-      .all(),
-  }));
-  const targets = new Map<string, DocumentActTarget>();
-  for (const { json } of reads) {
-    const body = receiptSchema.safeParse(JSON.parse(json)).data?.body;
-    if (
-      body?.kind === "document-read" &&
-      body.run.thread === request.thread &&
-      body.run.turn === request.turnId
-    ) {
-      targets.set(targetKey(body.target), body.target);
+  const collectForScope = (scope: "turn" | "thread") =>
+    Effect.gen(function* () {
+      const run = `${request.thread}:${request.turnId}`;
+      const runPrefix = `${request.thread}:%`;
+      const { actionIds, reads } = yield* db.read((tx) => ({
+        actionIds: tx
+          .select({ id: command.id })
+          .from(command)
+          .where(scope === "turn" ? eq(command.runRef, run) : like(command.runRef, runPrefix))
+          .orderBy(command.firstSeq)
+          .all(),
+        reads: tx
+          .select({ json: hostFact.payloadJson })
+          .from(hostFact)
+          .where(
+            and(
+              eq(hostFact.kind, "receipt"),
+              scope === "turn" ? eq(hostFact.runRef, run) : like(hostFact.runRef, runPrefix),
+              eq(
+                sql<string>`json_extract(${hostFact.payloadJson}, '$.body.kind')`,
+                "document-read",
+              ),
+            ),
+          )
+          .orderBy(hostFact.seq)
+          .all(),
+      }));
+      const found = new Map<string, DocumentActTarget>();
+      for (const { json } of reads) {
+        const body = receiptSchema.safeParse(JSON.parse(json)).data?.body;
+        if (
+          body?.kind === "document-read" &&
+          body.run.thread === request.thread &&
+          (scope === "thread" || body.run.turn === request.turnId)
+        ) {
+          found.set(targetKey(body.target), body.target);
+        }
+        if (found.size > 32) break;
+      }
+      for (const { id } of actionIds) {
+        if (found.size > 32) break;
+        const [action] = yield* journal.read({ id });
+        if (
+          action?.caller?.kind !== "pea" ||
+          action.caller.run?.thread !== request.thread ||
+          (scope === "turn" && action.caller.run.turn !== request.turnId) ||
+          action.target.kind !== "document" ||
+          !("fence" in action.target) ||
+          !action.steps.some((step) => step.kind === "native" && step.state === "succeeded")
+        )
+          continue;
+        const target = { key: action.target.key, fence: action.target.fence };
+        found.set(targetKey(target), target);
+      }
+      return found;
+    });
+  let targets = yield* collectForScope("turn");
+  if (targets.size === 0) targets = yield* collectForScope("thread");
+  if (targets.size === 0 && liveTargets) {
+    const openDocs = yield* liveTargets().pipe(Effect.catch(() => Effect.succeed([])));
+    for (const target of openDocs) {
+      targets.set(targetKey(target), target);
+      if (targets.size > 32) break;
     }
-    if (targets.size > 32) break;
-  }
-  for (const { id } of actionIds) {
-    if (targets.size > 32) break;
-    const [action] = yield* journal.read({ id });
-    if (
-      action?.caller?.kind !== "pea" ||
-      action.caller.run?.thread !== request.thread ||
-      action.caller.run.turn !== request.turnId ||
-      action.target.kind !== "document" ||
-      !("fence" in action.target) ||
-      !action.steps.some((step) => step.kind === "native" && step.state === "succeeded")
-    )
-      continue;
-    const target = { key: action.target.key, fence: action.target.fence };
-    targets.set(targetKey(target), target);
   }
   return yield* readTurnElementNames(
     turnElementNamesSnapshotSchema.parse({

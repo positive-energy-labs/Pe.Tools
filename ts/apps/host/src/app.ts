@@ -9,6 +9,7 @@ import {
   HOST_RUNTIME_SERVICE_HEADER,
   HOST_RUNTIME_SERVICE_QUERY,
   hostProcessIdentity,
+  PE_MCP_PATH,
   PE_SIGN_IN_PATH,
 } from "@pe/host-contracts/contracts";
 import { LastPerson, pageKeyOf, pageSlugOf } from "@pe/host-contracts/agent";
@@ -81,7 +82,7 @@ import { getHostStatus } from "./local-ops.ts";
 import { peRevitLaunchForConfig, runPeRevitCliWithConfig } from "./local/index.ts";
 import { isDirectLoopback } from "./local/plugin-types.ts";
 import { MachineOwner } from "./machine.ts";
-import { mcpRoute } from "./mcp-route.ts";
+import { mcpRoute, PE_MCP_PROTECTED_RESOURCE_PATH, requestPublicOrigin } from "./mcp-route.ts";
 import { nativeReceiptsRoute } from "./native-receipts-route.ts";
 import type { ActivityHistory } from "./activity.ts";
 import { activityReader } from "./reads/shell-activity.ts";
@@ -173,6 +174,7 @@ const transportAdmission = HttpRouter.middleware(
             "/pe/reads/value",
             "/pe/targets/resolve",
             "/pe/turn-element-names",
+            "/pe/pages/capture",
             "/family/readings",
             "/schedules/readings",
           ].includes(path));
@@ -271,19 +273,25 @@ export const coreRequestIdentityMiddleware = (
                 req.modify({ headers: flatHeaders }),
               );
 
+        const isMcpPath = pathname === PE_MCP_PATH || pathname.startsWith(`${PE_MCP_PATH}/`);
+        const isMcpResourceMetadata = documentRead && pathname === PE_MCP_PROTECTED_RESOURCE_PATH;
+        const mcpChallenge = () => {
+          const publicOrigin = requestPublicOrigin(flatHeaders, boundPort, directLoopback);
+          return `Bearer resource_metadata="${publicOrigin}${PE_MCP_PROTECTED_RESOURCE_PATH}"`;
+        };
         const hasBearer = /^Bearer\s+\S+/i.test(flatHeaders.authorization ?? "");
         if (hasBearer) {
-          if (!directLoopback) {
-            return identityRefusal(
-              "identity.local-only",
-              "A T3 thread bearer is honored only on the loopback.",
-              403,
-            );
-          }
           if (browser) {
             return identityRefusal(
               "context.unknown",
               "A browser request cannot present a T3 thread bearer.",
+              403,
+            );
+          }
+          if (!directLoopback && !isMcpPath) {
+            return identityRefusal(
+              "identity.local-only",
+              "A T3 thread bearer is honored only on the loopback.",
               403,
             );
           }
@@ -294,11 +302,21 @@ export const coreRequestIdentityMiddleware = (
 
         if (verified.kind === "rejected") {
           if (hasBearer) {
-            return identityRefusal(
+            if (verified.reason === "local-only") {
+              return identityRefusal(
+                "identity.local-only",
+                "A T3 thread bearer is honored only on the loopback.",
+                403,
+              );
+            }
+            const rejected = identityRefusal(
               "context.unknown",
-              "T3 does not know this bearer, or its thread ended.",
+              "T3 does not know this bearer, or its session ended.",
               401,
             );
+            return isMcpPath
+              ? Response.setHeader(rejected, "www-authenticate", mcpChallenge())
+              : rejected;
           }
           if (directLoopback && navigation) {
             return Response.empty({
@@ -327,11 +345,19 @@ export const coreRequestIdentityMiddleware = (
             ),
           );
 
-        if (!directLoopback && verified.kind === "absent") {
-          return identityRefusal("identity.required", "Authentication required.", 401);
+        if (!directLoopback && verified.kind === "absent" && !isMcpResourceMetadata) {
+          const required = identityRefusal("identity.required", "Authentication required.", 401);
+          return isMcpPath
+            ? Response.setHeader(required, "www-authenticate", mcpChallenge())
+            : required;
         }
 
-        if (!directLoopback && pathname.startsWith("/admin/")) {
+        if (
+          !directLoopback &&
+          (pathname.startsWith("/admin/") ||
+            pathname === "/pe/share" ||
+            pathname.startsWith("/pe/share/"))
+        ) {
           return identityRefusal(
             "identity.local-only",
             "This control is available only on the local loopback authority.",
@@ -856,6 +882,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
           readRuntime,
           callOwners,
           instancesRead,
+          baseUrl,
         ),
         demoRoutes(),
         pagesRoute(undefined, undefined, inProcProxy),
@@ -870,7 +897,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
       const { door: inProc, httpApp } = yield* makeSharedInProcDoor(innerRoutes);
       liveInProc = inProc;
       return Layer.mergeAll(
-        mcpRoute(inProc),
+        mcpRoute(inProc, port),
         HttpRouter.add("*", "/", httpApp),
         HttpRouter.add("*", "/*", httpApp),
       );
