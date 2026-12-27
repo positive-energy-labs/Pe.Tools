@@ -230,13 +230,28 @@ test.each([
   const closing = await browser.page({ targetId: (await others())[0]!.id });
   await ready(closing, "/press");
   await closing.evaluate(() => {
-    document.getElementById("keep")!.addEventListener("pointerdown", () => window.close());
+    document.getElementById("keep")!.addEventListener("pointerdown", () => {
+      window.opener.addEventListener("close-popup", () => window.close(), { once: true });
+    });
     return true;
   });
   const gone = () => expect.poll(others).toHaveLength(0);
-  const pressing = waits ? before("mouseReleased", gone, closing) : closing;
+  const pressing = before(
+    "mouseReleased",
+    async () => {
+      await page.evaluate(() => window.dispatchEvent(new Event("close-popup")));
+      if (waits) await gone();
+    },
+    closing,
+  );
   expect(await gestures(pressing).click("#keep")).toMatchObject({ outcome: "done" });
   await gone();
+});
+
+test("losing the tab before the press is sent fails", async () => {
+  const closing = await pressPage();
+  const early = before("mousePressed", () => closing.close(), closing);
+  await expect(gestures(early).click("#keep")).rejects.toMatchObject({ code: "TargetDetached" });
 });
 
 test("a press whose browser is lost before the release fails", async () => {
