@@ -116,11 +116,10 @@ const actionStepSchema = z.union([
   }),
   stepStates({
     transport: z.literal("sdk").optional(),
-    opReceipt: z.lazy(() => nativeReceiptSchema),
-    touched: z.lazy(() => touchedSchema),
+    opReceipt: z.lazy(() => nativeReceiptSchema).optional(),
+    touched: z.lazy(() => touchedSchema).optional(),
     nativeEvidence: z.lazy(() => observedSchema).optional(),
   }),
-  stepStates({ transport: z.literal("sdk").optional() }),
 ]);
 const timelineSnapshotSchema = z.strictObject({
   id: z.string(),

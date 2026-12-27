@@ -116,6 +116,13 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
         "The installed-lane crossing kit names the MSI/SDK install root it just installed; never a checkout.",
     },
   ],
+  "ts/apps/host/src/local/installed-app.ts": [
+    {
+      line: 'const appData = process.env.APPDATA?.trim() || join(homedir(), "AppData", "Roaming");',
+      reason:
+        "Locates Autodesk Revit's per-user Addins manifest directory (%APPDATA%\\Autodesk\\Revit\\Addins\\<year>), not Pe.Tools storage.",
+    },
+  ],
   "dotnet/Pe.App/PeToolsProduct.cs": [
     {
       line: 'File.WriteAllText(Path.Combine(Path.GetTempPath(), "Pe.Tools-startup-fault.txt"),',

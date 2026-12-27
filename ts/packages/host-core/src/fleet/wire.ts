@@ -268,15 +268,12 @@ function extractStepEvidence(meta: Record<string, unknown> | null): NativeStepEv
   const opReceipt =
     meta.opReceipt !== undefined ? nativeReceiptSchema.safeParse(meta.opReceipt).data : undefined;
   const transport = meta.transport === "sdk" ? ("sdk" as const) : undefined;
-  if (opReceipt !== undefined && touched !== undefined) {
-    return {
-      ...(transport ? { transport } : {}),
-      opReceipt,
-      touched,
-      ...(nativeEvidence !== undefined ? { nativeEvidence } : {}),
-    };
-  }
-  return transport ? { transport } : {};
+  return {
+    ...(transport ? { transport } : {}),
+    ...(opReceipt !== undefined ? { opReceipt } : {}),
+    ...(touched !== undefined ? { touched } : {}),
+    ...(nativeEvidence !== undefined ? { nativeEvidence } : {}),
+  };
 }
 
 const statusForPeError = (code: string | undefined): number =>

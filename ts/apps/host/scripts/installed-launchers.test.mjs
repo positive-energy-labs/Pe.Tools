@@ -69,7 +69,7 @@ test(
   },
   async () => {
     const root = mkdtempSync(join(tmpdir(), "Pe Open Fixture "));
-    const hostDir = join(root, "bin/host");
+    const hostDir = join(root, "apps/host");
     const host = join(hostDir, "Pe.Host.exe");
     const trayDir = join(hostDir, "tray");
     const claimPath = join(root, "state/service/host.json");
@@ -128,15 +128,15 @@ test(
       cpSync(build, trayDir, { recursive: true });
       copyFileSync(join(hostDir, "LauncherFixture"), host);
       copyFileSync(join(trayDir, "LauncherFixture"), join(trayDir, "Pe.Host.Tray.exe"));
-      const node = join(root, "bin/runtime/node.exe");
-      const script = join(root, "bin/t3/dist/bin.mjs");
+      const node = join(root, "apps/runtime/node.exe");
+      const script = join(root, "apps/t3/dist/bin.mjs");
       for (const dir of [dirname(node), dirname(script), dirname(claimPath)])
         mkdirSync(dir, { recursive: true });
       copyFileSync(process.execPath, node);
       writeFileSync(serverLog, "");
       mkdirSync(windowLog);
       writeFileSync(
-        join(root, "product.payloads.json"),
+        join(root, "product.install.json"),
         JSON.stringify({
           payloads: [{ name: "host", service: { preferredPort } }],
         }),
@@ -257,9 +257,9 @@ test(
   },
   async () => {
     const root = mkdtempSync(join(tmpdir(), "Pe Pea Fixture "));
-    const peaDir = join(root, "bin/pea");
+    const peaDir = join(root, "apps/pea");
     const pea = join(peaDir, "pea.exe");
-    const node = join(root, "bin/runtime/node.exe");
+    const node = join(root, "apps/runtime/node.exe");
     const mainScript = join(peaDir, "main.mjs");
     const jobLog = join(root, "job.log");
     let child;
@@ -368,8 +368,8 @@ test(
       copyFileSync(join(output, name), exe);
       return exe;
     }
-    const host = publish("Pe.Host.Launcher", "Pe.Host.exe", "bin/host");
-    const pea = publish("Pea.Launcher", "pea.exe", "bin/pea");
+    const host = publish("Pe.Host.Launcher", "Pe.Host.exe", "apps/host");
+    const pea = publish("Pea.Launcher", "pea.exe", "apps/pea");
     const handoff = spawnSync(
       host,
       [
@@ -383,7 +383,7 @@ test(
     assert.equal(handoff.status, 0, handoff.error?.message);
     assert.equal(handoff.stdout.trim(), "handed off");
     assert.equal(handoff.stderr.trim(), "diagnostic");
-    const tray = join(root, "bin/host/tray/Pe.Host.Tray.exe");
+    const tray = join(root, "apps/host/tray/Pe.Host.Tray.exe");
     const source = artifact(
       "TrayProbe.cs",
       String.raw`class TrayProbe { static void Main(string[] args) { System.Console.Write(string.Join("\n", args)); } }`,
@@ -404,10 +404,10 @@ test(
       ownerMutex,
     ]);
 
-    mkdirSync(join(root, "bin/runtime"));
-    copyFileSync(process.execPath, join(root, "bin/runtime/node.exe"));
+    mkdirSync(join(root, "apps/runtime"));
+    copyFileSync(process.execPath, join(root, "apps/runtime/node.exe"));
     artifact(
-      "bin/pea/main.mjs",
+      "apps/pea/main.mjs",
       "console.log(JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }));",
     );
     const args = ["", "a b", 'a"b', "C:\\with spaces\\", "ü"];
@@ -420,11 +420,11 @@ test(
     t.after(() => foreign.close());
     const preferredPort = foreign.address().port;
     artifact(
-      "product.payloads.json",
+      "product.install.json",
       JSON.stringify({ payloads: [{ name: "host", service: { preferredPort } }] }),
     );
     artifact(
-      "bin/t3/dist/bin.mjs",
+      "apps/t3/dist/bin.mjs",
       `
     import { createServer } from "node:http";
     import { once } from "node:events";
@@ -515,8 +515,8 @@ test(
         tailscaleServeEnabled: false,
         tailscaleServePort: 443,
       });
-      assert.equal(server.web, join(root, "bin/host/web/client"));
-      assert.equal(server.plugin, join(root, "bin/host/pe-plugin.mjs"));
+      assert.equal(server.web, join(root, "apps/host/web/client"));
+      assert.equal(server.plugin, join(root, "apps/host/pe-plugin.mjs"));
       assert.equal(
         server.secretOk && server.legacyTokenEmpty && !server.leaked && !server.secretEnv,
         true,
@@ -537,7 +537,7 @@ test(
     }
 
     artifact(
-      "bin/t3/dist/bin.mjs",
+      "apps/t3/dist/bin.mjs",
       `
       import { spawn } from "node:child_process";
       let input = "";
