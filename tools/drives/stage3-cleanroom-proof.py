@@ -356,6 +356,48 @@ main().catch((err) => {
         probe_path.unlink(missing_ok=True)
 
 
+def dump_alc_gcroots(pid: int, tmp_root: Path) -> None:
+    if not pid:
+        return
+    dump_path = tmp_root / f"revit-{pid}-alc-pin.dmp"
+    print(f"=== COLLECTING GCROOT DIAGNOSTIC DUMP FOR PID {pid} ===", flush=True)
+    col = run(
+        ["dotnet-dump", "collect", "-p", str(pid), "--type", "Heap", "-o", str(dump_path)],
+        check=False,
+        timeout=180,
+    )
+    print(f"dotnet-dump collect exit={col.returncode}\n{col.stdout[-1500:]}\n{col.stderr[-1000:]}", flush=True)
+    if col.returncode != 0 or not dump_path.is_file():
+        return
+    try:
+        heap = run(
+            [
+                "dotnet-dump", "analyze", str(dump_path),
+                "-c", "dumpheap -type ShadowAssemblyLoadContext -short",
+                "-c", "dumpheap -type PeAppGeneration -short",
+                "-c", "exit",
+            ],
+            check=False,
+            timeout=180,
+        )
+        print(f"=== DUMPHEAP ===\n{heap.stdout[-3000:]}", flush=True)
+        addrs = []
+        for line in heap.stdout.splitlines():
+            tok = line.strip()
+            if len(tok) >= 8 and all(c in "0123456789abcdefABCDEF" for c in tok):
+                if tok not in addrs:
+                    addrs.append(tok)
+        if addrs:
+            cmd = ["dotnet-dump", "analyze", str(dump_path)]
+            for addr in addrs[:6]:
+                cmd.extend(["-c", f"do {addr}", "-c", f"gcroot -all {addr}"])
+            cmd.extend(["-c", "exit"])
+            roots = run(cmd, check=False, timeout=240)
+            print(f"=== GCROOTS ===\n{roots.stdout[-12000:]}", flush=True)
+    finally:
+        dump_path.unlink(missing_ok=True)
+
+
 def dump_boot_diagnostics(state_root: Path) -> None:
     print("=== BOOT DIAGNOSTICS DUMP ===", flush=True)
     for diag in sorted(state_root.rglob("*.json")):
@@ -497,6 +539,8 @@ def main() -> int:
         )
         rr1 = hr1.get("reloadResult") or {}
         print(f"[proof 2] g1->g2 hr result: {json.dumps(hr1)}", flush=True)
+        if not rr1.get("oldAlcCollected"):
+            dump_alc_gcroots(r26_pid, tmp_root)
         assert hr1.get("applied") is True, f"g1->g2 reload failed: {hr1}"
         assert hr1.get("restarted") is False, f"g1->g2 unexpectedly restarted: {hr1}"
         assert rr1.get("retirementVerified") is True, f"g1 retirement not verified: {rr1}"
