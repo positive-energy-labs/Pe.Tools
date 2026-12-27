@@ -563,7 +563,8 @@ async function clickReady(
     .poll(() =>
       page.evaluate((sel) => {
         const el = document.querySelector(sel);
-        if (!el) return "missing";
+        if (!el?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
+          return "missing";
         if (el.getAttribute("aria-disabled") === "true") return "disabled";
         if (el.getAttribute("aria-busy") === "true") return "busy";
         return "ready";
