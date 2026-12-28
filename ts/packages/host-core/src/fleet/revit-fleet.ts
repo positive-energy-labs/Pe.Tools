@@ -693,7 +693,12 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
             ? prev
             : null;
         const doc: FleetDocument = ahead
-          ? { ...withHome, changeRevision: ahead.changeRevision, source: ahead.source }
+          ? {
+              ...withHome,
+              changeRevision: ahead.changeRevision,
+              source: ahead.source,
+              ...(ahead.sdkFence ? { sdkFence: ahead.sdkFence } : {}),
+            }
           : withHome;
         entry.documents.set(openId, doc);
         return { doc, changed: prev !== undefined && doc.changeRevision > prev.changeRevision };
@@ -734,7 +739,12 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
               ? prev
               : null;
           const doc: FleetDocument = ahead
-            ? { ...withHome, changeRevision: ahead.changeRevision, source: ahead.source }
+            ? {
+                ...withHome,
+                changeRevision: ahead.changeRevision,
+                source: ahead.source,
+                ...(ahead.sdkFence ? { sdkFence: ahead.sdkFence } : {}),
+              }
             : withHome;
           entry.documents.set(openId, doc);
           if (prev && doc.changeRevision > prev.changeRevision) changedDocs.push(doc);

@@ -783,6 +783,40 @@ class CleanroomSdkWorkstationTests(unittest.TestCase):
         self.assertEqual(asset_url, seen_calls[1][0])
         self.assertEqual("application/octet-stream", seen_calls[1][2])
 
+    def test_stage_npm_client_hydrates_from_cached_nuget_sdk_package(self):
+        import base64
+        import hashlib
+
+        payload = b"cached-nuget-sdk-bundled-npm-tgz-bytes"
+        sri = "sha512-" + base64.b64encode(hashlib.sha512(payload).digest()).decode("ascii")
+        pin = "2.0.0-cleanroom.35"
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            empty_home = root / "empty-home"
+            empty_home.mkdir()
+            nuget_pkgs = root / "nuget-packages"
+            bundled = nuget_pkgs / "pe.revit.sdk" / pin.lower() / "npm" / f"pe-revit-client-{pin}.tgz"
+            bundled.parent.mkdir(parents=True)
+            bundled.write_bytes(payload)
+            lockfile = root / "pnpm-lock.yaml"
+            lockfile.write_text(
+                "packages:\n"
+                "  '@pe/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
+                f"    resolution: {{integrity: {sri}, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}}\n"
+                f"    version: {pin}\n",
+                encoding="utf-8",
+            )
+            with (
+                patch.dict(os.environ, {"PE_SDK_FEED": "", "NUGET_PACKAGES": str(nuget_pkgs), "GH_TOKEN": ""}, clear=False),
+                patch.object(workstation, "ROOT", root),
+                patch.object(workstation, "sdk_pin", return_value=pin),
+                patch.object(Path, "home", return_value=empty_home),
+                patch.object(workstation, "download_npm_client_from_github_release", side_effect=AssertionError("must not hit GitHub")),
+            ):
+                self.assertEqual(0, workstation.stage_npm_client(lockfile=lockfile))
+                self.assertEqual(payload, workstation.sdk_npm_tarball_destination().read_bytes())
+
 
 if __name__ == "__main__":
     unittest.main()

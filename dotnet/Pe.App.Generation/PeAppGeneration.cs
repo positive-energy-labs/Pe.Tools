@@ -53,6 +53,7 @@ public sealed class PeAppGeneration : IPeShellGeneration {
         this._documents = documents;
 
         DocumentTrackerHost.Current = documents;
+        DocumentTrackerHost.KeyEpochResolver = PeAppShell.ResolveDocumentKeyEpoch;
         DocumentTrackerAccessor.Current = documents;
         DocumentTrackerAccessor.TemporaryDocuments = host.TemporaryDocuments;
 
@@ -189,6 +190,7 @@ public sealed class PeAppGeneration : IPeShellGeneration {
 
         DocumentTrackerAccessor.TemporaryDocuments = null;
         DocumentTrackerAccessor.Current = null;
+        DocumentTrackerHost.KeyEpochResolver = null;
         DocumentTrackerHost.Current = null;
         this._ops = new Dictionary<string, Op>(StringComparer.Ordinal);
         this._host = null;

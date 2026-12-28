@@ -1,5 +1,10 @@
 import { NodeHttpServer } from "@effect/platform-node";
-import { capabilityRecentSchema, documentBasisSchema } from "@pe/host-contracts/agent";
+import {
+  capabilityRecentSchema,
+  documentBasisSchema,
+  planWaits,
+  type Machine,
+} from "@pe/host-contracts/agent";
 import { HOST_RUNTIME_SERVICE_HEADER, productPathNames } from "@pe/host-contracts/contracts";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import {
@@ -37,6 +42,7 @@ import {
   resolveDesktopHostConfig,
   type DesktopHostConfigValue,
 } from "../src/desktop-config.ts";
+import { gatewayExecutor } from "../src/gateway-actions.ts";
 import { HostFacts } from "../src/host-facts.ts";
 import { startHostStopGuard } from "../src/host-lifecycle.ts";
 import { makeRevitOperatorStep } from "../src/local/contributions.ts";
@@ -52,8 +58,13 @@ import { nativeReceiptsRoute } from "../src/native-receipts-route.ts";
 import { createReceiptExport, ReceiptExport } from "../src/receipt-export.ts";
 import { RevitObservations } from "../src/revit-observations.ts";
 import { cloudDocEntryToCapabilityRecent, makeSdkReadings } from "../src/session-route.ts";
-import { createInstalledUpdateReader, type UpdateFact } from "../src/update-route.ts";
-import { settle } from "./effect-test.ts";
+import {
+  createInstalledUpdateReader,
+  UpdateReader,
+  updateRoutes,
+  type UpdateFact,
+} from "../src/update-route.ts";
+import { pictureCaptures, settle } from "./effect-test.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const LOOPBACK_CSPROJ = resolve(
@@ -362,12 +373,17 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
         ),
       );
 
-      const { lostTag, killedPid, cursor } = await settle(
+      const { lostTag, killedPid, preKillCursor, cursor } = await settle(
         Effect.gen(function* () {
+          const preKillSeen = yield* Deferred.make<number>();
           const firstStreamDeferred = yield* Deferred.make<string>();
           const reader = yield* Effect.forkChild(
             transport.events(operatorHost.info.launchId, 0).pipe(
-              Stream.runForEach(() => Effect.void),
+              Stream.runForEach((evt) =>
+                evt.eventType === "doc.changed"
+                  ? Deferred.succeed(preKillSeen, evt.cursor).pipe(Effect.asVoid)
+                  : Effect.void,
+              ),
               Effect.catch((lost) => Deferred.succeed(firstStreamDeferred, lost._tag)),
             ),
           );
@@ -375,8 +391,18 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
           yield* Effect.promise(async () => {
             await expect.poll(() => transportClient.childPid, { timeout: 5_000 }).not.toBeNull();
           });
-          const killed = transportClient.childPid!;
           yield* Effect.sleep("150 millis");
+          const preEmitted = yield* Effect.promise(() =>
+            operatorClient.forPipe(operatorHost.info.pipeName, PE_TOOLS_PRODUCT_ID).invokeOp({
+              requestId: randomUUID(),
+              opName: "loopback.emit-event",
+              input: {},
+            }),
+          );
+          expect(preEmitted.verdict).toBe("committed");
+          const beforeKill = yield* Deferred.await(preKillSeen).pipe(Effect.timeout("5 seconds"));
+
+          const killed = transportClient.childPid!;
           process.kill(killed, "SIGKILL");
 
           const lost = yield* Deferred.await(firstStreamDeferred).pipe(Effect.timeout("5 seconds"));
@@ -384,9 +410,9 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
 
           const received = yield* Deferred.make<number>();
           const resubFiber = yield* Effect.forkChild(
-            transport.events(operatorHost.info.launchId, 0).pipe(
+            transport.events(operatorHost.info.launchId, beforeKill).pipe(
               Stream.runForEach((evt) =>
-                evt.eventType === "doc.changed"
+                evt.eventType === "doc.changed" && evt.cursor > beforeKill
                   ? Deferred.succeed(received, evt.cursor).pipe(Effect.asVoid)
                   : Effect.void,
               ),
@@ -404,11 +430,17 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
           expect(emitted.verdict).toBe("committed");
           const gotCursor = yield* Deferred.await(received).pipe(Effect.timeout("5 seconds"));
           yield* Fiber.interrupt(resubFiber);
-          return { lostTag: lost, killedPid: killed, cursor: gotCursor };
+          return {
+            lostTag: lost,
+            killedPid: killed,
+            preKillCursor: beforeKill,
+            cursor: gotCursor,
+          };
         }),
       );
       expect(lostTag).toBe("TransportLost");
-      expect(cursor).toBeGreaterThan(0);
+      expect(preKillCursor).toBeGreaterThan(0);
+      expect(cursor).toBeGreaterThan(preKillCursor);
       expect(transportClient.childPid).not.toBe(killedPid);
     } finally {
       await settle(Scope.close(scope, Exit.void));
@@ -802,10 +834,11 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
     const appData = join(tmpRoot, "appdata");
     const revit2026Dir = join(appData, "Autodesk", "Revit", "Autodesk Revit 2026");
     mkdirSync(revit2026Dir, { recursive: true });
+    const iniText =
+      "[Recent File List]\r\nFile1=C:\\Models\\Clinic.rvt\r\nFile2=cld://US/{11111111-1111-1111-1111-111111111111}Proj/{22222222-2222-2222-2222-222222222222}Tower.rvt\r\n";
     writeFileSync(
       join(revit2026Dir, "Revit.ini"),
-      "[Recent File List]\r\nFile1=C:\\Models\\Clinic.rvt\r\nFile2=cld://US/{11111111-1111-1111-1111-111111111111}Proj/{22222222-2222-2222-2222-222222222222}Tower.rvt\r\n",
-      "utf8",
+      Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(iniText, "utf16le")]),
     );
     const userOpRequestId = randomUUID();
     const userPipe = operatorClient.forPipe(userOwnedHost.info.pipeName, PE_TOOLS_PRODUCT_ID);
@@ -1121,5 +1154,308 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
     expect(reader.current().phase).toBe("installing");
     expect(facts).toEqual([]);
     expect(updateShutdowns).toBe(1);
+  });
+
+  test("12. >512 event overflow emits resyncRequired and keeps live event delivery flowing", async () => {
+    const pipe = operatorClient.forPipe(operatorHost.info.pipeName, PE_TOOLS_PRODUCT_ID);
+    const burst = await pipe.invokeOp({
+      requestId: randomUUID(),
+      opName: "loopback.emit-event",
+      input: { count: 550 },
+    });
+    expect(burst.verdict).toBe("committed");
+    const burstCursor = (burst.result as { readonly cursor: number }).cursor;
+    expect(burstCursor).toBeGreaterThanOrEqual(550);
+
+    const streamClient = new RevitAgentClient({
+      cliBinary: "dotnet",
+      cliPrefixArgs: ["tool", "run", "pe-revit", "--"],
+      expectedProductId: PE_TOOLS_PRODUCT_ID,
+      stateRoot: operatorHost.info.stateRoot,
+      defaultTimeoutMs: 15_000,
+    });
+    const abort = new AbortController();
+    try {
+      const observed: Array<{ readonly eventType: string; readonly cursor: number }> = [];
+      let triggeredAfterResync = false;
+      for await (const evt of streamClient.watchEvents({
+        pipeName: operatorHost.info.pipeName,
+        afterCursor: 1,
+        signal: abort.signal,
+      })) {
+        observed.push({ eventType: evt.eventType, cursor: evt.cursor });
+        if (evt.eventType === "resync.required" && !triggeredAfterResync) {
+          triggeredAfterResync = true;
+          await pipe.invokeOp({
+            requestId: randomUUID(),
+            opName: "loopback.emit-event",
+            input: { count: 1 },
+          });
+        } else if (evt.eventType === "doc.changed" && evt.cursor > burstCursor) {
+          abort.abort();
+          break;
+        }
+      }
+      expect(observed[0]?.eventType).toBe("resync.required");
+      expect(observed.some((e) => e.eventType === "doc.changed" && e.cursor > burstCursor)).toBe(
+        true,
+      );
+    } finally {
+      abort.abort();
+      await streamClient.close().catch(() => {});
+    }
+  });
+
+  test("13. document.temporary.release succeeds with matching fence via public gateway and refuses without one", async () => {
+    const scope = Scope.makeUnsafe();
+    const hostDir = mkdtempSync(join(tmpdir(), "pe-seam-gateway-"));
+    const blobs = BlobStore.of({
+      put: () => Effect.succeed({ sha256: "0".repeat(64) as Sha256, sizeBytes: 0 }),
+      get: () => Effect.succeed(Option.none()),
+      stat: () => Effect.succeed(Option.none()),
+      stream: () => Stream.empty,
+    });
+    const config: DesktopHostConfigValue = {
+      ...resolveDesktopHostConfig(),
+      lane: "dev",
+      serviceName: "seam-gateway-host",
+      rootPath: hostDir,
+      stateTree: () => stateTree(hostDir),
+    };
+    const transportLayer = desktopRevitTransportLayer({
+      config: { ...config, sourceRoot: null },
+      pollInterval: "200 millis",
+      rpcTimeout: "10 seconds",
+      eventsSilenceTimeout: "20 seconds",
+    }).pipe(Layer.provide(Layer.succeed(RevitOperatorClient, operatorClient)));
+    const fleetLayer = revitFleetLayer.pipe(
+      Layer.provideMerge(transportLayer),
+      Layer.provide(Layer.succeed(BlobStore, blobs)),
+    );
+    try {
+      const ctx = await settle(Layer.build(fleetLayer).pipe(Scope.provide(scope)));
+      const fleet = Context.get(ctx, RevitFleet);
+      await expect
+        .poll(
+          async () => {
+            const roster = await settle(fleet.roster);
+            return roster.documents.find((d) => d.sessionId === operatorHost.info.launchId) ?? null;
+          },
+          { timeout: 10_000 },
+        )
+        .not.toBeNull();
+      const roster = await settle(fleet.roster);
+      const liveDoc = roster.documents.find((d) => d.sessionId === operatorHost.info.launchId)!;
+
+      const cmd = gatewayExecutor(
+        "document.temporary.release",
+        fleet,
+        () => Effect.void,
+        pictureCaptures(join(hostDir, "pictures")),
+      );
+      const sessionTarget = { kind: "session", session: operatorHost.info.launchId } as const;
+      const bindCtx = {
+        target: sessionTarget,
+        by: {
+          requestId: randomUUID(),
+          caller: { kind: "agent" as const, via: "mcp" as const },
+          readOnly: false,
+        },
+        admissionId: randomUUID(),
+      };
+      const fakeStep = {
+        native: (req: {
+          readonly key: string;
+          readonly sessionId: string;
+          readonly target: typeof liveDoc.act | null;
+          readonly body: Record<string, unknown>;
+          readonly requestId: string;
+        }) =>
+          fleet.dispatch({
+            requestId: req.requestId,
+            sessionId: req.sessionId,
+            key: req.key,
+            body: req.body,
+            target: req.target,
+            via: "mcp",
+          }),
+      };
+
+      const boundOk = await settle(
+        cmd.bind(
+          {
+            acquisitionId: "acq-gateway-1",
+            releaseId: "rel-gateway-1",
+            expectedFence: liveDoc.act,
+            discard: true,
+          },
+          bindCtx as never,
+        ),
+      );
+      expect(boundOk.prepared.kind).toBe("native-leaf");
+      const okOut = await settle(
+        cmd.run(boundOk.prepared, fakeStep as never).pipe(Effect.provide(ctx)),
+      );
+      expect((okOut.result as { readonly status?: string }).status).toBe("released");
+
+      await expect(
+        settle(
+          cmd.bind(
+            {
+              acquisitionId: "acq-gateway-2",
+              releaseId: "rel-gateway-2",
+              discard: true,
+            },
+            bindCtx as never,
+          ),
+        ),
+      ).rejects.toThrow();
+
+      const boundWrongFence = await settle(
+        cmd.bind(
+          {
+            acquisitionId: "acq-gateway-3",
+            releaseId: "rel-gateway-3",
+            expectedFence: {
+              key: liveDoc.act.key,
+              fence: { ...liveDoc.act.fence, incarnationId: "wrong-incarnation" },
+            },
+            discard: true,
+          },
+          bindCtx as never,
+        ),
+      );
+      await expect(
+        settle(cmd.run(boundWrongFence.prepared, fakeStep as never).pipe(Effect.provide(ctx))),
+      ).rejects.toThrow();
+    } finally {
+      await settle(Scope.close(scope, Exit.void));
+      rmSync(hostDir, { recursive: true, force: true });
+    }
+  });
+
+  test("14. prior succeeded receipt does not hide N+2 offer and manual POST /host/update returns 409 when busy", async () => {
+    const installRoot = join(tmpRoot, "installed-offer-root");
+    mkdirSync(installRoot, { recursive: true });
+    writeFileSync(
+      join(installRoot, productPathNames.installManifestFileName),
+      JSON.stringify({ product: "Pe.Tools", vendor: "Positive Energy", version: "0.7.55" }),
+    );
+    writeFileSync(join(installRoot, "releases.json"), JSON.stringify({ schemaVersion: 1 }));
+    writeFileSync(join(installRoot, "releases.json.p7s"), "sig");
+    writeFileSync(join(installRoot, "release-publisher-policy.json"), "{}");
+
+    let busy: string | false = "Pea has a live turn running.";
+    let applyCalls = 0;
+    let shutdownCalls = 0;
+    const reader = createInstalledUpdateReader({
+      config: {
+        ...resolveDesktopHostConfig(),
+        lane: "installed",
+        rootPath: installRoot,
+        installedRoot: installRoot,
+        stateTree: () => stateTree(installRoot),
+      },
+      operator: {
+        getUpdateStatus: async () => ({
+          stateRoot: installRoot,
+          productId: "Pe.Tools",
+          latestReceipts: {
+            productId: "Pe.Tools",
+            planId: "plan-n1",
+            install: {
+              succeeded: true,
+              msiExitCode: 0,
+              targetSemVer: "0.7.55",
+              targetMsiProductVersion: "0.7.55",
+              isRollback: false,
+              stagedSha256: "a".repeat(64),
+              completedAtUtc: new Date().toISOString(),
+            },
+            successorHealth: {
+              attempted: true,
+              healthy: true,
+              observedVersion: "0.7.55",
+              completedAtUtc: new Date().toISOString(),
+            },
+          },
+        }),
+        checkUpdate: async () => ({
+          ok: true,
+          mode: "check",
+          planId: "offer-n2",
+          targetSemVer: "0.7.56",
+          isRollback: false,
+        }),
+        applyUpdate: async () => {
+          applyCalls += 1;
+          return {
+            ok: true,
+            mode: "apply",
+            planId: "offer-n2",
+            targetSemVer: "0.7.56",
+            isRollback: false,
+          };
+        },
+      } as unknown as RevitOperatorService,
+      isBusyForStop: () => busy,
+      onShutdownRequested: () => {
+        shutdownCalls += 1;
+      },
+    });
+
+    await reader.setAutomatic(false);
+    const refreshed = await reader.refresh(true);
+    expect(refreshed.phase).toBeNull();
+    const machineSnapshot: Machine = {
+      observedAtUtc: new Date().toISOString(),
+      host: null,
+      revit: { years: [], sessions: [], unclassifiedAttachments: [] },
+      update: refreshed,
+      legs: {},
+    };
+    const waiting = planWaits(machineSnapshot);
+    expect(waiting?.targetSemVer).toBe("0.7.56");
+    expect(waiting?.planId).toBe("offer-n2");
+
+    const httpLayer = Layer.mergeAll(
+      NodeHttpServer.layerHttpServices,
+      Layer.succeed(UpdateReader, reader),
+    );
+    const handler = HttpRouter.toWebHandler(Layer.mergeAll(updateRoutes, httpLayer));
+    try {
+      const busyResp = await handler.handler(
+        new Request("http://127.0.0.1/host/update", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ planId: "offer-n2", surface: "web" }),
+        }),
+      );
+      expect(busyResp.status).toBe(409);
+      const busyBody = (await busyResp.json()) as {
+        readonly accepted: boolean;
+        readonly status: string;
+        readonly error?: string;
+      };
+      expect(busyBody.accepted).toBe(false);
+      expect(busyBody.status).toBe("refused");
+      expect(busyBody.error).toContain("Pea has a live turn running.");
+      expect(applyCalls).toBe(0);
+      expect(shutdownCalls).toBe(0);
+
+      busy = false;
+      const okResp = await handler.handler(
+        new Request("http://127.0.0.1/host/update", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ planId: "offer-n2", surface: "web" }),
+        }),
+      );
+      expect(okResp.status).toBe(202);
+      expect(applyCalls).toBe(1);
+      expect(shutdownCalls).toBe(1);
+    } finally {
+      await handler.dispose();
+    }
   });
 });

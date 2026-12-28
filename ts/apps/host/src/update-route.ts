@@ -118,20 +118,33 @@ function resolveManifestPaths(
 function phaseFromSnapshot(
   snapshot: UpdaterStatusSnapshot | null,
   applying: boolean,
+  check: UpdaterExecutionOutcome | null = null,
 ): UpdateProgressPhase | null {
   if (applying) return "installing";
   const receipts = snapshot?.latestReceipts;
   if (!receipts) return null;
-  if (receipts.successorHealth) {
-    return receipts.successorHealth.healthy ? "succeeded" : "failed";
+  const receiptPhase: UpdateProgressPhase | null = receipts.successorHealth
+    ? receipts.successorHealth.healthy
+      ? "succeeded"
+      : "failed"
+    : receipts.launch
+      ? receipts.launch.succeeded
+        ? "relaunching"
+        : "failed"
+      : receipts.install
+        ? receipts.install.succeeded
+          ? "succeeded"
+          : "failed"
+        : null;
+  if (
+    receiptPhase === "succeeded" &&
+    isOfferedUpdate(check) &&
+    receipts.planId !== check.planId &&
+    receipts.install?.targetSemVer !== check.targetSemVer
+  ) {
+    return null;
   }
-  if (receipts.launch) {
-    return receipts.launch.succeeded ? "relaunching" : "failed";
-  }
-  if (receipts.install) {
-    return receipts.install.succeeded ? "succeeded" : "failed";
-  }
-  return null;
+  return receiptPhase;
 }
 
 function readAutomaticEnabled(marker: StoredFile<string, "state">): boolean {
@@ -166,6 +179,7 @@ export function createInstalledUpdateReader(options: {
   readonly feed?: UpdateFeedConfig;
   readonly fact?: (fact: UpdateFact) => void;
   readonly onShutdownRequested?: () => void;
+  readonly isBusyForStop?: () => string | false | Promise<string | false>;
   readonly now?: () => string;
 }): UpdateReaderService {
   const config = options.config ?? resolveDesktopHostConfig();
@@ -256,7 +270,7 @@ export function createInstalledUpdateReader(options: {
       ...state,
       check,
       status,
-      phase: phaseFromSnapshot(status, applying),
+      phase: phaseFromSnapshot(status, applying, check),
       currentVersion,
       planLeg,
       statusLeg,
@@ -290,6 +304,12 @@ export function createInstalledUpdateReader(options: {
     const paths = resolveManifestPaths(config, options.feed);
     if (paths.missing.length > 0) {
       throw new Error(`Update feed is not configured: missing ${paths.missing.join(", ")}.`);
+    }
+    if (options.isBusyForStop) {
+      const busyReason = await options.isBusyForStop();
+      if (busyReason) {
+        throw new Error(`Host is busy: ${busyReason}`);
+      }
     }
     const launchTargetExecutable = join(
       paths.installedDir,
@@ -470,12 +490,14 @@ export const hostUpdateLifecycle = Effect.fn("HostUpdates.lifecycle")(function* 
   telemetry: ReceiptExporter,
   _boundPort: () => number | null,
   shutdown: () => void,
+  isBusyForStop?: () => string | false | Promise<string | false>,
 ) {
   const operator = yield* RevitOperatorClient;
   const reader = createInstalledUpdateReader({
     operator,
     fact: (fact) => recordUpdateFact(telemetry, fact),
     onShutdownRequested: shutdown,
+    isBusyForStop,
   });
   return {
     reader,

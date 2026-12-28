@@ -91,6 +91,25 @@ export function cloudDocEntryToCapabilityRecent(
   });
 }
 
+function decodeRevitIni(bytes: Buffer): string {
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return bytes.subarray(2).toString("utf16le");
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    const body = Buffer.from(bytes.subarray(2));
+    for (let i = 0; i + 1 < body.length; i += 2) {
+      const hi = body[i]!;
+      body[i] = body[i + 1]!;
+      body[i + 1] = hi;
+    }
+    return body.toString("utf16le");
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return bytes.subarray(3).toString("utf8");
+  }
+  return bytes.toString("utf8");
+}
+
 async function readRevitIniRecents(appDataRoot?: string): Promise<CapabilityRecent[]> {
   const base =
     appDataRoot ??
@@ -106,8 +125,9 @@ async function readRevitIniRecents(appDataRoot?: string): Promise<CapabilityRece
     if (!yearMatch) continue;
     const year = Number.parseInt(yearMatch[1]!, 10);
     const iniPath = join(revitDir, dir.name, "Revit.ini");
-    const raw = await readFile(iniPath, "utf8").catch(() => null);
-    if (!raw) continue;
+    const rawBytes = await readFile(iniPath).catch(() => null);
+    if (!rawBytes) continue;
+    const raw = decodeRevitIni(rawBytes);
     let inRecentSection = false;
     for (const rawLine of raw.split(/\r?\n/)) {
       const line = rawLine.trim();

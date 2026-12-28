@@ -66,7 +66,7 @@ jobs:
           wix --version
           $wix >> $env:GITHUB_PATH
 
-      - name: Restore the SDK tool from the private feed
+      - name: Restore the SDK package and CLI tool from the private feed
         env:
           NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
         run: |
@@ -74,6 +74,7 @@ jobs:
           python tools/ci_setup.py sdk-feed
           git update-index --assume-unchanged nuget.config
           dotnet tool restore
+          dotnet restore dotnet/Pe.App/Pe.App.csproj -p:Configuration=Release.R25
 
       - name: Stage @pe/revit-client tarball
         env:

@@ -169,21 +169,24 @@ jobs:
           key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'ts/pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
 
+      - name: Restore SDK and the add-in packages
+        env:
+          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+        run: |
+          git update-index --assume-unchanged nuget.config
+          mise exec -- python tools/ci_setup.py restore
+
       - name: Stage @pe/revit-client tarball
         env:
           GH_TOKEN: ${{ github.token }}
         run: mise exec -- python tools/workstation.py stage-npm-client
 
       - name: Install Node dependencies
-        run: |
-          git update-index --assume-unchanged nuget.config
-          mise exec -- pnpm --dir ts install --frozen-lockfile
+        run: mise exec -- pnpm --dir ts install --frozen-lockfile
 
       # Every TypeScript command resolves the ignored native catalog projections, build output of C#.
-      - name: Restore SDK and the add-in packages, and build the native op catalog
-        env:
-          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
-        run: mise exec -- python tools/ci_setup.py setup
+      - name: Build the native op catalog
+        run: mise exec -- node ts/packages/host-contracts/scripts/ops-catalog-hash.ts
 
       # Same Playwright Chromium that `mise run setup` installs, plus its system libraries and a
       # virtual display: four @pe/browser tests launch a visible Chrome window.

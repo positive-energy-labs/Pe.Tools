@@ -508,6 +508,11 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       if (!pipeName) return { result: { entries: [] } };
       const pipe = operator.forPipe(pipeName, PE_TOOLS_PRODUCT_ID);
       const recent = await pipe.listCloudRecent();
+      const regionByProject = new Map(
+        recent.entries
+          .filter((entry) => entry.projectGuid && entry.region)
+          .map((entry) => [entry.projectGuid!, entry.region!]),
+      );
       const projectIds = [
         ...new Set(recent.entries.map((entry) => entry.projectGuid).filter(Boolean)),
       ];
@@ -523,18 +528,26 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       if (flat.length > 0) {
         return {
           result: {
-            entries: flat.map((entry) => ({
-              kind: "model",
-              name: entry.displayName,
-              path: entry.folderPath
-                ? `${entry.folderPath}/${entry.displayName}`
-                : entry.displayName,
-              selector: entry.modelGuid ?? entry.itemId,
-              exactSource:
-                entry.projectGuid && entry.modelGuid
-                  ? `cld://US/{${entry.projectGuid}}p/{${entry.modelGuid}}${encodeURIComponent(entry.displayName)}`
-                  : null,
-            })),
+            entries: flat.map((entry) => {
+              const cloudRegion =
+                (entry as { readonly cloudRegion?: string | null; readonly region?: string | null })
+                  .cloudRegion ??
+                (entry as { readonly region?: string | null }).region ??
+                (entry.projectGuid ? regionByProject.get(entry.projectGuid) : undefined) ??
+                "US";
+              return {
+                kind: "model",
+                name: entry.displayName,
+                path: entry.folderPath
+                  ? `${entry.folderPath}/${entry.displayName}`
+                  : entry.displayName,
+                selector: entry.modelGuid ?? entry.itemId,
+                exactSource:
+                  entry.projectGuid && entry.modelGuid
+                    ? `cld://${cloudRegion}/{${entry.projectGuid}}p/{${entry.modelGuid}}${encodeURIComponent(entry.displayName)}`
+                    : null,
+              };
+            }),
           },
         };
       }

@@ -58,11 +58,13 @@ $version = $receipt.releaseVersion
 $oldVersions = @()
 $parts = [version]($version -replace '-.*')
 $later = "$($parts.Major).$($parts.Minor).$($parts.Build + 1)"
+$later2 = "$($parts.Major).$($parts.Minor).$($parts.Build + 2)"
 $candidate = (Get-ChildItem $CandidateDirectory -Recurse -Filter '*.msi').FullName
 $installerCommands = @{ candidate = @(Read-InstallerCommands $candidate); old = @() }
 $image = "$work\image"
 $served = (New-Item -ItemType Directory -Force "$work\served").FullName
 $next = "$served\Pe.Tools-$later.msi"
+$next2 = "$served\Pe.Tools-$later2.msi"
 $broken = "$served\Pe.Tools-$later-failing.msi"
 [PeWindows]::StartEvents("$root\product.install.json")
 
@@ -124,8 +126,9 @@ Phase 'expected files' @('candidate identity') {
 Phase 'later releases built' @('expected files') {
   $manifest = "$image\LocalApp\Positive Energy\Pe.Tools\product.install.json"
   New-LaterMsi $candidate $manifest $later $next
+  New-LaterMsi $candidate $manifest $later2 $next2
   New-LaterMsi $candidate $manifest $later $broken -Failing
-  @{ version = $later; next = $next; broken = $broken }
+  @{ version = $later; next = $next; version2 = $later2; next2 = $next2; broken = $broken }
 }
 
 $dotnet = "$env:ProgramFiles\dotnet"
@@ -275,11 +278,115 @@ Phase 'failed upgrade rolls back cleanly' @('later releases built', 'installer s
 Phase 'upgrade N to N+1 stops incumbent and starts healthy successor' @('later releases built', 'installer started the host') {
   if (!$now.files) { $now.files = @(Add-UserFiles) }
   $before = Read-Json "$root\services\host.json"
-  $null = Invoke-Msi "/i `"$next`"" 'upgrade-n-to-n1'
-  $claim = Wait-InstalledHost $later $before.instanceId
-  Confirm-UserFiles $now.files
-  Need (@(Get-InstalledProduct).Count -eq 1) "Upgrade left $(@(Get-InstalledProduct).Count) registered products"
-  @{ from = $version; to = $later; host = Format-Claim $claim }
+
+  Add-Type -AssemblyName System.Security
+  $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Pe.Tools Sandbox Proof' -CertStoreLocation 'Cert:\CurrentUser\My' -NotAfter (Get-Date).AddDays(2)
+  $cerPath = "$work\sandbox-proof.cer"
+  $null = Export-Certificate -Cert $cert -FilePath $cerPath -Force
+  $null = Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\CurrentUser\Root'
+  $null = Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\CurrentUser\TrustedPublisher'
+
+  $db = Open-MsiDatabase $candidate 0
+  $upgradeCode = @(Read-MsiRows $db "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='UpgradeCode'" 1)[0][0]
+  $db = $null; Close-Msi
+  Need ([bool]$upgradeCode) 'Could not read UpgradeCode from candidate MSI'
+
+  try {
+    foreach ($msiFile in @($next, $next2)) {
+      $signed = Set-AuthenticodeSignature -FilePath $msiFile -Certificate $cert -HashAlgorithm SHA256
+      Need ($signed.Status -eq 'Valid') "Failed signing $msiFile : $($signed.Status) $($signed.StatusMessage)"
+    }
+
+    $policyPath = "$root\release-publisher-policy.json"
+    $manifestPath = "$root\releases.json"
+    $sigPath = "$manifestPath.p7s"
+    $policyObj = @{
+      expectedSubject          = $cert.Subject
+      allowedRootThumbprints   = @($cert.Thumbprint)
+      allowedIssuerThumbprints = @($cert.Thumbprint)
+      requireTimestamp         = $false
+    }
+    [IO.File]::WriteAllText($policyPath, ($policyObj | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
+
+    $writeSignedManifest = {
+      param([string]$targetVer, [string]$msiPath, [long]$gen)
+      $msiInfo = Get-Item -LiteralPath $msiPath
+      $msiHash = (Get-FileHash -LiteralPath $msiPath -Algorithm SHA256).Hash.ToLowerInvariant()
+      $manifestObj = [ordered]@{
+        schemaVersion       = 1
+        productId           = 'Pe.Tools'
+        channel             = 'stable'
+        selectionGeneration = $gen
+        currentSemVer       = $targetVer
+        releases            = @(
+          [ordered]@{
+            productId           = 'Pe.Tools'
+            channel             = 'stable'
+            architecture        = 'x64'
+            upgradeCode         = $upgradeCode
+            semVer              = $targetVer
+            msiProductVersion   = ($targetVer -replace '-.*$', '')
+            persistedStateMajor = 1
+            artifactRelativePath = $msiPath
+            sizeBytes           = [long]$msiInfo.Length
+            sha256              = $msiHash
+            selectionGeneration = $gen
+            publishedAtUtc      = [datetime]::UtcNow.ToString('O')
+          }
+        )
+      }
+      $manifestJson = $manifestObj | ConvertTo-Json -Depth 8
+      [IO.File]::WriteAllText($manifestPath, $manifestJson, [Text.UTF8Encoding]::new($false))
+      $bytes = [IO.File]::ReadAllBytes($manifestPath)
+      $cms = New-Object System.Security.Cryptography.Pkcs.SignedCms (New-Object System.Security.Cryptography.Pkcs.ContentInfo (,$bytes)), $true
+      $signer = New-Object System.Security.Cryptography.Pkcs.CmsSigner $cert
+      $signer.IncludeOption = [System.Security.Cryptography.X509Certificates.X509IncludeOption]::WholeChain
+      $cms.ComputeSignature($signer)
+      [IO.File]::WriteAllBytes($sigPath, $cms.Encode())
+    }
+
+    & $writeSignedManifest $later $next 1
+
+    $null = Invoke-RestMethod "http://127.0.0.1:$($before.port)/host/update/automatic" -Method Post -ContentType 'application/json' -Body '{"enabled":false}' -TimeoutSec 15
+    $offerN1 = Invoke-RestMethod "http://127.0.0.1:$($before.port)/host/update?recheck=1" -TimeoutSec 30
+    Need ($offerN1.check.ok -and $offerN1.check.targetSemVer -eq $later -and [bool]$offerN1.check.planId) "Expected N+1 offer for $later, got: $($offerN1 | ConvertTo-Json -Compress -Depth 6)"
+
+    $applyRes = Invoke-RestMethod "http://127.0.0.1:$($before.port)/host/update" -Method Post -ContentType 'application/json' -Body (@{ planId = $offerN1.check.planId; surface = 'web' } | ConvertTo-Json -Compress) -TimeoutSec 30
+    Need ($applyRes.accepted -and $applyRes.status -eq 'installing') "Detached self-update handoff failed: $($applyRes | ConvertTo-Json -Compress -Depth 6)"
+
+    $claim = Wait-InstalledHost $later $before.instanceId 150
+    $settled = Wait-Until 90 'Detached Pe.Revit.Updater receipts settled with msiExitCode 0 and healthy successor' {
+      $st = Invoke-Sdk @('update', 'status', '--product-id', 'Pe.Tools')
+      $r = $st.body.latestReceipts
+      if ($r -and $r.install -and $r.successorHealth) { return $r }
+      return $null
+    }
+    Need ($settled.install.succeeded -and [int]$settled.install.msiExitCode -eq 0) "Expected detached updater msiexec exit 0 (not 3010!), got exit=$($settled.install.msiExitCode) detail=$($settled.install.detail)"
+    Need ($settled.successorHealth.healthy -and $settled.successorHealth.observedVersion -eq $later) "Expected healthy successor $later, got: $($settled.successorHealth | ConvertTo-Json -Compress)"
+    Confirm-UserFiles $now.files
+    Need (@(Get-InstalledProduct).Count -eq 1) "Upgrade left $(@(Get-InstalledProduct).Count) registered products"
+
+    & $writeSignedManifest $later2 $next2 2
+    $offerN2 = Invoke-RestMethod "http://127.0.0.1:$($claim.port)/host/update?recheck=1" -TimeoutSec 30
+    Need ($offerN2.check.ok -and $offerN2.check.targetSemVer -eq $later2 -and [bool]$offerN2.check.planId) "Expected N+2 offer for $later2, got: $($offerN2 | ConvertTo-Json -Compress -Depth 6)"
+    Need ($offerN2.phase -ne 'succeeded') "Prior succeeded receipt hid N+2 offer: phase=$($offerN2.phase)"
+    Need ($offerN2.check.planId -ne $settled.planId) "N+2 offer reused prior planId $($settled.planId)"
+
+    @{
+      from                = $version
+      to                  = $later
+      detachedMsiExitCode = [int]$settled.install.msiExitCode
+      successorHealthy    = $settled.successorHealth.healthy
+      nextOfferVersion    = $offerN2.check.targetSemVer
+      nextOfferPhase      = $offerN2.phase
+      host                = Format-Claim $claim
+    }
+  } finally {
+    Remove-Item -LiteralPath "$root\releases.json", "$root\releases.json.p7s", "$root\release-publisher-policy.json" -Force -ErrorAction SilentlyContinue
+    foreach ($storePath in @('Cert:\CurrentUser\My', 'Cert:\CurrentUser\Root', 'Cert:\CurrentUser\TrustedPublisher')) {
+      Get-ChildItem -LiteralPath $storePath -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $cert.Thumbprint } | Remove-Item -Force -ErrorAction SilentlyContinue
+    }
+  }
 }
 
 Phase 'uninstall leaves only user data' @('clean install') {

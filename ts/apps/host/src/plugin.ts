@@ -417,11 +417,18 @@ export default async function registerPePlugin(
         : undefined;
     const webRoot = resolveWebRoot(config);
     const hasWebRoot = Boolean(webRoot && existsSync(webRoot));
+    const isBusyForStop = (): string | false => {
+      if (host.hasLiveRun()) return "Pea has a live turn running.";
+      return false;
+    };
     const updates =
       config.lane === "installed"
-        ? yield* hostUpdateLifecycle(telemetry, () => boundPort || null, requestShutdown).pipe(
-            Effect.provide(coreLayer),
-          )
+        ? yield* hostUpdateLifecycle(
+            telemetry,
+            () => boundPort || null,
+            requestShutdown,
+            isBusyForStop,
+          ).pipe(Effect.provide(coreLayer))
         : undefined;
     const runTray = yield* FiberSet.makeRuntimePromise();
     const activity = updates ? new ActivityHistory(sharedPeDb(peDbPath)) : undefined;
@@ -449,10 +456,7 @@ export default async function registerPePlugin(
               updates.requestId,
             )
         : undefined,
-      isBusyForStop: () => {
-        if (host.hasLiveRun()) return "Pea has a live turn running.";
-        return false;
-      },
+      isBusyForStop,
       requestShutdown: () => {
         if (process.connected && process.env.PE_DEV_SUPERVISED === "1") process.send?.("retired");
         requestShutdown();

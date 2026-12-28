@@ -41,15 +41,19 @@ def configure_sdk_feed(root):
     raise SystemExit("nuget.config is missing the pe-revit-sdk source")
 
 
-def setup(root):
+def restore(root):
     configure_sdk_feed(root)
-    if workstation.stage_npm_client() != 0:
-        raise SystemExit("Failed to stage @pe/revit-client tarball")
     subprocess.run(["dotnet", "tool", "restore"], check=True, cwd=root)
     subprocess.run(["dotnet", "restore", "Pe.Tools.slnx", "-p:Configuration=Debug.R25"], check=True, cwd=root)
     # Workspace verification and Host tests build these configurations after the feed credential is gone.
     subprocess.run(["dotnet", "restore", "dotnet/Pe.App/Pe.App.csproj", "-p:Configuration=Debug.R24"], check=True, cwd=root)
     subprocess.run(["dotnet", "restore", "dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "-p:Configuration=Release"], check=True, cwd=root)
+
+
+def setup(root):
+    restore(root)
+    if workstation.stage_npm_client() != 0:
+        raise SystemExit("Failed to stage @pe/revit-client tarball")
     # Every TypeScript command resolves the ignored native catalog projections, build output of C#.
     subprocess.run(["node", "ts/packages/host-contracts/scripts/ops-catalog-hash.ts"], check=True, cwd=root)
 
@@ -58,6 +62,8 @@ if __name__ == "__main__":
     verb = sys.argv[1] if len(sys.argv) > 1 else ""
     if verb == "sdk-feed":
         sys.exit(configure_sdk_feed(checkout_root()))
+    if verb == "restore":
+        sys.exit(restore(checkout_root()))
     if verb == "setup":
         sys.exit(setup(checkout_root()))
     print(__doc__)

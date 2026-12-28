@@ -113,7 +113,18 @@ with Drive("central-writes", needs="windows") as d:
         active_id = current_session()
         status = d.sdk("this Revit", "session", "status", "--launch", active_id)
         process = (status.get("session") or status).get("process") or {}
-        input = {"session": {"selection": {"id": active_id}, "process": {k: process.get(k) for k in ("pid", "startTimeUtcTicks", "executablePath")}}}
+        ticks = process.get("startTimeUtcTicks")
+        start_utc = process.get("processStartUtc")
+        if not start_utc and ticks is not None:
+            unix_secs = (int(ticks) - 621355968000000000) / 10_000_000
+            whole, frac = divmod(int(round(unix_secs * 1000)), 1000)
+            start_utc = f"{time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(whole))}.{frac:03d}Z"
+        proc_payload = {
+            "pid": process.get("pid"),
+            "processStartUtc": start_utc or "",
+            "executable": process.get("executable") or process.get("executablePath") or "Revit.exe",
+        }
+        input = {"session": {"selection": {"id": active_id}, "process": proc_payload}}
         return input | ({"document": {k: doc[k] for k in ("key", "fence")}} if doc else {})
 
     def close(name, doc):
@@ -256,7 +267,8 @@ with Drive("central-writes", needs="windows") as d:
 
         for worksets in ("kept", "stripped"):
             file_ = d.root / "docs" / f"{d.tag}{len(d.steps)}-detached-{worksets}.rvt"
-            opened = d.open_model(f"open the central detached, worksets {worksets}", central, "--detach")["document"]
+            opened_raw = d.open_model(f"open the central detached, worksets {worksets}", central, "--detach")
+            opened = opened_raw.get("document") if isinstance(opened_raw, dict) and isinstance(opened_raw.get("document"), dict) else opened_raw
             if worksets == "kept":
                 d.script("Save As the detached copy", SAVE_DETACHED, d.document(central.name), input={"path": str(file_)})
             else:

@@ -207,30 +207,88 @@ catalog.Register(new LambdaHandler(
     }));
 
 catalog.Register(new LambdaHandler(
+    new PeOperationDescriptor("document.temporary.release", EffectClass.SessionMutating, "Loopback temporary release", RequiresFence: true),
+    ctx => {
+        if (ctx.ExpectedFence is null) {
+            return PeOperationOutcome.Rejected(new PeError(PeErrorCodes.FenceRequired, "document.temporary.release requires expectedFence.", false));
+        }
+        TrackedDocumentSummary snap;
+        lock (stateLock) {
+            snap = activeDoc;
+            if (!ctx.ExpectedFence.Matches(snap.Fence)) {
+                return PeOperationOutcome.Rejected(new PeError(PeErrorCodes.DocFenceMismatch, "Temporary release fence mismatch.", false));
+            }
+        }
+        string? acqId = null;
+        string? bodyKey = null;
+        string? bodyInc = null;
+        string? bodyOpen = null;
+        if (!string.IsNullOrWhiteSpace(ctx.InputJson)) {
+            using var doc = JsonDocument.Parse(ctx.InputJson);
+            if (doc.RootElement.TryGetProperty("acquisitionId", out var a) && a.ValueKind == JsonValueKind.String)
+                acqId = a.GetString();
+            if (doc.RootElement.TryGetProperty("expectedFence", out var ef) && ef.ValueKind == JsonValueKind.Object) {
+                if (ef.TryGetProperty("key", out var k) && k.ValueKind == JsonValueKind.String)
+                    bodyKey = k.GetString();
+                if (ef.TryGetProperty("fence", out var f) && f.ValueKind == JsonValueKind.Object) {
+                    if (f.TryGetProperty("incarnationId", out var inc) && inc.ValueKind == JsonValueKind.String)
+                        bodyInc = inc.GetString();
+                    if (f.TryGetProperty("openId", out var op) && op.ValueKind == JsonValueKind.String)
+                        bodyOpen = op.GetString();
+                }
+            }
+        }
+        if (bodyKey != snap.Key.Id
+            || bodyInc != snap.Fence.OpenIncarnationId
+            || bodyOpen != snap.Fence.OpenSequence.ToString(System.Globalization.CultureInfo.InvariantCulture)) {
+            return PeOperationOutcome.Rejected(new PeError(PeErrorCodes.DocFenceMismatch, "Temporary release body fence does not match active document.", false));
+        }
+        var payload = JsonSerializer.Serialize(new {
+            acquisitionId = acqId ?? "acq-1",
+            status = "released",
+            document = (object?)null,
+            recoveryId = "handle-1",
+            reason = (string?)null,
+            outcome = "released"
+        });
+        return PeOperationOutcome.Committed(payload, EffectKnowledge.Confirmed);
+    }));
+
+catalog.Register(new LambdaHandler(
     new PeOperationDescriptor("loopback.emit-event", EffectClass.ReadOnly, "Emit synthetic doc.changed", RequiresFence: false),
     ctx => {
-        TrackedDocumentSummary updated;
-        lock (stateLock) {
-            activeDoc = BuildDoc(
-                activeDoc.Key.Id,
-                activeDoc.Fence.OpenIncarnationId,
-                activeDoc.Fence.OpenSequence,
-                activeDoc.Fence.RevisionSequence + 1,
-                activeDoc.Key.ModelPath ?? "/models/Hospital.rvt",
-                activeDoc.Key.Title ?? "Hospital.rvt",
-                activeDoc.Basis?.SavedRevision,
-                activeDoc.Basis?.NumberOfSaves,
-                linkObs);
-            updated = activeDoc;
+        var count = 1;
+        if (!string.IsNullOrWhiteSpace(ctx.InputJson)) {
+            using var doc = JsonDocument.Parse(ctx.InputJson);
+            if (doc.RootElement.TryGetProperty("count", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var parsed) && parsed > 0) {
+                count = Math.Min(parsed, 2000);
+            }
         }
-        var envelope = events.Publish(SseEventTypes.DocChanged, productId.Id, agentId, PeWireJson.Serialize(updated));
+        SseEventEnvelope envelope = null!;
+        TrackedDocumentSummary updated = null!;
+        for (var i = 0; i < count; i++) {
+            lock (stateLock) {
+                activeDoc = BuildDoc(
+                    activeDoc.Key.Id,
+                    activeDoc.Fence.OpenIncarnationId,
+                    activeDoc.Fence.OpenSequence,
+                    activeDoc.Fence.RevisionSequence + 1,
+                    activeDoc.Key.ModelPath ?? "/models/Hospital.rvt",
+                    activeDoc.Key.Title ?? "Hospital.rvt",
+                    activeDoc.Basis?.SavedRevision,
+                    activeDoc.Basis?.NumberOfSaves,
+                    linkObs);
+                updated = activeDoc;
+            }
+            envelope = events.Publish(SseEventTypes.DocChanged, productId.Id, agentId, PeWireJson.Serialize(updated));
+        }
         return PeOperationOutcome.Committed(JsonSerializer.Serialize(new { cursor = envelope.Cursor, revision = updated.Fence.RevisionSequence }), EffectKnowledge.None);
     }));
 
 var options = new AgentServerOptions(
     productId: productId,
     productVersion: "0.7.54-loopback",
-    sdkVersion: "2.0.0-cleanroom.34",
+    sdkVersion: "2.0.0-cleanroom.35",
     launchId: launchId,
     agentId: agentId,
     process: processIdentity,

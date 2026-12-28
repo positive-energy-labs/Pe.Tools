@@ -190,9 +190,17 @@ export function updateFailure(update: Machine["update"]): string | null {
 
 export const planWaits = (machine: Machine): OfferedUpdate | null => {
   const { check, phase, status } = machine.update;
-  if (!isOfferedUpdate(check) || updateInProgress(phase) || phase === "succeeded") return null;
-  if (status?.latestReceipts?.planId === check.planId && status.latestReceipts.install?.succeeded)
-    return null;
+  if (!isOfferedUpdate(check) || updateInProgress(phase)) return null;
+  const receipt = status?.latestReceipts;
+  const sameCompletedOffer =
+    receipt != null &&
+    (receipt.planId === check.planId ||
+      (receipt.install?.targetSemVer != null &&
+        receipt.install.targetSemVer === check.targetSemVer)) &&
+    (receipt.successorHealth?.healthy === true ||
+      (!receipt.successorHealth && receipt.install?.succeeded === true));
+  if (sameCompletedOffer) return null;
+  if (phase === "succeeded" && !receipt) return null;
   return check;
 };
 

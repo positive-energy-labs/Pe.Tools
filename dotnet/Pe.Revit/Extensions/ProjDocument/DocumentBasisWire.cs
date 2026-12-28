@@ -5,7 +5,7 @@ using System.Globalization;
 namespace Pe.Revit.Extensions.ProjDocument;
 
 public static class DocumentBasisWire {
-    public static DocumentBasisRef ToWire(this DocumentBasis basis, int keyEpoch = 0) =>
+    public static DocumentBasisRef ToWire(this DocumentBasis basis, int? keyEpoch = null) =>
         new(
             basis.DocumentKeyId,
             DocumentIdentityExtensions.SourceKeyOf(basis),
