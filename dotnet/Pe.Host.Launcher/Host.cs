@@ -111,7 +111,7 @@ internal static class Host {
     }
 
     private static int HostPort(string root) {
-        using var manifest = File.OpenRead(Path.Combine(root, "product.payloads.json"));
+        using var manifest = File.OpenRead(Path.Combine(root, "product.install.json"));
         var layout = (Layout)new DataContractJsonSerializer(typeof(Layout)).ReadObject(manifest);
         var port = layout.Payloads.Single(payload => payload.Name == "host").Service.Port;
         return port is > 0 and <= 65535 ? port : throw new InvalidDataException("Invalid installed Host port.");

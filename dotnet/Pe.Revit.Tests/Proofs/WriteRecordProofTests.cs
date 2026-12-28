@@ -1,7 +1,7 @@
 using Pe.Revit.Failures;
 using Pe.Revit.Global.Services.Host;
 using Pe.Revit.Operations;
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Db;
 using Pe.Shared.HostContracts.Bridge;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.HostContracts.Scripting;
@@ -82,12 +82,12 @@ public sealed partial class ScriptRunProofTests {
             Touched Write(bool commit) {
                 var scope = new ModelWrite(document);
                 using var window = OperationMonitor.Watch(scope);
-                using (var transaction = DocumentSandbox.BeginCommit(document, "Proof warned write", DocumentTx.RejectErrors)) {
+                using (var transaction = DocumentTx.Begin(document, "Proof warned write", DocumentTx.RejectErrors)) {
                     document.ProjectInformation.Name = "__pe_warned__" + commit;
                     var message = new FailureMessage(warning.GetId());
                     message.SetFailingElement(keep.ToElementId());
                     _ = document.PostFailure(message);
-                    if (commit) _ = transaction.CommitOrThrow();
+                    if (commit) _ = transaction.Commit();
                 }
                 return OpRunner.Touch(OpEffect.ModelWrite, scope.Facts(), window);
             }

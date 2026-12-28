@@ -39,6 +39,7 @@ export const productPathNames = {
   blobsDirectoryName: "Blobs",
   derivedDirectoryName: "Derived",
   localStateDirectoryName: ".local-state",
+  installManifestFileName: "product.install.json",
 } as const;
 
 const hostService = payload("VersionedApp", "host")?.service;

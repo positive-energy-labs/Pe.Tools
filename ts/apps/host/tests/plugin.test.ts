@@ -1,7 +1,6 @@
-import { reveal } from "@pe/host-contracts/credential-read";
-import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
-
-import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
+import { hostContextTokenPath, wrapServiceToken } from "@pe/host-contracts/node/service-identity";
+import { readServiceFile } from "@pe/revit-client/pe-service";
+import { claimServiceHost } from "@pe/revit-client/pe-service-host";
 import { peDbFencePath } from "@pe/host-internal/sqlite";
 import { peaAgentInstructions } from "@pe/mcps";
 import { peRoutes } from "@pe/product-catalog/catalog";
@@ -178,19 +177,20 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
 
     const receipt = await expect
       .poll(() =>
-        serviceCredentials.readServiceFile(hostOwnership.rootPath, hostOwnership.serviceName),
+        readServiceFile(hostOwnership.rootPath, hostOwnership.serviceName, wrapServiceToken),
       )
       .toMatchObject({
-        schemaVersion: 3,
+        schemaVersion: 1,
         port,
         pid: process.pid,
         health: "/host/status",
         processStartUtc: expect.any(String),
       });
     void receipt;
-    const serviceFile = await serviceCredentials.readServiceFile(
+    const serviceFile = await readServiceFile(
       hostOwnership.rootPath,
       hostOwnership.serviceName,
+      wrapServiceToken,
     );
     expect(serviceFile).not.toBeNull();
 
@@ -200,7 +200,7 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
 
     expect(statusRes.headers.has("x-pe-active-run")).toBe(false);
     active = true;
-    const serviceHeaders = { "x-pe-service-token": reveal(serviceFile!.token) };
+    const serviceHeaders = { "x-pe-service-token": serviceFile!.token() };
     healthHeaders.length = 0;
     for (const headers of [{}, { "x-pe-service-token": "invalid" }, serviceHeaders]) {
       const health = await fetch(`${base}/host/status`, { headers });
@@ -434,7 +434,7 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
         method: "POST",
         headers: {
           ...remoteHeaders,
-          "x-pe-service-token": reveal(serviceFile!.token),
+          "x-pe-service-token": serviceFile!.token(),
         },
       });
       expect(guestShutdown.status).toBe(403);
@@ -478,7 +478,7 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     await clientActions.body?.cancel();
     const clientShutdown = await fetch(`${base}/admin/shutdown`, {
       method: "POST",
-      headers: { ...remoteHeaders, "x-pe-service-token": reveal(serviceFile!.token) },
+      headers: { ...remoteHeaders, "x-pe-service-token": serviceFile!.token() },
     });
     expect(clientShutdown.status).toBe(403);
     await clientShutdown.body?.cancel();
@@ -506,7 +506,7 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
       method: "POST",
       headers: {
         ...remoteHeaders,
-        "x-pe-service-token": reveal(serviceFile!.token),
+        "x-pe-service-token": serviceFile!.token(),
       },
     });
     expect(remoteAdmin.status).toBe(403);
@@ -602,15 +602,13 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
 
     const authorizedShutdown = await fetch(`${base}/admin/shutdown`, {
       method: "POST",
-      headers: { "x-pe-service-token": reveal(serviceFile!.token) },
+      headers: { "x-pe-service-token": serviceFile!.token() },
     });
     expect(authorizedShutdown.status).toBe(200);
     expect(await authorizedShutdown.json()).toMatchObject({ shuttingDown: true });
     await expect.poll(() => harness.shutdownRequested).toBe(1);
 
-    expect(
-      await serviceCredentials.readServiceFile(hostOwnership.rootPath, hostOwnership.serviceName),
-    ).toBeNull();
+    expect(await readServiceFile(hostOwnership.rootPath, hostOwnership.serviceName)).toBeNull();
     const peDbPath = join(hostState().directory("host", hostOwnership.serviceName).path, "pe.db");
     const cacheDbPath = join(
       hostState().directory("host", hostOwnership.serviceName, "cache").path,
@@ -623,9 +621,7 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
 
     await harness.closeAll();
 
-    expect(
-      await serviceCredentials.readServiceFile(hostOwnership.rootPath, hostOwnership.serviceName),
-    ).toBeNull();
+    expect(await readServiceFile(hostOwnership.rootPath, hostOwnership.serviceName)).toBeNull();
     for (const dbPath of [peDbPath, cacheDbPath]) {
       const check = new DatabaseSync(dbPath);
       try {
@@ -670,7 +666,7 @@ test("S2 + L5: POST /admin/shutdown before onListening does not hang and invokes
 
 test("S2: refused service claim stops serving immediately, closes DB handles, and invokes host.requestShutdown()", async () => {
   const tempRoot = mkdtempSync(join(tmpdir(), "pe-plugin-claim-refused-"));
-  const incumbent = await serviceCredentials.claimServiceHost(tempRoot, {
+  const incumbent = await claimServiceHost(tempRoot, {
     name: hostOwnership.serviceName,
     lane: "dev",
     version: "dev",
@@ -769,7 +765,7 @@ test("S2: refused service claim stops serving immediately, closes DB handles, an
     expect(outcome.status).toBe(503);
     expect(outcome.openDbFds).toEqual([]);
 
-    const recorded = await serviceCredentials.readServiceFile(tempRoot, hostOwnership.serviceName);
+    const recorded = await readServiceFile(tempRoot, hostOwnership.serviceName);
     expect(recorded?.port).toBe(49999);
     const db = new DatabaseSync(
       join(tempRoot, "state", "host", hostOwnership.serviceName, "pe.db"),

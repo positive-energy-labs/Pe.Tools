@@ -2,7 +2,7 @@ import { NodeHttpServer, NodeWS } from "@effect/platform-node";
 import { appRouteByPath } from "@pe/host-contracts/agent";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { PE_MCP_PATH, PE_SIGN_IN_PATH } from "@pe/host-contracts/contracts";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import type { ServiceHostHandle } from "@pe/revit-client/pe-service-host";
 
 import { AuthorityDb, RevitFleet } from "@pe/host-core";
 import { closeSharedPeDb, sharedPeDb } from "@pe/host-internal/sqlite";
@@ -425,9 +425,18 @@ export default async function registerPePlugin(
         : undefined;
     const webRoot = resolveWebRoot(config);
     const hasWebRoot = Boolean(webRoot && existsSync(webRoot));
+    const isBusyForStop = (): string | false => {
+      if (host.hasLiveRun()) return "Pea has a live turn running.";
+      return false;
+    };
     const updates =
       config.lane === "installed"
-        ? yield* hostUpdateLifecycle(telemetry, () => boundPort || null, requestShutdown)
+        ? yield* hostUpdateLifecycle(
+            telemetry,
+            () => boundPort || null,
+            requestShutdown,
+            isBusyForStop,
+          ).pipe(Effect.provide(coreLayer))
         : undefined;
     const runTray = yield* FiberSet.makeRuntimePromise();
     const peDb = sharedPeDb(peDbPath);
@@ -464,6 +473,7 @@ export default async function registerPePlugin(
               updates.requestId,
             )
         : undefined,
+      isBusyForStop,
       requestShutdown: () => {
         if (process.connected && process.env.PE_DEV_SUPERVISED === "1") process.send?.("retired");
         requestShutdown();

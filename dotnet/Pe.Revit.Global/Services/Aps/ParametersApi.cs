@@ -1,5 +1,11 @@
+using Pe.Revit.Json;
+#if NET8_0_OR_GREATER
+using System.Text.Json;
+using System.Text.Json.Serialization;
+#else
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+#endif
 
 namespace Pe.Revit.Global.Services.Aps;
 
@@ -68,7 +74,27 @@ public class ParametersApi {
 
             [JsonIgnore]
             public bool IsArchived =>
-                this.Metadata?.Any(m => m.Id == "isArchived" && m.Value is bool v && v) == true;
+                this.Metadata?.Any(m => m.Id == "isArchived" && IsTrue(m.Value)) == true;
+
+            private static bool IsTrue(object? value) => value switch {
+                bool b => b,
+#if NET8_0_OR_GREATER
+                JsonElement { ValueKind: JsonValueKind.True } => true,
+#else
+                JValue { Value: bool b } => b,
+#endif
+                _ => false
+            };
+
+            private static string? AsString(object? value) => value switch {
+                string s => s,
+#if NET8_0_OR_GREATER
+                JsonElement { ValueKind: JsonValueKind.String } el => el.GetString(),
+#else
+                JValue { Value: string s } => s,
+#endif
+                _ => null
+            };
 
             [JsonIgnore]
             public ParameterDownloadOpts DownloadOptions => this._downloadOptions ??= new ParameterDownloadOpts(this);
@@ -99,9 +125,9 @@ public class ParametersApi {
                     if (parent.Metadata != null) {
                         foreach (var item in parent.Metadata) {
                             _ = item.Id switch {
-                                "isHidden" => this.Visible = !(item.Value is bool v && v),
+                                "isHidden" => this.Visible = !IsTrue(item.Value),
                                 "instanceTypeAssociation" => this.IsInstance =
-                                    item.Value is not string s ||
+                                    AsString(item.Value) is not { } s ||
                                     s.Equals("INSTANCE", StringComparison.OrdinalIgnoreCase),
                                 "categories" => this._categories = ReadMetadataBindings(item.Value),
                                 "group" => this._groupId = ReadMetadataBinding(item.Value)?.Id,
@@ -126,15 +152,23 @@ public class ParametersApi {
                     return dashIndex > 0 ? parameterPart[..dashIndex] : parameterPart;
                 }
 
-                private static List<MetadataBinding>? ReadMetadataBindings(object? value) => value switch {
+                internal static List<MetadataBinding>? ReadMetadataBindings(object? value) => value switch {
                     List<MetadataBinding> bindings => bindings,
+#if NET8_0_OR_GREATER
+                    JsonElement { ValueKind: JsonValueKind.Array } el => CollectibleJson.Deserialize<List<MetadataBinding>>(el.GetRawText()),
+#else
                     JArray array => array.ToObject<List<MetadataBinding>>(),
+#endif
                     _ => null
                 };
 
-                private static MetadataBinding? ReadMetadataBinding(object? value) => value switch {
+                internal static MetadataBinding? ReadMetadataBinding(object? value) => value switch {
                     MetadataBinding binding => binding,
+#if NET8_0_OR_GREATER
+                    JsonElement { ValueKind: JsonValueKind.Object } el => CollectibleJson.Deserialize<MetadataBinding>(el.GetRawText()),
+#else
                     JObject obj => obj.ToObject<MetadataBinding>(),
+#endif
                     _ => null
                 };
 

@@ -11,7 +11,8 @@ import { resolveRhvacTool, rhvacInspectDesktop } from "../src/local/rhvac-runner
 import { settle, settleExit } from "./effect-test.ts";
 
 const REPO = resolve(import.meta.dirname, "../../../..");
-const MANIFEST = "product.payloads.json";
+const CHECKOUT_MANIFEST = "product.payloads.json";
+const INSTALL_MANIFEST = "product.install.json";
 const checkoutReader = (root: string) =>
   join(root, ".artifacts/build/Pe.Rhvac.Tool/Debug.R25/Pe.Rhvac.Tool.exe");
 const folder = () => mkdtempSync(join(tmpdir(), "pe-rhvac-reader-"));
@@ -34,7 +35,7 @@ async function refusal(roots: Parameters<typeof resolveRhvacTool>[0]) {
 test("An installed host runs the shipped reader as the installed owner, even beside a built checkout", async () => {
   const [installedRoot, sourceRoot] = [folder(), folder()];
   put(checkoutReader(sourceRoot));
-  cpSync(join(REPO, MANIFEST), join(installedRoot, MANIFEST));
+  cpSync(join(REPO, CHECKOUT_MANIFEST), join(installedRoot, INSTALL_MANIFEST));
   const executable = put(join(installedRoot, productInstallLayout["VersionedApp:rhvac"]));
   const owner = ["--lane", "installed", "--root", installedRoot];
   expect(await settle(find({ installedRoot, sourceRoot: null }))).toEqual({ executable, owner });
@@ -45,7 +46,7 @@ test("A damaged install names the file it expected and never falls back to a che
   const [installedRoot, sourceRoot] = [folder(), folder()];
   put(checkoutReader(sourceRoot));
   const roots = { installedRoot, sourceRoot };
-  const manifest = join(installedRoot, MANIFEST);
+  const manifest = join(installedRoot, INSTALL_MANIFEST);
   expect(await refusal(roots)).toContain(manifest);
   for (const damaged of [
     "{ not json",
@@ -58,7 +59,7 @@ test("A damaged install names the file it expected and never falls back to a che
     writeFileSync(manifest, damaged);
     expect(await refusal(roots)).toContain(manifest);
   }
-  cpSync(join(REPO, MANIFEST), manifest);
+  cpSync(join(REPO, CHECKOUT_MANIFEST), manifest);
   expect(await refusal(roots)).toContain(
     join(installedRoot, productInstallLayout["VersionedApp:rhvac"]),
   );
@@ -76,7 +77,7 @@ test("A checkout host runs the checkout build and names it when it is not built"
 });
 
 test("The payload is the .NET Framework 4.8 reader that the staging script publishes", () => {
-  const manifest = JSON.parse(readFileSync(join(REPO, MANIFEST), "utf8")) as {
+  const manifest = JSON.parse(readFileSync(join(REPO, CHECKOUT_MANIFEST), "utf8")) as {
     payloads: { name: string }[];
   };
   expect(manifest.payloads.find(({ name }) => name === "rhvac")).toEqual({
@@ -94,8 +95,8 @@ test.skipIf(process.platform !== "win32")(
   "An install with no checkout reads a load report through the 32-bit Jet driver",
   async () => {
     const root = folder();
-    cpSync(join(REPO, MANIFEST), join(root, MANIFEST));
-    cpSync(dirname(checkoutReader(REPO)), join(root, "bin", "rhvac"), { recursive: true });
+    cpSync(join(REPO, CHECKOUT_MANIFEST), join(root, INSTALL_MANIFEST));
+    cpSync(dirname(checkoutReader(REPO)), join(root, "apps", "rhvac"), { recursive: true });
     const path = join(root, "sample.r10");
     execFileSync(
       join(process.env.SystemRoot!, "SysWOW64/WindowsPowerShell/v1.0/powershell.exe"),

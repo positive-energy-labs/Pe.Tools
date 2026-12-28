@@ -12,7 +12,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "vite-plus/test";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import type { ServiceHostHandle } from "@pe/revit-client/pe-service-host";
 
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { RequestIdentity, RunRegistry } from "@pe/host-core";

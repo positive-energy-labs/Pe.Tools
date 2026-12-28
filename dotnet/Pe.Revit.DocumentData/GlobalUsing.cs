@@ -7,6 +7,7 @@ global using System.Text;
 global using Autodesk.Revit.ApplicationServices;
 global using Autodesk.Revit.DB;
 global using Autodesk.Revit.UI;
+global using Nice3point.Revit.Extensions;
 global using Pe.Revit.Extensions.ProjDocument;
 global using Pe.Revit.Parameters;
 global using Pe.Bcl.Compat;

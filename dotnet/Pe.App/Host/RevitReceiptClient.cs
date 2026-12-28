@@ -1,5 +1,3 @@
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using Pe.Revit.ServiceClient;
 using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.Product;
@@ -7,6 +5,8 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
 using System.Text;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace Pe.App.Host;
 
@@ -16,7 +16,7 @@ internal static class RevitReceiptClient {
     internal enum Delivery { Accepted, Invalid, Retry }
 
     internal static Task<Delivery> ForwardAsync(JObject fact, CancellationToken cancellationToken) =>
-        PostAsync("receipts", "fact", fact, (string?)fact["emitter"]?["build"], cancellationToken);
+        PostAsync("receipts", "fact", fact, fact["emitter"]?["build"]?.Value<string>(), cancellationToken);
 
     internal static Task<Delivery> ObserveAsync(JObject observation, string? build, CancellationToken cancellationToken) =>
         PostAsync("observations", "observation", observation, build, cancellationToken);
@@ -32,7 +32,7 @@ internal static class RevitReceiptClient {
                     ["processId"] = process.Id,
                     ["processStartUtcUnixMs"] = new DateTimeOffset(process.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds(),
                     ["buildStamp"] = build,
-                    [field] = value,
+                    [field] = value.DeepClone(),
                 };
                 var uri = new Uri($"http://127.0.0.1:{host.Port}/api/revit/{route}");
                 using var request = CapabilityCatalogClient.Request(HttpMethod.Post, uri);

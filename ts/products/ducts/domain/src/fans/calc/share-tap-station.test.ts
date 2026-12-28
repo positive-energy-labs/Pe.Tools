@@ -3,7 +3,7 @@ import raw from "../../fixtures/manual-d-20261102.json" with { type: "json" };
 import { inputsFor, withFamilyFlipped } from "../../inputs.fixture.ts";
 import { suggestRoster } from "../../roster.ts";
 import { friction, sectionOf } from "../../loss-physics.ts";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import { recorded } from "../../snapshot.fixture.ts";
 import { VOCABULARY } from "../../calc/scoped-snapshot.ts";
 import { toCapture } from "../../capture.ts";

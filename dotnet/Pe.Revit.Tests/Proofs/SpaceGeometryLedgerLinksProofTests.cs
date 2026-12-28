@@ -1,4 +1,6 @@
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
 using System.IO;
@@ -8,20 +10,20 @@ namespace Pe.Revit.Tests;
 public sealed class SpaceGeometryLedgerLinksProofTests {
     [Test]
     public void UnloadReleasesLinkedIdsAndReloadCountsThemAgain(UIApplication uiApplication) {
-        using var tracker = new DocumentTracker(uiApplication);
-        SpaceWorld.Wire(tracker);
+        using var scope = new Pe.Revit.Tests.Proofs.ScopedTestTracker(uiApplication);
+        using var wired = SpaceWorld.Wire(scope.Tracker);
         var directory = Path.Combine(Path.GetTempPath(), "pe-ledger-unload-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         Document? host = null;
         var closed = new List<string>();
-        tracker.Closed += key => closed.Add(key.Value);
+        scope.Tracker.Closed += c => closed.Add(c.DocumentKeyId);
         try {
             var sourcePath = CreateSource(uiApplication, directory);
             host = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
             host.SaveAs(Path.Combine(directory, "host.rvt"));
             var link = Link(host, sourcePath);
             var linkType = (RevitLinkType)host.GetElement(link.GetTypeId());
-            var linkKey = PeDocumentIdentity.KeyOf(link.GetLinkDocument()!).Value;
+            var linkKey = link.GetLinkDocument()!.DocumentKeyId();
             var first = Read(host).NewlyTessellatedCount;
             Assert.That(GeometryLedger.Snapshot([linkKey]), Is.Not.Empty, "The detailed read must tessellate linked elements.");
 
@@ -32,7 +34,7 @@ public sealed class SpaceGeometryLedgerLinksProofTests {
                 "An unloaded link's ids must leave the ledger while its host stays open.");
 
             linkType.Reload();
-            Assert.That(PeDocumentIdentity.KeyOf(link.GetLinkDocument()!).Value, Is.EqualTo(linkKey));
+            Assert.That(link.GetLinkDocument()!.DocumentKeyId(), Is.EqualTo(linkKey));
             Assert.That(Read(host).NewlyTessellatedCount, Is.EqualTo(first),
                 "A reloaded link is fresh native geometry; stale ids would undercount it.");
 
@@ -54,19 +56,19 @@ public sealed class SpaceGeometryLedgerLinksProofTests {
     public void SharedLinkIdsSurviveUntilTheLastHostCloses(UIApplication uiApplication) => CloseHosts(uiApplication, true);
 
     private static void CloseHosts(UIApplication uiApplication, bool shared) {
-        using var tracker = new DocumentTracker(uiApplication);
-        SpaceWorld.Wire(tracker);
+        using var scope = new Pe.Revit.Tests.Proofs.ScopedTestTracker(uiApplication);
+        using var wired = SpaceWorld.Wire(scope.Tracker);
         var directory = Path.Combine(Path.GetTempPath(), "pe-ledger-links-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         var hostPath = Path.Combine(directory, "host.rvt");
         Document? host = null, other = null;
         var closed = new List<string>();
-        tracker.Closed += key => closed.Add(key.Value);
+        scope.Tracker.Closed += c => closed.Add(c.DocumentKeyId);
         try {
             var sourcePath = CreateSource(uiApplication, directory);
             host = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
             var link = Link(host, sourcePath);
-            var linkKey = PeDocumentIdentity.KeyOf(link.GetLinkDocument()!).Value;
+            var linkKey = link.GetLinkDocument()!.DocumentKeyId();
             var first = Read(host);
             Assert.That(first.NewlyTessellatedCount, Is.GreaterThan(0));
             var retained = GeometryLedger.Snapshot([linkKey]);
@@ -75,7 +77,7 @@ public sealed class SpaceGeometryLedgerLinksProofTests {
             host.SaveAs(hostPath);
             if (shared) {
                 other = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
-                Assert.That(PeDocumentIdentity.KeyOf(Link(other, sourcePath).GetLinkDocument()!).Value, Is.EqualTo(linkKey));
+                Assert.That(Link(other, sourcePath).GetLinkDocument()!.DocumentKeyId(), Is.EqualTo(linkKey));
             }
             closed.Clear();
             Assert.That(host.Close(false), Is.True);

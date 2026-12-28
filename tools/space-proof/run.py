@@ -134,7 +134,7 @@ _BACKEND = None
 
 def service_pid():
     """Live host pid for this checkout from the service files, else None."""
-    svc = state_root() / "state" / "service"
+    svc = state_root() / "services"
     for f in svc.glob("host-source-*.json"):
         try:
             j = json.loads(f.read_text(encoding="utf8"))
@@ -166,7 +166,7 @@ def stop_dev_host():
     if os.environ.get("PE_PROOF_KEEP_HOST") == "1":
         print("  dev host kept (PE_PROOF_KEEP_HOST=1); the caller stops it", flush=True)
         return []
-    svc = state_root() / "state" / "service"
+    svc = state_root() / "services"
     stopped = []
     for f in svc.glob("host-source-*.json"):
         try:

@@ -397,8 +397,24 @@ def find_marked(obj: Any, marker: str = "rehearse") -> dict | None:
 def revit_pids() -> set[int]:
     if os.name != "nt":
         return set()
-    r = subprocess.run(["tasklist", "/FO", "CSV", "/NH", "/FI", "IMAGENAME eq Revit.exe"], capture_output=True, text=True, check=False)
-    return {int(m.group(1)) for m in re.finditer(r'^"Revit\.exe","(\d+)"', r.stdout, re.M)}
+    r = subprocess.run(["dotnet", "tool", "run", "pe-revit", "--", "session", "list", "--json"],
+                       cwd=CHECKOUT, capture_output=True, text=True, check=False)
+    if r.returncode != 0:
+        return set()
+    try:
+        rows = json.loads(r.stdout)
+    except json.JSONDecodeError:
+        return set()
+    if not isinstance(rows, list):
+        return set()
+    return {
+        pid
+        for row in rows
+        if isinstance(row, dict)
+        and str(row.get("state") or "").lower() not in ("stopped", "failed")
+        and isinstance((row.get("process") or {}).get("pid"), int)
+        and (pid := row["process"]["pid"]) > 0
+    }
 
 
 def private_bytes(pids: set[int]) -> int | None:
@@ -434,15 +450,14 @@ def nunit(args: list[str]) -> int:
     write(root, "run.json", run)
     before = revit_pids()
     POINTER.write_text(str(root), encoding="utf8")
-    argv = ["dotnet", "tool", "run", "pe-revit", "--", "test", "--project", TEST_PROJECT, "--year", "25",
-            "--match", TEST_MATCH, "--deadline", "3h"]
+    argv = ["dotnet", "tool", "run", "pe-revit", "--", "test", "--project", TEST_PROJECT, "--year", "2025",
+            "--match", TEST_MATCH, "--timeout-sec", "10800", "--json"]
     result: dict = {}
     try:
         result = record(root, argv, timeout=4 * 3600, env={"PE_REHEARSE_PROBE_OUT": str(root)})
         run["exit_code"] = result["exitCode"]
     finally:
         POINTER.unlink(missing_ok=True)
-        time.sleep(5)  # pe-revit test stops its ephemeral Revit before returning; give the OS a moment to reap it
         after = revit_pids()
         surviving = sorted(after - before)
         write(root, "teardown.json", {"clean": not surviving and not POINTER.exists(), "surviving_pids": surviving,
@@ -676,11 +691,12 @@ def ex1(args: list[str]) -> int:
         copies = {Path(m["copy"]).stem: m for m in state.get("modelCopies") or []}
         bytes_before = None
         for i, stage in enumerate(STAGES):
-            open_id = dig(opens[i], "result.document.openId") or dig(opens[i], "result.openId")
+            open_id = dig(opens[i], "result.document.openId") or dig(opens[i], "result.openId") or dig(opens[i], "docId")
             body = script_body(root, f"ex1-{stage}", EX1_SCRIPT.replace("__STAGE__", stage).replace("__OWNER__", owner)
                                .replace("__CONNECTOR__", connector))
-            call = accept_sdk(root, run_id, f"rehearse-ex1-{stage}", ["op", "run", "scripting.execute", "--doc", str(open_id),
-                                                                     "--body", str(body), "--deadline", "15m", "--json"])
+            call = accept_sdk(root, run_id, f"rehearse-ex1-{stage}",
+                              ["ops", "invoke", "--launch", f"acc-{run_id}", "--product-id", "Pe.Tools",
+                               "--op", "scripting.execute", "--input-json", f"@{body}", "--timeout-ms", "900000", "--json"])
             receipt = CHECKOUT / ".artifacts" / "accept" / run_id / "ev" / f"rehearse-ex1-{stage}.json"
             raw = receipt.read_text(encoding="utf8") if receipt.exists() else call["stdout"]
             result = find_marked(last_json(raw) or raw)
@@ -703,7 +719,7 @@ def ex1(args: list[str]) -> int:
         rows, _, _ = accept_spans(run_id)
         stamps = [r for r in rows if not has_seq(r.get("argv") or [], "--plan")]
         start = next((r for r in stamps if has_seq(r.get("argv") or [], "session", "start")), {})
-        opens_ms = [ms_between(r.get("start"), r.get("end")) for r in stamps if has_seq(r.get("argv") or [], "doc", "open")]
+        opens_ms = [ms_between(r.get("start"), r.get("end")) for r in stamps if has_seq(r.get("argv") or [], "docs", "open")]
         stage_times = [arm["stages"][s]["timings"] for s in STAGES]
         arm["timings"] = {
             "dispatch_ms": ms_between(run["dispatched_utc"], setup["start"]),
@@ -832,28 +848,32 @@ def worker(args: list[str]) -> int:
         arm["models"] = {"in_place_sha256": (state.get("modelCopies") or [{}])[0].get("copySha256"),
                          "worker_sha256": sha256(w_copy), "source": str(model)}
         main_pids = revit_pids() - revit_before
-        start = pe_revit(root, ["start", "--snapshot", "--year", "25", "--id", worker_id, "--background", "--all-addins", "--json"], 3600)
+        start = pe_revit(root, ["session", "start", "--snapshot", "--year", "2025", "--launch-id", worker_id,
+                                "--project", "dotnet/Pe.App/Pe.App.csproj", "--background", "--all-addins", "--json"], 3600)
         started_worker = start["exitCode"] == 0
         timings["startup_ms"] = span(start)
         if not started_worker:
             raise RuntimeError(f"worker start exited {start['exitCode']} (see {start['log']})")
-        worker_pid = next(iter(revit_pids() - revit_before - main_pids), None)
-        opened = pe_revit(root, ["doc", "open", str(w_copy), "--id", worker_id, "--links", "allow", "--json"], 3600)
+        worker_pid = dig(last_json(start["stdout"]) or {}, "session.process.pid") or next(iter(revit_pids() - revit_before - main_pids), None)
+        opened = pe_revit(root, ["docs", "open", "--launch", worker_id, "--path", str(w_copy), "--links", "allow", "--json"], 3600)
         timings["model_open_ms"] = span(opened)
-        worker_open = dig(last_json(opened["stdout"]) or {}, "result.document.openId") or dig(last_json(opened["stdout"]) or {}, "result.openId")
+        opened_json = last_json(opened["stdout"]) or {}
+        worker_open = dig(opened_json, "result.document.openId") or dig(opened_json, "result.openId") or dig(opened_json, "docId")
         if opened["exitCode"] != 0 or not worker_open:
-            raise RuntimeError(f"worker doc open exited {opened['exitCode']} (see {opened['log']})")
+            raise RuntimeError(f"worker docs open exited {opened['exitCode']} (see {opened['log']})")
 
         def on_worker(name: str, script: str, extra: list[str] | None = None) -> tuple[dict, dict | None]:
             body = script_body(root, name, script)
-            call = pe_revit(root, ["op", "run", "scripting.execute", "--id", worker_id, "--doc", str(worker_open), "--body", str(body),
-                                   "--deadline", "15m", "--json", *(extra or [])])
+            call = pe_revit(root, ["ops", "invoke", "--launch", worker_id, "--product-id", "Pe.Tools",
+                                   "--op", "scripting.execute", "--input-json", f"@{body}", "--timeout-ms", "900000",
+                                   "--json", *(extra or [])])
             return call, find_marked(last_json(call["stdout"]) or call["stdout"])
 
         def in_place(name: str, script: str) -> tuple[dict, dict | None]:
             body = script_body(root, name, script)
-            call = accept_sdk(root, run_id, name, ["op", "run", "scripting.execute", "--doc", str(in_place_open), "--body", str(body),
-                                                   "--deadline", "15m", "--json"])
+            call = accept_sdk(root, run_id, name,
+                              ["ops", "invoke", "--launch", f"acc-{run_id}", "--product-id", "Pe.Tools",
+                               "--op", "scripting.execute", "--input-json", f"@{body}", "--timeout-ms", "900000", "--json"])
             receipt = CHECKOUT / ".artifacts" / "accept" / run_id / "ev" / f"{name}.json"
             raw = receipt.read_text(encoding="utf8") if receipt.exists() else call["stdout"]
             return call, find_marked(last_json(raw) or raw)
@@ -877,14 +897,12 @@ def worker(args: list[str]) -> int:
         arm["option_parity"] = [{"option": w.get("option"), "match": (w.get("flow_cfm"), w.get("is_well_connected")) ==
                                  (i.get("flow_cfm"), i.get("is_well_connected"))} for w, i in zip(arm["options"], arm["in_place"])]
 
-        # Cancellation: a 60 s option queued without waiting, cancelled, then a read-only probe must see nothing kept.
         body = script_body(root, "worker-cancel", option_script(4, 14, hold_ms=60_000))
-        queued = pe_revit(root, ["op", "run", "scripting.execute", "--id", worker_id, "--doc", str(worker_open), "--body", str(body),
-                                 "--no-wait", "--json"])
+        queued = pe_revit(root, ["ops", "invoke", "--launch", worker_id, "--product-id", "Pe.Tools",
+                                 "--op", "scripting.execute", "--input-json", f"@{body}", "--no-wait", "--json"])
         request_id = dig(last_json(queued["stdout"]) or {}, "requestId") or (re.search(r"[0-9a-f]{8}-[0-9a-f-]{27}", queued["stdout"]) or [None])[0]
-        time.sleep(3)
-        cancel = pe_revit(root, ["op", "cancel", str(request_id), "--json"])
-        waited = pe_revit(root, ["op", "wait", str(request_id), "--deadline", "5m", "--json"], 900)
+        cancel = pe_revit(root, ["ops", "cancel", "--product-id", "Pe.Tools", "--request-id", str(request_id), "--json"])
+        waited = pe_revit(root, ["ops", "wait", "--product-id", "Pe.Tools", "--request-id", str(request_id), "--timeout-sec", "300", "--json"], 900)
         timings["cancel_ms"] = ms_between(cancel["start"], waited["end"])
         _, after = on_worker("worker-after-cancel", option_script(0, 0))
         base = arm["options"][0]
@@ -902,9 +920,8 @@ def worker(args: list[str]) -> int:
     finally:
         stopped = None
         if started_worker:
-            stopped = pe_revit(root, ["stop", "--id", worker_id, "--unsaved", "discard", "--force", "--json"], 900)
+            stopped = pe_revit(root, ["session", "stop", "--launch", worker_id, "--unsaved", "discard", "--force", "--json"], 900)
             timings["shutdown_ms"] = span(stopped)
-        time.sleep(5)
         alive = revit_pids()
         worker_left = sorted({worker_pid} & alive) if worker_pid else []
         arm.setdefault("memory", {})["post_shutdown_private_bytes"] = private_bytes(alive)
@@ -944,21 +961,21 @@ git fetch; git checkout --detach <SHA>; mise run setup
 
 # 1. Arms 1A, 1B-synthetic, 2, 3, 4: one frozen build, one bundled pe-revit test (temp copies only; NUnit finally
 #    blocks close and delete them; pe-revit test stops its ephemeral Revit). Wraps:
-#    dotnet tool run pe-revit -- test --project {TEST_PROJECT} --year 25 --match '{TEST_MATCH}' --deadline 3h
+#    dotnet tool run pe-revit -- test --project {TEST_PROJECT} --year 2025 --match '{TEST_MATCH}' --timeout-sec 10800 --json
 python tools/rehearse_probe.py nunit --run lp-j1-nunit-{stamp}
 
 # 2. Arm 1B · Chadds EX 1 ({EX1_END}, system {EX1_SYSTEM}) on byte-identical A.rvt/B.rvt/C.rvt. Wraps, with teardown in finally:
 #    python tools/acceptance.py setup lp-j1-ex1-{stamp} --year 2025 --all-addins --model <chadds>=A.rvt --model <chadds>=B.rvt --model <chadds>=C.rvt
-#    python tools/acceptance.py sdk lp-j1-ex1-{stamp} rehearse-ex1-<A|B|C> op run scripting.execute --doc <openId> --body <stage>.json
+#    python tools/acceptance.py sdk lp-j1-ex1-{stamp} rehearse-ex1-<A|B|C> ops invoke --launch acc-lp-j1-ex1-{stamp} --product-id Pe.Tools --op scripting.execute --input-json @<stage>.json
 #    python tools/acceptance.py teardown lp-j1-ex1-{stamp}
 python tools/rehearse_probe.py ex1 --run lp-j1-ex1-{stamp}
 
 # 3. Arm 5 · warm detached worker vs in place: 3 options on each, a cancelled 60 s option, post-shutdown RAM. Wraps:
 #    python tools/acceptance.py setup lp-j1-worker-{stamp} --year 2025 --all-addins --model <chadds>=A.rvt
-#    dotnet tool run pe-revit -- start --snapshot --year 25 --id lp-j1-aux --background --all-addins
-#    dotnet tool run pe-revit -- doc open <run>/docs/W.rvt --id lp-j1-aux --links allow
-#    dotnet tool run pe-revit -- op run scripting.execute --id lp-j1-aux --doc <openId> --body <option>.json   (x3, + --no-wait/op cancel)
-#    finally: dotnet tool run pe-revit -- stop --id lp-j1-aux --unsaved discard --force ; python tools/acceptance.py teardown lp-j1-worker-{stamp}
+#    dotnet tool run pe-revit -- session start --snapshot --year 2025 --launch-id lp-j1-aux --project dotnet/Pe.App/Pe.App.csproj --background --all-addins
+#    dotnet tool run pe-revit -- docs open --launch lp-j1-aux --path <run>/docs/W.rvt --links allow
+#    dotnet tool run pe-revit -- ops invoke --launch lp-j1-aux --product-id Pe.Tools --op scripting.execute --input-json @<option>.json   (x3, + --no-wait/ops cancel)
+#    finally: dotnet tool run pe-revit -- session stop --launch lp-j1-aux --unsaved discard --force ; python tools/acceptance.py teardown lp-j1-worker-{stamp}
 python tools/rehearse_probe.py worker --run lp-j1-worker-{stamp} --worker-id lp-j1-aux
 
 # Re-judge any saved run (never trust exit 0): artifacts in .artifacts/rehearse/<run>/

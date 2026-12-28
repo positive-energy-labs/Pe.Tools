@@ -2,12 +2,12 @@ import { NodeHttpServer, NodeServices } from "@effect/platform-node";
 import { Deferred, Effect, Exit, Layer, Scope } from "effect";
 import { HttpRouter } from "effect/http";
 import { createServer } from "node:http";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import type { ServiceHostHandle } from "@pe/revit-client/pe-service-host";
 import { serviceHeaders } from "./callers.ts";
 
 import { HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { LastPerson } from "@pe/host-contracts/agent";
-import { hostServiceName } from "@pe/host-contracts/node/service-identity";
+import { hostServiceName } from "@pe/runtime/runtime-owner";
 import { expect, test } from "vite-plus/test";
 import { coreRequestIdentityMiddleware, hostStatusRoute } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";

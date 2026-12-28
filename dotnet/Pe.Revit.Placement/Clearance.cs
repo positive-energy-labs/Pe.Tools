@@ -1,4 +1,4 @@
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
 using Pe.Space;
@@ -249,7 +249,7 @@ internal sealed class Clearance {
     internal static SubjectExclusion SubjectOf(Document doc, Element e) => Subject(doc, e);
 
     private static SubjectExclusion Subject(Document doc, Element e) {
-        var key = PeDocumentIdentity.KeyOf(doc).Value;
+        var key = doc.DocumentKeyId();
         return new SubjectExclusion(key, new Pe.Shared.RevitData.Space.Placement(key, null), e.UniqueId);
     }
 

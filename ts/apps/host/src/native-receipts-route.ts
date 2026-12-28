@@ -1,7 +1,6 @@
 import { NodeHttpServerRequest } from "@effect/platform-node";
 import { HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { receiptProducerSchema } from "./host-facts.ts";
-import { computeBridgeSessionId } from "./sdk-document-identity.ts";
 
 import { HostConfig, RequestIdentity, RevitFleet } from "@pe/host-core";
 import { ByteSize, Effect, Layer } from "effect";
@@ -13,6 +12,7 @@ import { acceptNativeProducer, ReceiptExport } from "./receipt-export.ts";
 import { revitObservationSchema, type RevitObservations } from "./revit-observations.ts";
 
 const producer = z.strictObject({
+  launchId: z.string().min(1).max(64).optional(),
   processId: z.int().positive(),
   processStartUtcUnixMs: z.int().positive(),
   buildStamp: z.string().min(1).max(128),
@@ -57,13 +57,15 @@ export const nativeReceiptsRoute = (observations: RevitObservations) =>
             if (raw._tag === "None") return Response.empty({ status: 400 });
             const parsed = schema.safeParse(raw.value);
             if (!parsed.success) return Response.empty({ status: 400 });
-            const { processId, processStartUtcUnixMs, buildStamp } = parsed.data;
-            const sessionId = yield* Effect.promise(() =>
-              computeBridgeSessionId({ processId, processStartUtcUnixMs }),
-            );
-            if (!sessionId) return Response.empty({ status: 400 });
-            const { sessions } = yield* fleet.roster;
-            const session = sessions.find((entry) => entry.sessionId === sessionId);
+            const { launchId, processId, processStartUtcUnixMs, buildStamp } = parsed.data;
+            const { sessions, documents } = yield* fleet.roster;
+            const session = launchId
+              ? sessions.find((entry) => entry.sessionId === launchId)
+              : sessions.find(
+                  (entry) =>
+                    entry.process.id === processId &&
+                    entry.process.startUtcUnixMs === processStartUtcUnixMs,
+                );
             if (
               !session ||
               session.process.id !== processId ||
@@ -76,8 +78,15 @@ export const nativeReceiptsRoute = (observations: RevitObservations) =>
 
             if ("observation" in parsed.data) {
               const value = parsed.data.observation;
+              const sessionDocs = documents.filter((doc) => doc.sessionId === session.sessionId);
+              const matchesDocIncarnation = sessionDocs.some(
+                (doc) => doc.act.fence.incarnationId === value.target.fence.incarnationId,
+              );
+              const matchesClosedAfterRemoval =
+                value.event.kind === "closed" &&
+                sessionDocs.every((doc) => doc.act.key !== value.target.key);
               if (
-                value.target.fence.incarnationId !== session.process.instanceId ||
+                (!matchesDocIncarnation && !matchesClosedAfterRemoval) ||
                 value.at < processStartUtcUnixMs
               )
                 return Response.empty({ status: 409 });
@@ -106,7 +115,7 @@ export const nativeReceiptsRoute = (observations: RevitObservations) =>
             const recorded = yield* acceptNativeProducer(exporter, {
               fact,
               connection: {
-                sessionId,
+                sessionId: session.sessionId,
                 lane: host.lane,
                 buildStamp,
               },

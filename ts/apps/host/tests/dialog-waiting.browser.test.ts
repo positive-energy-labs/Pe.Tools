@@ -19,44 +19,29 @@ const TITLE = "Pe drive dialog";
 const TEXT = "Nothing depends on this answer.";
 const HWND = 9001;
 const processStartUtc = new Date(revit.startUtcUnixMs).toISOString();
-const waitingSession = openRevit({ id: SDK_SESSION_ID, pid: revit.id, processStartUtc }, [], {
-  bridge: {
-    phase: "dialog-waiting",
-    modal: { class: "#32770", handle: HWND, title: TITLE },
-  },
-});
+const waitingSession = openRevit({ id: SDK_SESSION_ID, pid: revit.id, processStartUtc }, []);
 const replies: Record<string, SdkReply> = {
   "session list": sessionCensus([waitingSession]),
   "session dialogs": {
     result: {
-      detail: null,
-      expectSession: "/receipts/one.json",
-      id: SDK_SESSION_ID,
-      lifecycle: null,
-      nativeRequestId: null,
-      phase: "listed",
       pid: revit.id,
-      processStartUtc,
-      recentSessionEvent: null,
-      requestId: null,
-      sessionJournal: "/journal",
-      state: "ok",
-      target: null,
-      windows: [
+      elevatedWindowRefused: false,
+      dialogs: [
         {
-          childTexts: [TEXT],
-          handle: String(HWND),
-          identity: null,
-          modal: true,
+          hwndHex: `0x${HWND.toString(16)}`,
+          pid: revit.id,
+          className: "#32770",
           title: TITLE,
-          windowClass: "#32770",
+          bodyText: TEXT,
+          isModal: true,
+          buttons: [],
+          observationDigest: "obs-1",
         },
       ],
     },
   },
-  "doc list": { result: { state: "ok", documents: [] } },
-  "doc list --recent": { result: { state: "ok", recents: [] } },
-  doctor: { result: { partial: [], revitYears: ["2026"] } },
+  "doc list": { result: { documents: [] } },
+  "op:cloud.list_recent": { result: { entries: [] } },
 };
 
 test("Chromium: Settings > Revit names the waiting dialog title and text and does not say ready", async () => {

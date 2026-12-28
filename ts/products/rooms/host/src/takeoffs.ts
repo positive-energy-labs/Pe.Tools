@@ -10,7 +10,7 @@ import {
   takeoffEditKey,
   type StagedRoomEdit,
 } from "@pe/rooms-contract/takeoffs";
-import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import { localOperations, type RhvacSyncRequest } from "@pe/rooms-contract/local-operations";
 import {
   productDecode,

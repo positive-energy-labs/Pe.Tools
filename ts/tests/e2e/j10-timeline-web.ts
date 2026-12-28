@@ -74,7 +74,7 @@ const cellPath = (path: unknown[]) =>
   path.includes("edit") ? path.slice(0, path.indexOf("edit")) : path;
 
 const cliEnv = (origin: string): NodeJS.ProcessEnv => {
-  const dir = join(seed.stateDir, "state", "service");
+  const dir = join(seed.stateDir, "services");
   const port = Number(new URL(origin).port);
   const receipt = readdirSync(dir)
     .filter((name) => name.endsWith(".json"))

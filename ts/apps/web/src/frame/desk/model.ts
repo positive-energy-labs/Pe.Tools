@@ -12,7 +12,7 @@ import { previousOf, useResourceReading } from "#/host/environment-state";
 import { useOpenOwner, type OpenOutcome } from "#/machine/context";
 import { machineOf } from "#/machine/model";
 import { modelRows, type Recents } from "#/machine/open-model";
-import { executionRefusal, nameOf, pidOf, selectionOf } from "#/machine/session";
+import { custodyOf, executionRefusal, nameOf, pidOf, selectionOf } from "#/machine/session";
 import { staleRefusal, useMachine } from "#/machine/use-machine";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { commandTarget } from "@pe/product-catalog/actions";
@@ -35,7 +35,7 @@ export function useDeskReadings() {
   const idle = years.filter(
     (year) =>
       !revits.some((revit) => revit.year === String(year)) &&
-      !sessions.some((session) => session.row.year === year),
+      !sessions.some((session) => session.row.revitMajorYear === year),
   );
   const failures = {
     "Settings can’t connect. Check that Tools is running.": unread(machineReading),
@@ -71,10 +71,11 @@ export function recentRevitTargets(
     ...sessions
       .filter(
         ({ row }) =>
-          !executionRefusal(row) && (recent.lastYear === null || recent.lastYear === row.year),
+          !executionRefusal(row) &&
+          (recent.lastYear === null || recent.lastYear === row.revitMajorYear),
       )
       .map(({ row }) => ({
-        label: `Revit ${row.year} · ${row.case === "observed-active" ? `PID ${pidOf(row)}` : nameOf(row)}`,
+        label: `Revit ${row.revitMajorYear} · ${custodyOf(row) === "observed" ? `PID ${pidOf(row)}` : nameOf(row)}`,
         into: { session: selectionOf(row) } satisfies RevitDestination,
       })),
     ...years

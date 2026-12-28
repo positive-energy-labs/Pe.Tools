@@ -1,3 +1,4 @@
+import { Schema } from "effect";
 import { z } from "zod";
 import { hostOpCatalog } from "../generated/host-catalog.generated.ts";
 import type { HostOps } from "../generated/host-ops.generated.ts";
@@ -67,3 +68,16 @@ export function generatedJsonSchema(json: object): z.ZodType {
   );
   return z.fromJSONSchema(adapted);
 }
+
+export const effectDecoder = <S extends Schema.ConstraintDecoder<unknown, never>>(schema: S) =>
+  z.unknown().transform((value, ctx) => {
+    try {
+      return Schema.decodeUnknownSync(schema)(value);
+    } catch (error) {
+      ctx.addIssue({
+        code: "custom",
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return z.NEVER;
+    }
+  });

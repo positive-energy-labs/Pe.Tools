@@ -30,7 +30,6 @@ class TeardownTests(unittest.TestCase):
         self.stack.enter_context(patch.object(a, "service", return_value=None))
         self.stack.enter_context(patch.object(a, "census"))
         self.stack.enter_context(patch.object(a, "processes", return_value=[]))
-        self.stack.enter_context(patch.object(a, "listeners", return_value=[]))
         self.stack.enter_context(patch.object(a, "git", return_value=""))
         evidence = self.stack.enter_context(tempfile.TemporaryDirectory())
         self.stack.enter_context(patch.object(a, "run_dir", return_value=Path(evidence)))

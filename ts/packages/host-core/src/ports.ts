@@ -3,6 +3,13 @@ import type { AnyRelations, EmptyRelations } from "drizzle-orm";
 import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core";
 import type { Caller, NativeReceipt, Observed, Touched } from "@pe/host-contracts/agent";
 import type { HostLane } from "@pe/host-contracts/runtime-owner";
+import type {
+  OpEnvelope,
+  OpRequestEnvelope,
+  OpsCancelResult,
+  SseEventEnvelope,
+  TrackedDocumentSummary,
+} from "@pe/revit-client/protocol";
 
 export type { HostLane };
 
@@ -144,6 +151,7 @@ export interface RevitSessionRef {
   readonly year: number;
   readonly sdkSessionId: string | null;
   readonly buildStamp: string | null;
+  readonly custody?: "controlled" | "observed";
   readonly selector: {
     readonly lane: string | null;
     readonly serviceName: string | null;
@@ -160,20 +168,30 @@ export class TransportLost extends Schema.TaggedError<TransportLost>()("Transpor
   sent: Schema.Literals(["not-sent", "uncertain"]),
   cause,
 }) {}
-export interface WireRequest {
-  readonly method: "GET" | "POST";
-  readonly path: string;
-  readonly body?: string;
-}
 export class RevitTransport extends Context.Service<
   RevitTransport,
   {
     readonly roster: Stream.Stream<RevitRoster>;
-    readonly exchange: (
+    readonly invokeOp: (
       sessionId: string,
-      request: WireRequest,
-    ) => Effect.Effect<{ readonly status: number; readonly body: Uint8Array }, TransportLost>;
-    readonly events: (sessionId: string, path: string) => Stream.Stream<string, TransportLost>;
+      request: OpRequestEnvelope,
+    ) => Effect.Effect<OpEnvelope, TransportLost>;
+    readonly getOp: (
+      sessionId: string,
+      requestId: string,
+    ) => Effect.Effect<OpEnvelope, TransportLost>;
+    readonly cancelOp: (
+      sessionId: string,
+      requestId: string,
+      reason?: string,
+    ) => Effect.Effect<OpsCancelResult, TransportLost>;
+    readonly listDocs: (
+      sessionId: string,
+    ) => Effect.Effect<ReadonlyArray<TrackedDocumentSummary>, TransportLost>;
+    readonly events: (
+      sessionId: string,
+      afterCursor?: number,
+    ) => Stream.Stream<SseEventEnvelope, TransportLost>;
   }
 >()("pe/RevitTransport") {}
 

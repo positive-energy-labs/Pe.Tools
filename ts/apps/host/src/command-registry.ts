@@ -42,6 +42,7 @@ import type { PictureCaptureStore } from "./captures-route.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { gatewayExecutor, type GatewayLocal } from "./gateway-actions.ts";
+import { RevitOperatorClient } from "./local/revit-transport.ts";
 import { MachineOwner } from "./machine.ts";
 import { instancesExecutors, type InstancesActionDependencies } from "./instances-actions.ts";
 import { productPagesRoots } from "./page-libraries.ts";
@@ -367,7 +368,7 @@ export function bindCommandRuntime(
   const execute: CommandRuntime["execute"] = (admission, by, options) => {
     const { route, ...replay } = options ?? {};
     const journalOptions = { id: admission.id, target: admission.target, ...replay };
-    return Effect.try({
+    const base = Effect.try({
       try: () => resolve(admission.key, admission.input, route),
       catch: (error) =>
         error instanceof Refused
@@ -381,6 +382,7 @@ export function bindCommandRuntime(
       Effect.flatMap((cmd) => journal.execute(cmd, admission.input, by, journalOptions)),
       Effect.provideService(MachineOwner, deps.machine),
     );
+    return deps.operator ? Effect.provideService(base, RevitOperatorClient, deps.operator) : base;
   };
   const subscribeFleetReconcile: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
     yield* Effect.forkScoped(reconcile());

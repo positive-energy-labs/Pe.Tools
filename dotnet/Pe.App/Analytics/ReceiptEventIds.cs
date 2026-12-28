@@ -11,13 +11,20 @@ internal static class ReceiptEventIds {
     internal const string TelemetryDropped = "telemetry_dropped";
 
     internal static JObject Usage(string eventId, JObject counters) => new() {
-        ["kind"] = "usage", ["event"] = eventId, ["counters"] = counters,
+        ["kind"] = "usage",
+        ["event"] = eventId,
+        ["counters"] = counters,
     };
 
     internal static JObject Producer(JObject body, JObject emitter, string? requestId = null) => new() {
-        ["schema"] = 1, ["id"] = Guid.NewGuid().ToString(), ["at"] = DateTime.UtcNow.ToString("o"),
-        ["join"] = new JObject { ["requestId"] = Guid.TryParse(requestId, out var id) ? id.ToString() : Guid.NewGuid().ToString() },
-        ["body"] = body, ["emitter"] = emitter,
+        ["schema"] = 1,
+        ["id"] = Guid.NewGuid().ToString(),
+        ["at"] = DateTime.UtcNow.ToString("o"),
+        ["join"] = new JObject {
+            ["requestId"] = Guid.TryParse(requestId, out var id) ? id.ToString() : Guid.NewGuid().ToString()
+        },
+        ["body"] = body,
+        ["emitter"] = emitter,
     };
 }
 
@@ -42,19 +49,22 @@ internal sealed class NativeReceiptBuffer {
             if (this._pending.Count == 0) return null;
             if (this._dropped == 0) return this._pending.Peek();
             var next = this._pending.Peek();
-            return this._dropFact ??= ReceiptEventIds.Producer(ReceiptEventIds.Usage(ReceiptEventIds.TelemetryDropped,
-                new JObject { ["producer"] = "revit", ["count"] = this._dropped }), (JObject)next["emitter"]!.DeepClone());
+            return this._dropFact ??= ReceiptEventIds.Producer(
+                ReceiptEventIds.Usage(
+                    ReceiptEventIds.TelemetryDropped,
+                    new JObject { ["producer"] = "revit", ["count"] = this._dropped }),
+                (JObject)next["emitter"]!.DeepClone());
         }
     }
 
     internal void Remove(JObject fact) {
         lock (this._gate) {
             if (ReferenceEquals(fact, this._dropFact)) {
-                this._dropped = Math.Max(0, this._dropped - (long)fact["body"]!["counters"]!["count"]!);
+                this._dropped = Math.Max(0, this._dropped - fact["body"]!["counters"]!["count"]!.Value<long>());
                 this._dropFact = null;
-            }
-            else if (this._pending.Count > 0 && ReferenceEquals(this._pending.Peek(), fact))
+            } else if (this._pending.Count > 0 && ReferenceEquals(this._pending.Peek(), fact)) {
                 this._pending.Dequeue();
+            }
         }
     }
 }

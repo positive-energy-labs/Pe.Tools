@@ -9,7 +9,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { SHEET_COMMANDS, type SheetSlotData } from "@pe/host-contracts/agent/slots";
 import { domainDataSchema, schemaOf } from "@pe/host-contracts/agent/slots/sheet";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import { commands, tools } from "@pe/product-catalog/actions";
 import { Effect } from "effect";
 import { z } from "zod";

@@ -19,7 +19,6 @@ import {
   WorkRead,
   WorkWrite,
   writer,
-  type WireRequest,
 } from "../src/index.ts";
 import { DesignAlternatives, type AlternativeView } from "../src/history/index.ts";
 import { saveSpacePin } from "../src/space/index.ts";
@@ -62,10 +61,10 @@ const boot = (durable: DurableStorage) =>
         const raw = yield* RevitTransport;
         return RevitTransport.of({
           ...raw,
-          exchange: (session: string, request: WireRequest) =>
+          invokeOp: (session, request) =>
             Effect.suspend(() => {
-              exchanges.push(request.path);
-              return raw.exchange(session, request);
+              exchanges.push(request.opName);
+              return raw.invokeOp(session, request);
             }),
         });
       }),

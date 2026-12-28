@@ -1,11 +1,12 @@
 using Pe.Revit.WebView;
 using Autodesk.Windows;
 using Microsoft.Web.WebView2.Core;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using Pe.App.Host;
+using Pe.App.Shell;
 using Serilog;
 using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -115,7 +116,8 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
             this.UpdatePage();
             this.ObserveFocusReadiness();
             if (!await focus.Ready.WaitAsync(ct)) return false;
-            var current = await AppCore.ApiQueue.Run(_ => CapabilityTarget.Capture(app), ct: ct);
+            if (PeAppShell.TaskQueue is not { } queue) return false;
+            var current = await queue.InvokeAsync((_, _) => CapabilityTarget.Capture(app), cancellationToken: ct);
             if (focus.IsCancelled || ct.IsCancellationRequested || current != target || !this._owner.IsContentTarget(target) ||
                 !CanvasFocus.IsForeground(revitWindow) || origin != CanvasFocus.CaptureOrigin() ||
                 this._tab is not { IsActive: true } || !this._panel.IsVisible ||
@@ -261,22 +263,24 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
 
     private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs args) {
         if (this._page is not { } page || page.CoreWebView2 is not { } core || !page.IsCurrentPage(args.Source)) return;
-        JObject message;
-        try { message = JObject.Parse(args.WebMessageAsJson); }
-        catch (JsonReaderException) { return; }
-        if (message["kind"] is JValue { Value: "pe.strip-extent" }) {
-            this._extent.Report(message["height"] is JValue { Type: JTokenType.Integer or JTokenType.Float } reach
-                ? (double)reach
-                : 0);
+        JsonObject message;
+        try {
+            if (JsonNode.Parse(args.WebMessageAsJson) is not JsonObject parsed) return;
+            message = parsed;
+        } catch (JsonException) { return; }
+        var kind = message["kind"]?.GetValue<string>();
+        if (kind == "pe.strip-extent") {
+            var height = message["height"] is JsonValue hv && hv.TryGetValue<double>(out var reach) ? reach : 0;
+            this._extent.Report(height);
             return;
         }
         if (this._overlay is not { CanInteract: true }) return;
-        if (message["kind"] is JValue { Value: "pe.focus-return" }) {
+        if (kind == "pe.focus-return") {
             this._owner.Focus.Restore(page.Handle);
             return;
         }
-        if (message["kind"] is not JValue { Value: "pe.pane-open" } ||
-            message["href"] is not JValue { Value: string href } ||
+        if (kind != "pe.pane-open" ||
+            message["href"]?.GetValue<string>() is not { } href ||
             this._destination is not { } source ||
             ToolbarPageNavigation.SameOrigin(source, href) is not { } destination) return;
         var version = page.NavigationVersion;
@@ -300,7 +304,8 @@ internal sealed class RibbonStripHost : RibbonHwnd, IRibbonStripPresentation {
     private async Task OpenPaneAsync(Uri destination, Func<bool> isCurrent) {
         if (this._owner.Opening is not { } opening) return;
         try {
-            await AppCore.ApiQueue.Run(_ => {
+            if (PeAppShell.TaskQueue is not { } queue) return;
+            await queue.InvokeAsync(_ => {
                 if (!this._owner.IsContentTarget(opening.Target) || !isCurrent())
                     return;
                 this._owner.Pane.Show(opening.App, destination);

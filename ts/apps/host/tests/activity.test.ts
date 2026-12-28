@@ -20,7 +20,6 @@ import { observeRevitExits } from "../src/installed-tray.ts";
 import { nativeReceiptsRoute } from "../src/native-receipts-route.ts";
 import { createReceiptExport, ReceiptExport } from "../src/receipt-export.ts";
 import { RevitObservations } from "../src/revit-observations.ts";
-import { computeBridgeSessionId } from "../src/sdk-document-identity.ts";
 import { effectTest } from "./effect-test.ts";
 
 const privateTitle = "Private planning\r\nrevit 321 1234567890123 99 — 日";
@@ -413,23 +412,62 @@ effectTest(
       observeRevitExits(commands, replies, "host", { fleet, telemetry, run, activity });
       const processId = foreground.pid;
       const processStartUtcUnixMs = foreground.processStartMs;
-      const sessionId = yield* Effect.promise(() =>
-        computeBridgeSessionId({ processId, processStartUtcUnixMs }),
-      );
-      if (!sessionId) throw Error("Missing session");
-      const incarnationId = randomUUID();
-      const second = { pid: processId + 1, instance: randomUUID() };
-      const secondSession = yield* Effect.promise(() =>
-        computeBridgeSessionId({ processId: second.pid, processStartUtcUnixMs }),
-      );
-      if (!secondSession) throw Error("Missing second session");
+      const sessionId = "l-activity-primary";
+      const docIncarnationId = randomUUID();
+      const secondDocIncarnationId = randomUUID();
+      const secondSession = "l-activity-secondary";
+      const second = {
+        pid: processId + 1,
+        instance: secondDocIncarnationId,
+        launchId: secondSession,
+      };
+      yield* ports.controls.revit.setDocs(sessionId, [
+        {
+          key: {
+            id: "doc:sample",
+            kind: "project",
+            title: "Sample",
+            isDetached: false,
+            isWorkshared: false,
+            isCentral: false,
+          },
+          fence: {
+            documentKeyId: "doc:sample",
+            openIncarnationId: docIncarnationId,
+            openSequence: 1,
+            revisionSequence: 1,
+          },
+          isActive: true,
+          openedAtUtc: new Date(start).toISOString(),
+        },
+      ]);
+      yield* ports.controls.revit.setDocs(secondSession, [
+        {
+          key: {
+            id: "doc:sample",
+            kind: "project",
+            title: "Sample",
+            isDetached: false,
+            isWorkshared: false,
+            isCentral: false,
+          },
+          fence: {
+            documentKeyId: "doc:sample",
+            openIncarnationId: secondDocIncarnationId,
+            openSequence: 1,
+            revisionSequence: 1,
+          },
+          isActive: true,
+          openedAtUtc: new Date(start).toISOString(),
+        },
+      ]);
       for (const [id, pid, instance] of [
-        [sessionId, processId, incarnationId],
-        [secondSession, second.pid, second.instance],
+        [sessionId, processId, `PeTools-${randomUUID()}`],
+        [secondSession, second.pid, `PeTools-${randomUUID()}`],
       ] as const)
         yield* ports.controls.revit.addSession({
           sessionId: id,
-          sdkSessionId: null,
+          sdkSessionId: id,
           year: 2025,
           buildStamp: build,
           process: {
@@ -445,7 +483,12 @@ effectTest(
           },
         });
       yield* fleet.events.pipe(
-        Stream.filter((e) => e.type === "roster" && e.roster.sessions.length === 2),
+        Stream.filter(
+          (e) =>
+            e.type === "roster" &&
+            e.roster.sessions.length === 2 &&
+            e.roster.documents.some((d) => d.act.fence.incarnationId === docIncarnationId),
+        ),
         Stream.runHead,
       );
       const serve = (anonymous: boolean) =>
@@ -473,16 +516,17 @@ effectTest(
       const send = async (
         ms: number,
         event: object,
-        { pid = processId, instance = incarnationId, url = host } = {},
+        { pid = processId, instance = docIncarnationId, launchId = sessionId, url = host } = {},
       ) => {
         const target = {
           key: "doc:sample",
-          fence: { incarnationId: instance, openId: "open", keyEpoch: 1 },
+          fence: { incarnationId: instance, openId: "1", keyEpoch: 0 },
         };
         const answer = await fetch(url + "/api/revit/observations", {
           method: "POST",
           headers: { [HOST_RUNTIME_SERVICE_HEADER]: "host", "content-type": "application/json" },
           body: JSON.stringify({
+            launchId,
             processId: pid,
             processStartUtcUnixMs,
             buildStamp: build,
@@ -558,7 +602,7 @@ effectTest(
           {
             pid: processId,
             processStartMs: processStartUtcUnixMs,
-            target: { fence: { incarnationId } },
+            target: { fence: { incarnationId: docIncarnationId } },
           },
           { pid: processId, processStartMs: processStartUtcUnixMs, event: { viewId: "42" } },
         ]);
@@ -576,7 +620,7 @@ effectTest(
           {
             kind: "document-lifecycle",
             action: "document-closed",
-            lifetime: JSON.stringify([incarnationId, "open"]),
+            lifetime: JSON.stringify([docIncarnationId, "1"]),
           },
           { kind: "document-saved", saveAs: false },
         ]);

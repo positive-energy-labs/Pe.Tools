@@ -21,7 +21,28 @@ import {
 } from "./product-paths.ts";
 import { filesystemPath, productPath } from "./windows-path.ts";
 
-import { normalizeSourceRoot, sourceServiceName } from "@pe/revit-client/pe-service";
+import { credentialRegistry, reveal } from "../credential-read.ts";
+import {
+  normalizeSourceRoot,
+  sourceServiceName,
+  type ServiceTokenWrapper,
+} from "@pe/revit-client/pe-service";
+
+export {
+  discoverServiceSync,
+  formatProcessStartUtc,
+  normalizeSourceRoot,
+  parseProcessStartUtcToTicks,
+  sourceServiceName,
+  type ServiceToken,
+} from "@pe/revit-client/pe-service";
+export { discoverPublicSessionsDetailed } from "@pe/revit-client/session-discovery";
+
+export const wrapServiceToken: ServiceTokenWrapper = (token, sourcePath) => {
+  if (!token) return () => "";
+  const secret = credentialRegistry.read(`service:${sourcePath ?? "local"}`, () => token);
+  return () => reveal(secret);
+};
 
 function stateRoot(
   lane: HostLane,
@@ -162,7 +183,7 @@ function installedNodeRoot(executablePath = process.execPath): string | null {
   const root = path.resolve(executablePath, ...node.split("/").map(() => ".."));
   if (normalizeSourceRoot(path.join(root, node)) !== normalizeSourceRoot(executablePath))
     return null;
-  const manifest = path.join(root, "product.payloads.json");
+  const manifest = path.join(root, productPathNames.installManifestFileName);
   if (!existsSync(manifest)) throw Error(`Installed Node has no SDK install manifest: ${manifest}`);
   const decoded: unknown = JSON.parse(readFileSync(manifest, "utf8"));
   if (
@@ -241,12 +262,6 @@ export function checkoutRootFrom(start: string): string | null {
     if (parent === dir) return null;
     dir = parent;
   }
-}
-
-export function hostServiceName(lane: HostLane, sourceRoot: string | null): string {
-  if (lane === "installed") return hostProcessIdentity.serviceName;
-  if (!sourceRoot) throw new Error("A dev host requires a source root for service identity.");
-  return sourceHostServiceName(sourceRoot);
 }
 
 export function runtimeOwnerRejection(

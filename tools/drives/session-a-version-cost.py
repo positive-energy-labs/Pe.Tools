@@ -10,12 +10,13 @@ from drive import Drive
 
 ALIAS = next((a for a in sys.argv[1:] if not a.startswith("--") and a != "a"), "project-g-26")
 COST = """using Autodesk.Revit.DB;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
 using System.Diagnostics;
 double Round() {
     var clock = Stopwatch.StartNew();
     using (Document.GetDocumentVersion(doc)) { }
-    PeDocumentIdentity.Observe(doc);
+    DocumentTracker.BuildDocumentKey(doc);
+    DocumentTracker.TryReadDocumentVersion(doc);
     return clock.Elapsed.TotalMilliseconds;
 }
 var first = Round();
@@ -33,4 +34,7 @@ with Drive("version-cost", needs=None if ALIAS.startswith("snowdon-") else "wind
     d.open_model("open the large model", copy, *acceptance.detach(copy))
     doc = d.document(copy.name)
     print(f"ANSWER version cost {ALIAS} " + json.dumps(d.script("cost on the large model", COST, doc)), flush=True)
-    d.sdk("close the large model", "doc", "close", "--id", f"acc-{d.run}", "--doc", doc["openId"], "--unsaved", "discard")
+    close_args = ["docs", "close", "--launch", f"acc-{d.run}", "--doc-id", str(doc.get("docId") or doc.get("openId") or "")]
+    if doc.get("fence"):
+        close_args.extend(["--fence-json", json.dumps(doc["fence"])])
+    d.sdk("close the large model", *close_args)

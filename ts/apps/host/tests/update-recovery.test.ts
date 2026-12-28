@@ -1,191 +1,323 @@
-import { Effect } from "effect";
-import { TestClock } from "effect/testing";
-import { MachineOwner } from "../src/machine.ts";
-import { effectTest } from "./effect-test.ts";
-import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { productInstallLayout, productPathNames } from "@pe/host-contracts/contracts";
+import { stateTree } from "@pe/host-contracts/node/service-identity";
+import type {
+  UpdaterExecutionOutcome,
+  UpdaterStatusSnapshot,
+} from "@pe/host-contracts/pe-revit-contract";
+import type { RevitFleet } from "@pe/host-core";
+import { Deferred, Effect, Layer } from "effect";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { mkdtempSync, stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { createUpdateReader, type UpdateFact } from "../src/update-reader.ts";
-import { updateAdmissionKind } from "../src/update-record.ts";
-import { env, makePlan, writeProgress } from "./update-fixture.ts";
+import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
+import {
+  DesktopHostConfig,
+  resolveDesktopHostConfig,
+  type DesktopHostConfigValue,
+} from "../src/desktop-config.ts";
+import { RevitOperatorClient, type RevitOperatorService } from "../src/local/revit-transport.ts";
+import { machineSources } from "../src/machine.ts";
+import { makeSdkReadings } from "../src/session-route.ts";
+import {
+  automaticOffKind,
+  createInstalledUpdateReader,
+  type UpdateFact,
+} from "../src/update-route.ts";
+import { settle } from "./effect-test.ts";
 
-const fixture = () =>
-  updateAdmissionKind.in(stateFixture(mkdtempSync(join(tmpdir(), "pe-update-rec-"))));
-test("a lost acknowledgement recovers one detached handoff and a successor settles it once", async () => {
-  const file = fixture();
-  const planId = randomUUID();
-  const handoffs: string[] = [];
-  const launches: unknown[] = [];
-  let id = "";
-  const origin = createUpdateReader({
-    file,
-    sessionFilesRoot: dirname(file.path),
-    installed: true,
-    pid: 1111,
-    boundPort: () => 45123,
-    handoff: (request) => handoffs.push(request),
-    run: async (args, detached) => {
-      if (args.includes("check")) return env(makePlan(planId));
-      if (args.includes("apply")) {
-        const saved = JSON.parse(readFileSync(file.path, "utf8"));
-        id = saved.requestId;
-        launches.push({ saved, detached, args });
-        writeProgress(dirname(file.path), id, planId, 1111, "running");
-        throw Error("pipe lost before reply");
-      }
-      throw Error("Expected SDK evidence from disk");
-    },
-  });
-  await origin.refresh(true);
-  const applied = await origin.apply(planId, "automatic");
-  expect(launches).toMatchObject([
-    {
-      saved: { planId, source: "automatic", port: 45123 },
-      detached: true,
-      args: expect.arrayContaining(["--no-shortcut-args"]),
-    },
-  ]);
-  expect(applied.lifecycle).toMatchObject({ state: "handing-off", requestId: id });
-  expect(handoffs).toEqual([id]);
-  origin.stopping();
-  expect(origin.current().lifecycle.state).toBe("host-stopping");
-  const before = readFileSync(file.path, "utf8");
-  const facts: UpdateFact[] = [];
-  const successor = createUpdateReader({
-    file,
-    sessionFilesRoot: dirname(file.path),
-    installed: true,
-    pid: 2222,
-    fact: (f) => facts.push(f),
-    handoff: (request) => handoffs.push(request),
-    run: async () => {
-      throw Error("Expected SDK evidence from disk");
-    },
-  });
-  expect(await successor.resumeHandoff()).toEqual({ port: 45123, requestId: id });
-  expect(readFileSync(file.path, "utf8")).toBe(before);
-  writeProgress(dirname(file.path), id, planId, 1111, "ok");
-  const recovered = await successor.refresh(false);
-  expect(recovered.lifecycle).toMatchObject({
-    state: "result",
-    requestId: id,
-    outcome: { status: "ok" },
-  });
-  expect(recovered.showUpdateResult).toBe(true);
-  await successor.respond(id, "shown");
-  await successor.refresh(false);
-  expect(handoffs).toEqual([id]);
-  expect(facts).toMatchObject([
-    {
-      kind: "settled",
-      requestId: id,
-      state: "ok",
-      automatic: true,
-      fromVersion: "0.7.42",
-      version: "0.7.43",
-    },
-  ]);
-});
-
-test("abandon pauses only this version and a late failure remains visible", async () => {
-  const file = fixture();
-  const planId = randomUUID();
-  let time = Date.now();
-  const now = () => new Date(time).toISOString();
-  const gate = Promise.withResolvers<void>();
-  const reader = createUpdateReader({
-    file,
-    sessionFilesRoot: dirname(file.path),
-    installed: true,
-    pid: 1111,
-    now,
-    run: async (args) => {
-      if (args.includes("check")) return env(makePlan(planId, false, now()));
-      if (args.includes("apply")) {
-        await gate.promise;
-        throw Error("lost");
-      }
-      return env(null, 2);
-    },
-  });
-  await reader.refresh(true);
-  const apply = reader.apply(planId, "web");
-  const dropped = expect(apply).rejects.toThrow("abandoned");
-  try {
-    await expect.poll(() => reader.current().requestId).toBeTruthy();
-    const id = reader.current().requestId!;
-    await expect(reader.respond(id, "dismiss")).rejects.toThrow();
-    time += 16 * 60_000;
-    await reader.respond(id, "dismiss");
-    await reader.respond(id, "abandon");
-    await dropped;
-    expect(reader.current().pausedVersion).toBe("0.7.43");
-    writeProgress(dirname(file.path), id, planId, 1111, "failed");
-    await reader.refresh(false);
-    expect(reader.current().previousResults).toMatchObject([
-      { abandoned: true, result: { requestId: id, outcome: { status: "failed" } } },
-    ]);
-  } finally {
-    gate.resolve();
-  }
-});
-
-effectTest("automatic handoff waits for two minutes without Revit and an idle Pea", () => {
-  const file = fixture();
-  let active = false;
-  const update = createUpdateReader({
-    file,
-    sessionFilesRoot: dirname(file.path),
-    installed: true,
-    pid: 1111,
-    run: async (args) => {
-      if (args.includes("check")) return env(makePlan(randomUUID()));
-      if (!args.includes("apply")) return env(null, 2);
-      const { requestId, planId } = JSON.parse(readFileSync(file.path, "utf8"));
-      writeProgress(dirname(file.path), requestId, planId, 1111, "running");
-      return env(null);
-    },
-  });
-  const empty = () => Effect.succeed([]);
-  const machine = MachineOwner.layer(
-    {
-      update,
-      sessions: empty,
-      attachments: empty,
-      peers: empty,
-      years: empty,
-      documents: () => Effect.die("No Revit"),
-      holdings: () => Effect.die("No Revit"),
-      host: () => Effect.fail(new Error("No service claim")),
-    },
-    { automaticUpdates: { peaActive: () => active } },
+function makeInstalledConfig(
+  dir: string,
+  options: { readonly includeFeed?: boolean } = {},
+): DesktopHostConfigValue {
+  const base = resolveDesktopHostConfig();
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, productPathNames.installManifestFileName),
+    JSON.stringify({ product: "Pe.Tools", vendor: "Positive Energy", version: "0.7.42" }),
   );
-  return Effect.gen(function* () {
-    const owner = yield* MachineOwner;
-    let observed = "";
-    yield* owner.start(() => (value) => {
-      observed = value.legs.sessions?.observedAtUtc ?? "";
-    });
-    const tick = (minutes: number) =>
-      Effect.promise(async () => {
-        await expect.poll(() => observed).toBe(new Date(minutes * 60000).toISOString());
-      });
-    yield* tick(0);
-    yield* TestClock.adjust("1 minute");
-    yield* tick(1);
-    expect(update.current().requestId).toBeNull();
-    active = true;
-    yield* TestClock.adjust("1 minute");
-    yield* tick(2);
-    expect(update.current().requestId).toBeNull();
-    active = false;
-    yield* TestClock.adjust("1 minute");
-    yield* Effect.promise(async () => {
-      await expect.poll(() => update.current().lifecycle.state).toBe("handing-off");
-    });
-    expect(JSON.parse(readFileSync(file.path, "utf8"))).toMatchObject({ source: "automatic" });
-  }).pipe(Effect.provide(machine));
+  if (options.includeFeed !== false) {
+    writeFileSync(join(dir, "releases.json"), JSON.stringify({ schemaVersion: 1, releases: [] }));
+    writeFileSync(join(dir, "releases.json.p7s"), "cms-signature-bytes");
+    writeFileSync(
+      join(dir, "release-publisher-policy.json"),
+      JSON.stringify({
+        expectedSubject: "CN=Positive Energy",
+        allowedRootThumbprints: [],
+        allowedIssuerThumbprints: [],
+        requireTimestamp: true,
+      }),
+    );
+  }
+  return {
+    ...base,
+    lane: "installed",
+    rootPath: dir,
+    installedRoot: dir,
+    stateTree: () => stateTree(dir),
+  };
+}
+
+function makeOperator(handlers: {
+  checkUpdate: RevitOperatorService["checkUpdate"];
+  applyUpdate: RevitOperatorService["applyUpdate"];
+  getUpdateStatus: RevitOperatorService["getUpdateStatus"];
+}): RevitOperatorService {
+  return handlers as unknown as RevitOperatorService;
+}
+
+test("createInstalledUpdateReader refreshes from signed releases.json + .p7s + policy and uses non-blocking shutdown handoff", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-update-rec-"));
+  const config = makeInstalledConfig(dir);
+  const facts: UpdateFact[] = [];
+  const events: string[] = [];
+  let shutdowns = 0;
+
+  const offered: UpdaterExecutionOutcome = {
+    ok: true,
+    mode: "check",
+    planId: "plan-0743",
+    targetSemVer: "0.7.43",
+    isRollback: false,
+  };
+  let status: UpdaterStatusSnapshot = {
+    stateRoot: dir,
+    productId: "Pe.Tools",
+    latestReceipts: null,
+  };
+  const operator = makeOperator({
+    getUpdateStatus: async () => status,
+    checkUpdate: async (req) => {
+      expect(req.manifestPath).toBe(join(dir, "releases.json"));
+      expect(req.signaturePath).toBe(join(dir, "releases.json.p7s"));
+      expect(req.policyPath).toBe(join(dir, "release-publisher-policy.json"));
+      expect(req.currentVersion).toBe("0.7.42");
+      return offered;
+    },
+    applyUpdate: async (req) => {
+      events.push("apply:start");
+      expect(shutdowns).toBe(0);
+      expect(req.manifestPath).toBe(join(dir, "releases.json"));
+      expect(req.signaturePath).toBe(join(dir, "releases.json.p7s"));
+      expect(req.policyPath).toBe(join(dir, "release-publisher-policy.json"));
+      expect(req.waitForPid).toBe(process.pid);
+      expect(req.detach).toBe(true);
+      expect(req.verifySuccessorHealth).toBe(true);
+      expect(req.launchTargetExecutable).toBe(join(dir, productInstallLayout["VersionedApp:host"]));
+      status = {
+        stateRoot: dir,
+        productId: "Pe.Tools",
+        latestReceipts: {
+          productId: "Pe.Tools",
+          planId: "plan-0743",
+          install: {
+            succeeded: true,
+            msiExitCode: 0,
+            targetSemVer: "0.7.43",
+            targetMsiProductVersion: "0.7.43",
+            isRollback: false,
+            stagedMsiSha256: "abc",
+            completedAtUtc: new Date().toISOString(),
+          },
+          launch: {
+            attempted: true,
+            succeeded: true,
+            launchTarget: join(dir, productInstallLayout["VersionedApp:host"]),
+            spawnedPid: 4242,
+            recordedAtUtc: new Date().toISOString(),
+          },
+        },
+      };
+      events.push("apply:done");
+      return {
+        ok: true,
+        mode: "apply",
+        planId: "plan-0743",
+        targetSemVer: "0.7.43",
+        isRollback: false,
+      };
+    },
+  });
+
+  const reader = createInstalledUpdateReader({
+    operator,
+    config,
+    fact: (f) => {
+      facts.push(f);
+      events.push(`fact:${f.kind}`);
+    },
+    onShutdownRequested: () => {
+      shutdowns += 1;
+      events.push("shutdown");
+    },
+  });
+
+  const checked = await reader.refresh(true);
+  expect(checked.check?.planId).toBe("plan-0743");
+  expect(checked.currentVersion).toBe("0.7.42");
+  expect(checked.planLeg.error).toBeNull();
+  expect(checked.planLeg.observedAtUtc).not.toBeNull();
+  expect(checked.phase).toBeNull();
+
+  const applied = await reader.apply("plan-0743", "web");
+  expect(applied.ok).toBe(true);
+  expect(reader.current().phase).toBe("installing");
+  expect(shutdowns).toBe(1);
+  expect(events).toEqual(["apply:start", "apply:done", "shutdown"]);
+  expect(facts).toEqual([]);
+
+  const refreshed = await reader.refresh(false);
+  expect(refreshed.phase).toBe("installing");
+});
+
+test("missing feed manifest, detached CMS signature, or publisher policy reports a failed check without bumping observedAtUtc", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-update-missing-feed-"));
+  const config = makeInstalledConfig(dir, { includeFeed: false });
+  let checkCalls = 0;
+
+  const reader = createInstalledUpdateReader({
+    config,
+    operator: makeOperator({
+      getUpdateStatus: async () => ({
+        stateRoot: dir,
+        productId: "Pe.Tools",
+        latestReceipts: null,
+      }),
+      checkUpdate: async () => {
+        checkCalls += 1;
+        return { ok: true, mode: "check", isRollback: false };
+      },
+      applyUpdate: async () => ({ ok: true, mode: "apply", isRollback: false }),
+    }),
+  });
+
+  const missingAll = await reader.refresh(true);
+  expect(checkCalls).toBe(0);
+  expect(missingAll.planLeg.observedAtUtc).toBeNull();
+  expect(missingAll.planLeg.attemptedAtUtc).not.toBeNull();
+  expect(missingAll.planLeg.error).toContain("releases.json");
+  expect(missingAll.planLeg.error).toContain("releases.json.p7s");
+  expect(missingAll.planLeg.error).toContain("release-publisher-policy.json");
+
+  writeFileSync(join(dir, "releases.json"), JSON.stringify({ schemaVersion: 1, releases: [] }));
+  writeFileSync(join(dir, "release-publisher-policy.json"), "{}");
+  const missingSig = await reader.refresh(true);
+  expect(checkCalls).toBe(0);
+  expect(missingSig.planLeg.observedAtUtc).toBeNull();
+  expect(missingSig.planLeg.error).toContain("releases.json.p7s");
+
+  rmSync(join(dir, "release-publisher-policy.json"));
+  writeFileSync(join(dir, "releases.json.p7s"), "cms");
+  const missingPolicy = await reader.refresh(true);
+  expect(checkCalls).toBe(0);
+  expect(missingPolicy.planLeg.observedAtUtc).toBeNull();
+  expect(missingPolicy.planLeg.error).toContain("release-publisher-policy.json");
+});
+
+test("blocked update plan refuses apply and automatic marker toggles cleanly", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-update-block-"));
+  const config = makeInstalledConfig(dir);
+  const marker = automaticOffKind.in(config.stateTree());
+  let applyCalls = 0;
+
+  const reader = createInstalledUpdateReader({
+    config,
+    operator: makeOperator({
+      getUpdateStatus: async () => ({
+        stateRoot: dir,
+        productId: "Pe.Tools",
+        latestReceipts: null,
+      }),
+      checkUpdate: async () => ({
+        ok: false,
+        mode: "check",
+        planId: "plan-blocked",
+        targetSemVer: "0.7.43",
+        errorCode: "REVIT_RUNNING",
+        message: "Close Revit first.",
+        isRollback: false,
+      }),
+      applyUpdate: async () => {
+        applyCalls += 1;
+        return { ok: true, mode: "apply", isRollback: false };
+      },
+    }),
+  });
+
+  await reader.refresh(true);
+  await expect(reader.apply("plan-blocked", "web")).rejects.toThrow("Close Revit");
+  expect(applyCalls).toBe(0);
+
+  await reader.setAutomatic(false);
+  expect(existsSync(marker.path)).toBe(true);
+  expect(reader.current().automatic).toBe(false);
+  await reader.setAutomatic(true);
+  expect(existsSync(marker.path)).toBe(false);
+  expect(reader.current().automatic).toBe(true);
+});
+
+test("machine years and sdk doctor reading report installed Revit years via listRevitInstalls with zero running sessions", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-revit-installs-"));
+  const config: DesktopHostConfigValue = {
+    ...makeInstalledConfig(dir),
+    revitState: { kind: "machine" },
+  };
+  let listInstallsCalls = 0;
+  const operator = {
+    listRevitInstalls: async () => {
+      listInstallsCalls += 1;
+      return [
+        {
+          majorYear: 2026,
+          productVersion: "26.0.0.0",
+          installDir: "C:\\Program Files\\Autodesk\\Revit 2026",
+          revitExePath: "C:\\Program Files\\Autodesk\\Revit 2026\\Revit.exe",
+          targetFrameworkMoniker: "net8.0-windows",
+          hasRuntimeConfig: true,
+        },
+        {
+          majorYear: 2024,
+          productVersion: "24.2.0.0",
+          installDir: "C:\\Program Files\\Autodesk\\Revit 2024",
+          revitExePath: "C:\\Program Files\\Autodesk\\Revit 2024\\Revit.exe",
+          targetFrameworkMoniker: "net48",
+          hasRuntimeConfig: false,
+        },
+      ];
+    },
+    listSessions: async () => [],
+  } as unknown as RevitOperatorService;
+
+  const reader = createInstalledUpdateReader({ operator, config });
+  const claim = await settle(Deferred.make());
+  const sources = machineSources(
+    {} as RevitFleet["Service"],
+    operator,
+    reader,
+    config,
+    claim as never,
+  );
+  const years = await settle(sources.years());
+  expect(years).toEqual([2024, 2026]);
+  expect(listInstallsCalls).toBe(1);
+
+  const doctor = await settle(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const read = yield* makeSdkReadings(() => {
+          throw new Error("unused");
+        });
+        return yield* read({ kind: "sdk", read: "doctor" });
+      }),
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          DesktopHostConfig.layer(config),
+          Layer.succeed(RevitOperatorClient, operator),
+        ),
+      ),
+    ),
+  );
+  expect(doctor).toEqual({ revitYears: [2024, 2026], sessionsCount: 0 });
+  expect(listInstallsCalls).toBe(2);
 });

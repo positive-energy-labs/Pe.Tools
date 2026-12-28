@@ -51,7 +51,6 @@ const open = (elementId: number, x: number, to: [number, number], gapIn: number)
   connector: 1,
   point: [x, 0, 0],
   note: "nothing attached",
-  groupId: "g1",
   near: {
     ports: [
       {

@@ -26,18 +26,18 @@ async function withInstall(
   }) => Promise<void>,
 ) {
   const root = mkdtempSync(join(tmpdir(), "Pe native ü # "));
-  const host = join(root, "bin/host");
-  const node = join(root, "bin/runtime/node.exe");
+  const host = join(root, "apps/host");
+  const node = join(root, "apps/runtime/node.exe");
   try {
     mkdirSync(dirname(node), { recursive: true });
     mkdirSync(host);
     copyFileSync(process.execPath, node);
-    copyFileSync(join(repo, "product.payloads.json"), join(root, "product.payloads.json"));
+    copyFileSync(join(repo, "product.payloads.json"), join(root, "product.install.json"));
     await run({
       root,
       host,
       runApp(script, body, ...args) {
-        const entry = join(root, "bin", script);
+        const entry = join(root, "apps", script);
         mkdirSync(dirname(entry), { recursive: true });
         writeFileSync(entry, body);
         execFileSync(node, [entry, ...args], {
@@ -79,7 +79,7 @@ test(
           const result = await read;
           assert.match(result.text, /Linear Bar Grille/);
           assert.equal(result.images[0].data.slice(0, 8), "iVBORw0K");
-        } else await assert.rejects(read, e => e.message.includes("/bin/host/liteparse.mjs") && e.message.includes("Repair the installed host payload"));
+        } else await assert.rejects(read, e => e.message.includes("/apps/host/liteparse.mjs") && e.message.includes("Repair the installed host payload"));
       `,
           join(repo, "ts/products/ducts/domain/src/fixtures/catalogs/price-lbp/lbp.pdf"),
         );

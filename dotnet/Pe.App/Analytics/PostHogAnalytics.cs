@@ -1,18 +1,17 @@
 using Autodesk.Revit.DB.Events;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Events;
-using Newtonsoft.Json.Linq;
-using Pe.Revit.Loader.Documents;
 using Pe.App.Host;
-using Pe.Revit.Global.Services.Host;
+using Pe.App.Shell;
+using Pe.Revit.Public.Ui;
 using Pe.Revit.ServiceClient;
 using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.Product;
 using Serilog;
-using Serilog.Core;
 using Serilog.Events;
 using System.Diagnostics;
 using System.Reflection;
+using Newtonsoft.Json.Linq;
 
 namespace Pe.App.Analytics;
 
@@ -24,7 +23,6 @@ internal static class RevitReceipts {
     internal static readonly string AppVersion = Payload
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
     private static string? _reportedHostVersion;
-
     private static string? _sessionBuild;
 
     internal static void Start(string? sessionBuild) {
@@ -46,17 +44,19 @@ internal static class RevitReceipts {
         Submit(ReceiptEventIds.Usage(ReceiptEventIds.AppBoot, new JObject { ["revitVersion"] = revitVersion }));
     }
 
-    internal static Action ObserveOpens(UIControlledApplication app, IDocumentTracker documents) {
+    internal static Action ObserveOpens(UIControlledApplication app, IUiDocumentTracker documents) {
         var controlled = app.ControlledApplication;
         var year = controlled.VersionNumber;
         var opens = new Stack<(string Id, Stopwatch Timer, int Count)>();
         void Opening(object? sender, DocumentOpeningEventArgs args) {
             try {
                 var id = Guid.NewGuid().ToString();
-                var count = documents.Open.Count(doc => !doc.IsLinked);
+                var count = documents.ListDocuments().Count;
                 opens.Push((id, Stopwatch.StartNew(), count));
                 Submit(ReceiptEventIds.Usage(ReceiptEventIds.DocumentOpen, new JObject {
-                    ["revitVersion"] = year, ["phase"] = "started", ["openDocumentCount"] = count
+                    ["revitVersion"] = year,
+                    ["phase"] = "started",
+                    ["openDocumentCount"] = count
                 }), id);
             } catch (Exception error) { Log.Debug(error, "Could not observe document opening"); }
         }
@@ -65,7 +65,9 @@ internal static class RevitReceipts {
             var open = opens.Pop();
             try {
                 Submit(ReceiptEventIds.Usage(ReceiptEventIds.DocumentOpen, new JObject {
-                    ["revitVersion"] = year, ["phase"] = "finished", ["openDocumentCount"] = open.Count,
+                    ["revitVersion"] = year,
+                    ["phase"] = "finished",
+                    ["openDocumentCount"] = open.Count,
                     ["durationMs"] = open.Timer.ElapsedMilliseconds,
                     ["outcome"] = args.Status switch {
                         RevitAPIEventStatus.Succeeded => "succeeded",
@@ -90,7 +92,7 @@ internal static class RevitReceipts {
 
     internal static void RibbonClick(string id) {
         var command = Payload.GetTypes().FirstOrDefault(type =>
-            typeof(Autodesk.Revit.UI.IExternalCommand).IsAssignableFrom(type) &&
+            typeof(IExternalCommand).IsAssignableFrom(type) &&
             type.FullName != null && id.EndsWith(type.FullName, StringComparison.Ordinal));
         if (command != null)
             Submit(ReceiptEventIds.Usage(ReceiptEventIds.RibbonClick, new JObject { ["commandCode"] = command.Name }));
@@ -98,7 +100,8 @@ internal static class RevitReceipts {
 
     internal static void Fault(LogEvent logEvent) {
         var code = logEvent.Level == LogEventLevel.Fatal ? "process.uncaught" : "native.failed";
-        Submit(new JObject { ["kind"] = "diagnostic", ["code"] = code }, RevitReceiptTransport.CurrentRequestId);
+        var requestId = PeAppShell.CurrentRequestIdSlot.TryInvoke(fn => fn(), out var id) ? id : null;
+        Submit(new JObject { ["kind"] = "diagnostic", ["code"] = code }, requestId);
     }
 
     internal static void Operation(string id, string key, string verdict) {
@@ -106,9 +109,11 @@ internal static class RevitReceipts {
             using var process = Process.GetCurrentProcess();
             if (process.MainModule is not { } executable) return;
             Submit(new JObject {
-                ["kind"] = "native", ["verdict"] = verdict,
+                ["kind"] = "native",
+                ["verdict"] = verdict,
                 ["localRef"] = new JObject {
-                    ["requestId"] = id, ["key"] = key,
+                    ["requestId"] = id,
+                    ["key"] = key,
                     ["process"] = new JObject {
                         ["pid"] = process.Id,
                         ["processStartUtc"] = process.StartTime.ToUniversalTime().ToString("o"),
@@ -173,12 +178,5 @@ internal static class RevitReceipts {
             Submit(ReceiptEventIds.Usage(ReceiptEventIds.VersionMismatch, new JObject { ["hostVersion"] = host }));
         } catch {
         }
-    }
-}
-
-internal sealed class RevitReceiptExceptionSink : ILogEventSink {
-    public void Emit(LogEvent logEvent) {
-        if (logEvent.Level >= LogEventLevel.Error && logEvent.Exception != null)
-            RevitReceipts.Fault(logEvent);
     }
 }

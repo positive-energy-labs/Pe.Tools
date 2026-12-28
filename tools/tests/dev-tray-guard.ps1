@@ -11,7 +11,7 @@ Invoke-Expression $guard.Extent.Text
 $script:fixtureRoot = 'C:\guard-fixture'
 $script:start = [DateTime]::UtcNow
 $script:pair = @{ schemaVersion = 1; sourceRoot = $fixtureRoot; serviceFile = 'service.json'; hostInstanceId = 'original' }
-$script:record = @{ schemaVersion = 3; sourceRoot = $fixtureRoot; lane = 'dev'; instanceId = 'original'; pid = 123; port = 64242; processStartUtc = $start.ToString('o') }
+$script:record = @{ schemaVersion = 1; sourceRoot = $fixtureRoot; lane = 'dev'; instanceId = 'original'; pid = 123; port = 64242; processStartUtc = $start.ToString('o') }
 $script:requests = 0
 $script:unavailable = $false
 function Get-Content {
@@ -57,14 +57,14 @@ if ($script:requests -ne $before) { throw 'Replacement host was queried' }
 
 function Assert-Service {
     param([string]$Name, [string]$ProductHomeOverride, [string]$Expected, [string]$Lane = 'installed', [string]$Root = 'C:\Users\fixture\AppData\Local\Positive Energy\Pe.Tools')
-    $actual = Join-Path (Resolve-ProductRuntimeRoot -Lane $Lane -Root $Root -ProductHomeOverride $ProductHomeOverride) 'state/service'
+    $actual = Join-Path (Resolve-ProductRuntimeRoot -Lane $Lane -Root $Root -ProductHomeOverride $ProductHomeOverride) 'services'
     if ($actual -ne $Expected) { throw ('Unexpected service directory for ' + $Name + ': ' + $actual) }
     Write-Output ('PASS ' + $Name)
 }
-Assert-Service 'unset override reads the owner machine-local root' $null 'C:\Users\fixture\AppData\Local\Positive Energy\Pe.Tools\state\service'
-Assert-Service 'blank override reads the owner machine-local root' '  ' 'C:\Users\fixture\AppData\Local\Positive Energy\Pe.Tools\state\service'
+Assert-Service 'unset override reads the owner machine-local root' $null 'C:\Users\fixture\AppData\Local\Positive Energy\Pe.Tools\services'
+Assert-Service 'blank override reads the owner machine-local root' '  ' 'C:\Users\fixture\AppData\Local\Positive Energy\Pe.Tools\services'
 # An override is a dev-lane seam: an installed runtime refuses it (v0.7.30 behaviour).
-Assert-Service 'override roots dev service files under .local-state' 'C:\Temp\pe-home' 'C:\Temp\pe-home\.local-state\state\service' dev 'C:\src\Pe.Tools'
+Assert-Service 'override roots dev service files under .local-state' 'C:\Temp\pe-home' 'C:\Temp\pe-home\.local-state\services' dev 'C:\src\Pe.Tools'
 
 $previousHome = $env:PE_TOOLS_PRODUCT_HOME
 try {

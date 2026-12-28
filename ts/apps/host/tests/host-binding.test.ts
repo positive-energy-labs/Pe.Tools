@@ -9,9 +9,11 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { exited, stopOwned, wait } from "../../../tests/e2e/owned-runtime.ts";
 import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config.ts";
-import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
+import { wrapServiceToken } from "@pe/host-contracts/node/service-identity";
+import { discoverService, readServiceFile } from "@pe/revit-client/pe-service";
+import { authorizeShutdownFor, claimServiceHost } from "@pe/revit-client/pe-service-host";
 
-import { diagnosticSecrets, reveal } from "@pe/host-contracts/credential-read";
+import { diagnosticSecrets } from "@pe/host-contracts/credential-read";
 
 import { writeServiceFile } from "@pe/revit-client/pe-service";
 import { afterEach, expect, test } from "vite-plus/test";
@@ -24,7 +26,7 @@ afterEach(() => {
 test("SDK verified discovery finds a live claimed incumbent via its owner lock without spawning PowerShell", async () => {
   const root = temp();
   const emptyPathDir = temp();
-  const claimed = await serviceCredentials.claimServiceHost(root, {
+  const claimed = await claimServiceHost(root, {
     name: "host",
     lane: "installed",
     version: "0.7.31",
@@ -32,25 +34,28 @@ test("SDK verified discovery finds a live claimed incumbent via its owner lock w
     executablePath: process.execPath,
     shutdown: "/admin/shutdown",
     policy: { evicts: [] },
+    wrapToken: wrapServiceToken,
   });
   if (!claimed.claimed) throw Error(claimed.reason);
   const prevPath = process.env.PATH;
   const prevPathWin = process.env.Path;
   try {
-    expect(claimed.handle.serviceFile.lockIdentity).toBeTruthy();
-    expect(await serviceCredentials.discoverService(root, "host")).toEqual(
-      claimed.handle.serviceFile,
+    const snap = (f: typeof claimed.handle.serviceFile | null) =>
+      f ? { ...f, token: f.token() } : null;
+    expect(claimed.handle.serviceFile.instanceId).toBeTruthy();
+    expect(snap(await discoverService(root, "host", { wrapToken: wrapServiceToken }))).toEqual(
+      snap(claimed.handle.serviceFile),
     );
     process.env.PATH = emptyPathDir;
     if (prevPathWin !== undefined) process.env.Path = emptyPathDir;
-    expect(await serviceCredentials.discoverService(root, "host", { verifyOwner: true })).toEqual(
-      claimed.handle.serviceFile,
+    expect(
+      snap(await discoverService(root, "host", { verifyOwner: true, wrapToken: wrapServiceToken })),
+    ).toEqual(snap(claimed.handle.serviceFile));
+    expect(snap(await readServiceFile(root, "host", wrapServiceToken))).toEqual(
+      snap(claimed.handle.serviceFile),
     );
-    expect(await serviceCredentials.readServiceFile(root, "host")).toEqual(
-      claimed.handle.serviceFile,
-    );
-    expect(await serviceCredentials.discoverService(root, "host")).toEqual(
-      claimed.handle.serviceFile,
+    expect(snap(await discoverService(root, "host", { wrapToken: wrapServiceToken }))).toEqual(
+      snap(claimed.handle.serviceFile),
     );
   } finally {
     if (prevPath === undefined) delete process.env.PATH;
@@ -71,23 +76,22 @@ test("claim denial and release revoke only their own shutdown credentials", asyn
     executablePath: process.execPath,
     shutdown: "/admin/shutdown",
     policy: { evicts: [] },
+    wrapToken: wrapServiceToken,
   };
-  const result = await serviceCredentials.claimServiceHost(root, descriptor);
+  const result = await claimServiceHost(root, descriptor);
   if (!result.claimed) throw Error(result.reason);
   const { handle } = result;
-  const token = reveal(handle.serviceFile.token);
+  const token = handle.serviceFile.token();
   try {
     expect(diagnosticSecrets.current().has(token)).toBe(true);
-    const record = await serviceCredentials.readServiceFile(root, descriptor.name);
+    const record = await readServiceFile(root, descriptor.name, wrapServiceToken);
     if (!record) throw Error("Missing service receipt");
     const before = diagnosticSecrets.current();
     expect(before.has(token)).toBe(true);
-    const denied = await serviceCredentials.claimServiceHost(root, descriptor);
+    const denied = await claimServiceHost(root, descriptor);
     expect(denied.claimed).toBe(false);
     expect(diagnosticSecrets.current()).toEqual(before);
-    expect(
-      serviceCredentials.authorizeShutdownFor(handle)({ "x-pe-service-token": token }, null),
-    ).toBe(true);
+    expect(authorizeShutdownFor(handle)({ "x-pe-service-token": token }, null)).toBe(true);
     expect(JSON.stringify(handle)).not.toContain(token);
 
     const successorToken = "fixture-successor-credential";
@@ -97,11 +101,9 @@ test("claim denial and release revoke only their own shutdown credentials", asyn
       token: () => successorToken,
     });
     await handle.release();
-    expect(() => reveal(handle.serviceFile.token)).toThrow(TypeError);
-    expect(() => reveal(record.token)).toThrow(TypeError);
-    const successor = await serviceCredentials.readServiceFile(root, descriptor.name);
+    const successor = await readServiceFile(root, descriptor.name, wrapServiceToken);
     expect(successor?.instanceId).toBe("successor");
-    expect(reveal(successor!.token)).toBe(successorToken);
+    expect(successor!.token()).toBe(successorToken);
     expect(diagnosticSecrets.current().has(successorToken)).toBe(true);
   } finally {
     await handle.release();
@@ -186,7 +188,8 @@ test("the launcher selects a free port, the plugin claims it and records a fatal
       async () => {
         if (host!.exitCode !== null) throw Error(log);
         return (
-          (await serviceCredentials.discoverService(cfg.rootPath, cfg.serviceName)) ?? undefined
+          (await discoverService(cfg.rootPath, cfg.serviceName, { wrapToken: wrapServiceToken })) ??
+          undefined
         );
       },
       "plugin claim",

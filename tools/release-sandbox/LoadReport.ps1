@@ -2,7 +2,13 @@
 # Without -Report it reads a made-up one. The result holds counts only, so a real report leaks nothing into evidence.
 param([Parameter(Mandatory)][string]$InstalledRoot, [Parameter(Mandatory)][string]$Output, [string]$Report)
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot\Machine.ps1"
+$sdkSandbox = if ($env:PE_SDK_RELEASE_SANDBOX -and (Test-Path -LiteralPath $env:PE_SDK_RELEASE_SANDBOX -PathType Container)) { $env:PE_SDK_RELEASE_SANDBOX } elseif (Test-Path -LiteralPath "$PSScriptRoot\Machine.ps1" -PathType Leaf) { $PSScriptRoot } else {
+  $pin = (Get-Content -Raw "$PSScriptRoot\..\..\global.json" | ConvertFrom-Json).'msbuild-sdks'.'Pe.Revit.Sdk'
+  $nuget = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.nuget\packages' }
+  Join-Path $nuget "pe.revit.sdk\$($pin.ToLowerInvariant())\tools\release-sandbox"
+}
+if (!(Test-Path -LiteralPath "$sdkSandbox\Machine.ps1" -PathType Leaf)) { throw "SDK release-sandbox not found at $sdkSandbox" }
+. "$sdkSandbox\Machine.ps1"
 $scratch = Join-Path $InstalledRoot 'scratch'; $hadScratch = Test-Path -LiteralPath $scratch
 $work = (New-Item -ItemType Directory -Force (Join-Path $scratch "pe-load-report-$([guid]::NewGuid().ToString('N'))")).FullName
 try {
@@ -11,8 +17,8 @@ try {
     $made = Invoke-Tool "$env:WINDIR\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$PSScriptRoot\SampleReport.ps1", '-Path', $Report)
     Need ($made.exitCode -eq 0) "The sample report was not written: $($made.stderr)"
   }
-  $reader = (Read-Json "$InstalledRoot\product.payloads.json").payloads | Where-Object { $_.type -eq 'VersionedApp' -and $_.name -eq 'rhvac' }
-  $executable = "$InstalledRoot\bin\rhvac\$($reader.entry)"
+  $reader = (Read-Json "$InstalledRoot\product.install.json").payloads | Where-Object { $_.type -eq 'VersionedApp' -and $_.name -eq 'rhvac' }
+  $executable = "$InstalledRoot\apps\rhvac\$($reader.entry)"
   Need ($reader -and (Test-Path -LiteralPath $executable -PathType Leaf)) "The install ships no load report reader at $executable"
   [IO.File]::WriteAllText("$work\request.json", (@{ filePath = $Report } | ConvertTo-Json))
   $run = Invoke-Tool $executable @('--lane', 'installed', '--root', $InstalledRoot, 'inspect', '--input', "$work\request.json", '--output', "$work\read.json")

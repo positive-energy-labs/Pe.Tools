@@ -1,6 +1,8 @@
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 
 namespace Pe.Revit.Tests;
 
@@ -30,7 +32,7 @@ public sealed class SpaceCoverageProofTests {
                 ElementTransformUtils.MoveElement(document, second.Id, new XYZ(4, 0, 0));
                 transaction.Commit();
             }
-            var filter = new Filter(Exclusions: [new(PeDocumentIdentity.KeyOf(document).Value, new(PeDocumentIdentity.KeyOf(document).Value, null), host.UniqueId)]);
+            var filter = new Filter(Exclusions: [new(document.DocumentKeyId(), new(document.DocumentKeyId(), null), host.UniqueId)]);
             var box = new Aabb(-1, -1, -1, 8, 4, 4);
             var world = SpaceWorld.Prepare(document, box);
             var kept = world.Partitions.SelectMany(p => p.Prims

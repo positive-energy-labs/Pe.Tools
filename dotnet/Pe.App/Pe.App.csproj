@@ -2,86 +2,110 @@
 
     <PropertyGroup>
         <PeProjectKind>RevitAddin</PeProjectKind>
-        <!-- Release artifact intent: the orchestrated release (pe-revit release, build mode)
-             discovers RevitBundle projects by this property and runs the PeCreateBundle target. -->
         <PeProductKind>RevitBundle</PeProductKind>
         <PeDefaultRevitYear>2025</PeDefaultRevitYear>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
     </PropertyGroup>
-    <!-- PeCreateBundle selects years in its outer build. The SDK's per-year PublishAddin builds
-         and their library references need the complete compiler matrix to define every lower Revit API threshold. -->
     <PropertyGroup Condition="'$(PeDesktopBundleYears)' != '' And '$(PublishAddin)' != 'true'">
         <PeRevitYears>$([MSBuild]::Unescape('$(PeDesktopBundleYears)'))</PeRevitYears>
         <PeDefaultRevitYear>$(PeRevitYears.Split(';')[0])</PeDefaultRevitYear>
     </PropertyGroup>
     <PropertyGroup>
         <UseWPF>true</UseWPF>
-        <!-- Dev-lane default only: the SDK's lane guard makes DeployAddin=true a hard error in
-             isolated (terminal/agent) builds, so the default must be lane-conditioned. -->
         <DeployAddin Condition="'$(DeployAddin)' == '' AND '$(PeIsolatedBuild)' != 'true'">true</DeployAddin>
         <LaunchRevit Condition="'$(LaunchRevit)' == '' AND '$(PeIsolatedBuild)' != 'true'">true</LaunchRevit>
         <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
         <EnableRevitTestConfigurations>true</EnableRevitTestConfigurations>
         <ProduceReferenceAssembly>true</ProduceReferenceAssembly>
-        <DeployAddin
-            Condition="$([System.String]::Copy('$(Configuration)').Contains('.Tests')) == 'True'"
-        >
-            false
-        </DeployAddin>
-        <LaunchRevit
-            Condition="$([System.String]::Copy('$(Configuration)').Contains('.Tests')) == 'True'"
-        >
-            false
-        </LaunchRevit>
+        <DeployAddin Condition="$([System.String]::Copy('$(Configuration)').Contains('.Tests')) == 'True'">false</DeployAddin>
+        <LaunchRevit Condition="$([System.String]::Copy('$(Configuration)').Contains('.Tests')) == 'True'">false</LaunchRevit>
         <EnableDynamicLoading>true</EnableDynamicLoading>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Configuration)' != '' and $(Configuration.Contains('Release'))">
         <IsRepackable>true</IsRepackable>
     </PropertyGroup>
+
+    <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+        <Reference Include="System.Net.Http" />
+    </ItemGroup>
+
     <Target Name="GetCatalogMetadataInputs" DependsOnTargets="Build" Returns="@(_CatalogMetadataInput)">
+        <MSBuild Projects="..\Pe.App.Generation\Pe.App.Generation.csproj"
+                 Targets="GetCatalogMetadataInputs"
+                 Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);PeRevitClr=$(PeRevitClr)">
+            <Output TaskParameter="TargetOutputs" ItemName="_GenerationCatalogMetadataInput" />
+        </MSBuild>
         <ItemGroup>
-            <_CatalogMetadataInput Include="$(TargetPath);@(ReferencePath->'%(FullPath)')" />
+            <_CatalogMetadataInput Include="$(TargetPath);@(ReferencePath->'%(FullPath)');@(_GenerationCatalogMetadataInput)" />
         </ItemGroup>
     </Target>
+
+    <Target Name="CopyPeAppGenerationOutput"
+            AfterTargets="CopyFilesToOutputDirectory"
+            Condition="'$(TargetFramework)' != 'net48'">
+        <MSBuild Projects="..\Pe.App.Generation\Pe.App.Generation.csproj"
+                 Targets="GetGenerationTargetDir"
+                 Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);PeRevitClr=$(PeRevitClr)"
+                 RemoveProperties="OutDir;OutputPath">
+            <Output TaskParameter="TargetOutputs" PropertyName="_PeGenerationTargetDir" />
+        </MSBuild>
+        <MSBuild Projects="..\Pe.App.Generation\Pe.App.Generation.csproj"
+                 Targets="GetGenerationSharedDependencies"
+                 Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);PeRevitClr=$(PeRevitClr)"
+                 RemoveProperties="OutDir;OutputPath">
+            <Output TaskParameter="TargetOutputs" ItemName="_PeGenerationSharedDeps" />
+        </MSBuild>
+        <ItemGroup>
+            <_PeOwnCopyLocalNames Include="@(ReferenceCopyLocalPaths->'%(Filename)%(Extension)')" />
+            <_PeGenerationSharedFiltered Include="@(_PeGenerationSharedDeps)"
+                Condition="!$([System.String]::Copy(';@(_PeOwnCopyLocalNames);').Contains(';%(Filename)%(Extension);'))" />
+            <_PeGenerationSharedDest Include="@(_PeGenerationSharedFiltered->'$(TargetDir)%(Filename)%(Extension)')" />
+        </ItemGroup>
+        <Copy SourceFiles="@(_PeGenerationSharedFiltered)"
+              DestinationFiles="@(_PeGenerationSharedDest)"
+              SkipUnchangedFiles="true"
+              Condition="'@(_PeGenerationSharedFiltered)' != ''" />
+        <ItemGroup>
+            <_PeGenerationFiles Include="$(_PeGenerationTargetDir)**\*" Exclude="$(_PeGenerationTargetDir)ref\**\*;$(_PeGenerationTargetDir)generation\**\*" />
+            <_PeGenerationDestFiles Include="@(_PeGenerationFiles->'$(TargetDir)generation\%(RecursiveDir)%(Filename)%(Extension)')" />
+            <_PeGenerationExisting Include="$(TargetDir)generation\**\*" />
+            <_PeGenerationStale Include="@(_PeGenerationExisting)" Exclude="@(_PeGenerationDestFiles)" />
+        </ItemGroup>
+        <Delete Files="@(_PeGenerationStale)" Condition="'@(_PeGenerationStale)' != ''" />
+        <Copy SourceFiles="@(_PeGenerationFiles)"
+              DestinationFiles="@(_PeGenerationDestFiles)"
+              SkipUnchangedFiles="true" />
+        <ItemGroup>
+            <FileWrites Include="@(_PeGenerationSharedDest);@(_PeGenerationDestFiles)" />
+        </ItemGroup>
+    </Target>
+
     <ItemGroup>
-        <!-- Keep credential access internal. Friending Pe.App exposes a second System.Index/Range on net48. -->
         <Compile Include="../Pe.Shared.HostContracts/Transport/NativeHostRequest.cs" Link="Host/NativeHostRequest.cs" />
-        <!-- Sees Pe.Revit internals: the one copy of the compiler polyfills it shares (see that file). -->
-        <Compile Include="..\Pe.Revit\Compatibility\FriendPolyfills.cs" Link="Compatibility\FriendPolyfills.cs" />
     </ItemGroup>
-    <!-- The embedded Pages and One Find overlay use Revit 2025+ WebView2. Older Revit opens the framed web shell in the external browser. -->
+
     <ItemGroup Condition="'$(RevitVersion)' == '2023' Or '$(RevitVersion)' == '2024'">
         <Compile Remove="Toolbar/**/*.cs;Find/**/*.cs;Commands/PeTools/CmdOneFind.cs;Commands/PeTools/CmdToolbarFocus.cs" />
         <Compile Include="Toolbar/ToolbarPageNavigation.cs" />
     </ItemGroup>
+
     <ItemGroup Condition="'$(RevitVersion)' != '2023' And '$(RevitVersion)' != '2024'">
         <ProjectReference Include="..\Pe.Revit.WebView\Pe.Revit.WebView.csproj" />
-        <!-- Revit supplies the managed assemblies and native WebView2 loader. -->
         <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2045.28" IncludeAssets="compile" PrivateAssets="all" Condition="'$(RevitVersion)' == '2025'" />
         <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2478.35" IncludeAssets="compile" PrivateAssets="all" Condition="'$(RevitVersion)' != '2025'" />
     </ItemGroup>
+
     <ItemGroup>
         <PackageReference Include="JetBrains.Annotations" Version="2025.2.4" />
+        <PackageReference Include="Nice3point.Revit.Api.AdWindows" Version="$(RevitVersion).*" />
         <PackageReference Include="Nice3point.Revit.Toolkit" Version="$(RevitVersion).*" />
-        <!-- ponytail: 2025.2.4 adds long.ToElementId() ambiguous with Pe.Revit.Compat (CS0121); unpin when one owner is chosen -->
-        <PackageReference Include="Nice3point.Revit.Extensions" Version="2025.2.4" Condition="'$(RevitVersion)' == '2025'"/>
-        <PackageReference Include="Nice3point.Revit.Extensions" Version="$(RevitVersion).*" Condition="'$(RevitVersion)' != '2025'"/>
-        <PackageReference Include="Pe.Revit.Tasks" Version="$(PeSdkCompanionVersion)" />
+        <PackageReference Include="Nice3point.Revit.Extensions" Version="2025.2.4" Condition="'$(RevitVersion)' == '2025'" />
+        <PackageReference Include="Nice3point.Revit.Extensions" Version="$(RevitVersion).*" Condition="'$(RevitVersion)' != '2025'" />
         <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
-        <PackageReference Include="Pe.Revit.Versioning" Version="$(PeSdkCompanionVersion)" />
-        <!-- IPePayload contract + self-hosted context. Ships in the output too: the dev lane
-             loads Pe.App directly and needs the dll beside it; in the installed lane the loader
-             skip-lists its own name, so the payload-dir copy is never loaded (type identity). -->
-        <PackageReference Include="Pe.Revit.Loader" Version="$(PeSdkCompanionVersion)" />
-        <!-- Build -->
-        <PackageReference Include="ILRepack" Version="2.0.44">
-            <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive
-            </IncludeAssets>
-            <PrivateAssets>all</PrivateAssets>
-            <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive
-            </IncludeAssets>
-            <PrivateAssets>all</PrivateAssets>
-        </PackageReference>
+        <PackageReference Include="Serilog" Version="4.3.0" />
     </ItemGroup>
+
     <ItemGroup>
         <Resource Include="Resources\Icons\RibbonIcon16.png" />
         <Resource Include="Resources\Icons\RibbonIcon32.png" />
@@ -98,12 +122,7 @@
         <Resource Include="Resources\square-terminal16.png" />
         <Resource Include="Resources\square-terminal32.png" />
     </ItemGroup>
-    <!-- Native receipt emitter identity, read by Analytics/PostHogAnalytics.cs from the loaded
-         payload: Pe.Build = this build's SDK content stamp (the buildStamp its runtime descriptor
-         and receipt carry), Pe.Commit = the 40-hex source revision. Release builds always bake;
-         dev builds only on -p:PeBakeEmitterIdentity=true, because a per-build compiled attribute is
-         a rude EnC edit (SDK Pe.Revit.Stamp.targets guard). Unbaked stays stamp:null, and
-         AssemblyInformationalVersion is never touched. -->
+
     <PropertyGroup>
         <PeBakeEmitterIdentity Condition="'$(PeBakeEmitterIdentity)' == '' AND $(Configuration.Contains('Release'))">true</PeBakeEmitterIdentity>
     </PropertyGroup>
@@ -122,15 +141,21 @@
             </AssemblyAttribute>
         </ItemGroup>
     </Target>
+
     <ItemGroup>
-        <ProjectReference Include="..\Pe.Revit.FamilyFoundry\Pe.Revit.FamilyFoundry.csproj" />
-        <ProjectReference Include="..\Pe.Revit\Pe.Revit.csproj" />
-        <ProjectReference Include="..\Pe.Revit.Global\Pe.Revit.Global.csproj" />
-        <ProjectReference Include="..\Pe.Revit.SettingsRuntime\Pe.Revit.SettingsRuntime.csproj" />
-        <ProjectReference Include="..\Pe.Revit.Scripting\Pe.Revit.Scripting.csproj" />
-        <ProjectReference Include="..\Pe.Revit.Placement\Pe.Revit.Placement.csproj" />
-        <ProjectReference Include="..\Pe.Revit.Space\Pe.Revit.Space.csproj" />
-        <ProjectReference Include="..\Pe.Revit.Takeoff\Pe.Revit.Takeoff.csproj" />
+        <ProjectReference Include="..\Pe.App.Shell\Pe.App.Shell.csproj" />
         <ProjectReference Include="..\Pe.Shared.HostContracts\Pe.Shared.HostContracts.csproj" />
+        <ProjectReference Include="..\Pe.Shared.Product\Pe.Shared.Product.csproj" />
+        <ProjectReference Include="..\Pe.Shared.RevitData\Pe.Shared.RevitData.csproj" />
+        <ProjectReference Include="..\Pe.Shared.StorageRuntime\Pe.Shared.StorageRuntime.csproj" />
     </ItemGroup>
+
+    <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+        <ProjectReference Include="..\Pe.App.Generation\Pe.App.Generation.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Condition="'$(TargetFramework)' != 'net48'">
+        <ProjectReference Include="..\Pe.App.Generation\Pe.App.Generation.csproj" ReferenceOutputAssembly="false" GlobalPropertiesToRemove="OutDir;OutputPath" />
+    </ItemGroup>
+
 </Project>

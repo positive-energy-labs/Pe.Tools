@@ -1,6 +1,6 @@
 using Autodesk.Revit.DB.ExtensibleStorage;
-using Newtonsoft.Json;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
+using Pe.Revit.Json;
 using Pe.Shared.RevitData.Placement;
 
 namespace Pe.Revit.Placement;
@@ -30,12 +30,12 @@ internal static class DraftIdentity {
         if (Find(doc) != null) throw new PlacementRefusedException("A previous draft record survives; refusing to bind a second one.");
         var schema = Schema.Lookup(SchemaId) ?? CreateSchema();
         using var entity = new Entity(schema);
-        entity.Set(SolveField, JsonConvert.SerializeObject(solve, TK.Json));
+        entity.Set(SolveField, CollectibleJson.Serialize(solve, CollectibleJson.NamedFloats));
         entity.Set(DigestField, Digest(doc, solve, members));
         entity.Set<IList<string>>(OwnedField, members.Select(m => m.UniqueId).ToList());
         members[0].SetEntity(entity);
         var stamp = Schema.Lookup(MemberSchemaId) ?? CreateMemberSchema();
-        var key = PeDocumentIdentity.KeyOf(doc).Value;
+        var key = doc.DocumentKeyId();
         foreach (var member in members) {
             using var own = new Entity(stamp);
             own.Set(DocumentField, key);
@@ -181,13 +181,13 @@ internal static class DraftIdentity {
         var owned = entity.Get<IList<string>>(OwnedField).ToArray();
         var members = owned.Select(id => holder.Document.GetElement(id)).Where(e => e != null)
             .OrderBy(e => e.UniqueId, StringComparer.Ordinal).ToArray();
-        return new(holder, JsonConvert.DeserializeObject<SolveDto>(entity.Get<string>(SolveField), TK.Json),
+        return new(holder, CollectibleJson.Deserialize<SolveDto>(entity.Get<string>(SolveField), CollectibleJson.NamedFloats),
             entity.Get<string>(DigestField), owned, members);
     }
 
     private static List<Duct> Copies(Document doc, Active? draft) {
         if (Schema.Lookup(MemberSchemaId) is not { } schema) return [];
-        var key = PeDocumentIdentity.KeyOf(doc).Value;
+        var key = doc.DocumentKeyId();
         var generation = draft?.Solve?.Generation.ToString("D");
         var copies = new List<Duct>();
         var uncertain = new List<long>();
@@ -214,7 +214,7 @@ internal static class DraftIdentity {
     private static PlacementDraftBinding Binding(Document doc, SolveDto s, Element[] members) {
         string? Identity(long id) => doc.GetElement(id.ToElementId())?.UniqueId;
         return new PlacementDraftBinding(
-            DocumentKey: PeDocumentIdentity.KeyOf(doc).Value,
+            DocumentKey: doc.DocumentKeyId(),
             Generation: s.Generation,
             LevelUniqueId: Identity(s.LevelId),
             SystemTypeUniqueId: Identity(s.SystemTypeId),

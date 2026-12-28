@@ -1,15 +1,16 @@
-import { routeAddress } from "@pe/host-contracts/agent";
 import {
   planWaits,
-  updatePlanRefusal,
+  routeAddress,
+  updateFailure,
   updateInProgress,
+  updatePlanRefusal,
   type Machine,
   type MachineSession,
   type Reading,
-  type UpdateProgress,
 } from "@pe/host-contracts/agent";
+import type { UpdateProgressPhase } from "@pe/host-contracts/pe-revit-contract";
 
-import { unsavedOf } from "./session";
+import { custodyOf, unsavedOf } from "./session";
 
 export const SETTINGS_SECTIONS = ["revit", "update", "host", "notices", "appearance"] as const;
 
@@ -30,28 +31,26 @@ export const machineOf = (reading: Reading<Machine>): Machine | null =>
 export const disconnected = (reading: Reading<Machine>) =>
   reading.state === "stale" && reading.reason === "disconnected";
 
-export function updateAppReady(state: UpdateProgress) {
-  const evidence = state.outcome.evidence;
-  return (
-    evidence?.kind === "attempted" &&
-    evidence.installation === "succeeded" &&
-    evidence.restart === "succeeded"
-  );
+export function updateAppReady(phase: UpdateProgressPhase | null) {
+  return phase === "succeeded";
 }
 
-export function updateProgressWords(state: UpdateProgress) {
-  if (updateAppReady(state)) return "Pe.Tools is ready. Checking the final update result.";
-  if ("dialog" in state && state.dialog !== "blocking")
-    return "The update has not reported yet. Pe.Tools is still checking.";
-  switch (state.state) {
-    case "preparing":
-      return `Preparing ${state.version ?? "the update"}`;
-    case "handing-off":
-      return "Pe.Tools will close shortly so the installer can run.";
-    case "host-stopping":
-      return "Tools is closing so the installer can run";
-    case "host-starting":
-      return "Tools is back. Checking the update result";
+export function updateProgressWords(phase: UpdateProgressPhase | null, version?: string | null) {
+  switch (phase) {
+    case "waiting-pid":
+      return "Tools is closing so the installer can run.";
+    case "checking-blockers":
+      return `Checking blockers for ${version ?? "the update"}…`;
+    case "installing":
+      return `Installing ${version ?? "the update"}…`;
+    case "relaunching":
+      return "Tools is restarting after installing the update…";
+    case "succeeded":
+      return "Pe.Tools is ready. Update installed.";
+    case "failed":
+      return "The update failed.";
+    default:
+      return "The update is running…";
   }
 }
 
@@ -102,23 +101,21 @@ export function runtimeIdentity(reading: Reading<Machine>) {
 
 export function chipText(reading: Reading<Machine>): string {
   const identity = runtimeIdentity(reading);
-  const waiting = reading.state === "ready" && planWaits(reading.observation);
-  const lifecycle = reading.state === "ready" ? reading.observation.update.lifecycle : null;
-  const status = lifecycle && "outcome" in lifecycle ? lifecycle.outcome.status : null;
+  const waiting = reading.state === "ready" ? planWaits(reading.observation) : null;
   if (waiting)
-    return `${identity.text} · ${waiting.latest} ${updatePlanRefusal(waiting) ? "blocked" : "ready"}`;
-  if (status === "warning") return `${identity.text} · Update recovery incomplete`;
-  if (status === "failed" || status === "refused")
-    return identity.text + (status === "failed" ? " ? Update stopped" : " ? Update refused");
+    return `${identity.text} · ${waiting.targetSemVer} ${updatePlanRefusal(waiting) ? "blocked" : "ready"}`;
+  if (reading.state === "ready" && updateFailure(reading.observation.update))
+    return `${identity.text} · Update stopped`;
   return identity.text;
 }
 
 export function autoOpen(machine: Machine | null): GroupKey | null {
   if (!machine) return null;
-  if (planWaits(machine) || updateInProgress(machine.update.lifecycle)) return "update";
+  if (planWaits(machine) || updateInProgress(machine.update.phase)) return "update";
   if (
     (machine.revit.sessions ?? []).some(
-      (session) => session.row.case === "controlled-active" && session.row.dialogs,
+      (session) =>
+        custodyOf(session.row) === "controlled" && (session.row.dialogs?.length ?? 0) > 0,
     )
   )
     return "revit";
@@ -128,7 +125,7 @@ export function autoOpen(machine: Machine | null): GroupKey | null {
 export type Said = { readonly text: string; readonly tone?: "caution" | "done" };
 
 const runningRevitSessions = (sessions: readonly MachineSession[]) =>
-  sessions.filter(({ row }) => row.case === "controlled-active" || row.case === "observed-active");
+  sessions.filter(({ row }) => row.state === "ready" || row.state === "stopping");
 
 export function noRunningRevit(reading: Reading<Machine>) {
   if (reading.state !== "ready") return false;
@@ -136,7 +133,7 @@ export function noRunningRevit(reading: Reading<Machine>) {
   return (
     sessions !== null &&
     !runningRevitSessions(sessions).length &&
-    !sessions.some(({ row }) => row.case === "controlled-pending")
+    !sessions.some(({ row }) => row.state === "launching")
   );
 }
 
@@ -152,11 +149,11 @@ export function revitState(machine: Machine): Said {
       tone: "caution",
     };
   const active = runningRevitSessions(sessions);
-  const booting = sessions.filter(({ row }) => row.case === "controlled-pending").length;
+  const booting = sessions.filter(({ row }) => row.state === "launching").length;
   const historical = sessions.length - active.length - booting;
   const unsaved = active.filter((session) => unsavedOf(session).length).length;
   const dialogs = active.filter(
-    (session) => session.row.case === "controlled-active" && session.row.dialogs,
+    (session) => custodyOf(session.row) === "controlled" && (session.row.dialogs?.length ?? 0) > 0,
   ).length;
   return {
     text: [

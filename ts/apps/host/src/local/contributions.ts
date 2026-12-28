@@ -1,7 +1,6 @@
 import { statusForRhvacError } from "@pe/host-internal/rhvac-file";
 import { NodeServices } from "@effect/platform-node";
 import { documentActTargetSchema, type DocumentActTarget } from "@pe/host-contracts/agent";
-import { opResultArgv } from "@pe/host-contracts/pe-revit-contract";
 import {
   HostContributions,
   RhvacError,
@@ -12,7 +11,28 @@ import {
   type RouteContribution,
   type StepContribution,
 } from "@pe/host-core";
+import { classifyOpEnvelope } from "@pe/host-core/fleet";
 import { LocalOpError } from "@pe/host-internal/local-error";
+import { RevitAgentRpcError } from "@pe/revit-client/client";
+import {
+  HotReloadOutcomeSchema,
+  SeatActionResultSchema,
+  SeatDialogDismissRequestSchema,
+  SeatDialogPressRequestSchema,
+  ServeSessionHotReloadRequestSchema,
+  ServeSessionResetRequestSchema,
+  ServeSessionStartRequestSchema,
+  ServeSessionStopRequestSchema,
+  SessionStopResultSchema,
+} from "@pe/revit-client/operator-protocol";
+import {
+  CloudDownloadInputSchema,
+  DocsCloseInputSchema,
+  DocsOpenInputSchema,
+  DocsReloadInputSchema,
+  DocsSaveInputSchema,
+  ERROR_CODES,
+} from "@pe/revit-client/protocol";
 import type {
   RhvacListRequest,
   RhvacPathRequest,
@@ -30,14 +50,10 @@ import {
 import { Effect, Layer } from "effect";
 import { z } from "zod";
 import {
-  cancelSdkStep,
-  classifyRevitCliReply,
-  classifyRevitCliOpState,
-  SDK_REQUEST_ID,
-  sdkEnvelope,
-  type SdkCliLaunchConfig,
-  type SdkOpRead,
-} from "./sdk-cli-step.ts";
+  PE_TOOLS_PRODUCT_ID,
+  RevitOperatorClient,
+  type RevitOperatorService,
+} from "./revit-transport.ts";
 
 export function classifyRhvacError(op: RhvacOp, error: unknown): RhvacError {
   if (error instanceof RhvacError) return error;
@@ -97,87 +113,389 @@ export function desktopRhvacRunnerLayer(roots: RhvacRoots): Layer.Layer<RhvacRun
   );
 }
 
-const revitCliStepInput = z.object({
-  argv: z.array(z.string()).min(1),
-  limit: z.enum(["2 minutes", "15 minutes"]).optional(),
-  expectSession: z.string().optional(),
-  keepEnvelope: z.boolean().optional(),
-  document: documentActTargetSchema.optional(),
-  process: z.object({ pid: z.number().int(), processStartUtc: z.string() }).optional(),
+const expectedProcessSchema = z.object({
+  pid: z.number().int(),
+  startTimeUtcTicks: z.string().optional(),
+  executablePath: z.string().optional(),
 });
 
-export interface RevitCliStepOptions {
+const stepCommonFields = {
+  document: documentActTargetSchema.optional(),
+  process: z.object({ pid: z.number().int(), processStartUtc: z.string() }).optional(),
+  expectedProcess: expectedProcessSchema.optional(),
+};
+
+const stepEnvelopeSchema = z.object({
+  rpc: z.string().min(1),
+  ...stepCommonFields,
+});
+
+const operatorStepInput = z.discriminatedUnion("rpc", [
+  z.object({
+    rpc: z.literal("session.start"),
+    params: ServeSessionStartRequestSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("session.stop"),
+    params: ServeSessionStopRequestSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("session.reset"),
+    params: ServeSessionResetRequestSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("session.hr"),
+    params: ServeSessionHotReloadRequestSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("docs.open"),
+    pipeName: z.string().min(1),
+    params: DocsOpenInputSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("docs.close"),
+    pipeName: z.string().min(1),
+    params: DocsCloseInputSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("docs.save"),
+    pipeName: z.string().min(1),
+    params: DocsSaveInputSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("docs.reload"),
+    pipeName: z.string().min(1),
+    params: DocsReloadInputSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("cloud.download"),
+    pipeName: z.string().min(1),
+    params: CloudDownloadInputSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("seat.dismiss"),
+    params: SeatDialogDismissRequestSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("seat.press"),
+    params: SeatDialogPressRequestSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("sessions.list"),
+    params: z.unknown().optional(),
+    ...stepCommonFields,
+  }),
+]);
+
+const PRE_EFFECT_REFUSAL_CODES: ReadonlySet<string> = new Set([
+  ERROR_CODES.FENCE_REQUIRED,
+  ERROR_CODES.DOC_FENCE_MISMATCH,
+  ERROR_CODES.DOCUMENT_NOT_FOUND,
+  ERROR_CODES.CENTRAL_MODEL_GUARD,
+  ERROR_CODES.DOC_UNSYNCED_HELD,
+  ERROR_CODES.DOC_UPGRADE_REFUSED,
+  ERROR_CODES.DOC_MISSING_LINKS,
+  ERROR_CODES.INVALID_REQUEST,
+  ERROR_CODES.STALE_OBSERVATION,
+  ERROR_CODES.ELEVATED_WINDOW_REFUSED,
+  ERROR_CODES.USER_OWNED_SESSION,
+  ERROR_CODES.SEAT_BUSY,
+  ERROR_CODES.SEAT_LOCKED,
+  ERROR_CODES.OP_NOT_FOUND,
+  ERROR_CODES.UNAUTHORIZED,
+  ERROR_CODES.PIPE_ACCESS_DENIED,
+]);
+
+function classifyOperatorRpcFailure(error: unknown, requestId: string): AttemptOutcome {
+  if (error instanceof RevitAgentRpcError) {
+    if (error.opEnvelope) {
+      return classifyOpEnvelope(error.opEnvelope, { requestId }).outcome;
+    }
+    if (error.peError && PRE_EFFECT_REFUSAL_CODES.has(error.peError.code)) {
+      return { kind: "refused", message: error.peError.message || error.message };
+    }
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  for (const code of PRE_EFFECT_REFUSAL_CODES) {
+    if (message.includes(code)) {
+      return { kind: "refused", message };
+    }
+  }
+  return { kind: "unknown", dispatched: true, message };
+}
+
+type TeardownTarget = {
+  readonly launchId?: string;
+  readonly expectedProcess?: z.infer<typeof expectedProcessSchema>;
+};
+
+export interface RevitOperatorStepOptions {
   readonly verifyDocumentFence?: (
     process: { readonly pid: number; readonly processStartUtc: string },
     document: DocumentActTarget,
   ) => Effect.Effect<void, { readonly message: string }>;
 }
 
-export function makeRevitLaunchStep(
-  kind = "pe-revit-cli",
-  config?: SdkCliLaunchConfig,
-  options?: RevitCliStepOptions,
+const reconcileTeardown = (
+  operator: RevitOperatorService,
+  target: TeardownTarget,
+  fallbackMessage: string,
+): Effect.Effect<AttemptOutcome> =>
+  Effect.tryPromise({
+    try: async (signal): Promise<AttemptOutcome> => {
+      let proc = target.expectedProcess;
+      if (!proc && target.launchId) {
+        const obs = await operator.getSessionStatus(target.launchId, undefined, signal);
+        if (obs.process) {
+          proc = {
+            pid: obs.process.pid,
+            startTimeUtcTicks: obs.process.startTimeUtcTicks,
+            ...(obs.process.executablePath ? { executablePath: obs.process.executablePath } : {}),
+          };
+        }
+      }
+      if (!proc) return { kind: "unknown", dispatched: true, message: fallbackMessage };
+      const verified = await operator.verifyProcess(
+        {
+          pid: proc.pid,
+          expectedStartTimeUtcTicks: proc.startTimeUtcTicks ?? null,
+          expectedExecutablePath: proc.executablePath ?? null,
+        },
+        signal,
+      );
+      if (!verified.alive || !verified.matched) {
+        return {
+          kind: "succeeded",
+          result: {
+            ...(target.launchId ? { launchId: target.launchId } : {}),
+            processStop: {
+              wasAlive: true,
+              exitedCleanly: false,
+              killed: true,
+              confirmedDead: true,
+            },
+            verified,
+          },
+        };
+      }
+      return {
+        kind: "failed",
+        status: 409,
+        message: "Revit process is still alive after teardown.",
+        payload: { verified },
+      };
+    },
+    catch: (error) => (error instanceof Error ? error.message : String(error)),
+  }).pipe(
+    Effect.catch((msg) =>
+      Effect.succeed<AttemptOutcome>({
+        kind: "unknown",
+        dispatched: true,
+        message: `${fallbackMessage} (${msg})`,
+      }),
+    ),
+  );
+
+export function makeRevitOperatorStep(
+  operator?: RevitOperatorService,
+  options?: RevitOperatorStepOptions,
+  kind = "pe-revit-operator",
 ): StepContribution {
-  const dispatch = Effect.fn("DesktopRevitLaunchStep.dispatch")(function* (step: {
+  const teardownTargets = new Map<string, TeardownTarget>();
+
+  const dispatch = Effect.fn("DesktopRevitOperatorStep.dispatch")(function* (step: {
     readonly requestId: string;
     readonly key: string;
     readonly input: unknown;
   }): Effect.fn.Return<AttemptOutcome> {
-    const parsed = revitCliStepInput.safeParse(step.input);
-    if (!parsed.success) return { kind: "refused", message: "Invalid pe-revit step input." };
-    if (!config)
-      return { kind: "refused", message: "Desktop host config is required to launch pe-revit." };
-    const {
-      argv: rawArgv,
-      limit,
-      expectSession,
-      keepEnvelope,
-      document,
-      process: proc,
-    } = parsed.data;
+    const envelope = stepEnvelopeSchema.safeParse(step.input);
+    if (!envelope.success)
+      return { kind: "refused", message: "Invalid Revit operator step input." };
+    const { document, process: proc, expectedProcess } = envelope.data;
     if (document || proc) {
       if (!document || !proc || !options?.verifyDocumentFence)
         return {
           kind: "refused",
-          message: "Document and process fence verification is required before running pe-revit.",
+          message: "Document and process fence verification is required before running this step.",
         };
       const fenced = yield* options.verifyDocumentFence(proc, document).pipe(Effect.result);
       if (fenced._tag === "Failure") return { kind: "refused", message: fenced.failure.message };
     }
-    const args = rawArgv.map((arg) => (arg === SDK_REQUEST_ID ? step.requestId : arg));
-    const spawned = yield* sdkEnvelope<unknown>(config, args, limit ?? "15 minutes").pipe(
-      Effect.mapError((error) => error.message),
-      Effect.result,
-    );
-    if (spawned._tag === "Failure")
-      return { kind: "unknown", dispatched: true, message: spawned.failure };
-    return classifyRevitCliReply(rawArgv, args, step.requestId, spawned.success, {
-      expectSession,
-      keepEnvelope,
-    });
+    const parsed = operatorStepInput.safeParse(step.input);
+    if (!parsed.success) return { kind: "refused", message: "Invalid Revit operator step input." };
+    if (!operator)
+      return {
+        kind: "refused",
+        message: "Revit operator stdio client is unavailable.",
+      };
+    const input = parsed.data;
+    const teardownTarget: TeardownTarget | undefined =
+      input.rpc === "session.stop"
+        ? { launchId: input.params.launchId, expectedProcess }
+        : undefined;
+    if (teardownTarget) teardownTargets.set(step.requestId, teardownTarget);
+
+    const call = yield* Effect.tryPromise({
+      try: (signal): Promise<unknown> => {
+        switch (input.rpc) {
+          case "session.start":
+            return operator.startSession(input.params, signal);
+          case "session.stop":
+            return operator.stopSession(input.params, signal);
+          case "session.reset":
+            return operator.resetSession(input.params, signal);
+          case "session.hr":
+            return operator.hotReloadSession(input.params, signal);
+          case "docs.open":
+            return operator
+              .forPipe(input.pipeName, PE_TOOLS_PRODUCT_ID)
+              .openDocument(input.params, { requestId: step.requestId, signal });
+          case "docs.close":
+            return operator
+              .forPipe(input.pipeName, PE_TOOLS_PRODUCT_ID)
+              .closeDocument(input.params, { requestId: step.requestId, signal });
+          case "docs.save":
+            return operator
+              .forPipe(input.pipeName, PE_TOOLS_PRODUCT_ID)
+              .saveDocument(input.params, { requestId: step.requestId, signal });
+          case "docs.reload":
+            return operator
+              .forPipe(input.pipeName, PE_TOOLS_PRODUCT_ID)
+              .reloadDocument(input.params, { requestId: step.requestId, signal });
+          case "cloud.download":
+            return operator
+              .forPipe(input.pipeName, PE_TOOLS_PRODUCT_ID)
+              .downloadCloudVersion(input.params, { requestId: step.requestId, signal });
+          case "seat.dismiss":
+            return operator.seatDismiss(input.params, signal);
+          case "seat.press":
+            return operator.seatPress(input.params, signal);
+          case "sessions.list":
+            return operator.listSessions(undefined, signal);
+        }
+      },
+      catch: (error) => error,
+    }).pipe(Effect.result);
+
+    if (call._tag === "Failure") {
+      const classified = classifyOperatorRpcFailure(call.failure, step.requestId);
+      if (classified.kind === "refused" || classified.kind === "failed") {
+        return classified;
+      }
+      if (teardownTarget) {
+        const msg = call.failure instanceof Error ? call.failure.message : String(call.failure);
+        return yield* reconcileTeardown(operator, teardownTarget, msg);
+      }
+      return classified;
+    }
+    if (input.rpc === "session.hr") {
+      const hrParsed = HotReloadOutcomeSchema.safeParse(call.success);
+      if (!hrParsed.success || !hrParsed.data.applied) {
+        const detail = hrParsed.success
+          ? hrParsed.data.reasons?.filter(Boolean).join("; ") ||
+            "Revit hot reload did not apply changes."
+          : "Revit hot reload returned an invalid outcome.";
+        return {
+          kind: "failed",
+          status: 409,
+          message: detail,
+          payload: call.success,
+        };
+      }
+    }
+    if (input.rpc === "session.stop") {
+      const stopParsed = SessionStopResultSchema.safeParse(call.success);
+      if (!stopParsed.success || stopParsed.data.processStop.confirmedDead !== true) {
+        return {
+          kind: "failed",
+          status: 409,
+          message: "Revit teardown did not confirm process exit.",
+          payload: call.success,
+        };
+      }
+    }
+    if (input.rpc === "seat.dismiss" || input.rpc === "seat.press") {
+      const seatParsed = SeatActionResultSchema.safeParse(call.success);
+      if (!seatParsed.success || seatParsed.data.ok !== true) {
+        return {
+          kind: "failed",
+          status: 409,
+          message: seatParsed.success
+            ? (seatParsed.data.detail ?? `Seat action failed (${seatParsed.data.outcome}).`)
+            : "Seat action returned an invalid result.",
+          payload: call.success,
+        };
+      }
+    }
+    if (
+      typeof call.success === "object" &&
+      call.success !== null &&
+      "ok" in call.success &&
+      (call.success as { readonly ok?: unknown }).ok === false
+    ) {
+      const detail =
+        "detail" in call.success &&
+        typeof (call.success as { detail?: unknown }).detail === "string"
+          ? (call.success as { detail: string }).detail
+          : "message" in call.success &&
+              typeof (call.success as { message?: unknown }).message === "string"
+            ? (call.success as { message: string }).message
+            : `Revit operator step '${input.rpc}' returned ok: false.`;
+      return {
+        kind: "failed",
+        status: 409,
+        message: detail,
+        payload: call.success,
+      };
+    }
+    return { kind: "succeeded", result: call.success };
   });
 
-  const opState = Effect.fn("DesktopRevitLaunchStep.opState")(function* (
+  const opState = Effect.fn("DesktopRevitOperatorStep.opState")(function* (
     requestId: string,
   ): Effect.fn.Return<AttemptOutcome> {
-    if (!config)
+    if (!operator)
       return {
         kind: "unknown",
         dispatched: true,
-        message: "Desktop host config is required to read pe-revit op state.",
+        message: "Revit operator stdio client is unavailable.",
       };
-    const spawned = yield* sdkEnvelope<SdkOpRead>(config, opResultArgv({ requestId })).pipe(
-      Effect.mapError((error) => error.message),
-      Effect.result,
-    );
-    if (spawned._tag === "Failure")
-      return { kind: "unknown", dispatched: true, message: spawned.failure };
-    return classifyRevitCliOpState(requestId, spawned.success);
+    const teardownTarget = teardownTargets.get(requestId);
+    if (teardownTarget) {
+      return yield* reconcileTeardown(
+        operator,
+        teardownTarget,
+        "Teardown RPC was interrupted before returning.",
+      );
+    }
+    const claim = yield* Effect.tryPromise({
+      try: async (signal) => {
+        try {
+          return await operator.reconcileClaim(PE_TOOLS_PRODUCT_ID, requestId, undefined, signal);
+        } catch {
+          return await operator.getClaim(PE_TOOLS_PRODUCT_ID, requestId, undefined, signal);
+        }
+      },
+      catch: (error) => (error instanceof Error ? error.message : String(error)),
+    }).pipe(Effect.result);
+    if (claim._tag === "Failure")
+      return { kind: "unknown", dispatched: true, message: claim.failure };
+    return classifyOpEnvelope(claim.success, { requestId }).outcome;
   });
 
-  const cancel = Effect.fn("DesktopRevitLaunchStep.cancel")(function* (requestId: string) {
-    if (!config) return;
-    yield* cancelSdkStep(config, requestId).pipe(Effect.ignore);
+  const cancel = Effect.fn("DesktopRevitOperatorStep.cancel")(function* (_requestId: string) {
+    return;
   });
 
   return { kind, dispatch, opState, cancel };
@@ -219,8 +537,7 @@ const rhvacStep = (runner: RhvacRunner["Service"]): StepContribution => ({
 export interface DesktopContributionsOptions {
   readonly routes?: ReadonlyArray<RouteContribution>;
   readonly steps?: ReadonlyArray<StepContribution>;
-  readonly revitCliConfig?: SdkCliLaunchConfig;
-  readonly revitCliStepOptions?: RevitCliStepOptions;
+  readonly revitStepOptions?: RevitOperatorStepOptions;
 }
 
 export {
@@ -233,23 +550,19 @@ export {
 
 export function desktopContributionsLayer(
   options: DesktopContributionsOptions,
-): Layer.Layer<HostContributions, never, RhvacRunner> {
+): Layer.Layer<HostContributions, never, RhvacRunner | RevitOperatorClient> {
   return Layer.effect(
     HostContributions,
-    RhvacRunner.pipe(
-      Effect.map((runner) => ({
+    Effect.gen(function* () {
+      const runner = yield* RhvacRunner;
+      const operator = yield* RevitOperatorClient;
+      return {
         routes: options.routes ?? [],
         steps: [
-          ...(options.steps ?? [
-            makeRevitLaunchStep(
-              "pe-revit-cli",
-              options.revitCliConfig,
-              options.revitCliStepOptions,
-            ),
-          ]),
+          ...(options.steps ?? [makeRevitOperatorStep(operator, options.revitStepOptions)]),
           rhvacStep(runner),
         ],
-      })),
-    ),
+      };
+    }),
   );
 }

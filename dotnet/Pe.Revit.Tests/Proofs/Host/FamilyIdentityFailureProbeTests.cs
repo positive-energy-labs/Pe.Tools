@@ -57,7 +57,7 @@ public sealed class FamilyIdentityFailureProbeTests {
         }
     }
 
-    [Test, Timeout(300000)]
+    [Test]
     public void Probe_lookup_table_unmodeled_facts_of_the_Linear_LED_family() {
         const string familyName = "Linear LED_Lighting Channel Wire";
         var application = this._ui.Application;

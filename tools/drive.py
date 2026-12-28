@@ -93,6 +93,13 @@ class Deferred(Exception):
     """Nothing was started because the desk is not idle yet; fleet retries on exit 75."""
 
 
+def ticks_to_utc_iso(ticks: int | str) -> str:
+    """Convert .NET UTC ticks (100ns intervals since 0001-01-01) to exact 7-digit ISO-8601 UTC."""
+    ticks_since_epoch = int(ticks) - 621355968000000000
+    whole, rem_ticks = divmod(ticks_since_epoch, 10_000_000)
+    return f"{time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(whole))}.{rem_ticks:07d}Z"
+
+
 def require_cli(name: str, *, timeout: float = 10) -> str:
     """Resolve `name` on PATH and verify `[exe, '--version']` runs. Fails fast before Revit starts if missing or blocked."""
     exe = shutil.which(name)
@@ -161,23 +168,37 @@ def holder(session: str) -> str:
     return (acceptance.CHECKOUT / ".artifacts/drive-sessions" / f"{session}.lock").read_text(encoding="utf-8")
 
 
-def own_sessions(sessions: list[dict], run: str) -> list[dict]:
-    """The rows of this run's own Revit. Its SDK session name outlives a restart and the drive that set it up."""
-    return [row for row in sessions if (row.get("sdkSessionId") or "").lower() == f"acc-{run}".lower()]
+def active_session_id_for(run: str) -> str:
+    try:
+        state = acceptance.load(run)
+    except Exception:
+        return f"acc-{run}"
+    active = state.get("activeSession")
+    if isinstance(active, str) and active:
+        return active
+    sessions = state.get("sessions") or []
+    return sessions[-1] if sessions else f"acc-{run}"
 
 
-def own_document(sessions: list[dict], run: str, names: set[str], key: str = "") -> tuple[dict | None, str]:
+def own_sessions(sessions: list[dict], run: str, session_id: str | None = None) -> list[dict]:
+    """The rows of this run's own Revit. Uses the active replacement launchId after --restart."""
+    target = (session_id or active_session_id_for(run)).lower()
+    return [row for row in sessions if (row.get("sdkSessionId") or "").lower() == target]
+
+
+def own_document(sessions: list[dict], run: str, names: set[str], key: str = "", session_id: str | None = None) -> tuple[dict | None, str]:
     """The document with that key, or else of that name, in this run's own Revit, or None and why. A Host can list a Revit that a person opened too."""
     match = lambda rows: [doc for row in rows for doc in row["openDocuments"] or [] if names & {
         doc["title"].lower(), doc["key"].lower(), Path(doc["path"] or "").name.lower()}]
-    own = own_sessions(sessions, run)
+    target = session_id or active_session_id_for(run)
+    own = own_sessions(sessions, run) if session_id is None else own_sessions(sessions, run, session_id)
     found = [doc for row in own for doc in row["openDocuments"] or [] if doc["key"].lower() == key] or match(own)
     if len(found) == 1:
         return found[0], ""
     if found:
         return None, f"{len(found)} open documents have that name, ask for one by its key: " + ", ".join(
             f"{doc['key']} ({doc['path'] or doc['title']})" for doc in found)
-    why = f"this run's Revit (session acc-{run}) " + ("has no such document open" if own else "is not listed, so nothing was taken")
+    why = f"this run's Revit (session {target}) " + ("has no such document open" if own else "is not listed, so nothing was taken")
     return None, why + ("; another session has a document of that name" if match(sessions) else "")
 
 
@@ -207,9 +228,12 @@ class Drive:
         if os.name == "nt" and "RestoreConfigFile" not in os.environ:  # the builds of a drive need the SDK's private feed
             sys.exit(subprocess.run([sys.executable, str(acceptance.CHECKOUT / "tools/workstation.py"), "with-sdk-source", "--",
                                      sys.executable, *sys.orig_argv[1:]]).returncode)
-        self.keep_open = "--keep" in sys.argv
-        if self.keep_open:
+        self.keep_open = "--keep" in sys.argv or os.environ.get("PE_KEEP_WARM") == "1"
+        if "--keep" in sys.argv:
             sys.argv.remove("--keep")
+        self.reuse_session = "--reuse" in sys.argv or os.environ.get("PE_KEEP_WARM") == "1"
+        if "--reuse" in sys.argv:
+            sys.argv.remove("--reuse")
         self.session = None
         if "--session" in sys.argv:
             at = sys.argv.index("--session")
@@ -440,12 +464,15 @@ class Drive:
         """The window this run's Revit waits on. The Host reads it without Revit's help, so it answers while Revit cannot."""
         if not self.opened().get("ready") or acceptance.load(self.run).get("hostOnly"):
             return None
-        query = urlencode({"read": "dialogs", "session": json.dumps({"id": f"acc-{self.run}"})})
+        query = urlencode({"read": "dialogs", "session": json.dumps({"id": self.active_session_id()})})
         try:
             answer = self.request("GET", f"/instances/readings?{query}", limit=LOOK_EVERY)["body"]
         except Failed:
             return None  # without its Host the step has a failure of its own to report
-        return next((w for w in (answer.get("result") or {}).get("windows") or [] if w["modal"]), None)
+        if not isinstance(answer, dict):
+            return None
+        dialogs = answer.get("dialogs") or []
+        return next((w for w in dialogs if isinstance(w, dict) and w.get("isModal")), None)
 
     def stop_at_dialog(self) -> None:
         """Fail the waiting step once two looks in a row find the same dialog."""
@@ -453,12 +480,13 @@ class Drive:
             return
         before, self.asks = self.asks, self.dialog()
         self.look_at = time.monotonic() + LOOK_EVERY
-        if before and self.asks and before["handle"] == self.asks["handle"]:
-            buttons = [button["name"] for button in self.asks.get("buttons") or []]
-            how = (f"Read it again: dotnet tool run pe-revit -- session dialogs --id acc-{self.run} --json. "
-                   "This drive's next run starts a clean Revit. To press a button instead: pe-revit guide session.")
-            raise Failed(f"Revit is waiting on the dialog {self.asks['title']!r}, with buttons {buttons}",
-                         output="\n".join([*(self.asks.get("body") or self.asks["childTexts"]), how]))
+        if before and self.asks and before.get("hwndHex") and before.get("hwndHex") == self.asks.get("hwndHex"):
+            buttons = [button.get("text") or "" for button in self.asks.get("buttons") or []]
+            how = (f"Read it again: dotnet tool run pe-revit -- seat dialogs --pid {self.asks.get('pid', '<pid>')} --json. "
+                   "This drive's next run starts a clean Revit. To press a button instead: pe-revit seat --help.")
+            body = [self.asks["bodyText"]] if self.asks.get("bodyText") else []
+            raise Failed(f"Revit is waiting on the dialog {self.asks.get('title')!r}, with buttons {buttons}",
+                         output="\n".join([*body, how]))
 
     @contextmanager
     def step(self, name: str):
@@ -590,6 +618,8 @@ class Drive:
                              "An older fleet does not say it: update fleet, then queue the job again")
         self.wait_for_idle()
         args = [str(arg) for arg in args]
+        if self.reuse_session and "--reuse" not in args and "--host-only" not in args:
+            args = [*args, "--reuse"]
         if self.reused:
             why = self.unusable(args) or self.reload(args)
             if not why:
@@ -666,9 +696,30 @@ class Drive:
         record = self.evidence / "host-code.json"
         return read_json(record) if record.is_file() else {"base": acceptance.load(self.run)["commit"], "contracts": "", "build": [""], "ts": ""}
 
+    def active_session_id(self) -> str:
+        return active_session_id_for(self.run)
+
+    def _adopt_restarted_launch(self, answered: object) -> str:
+        current = self.active_session_id()
+        if not isinstance(answered, dict):
+            return current
+        restarted = answered.get("restartedSession")
+        new_session = restarted.get("session") if isinstance(restarted, dict) else None
+        new_launch = new_session.get("launchId") if isinstance(new_session, dict) else None
+        if not isinstance(new_launch, str) or not new_launch or new_launch == current:
+            return current
+        state = acceptance.load(self.run)
+        sessions = list(state.get("sessions") or [])
+        if not any(existing.lower() == new_launch.lower() for existing in sessions):
+            sessions.append(new_launch)
+            state["sessions"] = sessions
+        state["activeSession"] = new_launch
+        acceptance.save(self.run, state)
+        return new_launch
+
     def reload(self, args: list[str]) -> str | None:
         """Bring an open run to this checkout's code with clean model copies, or say why only a new setup can."""
-        state, session = acceptance.load(self.run), f"acc-{self.run}"
+        state, session = acceptance.load(self.run), self.active_session_id()
         started = self.host_started_from()
         now = self.host_code(started["base"])
         if now["ts"] != started["ts"]:
@@ -676,40 +727,34 @@ class Drive:
             self.keep("host-code", now, numbered=False)
         if state.get("hostOnly"):
             return None
-        # Close first: a restart reopens every model by itself, without the options the drive opened it with.
-        for number, doc in enumerate(self.sdk("list models", "doc", "list", "--id", session)["documents"], 1):
+        listed = self.sdk("list models", "docs", "list", "--launch", session)
+        docs_list = listed if isinstance(listed, list) else (listed.get("documents") or [])
+        for number, doc in enumerate(docs_list, 1):
             with self.step(f"close model {number}") as row:
-                try:
-                    self.pe_revit(row, "doc", "close", "--id", session, "--doc", doc["openId"], "--unsaved", "discard")
-                except Failed as refused:
-                    if "doc.no-active-replacement" not in refused.codes:
-                        raise
-                    row["recovered"] = str(refused)
-            if "recovered" in row:
-                return "Revit will not close its active model"
-        # A static field added by hot reload keeps its empty value, and the SDK still reports success (2026-12-23).
-        edits = acceptance.git("diff", "-U0", state["commit"], "--", "dotnet/*.cs", ":!dotnet/*Tests/*")  # what Revit loads
-        statics = "\n".join(line for line in edits.splitlines()
-                            if re.match(r"\+.*\bstatic\b[^(]*=(?!>)", line))
-        seen = self.root / "statics.txt"
+                doc_id = (doc.get("key") or {}).get("id") or ""
+                fence = doc.get("fence")
+                close_args = ["docs", "close", "--launch", session, "--doc-id", str(doc_id)]
+                if fence:
+                    close_args.extend(["--fence-json", json.dumps(fence)])
+                self.pe_revit(row, *close_args)
+        edits = acceptance.git("diff", "-U0", state["commit"], "--", "dotnet/*.cs", ":!dotnet/*Tests/*")
         loaded = self.root / "loaded.diff"
-        restart = statics != (seen.read_text(encoding="utf-8") if seen.exists() else "")
         edited = edits != (loaded.read_text(encoding="utf-8") if loaded.exists() else "")
         snapshot = bool(state.get("snapshot"))
-        if not snapshot or edited or restart:
-            cold = restart or snapshot
-            step_name = ("restart Revit for a static field" if restart
-                         else "restart Revit for C# edits" if snapshot else "hot reload")
+        if not snapshot or edited:
+            cold = snapshot
+            step_name = "restart Revit for C# edits" if snapshot else "hot reload"
             with self.step(step_name) as row:
                 answer = self.path("hot-reload", "")
-                sdk = ["python", "tools/acceptance.py", "sdk", self.run, answer.name, "session", "hr", "--id", session]
+                sdk = ["python", "tools/acceptance.py", "sdk", self.run, answer.name,
+                       "session", "hr", "--launch", session, "--project", acceptance.ADDIN_GENERATION]
                 receipt = answer.with_name(answer.name + ".json")
-                self.execute(row, [*sdk, *(["--restart"] if cold else [])], 600)
+                self.execute(row, [*sdk, *(["--restart"] if cold else [])], 600, codes=range(256))
                 try:
                     answered = self.envelope(row, receipt, "pe-revit session hr")
-                    # The SDK called a checkout moved to another commit "identical source" and Revit kept the old code (2026-12-23).
-                    if edited and not cold and answered.get("phase") == "no-change":
-                        raise Failed("the SDK saw no change, but the C# differs from what this Revit loaded")
+                    if isinstance(answered, dict) and (answered.get("restartRequired") or (edited and not cold and not answered.get("applied"))):
+                        raise Failed("hot reload requires restart: " + "; ".join(answered.get("reasons") or ["no change applied"]))
+                    session = self._adopt_restarted_launch(answered)
                 except Failed as refused:
                     if cold:
                         raise
@@ -717,8 +762,8 @@ class Drive:
                     print(f"  cannot hot reload, so restarting Revit: {str(refused)[:300]}", flush=True)
                     row["name"] = "restart Revit"
                     self.execute(row, [*sdk, "--restart"], 600)
-                    self.envelope(row, receipt, "pe-revit session hr --restart")
-                seen.write_text(statics, encoding="utf-8")
+                    restarted_answer = self.envelope(row, receipt, "pe-revit session hr --restart")
+                    session = self._adopt_restarted_launch(restarted_answer)
                 loaded.write_text(edits, encoding="utf-8")
         if self.opened()["args"] != args:
             state = self.swap_models(args)
@@ -728,7 +773,7 @@ class Drive:
         return None
 
     def open_model(self, name: str, path, *args, limit: float = 600) -> dict:
-        return self.sdk(name, "doc", "open", path, "--id", f"acc-{self.run}", "--year", acceptance.load(self.run)["devYear"],
+        return self.sdk(name, "docs", "open", "--launch", self.active_session_id(), "--path", path,
                         "--links", "allow", *args, "--window", "headless", limit=limit)
 
     def recent(self, *paths) -> None:
@@ -801,10 +846,15 @@ Result(new { missing });
                 state["modelCopies"].append({"source": str(original), "copy": str(start), "sourceSha256": digest,
                                              "copySha256": digest, "central": True})
                 acceptance.save(self.run, state)
-        opened = self.open_model(f"open {name} detached", start, "--detach", limit=limit)["document"]
-        # The SDK saves a central only from a detached document, and closes it. Revit refuses a local while its central is open.
-        self.sdk(f"save {name} as a new central", "doc", "save", "--id", f"acc-{self.run}", "--doc", opened["openId"],
-                 "--out", central, "--worksets", "preserve", limit=limit)
+        opened = self.open_model(f"open {name} detached", start, "--detach", limit=limit)
+        opened_doc = opened.get("document") or opened
+        doc_id = (opened_doc.get("key") or {}).get("id") or ""
+        save_args = ["docs", "save", "--launch", self.active_session_id(),
+                     "--doc-id", str(doc_id),
+                     "--mode", "save-as", "--target", central, "--save-as-worksets"]
+        if opened_doc.get("fence"):
+            save_args.extend(["--fence-json", json.dumps(opened_doc["fence"])])
+        self.sdk(f"save {name} as a new central", *save_args, limit=limit)
         # A source that was e-transmitted passes that flag on, and Revit makes no local of a transmitted model.
         paths = [folder / f"{name}-local-{number}.rvt" for number in range(1, locals + 1)]
         self.script(f"create locals of {name}", """using Autodesk.Revit.DB;
@@ -821,8 +871,10 @@ Result(new { made = true });
 """, self.document(), input={"central": str(central), "locals": [str(path) for path in paths]}, limit=limit)
         rows = []
         for path in paths:
-            opened = self.open_model(f"open {path.stem}", path, limit=limit)["document"]
-            self.check(f"{path.stem} belongs to this run's central", acceptance.same_path(opened.get("centralPath"), str(central)), opened)
+            opened = self.open_model(f"open {path.stem}", path, limit=limit)
+            opened_doc = opened.get("document") or opened
+            opened_central = (opened_doc.get("key") or {}).get("centralPath") or opened_doc.get("centralPath")
+            self.check(f"{path.stem} belongs to this run's central", acceptance.same_path(opened_central, str(central)), opened_doc)
             rows.append(self.document(path.name))
         return {"central": str(central), "locals": rows}
 
@@ -872,18 +924,28 @@ Result(new { made = true });
         self.execute(row, ["python", "tools/acceptance.py", "sdk", self.run, answer.name, *map(str, args)], limit)
         return self.envelope(row, answer.with_name(answer.name + ".json"), f"pe-revit {' '.join(map(str, args))}")
 
-    def envelope(self, row: dict, path: Path, did: str) -> dict:
+    def envelope(self, row: dict, path: Path, did: str):
         row["evidence"] = str(path)
         try:
-            envelope = read_json(path)
+            payload = read_json(path)
         except ValueError:
             raise Failed("pe-revit gave no JSON answer", did, path.read_text(errors="replace")) from None
-        if envelope.get("exitCode") != 0:
-            diagnostics = envelope.get("diagnostics") or []
-            said = [f"{d.get('code')}: {d.get('detail')}" for d in diagnostics]
-            raise Failed(f"pe-revit exit {envelope.get('exitCode')}: {'; '.join(said)}", did, text_of(envelope),
-                         tuple(d.get("code") for d in diagnostics))
-        self.last = envelope.get("result") or {}
+        if isinstance(payload, dict):
+            if payload.get("ok") is False or payload.get("verdict") in ("Failed", "Rejected", "Cancelled", "TimedOut"):
+                error = payload.get("error") or {}
+                code = error.get("code") if isinstance(error, dict) else None
+                detail = error.get("message") if isinstance(error, dict) else str(error or payload.get("verdict"))
+                codes = (code,) if code else (str(payload.get("verdict")),)
+                raise Failed(f"pe-revit failed: {code + ': ' if code else ''}{detail}", did, text_of(payload), codes)
+            if "exitCode" in payload and payload.get("exitCode") != 0:
+                diagnostics = payload.get("diagnostics") or []
+                said = [f"{d.get('code')}: {d.get('detail')}" for d in diagnostics]
+                raise Failed(f"pe-revit exit {payload.get('exitCode')}: {'; '.join(said)}", did, text_of(payload),
+                             tuple(d.get("code") for d in diagnostics))
+            if "result" in payload and isinstance(payload.get("result"), dict):
+                self.last = payload["result"]
+                return self.last
+        self.last = payload
         return self.last
 
     def test(self, name: str, match: str, year, *args, project="dotnet/Pe.Revit.Tests/Pe.Revit.Tests.csproj",
@@ -891,10 +953,10 @@ Result(new { made = true });
         """Run Revit tests by whole-name glob. A run where nothing passed is a failure."""
         with self.step(name) as row:
             argv = [*PE_REVIT, "test", "--project", project, "--year", str(year), "--match", match,
-                    "--deadline", f"{limit:.0f}s", *args, "--json"]
+                    "--timeout-sec", f"{limit:.0f}", *args, "--json"]
             self.execute(row, argv, limit + 120, codes=range(256))
             result = self.envelope(row, Path(row["evidence"]), subprocess.list2cmdline(argv))
-            summary = result.get("summary") or {}
+            summary = result.get("testResult") or result.get("summary") or {}
             if summary.get("failed") or not summary.get("passed"):
                 raise Failed(f"{match} gave {summary}", output=text_of(result.get("failures") or result))
             return result

@@ -3,6 +3,7 @@ using Pe.Revit.Operations;
 using Pe.Shared.HostContracts.Bridge;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData;
+using Pe.Shared.RevitData.Serialization;
 using DbDocument = Autodesk.Revit.DB.Document;
 
 namespace Pe.Revit.Global.Services.Host;
@@ -35,7 +36,7 @@ internal static class OpRunner {
         string? evidence = null;
         try {
             if (response is IEvidenced<IObserved> evidenced)
-                evidence = JsonConvert.SerializeObject(evidenced.Evidence, SdkOperations.Json);
+                evidence = ProductOpDispatcher.SerializeWire(evidenced.Evidence);
         } catch (Exception exception) {
             error ??= exception;
         }

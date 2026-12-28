@@ -44,8 +44,8 @@
         <PropertyGroup>
             <_PodRuntimeProject>../Pe.Revit.Scripting/Pe.Revit.Scripting.csproj</_PodRuntimeProject>
         </PropertyGroup>
-        <MSBuild Projects="$(_PodRuntimeProject)" Targets="Restore" Properties="Configuration=Debug.R25;PodCompilerRestore=true" />
-        <MSBuild Projects="$(_PodRuntimeProject)" Targets="Build;PodCompilerReferences" Properties="Configuration=Debug.R25">
+        <MSBuild Projects="$(_PodRuntimeProject)" Targets="Restore" Properties="Configuration=Debug.R25;PodCompilerRestore=true" RemoveProperties="CurrentSolutionConfigurationContents;TargetFramework;RevitVersion;PeRevitYear;PeRevitClr" />
+        <MSBuild Projects="$(_PodRuntimeProject)" Targets="Build;PodCompilerReferences" Properties="Configuration=Debug.R25" RemoveProperties="CurrentSolutionConfigurationContents;TargetFramework;RevitVersion;PeRevitYear;PeRevitClr">
             <Output TaskParameter="TargetOutputs" ItemName="_PodCompilerReference" />
         </MSBuild>
         <WriteLinesToFile File="$(TargetDir)pod-compiler-references.txt" Lines="@(_PodCompilerReference->'%(FullPath)'->Distinct())" Overwrite="true" />

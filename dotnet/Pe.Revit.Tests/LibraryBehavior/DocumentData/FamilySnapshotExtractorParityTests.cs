@@ -1,7 +1,7 @@
 using Pe.Revit.Parameters;
 using Pe.Revit.DocumentData.Families.Extraction;
 using Pe.Revit.Extensions.FamDocument;
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Db;
 using Pe.Shared.RevitData;
 using Newtonsoft.Json.Linq;
 using System.Reflection;
@@ -63,7 +63,8 @@ public sealed class FamilySnapshotExtractorParityTests {
             var famDoc = new FamilyDocument(familyDocument);
             var groundTruth = new Dictionary<string, string?>(StringComparer.Ordinal);
             var rawDoubles = new Dictionary<string, double>(StringComparer.Ordinal);
-            using (DocumentSandbox.BeginRollback(familyDocument, "Parity ground truth")) {
+            using (DocumentSandbox.EnterRollbackSandbox(familyDocument))
+            using (DocumentTx.Begin(familyDocument, DocumentSandbox.FormatSandboxTransactionName("Parity ground truth"), FailurePolicy.NonModalDefault())) {
                 foreach (var familyType in fm.Types.Cast<FamilyType>()) {
                     fm.CurrentType = familyType;
                     foreach (var parameter in fm.GetParameters()) {

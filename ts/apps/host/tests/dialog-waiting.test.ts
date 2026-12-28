@@ -16,6 +16,7 @@ import { expect, onTestFinished, test } from "vite-plus/test";
 import { unwrapDoOutcome } from "../../../packages/mcps/src/shared/scripting.ts";
 import {
   fakeSdk,
+  isolatedRevitState,
   openRevit,
   sessionCensus,
   type SdkReply,
@@ -44,36 +45,25 @@ const TEXT = "Nothing depends on this answer.";
 const HWND = 9001;
 
 const readyRow = openRevit(revitInfo, []);
-const waitingRow = openRevit(revitInfo, [], {
-  bridge: {
-    phase: "dialog-waiting",
-    modal: { class: "#32770", handle: HWND, title: TITLE },
-  },
-});
+const waitingRow = openRevit(revitInfo, []);
 const dialogsResult = {
-  detail: null,
-  expectSession: "/receipts/one.json",
-  id: revitInfo.id,
-  lifecycle: null,
-  nativeRequestId: null,
-  phase: "listed",
   pid: revitInfo.pid,
-  processStartUtc: revitInfo.processStartUtc,
-  recentSessionEvent: null,
-  requestId: null,
-  sessionJournal: "/journal",
-  state: "ok",
-  target: null,
-  windows: [
+  elevatedWindowRefused: false,
+  dialogs: [
     {
-      childTexts: [TEXT],
-      handle: String(HWND),
-      identity: null,
-      modal: true,
+      hwndHex: `0x${HWND.toString(16)}`,
+      pid: revitInfo.pid,
+      className: "#32770",
       title: TITLE,
-      windowClass: "#32770",
+      bodyText: TEXT,
+      isModal: true,
+      buttons: [],
+      observationDigest: "obs-1",
     },
   ],
+};
+const noDialogsReply: SdkReply = {
+  result: { pid: revitInfo.pid, elevatedWindowRefused: false, dialogs: [] },
 };
 const dialogsReply: SdkReply = { result: dialogsResult };
 
@@ -97,7 +87,7 @@ async function setupDialogHost(options: {
       replies: {
         "session list": sessionCensus([readyRow]),
         "doc list": { result: { state: "ok", documents: [] } },
-        "session dialogs": dialogsReply,
+        "session dialogs": noDialogsReply,
         ...replies,
       },
     });
@@ -105,16 +95,7 @@ async function setupDialogHost(options: {
 
   const host = await bootHost({
     exchange: options.exchange,
-    revitState: () => ({
-      kind: "isolated",
-      recentsFile: join(dir, "recents.json"),
-      sessionFilesRoot: join(dir, "sdk-files"),
-      sdkEnv: {
-        PE_SESSION_FILES_ROOT: join(dir, "sdk-files"),
-        PE_SESSION_REGISTRY_ROOT: join(dir, "sdk-registry"),
-        PATH: sdk.path,
-      },
-    }),
+    revitState: () => isolatedRevitState(dir, sdk),
   });
   onTestFinished(() => host.close());
 
@@ -163,7 +144,7 @@ async function setupDialogHost(options: {
     });
 
   const sessionListCount = () =>
-    sdk.asked().filter((line) => line.startsWith("session list")).length;
+    sdk.asked().filter((line) => line.startsWith("sessions.list")).length;
 
   return { host, sdk, say, peaCtx, humanCtx, readMachine, postDo, sessionListCount };
 }
@@ -179,7 +160,10 @@ test("dialog-waiting names title and text on the page, running action, and queue
         const body = JSON.parse(request.body ?? "{}") as { requestId: string; key: string };
         if (firstRequestId === null) {
           firstRequestId = body.requestId;
-          sayRef?.({ "session list": sessionCensus([waitingRow]) });
+          sayRef?.({
+            "session list": sessionCensus([waitingRow]),
+            "session dialogs": dialogsReply,
+          });
           return jsonReply({ verdict: "started", requestId: body.requestId, key: body.key });
         }
         return jsonReply({
@@ -304,7 +288,7 @@ test("dialog-waiting names title and text on the page, running action, and queue
   });
 
   releaseFirst = true;
-  say({ "session list": sessionCensus([readyRow]) });
+  say({ "session list": sessionCensus([readyRow]), "session dialogs": noDialogsReply });
 
   for (const id of [runningId, queuedPeaId, queuedHumanId]) {
     await expect
@@ -335,7 +319,10 @@ test("an action sent through /actions makes the published machine state show the
       if (request.method === "POST" && request.path === "/op/run") {
         const body = JSON.parse(request.body ?? "{}") as { requestId: string; key: string };
         reqId = body.requestId;
-        sayRef?.({ "session list": sessionCensus([waitingRow]) });
+        sayRef?.({
+          "session list": sessionCensus([waitingRow]),
+          "session dialogs": dialogsReply,
+        });
         return jsonReply({ verdict: "started", requestId: body.requestId, key: body.key });
       }
       if (request.method === "GET" && reqId && request.path.endsWith(reqId)) {
@@ -374,7 +361,7 @@ test("an action sent through /actions makes the published machine state show the
     .toContain(`"${TITLE}": "${TEXT}"`);
 
   release = true;
-  say({ "session list": sessionCensus([readyRow]) });
+  say({ "session list": sessionCensus([readyRow]), "session dialogs": noDialogsReply });
   await expect
     .poll(async () => attention(await readMachine()).join(" "), { timeout: 10_000 })
     .not.toContain(TITLE);
@@ -415,32 +402,27 @@ test("with no running action or a fast action there is no extra session list cal
 test("a dialog in another Revit does not end the wait on this Revit", async () => {
   const otherPid = revit.id + 1;
   const otherStart = new Date(revit.startUtcUnixMs + 60_000).toISOString();
-  const otherRow = openRevit({ id: "sdk-other", pid: otherPid, processStartUtc: otherStart }, [], {
-    bridge: {
-      phase: "dialog-waiting",
-      modal: { class: "#32770", handle: 7777, title: "Other Revit Dialog" },
-    },
-  });
+  const otherRow = openRevit({ id: "sdk-other", pid: otherPid, processStartUtc: otherStart }, []);
   let startedAt = 0;
   let reqId: string | null = null;
 
   const { host, peaCtx, postDo, readMachine } = await setupDialogHost({
     initialReplies: {
       "session list": sessionCensus([readyRow, otherRow]),
-      "session dialogs": {
+      [`seat.dialogs:${otherPid}`]: {
         result: {
-          ...dialogsResult,
-          id: "sdk-other",
           pid: otherPid,
-          processStartUtc: otherStart,
-          windows: [
+          elevatedWindowRefused: false,
+          dialogs: [
             {
-              childTexts: ["Dialog in second Revit"],
-              handle: "7777",
-              identity: null,
-              modal: true,
+              hwndHex: "0x1e61",
+              pid: otherPid,
+              className: "#32770",
               title: "Other Revit Dialog",
-              windowClass: "#32770",
+              bodyText: "Dialog in second Revit",
+              isModal: true,
+              buttons: [],
+              observationDigest: "obs-other",
             },
           ],
         },
@@ -513,9 +495,22 @@ test("a failed session dialogs read still gives the title without inventing text
         sayRef?.({
           "session list": sessionCensus([waitingRow]),
           "session dialogs": {
-            exitCode: 1,
-            diagnostics: [{ code: "dialogs.failed", detail: "unavailable" }],
-            result: { state: "failed", windows: null },
+            result: {
+              pid: revitInfo.pid,
+              elevatedWindowRefused: false,
+              dialogs: [
+                {
+                  hwndHex: `0x${HWND.toString(16)}`,
+                  pid: revitInfo.pid,
+                  className: "#32770",
+                  title: TITLE,
+                  bodyText: "",
+                  isModal: true,
+                  buttons: [],
+                  observationDigest: "obs-notext",
+                },
+              ],
+            },
           },
         });
         return jsonReply({ verdict: "started", requestId: body.requestId, key: body.key });
@@ -552,7 +547,7 @@ test("a failed session dialogs read still gives the title without inventing text
   expect(outcome.reason).toContain(`Revit waits on "${TITLE}".`);
   expect(outcome.reason).not.toContain(`"${TITLE}":`);
   expect(attention(await readMachine()).join(" ")).toContain(`Revit 2026 waits on "${TITLE}"`);
-  expect(dialogWords({ state: "ok", windows: [] })).toBe("a dialog");
+  expect(dialogWords([])).toBe("a dialog");
 
   release = true;
 }, 30_000);

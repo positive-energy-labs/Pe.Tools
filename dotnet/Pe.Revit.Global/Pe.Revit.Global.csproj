@@ -2,6 +2,8 @@
 
     <PropertyGroup>
         <PeProjectKind>RevitLibrary</PeProjectKind>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
     </PropertyGroup>
 
     <PropertyGroup>
@@ -10,22 +12,15 @@
 
     <ItemGroup>
         <InternalsVisibleTo Include="Pe.App"/>
+        <InternalsVisibleTo Include="Pe.App.Generation"/>
         <InternalsVisibleTo Include="Pe.Revit.Tests"/>
         <!-- The wire serializer settings, read without Revit (WireDateTimeTests). -->
         <InternalsVisibleTo Include="Pe.Shared.Tests"/>
     </ItemGroup>
 
     <ItemGroup>
-        <!-- Sees Pe.Revit internals: the one copy of the compiler polyfills it shares (see that file). -->
-        <Compile Include="..\Pe.Revit\Compatibility\FriendPolyfills.cs" Link="Compatibility\FriendPolyfills.cs" />
-    </ItemGroup>
-
-    <ItemGroup>
+        <Reference Include="System.Net.Http" Condition="'$(TargetFramework)' == 'net48'"/>
         <!-- Revit Platform -->
-        <PackageReference Include="ILRepack" Version="2.0.44">
-            <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-            <PrivateAssets>all</PrivateAssets>
-        </PackageReference>
         <PackageReference Include="JetBrains.Annotations" Version="2025.2.4"/>
         <PackageReference Include="Mingmoe.Demystifier" Version="0.9.9"/>
         <PackageReference Include="Nice3point.Revit.Api.AdWindows" Version="$(RevitVersion).*"/>
@@ -39,11 +34,6 @@
         <PackageReference Include="Serilog" Version="4.3.0"/>
         <PackageReference Include="Serilog.Extensions.Logging" Version="8.0.0"/>
         <PackageReference Include="Serilog.Sinks.Console" Version="6.0.0"/>
-
-        <PackageReference Include="Pe.Revit.Tasks" Version="$(PeSdkCompanionVersion)"/>
-
-        <!-- SDK document tracker (identity, lifecycle events, per-document state) -->
-        <PackageReference Include="Pe.Revit.Loader" Version="$(PeSdkCompanionVersion)"/>
     </ItemGroup>
 
     <!-- Exclude host net48 shims from incompatible target frameworks -->

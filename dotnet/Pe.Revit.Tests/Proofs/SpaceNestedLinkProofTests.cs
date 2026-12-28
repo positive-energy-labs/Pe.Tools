@@ -1,5 +1,7 @@
 using System.IO;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
 
@@ -66,7 +68,7 @@ public sealed class SpaceNestedLinkProofTests {
                 .Cast<RevitLinkType>().Where(t => t.IsNestedLink).ToList();
             Assert.That(nestedTypesInHost, Is.Not.Empty, "Revit must register the attached link as a nested RevitLinkType in host.");
 
-            var hostKey = PeDocumentIdentity.KeyOf(host).Value;
+            var hostKey = host.DocumentKeyId();
             var expectedPlacement = new Pe.Shared.RevitData.Space.Placement(hostKey, $"{middleInstanceUid}/{nestedInstanceUid}");
 
             var route = Routing.Route(host, Corridor);
@@ -96,7 +98,7 @@ public sealed class SpaceNestedLinkProofTests {
             });
         } finally {
             if (host is not null) {
-                GeometryLedger.Closed(PeDocumentIdentity.KeyOf(host).Value);
+                GeometryLedger.Closed(host.DocumentKeyId());
                 host.Close(false);
             }
             if (Directory.Exists(folder)) Directory.Delete(folder, true);
@@ -152,7 +154,7 @@ public sealed class SpaceNestedLinkProofTests {
             Assert.That(route.Certified[0].Verdict, Is.EqualTo(RouteVerdict.Clear));
         } finally {
             if (host is not null) {
-                GeometryLedger.Closed(PeDocumentIdentity.KeyOf(host).Value);
+                GeometryLedger.Closed(host.DocumentKeyId());
                 host.Close(false);
             }
             if (Directory.Exists(folder)) Directory.Delete(folder, true);
@@ -188,7 +190,7 @@ public sealed class SpaceNestedLinkProofTests {
                 Assert.That(overview.Completeness.ApproximateElements, Is.GreaterThanOrEqualTo(1));
             });
         } finally {
-            GeometryLedger.Closed(PeDocumentIdentity.KeyOf(doc).Value);
+            GeometryLedger.Closed(doc.DocumentKeyId());
             doc.Close(false);
         }
     }

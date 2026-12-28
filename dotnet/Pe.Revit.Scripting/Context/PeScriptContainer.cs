@@ -1,6 +1,6 @@
 using Pe.Revit.Failures;
 using Pe.Revit.Operations;
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Db;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using Newtonsoft.Json.Linq;
@@ -38,7 +38,7 @@ public abstract class PeScriptContainer {
 
     protected void Transact(string name, Action edit) {
         this.ThrowIfCancelled();
-        using var transaction = DocumentSandbox.BeginCommit(this.doc ?? throw new InvalidOperationException("No script document."), name,
+        using var transaction = DocumentTx.Begin(this.doc ?? throw new InvalidOperationException("No script document."), name,
             (failures, failure) => {
                 this.Context.ObserveFailure?.Invoke(failures, failure);
                 return DocumentTx.RejectErrors(failures, failure);

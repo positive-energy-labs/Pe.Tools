@@ -1,3 +1,4 @@
+import type { OpenFence as SdkOpenFence } from "@pe/revit-client/protocol";
 import type { TimelinePart } from "./journal/work-timeline.ts";
 import type { z } from "zod";
 import type { ProjectBinding } from "./fleet/wire.ts";
@@ -71,6 +72,7 @@ export const provesNeverSent = (
 export interface FleetDocument {
   readonly sessionId: string;
   readonly act: DocumentActTarget;
+  readonly sdkFence?: SdkOpenFence;
   readonly title: string;
   readonly isActive: boolean;
   readonly changeRevision: number;

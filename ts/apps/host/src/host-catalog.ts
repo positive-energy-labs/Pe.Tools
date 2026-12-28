@@ -1,7 +1,7 @@
 import { podProducts } from "./pod-index.ts";
 import { randomUUID } from "node:crypto";
 import { documentActTargetSchema, type DocumentKey } from "@pe/host-contracts/agent";
-import { nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
   resolveRoster,

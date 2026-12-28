@@ -124,6 +124,12 @@ public sealed class Op {
 
 public static class OpRegistry {
     private static readonly ConcurrentDictionary<string, Op> Registered = new(StringComparer.Ordinal);
+    private static string[]? _boundKeys;
+
+    public static string[]? BoundKeys {
+        get => Volatile.Read(ref _boundKeys);
+        set => Volatile.Write(ref _boundKeys, value);
+    }
 
     public static IEnumerable<Op> All => Registered.Values.OrderBy(op => op.Key, StringComparer.Ordinal);
 

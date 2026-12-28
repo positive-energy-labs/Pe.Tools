@@ -90,6 +90,11 @@ jobs:
       - name: Compile Release.R25
         run: dotnet build Pe.Tools.slnx -c Release.R25 --no-restore -v:q -nologo
 
+      - name: Stage @pe/revit-client tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/workstation.py stage-npm-client
+
       - name: Install the TypeScript workspace
         run: pnpm --dir ts install --frozen-lockfile
 
@@ -104,9 +109,8 @@ jobs:
             New-Item -Path $uninstallKey -Force | Out-Null
           }
 
-      - name: Run Windows-only TypeScript tests
-        working-directory: ts
-        run: node scripts/windows-tests.ts
+      - name: Run Windows OS proof
+        run: python tools/prove.py win-os
 
   verify:
     runs-on: blacksmith-8vcpu-ubuntu-2404
@@ -165,16 +169,24 @@ jobs:
           key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'ts/pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Install Node dependencies
-        run: |
-          git update-index --assume-unchanged nuget.config
-          mise exec -- pnpm --dir ts install --frozen-lockfile
-
-      # Every TypeScript command resolves the ignored native catalog projections, build output of C#.
-      - name: Restore SDK and the add-in packages, and build the native op catalog
+      - name: Restore SDK and the add-in packages
         env:
           NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
-        run: mise exec -- python tools/ci_setup.py setup
+        run: |
+          git update-index --assume-unchanged nuget.config
+          mise exec -- python tools/ci_setup.py restore
+
+      - name: Stage @pe/revit-client tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mise exec -- python tools/workstation.py stage-npm-client
+
+      - name: Install Node dependencies
+        run: mise exec -- pnpm --dir ts install --frozen-lockfile
+
+      # Every TypeScript command resolves the ignored native catalog projections, build output of C#.
+      - name: Build the native op catalog
+        run: mise exec -- node ts/packages/host-contracts/scripts/ops-catalog-hash.ts
 
       # Same Playwright Chromium that `mise run setup` installs, plus its system libraries and a
       # virtual display: four @pe/browser tests launch a visible Chrome window.

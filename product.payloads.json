@@ -15,7 +15,6 @@
     }
   },
   "release": {
-    "signMsi": "dotnet run --project build -c Release --no-build -- msi",
     "artifacts": ["RevitBundle", "Msi"]
   },
   "years": ["2023", "2024", "2025", "2026"],
@@ -25,7 +24,7 @@
       "type": "VersionedAddin",
       "name": "Pe.App",
       "source": ".artifacts/publish/installer/revit",
-      "entry": "Pe.App.AppCore"
+      "entry": "Pe.App.PeToolsRevitApplication"
     },
     {
       "type": "VersionedApp",

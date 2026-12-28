@@ -1,6 +1,8 @@
 using Newtonsoft.Json.Linq;
 using Pe.Revit.Global.Services.Host;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
 using System.IO;
@@ -15,9 +17,9 @@ public sealed class RehearsalDirtyLoopProofTests {
 
     [Test]
     public void Twenty_rehearsals_on_a_dirty_model_keep_the_user_edits(UIApplication ui) => Probe.Run("4-dirty-loop", p => {
-        using var tracker = new DocumentTracker(ui);
-        DocumentCacheMaintenance.Wire(tracker);
-        SpaceWorld.Wire(tracker);
+        using var scope = new Pe.Revit.Tests.Proofs.ScopedTestTracker(ui);
+        using var cacheWiring = DocumentCacheMaintenance.Wire(scope.Tracker);
+        using var spaceWiring = SpaceWorld.Wire(scope.Tracker);
         var root = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("rehearse-4");
         var path = Path.Combine(root, "dirty.rvt");
         PlacementFixture? f = null, reopened = null;
@@ -100,7 +102,7 @@ public sealed class RehearsalDirtyLoopProofTests {
                     ["route_rebase"] = route.Evidence.Rebase?.Kind.ToString(),
                     ["route_refusal"] = route.Refusal,
                     ["is_modified"] = doc.IsModified,
-                    ["revision"] = p.Read("revision", () => PeDocumentIdentity.Observe(doc).Revision),
+                    ["revision"] = p.Read("revision", () => doc.CaptureBasis().Revision),
                     ["private_bytes"] = memory.Private,
                     ["managed_bytes"] = memory.Managed
                 });

@@ -149,9 +149,9 @@ public sealed class SpaceSceneScopeProofTests {
             Assert.That(secondWorld, Is.Not.SameAs(firstWorld), "Geometry belongs to each operation.");
             Assert.That(scoped.Elements.Select(e => e.Handle.ElementId),
                 Is.EquivalentTo(new[] { focus.Id.Value(), context.Id.Value() }));
-            var basis = Pe.Revit.Loader.Documents.PeDocumentIdentity.Observe(doc);
-            var fence = basis.Fence;
-            scoped.Evidence.RequireBasis(basis.Key.Value, basis.Revision, new(fence.IncarnationId, fence.OpenId, fence.KeyEpoch));
+            var basis = DocumentIdentityExtensions.CaptureBasis(doc);
+            var fence = basis.Fence.ToWireFence();
+            scoped.Evidence.RequireBasis(basis.DocumentKeyId, basis.Revision, fence);
             Assert.That(scoped.Triangles, Is.EqualTo(24));
 
             using var focusBytes = new MemoryStream();

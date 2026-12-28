@@ -30,7 +30,7 @@ function Test-ProductInstalled {
 }
 
 function Get-ServiceRecord {
-    $directory = Join-Path $runtimeRoot 'state/service'
+    $directory = Join-Path $runtimeRoot 'services'
     if (-not (Test-Path -LiteralPath $directory)) { return $null }
     foreach ($file in Get-ChildItem -LiteralPath $directory -Filter '*.json') {
         $record = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json

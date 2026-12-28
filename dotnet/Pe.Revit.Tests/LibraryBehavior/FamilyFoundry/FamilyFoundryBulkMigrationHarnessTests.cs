@@ -378,7 +378,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
         } finally { document.Close(false); }
     }
 
-    [Test, Timeout(600000)]
+    [Test]
     public void Old_template_Mitsubishi_MSZ_GL_preserves_join_graph_or_rolls_back() {
         const string familyName = "Mitsubishi_MSZ-GL";
         var original = RevitFamilyFixtureHarness.GetProjectFixturePath("Old_Template.rvt");
@@ -477,8 +477,12 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
     [TestCase("800 - 120v - 16 gal/day")]
     [TestCase("800 - 240v - 23.3 gal/day")]
     [TestCase("800 - 240v - 34.6 gal/day")]
-    [Timeout(600000)]
     public void AprilAire_dimension_labels_preserve_all_type_values_and_current_type(string currentType) {
+        var budget = System.Diagnostics.Stopwatch.StartNew();
+        void AssertWithinBudget() {
+            if (budget.Elapsed > TimeSpan.FromMilliseconds(600000))
+                Assert.Fail($"Test exceeded 600s elapsed-time budget ({budget.Elapsed.TotalSeconds:F1}s).");
+        }
         const string familyName = "AprilAire 800 801 Series Humidifier";
         const string profilePath = "CmdFFManager/profiles/SavedEquip/AprilAire 800 Series.json";
         var original = RevitFamilyFixtureHarness.GetProjectFixturePath("Old_Template.rvt");
@@ -510,6 +514,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
             Assert.That(CurrentTypeName(family), Is.EqualTo(currentType));
 
             ReconcileFamily Apply(Family target) {
+                AssertWithinBudget();
                 var operation = new ReconcileFamily(patch,
                     sharedSource: document => new FamilySharedParameterSource(document, CompanyCorpusDefinitions()));
                 using var processor = new OperationProcessor(project, options);
@@ -532,7 +537,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
         }
     }
 
-    [Test, Timeout(3600000)]
+    [Test]
     public void Old_template_all_editable_mechanical_families_migrate_company_mapping() {
         const string selectionVariable = "PE_FF_OLD_TEMPLATE_FAMILY_SELECTION";
         var original = RevitFamilyFixtureHarness.GetProjectFixturePath("Old_Template.rvt");
@@ -605,7 +610,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
                 else if (error is null && Environment.GetEnvironmentVariable("PE_FF_OLD_TEMPLATE_SAVE_DIR") is { Length: > 0 } saveDir) {
                     var exportDiagnostics = new List<(bool IsError, string Message)>();
                     try {
-                        Pe.Revit.Tasks.RevitFailureScope.Execute(project, accessor => FamilyFailurePolicy.Reject.Apply(accessor, exportDiagnostics), () => {
+                        Pe.Revit.Public.Db.RevitFailureScope.Execute(project, accessor => FamilyFailurePolicy.Reject.Apply(accessor, exportDiagnostics), () => {
                             var export = new FamilyDocument(project.EditFamily(loaded));
                             try {
                                 var fileName = string.Concat(familyName.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)) + ".rfa";

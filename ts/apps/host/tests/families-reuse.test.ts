@@ -216,8 +216,11 @@ const harness = Effect.gen(function* () {
         return model.respond(input);
       }),
     workerDocument: () => Effect.succeed(undefined),
-    sdk: () => Effect.fail(Error("The harness starts no Revit.")),
-    workerLaunch: { snapshot: false },
+    worker: {
+      start: () => Effect.fail(Error("The harness starts no Revit.")),
+      open: () => Effect.fail(Error("The harness opens no Revit document.")),
+      stop: () => Effect.void,
+    },
     scratch: () => Promise.reject(Error("The harness copies no files.")),
     canStartWorker: () => false,
     schedule: adaptiveWork,

@@ -14,10 +14,12 @@ import {
 } from "@pe/host-contracts/agent";
 import {
   AuthorityDb,
+  BlobStore,
   CheckpointHistory,
   RevitFleet,
   RevitTransport,
   defineCommand,
+  hostCoreLayer,
   valueHashOf,
   writer,
   type AttemptOutcome,
@@ -34,8 +36,15 @@ import {
   WorkWrite,
   type RetirementCellSpec,
 } from "../src/services.ts";
+import { SSE_EVENT_TYPES } from "@pe/revit-client/protocol";
 import { effectTest } from "./effect-test.ts";
-import { createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
+import {
+  createInMemoryTestLayer,
+  makeOpEnvelope,
+  makeSseEvent,
+  makeTrackedDoc,
+  peDbSchema,
+} from "./in-memory-layer.ts";
 import {
   as,
   asWrite,
@@ -1050,27 +1059,24 @@ describe("journal + Stop on two in-process hosts", () => {
         );
         const journal = Context.get(journalCtx, ActionJournal);
         const runs = Context.get(journalCtx, RunRegistry);
-        const docFence = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 };
+        const docFence = { incarnationId: "inc-1", openId: "1", keyEpoch: 0 };
         yield* mem.controls.revit.addSession(session(SESSION));
         yield* TestClock.adjust("5 seconds");
         for (let i = 0; i < 40; i++) {
           yield* mem.controls.revit.pushEvent(
             SESSION,
-            JSON.stringify({
-              incarnationId: docFence.incarnationId,
-              seq: 0,
-              documents: [
-                {
-                  openId: docFence.openId,
-                  key: DOC,
-                  source: DOC,
-                  fence: docFence,
-                  title: "Model.rvt",
-                  isActive: true,
-                  changeRevision: 1,
-                },
-              ],
-            }),
+            makeSseEvent(
+              1,
+              SSE_EVENT_TYPES.docOpened,
+              makeTrackedDoc({
+                key: DOC,
+                openIncarnationId: docFence.incarnationId,
+                openSequence: 1,
+                revisionSequence: 1,
+                title: "Model.rvt",
+                isActive: true,
+              }) as never,
+            ),
           );
           yield* TestClock.adjust("200 millis");
           const roster = yield* realFleet.roster;
@@ -1242,10 +1248,10 @@ describe("journal + Stop on two in-process hosts", () => {
         const baseTransport = Context.get(baseCtx, RevitTransport);
         const countedTransport = RevitTransport.of({
           ...baseTransport,
-          exchange: (sessionId, request) =>
+          invokeOp: (sessionId, request) =>
             Effect.sync(() => {
-              exchangeCalls.push({ sessionId, path: request.path });
-            }).pipe(Effect.andThen(baseTransport.exchange(sessionId, request))),
+              exchangeCalls.push({ sessionId, path: request.opName });
+            }).pipe(Effect.andThen(baseTransport.invokeOp(sessionId, request))),
         });
         const portsLayer = Layer.succeedContext(
           Context.add(baseCtx, RevitTransport, countedTransport),
@@ -1254,28 +1260,25 @@ describe("journal + Stop on two in-process hosts", () => {
         const journal = Context.get(ctx, ActionJournal);
         const history = Context.get(ctx, CheckpointHistory);
         const fleet = Context.get(ctx, RevitFleet);
-        const docFence = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 };
+        const docFence = { incarnationId: "inc-1", openId: "1", keyEpoch: 0 };
         const validDoc = documentKeySchema.parse("doc-p069-model");
         yield* mem.controls.revit.addSession(session(SESSION));
         for (let i = 0; i < 60; i++) {
           if ((yield* fleet.roster).documents.length === 1) break;
           yield* mem.controls.revit.pushEvent(
             SESSION,
-            JSON.stringify({
-              incarnationId: docFence.incarnationId,
-              seq: 0,
-              documents: [
-                {
-                  openId: docFence.openId,
-                  key: validDoc,
-                  source: validDoc,
-                  fence: docFence,
-                  title: "Model.rvt",
-                  isActive: true,
-                  changeRevision: 1,
-                },
-              ],
-            }),
+            makeSseEvent(
+              1,
+              SSE_EVENT_TYPES.docOpened,
+              makeTrackedDoc({
+                key: validDoc,
+                openIncarnationId: docFence.incarnationId,
+                openSequence: 1,
+                revisionSequence: 1,
+                title: "Model.rvt",
+                isActive: true,
+              }) as never,
+            ),
           );
           for (let j = 0; j < 5; j++) yield* Effect.yieldNow;
         }
@@ -1378,7 +1381,7 @@ describe("journal + Stop on two in-process hosts", () => {
           expect(retry).toMatchObject({ problem: "action.id-reused", status: 409 });
         }
         expect(exchangeCalls.length).toBe(dispatchesBeforeDiscardCheck);
-        expect(docFence.openId).toBe("open-1");
+        expect(docFence.openId).toBe("1");
         expect(Option.isSome(Option.some(settled))).toBe(true);
       }),
   );
@@ -1463,6 +1466,104 @@ describe("journal + Stop on two in-process hosts", () => {
           message: "rules missing",
         });
         expect(yield* read(ductsKey)).toEqual({ doc: ductsDoc, revision: 3 });
+      }),
+  );
+
+  effectTest(
+    "Astra #7: cancelled-after-start unknown outcome persists terminal envelope evidence and retains native step evidence",
+    () =>
+      Effect.gen(function* () {
+        const touched = { kind: "unknown" as const, reason: "cancelled-mid-effect" as const };
+        const mem = createInMemoryTestLayer({ serviceName: "host-astra7" });
+        const baseCtx = yield* Layer.build(mem.layer);
+        const baseTransport = Context.get(baseCtx, RevitTransport);
+        const customTransport = RevitTransport.of({
+          ...baseTransport,
+          invokeOp: (_session, request) =>
+            Effect.succeed(
+              makeOpEnvelope({
+                requestId: request.requestId,
+                opName: request.opName,
+                verdict: "cancelled",
+                effectKnowledge: "unknown",
+                metadata: {
+                  transport: "sdk",
+                  opReceipt: {
+                    requestId: request.requestId,
+                    key: request.opName,
+                    pid: 4242,
+                    processStartUtc: "2026-12-24T09:00:00.000Z",
+                    verdict: "cancelled",
+                  },
+                  touched,
+                },
+              }),
+            ),
+        });
+        const portsLayer = Layer.merge(
+          Layer.succeedContext(baseCtx),
+          Layer.succeed(RevitTransport, customTransport),
+        );
+        const coreLayer = hostCoreLayer().pipe(Layer.provideMerge(portsLayer));
+        const ctx = yield* Layer.build(coreLayer);
+        const fleet = Context.get(ctx, RevitFleet);
+        const journal = Context.get(ctx, ActionJournal);
+        const authDb = Context.get(ctx, AuthorityDb);
+        const blobs = Context.get(ctx, BlobStore);
+
+        yield* mem.controls.revit.addSession(session(SESSION));
+        const docFence = { incarnationId: "inc-a7", openId: "1", keyEpoch: 0 };
+        const docKey = documentKeySchema.parse("doc-astra7");
+        for (let i = 0; i < 40; i++) {
+          if ((yield* fleet.roster).documents.length === 1) break;
+          yield* mem.controls.revit.pushEvent(
+            SESSION,
+            makeSseEvent(
+              1,
+              SSE_EVENT_TYPES.docOpened,
+              makeTrackedDoc({
+                key: docKey,
+                openIncarnationId: docFence.incarnationId,
+                openSequence: 1,
+                revisionSequence: 1,
+                title: "Astra7.rvt",
+                isActive: true,
+              }) as never,
+            ),
+          );
+          for (let j = 0; j < 5; j++) yield* Effect.yieldNow;
+        }
+
+        const byHuman = yield* writer({
+          requestId: "req-a7",
+          caller: human,
+          readOnly: false,
+        }).pipe(Effect.provide(ctx));
+        const cmd = testCommand("scripting.execute", [{ key: "scripting.execute" }], {
+          target: { kind: "document", key: docKey, fence: docFence },
+        });
+        const receipt = yield* journal
+          .execute(cmd, { scriptContent: "cancel-mid" }, byHuman, {
+            id: "act-astra7",
+            target: { kind: "document", key: docKey, fence: docFence },
+            wait: true,
+          })
+          .pipe(Effect.provide(FeedDepsNoopLayer), Effect.provide(ctx));
+
+        expect(receipt.state).toBe("unknown");
+        expect(receipt.steps[0]?.state).toBe("unknown");
+        expect((receipt.steps[0] as { touched?: unknown })?.touched).toEqual(touched);
+
+        const attempts = yield* authDb.read((db) =>
+          db
+            .select()
+            .from(peDbSchema.opAttempt)
+            .where(eq(peDbSchema.opAttempt.commandId, "act-astra7"))
+            .all(),
+        );
+        expect(attempts[0]?.evidenceSha).toBeTruthy();
+        const storedBlob = yield* blobs.get(attempts[0]!.evidenceSha! as never);
+        expect(Option.isSome(storedBlob)).toBe(true);
       }),
   );
 });

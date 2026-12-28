@@ -1,116 +1,232 @@
-import { BridgeWireRoutes } from "@pe/host-contracts/pe-revit-contract";
+import { mapSdkCustody } from "@pe/host-contracts/agent";
+import { productInstallLayout } from "@pe/host-contracts/contracts";
+import { normalizeSourceRoot } from "@pe/host-contracts/node/service-identity";
 import {
   RevitTransport,
   TransportLost,
   type RevitRoster,
   type RevitSessionRef,
-  type WireRequest,
 } from "@pe/host-core";
-import { type Duration, Effect, Layer, Option, PubSub, Ref, Stream } from "effect";
-import { Sse } from "effect/encoding";
-import { DesktopHostConfig } from "../desktop-config.ts";
 import {
-  EMPTY_SDK_DISCOVERY,
-  makeSdkBridgeDiscovery,
-  SdkBridgeDiscovery,
-  type RevitDiscoveryConfig,
-  type SdkBridgeDiscoveryResult,
-  type SdkBridgeSession,
-} from "./revit-discovery.ts";
+  RevitAgentClient,
+  type RevitAgentClientOptions,
+  type RevitPipeClient,
+} from "@pe/revit-client/client";
+import type {
+  PublicProductObservation,
+  PublicSessionObservation,
+} from "@pe/revit-client/operator-protocol";
+import { parseProcessStartUtcToTicks } from "@pe/revit-client/process-identity";
+import type { OpEnvelope, OpRequestEnvelope, SseEventEnvelope } from "@pe/revit-client/protocol";
+import { Context, type Duration, Effect, Layer, Option, PubSub, Ref, Stream } from "effect";
+import { join } from "node:path";
+import { DesktopHostConfig, type DesktopHostConfigValue } from "../desktop-config.ts";
 
-export interface DesktopRevitTransportOptions {
-  readonly config?: RevitDiscoveryConfig;
-  readonly discover?: Effect.Effect<SdkBridgeDiscoveryResult, unknown>;
-  readonly pollInterval?: Duration.Input;
-  readonly exchangeTimeout?: Duration.Input;
-  readonly eventsSilenceTimeout?: Duration.Input;
-  readonly fetchImpl?: typeof fetch;
+export const PE_TOOLS_PRODUCT_ID = "Pe.Tools" as const;
+const PE_TOOLS_PRODUCT_SLUG = "PeTools" as const;
+
+type OperatorConfig = Pick<
+  DesktopHostConfigValue,
+  "lane" | "serviceName" | "sourceRoot" | "installedRoot" | "rootPath" | "revitState"
+>;
+
+export type RevitOperatorService = RevitAgentClient;
+
+export class RevitOperatorClient extends Context.Service<
+  RevitOperatorClient,
+  RevitOperatorService
+>()("pe/RevitOperatorClient") {}
+
+function revitClientOptionsForConfig(config?: OperatorConfig): RevitAgentClientOptions {
+  const stateRoot =
+    config?.revitState.kind === "isolated" ? config.revitState.stateRoot : undefined;
+  const env = config?.revitState.kind === "isolated" ? { ...config.revitState.sdkEnv } : undefined;
+  if (config?.lane === "installed") {
+    return {
+      cliBinary: join(
+        config.installedRoot ?? config.rootPath,
+        productInstallLayout["Cli:pe-revit"],
+      ),
+      cliPrefixArgs: [],
+      expectedProductId: PE_TOOLS_PRODUCT_ID,
+      ...(stateRoot ? { stateRoot } : {}),
+      ...(env ? { env } : {}),
+    };
+  }
+  const explicit = process.env.PE_REVIT_CLI?.trim();
+  return {
+    cliBinary: explicit || "dotnet",
+    cliPrefixArgs: explicit ? [] : ["tool", "run", "pe-revit", "--"],
+    expectedProductId: PE_TOOLS_PRODUCT_ID,
+    ...(stateRoot ? { stateRoot } : {}),
+    ...(env ? { env } : {}),
+  };
 }
 
-const NOT_SENT_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH"]);
+export function desktopRevitOperatorLayer(
+  config?: OperatorConfig,
+): Layer.Layer<RevitOperatorClient> {
+  return Layer.effect(
+    RevitOperatorClient,
+    Effect.gen(function* () {
+      const resolved =
+        config ?? Option.getOrUndefined(yield* Effect.serviceOption(DesktopHostConfig));
+      const opts = revitClientOptionsForConfig(resolved);
+      return yield* Effect.acquireRelease(
+        Effect.sync(() => new RevitAgentClient(opts)),
+        (client) => Effect.promise(() => client.close().catch(() => {})),
+      );
+    }),
+  );
+}
 
-function classifySent(error: unknown): "not-sent" | "uncertain" {
-  let current: unknown = error;
-  for (let depth = 0; depth < 6 && typeof current === "object" && current !== null; depth++) {
-    const rec = current as { readonly code?: unknown; readonly cause?: unknown };
-    if (typeof rec.code === "string" && NOT_SENT_CODES.has(rec.code)) return "not-sent";
-    current = rec.cause;
+export function findPeProduct(
+  observation: PublicSessionObservation,
+): PublicProductObservation | null {
+  return (
+    observation.products.find(
+      (p) =>
+        p.productId.toLowerCase() === PE_TOOLS_PRODUCT_ID.toLowerCase() ||
+        p.productSlug.toLowerCase() === PE_TOOLS_PRODUCT_SLUG.toLowerCase(),
+    ) ?? null
+  );
+}
+
+export function sessionOwnedByConfig(
+  observation: PublicSessionObservation,
+  config: OperatorConfig | undefined,
+): boolean {
+  if (!config) return true;
+  if (observation.lane && observation.lane.toLowerCase() !== config.lane.toLowerCase()) {
+    return false;
   }
-  return "uncertain";
+  if (config.lane === "dev" && config.sourceRoot && observation.sourceRoot) {
+    return normalizeSourceRoot(observation.sourceRoot) === normalizeSourceRoot(config.sourceRoot);
+  }
+  if (config.lane === "installed" && config.installedRoot && observation.installedRoot) {
+    return (
+      normalizeSourceRoot(observation.installedRoot) === normalizeSourceRoot(config.installedRoot)
+    );
+  }
+  return true;
+}
+
+const DOTNET_EPOCH_DIFF_TICKS = 621355968000000000n;
+
+export function ticksToUnixMs(
+  ticks: string | null | undefined,
+  fallbackIso?: string | null,
+): number {
+  const resolved = ticks || parseProcessStartUtcToTicks(fallbackIso ?? undefined);
+  if (resolved) {
+    try {
+      const value = BigInt(resolved);
+      if (value > DOTNET_EPOCH_DIFF_TICKS) {
+        return Number((value - DOTNET_EPOCH_DIFF_TICKS) / 10_000n);
+      }
+    } catch {}
+  }
+  const parsed = fallbackIso ? Date.parse(fallbackIso) : Number.NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
 function toSessionRef(
-  endpoint: SdkBridgeSession,
-  config: RevitDiscoveryConfig | undefined,
-): RevitSessionRef {
+  observation: PublicSessionObservation,
+  product: PublicProductObservation,
+  config: OperatorConfig | undefined,
+): RevitSessionRef | null {
+  if (!observation.process || !product.pipeName) return null;
+  const startUtcUnixMs = ticksToUnixMs(
+    observation.process.startTimeUtcTicks,
+    observation.createdAtUtc,
+  );
   return {
-    sessionId: endpoint.sessionId,
+    sessionId: observation.launchId,
     process: {
-      id: endpoint.processId,
-      startUtcUnixMs: endpoint.processStartUtcUnixMs,
-      instanceId: endpoint.instanceId,
+      id: observation.process.pid,
+      startUtcUnixMs,
+      instanceId: product.agentId ?? observation.launchId,
     },
-    year: endpoint.year,
-    sdkSessionId: endpoint.sdkSessionId,
-    buildStamp: endpoint.buildStamp ?? null,
+    year: observation.revitMajorYear,
+    sdkSessionId: observation.launchId,
+    buildStamp: observation.buildStamp ?? null,
+    custody: mapSdkCustody(observation.custody),
     selector: {
-      lane: config?.lane ?? null,
+      lane: observation.lane ?? config?.lane ?? null,
       serviceName: config?.serviceName ?? null,
-      sourceRoot: config?.sourceRoot ?? null,
-      installedRoot: config?.installedRoot ?? null,
+      sourceRoot: observation.sourceRoot ?? config?.sourceRoot ?? null,
+      installedRoot: observation.installedRoot ?? config?.installedRoot ?? null,
     },
   };
 }
 
+export interface DesktopRevitTransportOptions {
+  readonly config?: OperatorConfig;
+  readonly pollInterval?: Duration.Input;
+  readonly rpcTimeout?: Duration.Input;
+  readonly eventsSilenceTimeout?: Duration.Input;
+}
+
 export function desktopRevitTransportLayer(
   options: DesktopRevitTransportOptions = {},
-): Layer.Layer<RevitTransport> {
+): Layer.Layer<RevitTransport, never, RevitOperatorClient> {
   return Layer.effect(
     RevitTransport,
     Effect.gen(function* () {
+      const operator = yield* RevitOperatorClient;
       const contextConfig = Option.getOrUndefined(yield* Effect.serviceOption(DesktopHostConfig));
       const config = options.config ?? contextConfig;
       const pollInterval = options.pollInterval ?? "5 seconds";
-      const exchangeTimeout = options.exchangeTimeout ?? "7 seconds";
+      const rpcTimeout = options.rpcTimeout ?? "15 seconds";
       const eventsSilenceTimeout = options.eventsSilenceTimeout ?? "25 seconds";
-      const fetchImpl = options.fetchImpl ?? fetch;
-      const overrideDiscovery = yield* SdkBridgeDiscovery;
-      const discover =
-        options.discover ??
-        overrideDiscovery ??
-        (config ? makeSdkBridgeDiscovery(config, fetchImpl) : EMPTY_SDK_DISCOVERY);
 
-      const endpoints = new Map<string, SdkBridgeSession>();
+      const pipes = new Map<string, string>();
       const currentRoster = yield* Ref.make<RevitRoster>({ sessions: [], complete: false });
       const rosterPubSub = yield* PubSub.sliding<RevitRoster>(16);
       let lastSignature = JSON.stringify({ sessions: [], complete: false });
 
-      const pollOnce = Effect.gen(function* () {
-        const result = yield* Effect.result(discover);
-        if (result._tag !== "Success") return;
-        const { sessions, unreadable, complete } = result.success;
-        const found = new Map(sessions.map((ep) => [ep.sessionId, ep]));
-
-        for (const id of endpoints.keys()) {
-          const next = found.get(id);
-          if (!next && (!complete || unreadable.has(id))) continue;
-          if (!next) endpoints.delete(id);
-          else endpoints.set(id, next);
-        }
-        for (const [id, ep] of found) endpoints.set(id, ep);
-
-        const nextRoster: RevitRoster = {
-          sessions: [...endpoints.values()]
-            .map((ep) => toSessionRef(ep, config))
-            .sort((a, b) => a.sessionId.localeCompare(b.sessionId)),
-          complete: complete && unreadable.size === 0,
-        };
-        const sig = JSON.stringify(nextRoster);
-        if (sig !== lastSignature) {
+      const publishRoster = (nextRoster: RevitRoster) =>
+        Effect.gen(function* () {
+          const sig = JSON.stringify(nextRoster);
+          if (sig === lastSignature) return;
           lastSignature = sig;
           yield* Ref.set(currentRoster, nextRoster);
           yield* PubSub.publish(rosterPubSub, nextRoster);
+        });
+
+      const pollOnce = Effect.gen(function* () {
+        const result = yield* Effect.tryPromise({
+          try: (signal) => operator.listSessions({ liveOnly: true }, signal),
+          catch: (cause) => cause,
+        }).pipe(Effect.timeout(rpcTimeout), Effect.result);
+        if (result._tag !== "Success") {
+          yield* publishRoster({
+            sessions: (yield* Ref.get(currentRoster)).sessions,
+            complete: false,
+          });
+          return;
         }
+        const nextPipes = new Map<string, string>();
+        const sessions: RevitSessionRef[] = [];
+        for (const obs of result.success) {
+          if (
+            obs.state === "stopped" ||
+            obs.state === "failed" ||
+            !sessionOwnedByConfig(obs, config)
+          ) {
+            continue;
+          }
+          const product = findPeProduct(obs);
+          if (!product?.pipeName) continue;
+          const ref = toSessionRef(obs, product, config);
+          if (!ref) continue;
+          nextPipes.set(ref.sessionId, product.pipeName);
+          sessions.push(ref);
+        }
+        pipes.clear();
+        for (const [id, pipe] of nextPipes) pipes.set(id, pipe);
+        sessions.sort((a, b) => a.sessionId.localeCompare(b.sessionId));
+        yield* publishRoster({ sessions, complete: true });
       });
 
       yield* pollOnce;
@@ -126,106 +242,185 @@ export function desktopRevitTransportLayer(
         }),
       );
 
-      const fetchEndpoint = (
-        endpoint: SdkBridgeSession,
-        path: string,
-        init: RequestInit,
-      ): Promise<Response> => {
-        const headers = new Headers(init.headers);
-        headers.set(BridgeWireRoutes.TokenHeader, endpoint.token);
-        return fetchImpl(`http://127.0.0.1:${endpoint.port}${path}`, {
-          ...init,
-          redirect: "error",
-          headers,
-        });
-      };
-
-      const exchange = Effect.fn("DesktopRevitTransport.exchange")(function* (
+      const withTimeout = <A>(
         sessionId: string,
-        request: WireRequest,
-      ): Effect.fn.Return<{ readonly status: number; readonly body: Uint8Array }, TransportLost> {
-        const endpoint = endpoints.get(sessionId);
-        if (!endpoint || !request.path.startsWith("/")) {
-          return yield* new TransportLost({ sessionId, sent: "not-sent" });
-        }
-        return yield* Effect.tryPromise({
-          try: async (signal) => {
-            const response = await fetchEndpoint(endpoint, request.path, {
-              method: request.method,
-              body: request.body,
-              headers: request.body !== undefined ? { "Content-Type": "application/json" } : {},
-              signal,
-            });
-            return { status: response.status, body: new Uint8Array(await response.arrayBuffer()) };
-          },
-          catch: (cause) => new TransportLost({ sessionId, sent: classifySent(cause), cause }),
-        }).pipe(
-          Effect.timeout(exchangeTimeout),
+        effect: Effect.Effect<A, TransportLost>,
+      ): Effect.Effect<A, TransportLost> =>
+        effect.pipe(
+          Effect.timeout(rpcTimeout),
           Effect.catchTag("TimeoutError", (cause) =>
             Effect.fail(new TransportLost({ sessionId, sent: "uncertain", cause })),
           ),
         );
+
+      const withPipe = <A>(
+        sessionId: string,
+        run: (pipe: RevitPipeClient, signal: AbortSignal) => Promise<A>,
+      ): Effect.Effect<A, TransportLost> =>
+        Effect.suspend(() => {
+          const pipeName = pipes.get(sessionId);
+          if (!pipeName) {
+            return Effect.fail(new TransportLost({ sessionId, sent: "not-sent" }));
+          }
+          const pipe = operator.forPipe(pipeName, PE_TOOLS_PRODUCT_ID);
+          return withTimeout(
+            sessionId,
+            Effect.tryPromise({
+              try: (signal) => run(pipe, signal),
+              catch: (cause) => new TransportLost({ sessionId, sent: "uncertain", cause }),
+            }),
+          );
+        });
+
+      const reconcileClaimOverStdio = (
+        sessionId: string,
+        requestId: string,
+        sent: "not-sent" | "uncertain",
+      ): Effect.Effect<OpEnvelope, TransportLost> =>
+        withTimeout(
+          sessionId,
+          Effect.tryPromise({
+            try: async (signal) => {
+              try {
+                return await operator.reconcileClaim(
+                  PE_TOOLS_PRODUCT_ID,
+                  requestId,
+                  undefined,
+                  signal,
+                );
+              } catch {
+                return await operator.getClaim(PE_TOOLS_PRODUCT_ID, requestId, undefined, signal);
+              }
+            },
+            catch: (cause) => new TransportLost({ sessionId, sent, cause }),
+          }),
+        );
+
+      const invokeOp = Effect.fn("DesktopRevitTransport.invokeOp")(function* (
+        sessionId: string,
+        request: OpRequestEnvelope,
+      ) {
+        return yield* withPipe(sessionId, (pipe, signal) => pipe.invokeOp(request, signal));
       });
 
-      const events = (sessionId: string, path: string): Stream.Stream<string, TransportLost> =>
+      const getOp = Effect.fn("DesktopRevitTransport.getOp")(function* (
+        sessionId: string,
+        requestId: string,
+      ) {
+        if (pipes.has(sessionId)) {
+          const live = yield* Effect.result(
+            withPipe(sessionId, (pipe, signal) => pipe.getOp(requestId, { signal })),
+          );
+          if (live._tag === "Success") return live.success;
+          return yield* reconcileClaimOverStdio(sessionId, requestId, "uncertain");
+        }
+        return yield* reconcileClaimOverStdio(sessionId, requestId, "not-sent");
+      });
+
+      const cancelOp = Effect.fn("DesktopRevitTransport.cancelOp")(function* (
+        sessionId: string,
+        requestId: string,
+        reason?: string,
+      ) {
+        return yield* withPipe(sessionId, (pipe, signal) =>
+          pipe.cancelOp(requestId, { ...(reason !== undefined ? { reason } : {}), signal }),
+        );
+      });
+
+      const listDocs = Effect.fn("DesktopRevitTransport.listDocs")(function* (sessionId: string) {
+        return yield* withPipe(
+          sessionId,
+          async (pipe, signal) => (await pipe.listDocs(signal)).documents,
+        );
+      });
+
+      const events = (
+        sessionId: string,
+        afterCursor = 0,
+      ): Stream.Stream<SseEventEnvelope, TransportLost> =>
         Stream.unwrap(
           Effect.gen(function* () {
-            const endpoint = endpoints.get(sessionId);
-            if (!endpoint || !path.startsWith("/")) {
+            const pipeName = pipes.get(sessionId);
+            if (!pipeName) {
               return yield* new TransportLost({ sessionId, sent: "not-sent" });
             }
-            const controller = yield* Effect.acquireRelease(
-              Effect.sync(() => new AbortController()),
-              (c) => Effect.sync(() => c.abort()),
-            );
-            const response = yield* Effect.tryPromise({
-              try: (signal) =>
-                fetchEndpoint(endpoint, path, {
-                  method: "GET",
-                  signal: AbortSignal.any([signal, controller.signal]),
+            const pipe = operator.forPipe(pipeName, PE_TOOLS_PRODUCT_ID);
+            const { iter } = yield* Effect.acquireRelease(
+              Effect.sync(() => {
+                const controller = new AbortController();
+                const it = pipe
+                  .watchEvents({ afterCursor, signal: controller.signal })
+                  [Symbol.asyncIterator]();
+                return { controller, iter: it };
+              }),
+              ({ controller, iter: it }) =>
+                Effect.sync(() => {
+                  controller.abort();
+                  void Promise.resolve(it.return?.()).catch(() => undefined);
                 }),
-              catch: (cause) => new TransportLost({ sessionId, sent: classifySent(cause), cause }),
-            }).pipe(
-              Effect.timeout(eventsSilenceTimeout),
-              Effect.catchTag("TimeoutError", (cause) =>
-                Effect.fail(new TransportLost({ sessionId, sent: "uncertain", cause })),
-              ),
             );
-            const body = response.body;
-            if (
-              !response.ok ||
-              !body ||
-              !response.headers.get("content-type")?.startsWith("text/event-stream")
-            ) {
-              void body?.cancel().catch(() => {});
-              return yield* new TransportLost({
-                sessionId,
-                sent: "uncertain",
-                cause: `Expected text/event-stream, got HTTP ${response.status}`,
-              });
-            }
-            const decoded = Stream.fromReadableStream({
-              evaluate: () => body,
-              onError: (cause) => new TransportLost({ sessionId, sent: "uncertain", cause }),
-            }).pipe(
-              Stream.timeout(eventsSilenceTimeout),
-              Stream.decodeText(),
-              Stream.pipeThroughChannel(Sse.decode()),
-              Stream.map((event) => event.data),
-              Stream.catch((cause) =>
-                cause instanceof TransportLost
-                  ? Stream.fail(cause)
-                  : Stream.fail(new TransportLost({ sessionId, sent: "uncertain", cause })),
-              ),
-            );
-            return Stream.concat(
-              decoded,
-              Stream.fail(new TransportLost({ sessionId, sent: "uncertain" })),
+            let watchedChildPid = operator.childPid;
+            let pendingNext: Promise<IteratorResult<SseEventEnvelope, void>> | null = null;
+            return Stream.unfold(undefined, () =>
+              Effect.gen(function* () {
+                while (true) {
+                  if (!pendingNext) {
+                    pendingNext = iter.next();
+                    void pendingNext.catch(() => {});
+                  }
+                  if (watchedChildPid === null && operator.childPid !== null) {
+                    watchedChildPid = operator.childPid;
+                  }
+                  const next = yield* Effect.tryPromise({
+                    try: () => pendingNext!,
+                    catch: (cause) => {
+                      pendingNext = null;
+                      return new TransportLost({ sessionId, sent: "uncertain", cause });
+                    },
+                  }).pipe(Effect.timeoutOption(eventsSilenceTimeout));
+                  if (Option.isSome(next)) {
+                    pendingNext = null;
+                    if (next.value.done) {
+                      return yield* new TransportLost({ sessionId, sent: "uncertain" });
+                    }
+                    if (watchedChildPid === null && operator.childPid !== null) {
+                      watchedChildPid = operator.childPid;
+                    }
+                    return [next.value.value, undefined] as const;
+                  }
+                  if (watchedChildPid !== null && operator.childPid !== watchedChildPid) {
+                    pendingNext = null;
+                    return yield* new TransportLost({
+                      sessionId,
+                      sent: "uncertain",
+                      cause: new Error("pe-revit serve child exited during watchEvents"),
+                    });
+                  }
+                  const ping = yield* withTimeout(
+                    sessionId,
+                    Effect.tryPromise({
+                      try: (signal) => pipe.ping(signal),
+                      catch: (cause) => new TransportLost({ sessionId, sent: "uncertain", cause }),
+                    }),
+                  );
+                  if (
+                    !ping.ok ||
+                    (watchedChildPid !== null && operator.childPid !== watchedChildPid)
+                  ) {
+                    pendingNext = null;
+                    return yield* new TransportLost({
+                      sessionId,
+                      sent: "uncertain",
+                      cause: new Error("pe-revit serve child restarted during watchEvents"),
+                    });
+                  }
+                }
+              }),
             );
           }),
         );
 
-      return RevitTransport.of({ roster, exchange, events });
+      return RevitTransport.of({ roster, invokeOp, getOp, cancelOp, listDocs, events });
     }),
   );
 }

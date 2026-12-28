@@ -4,7 +4,9 @@ using Pe.Revit.DocumentData.Families.Extraction;
 using Pe.Revit.DocumentData.Families.Loaded.Collectors;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Global.Services.Host;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Space;
@@ -20,24 +22,24 @@ public sealed class OneEditTwoDomainsProofTests {
 
     [Test]
     public void OneEditNamesTheEntrantAndTheCountChangeFromOneSpan(UIApplication uiApplication) {
-        using var tracker = new DocumentTracker(uiApplication);
-        SpaceWorld.Wire(tracker);
+        using var scope = new Pe.Revit.Tests.Proofs.ScopedTestTracker(uiApplication);
+        using var wired = SpaceWorld.Wire(scope.Tracker);
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
             var symbol = LoadSolidFamily(uiApplication.Application, doc, "J3 entrant");
             var filter = new LoadedFamiliesFilter { FamilyNames = [symbol.Family.Name] };
             double[][] straight = [Request.From.Point, Request.To.Point];
 
-            var basis = PeDocumentIdentity.Observe(doc);
+            var basis = doc.CaptureBasis();
             var authored = LoadedFamiliesReadTests.ReadAuthored(doc, filter);
             var reading = LoadedFamiliesReadTests.Matrix(doc, filter, authored);
             var empty = Routing.Route(doc, Request);
-            Assert.That(PeDocumentIdentity.Observe(doc), Is.EqualTo(basis), "Reading families or routing must not move the basis.");
+            Assert.That(doc.CaptureBasis(), Is.EqualTo(basis), "Reading families or routing must not move the basis.");
             Assert.That(empty.Certified.Single().Polyline, Is.EqualTo(straight));
 
             FamilyInstance entrant = null!;
             Edit(doc, "J3 entrant", () => entrant = doc.Create.NewFamilyInstance(new XYZ(1019, 1013, 5), symbol, StructuralType.NonStructural));
-            var afterEntrant = PeDocumentIdentity.Observe(doc).ToWire();
+            var afterEntrant = doc.CaptureBasis().ToWire();
             var withdrawn = Routing.Route(doc, Request with { CheckPolyline = straight });
             var counts = FamiliesRelevance.Check(doc, basis);
             var ductsAfterEntrant = DuctsRelevance.Check(doc, basis);
@@ -61,9 +63,9 @@ public sealed class OneEditTwoDomainsProofTests {
             Assert.That(Json(recounted), Is.EqualTo(Json(fresh)), "Counts over the prior authored records must equal a fresh read.");
             Assert.That(fresh.Families.Single().PlacedInstanceCount, Is.EqualTo(reading.Families.Single().PlacedInstanceCount + 1));
 
-            var settled = PeDocumentIdentity.Observe(doc);
+            var settled = doc.CaptureBasis();
             Edit(doc, "J3 unrelated", () => Box(doc, 2000, 2000, 0));
-            var afterUnrelated = PeDocumentIdentity.Observe(doc).ToWire();
+            var afterUnrelated = doc.CaptureBasis().ToWire();
             var reused = Routing.Route(doc, Request);
             var unaffected = FamiliesRelevance.Check(doc, settled);
             Assert.Multiple(() => {
@@ -81,8 +83,8 @@ public sealed class OneEditTwoDomainsProofTests {
 
     [Test]
     public void DeletingATypeLeavesNoStaleShadowRecord(UIApplication uiApplication) {
-        using var tracker = new DocumentTracker(uiApplication);
-        tracker.Observed += (tracked, change) => DocumentCacheMaintenance.Observe(tracked, change, false);
+        using var scope = new Pe.Revit.Tests.Proofs.ScopedTestTracker(uiApplication);
+        scope.Tracker.Changed += change => DocumentCacheMaintenance.Observe(change, false);
         var application = uiApplication.Application;
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(application);
         try {
@@ -96,11 +98,11 @@ public sealed class OneEditTwoDomainsProofTests {
             Assert.That(Progressive(doc, filter).Families.Single(f => f.FamilyId == family.Id.Value()).TypeNames, Does.Contain("J3 spare"));
             Assert.That(DocShadow.For(doc).CachedFamilyCount, Is.EqualTo(2), "The progressive read seeds the shadow.");
 
-            var beforeDelete = PeDocumentIdentity.Observe(doc);
+            var beforeDelete = doc.CaptureBasis();
             Edit(doc, "J3 delete type", () => doc.Delete(spare.Id));
-            var interval = PeDocumentIdentity.ChangesSince(doc, beforeDelete);
+            var interval = doc.ChangesSince(beforeDelete);
             TestContext.Out.WriteLine($"mk-w2-2: Revit listed the Family as Modified: " +
-                $"{interval.Changes.Any(c => c.Modified.Contains(family.Id.Value()))}; Check: {FamiliesRelevance.Check(doc, beforeDelete).Verdict}");
+                $"{interval.ModifiedElementIds.Contains(family.Id.Value())}; Check: {FamiliesRelevance.Check(doc, beforeDelete).Verdict}");
             Assert.That(DocShadow.For(doc).TryGet(witness.Id.Value(), out _), Is.True,
                 "The shadow applied the delete instead of clearing; an untouched family survives.");
 

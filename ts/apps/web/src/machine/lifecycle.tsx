@@ -8,6 +8,8 @@ import { Hint } from "@pe/ui/overlay";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
 import { Button, Chip, OutcomeLine } from "@pe/ui/write";
 import {
+  custodyOf,
+  documentName,
   executionRefusal,
   nameOf,
   phaseOf,
@@ -15,7 +17,6 @@ import {
   processOf,
   selectionOf,
   selectorWords,
-  documentName,
   stakeOf,
 } from "./session";
 import { useOpenOwner, type OpenOutcome } from "./context";
@@ -93,6 +94,9 @@ type Command = "restart" | "stop";
 
 type Policy = "keep" | "discard" | "force";
 
+const OBSERVED_CUSTODY_REFUSAL =
+  "This Revit window is user-owned (observed only); Pe.Tools cannot stop or restart it.";
+
 function Stakes({ session }: { session: MachineSession }) {
   const { documents, documentsLeg } = session;
   if (!documents)
@@ -105,7 +109,7 @@ function Stakes({ session }: { session: MachineSession }) {
     ].filter(Boolean);
     return said.length
       ? [
-          <li key={document.openId ?? index}>
+          <li key={document.fence.openSequence ?? index}>
             <span className="font-strong">{documentName(document)}</span>: {said.join("; ")}
           </li>,
         ]
@@ -127,6 +131,7 @@ const CloudEdited = ({ titles, verb }: { titles: readonly string[]; verb: string
 );
 
 function lifecycleRequest(command: Command, session: MachineSession, policy: Policy) {
+  if (custodyOf(session.row) !== "controlled") throw Error(OBSERVED_CUSTODY_REFUSAL);
   const refusal = executionRefusal(session.row);
   if (refusal) throw Error(refusal);
   const key = `instances.${command}` as const;
@@ -154,8 +159,10 @@ export function useLifecycle({
     detail: string;
   } | null>(null);
   const row = session.row;
+  const custody = custodyOf(row);
   const phase = phaseOf(row);
-  const blocked = refusal ?? executionRefusal(row);
+  const custodyRefusal = custody !== "controlled" ? OBSERVED_CUSTODY_REFUSAL : null;
+  const blocked = refusal ?? custodyRefusal ?? executionRefusal(row);
   const owner = useOpenOwner();
   const busy = owner.busy() !== null;
   const run = async (command: Command, policy: Policy) => {
@@ -175,13 +182,15 @@ export function useLifecycle({
   const pid = pidOf(row);
   const stakes = <Stakes session={session} />;
   const cloudEdited = (session.documents ?? [])
-    .filter((document) => document.isCloud && stakeOf(session, document).unsaved)
+    .filter(
+      (document) => Boolean(document.key.cloudModelGuid) && stakeOf(session, document).unsaved,
+    )
     .map(documentName);
   const keeps = !cloudEdited.length;
-  const target = `Revit ${row.year} ${nameOf(row)}${pid ? ` · pid ${pid}` : ""}`;
+  const target = `Revit ${row.revitMajorYear} ${nameOf(row)}${pid ? ` · pid ${pid}` : ""}`;
   const verbs = (
     <>
-      {phase === "ready" && row.shape.reload === "hot" ? (
+      {phase === "ready" && custody === "controlled" ? (
         <Arm
           open={restartOpen}
           onOpenChange={setRestartOpen}
@@ -238,9 +247,6 @@ export function useLifecycle({
               <CloudEdited titles={cloudEdited} verb="Stop" />
             )}
             <p>Stop never syncs. Saved edits that are not synced stay on this PC.</p>
-            {row.case === "observed-active" && (
-              <p>Tools takes control of this window to stop it.</p>
-            )}
           </>
         }
         onCommit={() => run("stop", force ? "force" : keeps ? "keep" : "discard")}

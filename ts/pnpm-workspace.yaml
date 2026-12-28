@@ -20,7 +20,7 @@ catalog:
   # Setup provisions one Chromium revision for all checkout browser tests.
   playwright-core: 1.65.2
   knip: ^6.37.0
-  zod: 4.3.6
+  zod: 4.6.7
   "@modelcontextprotocol/client": 2.4.0
   "@modelcontextprotocol/server": 2.4.0
   react-grab: ^0.2.0

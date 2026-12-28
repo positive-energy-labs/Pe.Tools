@@ -1,51 +1,75 @@
+using Newtonsoft.Json.Linq;
+using Pe.Revit.Json;
+#if NET8_0_OR_GREATER
+using System.Text.Json;
+using System.Text.Json.Serialization;
+#else
+using System.Runtime.Serialization;
 using Newtonsoft.Json;
+#endif
 
 namespace Pe.Revit.Takeoff;
 
-public sealed record RegionProvenance(
-    string? Zone,
-    string RunId,
-    string SourceRoomId,
-    double SourceSqft)
+public sealed record RegionProvenance(string? Zone, string RunId, string SourceRoomId, double SourceSqft)
+#if NET8_0_OR_GREATER
+    : IJsonOnDeserialized
+#endif
 {
-    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
-    public Pe.Revit.Partition.Room? Partition { get; init; }
-    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
-    internal string? OriginalTrace { get; init; }
+#if NET8_0_OR_GREATER
+    private Dictionary<string, JsonElement>? _stjUnknown;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Pe.Revit.Partition.Room? Partition { get; init; }
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] internal string? OriginalTrace { get; init; }
+    [JsonPropertyName("r10")] public TakeoffRhvacLink? Rhvac { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string>? MergedFrom { get; init; }
+    [JsonIgnore] public IDictionary<string, JToken> Unknown { get; init; } = new Dictionary<string, JToken>(StringComparer.Ordinal);
+    [JsonExtensionData, JsonInclude]
+    internal Dictionary<string, JsonElement>? StjUnknown {
+        get => this.Unknown.Count == 0 ? this._stjUnknown : this.Unknown.ToDictionary(static kv => kv.Key,
+            static kv => { using var d = JsonDocument.Parse(kv.Value.ToString(Newtonsoft.Json.Formatting.None)); return d.RootElement.Clone(); }, StringComparer.Ordinal);
+        set => this._stjUnknown = value;
+    }
+    void IJsonOnDeserialized.OnDeserialized() {
+        if (this._stjUnknown is not null) {
+            foreach (var kv in this._stjUnknown) this.Unknown[kv.Key] = JToken.Parse(kv.Value.GetRawText());
+            this._stjUnknown = null;
+        }
+        this.NormalizeAfterDeserialize();
+    }
+#else
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public Pe.Revit.Partition.Room? Partition { get; init; }
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] internal string? OriginalTrace { get; init; }
+    [JsonProperty("r10")] public TakeoffRhvacLink? Rhvac { get; set; }
+    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public List<string>? MergedFrom { get; init; }
+    [JsonExtensionData] public IDictionary<string, JToken> Unknown { get; init; } = new Dictionary<string, JToken>(StringComparer.Ordinal);
+    [OnDeserialized] private void OnDeserialized(StreamingContext _) => this.NormalizeAfterDeserialize();
+#endif
+
     public RegionMeasurement? Measurement { get; init; }
-
-    [JsonProperty("r10")]
-    public TakeoffRhvacLink? Rhvac { get; init; }
-
     public string? GeometryHash { get; init; }
     public string? WallHash { get; init; }
+    public List<string> Flags { get; set; } = [];
 
-    [JsonProperty("flags")]
-    public List<string> Flags { get; init; } = [];
-
-    [JsonProperty("mergedFrom", NullValueHandling = NullValueHandling.Ignore)]
-    public List<string>? MergedFrom { get; init; }
-
-    [JsonExtensionData]
-    public IDictionary<string, Newtonsoft.Json.Linq.JToken> Unknown { get; init; } = new Dictionary<string, Newtonsoft.Json.Linq.JToken>();
+    private void NormalizeAfterDeserialize() {
+        this.Flags ??= [];
+        var legacyKey = this.Unknown.Keys.FirstOrDefault(static k => string.Equals(k, "rhvac", StringComparison.OrdinalIgnoreCase));
+        if (legacyKey is null) return;
+        var token = this.Unknown[legacyKey];
+        _ = this.Unknown.Remove(legacyKey);
+        if (this.Rhvac is null && token.Type != JTokenType.Null)
+            this.Rhvac = TakeoffJson.Deserialize<TakeoffRhvacLink>(token.ToString(Newtonsoft.Json.Formatting.None));
+    }
 
     public string ToJson() => TakeoffJson.Serialize(this);
-
     public static RegionProvenance Default => new(null, Rooms.RunDrawn, "", 0);
-
-    [JsonIgnore]
     internal bool OriginalUnavailable => this.OriginalTrace != null && this.Partition == null;
 
     public static RegionProvenance FromJson(string json)
     {
         RegionProvenance provenance;
-        try
-        {
-            provenance = JsonConvert.DeserializeObject<RegionProvenance>(json)
+        try {
+            provenance = TakeoffJson.Deserialize<RegionProvenance>(json)
                          ?? throw new InvalidOperationException("provenance blob is empty");
-        }
-        catch (JsonException ex)
-        {
+        } catch (Exception ex) when (CollectibleJson.IsJsonException(ex)) {
             throw new InvalidOperationException($"provenance blob is not valid JSON: {ex.Message}");
         }
         return provenance.Unknown.Keys.Any(key => string.Equals(key, "version", StringComparison.OrdinalIgnoreCase)

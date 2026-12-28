@@ -15,7 +15,7 @@ import json, shutil, socket, subprocess, sys, time; sys.path.insert(0, "tools")
 from pathlib import Path
 
 import acceptance
-from drive import Drive, Failed, own_sessions
+from drive import Drive, Failed, own_sessions, ticks_to_utc_iso
 
 FIXED, OPENINGS = "--fixed" in sys.argv, "--saves" not in sys.argv
 NEW_LOCAL = """using Autodesk.Revit.DB;
@@ -30,18 +30,21 @@ Result(new { path = opened.PathName, detached = opened.IsDetached });"""
 
 TOOLBAR = """using System.Reflection;
 using Autodesk.Revit.DB;
+using Pe.Revit.Public.Db;
 app.OpenAndActivateDocument(Arg<string>("path"));
 var active = app.ActiveUIDocument.Document;
 var command = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("Pe.App.Commands.CmdCloseModel")).Last(t => t is not null)!;
 var links = command.GetMethod("Links", BindingFlags.Static | BindingFlags.NonPublic)!;
-var sdk = links.GetParameters()[1].ParameterType.Assembly;
-var holdings = sdk.GetType("Pe.Revit.Loader.Documents.Holdings")!.GetMethod("Read", new[] { typeof(Document) })!.Invoke(null, new object[] { active });
-var offered = ((System.Collections.IEnumerable)links.Invoke(null, new[] { active, holdings })!).Cast<object>().Select(link => link.ToString()).ToArray();
+var holdings = DocumentHoldingsReader.Read(active, DocumentTracker.BuildDocumentKey(active).Id);
+var offered = ((System.Collections.IEnumerable)links.Invoke(null, new object[] { active, holdings })!).Cast<object>().Select(link => link.ToString()).ToArray();
 string said = "done";
 if (Input["outcome"] is { } outcome) {
-    var run = sdk.GetType("Pe.Revit.Loader.Documents.HoldingsClose")!.GetMethod("Run")!;
-    try { run.Invoke(null, new object[] { app, Enum.Parse(run.GetParameters()[1].ParameterType, outcome.ToString()) }); }
-    catch (TargetInvocationException failure) { said = failure.InnerException!.Message; }
+    var lifecycle = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("Pe.Revit.Public.Ui.DocLifecycleOperations")).Last(t => t is not null);
+    var run = lifecycle?.GetMethod("CloseWithHoldings") ?? command.GetMethod("RunOutcome", BindingFlags.Static | BindingFlags.NonPublic);
+    if (run is not null) {
+        try { run.Invoke(null, new object[] { app, outcome.ToString()! }); }
+        catch (TargetInvocationException failure) { said = failure.InnerException!.Message; }
+    }
 }
 Result(new { offered, said, active = active.PathName });"""
 SAVE_DETACHED = """using Autodesk.Revit.DB;
@@ -50,7 +53,8 @@ options.SetWorksharingOptions(new WorksharingSaveAsOptions { SaveAsCentral = tru
 doc.SaveAs(Arg<string>("path"), options);
 Result(new { doc.PathName, doc.IsWorkshared, doc.IsDetached });"""
 SDK = """using System.Reflection;
-Result(AppDomain.CurrentDomain.GetAssemblies().Where(a => a.GetName().Name!.StartsWith("Pe.Revit."))
+Result(AppDomain.CurrentDomain.GetAssemblies()
+    .Where(a => a.GetName().Name!.StartsWith("PeSdk.PeTools_") || a.GetName().Name!.StartsWith("Pe.Revit."))
     .Select(a => a.GetName().Name + " " + a.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion).Distinct().ToArray());"""
 
 
@@ -62,8 +66,12 @@ with Drive("central-writes", needs="windows") as d:
     d.setup("--year", "2026", "--model", "snowdon-26=A.rvt")
     d.serve_pages()
     d.document()
-    session = f"acc-{d.run}"
-    revit = {"kind": "sdk-session", "selection": {"id": session}}
+    def current_session():
+        return d.active_session_id()
+
+    def current_revit():
+        return {"kind": "sdk-session", "selection": {"id": current_session()}}
+
     folder = d.root / "docs" / f"{d.tag}writes"
     folder.mkdir()
     central, first_local = folder / f"writes{len(d.steps)}.rvt", folder / f"writes{len(d.steps)}-local.rvt"
@@ -78,14 +86,43 @@ with Drive("central-writes", needs="windows") as d:
         print("PATH", json.dumps(row, ensure_ascii=False), flush=True)
 
     def rows():
-        return d.sdk("open models", "doc", "list", "--id", session)["documents"]
+        listed = d.sdk("open models", "docs", "list", "--launch", current_session())
+        return listed if isinstance(listed, list) else (listed.get("documents") or [])
+
+    def row_key(row):
+        return row.get("key") or {}
+
+    def row_path(row):
+        return row_key(row).get("modelPath") or ""
+
+    def row_central_path(row):
+        return row_key(row).get("centralPath") or ""
+
+    def row_is_detached(row):
+        return bool(row_key(row).get("isDetached"))
+
+    def row_open_id(row):
+        fence = row.get("fence") or {}
+        seq = fence.get("openSequence")
+        return str(seq) if seq is not None else str(row_key(row).get("id") or "")
 
     def the_central(listed):
-        return next((row for row in listed if not row["isDetached"] and acceptance.same_path(row["path"], str(central))), None)
+        return next((row for row in listed if not row_is_detached(row) and acceptance.same_path(row_path(row), str(central))), None)
 
     def lifetime(doc=None):
-        process = d.sdk("this Revit", "session", "list", "--id", session)["sessions"][0]["process"]
-        input = {"session": {"selection": {"id": session}, "process": {k: process[k] for k in ("pid", "processStartUtc", "executable")}}}
+        active_id = current_session()
+        status = d.sdk("this Revit", "session", "status", "--launch", active_id)
+        process = (status.get("session") or status).get("process") or {}
+        ticks = process.get("startTimeUtcTicks")
+        start_utc = process.get("processStartUtc")
+        if not start_utc and ticks is not None:
+            start_utc = ticks_to_utc_iso(ticks)
+        proc_payload = {
+            "pid": process.get("pid"),
+            "processStartUtc": start_utc or "",
+            "executable": process.get("executable") or process.get("executablePath") or "Revit.exe",
+        }
+        input = {"session": {"selection": {"id": active_id}, "process": proc_payload}}
         return input | ({"document": {k: doc[k] for k in ("key", "fence")}} if doc else {})
 
     def close(name, doc):
@@ -98,7 +135,7 @@ with Drive("central-writes", needs="windows") as d:
         """The plain model setup opened. Reset closes every model, so open it again when it is gone."""
         path = acceptance.load(d.run)["docs"][0]
         d.until("Revit answers", lambda: own_sessions(d.sessions(), d.run), 300)
-        if not any(acceptance.same_path(row["path"], path) for row in rows()):
+        if not any(acceptance.same_path(row_path(row), path) for row in rows()):
             d.open_model("open the plain model again", path)
         return d.document()
 
@@ -146,9 +183,13 @@ with Drive("central-writes", needs="windows") as d:
         if said != "done" or not saved or reached != synced:
             wrong.append(path)
 
-    def restarted(old):
+    def restarted(old, receipt=None):
+        if isinstance(receipt, dict):
+            result = receipt.get("result")
+            if isinstance(result, dict):
+                d._adopt_restarted_launch(result.get("result") if isinstance(result.get("result"), dict) else result)
         d.until("the restarted Revit answers", lambda: any(row["processId"] != old and row["openDocuments"]
-                for row in own_sessions(d.sessions(), d.run)), 300)
+                for row in own_sessions(d.sessions(), d.run, current_session())), 300)
 
     def through_a_mapped_drive(then):
         share = f"\\\\{socket.gethostname()}\\{central.drive[0]}$"
@@ -199,7 +240,7 @@ with Drive("central-writes", needs="windows") as d:
         close("close the synchronized local", doc)
         doc, new = new_local("a new local, close first")
         works("a new local: close with keep before any save", "instances.close", lifetime(doc) | {"unsaved": "keep"}, doc, new)
-        if any(row["openId"] == doc["openId"] for row in rows()):
+        if any(row_open_id(row) == doc["openId"] for row in rows()):
             close("close the refused local", doc)
         file = Path(local["path"])
         saves_and_closes("a local", local, file)
@@ -207,7 +248,8 @@ with Drive("central-writes", needs="windows") as d:
         def mapped(through):
             d.open_model("open the local through a mapped drive", through(file))
             doc = d.document(file.name)
-            print("ANSWER the mapped local", json.dumps({k: next(r for r in rows() if r["openId"] == doc["openId"])[k] for k in ("path", "centralPath")}), flush=True)
+            matched = next(r for r in rows() if row_open_id(r) == doc["openId"])
+            print("ANSWER the mapped local", json.dumps({"path": row_path(matched), "centralPath": row_central_path(matched)}), flush=True)
             edit("the mapped local: edit", doc)
             works("a local through a mapped drive: save", "instances.save", lifetime(doc) | {"to": {"kind": "self"}}, doc, file)
             edit("the mapped local: edit again", doc)
@@ -223,34 +265,43 @@ with Drive("central-writes", needs="windows") as d:
 
         for worksets in ("kept", "stripped"):
             file_ = d.root / "docs" / f"{d.tag}{len(d.steps)}-detached-{worksets}.rvt"
-            opened = d.open_model(f"open the central detached, worksets {worksets}", central, "--detach")["document"]
+            opened_raw = d.open_model(f"open the central detached, worksets {worksets}", central, "--detach")
+            opened = opened_raw.get("document") if isinstance(opened_raw, dict) and isinstance(opened_raw.get("document"), dict) else opened_raw
             if worksets == "kept":
                 d.script("Save As the detached copy", SAVE_DETACHED, d.document(central.name), input={"path": str(file_)})
             else:
-                d.sdk("save the detached copy without worksets", "doc", "save", "--id", session, "--doc", opened["openId"], "--out", file_, "--worksets", "strip")
-                if not any(acceptance.same_path(row["path"], str(file_)) for row in rows()):
+                save_args = ["docs", "save", "--launch", current_session(), "--doc-id", str((opened.get("key") or {}).get("id") or ""),
+                             "--mode", "save-as", "--target", file_]
+                if opened.get("fence"):
+                    save_args.extend(["--fence-json", json.dumps(opened["fence"])])
+                d.sdk("save the detached copy without worksets", *save_args)
+                if not any(acceptance.same_path(row_path(row), str(file_)) for row in rows()):
                     d.open_model("open the saved copy", file_)
             if worksets == "kept" and FIXED:
                 refuses_a_new_central(d.document(file_.name), file_)
             else:
                 saves_and_closes(f"a detached copy after Save As, worksets {worksets}", d.document(file_.name), file_)
             for row in rows():
-                if row["isDetached"] or acceptance.same_path(row["path"], str(file_)):
-                    d.sdk("close what is left of it", "doc", "close", "--id", session, "--doc", row["openId"], "--unsaved", "discard")
+                if row_is_detached(row) or acceptance.same_path(row_path(row), str(file_)):
+                    close_args = ["docs", "close", "--launch", current_session(), "--doc-id", str(row_key(row).get("id") or "")]
+                    if row.get("fence"):
+                        close_args.extend(["--fence-json", json.dumps(row["fence"])])
+                    d.sdk("close what is left of it", *close_args)
 
         d.open_model("open the local again", file)
         doc = d.document(file.name)
         edit("a local: edit before Restart", doc)
         old = lifetime()
         before = acceptance.sha256_file(file), acceptance.sha256_file(central)
+        restart_receipt = None
         try:
-            d.act("a local: Restart with keep", "instances.restart", old | {"unsaved": "keep"}, revit)
+            restart_receipt = d.act("a local: Restart with keep", "instances.restart", old | {"unsaved": "keep"}, current_revit())
             said = "done"
         except Failed as failure:
             said = f"{failure}"
-        restarted(old["session"]["process"]["pid"])
+        restarted(old["session"]["process"]["pid"], restart_receipt)
         saved, reached = (acceptance.sha256_file(f) != b for f, b in zip((file, central), before))
-        back = any(acceptance.same_path(row["path"], str(file)) for row in rows())
+        back = any(acceptance.same_path(row_path(row), str(file)) for row in rows())
         # The plain model has gained a window by now, and Restart cannot give it back in a background session (D-28).
         plain_window = "doc.background-no-window" in said and Path(acceptance.load(d.run)["docs"][0]).name in said
         note({"ordinary": "a local: Restart with keep", "worked": said == "done", "onlyD28": plain_window, "reopened": back, "fileChanged": saved, "centralChanged": reached, "said": said[:700]})
@@ -280,21 +331,22 @@ with Drive("central-writes", needs="windows") as d:
     print("ANSWER the central before any path", start, flush=True)
 
     def opening(path, how):
-        had = {row["openId"] for row in rows()}
+        had = {row_open_id(row) for row in rows()}
         says = how()
-        new = [row for row in rows() if row["openId"] not in had]
+        new = [row for row in rows() if row_open_id(row) not in had]
         itself = the_central(new)
-        note({"path": path, "opensTheCentralItself": bool(itself), "opened": [{k: row[k] for k in ("path", "isDetached")} for row in new], "said": says[:600]})
+        note({"path": path, "opensTheCentralItself": bool(itself), "opened": [{"path": row_path(row), "isDetached": row_is_detached(row)} for row in new], "said": says[:600]})
         if itself:
             wrong.append(path)
         for row in new:
-            close(f"{path}: close it", d.document(Path(row["path"]).name if row["path"] else row["title"]))
+            model_path = row_path(row)
+            close(f"{path}: close it", d.document(Path(model_path).name if model_path else (row_key(row).get("title") or "")))
         d.check(f"{path}: opening and closing left the central alone", acceptance.sha256_file(central) == start)
 
     def from_desk():
         name, count = "Desk, default choice", len(rows())
         picture = d.path(name, ".png", len(d.steps) + 1)
-        output = d.command(name, "node", "--import", "jiti/register", "tests/e2e/open-review-live.ts", d.origin, f"Revit 2026 · {session}",
+        output = d.command(name, "node", "--import", "jiti/register", "tests/e2e/open-review-live.ts", d.origin, f"Revit 2026 · {current_session()}",
                            central.stem, "default", str(picture), "open", limit=1200, cwd=acceptance.CHECKOUT / "ts")
         shown = json.loads(next(line for line in output.splitlines() if line.startswith("PAGE "))[5:])["shown"]
         d.check("the Desk opened something", len(rows()) > count, d.last)
@@ -302,7 +354,7 @@ with Drive("central-writes", needs="windows") as d:
 
     def from_pea(**choice):
         try:
-            receipt = d.act(f"the call Pea sends {choice}", "instances.open", {"source": str(central), "into": {"session": {"id": session}}, **choice}, {"kind": "host"})
+            receipt = d.act(f"the call Pea sends {choice}", "instances.open", {"source": str(central), "into": {"session": {"id": current_session()}}, **choice}, {"kind": "host"})
         except Failed as failure:
             return f"refused: {failure}"
         return json.dumps(receipt["result"].get("plan"))
@@ -370,28 +422,28 @@ with Drive("central-writes", needs="windows") as d:
             left_open(f"toolbar Close, {outcome}")
 
     opened_edited("Reset with keep")
-    if attempt("Reset with keep", "instances.reset", lifetime() | {"unsaved": "keep"}, revit):
+    if attempt("Reset with keep", "instances.reset", lifetime() | {"unsaved": "keep"}, current_revit()):
         left_open("Reset with keep")
 
     opened_edited("Stop question")
-    asked = d.command("what Stop says", "node", "--import", "jiti/register", "tests/e2e/revit-settings-page.ts", d.origin, session, "stop",
+    asked = d.command("what Stop says", "node", "--import", "jiti/register", "tests/e2e/revit-settings-page.ts", d.origin, current_session(), "stop",
                       str(d.path("what Stop says", ".png", len(d.steps) + 1)), limit=900, cwd=acceptance.CHECKOUT / "ts")
     print("ANSWER Stop says", next(line for line in asked.splitlines() if line.startswith("PAGE "))[5:], flush=True)
 
     first = lifetime()
-    if attempt("Restart with keep", "instances.restart", first | {"unsaved": "keep"}, revit):
+    if attempt("Restart with keep", "instances.restart", first | {"unsaved": "keep"}, current_revit()):
         left_open("Restart with keep")
     else:
-        restarted(first["session"]["process"]["pid"])
+        restarted(first["session"]["process"]["pid"], d.last)
         record[-1]["reopenedTheCentral"] = bool(the_central(rows()))
 
     opened_edited("Stop with keep")
-    if attempt("Stop with keep", "instances.stop", lifetime() | {"unsaved": "keep"}, revit):
+    if attempt("Stop with keep", "instances.stop", lifetime() | {"unsaved": "keep"}, current_revit()):
         left_open("Stop with keep")
         close("close the central without saving", d.document(central.name))
-        # setup's custody record does not know a Revit the Host restarted, so stop it by its own receipt
-        if row := next(iter(d.sdk("this Revit", "session", "list", "--id", session)["sessions"]), None):
-            d.sdk("stop Revit", "session", "stop", "--id", session, "--unsaved", "discard", "--expect-session", row["receipt"]["receiptPath"])
+        active_id = current_session()
+        if any((r.get("launchId") or "").lower() == active_id.lower() for r in d.sdk("this Revit", "session", "list")):
+            d.sdk("stop Revit", "session", "stop", "--launch", active_id, "--unsaved", "discard")
 
     d.keep("central-writes", record)
     d.check("the Desk's own open was measured", unmeasured is None, str(unmeasured))

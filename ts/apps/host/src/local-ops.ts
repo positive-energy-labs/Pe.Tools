@@ -121,7 +121,9 @@ export function getBridgeSessionSummary(
   return Effect.succeed({
     buildStamp: session?.buildStamp ?? null,
     lane: session ? laneOf(session) : null,
-    custody: processCustody(machine, session?.process.id, session?.process.startUtcUnixMs),
+    custody:
+      session?.custody ??
+      processCustody(machine, session?.process.id, session?.process.startUtcUnixMs),
     sdkSessionId: session?.sdkSessionId ?? null,
     activeDocument: active
       ? {
@@ -207,7 +209,9 @@ export const listBridgeSessions = Effect.fnUntraced(function* (
           processStartUtcUnixMs: session.process.startUtcUnixMs ?? null,
           revitVersion: String(session.year),
           runtimeFramework: null,
-          custody: processCustody(machine, session.process.id, session.process.startUtcUnixMs),
+          custody:
+            session.custody ??
+            processCustody(machine, session.process.id, session.process.startUtcUnixMs),
           sdkSessionId: session.sdkSessionId ?? null,
           sessionId: session.sessionId,
         };

@@ -1,6 +1,7 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using Newtonsoft.Json.Linq;
+using Pe.Revit.Json;
 using Pe.Revit.Scripting.Storage;
 
 namespace Pe.Revit.Scripting.Context;
@@ -45,10 +46,14 @@ public sealed class RevitScriptContext(
                 ? fallback
                 : throw new ArgumentException($"This script needs the argument '{name}' ({typeof(T).Name}), and the input has none. Pass it as input: {{ \"{name}\": ... }}.");
         try {
-            return token.ToObject<T>() is { } value
+            if (typeof(T) == typeof(JToken)) return (T)(object)token;
+            if (typeof(T) == typeof(JObject) && token is JObject jo) return (T)(object)jo;
+            if (typeof(T) == typeof(JArray) && token is JArray ja) return (T)(object)ja;
+            var raw = token.ToString(Newtonsoft.Json.Formatting.None);
+            return CollectibleJson.Deserialize<T>(raw) is { } value
                 ? value
                 : throw new Newtonsoft.Json.JsonException("it converts to null");
-        } catch (Exception ex) when (ex is Newtonsoft.Json.JsonException or FormatException or InvalidCastException or ArgumentException or OverflowException) {
+        } catch (Exception ex) when (CollectibleJson.IsJsonException(ex) || ex is FormatException or InvalidCastException or ArgumentException or OverflowException) {
             throw new ArgumentException($"The argument '{name}' must be a {typeof(T).Name}; the input has {token.ToString(Newtonsoft.Json.Formatting.None)}. {ex.Message}");
         }
     }
@@ -64,7 +69,14 @@ public sealed class RevitScriptContext(
             throw new InvalidOperationException("Result(...) may only be called once per execution.");
 
         try {
-            var result = value is null ? JValue.CreateNull() : JToken.FromObject(value);
+            JToken result;
+            if (value is null) {
+                result = JValue.CreateNull();
+            } else if (value is JToken jt) {
+                result = jt.DeepClone();
+            } else {
+                result = JToken.Parse(CollectibleJson.Serialize(value, value.GetType()));
+            }
             if (result.ToString(Newtonsoft.Json.Formatting.None).Length > MaxResultCharacters)
                 throw new InvalidOperationException(
                     "Result(...) exceeds the 1 MiB limit. Write large data with Artifacts instead."

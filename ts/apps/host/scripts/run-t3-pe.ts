@@ -1,5 +1,11 @@
 import { webClient } from "../../../scripts/web-paths.ts";
 import { devT3Home, runtimeOwnerRejection } from "@pe/host-contracts/node/service-identity";
+import {
+  discoverService,
+  serviceFilePath,
+  sweepDeadServiceFiles,
+  type ServiceFile,
+} from "@pe/revit-client/pe-service";
 import { createJiti } from "jiti";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -9,7 +15,6 @@ import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import type * as ServiceCredentials from "@pe/host-contracts/node/service-credentials";
 import { preparePinnedT3Runtime } from "./stage-t3-runtime.mjs";
 
 const { values } = parseArgs({
@@ -104,9 +109,6 @@ const jiti = createJiti(import.meta.url);
 const { resolveDesktopHostConfig } = await jiti.import<typeof import("../src/desktop-config.ts")>(
   "../src/desktop-config.ts",
 );
-const { serviceCredentials, serviceFilePath } = await jiti.import<typeof ServiceCredentials>(
-  "@pe/host-contracts/node/service-credentials",
-);
 const { chooseServicePort } = await jiti.import<typeof import("@pe/revit-client/pe-service-host")>(
   "@pe/revit-client/pe-service-host",
 );
@@ -200,10 +202,6 @@ console.log(
   ].join("\n"),
 );
 
-const { reveal } = await jiti.import<typeof import("@pe/host-contracts/credential-read")>(
-  "@pe/host-contracts/credential-read",
-);
-type ServiceFile = import("@pe/host-contracts/node/service-credentials").ServiceFile;
 async function requestFromOwner(
   owner: ServiceFile,
   action: typeof hostProcessIdentity.shutdownPath | "/admin/window",
@@ -212,7 +210,7 @@ async function requestFromOwner(
   if (mismatch) throw Error(mismatch);
   const response = await fetch(`http://127.0.0.1:${owner.port}${action}`, {
     method: "POST",
-    headers: { "x-pe-service-token": reveal(owner.token) },
+    headers: { "x-pe-service-token": owner.token() },
     redirect: "error",
     signal: AbortSignal.timeout(action === "/admin/window" ? 65_000 : 5_000),
   });
@@ -221,7 +219,7 @@ async function requestFromOwner(
     throw Error(`The checkout service refused ${action} (HTTP ${response.status}).`);
 }
 if (values.open) {
-  const live = await serviceCredentials.discoverService(config.rootPath, config.serviceName);
+  const live = await discoverService(config.rootPath, config.serviceName);
   if (live) {
     await requestFromOwner(live, "/admin/window");
     process.exit(0);
@@ -229,7 +227,7 @@ if (values.open) {
 }
 async function prepareTakeover() {
   const { rootPath, serviceName } = config;
-  const incumbent = await serviceCredentials.discoverService(rootPath, serviceName);
+  const incumbent = await discoverService(rootPath, serviceName);
   if (!incumbent) return;
   const path = serviceFilePath(rootPath, serviceName).replace(/\.json$/, ".lock");
   const token = randomUUID();
@@ -251,7 +249,17 @@ async function prepareTakeover() {
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST" || Date.now() >= deadline)
           throw error;
-        await serviceCredentials.sweepDeadServiceFiles(rootPath, { prefix: serviceName });
+        await sweepDeadServiceFiles(rootPath, { prefix: serviceName });
+        try {
+          const holder = JSON.parse(readFileSync(path, "utf8")) as { pid?: unknown };
+          if (typeof holder.pid === "number" && holder.pid > 0) {
+            try {
+              process.kill(holder.pid, 0);
+            } catch (err) {
+              if ((err as NodeJS.ErrnoException).code === "ESRCH") unlinkSync(path);
+            }
+          }
+        } catch {}
         if (!waiting) console.log("Waiting for checkout supervisor lease");
         waiting = true;
         await delay(100);
@@ -264,7 +272,7 @@ async function prepareTakeover() {
   }
   process.once("exit", release);
   try {
-    const current = await serviceCredentials.discoverService(rootPath, serviceName);
+    const current = await discoverService(rootPath, serviceName);
     if (current) {
       if (current.instanceId !== incumbent.instanceId)
         throw Error("The checkout service changed during takeover.");
@@ -338,8 +346,7 @@ child.on("message", (claim) => {
     return;
   releaseTakeover?.();
   if (values.open) {
-    void serviceCredentials
-      .discoverService(config.rootPath, config.serviceName)
+    void discoverService(config.rootPath, config.serviceName)
       .then((owner) => {
         if (!owner || owner.instanceId !== claim.claimed)
           throw Error("The new host no longer owns its claim.");

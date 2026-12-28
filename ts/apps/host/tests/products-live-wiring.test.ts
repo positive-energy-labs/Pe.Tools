@@ -1,4 +1,4 @@
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import type { ServiceHostHandle } from "@pe/revit-client/pe-service-host";
 import { NodeHttpServer } from "@effect/platform-node";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -200,7 +200,6 @@ test("P-035 & live /pe/history: live RHVAC ops run through desktopHostLayer + ma
       retireContext(ctxToken);
       server.close();
       await settle(Scope.close(scope, Exit.void));
-      rmSync(isolatedStateDir, { recursive: true, force: true });
     }
   });
 });
@@ -220,43 +219,39 @@ test("P-038(b): stalled host.resource read on @pe/host-core ReadDoor aborts on t
         ),
       ),
   };
-  try {
-    const exit = await settleExit(
-      Effect.gen(function* () {
-        const door = yield* ReadDoor;
-        return yield* door.value({
-          read: "host.resource",
-          args: { kind: "machine" },
-        });
-      }).pipe(
-        Effect.provideService(RequestIdentity, {
-          requestId: "req-p038b",
-          caller: { kind: "human", via: "local" },
-          readOnly: true,
+  const exit = await settleExit(
+    Effect.gen(function* () {
+      const door = yield* ReadDoor;
+      return yield* door.value({
+        read: "host.resource",
+        args: { kind: "machine" },
+      });
+    }).pipe(
+      Effect.provideService(RequestIdentity, {
+        requestId: "req-p038b",
+        caller: { kind: "human", via: "local" },
+        readOnly: true,
+      }),
+      Effect.provide(
+        desktopHostLayer(hostOwnership, {
+          readRuntime,
+          ports: {
+            authorityDb: { path: join(isolatedStateDir, "pe.db") },
+            cacheDb: { path: join(isolatedStateDir, "cache.db") },
+            blobs: { rootDir: join(isolatedStateDir, "blobs") },
+          },
         }),
-        Effect.provide(
-          desktopHostLayer(hostOwnership, {
-            readRuntime,
-            ports: {
-              authorityDb: { path: join(isolatedStateDir, "pe.db") },
-              cacheDb: { path: join(isolatedStateDir, "cache.db") },
-              blobs: { rootDir: join(isolatedStateDir, "blobs") },
-            },
-          }),
-        ),
-        Effect.scoped,
       ),
-    );
-    expect(Exit.isFailure(exit)).toBe(true);
-    if (Exit.isFailure(exit)) {
-      const reason = exit.cause.reasons[0];
-      expect(reason?._tag).toBe("Fail");
-      if (reason?._tag === "Fail") {
-        expect(reason.error).toMatchObject({ status: 504, problem: "read.timeout" });
-      }
+      Effect.scoped,
+    ),
+  );
+  expect(Exit.isFailure(exit)).toBe(true);
+  if (Exit.isFailure(exit)) {
+    const reason = exit.cause.reasons[0];
+    expect(reason?._tag).toBe("Fail");
+    if (reason?._tag === "Fail") {
+      expect(reason.error).toMatchObject({ status: 504, problem: "read.timeout" });
     }
-    expect(sourceInterrupted).toBe(true);
-  } finally {
-    rmSync(isolatedStateDir, { recursive: true, force: true });
   }
+  expect(sourceInterrupted).toBe(true);
 });

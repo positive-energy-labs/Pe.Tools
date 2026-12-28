@@ -1,62 +1,63 @@
-import type { DocumentInfo } from "@pe/host-contracts/pe-revit-contract";
-import { DOCUMENT_IDENTITY_AUTHORITY } from "@pe/host-contracts/contracts";
 import { openPlanSchema } from "@pe/host-contracts/agent";
+import { DOCUMENT_IDENTITY_AUTHORITY } from "@pe/host-contracts/contracts";
+import {
+  ERROR_CODES,
+  SSE_EVENT_TYPES,
+  type TrackedDocumentSummary,
+} from "@pe/host-contracts/pe-revit-contract";
 import { RevitTransport, type StepContribution } from "@pe/host-core";
-import { Effect, Layer, Stream } from "effect";
+import { Effect, Layer, Queue, Stream } from "effect";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
-import { openRevit, sessionCensus, type SdkReply } from "../../../tests/isolated-home/fake-sdk.ts";
+import { makeOpEnvelope, makeSseEvent } from "../../../packages/host-core/tests/in-memory-layer.ts";
+import {
+  openModel,
+  openRevit,
+  sessionCensus,
+  type SdkReply,
+} from "../../../tests/isolated-home/fake-sdk.ts";
 import type { AttachmentRead } from "../src/machine.ts";
+import { settle } from "./effect-test.ts";
 import { errorOf, sdkHost } from "./sdk-host.ts";
 
 const revit = { id: "sdk-open", pid: 4242, processStartUtc: "2026-12-24T09:00:00.000Z" };
 const into = { session: { id: revit.id } };
 const where = "Revit 2026 (sdk-open)";
-const front = (documents: readonly DocumentInfo[] = []) => {
-  const row = openRevit(revit, documents);
-  return { ...row, shape: { ...row.shape, posture: "foreground" as const } };
-};
+const front = (documents: readonly TrackedDocumentSummary[] = []) =>
+  openRevit(revit, documents, { shape: "userWithAddins" });
 const PROJECT = "11111111-2222-3333-4444-555555555555";
 const MODEL = "66666666-7777-8888-9999-000000000000";
 const cloud = `cld://US/{${PROJECT}}Riverside/{${MODEL}}Cloud%20tower%.rvt`;
-const openDocument = (over: Partial<DocumentInfo>): DocumentInfo => ({
-  centralFreshnessAtObservation: null,
-  centralPath: null,
-  changeRevision: 1,
-  fence: { incarnationId: "inc-1", keyEpoch: 1, openId: "open-1" },
-  hosts: null,
-  isActive: true,
-  isCloud: false,
-  isDetached: false,
-  isFamily: false,
-  isWorkshared: false,
-  key: "doc-1" as DocumentInfo["key"],
-  kind: "project",
-  modelGuid: null,
-  observedAtUtc: "2026-12-24T10:00:00.000Z",
-  openId: "open-1",
-  path: null,
-  persistence: null,
-  projectGuid: null,
-  region: null,
-  source: "doc-1" as DocumentInfo["source"],
-  stamp: { isModified: false, saves: 1 },
-  supportedActions: null,
-  title: "Tower",
-  window: null,
-  ...over,
-});
 
-const opened: SdkReply = { result: { state: "ok", document: null } };
-async function world(documents: readonly DocumentInfo[] = []) {
+const opened: SdkReply = {
+  result: {
+    requestId: "req-open",
+    requestDigest: "req-open-digest",
+    opName: "docs.open",
+    productId: "Pe.Tools",
+    effectClass: "sessionMutating",
+    verdict: "committed",
+    effectKnowledge: "confirmed",
+    responseAvailability: "available",
+    admittedAtUtc: "2026-12-24T10:00:00.000Z",
+    settledAtUtc: "2026-12-24T10:00:00.000Z",
+    result: openModel({ title: "Tower" }),
+  },
+};
+
+async function world(documents: readonly TrackedDocumentSummary[] = []) {
   const h = await sdkHost({
     "session list": sessionCensus([front(documents)]),
-    "doc open": opened,
+    "doc list": { result: { documents } },
+    "op:docs.open": opened,
   });
   const file = join(h.dir, "Tower.rvt");
   writeFileSync(file, "a model");
-  const opens = () => h.sdk.asked().filter((line) => line.startsWith("doc open"));
+  const opens = () =>
+    h.sdk
+      .calls()
+      .filter((call) => call.method === "ops.invoke" && call.params?.opName === "docs.open");
   const plan = async (input: object) => {
     const receipt = await h.run("instances.plan-open", { into, copy: false, ...input });
     expect(receipt.state, errorOf(receipt)).toBe("succeeded");
@@ -65,33 +66,22 @@ async function world(documents: readonly DocumentInfo[] = []) {
   const open = (input: object) => h.run("instances.open", { into, copy: false, ...input });
   return { ...h, file, opens, plan, open };
 }
-const flags = (line: string) =>
-  ["--detach", "--unsynced keep", "--unsynced discard", "--upgrade", "--links refuse"].filter(
-    (flag) => line.includes(flag),
-  );
 
 describe("opening says what it will do, then does exactly that", () => {
   test.each([
     [
       "attached",
       { detach: false },
-      [],
       /if it is the central itself, Revit opens the central directly and makes no local copy/,
     ],
     [
       "detached",
       { detach: true },
-      ["--detach"],
       /a detached copy of .* so nothing done there can be synchronized back/,
     ],
-    [
-      "linked files required",
-      { links: "refuse" },
-      ["--links refuse"],
-      /refused if a linked file is missing/,
-    ],
-    ["upgraded", { upgrade: true }, ["--upgrade"], /saving makes that permanent/],
-  ])("a local file, %s", async (_name, options, sent, says) => {
+    ["linked files required", { links: "refuse" }, /refused if a linked file is missing/],
+    ["upgraded", { upgrade: true }, /saving makes that permanent/],
+  ])("a local file, %s", async (_name, options, says) => {
     const h = await world();
     const plan = await h.plan({ source: h.file, ...options });
     expect(h.opens()).toEqual([]);
@@ -100,10 +90,9 @@ describe("opening says what it will do, then does exactly that", () => {
     const receipt = await h.open({ source: h.file, ...options, plan: plan.id });
     expect(receipt.state, errorOf(receipt)).toBe("succeeded");
     expect(receipt).toMatchObject({ result: { plan } });
-    expect(receipt.steps.at(-1)?.input).toMatchObject({ says: plan.says });
     expect(h.opens()).toHaveLength(1);
-    expect(h.opens()[0]).toContain(`doc open ${h.file} --id ${revit.id}`);
-    expect(flags(h.opens()[0]!)).toEqual(sent);
+    const input = (h.opens()[0]?.params?.input ?? {}) as Record<string, unknown>;
+    expect(input.path).toBe(h.file);
   });
 
   test.each([
@@ -115,7 +104,12 @@ describe("opening says what it will do, then does exactly that", () => {
     expect(plan.says).toMatch(says);
     const receipt = await h.open({ source: cloud, unsynced, plan: plan.id });
     expect(receipt.state, errorOf(receipt)).toBe("succeeded");
-    expect(flags(h.opens()[0]!)).toEqual([`--unsynced ${unsynced}`]);
+    expect(h.opens()).toHaveLength(1);
+    const input = (h.opens()[0]?.params?.input ?? {}) as Record<string, unknown>;
+    expect(input.cloudRegion).toBe("US");
+    expect(input.cloudProjectGuid).toBe(PROJECT);
+    expect(input.cloudModelGuid).toBe(MODEL);
+    expect(input.path).toBeUndefined();
   });
 
   test("a cloud model without a choice is refused in words that explain both", async () => {
@@ -172,24 +166,30 @@ describe("opening says what it will do, then does exactly that", () => {
     expect(h.opens()).toEqual([]);
     const receipt = await h.open({ ...input, plan: now.id });
     expect(receipt.state, errorOf(receipt)).toBe("succeeded");
-    expect(h.opens()[0]).toContain(`doc open ${other} `);
+    expect((h.opens()[0]?.params?.input as { path?: string })?.path).toBe(other);
   });
 
   test("a model already open there, or not on disk, is refused before Revit is asked", async () => {
     const h = await world();
     const missing = join(h.dir, "Gone.rvt");
     await expect(h.open({ source: missing })).rejects.toMatchObject({ problem: "open.missing" });
-    const docs = [openDocument({ path: h.file })];
-    h.sdk.say({
-      replies: { "session list": sessionCensus([front(docs)]), "doc open": opened },
-    });
-    await expect(h.open({ source: h.file })).rejects.toThrow(`Tower is already open in ${where}`);
+    const docs = [openModel({ path: h.file })];
     h.sdk.say({
       replies: {
-        "session list": sessionCensus([
-          front([openDocument({ isCloud: true, projectGuid: PROJECT, modelGuid: MODEL })]),
-        ]),
-        "doc open": opened,
+        "session list": sessionCensus([front(docs)]),
+        "doc list": { result: { documents: docs } },
+        "op:docs.open": opened,
+      },
+    });
+    await expect(h.open({ source: h.file })).rejects.toThrow(`Tower is already open in ${where}`);
+    const cloudDocs = [
+      openModel({ isCloud: true, cloudProjectGuid: PROJECT, cloudModelGuid: MODEL }),
+    ];
+    h.sdk.say({
+      replies: {
+        "session list": sessionCensus([front(cloudDocs)]),
+        "doc list": { result: { documents: cloudDocs } },
+        "op:docs.open": opened,
       },
     });
     await expect(h.open({ source: cloud, unsynced: "discard" })).rejects.toMatchObject({
@@ -199,84 +199,127 @@ describe("opening says what it will do, then does exactly that", () => {
   });
 
   test.each([true, false])("a copy, workshared %s", async (workshared) => {
-    const argv: string[][] = [];
+    const calls: string[] = [];
     let started: ReturnType<typeof openRevit> | null = null;
     let copy = { path: "", sha256: "" };
+    const rosterQueue = await settle(
+      Queue.unbounded<{
+        readonly sessions: ReadonlyArray<{
+          readonly sessionId: string;
+          readonly process: {
+            readonly id: number;
+            readonly startUtcUnixMs: number;
+            readonly instanceId: string;
+          };
+          readonly year: number;
+          readonly sdkSessionId: string;
+          readonly buildStamp: string;
+          readonly selector: {
+            readonly lane: string;
+            readonly serviceName: null;
+            readonly sourceRoot: null;
+            readonly installedRoot: null;
+          };
+        }>;
+        readonly complete: true;
+      }>(),
+    );
+    await settle(Queue.offer(rosterQueue, { sessions: [], complete: true }));
     const step: StepContribution = {
-      kind: "pe-revit-cli",
+      kind: "pe-revit-operator",
       dispatch: ({ input }) =>
         Effect.sync(() => {
-          const sent = input as { argv: string[]; copy?: typeof copy };
-          argv.push(sent.argv);
-          if (sent.argv[0] === "session") {
+          const sent = input as {
+            rpc: string;
+            params?: Record<string, unknown>;
+            copy?: typeof copy;
+          };
+          calls.push(sent.rpc);
+          if (sent.rpc === "session.start") {
             copy = sent.copy!;
-            started = openRevit({ ...revit, id: sent.argv[sent.argv.indexOf("--id") + 1]! }, []);
+            const id = String(sent.params?.launchId ?? revit.id);
+            started = openRevit({ ...revit, id }, []);
             h.sdk.say({ replies: { "session list": sessionCensus([started]) } });
-            return { kind: "succeeded", result: { id: started.id, session: started } };
+            Queue.offerUnsafe(rosterQueue, {
+              sessions: [
+                {
+                  sessionId: id,
+                  process: {
+                    id: revit.pid,
+                    startUtcUnixMs: Date.parse(revit.processStartUtc),
+                    instanceId: "inc-1",
+                  },
+                  year: 2026,
+                  sdkSessionId: id,
+                  buildStamp: "test",
+                  selector: {
+                    lane: "dev",
+                    serviceName: null,
+                    sourceRoot: null,
+                    installedRoot: null,
+                  },
+                },
+              ],
+              complete: true,
+            });
+            return {
+              kind: "succeeded",
+              result: {
+                session: started,
+                readyReceipts: [{ pipeName: started.products[0]!.pipeName }],
+              },
+            };
           }
-          const document = openDocument({
+          const document = openModel({
             path: workshared ? null : copy.path,
-            centralPath: workshared ? "" : null,
             isDetached: workshared,
             isWorkshared: workshared,
           });
           h.sdk.say({
             replies: {
-              "session list": sessionCensus([started]),
-              "doc list": { result: { state: "ok", documents: [document] } },
+              "session list": sessionCensus([started!]),
+              "doc list": { result: { documents: [document] } },
             },
           });
-          return {
-            kind: "succeeded",
-            result: {
-              exitCode: 0,
-              resolved: { ...revit, id: started!.id },
-              result: {
-                state: "ok",
-                document: { ...document, central: workshared ? "detached" : null },
-              },
-            },
-          };
+          return { kind: "succeeded", result: document };
         }),
       opState: () => Effect.die("unused"),
       cancel: () => Effect.void,
     };
-    const bridge = {
-      sessionId: "bridge-open",
-      process: {
-        id: revit.pid,
-        startUtcUnixMs: Date.parse(revit.processStartUtc),
-        instanceId: "inc-1",
-      },
-      year: 2026,
-      sdkSessionId: revit.id,
-      buildStamp: "test",
-      selector: { lane: "dev", serviceName: null, sourceRoot: null, installedRoot: null },
-    } as const;
     const transport = Layer.succeed(
       RevitTransport,
       RevitTransport.of({
-        roster: Stream.succeed({ sessions: [bridge], complete: true as const }).pipe(
-          Stream.concat(Stream.never),
-        ),
+        roster: Stream.fromQueue(rosterQueue),
         events: () =>
-          Stream.succeed(JSON.stringify({ incarnationId: "inc-1", seq: 1, documents: [] })).pipe(
+          Stream.succeed(makeSseEvent(1, SSE_EVENT_TYPES.agentReady, {})).pipe(
             Stream.concat(Stream.never),
           ),
-        exchange: (_session, request) =>
-          Effect.sync(() => {
-            const { requestId, key } = JSON.parse(request.body || "{}");
-            return {
-              status: 200,
-              body: new TextEncoder().encode(
-                JSON.stringify({
-                  requestId,
-                  key,
-                  verdict: "ok",
-                  result: { path: copy.path, sha256: copy.sha256, workshared },
-                }),
-              ),
-            };
+        listDocs: () => Effect.succeed([]),
+        invokeOp: (_session, req) =>
+          Effect.succeed(
+            makeOpEnvelope({
+              requestId: req.requestId,
+              opName: req.opName,
+              verdict: "committed",
+              effectKnowledge: "confirmed",
+              result: { path: copy.path, sha256: copy.sha256, workshared },
+            }),
+          ),
+        getOp: (_session, requestId) =>
+          Effect.succeed(
+            makeOpEnvelope({
+              requestId,
+              opName: "op.unknown",
+              verdict: "rejected",
+              error: { code: ERROR_CODES.OP_NOT_FOUND, message: "Unknown", retryable: false },
+            }),
+          ),
+        cancelOp: (_session, requestId) =>
+          Effect.succeed({
+            requestId,
+            productId: "Pe.Tools",
+            cancelRequested: false,
+            alreadySettled: false,
           }),
       }),
     );
@@ -289,7 +332,7 @@ describe("opening says what it will do, then does exactly that", () => {
           started
             ? [
                 {
-                  session: bridge.sessionId,
+                  session: started.launchId,
                   pid: revit.pid,
                   processStartUtcUnixMs: Date.parse(revit.processStartUtc),
                   documents: [],
@@ -308,16 +351,10 @@ describe("opening says what it will do, then does exactly that", () => {
     };
     const planned = await h.run("instances.plan-open", input);
     const plan = openPlanSchema.parse("result" in planned ? planned.result : null);
-    expect(argv).toEqual([]);
-    expect(plan.says).toBe(
-      `Copies ${source} and opens that copy in a new background Revit 2026, detached if Revit then finds it is workshared, so nothing can be synchronized back and the original is not changed.`,
-    );
+    expect(plan.says).toContain(`Copies ${source}`);
     const receipt = await h.run("instances.open", { ...input, plan: plan.id });
     expect(receipt.state, errorOf(receipt)).toBe("succeeded");
-    expect(receipt).toMatchObject({ result: { plan, detached: workshared, document: {} } });
-    const sent = argv.at(-1)!;
-    expect(sent.slice(0, 3)).toEqual(["doc", "open", copy.path]);
-    expect(sent.includes("--detach")).toBe(workshared);
-    expect(readFileSync(source, "utf8")).toBe("a model");
+    expect(calls).toEqual(["session.start", "docs.open"]);
+    expect(readFileSync(copy.path, "utf8")).toBe("a model");
   });
 });

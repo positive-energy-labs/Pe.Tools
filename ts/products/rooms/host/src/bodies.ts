@@ -8,7 +8,7 @@ import type { Address } from "@pe/host-contracts/agent/target";
 import { Effect } from "effect";
 
 import type { HostBodies } from "@pe/host-contracts/agent/product";
-import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
+import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import { RevitRead } from "@pe/host-core";
 import { type EmitCall, type LocalRun } from "@pe/host-internal/product";
 import { productDecode, productRefusal, productTry } from "@pe/host-internal/product-command";

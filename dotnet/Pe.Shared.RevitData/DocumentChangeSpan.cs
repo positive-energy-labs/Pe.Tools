@@ -1,10 +1,96 @@
 using System.ComponentModel;
 namespace Pe.Shared.RevitData;
 
+public sealed record DocumentLinkedSourceRef(
+    long LinkTypeId,
+    string LinkName,
+    string? TargetPath = null,
+    string? CentralModelPath = null,
+    string? Status = null,
+    bool IsLoaded = false,
+    bool VersionKnown = false,
+    string? DocumentVersionGuid = null,
+    int? NumberOfSaves = null,
+    IReadOnlyList<double>? Transform = null
+) {
+    public bool Equals(DocumentLinkedSourceRef? other) {
+        if (ReferenceEquals(this, other)) return true;
+        if (other is null) return false;
+        return this.LinkTypeId == other.LinkTypeId
+            && string.Equals(this.LinkName, other.LinkName, StringComparison.Ordinal)
+            && string.Equals(this.TargetPath, other.TargetPath, StringComparison.Ordinal)
+            && string.Equals(this.CentralModelPath, other.CentralModelPath, StringComparison.Ordinal)
+            && string.Equals(this.Status, other.Status, StringComparison.Ordinal)
+            && this.IsLoaded == other.IsLoaded
+            && this.VersionKnown == other.VersionKnown
+            && string.Equals(this.DocumentVersionGuid, other.DocumentVersionGuid, StringComparison.Ordinal)
+            && this.NumberOfSaves == other.NumberOfSaves
+            && (this.Transform is null ? other.Transform is null : other.Transform is not null && this.Transform.SequenceEqual(other.Transform));
+    }
+
+    public override int GetHashCode() {
+        unchecked {
+            var hash = 17;
+            hash = hash * 31 + this.LinkTypeId.GetHashCode();
+            hash = hash * 31 + (this.LinkName is null ? 0 : StringComparer.Ordinal.GetHashCode(this.LinkName));
+            hash = hash * 31 + (this.TargetPath is null ? 0 : StringComparer.Ordinal.GetHashCode(this.TargetPath));
+            hash = hash * 31 + (this.CentralModelPath is null ? 0 : StringComparer.Ordinal.GetHashCode(this.CentralModelPath));
+            hash = hash * 31 + (this.Status is null ? 0 : StringComparer.Ordinal.GetHashCode(this.Status));
+            hash = hash * 31 + this.IsLoaded.GetHashCode();
+            hash = hash * 31 + this.VersionKnown.GetHashCode();
+            hash = hash * 31 + (this.DocumentVersionGuid is null ? 0 : StringComparer.Ordinal.GetHashCode(this.DocumentVersionGuid));
+            hash = hash * 31 + (this.NumberOfSaves?.GetHashCode() ?? 0);
+            if (this.Transform is not null) {
+                foreach (var v in this.Transform) hash = hash * 31 + v.GetHashCode();
+            }
+            return hash;
+        }
+    }
+}
+
 [Description(
-    "Wire copy of the SDK DocumentBasis(Key, Source, Fence, Revision). All four fields together are the\n" +
-    "            reuse key: SDK PeDocumentIdentity.ChangesSince matches the whole record.")]
-public sealed record DocumentBasisRef(string Key, string Source, DocumentOpenFence Fence, long Revision);
+    "Wire copy of the SDK DocumentBasis(Key, Source, Fence, Revision) plus lossless saved-version and linked-source observations.")]
+public sealed record DocumentBasisRef(string Key, string Source, DocumentOpenFence Fence, long Revision) {
+    public long? SavedRevision { get; init; }
+    public string? DocumentVersionGuid { get; init; }
+    public int? NumberOfSaves { get; init; }
+    public string? Fingerprint { get; init; }
+    public IReadOnlyList<DocumentLinkedSourceRef>? LinkedSources { get; init; }
+
+    public bool Equals(DocumentBasisRef? other) {
+        if (ReferenceEquals(this, other)) return true;
+        if (other is null) return false;
+        return string.Equals(this.Key, other.Key, StringComparison.Ordinal)
+            && string.Equals(this.Source, other.Source, StringComparison.Ordinal)
+            && Equals(this.Fence, other.Fence)
+            && this.Revision == other.Revision
+            && this.SavedRevision == other.SavedRevision
+            && string.Equals(this.DocumentVersionGuid, other.DocumentVersionGuid, StringComparison.Ordinal)
+            && this.NumberOfSaves == other.NumberOfSaves
+            && string.Equals(this.Fingerprint, other.Fingerprint, StringComparison.Ordinal)
+            && (this.LinkedSources is null
+                ? other.LinkedSources is null
+                : other.LinkedSources is not null && this.LinkedSources.SequenceEqual(other.LinkedSources));
+    }
+
+    public override int GetHashCode() {
+        unchecked {
+            var hash = 17;
+            hash = hash * 31 + (this.Key is null ? 0 : StringComparer.Ordinal.GetHashCode(this.Key));
+            hash = hash * 31 + (this.Source is null ? 0 : StringComparer.Ordinal.GetHashCode(this.Source));
+            hash = hash * 31 + (this.Fence?.GetHashCode() ?? 0);
+            hash = hash * 31 + this.Revision.GetHashCode();
+            hash = hash * 31 + (this.SavedRevision?.GetHashCode() ?? 0);
+            hash = hash * 31 + (this.DocumentVersionGuid is null ? 0 : StringComparer.Ordinal.GetHashCode(this.DocumentVersionGuid));
+            hash = hash * 31 + (this.NumberOfSaves?.GetHashCode() ?? 0);
+            hash = hash * 31 + (this.Fingerprint is null ? 0 : StringComparer.Ordinal.GetHashCode(this.Fingerprint));
+            if (this.LinkedSources is not null) {
+                foreach (var item in this.LinkedSources) hash = hash * 31 + (item?.GetHashCode() ?? 0);
+            }
+            return hash;
+        }
+    }
+}
 
 [Description(
     "The SDK edit interval one relevance answer covers: every change from Before through\n" +

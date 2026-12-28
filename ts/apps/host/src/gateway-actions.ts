@@ -331,6 +331,22 @@ export function gatewayExecutor(
                   : { kind: "session", session: session.sessionId },
               );
             }
+            const releaseFenceTarget: DocumentActTarget | null =
+              key === "document.temporary.release"
+                ? (() => {
+                    const parsed = z
+                      .object({
+                        key: z.string().min(1),
+                        fence: z.object({
+                          incarnationId: z.string().min(1),
+                          openId: z.string().min(1),
+                          keyEpoch: z.number().int().nonnegative(),
+                        }),
+                      })
+                      .safeParse(input.expectedFence);
+                    return parsed.success ? (parsed.data as DocumentActTarget) : null;
+                  })()
+                : null;
             return {
               prepared: {
                 kind: "native-leaf",
@@ -339,7 +355,7 @@ export function gatewayExecutor(
                 by: ctx.by,
                 admissionId: ctx.admissionId,
                 sessionId: session.sessionId,
-                act: session.document ?? null,
+                act: session.document ?? releaseFenceTarget,
                 stepId: randomUUID(),
                 ...(key === "scripting.execute" ? { probeStepId: randomUUID() } : {}),
                 process,
@@ -560,7 +576,7 @@ export function gatewayExecutor(
               .native({
                 key,
                 sessionId: prepared.sessionId,
-                target: null,
+                target: prepared.act,
                 body,
                 requestId: prepared.stepId,
               })

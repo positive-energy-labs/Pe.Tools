@@ -20,10 +20,19 @@ function fakeMachine(options?: {
       sessions: [
         {
           row: {
-            case: "controlled-active",
-            id: "revit-26",
-            year: 2026,
-            process: { pid: 4242, processStartUtc: "2026-12-27T00:00:00Z" },
+            launchId: "revit-26",
+            revitMajorYear: 2026,
+            revitProductVersion: "2026.0",
+            runtimeTfm: "net8.0-windows",
+            shape: "isolated",
+            custody: "controlled",
+            state: "ready",
+            process: {
+              pid: 4242,
+              startTimeUtcTicks: "639342048000000000",
+              executablePath: "Revit.exe",
+            },
+            products: [],
           },
           attachment: {
             session: "bridge-1",
@@ -41,14 +50,32 @@ function fakeMachine(options?: {
           },
           documents: [
             {
-              title: "Clinic_MEP_R26",
-              path: options?.openCloud
-                ? "cld://US/{11111111-1111-1111-1111-111111111111}p/{22222222-2222-2222-2222-222222222222}Clinic.rvt"
-                : "C:\\Models\\Clinic_MEP_R26.rvt",
-              persistence: options?.openCloud ? "cloud" : "local",
-              region: options?.openCloud ? "US" : null,
-              projectGuid: options?.openCloud ? "11111111-1111-1111-1111-111111111111" : null,
-              modelGuid: options?.openCloud ? "22222222-2222-2222-2222-222222222222" : null,
+              key: {
+                id: "doc-open-1",
+                kind: "project",
+                title: "Clinic_MEP_R26",
+                modelPath: options?.openCloud
+                  ? "cld://US/{11111111-1111-1111-1111-111111111111}p/{22222222-2222-2222-2222-222222222222}Clinic.rvt"
+                  : "C:\\Models\\Clinic_MEP_R26.rvt",
+                centralPath: null,
+                cloudRegion: options?.openCloud ? "US" : null,
+                cloudProjectGuid: options?.openCloud
+                  ? "11111111-1111-1111-1111-111111111111"
+                  : null,
+                cloudModelGuid: options?.openCloud ? "22222222-2222-2222-2222-222222222222" : null,
+                isDetached: false,
+                isWorkshared: false,
+                isCentral: false,
+              },
+              fence: {
+                documentKeyId: "doc-open-1",
+                openIncarnationId: "inc-1",
+                openSequence: 1,
+                revisionSequence: 1,
+              },
+              isActive: true,
+              openedAtUtc: "2026-12-27T00:00:00Z",
+              basis: null,
             },
           ],
           documentsLeg: {},

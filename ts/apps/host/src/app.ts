@@ -13,7 +13,6 @@ import {
   PE_SIGN_IN_PATH,
 } from "@pe/host-contracts/contracts";
 import { LastPerson, pageKeyOf, pageSlugOf } from "@pe/host-contracts/agent";
-import { parsePeRevitEnvelope } from "@pe/host-contracts/node/pe-revit-cli";
 import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 
 import {
@@ -79,7 +78,9 @@ import {
 } from "./host-lifecycle.ts";
 import { identityRefusal, refusalJson } from "./http-problems.ts";
 import { getHostStatus } from "./local-ops.ts";
-import { peRevitLaunchForConfig, runPeRevitCliWithConfig } from "./local/index.ts";
+import { resolveSessionLaunchSpec } from "./local/installed-app.ts";
+import { findPeProduct, RevitOperatorClient } from "./local/index.ts";
+import { PE_TOOLS_PRODUCT_ID } from "./local/revit-transport.ts";
 import { isDirectLoopback } from "./local/plugin-types.ts";
 import { MachineOwner } from "./machine.ts";
 import { mcpRoute, PE_MCP_PROTECTED_RESOURCE_PATH, requestPublicOrigin } from "./mcp-route.ts";
@@ -100,13 +101,17 @@ import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { historyRoutes } from "./reads/history-routes.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
 import { revitWindowCaptureRoute } from "./revit-window-capture.ts";
-import { instancesReadingsRoute, makeSdkReadings, resolveStartProject } from "./session-route.ts";
+import { instancesReadingsRoute, makeSdkReadings } from "./session-route.ts";
 import { settingsSchemaPath } from "./settings-schema.ts";
 import { staticSpaLayer } from "./static-spa.ts";
 import { servedWebStamp } from "./build-stamp.ts";
 import { threadPointerPort } from "./thread-pointers.ts";
-import { UpdateReader, type UpdateFact } from "./update-reader.ts";
-import { makeInstalledUpdateReader, updateRoutes } from "./update-route.ts";
+import {
+  makeInstalledUpdateReader,
+  UpdateReader,
+  updateRoutes,
+  type UpdateFact,
+} from "./update-route.ts";
 
 export { resolveWebRoot } from "./static-spa.ts";
 
@@ -744,10 +749,14 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
   const ReceiptsLive = options.receipts
     ? Layer.succeed(ReceiptExport, options.receipts)
     : ReceiptExport.layer({ host: null, web: null });
-  const UpdateLive = Layer.succeed(
-    UpdateReader,
-    options.updateReader ?? makeInstalledUpdateReader(options.updateFact),
-  );
+  const UpdateLive = options.updateReader
+    ? Layer.succeed(UpdateReader, options.updateReader)
+    : Layer.effect(
+        UpdateReader,
+        Effect.map(RevitOperatorClient, (operator) =>
+          makeInstalledUpdateReader(options.updateFact, undefined, operator, options.config),
+        ),
+      );
   const webUrl = options.webUrl;
   const frontendOrigin = webUrl
     ? Deferred.poll(webUrl).pipe(
@@ -932,7 +941,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
     core,
     NodeHttpClient.layerUndici,
     Layer.succeed(HostLifecycle, options.lifecycle),
-    UpdateLive,
+    UpdateLive.pipe(Layer.provide(core)),
     ReceiptsLive.pipe(Layer.provide(core)),
     NodeServices.layer,
   );
@@ -948,7 +957,7 @@ const familiesReaderLayer = FamiliesReader.layer(
   Effect.gen(function* () {
     const config = yield* DesktopHostConfig;
     const cacheDb = yield* CacheDb;
-    const launch = peRevitLaunchForConfig(config);
+    const operator = yield* RevitOperatorClient;
     const scratch = productScratchPath(config.rootPath);
     const timingKey = { ns: "families", key: "read-costs" };
     const readCosts = (db: CoreDb) =>
@@ -957,6 +966,15 @@ const familiesReaderLayer = FamiliesReader.layer(
         .from(cacheKv)
         .where(and(eq(cacheKv.ns, timingKey.ns), eq(cacheKv.key, timingKey.key)))
         .get()?.value;
+    const workerPipes = new Map<string, string>();
+    const workerProcesses = new Map<
+      string,
+      {
+        readonly pid: number;
+        readonly startTimeUtcTicks: string;
+        readonly executablePath?: string | null;
+      }
+    >();
 
     return {
       store: makeFamiliesHeavyStore,
@@ -973,23 +991,110 @@ const familiesReaderLayer = FamiliesReader.layer(
           }),
           Effect.orElseSucceed(() => undefined),
         ),
-      sdk: <T>(args: string[]) =>
-        runPeRevitCliWithConfig(config, args).pipe(
-          Effect.flatMap((raw) =>
-            Effect.try({
-              try: () => {
-                const envelope = parsePeRevitEnvelope<T>(raw, args, launch);
-                if (envelope.exitCode !== 0)
-                  throw Error(envelope.diagnostics.map((d) => `${d.code}: ${d.detail}`).join("; "));
-                return envelope.result!;
-              },
-              catch: (error) => (error instanceof Error ? error : Error(String(error))),
-            }),
-          ),
-        ),
-      workerLaunch: {
-        snapshot: config.lane === "dev",
-        project: resolveStartProject(config.lane, config.sourceRoot),
+      worker: {
+        start: ({ id, year }) =>
+          Effect.tryPromise({
+            try: async (signal) => {
+              const launchSpec = resolveSessionLaunchSpec(config, year);
+              const startReq = {
+                revitMajorYear: year,
+                launchId: id,
+                background: true,
+                snapshot: config.lane === "dev",
+                ...(launchSpec.projectPaths?.length
+                  ? { projectPaths: [...launchSpec.projectPaths] }
+                  : {}),
+                ...(launchSpec.products?.length ? { products: [...launchSpec.products] } : {}),
+              };
+              await operator.planSession(startReq, signal);
+              const started = await operator.startSession(startReq, signal);
+              const pipeName =
+                findPeProduct(started.session)?.pipeName ??
+                started.readyReceipts[0]?.pipeName ??
+                started.session.products[0]?.pipeName ??
+                null;
+              if (pipeName) workerPipes.set(id, pipeName);
+              if (started.session.process) {
+                workerProcesses.set(id, {
+                  pid: started.session.process.pid,
+                  startTimeUtcTicks: started.session.process.startTimeUtcTicks,
+                  executablePath: started.session.process.executablePath,
+                });
+              }
+              return { ready: Boolean(pipeName) };
+            },
+            catch: (error) => (error instanceof Error ? error : Error(String(error))),
+          }),
+        open: ({ id, path }) =>
+          Effect.tryPromise({
+            try: async (signal) => {
+              let pipeName = workerPipes.get(id) ?? null;
+              if (!pipeName) {
+                const status = await operator.getSessionStatus(id, undefined, signal);
+                pipeName = findPeProduct(status)?.pipeName ?? null;
+              }
+              if (!pipeName) throw new Error(`Worker '${id}' has no ready pipe.`);
+              const opened = await operator.forPipe(pipeName, PE_TOOLS_PRODUCT_ID).openDocument(
+                {
+                  path,
+                  detachFromCentral: true,
+                  windowMode: "headless",
+                  linksPolicy: "allow",
+                },
+                { requestId: crypto.randomUUID(), signal },
+              );
+              return { openId: String(opened.fence.openSequence) };
+            },
+            catch: (error) => (error instanceof Error ? error : Error(String(error))),
+          }),
+        stop: ({ id }) =>
+          Effect.tryPromise({
+            try: async (signal) => {
+              let result;
+              try {
+                result = await operator.stopSession(
+                  { launchId: id, unsavedPolicy: "discard", force: true },
+                  signal,
+                );
+              } catch (stopError) {
+                let proc = workerProcesses.get(id);
+                if (!proc) {
+                  const status = await operator
+                    .getSessionStatus(id, undefined, signal)
+                    .catch(() => null);
+                  if (status?.process) {
+                    proc = {
+                      pid: status.process.pid,
+                      startTimeUtcTicks: status.process.startTimeUtcTicks,
+                      executablePath: status.process.executablePath,
+                    };
+                  }
+                }
+                if (proc) {
+                  const verified = await operator.verifyProcess(
+                    {
+                      pid: proc.pid,
+                      expectedStartTimeUtcTicks: proc.startTimeUtcTicks,
+                      expectedExecutablePath: proc.executablePath ?? null,
+                    },
+                    signal,
+                  );
+                  if (!verified.alive || !verified.matched) {
+                    workerPipes.delete(id);
+                    workerProcesses.delete(id);
+                    return;
+                  }
+                }
+                throw stopError;
+              }
+              if (result.processStop.confirmedDead !== true) {
+                throw new Error(`Worker '${id}' teardown did not confirm process exit.`);
+              }
+              workerPipes.delete(id);
+              workerProcesses.delete(id);
+            },
+            catch: (error) => (error instanceof Error ? error : Error(String(error))),
+          }),
       },
       scratch: async () => {
         await mkdir(scratch, { recursive: true });

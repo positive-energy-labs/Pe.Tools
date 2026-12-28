@@ -1,8 +1,11 @@
 import { PE_MCP_PATH, hostProcessIdentity } from "@pe/host-contracts/contracts";
+import { productRoot, stateTree } from "@pe/host-contracts/node/service-identity";
+import { claimServiceHost, type ServiceHostHandle } from "@pe/revit-client/pe-service-host";
 import {
-  type ServiceHostHandle,
-  serviceCredentials,
-} from "@pe/host-contracts/node/service-credentials";
+  SSE_EVENT_TYPES,
+  type SseEventEnvelope,
+  type TrackedDocumentSummary,
+} from "@pe/host-contracts/pe-revit-contract";
 import { NodeHttpServer } from "@effect/platform-node";
 import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import { once } from "node:events";
@@ -15,7 +18,6 @@ import {
 } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { productRoot, stateTree } from "@pe/host-contracts/node/service-identity";
 import {
   ActionJournal,
   CheckpointHistory,
@@ -28,7 +30,6 @@ import {
   RunRegistry,
   type RhvacRunner,
   type RevitSessionRef,
-  type WireRequest,
 } from "@pe/host-core";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { Context, Deferred, Effect, Exit, Layer, Queue, Scope, Stream } from "effect";
@@ -45,19 +46,245 @@ import {
 import type { T3McpSession, T3PluginAuthResult } from "../src/local/plugin-types.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { expect } from "vite-plus/test";
+import {
+  ERROR_CODES,
+  type JsonValue,
+  type OpEnvelope,
+  type OpRequestEnvelope,
+  type PeErrorCode,
+} from "@pe/host-contracts/pe-revit-contract";
+import {
+  makeOpEnvelope,
+  makeSseEvent,
+  makeTrackedDoc,
+} from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { settle } from "./effect-test.ts";
 
+export interface TestWireRequest {
+  readonly method: "GET" | "POST";
+  readonly path: string;
+  readonly body?: string;
+}
+
+export interface TestWireReply {
+  readonly status: number;
+  readonly body: Uint8Array;
+}
+
+export type ExchangeFn = (
+  sessionId: string,
+  request: TestWireRequest,
+) => Effect.Effect<TestWireReply> | TestWireReply;
+
+const decoder = new TextDecoder();
+
+function toOpEnvelope(reply: TestWireReply, requestId: string, opName: string): OpEnvelope {
+  let obj: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(decoder.decode(reply.body));
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw Error();
+    obj = parsed as Record<string, unknown>;
+  } catch {
+    return makeOpEnvelope({
+      requestId,
+      opName,
+      verdict: "abandoned",
+      effectKnowledge: "unknown",
+      error: {
+        code: ERROR_CODES.CORRUPT_CLAIM,
+        message: `Malformed reply (${reply.status})`,
+        retryable: false,
+      },
+    });
+  }
+  if (typeof obj.productId === "string" && typeof obj.effectKnowledge === "string") {
+    return obj as unknown as OpEnvelope;
+  }
+  const rid = typeof obj.requestId === "string" ? obj.requestId : requestId;
+  const key = typeof obj.key === "string" ? obj.key : opName;
+  const rawCode =
+    obj.code ??
+    (typeof obj.error === "object" && obj.error !== null
+      ? (obj.error as Record<string, unknown>).code
+      : undefined);
+  const code: PeErrorCode =
+    typeof rawCode === "string" && rawCode in ERROR_CODES
+      ? (rawCode as PeErrorCode)
+      : rawCode === "stale-fence" || rawCode === "document.stale"
+        ? ERROR_CODES.DOC_FENCE_MISMATCH
+        : rawCode === "op.unknown"
+          ? ERROR_CODES.OP_NOT_FOUND
+          : rawCode === "cancelled"
+            ? ERROR_CODES.CANCELLED
+            : ERROR_CODES.INVALID_REQUEST;
+  const detail =
+    typeof obj.detail === "string"
+      ? obj.detail
+      : typeof obj.error === "object" &&
+          obj.error !== null &&
+          typeof (obj.error as Record<string, unknown>).message === "string"
+        ? ((obj.error as Record<string, unknown>).message as string)
+        : undefined;
+  const metadata: Record<string, JsonValue> = {};
+  for (const field of [
+    "touched",
+    "evidence",
+    "nativeEvidence",
+    "opReceipt",
+    "ranOn",
+    "transport",
+  ] as const) {
+    if (obj[field] !== undefined) metadata[field] = obj[field] as JsonValue;
+  }
+  const metaOpt = Object.keys(metadata).length ? { metadata } : {};
+  const v = reply.status === 404 || code === ERROR_CODES.OP_NOT_FOUND ? "not_found" : obj.verdict;
+  if (v === "not_found")
+    return makeOpEnvelope({
+      requestId: rid,
+      opName: key,
+      verdict: "rejected",
+      effectKnowledge: "unchanged",
+      error: { code: ERROR_CODES.OP_NOT_FOUND, message: detail ?? "Unknown", retryable: false },
+    });
+  if (v === "ok" || v === "committed")
+    return makeOpEnvelope({
+      requestId: rid,
+      opName: key,
+      verdict: "committed",
+      effectKnowledge: "confirmed",
+      ...(obj.result !== undefined ? { result: obj.result as JsonValue } : {}),
+      ...metaOpt,
+    });
+  if (v === "refused" || v === "rejected")
+    return makeOpEnvelope({
+      requestId: rid,
+      opName: key,
+      verdict: "rejected",
+      effectKnowledge: "unchanged",
+      error: { code, message: detail ?? "Refused", retryable: false },
+      ...metaOpt,
+    });
+  if (v === "failed")
+    return makeOpEnvelope({
+      requestId: rid,
+      opName: key,
+      verdict: "failed",
+      effectKnowledge:
+        obj.effectKnowledge === "unknown" || obj.effectKnowledge === "confirmed"
+          ? obj.effectKnowledge
+          : "unchanged",
+      error: { code, message: detail ?? "Failed", retryable: false },
+      ...metaOpt,
+    });
+  if (v === "cancelled")
+    return makeOpEnvelope({
+      requestId: rid,
+      opName: key,
+      verdict: "cancelled",
+      effectKnowledge: "unchanged",
+      ...metaOpt,
+    });
+  if (v === "running" || v === "pending" || v === "started")
+    return makeOpEnvelope({
+      requestId: rid,
+      opName: key,
+      verdict: v === "started" ? "running" : v,
+      effectKnowledge: "none",
+      ...metaOpt,
+    });
+  return makeOpEnvelope({
+    requestId: rid,
+    opName: key,
+    verdict: "abandoned",
+    effectKnowledge: "unknown",
+    error: {
+      code: ERROR_CODES.CORRUPT_CLAIM,
+      message: `Unrecognized verdict (${reply.status})`,
+      retryable: false,
+    },
+  });
+}
+
+export function exchangeRevitTransport(options: {
+  readonly roster: Stream.Stream<import("@pe/host-core").RevitRoster>;
+  readonly events: (
+    sessionId: string,
+    sinceCursor?: number,
+  ) => Stream.Stream<SseEventEnvelope, import("@pe/host-core").TransportLost>;
+  readonly listDocs: (
+    sessionId: string,
+  ) => Effect.Effect<readonly TrackedDocumentSummary[], import("@pe/host-core").TransportLost>;
+  readonly exchange: ExchangeFn;
+}) {
+  const opNames = new Map<string, string>();
+  const run = (sid: string, req: TestWireRequest) => {
+    const out = options.exchange(sid, req);
+    return Effect.isEffect(out) ? out : Effect.succeed(out);
+  };
+  const toReq = (req: OpRequestEnvelope): TestWireRequest => {
+    const meta =
+      req.metadata && typeof req.metadata === "object" && !Array.isArray(req.metadata)
+        ? (req.metadata as Record<string, unknown>)
+        : {};
+    const target = req.expectedFence
+      ? {
+          key: req.expectedFence.documentKeyId,
+          fence: {
+            incarnationId: req.expectedFence.openIncarnationId,
+            openId: String(req.expectedFence.openSequence),
+            keyEpoch: 0,
+          },
+          ...(typeof meta.changeRevision === "number"
+            ? { changeRevision: meta.changeRevision }
+            : {}),
+          ...(typeof meta.source === "string" ? { source: meta.source } : {}),
+        }
+      : undefined;
+    return {
+      method: "POST",
+      path: "/op/run",
+      body: JSON.stringify({
+        requestId: req.requestId,
+        key: req.opName,
+        body: req.input ?? {},
+        ...(typeof meta.via === "string" ? { via: meta.via } : {}),
+        ...(target ? { target } : {}),
+      }),
+    };
+  };
+  return RevitTransport.of({
+    roster: options.roster,
+    events: options.events,
+    listDocs: options.listDocs,
+    invokeOp: (sid, req) => {
+      opNames.set(req.requestId, req.opName);
+      return Effect.map(run(sid, toReq(req)), (r) => toOpEnvelope(r, req.requestId, req.opName));
+    },
+    getOp: (sid, rid) =>
+      Effect.map(run(sid, { method: "GET", path: `/op/${encodeURIComponent(rid)}` }), (r) =>
+        toOpEnvelope(r, rid, opNames.get(rid) ?? "op.unknown"),
+      ),
+    cancelOp: (sid, rid) =>
+      Effect.map(
+        run(sid, {
+          method: "POST",
+          path: `/op/${encodeURIComponent(rid)}/cancel`,
+          body: JSON.stringify({ requestId: rid }),
+        }),
+        (r) => ({
+          requestId: rid,
+          productId: "Pe.Tools",
+          cancelRequested: r.status === 200 || r.status === 202,
+          alreadySettled: r.status === 409,
+        }),
+      ),
+  });
+}
 export const DOC_KEY: DocumentKey = documentKeySchema.parse("doc-b1-caller-ownership");
 export const SESSION_ID = "revit-b1-session";
 export const SDK_SESSION_ID = "sdk-b1-session";
-export const DOC_FENCE = { incarnationId: "inc-b1", openId: "open-b1-1", keyEpoch: 1 };
+export const DOC_FENCE = { incarnationId: "inc-b1", openId: "1", keyEpoch: 0 };
 const encoder = new TextEncoder();
-
-export type TestWireReply = { readonly status: number; readonly body: Uint8Array };
-export type ExchangeFn = (
-  sessionId: string,
-  request: WireRequest,
-) => Effect.Effect<TestWireReply> | TestWireReply;
 
 export const jsonReply = (payload: unknown, status = 200): TestWireReply => ({
   status,
@@ -171,49 +398,48 @@ export async function bootHost(options: {
   const handle = Deferred.makeUnsafe<ServiceHostHandle>();
   const readRuntime: DesktopReadRuntime = {};
   const dbPath = desktopPeDbPath(hostOwnership);
-  const sseQueue = await settle(Queue.unbounded<string>());
+  const sseQueue = await settle(Queue.unbounded<SseEventEnvelope>());
 
-  let sseSeq = 0;
+  let sseSeq = 1;
   let currentFence = DOC_FENCE;
-  const makeDocFrame = (fence = currentFence, changeRevision = 1, event?: string, empty = false) =>
-    JSON.stringify({
-      ...(event ? { event } : {}),
-      incarnationId: fence.incarnationId,
-      seq: sseSeq,
-      documents: empty
-        ? []
-        : [
-            {
-              openId: fence.openId,
-              key: DOC_KEY,
-              source: DOC_KEY,
-              fence,
-              title: "Hospital.rvt",
-              path: options.documentPath ?? "/models/Hospital.rvt",
-              isActive: true,
-              isFamilyDocument: false,
-              changeRevision,
-              ...(options.asksProjectHome ? {} : { projectHome: options.projectHome ?? null }),
-            },
-            ...(options.secondModel
-              ? [
-                  {
-                    openId: `${fence.openId}-second`,
-                    key: options.secondModel.key,
-                    source: options.secondModel.key,
-                    fence: { ...fence, openId: `${fence.openId}-second` },
-                    title: options.secondModel.title,
-                    path: `/models/${options.secondModel.title}`,
-                    isActive: false,
-                    isFamilyDocument: false,
-                    changeRevision: 1,
-                    projectHome: null,
-                  },
-                ]
-              : []),
-          ],
-    });
-  await settle(Queue.offer(sseQueue, makeDocFrame()));
+  let currentRevision = 1;
+  let docsEmpty = false;
+  const parseOpenSeq = (openId: string) => {
+    const match = /(\d+)$/.exec(openId);
+    const num = match ? Number.parseInt(match[1]!, 10) : 1;
+    return Number.isSafeInteger(num) && num > 0 ? num : 1;
+  };
+  const buildTrackedDocs = (
+    fence = currentFence,
+    changeRevision = currentRevision,
+    empty = docsEmpty,
+  ): TrackedDocumentSummary[] =>
+    empty
+      ? []
+      : [
+          makeTrackedDoc({
+            key: DOC_KEY,
+            openIncarnationId: fence.incarnationId,
+            openSequence: parseOpenSeq(fence.openId),
+            revisionSequence: changeRevision,
+            title: "Hospital.rvt",
+            path: options.documentPath ?? "/models/Hospital.rvt",
+            isActive: true,
+          }),
+          ...(options.secondModel
+            ? [
+                makeTrackedDoc({
+                  key: options.secondModel.key,
+                  openIncarnationId: fence.incarnationId,
+                  openSequence: parseOpenSeq(fence.openId) + 1,
+                  revisionSequence: 1,
+                  title: options.secondModel.title,
+                  path: `/models/${options.secondModel.title}`,
+                  isActive: false,
+                }),
+              ]
+            : []),
+        ];
 
   const rosterQueue = await settle(
     Queue.unbounded<{
@@ -222,14 +448,34 @@ export async function bootHost(options: {
     }>(),
   );
   await settle(Queue.offer(rosterQueue, { sessions: [makeSessionRef()], complete: true }));
+  let seedingProjectHome = !options.asksProjectHome;
   const transportLayer = Layer.succeed(
     RevitTransport,
-    RevitTransport.of({
+    exchangeRevitTransport({
       roster: Stream.fromQueue(rosterQueue),
       events: () => Stream.fromQueue(sseQueue),
+      listDocs: () => Effect.sync(() => buildTrackedDocs()),
       exchange: (sessionId, request) => {
-        const res = options.exchange(sessionId, request);
-        return Effect.isEffect(res) ? res : Effect.succeed(res);
+        if (seedingProjectHome && request.method === "POST" && request.body) {
+          const parsed = JSON.parse(request.body) as { key?: string; requestId?: string };
+          if (parsed.key === "project.home.get") {
+            return jsonReply({
+              requestId: parsed.requestId,
+              key: "project.home.get",
+              verdict: "ok",
+              result: options.projectHome
+                ? {
+                    state: "bound",
+                    path: options.projectHome,
+                    set: null,
+                    from: null,
+                    username: "",
+                  }
+                : { state: "unbound", path: null, set: null, from: null, username: "" },
+            });
+          }
+        }
+        return options.exchange(sessionId, request);
       },
     }),
   );
@@ -284,7 +530,7 @@ export async function bootHost(options: {
   const addr = server.address();
   port = addr && typeof addr !== "string" ? addr.port : 0;
 
-  const claimed = await serviceCredentials.claimServiceHost(productRoot(baseOwnership), {
+  const claimed = await claimServiceHost(productRoot(baseOwnership), {
     name: hostOwnership.serviceName,
     port,
     version: "0.0.0-test",
@@ -307,34 +553,128 @@ export async function bootHost(options: {
       })
       .toMatchObject([{ act: { key: DOC_KEY, fence: currentFence }, changeRevision }]);
   await waitForOpening(1);
+  if (!options.asksProjectHome) {
+    try {
+      await settle(
+        fleet.dispatch({
+          requestId: `seed-project-home-${Date.now()}`,
+          intentSha: "seed" as never,
+          sessionId: SESSION_ID,
+          key: "project.home.get",
+          body: {},
+          target: { key: DOC_KEY, fence: currentFence },
+          via: null,
+        }),
+      );
+    } finally {
+      seedingProjectHome = false;
+    }
+  }
 
   const updateDocument = async (event: string, revision: number) => {
     sseSeq++;
-    await settle(Queue.offer(sseQueue, makeDocFrame(currentFence, revision, event)));
+    currentRevision = revision;
+    docsEmpty = false;
+    const doc = buildTrackedDocs(currentFence, revision, false)[0]!;
+    await settle(
+      Queue.offer(
+        sseQueue,
+        makeSseEvent(
+          sseSeq,
+          event === "DocumentChanged" ? SSE_EVENT_TYPES.docChanged : SSE_EVENT_TYPES.docOpened,
+          doc as never,
+        ),
+      ),
+    );
     await waitForOpening(revision);
   };
   const loseEvents = async (revision: number) => {
-    sseSeq += 2;
-    await settle(Queue.offer(sseQueue, makeDocFrame(currentFence, revision, "DocumentChanged")));
-    await expect
-      .poll(async () => (await settle(fleet.roster)).complete, { timeout: 5000 })
-      .toBe(false);
-    await updateDocument("snapshot", revision);
+    sseSeq++;
+    currentRevision = revision;
+    await settle(
+      Queue.offer(
+        sseQueue,
+        makeSseEvent(sseSeq, SSE_EVENT_TYPES.resyncRequired, {
+          requestedCursor: sseSeq - 1,
+          oldestAvailableCursor: sseSeq,
+          latestCursor: sseSeq,
+        }),
+      ),
+    );
+    await waitForOpening(revision);
   };
   const reopenDocument = async (openId: string, keyEpoch: number, revision = 1) => {
-    currentFence = { ...currentFence, openId, keyEpoch };
+    const seq = parseOpenSeq(openId);
+    const inc =
+      keyEpoch > 0 ? `${DOC_FENCE.incarnationId}-e${keyEpoch}` : currentFence.incarnationId;
+    const prevKey = DOC_KEY;
+    currentFence = { incarnationId: inc, openId: String(seq), keyEpoch: 0 };
+    currentRevision = revision;
+    docsEmpty = false;
+    sseSeq++;
+    await settle(
+      Queue.offer(
+        sseQueue,
+        makeSseEvent(sseSeq, SSE_EVENT_TYPES.docClosed, { documentKeyId: prevKey, closed: true }),
+      ),
+    );
     await updateDocument("snapshot", revision);
     return currentFence;
   };
   const closeDocuments = async () => {
     sseSeq++;
-    await settle(Queue.offer(sseQueue, makeDocFrame(currentFence, 1, "snapshot", true)));
+    docsEmpty = true;
+    await settle(
+      Queue.offer(
+        sseQueue,
+        makeSseEvent(sseSeq, SSE_EVENT_TYPES.docClosed, {
+          documentKeyId: DOC_KEY,
+          closed: true,
+          removedOpenIds: [currentFence.openId],
+        }),
+      ),
+    );
     await expect.poll(documents, { timeout: 5000 }).toEqual([]);
   };
   const sendFrame = async (change: (frame: { documents: object[] }) => object) => {
     sseSeq++;
-    const frame = JSON.parse(makeDocFrame(currentFence, 1, "snapshot"));
-    await settle(Queue.offer(sseQueue, JSON.stringify({ ...frame, ...change(frame) })));
+    const current = buildTrackedDocs(currentFence, currentRevision, docsEmpty);
+    const next = change({ documents: current }) as {
+      documents?: Array<Record<string, unknown>>;
+      lineage?: Array<Record<string, unknown>>;
+    };
+    const rawDoc = next.documents?.[0];
+    if (rawDoc) {
+      const normalized =
+        typeof rawDoc.key === "string"
+          ? makeTrackedDoc({
+              key: rawDoc.key,
+              openIncarnationId:
+                (rawDoc.fence as { incarnationId?: string } | undefined)?.incarnationId ??
+                currentFence.incarnationId,
+              openSequence: parseOpenSeq(
+                (rawDoc.fence as { openId?: string } | undefined)?.openId ?? currentFence.openId,
+              ),
+              revisionSequence: currentRevision,
+              title: typeof rawDoc.title === "string" ? rawDoc.title : "Hospital.rvt",
+              path: typeof rawDoc.path === "string" ? rawDoc.path : "/models/Hospital.rvt",
+              isActive: true,
+            })
+          : (rawDoc as unknown as TrackedDocumentSummary);
+      await settle(
+        Queue.offer(sseQueue, makeSseEvent(sseSeq, SSE_EVENT_TYPES.docOpened, normalized as never)),
+      );
+    } else if (!next.lineage?.length) {
+      await settle(
+        Queue.offer(sseQueue, makeSseEvent(sseSeq, SSE_EVENT_TYPES.docOpened, { bad: true })),
+      );
+    }
+    for (const ev of next.lineage ?? []) {
+      sseSeq++;
+      await settle(
+        Queue.offer(sseQueue, makeSseEvent(sseSeq, SSE_EVENT_TYPES.docLineage, ev as never)),
+      );
+    }
   };
   const setSessions = async (sessions: ReadonlyArray<RevitSessionRef>) => {
     await settle(Queue.offer(rosterQueue, { sessions, complete: true }));

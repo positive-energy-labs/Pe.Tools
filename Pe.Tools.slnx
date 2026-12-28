@@ -17,12 +17,8 @@
         <BuildType Name="Release.R24.Tests" />
         <BuildType Name="Release.R26.Tests" />
     </Configurations>
-    <Folder Name="/Automation/">
-        <Project Path="build/Build.csproj" Type="832f14a8-b248-4dd8-8004-3df028dbb372" />
-    </Folder>
     <Folder Name="/Solution Items/">
         <File Path=".gitignore" />
-        <File Path="build/appsettings.json" />
         <File Path="Changelog.md" />
         <File Path="Readme.md" />
     </Folder>
@@ -32,6 +28,8 @@
         <Project Path="dotnet/Pe.Revit.DocumentData/Pe.Revit.DocumentData.csproj" />
     </Folder>
     <Project Path="dotnet/Pe.App/Pe.App.csproj" />
+    <Project Path="dotnet/Pe.App.Shell/Pe.App.Shell.csproj" />
+    <Project Path="dotnet/Pe.App.Generation/Pe.App.Generation.csproj" />
     <!-- Catalog metadata uses the .NET 8 add-in and its desktop references. -->
     <Project Path="dotnet/Pe.Dev.Catalog/Pe.Dev.Catalog.csproj">
         <Build Solution="Debug.R23|*" Project="false" />
@@ -50,6 +48,7 @@
     <Project Path="dotnet/Pe.Revit/Pe.Revit.csproj" />
     <Project Path="dotnet/Pe.Revit.FamilyFoundry/Pe.Revit.FamilyFoundry.csproj" />
     <Project Path="dotnet/Pe.Revit.Global/Pe.Revit.Global.csproj" />
+    <Project Path="dotnet/Pe.Revit.LoopbackHost/Pe.Revit.LoopbackHost.csproj" />
     <Project Path="dotnet/Pe.Revit.Placement/Pe.Revit.Placement.csproj" />
     <Project Path="dotnet/Pe.Revit.Scripting/Pe.Revit.Scripting.csproj" />
     <Project Path="dotnet/Pe.Revit.Space/Pe.Revit.Space.csproj" />

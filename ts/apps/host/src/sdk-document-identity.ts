@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { documentActTargetSchema } from "@pe/host-contracts/agent";
 
-export const sdkDocumentActSchema = z.object(documentActTargetSchema.unwrap().shape);
+const sdkDocumentActSchema = z.object(documentActTargetSchema.unwrap().shape);
 
 export function documentCensus(rows: readonly unknown[]) {
   const documents = rows.flatMap((row) => {
@@ -12,17 +12,4 @@ export function documentCensus(rows: readonly unknown[]) {
   if (documents.length !== rows.length || keys.size !== documents.length)
     throw Error("The document census has missing fences or duplicate keys");
   return documents.sort((a, b) => a.key.localeCompare(b.key));
-}
-
-export async function computeBridgeSessionId(identity: {
-  readonly processId: number;
-  readonly processStartUtcUnixMs?: number | null;
-}): Promise<string | null> {
-  const start = identity.processStartUtcUnixMs;
-  if (typeof start !== "number" || !Number.isFinite(start) || start <= 0) return null;
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(`${identity.processId}:${start}`),
-  );
-  return `session-${Array.from(new Uint8Array(digest).slice(0, 8), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }

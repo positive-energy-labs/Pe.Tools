@@ -1,8 +1,8 @@
 import { documentKeyText as wireKey } from "./document-key-text.ts";
 import { z } from "zod";
-import type { DocumentKey as SdkDocumentKey } from "./sdk-contract.ts";
 
-export type DocumentKey = SdkDocumentKey;
+declare const documentKeyBrand: unique symbol;
+export type DocumentKey = string & { readonly [documentKeyBrand]: true };
 
 export const documentKeySchema: z.ZodType<DocumentKey, string> = wireKey.refine(
   (value): value is DocumentKey => value.length > 0,

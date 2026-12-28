@@ -169,7 +169,7 @@ def out(name, value): (root / "ev" / name).write_text(json.dumps(value))
 if verb == "setup":
     source, only = Path("source.rvt").resolve(), "--host-only" in rest
     host, home = json.loads(Path("host.json").read_text()), root / "home"
-    service = home / ".local-state/state/service/host-source-x.json"
+    service = home / ".local-state/services/host-source-x.json"
     service.parent.mkdir(parents=True)
     service.write_text(json.dumps(host | {"sourceRoot": str(Path.cwd())}))
     service.with_suffix(".context").write_text(run)
@@ -185,12 +185,14 @@ elif verb == "teardown":
     out("teardown.json", {"hostAlive": dirty, "livePids": [999] if dirty else [], "sourceModelsUnchanged": True})
 elif verb == "sdk":
     name, action, code = rest[0], rest[2], Path("refuse.txt").read_text() if Path("refuse.txt").exists() else ""
-    if action == "list": answer = {"result": {"documents": [{"openId": "one"}]}}
+    if action == "list": answer = {"result": {"documents": [{"key": {"id": "one"}}]}}
     elif action == "close" and code: answer = {"exitCode": 1, "diagnostics": [{"code": code, "detail": Path("say.txt").read_text() if Path("say.txt").exists() else "refused"}]}
-    elif action == "open": answer = {"result": {"document": {"openId": Path(rest[3]).stem, "centralPath": str(Path(rest[3]).parent / "hub.rvt")}}}
-    elif action == "hr": answer = {"result": {"phase": "ready" if "--restart" in rest else "no-change"}}
+    elif action == "open":
+        path_arg = rest[rest.index("--path") + 1] if "--path" in rest else rest[3]
+        answer = {"result": {"document": {"key": {"id": Path(path_arg).stem, "centralPath": str(Path(path_arg).parent / "hub.rvt")}}}}
+    elif action == "hr": answer = {"applied": "--restart" in rest, "restarted": "--restart" in rest, "restartRequired": False}
     else: answer = {"result": {}}
-    out(name + ".json", {"exitCode": 0, **answer})
+    out(name + ".json", {"exitCode": 0, **answer} if "result" in answer or "exitCode" in answer else answer)
 """
 
 
@@ -230,11 +232,11 @@ class StandInTest(unittest.TestCase):
                 self.wfile.write(json.dumps(answer).encode())
 
             def do_GET(self):
-                window = {"title": "Duplicate Types", "modal": True, "childTexts": ["Types already exist."], "buttons": [{"name": "OK"}]}
-                shown = [window | {"handle": handle} for handle in dialogs[:1]]
+                window = {"title": "Duplicate Types", "isModal": True, "bodyText": "Types already exist.", "buttons": [{"text": "OK"}]}
+                shown = [window | {"hwndHex": handle} for handle in dialogs[:1]]
                 if len(dialogs) > 1:
                     del dialogs[0]
-                body = [{"state": "running"}] if self.path.startswith("/actions") else {"result": {"windows": shown}}
+                body = [{"state": "running"}] if self.path.startswith("/actions") else {"dialogs": shown}
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(json.dumps(body).encode())
@@ -279,7 +281,7 @@ class StandInTest(unittest.TestCase):
                 self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
                 self.assertIn("(wait): Revit is waiting on the dialog 'Duplicate Types', with buttons ['OK']", done.stdout)
                 self.assertIn("Types already exist.", done.stdout)
-                self.assertIn("session dialogs --id acc-", done.stdout)
+                self.assertIn("seat dialogs --pid", done.stdout)
         self.assertEqual([c[0] for c in calls], ["teardown", "setup"])
         self.assertIn("setting up again, because its Revit is waiting on the dialog 'Duplicate Types'", done.stdout)
         self.dialogs.clear()
@@ -356,15 +358,6 @@ class StandInTest(unittest.TestCase):
         done, _ = self.drive("import drive; drive.LOOK_EVERY = 0.2", "d.command('wait', 'python', '-c', 'import time; time.sleep(2)')")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
-    def test_a_refused_close_of_the_active_model_sets_up_again(self):
-        self.drive("d.check('bad', False)")
-        (self.checkout / "refuse.txt").write_text("doc.no-active-replacement")
-        done, calls = self.drive("d.check('good', True)")
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual([c[0] for c in calls], ["sdk", "sdk", "teardown", "setup", "teardown"])
-        self.assertEqual(calls[3][2:], ["--model", "source.rvt"])
-        self.assertIn("setting up again, because Revit will not close its active model", done.stdout)
-
     def test_a_session_is_shared_by_drives_until_more_than_the_model_changes(self):
         shared = {"flags": ("--session", "a")}
         done, calls = self.drive("d.check('good', True)", name="one", **shared)
@@ -374,7 +367,7 @@ class StandInTest(unittest.TestCase):
         swap = f"d.setup('--model', {str(self.checkout / 'other.rvt') + '=B.rvt'!r})"
         done, calls = self.drive("d.check('bad', False)", name="two", setup=swap, **shared)
         self.assertEqual((done.returncode, {c[0] for c in calls}), (1, {"sdk"}), done.stdout + done.stderr)
-        self.assertEqual([Path(c[5]).name for c in calls if c[4] == "open"], ["B.rvt"])
+        self.assertEqual([Path(c[c.index("--path") + 1]).name for c in calls if c[4] == "open"], ["B.rvt"])
         root = next((self.checkout / ".artifacts/accept").glob("a-*"))
         self.assertEqual((root / "docs/B.rvt").read_bytes(), (self.checkout / "other.rvt").read_bytes())
         self.assertEqual([Path(m["source"]).name for m in json.loads((root / "run.json").read_text())["modelCopies"]], ["source.rvt", "other.rvt"])
@@ -751,7 +744,7 @@ class StandInTest(unittest.TestCase):
         done, calls = self.drive("hub = d.central('hub')", "d.check('two', [r['key'] for r in hub['locals']] == ['hub-local-1.rvt', 'hub-local-2.rvt'], hub)")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         sdk = [c[3:] for c in calls if c[0] == "sdk"]
-        self.assertEqual([(c[1], Path(c[2]).name, "--detach" in c) for c in sdk if c[1] == "open"],
+        self.assertEqual([(c[1], Path(c[c.index("--path") + 1]).name, "--detach" in c) for c in sdk if c[1] == "open"],
                          [("open", "hub-start.rvt", True), ("open", "hub-local-1.rvt", False), ("open", "hub-local-2.rvt", False)])
         self.assertEqual([c[1] for c in sdk], ["open", "save", "open", "open"])
         self.assertNotIn(str(self.checkout / "source.rvt"), [word for c in sdk for word in c])
@@ -822,6 +815,23 @@ class OwnDocumentTest(unittest.TestCase):
                 self.assertIn(says, why)
                 self.assertEqual("another session" in why, "another session" in says)
 
+    def test_adopted_replacement_launch_is_used_by_own_sessions_and_document(self):
+        with tempfile.TemporaryDirectory() as folder:
+            run = "x-1225-101600"
+            old_row = self.session(f"acc-{run}", 200, "C:/run/Old.rvt")
+            new_row = self.session("l-replacement-99", 300, "C:/run/A.rvt")
+            with unittest.mock.patch.object(
+                acceptance,
+                "load",
+                return_value={"sessions": [f"acc-{run}", "l-replacement-99"], "activeSession": "l-replacement-99"},
+            ):
+                self.assertEqual([r["processId"] for r in drive.own_sessions([old_row, new_row], run)], [300])
+                found, why = drive.own_document([old_row, new_row], run, {"a.rvt"})
+                self.assertEqual((found["openId"], why), ("300", ""))
+                missing, missing_why = drive.own_document([old_row], run, {"old.rvt"})
+                self.assertIsNone(missing)
+                self.assertIn("l-replacement-99", missing_why)
+
 
 class ModelYearTest(unittest.TestCase):
     def test_a_model_from_another_year_is_refused(self):
@@ -832,6 +842,14 @@ class ModelYearTest(unittest.TestCase):
             acceptance.refuse_model_year([(model, "m.rvt")], "2026")
             with self.assertRaisesRegex(SystemExit, "saved in Revit 2026, and this setup starts Revit 2025"):
                 acceptance.refuse_model_year([(model, "m.rvt")], "2025")
+
+    def test_ticks_to_utc_iso_preserves_exact_100ns_precision(self):
+        # 2026-12-28T11:45:12.6176993Z -> exact .NET DateTime("O") 7-digit 100ns ticks
+        unix_whole = 1798458312
+        ticks = 621355968000000000 + unix_whole * 10_000_000 + 6176993
+        self.assertEqual(drive.ticks_to_utc_iso(str(ticks)), "2026-12-28T11:45:12.6176993Z")
+        self.assertEqual(drive.ticks_to_utc_iso(ticks), "2026-12-28T11:45:12.6176993Z")
+        self.assertEqual(drive.ticks_to_utc_iso(621355968000000000), "1970-01-01T00:00:00.0000000Z")
 
 
 if __name__ == "__main__":

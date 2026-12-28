@@ -1,14 +1,18 @@
 import {
-  documentKeySchema,
   sameOpenFence,
   type DocumentActTarget,
   type DocumentLineageEvent,
 } from "@pe/host-contracts/agent";
 import {
-  BridgeWireCodes,
-  BridgeWireFields,
-  BridgeWireRoutes,
-} from "@pe/host-contracts/pe-revit-contract";
+  DocsCloseResultSchema,
+  ResyncRequiredPayloadSchema,
+  SSE_EVENT_TYPES,
+  TrackedDocumentSummarySchema,
+  type OpEnvelope,
+  type OpRequestEnvelope,
+  type SseEventEnvelope,
+  type TrackedDocumentSummary,
+} from "@pe/revit-client/protocol";
 import {
   Clock,
   Context,
@@ -46,21 +50,17 @@ import {
 } from "../services.ts";
 import {
   acceptsReportedOpening,
-  classifyWireReply,
-  decodeDocumentActTarget,
-  decodeDocumentAddress,
-  decodeLineageEvents,
-  decodeOpFrame,
-  decodeSseFrame,
-  isUnknownRequestFrame,
-  SDK_OP_BODY_LIMIT,
-  sdkEventsPath,
-  sdkOpCancelPath,
-  sdkOpPath,
-  utf8ByteLength,
-  type ClassifiedWireReply,
+  buildOpRequestEnvelope,
+  classifyOpEnvelope,
+  decodeLineagePayload,
+  encodeOpEnvelopeBytes,
+  isUnknownRequestEnvelope,
   liveProjectHome,
   projectBindingSchema,
+  SDK_OP_BODY_LIMIT,
+  trackedDocumentToFleet,
+  utf8ByteLength,
+  type ClassifiedWireReply,
   type ProjectBinding,
 } from "./wire.ts";
 
@@ -117,7 +117,7 @@ interface SettledAttempt {
 
 interface SlotJob {
   readonly attempt: Attempt;
-  readonly wireBody: string;
+  readonly request: OpRequestEnvelope;
   readonly active: ActiveAttempt;
 }
 
@@ -129,7 +129,8 @@ interface SessionEntry {
     { readonly openId: string; readonly path: string | null; readonly binding?: ProjectBinding }
   >;
   lineage: DocumentLineageEvent[];
-  cursor: { readonly incarnationId: string; readonly seq: number } | null;
+  readonly lineageSeq: Map<string, number>;
+  cursor: number;
   streamLost: boolean;
   connection: string;
   closed: boolean;
@@ -239,54 +240,37 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         }
       };
 
-      const persistClassifiedWire = Effect.fn("RevitFleet.persistClassifiedWire")(function* (
-        rawBytes: Uint8Array,
-        {
-          storeEvidence,
-          requiresEvidence,
-          awaitsSettlement: _awaitsSettlement,
-          ...reply
-        }: ClassifiedWireReply,
-      ): Effect.fn.Return<Dispatched> {
-        let evidence: BlobRef | null = null;
-        if (storeEvidence && rawBytes.byteLength > 0) {
-          const stored = yield* Effect.result(blobs.put(rawBytes, true));
-          if (stored._tag === "Success") {
-            evidence = stored.success;
+      const persistClassifiedEnvelope = Effect.fn("RevitFleet.persistClassifiedEnvelope")(
+        function* (
+          envelope: OpEnvelope,
+          {
+            storeEvidence,
+            requiresEvidence,
+            awaitsSettlement: _awaitsSettlement,
+            ...reply
+          }: ClassifiedWireReply,
+        ): Effect.fn.Return<Dispatched> {
+          const rawBytes = encodeOpEnvelopeBytes(envelope);
+          let evidence: BlobRef | null = null;
+          if (storeEvidence && rawBytes.byteLength > 0) {
+            const stored = yield* Effect.result(blobs.put(rawBytes, true));
+            if (stored._tag === "Success") {
+              evidence = stored.success;
+            } else if (requiresEvidence) {
+              return unknownDispatched(
+                true,
+                "Failed to persist verified native wire evidence in BlobStore.",
+              );
+            }
           } else if (requiresEvidence) {
             return unknownDispatched(
               true,
-              "Failed to persist verified native wire evidence in BlobStore.",
+              "Cannot certify a terminal native outcome from empty wire bytes.",
             );
           }
-        } else if (requiresEvidence) {
-          return unknownDispatched(
-            true,
-            "Cannot certify a terminal native outcome from empty wire bytes.",
-          );
-        }
-        return { ...reply, evidence };
-      });
-
-      const decodeAndPersistWire = Effect.fn("RevitFleet.decodeAndPersistWire")(function* (
-        rawBytes: Uint8Array,
-        httpStatus: number,
-        expected: {
-          readonly requestId: string;
-          readonly key?: string;
-          readonly isRecoveryRead: boolean;
+          return { ...reply, evidence };
         },
-      ): Effect.fn.Return<Dispatched> {
-        const frame = decodeOpFrame(rawBytes);
-        if (!frame) {
-          return unknownDispatched(
-            true,
-            `Revit returned malformed op wire frame (HTTP ${httpStatus}).`,
-          );
-        }
-        const classified = classifyWireReply(frame, httpStatus, expected);
-        return yield* persistClassifiedWire(rawBytes, classified);
-      });
+      );
 
       const isSameLiveIncarnation = Effect.fn("RevitFleet.isSameLiveIncarnation")(function* (
         entry: SessionEntry,
@@ -306,26 +290,20 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
       const maxLiveWait = Duration.fromInputUnsafe(limits.maxLiveWait ?? DEFAULT_MAX_LIVE_WAIT);
       const deliveryWindow = Duration.times(Duration.fromInputUnsafe(pollDelay), maxPolls + 1);
       const cancelRetryTimeout = limits.cancelRetryTimeout ?? DEFAULT_CANCEL_RETRY_TIMEOUT;
+
       const postCancelNeedsRetry = Effect.fn("RevitFleet.postCancel")(function* (
         sid: string,
         requestId: string,
       ) {
-        const reply = yield* Effect.result(
-          transport.exchange(sid, { method: "POST", path: sdkOpCancelPath(requestId) }),
-        );
+        const reply = yield* Effect.result(transport.cancelOp(sid, requestId));
         if (reply._tag === "Failure") {
           yield* Effect.logWarning(
             `RevitFleet.cancel transport lost for requestId=${requestId} session=${sid} sent=${reply.failure.sent}`,
           );
           return true;
         }
-        const frame = decodeOpFrame(reply.success.body);
-        return (
-          frame?.requestId !== requestId ||
-          isUnknownRequestFrame(frame, requestId) ||
-          frame.verdict === "started" ||
-          frame.code === BridgeWireCodes.StillRunning
-        );
+        const res = reply.success;
+        return !res.alreadySettled && !res.cancelRequested;
       });
 
       const deliverCancel = Effect.fn("RevitFleet.deliverCancel")(function* (
@@ -342,7 +320,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         entry: SessionEntry,
         job: SlotJob,
       ): Effect.fn.Return<Dispatched, never, Scope.Scope> {
-        const { attempt, wireBody, active } = job;
+        const { attempt, request, active } = job;
         const initialRef = entry.ref;
         const reviewed = attempt.reviewed;
         yield* Effect.forkScoped(
@@ -352,19 +330,39 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           ),
         );
 
-        let method: "POST" | "GET" = "POST";
+        let invoking = true;
         let admitted = false;
         let reposted = false;
         let polls = 0;
         let liveSince: number | null = null;
 
+        const recoverFinalClaim = Effect.fnUntraced(function* (fallbackMessage: string) {
+          const recovered = yield* Effect.result(
+            transport.getOp(attempt.sessionId, attempt.requestId),
+          );
+          if (recovered._tag !== "Success") return unknownDispatched(true, fallbackMessage);
+          const envelope = recovered.success;
+          if (isUnknownRequestEnvelope(envelope, attempt.requestId)) {
+            return unknownDispatched(true, fallbackMessage);
+          }
+          const classified = classifyOpEnvelope(envelope, {
+            requestId: attempt.requestId,
+            opName: attempt.key,
+          });
+          if (classified.awaitsSettlement) return unknownDispatched(true, fallbackMessage);
+          return yield* persistClassifiedEnvelope(envelope, classified);
+        });
+
         while (true) {
           if (entry.closed || sessions.get(attempt.sessionId) !== entry) {
+            if (!invoking) {
+              return yield* recoverFinalClaim("Revit session ended before this attempt settled.");
+            }
             return unknownDispatched(true, "Revit session ended before this attempt settled.");
           }
 
-          const isPost = method === "POST";
-          if (isPost && reviewed) {
+          const isInvoke = invoking;
+          if (isInvoke && reviewed) {
             const doc = entry.documents.get(reviewed.fence.openId);
             const since = attempt.reviewedSince ?? reviewed.changeRevision;
             const inWindow =
@@ -393,22 +391,20 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                 "The reviewed Revit opening or revision changed. Read and plan again.",
               );
           }
-          const exchangeResult = yield* Effect.result(
-            transport.exchange(
-              attempt.sessionId,
-              isPost
-                ? { method: "POST", path: BridgeWireRoutes.OpRun, body: wireBody }
-                : { method: "GET", path: sdkOpPath(attempt.requestId) },
-            ),
-          );
-          method = "GET";
 
-          if (exchangeResult._tag === "Failure") {
-            const lost = exchangeResult.failure;
-            if (isPost && !admitted && lost.sent === "not-sent") {
+          const rpcResult = yield* Effect.result(
+            isInvoke
+              ? transport.invokeOp(attempt.sessionId, request)
+              : transport.getOp(attempt.sessionId, attempt.requestId),
+          );
+          invoking = false;
+
+          if (rpcResult._tag === "Failure") {
+            const lost = rpcResult.failure;
+            if (isInvoke && !admitted && lost.sent === "not-sent") {
               return refusedDispatched("Revit session was unreachable before dispatch.");
             }
-            if (isPost) {
+            if (isInvoke) {
               if (polls >= maxPolls) {
                 return unknownDispatched(
                   true,
@@ -440,16 +436,9 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
             continue;
           }
 
-          const { status, body } = exchangeResult.success;
-          const frame = decodeOpFrame(body);
-          if (!frame) {
-            return unknownDispatched(
-              true,
-              `Revit returned malformed op wire frame (HTTP ${status}).`,
-            );
-          }
+          const envelope = rpcResult.success;
 
-          if (!isPost && isUnknownRequestFrame(frame, attempt.requestId)) {
+          if (!isInvoke && isUnknownRequestEnvelope(envelope, attempt.requestId)) {
             if (!admitted && !reposted) {
               const sameLive = yield* isSameLiveIncarnation(entry, initialRef);
               if (sameLive) {
@@ -457,26 +446,25 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                   return cancelledDispatched;
                 }
                 reposted = true;
-                method = "POST";
+                invoking = true;
                 continue;
               }
             }
             return unknownDispatched(
               true,
-              "Revit reported op.unknown-request during recovery and session incarnation could not be verified unchanged.",
+              "Revit reported OP_NOT_FOUND during recovery and session incarnation could not be verified unchanged.",
             );
           }
 
-          const classified = classifyWireReply(frame, status, {
+          const classified = classifyOpEnvelope(envelope, {
             requestId: attempt.requestId,
-            key: attempt.key,
-            isRecoveryRead: !isPost,
+            opName: attempt.key,
           });
 
           if (classified.awaitsSettlement) {
             admitted = true;
             const live =
-              (frame.verdict === "started" || frame.verdict === "running") &&
+              (envelope.verdict === "pending" || envelope.verdict === "running") &&
               !(yield* Deferred.isDone(active.cancelRequested));
             if (live) {
               const now = yield* Clock.currentTimeMillis;
@@ -504,7 +492,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
             continue;
           }
 
-          return yield* persistClassifiedWire(body, classified);
+          return yield* persistClassifiedEnvelope(envelope, classified);
         }
       }, Effect.scoped);
 
@@ -607,7 +595,13 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                 sameJson(after.basis, at(after.basis.revision)) &&
                 after.basis.revision > held.changeRevision
               ) {
-                const moved = { ...held, changeRevision: after.basis.revision };
+                const moved: FleetDocument = {
+                  ...held,
+                  changeRevision: after.basis.revision,
+                  ...(held.sdkFence
+                    ? { sdkFence: { ...held.sdkFence, revisionSequence: after.basis.revision } }
+                    : {}),
+                };
                 entry.documents.set(held.act.fence.openId, moved);
                 yield* publishEvent({ type: "roster", roster: buildRoster() });
                 yield* publishEvent({ type: "document-changed", document: moved });
@@ -622,132 +616,183 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           ),
         );
 
+      const mergeTrackedDoc = (
+        entry: SessionEntry,
+        summary: TrackedDocumentSummary,
+        prev: FleetDocument | undefined,
+      ): { readonly doc: FleetDocument; readonly changed: boolean } | null => {
+        const mapped = trackedDocumentToFleet(entry.ref.sessionId, summary);
+        if (!mapped) return null;
+        const cached = entry.projectHomes.get(projectHomeKey(mapped.act));
+        const withHome: FleetDocument =
+          cached && !mapped.isFamilyDocument
+            ? {
+                ...mapped,
+                projectHome: cached.path,
+                ...(cached.binding ? { projectBinding: cached.binding } : {}),
+              }
+            : mapped;
+        if (
+          prev &&
+          prev.act.fence.incarnationId === withHome.act.fence.incarnationId &&
+          prev.act.fence.openId === withHome.act.fence.openId
+        ) {
+          if (prev.act.fence.keyEpoch > withHome.act.fence.keyEpoch) {
+            return { doc: prev, changed: false };
+          }
+          if (
+            prev.act.fence.keyEpoch === withHome.act.fence.keyEpoch &&
+            prev.changeRevision > withHome.changeRevision
+          ) {
+            return {
+              doc: {
+                ...withHome,
+                changeRevision: prev.changeRevision,
+                source: prev.source,
+                ...(prev.sdkFence ? { sdkFence: prev.sdkFence } : {}),
+              },
+              changed: false,
+            };
+          }
+        }
+        return {
+          doc: withHome,
+          changed:
+            prev !== undefined &&
+            (withHome.changeRevision > prev.changeRevision ||
+              withHome.act.fence.keyEpoch > prev.act.fence.keyEpoch),
+        };
+      };
+
+      const upsertTrackedDoc = (
+        entry: SessionEntry,
+        summary: TrackedDocumentSummary,
+      ): { readonly doc: FleetDocument; readonly changed: boolean } | null => {
+        const openId = String(summary.fence.openSequence);
+        const merged = mergeTrackedDoc(entry, summary, entry.documents.get(openId));
+        if (!merged) return null;
+        entry.documents.set(openId, merged.doc);
+        return merged;
+      };
+
+      const snapshotDocuments = Effect.fn("RevitFleet.snapshotDocuments")(function* (
+        entry: SessionEntry,
+      ) {
+        const docs = yield* transport.listDocs(entry.ref.sessionId);
+        const previous = new Map(entry.documents);
+        entry.documents.clear();
+        const changedDocs: FleetDocument[] = [];
+        for (const summary of docs) {
+          const openId = String(summary.fence.openSequence);
+          const merged = mergeTrackedDoc(entry, summary, previous.get(openId));
+          if (!merged) continue;
+          entry.documents.set(openId, merged.doc);
+          if (merged.changed) changedDocs.push(merged.doc);
+        }
+        entry.streamLost = false;
+        yield* publishEvent({ type: "roster", roster: buildRoster() });
+        for (const doc of changedDocs) {
+          yield* publishEvent({ type: "document-changed", document: doc });
+        }
+      });
+
+      const handleSdkEvent = Effect.fn("RevitFleet.handleSdkEvent")(function* (
+        entry: SessionEntry,
+        evt: SseEventEnvelope,
+      ) {
+        if (evt.eventType === SSE_EVENT_TYPES.resyncRequired) {
+          const resync = ResyncRequiredPayloadSchema.safeParse(evt.payload);
+          if (resync.success && resync.data.latestCursor > entry.cursor) {
+            entry.cursor = resync.data.latestCursor;
+          }
+          entry.connection = crypto.randomUUID();
+          yield* snapshotDocuments(entry);
+          return;
+        }
+        if (evt.cursor > entry.cursor) entry.cursor = evt.cursor;
+        if (
+          evt.eventType === SSE_EVENT_TYPES.docOpened ||
+          evt.eventType === SSE_EVENT_TYPES.docChanged
+        ) {
+          const parsed = TrackedDocumentSummarySchema.safeParse(evt.payload);
+          const updated = parsed.success ? upsertTrackedDoc(entry, parsed.data) : null;
+          if (!updated) {
+            entry.streamLost = true;
+            entry.connection = crypto.randomUUID();
+            yield* publishEvent({ type: "roster", roster: buildRoster() });
+            return;
+          }
+          entry.streamLost = false;
+          yield* publishEvent({ type: "roster", roster: buildRoster() });
+          if (evt.eventType === SSE_EVENT_TYPES.docChanged || updated.changed) {
+            yield* publishEvent({ type: "document-changed", document: updated.doc });
+          }
+          return;
+        }
+        if (evt.eventType === SSE_EVENT_TYPES.docClosed) {
+          const parsed = DocsCloseResultSchema.safeParse(evt.payload);
+          if (!parsed.success) return;
+          const removedIds = new Set(parsed.data.removedOpenIds ?? []);
+          for (const [openId, doc] of [...entry.documents.entries()]) {
+            if (removedIds.has(openId) || doc.act.key === parsed.data.documentKeyId) {
+              entry.documents.delete(openId);
+              for (const [cacheKey, home] of entry.projectHomes) {
+                if (home.openId === openId) entry.projectHomes.delete(cacheKey);
+              }
+            }
+          }
+          entry.streamLost = false;
+          yield* publishEvent({ type: "roster", roster: buildRoster() });
+          return;
+        }
+        if (evt.eventType === SSE_EVENT_TYPES.docLineage) {
+          const sdkDoc =
+            evt.payload && typeof evt.payload === "object" && "document" in evt.payload
+              ? TrackedDocumentSummarySchema.safeParse(
+                  (evt.payload as { readonly document?: unknown }).document,
+                )
+              : null;
+          const incId = sdkDoc?.success ? sdkDoc.data.fence.openIncarnationId : undefined;
+          const nextSeq = incId ? (entry.lineageSeq.get(incId) ?? 0) + 1 : undefined;
+          const ev = decodeLineagePayload(evt.payload, {
+            seq: nextSeq,
+            cursor: evt.cursor,
+          });
+          if (ev) {
+            entry.lineageSeq.set(
+              ev.incarnationId,
+              Math.max(entry.lineageSeq.get(ev.incarnationId) ?? 0, ev.seq),
+            );
+            entry.lineage.push(ev);
+          }
+          if (sdkDoc?.success) {
+            upsertTrackedDoc(entry, sdkDoc.data);
+          }
+          entry.streamLost = false;
+          yield* publishEvent({ type: "roster", roster: buildRoster() });
+        }
+      });
+
       const watchSession = (entry: SessionEntry): Effect.Effect<void> =>
         Effect.forever(
-          Effect.suspend(() => {
-            const sessionId = entry.ref.sessionId;
-            let cursorMismatch = false;
-            return transport.events(sessionId, sdkEventsPath(entry.cursor)).pipe(
-              Stream.runForEach(
-                Effect.fn("RevitFleet.handleSseFrame")(function* (jsonText: string) {
-                  const frame = decodeSseFrame(jsonText);
-                  if (!frame || frame.seq < 0) {
-                    cursorMismatch = true;
-                    return yield* Effect.fail("malformed-sse-frame" as const);
-                  }
-                  const invalidFence = frame.documents.some(
-                    (row) =>
-                      row.fence.incarnationId !== frame.incarnationId ||
-                      row.fence.openId !== row.openId,
-                  );
-                  if (invalidFence) {
-                    cursorMismatch = true;
-                    return yield* Effect.fail("invalid-fence" as const);
-                  }
-                  const isSnapshot =
-                    frame.event === "snapshot" ||
-                    entry.cursor === null ||
-                    entry.cursor.incarnationId !== frame.incarnationId;
-                  if (!isSnapshot && entry.cursor && frame.seq !== entry.cursor.seq + 1) {
-                    cursorMismatch = true;
-                    return yield* Effect.fail("cursor-gap" as const);
-                  }
-
-                  const rows = frame.documents.flatMap((row) => {
-                    const act = decodeDocumentActTarget(row.key, row.fence);
-                    const source = documentKeySchema.safeParse(row.source);
-                    const hosts = documentKeySchema.array().nullish().safeParse(row.hosts);
-                    return act && source.success && hosts.success
-                      ? [{ row, act, source: source.data, hosts: hosts.data ?? undefined }]
-                      : [];
-                  });
-                  if (rows.length !== frame.documents.length) {
-                    cursorMismatch = true;
-                    return yield* Effect.fail("malformed-document-row" as const);
-                  }
-
-                  const previousDocs = new Map(entry.documents);
-                  const frameLineage = decodeLineageEvents(frame.lineage);
-                  if (isSnapshot) {
-                    entry.documents.clear();
-                    entry.lineage = [...frameLineage];
-                  } else {
-                    if (frame.removedOpenIds?.length) {
-                      const removed = new Set(frame.removedOpenIds);
-                      for (const id of removed) entry.documents.delete(id);
-                      for (const [key, home] of entry.projectHomes) {
-                        if (removed.has(home.openId)) entry.projectHomes.delete(key);
-                      }
-                    }
-                    if (frameLineage.length) {
-                      entry.lineage.push(...frameLineage);
-                    }
-                  }
-
-                  const changedDocs: FleetDocument[] = [];
-                  for (const { row, act, source, hosts } of rows) {
-                    const isFamily = row.isFamily ?? row.isFamilyDocument;
-                    const homeCacheKey = projectHomeKey(act);
-                    if (row.projectHome !== undefined) {
-                      entry.projectHomes.set(homeCacheKey, {
-                        openId: row.openId,
-                        path: row.projectHome,
-                      });
-                    }
-                    const cached = entry.projectHomes.get(homeCacheKey);
-                    const cachedProjectHome = isFamily ? null : cached?.path;
-                    const address = decodeDocumentAddress(row);
-                    const isModified = row.stamp?.isModified ?? row.isModified ?? undefined;
-                    const prev = previousDocs.get(row.openId);
-                    const kept = prev && projectHomeKey(prev.act) === homeCacheKey && prev;
-                    const ahead = kept && kept.changeRevision > row.changeRevision && kept;
-                    const doc: FleetDocument = {
-                      sessionId,
-                      act,
-                      title: row.title,
-                      isActive: row.isActive,
-                      changeRevision: (ahead || row).changeRevision,
-                      source: ahead ? ahead.source : source,
-                      ...(isFamily !== undefined ? { isFamilyDocument: isFamily } : {}),
-                      ...(address !== null || row.address !== undefined || row.path !== undefined
-                        ? { address }
-                        : {}),
-                      ...(cachedProjectHome !== undefined
-                        ? { projectHome: cachedProjectHome }
-                        : {}),
-                      ...(!isFamily && cached?.binding ? { projectBinding: cached.binding } : {}),
-                      ...(row.path !== undefined ? { path: row.path } : {}),
-                      ...(row.centralPath !== undefined ? { centralPath: row.centralPath } : {}),
-                      ...(row.persistence !== undefined ? { persistence: row.persistence } : {}),
-                      ...(row.window !== undefined ? { window: row.window } : {}),
-                      ...(isModified !== undefined ? { isModified } : {}),
-                      ...(hosts !== undefined ? { hosts } : {}),
-                    };
-                    entry.documents.set(row.openId, doc);
-                    if (
-                      frame.event === "DocumentChanged" ||
-                      (prev !== undefined && doc.changeRevision > prev.changeRevision)
-                    ) {
-                      changedDocs.push(doc);
-                    }
-                  }
-
-                  entry.cursor = { incarnationId: frame.incarnationId, seq: frame.seq };
-                  entry.streamLost = false;
-
-                  yield* publishEvent({ type: "roster", roster: buildRoster() });
-                  for (const doc of changedDocs) {
-                    yield* publishEvent({ type: "document-changed", document: doc });
-                  }
-                }),
+          Effect.suspend(() =>
+            snapshotDocuments(entry).pipe(
+              Effect.andThen(
+                transport
+                  .events(entry.ref.sessionId, entry.cursor)
+                  .pipe(Stream.runForEach((evt) => handleSdkEvent(entry, evt))),
               ),
               Effect.matchEffect({
-                onSuccess: () => Effect.void,
+                onSuccess: () =>
+                  Effect.gen(function* () {
+                    if (!entry.streamLost) {
+                      entry.streamLost = true;
+                      entry.connection = crypto.randomUUID();
+                      yield* publishEvent({ type: "roster", roster: buildRoster() });
+                    }
+                  }),
                 onFailure: () =>
                   Effect.gen(function* () {
-                    if (cursorMismatch) {
-                      entry.cursor = null;
-                    }
                     if (!entry.streamLost) {
                       entry.streamLost = true;
                       entry.connection = crypto.randomUUID();
@@ -756,8 +801,8 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                   }),
               }),
               Effect.andThen(Effect.sleep(limits.reconnectDelay)),
-            );
-          }),
+            ),
+          ),
         );
 
       const startSession = Effect.fn("RevitFleet.startSession")(function* (ref: RevitSessionRef) {
@@ -767,7 +812,8 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           documents: new Map(),
           projectHomes: new Map(),
           lineage: [],
-          cursor: null,
+          lineageSeq: new Map(),
+          cursor: 0,
           streamLost: false,
           connection: crypto.randomUUID(),
           closed: false,
@@ -861,33 +907,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
       const dispatch = Effect.fn("RevitFleet.dispatch")(function* (
         attempt: Attempt,
       ): Effect.fn.Return<Dispatched> {
-        let wireBody: string;
-        try {
-          const via = attempt.via?.trim();
-          wireBody = JSON.stringify({
-            [BridgeWireFields.RequestId]: attempt.requestId,
-            [BridgeWireFields.Key]: attempt.key,
-            [BridgeWireFields.Body]: attempt.body ?? {},
-            ...(attempt.target
-              ? {
-                  [BridgeWireFields.Target]: attempt.reviewed
-                    ? {
-                        ...attempt.target,
-                        changeRevision: attempt.reviewed.changeRevision,
-                        source: attempt.reviewed.source,
-                      }
-                    : attempt.target,
-                }
-              : {}),
-            ...(via ? { [BridgeWireFields.Via]: via } : {}),
-          });
-        } catch {
-          return refusedDispatched("Attempt payload could not be serialized as JSON.");
-        }
-        if (utf8ByteLength(wireBody) > SDK_OP_BODY_LIMIT) {
-          return refusedDispatched("Native dispatch exceeds the 16 MiB body limit.");
-        }
-
         const existingActive = activeAttempts.get(attempt.requestId);
         if (existingActive) {
           if (
@@ -953,6 +972,24 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           return refusedDispatched(`Revit session '${attempt.sessionId}' is not connected.`);
         }
 
+        let request: OpRequestEnvelope;
+        try {
+          const liveDoc = attempt.target
+            ? entry.documents.get(attempt.target.fence.openId)
+            : undefined;
+          request = buildOpRequestEnvelope(attempt, liveDoc);
+          const wireBytes = utf8ByteLength(JSON.stringify(request));
+          if (wireBytes > SDK_OP_BODY_LIMIT) {
+            return refusedDispatched("Native dispatch exceeds the 16 MiB body limit.");
+          }
+        } catch (error) {
+          return refusedDispatched(
+            error instanceof Error
+              ? error.message
+              : "Attempt payload could not be serialized as JSON.",
+          );
+        }
+
         if (entry.waiting.length >= limits.maxQueuePerSession) {
           return refusedDispatched(
             `Revit session queue is full (${limits.maxQueuePerSession} waiting).`,
@@ -970,7 +1007,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           done,
         };
         activeAttempts.set(attempt.requestId, active);
-        entry.waiting.push({ attempt, wireBody, active });
+        entry.waiting.push({ attempt, request, active });
         Queue.offerUnsafe(entry.notify, undefined);
 
         return yield* Deferred.await(done);
@@ -980,24 +1017,17 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         sessionId: string,
         requestId: string,
       ): Effect.fn.Return<Dispatched> {
-        const exchangeResult = yield* Effect.result(
-          transport.exchange(sessionId, {
-            method: "GET",
-            path: sdkOpPath(requestId),
-          }),
-        );
-        if (exchangeResult._tag === "Failure") {
-          const lost = exchangeResult.failure;
+        const rpcResult = yield* Effect.result(transport.getOp(sessionId, requestId));
+        if (rpcResult._tag === "Failure") {
+          const lost = rpcResult.failure;
           return unknownDispatched(
             lost.sent !== "not-sent",
             "Transport lost while querying Revit opState.",
           );
         }
-        const { status, body } = exchangeResult.success;
-        return yield* decodeAndPersistWire(body, status, {
-          requestId,
-          isRecoveryRead: true,
-        });
+        const envelope = rpcResult.success;
+        const classified = classifyOpEnvelope(envelope, { requestId });
+        return yield* persistClassifiedEnvelope(envelope, classified);
       });
 
       const cancelQueuedAttempt = Effect.fn("RevitFleet.cancelQueuedAttempt")(function* (

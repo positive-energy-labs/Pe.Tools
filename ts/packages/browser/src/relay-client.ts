@@ -1,5 +1,8 @@
-import { reveal, type Secret } from "@pe/host-contracts/credential-read";
-import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
+import {
+  discoverServiceSync,
+  wrapServiceToken,
+  type ServiceToken,
+} from "@pe/host-contracts/node/service-identity";
 import { resolveRuntimeOwner } from "@pe/runtime/runtime-owner";
 import { connectCdp, type CdpClient } from "./cdp.ts";
 import { BrowserError } from "./errors.ts";
@@ -7,13 +10,15 @@ import type { SessionInfo } from "./session.ts";
 
 export interface Relay {
   readonly port: number;
-  readonly token: Secret;
+  readonly token: ServiceToken;
 }
 
 export function discoverRelay(): Relay | null {
   try {
     const owner = resolveRuntimeOwner();
-    const live = serviceCredentials.discoverServiceSync(owner.rootPath, owner.serviceName);
+    const live = discoverServiceSync(owner.rootPath, owner.serviceName, {
+      wrapToken: wrapServiceToken,
+    });
     return live?.port ? { port: live.port, token: live.token } : null;
   } catch {
     return null;
@@ -22,13 +27,13 @@ export function discoverRelay(): Relay | null {
 
 function serviceHeaders({ port, token }: Relay): Record<string, string> {
   const live = discoverRelay();
-  if (live?.port !== port || live.token !== token)
+  if (live?.port !== port || live.token() !== token())
     throw new BrowserError(
       "HostUnavailable",
       "The Pe.Host that held this browser session has stopped or restarted. List sessions to find the browser again.",
       { outcome: "not-sent" },
     );
-  return { "x-pe-service-token": reveal(token) };
+  return { "x-pe-service-token": token() };
 }
 
 export function relayConnect(relay: Relay, id: string, timeoutMs: number): Promise<CdpClient> {

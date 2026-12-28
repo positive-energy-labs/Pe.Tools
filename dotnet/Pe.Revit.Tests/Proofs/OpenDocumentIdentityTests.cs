@@ -1,8 +1,9 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using NUnit.Framework;
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Global.Services.Document;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Ui;
 
 namespace Pe.Revit.Tests.Proofs;
 
@@ -10,24 +11,26 @@ namespace Pe.Revit.Tests.Proofs;
 public class OpenDocumentIdentityTests {
     [Test]
     public void Open_identity_survives_saveas_but_not_close_and_reopen(UIApplication uiapp) {
-        using var tracker = new DocumentTracker(uiapp);
+        using var scoped = new ScopedTestTracker(uiapp);
+        var tracker = scoped.Tracker;
         Document? document = uiapp.Application.NewProjectDocument(UnitSystem.Imperial);
         var path = Path.Combine(Path.GetTempPath(), $"pe-open-id-{Guid.NewGuid():N}.rvt");
         try {
-            var tracked = tracker.Open.Single(item => item.Matches(document));
-            var id = tracked.OpenId;
-            Assert.That(PeDocumentIdentity.TryGetOpenId(document, out var authority), Is.True);
-            Assert.That(authority, Is.EqualTo(id));
-            Assert.That(tracker.FindOpenId(id), Is.SameAs(tracked));
-            Assert.That(tracker.Find(document)!.OpenId, Is.EqualTo(id));
+            tracker.SyncWithUiApplication(uiapp);
+            var tracked = tracker.TryGet(document);
+            Assert.That(tracked, Is.Not.Null);
+            var openSeq = tracked!.Fence.OpenSequence;
+            Assert.That(tracker.TryGet(tracked.Key.Id), Is.Not.Null);
             document.SaveAs(path);
-            Assert.That(tracker.Find(document)!.OpenId, Is.EqualTo(id));
+            tracker.SyncWithUiApplication(uiapp);
+            Assert.That(tracker.TryGet(document)!.Fence.OpenSequence, Is.EqualTo(openSeq));
             document.Close(false);
             document = null;
-            Assert.That(tracker.FindOpenId(id), Is.Null);
+            tracker.SyncWithUiApplication(uiapp);
+            Assert.That(tracker.TryGet(tracked.Key.Id), Is.Null);
             document = uiapp.Application.OpenDocumentFile(path);
-            Assert.That(tracker.Find(document)!.OpenId, Is.Not.EqualTo(id));
-            Assert.That(tracker.FindOpenId(id), Is.Null);
+            tracker.SyncWithUiApplication(uiapp);
+            Assert.That(tracker.TryGet(document)!.Fence.OpenSequence, Is.Not.EqualTo(openSeq));
         } finally {
             document?.Close(false);
             if (File.Exists(path)) File.Delete(path);

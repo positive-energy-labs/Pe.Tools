@@ -108,7 +108,7 @@ function recentRows(catalog: {
     ...(catalog.machine.revit.sessions ?? [])
       .flatMap((s) => s.documents ?? [])
       .flatMap((doc) =>
-        [doc.path, "modelGuid" in doc ? doc.modelGuid : null]
+        [doc.key.modelPath, doc.key.cloudModelGuid]
           .filter((path): path is string => !!path)
           .map(sameDocument),
       ),

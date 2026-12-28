@@ -1,5 +1,5 @@
 using Autodesk.Revit.DB;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Identity;
 using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Extensions.ProjDocument;
@@ -22,8 +22,8 @@ public static class DuctsRelevance {
     ];
 
     public static DocumentChangesData Check(Document document, DocumentBasis since) {
-        var interval = PeDocumentIdentity.ChangesSince(document, since);
-        var after = PeDocumentIdentity.Observe(document);
+        var interval = document.ChangesSince(since);
+        var after = document.CaptureBasis();
         return DocumentIntervalEvaluator.EvaluateDucts(
             interval.ToPortable(),
             since.ToWire(),

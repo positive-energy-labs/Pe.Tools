@@ -5,7 +5,7 @@ namespace Pe.Host.Tray;
 
 internal static class InstalledTray {
     internal static async Task<int> ActivateAsync(string root, bool open, string mutexName) {
-        var host = Path.Combine(root, "bin", "host", "Pe.Host.exe");
+        var host = Path.Combine(root, "apps", "host", "Pe.Host.exe");
         Process? launcher = null;
         var retried = false;
         var waiting = Stopwatch.StartNew();
@@ -39,7 +39,7 @@ internal static class InstalledTray {
 
     private static (TrayLaunch Launch, ServiceRecord Service)? ReadRunningService(string root, string host) {
         try {
-            var path = Path.Combine(root, "state", "service", "host.json");
+            var path = Path.Combine(root, "services", "host.json");
             using var json = JsonDocument.Parse(File.ReadAllText(path));
             var receipt = json.RootElement;
             var launch = new TrayLaunch(receipt.GetProperty("pid").GetInt32(),

@@ -1,12 +1,15 @@
-using Autodesk.Revit.DB.Events;
 using Pe.Revit.DocumentData.Versions;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
+using Pe.Revit.Global.Services.Document;
 using Pe.Revit.Operations;
+using Pe.Revit.Public.Db;
 using Pe.Shared.Product;
 using Pe.Shared.RevitData;
 using Pe.Shared.StorageRuntime;
 using Serilog;
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
 
 namespace Pe.Revit.Global.Services.Host;
@@ -16,19 +19,26 @@ public static class SyncDigestStore {
     internal const long MaxBytes = 512L * 1024 * 1024;
     internal static string? RootOverride;
     internal static Action<Autodesk.Revit.DB.Document>? CollectFault;
+    private static readonly ConcurrentDictionary<string, OpeningLedger> Ledgers = new(StringComparer.Ordinal);
     internal static string Root => RootOverride ?? ProductRuntimeLayout.Current.Cache.ResolveModuleCachePath("sync-spool");
 
-    public static void Observe(TrackedDocument tracked, DocumentChange change, bool sandbox) {
+    public static void Observe(DocumentChange change, bool sandbox) {
+        var openId = change.Document.Fence.OpenSequence.ToString(CultureInfo.InvariantCulture);
         try {
-            if (change.Kind == DocumentChangeKind.Edit && !sandbox && !change.Complete) {
-                var before = change.Before.Revision;
-                var after = change.After.Revision;
-                void RecordGap(TrackedDocument source) => Ledger(source).Note(l => l.Incomplete(before, after));
-                if (OperationMonitor.PreviewOf(tracked.OpenId) is { } preview) preview.OnPreviewFailure(tracked, RecordGap);
+            var tracked = DocumentTrackerAccessor.Current?.TryGet(change.Document.Key.Id);
+            if (tracked is null) return;
+            var isEdit = change.SaveKind is null or DocumentSaveKind.None;
+            if (isEdit && !sandbox && change.IsOpaque) {
+                var after = change.Revision;
+                var before = Math.Max(0, after - 1);
+                void RecordGap(TrackedDocument source) => Ledger(source.Fence.OpenIncarnationId).Note(l => l.Incomplete(before, after));
+                if (OperationMonitor.PreviewOf(openId) is { } preview) preview.OnPreviewFailure(tracked, RecordGap);
                 else RecordGap(tracked);
-            } else if (change.Kind == DocumentChangeKind.Synchronized) Synchronized(tracked, change);
+            } else if (change.Synchronized || change.SaveKind == DocumentSaveKind.SyncToCentral) {
+                Synchronized(tracked, change);
+            }
         } catch (Exception error) {
-            Log.Warning(error, "Sync occurrence could not be recorded for {Opening}", tracked.OpenId);
+            Log.Warning(error, "Sync occurrence could not be recorded for {Opening}", openId);
         }
     }
 
@@ -41,20 +51,18 @@ public static class SyncDigestStore {
         }
     });
 
-    private static OpeningLedger Ledger(TrackedDocument tracked) => tracked.State(_ => new OpeningLedger());
+    private static OpeningLedger Ledger(string incarnationId) =>
+        Ledgers.GetOrAdd(incarnationId, _ => new OpeningLedger());
 
     private static void Synchronized(TrackedDocument tracked, DocumentChange change) {
-        var ledger = Ledger(tracked);
+        var ledger = Ledger(tracked.Fence.OpenIncarnationId);
         ledger.Settle();
-        var document = tracked.Resolve();
+        var document = tracked.Document;
         var id = Guid.NewGuid();
-        var after = change.After.Revision;
-        var occurrence = new SyncOccurrence(id, DateTimeOffset.UtcNow, Ref(change.Before), Ref(change.After),
-            change.Status switch {
-                RevitAPIEventStatus.Succeeded => "succeeded",
-                RevitAPIEventStatus.Cancelled => "cancelled",
-                _ => "failed"
-            },
+        var after = change.Revision;
+        var afterRef = (change.Document.Basis ?? document.CaptureBasis()).ToWire();
+        var beforeRef = afterRef with { Revision = Math.Max(0, after - 1) };
+        var occurrence = new SyncOccurrence(id, DateTimeOffset.UtcNow, beforeRef, afterRef, "succeeded",
             Synchronizer(document), ledger.Read(l => l.Pending(after)), SyncWriter.Current);
         var root = Root;
         if (!Admit(root)) {
@@ -69,10 +77,6 @@ public static class SyncDigestStore {
             return;
         }
 
-        if (occurrence.Status != "succeeded") {
-            Finish(ledger, root, new SyncCapture(id, SyncOccurrences.Skipped, $"the synchronize ended {occurrence.Status}"), after);
-            return;
-        }
         if (!document.IsWorkshared) {
             Finish(ledger, root, new SyncCapture(id, SyncOccurrences.Unworkshared), after);
             return;
@@ -133,10 +137,6 @@ public static class SyncDigestStore {
             return null;
         }
     }
-
-    private static DocumentBasisRef Ref(DocumentBasis basis) =>
-        new(basis.Key.Value, basis.Source.Value,
-            new DocumentOpenFence(basis.Fence.IncarnationId, basis.Fence.OpenId, basis.Fence.KeyEpoch), basis.Revision);
 
     private static string Describe(Exception error) => $"{error.GetType().Name}: {error.Message}";
 

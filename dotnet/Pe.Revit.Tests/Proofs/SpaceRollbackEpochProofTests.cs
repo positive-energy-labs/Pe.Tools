@@ -1,5 +1,7 @@
 using Pe.Revit.Global.Services.Host;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
 using System.IO;
@@ -9,12 +11,13 @@ namespace Pe.Revit.Tests;
 public sealed class SpaceRollbackEpochProofTests {
     [Test]
     public void ProductionTrackerAdvancesRevisionAfterEmptyGroupRollback(UIApplication uiApplication) {
-        using var tracker = new DocumentTracker(uiApplication);
-        DocumentCacheMaintenance.Wire(tracker);
-        SpaceWorld.Wire(tracker);
+        using var scope = new Pe.Revit.Tests.Proofs.ScopedTestTracker(uiApplication);
+        var tracker = scope.Tracker;
+        using var cacheWiring = DocumentCacheMaintenance.Wire(tracker);
+        using var spaceWiring = SpaceWorld.Wire(tracker);
         var changedIds = -1;
-        tracker.Changed += (_, change) => changedIds = change.GetAddedElementIds().Count
-            + change.GetModifiedElementIds().Count + change.GetDeletedElementIds().Count;
+        tracker.Changed += change => changedIds = change.AddedElementIds.Count
+            + change.ModifiedElementIds.Count + change.DeletedElementIds.Count;
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         var directory = Path.Combine(Path.GetTempPath(), "pe-rollback-epoch-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
@@ -39,13 +42,13 @@ public sealed class SpaceRollbackEpochProofTests {
                 0.5, 0.5, 0.1, 0.5, 1, CheckPolyline: [[0.5, -5, 0.5], [0.5, 6, 0.5]]);
             using (var group = new TransactionGroup(document, "Restore geometry witness")) {
                 group.Start();
-                var basis = PeDocumentIdentity.Observe(document);
+                var basis = document.CaptureBasis();
                 using (var transaction = new Transaction(document, "Move rollback witness")) {
                     transaction.Start();
                     ElementTransformUtils.MoveElement(document, subject.Id, new XYZ(10, 0, 0));
                     transaction.Commit();
                 }
-                var moved = PeDocumentIdentity.Observe(document);
+                var moved = document.CaptureBasis();
                 Assert.That(moved.Fence, Is.EqualTo(basis.Fence));
                 Assert.That(moved.Revision, Is.GreaterThan(basis.Revision));
                 Assert.That(Read(), Is.Not.EqualTo(before));
@@ -55,9 +58,9 @@ public sealed class SpaceRollbackEpochProofTests {
                 Assert.That(Routing.Route(document, corridor).Evidence.Reused, Is.True);
                 group.RollBack();
                 Assert.That(changedIds, Is.Zero, "Fixture must exercise Revit's empty rollback delta.");
-                var restored = PeDocumentIdentity.Observe(document);
+                var restored = document.CaptureBasis();
                 Assert.That(restored.Fence, Is.EqualTo(moved.Fence));
-                Assert.That(restored, Is.EqualTo(tracker.Track(document).Basis));
+                Assert.That(restored, Is.EqualTo(tracker.CaptureBasis(document)));
                 Assert.That(restored.Revision, Is.GreaterThan(moved.Revision),
                     "Dropping the empty rollback event leaves the moved capture's revision current.");
             }

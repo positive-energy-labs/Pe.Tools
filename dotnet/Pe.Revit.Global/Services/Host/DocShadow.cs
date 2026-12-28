@@ -2,19 +2,22 @@ using Pe.Revit.DocumentData.Families.Extraction;
 using Pe.Revit.DocumentData.Parameters;
 using Pe.Revit.DocumentData.ProjectBrowser;
 using Pe.Revit.Extensions.ProjDocument;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Global.Services.Document;
 using Pe.Revit.Operations;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
 using Serilog;
 using System.Collections.Concurrent;
+using System.Globalization;
 using RevitDocument = Autodesk.Revit.DB.Document;
 
 namespace Pe.Revit.Global.Services.Host;
 
 internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotCache {
     private const int MaxProjectBrowserEntries = 16;
-    private static readonly ConcurrentDictionary<(string, string), DocShadow> Shadows = new();
+    private static readonly ConcurrentDictionary<(string, long), DocShadow> Shadows = new();
     private DocumentBasis? _basis;
 
     private readonly object _sync = new();
@@ -22,37 +25,42 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
     private readonly Dictionary<ProjectBrowserShadowKey, ProjectBrowserShadowEntry> _projectBrowserIndexes = new();
     private ParameterEvidencePrimitiveSet? _parameterEvidencePrimitives;
 
-    private static (string, string) Opening(OpenFence fence) => (fence.IncarnationId, fence.OpenId);
+    private static (string, long) Opening(OpenFence fence) => (fence.OpenIncarnationId, fence.OpenSequence);
 
     public static DocShadow For(RevitDocument document) {
-        var basis = PeDocumentIdentity.Observe(document);
-        if (OperationMonitor.PreviewOf(basis.Fence.OpenId) != null) return new DocShadow { _basis = basis };
+        var basis = document.CaptureBasis();
+        var openId = basis.Fence.OpenSequence.ToString(CultureInfo.InvariantCulture);
+        if (OperationMonitor.PreviewOf(openId) != null) return new DocShadow { _basis = basis };
         var shadow = Shadows.GetOrAdd(Opening(basis.Fence), _ => new DocShadow());
         if (shadow._basis != null && shadow._basis != basis) shadow.Clear("missed observation");
         shadow._basis = basis;
         return shadow;
     }
 
-    public static void HandleChange(TrackedDocument tracked, DocumentChange change, bool sandbox) {
-        if (change.Kind == DocumentChangeKind.Closed) {
-            Evict(change.Before.Fence);
-            return;
-        }
-        if (!Shadows.TryGetValue(Opening(change.After.Fence), out var shadow)) return;
-        if (change.Kind == DocumentChangeKind.Synchronized) {
+    public static void HandleChange(DocumentChange change, bool sandbox) {
+        var fence = change.Document.Fence;
+        if (!Shadows.TryGetValue(Opening(fence), out var shadow)) return;
+        var after = change.Document.Basis;
+        if (change.Synchronized || change.SaveKind == DocumentSaveKind.SyncToCentral) {
             shadow.Clear("synchronized");
-            shadow._basis = change.After;
+            shadow._basis = after;
             return;
         }
-        if (change.Complete && shadow._basis == change.After) return;
-        if (change.Kind == DocumentChangeKind.Edit && OperationMonitor.PreviewOf(tracked.OpenId) is { } preview) {
-            if (shadow._basis == change.After) return;
-            if (shadow._basis != change.Before) shadow.Clear("missed observation");
+        if (!change.IsOpaque && after is not null && shadow._basis == after) return;
+        var openId = fence.OpenSequence.ToString(CultureInfo.InvariantCulture);
+        var isEdit = change.SaveKind is null or DocumentSaveKind.None;
+        var tracked = DocumentTrackerAccessor.Current?.TryGet(change.Document.Key.Id);
+        if (isEdit && tracked is not null && OperationMonitor.PreviewOf(openId) is { } preview) {
+            if (shadow._basis == after) return;
+            if (shadow._basis is null || shadow._basis.Revision + 1 != change.Revision)
+                shadow.Clear("missed observation");
             preview.OnPreviewFailure(tracked, shadow.InvalidatePreview);
-        } else if (!change.Complete || shadow._basis != change.Before) shadow.Clear("incomplete observation");
-        else if (!sandbox && change.Kind == DocumentChangeKind.Edit)
-            shadow.Apply(change, id => FamiliesRelevance.ClassifyElement(tracked.Resolve(), id));
-        shadow._basis = change.After;
+        } else if (change.IsOpaque || shadow._basis is null || shadow._basis.Revision + 1 != change.Revision) {
+            shadow.Clear("incomplete observation");
+        } else if (!sandbox && isEdit && tracked is not null) {
+            shadow.Apply(change, id => FamiliesRelevance.ClassifyElement(tracked.Document, id));
+        }
+        shadow._basis = after;
     }
 
     private void InvalidatePreview(TrackedDocument _) => this.Clear("unconfirmed preview rollback");
@@ -61,6 +69,14 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
         if (Shadows.TryRemove(Opening(fence), out var shadow)) shadow.Clear("opening retired");
     }
 
+    public static void EvictByKey(string documentKeyId) {
+        foreach (var pair in Shadows) {
+            if (string.Equals(pair.Value._basis?.DocumentKeyId, documentKeyId, StringComparison.Ordinal)
+                && Shadows.TryRemove(pair.Key, out var shadow)) {
+                shadow.Clear("opening retired");
+            }
+        }
+    }
 
     public bool TryGet(long familyId, out AuthoredFamilySnapshot record) {
         lock (this._sync) {
@@ -82,7 +98,6 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
         lock (this._sync)
             return this._familySnapshots.Values.ToList();
     }
-
 
     public ProjectBrowserCollectedIndex GetProjectBrowserIndex(
         RevitDocument document,
@@ -117,7 +132,6 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
         return index;
     }
 
-
     public ParameterEvidencePrimitiveSet GetParameterEvidencePrimitives(RevitDocument document, bool useCache) {
         if (useCache) {
             lock (this._sync) {
@@ -133,14 +147,13 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
         return primitives;
     }
 
-
     internal void Apply(DocumentChange delta, Func<long, DeltaImpact> classify) {
         if (delta.IsOpaqueEdit()) {
             this.Clear("unknown edit impact");
             return;
         }
 
-        var totalIds = delta.Added.Count + delta.Modified.Count + delta.Deleted.Count;
+        var totalIds = delta.AddedElementIds.Count + delta.ModifiedElementIds.Count + delta.DeletedElementIds.Count;
         if (totalIds == 0) return;
 
         if (totalIds > FamiliesRelevance.OversizedChangeThreshold) {
@@ -152,7 +165,7 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
         var browserDirty = false;
         var evidenceDirty = false;
 
-        foreach (var id in delta.Added.Concat(delta.Modified)) {
+        foreach (var id in delta.AddedElementIds.Concat(delta.ModifiedElementIds)) {
             var impact = classify(id);
             if (impact.Unresolved) {
                 this.Clear("unresolved element in edit");
@@ -164,13 +177,13 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
             evidenceDirty |= impact.AffectsParameterEvidence;
         }
 
-        if (delta.Deleted.Count > 0) {
+        if (delta.DeletedElementIds.Count > 0) {
             browserDirty = true;
             evidenceDirty = true;
         }
 
         lock (this._sync) {
-            foreach (var deletedId in delta.Deleted) {
+            foreach (var deletedId in delta.DeletedElementIds) {
                 if (this._familySnapshots.Remove(deletedId))
                     _ = familyEvictions.Add(deletedId);
             }
@@ -191,8 +204,7 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
                 browserDirty,
                 evidenceDirty,
                 totalIds,
-                string.Join("|", delta.Transactions)
-            );
+                string.Join("|", delta.TransactionNames));
         }
     }
 
@@ -207,8 +219,7 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
                 "DocShadow cleared: Reason={Reason}, RemovedFamilySnapshots={RemovedFamilySnapshots}, RemovedProjectBrowserIndexes={RemovedProjectBrowserIndexes}",
                 reason,
                 familyCount,
-                browserCount
-            );
+                browserCount);
         }
     }
 
@@ -242,8 +253,7 @@ internal sealed record ProjectBrowserShadowKey(string Sections, int MaxSamples, 
     ) => new(
         string.Join(",", sections.OrderBy(section => section.ToString()).Select(section => section.ToString())),
         maxSamples,
-        view
-    );
+        view);
 }
 
 internal sealed record ProjectBrowserShadowEntry(

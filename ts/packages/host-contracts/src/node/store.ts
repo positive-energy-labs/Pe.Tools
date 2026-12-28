@@ -168,7 +168,7 @@ export class StateUnavailable extends Error {
   }
 }
 
-export class StateRejected extends StateUnavailable {}
+class StateRejected extends StateUnavailable {}
 
 const unavailable = (path: StatePath, cause: unknown) => ({
   kind: "unavailable" as const,

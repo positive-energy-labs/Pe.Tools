@@ -1,11 +1,10 @@
-import { updateInProgress, type UpdateResult } from "@pe/host-contracts/agent";
+import { updateInProgress } from "@pe/host-contracts/agent";
 import { Dialog, DialogContent, DialogTitle } from "@pe/ui/tactile";
 import { Button, OutcomeLine } from "@pe/ui/write";
 import { useEffect, useRef, useState } from "react";
-import { probeSuccessor, respondToUpdate, type SuccessorProbe } from "#/host/install";
+import { probeSuccessor, type SuccessorProbe } from "#/host/install";
 import { reloadSystemAddress } from "#/route/url";
 import { disconnected, machineOf, updateAppReady, updateProgressWords } from "./model";
-import { UpdateResultLine } from "./update";
 import { useMachine } from "./use-machine";
 
 const SUCCESSOR_POLL_MS = 2_000;
@@ -13,50 +12,17 @@ const SUCCESSOR_WAIT_MS = 15 * 60_000;
 const RECOVERY_WORDS =
   "To find Pe.Tools at its current address, open Pe.Tools Tray from the Start menu.";
 
-function ResultBanner({ result, abandoned }: { result: UpdateResult; abandoned: boolean }) {
-  useEffect(() => {
-    let frame: number | undefined;
-    const confirm = () => {
-      if (document.visibilityState !== "visible" || frame !== undefined) return;
-      frame = requestAnimationFrame(() => {
-        frame = requestAnimationFrame(() => {
-          frame = undefined;
-          if (document.visibilityState === "visible")
-            void respondToUpdate(result.requestId, "shown").catch(() => {});
-        });
-      });
-    };
-    confirm();
-    document.addEventListener("visibilitychange", confirm);
-    return () => {
-      if (frame !== undefined) cancelAnimationFrame(frame);
-      document.removeEventListener("visibilitychange", confirm);
-    };
-  }, [result.requestId]);
-  return (
-    <div data-ground="artifact" className="px-3 py-2">
-      {abandoned ? (
-        <p>Result of the abandoned update{result.version ? ` to ${result.version}` : ""}.</p>
-      ) : null}
-      <UpdateResultLine outcome={result.outcome} version={result.version} />
-    </div>
-  );
-}
-
 export function InstallScrim() {
   const reading = useMachine();
   const machine = machineOf(reading);
-  const lifecycle = machine?.update.lifecycle;
-  const state = lifecycle && updateInProgress(lifecycle) ? lifecycle : null;
-  const requestId = state?.requestId;
+  const phase = machine?.update.phase ?? null;
+  const targetVersion = machine?.update.check?.targetSemVer ?? null;
+  const active = updateInProgress(phase);
   const [hostDown, setHostDown] = useState(false);
-  const gone = state !== null && (disconnected(reading) || hostDown);
+  const gone = active && (disconnected(reading) || hostDown);
   const [expired, setExpired] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-  const [dismissing, setDismissing] = useState(false);
-  const [dismissError, setDismissError] = useState<string | null>(null);
-  const dialog = state && "dialog" in state ? state.dialog : null;
-  const blocked = state !== null && (gone ? !dismissed : dialog !== "dismissed");
+  const blocked = active && !dismissed;
   const version = machine?.host?.version ?? null;
   const processId = machine?.host?.process.pid ?? null;
   const firstHost = useRef<{ version: string; pid: number } | null>(null);
@@ -68,22 +34,22 @@ export function InstallScrim() {
     if (!gone) return;
     const timer = setTimeout(() => setExpired(true), SUCCESSOR_WAIT_MS);
     return () => clearTimeout(timer);
-  }, [gone, requestId]);
+  }, [gone, phase]);
 
   useEffect(() => {
     if (version === null || processId === null) return;
     const initial = (firstHost.current ??= { version, pid: processId });
-    if (state) updateProcess.current ??= processId;
+    if (active) updateProcess.current ??= processId;
     if (
       initial.version !== version ||
       (updateProcess.current !== null && updateProcess.current !== processId)
     )
       reloadSystemAddress();
-  }, [state, version, processId]);
+  }, [active, version, processId]);
 
   const isDisconnected = disconnected(reading);
   useEffect(() => {
-    if (!state) return setHostDown(false);
+    if (!active) return setHostDown(false);
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
@@ -99,24 +65,15 @@ export function InstallScrim() {
       live = false;
       clearTimeout(timer);
     };
-  }, [Boolean(state), isDisconnected, version, processId]);
+  }, [active, isDisconnected, version, processId]);
 
-  const currentResult =
-    lifecycle?.state === "result" && machine?.update.showUpdateResult ? lifecycle : null;
-  const notices =
-    reading.state === "ready"
-      ? [
-          ...(currentResult ? [{ result: currentResult, abandoned: false }] : []),
-          ...(machine?.update.previousResults ?? []),
-        ].map((notice) => <ResultBanner key={notice.result.requestId} {...notice} />)
-      : [];
   const bannerText =
     gone && dismissed && expired
       ? RECOVERY_WORDS
-      : state && reading.state === "ready" && updateAppReady(state)
-        ? updateProgressWords(state)
+      : active && reading.state === "ready" && updateAppReady(phase)
+        ? updateProgressWords(phase, targetVersion)
         : null;
-  if (bannerText || (!blocked && notices.length))
+  if (bannerText)
     return (
       <aside
         popover="manual"
@@ -124,29 +81,16 @@ export function InstallScrim() {
         className="pointer-events-none inset-x-3 top-auto bottom-3 w-auto flex-col items-center gap-2 open:flex"
         style={{ background: "none" }}
       >
-        {notices}
-        {bannerText ? (
-          <p role="status" data-ground="artifact" className="px-3 py-2">
-            {bannerText}
-          </p>
-        ) : null}
+        <p role="status" data-ground="artifact" className="px-3 py-2">
+          {bannerText}
+        </p>
       </aside>
     );
-
-  const onDismiss = () => {
-    if (gone) return setDismissed(true);
-    if (!requestId || dismissing) return;
-    setDismissing(true);
-    setDismissError(null);
-    void respondToUpdate(requestId, "dismiss")
-      .catch((err) => setDismissError(err instanceof Error ? err.message : String(err)))
-      .finally(() => setDismissing(false));
-  };
 
   return (
     <Dialog open={blocked} dismissible={false}>
       <DialogContent className="grid gap-gutter">
-        <DialogTitle>{state?.version ? `Updating to ${state.version}` : "Updating"}</DialogTitle>
+        <DialogTitle>{targetVersion ? `Updating to ${targetVersion}` : "Updating"}</DialogTitle>
         <div role="status" className="flex flex-col gap-2">
           {gone ? (
             <>
@@ -156,14 +100,10 @@ export function InstallScrim() {
               </p>
               {expired ? <p>{RECOVERY_WORDS}</p> : null}
             </>
-          ) : state ? (
-            <OutcomeLine kind="busy" text={updateProgressWords(state)} />
+          ) : active ? (
+            <OutcomeLine kind="busy" text={updateProgressWords(phase, targetVersion)} />
           ) : null}
-          {dismissError && !gone ? <OutcomeLine kind="error" text={dismissError} /> : null}
-          {notices}
-          {gone || dialog === "dismissible" ? (
-            <Button label="Dismiss" kind="quiet" busy={dismissing} onPress={onDismiss} />
-          ) : null}
+          {gone ? <Button label="Dismiss" kind="quiet" onPress={() => setDismissed(true)} /> : null}
         </div>
       </DialogContent>
     </Dialog>

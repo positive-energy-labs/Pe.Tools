@@ -48,7 +48,7 @@ try {
     if ($errors.Count) { throw $errors[0] }
     $assignment = $ast.Find({ param($node) $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$services' }, $true)
     Invoke-Expression $assignment.Extent.Text
-    if ($services -ne 'C:\src\Pe.Tools\.artifacts\pe-tools\state\service') { throw "tray service receipts resolved to '$services'" }
+    if ($services -ne 'C:\src\Pe.Tools\.artifacts\pe-tools\services') { throw "tray service receipts resolved to '$services'" }
     Write-Output 'PASS tray finds checkout service receipts'
 } finally {
     $env:PE_TOOLS_PRODUCT_HOME = $previousHome

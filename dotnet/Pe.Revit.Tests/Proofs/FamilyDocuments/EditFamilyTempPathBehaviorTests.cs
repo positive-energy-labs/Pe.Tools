@@ -1,5 +1,7 @@
 using System.IO;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 using Pe.Revit.Extensions.ProjDocument;
 
 namespace Pe.Revit.Tests;
@@ -8,7 +10,7 @@ namespace Pe.Revit.Tests;
 public sealed class EditFamilyTempPathBehaviorTests {
     private const string ProbeParameterName = "_PE_EditFamily_TempPath_Probe";
 
-    private static string Key(Document document) => PeDocumentIdentity.KeyOf(document).Value;
+    private static string Key(Document document) => document.DocumentKeyId();
 
     private const string Draft = "family:unsaved:";
 

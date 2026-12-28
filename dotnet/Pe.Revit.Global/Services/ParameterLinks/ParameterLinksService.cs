@@ -1,56 +1,104 @@
-using Pe.Shared.RevitData.Serialization;
-using Pe.Revit.DocumentData.ParameterLinks;
-using Pe.Revit.Global.Services.Document;
-using Pe.Revit.Loader.Documents;
-using Pe.Revit.Operations;
-using Pe.Revit.Failures;
-using Pe.Revit.Tasks;
-using Pe.Revit.Parameters;
-using Pe.Shared.RevitData;
-using Serilog;
 using Autodesk.Revit.DB.Electrical;
+using Pe.Revit.DocumentData.ParameterLinks;
+using Pe.Revit.Extensions.ProjDocument;
+using Pe.Revit.Failures;
+using Pe.Revit.Operations;
+using Pe.Revit.Parameters;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Ui;
+using Pe.Revit.Public.Wire;
+using Pe.Shared.RevitData;
+using Pe.Shared.RevitData.Serialization;
+using Serilog;
+using System.Collections.Concurrent;
+using System.Globalization;
 using RevitDocument = Autodesk.Revit.DB.Document;
 
 namespace Pe.Revit.Global.Services.ParameterLinks;
 
 public sealed class ParameterLinksService {
     private readonly ParameterLinksProfileStorage _storage = new();
-    private IDocumentTracker? _documents;
-    private ParameterLinksUpdater? _updater;
+    private readonly ConcurrentDictionary<string, DocumentState> _states = new(StringComparer.Ordinal);
+    private IUiDocumentTracker? _documents;
+    private PeShellUpdaterForwarder? _shellUpdater;
+    private ParameterLinksUpdater? _standaloneUpdater;
+    private UpdaterId? _activeUpdaterId;
 
     public static ParameterLinksService Instance { get; } = new();
 
     private ParameterLinksService() { }
 
-    public void Initialize(AddInId addInId, IDocumentTracker documents) {
-        if (this._updater != null)
+    public void Initialize(PeShellUpdaterForwarder shellUpdater, IUiDocumentTracker documents) {
+        if (this._activeUpdaterId != null)
             return;
 
         this._documents = documents;
-        this._updater = new ParameterLinksUpdater(
+        this._shellUpdater = shellUpdater;
+        this._activeUpdaterId = shellUpdater.GetUpdaterId();
+        shellUpdater.Bind(this.ExecuteUpdater);
+        documents.Opened += this.OnDocumentOpened;
+        documents.Changed += this.OnDocumentChanged;
+        documents.Closed += this.OnDocumentClosed;
+        Log.Information("Parameter Links: service initialized on shell updater forwarder");
+    }
+
+    public void Initialize(AddInId addInId, IUiDocumentTracker documents) {
+        if (this._activeUpdaterId != null)
+            return;
+
+        this._documents = documents;
+        this._standaloneUpdater = new ParameterLinksUpdater(
             addInId,
             document => this._storage.Read(document).Profile);
-        UpdaterRegistry.RegisterUpdater(this._updater, true);
+        this._activeUpdaterId = this._standaloneUpdater.GetUpdaterId();
+        UpdaterRegistry.RegisterUpdater(this._standaloneUpdater, true);
         documents.Opened += this.OnDocumentOpened;
-        documents.Observed += this.OnDocumentChanged;
+        documents.Changed += this.OnDocumentChanged;
+        documents.Closed += this.OnDocumentClosed;
         Log.Information("Parameter Links: service initialized");
     }
 
-    public void Shutdown() {
+    public void Shutdown(bool clearShellUpdater = true) {
         if (this._documents != null) {
             this._documents.Opened -= this.OnDocumentOpened;
-            this._documents.Observed -= this.OnDocumentChanged;
+            this._documents.Changed -= this.OnDocumentChanged;
+            this._documents.Closed -= this.OnDocumentClosed;
         }
         this._documents = null;
 
-        if (this._updater != null) {
+        if (this._shellUpdater != null) {
+            if (clearShellUpdater)
+                this._shellUpdater.Clear();
+            this._shellUpdater = null;
+        }
+
+        if (this._standaloneUpdater != null) {
             try {
-                if (UpdaterRegistry.IsUpdaterRegistered(this._updater.GetUpdaterId()))
-                    UpdaterRegistry.UnregisterUpdater(this._updater.GetUpdaterId());
+                if (UpdaterRegistry.IsUpdaterRegistered(this._standaloneUpdater.GetUpdaterId()))
+                    UpdaterRegistry.UnregisterUpdater(this._standaloneUpdater.GetUpdaterId());
             } catch (Exception ex) {
                 Log.Warning(ex, "Parameter Links: updater unregister failed");
             }
-            this._updater = null;
+            this._standaloneUpdater = null;
+        }
+
+        this._activeUpdaterId = null;
+        this._states.Clear();
+    }
+
+    private void ExecuteUpdater(UpdaterData data) {
+        try {
+            var document = data.GetDocument();
+            var profile = this._storage.Read(document).Profile;
+            if (profile == null)
+                return;
+            var (evaluation, applied) = ParameterLinksEngine.Reconcile(document, profile);
+            if (applied > 0)
+                Log.Information("Parameter Links: updater applied {Count} write(s) in '{Title}'", applied, document.Title);
+            foreach (var issue in evaluation.Issues.Where(issue => issue.Severity == ParameterLinkIssueSeverity.Error))
+                Log.Warning("Parameter Links: updater {Code}: {Message}", issue.Code, issue.Message);
+        } catch (Exception ex) {
+            Log.Error(ex, "Parameter Links: updater execution failed");
         }
     }
 
@@ -92,8 +140,8 @@ public sealed class ParameterLinksService {
         var applied = 0;
         ParameterLinkEvaluation evaluation = evaluated;
         var committed = false;
-        using (var transaction = DocumentSandbox.BeginCommit(document, "Pe Apply Parameter Links", DocumentTx.RejectErrors,
-                   evaluated.Writes.Select(write => write.TargetElementId.ToElementId()).Append(document.ProjectInformation.Id))) {
+        using (var transaction = DocumentTx.Begin(document, "Pe Apply Parameter Links", DocumentTx.RejectErrors,
+                   evaluated.Writes.Select(write => write.TargetElementId.ToElementId()).Append(document.ProjectInformation.Id).ToList())) {
             if (request.Profile != null)
                 profileChanged = this._storage.Write(document, profile, request.Replacement);
             if (request.Reconcile)
@@ -104,7 +152,6 @@ public sealed class ParameterLinksService {
                 committed = true;
             }
         }
-
 
         if ((profileChanged || applied > 0) && !committed) {
             profileChanged = false;
@@ -123,13 +170,21 @@ public sealed class ParameterLinksService {
             applied);
     }
 
-    private void OnDocumentOpened(TrackedDocument tracked) {
+    private void OnDocumentOpened(TrackedDocumentSummary summary) {
+        if (this._documents?.TryGet(summary.Key.Id) is { } tracked)
+            this.RefreshDocument(tracked);
+    }
+
+    private void OnDocumentClosed(DocsCloseResult closed) =>
+        _ = this._states.TryRemove(closed.DocumentKeyId, out _);
+
+    private void RefreshDocument(TrackedDocument tracked) {
         try {
-            var document = tracked.Resolve();
-            if (document.IsFamilyDocument || tracked.IsLinked)
+            var document = tracked.Document;
+            if (!document.IsValidObject || document.IsFamilyDocument || document.IsLinked)
                 return;
             var read = this._storage.Read(document);
-            var state = tracked.State(_ => new DocumentState());
+            var state = this._states.GetOrAdd(tracked.Key.Id, _ => new DocumentState());
             this.UpdateState(state, read);
             this.RegisterTriggers(document, read.Profile);
         } catch (Exception ex) {
@@ -137,21 +192,24 @@ public sealed class ParameterLinksService {
         }
     }
 
-    private void OnDocumentChanged(TrackedDocument tracked, DocumentChange change) {
-        if (change.Kind != DocumentChangeKind.Edit) return;
-        if (OperationMonitor.PreviewOf(tracked.OpenId) is { } preview) {
-            preview.OnPreviewFailure(tracked, this.OnDocumentOpened);
+    private void OnDocumentChanged(DocumentChange change) {
+        if (change.SaveKind is not (null or DocumentSaveKind.None) || change.Synchronized) return;
+        var tracked = this._documents?.TryGet(change.Document.Key.Id);
+        if (tracked is null) return;
+        var openId = change.Document.Fence.OpenSequence.ToString(CultureInfo.InvariantCulture);
+        if (OperationMonitor.PreviewOf(openId) is { } preview) {
+            preview.OnPreviewFailure(tracked, this.RefreshDocument);
             return;
         }
-        if (!change.Complete || DocumentSandbox.RollbackScopeActive || DocumentSandbox.IsSandboxTransaction(change.Transactions)) return;
+        if (change.IsOpaque || DocumentSandbox.IsInsideRollbackSandbox || DocumentSandbox.IsSandboxTransaction(change.TransactionNames)) return;
         try {
-            var document = tracked.Resolve();
-            if (document.IsFamilyDocument ||
-                !change.Modified.Contains(document.ProjectInformation.Id.Value()))
+            var document = tracked.Document;
+            if (!document.IsValidObject || document.IsFamilyDocument ||
+                !change.ModifiedElementIds.Contains(document.ProjectInformation.Id.Value()))
                 return;
 
             var read = this._storage.Read(document);
-            this.UpdateState(tracked.State(_ => new DocumentState()), read);
+            this.UpdateState(this._states.GetOrAdd(tracked.Key.Id, _ => new DocumentState()), read);
             this.RegisterTriggers(document, read.Profile);
         } catch (Exception ex) {
             Log.Warning(ex, "Parameter Links: failed to refresh profile after a document change");
@@ -159,9 +217,10 @@ public sealed class ParameterLinksService {
     }
 
     private DocumentState ResolveState(RevitDocument document, bool refreshTriggers = true) {
-        var tracked = refreshTriggers ? this._documents?.Find(document) : null;
-        if (tracked != null && OperationMonitor.PreviewOf(tracked.OpenId) == null) {
-            var state = tracked.State(_ => new DocumentState());
+        var tracked = refreshTriggers ? this._documents?.TryGet(document) : null;
+        if (tracked != null
+            && OperationMonitor.PreviewOf(tracked.Fence.OpenSequence.ToString(CultureInfo.InvariantCulture)) == null) {
+            var state = this._states.GetOrAdd(tracked.Key.Id, _ => new DocumentState());
             var read = this._storage.Read(document);
             this.UpdateState(state, read);
             this.RegisterTriggers(document, read.Profile);
@@ -174,10 +233,10 @@ public sealed class ParameterLinksService {
     }
 
     private void RegisterTriggers(RevitDocument document, ParameterLinkProfile? profile) {
-        if (this._updater == null || (PeDocumentIdentity.TryGetOpenId(document, out var id)
-            && OperationMonitor.PreviewOf(id) != null)) return;
+        if (this._activeUpdaterId is not { } updaterId
+            || (document.TryGetOpenId(out var id) && OperationMonitor.PreviewOf(id) != null))
+            return;
 
-        var updaterId = this._updater.GetUpdaterId();
         try {
             UpdaterRegistry.RemoveDocumentTriggers(updaterId, document);
         } catch {
@@ -192,13 +251,13 @@ public sealed class ParameterLinksService {
 
         var definitions = profile.Definitions.ToDictionary(definition => definition.Id, StringComparer.OrdinalIgnoreCase);
         var activeDefinitions = profile.Assignments
-                     .Where(assignment => assignment.Enabled)
-                     .Select(assignment => definitions.GetValueOrDefault(assignment.DefinitionId))
-                     .Where(definition => definition != null)
-                     .Cast<ParameterLinkDefinition>()
-                     .ToList();
+            .Where(assignment => assignment.Enabled)
+            .Select(assignment => definitions.GetValueOrDefault(assignment.DefinitionId))
+            .Where(definition => definition != null)
+            .Cast<ParameterLinkDefinition>()
+            .ToList();
         foreach (var sourceCategoryId in activeDefinitions
-                     .Select(definition => definition!.SourceCategoryId)
+                     .Select(definition => definition.SourceCategoryId)
                      .Distinct()) {
             try {
                 UpdaterRegistry.AddTrigger(
@@ -241,7 +300,7 @@ public sealed class ParameterLinksService {
             .ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
         return new ParameterLinksRuntimeStatus(
             state.HasStoredProfile,
-            this._updater != null,
+            this._activeUpdaterId != null,
             profile?.Definitions.Count(definition => enabledDefinitionIds.Contains(definition.Id)) ?? 0,
             enabledAssignments);
     }
@@ -263,5 +322,4 @@ public sealed class ParameterLinksService {
         public string? ReadError;
         public OwnerBlobReplacement? Replacement;
     }
-
 }

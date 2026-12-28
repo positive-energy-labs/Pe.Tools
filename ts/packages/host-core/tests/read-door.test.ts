@@ -18,6 +18,7 @@ import { Readings } from "../src/readings/index.ts";
 import { rehearsalOutcomesLayer } from "../src/rehearsal/index.ts";
 import { designSelectionResolverLayer } from "../src/selection/index.ts";
 import { spaceObservationsLayer } from "../src/space/index.ts";
+import { SSE_EVENT_TYPES } from "@pe/revit-client/protocol";
 import { effectTest } from "./effect-test.ts";
 import {
   AuthorityDb,
@@ -33,6 +34,7 @@ import {
   WorkWrite,
   writer,
   NestedRead,
+  sha256Hex,
   type RevitSessionRef,
 } from "../src/index.ts";
 import {
@@ -43,7 +45,12 @@ import {
   ReadRegistry,
   type RegisteredRead,
 } from "../src/reads/index.ts";
-import { createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
+import {
+  createInMemoryTestLayer,
+  makeSseEvent,
+  makeTrackedDoc,
+  peDbSchema,
+} from "./in-memory-layer.ts";
 
 const HUMAN_LOCAL: Caller = { kind: "human", via: "local" };
 const PEA_CALLER: Caller = {
@@ -787,35 +794,29 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           buildStamp: "test",
           selector: { lane: "dev", serviceName: "test", sourceRoot: null, installedRoot: null },
         });
-        const fence = { incarnationId: "inc-fl", openId: "open-fl-1", keyEpoch: 1 };
+        const fence = { incarnationId: "inc-fl", openId: "1", keyEpoch: 0 };
         const frame = (
           seq: number,
           doc: {
             readonly title: string;
             readonly isActive: boolean;
-            readonly projectHome: string | null;
             readonly changeRevision: number;
           },
-          event = "snapshot",
+          eventType: string = SSE_EVENT_TYPES.docOpened,
         ) =>
-          JSON.stringify({
-            event,
-            incarnationId: fence.incarnationId,
-            seq,
-            documents: [
-              {
-                openId: fence.openId,
-                key: DOC_A,
-                source: DOC_A,
-                fence,
-                title: doc.title,
-                isActive: doc.isActive,
-                isFamilyDocument: false,
-                projectHome: doc.projectHome,
-                changeRevision: doc.changeRevision,
-              },
-            ],
-          });
+          makeSseEvent(
+            seq + 1,
+            eventType,
+            makeTrackedDoc({
+              key: DOC_A,
+              openIncarnationId: fence.incarnationId,
+              openSequence: 1,
+              revisionSequence: doc.changeRevision,
+              title: doc.title,
+              isActive: doc.isActive,
+              isFamily: false,
+            }) as never,
+          );
 
         const inventoryReadDef = defineRead({
           key: "test.fl.inventory",
@@ -868,7 +869,6 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           const baseDoc = {
             title: "Hospital.rvt",
             isActive: true,
-            projectHome: "/projects/a",
             changeRevision: 1,
           };
           yield* mem.controls.revit.pushEvent(s1.sessionId, frame(0, baseDoc));
@@ -904,16 +904,32 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           expect(yield* clock.moved(beforeActive, [feedDep.document(DOC_A)])).toBe(false);
 
           const beforeHome = yield* clock.last;
-          const afterHomeDoc = { ...afterActiveDoc, projectHome: "/projects/b" };
-          yield* mem.controls.revit.pushEvent(s1.sessionId, frame(4, afterHomeDoc));
+          const homeHold = yield* mem.controls.revit.holdOp("fl-home-bind");
+          const homeFiber = yield* Effect.forkChild(
+            fleet.dispatch({
+              requestId: "fl-home-bind",
+              intentSha: sha256Hex("fl-home-bind"),
+              sessionId: s1.sessionId,
+              key: "project.home.get",
+              body: {},
+              target: { key: DOC_A, fence },
+              via: null,
+            }),
+          );
+          yield* Deferred.await(homeHold.started);
+          yield* homeHold.release({
+            verdict: "committed",
+            result: { state: "bound", path: "/projects/b", set: null, from: null, username: "u" },
+          });
+          yield* Fiber.join(homeFiber);
           expect(yield* waitUntilMoved(clock, beforeHome, feedDep.inventory)).toBe(true);
           expect(yield* clock.moved(beforeHome, [feedDep.document(DOC_A)])).toBe(true);
 
           const beforeChange = yield* clock.last;
-          const afterChangeDoc = { ...afterHomeDoc, changeRevision: 2 };
+          const afterChangeDoc = { ...afterActiveDoc, changeRevision: 2 };
           yield* mem.controls.revit.pushEvent(
             s1.sessionId,
-            frame(5, afterChangeDoc, "DocumentChanged"),
+            frame(5, afterChangeDoc, SSE_EVENT_TYPES.docChanged),
           );
           expect(yield* waitUntilMoved(clock, beforeChange, feedDep.inventory)).toBe(true);
           expect(yield* waitUntilMoved(clock, beforeChange, feedDep.document(DOC_A))).toBe(true);
@@ -951,7 +967,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
       });
       const mem = createInMemoryTestLayer();
       const fullLayer = openCoreLayer({ reads: [def] }).pipe(Layer.provideMerge(mem.layer));
-      const fence = { incarnationId: "inc-live", openId: "open-live", keyEpoch: 3 };
+      const fence = { incarnationId: "inc-live", openId: "3", keyEpoch: 0 };
       const s1 = {
         sessionId: "session-live-fence",
         process: {
@@ -995,24 +1011,19 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
         const seqBefore = yield* clock.last;
         yield* mem.controls.revit.pushEvent(
           s1.sessionId,
-          JSON.stringify({
-            event: "snapshot",
-            incarnationId: fence.incarnationId,
-            seq: 1,
-            documents: [
-              {
-                openId: fence.openId,
-                key: DOC_A,
-                source: DOC_A,
-                fence,
-                title: "Live.rvt",
-                isActive: true,
-                isFamilyDocument: false,
-                projectHome: "/projects/live",
-                changeRevision: 1,
-              },
-            ],
-          }),
+          makeSseEvent(
+            1,
+            SSE_EVENT_TYPES.docOpened,
+            makeTrackedDoc({
+              key: DOC_A,
+              openIncarnationId: fence.incarnationId,
+              openSequence: 3,
+              revisionSequence: 1,
+              title: "Live.rvt",
+              isActive: true,
+              isFamily: false,
+            }) as never,
+          ),
         );
         for (let i = 0; i < 80; i++) {
           if (yield* clock.moved(seqBefore, [feedDep.inventory])) break;

@@ -1,4 +1,5 @@
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Wire;
 
 namespace Pe.Revit.Global.Services.Document;
 
@@ -13,10 +14,10 @@ public class MruViewBuffer {
 
     public static MruViewBuffer Instance { get; } = new();
 
-    public void RecordViewActivation(TrackedDocument document, ElementId viewId) {
+    public void RecordViewActivation(TrackedDocumentSummary document, ElementId viewId) {
         if (viewId == null || viewId == ElementId.InvalidElementId) return;
 
-        var newRef = new ViewRef(document, viewId, DateTime.Now);
+        var newRef = new ViewRef(document.Key.Id, viewId, DateTime.Now);
         if (this._previous != null && !this._previous.SameView(newRef) &&
             ShouldCommit(this._previous, this._prior)) {
             _ = this._buffer.RemoveAll(v => v.SameView(this._previous));
@@ -34,17 +35,20 @@ public class MruViewBuffer {
 
         var views = new List<View>();
         var currentView = uiApp.GetActiveView();
+        var currentDocKey = currentView?.Document is { IsValidObject: true } curDoc ? curDoc.DocumentKeyId() : null;
         if (currentView != null)
             views.Add(currentView);
 
+        var tracker = DocumentTrackerAccessor.Current;
         foreach (var viewRef in this._buffer) {
             if (currentView != null && viewRef.ViewId == currentView.Id &&
-                viewRef.Document.Matches(currentView.Document))
+                string.Equals(viewRef.DocumentKeyId, currentDocKey, StringComparison.Ordinal))
                 continue;
 
             View? view = null;
             try {
-                view = viewRef.Document.Resolve().GetElement(viewRef.ViewId) as View;
+                if (tracker?.TryGet(viewRef.DocumentKeyId) is { Document: { IsValidObject: true } doc })
+                    view = doc.GetElement(viewRef.ViewId) as View;
             } catch {
             }
 
@@ -55,11 +59,11 @@ public class MruViewBuffer {
         return views;
     }
 
-    public void RemoveDocumentViews(DocumentKey key) {
-        _ = this._buffer.RemoveAll(v => v.Document.Key == key);
-        if (this._previous?.Document.Key == key)
+    public void RemoveDocumentViews(string documentKeyId) {
+        _ = this._buffer.RemoveAll(v => string.Equals(v.DocumentKeyId, documentKeyId, StringComparison.Ordinal));
+        if (string.Equals(this._previous?.DocumentKeyId, documentKeyId, StringComparison.Ordinal))
             this._previous = null;
-        if (this._prior?.Document.Key == key)
+        if (string.Equals(this._prior?.DocumentKeyId, documentKeyId, StringComparison.Ordinal))
             this._prior = null;
     }
 
@@ -69,11 +73,13 @@ public class MruViewBuffer {
         if (DateTime.Now - previous.ActivatedAt >= MinViewDuration)
             return true;
 
-        return prior == null || ReferenceEquals(previous.Document, prior.Document);
+        return prior == null || string.Equals(previous.DocumentKeyId, prior.DocumentKeyId, StringComparison.Ordinal);
     }
 
-    private sealed record ViewRef(TrackedDocument Document, ElementId ViewId, DateTime ActivatedAt) {
+    private sealed record ViewRef(string DocumentKeyId, ElementId ViewId, DateTime ActivatedAt) {
         public bool SameView(ViewRef? other) =>
-            other != null && ReferenceEquals(this.Document, other.Document) && this.ViewId == other.ViewId;
+            other != null
+            && string.Equals(this.DocumentKeyId, other.DocumentKeyId, StringComparison.Ordinal)
+            && this.ViewId == other.ViewId;
     }
 }

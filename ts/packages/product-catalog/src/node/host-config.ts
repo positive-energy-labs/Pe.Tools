@@ -5,19 +5,17 @@ import {
 } from "@pe/host-contracts/contracts";
 import { credentialRegistry, reveal } from "@pe/host-contracts/credential-read";
 import {
-  normalizeSourceRoot,
-  serviceCredentials,
-} from "@pe/host-contracts/node/service-credentials";
-import { readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
-
-import { productInstallLayout } from "@pe/host-contracts/contracts";
-import {
   checkoutRootFrom,
+  discoverServiceSync,
   hostContextTokenPath,
+  normalizeSourceRoot,
   productRoot,
   runtimeOwnerRejection,
+  wrapServiceToken,
 } from "@pe/host-contracts/node/service-identity";
+import { readFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { productInstallLayout } from "@pe/host-contracts/contracts";
 import { firstNonBlank } from "../client/cli-values.ts";
 
 import { resolveLaneAndRoot, runtimeRoot } from "@pe/runtime/runtime-owner";
@@ -53,7 +51,9 @@ function laneTokenBaseUrl(token: string): string | null | undefined {
 }
 
 function discoverOwnHost(expected: ReturnType<typeof resolveLaneAndRoot>): string | null {
-  const live = serviceCredentials.discoverServiceSync(productRoot(expected), expected.serviceName);
+  const live = discoverServiceSync(productRoot(expected), expected.serviceName, {
+    wrapToken: wrapServiceToken,
+  });
   if (!live) return null;
   if (
     expected.lane === "installed" &&

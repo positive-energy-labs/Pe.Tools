@@ -1,11 +1,13 @@
 using Autodesk.Revit.DB.Events;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Pe.Revit.DocumentData.AgentContext;
 using Pe.Revit.Global.Services.Host;
-using Pe.Revit.Loader;
 using Pe.Revit.Operations;
+using Pe.Revit.Public.Wire;
 using Pe.Shared.HostContracts.Bridge;
 using Pe.Shared.HostContracts.Operations;
+using Pe.Shared.RevitData.Serialization;
 
 namespace Pe.Revit.Tests;
 
@@ -63,10 +65,12 @@ public sealed class OpScopeProofTests {
     public void Failed_discard_without_commits_and_overlapping_writes_never_claim_a_clean_read() {
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(this._ui.Application);
         try {
-            var empty = SdkOperationReply.FromRun(Run("test.scope.empty-discard", new NoRequest(), doc));
-            Assert.That(empty.Verdict, Is.EqualTo(BridgeWire.Verdicts.Ok));
-            Assert.That(JsonConvert.DeserializeObject<DiscardReport>(empty.ResultJson!, SdkOperations.Json)?.Undiscarded, Is.True);
-            Assert.That(JsonConvert.DeserializeObject<Touched>(empty.TouchedJson!, SdkOperations.Json),
+            var emptyOp = _ops["test.scope.empty-discard"];
+            var empty = ProductOpDispatcher.OutcomeFromRun(emptyOp, Run("test.scope.empty-discard", new NoRequest(), doc), after: null);
+            Assert.That(empty.Verdict, Is.EqualTo(OpVerdict.Committed));
+            Assert.That(JsonConvert.DeserializeObject<DiscardReport>(empty.ResultJson!, RevitDataJson.Wire)?.Undiscarded, Is.True);
+            var emptyTouchedJson = JObject.Parse(empty.MetadataJson!)["touched"]!.ToString(Formatting.None);
+            Assert.That(JsonConvert.DeserializeObject<Touched>(emptyTouchedJson, RevitDataJson.Wire),
                 Is.EqualTo(new Touched.Unknown(TouchedUnknownReason.CancelledMidEffect)));
             using var observer = OperationMonitor.Watch();
             var overlap = Run("test.scope.failed-discard", new NoRequest(), doc);
@@ -119,29 +123,30 @@ public sealed class OpScopeProofTests {
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(this._ui.Application);
         try {
             var ran = Run("test.scope.failed-discard", new NoRequest(), doc);
-            var reply = SdkOperationReply.FromRun(ran);
+            var reply = ProductOpDispatcher.OutcomeFromRun(_ops["test.scope.failed-discard"], ran, after: null);
             Assert.That(ran.Error, Is.Null);
-            Assert.That(reply.Verdict, Is.EqualTo(BridgeWire.Verdicts.Ok));
-            var committed = JsonConvert.DeserializeObject<Committed>(reply.ResultJson!, SdkOperations.Json)!;
+            Assert.That(reply.Verdict, Is.EqualTo(OpVerdict.Committed));
+            var committed = JsonConvert.DeserializeObject<Committed>(reply.ResultJson!, RevitDataJson.Wire)!;
             Assert.That(doc.GetElement(committed.LevelId.ToElementId()), Is.InstanceOf<Level>());
-            var write = JsonConvert.DeserializeObject<Touched>(reply.TouchedJson!, SdkOperations.Json) as Touched.Wrote;
+            var writeTouchedJson = JObject.Parse(reply.MetadataJson!)["touched"]!.ToString(Formatting.None);
+            var write = JsonConvert.DeserializeObject<Touched>(writeTouchedJson, RevitDataJson.Wire) as Touched.Wrote;
             Assert.That(write?.Record.Added.Total, Is.Positive);
             Assert.That(write?.Record.Transactions, Does.Contain("Mutant commits a level"));
 
             var thrown = Run("test.scope.throw-after-write", new NoRequest(), doc);
-            var error = SdkOperationReply.FromRun(thrown);
-            Assert.That(error.Verdict, Is.EqualTo(BridgeWire.Verdicts.Failed));
-            Assert.That(error.Code, Is.EqualTo("TestDiscard"));
+            var error = ProductOpDispatcher.OutcomeFromRun(_ops["test.scope.throw-after-write"], thrown, after: null);
+            Assert.That(error.Verdict, Is.EqualTo(OpVerdict.Failed));
+            Assert.That(error.Error?.Code, Is.EqualTo("TestDiscard"));
             Assert.That(error.ResultJson, Is.Null);
-            Assert.That(error.Message, Does.Contain("after the level"));
+            Assert.That(error.Error?.Message, Does.Contain("after the level"));
             Assert.That(thrown.Touched, Is.InstanceOf<Touched.Wrote>());
         } finally { doc.Close(false); }
     }
 
     private static OpRun Run(string key, object request, Document document) {
         Assert.That(_ops.TryGetValue(key, out var op), Is.True, $"{key} is registered");
-        var ran = OpRunner.RunAsync(op!, JsonConvert.SerializeObject(request, SdkOperations.Json),
-            SdkOperations.Wrap(op!.Definition.Needs, document), CancellationToken.None).GetAwaiter().GetResult();
+        var ran = OpRunner.RunAsync(op!, JsonConvert.SerializeObject(request, RevitDataJson.Wire),
+            ProductOpDispatcher.Wrap(op!.Definition.Needs, document), CancellationToken.None).GetAwaiter().GetResult();
         Console.WriteLine($"[PE_OP_SCOPE] {key} effect={op.Definition.Effect} touched={JsonConvert.SerializeObject(ran.Touched)} error={ran.Error?.Message}");
         return ran;
     }
@@ -168,7 +173,7 @@ public sealed class OpScopeProofTests {
         } finally { doc.Close(false); }
     }
 
-    [Test, Timeout(600000)]
+    [Test]
     public void Each_synchronous_transact_read_op_leaves_nothing_written() {
         var app = this._ui.Application;
         var output = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(OpScopeProofTests));

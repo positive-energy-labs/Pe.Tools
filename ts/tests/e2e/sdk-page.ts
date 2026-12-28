@@ -3,7 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserPage } from "@pe/browser";
-import type { RecentDocument } from "@pe/host-contracts/pe-revit-contract";
+import type { CapabilityRecent } from "@pe/host-contracts/agent";
 import { fakeSdk } from "../isolated-home/fake-sdk.ts";
 import { log, openPage, startHost, until as untilFor } from "./crossing-page.ts";
 import { exited, stopOwned } from "./owned-runtime.ts";
@@ -38,7 +38,7 @@ export async function sdkWorld(name: string, out: string) {
     delete env[key];
 
   const recents = (
-    rows: readonly (Partial<RecentDocument> & { title: string; year: number })[],
+    rows: readonly (Partial<CapabilityRecent> & { title: string; year: number })[],
   ) => {
     mkdirSync(join(root, "home", "Revit"), { recursive: true });
     writeFileSync(

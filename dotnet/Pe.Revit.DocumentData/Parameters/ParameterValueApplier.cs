@@ -1,8 +1,8 @@
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
+using Pe.Revit.Public.Db;
 using Pe.Revit.Parameters;
 using Pe.Shared.RevitData.Families;
 using Pe.Revit.Failures;
-using Pe.Revit.Tasks;
 using Pe.Shared.RevitData;
 using System.Globalization;
 
@@ -27,7 +27,7 @@ public static class ParameterValueApplier {
             throw new ArgumentException(
                 $"Edit count {edits.Count} exceeds the {ParameterValueApplyBounds.MaxEditsPerCall}-edit cap per call. Split the batch and retry.",
                 nameof(request));
-        var key = PeDocumentIdentity.TryGetKey(document, out var identity) ? identity.Value : null;
+        var key = document.TryGetDocumentKey(out var identity) ? identity.Id : null;
         if (edits.Count == 0)
             return new ParameterValueApplyData(0, request.DryRun, [], DocumentKey: key);
         var groups = edits.Select(edit => (IReadOnlyList<ParameterValueEdit>)[edit]).ToList();
@@ -36,12 +36,12 @@ public static class ParameterValueApplier {
             return new ParameterValueApplyData(0, true, read, Reach(document, read), key);
         }
 
-        using var transaction = DocumentSandbox.BeginCommit(
+        using var transaction = DocumentTx.Begin(
             document,
             string.IsNullOrWhiteSpace(request.TransactionName) ? DefaultTransactionName : request.TransactionName!,
             DocumentTx.RejectErrors,
             edits.Select(edit => string.IsNullOrEmpty(edit.UniqueId) ? edit.ElementId.ToElementId() : document.GetElement(edit.UniqueId)?.Id)
-                .OfType<ElementId>());
+                .OfType<ElementId>().ToList());
 
         var written = ApplyGroups(document, groups, dryRun: false, evidence, request.Atomic, request.ExpectedDocumentKey);
         var commitFailures = new List<(bool IsError, string Message)>();
@@ -56,13 +56,13 @@ public static class ParameterValueApplier {
         return new ParameterValueApplyData(applied, false, results, DocumentKey: key);
     }
 
-    internal static ParameterEditPlan.Refusal? Commit(DocumentTx transaction, ICollection<(bool IsError, string Message)> diagnostics, List<string>? warnings = null) {
+    internal static ParameterEditPlan.Refusal? Commit(DocumentTxScope transaction, ICollection<(bool IsError, string Message)> diagnostics, List<string>? warnings = null) {
         try {
             var kept = transaction.CommitOrThrow(diagnostics);
             warnings?.AddRange(kept.Warnings());
             return null;
-        } catch (InvalidOperationException refused) when (refused.InnerException is TxNotCommittedException failure) {
-            var locked = failure.Result.Failures.Any(item => item.Definition == BuiltInFailures.GroupFailures.AtomViolationWhenMultiPlacedInstances.Guid);
+        } catch (InvalidOperationException refused) when (refused.InnerException is DocumentTxNotCommittedException failure) {
+            var locked = failure.Result.Failures.Any(item => item.FailureDefinitionId == BuiltInFailures.GroupFailures.AtomViolationWhenMultiPlacedInstances.Guid);
             return new(locked ? EditRefusalCode.LockedGroup : EditRefusalCode.RevitRejected, refused.Message);
         }
     }
@@ -123,7 +123,7 @@ public static class ParameterValueApplier {
         bool atomic = false,
         string? expectedKey = null
     ) {
-        if (expectedKey != null && (!PeDocumentIdentity.TryGetKey(document, out var key) || key.Value != expectedKey))
+        if (expectedKey != null && (!document.TryGetDocumentKey(out var key) || key.Id != expectedKey))
             return groups.Select(group => (IReadOnlyList<ParameterValueEditResult>)group.Select((_, index) =>
                 new ParameterValueEditResult(index, false, $"Active document does not match expected document '{expectedKey}'.",
                     Code: EditRefusalCode.DocumentMismatch)).ToList()).ToList();

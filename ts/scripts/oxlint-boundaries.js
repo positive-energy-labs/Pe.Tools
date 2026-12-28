@@ -251,8 +251,65 @@ const importBoundariesRule = {
     const inProducts = file.startsWith("products/");
     const inHostSrc = file.startsWith("apps/host/src/");
     const uiSdkBindings = new Set();
+    let importsRevitClient = false;
+
+    const REVIT_CLIENT_METHODS = new Set([
+      "startSession",
+      "stopSession",
+      "resetSession",
+      "hotReloadSession",
+      "planSession",
+      "openDocument",
+      "closeDocument",
+      "saveDocument",
+      "reloadDocument",
+      "reopenDocument",
+      "cloneDocument",
+      "saveFork",
+      "getDocumentHoldings",
+      "getDocumentChanges",
+      "listUnsyncedHeld",
+      "searchCloud",
+      "listCloudRecent",
+      "probeCloudSso",
+      "listCloudVersions",
+      "downloadCloudVersion",
+      "seatAcquire",
+      "seatRelease",
+      "seatDialogs",
+      "seatDismiss",
+      "seatPress",
+      "seatCapture",
+      "seatFocus",
+      "seatGesture",
+      "invokeOp",
+      "getOp",
+      "cancelOp",
+      "listDocs",
+      "watchEvents",
+      "subscribeEvents",
+      "ackEvents",
+      "checkUpdate",
+      "applyUpdate",
+      "getUpdateStatus",
+      "verifyProcess",
+      "reconcileClaim",
+      "getClaim",
+      "forPipe",
+      "sendRpc",
+      "sendRawRpc",
+    ]);
 
     const visitors = visitModuleSpecifiers(({ node, spec, kind, typeOnly }) => {
+      if (
+        spec === "@pe/revit-client" ||
+        spec.startsWith("@pe/revit-client/") ||
+        spec === "@pe/host-contracts/pe-revit-contract" ||
+        spec.endsWith("/revit-transport.ts") ||
+        spec.endsWith("/revit-transport")
+      ) {
+        importsRevitClient = true;
+      }
       if (spec === "@tanstack/react-query" || spec.startsWith("@tanstack/react-query/")) {
         report(node, "@tanstack/react-query is retired; do not import it.");
       }
@@ -520,6 +577,34 @@ const importBoundariesRule = {
           node,
           "createHistory from @ui-sdk/* is forbidden; Host Work owns undo/redo across the repo.",
         );
+      }
+    };
+
+    const prevCallExpression = visitors.CallExpression;
+    visitors.CallExpression = (node) => {
+      prevCallExpression?.(node);
+      if (!prodFile || !importsRevitClient) return;
+      const callee = node.callee;
+      const methodName =
+        callee?.type === "MemberExpression" &&
+        !callee.computed &&
+        callee.property?.type === "Identifier"
+          ? callee.property.name
+          : callee?.type === "Identifier"
+            ? callee.name
+            : null;
+      if (!methodName || !REVIT_CLIENT_METHODS.has(methodName)) return;
+      for (const arg of node.arguments ?? []) {
+        if (
+          arg.type === "TSAsExpression" &&
+          (arg.typeAnnotation?.type === "TSNeverKeyword" ||
+            arg.typeAnnotation?.type === "TSAnyKeyword")
+        ) {
+          report(
+            arg,
+            `Forbidden "${arg.typeAnnotation.type === "TSNeverKeyword" ? "as never" : "as any"}" cast at @pe/revit-client call "${methodName}()"; validate with the SDK Zod schema instead.`,
+          );
+        }
       }
     };
 

@@ -8,10 +8,15 @@ import {
 } from "@pe/host-contracts/agent";
 import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
 import {
-  BridgeWireCodes,
-  BridgeWireFields,
-  BridgeWireRoutes,
-} from "@pe/host-contracts/pe-revit-contract";
+  ERROR_CODES,
+  SSE_EVENT_TYPES,
+  type JsonValue,
+  type OpEnvelope,
+  type OpRequestEnvelope,
+  type OpsCancelResult,
+  type SseEventEnvelope,
+  type TrackedDocumentSummary,
+} from "@pe/revit-client/protocol";
 import {
   Clock,
   Context,
@@ -53,8 +58,19 @@ import {
 } from "../src/index.ts";
 import { FeedDeps } from "../src/services.ts";
 import { effectTest } from "./effect-test.ts";
-import { createInMemoryTestLayer, decodeWireJson } from "./in-memory-layer.ts";
-import { decodeLineageEvents, sdkOpCancelPath, sdkOpPath } from "../src/fleet/wire.ts";
+import {
+  createInMemoryTestLayer,
+  decodeWireJson,
+  makeOpEnvelope,
+  makeSseEvent,
+  makeTrackedDoc,
+} from "./in-memory-layer.ts";
+import {
+  classifyOpEnvelope,
+  decodeLineagePayload,
+  PE_TOOLS_PRODUCT_ID,
+  trackedDocumentToFleet,
+} from "../src/fleet/wire.ts";
 
 const DOC_KEY_1 = documentKeySchema.parse("cloud:model-11111111-1111-1111-1111-111111111111");
 const DOC_KEY_2 = documentKeySchema.parse("cloud:model-22222222-2222-2222-2222-222222222222");
@@ -72,42 +88,63 @@ const makeAct = (
   key: DocumentKey,
   incarnationId: string,
   openId: string,
-  keyEpoch = 1,
+  keyEpoch = 0,
 ): DocumentActTarget => ({
   key,
   fence: { incarnationId, openId, keyEpoch },
 });
 
-const sseSnapshot = (
+const docEvent = (
   incarnationId: string,
   seq: number,
-  docs: ReadonlyArray<{
-    readonly openId: string;
+  doc: {
+    readonly openSequence: number;
     readonly key: DocumentKey;
     readonly title: string;
     readonly isActive: boolean;
     readonly changeRevision: number;
-    readonly keyEpoch?: number;
-    readonly projectHome?: string;
-  }>,
-  options?: { readonly event?: string; readonly removedOpenIds?: ReadonlyArray<string> },
-) =>
-  JSON.stringify({
-    ...(options?.event ? { event: options.event } : {}),
-    incarnationId,
-    seq,
-    documents: docs.map((d) => ({
-      openId: d.openId,
-      key: d.key,
-      source: d.key,
-      fence: { incarnationId, openId: d.openId, keyEpoch: d.keyEpoch ?? 1 },
-      title: d.title,
-      isActive: d.isActive,
-      changeRevision: d.changeRevision,
-      projectHome: d.projectHome,
-    })),
-    ...(options?.removedOpenIds ? { removedOpenIds: options.removedOpenIds } : {}),
+  },
+  eventType: string = SSE_EVENT_TYPES.docOpened,
+): SseEventEnvelope =>
+  makeSseEvent(
+    seq + 1,
+    eventType,
+    makeTrackedDoc({
+      key: doc.key,
+      openIncarnationId: incarnationId,
+      openSequence: doc.openSequence,
+      revisionSequence: doc.changeRevision,
+      title: doc.title,
+      isActive: doc.isActive,
+    }) as never,
+  );
+
+const unknownRequestEnvelope = (requestId: string): OpEnvelope =>
+  makeOpEnvelope({
+    requestId,
+    opName: "op.unknown",
+    verdict: "rejected",
+    error: {
+      code: ERROR_CODES.OP_NOT_FOUND,
+      message: `Unknown request '${requestId}'.`,
+      retryable: false,
+    },
   });
+
+const cancelResult = (
+  requestId: string,
+  opts: {
+    readonly cancelRequested?: boolean;
+    readonly alreadySettled?: boolean;
+    readonly currentEnvelope?: OpEnvelope | null;
+  } = {},
+): OpsCancelResult => ({
+  requestId,
+  productId: PE_TOOLS_PRODUCT_ID,
+  cancelRequested: opts.cancelRequested ?? false,
+  alreadySettled: opts.alreadySettled ?? false,
+  ...(opts.currentEnvelope !== undefined ? { currentEnvelope: opts.currentEnvelope } : {}),
+});
 
 const bootFleet = (serviceName: string, limits?: Partial<RevitFleetLimitsConfig>) =>
   Effect.gen(function* () {
@@ -387,15 +424,13 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         yield* controls.revit.pushEvent(
           "s1",
-          sseSnapshot("inc-1", 0, [
-            {
-              openId: "open-1",
-              key: DOC_KEY_1,
-              title: "Hospital.rvt",
-              isActive: true,
-              changeRevision: 1,
-            },
-          ]),
+          docEvent("inc-1", 0, {
+            openSequence: 1,
+            key: DOC_KEY_1,
+            title: "Hospital.rvt",
+            isActive: true,
+            changeRevision: 1,
+          }),
         );
         const afterSnap = yield* nextEventMatching(
           eventQueue,
@@ -404,11 +439,11 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(afterSnap.type).toBe("roster");
         const roster1 = yield* fleet.roster;
         expect(roster1.complete).toBe(true);
-        expect(roster1.documents).toEqual([
+        expect(roster1.documents).toMatchObject([
           {
             connection: expect.any(String),
             sessionId: "s1",
-            act: makeAct(DOC_KEY_1, "inc-1", "open-1", 1),
+            act: makeAct(DOC_KEY_1, "inc-1", "1", 0),
             source: DOC_KEY_1,
             title: "Hospital.rvt",
             isActive: true,
@@ -430,26 +465,24 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         yield* controls.revit.pushEvent(
           "s1",
-          sseSnapshot(
+          docEvent(
             "inc-1",
             1,
-            [
-              {
-                openId: "open-1",
-                key: DOC_KEY_1,
-                title: "Hospital.rvt",
-                isActive: true,
-                changeRevision: 2,
-              },
-            ],
-            { event: "DocumentChanged" },
+            {
+              openSequence: 1,
+              key: DOC_KEY_1,
+              title: "Hospital.rvt",
+              isActive: true,
+              changeRevision: 2,
+            },
+            SSE_EVENT_TYPES.docChanged,
           ),
         );
         const changed = yield* nextEventMatching(eventQueue, (e) => e.type === "document-changed");
         expect(changed.type).toBe("document-changed");
         if (changed.type === "document-changed") {
           expect(changed.document.changeRevision).toBe(2);
-          expect(changed.document.act).toEqual(makeAct(DOC_KEY_1, "inc-1", "open-1", 1));
+          expect(changed.document.act).toEqual(makeAct(DOC_KEY_1, "inc-1", "1", 0));
         }
 
         const stale = yield* reviewedWrite("stale-edit", roster1.documents[0]!);
@@ -471,15 +504,13 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         yield* TestClock.adjust("500 millis");
         yield* controls.revit.pushEvent(
           "s1",
-          sseSnapshot("inc-1", 2, [
-            {
-              openId: "open-1",
-              key: DOC_KEY_1,
-              title: "Hospital.rvt",
-              isActive: true,
-              changeRevision: 3,
-            },
-          ]),
+          docEvent("inc-1", 2, {
+            openSequence: 1,
+            key: DOC_KEY_1,
+            title: "Hospital.rvt",
+            isActive: true,
+            changeRevision: 3,
+          }),
         );
         yield* nextEventMatching(
           eventQueue,
@@ -534,11 +565,8 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           eventQueue,
           (e) => e.type === "roster" && e.roster.sessions.length === 1,
         );
-        const row = { openId: "open-1", key: DOC_KEY_1, title: "Hospital.rvt", isActive: true };
-        yield* controls.revit.pushEvent(
-          "s1",
-          sseSnapshot("inc-1", 0, [{ ...row, changeRevision: 1 }]),
-        );
+        const row = { openSequence: 1, key: DOC_KEY_1, title: "Hospital.rvt", isActive: true };
+        yield* controls.revit.pushEvent("s1", docEvent("inc-1", 0, { ...row, changeRevision: 1 }));
         yield* nextEventMatching(
           eventQueue,
           (e) => e.type === "roster" && e.roster.documents.length === 1,
@@ -582,19 +610,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         yield* controls.revit.pushEvent(
           "s1",
-          JSON.stringify({
-            event: "DocumentChanged",
-            incarnationId: "inc-1",
-            seq: 1,
-            documents: [
-              {
-                ...row,
-                source: "",
-                fence: { incarnationId: "inc-1", openId: "open-1", keyEpoch: 1 },
-                changeRevision: 2,
-              },
-            ],
-          }),
+          makeSseEvent(2, SSE_EVENT_TYPES.docChanged, { bad: "malformed-doc-summary" }),
         );
         yield* nextEventMatching(
           eventQueue,
@@ -637,16 +653,13 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
       );
       yield* controls.revit.pushEvent(
         "s1",
-        sseSnapshot("inc-5", 0, [
-          {
-            openId: "open-5",
-            key: DOC_KEY_1,
-            title: "Clinic.rvt",
-            isActive: true,
-            changeRevision: 1,
-            keyEpoch: 2,
-          },
-        ]),
+        docEvent("inc-5", 0, {
+          openSequence: 5,
+          key: DOC_KEY_1,
+          title: "Clinic.rvt",
+          isActive: true,
+          changeRevision: 1,
+        }),
       );
       yield* nextEventMatching(
         eventQueue,
@@ -676,7 +689,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             target: {
               kind: "document",
               key: DOC_KEY_1,
-              fence: { incarnationId: "inc-5", openId: "open-5", keyEpoch: 1 },
+              fence: { incarnationId: "inc-5", openId: "4", keyEpoch: 0 },
             },
           })
           .pipe(Effect.provide(readEnv)),
@@ -728,27 +741,23 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
       yield* a.controls.revit.pushEvent(
         "shared-id",
-        sseSnapshot("inc-a", 0, [
-          {
-            openId: "open-a",
-            key: DOC_KEY_1,
-            title: "ModelA.rvt",
-            isActive: true,
-            changeRevision: 1,
-          },
-        ]),
+        docEvent("inc-a", 0, {
+          openSequence: 1,
+          key: DOC_KEY_1,
+          title: "ModelA.rvt",
+          isActive: true,
+          changeRevision: 1,
+        }),
       );
       yield* b.controls.revit.pushEvent(
         "shared-id",
-        sseSnapshot("inc-b", 0, [
-          {
-            openId: "open-b",
-            key: DOC_KEY_2,
-            title: "ModelB.rvt",
-            isActive: true,
-            changeRevision: 1,
-          },
-        ]),
+        docEvent("inc-b", 0, {
+          openSequence: 2,
+          key: DOC_KEY_2,
+          title: "ModelB.rvt",
+          isActive: true,
+          changeRevision: 1,
+        }),
       );
 
       yield* nextEventMatching(
@@ -813,15 +822,13 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         yield* controls.revit.pushEvent(
           "s1",
-          sseSnapshot("inc-7", 0, [
-            {
-              openId: "open-7",
-              key: DOC_KEY_1,
-              title: "Tower.rvt",
-              isActive: true,
-              changeRevision: 1,
-            },
-          ]),
+          docEvent("inc-7", 0, {
+            openSequence: 7,
+            key: DOC_KEY_1,
+            title: "Tower.rvt",
+            isActive: true,
+            changeRevision: 1,
+          }),
         );
         yield* nextEventMatching(
           eventQueue,
@@ -838,15 +845,13 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         yield* TestClock.adjust("500 millis");
         yield* controls.revit.pushEvent(
           "s1",
-          sseSnapshot("inc-7", 1, [
-            {
-              openId: "open-7",
-              key: DOC_KEY_1,
-              title: "Tower.rvt",
-              isActive: true,
-              changeRevision: 2,
-            },
-          ]),
+          docEvent("inc-7", 1, {
+            openSequence: 7,
+            key: DOC_KEY_1,
+            title: "Tower.rvt",
+            isActive: true,
+            changeRevision: 2,
+          }),
         );
         yield* nextEventMatching(
           eventQueue,
@@ -1043,7 +1048,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(q4Res.outcome).toEqual({ kind: "succeeded", result: { echoedKey: "op.q4" } });
         expect(controls.revit.executionCount("s1", "slot-q1")).toBe(0);
 
-        const encoder = new TextEncoder();
         const mem2 = createInMemoryTestLayer({ serviceName: "fleet-cancel-race" });
         const runArrived = yield* Deferred.make<void>();
         const firstCancel404 = yield* Deferred.make<void>();
@@ -1056,65 +1060,55 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             return RevitTransport.of({
               roster: base.roster,
               events: base.events,
-              exchange: (sessionId, request) =>
+              listDocs: base.listDocs,
+              invokeOp: (sessionId, request) =>
                 Effect.gen(function* () {
-                  if (request.method === "POST" && request.path === "/op/run") {
-                    const parsed = JSON.parse(request.body ?? "{}") as { requestId?: string };
-                    if (parsed.requestId === "race-core-1") {
-                      yield* Deferred.succeed(runArrived, undefined);
-                      yield* Deferred.await(firstCancel404);
-                      return {
-                        status: 200,
-                        body: encoder.encode(
-                          JSON.stringify({
-                            requestId: "race-core-1",
-                            key: "op.race",
-                            verdict: "started",
-                          }),
-                        ),
-                      };
-                    }
+                  if (request.requestId === "race-core-1") {
+                    yield* Deferred.succeed(runArrived, undefined);
+                    yield* Deferred.await(firstCancel404);
+                    return makeOpEnvelope({
+                      requestId: "race-core-1",
+                      opName: "op.race",
+                      verdict: "running",
+                    });
                   }
-                  if (request.method === "POST" && request.path === "/op/race-core-1/cancel") {
+                  return yield* base.invokeOp(sessionId, request);
+                }),
+              cancelOp: (sessionId, requestId) =>
+                Effect.gen(function* () {
+                  if (requestId === "race-core-1") {
                     cancelPostCount++;
                     if (cancelPostCount === 1) {
                       yield* Deferred.succeed(firstCancel404, undefined);
-                      return {
-                        status: 404,
-                        body: encoder.encode(
-                          JSON.stringify({
-                            requestId: "race-core-1",
-                            verdict: "refused",
-                            code: "op.unknown-request",
-                          }),
-                        ),
-                      };
+                      return cancelResult("race-core-1", {
+                        cancelRequested: false,
+                        alreadySettled: false,
+                        currentEnvelope: unknownRequestEnvelope("race-core-1"),
+                      });
                     }
                     raceCancelledOnRevit = true;
-                    return {
-                      status: 200,
-                      body: encoder.encode(
-                        JSON.stringify({
-                          requestId: "race-core-1",
-                          key: "op.race",
-                          verdict: "cancelled",
-                        }),
-                      ),
-                    };
+                    return cancelResult("race-core-1", {
+                      cancelRequested: true,
+                      alreadySettled: true,
+                      currentEnvelope: makeOpEnvelope({
+                        requestId: "race-core-1",
+                        opName: "op.race",
+                        verdict: "cancelled",
+                      }),
+                    });
                   }
-                  if (request.method === "GET" && request.path === "/op/race-core-1") {
-                    return {
-                      status: 200,
-                      body: encoder.encode(
-                        JSON.stringify({
-                          requestId: "race-core-1",
-                          key: "op.race",
-                          verdict: raceCancelledOnRevit ? "cancelled" : "running",
-                        }),
-                      ),
-                    };
+                  return yield* base.cancelOp(sessionId, requestId);
+                }),
+              getOp: (sessionId, requestId) =>
+                Effect.gen(function* () {
+                  if (requestId === "race-core-1") {
+                    return makeOpEnvelope({
+                      requestId: "race-core-1",
+                      opName: "op.race",
+                      verdict: raceCancelledOnRevit ? "cancelled" : "running",
+                    });
                   }
-                  return yield* base.exchange(sessionId, request);
+                  return yield* base.getOp(sessionId, requestId);
                 }),
             });
           }),
@@ -1175,47 +1169,74 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           const sends: number[] = [];
           const held = settlement === "held POST";
           let polls = 0;
-          const reply = (verdict: string, code?: string, status = 200) => ({
-            status,
-            body: new TextEncoder().encode(JSON.stringify({ requestId, verdict, code })),
-          });
           const transport = RevitTransport.of({
             ...base,
-            exchange: (sid, req) =>
+            invokeOp: (_sid, req) =>
               Effect.gen(function* () {
-                if (req.method === "POST" && req.path === "/op/run") {
-                  requestId = (JSON.parse(req.body!) as { requestId: string }).requestId;
-                  yield* Deferred.succeed(runArrived, undefined);
-                  if (held) {
-                    const stopped = yield* Deferred.await(accepted).pipe(
-                      Effect.timeoutOption("2500 millis"),
-                    );
-                    return reply(Option.isSome(stopped) ? "cancelled" : "ok");
-                  }
-                  yield* Deferred.await(releaseRun);
-                  return reply("started");
+                requestId = req.requestId;
+                yield* Deferred.succeed(runArrived, undefined);
+                if (held) {
+                  const stopped = yield* Deferred.await(accepted).pipe(
+                    Effect.timeoutOption("2500 millis"),
+                  );
+                  return makeOpEnvelope({
+                    requestId,
+                    opName: req.opName,
+                    verdict: Option.isSome(stopped) ? "cancelled" : "committed",
+                    ...(Option.isNone(stopped) ? { result: {} } : {}),
+                  });
                 }
-                if (req.method === "POST" && req.path === `/op/${requestId}/cancel`) {
-                  const elapsed = (yield* Clock.currentTimeMillis) - start;
-                  sends.push(elapsed);
-                  if (firstUnknown && sends.length === 1)
-                    return reply("refused", "op.unknown-request", 404);
-                  if (held ? elapsed < 1500 : sends.length < 4)
-                    return reply("started", "op.still-running");
-                  const accept = Deferred.succeed(accepted, undefined);
-                  yield* held && firstUnknown
-                    ? accept.pipe(
-                        Effect.andThen(Effect.never),
-                        Effect.onInterrupt(() => Deferred.succeed(cancelInterrupted, undefined)),
-                      )
-                    : accept;
-                  return reply("cancelled");
+                yield* Deferred.await(releaseRun);
+                return makeOpEnvelope({ requestId, opName: req.opName, verdict: "running" });
+              }),
+            cancelOp: (_sid, rid) =>
+              Effect.gen(function* () {
+                const elapsed = (yield* Clock.currentTimeMillis) - start;
+                sends.push(elapsed);
+                if (firstUnknown && sends.length === 1) {
+                  return cancelResult(rid, {
+                    cancelRequested: false,
+                    alreadySettled: false,
+                    currentEnvelope: unknownRequestEnvelope(rid),
+                  });
                 }
-                if (req.method === "GET" && req.path === `/op/${requestId}`) {
-                  polls++;
-                  return reply(sends.length >= 4 ? "cancelled" : polls < 5 ? "running" : "ok");
+                if (held ? elapsed < 1500 : sends.length < 4) {
+                  return cancelResult(rid, {
+                    cancelRequested: false,
+                    alreadySettled: false,
+                    currentEnvelope: makeOpEnvelope({
+                      requestId: rid,
+                      opName: "duct.size",
+                      verdict: "running",
+                    }),
+                  });
                 }
-                return yield* base.exchange(sid, req);
+                const accept = Deferred.succeed(accepted, undefined);
+                yield* held && firstUnknown
+                  ? accept.pipe(
+                      Effect.andThen(Effect.never),
+                      Effect.onInterrupt(() => Deferred.succeed(cancelInterrupted, undefined)),
+                    )
+                  : accept;
+                return cancelResult(rid, {
+                  cancelRequested: true,
+                  alreadySettled: true,
+                  currentEnvelope: makeOpEnvelope({
+                    requestId: rid,
+                    opName: "duct.size",
+                    verdict: "cancelled",
+                  }),
+                });
+              }),
+            getOp: (_sid, rid) =>
+              Effect.sync(() => {
+                polls++;
+                return makeOpEnvelope({
+                  requestId: rid,
+                  opName: "duct.size",
+                  verdict: sends.length >= 4 ? "cancelled" : polls < 5 ? "running" : "committed",
+                  ...(sends.length < 4 && polls >= 5 ? { result: {} } : {}),
+                });
               }),
           });
           const ctx = yield* Layer.build(
@@ -1296,7 +1317,6 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
     "9. P-030 Rule 1: holds per-session serial slot across running/unsettled replies until GET /op/:id settles (or bounded settlement ends)",
     () =>
       Effect.gen(function* () {
-        const encoder = new TextEncoder();
         const mem = createInMemoryTestLayer({ serviceName: "fleet-p030-rule1" });
         const attempt1Posted = yield* Deferred.make<void>();
         const attempt1PolledOnce = yield* Deferred.make<void>();
@@ -1312,90 +1332,63 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             return RevitTransport.of({
               roster: base.roster,
               events: base.events,
-              exchange: (sessionId, request) =>
+              listDocs: base.listDocs,
+              cancelOp: base.cancelOp,
+              invokeOp: (sessionId, request) =>
                 Effect.gen(function* () {
-                  if (request.method === "POST" && request.path === "/op/run") {
-                    const parsed = JSON.parse(request.body ?? "{}") as {
-                      requestId: string;
-                      key: string;
-                    };
-                    postOrder.push(parsed.requestId);
-                    if (parsed.requestId === "r1-attempt-1") {
-                      yield* Deferred.succeed(attempt1Posted, undefined);
-                      return {
-                        status: 200,
-                        body: encoder.encode(
-                          JSON.stringify({
-                            requestId: "r1-attempt-1",
-                            key: parsed.key,
-                            verdict: "running",
-                          }),
-                        ),
-                      };
-                    }
-                    if (parsed.requestId === "r1-attempt-2") {
-                      attempt2PostCount++;
-                      return {
-                        status: 200,
-                        body: encoder.encode(
-                          JSON.stringify({
-                            requestId: "r1-attempt-2",
-                            key: parsed.key,
-                            verdict: "ok",
-                            result: { second: true },
-                          }),
-                        ),
-                      };
-                    }
-                    if (parsed.requestId === "r1-bounded") {
-                      return {
-                        status: 200,
-                        body: encoder.encode(
-                          JSON.stringify({
-                            requestId: "r1-bounded",
-                            key: parsed.key,
-                            verdict: "running",
-                          }),
-                        ),
-                      };
-                    }
+                  postOrder.push(request.requestId);
+                  if (request.requestId === "r1-attempt-1") {
+                    yield* Deferred.succeed(attempt1Posted, undefined);
+                    return makeOpEnvelope({
+                      requestId: "r1-attempt-1",
+                      opName: request.opName,
+                      verdict: "running",
+                    });
                   }
-                  if (request.method === "GET" && request.path === "/op/r1-attempt-1") {
+                  if (request.requestId === "r1-attempt-2") {
+                    attempt2PostCount++;
+                    return makeOpEnvelope({
+                      requestId: "r1-attempt-2",
+                      opName: request.opName,
+                      verdict: "committed",
+                      result: { second: true },
+                    });
+                  }
+                  if (request.requestId === "r1-bounded") {
+                    return makeOpEnvelope({
+                      requestId: "r1-bounded",
+                      opName: request.opName,
+                      verdict: "running",
+                    });
+                  }
+                  return yield* base.invokeOp(sessionId, request);
+                }),
+              getOp: (sessionId, requestId) =>
+                Effect.gen(function* () {
+                  if (requestId === "r1-attempt-1") {
                     attempt1GetCount++;
                     yield* Deferred.succeed(attempt1PolledOnce, undefined);
-                    return {
-                      status: 200,
-                      body: encoder.encode(
-                        JSON.stringify(
-                          attempt1Terminal
-                            ? {
-                                requestId: "r1-attempt-1",
-                                key: "work.apply",
-                                verdict: "ok",
-                                result: { settled: true, polls: attempt1GetCount },
-                              }
-                            : {
-                                requestId: "r1-attempt-1",
-                                key: "work.apply",
-                                verdict: "running",
-                              },
-                        ),
-                      ),
-                    };
-                  }
-                  if (request.method === "GET" && request.path === "/op/r1-bounded") {
-                    return {
-                      status: 200,
-                      body: encoder.encode(
-                        JSON.stringify({
-                          requestId: "r1-bounded",
-                          key: "work.slow",
+                    return attempt1Terminal
+                      ? makeOpEnvelope({
+                          requestId: "r1-attempt-1",
+                          opName: "work.apply",
+                          verdict: "committed",
+                          result: { settled: true, polls: attempt1GetCount },
+                        })
+                      : makeOpEnvelope({
+                          requestId: "r1-attempt-1",
+                          opName: "work.apply",
                           verdict: "running",
-                        }),
-                      ),
-                    };
+                        });
                   }
-                  return yield* base.exchange(sessionId, request);
+                  if (requestId === "r1-bounded") {
+                    return makeOpEnvelope({
+                      requestId: "r1-bounded",
+                      opName: "work.slow",
+                      verdict: "running",
+                    });
+                  }
+                  return yield* base.getOp(sessionId, requestId);
                 }),
             });
           }),
@@ -1497,15 +1490,22 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
     "10. P-030 Rule 2: re-posts ONCE on op.unknown-request iff bridge session incarnation is unchanged, else honest unknown",
     () =>
       Effect.gen(function* () {
-        const encoder = new TextEncoder();
-
         const makeRule2Harness = (
           name: string,
           initialSession: RevitSessionRef,
-          onExchange: (
-            req: { readonly method: "GET" | "POST"; readonly path: string; readonly body?: string },
-            setRosterHead: (next: RevitRoster) => void,
-          ) => Effect.Effect<{ readonly status: number; readonly body: Uint8Array }, TransportLost>,
+          handlers: {
+            readonly invokeOp: (
+              req: OpRequestEnvelope,
+              setRosterHead: (next: RevitRoster) => void,
+            ) => Effect.Effect<OpEnvelope, TransportLost>;
+            readonly getOp: (
+              requestId: string,
+              setRosterHead: (next: RevitRoster) => void,
+            ) => Effect.Effect<OpEnvelope, TransportLost>;
+            readonly cancelOp?: (
+              requestId: string,
+            ) => Effect.Effect<OpsCancelResult, TransportLost>;
+          },
         ) =>
           Effect.gen(function* () {
             const mem = createInMemoryTestLayer({ serviceName: name });
@@ -1518,7 +1518,19 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
               RevitTransport.of({
                 roster: Stream.suspend(() => Stream.make(rosterHead)),
                 events: () => Stream.never,
-                exchange: (_sessionId, request) => onExchange(request, setRosterHead),
+                listDocs: () => Effect.succeed([]),
+                invokeOp: (_sessionId, req) => handlers.invokeOp(req, setRosterHead),
+                getOp: (_sessionId, requestId) => handlers.getOp(requestId, setRosterHead),
+                cancelOp: (_sessionId, requestId) =>
+                  handlers.cancelOp
+                    ? handlers.cancelOp(requestId)
+                    : Effect.succeed(
+                        cancelResult(requestId, {
+                          cancelRequested: false,
+                          alreadySettled: false,
+                          currentEnvelope: unknownRequestEnvelope(requestId),
+                        }),
+                      ),
               }),
             );
             const ctx = yield* Layer.build(
@@ -1534,41 +1546,26 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         let caseAPosts = 0;
         let caseAGets = 0;
-        const caseA = yield* makeRule2Harness("fleet-r2-same", baseSession, (req) =>
-          Effect.gen(function* () {
-            if (req.method === "POST" && req.path === "/op/run") {
+        const caseA = yield* makeRule2Harness("fleet-r2-same", baseSession, {
+          invokeOp: (req) =>
+            Effect.gen(function* () {
               caseAPosts++;
               if (caseAPosts === 1) {
                 return yield* new TransportLost({ sessionId: "s-r2", sent: "uncertain" });
               }
-              return {
-                status: 200,
-                body: encoder.encode(
-                  JSON.stringify({
-                    requestId: "r2-same",
-                    key: "work.apply",
-                    verdict: "ok",
-                    result: { repostedOnce: true },
-                  }),
-                ),
-              };
-            }
-            if (req.method === "GET" && req.path === "/op/r2-same") {
+              return makeOpEnvelope({
+                requestId: req.requestId,
+                opName: req.opName,
+                verdict: "committed",
+                result: { repostedOnce: true },
+              });
+            }),
+          getOp: (requestId) =>
+            Effect.sync(() => {
               caseAGets++;
-              return {
-                status: 404,
-                body: encoder.encode(
-                  JSON.stringify({
-                    requestId: "r2-same",
-                    verdict: "refused",
-                    code: "op.unknown-request",
-                  }),
-                ),
-              };
-            }
-            return { status: 404, body: encoder.encode("{}") };
-          }),
-        );
+              return unknownRequestEnvelope(requestId);
+            }),
+        });
         const resA = yield* caseA.fleet.dispatch({
           requestId: "r2-same",
           intentSha: sha256Hex("r2-same"),
@@ -1586,28 +1583,18 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         let caseA2Posts = 0;
         let caseA2Gets = 0;
-        const caseA2 = yield* makeRule2Harness("fleet-r2-once-only", baseSession, (req) =>
-          Effect.gen(function* () {
-            if (req.method === "POST" && req.path === "/op/run") {
+        const caseA2 = yield* makeRule2Harness("fleet-r2-once-only", baseSession, {
+          invokeOp: () =>
+            Effect.gen(function* () {
               caseA2Posts++;
               return yield* new TransportLost({ sessionId: "s-r2", sent: "uncertain" });
-            }
-            if (req.method === "GET" && req.path === "/op/r2-once") {
+            }),
+          getOp: (requestId) =>
+            Effect.sync(() => {
               caseA2Gets++;
-              return {
-                status: 404,
-                body: encoder.encode(
-                  JSON.stringify({
-                    requestId: "r2-once",
-                    verdict: "refused",
-                    code: "op.unknown-request",
-                  }),
-                ),
-              };
-            }
-            return { status: 404, body: encoder.encode("{}") };
-          }),
-        );
+              return unknownRequestEnvelope(requestId);
+            }),
+        });
         const resA2 = yield* caseA2.fleet.dispatch({
           requestId: "r2-once",
           intentSha: sha256Hex("r2-once"),
@@ -1624,40 +1611,27 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         let caseB1Posts = 0;
         let caseB1Gets = 0;
-        const caseB1 = yield* makeRule2Harness(
-          "fleet-r2-new-inst",
-          baseSession,
-          (req, setRosterHead) =>
+        const caseB1 = yield* makeRule2Harness("fleet-r2-new-inst", baseSession, {
+          invokeOp: (_req, setRosterHead) =>
             Effect.gen(function* () {
-              if (req.method === "POST" && req.path === "/op/run") {
-                caseB1Posts++;
-                setRosterHead({
-                  sessions: [
-                    {
-                      ...baseSession,
-                      process: { ...baseSession.process, instanceId: "inst-s-r2-restarted" },
-                    },
-                  ],
-                  complete: true,
-                });
-                return yield* new TransportLost({ sessionId: "s-r2", sent: "uncertain" });
-              }
-              if (req.method === "GET" && req.path === "/op/r2-restarted-inst") {
-                caseB1Gets++;
-                return {
-                  status: 404,
-                  body: encoder.encode(
-                    JSON.stringify({
-                      requestId: "r2-restarted-inst",
-                      verdict: "refused",
-                      code: "op.unknown-request",
-                    }),
-                  ),
-                };
-              }
-              return { status: 404, body: encoder.encode("{}") };
+              caseB1Posts++;
+              setRosterHead({
+                sessions: [
+                  {
+                    ...baseSession,
+                    process: { ...baseSession.process, instanceId: "inst-s-r2-restarted" },
+                  },
+                ],
+                complete: true,
+              });
+              return yield* new TransportLost({ sessionId: "s-r2", sent: "uncertain" });
             }),
-        );
+          getOp: (requestId) =>
+            Effect.sync(() => {
+              caseB1Gets++;
+              return unknownRequestEnvelope(requestId);
+            }),
+        });
         const resB1 = yield* caseB1.fleet.dispatch({
           requestId: "r2-restarted-inst",
           intentSha: sha256Hex("r2-restarted-inst"),
@@ -1674,35 +1648,22 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         let caseB2Posts = 0;
         let caseB2Gets = 0;
-        const caseB2 = yield* makeRule2Harness(
-          "fleet-r2-new-sdk",
-          baseSession,
-          (req, setRosterHead) =>
+        const caseB2 = yield* makeRule2Harness("fleet-r2-new-sdk", baseSession, {
+          invokeOp: (_req, setRosterHead) =>
             Effect.gen(function* () {
-              if (req.method === "POST" && req.path === "/op/run") {
-                caseB2Posts++;
-                setRosterHead({
-                  sessions: [{ ...baseSession, sdkSessionId: "sdk-s-r2-restarted" }],
-                  complete: true,
-                });
-                return yield* new TransportLost({ sessionId: "s-r2", sent: "uncertain" });
-              }
-              if (req.method === "GET" && req.path === "/op/r2-restarted-sdk") {
-                caseB2Gets++;
-                return {
-                  status: 404,
-                  body: encoder.encode(
-                    JSON.stringify({
-                      requestId: "r2-restarted-sdk",
-                      verdict: "refused",
-                      code: "op.unknown-request",
-                    }),
-                  ),
-                };
-              }
-              return { status: 404, body: encoder.encode("{}") };
+              caseB2Posts++;
+              setRosterHead({
+                sessions: [{ ...baseSession, sdkSessionId: "sdk-s-r2-restarted" }],
+                complete: true,
+              });
+              return yield* new TransportLost({ sessionId: "s-r2", sent: "uncertain" });
             }),
-        );
+          getOp: (requestId) =>
+            Effect.sync(() => {
+              caseB2Gets++;
+              return unknownRequestEnvelope(requestId);
+            }),
+        });
         const resB2 = yield* caseB2.fleet.dispatch({
           requestId: "r2-restarted-sdk",
           intentSha: sha256Hex("r2-restarted-sdk"),
@@ -1719,32 +1680,19 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         let caseB3Posts = 0;
         let caseB3Gets = 0;
-        const caseB3 = yield* makeRule2Harness(
-          "fleet-r2-incomplete",
-          baseSession,
-          (req, setRosterHead) =>
+        const caseB3 = yield* makeRule2Harness("fleet-r2-incomplete", baseSession, {
+          invokeOp: (_req, setRosterHead) =>
             Effect.gen(function* () {
-              if (req.method === "POST" && req.path === "/op/run") {
-                caseB3Posts++;
-                setRosterHead({ sessions: [baseSession], complete: false });
-                return yield* new TransportLost({ sessionId: "s-r2", sent: "uncertain" });
-              }
-              if (req.method === "GET" && req.path === "/op/r2-incomplete") {
-                caseB3Gets++;
-                return {
-                  status: 404,
-                  body: encoder.encode(
-                    JSON.stringify({
-                      requestId: "r2-incomplete",
-                      verdict: "refused",
-                      code: "op.unknown-request",
-                    }),
-                  ),
-                };
-              }
-              return { status: 404, body: encoder.encode("{}") };
+              caseB3Posts++;
+              setRosterHead({ sessions: [baseSession], complete: false });
+              return yield* new TransportLost({ sessionId: "s-r2", sent: "uncertain" });
             }),
-        );
+          getOp: (requestId) =>
+            Effect.sync(() => {
+              caseB3Gets++;
+              return unknownRequestEnvelope(requestId);
+            }),
+        });
         const resB3 = yield* caseB3.fleet.dispatch({
           requestId: "r2-incomplete",
           intentSha: sha256Hex("r2-incomplete"),
@@ -1761,37 +1709,22 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         let caseB4Posts = 0;
         let caseB4Gets = 0;
-        const caseB4 = yield* makeRule2Harness("fleet-r2-admitted", baseSession, (req) =>
-          Effect.sync(() => {
-            if (req.method === "POST" && req.path === "/op/run") {
+        const caseB4 = yield* makeRule2Harness("fleet-r2-admitted", baseSession, {
+          invokeOp: (req) =>
+            Effect.sync(() => {
               caseB4Posts++;
-              return {
-                status: 200,
-                body: encoder.encode(
-                  JSON.stringify({
-                    requestId: "r2-admitted",
-                    key: "work.apply",
-                    verdict: "started",
-                  }),
-                ),
-              };
-            }
-            if (req.method === "GET" && req.path === "/op/r2-admitted") {
+              return makeOpEnvelope({
+                requestId: req.requestId,
+                opName: req.opName,
+                verdict: "running",
+              });
+            }),
+          getOp: (requestId) =>
+            Effect.sync(() => {
               caseB4Gets++;
-              return {
-                status: 404,
-                body: encoder.encode(
-                  JSON.stringify({
-                    requestId: "r2-admitted",
-                    verdict: "refused",
-                    code: "op.unknown-request",
-                  }),
-                ),
-              };
-            }
-            return { status: 404, body: encoder.encode("{}") };
-          }),
-        );
+              return unknownRequestEnvelope(requestId);
+            }),
+        });
         const b4Fiber = yield* Effect.forkChild(
           caseB4.fleet.dispatch({
             requestId: "r2-admitted",
@@ -1814,42 +1747,20 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         let caseB5Gets = 0;
         const caseB5GetStarted = yield* Deferred.make<void>();
         const caseB5ReleaseGet = yield* Deferred.make<void>();
-        const caseB5 = yield* makeRule2Harness("fleet-r2-cancel-recovery", baseSession, (req) =>
-          Effect.gen(function* () {
-            if (req.method === "POST" && req.path === "/op/run") {
+        const caseB5 = yield* makeRule2Harness("fleet-r2-cancel-recovery", baseSession, {
+          invokeOp: () =>
+            Effect.gen(function* () {
               caseB5Posts++;
               return yield* new TransportLost({ sessionId: "s-r2", sent: "uncertain" });
-            }
-            if (req.method === "GET" && req.path === "/op/r2-cancel-recovery") {
+            }),
+          getOp: (requestId) =>
+            Effect.gen(function* () {
               caseB5Gets++;
               yield* Deferred.succeed(caseB5GetStarted, undefined);
               yield* Deferred.await(caseB5ReleaseGet);
-              return {
-                status: 404,
-                body: encoder.encode(
-                  JSON.stringify({
-                    requestId: "r2-cancel-recovery",
-                    verdict: "refused",
-                    code: "op.unknown-request",
-                  }),
-                ),
-              };
-            }
-            if (req.method === "POST" && req.path === "/op/r2-cancel-recovery/cancel") {
-              return {
-                status: 404,
-                body: encoder.encode(
-                  JSON.stringify({
-                    requestId: "r2-cancel-recovery",
-                    verdict: "refused",
-                    code: "op.unknown-request",
-                  }),
-                ),
-              };
-            }
-            return { status: 404, body: encoder.encode("{}") };
-          }),
-        );
+              return unknownRequestEnvelope(requestId);
+            }),
+        });
         const b5Fiber = yield* Effect.forkChild(
           caseB5.fleet.dispatch({
             requestId: "r2-cancel-recovery",
@@ -1877,35 +1788,30 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
     "11. P-030 Rule 3: cancel(requestId) ALWAYS posts POST /op/:id/cancel even for untracked or post-settled IDs while bypassing serial slots",
     () =>
       Effect.gen(function* () {
-        const encoder = new TextEncoder();
         const mem = createInMemoryTestLayer({ serviceName: "fleet-p030-rule3" });
-        const cancelPosts: Array<{ readonly sessionId: string; readonly path: string }> = [];
+        const cancelPosts: Array<{ readonly sessionId: string; readonly requestId: string }> = [];
 
         const spyTransport = Layer.effect(
           RevitTransport,
           Effect.gen(function* () {
             const base = yield* RevitTransport;
             return RevitTransport.of({
-              roster: base.roster,
-              events: base.events,
-              exchange: (sessionId, request) =>
+              ...base,
+              cancelOp: (sessionId, requestId) =>
                 Effect.gen(function* () {
-                  if (request.method === "POST" && request.path.endsWith("/cancel")) {
-                    cancelPosts.push({ sessionId, path: request.path });
-                    if (request.path === "/op/post-restart-op/cancel" && sessionId === "s1") {
-                      return {
-                        status: 200,
-                        body: encoder.encode(
-                          JSON.stringify({
-                            requestId: "post-restart-op",
-                            key: "work.apply",
-                            verdict: "cancelled",
-                          }),
-                        ),
-                      };
-                    }
+                  cancelPosts.push({ sessionId, requestId });
+                  if (requestId === "post-restart-op" && sessionId === "s1") {
+                    return cancelResult("post-restart-op", {
+                      cancelRequested: true,
+                      alreadySettled: true,
+                      currentEnvelope: makeOpEnvelope({
+                        requestId: "post-restart-op",
+                        opName: "work.apply",
+                        verdict: "cancelled",
+                      }),
+                    });
                   }
-                  return yield* base.exchange(sessionId, request);
+                  return yield* base.cancelOp(sessionId, requestId);
                 }),
             });
           }),
@@ -1957,7 +1863,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         yield* Effect.yieldNow;
 
         yield* fleet.cancel("post-restart-op");
-        const untrackedPosts = cancelPosts.filter((p) => p.path === "/op/post-restart-op/cancel");
+        const untrackedPosts = cancelPosts.filter((p) => p.requestId === "post-restart-op");
         expect(untrackedPosts.map((p) => p.sessionId).sort()).toEqual(["s1", "s2"]);
 
         yield* fleet.cancel("queued-behind-blocker");
@@ -1983,7 +1889,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         cancelPosts.length = 0;
         yield* fleet.cancel("late-settled-op");
-        expect(cancelPosts).toEqual([{ sessionId: "s2", path: "/op/late-settled-op/cancel" }]);
+        expect(cancelPosts).toEqual([{ sessionId: "s2", requestId: "late-settled-op" }]);
       }),
   );
 
@@ -2052,22 +1958,18 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
     () =>
       Effect.gen(function* () {
         const mem = createInMemoryTestLayer({ serviceName: "fleet-d010" });
-        const encoder = new TextEncoder();
         let walkCall = 0;
-        const sseQueue = yield* Queue.unbounded<string>();
+        const sseQueue = yield* Queue.unbounded<SseEventEnvelope>();
         const s1 = makeSession("s-d010", 1401);
         yield* Queue.offer(
           sseQueue,
-          sseSnapshot("inc-d010", 0, [
-            {
-              openId: "open-d010",
-              key: DOC_KEY_1,
-              title: "SnowdonHVAC.rvt",
-              isActive: true,
-              changeRevision: 7,
-              keyEpoch: 1,
-            },
-          ]),
+          docEvent("inc-d010", 0, {
+            openSequence: 10,
+            key: DOC_KEY_1,
+            title: "SnowdonHVAC.rvt",
+            isActive: true,
+            changeRevision: 7,
+          }),
         );
 
         const customTransport = Layer.succeed(
@@ -2077,11 +1979,13 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
               Stream.concat(Stream.never),
             ),
             events: () => Stream.fromQueue(sseQueue),
-            exchange: (_sessionId, request) => {
-              const payload = request.body ? JSON.parse(request.body) : {};
+            listDocs: () => Effect.succeed([]),
+            getOp: (_sid, requestId) => Effect.succeed(unknownRequestEnvelope(requestId)),
+            cancelOp: (_sid, requestId) => Effect.succeed(cancelResult(requestId)),
+            invokeOp: (_sessionId, request) => {
               walkCall += 1;
               const body =
-                payload.key === "ducts.snapshot.walk"
+                request.opName === "ducts.snapshot.walk"
                   ? {
                       document: {
                         title: "SnowdonHVAC.rvt",
@@ -2098,18 +2002,15 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
                           ? [{ id: "b" }, { id: "a" }]
                           : [{ id: "a" }, { id: "b" }],
                     }
-                  : { echoedKey: payload.key, call: walkCall };
-              return Effect.succeed({
-                status: 200,
-                body: encoder.encode(
-                  JSON.stringify({
-                    requestId: payload.requestId,
-                    key: payload.key,
-                    verdict: "ok",
-                    result: body,
-                  }),
-                ),
-              });
+                  : { echoedKey: request.opName, call: walkCall };
+              return Effect.succeed(
+                makeOpEnvelope({
+                  requestId: request.requestId,
+                  opName: request.opName,
+                  verdict: "committed",
+                  result: body as unknown as JsonValue,
+                }),
+              );
             },
           }),
         );
@@ -2158,25 +2059,22 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           .pipe(Effect.provide(readEnv));
 
         expect(r1.body).not.toEqual(r2.body);
-        expect(r1.version).toBe("doc:inc-d010:open-d010:1:7");
+        expect(r1.version).toBe("doc:inc-d010:10:0:7");
         expect(r2.version).toBe(r1.version);
 
         yield* Queue.offer(
           sseQueue,
-          sseSnapshot(
+          docEvent(
             "inc-d010",
             1,
-            [
-              {
-                openId: "open-d010",
-                key: DOC_KEY_1,
-                title: "SnowdonHVAC.rvt",
-                isActive: true,
-                changeRevision: 8,
-                keyEpoch: 1,
-              },
-            ],
-            { event: "DocumentChanged" },
+            {
+              openSequence: 10,
+              key: DOC_KEY_1,
+              title: "SnowdonHVAC.rvt",
+              isActive: true,
+              changeRevision: 8,
+            },
+            SSE_EVENT_TYPES.docChanged,
           ),
         );
         yield* nextEventMatching(
@@ -2191,7 +2089,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             target: { kind: "document", key: DOC_KEY_1 },
           })
           .pipe(Effect.provide(readEnv));
-        expect(r3.version).toBe("doc:inc-d010:open-d010:1:8");
+        expect(r3.version).toBe("doc:inc-d010:10:0:8");
         expect(r3.version).not.toBe(r1.version);
 
         const roster = yield* fleet.roster;
@@ -2208,36 +2106,31 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
       }),
   );
 
-  const opening = makeAct(DOC_KEY_1, "inc-d010", "open-d010");
-  for (const [confirmation, replyFields, expected] of [
+  const opening = makeAct(DOC_KEY_1, "inc-d010", "10");
+  for (const [confirmation, replyMeta, expected] of [
     ["matching ranOn", { ranOn: opening }, "Success"],
     ["omitted ranOn", {}, "Success"],
     ["null ranOn", { ranOn: null }, "Failure"],
     ["malformed ranOn", { ranOn: { key: opening.key } }, "Failure"],
     ["different document key", { ranOn: { ...opening, key: DOC_KEY_2 } }, "Failure"],
-    ["different opening", { ranOn: makeAct(DOC_KEY_1, "inc-d010", "reopened") }, "Failure"],
+    ["different opening", { ranOn: makeAct(DOC_KEY_1, "inc-d010", "99") }, "Failure"],
   ] as const) {
     effectTest(`D-010: project.home.get with ${confirmation} → ${expected}`, () =>
       Effect.gen(function* () {
         const session = makeSession("s-d010", 1401);
         const row = {
-          openId: opening.fence.openId,
+          openSequence: 10,
           key: opening.key,
-          source: opening.key,
           title: "Clinic.rvt",
           isActive: true,
           changeRevision: 7,
         };
-        const before = "/projects/original";
         const body = {
           ...revitAnswers.bound,
           path: "/projects/returned",
         };
-        const frames = yield* Queue.unbounded<string>();
-        yield* Queue.offer(
-          frames,
-          sseSnapshot(opening.fence.incarnationId, 0, [{ ...row, projectHome: before }]),
-        );
+        const frames = yield* Queue.unbounded<SseEventEnvelope>();
+        yield* Queue.offer(frames, docEvent(opening.fence.incarnationId, 0, row));
         const transport = Layer.succeed(
           RevitTransport,
           RevitTransport.of({
@@ -2245,21 +2138,26 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
               Stream.concat(Stream.never),
             ),
             events: () => Stream.fromQueue(frames),
-            exchange: (_sessionId, request) => {
-              const { requestId, key, target } = JSON.parse(request.body!);
-              expect(target).toEqual(opening);
-              const frame = {
-                requestId,
-                key,
-                verdict: "ok",
-                result: body,
-                touched: { kind: "none" },
-                ...replyFields,
-              };
-              return Effect.succeed({
-                status: 200,
-                body: new TextEncoder().encode(JSON.stringify(frame)),
+            listDocs: () => Effect.succeed([]),
+            getOp: (_sid, requestId) => Effect.succeed(unknownRequestEnvelope(requestId)),
+            cancelOp: (_sid, requestId) => Effect.succeed(cancelResult(requestId)),
+            invokeOp: (_sessionId, request) => {
+              expect(request.expectedFence).toEqual({
+                documentKeyId: opening.key,
+                openIncarnationId: opening.fence.incarnationId,
+                openSequence: 10,
+                revisionSequence: 7,
+                keyEpoch: 0,
               });
+              return Effect.succeed(
+                makeOpEnvelope({
+                  requestId: request.requestId,
+                  opName: request.opName,
+                  verdict: "committed",
+                  result: body as JsonValue,
+                  metadata: { touched: { kind: "none" }, ...replyMeta } as JsonValue,
+                }),
+              );
             },
           }),
         );
@@ -2294,7 +2192,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         if (expected === "Success") {
           expect(answer).toMatchObject({
             _tag: "Success",
-            success: { body, version: "doc:inc-d010:open-d010:1:7" },
+            success: { body, version: "doc:inc-d010:10:0:7" },
           });
         } else {
           expect(answer).toMatchObject({
@@ -2303,35 +2201,41 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           });
           expect(yield* fleet.roster).toEqual(originalRoster);
         }
-        const expectedHome = expected === "Success" ? body.path : before;
+        const expectedHome = expected === "Success" ? body.path : undefined;
         expect((yield* fleet.roster).documents[0]!.projectHome).toBe(expectedHome);
 
         const { incarnationId } = opening.fence;
-        for (const [seq, incarnation, key, openId, keyEpoch, home] of [
-          [1, incarnationId, opening.key, row.openId, 1, expectedHome],
-          [2, incarnationId, DOC_KEY_2, row.openId, 1, undefined],
-          [3, incarnationId, opening.key, "reopened", 1, undefined],
-          [4, incarnationId, opening.key, row.openId, 2, undefined],
-          [5, "inc-restarted", opening.key, row.openId, 1, undefined],
+        for (const [seq, incarnation, key, openSequence, home] of [
+          [1, incarnationId, opening.key, row.openSequence, expectedHome],
+          [2, incarnationId, DOC_KEY_2, row.openSequence, undefined],
+          [3, incarnationId, opening.key, 99, undefined],
+          [4, "inc-restarted", opening.key, row.openSequence, undefined],
         ] as const) {
           yield* Queue.offer(
             frames,
-            sseSnapshot(
-              incarnation,
-              seq,
-              [{ ...row, key, openId, keyEpoch, changeRevision: row.changeRevision + seq }],
-              { event: "snapshot" },
-            ),
+            docEvent(incarnation, seq, {
+              ...row,
+              key,
+              openSequence,
+              changeRevision: row.changeRevision + seq,
+            }),
           );
           yield* fleet.events.pipe(
             Stream.filter(
               (event) =>
                 event.type === "roster" &&
-                event.roster.documents[0]?.changeRevision === row.changeRevision + seq,
+                event.roster.documents.some(
+                  (d) =>
+                    d.act.fence.openId === String(openSequence) &&
+                    d.changeRevision === row.changeRevision + seq,
+                ),
             ),
             Stream.runHead,
           );
-          expect((yield* fleet.roster).documents[0]!.projectHome).toBe(home);
+          const matched = (yield* fleet.roster).documents.find(
+            (d) => d.act.fence.openId === String(openSequence),
+          );
+          expect(matched!.projectHome).toBe(home);
         }
       }),
     );
@@ -2354,26 +2258,28 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             roster: Stream.make({ sessions: [session], complete: true }).pipe(
               Stream.concat(Stream.never),
             ),
+            listDocs: () => Effect.succeed([]),
+            getOp: (_sid, requestId) => Effect.succeed(unknownRequestEnvelope(requestId)),
+            cancelOp: (_sid, requestId) => Effect.succeed(cancelResult(requestId)),
             events: () =>
               Stream.make(
-                sseSnapshot(opening.fence.incarnationId, 0, [
-                  {
-                    openId: opening.fence.openId,
-                    key: opening.key,
-                    title: "Clinic.rvt",
-                    isActive: true,
-                    changeRevision: 1,
-                  },
-                ]),
+                docEvent(opening.fence.incarnationId, 0, {
+                  openSequence: 10,
+                  key: opening.key,
+                  title: "Clinic.rvt",
+                  isActive: true,
+                  changeRevision: 1,
+                }),
               ).pipe(Stream.concat(Stream.never)),
-            exchange: (_sessionId, request) => {
-              const { requestId, key } = JSON.parse(request.body!);
-              const frame = { requestId, key, verdict: "ok", result: answers[key] };
-              return Effect.succeed({
-                status: 200,
-                body: new TextEncoder().encode(JSON.stringify(frame)),
-              });
-            },
+            invokeOp: (_sessionId, request) =>
+              Effect.succeed(
+                makeOpEnvelope({
+                  requestId: request.requestId,
+                  opName: request.opName,
+                  verdict: "committed",
+                  result: answers[request.opName] as JsonValue,
+                }),
+              ),
           }),
         );
         const mem = createInMemoryTestLayer({ serviceName: "fleet-d018" });
@@ -2420,21 +2326,17 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
     () =>
       Effect.gen(function* () {
         const mem = createInMemoryTestLayer({ serviceName: "fleet-p109" });
-        const encoder = new TextEncoder();
-        const sseQueue = yield* Queue.unbounded<string>();
+        const sseQueue = yield* Queue.unbounded<SseEventEnvelope>();
         const s1 = makeSession("s-p109", 1402);
         yield* Queue.offer(
           sseQueue,
-          sseSnapshot("inc-p109", 0, [
-            {
-              openId: "open-p109",
-              key: DOC_KEY_1,
-              title: "SnowdonHVAC.rvt",
-              isActive: true,
-              changeRevision: 1,
-              keyEpoch: 1,
-            },
-          ]),
+          docEvent("inc-p109", 0, {
+            openSequence: 109,
+            key: DOC_KEY_1,
+            title: "SnowdonHVAC.rvt",
+            isActive: true,
+            changeRevision: 1,
+          }),
         );
 
         const firstReadStarted = yield* Deferred.make<void>();
@@ -2448,26 +2350,23 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
               Stream.concat(Stream.never),
             ),
             events: () => Stream.fromQueue(sseQueue),
-            exchange: (_sessionId, request) =>
+            listDocs: () => Effect.succeed([]),
+            getOp: (_sid, requestId) => Effect.succeed(unknownRequestEnvelope(requestId)),
+            cancelOp: (_sid, requestId) => Effect.succeed(cancelResult(requestId)),
+            invokeOp: (_sessionId, request) =>
               Effect.gen(function* () {
-                const payload = request.body ? JSON.parse(request.body) : {};
                 callIndex += 1;
                 const currentCall = callIndex;
                 if (currentCall === 1) {
                   yield* Deferred.succeed(firstReadStarted, undefined);
                   yield* Deferred.await(releaseFirstRead);
                 }
-                return {
-                  status: 200,
-                  body: encoder.encode(
-                    JSON.stringify({
-                      requestId: payload.requestId,
-                      key: payload.key,
-                      verdict: "ok",
-                      result: { observedCall: currentCall },
-                    }),
-                  ),
-                };
+                return makeOpEnvelope({
+                  requestId: request.requestId,
+                  opName: request.opName,
+                  verdict: "committed",
+                  result: { observedCall: currentCall },
+                });
               }),
           }),
         );
@@ -2515,20 +2414,17 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         yield* Queue.offer(
           sseQueue,
-          sseSnapshot(
+          docEvent(
             "inc-p109",
             1,
-            [
-              {
-                openId: "open-p109",
-                key: DOC_KEY_1,
-                title: "SnowdonHVAC.rvt",
-                isActive: true,
-                changeRevision: 2,
-                keyEpoch: 1,
-              },
-            ],
-            { event: "DocumentChanged" },
+            {
+              openSequence: 109,
+              key: DOC_KEY_1,
+              title: "SnowdonHVAC.rvt",
+              isActive: true,
+              changeRevision: 2,
+            },
+            SSE_EVENT_TYPES.docChanged,
           ),
         );
         yield* nextEventMatching(
@@ -2539,7 +2435,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         yield* Deferred.succeed(releaseFirstRead, undefined);
         const inFlightAnswer = yield* Fiber.join(inFlightFiber);
-        expect(inFlightAnswer.version).toBe("doc:inc-p109:open-p109:1:1");
+        expect(inFlightAnswer.version).toBe("doc:inc-p109:109:0:1");
 
         const postChangeAnswer = yield* read
           .native("ducts.snapshot.walk", {
@@ -2548,18 +2444,17 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             target: { kind: "document", key: DOC_KEY_1 },
           })
           .pipe(Effect.provide(readEnv));
-        expect(postChangeAnswer.version).toBe("doc:inc-p109:open-p109:1:2");
+        expect(postChangeAnswer.version).toBe("doc:inc-p109:109:0:2");
         expect(postChangeAnswer.version).not.toBe(inFlightAnswer.version);
       }),
   );
 
   effectTest(
-    "17. D-012: RevitFleet.dispatch serializes via onto /op/run wire body when set and omits via when null or whitespace",
+    "17. D-012: RevitFleet.dispatch serializes via onto OpRequestEnvelope.metadata when set and omits via when null or whitespace",
     () =>
       Effect.gen(function* () {
         const mem = createInMemoryTestLayer({ serviceName: "fleet-d012" });
-        const encoder = new TextEncoder();
-        const capturedWireBodies: Array<Record<string, unknown>> = [];
+        const capturedRequests: Array<OpRequestEnvelope> = [];
         const s1 = makeSession("s-d012", 1501);
 
         const capturingTransport = Layer.succeed(
@@ -2569,20 +2464,25 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
               Stream.concat(Stream.never),
             ),
             events: () => Stream.never,
-            exchange: (_sessionId, request) => {
-              const parsed = JSON.parse(request.body ?? "{}") as Record<string, unknown>;
-              capturedWireBodies.push(parsed);
-              return Effect.succeed({
-                status: 200,
-                body: encoder.encode(
-                  JSON.stringify({
-                    requestId: parsed.requestId,
-                    key: parsed.key,
-                    verdict: "ok",
-                    result: { seenVia: parsed.via ?? null },
-                  }),
-                ),
-              });
+            listDocs: () => Effect.succeed([]),
+            getOp: (_sid, requestId) => Effect.succeed(unknownRequestEnvelope(requestId)),
+            cancelOp: (_sid, requestId) => Effect.succeed(cancelResult(requestId)),
+            invokeOp: (_sessionId, request) => {
+              capturedRequests.push(request);
+              const meta =
+                request.metadata &&
+                typeof request.metadata === "object" &&
+                !Array.isArray(request.metadata)
+                  ? (request.metadata as Record<string, unknown>)
+                  : {};
+              return Effect.succeed(
+                makeOpEnvelope({
+                  requestId: request.requestId,
+                  opName: request.opName,
+                  verdict: "committed",
+                  result: { seenVia: (meta.via as string | undefined) ?? null },
+                }),
+              );
             },
           }),
         );
@@ -2634,36 +2534,31 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
           result: { seenVia: null },
         });
 
-        expect(capturedWireBodies).toHaveLength(3);
-        expect(Object.hasOwn(capturedWireBodies[0]!, "via")).toBe(true);
-        expect(capturedWireBodies[0]!.via).toBe("sheet.apply");
-        expect(Object.hasOwn(capturedWireBodies[1]!, "via")).toBe(false);
-        expect(Object.hasOwn(capturedWireBodies[2]!, "via")).toBe(false);
+        expect(capturedRequests).toHaveLength(3);
+        expect(capturedRequests[0]!.metadata).toEqual({ via: "sheet.apply" });
+        expect(capturedRequests[1]!.metadata).toBeUndefined();
+        expect(capturedRequests[2]!.metadata).toBeUndefined();
       }),
   );
 
   effectTest(
-    "18. D-015: RevitRead.native forwards its caller's via onto the /op/run wire (Revit's OpCallGate admits the internal command list) and omits it for via: null",
+    "18. D-015: RevitRead.native forwards its caller's via onto OpRequestEnvelope.metadata and omits it for via: null",
     () =>
       Effect.gen(function* () {
         const mem = createInMemoryTestLayer({ serviceName: "fleet-d015" });
-        const encoder = new TextEncoder();
-        const sseQueue = yield* Queue.unbounded<string>();
+        const sseQueue = yield* Queue.unbounded<SseEventEnvelope>();
         const s1 = makeSession("s-d015", 1601);
         yield* Queue.offer(
           sseQueue,
-          sseSnapshot("inc-d015", 0, [
-            {
-              openId: "open-d015",
-              key: DOC_KEY_1,
-              title: "Clinic.rvt",
-              isActive: true,
-              changeRevision: 1,
-              keyEpoch: 1,
-            },
-          ]),
+          docEvent("inc-d015", 0, {
+            openSequence: 15,
+            key: DOC_KEY_1,
+            title: "Clinic.rvt",
+            isActive: true,
+            changeRevision: 1,
+          }),
         );
-        const sent: Array<{ path: string; key: unknown; hasVia: boolean; via: unknown }> = [];
+        const sent: Array<{ opName: string; hasVia: boolean; via: unknown }> = [];
         const gatedTransport = Layer.succeed(
           RevitTransport,
           RevitTransport.of({
@@ -2671,39 +2566,44 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
               Stream.concat(Stream.never),
             ),
             events: () => Stream.fromQueue(sseQueue),
-            exchange: (_sessionId, request) => {
-              const wire = JSON.parse(request.body ?? "{}") as Record<string, unknown>;
-              const via = wire[BridgeWireFields.Via];
+            listDocs: () => Effect.succeed([]),
+            getOp: (_sid, requestId) => Effect.succeed(unknownRequestEnvelope(requestId)),
+            cancelOp: (_sid, requestId) => Effect.succeed(cancelResult(requestId)),
+            invokeOp: (_sessionId, request) => {
+              const meta =
+                request.metadata &&
+                typeof request.metadata === "object" &&
+                !Array.isArray(request.metadata)
+                  ? (request.metadata as Record<string, unknown>)
+                  : {};
+              const via = meta.via;
               sent.push({
-                path: request.path,
-                key: wire[BridgeWireFields.Key],
-                hasVia: Object.hasOwn(wire, BridgeWireFields.Via),
+                opName: request.opName,
+                hasVia: Object.hasOwn(meta, "via"),
                 via,
               });
-              const internal = wire[BridgeWireFields.Key] === "revit.read.commands.list";
+              const internal = request.opName === "revit.read.commands.list";
               const admitted = !internal || (typeof via === "string" && via.trim() !== "");
-              return Effect.succeed({
-                status: admitted ? 200 : 400,
-                body: encoder.encode(
-                  JSON.stringify(
-                    admitted
-                      ? {
-                          requestId: wire[BridgeWireFields.RequestId],
-                          key: wire[BridgeWireFields.Key],
-                          verdict: "ok",
-                          result: { seenVia: via ?? null },
-                        }
-                      : {
-                          requestId: wire[BridgeWireFields.RequestId],
-                          key: wire[BridgeWireFields.Key],
-                          verdict: "failed",
-                          code: "BadRequest",
-                          detail:
-                            "'revit.read.commands.list' is internal; invoke its derived command.",
-                        },
-                  ),
-                ),
-              });
+              return Effect.succeed(
+                admitted
+                  ? makeOpEnvelope({
+                      requestId: request.requestId,
+                      opName: request.opName,
+                      verdict: "committed",
+                      result: { seenVia: (via as string | undefined) ?? null },
+                    })
+                  : makeOpEnvelope({
+                      requestId: request.requestId,
+                      opName: request.opName,
+                      verdict: "failed",
+                      error: {
+                        code: ERROR_CODES.INVALID_REQUEST,
+                        message:
+                          "'revit.read.commands.list' is internal; invoke its derived command.",
+                        retryable: false,
+                      },
+                    }),
+              );
             },
           }),
         );
@@ -2765,15 +2665,13 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         expect(sent).toEqual([
           {
-            path: BridgeWireRoutes.OpRun,
-            key: "revit.read.commands.list",
+            opName: "revit.read.commands.list",
             hasVia: true,
             via: "route:capabilities.find",
           },
-          { path: BridgeWireRoutes.OpRun, key: "rooms.roster", hasVia: false, via: undefined },
+          { opName: "rooms.roster", hasVia: false, via: undefined },
           {
-            path: BridgeWireRoutes.OpRun,
-            key: "revit.read.commands.list",
+            opName: "revit.read.commands.list",
             hasVia: false,
             via: undefined,
           },
@@ -2786,21 +2684,17 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
     () =>
       Effect.gen(function* () {
         const mem = createInMemoryTestLayer({ serviceName: "fleet-share-callers" });
-        const encoder = new TextEncoder();
-        const sseQueue = yield* Queue.unbounded<string>();
+        const sseQueue = yield* Queue.unbounded<SseEventEnvelope>();
         const s1 = makeSession("s-share", 1701);
         yield* Queue.offer(
           sseQueue,
-          sseSnapshot("inc-share", 0, [
-            {
-              openId: "open-share",
-              key: DOC_KEY_1,
-              title: "Hospital.rvt",
-              isActive: true,
-              changeRevision: 1,
-              keyEpoch: 1,
-            },
-          ]),
+          docEvent("inc-share", 0, {
+            openSequence: 17,
+            key: DOC_KEY_1,
+            title: "Hospital.rvt",
+            isActive: true,
+            changeRevision: 1,
+          }),
         );
 
         let walkDispatches = 0;
@@ -2817,10 +2711,12 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
               Stream.concat(Stream.never),
             ),
             events: () => Stream.fromQueue(sseQueue),
-            exchange: (_sessionId, request) =>
+            listDocs: () => Effect.succeed([]),
+            getOp: (_sid, requestId) => Effect.succeed(unknownRequestEnvelope(requestId)),
+            cancelOp: (_sid, requestId) => Effect.succeed(cancelResult(requestId)),
+            invokeOp: (_sessionId, request) =>
               Effect.gen(function* () {
-                const wire = JSON.parse(request.body ?? "{}") as Record<string, unknown>;
-                const key = wire[BridgeWireFields.Key];
+                const key = request.opName;
                 let callNumber = 0;
                 if (key === "ducts.snapshot.walk") {
                   walkDispatches += 1;
@@ -2835,17 +2731,12 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
                     yield* Deferred.await(releaseTransact);
                   }
                 }
-                return {
-                  status: 200,
-                  body: encoder.encode(
-                    JSON.stringify({
-                      requestId: wire[BridgeWireFields.RequestId],
-                      key,
-                      verdict: "ok",
-                      result: { echoedKey: key, call: callNumber },
-                    }),
-                  ),
-                };
+                return makeOpEnvelope({
+                  requestId: request.requestId,
+                  opName: key,
+                  verdict: "committed",
+                  result: { echoedKey: key, call: callNumber },
+                });
               }),
           }),
         );
@@ -2907,20 +2798,17 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
         yield* Queue.offer(
           sseQueue,
-          sseSnapshot(
+          docEvent(
             "inc-share",
             1,
-            [
-              {
-                openId: "open-share",
-                key: DOC_KEY_1,
-                title: "Hospital.rvt",
-                isActive: true,
-                changeRevision: 2,
-                keyEpoch: 1,
-              },
-            ],
-            { event: "DocumentChanged" },
+            {
+              openSequence: 17,
+              key: DOC_KEY_1,
+              title: "Hospital.rvt",
+              isActive: true,
+              changeRevision: 2,
+            },
+            SSE_EVENT_TYPES.docChanged,
           ),
         );
         yield* nextEventMatching(
@@ -2944,10 +2832,10 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(walkDispatches).toBe(2);
         expect(rHuman.body).toEqual({ echoedKey: "ducts.snapshot.walk", call: 1 });
         expect(rAnon.body).toEqual(rHuman.body);
-        expect(rHuman.version).toBe("doc:inc-share:open-share:1:1");
-        expect(rAnon.version).toBe("doc:inc-share:open-share:1:1");
+        expect(rHuman.version).toBe("doc:inc-share:17:0:1");
+        expect(rAnon.version).toBe("doc:inc-share:17:0:1");
         expect(rRev2.body).toEqual({ echoedKey: "ducts.snapshot.walk", call: 2 });
-        expect(rRev2.version).toBe("doc:inc-share:open-share:1:2");
+        expect(rRev2.version).toBe("doc:inc-share:17:0:2");
         expect(human.deps).toContain(feedDep.document(DOC_KEY_1));
         expect(anonymous.deps).toContain(feedDep.document(DOC_KEY_1));
         expect(rev2Env.deps).toContain(feedDep.document(DOC_KEY_1));
@@ -2977,19 +2865,22 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
 
 describe("Live settlement is bounded separately from transport-loss recovery", () => {
   const POLL = "250 millis";
-  const encoder = new TextEncoder();
-  const frame = (requestId: string, verdict: string, extra: Record<string, unknown> = {}) => ({
-    status: 200,
-    body: encoder.encode(JSON.stringify({ requestId, key: "revit.slow", verdict, ...extra })),
-  });
+  const env = (
+    requestId: string,
+    verdict: OpEnvelope["verdict"],
+    extra: Partial<Parameters<typeof makeOpEnvelope>[0]> = {},
+  ): OpEnvelope =>
+    makeOpEnvelope({
+      requestId,
+      opName: "revit.slow",
+      verdict,
+      ...extra,
+    });
 
   type Script = {
-    readonly post: (requestId: string) => Effect.Effect<ReturnType<typeof frame>, TransportLost>;
-    readonly get: (
-      requestId: string,
-      n: number,
-    ) => Effect.Effect<ReturnType<typeof frame>, TransportLost>;
-    readonly cancel?: (requestId: string) => ReturnType<typeof frame>;
+    readonly post: (requestId: string) => Effect.Effect<OpEnvelope, TransportLost>;
+    readonly get: (requestId: string, n: number) => Effect.Effect<OpEnvelope, TransportLost>;
+    readonly cancel?: (requestId: string) => OpsCancelResult;
   };
 
   const scriptedFleet = (
@@ -3007,25 +2898,18 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
           return RevitTransport.of({
             roster: base.roster,
             events: base.events,
-            exchange: (sessionId, request) =>
-              Effect.gen(function* () {
-                if (request.method === "POST" && request.path === BridgeWireRoutes.OpRun) {
-                  const { requestId } = JSON.parse(request.body ?? "{}") as { requestId: string };
-                  return yield* script.post(requestId);
-                }
-                if (request.method === "GET" && request.path === sdkOpPath("slow")) {
-                  const n = (gets.get("slow") ?? 0) + 1;
-                  gets.set("slow", n);
-                  return yield* script.get("slow", n);
-                }
-                if (
-                  request.method === "POST" &&
-                  request.path === sdkOpCancelPath("slow") &&
-                  script.cancel
-                )
-                  return script.cancel("slow");
-                return yield* base.exchange(sessionId, request);
+            listDocs: base.listDocs,
+            invokeOp: (_sessionId, request) => script.post(request.requestId),
+            getOp: (_sessionId, requestId) =>
+              Effect.suspend(() => {
+                const n = (gets.get(requestId) ?? 0) + 1;
+                gets.set(requestId, n);
+                return script.get(requestId, n);
               }),
+            cancelOp: (sessionId, requestId) =>
+              script.cancel
+                ? Effect.succeed(script.cancel(requestId))
+                : base.cancelOp(sessionId, requestId),
           });
         }),
       ).pipe(Layer.provide(mem.layer));
@@ -3073,7 +2957,7 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
   const lost = new TransportLost({ sessionId: "s1", sent: "uncertain" });
 
   effectTest(
-    "a. POST times out, then Revit answers `started` far past maxSettlementPolls: waits and succeeds",
+    "a. invoke times out, then Revit answers `running` far past maxSettlementPolls: waits and succeeds",
     () =>
       Effect.gen(function* () {
         const { run, gets } = yield* scriptedFleet(
@@ -3081,7 +2965,9 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
           {
             post: () => Effect.fail(lost),
             get: (id, n) =>
-              Effect.succeed(n <= 20 ? frame(id, "started") : frame(id, "ok", { result: { n } })),
+              Effect.succeed(
+                n <= 20 ? env(id, "running") : env(id, "committed", { result: { n } }),
+              ),
           },
           { maxSettlementPolls: 2 },
         );
@@ -3097,7 +2983,7 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
       Effect.gen(function* () {
         const { run, gets } = yield* scriptedFleet(
           "live-transport-lost",
-          { post: (id) => Effect.succeed(frame(id, "started")), get: () => Effect.fail(lost) },
+          { post: (id) => Effect.succeed(env(id, "running")), get: () => Effect.fail(lost) },
           { maxSettlementPolls: 2 },
         );
         const { value } = yield* settle(run, 10);
@@ -3109,18 +2995,18 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
   );
 
   effectTest(
-    "c. a live `started` frame resets the loss counter: interleaved losses never exhaust recovery",
+    "c. a live `running` frame resets the loss counter: interleaved losses never exhaust recovery",
     () =>
       Effect.gen(function* () {
         const { run } = yield* scriptedFleet(
           "live-interleaved",
           {
-            post: (id) => Effect.succeed(frame(id, "started")),
+            post: (id) => Effect.succeed(env(id, "running")),
             get: (id, n) =>
               n > 18
-                ? Effect.succeed(frame(id, "ok", { result: null }))
+                ? Effect.succeed(env(id, "committed", { result: null }))
                 : n % 3 === 0
-                  ? Effect.succeed(frame(id, "started"))
+                  ? Effect.succeed(env(id, "running"))
                   : Effect.fail(lost),
           },
           { maxSettlementPolls: 2 },
@@ -3135,8 +3021,8 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
       const { run } = yield* scriptedFleet(
         "live-ceiling",
         {
-          post: (id) => Effect.succeed(frame(id, "started")),
-          get: (id) => Effect.succeed(frame(id, "started")),
+          post: (id) => Effect.succeed(env(id, "running")),
+          get: (id) => Effect.succeed(env(id, "running")),
         },
         { maxSettlementPolls: 2, maxLiveWait: "2 seconds" },
       );
@@ -3153,8 +3039,8 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
       const { run, controls } = yield* scriptedFleet(
         "live-session-death",
         {
-          post: (id) => Effect.succeed(frame(id, "started")),
-          get: (id) => Effect.succeed(frame(id, "started")),
+          post: (id) => Effect.succeed(env(id, "running")),
+          get: (id) => Effect.succeed(env(id, "running")),
         },
         { maxSettlementPolls: 2 },
       );
@@ -3176,16 +3062,15 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
       const { run, fleet } = yield* scriptedFleet(
         "live-cancel",
         {
-          post: (id) => Effect.succeed(frame(id, "started")),
-          get: (id) =>
-            Effect.succeed(
-              cancelled
-                ? frame(id, "cancelled", { code: "CancelledCooperatively" })
-                : frame(id, "started"),
-            ),
+          post: (id) => Effect.succeed(env(id, "running")),
+          get: (id) => Effect.succeed(cancelled ? env(id, "cancelled") : env(id, "running")),
           cancel: (id) => {
             cancelled = true;
-            return frame(id, "cancelled", { code: "CancelledCooperatively" });
+            return cancelResult(id, {
+              cancelRequested: true,
+              alreadySettled: true,
+              currentEnvelope: env(id, "cancelled"),
+            });
           },
         },
         { maxSettlementPolls: 2 },
@@ -3200,15 +3085,20 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
   );
 
   effectTest(
-    "g. after cancel, `started` heartbeats no longer extend the wait: bounded by maxSettlementPolls",
+    "g. after cancel, `running` heartbeats no longer extend the wait: bounded by maxSettlementPolls",
     () =>
       Effect.gen(function* () {
         const { run, fleet } = yield* scriptedFleet(
           "live-cancel-ignored",
           {
-            post: (id) => Effect.succeed(frame(id, "started")),
-            get: (id) => Effect.succeed(frame(id, "started")),
-            cancel: (id) => frame(id, "started", { code: BridgeWireCodes.StillRunning }),
+            post: (id) => Effect.succeed(env(id, "running")),
+            get: (id) => Effect.succeed(env(id, "running")),
+            cancel: (id) =>
+              cancelResult(id, {
+                cancelRequested: false,
+                alreadySettled: false,
+                currentEnvelope: env(id, "running"),
+              }),
           },
           { maxSettlementPolls: 2 },
         );
@@ -3222,62 +3112,335 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
   );
 
   effectTest(
-    "decodeLineageEvents preserves unknown future kinds with valid identity/seq and drops malformed events",
+    "classifyOpEnvelope routes every outcome through interpretOpOutcome and never collapses unknown/confirmed_noncommit",
     () =>
       Effect.sync(() => {
-        const events = decodeLineageEvents([
-          {
-            lineageId: "lin-1",
-            seq: 1,
-            incarnationId: "inc-1",
-            kind: "future-sdk-kind",
-            fromKey: DOC_KEY_1,
-            toKey: DOC_KEY_1,
-            fromFence: null,
-            toFence: null,
+        const partial = classifyOpEnvelope(
+          makeOpEnvelope({
+            requestId: "r-partial",
+            opName: "families.apply",
+            verdict: "committed",
+            result: {
+              receipts: [
+                { familyName: "A", success: true },
+                { familyName: "B", success: false },
+              ],
+            },
+          }),
+          { requestId: "r-partial", opName: "families.apply" },
+        );
+        expect(partial.outcome).toEqual({
+          kind: "succeeded",
+          result: {
+            receipts: [
+              { familyName: "A", success: true },
+              { familyName: "B", success: false },
+            ],
           },
-          {
-            lineageId: "lin-2",
-            seq: 2,
-            incarnationId: "inc-1",
-            kind: "save-as",
-            fromKey: DOC_KEY_1,
-            toKey: DOC_KEY_2,
-            fromFence: { incarnationId: "inc-1", openId: "o-1", keyEpoch: 0 },
-            toFence: { incarnationId: "inc-1", openId: "o-1", keyEpoch: 1 },
-          },
-          {
-            lineageId: "lin-3",
-            seq: 3,
-            incarnationId: "inc-1",
-            kind: "save-as",
-            fromKey: "",
-            toKey: DOC_KEY_2,
-            fromFence: null,
-            toFence: null,
-          },
-          {
-            lineageId: "",
-            seq: 4,
-            incarnationId: "inc-1",
-            kind: "future-sdk-kind",
-          },
-        ]);
-        expect(events).toHaveLength(2);
-        expect(events[0]).toMatchObject({
+        });
+
+        const confirmedNoncommit = classifyOpEnvelope(
+          makeOpEnvelope({
+            requestId: "r-cn",
+            opName: "ducts.apply",
+            verdict: "failed",
+            effectKnowledge: "confirmed",
+            error: {
+              code: ERROR_CODES.INTERNAL_ERROR,
+              message: "post-write failure",
+              retryable: false,
+            },
+          }),
+          { requestId: "r-cn", opName: "ducts.apply" },
+        );
+        expect(confirmedNoncommit.outcome).toMatchObject({ kind: "unknown", dispatched: true });
+
+        const corrupt = classifyOpEnvelope(
+          makeOpEnvelope({
+            requestId: "r-corrupt",
+            opName: "ducts.apply",
+            verdict: "abandoned",
+            effectKnowledge: "unknown",
+            error: {
+              code: ERROR_CODES.CORRUPT_CLAIM,
+              message: "corrupt claim file",
+              retryable: false,
+            },
+          }),
+          { requestId: "r-corrupt", opName: "ducts.apply" },
+        );
+        expect(corrupt.outcome).toMatchObject({ kind: "unknown", dispatched: true });
+
+        const committedNoPayload = classifyOpEnvelope(
+          makeOpEnvelope({
+            requestId: "r-missing-res",
+            opName: "ducts.apply",
+            verdict: "committed",
+            responseAvailability: "unavailable",
+          }),
+          { requestId: "r-missing-res", opName: "ducts.apply" },
+        );
+        expect(committedNoPayload.outcome).toMatchObject({ kind: "unknown", dispatched: true });
+
+        const refusedPre = classifyOpEnvelope(
+          makeOpEnvelope({
+            requestId: "r-refused",
+            opName: "ducts.apply",
+            verdict: "rejected",
+            effectKnowledge: "unchanged",
+            error: {
+              code: ERROR_CODES.DOC_FENCE_MISMATCH,
+              message: "stale fence",
+              retryable: false,
+            },
+          }),
+          { requestId: "r-refused", opName: "ducts.apply" },
+        );
+        expect(refusedPre.outcome).toEqual({ kind: "refused", message: "stale fence" });
+      }),
+  );
+
+  effectTest(
+    "decodeLineagePayload decodes Pe.Tools and SDK DocumentLineageEvent payloads and rejects malformed input",
+    () =>
+      Effect.sync(() => {
+        const direct = decodeLineagePayload({
           lineageId: "lin-1",
           seq: 1,
           incarnationId: "inc-1",
-          kind: "future-sdk-kind",
+          kind: "detach",
+          fromKey: DOC_KEY_1,
+          toKey: DOC_KEY_1,
+          fromFence: null,
+          toFence: null,
         });
-        expect(events[1]).toMatchObject({
-          lineageId: "lin-2",
-          seq: 2,
+        expect(direct).toMatchObject({
+          lineageId: "lin-1",
+          seq: 1,
           incarnationId: "inc-1",
+          kind: "detach",
+        });
+
+        const sdkDoc: TrackedDocumentSummary = makeTrackedDoc({
+          key: DOC_KEY_2,
+          openIncarnationId: "inc-2",
+          openSequence: 4,
+          revisionSequence: 3,
+          keyEpoch: 3,
+        });
+        expect(
+          decodeLineagePayload({
+            kind: "opened",
+            document: sdkDoc,
+            reason: "initial open",
+          }),
+        ).toBeNull();
+
+        const fromSdk = decodeLineagePayload(
+          {
+            kind: "saved_as",
+            document: sdkDoc,
+            previousDocumentKeyId: DOC_KEY_1,
+            previousFence: {
+              documentKeyId: DOC_KEY_1,
+              openIncarnationId: "inc-2",
+              openSequence: 4,
+              revisionSequence: 2,
+              keyEpoch: 2,
+            },
+            removedOpenIds: ["4"],
+            reason: "saved as new file",
+          },
+          { seq: 1, cursor: 10 },
+        );
+        expect(fromSdk).toMatchObject({
           kind: "save-as",
+          seq: 1,
           fromKey: DOC_KEY_1,
           toKey: DOC_KEY_2,
+          fromFence: { incarnationId: "inc-2", openId: "4", keyEpoch: 2 },
+          toFence: { incarnationId: "inc-2", openId: "4", keyEpoch: 3 },
         });
+
+        const secondTransition = decodeLineagePayload(
+          {
+            kind: "key_changed",
+            document: makeTrackedDoc({
+              key: DOC_KEY_1,
+              openIncarnationId: "inc-2",
+              openSequence: 4,
+              revisionSequence: 4,
+            }),
+            previousDocumentKeyId: DOC_KEY_2,
+            previousFence: sdkDoc.fence,
+          },
+          { seq: 2, cursor: 11 },
+        );
+        expect(secondTransition).toMatchObject({
+          kind: "save-as",
+          seq: 2,
+          fromKey: DOC_KEY_2,
+          toKey: DOC_KEY_1,
+        });
+        expect(secondTransition?.lineageId).not.toBe(fromSdk?.lineageId);
+
+        expect(decodeLineagePayload({ lineageId: "", seq: 4 })).toBeNull();
+      }),
+  );
+
+  effectTest(
+    "Astra #2: trackedDocumentToFleet derives canonical central source for non-detached workshared local models",
+    () =>
+      Effect.sync(() => {
+        const centralPath = "C:\\Central\\Hospital.rvt";
+        const expectedSource = `file:${sha256Hex(centralPath.toLowerCase()).slice(0, 24)}`;
+        const localDoc = makeTrackedDoc({
+          key: "file:aaaaaaaaaaaaaaaaaaaaaaaa",
+          openIncarnationId: "inc-ws",
+          openSequence: 1,
+          revisionSequence: 2,
+          path: "C:\\Local\\Hospital_user.rvt",
+          centralPath,
+          isWorkshared: true,
+          isDetached: false,
+        });
+        const fleetDoc = trackedDocumentToFleet("s1", localDoc);
+        expect(fleetDoc?.source).toBe(expectedSource);
+        expect(fleetDoc?.act.key).toBe("file:aaaaaaaaaaaaaaaaaaaaaaaa");
+
+        const detachedDoc = makeTrackedDoc({
+          key: "file:bbbbbbbbbbbbbbbbbbbbbbbb",
+          openIncarnationId: "inc-ws",
+          openSequence: 2,
+          revisionSequence: 1,
+          path: "C:\\Local\\Hospital_detached.rvt",
+          centralPath,
+          isWorkshared: true,
+          isDetached: true,
+        });
+        expect(trackedDocumentToFleet("s1", detachedDoc)?.source).toBe(
+          "file:bbbbbbbbbbbbbbbbbbbbbbbb",
+        );
+      }),
+  );
+
+  effectTest(
+    "Astra #7: classifyOpEnvelope retains evidence and marks storeEvidence:true on cancelled unknown outcomes",
+    () =>
+      Effect.sync(() => {
+        const touched = { kind: "unknown" as const, reason: "cancelled-mid-effect" as const };
+        const opReceipt = {
+          requestId: "r-cancel-mid",
+          key: "scripting.execute",
+          pid: 4242,
+          processStartUtc: "2026-12-24T09:00:00.000Z",
+          verdict: "cancelled",
+        };
+        const classified = classifyOpEnvelope(
+          makeOpEnvelope({
+            requestId: "r-cancel-mid",
+            opName: "scripting.execute",
+            verdict: "cancelled",
+            effectKnowledge: "unknown",
+            metadata: {
+              transport: "sdk",
+              opReceipt,
+              touched,
+            },
+          }),
+          { requestId: "r-cancel-mid", opName: "scripting.execute" },
+        );
+        expect(classified.storeEvidence).toBe(true);
+        expect(classified.outcome.kind).toBe("unknown");
+        expect((classified.outcome as { touched?: unknown }).touched).toEqual(touched);
+        expect((classified.outcome as { opReceipt?: unknown }).opReceipt).toEqual(opReceipt);
+      }),
+  );
+
+  effectTest(
+    "Stage 3.2H Item #10: Host restart after Save As A->B keeps keyEpoch:1 across replayed doc.opened(A, 0) and doc.lineage(A->B, 0->1)",
+    () =>
+      Effect.gen(function* () {
+        const { controls, fleet } = yield* bootFleet("fleet-restart-saveas");
+        const events = yield* Queue.unbounded<FleetEvent>();
+        yield* fleet.events.pipe(
+          Stream.runForEach((ev) => Queue.offer(events, ev).pipe(Effect.asVoid)),
+          Effect.forkScoped,
+        );
+        const s1 = makeSession("s-restart-saveas", 9091);
+        const docA = makeTrackedDoc({
+          key: DOC_KEY_1,
+          openIncarnationId: "inc-saveas-1",
+          openSequence: 7,
+          revisionSequence: 0,
+          keyEpoch: 0,
+          title: "A.rvt",
+        });
+        const docBAtSaveAs = makeTrackedDoc({
+          key: DOC_KEY_2,
+          openIncarnationId: "inc-saveas-1",
+          openSequence: 7,
+          revisionSequence: 1,
+          keyEpoch: 1,
+          title: "B.rvt",
+        });
+        const docB = makeTrackedDoc({
+          key: DOC_KEY_2,
+          openIncarnationId: "inc-saveas-1",
+          openSequence: 7,
+          revisionSequence: 2,
+          keyEpoch: 1,
+          title: "B.rvt",
+        });
+
+        yield* controls.revit.setDocs(s1.sessionId, [docB]);
+        yield* controls.revit.addSession(s1);
+        yield* nextEventMatching(
+          events,
+          (e) =>
+            e.type === "roster" &&
+            e.roster.documents.some((d) => d.act.key === DOC_KEY_2 && d.act.fence.keyEpoch === 1),
+        );
+
+        yield* controls.revit.pushEvent(
+          s1.sessionId,
+          makeSseEvent(1, SSE_EVENT_TYPES.docOpened, docA as never),
+        );
+        yield* controls.revit.pushEvent(
+          s1.sessionId,
+          makeSseEvent(2, SSE_EVENT_TYPES.docLineage, {
+            kind: "saved_as",
+            document: docBAtSaveAs,
+            previousDocumentKeyId: DOC_KEY_1,
+            previousFence: docA.fence,
+            reason: "save-as",
+          } as never),
+        );
+        const docBNext = makeTrackedDoc({
+          key: DOC_KEY_2,
+          openIncarnationId: "inc-saveas-1",
+          openSequence: 7,
+          revisionSequence: 3,
+          keyEpoch: 1,
+          title: "B.rvt",
+        });
+        yield* controls.revit.pushEvent(
+          s1.sessionId,
+          makeSseEvent(3, SSE_EVENT_TYPES.docChanged, docBNext as never),
+        );
+        yield* nextEventMatching(
+          events,
+          (e) => e.type === "document-changed" && e.document.changeRevision === 3,
+        );
+
+        const after = yield* fleet.roster;
+        const doc = after.documents.find((d) => d.act.fence.openId === "7")!;
+        expect(doc.act.key).toBe(DOC_KEY_2);
+        expect(doc.act.fence.keyEpoch).toBe(1);
+        expect(doc.changeRevision).toBe(3);
+        const lin = after.lineage?.find((l) => l.fromKey === DOC_KEY_1 && l.toKey === DOC_KEY_2);
+        expect(lin?.fromFence?.keyEpoch).toBe(0);
+        expect(lin?.toFence?.keyEpoch).toBe(1);
       }),
   );
 });

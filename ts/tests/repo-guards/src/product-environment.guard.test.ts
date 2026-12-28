@@ -8,6 +8,7 @@ const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const testScripts = new Set([
   "tools/release-sandbox/Check.ps1",
   "tools/release-sandbox/Lifecycle.ps1",
+  "tools/release-sandbox/LoadReport.ps1",
   "ts/apps/host/scripts/time-cold-start.ts",
 ]);
 const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], {
@@ -51,12 +52,6 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
     {
       line: 'const config = process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config");',
       reason: "Locates Chrome/Edge Linux profile data, not product storage.",
-    },
-  ],
-  "ts/apps/host/src/desktop-config.ts": [
-    {
-      line: "export const osLocalAppDataRoot = (): string | null => process.env.LOCALAPPDATA?.trim() || null;",
-      reason: "Locates SDK-owned Revit session receipts for desktop discovery.",
     },
   ],
   "ts/packages/mcps/src/shared/read-image.ts": [
@@ -121,17 +116,31 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
         "The installed-lane crossing kit names the MSI/SDK install root it just installed; never a checkout.",
     },
   ],
-  "tools/diagnostics/Export-PeDiagnostics.ps1": [
+  "ts/apps/host/src/local/installed-app.ts": [
     {
-      line: "$local = $env:LOCALAPPDATA",
-      reason: "Reads the installed logs and service claim for the support archive.",
-    },
-    {
-      line: "$roaming = $env:APPDATA",
-      reason: "Lists Revit's per-user add-in manifests for the support archive.",
+      line: 'const appData = process.env.APPDATA?.trim() || join(homedir(), "AppData", "Roaming");',
+      reason:
+        "Locates Autodesk Revit's per-user Addins manifest directory (%APPDATA%\\Autodesk\\Revit\\Addins\\<year>), not Pe.Tools storage.",
     },
   ],
-  "dotnet/Pe.App/AppCore.cs": [
+  "ts/apps/host/src/session-route.ts": [
+    {
+      line: 'return join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Pe.Revit.Sdk");',
+      reason:
+        "Reads Pe.Revit.Sdk's own session logs and durable op claims root when not overridden by isolated host state.",
+    },
+    {
+      line: 'return join(homedir(), ".local", "share", "Pe.Revit.Sdk");',
+      reason:
+        "Reads Pe.Revit.Sdk's own XDG session logs and durable op claims root on Linux/macOS when not overridden.",
+    },
+    {
+      line: '(process.platform === "win32" ? process.env.APPDATA : undefined);',
+      reason:
+        "Reads Autodesk Revit's per-user Revit.ini (%APPDATA%\\Autodesk\\Revit\\<year>\\Revit.ini) for recent documents, not Pe.Tools storage.",
+    },
+  ],
+  "dotnet/Pe.App/PeToolsProduct.cs": [
     {
       line: 'File.WriteAllText(Path.Combine(Path.GetTempPath(), "Pe.Tools-startup-fault.txt"),',
       reason:

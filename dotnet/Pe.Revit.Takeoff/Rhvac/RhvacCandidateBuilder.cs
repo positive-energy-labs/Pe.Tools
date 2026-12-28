@@ -1,4 +1,3 @@
-using Newtonsoft.Json;
 using Pe.Revit.Takeoff;
 
 namespace Pe.Revit.Takeoff.Rhvac;
@@ -208,7 +207,7 @@ public static class RhvacCandidateBuilder
 
     public static Conventions LoadConventions(string path)
     {
-        var conventions = JsonConvert.DeserializeObject<Conventions>(File.ReadAllText(path))
+        var conventions = TakeoffJson.Deserialize<Conventions>(File.ReadAllText(path))
             ?? throw new InvalidDataException($"{path}: empty conventions file.");
         if (conventions.WallProbeFeet <= 0 || conventions.CoverageCellFeet <= 0)
             throw new InvalidDataException($"{path}: wallProbeFeet and coverageCellFeet must be positive.");

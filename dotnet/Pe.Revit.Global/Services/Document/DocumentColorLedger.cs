@@ -1,8 +1,7 @@
 using Pe.Revit.Extensions.ProjDocument;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Json;
 using Pe.Shared.StorageRuntime;
 using Pe.Shared.StorageRuntime.Json;
-using Newtonsoft.Json;
 using Serilog;
 using System.Windows.Media;
 using WpfColor = System.Windows.Media.Color;
@@ -44,11 +43,10 @@ public static class DocumentColorLedger {
     }
 
     internal static DocumentColorLedgerData? ReadData(string path) =>
-        StoredFile.Read(path, StoredPolicy.Keep, "Document colors", text => {
-            var data = JsonConvert.DeserializeObject<DocumentColorLedgerData>(text);
-            return data is { SchemaVersion: 1, Assignments: not null } ? data
-                : throw new InvalidDataException("Invalid document color ledger");
-        });
+        StoredFile.Read(path, StoredPolicy.Keep, "Document colors", text =>
+            CollectibleJson.Deserialize<DocumentColorLedgerData>(text) is { SchemaVersion: 1, Assignments: not null } data
+                ? data
+                : throw new InvalidDataException("Invalid document color ledger"));
 
     public static bool TabColoringEnabled {
         get => Data.TabColoringEnabled;
@@ -69,7 +67,7 @@ public static class DocumentColorLedger {
     public static WpfColor GetColor(Autodesk.Revit.DB.Document? document) {
         if (document == null || !document.IsValidObject) return Colors.Gray;
 
-        var key = PeDocumentIdentity.SourceOf(document).Value;
+        var key = document.DocumentSourceKey();
         if (Data.Assignments.TryGetValue(key, out var slot)) {
             foreach (var entry in Palette) {
                 if (entry.Slot == slot)
@@ -99,7 +97,7 @@ public static class DocumentColorLedger {
     private static void Save() {
         if (_kept) return;
         try {
-            StoredFile.WriteAtomic(File.FilePath, System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(Data)), overwrite: true);
+            StoredFile.WriteAtomic(File.FilePath, Encoding.UTF8.GetBytes(CollectibleJson.Serialize(Data)), overwrite: true);
         } catch (Exception exception) {
             Log.Warning(exception, "Could not save document colors at {Path}", File.FilePath);
         }

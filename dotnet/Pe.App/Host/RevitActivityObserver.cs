@@ -1,59 +1,135 @@
-using Newtonsoft.Json.Linq;
-using Pe.Revit.Loader.Documents;
+using Autodesk.Revit.DB;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
+using Pe.Revit.Public.Wire;
 using System.Globalization;
 using System.Reflection;
+using Newtonsoft.Json.Linq;
 
 namespace Pe.App.Host;
 
 internal sealed class RevitActivityObserver : IDisposable {
-    private readonly IDocumentTracker _documents;
+    private readonly IUiDocumentTracker _documents;
     private readonly string? _build;
     private readonly CancellationTokenSource _stop = new();
     private readonly Queue<JObject> _pending = new();
+    private readonly Dictionary<string, OpenFence> _knownFences = new(StringComparer.Ordinal);
     private bool _sending;
 
-    internal RevitActivityObserver(IDocumentTracker documents, string? build) {
+    internal RevitActivityObserver(IUiDocumentTracker documents, string? build) {
         this._documents = documents;
-        this._build = build ?? typeof(AppCore).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+        this._build = build ?? typeof(PeToolsProduct).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
             .FirstOrDefault(a => a.Key == "Pe.Build")?.Value;
-        documents.Saved += this.Saved;
-        documents.Observed += this.Observed;
-        documents.ActiveChanged += this.Active;
-        documents.ViewActivated += this.View;
+        foreach (var doc in documents.ListDocuments()) {
+            this.RememberFence(doc.Key.Id, doc.Fence);
+        }
+        documents.Opened += this.OnOpened;
+        documents.Changed += this.OnChanged;
+        documents.Saved += this.OnSaved;
+        documents.Closed += this.OnClosed;
+        documents.ActiveChanged += this.OnActive;
+        documents.ViewActivated += this.OnView;
+        documents.LineageChanged += this.OnLineage;
     }
 
-    private void Saved(TrackedDocument document, DocumentSaveKind kind) {
-        if (kind is DocumentSaveKind.Saved or DocumentSaveKind.SavedAs)
-            this.Record(document, new { kind = "saved", saveAs = kind == DocumentSaveKind.SavedAs });
+    private void RememberFence(string keyId, OpenFence fence) {
+        if (string.IsNullOrWhiteSpace(keyId) || string.IsNullOrWhiteSpace(fence.OpenIncarnationId)) return;
+        lock (this._knownFences) {
+            this._knownFences[keyId] = fence;
+        }
     }
 
-    private void Observed(TrackedDocument document, DocumentChange change) {
-        if (change.Kind == DocumentChangeKind.Closed)
-            this.Record(document, new { kind = "closed" });
+    private OpenFence? TakeKnownFence(DocsCloseResult closed) {
+        lock (this._knownFences) {
+            if (!string.IsNullOrWhiteSpace(closed.DocumentKeyId)
+                && this._knownFences.TryGetValue(closed.DocumentKeyId, out var direct)) {
+                this._knownFences.Remove(closed.DocumentKeyId);
+                return direct;
+            }
+            if (closed.RemovedOpenIds is { Count: > 0 }) {
+                var removedSet = new HashSet<string>(closed.RemovedOpenIds, StringComparer.Ordinal);
+                foreach (var kvp in this._knownFences.ToList()) {
+                    if (removedSet.Contains(kvp.Value.OpenSequence.ToString(CultureInfo.InvariantCulture))) {
+                        this._knownFences.Remove(kvp.Key);
+                        return kvp.Value;
+                    }
+                }
+            }
+            return null;
+        }
     }
 
-    private void Active(TrackedDocument? document) {
-        if (document != null) this.Record(document, new { kind = "active" });
+    private void OnOpened(TrackedDocumentSummary summary) =>
+        this.RememberFence(summary.Key.Id, summary.Fence);
+
+    private void OnSaved(TrackedDocumentSummary summary) =>
+        this.RememberFence(summary.Key.Id, summary.Fence);
+
+    private void OnLineage(DocumentLineageEvent lineage) {
+        if (lineage.Document is not null) {
+            this.RememberFence(lineage.Document.Key.Id, lineage.Document.Fence);
+        }
     }
 
-    private void View(TrackedDocument document, ElementId viewId) {
-        if (viewId != null && viewId != ElementId.InvalidElementId)
-            this.Record(document, new { kind = "view", viewId = viewId.Value().ToString(CultureInfo.InvariantCulture) });
+    private void OnChanged(DocumentChange change) {
+        this.RememberFence(change.Document.Key.Id, change.Document.Fence);
+        if (change.SaveKind is DocumentSaveKind.Save or DocumentSaveKind.SaveAs) {
+            this.Record(
+                change.Document.Key.Id,
+                change.Document.Fence,
+                new JObject {
+                    ["kind"] = "saved",
+                    ["saveAs"] = change.SaveKind == DocumentSaveKind.SaveAs
+                });
+        }
     }
 
-    private void Record(TrackedDocument document, object observation) {
-        if (document.IsLinked) return;
-        var basis = document.Basis;
-        var fence = basis.Fence;
-        var frame = JObject.FromObject(new {
-            source = "revit",
-            at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            target = new {
-                key = basis.Key.Value,
-                fence = new { incarnationId = fence.IncarnationId, openId = fence.OpenId, keyEpoch = fence.KeyEpoch }
+    private void OnClosed(DocsCloseResult closed) {
+        var fence = this.TakeKnownFence(closed);
+        if (fence is null || string.IsNullOrWhiteSpace(fence.OpenIncarnationId)) return;
+        this.Record(
+            closed.DocumentKeyId,
+            fence,
+            new JObject { ["kind"] = "closed" });
+    }
+
+    private void OnActive(TrackedDocumentSummary? summary) {
+        if (summary != null) {
+            this.RememberFence(summary.Key.Id, summary.Fence);
+            this.Record(summary.Key.Id, summary.Fence, new JObject { ["kind"] = "active" });
+        }
+    }
+
+    private void OnView(ViewActivatedInfo info) {
+        if (info.Document is not { } summary) return;
+        this.RememberFence(summary.Key.Id, summary.Fence);
+        var viewIdVal = info.ViewIdValue ?? (info.ViewId is { } vid && vid != ElementId.InvalidElementId ? vid.Value() : (long?)null);
+        if (viewIdVal is { } idVal) {
+            this.Record(
+                summary.Key.Id,
+                summary.Fence,
+                new JObject {
+                    ["kind"] = "view",
+                    ["viewId"] = idVal.ToString(CultureInfo.InvariantCulture)
+                });
+        }
+    }
+
+    private void Record(string key, OpenFence fence, JObject observation) {
+        var frame = new JObject {
+            ["source"] = "revit",
+            ["at"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            ["target"] = new JObject {
+                ["key"] = key,
+                ["fence"] = new JObject {
+                    ["incarnationId"] = fence.OpenIncarnationId,
+                    ["openId"] = fence.OpenSequence.ToString(CultureInfo.InvariantCulture),
+                    ["keyEpoch"] = 0
+                }
             },
-            @event = observation
-        });
+            ["event"] = observation
+        };
         lock (this._pending) {
             if (this._pending.Count == 128) this._pending.Dequeue();
             this._pending.Enqueue(frame);
@@ -81,12 +157,16 @@ internal sealed class RevitActivityObserver : IDisposable {
     }
 
     public void Dispose() {
-        this._documents.Saved -= this.Saved;
-        this._documents.Observed -= this.Observed;
-        this._documents.ActiveChanged -= this.Active;
-        this._documents.ViewActivated -= this.View;
+        this._documents.Opened -= this.OnOpened;
+        this._documents.Changed -= this.OnChanged;
+        this._documents.Saved -= this.OnSaved;
+        this._documents.Closed -= this.OnClosed;
+        this._documents.ActiveChanged -= this.OnActive;
+        this._documents.ViewActivated -= this.OnView;
+        this._documents.LineageChanged -= this.OnLineage;
         this._stop.Cancel();
         lock (this._pending) this._pending.Clear();
+        lock (this._knownFences) this._knownFences.Clear();
         this._stop.Dispose();
     }
 }

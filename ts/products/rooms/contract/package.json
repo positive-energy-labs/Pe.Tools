@@ -16,7 +16,7 @@
     "@pe/host-contracts": "workspace:*",
     "@pe/loads-contract": "workspace:*",
     "effect": "catalog:",
-    "zod": "4.3.6"
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@types/node": "^25.6.2",

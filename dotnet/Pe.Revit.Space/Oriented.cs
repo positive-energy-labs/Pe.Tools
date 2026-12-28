@@ -1,7 +1,7 @@
 using Autodesk.Revit.DB.Electrical;
 using Autodesk.Revit.DB.Mechanical;
 using Autodesk.Revit.DB.Plumbing;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
 
 namespace Pe.Revit.Space;
 
@@ -24,7 +24,7 @@ internal sealed class Oriented(SceneBudget budget) {
             using var total = family.GetTotalTransform();
             if (!placement.AlmostEqual(total)) return null;
             using var symbolId = instance.GetSymbolGeometryId();
-            var key = (documentKey ?? PeDocumentIdentity.KeyOf(element.Document).Value, symbolId.AsUniqueIdentifier());
+            var key = (documentKey ?? element.Document.DocumentKeyId(), symbolId.AsUniqueIdentifier());
             if (!this._boxes.TryGetValue(key, out var local)) {
                 budget.Native();
                 using var symbol = instance.GetSymbolGeometry();

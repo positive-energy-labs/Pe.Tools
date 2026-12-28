@@ -1,4 +1,4 @@
-import { nativeResponseDefinitionSchema } from "@pe/host-contracts/decoders";
+import { nativeResponseDefinitionSchema } from "@pe/host-contracts/native-schemas";
 import type { TakeoffsSnapshot } from "@pe/host-contracts/generated";
 import { z } from "zod";
 

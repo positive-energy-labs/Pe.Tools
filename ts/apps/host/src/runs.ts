@@ -116,7 +116,10 @@ function receiptRow({
 
 function nativeTouchedRows(receipt: ActionReceipt): NoticeDraft[] {
   return receipt.steps.flatMap((step): NoticeDraft[] => {
-    if ((step.transport !== "bridge" && !("opReceipt" in step)) || step.state === "running")
+    if (
+      (step.transport !== "bridge" && !("opReceipt" in step) && !("touched" in step)) ||
+      step.state === "running"
+    )
       return [];
     if (
       step.transport === "bridge" &&

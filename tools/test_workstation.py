@@ -172,6 +172,8 @@ class WorkstationTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0, "Python 3.13.5\n", "")
             if args[0] == "powershell.exe":
                 return subprocess.CompletedProcess(args, 0, '{"revit":[],"signing":0}\n', "")
+            if args[:4] == ("dotnet", "tool", "run", "pe-revit"):
+                return subprocess.CompletedProcess(args, 1, "", "")
             return subprocess.CompletedProcess(args, 0, "", "")
 
         with tempfile.TemporaryDirectory() as temp:
@@ -563,6 +565,257 @@ class StopTests(unittest.TestCase):
             wrapper.stdout.close()
             with self.assertRaises(ProcessLookupError):
                 os.kill(command, 0)
+
+
+class CleanroomSdkWorkstationTests(unittest.TestCase):
+    def test_local_feed_has_pin_reads_feed_manifest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            feed = Path(temp)
+            (feed / "feed-manifest.json").write_text(
+                json.dumps({"version": "2.0.0-cleanroom.22", "artifacts": []}),
+                encoding="utf-8",
+            )
+            self.assertTrue(workstation.local_feed_has_pin(feed, "2.0.0-cleanroom.22"))
+            self.assertFalse(workstation.local_feed_has_pin(feed, "2.0.0-cleanroom.99"))
+
+    def test_with_sdk_source_auto_passes_configfile_to_dotnet_tool_restore(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cfg = Path(temp) / "nuget-test.config"
+            cfg.write_text("<configuration/>", encoding="utf-8")
+            with (
+                patch.object(
+                    workstation,
+                    "resolve_sdk_source",
+                    return_value=workstation.SdkSource("local", "local", temp),
+                ),
+                patch.object(workstation, "takes_build_lane", return_value=False),
+                patch.object(workstation, "sdk_restore_environment", return_value=(cfg, {})),
+                patch.object(workstation, "seed_sdk", return_value=0),
+                patch.object(workstation, "run_command", return_value=0) as run_cmd,
+            ):
+                rc = workstation.with_sdk_source(["dotnet", "tool", "restore"])
+            self.assertEqual(0, rc)
+            self.assertEqual(
+                ("dotnet", "tool", "restore", "--configfile", str(cfg)),
+                run_cmd.call_args.args,
+            )
+
+    def test_windows_inventory_delegates_to_pe_revit_doctor_json(self):
+        payload = {
+            "revitInstalls": [{"majorYear": 2025}, {"majorYear": 2026}],
+            "codeSigningCertCount": 2,
+        }
+        with patch.object(
+            workstation,
+            "probe",
+            return_value=subprocess.CompletedProcess([], 0, json.dumps(payload), ""),
+        ) as mocked:
+            inv = workstation.windows_inventory()
+        self.assertEqual({"revit": ["2025", "2026"], "signing": 2}, inv)
+        mocked.assert_called_once_with("dotnet", "tool", "run", "pe-revit", "--", "doctor", "--json")
+
+    def test_lockfile_npm_client_spec_reads_repo_lockfile(self):
+        sri, version = workstation.lockfile_npm_client_spec()
+        self.assertIsNotNone(sri)
+        self.assertTrue(sri.startswith("sha512-"), sri)
+        self.assertEqual(workstation.sdk_pin(), version)
+
+    def test_stage_npm_client_from_local_feed_verifies_sha256_and_lockfile_sri(self):
+        import base64
+        import hashlib
+
+        payload = b"fake-pe-revit-client-tarball-bytes"
+        sha256 = hashlib.sha256(payload).hexdigest()
+        sri = "sha512-" + base64.b64encode(hashlib.sha512(payload).digest()).decode("ascii")
+        pin = "2.0.0-cleanroom.22"
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            feed = root / "feed"
+            (feed / "npm").mkdir(parents=True)
+            tgz = feed / "npm" / f"pe-revit-client-{pin}.tgz"
+            tgz.write_bytes(payload)
+            (feed / "feed-manifest.json").write_text(
+                json.dumps({
+                    "version": pin,
+                    "artifacts": [{"kind": "npm", "relativePath": f"npm/pe-revit-client-{pin}.tgz", "sha256": sha256}],
+                }),
+                encoding="utf-8",
+            )
+            lockfile = root / "pnpm-lock.yaml"
+            lockfile.write_text(
+                "packages:\n"
+                "  '@pe/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
+                f"    resolution: {{integrity: {sri}, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}}\n"
+                f"    version: {pin}\n",
+                encoding="utf-8",
+            )
+            src = workstation.SdkSource("local", "local feed", str(feed))
+            with (
+                patch.object(workstation, "ROOT", root),
+                patch.object(workstation, "sdk_pin", return_value=pin),
+            ):
+                rc = workstation.stage_npm_client(src, lockfile=lockfile)
+                self.assertEqual(0, rc)
+                dest = workstation.sdk_npm_tarball_destination()
+                self.assertEqual(payload, dest.read_bytes())
+
+                # Stale/corrupted staged tarball is replaced cleanly from feed.
+                dest.write_bytes(b"corrupt")
+                self.assertEqual(0, workstation.stage_npm_client(src, lockfile=lockfile))
+                self.assertEqual(payload, dest.read_bytes())
+
+                # Tampered feed tarball fails lockfile integrity and does not overwrite dest.
+                tgz.write_bytes(b"tampered-bytes")
+                (feed / "feed-manifest.json").write_text(
+                    json.dumps({
+                        "version": pin,
+                        "artifacts": [{"kind": "npm", "relativePath": f"npm/pe-revit-client-{pin}.tgz", "sha256": hashlib.sha256(b"tampered-bytes").hexdigest()}],
+                    }),
+                    encoding="utf-8",
+                )
+                dest.unlink()
+                err = io.StringIO()
+                with patch("sys.stderr", err):
+                    self.assertEqual(1, workstation.stage_npm_client(src, lockfile=lockfile))
+                self.assertIn("integrity mismatch", err.getvalue())
+                self.assertFalse(dest.exists())
+
+                # Tampered feed-manifest sha256 fails before writing.
+                tgz.write_bytes(payload)
+                (feed / "feed-manifest.json").write_text(
+                    json.dumps({
+                        "version": pin,
+                        "artifacts": [{"kind": "npm", "relativePath": f"npm/pe-revit-client-{pin}.tgz", "sha256": "0" * 64}],
+                    }),
+                    encoding="utf-8",
+                )
+                err = io.StringIO()
+                with patch("sys.stderr", err):
+                    self.assertEqual(1, workstation.stage_npm_client(src, lockfile=lockfile))
+                self.assertIn("SHA-256 mismatch", err.getvalue())
+                self.assertFalse(dest.exists())
+
+    def test_stage_npm_client_from_default_local_feed_when_env_unset(self):
+        import base64
+        import hashlib
+
+        payload = b"default-home-feed-tgz-bytes"
+        sha256 = hashlib.sha256(payload).hexdigest()
+        sri = "sha512-" + base64.b64encode(hashlib.sha512(payload).digest()).decode("ascii")
+        pin = "2.0.0-cleanroom.24"
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            home = root / "home"
+            feed = home / "source/feeds/pe-revit-sdk"
+            (feed / "npm").mkdir(parents=True)
+            (feed / "npm" / f"pe-revit-client-{pin}.tgz").write_bytes(payload)
+            (feed / "feed-manifest.json").write_text(
+                json.dumps({
+                    "version": pin,
+                    "artifacts": [{"kind": "npm", "relativePath": f"npm/pe-revit-client-{pin}.tgz", "sha256": sha256}],
+                }),
+                encoding="utf-8",
+            )
+            lockfile = root / "pnpm-lock.yaml"
+            lockfile.write_text(
+                "packages:\n"
+                "  '@pe/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
+                f"    resolution: {{integrity: {sri}, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}}\n"
+                f"    version: {pin}\n",
+                encoding="utf-8",
+            )
+            with (
+                patch.dict(os.environ, {"PE_SDK_FEED": ""}, clear=False),
+                patch.object(workstation, "ROOT", root),
+                patch.object(workstation, "sdk_pin", return_value=pin),
+                patch.object(Path, "home", return_value=home),
+            ):
+                self.assertEqual(0, workstation.stage_npm_client(lockfile=lockfile))
+                self.assertEqual(payload, workstation.sdk_npm_tarball_destination().read_bytes())
+
+    def test_stage_npm_client_from_github_release_asset_verifies_sri(self):
+        import base64
+        import hashlib
+
+        payload = b"github-release-asset-tgz-bytes"
+        sri = "sha512-" + base64.b64encode(hashlib.sha512(payload).digest()).decode("ascii")
+        pin = "2.0.0-cleanroom.24"
+        asset_url = f"https://api.github.com/repos/positive-energy-labs/Pe.Revit.Sdk/releases/assets/42"
+        release_bytes = json.dumps({
+            "assets": [{"name": f"pe-revit-client-{pin}.tgz", "url": asset_url}],
+        }).encode("utf-8")
+        seen_calls = []
+
+        def fake_fetch(url, token="", accept=""):
+            seen_calls.append((url, token, accept))
+            if url == asset_url:
+                return payload
+            return release_bytes
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            empty_home = root / "empty-home"
+            empty_home.mkdir()
+            lockfile = root / "pnpm-lock.yaml"
+            lockfile.write_text(
+                "packages:\n"
+                "  '@pe/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
+                f"    resolution: {{integrity: {sri}, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}}\n"
+                f"    version: {pin}\n",
+                encoding="utf-8",
+            )
+            with (
+                patch.dict(os.environ, {"PE_SDK_FEED": "", "GH_TOKEN": "tok-gh-123"}, clear=False),
+                patch.object(workstation, "ROOT", root),
+                patch.object(workstation, "sdk_pin", return_value=pin),
+                patch.object(Path, "home", return_value=empty_home),
+                patch.object(workstation, "locate_cached_nuget_npm_tarball", return_value=None),
+                patch.object(workstation, "fetch_url_bytes", side_effect=fake_fetch),
+            ):
+                self.assertEqual(0, workstation.stage_npm_client(lockfile=lockfile))
+                self.assertEqual(payload, workstation.sdk_npm_tarball_destination().read_bytes())
+        self.assertEqual(2, len(seen_calls))
+        self.assertIn(f"/releases/tags/v{pin}", seen_calls[0][0])
+        self.assertEqual("tok-gh-123", seen_calls[0][1])
+        self.assertEqual("application/vnd.github+json", seen_calls[0][2])
+        self.assertEqual(asset_url, seen_calls[1][0])
+        self.assertEqual("application/octet-stream", seen_calls[1][2])
+
+    def test_stage_npm_client_hydrates_from_cached_nuget_sdk_package(self):
+        import base64
+        import hashlib
+
+        payload = b"cached-nuget-sdk-bundled-npm-tgz-bytes"
+        sri = "sha512-" + base64.b64encode(hashlib.sha512(payload).digest()).decode("ascii")
+        pin = "2.0.0-cleanroom.35"
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            empty_home = root / "empty-home"
+            empty_home.mkdir()
+            nuget_pkgs = root / "nuget-packages"
+            bundled = nuget_pkgs / "pe.revit.sdk" / pin.lower() / "npm" / f"pe-revit-client-{pin}.tgz"
+            bundled.parent.mkdir(parents=True)
+            bundled.write_bytes(payload)
+            lockfile = root / "pnpm-lock.yaml"
+            lockfile.write_text(
+                "packages:\n"
+                "  '@pe/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
+                f"    resolution: {{integrity: {sri}, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}}\n"
+                f"    version: {pin}\n",
+                encoding="utf-8",
+            )
+            with (
+                patch.dict(os.environ, {"PE_SDK_FEED": "", "NUGET_PACKAGES": str(nuget_pkgs), "GH_TOKEN": ""}, clear=False),
+                patch.object(workstation, "ROOT", root),
+                patch.object(workstation, "sdk_pin", return_value=pin),
+                patch.object(Path, "home", return_value=empty_home),
+                patch.object(workstation, "download_npm_client_from_github_release", side_effect=AssertionError("must not hit GitHub")),
+            ):
+                self.assertEqual(0, workstation.stage_npm_client(lockfile=lockfile))
+                self.assertEqual(payload, workstation.sdk_npm_tarball_destination().read_bytes())
 
 
 if __name__ == "__main__":

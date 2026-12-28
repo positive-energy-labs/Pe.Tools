@@ -5,8 +5,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { reveal } from "@pe/host-contracts/credential-read";
-import { serviceCredentials } from "@pe/host-contracts/node/service-credentials";
+import { discoverService } from "@pe/revit-client/pe-service";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vite-plus/test";
 import WebSocket, { WebSocketServer } from "ws";
 import {
@@ -32,9 +31,9 @@ beforeAll(async () => {
   harness.fireListening(port);
   const { rootPath, serviceName } = resolveDesktopHostConfig();
   token = await vi.waitFor(async () => {
-    const receipt = await serviceCredentials.discoverService(rootPath, serviceName);
+    const receipt = await discoverService(rootPath, serviceName);
     if (receipt?.port !== port) throw Error("The Host has not published its receipt");
-    return reveal(receipt.token);
+    return receipt.token();
   }, 10_000);
 }, 60_000);
 
@@ -386,7 +385,7 @@ test("Pe.Host persists and replays Chrome 144+ X-DevTools-Auth-Token across host
     nextHarness.fireListening(nextPort);
     const { rootPath, serviceName } = resolveDesktopHostConfig();
     await vi.waitFor(async () => {
-      const receipt = await serviceCredentials.discoverService(rootPath, serviceName);
+      const receipt = await discoverService(rootPath, serviceName);
       if (receipt?.port !== nextPort) throw Error("Host receipt not updated yet");
     }, 10_000);
     return nextHarness;

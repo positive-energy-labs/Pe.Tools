@@ -1,144 +1,52 @@
-import { z } from "zod";
-import { stateKind } from "@pe/host-contracts/node/kinds";
-import { recordUpdateFact, type ReceiptExporter } from "./receipt-export.ts";
-import { requireHostMount } from "./command-registry.ts";
-import { spawnHostChild } from "@pe/host-internal/host-child";
-import { join } from "node:path";
-import { Deferred, Effect, Layer } from "effect";
-import { HttpRouter, HttpServerResponse as Response } from "effect/http";
-import { updateFailure, updateSurfaceSchema } from "@pe/host-contracts/agent";
-import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
-import { parsePeRevitEnvelope, peRevitLauncher, withStderr } from "./pe-revit-launch.ts";
 import {
-  createUpdateReader,
-  updateAdmissionKind,
-  isUpdatePlanId,
-  UpdateReader,
-  UpdateLaunchFailure,
-  UpdateAbandoned,
-  UpdateResponseRefusal,
-  type UpdateFact,
-  type UpdateRunner,
-} from "./update-reader.ts";
+  isOfferedUpdate,
+  updateFailure,
+  updateInProgress,
+  updatePlanRefusal,
+  type Machine,
+} from "@pe/host-contracts/agent";
+import { productInstallLayout } from "@pe/host-contracts/contracts";
+import { stateKind, type StoredFile } from "@pe/host-contracts/node/kinds";
+import type {
+  UpdateProgressPhase,
+  UpdaterExecutionOutcome,
+  UpdaterStatusSnapshot,
+} from "@pe/host-contracts/pe-revit-contract";
+import { Context, Effect, Layer } from "effect";
+import { HttpRouter, HttpServerResponse as Response } from "effect/http";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { z } from "zod";
+import { requireHostMount } from "./command-registry.ts";
+import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
+import { resolveHostVersion } from "./host-lifecycle.ts";
+import {
+  PE_TOOLS_PRODUCT_ID,
+  RevitOperatorClient,
+  type RevitOperatorService,
+} from "./local/revit-transport.ts";
+import { recordUpdateFact, type ReceiptExporter } from "./receipt-export.ts";
 
-// FOOTGUN: Node's Windows spawn omits CREATE_BREAKAWAY_FROM_JOB. A child updater can die with the installed host.
-function resolveUpdateSpawn(
-  launch: { readonly cmd: string; readonly args: readonly string[] },
-  verbArgs: readonly string[],
-  detached: boolean,
-  env?: {
-    readonly platform: NodeJS.Platform;
-    readonly lane: "dev" | "installed";
-    readonly executablePath: string;
-  },
-): { readonly command: string; readonly args: string[]; readonly detached: boolean } {
-  const resolvedEnv =
-    env ??
-    (() => {
-      const config = resolveDesktopHostConfig();
-      return {
-        platform: process.platform,
-        lane: config.lane,
-        executablePath: config.executablePath,
-      };
-    })();
-  if (detached && resolvedEnv.platform === "win32" && resolvedEnv.lane === "installed") {
-    return {
-      command: resolvedEnv.executablePath,
-      args: ["--breakaway", launch.cmd, ...launch.args, ...verbArgs],
-      detached: false,
+export type UpdateFact =
+  | { readonly kind: "available"; readonly version: string; readonly automatic: boolean }
+  | {
+      readonly kind: "settled";
+      readonly requestId: string;
+      readonly state: "ok" | "warning" | "failed" | "refused";
+      readonly version: string;
+      readonly fromVersion: string | null;
+      readonly automatic: boolean | null;
+      readonly failedLeg?: string | null;
+      readonly exitCode?: number | null;
     };
-  }
-  return {
-    command: launch.cmd,
-    args: [...launch.args, ...verbArgs],
-    detached,
-  };
-}
 
-export function createUpdateRunner(
-  resolveLaunch: () => ReturnType<typeof peRevitLauncher> = peRevitLauncher,
-  resolveTarget: typeof resolveUpdateSpawn = resolveUpdateSpawn,
-): UpdateRunner {
-  return (verbArgs, detached = false) =>
-    new Promise((resolve, reject) => {
-      let launch: ReturnType<typeof peRevitLauncher>;
-      let child: ReturnType<typeof spawnHostChild>;
-      let stdout = "";
-      let stderr = "";
-      let settled = false;
-      let timeout: ReturnType<typeof setTimeout> | undefined;
-      const fail = (error: unknown) => {
-        settled = true;
-        reject(error);
-      };
-      try {
-        launch = resolveLaunch();
-        const target = resolveTarget(launch, verbArgs, detached);
-        child = spawnHostChild(
-          "Revit SDK updater",
-          target.command,
-          target.args,
-          {
-            cwd: launch.cwd,
-            env: launch.env,
-            detached: target.detached,
-            windowsHide: true,
-            stdio: ["ignore", "pipe", "pipe"],
-          },
-          (cause) => fail(new Error("Tools lost a pipe to the updater.", { cause })),
-        );
-      } catch (cause) {
-        reject(new UpdateLaunchFailure("Tools could not start its installed updater.", { cause }));
-        return;
-      }
-      const { stdout: output, stderr: errors } = child;
-      if (!output || !errors) {
-        child.kill();
-        reject(new UpdateLaunchFailure("Tools could not capture the updater output."));
-        return;
-      }
-      if (!detached) timeout = setTimeout(() => child.kill(), 9_000);
-      const finish = () => {
-        clearTimeout(timeout);
-        if (detached) {
-          output.destroy();
-          errors.destroy();
-        }
-        if (settled) return;
-        try {
-          resolve(parsePeRevitEnvelope(stdout, verbArgs, launch));
-          settled = true;
-        } catch (error) {
-          fail(withStderr(error, stderr));
-        }
-      };
-      output.setEncoding("utf8");
-      errors.setEncoding("utf8");
-      output.on("data", (chunk) => {
-        if (settled) return;
-        stdout += chunk;
-        if (!detached) return;
-        try {
-          resolve(parsePeRevitEnvelope(stdout, verbArgs, launch));
-          settled = true;
-          if (child.exitCode !== null || child.signalCode !== null) finish();
-        } catch {}
-      });
-      errors.on("data", (chunk) => {
-        stderr = (stderr + chunk).slice(-4096);
-      });
-      child.once("error", (cause) => {
-        fail(new UpdateLaunchFailure("Tools could not start the updater.", { cause }));
-      });
-      child.once("close", finish);
-      if (detached)
-        child.once("exit", () => {
-          if (settled) finish();
-          else timeout = setTimeout(finish, 250);
-        });
-    });
-}
+const updateSurfaceSchema = z.enum(["web", "pwa", "tray", "revit-pane", "revit-strip"]);
+
+export const unreadLeg = (): Machine["update"]["planLeg"] => ({
+  observedAtUtc: null,
+  attemptedAtUtc: null,
+  error: null,
+});
 
 export const automaticOffKind = stateKind({
   schema: z.string(),
@@ -146,46 +54,373 @@ export const automaticOffKind = stateKind({
   segments: () => ["host-update-automatic-off"],
 });
 
+export interface UpdateReaderService {
+  current(): Machine["update"];
+  refresh(checkFeed?: boolean): Promise<Machine["update"]>;
+  apply(
+    planId: string,
+    surface?: z.infer<typeof updateSurfaceSchema> | "automatic" | "command",
+  ): Promise<UpdaterExecutionOutcome>;
+  setAutomatic(enabled: boolean): Promise<Machine["update"]>;
+  observe(listener: (update: Machine["update"]) => void): () => void;
+  announce(fact: UpdateFact): void;
+  stopping(): void;
+}
+
+export class UpdateReader extends Context.Service<UpdateReader, UpdateReaderService>()(
+  "pe/UpdateReader",
+) {}
+
+export interface UpdateFeedConfig {
+  readonly manifestPath?: string;
+  readonly signaturePath?: string;
+  readonly policyPath?: string;
+}
+
+interface UpdateManifestPaths {
+  readonly installedDir: string;
+  readonly manifestPath: string;
+  readonly signaturePath: string;
+  readonly policyPath: string;
+  readonly missing: readonly string[];
+}
+
+function resolveManifestPaths(
+  config: DesktopHostConfigValue,
+  feed?: UpdateFeedConfig,
+): UpdateManifestPaths {
+  const installedDir = config.installedRoot ?? config.rootPath;
+  const manifestPath =
+    feed?.manifestPath?.trim() ||
+    process.env.PE_UPDATE_MANIFEST_PATH?.trim() ||
+    join(installedDir, "releases.json");
+  const signaturePath =
+    feed?.signaturePath?.trim() ||
+    process.env.PE_UPDATE_SIGNATURE_PATH?.trim() ||
+    `${manifestPath}.p7s`;
+  const policyPath =
+    feed?.policyPath?.trim() ||
+    process.env.PE_UPDATE_POLICY_PATH?.trim() ||
+    join(installedDir, "release-publisher-policy.json");
+  const missing: string[] = [];
+  if (!existsSync(manifestPath)) missing.push(`releases manifest (${manifestPath})`);
+  if (!existsSync(signaturePath)) missing.push(`detached CMS signature (${signaturePath})`);
+  if (!existsSync(policyPath)) missing.push(`publisher policy (${policyPath})`);
+  return {
+    installedDir,
+    manifestPath,
+    signaturePath,
+    policyPath,
+    missing,
+  };
+}
+
+function phaseFromSnapshot(
+  snapshot: UpdaterStatusSnapshot | null,
+  applying: boolean,
+  check: UpdaterExecutionOutcome | null = null,
+): UpdateProgressPhase | null {
+  if (applying) return "installing";
+  const receipts = snapshot?.latestReceipts;
+  if (!receipts) return null;
+  const receiptPhase: UpdateProgressPhase | null = receipts.successorHealth
+    ? receipts.successorHealth.healthy
+      ? "succeeded"
+      : "failed"
+    : receipts.launch
+      ? receipts.launch.succeeded
+        ? "relaunching"
+        : "failed"
+      : receipts.install
+        ? receipts.install.succeeded
+          ? "succeeded"
+          : "failed"
+        : null;
+  if (
+    receiptPhase === "succeeded" &&
+    isOfferedUpdate(check) &&
+    receipts.planId !== check.planId &&
+    receipts.install?.targetSemVer !== check.targetSemVer
+  ) {
+    return null;
+  }
+  return receiptPhase;
+}
+
+function readAutomaticEnabled(marker: StoredFile<string, "state">): boolean {
+  try {
+    return !existsSync(marker.path);
+  } catch {
+    return true;
+  }
+}
+
+function writeAutomaticEnabled(marker: StoredFile<string, "state">, enabled: boolean): void {
+  if (enabled) {
+    rmSync(marker.path, { force: true });
+    return;
+  }
+  mkdirSync(dirname(marker.path), { recursive: true });
+  writeFileSync(marker.path, JSON.stringify(new Date().toISOString()), "utf8");
+}
+
+function safeCurrentVersion(config: DesktopHostConfigValue): string | null {
+  if (config.lane !== "installed") return null;
+  try {
+    return resolveHostVersion(config);
+  } catch {
+    return null;
+  }
+}
+
+export function createInstalledUpdateReader(options: {
+  readonly operator?: RevitOperatorService;
+  readonly config?: DesktopHostConfigValue;
+  readonly feed?: UpdateFeedConfig;
+  readonly fact?: (fact: UpdateFact) => void;
+  readonly onShutdownRequested?: () => void;
+  readonly isBusyForStop?: () => string | false | Promise<string | false>;
+  readonly now?: () => string;
+}): UpdateReaderService {
+  const config = options.config ?? resolveDesktopHostConfig();
+  const now = options.now ?? (() => new Date().toISOString());
+  const marker = automaticOffKind.in(config.stateTree());
+  const listeners = new Set<(update: Machine["update"]) => void>();
+  let applying = false;
+  let state: Machine["update"] = {
+    check: null,
+    status: null,
+    phase: null,
+    currentVersion: safeCurrentVersion(config),
+    planLeg: unreadLeg(),
+    statusLeg: unreadLeg(),
+    automatic: readAutomaticEnabled(marker),
+    applyRefusal: null,
+    pausedVersion: null,
+  };
+
+  const emit = () => {
+    for (const listener of listeners) listener(state);
+  };
+
+  const refresh = async (checkFeed = true): Promise<Machine["update"]> => {
+    const attemptedAtUtc = now();
+    const currentVersion = safeCurrentVersion(config);
+    const automatic = readAutomaticEnabled(marker);
+    if (config.lane !== "installed" || !options.operator) {
+      const changed = state.currentVersion !== currentVersion || state.automatic !== automatic;
+      state = {
+        ...state,
+        currentVersion,
+        automatic,
+        planLeg: { observedAtUtc: attemptedAtUtc, attemptedAtUtc, error: null },
+        statusLeg: { observedAtUtc: attemptedAtUtc, attemptedAtUtc, error: null },
+      };
+      if (changed) emit();
+      return state;
+    }
+
+    let status = state.status;
+    let statusLeg = state.statusLeg;
+    try {
+      status = await options.operator.getUpdateStatus({
+        productId: PE_TOOLS_PRODUCT_ID,
+      });
+      statusLeg = { observedAtUtc: now(), attemptedAtUtc, error: null };
+    } catch (error) {
+      statusLeg = {
+        ...statusLeg,
+        attemptedAtUtc,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+
+    let check = state.check;
+    let planLeg = state.planLeg;
+    if (checkFeed) {
+      const paths = resolveManifestPaths(config, options.feed);
+      if (paths.missing.length === 0) {
+        try {
+          check = await options.operator.checkUpdate({
+            productId: PE_TOOLS_PRODUCT_ID,
+            installedDir: paths.installedDir,
+            manifestPath: paths.manifestPath,
+            signaturePath: paths.signaturePath,
+            policyPath: paths.policyPath,
+            ...(currentVersion ? { currentVersion } : {}),
+          });
+          planLeg = { observedAtUtc: now(), attemptedAtUtc, error: null };
+        } catch (error) {
+          planLeg = {
+            ...planLeg,
+            attemptedAtUtc,
+            error: error instanceof Error ? error.message : String(error),
+          };
+        }
+      } else {
+        planLeg = {
+          ...planLeg,
+          attemptedAtUtc,
+          error: `Update feed is not configured: missing ${paths.missing.join(", ")}.`,
+        };
+      }
+    }
+
+    state = {
+      ...state,
+      check,
+      status,
+      phase: phaseFromSnapshot(status, applying, check),
+      currentVersion,
+      planLeg,
+      statusLeg,
+      automatic,
+    };
+    emit();
+    return state;
+  };
+
+  const apply = async (
+    planId: string,
+    surface: z.infer<typeof updateSurfaceSchema> | "automatic" | "command" = "command",
+  ): Promise<UpdaterExecutionOutcome> => {
+    if (config.lane !== "installed") {
+      throw new Error("Updates only apply to an installed Pe.Tools host.");
+    }
+    if (!options.operator) {
+      throw new Error("The Revit SDK operator client is unavailable for updates.");
+    }
+    if (updateInProgress(state.phase) || applying) {
+      throw new Error("An update is already in progress.");
+    }
+    const offered = state.check;
+    if (!isOfferedUpdate(offered) || offered.planId !== planId) {
+      throw new Error("This update plan is no longer current. Check for updates again.");
+    }
+    const refusal = updatePlanRefusal(offered);
+    if (refusal) {
+      throw new Error(refusal);
+    }
+    const paths = resolveManifestPaths(config, options.feed);
+    if (paths.missing.length > 0) {
+      throw new Error(`Update feed is not configured: missing ${paths.missing.join(", ")}.`);
+    }
+    if (options.isBusyForStop) {
+      const busyReason = await options.isBusyForStop();
+      if (busyReason) {
+        throw new Error(`Host is busy: ${busyReason}`);
+      }
+    }
+    const launchTargetExecutable = join(
+      paths.installedDir,
+      productInstallLayout["VersionedApp:host"],
+    );
+    applying = true;
+    state = { ...state, phase: "installing", applyRefusal: null };
+    emit();
+    try {
+      const outcome = await options.operator.applyUpdate({
+        productId: PE_TOOLS_PRODUCT_ID,
+        installedDir: paths.installedDir,
+        manifestPath: paths.manifestPath,
+        signaturePath: paths.signaturePath,
+        policyPath: paths.policyPath,
+        ...(state.currentVersion ? { currentVersion: state.currentVersion } : {}),
+        ...(offered.targetSemVer ? { targetVersion: offered.targetSemVer } : {}),
+        launchTargetExecutable,
+        waitForPid: process.pid,
+        detach: true,
+        verifySuccessorHealth: true,
+      });
+      const detachedHandoff = outcome.ok && !outcome.receipts?.install;
+      if (detachedHandoff) {
+        state = {
+          ...state,
+          check: outcome,
+          phase: "installing",
+          applyRefusal: null,
+          pausedVersion: null,
+        };
+        emit();
+        options.onShutdownRequested?.();
+        return outcome;
+      }
+      applying = false;
+      const nextPhase: UpdateProgressPhase = outcome.ok ? "succeeded" : "failed";
+      state = {
+        ...state,
+        check: outcome,
+        phase: nextPhase,
+        applyRefusal: outcome.ok ? null : (outcome.message ?? "Update failed."),
+        pausedVersion: outcome.ok ? null : offered.targetSemVer,
+      };
+      emit();
+      options.fact?.({
+        kind: "settled",
+        requestId: planId,
+        state: outcome.ok ? "ok" : "failed",
+        version: offered.targetSemVer,
+        fromVersion: state.currentVersion,
+        automatic: surface === "automatic",
+      });
+      if (outcome.ok) options.onShutdownRequested?.();
+      return outcome;
+    } catch (error) {
+      applying = false;
+      const message = error instanceof Error ? error.message : String(error);
+      state = {
+        ...state,
+        phase: "failed",
+        applyRefusal: message,
+        pausedVersion: offered.targetSemVer,
+      };
+      emit();
+      options.fact?.({
+        kind: "settled",
+        requestId: planId,
+        state: "failed",
+        version: offered.targetSemVer,
+        fromVersion: state.currentVersion,
+        automatic: surface === "automatic",
+      });
+      throw error;
+    }
+  };
+
+  const setAutomatic = async (enabled: boolean): Promise<Machine["update"]> => {
+    writeAutomaticEnabled(marker, enabled);
+    state = { ...state, automatic: enabled };
+    emit();
+    return state;
+  };
+
+  return {
+    current: () => state,
+    refresh,
+    apply,
+    setAutomatic,
+    observe: (listener) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    announce: (fact) => options.fact?.(fact),
+    stopping: () => {
+      state = { ...state, phase: "relaunching" };
+      emit();
+    },
+  };
+}
+
 export const makeInstalledUpdateReader = (
   fact?: (fact: UpdateFact) => void,
-  handoff?: (requestId: string, warningMs: number) => void,
-  boundPort?: () => number | null,
+  onShutdownRequested?: () => void,
+  operator?: RevitOperatorService,
   config: DesktopHostConfigValue = resolveDesktopHostConfig(),
-) =>
-  createUpdateReader({
-    handoff,
-    file: updateAdmissionKind.in(config.stateTree()),
-    automaticOff: automaticOffKind.in(config.stateTree()),
-    fact,
-    run: createUpdateRunner(() => peRevitLauncher(config)),
-    sessionFilesRoot:
-      config.revitState.kind === "isolated" ? config.revitState.sessionFilesRoot : undefined,
-    installed: config.lane === "installed",
-    pid: config.processId,
-    boundPort,
-    manifest: join(config.rootPath, "product.payloads.json"),
-  });
+) => createInstalledUpdateReader({ operator, config, fact, onShutdownRequested });
 
 const readJson = (request: { readonly json: Effect.Effect<unknown, unknown> }) =>
   request.json.pipe(Effect.catch(() => Effect.succeed(null)));
 const json = (data: unknown, status = 200) => Response.jsonUnsafe(data, { status });
-const respondAction = (run: () => Promise<unknown>) =>
-  Effect.tryPromise({ try: run, catch: (error) => error }).pipe(
-    Effect.map(() => json({ accepted: true })),
-    Effect.catch((error) =>
-      Effect.succeed(
-        json(
-          {
-            error:
-              error instanceof UpdateResponseRefusal
-                ? error.message
-                : "Pe.Tools could not save the update response.",
-          },
-          409,
-        ),
-      ),
-    ),
-  );
 
 export const updateRoutes = Layer.mergeAll(
   HttpRouter.add(...requireHostMount("GET", "/host/update", "Reading").address, (request) =>
@@ -216,60 +451,36 @@ export const updateRoutes = Layer.mergeAll(
       const body = (yield* readJson(request)) as {
         planId?: unknown;
         surface?: unknown;
-        requestId?: unknown;
-        action?: unknown;
-        version?: unknown;
       } | null;
       const reader = yield* UpdateReader;
-      if (body?.action === "resume" && typeof body.version === "string") {
-        const { version } = body;
-        return yield* respondAction(() => reader.resumeAutomatic(version));
-      }
-      if (
-        (body?.action === "dismiss" || body?.action === "abandon" || body?.action === "shown") &&
-        isUpdatePlanId(body.requestId)
-      ) {
-        const { requestId, action } = body;
-        return yield* respondAction(() => reader.respond(requestId, action));
-      }
-      const planId = body?.planId;
-      if (!isUpdatePlanId(planId))
-        return json({ error: "An update planId must be a canonical UUID." }, 400);
+      const planId = typeof body?.planId === "string" && body.planId.trim() ? body.planId : null;
+      if (!planId) return json({ error: "An update planId is required." }, 400);
       const surface = updateSurfaceSchema.optional().safeParse(body?.surface);
       if (!surface.success) return json({ error: "Unknown update surface." }, 400);
-      const outcome = yield* Effect.tryPromise({
+      return yield* Effect.tryPromise({
         try: () => reader.apply(planId, surface.data ?? "command"),
-        catch: (error) => error,
+        catch: (error) => (error instanceof Error ? error.message : String(error)),
       }).pipe(
-        Effect.catch((error) =>
-          Effect.succeed(
-            error instanceof UpdateAbandoned
-              ? {
-                  accepted: false,
-                  status: "abandoned",
-                  requestId: error.requestId,
-                  planId,
-                  error: error.message,
-                }
-              : reader.refuseApply(error),
+        Effect.map((outcome) =>
+          json(
+            {
+              accepted: outcome.ok,
+              status: outcome.ok
+                ? outcome.receipts?.install
+                  ? "succeeded"
+                  : "installing"
+                : "failed",
+              planId,
+              receiptsPath: outcome.receiptsPath ?? null,
+              outcome,
+              error: outcome.ok ? null : (outcome.message ?? updateFailure(reader.current())),
+            },
+            outcome.ok ? 202 : 409,
           ),
         ),
-      );
-      if ("error" in outcome) return json(outcome, 409);
-      const decision = "outcome" in outcome.lifecycle ? outcome.lifecycle.outcome : null;
-      const status = decision?.status ?? "pending";
-      const accepted = status !== "failed" && status !== "refused";
-      return json(
-        {
-          accepted,
-          status,
-          requestId: outcome.requestId,
-          planId,
-          receiptPath: outcome.receipt?.receiptPath ?? null,
-          receipt: outcome.receipt,
-          error: decision ? updateFailure(decision) : null,
-        },
-        accepted ? 202 : 409,
+        Effect.catch((error) =>
+          Effect.succeed(json({ accepted: false, status: "refused", planId, error }, 409)),
+        ),
       );
     }),
   ),
@@ -277,33 +488,20 @@ export const updateRoutes = Layer.mergeAll(
 
 export const hostUpdateLifecycle = Effect.fn("HostUpdates.lifecycle")(function* (
   telemetry: ReceiptExporter,
-  boundPort: () => number | null,
+  _boundPort: () => number | null,
   shutdown: () => void,
+  isBusyForStop?: () => string | false | Promise<string | false>,
 ) {
-  const handoff = yield* Deferred.make<{ requestId: string; warningMs: number }>();
-  let requestId: string | null = null;
-  const reader = makeInstalledUpdateReader(
-    (fact) => recordUpdateFact(telemetry, fact),
-    (requestId, warningMs) =>
-      void Deferred.doneUnsafe(handoff, Effect.succeed({ requestId, warningMs })),
-    boundPort,
-  );
-  yield* Effect.forkScoped(
-    Deferred.await(handoff).pipe(
-      Effect.flatMap((handoff) =>
-        Effect.sleep(500 + handoff.warningMs).pipe(
-          Effect.tap(() =>
-            Effect.sync(() => {
-              requestId = handoff.requestId;
-              reader.stopping();
-            }),
-          ),
-          Effect.andThen(Effect.sleep(500)),
-          Effect.andThen(Effect.sync(shutdown)),
-        ),
-      ),
-    ),
-  );
-  const recovering = yield* Effect.promise(() => reader.resumeHandoff());
-  return { reader, recovering, requestId: () => requestId };
+  const operator = yield* RevitOperatorClient;
+  const reader = createInstalledUpdateReader({
+    operator,
+    fact: (fact) => recordUpdateFact(telemetry, fact),
+    onShutdownRequested: shutdown,
+    isBusyForStop,
+  });
+  return {
+    reader,
+    recovering: null as { readonly requestId: string } | null,
+    requestId: () => null as string | null,
+  };
 });

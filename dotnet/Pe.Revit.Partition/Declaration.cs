@@ -1,9 +1,9 @@
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Pe.Revit.Json;
 using Pe.Revit.Parameters;
 using Pe.Revit.Space;
-using Pe.Shared.RevitData.Space;
 using Pe.Shared.RevitData.Serialization;
+using Pe.Shared.RevitData.Space;
 
 namespace Pe.Revit.Partition;
 
@@ -15,12 +15,6 @@ public static class EnclosureDeclaration {
         new Guid(OwnerId), "_PE_PartitionEnclosure",
         "Pe partition enclosure declaration (which categories and DWG layers draw enclosure).",
         static read => Parse(read).Refusal);
-
-    private static readonly JsonSerializer Json = JsonSerializer.Create(new JsonSerializerSettings {
-        ContractResolver = new Newtonsoft.Json.Serialization.CamelCasePropertyNamesContractResolver(),
-        NullValueHandling = NullValueHandling.Ignore,
-        MissingMemberHandling = MissingMemberHandling.Error
-    });
 
     public static bool IsBound(Document document) {
         var element = SharedParameterElement.Lookup(document, Owner.Guid);
@@ -54,10 +48,12 @@ public static class EnclosureDeclaration {
         _ = OwnerBlobStore.WriteWithoutPreview(document, Owner, Encode(enclosure));
     }
 
-    private static JObject Encode(Enclosure enclosure) => JObject.FromObject(Declared.From(enclosure), Json);
+    private static JObject Encode(Enclosure enclosure) =>
+        JObject.Parse(CollectibleJson.Serialize(Declared.From(enclosure), CollectibleJson.CamelCaseStrict));
 
     internal static OwnerValue<Declared> Parse(OwnerBlobRead read) =>
-        read.Parse(data => data.ToObject<Declared>(Json) is { } d && (d.SolidCategories is not null || d.RibbonLayers is not null)
+        read.Parse(data => CollectibleJson.Deserialize<Declared>(data.ToString(Newtonsoft.Json.Formatting.None), CollectibleJson.CamelCaseStrict) is { } d
+            && (d.SolidCategories is not null || d.RibbonLayers is not null)
             ? d
             : throw new InvalidOperationException("the enclosure declaration names no categories and no layers"));
 

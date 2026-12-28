@@ -1,4 +1,4 @@
-using Pe.Revit.Tasks;
+using Pe.Revit.Public.Db;
 using Pe.Revit.Parameters;
 using Pe.Revit.DocumentData.Parameters;
 using Pe.Shared.RevitData;
@@ -709,7 +709,8 @@ public static class ScheduleQueryCollector {
             .Where(group => !string.IsNullOrWhiteSpace(group.Key) && group.Count() == 1)
             .ToDictionary(group => group.Key!, group => group.Single().Id.Value(), StringComparer.Ordinal);
         if (byValue.Count == 0) return null;
-        using var sandbox = doc.IsModifiable ? null : DocumentSandbox.BeginRollback(doc, "Read schedule owners");
+        using var rollback = doc.IsModifiable ? null : DocumentSandbox.EnterRollbackSandbox(doc);
+        using var sandboxTx = doc.IsModifiable ? null : DocumentTx.Begin(doc, DocumentSandbox.FormatSandboxTransactionName("Read schedule owners"), FailurePolicy.NonModalDefault());
         using var probe = new SubTransaction(doc);
         _ = probe.Start();
         try {

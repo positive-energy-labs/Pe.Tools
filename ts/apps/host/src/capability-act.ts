@@ -263,7 +263,7 @@ export async function actCapability(
                 : target.kind === "document" &&
                   x.attachment?.documents?.some((d) => d.key === target.key),
             );
-            if (s?.row.case === "controlled-active" && s.row.dialogs)
+            if (s?.row.custody === "controlled" && s.row.dialogs?.length)
               return {
                 state: "detached" as const,
                 id,

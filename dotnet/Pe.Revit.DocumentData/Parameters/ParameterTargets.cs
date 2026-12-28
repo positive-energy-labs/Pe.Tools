@@ -1,4 +1,4 @@
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Shared.RevitData;
 using System.Globalization;
 
@@ -19,7 +19,7 @@ public static class ParameterTargets {
                 : "unset",
             ParameterIdentityFactory.FromParameter(parameter), spec?.TypeId,
             MeasuredUnitReader.Read(source.Document.GetUnits(), spec), reason,
-            PeDocumentIdentity.TryGetKey(source.Document, out var key) ? key.Value : null);
+            source.Document.TryGetDocumentKey(out var key) ? key.Id : null);
     }
 
     internal static bool Locked(Element source, Parameter parameter) =>

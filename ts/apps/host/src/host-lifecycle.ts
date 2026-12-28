@@ -1,11 +1,16 @@
-import { hostProcessIdentity } from "@pe/host-contracts/contracts";
-import { rememberServicePort } from "@pe/revit-client/pe-service-host";
+import { hostProcessIdentity, productPathNames } from "@pe/host-contracts/contracts";
+import { runtimeOwnerRejection, wrapServiceToken } from "@pe/host-contracts/node/service-identity";
+import { readServiceFile, sweepDeadServiceFiles } from "@pe/revit-client/pe-service";
 import {
+  authorizeShutdownFor,
+  claimServiceHost,
+  rememberServicePort,
+  startHostStopServer,
+  type HostStopDecision,
+  type HostStopServerHandle,
   type ServiceHostDescriptor,
   type ServiceHostHandle,
-  serviceCredentials,
-} from "@pe/host-contracts/node/service-credentials";
-import { runtimeOwnerRejection } from "@pe/host-contracts/node/service-identity";
+} from "@pe/revit-client/pe-service-host";
 import { execHostFile, spawnHostChild } from "@pe/host-internal/host-child";
 import { Clock, Context, Deferred, Effect, Exit, Option, Schedule } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
@@ -40,8 +45,26 @@ export class HostLifecycle extends Context.Service<
     readonly onClaimRefused?: (reason: string, claim: ClaimTelemetry) => Promise<void>;
     readonly startTray?: (handle: ServiceHostHandle) => Promise<() => Promise<void>>;
     readonly requestShutdown?: () => void;
+    readonly isBusyForStop?: () => string | false | Promise<string | false>;
   }
 >()("pe/HostLifecycle") {}
+
+export async function startHostStopGuard(
+  installRoot: string,
+  options: {
+    readonly isBusy?: () => string | false | Promise<string | false>;
+    readonly requestShutdown?: () => void;
+  },
+): Promise<HostStopServerHandle> {
+  return startHostStopServer(installRoot, async (): Promise<HostStopDecision> => {
+    const busy = await options.isBusy?.();
+    if (typeof busy === "string" && busy.trim().length > 0) {
+      return { ok: false, reason: busy };
+    }
+    setImmediate(() => options.requestShutdown?.());
+    return { ok: true };
+  });
+}
 
 export const claimedServiceAuthority = Effect.fnUntraced(function* ({
   handle,
@@ -50,7 +73,7 @@ export const claimedServiceAuthority = Effect.fnUntraced(function* ({
   if (Option.isNone(polled)) return undefined;
   const claimed = yield* Effect.exit(polled.value);
   if (Exit.isFailure(claimed)) return undefined;
-  const authorize = serviceCredentials.authorizeShutdownFor(claimed.value);
+  const authorize = authorizeShutdownFor(claimed.value);
   return (headers: Readonly<Record<string, string | undefined>>) => authorize(headers, undefined);
 });
 
@@ -58,17 +81,17 @@ export function resolveHostVersion(
   ownership: Pick<DesktopHostConfigValue, "lane" | "rootPath"> = resolveDesktopHostConfig(),
 ): string {
   if (ownership.lane !== "installed") return "dev";
-  const manifestPath = join(ownership.rootPath, "product.payloads.json");
+  const manifestPath = join(ownership.rootPath, productPathNames.installManifestFileName);
   let version: unknown;
   try {
     version = (JSON.parse(readFileSync(manifestPath, "utf8")) as { version?: unknown }).version;
   } catch (cause) {
-    throw new Error(`Installed host cannot read its payload manifest at ${manifestPath}.`, {
+    throw new Error(`Installed host cannot read its install manifest at ${manifestPath}.`, {
       cause,
     });
   }
   if (typeof version !== "string" || version.length === 0)
-    throw new Error(`Payload manifest ${manifestPath} has no usable "version".`);
+    throw new Error(`Install manifest ${manifestPath} has no usable "version".`);
   return version;
 }
 
@@ -92,6 +115,7 @@ function buildHostDescriptor(
     policy: {
       evicts: ownership.lane === "dev" && process.env.PE_DEV_TAKE_OVER_HOST === "1" ? ["dev"] : [],
     },
+    wrapToken: wrapServiceToken,
   };
 }
 
@@ -100,7 +124,13 @@ export const acquireHostServiceClaim = (port: number, bootToListenMs: number) =>
     const ownership = Option.getOrElse(yield* Effect.serviceOption(DesktopHostConfig), () =>
       resolveDesktopHostConfig(),
     );
-    const { handle: handleDeferred, startTray, onClaimRefused } = yield* HostLifecycle;
+    const {
+      handle: handleDeferred,
+      startTray,
+      onClaimRefused,
+      requestShutdown,
+      isBusyForStop,
+    } = yield* HostLifecycle;
     const appBase = ownership.rootPath;
     yield* Effect.acquireRelease(
       Effect.sync(() => {
@@ -126,7 +156,7 @@ export const acquireHostServiceClaim = (port: number, bootToListenMs: number) =>
     );
     if (ownership.lane === "dev") {
       const existing = yield* Effect.promise(() =>
-        serviceCredentials.readServiceFile(appBase, ownership.serviceName),
+        readServiceFile(appBase, ownership.serviceName, wrapServiceToken),
       );
       if (existing) {
         const rejection = runtimeOwnerRejection(ownership, {
@@ -149,7 +179,7 @@ export const acquireHostServiceClaim = (port: number, bootToListenMs: number) =>
     const acquireClaim = Effect.acquireRelease(
       Effect.promise(() => {
         claimAttempts++;
-        return serviceCredentials.claimServiceHost(appBase, buildHostDescriptor(port, ownership));
+        return claimServiceHost(appBase, buildHostDescriptor(port, ownership));
       }).pipe(
         Effect.flatMap((result) =>
           result.claimed ? Effect.succeed(result.handle) : Effect.fail(result.reason),
@@ -164,8 +194,14 @@ export const acquireHostServiceClaim = (port: number, bootToListenMs: number) =>
         while: (reason) => {
           const busy =
             ownership.lane === "dev" &&
-            reason.startsWith(`service '${ownership.serviceName}' is busy in another supervisor (`);
-          if (busy) console.warn(`Dev host waiting to claim its service: ${reason}`);
+            (reason.startsWith(
+              `service '${ownership.serviceName}' is busy in another supervisor (`,
+            ) ||
+              reason.includes("atomic service claim lock"));
+          if (busy)
+            console.warn(
+              `Dev host waiting to claim its service (busy in another supervisor): ${reason}`,
+            );
           const unverified = reason === unverifiedStartTimeReason;
           if (unverified) console.warn(`pe-host retrying service claim: ${reason}`);
           return busy || unverified;
@@ -195,13 +231,28 @@ export const acquireHostServiceClaim = (port: number, bootToListenMs: number) =>
     );
     yield* Effect.result(
       Effect.promise(() =>
-        serviceCredentials.sweepDeadServiceFiles(appBase, {
+        sweepDeadServiceFiles(appBase, {
           prefix: `${hostProcessIdentity.serviceName}-source-`,
           exclude: [ownership.serviceName],
         }),
       ),
     );
     console.log(`pe-host service claim acquired pid=${handle.serviceFile.pid} port=${port}`);
+    if (ownership.lane === "installed") {
+      yield* Effect.acquireRelease(
+        Effect.promise(() =>
+          startHostStopGuard(ownership.installedRoot ?? ownership.rootPath, {
+            isBusy: isBusyForStop,
+            requestShutdown,
+          }),
+        ),
+        (stopServer) => Effect.promise(() => stopServer.close().catch(() => {})),
+      ).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not start installed host stop server", cause),
+        ),
+      );
+    }
     if (ownership.lane === "installed" && startTray)
       yield* Effect.acquireRelease(
         Effect.promise(() => startTray(handle)),

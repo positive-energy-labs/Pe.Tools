@@ -2,6 +2,12 @@ import { eq, sql } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { Context, Effect, Exit, Layer, Ref, Scope, Semaphore, Stream } from "effect";
 import type { Caller, DocumentKey, ExecutionTarget } from "@pe/host-contracts/agent";
+import type { JsonValue, OpEnvelope } from "@pe/revit-client/protocol";
+import {
+  classifyOpEnvelope,
+  encodeOpEnvelopeBytes,
+  PE_TOOLS_PRODUCT_ID,
+} from "../src/fleet/wire.ts";
 import {
   AuthorityDb,
   BlobStore,
@@ -11,7 +17,6 @@ import {
   sha256Hex,
   TransportLost,
   writer,
-  type AttemptOutcome,
   type RevitSessionRef,
   type StepContribution,
   type Writer,
@@ -36,8 +41,6 @@ import { homeReadLayer } from "../src/homes/index.ts";
 import { journalLayer } from "../src/journal/index.ts";
 import { openWorkRoutesLayer } from "./open-work-routes.ts";
 import { createInMemoryTestLayer, peDbSchema } from "./in-memory-layer.ts";
-
-const decoder = new TextDecoder();
 
 interface Wire {
   readonly sent: string[];
@@ -65,32 +68,17 @@ const wireFleet = (
         slots.set(session, made);
         return made;
       };
-      const decode = (status: number, body: Uint8Array) =>
+      const decode = (envelope: OpEnvelope, expectedRequestId: string) =>
         Effect.gen(function* () {
-          const reply = JSON.parse(decoder.decode(body)) as {
-            verdict: string;
-            result?: unknown;
-          };
-          if (status === 404 || reply.verdict === "refused")
-            return {
-              outcome: { kind: "refused", message: "Revit never saw this id" },
-              ranOn: null,
-              evidence: null,
-            } satisfies Dispatched;
-          if (reply.verdict === "running")
-            return {
-              outcome: { kind: "unknown", dispatched: true, message: "still running" },
-              ranOn: null,
-              evidence: null,
-            } satisfies Dispatched;
-          const evidence = yield* blobs.put(body, true).pipe(Effect.orDie);
-          const outcome: AttemptOutcome =
-            reply.verdict === "ok"
-              ? { kind: "succeeded", result: reply.result ?? null }
-              : reply.verdict === "cancelled"
-                ? { kind: "cancelled" }
-                : { kind: "failed", status: 422, message: "Revit failed the op" };
-          return { outcome, ranOn: null, evidence } satisfies Dispatched;
+          const classified = classifyOpEnvelope(envelope, { requestId: expectedRequestId });
+          const evidence = classified.storeEvidence
+            ? yield* blobs.put(encodeOpEnvelopeBytes(envelope), true).pipe(Effect.orDie)
+            : null;
+          return {
+            outcome: classified.outcome,
+            ranOn: classified.ranOn,
+            evidence,
+          } satisfies Dispatched;
         });
       const lost = (error: TransportLost): Dispatched => ({
         outcome:
@@ -120,16 +108,14 @@ const wireFleet = (
                     ranOn: null,
                     evidence: null,
                   } satisfies Dispatched;
-                const reply = yield* transport.exchange(attempt.sessionId, {
-                  method: "POST",
-                  path: "/op/run",
-                  body: JSON.stringify({
-                    requestId: attempt.requestId,
-                    key: attempt.key,
-                    body: attempt.body,
-                  }),
+                const envelope = yield* transport.invokeOp(attempt.sessionId, {
+                  requestId: attempt.requestId,
+                  opName: attempt.key,
+                  input: (attempt.body ?? {}) as JsonValue,
+                  expectedFence: null,
+                  expectedProductId: PE_TOOLS_PRODUCT_ID,
                 });
-                const answer = yield* decode(reply.status, reply.body);
+                const answer = yield* decode(envelope, attempt.requestId);
                 return forged.has(attempt.key) && answer.evidence
                   ? { ...answer, evidence: { sha256: sha256Hex("forged"), sizeBytes: 6 } }
                   : answer;
@@ -139,12 +125,9 @@ const wireFleet = (
         opState: (sessionId, requestId) =>
           Effect.suspend(() => {
             wire.reads.push(requestId);
-            return transport.exchange(sessionId, {
-              method: "GET",
-              path: `/op/${encodeURIComponent(requestId)}`,
-            });
+            return transport.getOp(sessionId, requestId);
           }).pipe(
-            Effect.flatMap((reply) => decode(reply.status, reply.body)),
+            Effect.flatMap((envelope) => decode(envelope, requestId)),
             Effect.catchTag("TransportLost", (error) =>
               Effect.succeed<Dispatched>({
                 outcome: {
@@ -163,12 +146,7 @@ const wireFleet = (
             if (!session) return;
             wire.cancels.push(requestId);
             cancelledBeforeSend.add(requestId);
-            yield* transport
-              .exchange(session, {
-                method: "POST",
-                path: `/op/${encodeURIComponent(requestId)}/cancel`,
-              })
-              .pipe(Effect.ignore);
+            yield* transport.cancelOp(session, requestId).pipe(Effect.ignore);
           }),
       });
     }),
@@ -176,7 +154,7 @@ const wireFleet = (
 
 export const SESSION = "sess-1";
 export const DOC = "doc:rvt-1" as DocumentKey;
-export const fence = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 0 };
+export const fence = { incarnationId: "inc-1", openId: "1", keyEpoch: 0 };
 export const session = (sessionId: string): RevitSessionRef => ({
   sessionId,
   process: { id: 4242, startUtcUnixMs: 1_700_000_000_000, instanceId: `inst-${sessionId}` },

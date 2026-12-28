@@ -21,17 +21,20 @@ def run(*args, **options):
 
 def stage(name):
     local = os.getenv("PE_LOCAL_SIGN_THUMBPRINT")
+    expected_dist = "true" if local is None else "false"
     if (os.getenv("PE_RELEASE_SIGN_MSI") != "1" or os.getenv("PeDevSignDisabled") != "true"
-            or os.getenv("PeDistributionBuild") != ("true" if local is None else "false")
+            or os.getenv("PeDistributionBuild") != expected_dist
             or "PE_RELEASE_MSI_PATH" in os.environ):
-        raise SystemExit("SDK release.signMsi support is required before staging payloads.")
+        raise SystemExit("SDK package environment (PE_RELEASE_SIGN_MSI=1, PeDevSignDisabled=true) is required before staging payloads.")
+    signtool = os.getenv("PeSignToolPath", "")
     if local is not None and (
         not re.fullmatch(r"[a-fA-F0-9]{40}", local) or local != os.getenv("PeCodeSignThumbprint")
-        or os.getenv("PeSignTimestamp") != "false" or not Path(os.getenv("PeSignToolPath", "")).is_absolute()
+        or os.getenv("PeSignTimestamp") != "false"
+        or (signtool and not Path(signtool).is_absolute())
         or os.getenv("PeCodeSignPfx") or os.getenv("PE_CODESIGN_PFX_PASSWORD")
     ):
         raise SystemExit("Expected only the SDK-resolved local signing identity and SignTool.")
-    if Path.cwd() != Path(__file__).resolve().parents[1]:
+    if Path.cwd().resolve() != Path(__file__).resolve().parents[1]:
         raise SystemExit("Run the SDK from this checkout root.")
     if os.name == "nt":
         for key in ("ProgramFiles", "ProgramFiles(x86)", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "SystemRoot", "ComSpec"):
@@ -47,7 +50,6 @@ def stage(name):
         raise SystemExit("Declare exactly the desktop release years from Directory.Build.props.")
     payload, = (p for p in product["payloads"] if p["type"] == "VersionedApp" and p["name"] == name)
     output = Path(payload["source"])
-    signing_args = ["payload", name]
     artifacts = Path(os.getenv("PeArtifactsRoot") or ".artifacts").resolve()
     if name != "runtime":
         artifacts = artifacts / "payload" / name
@@ -63,7 +65,11 @@ def stage(name):
         launcher = "Pe.Host.Launcher" if name == "host" else "Pea.Launcher"
         published = Path(".artifacts/publish/installer/launchers") / name
         run(*publish, f"dotnet/Pe.Host.Launcher/{launcher}.csproj", "-c", "Release", "-r", "win-x64", "-o", published)
-        shutil.copyfile(published / payload["entry"], output / payload["entry"])
+        staged_entry = published / payload["entry"]
+        if not staged_entry.is_file() or staged_entry.stat().st_size == 0:
+            raise SystemExit(f"The {launcher} publish did not produce {payload['entry']} in {published}.")
+        output.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(staged_entry, output / payload["entry"])
         if name == "host":
             tray = output / "tray"
             if tray.exists():
@@ -110,13 +116,9 @@ def stage(name):
                 version, platform, arch, exe = json.loads(node.stdout)
                 if (version, platform, arch) != ("v" + pin, "win32", "x64"):
                     raise SystemExit("Use the mise-pinned Windows x64 Node.")
-                signing_args.append(exe)
+                shutil.copyfile(exe, output / payload["entry"])
     else:
         raise SystemExit(f"No staging policy for {name}.")
-
-    if name != "t3":
-        run("dotnet", "build", "build/Build.csproj", "-c", "Release")
-        subprocess.run(["dotnet", artifacts / "build/Build/Release/Build.dll", *signing_args], check=True)
 
 
 if __name__ == "__main__":

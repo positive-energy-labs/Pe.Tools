@@ -1,10 +1,8 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { productIdentity } from "@pe/host-contracts/contracts";
-import { peRevitLaunch, run } from "@pe/host-contracts/node/pe-revit-cli";
-import { decodeVerbEnvelope, sessionListArgv } from "@pe/host-contracts/pe-revit-contract";
-import { resolveLaneAndRoot } from "@pe/runtime/runtime-owner";
+import { mapSdkCustody } from "@pe/host-contracts/agent";
+import { discoverPublicSessionsDetailed } from "@pe/host-contracts/node/service-identity";
 import { isLoopbackUrl } from "./discover.ts";
 import { BrowserError } from "./errors.ts";
 import { getBrowserEndpoint } from "./protocol.ts";
@@ -24,31 +22,10 @@ const listenerSnapshotSchema = z.object({
 type ListenerSnapshot = z.infer<typeof listenerSnapshotSchema>;
 
 async function listSessions(id: string) {
-  const { lane, sourceRoot } = resolveLaneAndRoot();
-  const envelope = await run(
-    sessionListArgv({ id }),
-    peRevitLaunch({
-      lane,
-      devWorkingDirectory: sourceRoot,
-      vendorName: productIdentity.vendorName,
-      productName: productIdentity.productName,
-    }),
-  );
-  if (envelope.exitCode !== 0)
-    throw new Error(
-      envelope.diagnostics.map((diagnostic) => diagnostic.detail).join("; ") ||
-        "pe-revit session list did not return active session data",
-    );
-  const { result } = decodeVerbEnvelope("session list", envelope);
-  if (
-    !result ||
-    !("sessions" in result) ||
-    result.state !== "ok" ||
-    result.processReadErrors.length ||
-    result.unreadableReceipts.length
-  )
+  const result = await discoverPublicSessionsDetailed();
+  if (!result.complete || result.unreadableReceipts.length > 0)
     throw Error("The SDK could not verify its Revit sessions.");
-  return result.sessions;
+  return result.sessions.filter((session) => session.launchId === id);
 }
 
 async function listenerSnapshot(port: number): Promise<ListenerSnapshot> {
@@ -77,10 +54,19 @@ export async function revitSessionEndpoint(
   snapshot: (port: number) => Promise<ListenerSnapshot> = listenerSnapshot,
 ): Promise<string> {
   try {
-    const rows = (await list(id)).filter(
-      (row): row is Record<string, unknown> =>
-        isRecord(row) && row.case === "controlled-active" && row.id === id,
-    );
+    const rows = (await list(id)).filter((row): row is Record<string, unknown> => {
+      if (!isRecord(row)) return false;
+      const rowId = typeof row.launchId === "string" ? row.launchId : row.id;
+      if (rowId !== id) return false;
+      if (typeof row.custody === "string") {
+        return (
+          mapSdkCustody(row.custody) === "controlled" &&
+          row.state !== "stopped" &&
+          row.state !== "failed"
+        );
+      }
+      return row.case === "controlled-active";
+    });
     const [row] = rows;
     if (rows.length !== 1 || !row)
       throw new Error(`Expected one controlled-active Revit session matching ${id}`);

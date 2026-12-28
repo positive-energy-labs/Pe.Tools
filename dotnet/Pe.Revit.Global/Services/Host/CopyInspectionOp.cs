@@ -13,7 +13,7 @@ internal static class CopyInspectionOp {
         Thread = OpThread.Revit, Cost = OpCost.Bounded)]
     private static CopyInspection Inspect(CopyInspectionRequest request, CancellationToken cancellation) {
         if (HostRuntime.ConnectedSessionId is not { } session || request.Session != session
-            || DocumentTrackerAccessor.Current?.Open.Any() != false)
+            || DocumentTrackerAccessor.Current?.ListDocuments().Any() != false)
             throw BridgeOperationExceptions.BadRequest("Copy inspection requires the exact new empty Revit process.");
         if (!Guid.TryParseExact(RevitReceiptTransport.CurrentRequestId, "D", out var slot))
             throw BridgeOperationExceptions.BadRequest("Missing copy inspection request ID.");

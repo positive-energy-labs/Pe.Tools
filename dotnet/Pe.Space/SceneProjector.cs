@@ -14,6 +14,8 @@ public sealed record SceneProjectionResult(
 public static partial class SceneProjector {
     public const string Format = "space-scene-v6";
 
+    public static void EnsureInitialized() { }
+
     private sealed class FocusTracker(SubjectExclusion subject, long elementId, string? category) {
         public SubjectExclusion Subject { get; } = subject;
         public long ElementId { get; } = elementId;

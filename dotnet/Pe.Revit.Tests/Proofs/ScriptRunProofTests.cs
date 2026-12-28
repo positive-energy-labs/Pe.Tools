@@ -62,8 +62,8 @@ public sealed partial class ScriptRunProofTests {
         bool suppressDialogs = true, bool rollback = false, CancellationToken cancellation = default) {
         var op = _ops["scripting.execute"];
         var ran = OpRunner.RunAsync(op,
-            JsonConvert.SerializeObject(new ExecuteRevitScriptRequest(script, SourceName: name, TimeoutSeconds: timeoutSeconds, SuppressDialogs: suppressDialogs, Rollback: rollback), SdkOperations.Json),
-            SdkOperations.Wrap(op.Definition.Needs, document), cancellation).GetAwaiter().GetResult();
+            JsonConvert.SerializeObject(new ExecuteRevitScriptRequest(script, SourceName: name, TimeoutSeconds: timeoutSeconds, SuppressDialogs: suppressDialogs, Rollback: rollback), Pe.Shared.RevitData.Serialization.RevitDataJson.Wire),
+            ProductOpDispatcher.Wrap(op.Definition.Needs, document), cancellation).GetAwaiter().GetResult();
         Assert.That(ran.Response, Is.InstanceOf<ExecuteRevitScriptData>(), ran.Error?.ToString());
         return (ran, (ExecuteRevitScriptData)ran.Response!);
     }

@@ -11,7 +11,8 @@ import {
   podMemberFile,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import type { ServiceHostHandle } from "@pe/revit-client/pe-service-host";
+import { SSE_EVENT_TYPES, type SseEventEnvelope } from "@pe/host-contracts/pe-revit-contract";
 import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node";
 import { feedDep, feedFactSchema, staleUnder } from "@pe/host-contracts/agent/feed";
 import { createHash, randomUUID } from "node:crypto";
@@ -46,8 +47,9 @@ import {
   WorkWrite,
   writer,
   type RevitSessionRef,
-  type WireRequest,
 } from "@pe/host-core";
+import { makeSseEvent, makeTrackedDoc } from "../../../packages/host-core/tests/in-memory-layer.ts";
+import { exchangeRevitTransport, type TestWireReply, type TestWireRequest } from "./action-host.ts";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { closeSharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
@@ -93,7 +95,7 @@ const localWriter = () => ({
 });
 
 const DOC_KEY: DocumentKey = documentKeySchema.parse("doc-d003-project");
-const DOC_FENCE = { incarnationId: "inc-d003", openId: "open-1", keyEpoch: 1 };
+const DOC_FENCE = { incarnationId: "inc-d003", openId: "1", keyEpoch: 0 };
 const SESSION_ID = "revit-d003-session";
 const encoder = new TextEncoder();
 
@@ -120,7 +122,46 @@ const makeSessionRef = (): RevitSessionRef => ({
   selector: { lane: "dev", serviceName: "d003-test", sourceRoot: null, installedRoot: null },
 });
 
-type TestWireReply = { readonly status: number; readonly body: Uint8Array };
+const parseLegacyFrameToEvent = (raw: string, fallbackSeq: number): SseEventEnvelope => {
+  const parsed = JSON.parse(raw) as {
+    event?: string;
+    seq?: number;
+    incarnationId?: string;
+    documents?: Array<{
+      openId?: string;
+      key: DocumentKey;
+      fence: { incarnationId: string; openId: string; keyEpoch: number };
+      title?: string;
+      path?: string;
+      isActive?: boolean;
+      isFamilyDocument?: boolean;
+      changeRevision?: number;
+    }>;
+  };
+  const d = parsed.documents?.[0];
+  if (!d) {
+    return makeSseEvent(parsed.seq ?? fallbackSeq, SSE_EVENT_TYPES.docClosed, {
+      documentKeyId: DOC_KEY,
+      closed: true,
+    });
+  }
+  const openSeq = Number.parseInt(String(d.fence.openId).replace(/^\D+/, ""), 10) || 1;
+  const doc = makeTrackedDoc({
+    key: d.key,
+    openIncarnationId: d.fence.incarnationId,
+    openSequence: openSeq,
+    revisionSequence: d.changeRevision ?? 1,
+    title: d.title ?? "Hospital.rvt",
+    path: d.path ?? "C:/models/Hospital.rvt",
+    isFamily: Boolean(d.isFamilyDocument),
+    isActive: d.isActive ?? true,
+  });
+  return makeSseEvent(
+    (parsed.seq ?? fallbackSeq) + 1,
+    parsed.event === "DocumentChanged" ? SSE_EVENT_TYPES.docChanged : SSE_EVENT_TYPES.docOpened,
+    doc as never,
+  );
+};
 
 const makeFakeRevitTransport = (options: {
   readonly projectHome?: string | null;
@@ -128,35 +169,33 @@ const makeFakeRevitTransport = (options: {
   readonly inventory?: Stream.Stream<string>;
   readonly exchangeHandler?: (
     sessionId: string,
-    request: WireRequest,
+    request: TestWireRequest,
   ) => TestWireReply | Promise<TestWireReply>;
 }) => {
   const sessionRef = makeSessionRef();
-  const snapshot = JSON.stringify({
-    incarnationId: DOC_FENCE.incarnationId,
-    seq: 0,
-    documents: [
-      {
-        openId: DOC_FENCE.openId,
-        key: DOC_KEY,
-        source: DOC_KEY,
-        fence: DOC_FENCE,
-        title: "Hospital.rvt",
-        path: "C:/models/Hospital.rvt",
-        isActive: true,
-        isFamilyDocument: false,
-        changeRevision: 1,
-        projectHome: options.projectHome ?? null,
-      },
-    ],
+  const defaultDoc = makeTrackedDoc({
+    key: DOC_KEY,
+    openIncarnationId: DOC_FENCE.incarnationId,
+    openSequence: 1,
+    revisionSequence: 1,
+    title: "Hospital.rvt",
+    path: "C:/models/Hospital.rvt",
+    isActive: true,
   });
+  let seqCounter = 0;
   return Layer.succeed(
     RevitTransport,
-    RevitTransport.of({
+    exchangeRevitTransport({
       roster: Stream.make({ sessions: [sessionRef], complete: true }).pipe(
         Stream.concat(Stream.never),
       ),
-      events: () => options.inventory ?? Stream.make(snapshot).pipe(Stream.concat(Stream.never)),
+      events: () =>
+        options.inventory
+          ? options.inventory.pipe(Stream.map((raw) => parseLegacyFrameToEvent(raw, ++seqCounter)))
+          : Stream.make(makeSseEvent(1, SSE_EVENT_TYPES.docOpened, defaultDoc as never)).pipe(
+              Stream.concat(Stream.never),
+            ),
+      listDocs: () => Effect.succeed(options.inventory ? [] : [defaultDoc]),
       exchange: (sessionId, request) =>
         Effect.promise(async () => {
           if (options.exchangeHandler) return options.exchangeHandler(sessionId, request);
@@ -167,6 +206,20 @@ const makeFakeRevitTransport = (options: {
             ...(requestId ? { requestId } : {}),
             ...(opKey ? { key: opKey } : {}),
           };
+          if (opKey === "project.home.get") {
+            return {
+              status: 200,
+              body: encoder.encode(
+                JSON.stringify({
+                  ...replyMeta,
+                  verdict: "ok",
+                  result: options.projectHome
+                    ? { ...revitAnswers.bound, path: options.projectHome }
+                    : revitAnswers.unbound,
+                }),
+              ),
+            };
+          }
           if (opKey === "revit.catalog.loaded-families") {
             return {
               status: 200,
@@ -267,7 +320,7 @@ async function bootLiveHost(options?: {
   readonly rhvacRunner?: Layer.Layer<RhvacRunner>;
   readonly exchangeHandler?: (
     sessionId: string,
-    request: WireRequest,
+    request: TestWireRequest,
   ) => TestWireReply | Promise<TestWireReply>;
 }) {
   const isolatedRoot = options?.root ?? makeIsolatedTempDir(join(tmpdir(), "pe-d003-d004-"));
@@ -1559,6 +1612,20 @@ test("Family reading refuses malformed input and a valid evaluation with no stag
     revit: true,
     exchangeHandler: (_session, request) => {
       const { key, requestId, target } = JSON.parse(request.body!);
+      if (key === "project.home.get") {
+        return {
+          status: 200,
+          body: encoder.encode(
+            JSON.stringify({
+              key,
+              requestId,
+              verdict: "ok",
+              ranOn: target,
+              result: revitAnswers.unbound,
+            }),
+          ),
+        };
+      }
       expect(key).toBe("revit.detail.parameter-links");
       const result = {
         profile: null,
@@ -1862,14 +1929,13 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
-  test.each(["changeRevision", "openId", "incarnationId", "keyEpoch"] as const)(
+  test.each(["changeRevision", "openId", "incarnationId"] as const)(
     "Rooms preserves saved captures and rejects stale live evidence when %s changes",
     async (change) => {
       const changed = Deferred.makeUnsafe<void>();
       const nextFence = { ...DOC_FENCE };
-      if (change === "openId") nextFence.openId = "open-2";
+      if (change === "openId") nextFence.openId = "2";
       if (change === "incarnationId") nextFence.incarnationId = "inc-restarted";
-      if (change === "keyEpoch") nextFence.keyEpoch++;
       const held = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
       const at = "C:/models/Hospital.rvt";
@@ -1901,9 +1967,18 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
         revit: true,
         inventory: Stream.make(frame(0, 1, DOC_FENCE)).pipe(
           Stream.concat(
+            Stream.fromIterable(
+              change === "openId" ? [JSON.stringify({ seq: 1, documents: [] })] : [],
+            ).pipe(
+              Stream.flatMap((closeFrame) =>
+                Stream.fromEffect(Deferred.await(changed).pipe(Effect.as(closeFrame))),
+              ),
+            ),
+          ),
+          Stream.concat(
             Stream.fromEffect(
               Deferred.await(changed).pipe(
-                Effect.as(frame(1, change === "changeRevision" ? 2 : 1, nextFence)),
+                Effect.as(frame(2, change === "changeRevision" ? 2 : 1, nextFence)),
               ),
             ),
           ),
@@ -2328,34 +2403,39 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
 
   test("A re-keyed document opening probes and publishes its own project home", async () => {
     const rekey = Deferred.makeUnsafe<void>();
-    const frame = (epoch: number) =>
+    const frame = (openSeq: number) =>
       JSON.stringify({
         incarnationId: DOC_FENCE.incarnationId,
-        seq: epoch - 1,
+        seq: openSeq * 2,
         documents: [
           {
             key: DOC_KEY,
             source: DOC_KEY,
-            openId: DOC_FENCE.openId,
-            fence: { ...DOC_FENCE, keyEpoch: epoch },
+            openId: String(openSeq),
+            fence: { ...DOC_FENCE, openId: String(openSeq) },
             title: "Hospital.rvt",
             path: "/models/Hospital.rvt",
             isActive: true,
             isFamilyDocument: false,
-            changeRevision: epoch,
+            changeRevision: openSeq,
           },
         ],
       });
-    const probes: number[] = [];
+    const probes: string[] = [];
     const host = await bootLiveHost({
       revit: true,
       inventory: Stream.make(frame(1)).pipe(
+        Stream.concat(
+          Stream.fromEffect(
+            Deferred.await(rekey).pipe(Effect.as(JSON.stringify({ seq: 3, documents: [] }))),
+          ),
+        ),
         Stream.concat(Stream.fromEffect(Deferred.await(rekey).pipe(Effect.as(frame(2))))),
         Stream.concat(Stream.never),
       ),
       exchangeHandler: (_session, req) => {
         const { key, requestId, target } = JSON.parse(req.body!);
-        if (key === "project.home.get") probes.push(target.fence.keyEpoch);
+        if (key === "project.home.get") probes.push(target.fence.openId);
         return {
           status: 200,
           body: encoder.encode(
@@ -2366,7 +2446,7 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
               ranOn: target,
               result: {
                 ...revitAnswers.bound,
-                path: `Projects/Epoch${target?.fence.keyEpoch}`,
+                path: `Projects/Open${target?.fence.openId}`,
               },
             }),
           ),
@@ -2376,14 +2456,14 @@ describe("D-003 & D-004 live cutover host witnesses", () => {
     try {
       const current = async () =>
         (await settle(Context.get(host.serviceContext, RevitFleet).roster)).documents[0];
-      await expect.poll(async () => (await current())?.projectHome).toBe("Projects/Epoch1");
+      await expect.poll(async () => (await current())?.projectHome).toBe("Projects/Open1");
       Deferred.doneUnsafe(rekey, Effect.void);
-      await expect.poll(async () => (await current())?.projectHome).toBe("Projects/Epoch2");
+      await expect.poll(async () => (await current())?.projectHome).toBe("Projects/Open2");
       expect((await current())?.act).toEqual({
         key: DOC_KEY,
-        fence: { ...DOC_FENCE, keyEpoch: 2 },
+        fence: { ...DOC_FENCE, openId: "2" },
       });
-      expect(probes).toEqual([1, 2]);
+      expect(probes).toEqual(["1", "2"]);
     } finally {
       await host.close();
     }

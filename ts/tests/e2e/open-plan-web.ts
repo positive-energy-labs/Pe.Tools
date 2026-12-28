@@ -29,17 +29,30 @@ recents([
   },
   { title: "Nameless cloud", year: 2026, path: "cld://US/lost", isCloud: true, savedYear: null },
 ]);
-const say = (posture: "foreground" | "background") => {
-  const row = openRevit(revit, []);
+const say = (shape: "userWithAddins" | "isolated") => {
+  const row = openRevit(revit, [], { shape });
   sdk.say({
     replies: {
-      "session list": sessionCensus([{ ...row, shape: { ...row.shape, posture } }]),
-      "doc open": { result: { state: "ok", document: null } },
+      "session list": sessionCensus([row]),
+      "op:docs.open": {
+        result: {
+          requestId: "req-open",
+          opName: "docs.open",
+          productId: "Pe.Tools",
+          verdict: "committed",
+          effectKnowledge: "confirmed",
+          responseAvailability: "available",
+          admittedAtUtc: "2026-12-24T10:00:00.000Z",
+          settledAtUtc: "2026-12-24T10:00:00.000Z",
+          resultJson: null,
+        },
+      },
     },
   });
 };
-say("foreground");
-const opens = () => sdk.asked().filter((line) => line.startsWith("doc open"));
+say("userWithAddins");
+const opens = () =>
+  sdk.calls().filter((c) => c.method === "ops.invoke" && c.params?.opName === "docs.open");
 
 await run(async ({ page, errors, origin, shot, body }) => {
   await page.send("Page.addScriptToEvaluateOnNewDocument", {
@@ -104,11 +117,15 @@ await run(async ({ page, errors, origin, shot, body }) => {
   await press(page, { role: "button", name: "Open" });
   await done();
   assert.equal(opens().length, 1);
-  assert(opens()[0]!.includes(plant) && opens()[0]!.includes("--detach"), opens()[0]);
+  const firstOpen = JSON.stringify(opens()[0]);
+  assert(
+    firstOpen.includes(JSON.stringify(plant)) && firstOpen.includes('"detachFromCentral":true'),
+    firstOpen,
+  );
 
   await ask("Riverside plant");
   await planned("the sentence again", /in Revit 2026/);
-  say("background");
+  say("isolated");
   await press(page, { role: "button", name: "Open" });
   const changed = await planned("the refusal", /what opening would do has changed/);
   await shot("3-changed.png");
@@ -118,7 +135,7 @@ await run(async ({ page, errors, origin, shot, body }) => {
   assert.equal(opens().length, 1, "a changed plan opens nothing");
   await press(page, { role: "button", name: "Open" });
   await until("the open after reading it", async () => opens().length === 2);
-  assert(!opens()[1]!.includes("--detach"));
+  assert(!JSON.stringify(opens()[1]).includes('"detachFromCentral":true'));
   await done();
 
   await ask("Cloud tower");
@@ -130,7 +147,8 @@ await run(async ({ page, errors, origin, shot, body }) => {
   await shot("5-cloud-discard.png");
   await press(page, { role: "button", name: "Discard and open" });
   await until("the cloud open", async () => opens().length === 3);
-  assert(opens()[2]!.includes("--unsynced discard"), opens()[2]);
+  const thirdOpen = JSON.stringify(opens()[2]);
+  assert(thirdOpen.includes('"unsyncedPolicy":"discard"'), thirdOpen);
   await done();
   const refused = await page.evaluate(
     () =>

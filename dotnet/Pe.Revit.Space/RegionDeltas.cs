@@ -1,4 +1,5 @@
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
+using Pe.Revit.Public.Db;
 using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Space;
@@ -26,8 +27,8 @@ internal static class RegionDeltas {
                 continue;
             }
 
-            var interval = PeDocumentIdentity.ChangesSince(partition.Doc, priorBasis.ToSdk());
-            var afterSdk = PeDocumentIdentity.Observe(partition.Doc);
+            var interval = partition.Doc.ChangesSince(priorBasis.ToSdk());
+            var afterSdk = partition.Doc.CaptureBasis();
             var span = new DocumentChangeSpan(priorBasis, afterSdk.ToWire());
             var opacity = DocumentIntervalPolicy.CheckInterval(interval, priorBasis.ToSdk(), afterSdk);
             if (opacity.IsOpaque) {
@@ -35,14 +36,9 @@ internal static class RegionDeltas {
                 continue;
             }
 
-            var addedIds = new HashSet<long>();
-            var modifiedIds = new HashSet<long>();
-            var deletedIds = new HashSet<long>();
-            foreach (var change in interval.Changes) {
-                foreach (var id in change.Added) addedIds.Add(id);
-                foreach (var id in change.Modified) modifiedIds.Add(id);
-                foreach (var id in change.Deleted) deletedIds.Add(id);
-            }
+            var addedIds = new HashSet<long>(interval.AddedElementIds);
+            var modifiedIds = new HashSet<long>(interval.ModifiedElementIds);
+            var deletedIds = new HashSet<long>(interval.DeletedElementIds);
 
             var added = ReadChangedBoxes(partition, addedIds, deletedIds);
             var modified = ReadChangedBoxes(partition, modifiedIds, deletedIds);

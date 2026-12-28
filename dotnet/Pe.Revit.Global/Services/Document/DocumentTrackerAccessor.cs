@@ -1,21 +1,17 @@
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Ui;
 
 namespace Pe.Revit.Global.Services.Document;
 
 public static class DocumentTrackerAccessor {
-    public static IDocumentTracker? Current { get; set; }
+    public static IUiDocumentTracker? Current { get; set; }
+    public static OwnedTemporaryDocuments? TemporaryDocuments { get; set; }
 }
 
 public static class DocumentTrackerExtensions {
-    public static TrackedDocument? FindOpenId(this IDocumentTracker tracker, string openId) =>
-        tracker.Open.SingleOrDefault(document => document.OpenId == openId);
+    public static TrackedDocument? FindOpenId(this IUiDocumentTracker tracker, string openId) =>
+        tracker.TryFindByIdentifier(openId);
 
-    public static TrackedDocument? Find(this IDocumentTracker tracker, Autodesk.Revit.DB.Document document) {
-        foreach (var tracked in tracker.Open) {
-            if (tracked.Matches(document))
-                return tracked;
-        }
-
-        return null;
-    }
+    public static TrackedDocument? Find(this IUiDocumentTracker tracker, Autodesk.Revit.DB.Document document) =>
+        tracker.TryGet(document);
 }

@@ -1,6 +1,5 @@
+using Pe.Revit.Json;
 using Pe.Revit.Parameters;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Serialization;
 using Newtonsoft.Json.Linq;
 using Pe.Shared.RevitData;
 
@@ -8,18 +7,14 @@ namespace Pe.Revit.Takeoff;
 
 internal static class TakeoffJson
 {
-    private static readonly JsonSerializerSettings Settings = new()
-    {
-        ContractResolver = new DefaultContractResolver { NamingStrategy = new CamelCaseNamingStrategy() },
-        FloatFormatHandling = FloatFormatHandling.DefaultValue,
-        NullValueHandling = NullValueHandling.Include,
-    };
+    public static string Serialize<T>(T value) =>
+        CollectibleJson.Serialize(value, CollectibleJson.Takeoff);
 
-    public static string Serialize(object value) =>
-        JsonConvert.SerializeObject(value, Formatting.None, Settings);
+    public static T? Deserialize<T>(string json) =>
+        CollectibleJson.Deserialize<T>(json, CollectibleJson.Takeoff);
 
-    public static JObject Object(object value) => JObject.FromObject(value, JsonSerializer.Create(Settings));
-
+    public static JObject Object<T>(T value) =>
+        JObject.Parse(Serialize(value));
 }
 
 public sealed record TakeoffPlanReferenceArgs(
@@ -313,7 +308,7 @@ public static class TakeoffAtlas
             Area(fr, loops),
             row?.Role,
             fr.UniqueId,
-            provenance?.ToString(Formatting.None) ?? "",
+            provenance?.ToString(Newtonsoft.Json.Formatting.None) ?? "",
             loops,
             owner is { CropBoxActive: true } && loops.Count > 0 ? OwnerCrop(owner.CropBox, loops) : null,
             refusal);

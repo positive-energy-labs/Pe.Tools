@@ -1,4 +1,4 @@
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Space;
@@ -455,7 +455,7 @@ internal static partial class SpaceAcquisitionStore {
     }
 
     internal static SourceContentScope ScopeOf(Document doc, long? revisionOverride = null) {
-        var wire = PeDocumentIdentity.Observe(doc).ToWire();
+        var wire = doc.CaptureBasis().ToWire();
         return new SourceContentScope(wire with { Revision = revisionOverride ?? wire.Revision }, OpenWorksets(doc));
     }
 

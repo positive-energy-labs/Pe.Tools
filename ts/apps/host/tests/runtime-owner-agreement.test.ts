@@ -2,12 +2,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
-import { productInstallLayout } from "@pe/host-contracts/contracts";
+import { productInstallLayout, productPathNames } from "@pe/host-contracts/contracts";
 import { checkoutRootFrom } from "@pe/host-contracts/node/service-identity";
 import { writeFatalEvidence } from "@pe/runtime/analytics";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { trayExecutable } from "../src/installed-tray.ts";
+import { resolveSessionLaunchSpec } from "../src/local/installed-app.ts";
 import { resolveWebRoot } from "../src/static-spa.ts";
 
 const originalExecPath = process.execPath;
@@ -51,8 +52,21 @@ function createSdkInstall(): string {
   const installedRoot = join(tempRoot, "local", "Positive Energy", "Pe.Tools");
   mkdirSync(installedRoot, { recursive: true });
   writeFileSync(
-    join(installedRoot, "product.payloads.json"),
-    JSON.stringify({ product: "Pe.Tools", vendor: "Positive Energy" }),
+    join(installedRoot, productPathNames.installManifestFileName),
+    JSON.stringify({
+      product: "Pe.Tools",
+      vendor: "Positive Energy",
+      version: "0.7.54",
+      payloads: [
+        {
+          type: "VersionedAddin",
+          name: "Pe.App",
+          source: "addins/Pe.App",
+          entry: "Pe.App.PeToolsRevitApplication",
+          revitYears: [2025, 2026],
+        },
+      ],
+    }),
   );
   return installedRoot;
 }
@@ -80,8 +94,8 @@ test("runtimeRoot, hostOwnership, and fatal evidence agree for dev and the insta
   process.argv[1] = join(installed, productInstallLayout["VersionedApp:t3"]);
   setEnv("PE_LANE", "installed");
   setEnv("PE_TOOLS_PRODUCT_HOME", "");
-  setEnv("T3CODE_PLUGIN_ENTRY", join(installed, "bin", "host", "pe-plugin.mjs"));
-  setEnv("PE_TOOLS_WEB_DIST", join(installed, "bin", "host", "web", "client"));
+  setEnv("T3CODE_PLUGIN_ENTRY", join(installed, "apps", "host", "pe-plugin.mjs"));
+  setEnv("PE_TOOLS_WEB_DIST", join(installed, "apps", "host", "web", "client"));
   const host = resolveDesktopHostConfig();
   expect(host).toMatchObject({
     lane: "installed",
@@ -92,8 +106,8 @@ test("runtimeRoot, hostOwnership, and fatal evidence agree for dev and the insta
     executablePath: join(installed, productInstallLayout["VersionedApp:host"]),
   });
   expect(runtimeRoot()).toBe(installed);
-  expect(trayExecutable()).toBe(join(installed, "bin", "host", "tray", "Pe.Host.Tray.exe"));
-  expect(resolveWebRoot()).toBe(join(installed, "bin", "host", "web", "client"));
+  expect(trayExecutable()).toBe(join(installed, "apps", "host", "tray", "Pe.Host.Tray.exe"));
+  expect(resolveWebRoot()).toBe(join(installed, "apps", "host", "web", "client"));
   writeFatalEvidence("process.uncaught", new Error("installed-probe"));
   const installedFatal = readFileSync(join(installed, "logs", "host-fatal.jsonl"), "utf8");
   const sourceFatal = readFileSync(join(expectedSourceRoot, "logs", "host-fatal.jsonl"), "utf8");
@@ -142,7 +156,7 @@ test("plugin-hosted T3 runtimes resolve dev and installed ownership when PE_LANE
   setEnv("PE_LANE", "");
   setEnv("PE_HOST_LANE", "");
   setEnv("PE_TOOLS_PRODUCT_HOME", "");
-  setEnv("T3CODE_PLUGIN_ENTRY", join(installed, "bin", "host", "pe-plugin.mjs"));
+  setEnv("T3CODE_PLUGIN_ENTRY", join(installed, "apps", "host", "pe-plugin.mjs"));
   const pluginInstalledHost = resolveDesktopHostConfig();
   expect(pluginInstalledHost).toMatchObject({
     lane: "installed",
@@ -156,12 +170,42 @@ test("plugin-hosted T3 runtimes resolve dev and installed ownership when PE_LANE
 
 test("installed Pea uses the same Node image and preserves its own app identity", () => {
   const installed = createSdkInstall();
-  process.execPath = join(installed, "bin", "runtime", "node.exe");
-  process.argv[1] = join(installed, "bin", "pea", "main.mjs");
+  process.execPath = join(installed, "apps", "runtime", "node.exe");
+  process.argv[1] = join(installed, "apps", "pea", "main.mjs");
   setEnv("PE_LANE", "");
   setEnv("PE_TOOLS_PRODUCT_HOME", "");
-  setEnv("T3CODE_PLUGIN_ENTRY", join(installed, "bin", "host", "pe-plugin.mjs"));
+  setEnv("T3CODE_PLUGIN_ENTRY", join(installed, "apps", "host", "pe-plugin.mjs"));
   expect(runtimeRoot()).toBe(installed);
   process.argv[1] = join(tempRoot, "copied", "main.mjs");
   expect(runtimeRoot()).toBe(installed);
+});
+
+test("resolveSessionLaunchSpec returns projectPaths for dev and installed PeTools.addin product for installed lane", () => {
+  const installed = createSdkInstall();
+  const appData = join(tempRoot, "roaming");
+  setEnv("APPDATA", appData);
+
+  expect(
+    resolveSessionLaunchSpec(
+      { lane: "dev", sourceRoot: checkoutRoot, installedRoot: null, rootPath: tempRoot },
+      2026,
+    ),
+  ).toEqual({
+    projectPaths: [join(checkoutRoot, "dotnet", "Pe.App", "Pe.App.csproj")],
+  });
+
+  expect(
+    resolveSessionLaunchSpec(
+      { lane: "installed", sourceRoot: null, installedRoot: installed, rootPath: installed },
+      2026,
+    ),
+  ).toEqual({
+    products: [
+      {
+        productId: "Pe.Tools",
+        productSlug: "PeTools",
+        sourceAddinPath: join(appData, "Autodesk", "Revit", "Addins", "2026", "PeTools.addin"),
+      },
+    ],
+  });
 });

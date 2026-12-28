@@ -2,7 +2,6 @@ using Pe.Revit.Space;
 using Pe.Shared.RevitData.Space;
 using Pe.Revit.Compat;
 using Pe.Revit.Extensions.ProjDocument;
-using Pe.Revit.Loader.Documents;
 using ArchitecturalRoom = Autodesk.Revit.DB.Architecture.Room;
 using SpaceVerbs = Pe.Revit.Space.Verbs;
 
@@ -34,7 +33,7 @@ public static class Verbs {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
             try {
                 var answer = SpaceVerbs.Probe(world, new XYZ(x, y, input.LevelZ + KneeLoFt), purpose: ProbePurpose.RoomHeights);
-                RequireStamp(answer.Evidence, input.Knee.Evidence, PeDocumentIdentity.KeyOf(document).Value, "probe");
+                RequireStamp(answer.Evidence, input.Knee.Evidence, document.DocumentKeyId(), "probe");
                 return answer;
             } finally {
                 heightProbeTiming?.Invoke((System.Diagnostics.Stopwatch.GetTimestamp() - started)
@@ -72,13 +71,13 @@ public static class Verbs {
 
         var knee = Band(world, levelZ + KneeLoFt, levelZ + KneeHiFt, declared, clip);
         var header = Band(world, levelZ + HeaderLoFt, levelZ + HeaderHiFt, declared, clip);
-        RequireStamp(header.Solids.Evidence, knee.Solids.Evidence, PeDocumentIdentity.KeyOf(document).Value, "header");
+        RequireStamp(header.Solids.Evidence, knee.Solids.Evidence, document.DocumentKeyId(), "header");
         var gates = new[] { knee.Solids.Evidence.Resolved, knee.Ribbons.Evidence.Resolved,
             header.Solids.Evidence.Resolved, header.Ribbons.Evidence.Resolved };
         var originalKnee = SpaceVerbs.OriginalCurves(world, levelZ + KneeLoFt, levelZ + KneeHiFt, clip, declared.Ribbons);
         var originalHeader = SpaceVerbs.OriginalCurves(world, levelZ + HeaderLoFt, levelZ + HeaderHiFt, clip, declared.Ribbons);
-        RequireStamp(originalKnee.Evidence, knee.Solids.Evidence, PeDocumentIdentity.KeyOf(document).Value, "original knee curves");
-        RequireStamp(originalHeader.Evidence, knee.Solids.Evidence, PeDocumentIdentity.KeyOf(document).Value, "original header curves");
+        RequireStamp(originalKnee.Evidence, knee.Solids.Evidence, document.DocumentKeyId(), "original knee curves");
+        RequireStamp(originalHeader.Evidence, knee.Solids.Evidence, document.DocumentKeyId(), "original header curves");
         var (proposals, dropped) = Proposals(document, level, phaseId, knee.Solids.Evidence, clip);
         RequireCurrent(document, knee.Solids.Evidence);
         return new PartitionInput(knee.Merged, header.Merged, loops, levelZ, knobs, gates, source, proposals,
@@ -185,7 +184,7 @@ public static class Verbs {
         return (result, dropped);
 
         void Collect(Document doc, RevitLinkInstance? link, Transform transform) {
-            var documentKey = PeDocumentIdentity.KeyOf(doc).Value;
+            var documentKey = doc.DocumentKeyId();
             var linkId = link?.Id.Value();
             if (!stamp.Sources.Any(s => s.DocumentKey == documentKey && s.Placement.LinkUniqueId == link?.UniqueId && s.Availability == SceneSourceState.Loaded))
                 throw new PartitionException($"stale capture: source {documentKey}, link {linkId} is absent or dirty");
@@ -262,9 +261,8 @@ public static class Verbs {
     }
 
     private static void RequireCurrent(Document document, SpatialEvidence stamp) {
-        var basis = PeDocumentIdentity.Observe(document);
-        var fence = basis.Fence;
-        try { stamp.RequireBasis(basis.Key.Value, basis.Revision, new(fence.IncarnationId, fence.OpenId, fence.KeyEpoch)); }
+        var basis = document.CaptureBasis();
+        try { stamp.RequireBasis(basis.DocumentKeyId, basis.Revision, basis.Fence.ToWireFence()); }
         catch (InvalidOperationException) {
             throw new PartitionException("stale capture: Space changed during capture or solve");
         }

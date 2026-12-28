@@ -1,5 +1,5 @@
-using System.Collections.Concurrent;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 
 namespace Pe.Shared.Product;
 
@@ -36,7 +36,7 @@ public static class HomeDoor {
     private const string ScriptOperation = "scripting.execute";
     private static readonly AsyncLocal<(string Operation, IReadOnlyCollection<string> Writes)?> Running = new();
     private static readonly AsyncLocal<bool> WritingRecord = new();
-    private static readonly ConcurrentDictionary<Assembly, (string Name, string Key)[]> Declared = new();
+    private static readonly ConditionalWeakTable<Assembly, (string Name, string Key)[]> Declared = new();
 
     public static IDisposable Enter(string operation, IReadOnlyCollection<string> writes) {
         var outer = Running.Value;
@@ -58,7 +58,7 @@ public static class HomeDoor {
         var key = NativeHomeAttribute.Key(kind, id);
         var names = AppDomain.CurrentDomain.GetAssemblies()
             .Where(assembly => !assembly.IsDynamic && assembly.GetName().Name?.StartsWith("Pe.", StringComparison.Ordinal) == true)
-            .SelectMany(assembly => Declared.GetOrAdd(assembly, Homes))
+            .SelectMany(assembly => Declared.GetValue(assembly, Homes))
             .Where(home => home.Key == key).Select(home => home.Name).ToList();
         if (names.Count == 0) return;
         if (Running.Value is not (var operation, var writes))

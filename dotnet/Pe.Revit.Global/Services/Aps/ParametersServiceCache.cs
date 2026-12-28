@@ -1,7 +1,7 @@
 using Autodesk.Revit.DB;
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Pe.Revit.Extensions.Id;
+using Pe.Revit.Json;
 using Pe.Shared.RevitData;
 using Pe.Shared.Product;
 using Pe.Shared.StorageRuntime;
@@ -53,7 +53,7 @@ public static class ParametersServiceCache {
             .GetParameters(null!, false)
             .ConfigureAwait(false);
         var rows = current.Results?.Where(parameter => !parameter.IsArchived).ToList() ?? [];
-        var canonical = JsonConvert.SerializeObject(rows.OrderBy(parameter => parameter.Id, StringComparer.Ordinal));
+        var canonical = CollectibleJson.Serialize(rows.OrderBy(parameter => parameter.Id, StringComparer.Ordinal).ToList());
         using var sha = SHA256.Create();
         var digest = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(canonical)))
             .Replace("-", string.Empty)
@@ -78,7 +78,10 @@ public static class ParametersServiceCache {
         return new Parameters(httpClient, tokenProvider);
     }
 
-    private static string AcquireParameterServiceAccessToken() => Pe.Revit.Loader.RevitAutodeskAuth.GetAccessToken();
+    internal static string AcquireParameterServiceAccessToken() =>
+        Pe.Revit.Public.Ui.RevitSsoAuth.TryGetAccessToken(out var token, out var error) && !string.IsNullOrWhiteSpace(token)
+            ? token!
+            : throw new InvalidOperationException(error ?? "Autodesk SSO access token is unavailable.");
 
     private static IReadOnlyList<string> WriteAdditionalFormats(
         ParametersApi.Parameters parameters,
@@ -107,18 +110,16 @@ public static class ParametersServiceCache {
     private static void WriteCsv(List<EnrichedParameterData> data, string filePath) {
         if (data.Count == 0) return;
 
-        var json = JsonConvert.SerializeObject(data);
-        var jsonArray = JArray.Parse(json);
-
+        var jsonArray = JArray.Parse(CollectibleJson.Serialize(data));
         var properties = jsonArray
-            .SelectMany(obj => ((JObject)obj).Properties())
-            .Select(p => p.Name)
+            .OfType<JObject>()
+            .SelectMany(obj => obj.Properties().Select(prop => prop.Name))
             .Distinct()
             .ToList();
 
         var lines = new List<string> { string.Join(",", properties.Select(EscapeCsvField)) };
 
-        foreach (var item in jsonArray) {
+        foreach (var item in jsonArray.OfType<JObject>()) {
             var values = properties.Select(prop => ConvertJsonValueToCsvField(item[prop]));
             lines.Add(string.Join(",", values));
         }
@@ -171,8 +172,8 @@ public static class ParametersServiceCache {
     private static string ConvertJsonValueToCsvField(JToken? token) {
         if (token == null || token.Type == JTokenType.Null) return string.Empty;
 
-        if (token.Type == JTokenType.Array) {
-            var items = token.Select(t => t.ToString()).OrderBy(s => s);
+        if (token is JArray array) {
+            var items = array.Select(t => t?.ToString() ?? string.Empty).OrderBy(s => s);
             return EscapeCsvField(string.Join("; ", items));
         }
 
@@ -254,7 +255,7 @@ internal sealed record ExplicitParametersServiceSettings(string AccountId, strin
 
 public static class ApsAuthActions {
     public static string RevitSignInStatusDetail() {
-        _ = Pe.Revit.Loader.RevitAutodeskAuth.GetAccessToken();
+        _ = ParametersServiceCache.AcquireParameterServiceAccessToken();
         return "Autodesk sign-in is available in Revit.";
     }
 }
@@ -307,26 +308,18 @@ public sealed class EnrichedParameterData {
     private static string? TryGetMetadataBindingId(
         IEnumerable<ParametersApi.Parameters.ParametersResult.RawMetadataValue> metadata,
         string metadataId) =>
-        metadata.FirstOrDefault(m => m.Id == metadataId)?.Value switch {
-            ParametersApi.Parameters.ParametersResult.ParameterDownloadOpts.MetadataBinding binding => binding.Id,
-            JObject valueObject => valueObject.Value<string>("id") ?? valueObject.Value<string>("Id"),
-            _ => null
-        };
+        ParametersApi.Parameters.ParametersResult.ParameterDownloadOpts
+            .ReadMetadataBinding(metadata.FirstOrDefault(m => m.Id == metadataId)?.Value)?.Id;
 
     private static List<string> GetMetadataBindingIds(
         IEnumerable<ParametersApi.Parameters.ParametersResult.RawMetadataValue> metadata,
         string metadataId) =>
-        metadata.FirstOrDefault(m => m.Id == metadataId)?.Value switch {
-            List<ParametersApi.Parameters.ParametersResult.ParameterDownloadOpts.MetadataBinding> bindings =>
-                bindings.Select(binding => binding.Id).Where(id => !string.IsNullOrWhiteSpace(id)).ToList()!,
-            JArray valueArray => valueArray
-                .OfType<JObject>()
-                .Select(valueObject => valueObject.Value<string>("id") ?? valueObject.Value<string>("Id"))
-                .Where(id => !string.IsNullOrWhiteSpace(id))
-                .Cast<string>()
-                .ToList(),
-            _ => []
-        };
+        (ParametersApi.Parameters.ParametersResult.ParameterDownloadOpts
+            .ReadMetadataBindings(metadata.FirstOrDefault(m => m.Id == metadataId)?.Value) ?? [])
+        .Select(binding => binding.Id)
+        .Where(id => !string.IsNullOrWhiteSpace(id))
+        .Cast<string>()
+        .ToList();
 
     private static string TryGetForgeLabel(string? forgeTypeId, string? parameterName, string metadataKind) {
         if (string.IsNullOrWhiteSpace(forgeTypeId))

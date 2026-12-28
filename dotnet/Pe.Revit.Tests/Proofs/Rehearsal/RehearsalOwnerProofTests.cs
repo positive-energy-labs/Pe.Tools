@@ -9,8 +9,10 @@ using Pe.Revit.Global.Services.Host;
 using Pe.Revit.Operations;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Global.Lib.Mep;
-using Pe.Revit.Loader;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Public.Wire;
+using Pe.Revit.Public.Db;
+using Pe.Revit.Public.Identity;
+using Pe.Revit.Public.Ui;
 using Pe.Revit.Placement;
 using Pe.Revit.Rehearsal;
 using Pe.Revit.Space;
@@ -37,7 +39,7 @@ public sealed class RehearsalOwnerProofTests {
 
     private static OpRun Run(Document doc, string key, object request, string? via = null) {
         Assert.That(_ops.TryGetValue(key, out var op), Is.True, key);
-        return OpRunner.RunAsync(op!, JsonConvert.SerializeObject(request, SdkOperations.Json),
+        return OpRunner.RunAsync(op!, JsonConvert.SerializeObject(request, Pe.Shared.RevitData.Serialization.RevitDataJson.Wire),
             new ProjectDocument(doc), CancellationToken.None, via).GetAwaiter().GetResult();
     }
 
@@ -114,10 +116,11 @@ public sealed class RehearsalOwnerProofTests {
             Assert.That(ui.ActiveUIDocument?.Document.Equals(doc), Is.Not.True);
             Assert.That(doc.PathName, Is.Empty);
             _isolated = doc;
+            var key = preview ? "test.rehearsal.preview" : "test.rehearsal.incident";
             var run = preview
-                ? Run(doc, "test.rehearsal.preview", new NoRequest())
-                : Run(doc, "test.rehearsal.incident", new IncidentRequest(throwAfterCommit));
-            var reply = SdkOperationReply.FromRun(run);
+                ? Run(doc, key, new NoRequest())
+                : Run(doc, key, new IncidentRequest(throwAfterCommit));
+            var reply = ProductOpDispatcher.OutcomeFromRun(_ops[key], run, after: null);
             Assert.That(_incident, Is.Not.Null, run.Error?.ToString());
             var outcome = _incident!;
             var residue = new RehearsalResidue(0, null, "modifiable", "A transaction remained open.");
@@ -131,21 +134,21 @@ public sealed class RehearsalOwnerProofTests {
             var effects = (Touched.Wrote)run.Touched;
             Assert.That(effects.Record.Added.Total, Is.EqualTo(1));
             Assert.That(effects.Record.Transactions.Single(), Does.EndWith("incident level"));
-            var touched = JObject.Parse(reply.TouchedJson!);
+            var touched = (JObject)JObject.Parse(reply.MetadataJson!)["touched"]!;
             Assert.That((string?)touched["kind"], Is.EqualTo("wrote"));
             Assert.That((int?)touched["record"]!["added"]!["total"], Is.EqualTo(1));
             Assert.That(touched["record"]!["transactions"]!.Values<string>(), Is.EqualTo(effects.Record.Transactions));
             if (preview) {
                 Assert.That(run.Error, Is.TypeOf<BridgeOperationException>());
-                Assert.That(reply.Verdict, Is.EqualTo(BridgeWire.Verdicts.Failed));
+                Assert.That(reply.Verdict, Is.EqualTo(OpVerdict.Failed));
                 Assert.That(reply.ResultJson, Is.Null);
-                Assert.That(reply.Code, Is.EqualTo("RehearsalRestorationIncident"));
-                Assert.That(reply.Message, Is.EqualTo(outcome.Reason));
+                Assert.That(reply.Error?.Code, Is.EqualTo("RehearsalRestorationIncident"));
+                Assert.That(reply.Error?.Message, Is.EqualTo(outcome.Reason));
                 return;
             }
             Assert.That(run.Error, Is.Null);
             Assert.That(run.Response, Is.SameAs(outcome));
-            Assert.That(reply.Verdict, Is.EqualTo(BridgeWire.Verdicts.Ok));
+            Assert.That(reply.Verdict, Is.EqualTo(OpVerdict.Committed));
             var wire = JObject.Parse(reply.ResultJson!);
             Assert.That((string?)wire["state"], Is.EqualTo("incident"));
             Assert.That((bool?)wire["restoration"]!["confirmed"], Is.False);
@@ -208,7 +211,7 @@ public sealed class RehearsalOwnerProofTests {
             _isolated = doc;
             var run = Run(doc, "test.rehearsal.survivor", new NoRequest());
             Assert.That(run.Error, Is.Null, run.Error?.ToString());
-            var reply = SdkOperationReply.FromRun(run);
+            var reply = ProductOpDispatcher.OutcomeFromRun(_ops["test.rehearsal.survivor"], run, after: null);
             var outcome = (RehearsalOutcome)run.Response!;
             var id = outcome.CreatedElementIds.Single();
             var uid = outcome.CreatedUniqueIds.Single();
@@ -230,8 +233,8 @@ public sealed class RehearsalOwnerProofTests {
             Assert.That(outcome.Reason, Does.Contain(StepFailure).And.Contain(rollback.Detail));
             Assert.That(run.Touched, Is.TypeOf<Touched.Wrote>());
             Assert.That(((Touched.Wrote)run.Touched).Record.Transactions.Single(), Does.EndWith("survivor level"));
-            Assert.That((string?)JObject.Parse(reply.TouchedJson!)["kind"], Is.EqualTo("wrote"));
-            Assert.That(reply.Verdict, Is.EqualTo(BridgeWire.Verdicts.Ok));
+            Assert.That((string?)JObject.Parse(reply.MetadataJson!)["touched"]!["kind"], Is.EqualTo("wrote"));
+            Assert.That(reply.Verdict, Is.EqualTo(OpVerdict.Committed));
             var wire = JObject.Parse(reply.ResultJson!);
             Assert.That((string?)wire["state"], Is.EqualTo("incident"));
             Assert.That((string?)wire["reason"], Is.EqualTo(outcome.Reason));
@@ -585,7 +588,7 @@ public sealed class RehearsalOwnerProofTests {
             using var f = new PlacementFixture(ui, root);
             var terminal = f.Terminal();
             f.Doc.SaveAs(Path.Combine(root, "pin.rvt"));
-            var docKey = PeDocumentIdentity.KeyOf(f.Doc).Value;
+            var docKey = f.Doc.DocumentKeyId();
             var levelKey = f.Level.Id.Value().ToString();
             PlacementDraftIdentity Rehearse() {
                 var outcome = RehearsalBridgeOps.Execute(f.Doc, new RehearsalRunRequest(
@@ -843,7 +846,7 @@ public sealed class RehearsalOwnerProofTests {
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             $"Autodesk\\RVT {app.VersionNumber}\\Templates\\English-Imperial\\Mechanical-Default.rte"));
         try {
-            var revBefore = PeDocumentIdentity.Observe(doc).Revision;
+            var revBefore = doc.CaptureBasis().Revision;
             var ex = Assert.Throws<BridgeOperationException>(() =>
                 RehearsalBridgeOps.Execute(doc, new RehearsalRunRequest(
                     Kind: RehearsalRecipeKind.DuctHeal,
@@ -851,7 +854,7 @@ public sealed class RehearsalOwnerProofTests {
                     DuctHeal: new DuctHealRequest([]))));
             Assert.Multiple(() => {
                 Assert.That(ex!.Issues.Any(i => i.Code == RehearsalIdentityRules.RecipeShaMismatchCode), Is.True);
-                Assert.That(PeDocumentIdentity.Observe(doc).Revision, Is.EqualTo(revBefore));
+                Assert.That(doc.CaptureBasis().Revision, Is.EqualTo(revBefore));
             });
         } finally {
             _ = doc.Close(false);

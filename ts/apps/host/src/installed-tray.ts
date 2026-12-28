@@ -1,6 +1,10 @@
 import { productInstallLayout } from "@pe/host-contracts/contracts";
-import type { ServiceFile } from "@pe/host-contracts/node/service-credentials";
-import { serviceFilePath } from "@pe/host-contracts/node/service-credentials";
+import {
+  formatProcessStartUtc,
+  serviceFilePath,
+  type ServiceFile,
+} from "@pe/revit-client/pe-service";
+import type { ServiceHostHandle } from "@pe/revit-client/pe-service-host";
 import { spawnHostChild } from "@pe/host-internal/host-child";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -10,7 +14,6 @@ import type { RevitFleet } from "@pe/host-core";
 import type { ReceiptExporter } from "./receipt-export.ts";
 import type { ActivityHistory } from "./activity.ts";
 import { trayOwnerArguments } from "./desktop-config.ts";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
 
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 
@@ -51,7 +54,7 @@ function installedTrayArguments(
     "--parent-pid",
     String(file.pid),
     "--parent-start",
-    file.processStartUtc,
+    file.processStartUtc ?? formatProcessStartUtc(file.processStartUtcTicks),
     "--service-file",
     serviceFilePath(config.rootPath, config.serviceName),
     ...(recoveryRequestId ? ["--recover-update", recoveryRequestId] : []),

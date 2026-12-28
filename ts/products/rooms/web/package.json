@@ -19,7 +19,7 @@
     "@pe/web-kernel": "workspace:*",
     "effect": "catalog:",
     "react": "^19.2.0",
-    "zod": "4.3.6"
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@types/node": "^25.6.2",

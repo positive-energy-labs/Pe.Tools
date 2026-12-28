@@ -9,7 +9,8 @@ import {
 } from "@pe/host-contracts/agent";
 import { homes } from "@pe/host-internal/target-homes";
 import { hostEventSchema, persistedReceiptSchema } from "../src/host-facts.ts";
-import type { ServiceHostHandle } from "@pe/host-contracts/node/service-credentials";
+import type { ServiceHostHandle } from "@pe/revit-client/pe-service-host";
+import { SSE_EVENT_TYPES } from "@pe/host-contracts/pe-revit-contract";
 import { readFeedUntil } from "./feed-test.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import { once } from "node:events";
@@ -39,8 +40,13 @@ import {
   sha256Hex,
   type FleetRoster,
   type RevitSessionRef,
-  type WireRequest,
 } from "@pe/host-core";
+import { ERROR_CODES, type JsonValue } from "@pe/host-contracts/pe-revit-contract";
+import {
+  makeOpEnvelope,
+  makeSseEvent,
+  makeTrackedDoc,
+} from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { openPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 import { createRouteRegistrations } from "../src/catalog/routes.ts";
 import { Context, Deferred, Effect, Layer, Schema, Scope, Stream } from "effect";
@@ -66,10 +72,9 @@ import { settle } from "./effect-test.ts";
 
 const DOC_KEY: DocumentKey = documentKeySchema.parse("doc-s2-project");
 const FAM_KEY: DocumentKey = documentKeySchema.parse("doc-s2-family");
-const DOC_FENCE = { incarnationId: "inc-s2", openId: "open-1", keyEpoch: 1 };
-const FAM_FENCE = { incarnationId: "inc-s2", openId: "open-2", keyEpoch: 1 };
+const DOC_FENCE = { incarnationId: "inc-s2", openId: "1", keyEpoch: 0 };
+const FAM_FENCE = { incarnationId: "inc-s2", openId: "2", keyEpoch: 0 };
 const SESSION_ID = "revit-s2-session";
-const encoder = new TextEncoder();
 
 const makeSessionRef = (): RevitSessionRef => ({
   sessionId: SESSION_ID,
@@ -84,12 +89,7 @@ const makeSessionRef = (): RevitSessionRef => ({
   selector: { lane: "dev", serviceName: "s2-test", sourceRoot: null, installedRoot: null },
 });
 
-type TestWireReply = { readonly status: number; readonly body: Uint8Array };
-
-const makeFakeRevitTransport = (
-  duplicate: boolean,
-  exchangeHandler?: (sessionId: string, request: WireRequest) => TestWireReply,
-) => {
+const makeFakeRevitTransport = (duplicate: boolean) => {
   const sessionRef = makeSessionRef();
   const sessions = [sessionRef];
   if (duplicate)
@@ -99,137 +99,131 @@ const makeFakeRevitTransport = (
       sdkSessionId: "second-sdk",
       process: { ...sessionRef.process, id: process.pid + 1, instanceId: "second-instance" },
     });
-  const snapshot = JSON.stringify({
-    incarnationId: DOC_FENCE.incarnationId,
-    seq: 0,
-    documents: [
-      {
-        openId: DOC_FENCE.openId,
-        key: DOC_KEY,
-        source: DOC_KEY,
-        fence: DOC_FENCE,
-        title: "Hospital.rvt",
-        path: "/models/Hospital.rvt",
-        isActive: true,
-        isFamilyDocument: false,
-        changeRevision: 1,
-      },
-      {
-        openId: FAM_FENCE.openId,
-        key: FAM_KEY,
-        source: FAM_KEY,
-        fence: FAM_FENCE,
-        title: "AirTerminal.rfa",
-        path: "/families/AirTerminal.rfa",
-        isActive: false,
-        isFamilyDocument: true,
-        changeRevision: 1,
-      },
-    ],
-  });
+  const docs = [
+    makeTrackedDoc({
+      key: DOC_KEY,
+      openIncarnationId: DOC_FENCE.incarnationId,
+      openSequence: 1,
+      revisionSequence: 1,
+      title: "Hospital.rvt",
+      path: "/models/Hospital.rvt",
+      isActive: true,
+    }),
+    makeTrackedDoc({
+      key: FAM_KEY,
+      openIncarnationId: FAM_FENCE.incarnationId,
+      openSequence: 2,
+      revisionSequence: 1,
+      title: "AirTerminal.rfa",
+      path: "/families/AirTerminal.rfa",
+      isFamily: true,
+      isActive: false,
+    }),
+  ];
   return Layer.succeed(
     RevitTransport,
     RevitTransport.of({
       roster: Stream.make({ sessions, complete: true }).pipe(Stream.concat(Stream.never)),
-      events: () => Stream.make(snapshot).pipe(Stream.concat(Stream.never)),
-      exchange: (sessionId, request) =>
+      events: () =>
+        Stream.make(
+          makeSseEvent(1, SSE_EVENT_TYPES.docOpened, docs[0] as never),
+          makeSseEvent(2, SSE_EVENT_TYPES.docOpened, docs[1] as never),
+        ).pipe(Stream.concat(Stream.never)),
+      listDocs: () => Effect.succeed(docs),
+      invokeOp: (_sessionId, request) =>
         Effect.sync(() => {
-          if (exchangeHandler) return exchangeHandler(sessionId, request);
-          const body = request.body ? JSON.parse(request.body) : {};
-          const opKey = body.key ?? body.operationKey;
-          const requestId = typeof body.requestId === "string" ? body.requestId : undefined;
-          const replyMeta = {
-            ...(requestId ? { requestId } : {}),
-            ...(opKey ? { key: opKey } : {}),
-          };
+          const opKey = request.opName;
+          const requestId = request.requestId;
+          const input = (request.input ?? {}) as Record<string, unknown>;
           if (opKey === "revit.catalog.loaded-families") {
-            return {
-              status: 200,
-              body: encoder.encode(
-                JSON.stringify({
-                  ...replyMeta,
-                  verdict: "ok",
-                  result: {
-                    families: [
-                      {
-                        familyName: "Supply Diffuser",
-                        categoryName: "Air Terminals",
-                        placementType: "OneLevelBased",
-                        types: [{ typeName: "24x24" }],
-                      },
-                    ],
+            return makeOpEnvelope({
+              requestId,
+              opName: opKey,
+              verdict: "committed",
+              effectKnowledge: "confirmed",
+              result: {
+                families: [
+                  {
+                    familyName: "Supply Diffuser",
+                    categoryName: "Air Terminals",
+                    placementType: "OneLevelBased",
+                    types: [{ typeName: "24x24" }],
                   },
-                }),
-              ),
-            };
+                ],
+              },
+            });
           }
-          if (opKey === "revit.matrix.loaded-families" && body.body?.phase === "Check") {
-            const since = body.body.since;
-            return {
-              status: 200,
-              body: encoder.encode(
-                JSON.stringify({
-                  ...replyMeta,
-                  verdict: "ok",
-                  result: {
-                    families: [],
-                    issues: [],
-                    relevance: {
-                      verdict: "Unaffected",
-                      familyIds: [],
-                      span: { before: since, after: since },
-                    },
-                  },
-                }),
-              ),
-            };
+          if (opKey === "revit.matrix.loaded-families" && input.phase === "Check") {
+            const since = (input.since ?? null) as JsonValue;
+            return makeOpEnvelope({
+              requestId,
+              opName: opKey,
+              verdict: "committed",
+              effectKnowledge: "confirmed",
+              result: {
+                families: [],
+                issues: [],
+                relevance: {
+                  verdict: "Unaffected",
+                  familyIds: [],
+                  span: { before: since, after: since },
+                },
+              },
+            });
           }
           if (opKey === "revit.matrix.loaded-families") {
-            return {
-              status: 200,
-              body: encoder.encode(
-                JSON.stringify({
-                  ...replyMeta,
-                  verdict: "ok",
-                  result: {
-                    source: {
-                      revitVersion: "2026",
-                      version: "1",
-                      copyPath: null,
-                      copyRefusal: null,
-                      families: [],
-                    },
-                    page: { totalCount: 0, returnedCount: 0, isTruncated: false },
-                    families: [],
-                    issues: [],
-                  },
-                }),
-              ),
-            };
+            return makeOpEnvelope({
+              requestId,
+              opName: opKey,
+              verdict: "committed",
+              effectKnowledge: "confirmed",
+              result: {
+                source: {
+                  revitVersion: "2026",
+                  version: "1",
+                  copyPath: null,
+                  copyRefusal: null,
+                  families: [],
+                },
+                page: { totalCount: 0, returnedCount: 0, isTruncated: false },
+                families: [],
+                issues: [],
+              },
+            });
           }
           if (opKey === "families.read" || opKey === "revit.read.families") {
-            return {
-              status: 200,
-              body: encoder.encode(
-                JSON.stringify({
-                  ...replyMeta,
-                  verdict: "ok",
-                  result: { families: [], parameters: [] },
-                }),
-              ),
-            };
+            return makeOpEnvelope({
+              requestId,
+              opName: opKey,
+              verdict: "committed",
+              effectKnowledge: "confirmed",
+              result: { families: [], parameters: [] },
+            });
           }
-          return {
-            status: 200,
-            body: encoder.encode(
-              JSON.stringify({
-                ...replyMeta,
-                verdict: "ok",
-                result: { echoed: opKey ?? request.path },
-                touched: [{ kind: "element", id: "101" }],
-              }),
-            ),
-          };
+          return makeOpEnvelope({
+            requestId,
+            opName: opKey,
+            verdict: "committed",
+            effectKnowledge: "confirmed",
+            result: { echoed: opKey },
+            metadata: { touched: [{ kind: "element", id: "101" }] },
+          });
+        }),
+      getOp: (_sessionId, requestId) =>
+        Effect.succeed(
+          makeOpEnvelope({
+            requestId,
+            opName: "op.unknown",
+            verdict: "rejected",
+            error: { code: ERROR_CODES.OP_NOT_FOUND, message: "Unknown", retryable: false },
+          }),
+        ),
+      cancelOp: (_sessionId, requestId) =>
+        Effect.succeed({
+          requestId,
+          productId: "Pe.Tools",
+          cancelRequested: false,
+          alreadySettled: false,
         }),
     }),
   );
@@ -238,7 +232,6 @@ const makeFakeRevitTransport = (
 async function bootCutoverHost(options: {
   readonly authenticateRequest?: (req: IncomingMessage) => Promise<T3PluginAuthResult>;
   readonly revit?: boolean | "duplicate";
-  readonly exchangeHandler?: (sessionId: string, request: WireRequest) => TestWireReply;
   readonly onRouteRegistrations?: () => void;
 }) {
   const isolatedStateDir = makeIsolatedTempDir(join(tmpdir(), "pe-s2-drives-"));
@@ -264,10 +257,7 @@ async function bootCutoverHost(options: {
       blobs: { rootDir: join(isolatedStateDir, "blobs") },
       ...(options.revit
         ? {
-            revitTransportLayer: makeFakeRevitTransport(
-              options.revit === "duplicate",
-              options.exchangeHandler,
-            ),
+            revitTransportLayer: makeFakeRevitTransport(options.revit === "duplicate"),
           }
         : {}),
       principalVerifier: {
