@@ -224,7 +224,7 @@ catalog.Register(new LambdaHandler(
 var options = new AgentServerOptions(
     productId: productId,
     productVersion: "0.7.54-loopback",
-    sdkVersion: "2.0.0-cleanroom.28",
+    sdkVersion: "2.0.0-cleanroom.29",
     launchId: launchId,
     agentId: agentId,
     process: processIdentity,
