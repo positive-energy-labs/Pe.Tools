@@ -355,31 +355,35 @@ Phase 'upgrade N to N+1 stops incumbent and starts healthy successor' @('later r
       [IO.File]::WriteAllBytes($sigPath, $cms.Encode())
     }
 
-    $openHostHeaders = {
+    $openHostSession = {
       param([int]$Port)
       $nav = Invoke-WebRequest "http://127.0.0.1:$Port/" -UseBasicParsing -Headers @{ Accept = 'text/html' } -TimeoutSec 15
       $setCookies = @($nav.Headers['Set-Cookie'])
-      $cookie = $null
+      $cookieVal = $null
       foreach ($sc in $setCookies) {
-        if ($sc -match '(pe-browser-host=[^;\s,]+)') { $cookie = $Matches[1]; break }
+        if ($sc -match 'pe-browser-host=([^;\s,]+)') { $cookieVal = $Matches[1]; break }
       }
-      Need ([bool]$cookie) "Host on port $Port did not mint pe-browser-host cookie"
+      Need ([bool]$cookieVal) "Host on port $Port did not mint pe-browser-host cookie"
+      $ws = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+      $ws.Cookies.Add([Uri]"http://127.0.0.1:$Port/", (New-Object System.Net.Cookie('pe-browser-host', $cookieVal, '/')))
       @{
-        Cookie                 = $cookie
-        Origin                 = "http://127.0.0.1:$Port"
-        'Sec-Fetch-Site'       = 'same-origin'
-        'X-Pe-Runtime-Service' = 'host'
+        Session = $ws
+        Headers = @{
+          Origin                 = "http://127.0.0.1:$Port"
+          'Sec-Fetch-Site'       = 'same-origin'
+          'X-Pe-Runtime-Service' = 'host'
+        }
       }
     }
 
     & $writeSignedManifest $later $next 1
 
-    $hBefore = & $openHostHeaders ([int]$before.port)
-    $null = Invoke-RestMethod "http://127.0.0.1:$($before.port)/host/update/automatic" -Method Post -Headers $hBefore -ContentType 'application/json' -Body '{"enabled":false}' -TimeoutSec 15
-    $offerN1 = Invoke-RestMethod "http://127.0.0.1:$($before.port)/host/update?recheck=1" -Headers $hBefore -TimeoutSec 30
+    $hBefore = & $openHostSession ([int]$before.port)
+    $null = Invoke-RestMethod "http://127.0.0.1:$($before.port)/host/update/automatic" -Method Post -WebSession $hBefore.Session -Headers $hBefore.Headers -ContentType 'application/json' -Body '{"enabled":false}' -TimeoutSec 15
+    $offerN1 = Invoke-RestMethod "http://127.0.0.1:$($before.port)/host/update?recheck=1" -WebSession $hBefore.Session -Headers $hBefore.Headers -TimeoutSec 30
     Need ($offerN1.check.ok -and $offerN1.check.targetSemVer -eq $later -and [bool]$offerN1.check.planId) "Expected N+1 offer for $later, got: $($offerN1 | ConvertTo-Json -Compress -Depth 6)"
 
-    $applyRes = Invoke-RestMethod "http://127.0.0.1:$($before.port)/host/update" -Method Post -Headers $hBefore -ContentType 'application/json' -Body (@{ planId = $offerN1.check.planId; surface = 'web' } | ConvertTo-Json -Compress) -TimeoutSec 30
+    $applyRes = Invoke-RestMethod "http://127.0.0.1:$($before.port)/host/update" -Method Post -WebSession $hBefore.Session -Headers $hBefore.Headers -ContentType 'application/json' -Body (@{ planId = $offerN1.check.planId; surface = 'web' } | ConvertTo-Json -Compress) -TimeoutSec 30
     Need ($applyRes.accepted -and $applyRes.status -eq 'installing') "Detached self-update handoff failed: $($applyRes | ConvertTo-Json -Compress -Depth 6)"
 
     $claim = Wait-InstalledHost $later $before.instanceId 150
@@ -395,8 +399,8 @@ Phase 'upgrade N to N+1 stops incumbent and starts healthy successor' @('later r
     Need (@(Get-InstalledProduct).Count -eq 1) "Upgrade left $(@(Get-InstalledProduct).Count) registered products"
 
     & $writeSignedManifest $later2 $next2 2
-    $hAfter = & $openHostHeaders ([int]$claim.port)
-    $offerN2 = Invoke-RestMethod "http://127.0.0.1:$($claim.port)/host/update?recheck=1" -Headers $hAfter -TimeoutSec 30
+    $hAfter = & $openHostSession ([int]$claim.port)
+    $offerN2 = Invoke-RestMethod "http://127.0.0.1:$($claim.port)/host/update?recheck=1" -WebSession $hAfter.Session -Headers $hAfter.Headers -TimeoutSec 30
     Need ($offerN2.check.ok -and $offerN2.check.targetSemVer -eq $later2 -and [bool]$offerN2.check.planId) "Expected N+2 offer for $later2, got: $($offerN2 | ConvertTo-Json -Compress -Depth 6)"
     Need ($offerN2.phase -ne 'succeeded') "Prior succeeded receipt hid N+2 offer: phase=$($offerN2.phase)"
     Need ($offerN2.check.planId -ne $settled.planId) "N+2 offer reused prior planId $($settled.planId)"
