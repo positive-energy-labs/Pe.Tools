@@ -508,7 +508,8 @@ export function DeskBandView({
               type="button"
               className="db-filter-needs"
               aria-pressed={laneFilter === "needs"}
-              data-empty={needsCount === 0 || undefined}
+              data-band-active={laneFilter === "needs" || undefined}
+              data-band-empty={needsCount === 0 || undefined}
               onClick={() => {
                 setLaneFilter("needs");
                 setPlayheadMs(null);
@@ -527,6 +528,7 @@ export function DeskBandView({
                   type="button"
                   className="db-filter-quiet"
                   aria-pressed={laneFilter === c.id}
+                  data-band-active={laneFilter === c.id || undefined}
                   onClick={() => setLaneFilter(c.id)}
                 >
                   {c.label}
@@ -589,7 +591,7 @@ export function DeskBandView({
                       className="db-row"
                       data-ledger-id={ev.id}
                       data-row={ev.registerRow?.key}
-                      data-selected={selected || undefined}
+                      data-band-selected={selected || undefined}
                       onClick={() => {
                         setFocusedRowId(ev.id);
                         setPlayheadMs(ev.at);
@@ -609,7 +611,7 @@ export function DeskBandView({
                             flexWrap: "wrap",
                           }}
                         >
-                          <span className="db-tag" data-tone={ev.tone}>
+                          <span className="db-tag" data-band-tone={ev.tone}>
                             {ev.kindLabel}
                           </span>
                           <span style={{ fontWeight: ev.level === 1 ? 600 : 400 }}>{ev.title}</span>
@@ -628,7 +630,6 @@ export function DeskBandView({
                           textOverflow: "ellipsis",
                           whiteSpace: "nowrap",
                         }}
-                        title={ev.docName ?? laneLabel(ev.lane)}
                       >
                         {ev.docName ?? laneLabel(ev.lane)}
                       </td>

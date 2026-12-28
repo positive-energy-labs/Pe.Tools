@@ -31,19 +31,19 @@
   font-size: 10.5px;
   white-space: nowrap;
 }
-.db-tag[data-tone="alarm"] {
+.db-tag[data-band-tone="alarm"] {
   border-color: var(--alarm);
   color: var(--alarm);
 }
-.db-tag[data-tone="caution"] {
+.db-tag[data-band-tone="caution"] {
   border-color: var(--caution);
   color: var(--caution);
 }
-.db-tag[data-tone="done"] {
+.db-tag[data-band-tone="done"] {
   border-color: var(--done);
   color: var(--done);
 }
-.db-tag[data-tone="accent"] {
+.db-tag[data-band-tone="accent"] {
   border-color: var(--commit);
   color: var(--commit);
 }
@@ -150,18 +150,18 @@
 .db-filter-needs:hover {
   background: color-mix(in srgb, var(--alarm) 24%, var(--page));
 }
-.db-filter-needs[aria-pressed="true"] {
+.db-filter-needs[data-band-active="true"] {
   background: var(--alarm);
   color: #fff;
   border-color: var(--alarm);
 }
-.db-filter-needs[data-empty="true"] {
+.db-filter-needs[data-band-empty="true"] {
   border-color: var(--line);
   background: transparent;
   color: var(--ink-mute);
   font-weight: 500;
 }
-.db-filter-needs[data-empty="true"][aria-pressed="true"] {
+.db-filter-needs[data-band-empty="true"][data-band-active="true"] {
   background: color-mix(in srgb, var(--ink) 16%, var(--recess));
   color: var(--ink);
   border-color: var(--ink-mute);
@@ -196,7 +196,7 @@
   background: color-mix(in srgb, var(--ink) 10%, transparent);
   color: var(--ink);
 }
-.db-filter-quiet[aria-pressed="true"] {
+.db-filter-quiet[data-band-active="true"] {
   background: color-mix(in srgb, var(--ink) 18%, var(--recess));
   color: var(--ink);
   border-color: var(--ink-mute);
@@ -239,7 +239,7 @@
 .db-row:hover {
   background: var(--db-hover);
 }
-.db-row[data-selected="true"] {
+.db-row[data-band-selected="true"] {
   background: var(--db-sel);
 }
 .db-expand {

@@ -24,6 +24,8 @@ export function trayOwnerArguments(owner: RuntimeOwner): string[] {
 
 export const checkoutLayout = { ts: "ts", dotnet: "dotnet" } as const;
 
+export const osLocalAppDataRoot = (): string | null => process.env.LOCALAPPDATA?.trim() || null;
+
 export type { HostLane } from "@pe/host-contracts/runtime-owner";
 
 type DesktopStateTree = ReturnType<typeof stateTree>;

@@ -34,9 +34,8 @@ import {
   type JsonValue,
   type Machine,
 } from "@pe/host-contracts/agent";
-import { reveal } from "@pe/host-contracts/credential-read";
 import { join } from "node:path";
-import { mintContext, retireContext } from "./page-identity.ts";
+import { withMintedContext } from "./page-identity.ts";
 import { runPodScript } from "./pod-jobs.ts";
 import { Effect, Option } from "effect";
 import { randomUUID } from "node:crypto";
@@ -389,21 +388,18 @@ export async function actCapability(
           source?.problem ?? `Script '${key}' is unavailable.`,
         );
       if (ref.path.endsWith(".ts")) {
-        const token = mintContext(caller);
-        try {
-          return executionOutcome(
+        return withMintedContext(caller, async (context) =>
+          executionOutcome(
             key,
             await runPodScript(join(source.podDirectory, ref.path), {
-              context: reveal(token),
+              context,
               input: input.input,
               ...(typeof input.timeoutSeconds === "number" && {
                 timeoutSeconds: input.timeoutSeconds,
               }),
             }),
-          );
-        } finally {
-          retireContext(token);
-        }
+          ),
+        );
       }
       operation = "scripting.execute";
       payload = {

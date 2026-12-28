@@ -1,14 +1,9 @@
-import {
-  activityLifetimeSchema,
-  parseWorkKey,
-  peaTurnsSchema,
-  shellActivity,
-} from "@pe/host-contracts/agent";
+import { activityLifetimeSchema, parseWorkKey, shellActivity } from "@pe/host-contracts/agent";
 import { Refused, type AuthorityDb, type CoreDb } from "@pe/host-core";
 import { defineRead } from "@pe/host-core/reads";
 import { Clock, Effect } from "effect";
 import { createHash } from "node:crypto";
-import type { z } from "zod";
+import { z } from "zod";
 import { activityEvicted, readActivity, type ActivityHistory } from "../activity.ts";
 import { readBluebeamSessions } from "../bluebeam-sessions.ts";
 import { readObserved } from "../observed.ts";
@@ -130,6 +125,31 @@ type Recorder = Pick<ActivityHistory, "trayCutoff"> | undefined;
 type Span = { fromMs: number; toMs: number };
 export type PeaTurns = (span: Span) => Promise<unknown>;
 type Pea = { rows: Row[]; state: Page["coverage"]["pea"] };
+
+const peaTurnsSchema = z.array(
+  z.object({
+    thread: z.string().min(1),
+    title: z.string(),
+    parent: z.string().min(1).nullable(),
+    model: z.string(),
+    turn: z.string().min(1),
+    ordinal: z.int().positive(),
+    status: z.enum([
+      "preparing",
+      "queued",
+      "starting",
+      "running",
+      "waiting",
+      "completed",
+      "interrupted",
+      "failed",
+      "cancelled",
+      "rolled_back",
+    ]),
+    requestedAt: z.int().nonnegative(),
+    completedAt: z.int().nonnegative().nullable(),
+  }),
+);
 
 export function peaRows(turns: unknown, asOfMs: number): Pea {
   const parsed = peaTurnsSchema.safeParse(turns);

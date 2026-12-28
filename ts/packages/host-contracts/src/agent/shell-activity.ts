@@ -74,19 +74,6 @@ const peaTurnStatus = z.enum([
   "cancelled",
   "rolled_back",
 ]);
-export const peaTurnsSchema = z.array(
-  z.object({
-    thread: z.string().min(1),
-    title: z.string(),
-    parent: z.string().min(1).nullable(),
-    model: z.string(),
-    turn: z.string().min(1),
-    ordinal: z.int().positive(),
-    status: peaTurnStatus,
-    requestedAt: ms,
-    completedAt: ms.nullable(),
-  }),
-);
 
 const row = z.discriminatedUnion("source", [
   z.strictObject({
@@ -214,7 +201,7 @@ const row = z.discriminatedUnion("source", [
 
 export const shellActivity = {
   key: "shell.activity",
-  help: "shell.activity reads this machine's dated activity record: applications, window titles, documents and timings, no Revit needed. Read it to draft time entries. Pass fromMs inclusive and toMs exclusive in UTC Unix milliseconds. Repeat with after = next until null. Events run through asOfMs. A foreground event carries detail: what the Tray read out of that window, by field name, such as address, a browser's address without its query string, page in Bluebeam or Word, or sheet in Excel. A field is missing when that application has no reader or it could not be read; never infer from its absence. Capture rows are spans while an application held the microphone or camera, in front or not, so a call is a capture row whatever the meeting vendor; app is the process name, or the package name for a Store app, and a dictation tool holds the microphone too. Time with a device held is not idle. Bluebeam rows are every attendee's Studio session actions as Bluebeam recorded them, on Bluebeam's clock; by.self marks this person's. Observed rows are whatever other sources wrote: from names the source, kind what the row is, title its label, and data the source's own fields, which differ by source; end unknown means the source said it was still going. coverage.observed lists each source with when it last wrote and how far back it says it copied, null when it never said. A source can be a Pod job, Pea or any local program, so weigh a row by its source. Pea rows are the turns of every Pea chat, subagents included: title is the chat's title now, at when the turn was asked for, through when it ended or asOfMs with end unknown while it runs, parent the chat it was forked or delegated from; coverage.pea says whether the chats could be read. Only attention rows partition time. Attention after coverage.trayCutoffMs is unknown. Exclude idle and locked, leave unknown and conflict gaps. Foreground never proves work. Refresh from the start on change.",
+  help: "shell.activity reads this machine's dated activity record (no Revit needed; use to draft time entries). Pass UTC ms fromMs (inclusive) and toMs (exclusive); paginate with after = next until null; events run through asOfMs. Foreground events carry Tray-read detail (e.g. browser address without query, Bluebeam/Word page, Excel sheet); missing fields mean unreadable, never infer. Capture rows are mic/camera spans (calls, dictation; app is process or Store package) and are not idle. Bluebeam rows are Studio session actions on Bluebeam's clock (by.self marks this person). Observed rows come from local sources (Pod jobs, Pea, programs: from, kind, title, data; end unknown = still going; coverage.observed lists sync status); weigh by source. Pea rows are Pea/subagent turns (at, through, end, title, parent; coverage.pea). Only attention rows partition time; after coverage.trayCutoffMs is unknown. Exclude idle/locked, leave unknown/conflict gaps. Foreground never proves work. Refresh from start on change.",
   input: z
     .strictObject({ ...range, after: cursor.optional() })
     .refine(({ fromMs, toMs }) => fromMs < toMs, "fromMs must precede toMs"),

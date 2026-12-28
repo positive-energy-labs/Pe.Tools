@@ -122,20 +122,6 @@ export type PeRouteInput<T extends Record<string, PeRouteLike>, K extends keyof 
 export type PeRouteOutput<T extends Record<string, PeRouteLike>, K extends keyof T> = z.output<
   T[K]["output"]
 >;
-export interface PeClient<T extends Record<string, PeRouteLike>> {
-  call<K extends keyof T & string>(
-    id: K,
-    input: PeRouteInput<T, K>,
-    init?: RequestInit,
-  ): Promise<PeRouteOutput<T, K>>;
-  invoke(id: string, raw: unknown): Promise<unknown>;
-  response<K extends keyof T & string>(
-    id: K,
-    input: PeRouteInput<T, K>,
-    init?: RequestInit,
-  ): Promise<Response>;
-  url<K extends keyof T & string>(id: K, input: PeRouteInput<T, K>): string;
-}
 export interface PeApi<T extends Record<string, PeRouteLike>> {
   peRoutes: T;
   isPeRouteId(id: string): id is keyof T & string;
@@ -156,7 +142,20 @@ export interface PeApi<T extends Record<string, PeRouteLike>> {
   createPeClient(
     base?: string,
     transport?: (url: string, init?: RequestInit) => Promise<Response>,
-  ): PeClient<T>;
+  ): {
+    call<K extends keyof T & string>(
+      id: K,
+      input: PeRouteInput<T, K>,
+      init?: RequestInit,
+    ): Promise<PeRouteOutput<T, K>>;
+    invoke(id: string, raw: unknown): Promise<unknown>;
+    response<K extends keyof T & string>(
+      id: K,
+      input: PeRouteInput<T, K>,
+      init?: RequestInit,
+    ): Promise<Response>;
+    url<K extends keyof T & string>(id: K, input: PeRouteInput<T, K>): string;
+  };
   peClientScript(): string;
 }
 

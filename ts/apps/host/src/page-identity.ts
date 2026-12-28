@@ -22,6 +22,18 @@ export function retireContext(token: Secret): void {
   credentialRegistry.release(context.slot, token);
 }
 
+export async function withMintedContext<T>(
+  caller: Caller,
+  run: (rawToken: string) => Promise<T>,
+): Promise<T> {
+  const token = mintContext(caller);
+  try {
+    return await run(reveal(token));
+  } finally {
+    retireContext(token);
+  }
+}
+
 export function contextCallerOf(rawHeader: string | undefined): Caller | undefined {
   const token = credentialRegistry.find(rawHeader, (secret) => contexts.has(secret));
   return token ? contexts.get(token)?.caller : undefined;

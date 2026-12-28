@@ -1,22 +1,18 @@
 import type {
-  AutomationAt,
-  AutomationEvent,
-  AutomationItem,
-  AutomationRunStatus,
-  AutomationsConfigureRequest,
-  AutomationsConfigureResult,
-  AutomationsList,
-  AutomationScope,
-  PeaRunRequest,
-  PeaRunResult,
-  RunnerScope,
+  automationAtSchema,
+  automationEventSchema,
+  automationsConfigureRequestSchema,
+  automationsConfigureResultSchema,
+  automationsListSchema,
+  automationScopeSchema,
+  peaRunRequestSchema,
+  peaRunResultSchema,
 } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
 import {
   installedNodeApp,
   podNodeArgs,
   podSdkDirectory,
-  podTsconfigPath,
 } from "@pe/host-contracts/node/service-identity";
 import { spawnHostChild, type ChildProcess } from "@pe/host-internal/host-child";
 import { peDbSchema, type PeDb } from "@pe/host-internal/sqlite";
@@ -33,6 +29,20 @@ import {
   productPodsRoots,
   type AdmittedPackage,
 } from "./pod-index.ts";
+
+type AutomationAt = z.infer<typeof automationAtSchema>;
+type AutomationEvent = z.infer<typeof automationEventSchema>;
+type AutomationScope = z.infer<typeof automationScopeSchema>;
+type AutomationsList = z.infer<typeof automationsListSchema>;
+type AutomationItem = AutomationsList["automations"][number];
+type AutomationRunStatus = AutomationItem["lastStatus"];
+type RunnerScope = AutomationsList["runnerScopes"][number];
+type AutomationsConfigureRequest = z.infer<typeof automationsConfigureRequestSchema>;
+type AutomationsConfigureResult = z.infer<typeof automationsConfigureResultSchema>;
+type PeaRunRequest = z.infer<typeof peaRunRequestSchema>;
+type PeaRunResult = z.infer<typeof peaRunResultSchema>;
+
+const podTsconfigPath = "C:/ProgramData/Positive Energy/Pe.Tools/tsconfig.pod.json";
 
 const { kv } = peDbSchema;
 const NS = "pod-automations";

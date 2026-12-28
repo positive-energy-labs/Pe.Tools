@@ -170,11 +170,13 @@ interface PeRoutesOptions {
   workspace: RouteWorkspace;
   seq: () => number;
   observe: (body: z.infer<typeof Agent.activityObserveSchema>) => Promise<number | null>;
-  peaRun?: (body: Agent.PeaRunRequest) => Promise<Agent.PeaRunResult>;
-  listAutomations?: () => Promise<Agent.AutomationsList>;
+  peaRun?: (
+    body: z.infer<typeof Agent.peaRunRequestSchema>,
+  ) => Promise<z.infer<typeof Agent.peaRunResultSchema>>;
+  listAutomations?: () => Promise<z.infer<typeof Agent.automationsListSchema>>;
   configureAutomations?: (
-    body: Agent.AutomationsConfigureRequest,
-  ) => Promise<Agent.AutomationsConfigureResult>;
+    body: z.infer<typeof Agent.automationsConfigureRequestSchema>,
+  ) => Promise<z.infer<typeof Agent.automationsConfigureResultSchema>>;
   openDocuments: () => Promise<unknown>;
   listDocuments?: () => Promise<z.output<(typeof peRoutes)["documents.list"]["output"]>>;
   capturePage?: (input: {

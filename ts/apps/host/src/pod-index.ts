@@ -7,9 +7,6 @@ import {
   message,
   packageIdSchema,
   packageMemberPathSchema,
-  type AutomationAt,
-  type AutomationEvent,
-  type AutomationScope,
   type CapabilityIcon,
 } from "@pe/host-contracts/agent";
 import type { MemberIssue } from "./local-ops.ts";
@@ -19,6 +16,10 @@ import { lstat, readdir, readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { dirname, extname, join, resolve } from "node:path";
 import { z } from "zod";
+
+type AutomationAt = z.infer<typeof automationAtSchema>;
+type AutomationEvent = z.infer<typeof automationEventSchema>;
+type AutomationScope = z.infer<typeof automationScopeSchema>;
 
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { scriptPodMemberBounds, type ScriptingExecute } from "@pe/host-contracts/generated";
