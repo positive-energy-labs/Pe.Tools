@@ -206,7 +206,7 @@ describe("Stage 3.1 Track 1 regressions (Astra #1-#10 + Neon custody)", () => {
     expect(savedInputs).toHaveLength(2);
     expect(savedInputs[0]?.relinquishAll).toBe(false);
     expect(savedInputs[1]?.relinquishAll).toBe(true);
-    expect(savedInputs[0]?.expectedFence).toEqual(doc.fence);
+    expect(savedInputs[0]?.expectedFence).toEqual({ ...doc.fence, keyEpoch: 0 });
   });
 
   test("Astra #4: instances.open reload forwards observed SDK OpenFence revisionSequence directly", async () => {
@@ -282,6 +282,7 @@ describe("Stage 3.1 Track 1 regressions (Astra #1-#10 + Neon custody)", () => {
       openIncarnationId: "inc-reload",
       openSequence: 3,
       revisionSequence: 7,
+      keyEpoch: 0,
     });
   });
 

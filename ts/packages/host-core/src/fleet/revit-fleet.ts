@@ -635,12 +635,25 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         if (
           prev &&
           prev.act.fence.incarnationId === withHome.act.fence.incarnationId &&
-          prev.act.fence.openId === withHome.act.fence.openId &&
-          (prev.act.fence.keyEpoch > withHome.act.fence.keyEpoch ||
-            (prev.act.fence.keyEpoch === withHome.act.fence.keyEpoch &&
-              prev.changeRevision > withHome.changeRevision))
+          prev.act.fence.openId === withHome.act.fence.openId
         ) {
-          return { doc: prev, changed: false };
+          if (prev.act.fence.keyEpoch > withHome.act.fence.keyEpoch) {
+            return { doc: prev, changed: false };
+          }
+          if (
+            prev.act.fence.keyEpoch === withHome.act.fence.keyEpoch &&
+            prev.changeRevision > withHome.changeRevision
+          ) {
+            return {
+              doc: {
+                ...withHome,
+                changeRevision: prev.changeRevision,
+                source: prev.source,
+                ...(prev.sdkFence ? { sdkFence: prev.sdkFence } : {}),
+              },
+              changed: false,
+            };
+          }
         }
         return {
           doc: withHome,
