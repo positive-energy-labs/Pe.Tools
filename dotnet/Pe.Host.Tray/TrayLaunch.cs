@@ -91,7 +91,7 @@ internal sealed record TrayLaunch(int ParentPid, DateTimeOffset ParentStart, str
         var start = ParseStart(Required("processStartUtc"));
         var port = root.GetProperty("port").GetInt32();
         var health = Required("health");
-        if (root.GetProperty("schemaVersion").GetInt32() != 3 || root.GetProperty("pid").GetInt32() != ParentPid
+        if (root.GetProperty("schemaVersion").GetInt32() != 1 || root.GetProperty("pid").GetInt32() != ParentPid
             || start != ParentStart || port is < 1 or > 65535 || Required("lane") != "installed"
             || !health.StartsWith("/", StringComparison.Ordinal) || health.StartsWith("//") || health.Contains('\\'))
             throw new InvalidDataException("The service file does not name this installed parent incarnation.");
@@ -114,7 +114,7 @@ internal sealed record TrayLaunch(int ParentPid, DateTimeOffset ParentStart, str
         using var service = JsonDocument.Parse(File.ReadAllText(pair.GetProperty("serviceFile").GetString()!));
         var host = service.RootElement;
         var frontend = pair.GetProperty("frontendOrigin").GetString()!;
-        if (host.GetProperty("schemaVersion").GetInt32() != 3 || host.GetProperty("lane").GetString() != "dev"
+        if (host.GetProperty("schemaVersion").GetInt32() != 1 || host.GetProperty("lane").GetString() != "dev"
             || !SameCheckout(host.GetProperty("sourceRoot").GetString()!)
             || host.GetProperty("instanceId").GetString() != pair.GetProperty("hostInstanceId").GetString()
             || !Alive(host.GetProperty("pid").GetInt32(), ParseStart(host.GetProperty("processStartUtc").GetString()!))
