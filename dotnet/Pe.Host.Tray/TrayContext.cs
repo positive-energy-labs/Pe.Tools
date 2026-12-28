@@ -95,7 +95,7 @@ internal sealed class TrayContext : ApplicationContext {
         _ = Task.Run(WatchDisposal);
     }
 
-    internal static string WebViewProfileRoot => Path.Combine(ProductRuntimeLayout.Current.RootPath, "tray-webview");
+    internal static string WebViewProfileRoot => Path.Combine(ProductRuntimeLayout.Current.Cache.RootPath, "tray-webview");
 
     // FOOTGUN: .NET Framework's NotifyIcon.Text throws on 64 characters or more.
     private void SetStatus(string text) {
@@ -110,11 +110,11 @@ internal sealed class TrayContext : ApplicationContext {
         } catch (OperationCanceledException) { }
     }
 
-    private string PinPath => Path.Combine(ProductRuntimeLayout.Current.RootPath, $"tray-pin-{_launch.ProfileKey}.json");
+    private string PinPath => Path.Combine(ProductRuntimeLayout.Current.State.RootPath, $"tray-pin-{_launch.ProfileKey}.json");
 
-    private string ResumePath => Path.Combine(ProductRuntimeLayout.Current.RootPath, $"tray-resume-{_launch.ProfileKey}.json");
+    private string ResumePath => Path.Combine(ProductRuntimeLayout.Current.State.RootPath, $"tray-resume-{_launch.ProfileKey}.json");
 
-    private string CacheStampPath => Path.Combine(ProductRuntimeLayout.Current.RootPath, $"tray-cache-version-{_launch.ProfileKey}.json");
+    private string CacheStampPath => Path.Combine(ProductRuntimeLayout.Current.Cache.RootPath, $"tray-cache-version-{_launch.ProfileKey}.json");
 
     private void RememberWhereTheWindowWas(Guid? updateRequestId) {
         if (_quitRequested || !_ready || !_window.Visible || _window.WindowState == FormWindowState.Minimized
