@@ -249,7 +249,7 @@ async function findSessionPipe(
   selection: SdkSessionSelector | undefined,
   signal?: AbortSignal,
 ): Promise<{ readonly pipeName: string; readonly pid?: number; readonly launchId: string } | null> {
-  const sessions = await operator.listSessions(undefined, signal);
+  const sessions = await operator.listSessions({ liveOnly: true }, signal);
   const match = sessions.find((s) => {
     if (s.state === "stopped" || s.state === "failed") return false;
     if (!selection) return true;
@@ -267,15 +267,18 @@ async function resolveSessionObservation(
   selection: SdkSessionSelector | undefined,
   signal?: AbortSignal,
 ): Promise<PublicSessionObservation | null> {
-  const sessions = await operator.listSessions(undefined, signal).catch(() => []);
-  if (selection) {
-    return (
-      sessions.find((s) =>
-        "id" in selection ? s.launchId === selection.id : s.process?.pid === selection.pid,
-      ) ?? null
-    );
+  if (selection && "pid" in selection) {
+    const live = await operator.listSessions({ liveOnly: true }, signal).catch(() => []);
+    return live.find((s) => s.process?.pid === selection.pid) ?? null;
   }
-  return sessions.find((s) => s.state !== "stopped" && s.state !== "failed") ?? sessions[0] ?? null;
+  if (selection && "id" in selection) {
+    const all = await operator.listSessions(undefined, signal).catch(() => []);
+    return all.find((s) => s.launchId === selection.id) ?? null;
+  }
+  const live = await operator.listSessions({ liveOnly: true }, signal).catch(() => []);
+  if (live.length > 0) return live[0] ?? null;
+  const all = await operator.listSessions(undefined, signal).catch(() => []);
+  return all.find((s) => s.state !== "stopped" && s.state !== "failed") ?? all[0] ?? null;
 }
 
 const readSdk = Effect.fn("Sdk.reading")(function* (
@@ -298,7 +301,11 @@ const readSdk = Effect.fn("Sdk.reading")(function* (
     try: async (signal): Promise<unknown> => {
       switch (request.read) {
         case "sessions": {
-          const all = await operator.listSessions(undefined, signal);
+          const liveOnly = Boolean(request.session && "pid" in request.session);
+          const all = await operator.listSessions(
+            liveOnly ? { liveOnly: true } : undefined,
+            signal,
+          );
           const filtered = request.session
             ? all.filter((s) =>
                 "id" in request.session!

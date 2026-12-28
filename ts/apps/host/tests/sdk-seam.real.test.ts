@@ -735,7 +735,33 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
     hrResult = {
       applied: false,
       restarted: true,
-      restartRequired: true,
+      restartRequired: false,
+      reopenedDocuments: [],
+      reasons: ["Failed to reopen model.rvt"],
+    };
+    const hrReopenFailedOutcome = await settle(
+      step.dispatch({
+        requestId: randomUUID(),
+        key: "instances.restart",
+        input: {
+          rpc: "session.hr",
+          params: {
+            launchId: "l-hr-test",
+            projectPath: "/tmp/Pe.App.csproj",
+            restart: true,
+          },
+        },
+      }),
+    );
+    expect(hrReopenFailedOutcome.kind).toBe("failed");
+    if (hrReopenFailedOutcome.kind === "failed") {
+      expect(hrReopenFailedOutcome.message).toContain("Failed to reopen model.rvt");
+    }
+
+    hrResult = {
+      applied: true,
+      restarted: true,
+      restartRequired: false,
       reopenedDocuments: [],
       reasons: [],
     };

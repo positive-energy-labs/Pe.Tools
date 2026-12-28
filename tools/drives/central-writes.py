@@ -432,7 +432,7 @@ with Drive("central-writes", needs="windows") as d:
         left_open("Stop with keep")
         close("close the central without saving", d.document(central.name))
         active_id = current_session()
-        if any((r.get("launchId") or "").lower() == active_id.lower() for r in d.sdk("this Revit", "sessions", "list")):
+        if any((r.get("launchId") or "").lower() == active_id.lower() for r in d.sdk("this Revit", "session", "list")):
             d.sdk("stop Revit", "session", "stop", "--launch", active_id, "--unsaved", "discard")
 
     d.keep("central-writes", record)

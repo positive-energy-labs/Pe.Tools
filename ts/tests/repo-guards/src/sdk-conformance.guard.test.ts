@@ -135,6 +135,7 @@ describe("SDK v2 static conformance guards", () => {
       ...readdirSync(resolve(REPO, "tools"))
         .filter((f) => f.endsWith(".py") && !f.startsWith("test_"))
         .map((f) => resolve(REPO, "tools", f)),
+      resolve(REPO, "tools/drives/central-writes.py"),
       ...readdirSync(resolve(REPO, "tools/release-sandbox"))
         .filter((f) => f.endsWith(".ps1"))
         .map((f) => resolve(REPO, "tools/release-sandbox", f)),
@@ -175,6 +176,7 @@ describe("SDK v2 static conformance guards", () => {
       /(?:dotnet\s+tool\s+run\s+pe-revit\s+--|pe-revit\.exe)\s+([a-z][a-z0-9-]*(?:\s+[a-z][a-z0-9-]*)?(?:\s+--[a-z][a-z0-9-]*(?:\s+[^\s"'`#;&|)]+)?)*)/g;
     const psInvokeSdkRegex = /Invoke-Sdk\s+@\(([^)]+)\)/g;
     const pyArrayInvokeRegex = /"pe-revit"\s*,\s*"--"\s*,\s*([^\])]+)/g;
+    const pyDriveSdkRegex = /\bd\.sdk\(\s*['"][^'"]+['"]\s*,\s*([^)]+)\)/g;
 
     for (const file of targetFiles) {
       const content = readFileSync(file, "utf8");
@@ -192,6 +194,10 @@ describe("SDK v2 static conformance guards", () => {
         }
       }
       for (const match of content.matchAll(pyArrayInvokeRegex)) {
+        const tokens = [...match[1]!.matchAll(/['"]([^'"]+)['"]/g)].map((m) => m[1]!);
+        validateTokens(rel, match[0].replace(/\s+/g, " ").slice(0, 120), tokens);
+      }
+      for (const match of content.matchAll(pyDriveSdkRegex)) {
         const tokens = [...match[1]!.matchAll(/['"]([^'"]+)['"]/g)].map((m) => m[1]!);
         validateTokens(rel, match[0].replace(/\s+/g, " ").slice(0, 120), tokens);
       }

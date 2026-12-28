@@ -401,7 +401,7 @@ export function makeRevitOperatorStep(
     }
     if (input.rpc === "session.hr") {
       const hrParsed = HotReloadOutcomeSchema.safeParse(call.success);
-      if (!hrParsed.success || (!hrParsed.data.applied && !hrParsed.data.restarted)) {
+      if (!hrParsed.success || !hrParsed.data.applied) {
         const detail = hrParsed.success
           ? hrParsed.data.reasons?.filter(Boolean).join("; ") ||
             "Revit hot reload did not apply changes."
