@@ -54,6 +54,13 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
       reason: "Locates Chrome/Edge Linux profile data, not product storage.",
     },
   ],
+  "ts/apps/host/src/desktop-config.ts": [
+    {
+      line: "export const osLocalAppDataRoot = (): string | null => process.env.LOCALAPPDATA?.trim() || null;",
+      reason:
+        "Locates Bluebeam Revu Studio session data under %LOCALAPPDATA%\\Revu\\data\\Sessions, not Pe.Tools storage.",
+    },
+  ],
   "ts/packages/mcps/src/shared/read-image.ts": [
     {
       line: "? path.join(os.homedir(), requested.slice(2))",
