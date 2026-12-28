@@ -46,12 +46,14 @@
             Condition="'$(TargetFramework)' != 'net48'">
         <MSBuild Projects="..\Pe.App.Generation\Pe.App.Generation.csproj"
                  Targets="GetGenerationTargetDir"
-                 Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);PeRevitClr=$(PeRevitClr)">
+                 Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);PeRevitClr=$(PeRevitClr)"
+                 RemoveProperties="OutDir;OutputPath">
             <Output TaskParameter="TargetOutputs" PropertyName="_PeGenerationTargetDir" />
         </MSBuild>
         <MSBuild Projects="..\Pe.App.Generation\Pe.App.Generation.csproj"
                  Targets="GetGenerationSharedDependencies"
-                 Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);PeRevitClr=$(PeRevitClr)">
+                 Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);PeRevitClr=$(PeRevitClr)"
+                 RemoveProperties="OutDir;OutputPath">
             <Output TaskParameter="TargetOutputs" ItemName="_PeGenerationSharedDeps" />
         </MSBuild>
         <ItemGroup>
@@ -65,7 +67,7 @@
               SkipUnchangedFiles="true"
               Condition="'@(_PeGenerationSharedFiltered)' != ''" />
         <ItemGroup>
-            <_PeGenerationFiles Include="$(_PeGenerationTargetDir)**\*" Exclude="$(_PeGenerationTargetDir)ref\**\*" />
+            <_PeGenerationFiles Include="$(_PeGenerationTargetDir)**\*" Exclude="$(_PeGenerationTargetDir)ref\**\*;$(_PeGenerationTargetDir)generation\**\*" />
             <_PeGenerationDestFiles Include="@(_PeGenerationFiles->'$(TargetDir)generation\%(RecursiveDir)%(Filename)%(Extension)')" />
             <_PeGenerationExisting Include="$(TargetDir)generation\**\*" />
             <_PeGenerationStale Include="@(_PeGenerationExisting)" Exclude="@(_PeGenerationDestFiles)" />
@@ -153,7 +155,7 @@
     </ItemGroup>
 
     <ItemGroup Condition="'$(TargetFramework)' != 'net48'">
-        <ProjectReference Include="..\Pe.App.Generation\Pe.App.Generation.csproj" ReferenceOutputAssembly="false" />
+        <ProjectReference Include="..\Pe.App.Generation\Pe.App.Generation.csproj" ReferenceOutputAssembly="false" GlobalPropertiesToRemove="OutDir;OutputPath" />
     </ItemGroup>
 
 </Project>
