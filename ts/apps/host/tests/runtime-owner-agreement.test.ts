@@ -180,7 +180,7 @@ test("installed Pea uses the same Node image and preserves its own app identity"
   expect(() => runtimeRoot()).toThrow(/its SDK install/i);
 });
 
-test("resolveSessionLaunchSpec returns projectPaths for dev and installed Pe.App.addin product for installed lane", () => {
+test("resolveSessionLaunchSpec returns projectPaths for dev and installed PeTools.addin product for installed lane", () => {
   const installed = createSdkInstall();
   const appData = join(tempRoot, "roaming");
   setEnv("APPDATA", appData);
@@ -204,7 +204,7 @@ test("resolveSessionLaunchSpec returns projectPaths for dev and installed Pe.App
       {
         productId: "Pe.Tools",
         productSlug: "PeTools",
-        sourceAddinPath: join(appData, "Autodesk", "Revit", "Addins", "2026", "Pe.App.addin"),
+        sourceAddinPath: join(appData, "Autodesk", "Revit", "Addins", "2026", "PeTools.addin"),
       },
     ],
   });

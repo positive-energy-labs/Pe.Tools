@@ -37,7 +37,7 @@
     </PropertyGroup>
     <!-- Product layout names (Pe.App descriptor target, installer). -->
     <PropertyGroup>
-        <PeRevitAddinManifestFileName>Pe.App.addin</PeRevitAddinManifestFileName>
+        <PeRevitAddinManifestFileName>PeTools.addin</PeRevitAddinManifestFileName>
         <PeRevitRuntimeDescriptorFileName>Pe.App.runtime.json</PeRevitRuntimeDescriptorFileName>
     </PropertyGroup>
 

@@ -17,7 +17,7 @@ $null = Initialize-SandboxProduct @{
   roamingAppData        = 'C:\Users\u\AppData\Roaming'
   installRoot           = $install
   sdkStateRoot          = 'C:\Users\u\AppData\Local\Pe.Revit.Sdk'
-  addinManifestName     = 'Pe.App.addin'
+  addinManifestName     = 'PeTools.addin'
   hostEntryRelativePath = 'apps/host/Pe.Host.exe'
   registryClassPattern  = 'Pe\.Tools|PeTools'
 }
@@ -79,7 +79,7 @@ $needed = @(
   'apps/pea/pea.exe',
   'shims/pea.cmd',
   'cli/pe-revit/pe-revit.exe'
-) + @($manifest.years | ForEach-Object { "Addins/$_/Pe.App.addin"; "addins/Pe.App/$_/Pe.App.dll" })
+) + @($manifest.years | ForEach-Object { "Addins/$_/PeTools.addin"; "addins/Pe.App/$_/Pe.App.dll" })
 $absent = @($needed | Where-Object { $_ -notin $required })
 Need ($manifest.years.Count -and !$absent.Count) "Not required: $($absent -join ', ')"
 Refused 'An unknown payload type' { Get-RequiredFiles ([pscustomobject]@{ payloads = @([pscustomobject]@{ type = 'New'; name = 'x' }) }) } 'Unknown payload type New'

@@ -44,7 +44,7 @@ $null = Initialize-SandboxProduct @{
   serviceName           = 'host'
   statusEndpoint        = '/host/status'
   hostEntryRelativePath = 'apps/host/Pe.Host.exe'
-  addinManifestName     = 'Pe.App.addin'
+  addinManifestName     = 'PeTools.addin'
   registryClassPattern  = 'Pe\.Tools|PeTools'
 }
 
@@ -115,7 +115,7 @@ Phase 'expected files' @('candidate identity') {
     'shims/pea.cmd',
     'cli/pe-revit/pe-revit.exe',
     'cli/pe-revit-updater/Pe.Revit.Updater.exe'
-  ) + @($manifest.years | ForEach-Object { "Addins/$_/Pe.App.addin"; "addins/Pe.App/$_/Pe.App.dll" })
+  ) + @($manifest.years | ForEach-Object { "Addins/$_/PeTools.addin"; "addins/Pe.App/$_/Pe.App.dll" })
   $absent = @($now.required | Where-Object { !$now.expected[$_] })
   Need (!$absent.Count) "The MSI lacks required v2 layout files: $($absent -join ', ')"
   @{ files = $now.expected.Count; required = $now.required }

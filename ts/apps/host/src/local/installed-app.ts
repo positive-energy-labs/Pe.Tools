@@ -9,7 +9,6 @@ import { checkoutLayout, type DesktopHostConfigValue } from "../desktop-config.t
 
 const PE_TOOLS_PRODUCT_ID = "Pe.Tools" as const;
 const PE_TOOLS_PRODUCT_SLUG = "PeTools" as const;
-const DEFAULT_ADDIN_NAME = "Pe.App" as const;
 
 const manifestSchema = z.object({
   payloads: z.array(
@@ -35,8 +34,6 @@ const safeRelativePathSchema = z
         .split("/")
         .every((segment) => segment.length > 0 && segment !== "." && segment !== ".."),
   );
-
-const safeSegmentSchema = z.string().regex(/^(?!.*\.\.)[^\\/:]+$/);
 
 export function isExistingFile(path: string): boolean {
   return existsSync(path) && statSync(path).isFile();
@@ -72,7 +69,6 @@ export function resolveSessionLaunchSpec(
         }
       : {};
   }
-  const addinName = resolveInstalledAddinName(config.installedRoot ?? config.rootPath);
   const appData = process.env.APPDATA?.trim() || join(homedir(), "AppData", "Roaming");
   const sourceAddinPath = join(
     appData,
@@ -80,7 +76,7 @@ export function resolveSessionLaunchSpec(
     "Revit",
     "Addins",
     String(year),
-    `${addinName}.addin`,
+    `${PE_TOOLS_PRODUCT_SLUG}.addin`,
   );
   return {
     products: [
@@ -116,20 +112,6 @@ function resolveVersionedAppPath(
   if (!containsPath(appDir, resolved))
     throw Error(`Install manifest '${manifestPath}' has no valid VersionedApp:${name} entry.`);
   return resolved;
-}
-
-function resolveInstalledAddinName(installedRoot: string | null): string {
-  if (!installedRoot) return DEFAULT_ADDIN_NAME;
-  const manifestPath = join(resolve(installedRoot), productPathNames.installManifestFileName);
-  if (!existsSync(manifestPath)) return DEFAULT_ADDIN_NAME;
-  try {
-    const { payloads } = manifestSchema.parse(JSON.parse(readFileSync(manifestPath, "utf8")));
-    const addin = payloads.find((row) => row.type === "VersionedAddin");
-    const parsed = safeSegmentSchema.safeParse(addin?.name);
-    return parsed.success ? parsed.data : DEFAULT_ADDIN_NAME;
-  } catch {
-    return DEFAULT_ADDIN_NAME;
-  }
 }
 
 function readManifest(path: string) {
