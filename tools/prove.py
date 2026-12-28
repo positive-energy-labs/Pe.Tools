@@ -283,11 +283,19 @@ def prove_msi(
         sandbox_py = resolve_sdk_sandbox_dir(ROOT) / "sandbox.py"
         if not sandbox_py.is_file():
             raise SystemExit(f"Missing SDK Windows Sandbox launcher: {sandbox_py}")
+        if evidence.exists():
+            shutil.rmtree(evidence)
         run_step([
-            sys.executable, str(sandbox_py),
-            "--candidate", str(candidate),
-            "--lifecycle", str(ROOT / "tools/release-sandbox/Lifecycle.ps1"),
-            "--output", str(evidence),
+            sys.executable, str(sandbox_py), "run",
+            "--run-dir", str(evidence),
+            "--entry-script", "tools/sdk-release-sandbox/Lifecycle.ps1",
+            "--copy", f"{candidate}=candidate",
+            "--copy", f"{ROOT / 'tools/release-sandbox/Lifecycle.ps1'}=tools/sdk-release-sandbox/Lifecycle.ps1",
+            "--entry-arg", "-CandidateDirectory",
+            "--entry-arg", r"C:\GateInput\candidate",
+            "--entry-arg", "-Output",
+            "--entry-arg", r"C:\GateEvidence",
+            "--replace",
         ])
     return 0
 
