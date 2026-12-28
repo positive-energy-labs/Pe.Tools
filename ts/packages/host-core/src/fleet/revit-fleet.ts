@@ -132,6 +132,15 @@ interface SessionEntry {
   lineage: DocumentLineageEvent[];
   readonly lineageSeq: Map<string, number>;
   readonly keyEpochs: Map<string, { readonly key: DocumentKey; readonly epoch: number }>;
+  readonly pendingKeyTransitions: Map<
+    string,
+    {
+      readonly fromKey: DocumentKey;
+      readonly fromEpoch: number;
+      readonly toKey: DocumentKey;
+      readonly toEpoch: number;
+    }
+  >;
   cursor: number;
   streamLost: boolean;
   connection: string;
@@ -641,6 +650,12 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         if (existing.key !== key) {
           const next = existing.epoch + 1;
           entry.keyEpochs.set(slot, { key, epoch: next });
+          entry.pendingKeyTransitions.set(slot, {
+            fromKey: existing.key,
+            fromEpoch: existing.epoch,
+            toKey: key,
+            toEpoch: next,
+          });
           return next;
         }
         return existing.epoch;
@@ -770,8 +785,10 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           const removedIds = new Set(parsed.data.removedOpenIds ?? []);
           for (const [openId, doc] of [...entry.documents.entries()]) {
             if (removedIds.has(openId) || doc.act.key === parsed.data.documentKeyId) {
+              const slot = openingEpochKey(doc.act.fence.incarnationId, openId);
               entry.documents.delete(openId);
-              entry.keyEpochs.delete(openingEpochKey(doc.act.fence.incarnationId, openId));
+              entry.keyEpochs.delete(slot);
+              entry.pendingKeyTransitions.delete(slot);
               for (const [cacheKey, home] of entry.projectHomes) {
                 if (home.openId === openId) entry.projectHomes.delete(cacheKey);
               }
@@ -791,11 +808,33 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           const incId = sdkDoc?.success ? sdkDoc.data.fence.openIncarnationId : undefined;
           const openId = sdkDoc?.success ? String(sdkDoc.data.fence.openSequence) : undefined;
           const nextSeq = incId ? (entry.lineageSeq.get(incId) ?? 0) + 1 : undefined;
-          const priorSlot =
-            incId && openId ? entry.keyEpochs.get(openingEpochKey(incId, openId)) : undefined;
-          const fromKeyEpoch = priorSlot?.epoch ?? 0;
-          const toKeyEpoch =
-            sdkDoc?.success && priorSlot && priorSlot.key === (sdkDoc.data.key.id as DocumentKey)
+          const slot = incId && openId ? openingEpochKey(incId, openId) : undefined;
+          const pending = slot ? entry.pendingKeyTransitions.get(slot) : undefined;
+          const priorSlot = slot ? entry.keyEpochs.get(slot) : undefined;
+          const prevKeyId =
+            evt.payload &&
+            typeof evt.payload === "object" &&
+            "previousDocumentKeyId" in evt.payload &&
+            typeof (evt.payload as { readonly previousDocumentKeyId?: unknown })
+              .previousDocumentKeyId === "string"
+              ? ((evt.payload as { readonly previousDocumentKeyId: string })
+                  .previousDocumentKeyId as DocumentKey)
+              : undefined;
+          const toKeyId = sdkDoc?.success ? (sdkDoc.data.key.id as DocumentKey) : undefined;
+          const matchedPending =
+            pending &&
+            toKeyId !== undefined &&
+            pending.toKey === toKeyId &&
+            (prevKeyId === undefined || pending.fromKey === prevKeyId)
+              ? pending
+              : undefined;
+          if (matchedPending && slot) {
+            entry.pendingKeyTransitions.delete(slot);
+          }
+          const fromKeyEpoch = matchedPending ? matchedPending.fromEpoch : (priorSlot?.epoch ?? 0);
+          const toKeyEpoch = matchedPending
+            ? matchedPending.toEpoch
+            : sdkDoc?.success && priorSlot && priorSlot.key === toKeyId
               ? priorSlot.epoch
               : fromKeyEpoch + 1;
           const ev = decodeLineagePayload(evt.payload, {
@@ -859,6 +898,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           lineage: [],
           lineageSeq: new Map(),
           keyEpochs: new Map(),
+          pendingKeyTransitions: new Map(),
           cursor: 0,
           streamLost: false,
           connection: crypto.randomUUID(),

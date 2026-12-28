@@ -21,15 +21,20 @@ var buildStamp = cli.GetValueOrDefault("build-stamp") ?? "loopback-seam";
 var lane = cli.GetValueOrDefault("lane") ?? "dev";
 
 Directory.CreateDirectory(stateRoot);
-var sessionDir = Path.Combine(stateRoot, "sessions", launchId);
-Directory.CreateDirectory(sessionDir);
-var logPath = Path.Combine(sessionDir, "session.log");
-File.WriteAllText(logPath, $"[{DateTimeOffset.UtcNow:O}] loopback-started launch={launchId} pipe={pipeName}\n");
+var shortId = launchId.Length > 12 ? launchId[^12..] : launchId;
+var startupDir = Path.Combine(stateRoot, "s", shortId);
+var journalDir = Path.Combine(stateRoot, "j", shortId);
+Directory.CreateDirectory(startupDir);
+Directory.CreateDirectory(journalDir);
+var startupLogPath = Path.Combine(startupDir, "startup.log");
+var journalPath = Path.Combine(journalDir, "journal.0000.txt");
+File.WriteAllText(startupLogPath, $"[{DateTimeOffset.UtcNow:O}] loopback-started launch={launchId} pipe={pipeName}\n");
+File.WriteAllText(journalPath, $"' loopback journal launch={launchId}\n");
 
 var productId = new ProductId("Pe.Tools", "PeTools", "Pe.Tools");
 var agentId = AgentId.New(productId.Slug).Value;
 using var proc = Process.GetCurrentProcess();
-var processIdentity = new ProcessIdentity(proc.Id, proc.StartTime.ToUniversalTime().Ticks, Environment.ProcessPath);
+var processIdentity = ProcessCustody.Default.Capture(proc);
 
 var initialDocKey = "file:aaaaaaaaaaaaaaaaaaaaaaaa";
 var openIncarnationId = OpenFence.NewIncarnationId();
@@ -185,6 +190,7 @@ catalog.Register(new LambdaHandler(
             activeDoc = after;
         }
         if (mode == "save-as") {
+            events.Publish(SseEventTypes.DocChanged, productId.Id, agentId, PeWireJson.Serialize(after));
             var lineage = new DocumentLineageEvent(
                 Kind: "saved_as",
                 Document: after,
@@ -224,7 +230,7 @@ catalog.Register(new LambdaHandler(
 var options = new AgentServerOptions(
     productId: productId,
     productVersion: "0.7.54-loopback",
-    sdkVersion: "2.0.0-cleanroom.33",
+    sdkVersion: "2.0.0-cleanroom.34",
     launchId: launchId,
     agentId: agentId,
     process: processIdentity,
@@ -268,15 +274,15 @@ var sessionRecord = new SessionRecord(
     RuntimeTfm: "net10.0",
     Shape: LaunchShape.Isolated,
     Process: processIdentity,
-    StartupDirectory: sessionDir,
-    JournalPath: logPath,
+    StartupDirectory: startupDir,
+    JournalPath: journalPath,
     StateRoot: stateRoot,
     Products: [
         new SessionProductRecord(
             ProductId: productId.Id,
             ProductSlug: productId.Slug,
-            IntentPath: Path.Combine(sessionDir, "intent.json"),
-            ReadyReceiptPath: Path.Combine(sessionDir, "ready.json"),
+            IntentPath: Path.Combine(startupDir, "intent.json"),
+            ReadyReceiptPath: Path.Combine(startupDir, "ready.json"),
             AgentId: agentId,
             PipeName: pipeName)
     ],
@@ -300,6 +306,7 @@ var readyLine = JsonSerializer.Serialize(new {
     custody,
     pid = processIdentity.Pid,
     processStartUtcTicks = processIdentity.StartTimeUtcTicks,
+    createdAtUtc = sessionRecord.CreatedAtUtc.ToString("O"),
     docKey = initialDocKey,
     openIncarnationId,
     stateRoot

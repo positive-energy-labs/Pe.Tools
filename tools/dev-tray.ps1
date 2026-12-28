@@ -12,7 +12,7 @@ function Assert-DevTrayIdle {
         $record = Get-Content -LiteralPath $pair.serviceFile -Raw | ConvertFrom-Json
         $process = Get-Process -Id $record.pid -ErrorAction Stop
         if ($pair.schemaVersion -ne 1 -or $pair.sourceRoot -ne $CheckoutRoot -or
-            $record.schemaVersion -ne 3 -or $record.lane -ne 'dev' -or $record.sourceRoot -ne $CheckoutRoot -or
+            $record.schemaVersion -ne 1 -or $record.lane -ne 'dev' -or $record.sourceRoot -ne $CheckoutRoot -or
             $pair.hostInstanceId -ne $record.instanceId -or
             [Math]::Abs(($process.StartTime.ToUniversalTime() - [DateTime]::Parse($record.processStartUtc).ToUniversalTime()).TotalMilliseconds) -gt 2000 -or
             $record.port -lt 1 -or $record.port -gt 65535) {
@@ -98,7 +98,7 @@ New-Item -ItemType Directory -Force -Path $services | Out-Null
 $matches = @(Get-ChildItem -LiteralPath $services -Filter '*.json' | ForEach-Object {
     try {
         $record = Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json
-        if ($record.schemaVersion -ne 3 -or $record.lane -ne 'dev' -or $record.sourceRoot -ne $checkoutRoot) { return }
+        if ($record.schemaVersion -ne 1 -or $record.lane -ne 'dev' -or $record.sourceRoot -ne $checkoutRoot) { return }
         $hostProcess = Get-Process -Id $record.pid -ErrorAction Stop
         if ([Math]::Abs(($hostProcess.StartTime.ToUniversalTime() - [DateTime]::Parse($record.processStartUtc).ToUniversalTime()).TotalMilliseconds) -gt 2000) { return }
         [pscustomobject]@{ File = $_.FullName; Record = $record }
@@ -156,7 +156,7 @@ if ($Window) {
             $frontendProcess = Get-Process -Id $pair.frontendPid -ErrorAction Stop
             $hostProcess = Get-Process -Id $hostRecord.pid -ErrorAction Stop
             $ready = $pair.schemaVersion -eq 1 -and $pair.sourceRoot -eq $checkoutRoot -and $pair.frontendOrigin -match '^http://127\.0\.0\.1:\d+$' -and
-                $hostRecord.schemaVersion -eq 3 -and $hostRecord.sourceRoot -eq $checkoutRoot -and $hostRecord.lane -eq 'dev' -and $hostRecord.instanceId -eq $pair.hostInstanceId -and
+                $hostRecord.schemaVersion -eq 1 -and $hostRecord.sourceRoot -eq $checkoutRoot -and $hostRecord.lane -eq 'dev' -and $hostRecord.instanceId -eq $pair.hostInstanceId -and
                 [Math]::Abs(($frontendProcess.StartTime.ToUniversalTime() - [DateTime]::Parse($pair.frontendStartUtc).ToUniversalTime()).TotalMilliseconds) -le 2000 -and
                 [Math]::Abs(($hostProcess.StartTime.ToUniversalTime() - [DateTime]::Parse($hostRecord.processStartUtc).ToUniversalTime()).TotalMilliseconds) -le 2000 -and
                 (Test-Path -LiteralPath $binary)

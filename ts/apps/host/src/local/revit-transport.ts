@@ -136,7 +136,10 @@ function toSessionRef(
   config: OperatorConfig | undefined,
 ): RevitSessionRef | null {
   if (!observation.process || !product.pipeName) return null;
-  const startUtcUnixMs = ticksToUnixMs(observation.process.startTimeUtcTicks);
+  const startUtcUnixMs = ticksToUnixMs(
+    observation.process.startTimeUtcTicks,
+    observation.createdAtUtc,
+  );
   return {
     sessionId: observation.launchId,
     process: {
@@ -193,7 +196,7 @@ export function desktopRevitTransportLayer(
 
       const pollOnce = Effect.gen(function* () {
         const result = yield* Effect.tryPromise({
-          try: (signal) => operator.listSessions(undefined, signal),
+          try: (signal) => operator.listSessions({ liveOnly: true }, signal),
           catch: (cause) => cause,
         }).pipe(Effect.timeout(rpcTimeout), Effect.result);
         if (result._tag !== "Success") {

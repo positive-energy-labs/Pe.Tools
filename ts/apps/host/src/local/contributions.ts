@@ -15,6 +15,7 @@ import { classifyOpEnvelope } from "@pe/host-core/fleet";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { RevitAgentRpcError } from "@pe/revit-client/client";
 import {
+  HotReloadOutcomeSchema,
   SeatActionResultSchema,
   SeatDialogDismissRequestSchema,
   SeatDialogPressRequestSchema,
@@ -397,6 +398,21 @@ export function makeRevitOperatorStep(
         return yield* reconcileTeardown(operator, teardownTarget, msg);
       }
       return classified;
+    }
+    if (input.rpc === "session.hr") {
+      const hrParsed = HotReloadOutcomeSchema.safeParse(call.success);
+      if (!hrParsed.success || (!hrParsed.data.applied && !hrParsed.data.restarted)) {
+        const detail = hrParsed.success
+          ? hrParsed.data.reasons?.filter(Boolean).join("; ") ||
+            "Revit hot reload did not apply changes."
+          : "Revit hot reload returned an invalid outcome.";
+        return {
+          kind: "failed",
+          status: 409,
+          message: detail,
+          payload: call.success,
+        };
+      }
     }
     if (input.rpc === "session.stop") {
       const stopParsed = SessionStopResultSchema.safeParse(call.success);

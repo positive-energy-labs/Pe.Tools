@@ -11,7 +11,7 @@ Invoke-Expression $guard.Extent.Text
 $script:fixtureRoot = 'C:\guard-fixture'
 $script:start = [DateTime]::UtcNow
 $script:pair = @{ schemaVersion = 1; sourceRoot = $fixtureRoot; serviceFile = 'service.json'; hostInstanceId = 'original' }
-$script:record = @{ schemaVersion = 3; sourceRoot = $fixtureRoot; lane = 'dev'; instanceId = 'original'; pid = 123; port = 64242; processStartUtc = $start.ToString('o') }
+$script:record = @{ schemaVersion = 1; sourceRoot = $fixtureRoot; lane = 'dev'; instanceId = 'original'; pid = 123; port = 64242; processStartUtc = $start.ToString('o') }
 $script:requests = 0
 $script:unavailable = $false
 function Get-Content {

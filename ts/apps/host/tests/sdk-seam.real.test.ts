@@ -47,6 +47,7 @@ import {
   ticksToUnixMs,
   type RevitOperatorService,
 } from "../src/local/revit-transport.ts";
+import { machineSources, MachineOwner } from "../src/machine.ts";
 import { nativeReceiptsRoute } from "../src/native-receipts-route.ts";
 import { createReceiptExport, ReceiptExport } from "../src/receipt-export.ts";
 import { RevitObservations } from "../src/revit-observations.ts";
@@ -72,6 +73,7 @@ interface LoopbackReady {
   readonly custody: string;
   readonly pid: number;
   readonly processStartUtcTicks: number;
+  readonly createdAtUtc: string;
   readonly docKey: string;
   readonly openIncarnationId: string;
   readonly stateRoot: string;
@@ -499,7 +501,10 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
       await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
       const addr = server.address();
       const port = addr && typeof addr !== "string" ? addr.port : 0;
-      const procStartMs = ticksToUnixMs(String(operatorHost.info.processStartUtcTicks));
+      const procStartMs = ticksToUnixMs(
+        String(operatorHost.info.processStartUtcTicks),
+        operatorHost.info.createdAtUtc,
+      );
       try {
         const goodObs = await fetch(`http://127.0.0.1:${port}/api/revit/observations`, {
           method: "POST",
@@ -645,13 +650,27 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
     }
   });
 
-  test("7. contributions.ts surfaces ok:false seat.dismiss as failed and thrown pre-effect refusals as refused", async () => {
+  test("7. contributions.ts surfaces ok:false seat.dismiss, failed session.hr, and thrown pre-effect refusals cleanly", async () => {
+    let hrResult: {
+      applied: boolean;
+      restarted: boolean;
+      restartRequired: boolean;
+      reopenedDocuments: string[];
+      reasons: string[];
+    } = {
+      applied: false,
+      restarted: false,
+      restartRequired: false,
+      reopenedDocuments: [],
+      reasons: ["CS1002: ; expected"],
+    };
     const fakeOperator = {
       seatDismiss: async () => ({
         ok: false,
         outcome: "button-not-found",
         detail: "Dialog disappeared before close.",
       }),
+      hotReloadSession: async () => hrResult,
       forPipe: () => ({
         saveDocument: async () => {
           throw new RevitAgentRpcError(
@@ -683,6 +702,48 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
     );
     expect(dismissOutcome.kind).toBe("failed");
 
+    const hrFailedOutcome = await settle(
+      step.dispatch({
+        requestId: randomUUID(),
+        key: "instances.restart",
+        input: {
+          rpc: "session.hr",
+          params: {
+            launchId: "l-hr-test",
+            projectPath: "/tmp/Pe.App.csproj",
+            restart: true,
+          },
+        },
+      }),
+    );
+    expect(hrFailedOutcome.kind).toBe("failed");
+    if (hrFailedOutcome.kind === "failed") {
+      expect(hrFailedOutcome.message).toContain("CS1002: ; expected");
+    }
+
+    hrResult = {
+      applied: false,
+      restarted: true,
+      restartRequired: true,
+      reopenedDocuments: [],
+      reasons: [],
+    };
+    const hrRestartedOutcome = await settle(
+      step.dispatch({
+        requestId: randomUUID(),
+        key: "instances.restart",
+        input: {
+          rpc: "session.hr",
+          params: {
+            launchId: "l-hr-test",
+            projectPath: "/tmp/Pe.App.csproj",
+            restart: true,
+          },
+        },
+      }),
+    );
+    expect(hrRestartedOutcome.kind).toBe("succeeded");
+
     const refusedOutcome = await settle(
       step.dispatch({
         requestId: randomUUID(),
@@ -700,7 +761,7 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
     expect(refusedOutcome.kind).toBe("refused");
   });
 
-  test("9. session-route returns real logs, durable ops, and schema-valid recents even with 0 active Revits", async () => {
+  test("9. session-route returns real SDK s/j logs, session-filtered durable ops, and schema-valid recents", async () => {
     const appData = join(tmpRoot, "appdata");
     const revit2026Dir = join(appData, "Autodesk", "Revit", "Autodesk Revit 2026");
     mkdirSync(revit2026Dir, { recursive: true });
@@ -709,6 +770,16 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
       "[Recent File List]\r\nFile1=C:\\Models\\Clinic.rvt\r\nFile2=cld://US/{11111111-1111-1111-1111-111111111111}Proj/{22222222-2222-2222-2222-222222222222}Tower.rvt\r\n",
       "utf8",
     );
+    const userOpRequestId = randomUUID();
+    const userPipe = operatorClient.forPipe(userOwnedHost.info.pipeName, PE_TOOLS_PRODUCT_ID);
+    const userDoc = (await userPipe.listDocs()).documents[0]!;
+    await userPipe.invokeOp({
+      requestId: userOpRequestId,
+      opName: "revit.apply.parameter-values",
+      expectedFence: userDoc.fence,
+      input: { edits: [] },
+    });
+
     const prevAppData = process.env.PE_REVIT_APPDATA;
     const prevStateRoot = process.env.PE_REVIT_STATE_ROOT;
     process.env.PE_REVIT_APPDATA = appData;
@@ -745,19 +816,43 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
         read: "logs",
         session: { id: operatorHost.info.launchId },
         tail: 20,
-      })) as { launchId: string; tailLines: string[]; items: string[] };
+      })) as {
+        launchId: string;
+        sessionDir: string | null;
+        logFiles: string[];
+        tailLines: string[];
+        items: string[];
+      };
       expect(logs.launchId).toBe(operatorHost.info.launchId);
+      expect(logs.sessionDir).toContain("/s/");
+      expect(logs.logFiles.some((f) => f.endsWith("startup.log"))).toBe(true);
+      expect(logs.logFiles.some((f) => f.endsWith("journal.0000.txt"))).toBe(true);
       expect(logs.tailLines.some((l) => l.includes("loopback-started"))).toBe(true);
+      expect(logs.tailLines.some((l) => l.includes("loopback journal"))).toBe(true);
       expect(logs.items).toEqual(logs.tailLines);
 
-      const ops = (await readWithLoopback({
+      const opSessionOps = (await readWithLoopback({
         kind: "sdk",
         read: "ops",
         session: { id: operatorHost.info.launchId },
-        tail: 20,
+        tail: 50,
       })) as { operations: OpEnvelope[]; items: OpEnvelope[] };
-      expect(ops.operations.length).toBeGreaterThan(0);
-      expect(ops.items.length).toBe(ops.operations.length);
+      expect(opSessionOps.operations.length).toBeGreaterThan(0);
+      expect(opSessionOps.operations.some((o) => o.requestId === userOpRequestId)).toBe(false);
+      expect(opSessionOps.items.length).toBe(opSessionOps.operations.length);
+
+      const userSessionOps = (await readWithLoopback({
+        kind: "sdk",
+        read: "ops",
+        session: { id: userOwnedHost.info.launchId },
+        tail: 50,
+      })) as { operations: OpEnvelope[]; items: OpEnvelope[] };
+      expect(userSessionOps.operations.some((o) => o.requestId === userOpRequestId)).toBe(true);
+      expect(
+        userSessionOps.operations.every(
+          (o) => !opSessionOps.operations.some((other) => other.requestId === o.requestId),
+        ),
+      ).toBe(true);
 
       const emptyOperator = {
         listSessions: async () => [],
@@ -788,6 +883,125 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
       else process.env.PE_REVIT_APPDATA = prevAppData;
       if (prevStateRoot === undefined) delete process.env.PE_REVIT_STATE_ROOT;
       else process.env.PE_REVIT_STATE_ROOT = prevStateRoot;
+    }
+  });
+
+  test("11. machine census passes liveOnly:true, gates seatDialogs on ownership, and keeps autostart off first-census path", async () => {
+    const listArgs: unknown[] = [];
+    const dialogPids: number[] = [];
+    const config: DesktopHostConfigValue = {
+      ...resolveDesktopHostConfig(),
+      lane: "dev",
+      sourceRoot: "/repo/mine",
+    };
+    const ownedLive = {
+      launchId: "l-owned",
+      revitMajorYear: 2026,
+      revitProductVersion: "26.0.0.0",
+      runtimeTfm: "net10.0",
+      shape: "isolated" as const,
+      process: { pid: 1111, startTimeUtcTicks: "639000000000000000" },
+      state: "ready" as const,
+      custody: "operator",
+      lane: "dev",
+      sourceRoot: "/repo/mine",
+      products: [{ productId: PE_TOOLS_PRODUCT_ID, productSlug: "PeTools", pipeName: "p1" }],
+      createdAtUtc: new Date().toISOString(),
+    };
+    const foreignLive = {
+      ...ownedLive,
+      launchId: "l-foreign",
+      process: { pid: 2222, startTimeUtcTicks: "639000000000000000" },
+      sourceRoot: "/repo/other",
+    };
+    const fakeOp = {
+      listSessions: async (opts?: unknown) => {
+        listArgs.push(opts);
+        return [ownedLive, foreignLive];
+      },
+      seatDialogs: async (pid: number) => {
+        dialogPids.push(pid);
+        return { dialogs: [] };
+      },
+      listRevitInstalls: async () => [],
+    } as unknown as RevitOperatorService;
+
+    const claim = await settle(Deferred.make<never, never>());
+    const fakeFleet = {
+      roster: Effect.succeed({ sessions: [], documents: [], complete: true }),
+    } as unknown as RevitFleet["Service"];
+    const fakeUpdate = {
+      current: () => ({
+        phase: "idle" as const,
+        automatic: false,
+        check: null,
+        pausedVersion: null,
+        planLeg: { observedAtUtc: null, attemptedAtUtc: null, error: null },
+      }),
+      refresh: async () => fakeUpdate.current(),
+      apply: async () => ({ ok: false }),
+      observe: () => () => {},
+      announce: () => {},
+    } as unknown as Parameters<typeof machineSources>[2];
+
+    const sources = machineSources(fakeFleet, fakeOp, fakeUpdate, config, claim);
+    const sessions = await settle(sources.sessions());
+    expect(listArgs).toEqual([{ liveOnly: true }]);
+    expect(dialogPids).toEqual([1111]);
+    expect(sessions.find((s) => s.launchId === "l-foreign")?.execution?.allowed).toBe(false);
+
+    let resolveAutostart!: (value: "on") => void;
+    const autostartPromise = new Promise<"on">((resolve) => {
+      resolveAutostart = resolve;
+    });
+    const scope = await settle(Scope.make());
+    try {
+      const ownerCtx = await settle(
+        Layer.build(
+          MachineOwner.layer({
+            host: () =>
+              Effect.succeed({
+                runtimeMatch: "disconnected" as const,
+                runtimeRefusal: null,
+                serviceName: "host",
+                instanceId: "inst-1",
+                version: "0.7.54",
+                payload: "installed" as const,
+                process: { pid: process.pid, processStartUtc: new Date().toISOString() },
+                port: 12345,
+                startedBy: null,
+                autostart: null,
+                sourceRoot: null,
+                installedRoot: "/install",
+                uptimeSeconds: 1,
+                canonicalUrl: "http://127.0.0.1:12345",
+              }),
+            autostart: () => Effect.promise(() => autostartPromise),
+            peers: () => Effect.succeed([]),
+            sessions: () => Effect.succeed([]),
+            documents: () => Effect.succeed([]),
+            holdings: () => Effect.succeed([]),
+            attachments: () => Effect.succeed([]),
+            years: () => Effect.succeed([2026]),
+            update: fakeUpdate,
+          }),
+        ).pipe(Scope.provide(scope)),
+      );
+      const owner = Context.get(ownerCtx, MachineOwner);
+      const published: Array<ReturnType<typeof owner.current>> = [];
+      await settle(
+        owner
+          .start(() => (snapshot) => {
+            published.push(snapshot);
+          })
+          .pipe(Scope.provide(scope)),
+      );
+      await expect.poll(() => published.length, { timeout: 2_000 }).toBeGreaterThanOrEqual(1);
+      expect(published[0]?.host?.autostart).toBeNull();
+      resolveAutostart("on");
+      await expect.poll(() => owner.current().host?.autostart, { timeout: 2_000 }).toBe("on");
+    } finally {
+      await settle(Scope.close(scope, Exit.void));
     }
   });
 

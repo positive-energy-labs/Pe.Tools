@@ -161,23 +161,37 @@ def holder(session: str) -> str:
     return (acceptance.CHECKOUT / ".artifacts/drive-sessions" / f"{session}.lock").read_text(encoding="utf-8")
 
 
-def own_sessions(sessions: list[dict], run: str) -> list[dict]:
-    """The rows of this run's own Revit. Its SDK session name outlives a restart and the drive that set it up."""
-    return [row for row in sessions if (row.get("sdkSessionId") or "").lower() == f"acc-{run}".lower()]
+def active_session_id_for(run: str) -> str:
+    try:
+        state = acceptance.load(run)
+    except Exception:
+        return f"acc-{run}"
+    active = state.get("activeSession")
+    if isinstance(active, str) and active:
+        return active
+    sessions = state.get("sessions") or []
+    return sessions[-1] if sessions else f"acc-{run}"
 
 
-def own_document(sessions: list[dict], run: str, names: set[str], key: str = "") -> tuple[dict | None, str]:
+def own_sessions(sessions: list[dict], run: str, session_id: str | None = None) -> list[dict]:
+    """The rows of this run's own Revit. Uses the active replacement launchId after --restart."""
+    target = (session_id or active_session_id_for(run)).lower()
+    return [row for row in sessions if (row.get("sdkSessionId") or "").lower() == target]
+
+
+def own_document(sessions: list[dict], run: str, names: set[str], key: str = "", session_id: str | None = None) -> tuple[dict | None, str]:
     """The document with that key, or else of that name, in this run's own Revit, or None and why. A Host can list a Revit that a person opened too."""
     match = lambda rows: [doc for row in rows for doc in row["openDocuments"] or [] if names & {
         doc["title"].lower(), doc["key"].lower(), Path(doc["path"] or "").name.lower()}]
-    own = own_sessions(sessions, run)
+    target = session_id or active_session_id_for(run)
+    own = own_sessions(sessions, run) if session_id is None else own_sessions(sessions, run, session_id)
     found = [doc for row in own for doc in row["openDocuments"] or [] if doc["key"].lower() == key] or match(own)
     if len(found) == 1:
         return found[0], ""
     if found:
         return None, f"{len(found)} open documents have that name, ask for one by its key: " + ", ".join(
             f"{doc['key']} ({doc['path'] or doc['title']})" for doc in found)
-    why = f"this run's Revit (session acc-{run}) " + ("has no such document open" if own else "is not listed, so nothing was taken")
+    why = f"this run's Revit (session {target}) " + ("has no such document open" if own else "is not listed, so nothing was taken")
     return None, why + ("; another session has a document of that name" if match(sessions) else "")
 
 
@@ -443,7 +457,7 @@ class Drive:
         """The window this run's Revit waits on. The Host reads it without Revit's help, so it answers while Revit cannot."""
         if not self.opened().get("ready") or acceptance.load(self.run).get("hostOnly"):
             return None
-        query = urlencode({"read": "dialogs", "session": json.dumps({"id": f"acc-{self.run}"})})
+        query = urlencode({"read": "dialogs", "session": json.dumps({"id": self.active_session_id()})})
         try:
             answer = self.request("GET", f"/instances/readings?{query}", limit=LOOK_EVERY)["body"]
         except Failed:
@@ -676,12 +690,7 @@ class Drive:
         return read_json(record) if record.is_file() else {"base": acceptance.load(self.run)["commit"], "contracts": "", "build": [""], "ts": ""}
 
     def active_session_id(self) -> str:
-        state = acceptance.load(self.run)
-        active = state.get("activeSession")
-        if isinstance(active, str) and active:
-            return active
-        sessions = state.get("sessions") or []
-        return sessions[-1] if sessions else f"acc-{self.run}"
+        return active_session_id_for(self.run)
 
     def _adopt_restarted_launch(self, answered: object) -> str:
         current = self.active_session_id()
@@ -833,7 +842,7 @@ Result(new { missing });
         opened = self.open_model(f"open {name} detached", start, "--detach", limit=limit)
         opened_doc = opened.get("document") or opened
         doc_id = (opened_doc.get("key") or {}).get("id") or ""
-        save_args = ["docs", "save", "--launch", f"acc-{self.run}",
+        save_args = ["docs", "save", "--launch", self.active_session_id(),
                      "--doc-id", str(doc_id),
                      "--mode", "save-as", "--target", central, "--save-as-worksets"]
         if opened_doc.get("fence"):

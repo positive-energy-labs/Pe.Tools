@@ -42,6 +42,7 @@ export interface MachineProcessRef {
 
 export interface MachineSources {
   host(this: void): Effect.Effect<Omit<MachineHost, "peers">, unknown>;
+  autostart?(this: void): Effect.Effect<MachineHost["autostart"], unknown>;
   peers(this: void): Effect.Effect<readonly MachinePeer[], unknown>;
   sessions(this: void): Effect.Effect<readonly SessionObservation[], unknown>;
   documents(
@@ -125,6 +126,10 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   let updateDueAt = 0;
   let yearsDueAt = 0;
   let yearsPending = false;
+  let autostart: MachineHost["autostart"] = null;
+  let autostartLoaded = false;
+  let autostartPending = false;
+  let autostartDueAt = 0;
   let noRevitSince: number | null = null;
   let eligibleBefore = false;
   let feedFailures = 0;
@@ -257,6 +262,41 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     );
   });
 
+  const refreshAutostart = Effect.gen(function* () {
+    if (!sources.autostart) return;
+    const at = yield* Clock.currentTimeMillis;
+    if (autostartPending || at < autostartDueAt) return;
+    autostartPending = true;
+    yield* Effect.forkScoped(
+      Effect.gen(function* () {
+        const result = yield* deadline(sources.autostart!(), "autostart").pipe(Effect.result);
+        if (result._tag === "Success") {
+          autostart = result.success;
+          autostartLoaded = true;
+          autostartDueAt = (yield* Clock.currentTimeMillis) + updatePeriodMs;
+          if (host) {
+            host = { ...host, autostart };
+          }
+          if (latest.host) {
+            const observedAtUtc = yield* nowIso;
+            latest = {
+              ...latest,
+              observedAtUtc,
+              host: { ...latest.host, autostart },
+            };
+            lastPublishShell?.(latest);
+          }
+        }
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            autostartPending = false;
+          }),
+        ),
+      ),
+    );
+  });
+
   const automaticFault = (error: unknown) =>
     nowIso.pipe(
       Effect.tap((attemptedAtUtc) =>
@@ -281,12 +321,13 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
           attachments = value;
         }),
         read("host", sources.host(), (value) => {
-          host = value;
+          host = autostartLoaded ? { ...value, autostart } : value;
         }),
         read("peers", sources.peers(), (value) => {
           peers = value;
         }),
         refreshYears,
+        refreshAutostart,
         read(
           "update",
           Effect.gen(function* () {
@@ -674,34 +715,41 @@ export function machineSources(
         },
         port: file.port,
         startedBy: null,
-        autostart: yield* attempt(() => readAutostart(config.executablePath, config.lane)),
+        autostart: null,
         sourceRoot: file.sourceRoot ?? null,
         installedRoot: config.installedRoot,
         uptimeSeconds: process.uptime(),
         canonicalUrl: `http://127.0.0.1:${file.port}`,
       };
     }),
+    autostart: () => attempt(() => readAutostart(config.executablePath, config.lane)),
     peers: () => attempt(() => readMachinePeers(config.rootPath, config.serviceName)),
     sessions: Effect.fn("machine.sessions")(function* () {
-      const observed = yield* attempt((signal) => operator.listSessions(undefined, signal));
-      return yield* Effect.forEach(observed, (obs): Effect.Effect<SessionObservation> => {
-        const custody = Agent.mapSdkCustody(obs.custody);
-        const owned = sessionOwnedByConfig(obs, config);
-        const execution = {
-          allowed: owned,
-          detail: owned ? null : "Session belongs to a different Pe.Tools runtime.",
-        };
-        if (custody !== "controlled" || !obs.process || !sessionMayBeLive(obs)) {
-          return Effect.succeed({ ...obs, custody, execution, dialogs: null });
-        }
-        return attempt((signal) => operator.seatDialogs(obs.process!.pid, signal)).pipe(
-          Effect.map((result) => {
-            const modal = result.dialogs.filter((d) => d.isModal);
-            return { ...obs, custody, execution, dialogs: modal.length ? modal : null };
-          }),
-          Effect.catch(() => Effect.succeed({ ...obs, custody, execution, dialogs: null })),
-        );
-      });
+      const observed = yield* attempt((signal) =>
+        operator.listSessions({ liveOnly: true }, signal),
+      );
+      return yield* Effect.forEach(
+        observed,
+        (obs): Effect.Effect<SessionObservation> => {
+          const custody = Agent.mapSdkCustody(obs.custody);
+          const owned = sessionOwnedByConfig(obs, config);
+          const execution = {
+            allowed: owned,
+            detail: owned ? null : "Session belongs to a different Pe.Tools runtime.",
+          };
+          if (!owned || custody !== "controlled" || !obs.process || !sessionMayBeLive(obs)) {
+            return Effect.succeed({ ...obs, custody, execution, dialogs: null });
+          }
+          return attempt((signal) => operator.seatDialogs(obs.process!.pid, signal)).pipe(
+            Effect.map((result) => {
+              const modal = result.dialogs.filter((d) => d.isModal);
+              return { ...obs, custody, execution, dialogs: modal.length ? modal : null };
+            }),
+            Effect.catch(() => Effect.succeed({ ...obs, custody, execution, dialogs: null })),
+          );
+        },
+        { concurrency: "unbounded" },
+      );
     }),
     documents: Effect.fn("machine.documents")(function* (row: SessionObservation) {
       const pipeName = findPeProduct(row)?.pipeName;
@@ -730,7 +778,9 @@ export function machineSources(
         .map((install) => install.majorYear)
         .filter(Number.isInteger);
       if (installYears.length > 0) return [...new Set(installYears)].sort((a, b) => a - b);
-      const observed = yield* attempt((signal) => operator.listSessions(undefined, signal));
+      const observed = yield* attempt((signal) =>
+        operator.listSessions({ liveOnly: true }, signal),
+      );
       const sessionYears = observed.map((s) => s.revitMajorYear).filter(Number.isInteger);
       return [...new Set(sessionYears)].sort((a, b) => a - b);
     }),

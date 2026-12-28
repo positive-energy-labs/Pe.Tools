@@ -815,6 +815,23 @@ class OwnDocumentTest(unittest.TestCase):
                 self.assertIn(says, why)
                 self.assertEqual("another session" in why, "another session" in says)
 
+    def test_adopted_replacement_launch_is_used_by_own_sessions_and_document(self):
+        with tempfile.TemporaryDirectory() as folder:
+            run = "x-1225-101600"
+            old_row = self.session(f"acc-{run}", 200, "C:/run/Old.rvt")
+            new_row = self.session("l-replacement-99", 300, "C:/run/A.rvt")
+            with unittest.mock.patch.object(
+                acceptance,
+                "load",
+                return_value={"sessions": [f"acc-{run}", "l-replacement-99"], "activeSession": "l-replacement-99"},
+            ):
+                self.assertEqual([r["processId"] for r in drive.own_sessions([old_row, new_row], run)], [300])
+                found, why = drive.own_document([old_row, new_row], run, {"a.rvt"})
+                self.assertEqual((found["openId"], why), ("300", ""))
+                missing, missing_why = drive.own_document([old_row], run, {"old.rvt"})
+                self.assertIsNone(missing)
+                self.assertIn("l-replacement-99", missing_why)
+
 
 class ModelYearTest(unittest.TestCase):
     def test_a_model_from_another_year_is_refused(self):

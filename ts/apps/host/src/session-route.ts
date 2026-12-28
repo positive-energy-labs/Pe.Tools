@@ -4,11 +4,12 @@ import {
   type CapabilityRecent,
   type Machine,
 } from "@pe/host-contracts/agent";
+import type { PublicSessionObservation } from "@pe/revit-client/operator-protocol";
+import { resolveStateRoot } from "@pe/revit-client/process-identity";
 import type { CloudDocEntry, OpEnvelope } from "@pe/revit-client/protocol";
 import { Effect, Option, RcMap } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { readdir, readFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { requireHostMount } from "./command-registry.ts";
 import {
@@ -36,15 +37,8 @@ const STATUS_TIMEOUT_MS = 60_000;
 
 type SdkSessionSelector = Extract<SdkReading, { session?: unknown }>["session"];
 
-function resolveSdkStateRoot(config: DesktopHostConfigValue): string {
-  if (config.revitState.kind === "isolated") return config.revitState.stateRoot;
-  const fromEnv =
-    process.env.PE_REVIT_STATE_ROOT?.trim() || process.env.PE_SDK_STATE_ROOT?.trim() || "";
-  if (fromEnv) return fromEnv;
-  if (process.platform === "win32") {
-    return join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Pe.Revit.Sdk");
-  }
-  return join(homedir(), ".local", "share", "Pe.Revit.Sdk");
+function sdkStateRootFor(config: DesktopHostConfigValue): string {
+  return config.revitState.kind === "isolated" ? config.revitState.stateRoot : resolveStateRoot();
 }
 
 function parseCloudPathMeta(rawPath: string): {
@@ -164,39 +158,37 @@ function mergeRecents(
   return merged.sort((a, b) => a.rank - b.rank || b.year - a.year);
 }
 
-async function readSessionLogs(
-  stateRoot: string,
-  launchId: string,
-  tail: number,
-): Promise<{
-  readonly launchId: string;
-  readonly sessionDir: string | null;
-  readonly logFiles: readonly string[];
-  readonly tailLines: readonly string[];
-  readonly items: readonly string[];
-}> {
-  const sessionDir = join(stateRoot, "sessions", launchId);
-  const entries = await readdir(sessionDir, { withFileTypes: true }).catch(() => null);
-  if (!entries) {
-    return { launchId, sessionDir: null, logFiles: [], tailLines: [], items: [] };
-  }
-  const logFiles = entries
-    .filter((entry) => entry.isFile() && /\.(?:log|txt|journal)$/i.test(entry.name))
-    .map((entry) => join(sessionDir, entry.name))
-    .sort();
-  const allLines: string[] = [];
-  for (const file of logFiles) {
-    const content = await readFile(file, "utf8").catch(() => "");
-    if (!content) continue;
-    for (const line of content.split(/\r?\n/)) {
-      if (line.length > 0) allLines.push(line);
-    }
-  }
-  const tailLines = tail > 0 ? allLines.slice(-tail) : [];
-  return { launchId, sessionDir, logFiles, tailLines, items: tailLines };
+interface DurableOpsSessionFilter {
+  readonly agentId?: string;
+  readonly pid?: number;
+  readonly startTimeUtcTicks?: string;
 }
 
-async function readDurableOps(stateRoot: string, limit?: number): Promise<readonly OpEnvelope[]> {
+function claimMatchesSession(
+  admit: Record<string, unknown> | null,
+  filter: DurableOpsSessionFilter,
+): boolean {
+  if (!admit) return false;
+  const claimAgentId = typeof admit.agentId === "string" ? admit.agentId : undefined;
+  if (filter.agentId && claimAgentId) {
+    return claimAgentId === filter.agentId;
+  }
+  const owner =
+    admit.ownerProcess && typeof admit.ownerProcess === "object"
+      ? (admit.ownerProcess as { readonly pid?: unknown; readonly startTimeUtcTicks?: unknown })
+      : null;
+  if (filter.pid !== undefined && owner && owner.pid === filter.pid) {
+    if (!filter.startTimeUtcTicks) return true;
+    return String(owner.startTimeUtcTicks ?? "") === String(filter.startTimeUtcTicks);
+  }
+  return false;
+}
+
+async function readDurableOps(
+  stateRoot: string,
+  limit?: number,
+  sessionFilter?: DurableOpsSessionFilter,
+): Promise<readonly OpEnvelope[]> {
   const productsDir = join(stateRoot, "products");
   const products = await readdir(productsDir, { withFileTypes: true }).catch(() => []);
   const envelopes: OpEnvelope[] = [];
@@ -219,6 +211,9 @@ async function readDurableOps(stateRoot: string, limit?: number): Promise<readon
         if (!admitRaw && !terminalRaw) continue;
         try {
           const admit = admitRaw ? (JSON.parse(admitRaw) as Record<string, unknown>) : null;
+          if (sessionFilter && !claimMatchesSession(admit, sessionFilter)) {
+            continue;
+          }
           const terminal = terminalRaw
             ? (JSON.parse(terminalRaw) as Record<string, unknown>)
             : null;
@@ -267,18 +262,20 @@ async function findSessionPipe(
   return { pipeName: product.pipeName, pid: match.process?.pid, launchId: match.launchId };
 }
 
-async function resolveSessionLaunchId(
+async function resolveSessionObservation(
   operator: RevitOperatorService,
   selection: SdkSessionSelector | undefined,
   signal?: AbortSignal,
-): Promise<string | null> {
-  if (selection && "id" in selection) return selection.id;
+): Promise<PublicSessionObservation | null> {
   const sessions = await operator.listSessions(undefined, signal).catch(() => []);
-  const match = sessions.find((s) => {
-    if (!selection) return s.state !== "stopped" && s.state !== "failed";
-    return s.process?.pid === selection.pid;
-  });
-  return match?.launchId ?? sessions[0]?.launchId ?? null;
+  if (selection) {
+    return (
+      sessions.find((s) =>
+        "id" in selection ? s.launchId === selection.id : s.process?.pid === selection.pid,
+      ) ?? null
+    );
+  }
+  return sessions.find((s) => s.state !== "stopped" && s.state !== "failed") ?? sessions[0] ?? null;
 }
 
 const readSdk = Effect.fn("Sdk.reading")(function* (
@@ -375,15 +372,58 @@ const readSdk = Effect.fn("Sdk.reading")(function* (
           return await operator.seatDialogs(target.pid, signal);
         }
         case "logs": {
-          const launchId = await resolveSessionLaunchId(operator, request.session, signal);
+          const selected = await resolveSessionObservation(operator, request.session, signal);
+          const launchId =
+            selected?.launchId ??
+            (request.session && "id" in request.session ? request.session.id : null);
           if (!launchId) {
             return { launchId: null, sessionDir: null, logFiles: [], tailLines: [], items: [] };
           }
-          return await readSessionLogs(resolveSdkStateRoot(config), launchId, request.tail ?? 100);
+          try {
+            const logs = await operator.getSessionLogs(
+              {
+                launchId,
+                tail: request.tail ?? 100,
+                ...(config.revitState.kind === "isolated"
+                  ? { stateRoot: config.revitState.stateRoot }
+                  : {}),
+              },
+              signal,
+            );
+            return { ...logs, items: logs.tailLines };
+          } catch {
+            return { launchId, sessionDir: null, logFiles: [], tailLines: [], items: [] };
+          }
         }
         case "ops": {
-          const launchId = await resolveSessionLaunchId(operator, request.session, signal);
-          const operations = await readDurableOps(resolveSdkStateRoot(config), request.tail);
+          const selected = await resolveSessionObservation(operator, request.session, signal);
+          const launchId =
+            selected?.launchId ??
+            (request.session && "id" in request.session ? request.session.id : null);
+          if (request.session && !selected) {
+            return {
+              launchId,
+              productId: PE_TOOLS_PRODUCT_ID,
+              operations: [],
+              items: [],
+            };
+          }
+          const sessionFilter: DurableOpsSessionFilter | undefined = selected
+            ? {
+                ...(findPeProduct(selected)?.agentId
+                  ? { agentId: findPeProduct(selected)!.agentId! }
+                  : {}),
+                ...(selected.process?.pid !== undefined ? { pid: selected.process.pid } : {}),
+                ...(selected.process?.startTimeUtcTicks
+                  ? { startTimeUtcTicks: selected.process.startTimeUtcTicks }
+                  : {}),
+              }
+            : undefined;
+          const operations = await readDurableOps(
+            sdkStateRootFor(config),
+            request.tail,
+            sessionFilter,
+          );
           return {
             launchId,
             productId: PE_TOOLS_PRODUCT_ID,

@@ -232,14 +232,29 @@ def collect_installer_candidate(root: Path, source_revision: str, output_dir: Pa
         if item.is_file():
             sums_lines.append(f"{sha256_file(item).lower()}  {item.name}")
     (output_dir / "SHA256SUMS").write_text("\n".join(sums_lines) + "\n", encoding="utf-8")
+
+    sandbox_src = resolve_sdk_sandbox_dir(root)
+    if sandbox_src is not None and sandbox_src.is_dir():
+        shutil.copytree(sandbox_src, output_dir / "sdk-release-sandbox")
+    elif (root / "global.json").is_file():
+        raise RuntimeError(
+            f"Pinned SDK release-sandbox directory not found (expected {sandbox_src})."
+        )
     return output_dir
 
 
-def resolve_sdk_sandbox_dir(root: Path = ROOT) -> Path:
+def resolve_sdk_sandbox_dir(root: Path = ROOT, candidate_dir: Path | None = None) -> Path | None:
     explicit = os.environ.get("PE_SDK_RELEASE_SANDBOX", "").strip()
     if explicit and Path(explicit).is_dir():
         return Path(explicit)
-    pin = json.loads((root / "global.json").read_text(encoding="utf-8"))["msbuild-sdks"]["Pe.Revit.Sdk"]
+    if candidate_dir is not None:
+        bundled = candidate_dir / "sdk-release-sandbox"
+        if bundled.is_dir():
+            return bundled
+    global_json = root / "global.json"
+    if not global_json.is_file():
+        return None
+    pin = json.loads(global_json.read_text(encoding="utf-8"))["msbuild-sdks"]["Pe.Revit.Sdk"]
     nuget = Path(os.environ.get("NUGET_PACKAGES") or (Path.home() / ".nuget" / "packages"))
     return nuget / "pe.revit.sdk" / pin.lower() / "tools" / "release-sandbox"
 
@@ -271,32 +286,46 @@ def prove_msi(
         if pack_only:
             return 0
 
-    run_step(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "tools/release-sandbox/Check.ps1")])
+    sandbox_dir = resolve_sdk_sandbox_dir(ROOT, candidate_dir=candidate)
+    if sandbox_dir is None or not sandbox_dir.is_dir():
+        raise SystemExit(f"Missing SDK release-sandbox directory (checked candidate and NuGet cache): {sandbox_dir}")
+    proof_env = {**os.environ, "PE_SDK_RELEASE_SANDBOX": str(sandbox_dir)}
+
+    run_step(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "tools/release-sandbox/Check.ps1")],
+        env=proof_env,
+    )
     if os.environ.get("CI") or os.environ.get("USERNAME") == "WDAGUtilityAccount":
-        run_step([
-            "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-            str(ROOT / "tools/release-sandbox/Lifecycle.ps1"),
-            "-CandidateDirectory", str(candidate),
-            "-Output", str(evidence),
-        ])
+        run_step(
+            [
+                "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                str(ROOT / "tools/release-sandbox/Lifecycle.ps1"),
+                "-CandidateDirectory", str(candidate),
+                "-Output", str(evidence),
+            ],
+            env=proof_env,
+        )
     else:
-        sandbox_py = resolve_sdk_sandbox_dir(ROOT) / "sandbox.py"
+        sandbox_py = sandbox_dir / "sandbox.py"
         if not sandbox_py.is_file():
             raise SystemExit(f"Missing SDK Windows Sandbox launcher: {sandbox_py}")
         if evidence.exists():
             shutil.rmtree(evidence)
-        run_step([
-            sys.executable, str(sandbox_py), "run",
-            "--run-dir", str(evidence),
-            "--entry-script", "tools/sdk-release-sandbox/Lifecycle.ps1",
-            "--copy", f"{candidate}=candidate",
-            "--copy", f"{ROOT / 'tools/release-sandbox/Lifecycle.ps1'}=tools/sdk-release-sandbox/Lifecycle.ps1",
-            "--entry-arg=-CandidateDirectory",
-            "--entry-arg", r"C:\GateInput\candidate",
-            "--entry-arg=-Output",
-            "--entry-arg", r"C:\GateEvidence",
-            "--replace",
-        ])
+        run_step(
+            [
+                sys.executable, str(sandbox_py), "run",
+                "--run-dir", str(evidence),
+                "--entry-script", "tools/sdk-release-sandbox/Lifecycle.ps1",
+                "--copy", f"{candidate}=candidate",
+                "--copy", f"{ROOT / 'tools/release-sandbox/Lifecycle.ps1'}=tools/sdk-release-sandbox/Lifecycle.ps1",
+                "--entry-arg=-CandidateDirectory",
+                "--entry-arg", r"C:\GateInput\candidate",
+                "--entry-arg=-Output",
+                "--entry-arg", r"C:\GateEvidence",
+                "--replace",
+            ],
+            env=proof_env,
+        )
     return 0
 
 
