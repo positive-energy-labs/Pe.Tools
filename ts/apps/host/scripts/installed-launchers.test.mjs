@@ -179,7 +179,7 @@ test(
       await once(server, "listening");
       await writeFile(receipt + ".new", JSON.stringify({
         pid, port: server.address().port, processStartUtc: start,
-        schemaVersion: 3, lane: "installed", instanceId: "fixture", version: "0.7.42",
+        schemaVersion: 1, lane: "installed", instanceId: "fixture", version: "0.7.42",
         token: "fixture-service-token", health: "/host/status",
       }));
       await rename(receipt + ".new", receipt);
