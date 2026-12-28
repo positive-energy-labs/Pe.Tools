@@ -169,10 +169,20 @@ test.each(["tracked.txt", "new.txt"])("an uncommitted %s refuses before any stag
 });
 
 test.each<[string, string[], string]>([
-  ["a changed file", ["-c", "alias.edit=!echo changed > new.txt", "edit"], "files changed"],
+  [
+    "a changed file",
+    [
+      process.execPath,
+      "--input-type=module",
+      "-e",
+      "import { writeFileSync } from 'node:fs'; writeFileSync('new.txt', 'changed\\n');",
+    ],
+    "files changed",
+  ],
   [
     "a new commit",
     [
+      "git",
       "-c",
       "user.name=probe",
       "-c",
@@ -185,11 +195,11 @@ test.each<[string, string[], string]>([
     ],
     "HEAD moved to",
   ],
-])("%s during the run is red", (_, args, text) => {
+])("%s during the run is red", (_, command, text) => {
   const { exit, summary } = land(suite("test @pe/browser", vitestSkipped), {
     name: "meddle",
     cwd: checkout,
-    command: ["git", ...args],
+    command,
   });
   expect(summary).toContain(`checkout: ${text}`);
   expect(summary).toContain(`RED, do not land ${commit}: checkout\n`);
