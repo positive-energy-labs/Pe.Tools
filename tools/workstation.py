@@ -305,14 +305,14 @@ def stage_npm_client(source=None, *, lockfile=None, verify_lockfile=True):
     origin = ""
     explicit_feed = os.environ.get("PE_SDK_FEED", "").strip()
     local_feed_dir = None
-    if explicit_feed:
+    if source is not None and source.kind == "local" and source.feed:
+        local_feed_dir = Path(source.feed)
+    elif explicit_feed:
         feed_dir = (ROOT / Path(explicit_feed).expanduser()).resolve()
         if not feed_dir.is_dir():
             print(f"PE_SDK_FEED points to a missing directory: {feed_dir}", file=sys.stderr)
             return 1
         local_feed_dir = feed_dir
-    elif source is not None and source.kind == "local" and source.feed:
-        local_feed_dir = Path(source.feed)
     else:
         default_local = Path.home() / "source/feeds/pe-revit-sdk"
         if locate_local_npm_tarball(default_local, pin) is not None:
