@@ -283,8 +283,8 @@ Phase 'upgrade N to N+1 stops incumbent and starts healthy successor' @('later r
   $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Pe.Tools Sandbox Proof' -CertStoreLocation 'Cert:\CurrentUser\My' -NotAfter (Get-Date).AddDays(2)
   $cerPath = "$work\sandbox-proof.cer"
   $null = Export-Certificate -Cert $cert -FilePath $cerPath -Force
-  $null = Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\CurrentUser\Root'
-  $null = Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\CurrentUser\TrustedPublisher'
+  $null = Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\LocalMachine\Root'
+  $null = Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\LocalMachine\TrustedPublisher'
 
   $db = Open-MsiDatabase $candidate 0
   $upgradeCode = @(Read-MsiRows $db "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='UpgradeCode'" 1)[0][0]
@@ -383,7 +383,7 @@ Phase 'upgrade N to N+1 stops incumbent and starts healthy successor' @('later r
     }
   } finally {
     Remove-Item -LiteralPath "$root\releases.json", "$root\releases.json.p7s", "$root\release-publisher-policy.json" -Force -ErrorAction SilentlyContinue
-    foreach ($storePath in @('Cert:\CurrentUser\My', 'Cert:\CurrentUser\Root', 'Cert:\CurrentUser\TrustedPublisher')) {
+    foreach ($storePath in @('Cert:\CurrentUser\My', 'Cert:\LocalMachine\Root', 'Cert:\LocalMachine\TrustedPublisher')) {
       Get-ChildItem -LiteralPath $storePath -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $cert.Thumbprint } | Remove-Item -Force -ErrorAction SilentlyContinue
     }
   }

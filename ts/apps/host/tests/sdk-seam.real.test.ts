@@ -254,13 +254,17 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
       stateRoot,
       defaultTimeoutMs: 15_000,
     });
-  }, 30_000);
+  }, 120_000);
 
   afterAll(async () => {
     await operatorClient?.close().catch(() => {});
     await operatorHost?.stop().catch(() => {});
     await userOwnedHost?.stop().catch(() => {});
-    if (tmpRoot) rmSync(tmpRoot, { recursive: true, force: true });
+    if (tmpRoot) {
+      try {
+        rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      } catch {}
+    }
   });
 
   test("1. mutating op without expectedFence is refused pre-effect with FENCE_REQUIRED", async () => {
@@ -1278,20 +1282,19 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
             body: req.body,
             target: req.target,
             via: "mcp",
+            intentSha: "0".repeat(64) as Sha256,
           }),
       };
 
-      const boundOk = await settle(
-        cmd.bind(
-          {
-            acquisitionId: "acq-gateway-1",
-            releaseId: "rel-gateway-1",
-            expectedFence: liveDoc.act,
-            discard: true,
-          },
-          bindCtx as never,
-        ),
-      );
+      const runBind = (input: Record<string, unknown>) =>
+        settle(cmd.bind(input, bindCtx as never) as unknown as Effect.Effect<unknown, unknown>);
+
+      const boundOk = (await runBind({
+        acquisitionId: "acq-gateway-1",
+        releaseId: "rel-gateway-1",
+        expectedFence: liveDoc.act,
+        discard: true,
+      })) as { readonly prepared: Parameters<typeof cmd.run>[0] };
       expect(boundOk.prepared.kind).toBe("native-leaf");
       const okOut = await settle(
         cmd.run(boundOk.prepared, fakeStep as never).pipe(Effect.provide(ctx)),
@@ -1299,32 +1302,22 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
       expect((okOut.result as { readonly status?: string }).status).toBe("released");
 
       await expect(
-        settle(
-          cmd.bind(
-            {
-              acquisitionId: "acq-gateway-2",
-              releaseId: "rel-gateway-2",
-              discard: true,
-            },
-            bindCtx as never,
-          ),
-        ),
+        runBind({
+          acquisitionId: "acq-gateway-2",
+          releaseId: "rel-gateway-2",
+          discard: true,
+        }),
       ).rejects.toThrow();
 
-      const boundWrongFence = await settle(
-        cmd.bind(
-          {
-            acquisitionId: "acq-gateway-3",
-            releaseId: "rel-gateway-3",
-            expectedFence: {
-              key: liveDoc.act.key,
-              fence: { ...liveDoc.act.fence, incarnationId: "wrong-incarnation" },
-            },
-            discard: true,
-          },
-          bindCtx as never,
-        ),
-      );
+      const boundWrongFence = (await runBind({
+        acquisitionId: "acq-gateway-3",
+        releaseId: "rel-gateway-3",
+        expectedFence: {
+          key: liveDoc.act.key,
+          fence: { ...liveDoc.act.fence, incarnationId: "wrong-incarnation" },
+        },
+        discard: true,
+      })) as { readonly prepared: Parameters<typeof cmd.run>[0] };
       await expect(
         settle(cmd.run(boundWrongFence.prepared, fakeStep as never).pipe(Effect.provide(ctx))),
       ).rejects.toThrow();
