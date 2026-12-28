@@ -291,9 +291,9 @@ def prove_msi(
             "--entry-script", "tools/sdk-release-sandbox/Lifecycle.ps1",
             "--copy", f"{candidate}=candidate",
             "--copy", f"{ROOT / 'tools/release-sandbox/Lifecycle.ps1'}=tools/sdk-release-sandbox/Lifecycle.ps1",
-            "--entry-arg", "-CandidateDirectory",
+            "--entry-arg=-CandidateDirectory",
             "--entry-arg", r"C:\GateInput\candidate",
-            "--entry-arg", "-Output",
+            "--entry-arg=-Output",
             "--entry-arg", r"C:\GateEvidence",
             "--replace",
         ])
