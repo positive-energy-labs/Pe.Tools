@@ -2438,8 +2438,8 @@ packages:
     engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
 
   '@pe/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':
-    resolution: {integrity: sha512-iwX/F4XdmngGsWBTFpOZchMX7QT8hDW9yLMtEn34vWiWAkbIOCBCYrHSBYuE/VtP1Mn6fck7S9JdS2Bmkj3jwg==, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}
-    version: 2.0.0-cleanroom.35
+    resolution: {integrity: sha512-sdQAkNqB3QkS/f3hRt/uAgU7wF4FRzxL4vHlhUGz6gdpOx95uueOY6PgyzLI82T7hyRzdX5l+LfzvU5s+q0UCQ==, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}
+    version: 2.0.0-cleanroom.36
     engines: {node: '>=22.0.0'}
 
   '@polka/url@1.0.0-next.29':

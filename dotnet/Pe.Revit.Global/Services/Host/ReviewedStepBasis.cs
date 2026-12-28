@@ -10,5 +10,5 @@ internal sealed record ReviewedStepBasis(string DocumentKey, long? Revision, Doc
             new ReviewedStepBasis(
                 after.DocumentKeyId,
                 after.Revision,
-                after.ToWire(DocumentTrackerHost.ResolveKeyEpoch(after.Fence))));
+                after.ToWire()));
 }

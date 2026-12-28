@@ -15,7 +15,7 @@ import json, shutil, socket, subprocess, sys, time; sys.path.insert(0, "tools")
 from pathlib import Path
 
 import acceptance
-from drive import Drive, Failed, own_sessions
+from drive import Drive, Failed, own_sessions, ticks_to_utc_iso
 
 FIXED, OPENINGS = "--fixed" in sys.argv, "--saves" not in sys.argv
 NEW_LOCAL = """using Autodesk.Revit.DB;
@@ -116,9 +116,7 @@ with Drive("central-writes", needs="windows") as d:
         ticks = process.get("startTimeUtcTicks")
         start_utc = process.get("processStartUtc")
         if not start_utc and ticks is not None:
-            unix_secs = (int(ticks) - 621355968000000000) / 10_000_000
-            whole, frac = divmod(int(round(unix_secs * 1000)), 1000)
-            start_utc = f"{time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(whole))}.{frac:03d}Z"
+            start_utc = ticks_to_utc_iso(ticks)
         proc_payload = {
             "pid": process.get("pid"),
             "processStartUtc": start_utc or "",

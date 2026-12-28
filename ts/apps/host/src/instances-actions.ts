@@ -193,13 +193,13 @@ async function hashFile(path: string) {
   return { sha256: hash.digest("hex"), bytes };
 }
 
-function docSummaryToAct(doc: TrackedDocumentSummary): DocumentActTarget {
+export function docSummaryToAct(doc: TrackedDocumentSummary): DocumentActTarget {
   return {
     key: doc.key.id as DocumentActTarget["key"],
     fence: {
       incarnationId: doc.fence.openIncarnationId,
       openId: String(doc.fence.openSequence),
-      keyEpoch: 0,
+      keyEpoch: doc.fence.keyEpoch ?? 0,
     },
   };
 }

@@ -2147,6 +2147,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
                 openIncarnationId: opening.fence.incarnationId,
                 openSequence: 10,
                 revisionSequence: 7,
+                keyEpoch: 0,
               });
               return Effect.succeed(
                 makeOpEnvelope({
@@ -3225,6 +3226,7 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
           openIncarnationId: "inc-2",
           openSequence: 4,
           revisionSequence: 3,
+          keyEpoch: 3,
         });
         expect(
           decodeLineagePayload({
@@ -3244,6 +3246,7 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
               openIncarnationId: "inc-2",
               openSequence: 4,
               revisionSequence: 2,
+              keyEpoch: 2,
             },
             removedOpenIds: ["4"],
             reason: "saved as new file",
@@ -3351,6 +3354,93 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
         expect(classified.outcome.kind).toBe("unknown");
         expect((classified.outcome as { touched?: unknown }).touched).toEqual(touched);
         expect((classified.outcome as { opReceipt?: unknown }).opReceipt).toEqual(opReceipt);
+      }),
+  );
+
+  effectTest(
+    "Stage 3.2H Item #10: Host restart after Save As A->B keeps keyEpoch:1 across replayed doc.opened(A, 0) and doc.lineage(A->B, 0->1)",
+    () =>
+      Effect.gen(function* () {
+        const { controls, fleet } = yield* bootFleet("fleet-restart-saveas");
+        const events = yield* Queue.unbounded<FleetEvent>();
+        yield* fleet.events.pipe(
+          Stream.runForEach((ev) => Queue.offer(events, ev).pipe(Effect.asVoid)),
+          Effect.forkScoped,
+        );
+        const s1 = makeSession("s-restart-saveas", 9091);
+        const docA = makeTrackedDoc({
+          key: DOC_KEY_1,
+          openIncarnationId: "inc-saveas-1",
+          openSequence: 7,
+          revisionSequence: 0,
+          keyEpoch: 0,
+          title: "A.rvt",
+        });
+        const docBAtSaveAs = makeTrackedDoc({
+          key: DOC_KEY_2,
+          openIncarnationId: "inc-saveas-1",
+          openSequence: 7,
+          revisionSequence: 1,
+          keyEpoch: 1,
+          title: "B.rvt",
+        });
+        const docB = makeTrackedDoc({
+          key: DOC_KEY_2,
+          openIncarnationId: "inc-saveas-1",
+          openSequence: 7,
+          revisionSequence: 2,
+          keyEpoch: 1,
+          title: "B.rvt",
+        });
+
+        yield* controls.revit.setDocs(s1.sessionId, [docB]);
+        yield* controls.revit.addSession(s1);
+        yield* nextEventMatching(
+          events,
+          (e) =>
+            e.type === "roster" &&
+            e.roster.documents.some((d) => d.act.key === DOC_KEY_2 && d.act.fence.keyEpoch === 1),
+        );
+
+        yield* controls.revit.pushEvent(
+          s1.sessionId,
+          makeSseEvent(1, SSE_EVENT_TYPES.docOpened, docA as never),
+        );
+        yield* controls.revit.pushEvent(
+          s1.sessionId,
+          makeSseEvent(2, SSE_EVENT_TYPES.docLineage, {
+            kind: "saved_as",
+            document: docBAtSaveAs,
+            previousDocumentKeyId: DOC_KEY_1,
+            previousFence: docA.fence,
+            reason: "save-as",
+          } as never),
+        );
+        const docBNext = makeTrackedDoc({
+          key: DOC_KEY_2,
+          openIncarnationId: "inc-saveas-1",
+          openSequence: 7,
+          revisionSequence: 3,
+          keyEpoch: 1,
+          title: "B.rvt",
+        });
+        yield* controls.revit.pushEvent(
+          s1.sessionId,
+          makeSseEvent(3, SSE_EVENT_TYPES.docChanged, docBNext as never),
+        );
+        yield* nextEventMatching(
+          events,
+          (e) => e.type === "document-changed" && e.document.changeRevision === 3,
+        );
+
+        const after = yield* fleet.roster;
+        const doc = after.documents.find((d) => d.act.fence.openId === "7")!;
+        expect(doc.act.key).toBe(DOC_KEY_2);
+        expect(doc.act.fence.keyEpoch).toBe(1);
+        expect(doc.changeRevision).toBe(3);
+        const lin = after.lineage?.find((l) => l.fromKey === DOC_KEY_1 && l.toKey === DOC_KEY_2);
+        expect(lin?.fromFence?.keyEpoch).toBe(0);
+        expect(lin?.toFence?.keyEpoch).toBe(1);
       }),
   );
 });

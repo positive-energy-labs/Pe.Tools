@@ -210,6 +210,7 @@ export function makeTrackedDoc(input: {
   readonly openIncarnationId: string;
   readonly openSequence: number;
   readonly revisionSequence: number;
+  readonly keyEpoch?: number;
   readonly title?: string;
   readonly isActive?: boolean;
   readonly path?: string | null;
@@ -237,6 +238,7 @@ export function makeTrackedDoc(input: {
       openIncarnationId: input.openIncarnationId,
       openSequence: input.openSequence,
       revisionSequence: input.revisionSequence,
+      keyEpoch: input.keyEpoch ?? 0,
     },
     isActive: input.isActive ?? true,
     openedAtUtc: DEFAULT_NOW_ISO,

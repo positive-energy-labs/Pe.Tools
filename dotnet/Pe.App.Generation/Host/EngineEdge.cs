@@ -58,7 +58,7 @@ internal static class EngineEdge {
                 ? new JObject {
                     ["incarnationId"] = fence.OpenIncarnationId,
                     ["openId"] = fence.OpenSequence.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    ["keyEpoch"] = 0
+                    ["keyEpoch"] = fence.KeyEpoch
                 }
                 : null,
             ["title"] = document.Title,

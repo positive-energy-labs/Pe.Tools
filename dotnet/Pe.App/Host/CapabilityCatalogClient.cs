@@ -26,17 +26,13 @@ internal sealed record CapabilityTarget(string? Session, string? DocumentKey, Do
         if (uiapp.ActiveUIDocument?.Document is not { } doc) return new(session, null, null);
         var basis = PeAppShell.Documents?.CaptureBasis(doc)
             ?? DocumentTracker.CaptureBasisOrUntracked(PeAppShell.Documents, doc);
-        var keyEpoch = PeAppShell.ResolveDocumentKeyEpoch(
-            basis.OpenIncarnationId,
-            basis.OpenSequence,
-            basis.DocumentKeyId);
         return new(
             session,
             basis.DocumentKeyId,
             new DocumentOpenFence(
                 basis.OpenIncarnationId,
                 basis.OpenSequence.ToString(CultureInfo.InvariantCulture),
-                keyEpoch));
+                basis.Fence.KeyEpoch));
     }
 
     internal string RequireSession() => this.Session ??

@@ -43,6 +43,7 @@ import {
   type DesktopHostConfigValue,
 } from "../src/desktop-config.ts";
 import { gatewayExecutor } from "../src/gateway-actions.ts";
+import { docSummaryToAct } from "../src/instances-actions.ts";
 import { HostFacts } from "../src/host-facts.ts";
 import { startHostStopGuard } from "../src/host-lifecycle.ts";
 import { makeRevitOperatorStep } from "../src/local/contributions.ts";
@@ -1210,7 +1211,7 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
     }
   });
 
-  test("13. document.temporary.release succeeds with matching fence via public gateway and refuses without one", async () => {
+  test("13. family.temporary.acquire (status: held) and document.temporary.release succeed via public gateway and refuse invalid fence", async () => {
     const scope = Scope.makeUnsafe();
     const hostDir = mkdtempSync(join(tmpdir(), "pe-seam-gateway-"));
     const blobs = BlobStore.of({
@@ -1251,6 +1252,33 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
       const roster = await settle(fleet.roster);
       const liveDoc = roster.documents.find((d) => d.sessionId === operatorHost.info.launchId)!;
 
+      expect(
+        docSummaryToAct({
+          key: {
+            id: liveDoc.act.key,
+            kind: "project",
+            isDetached: false,
+            isWorkshared: false,
+            isCentral: false,
+          },
+          fence: {
+            documentKeyId: liveDoc.act.key,
+            openIncarnationId: liveDoc.act.fence.incarnationId,
+            openSequence: Number(liveDoc.act.fence.openId),
+            revisionSequence: liveDoc.changeRevision,
+            keyEpoch: 1,
+          },
+          isActive: true,
+          openedAtUtc: new Date().toISOString(),
+        }).fence.keyEpoch,
+      ).toBe(1);
+
+      const acquireCmd = gatewayExecutor(
+        "family.temporary.acquire",
+        fleet,
+        () => Effect.void,
+        pictureCaptures(join(hostDir, "pictures")),
+      );
       const cmd = gatewayExecutor(
         "document.temporary.release",
         fleet,
@@ -1258,6 +1286,12 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
         pictureCaptures(join(hostDir, "pictures")),
       );
       const sessionTarget = { kind: "session", session: operatorHost.info.launchId } as const;
+      const docTarget = {
+        kind: "document",
+        key: liveDoc.act.key,
+        fence: liveDoc.act.fence,
+        session: operatorHost.info.launchId,
+      } as const;
       const bindCtx = {
         target: sessionTarget,
         by: {
@@ -1267,6 +1301,7 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
         },
         admissionId: randomUUID(),
       };
+      const acquireBindCtx = { ...bindCtx, target: docTarget };
       const fakeStep = {
         native: (req: {
           readonly key: string;
@@ -1286,13 +1321,30 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
           }),
       };
 
+      const boundAcquire = (await settle(
+        acquireCmd.bind(
+          { acquisitionId: "acq-gateway-1", familyId: 101 },
+          acquireBindCtx as never,
+        ) as unknown as Effect.Effect<unknown, unknown>,
+      )) as { readonly prepared: Parameters<typeof acquireCmd.run>[0] };
+      expect(boundAcquire.prepared.kind).toBe("native-leaf");
+      const acquireOut = await settle(
+        acquireCmd.run(boundAcquire.prepared, fakeStep as never).pipe(Effect.provide(ctx)),
+      );
+      const acquireResult = acquireOut.result as {
+        readonly status?: string;
+        readonly document?: typeof liveDoc.act;
+      };
+      expect(acquireResult.status).toBe("held");
+      expect(acquireResult.document).toEqual(liveDoc.act);
+
       const runBind = (input: Record<string, unknown>) =>
         settle(cmd.bind(input, bindCtx as never) as unknown as Effect.Effect<unknown, unknown>);
 
       const boundOk = (await runBind({
         acquisitionId: "acq-gateway-1",
         releaseId: "rel-gateway-1",
-        expectedFence: liveDoc.act,
+        expectedFence: acquireResult.document,
         discard: true,
       })) as { readonly prepared: Parameters<typeof cmd.run>[0] };
       expect(boundOk.prepared.kind).toBe("native-leaf");

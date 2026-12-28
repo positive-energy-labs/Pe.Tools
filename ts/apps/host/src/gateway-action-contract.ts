@@ -27,5 +27,7 @@ const isTemporary = (key: string) =>
 
 function temporarySucceeded(value: unknown): boolean {
   const status = value && typeof value === "object" && "status" in value ? value.status : undefined;
-  return status === "acquired" || status === "borrowed" || status === "released";
+  return (
+    status === "acquired" || status === "borrowed" || status === "held" || status === "released"
+  );
 }

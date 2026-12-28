@@ -3,7 +3,6 @@ using Pe.Revit.Public.Db;
 using Pe.Revit.Public.Identity;
 using Pe.Revit.Public.Ui;
 using Pe.Shared.RevitData;
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -11,28 +10,7 @@ using System.Text;
 namespace Pe.Revit.Extensions.ProjDocument;
 
 public static class DocumentTrackerHost {
-    private static readonly ConcurrentDictionary<(string IncarnationId, long OpenSequence), (string Key, int Epoch)> FallbackKeyEpochs = new();
-
     public static IUiDocumentTracker? Current { get; set; }
-    public static Func<string, long, string, int>? KeyEpochResolver { get; set; }
-
-    public static int ResolveKeyEpoch(OpenFence fence) {
-        if (KeyEpochResolver is { } resolver)
-            return resolver(fence.OpenIncarnationId, fence.OpenSequence, fence.DocumentKeyId);
-        if (string.IsNullOrWhiteSpace(fence.OpenIncarnationId) || string.IsNullOrWhiteSpace(fence.DocumentKeyId))
-            return 0;
-        var slot = (fence.OpenIncarnationId, fence.OpenSequence);
-        var updated = FallbackKeyEpochs.AddOrUpdate(
-            slot,
-            static (_, key) => (key, 0),
-            static (_, prev, key) => string.Equals(prev.Key, key, StringComparison.Ordinal)
-                ? prev
-                : (key, prev.Epoch + 1),
-            fence.DocumentKeyId);
-        return updated.Epoch;
-    }
-
-    public static void ResetFallbackKeyEpochs() => FallbackKeyEpochs.Clear();
 }
 
 public static class DocumentIdentityExtensions {
@@ -94,7 +72,7 @@ public static class DocumentIdentityExtensions {
         new(
             fence.OpenIncarnationId,
             fence.OpenSequence.ToString(CultureInfo.InvariantCulture),
-            keyEpoch ?? DocumentTrackerHost.ResolveKeyEpoch(fence));
+            keyEpoch ?? fence.KeyEpoch);
 
     public static bool TryGetOpenLifetime(this Document doc, out DocumentKey key, out OpenFence fence) {
         try {

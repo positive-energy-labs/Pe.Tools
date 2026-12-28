@@ -86,7 +86,8 @@ catalog.Register(new LambdaHandler(
                 activeDoc.Key.Title ?? "Hospital.rvt",
                 activeDoc.Basis?.SavedRevision,
                 activeDoc.Basis?.NumberOfSaves,
-                linkObs);
+                linkObs,
+                activeDoc.Fence.KeyEpoch);
             updated = activeDoc;
         }
         events.Publish(SseEventTypes.DocChanged, productId.Id, agentId, PeWireJson.Serialize(updated));
@@ -177,6 +178,7 @@ catalog.Register(new LambdaHandler(
             }
             var newKey = mode == "save-as" ? "file:bbbbbbbbbbbbbbbbbbbbbbbb" : before.Key.Id;
             var newRev = before.Fence.RevisionSequence + 1;
+            var newKeyEpoch = mode == "save-as" ? before.Fence.KeyEpoch + 1 : before.Fence.KeyEpoch;
             after = BuildDoc(
                 newKey,
                 before.Fence.OpenIncarnationId,
@@ -186,7 +188,8 @@ catalog.Register(new LambdaHandler(
                 Path.GetFileName(targetPath),
                 savedRevision: newRev,
                 numberOfSaves: (before.Basis?.NumberOfSaves ?? 0) + 1,
-                linkObs);
+                linkObs,
+                newKeyEpoch);
             activeDoc = after;
         }
         if (mode == "save-as") {
@@ -204,6 +207,43 @@ catalog.Register(new LambdaHandler(
         }
         var saveResult = new DocsSaveResult(after.Key.Id, mode, true, false, after, targetPath);
         return PeOperationOutcome.Committed(PeWireJson.Serialize(saveResult), EffectKnowledge.Confirmed);
+    }));
+
+catalog.Register(new LambdaHandler(
+    new PeOperationDescriptor("family.temporary.acquire", EffectClass.SessionMutating, "Loopback temporary family acquire", RequiresFence: true),
+    ctx => {
+        if (ctx.ExpectedFence is null) {
+            return PeOperationOutcome.Rejected(new PeError(PeErrorCodes.FenceRequired, "family.temporary.acquire requires expectedFence.", false));
+        }
+        TrackedDocumentSummary snap;
+        lock (stateLock) {
+            snap = activeDoc;
+            if (!ctx.ExpectedFence.Matches(snap.Fence)) {
+                return PeOperationOutcome.Rejected(new PeError(PeErrorCodes.DocFenceMismatch, "Temporary acquire fence mismatch.", false));
+            }
+        }
+        string? acqId = null;
+        if (!string.IsNullOrWhiteSpace(ctx.InputJson)) {
+            using var doc = JsonDocument.Parse(ctx.InputJson);
+            if (doc.RootElement.TryGetProperty("acquisitionId", out var a) && a.ValueKind == JsonValueKind.String)
+                acqId = a.GetString();
+        }
+        var payload = JsonSerializer.Serialize(new {
+            acquisitionId = acqId ?? "acq-1",
+            status = "held",
+            document = new {
+                key = snap.Key.Id,
+                fence = new {
+                    incarnationId = snap.Fence.OpenIncarnationId,
+                    openId = snap.Fence.OpenSequence.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    keyEpoch = snap.Fence.KeyEpoch
+                }
+            },
+            recoveryId = "handle-1",
+            detail = (string?)null,
+            recordedStatus = "held"
+        });
+        return PeOperationOutcome.Committed(payload, EffectKnowledge.Confirmed);
     }));
 
 catalog.Register(new LambdaHandler(
@@ -277,7 +317,8 @@ catalog.Register(new LambdaHandler(
                     activeDoc.Key.Title ?? "Hospital.rvt",
                     activeDoc.Basis?.SavedRevision,
                     activeDoc.Basis?.NumberOfSaves,
-                    linkObs);
+                    linkObs,
+                    activeDoc.Fence.KeyEpoch);
                 updated = activeDoc;
             }
             envelope = events.Publish(SseEventTypes.DocChanged, productId.Id, agentId, PeWireJson.Serialize(updated));
@@ -288,7 +329,7 @@ catalog.Register(new LambdaHandler(
 var options = new AgentServerOptions(
     productId: productId,
     productVersion: "0.7.54-loopback",
-    sdkVersion: "2.0.0-cleanroom.35",
+    sdkVersion: "2.0.0-cleanroom.36",
     launchId: launchId,
     agentId: agentId,
     process: processIdentity,
@@ -397,7 +438,8 @@ static TrackedDocumentSummary BuildDoc(
     string title,
     long? savedRevision,
     int? numberOfSaves,
-    LinkedSourceObservation link) {
+    LinkedSourceObservation link,
+    int keyEpoch = 0) {
     var key = new DocumentKey(
         Id: keyId,
         Kind: DocumentKind.Project,
@@ -410,7 +452,7 @@ static TrackedDocumentSummary BuildDoc(
         IsWorkshared: false,
         CloudRegion: null,
         IsCentral: false);
-    var fence = new OpenFence(keyId, incarnationId, openSeq, revSeq);
+    var fence = new OpenFence(keyId, incarnationId, openSeq, revSeq, keyEpoch);
     var opening = new DocumentOpening(keyId, incarnationId, openSeq, title, pathName, false, false, false, false, null);
     var basis = DocumentBasis.Create(
         opening,

@@ -93,6 +93,13 @@ class Deferred(Exception):
     """Nothing was started because the desk is not idle yet; fleet retries on exit 75."""
 
 
+def ticks_to_utc_iso(ticks: int | str) -> str:
+    """Convert .NET UTC ticks (100ns intervals since 0001-01-01) to exact 7-digit ISO-8601 UTC."""
+    ticks_since_epoch = int(ticks) - 621355968000000000
+    whole, rem_ticks = divmod(ticks_since_epoch, 10_000_000)
+    return f"{time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(whole))}.{rem_ticks:07d}Z"
+
+
 def require_cli(name: str, *, timeout: float = 10) -> str:
     """Resolve `name` on PATH and verify `[exe, '--version']` runs. Fails fast before Revit starts if missing or blocked."""
     exe = shutil.which(name)

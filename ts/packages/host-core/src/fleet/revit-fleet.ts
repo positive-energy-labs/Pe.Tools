@@ -1,7 +1,6 @@
 import {
   sameOpenFence,
   type DocumentActTarget,
-  type DocumentKey,
   type DocumentLineageEvent,
 } from "@pe/host-contracts/agent";
 import {
@@ -131,16 +130,6 @@ interface SessionEntry {
   >;
   lineage: DocumentLineageEvent[];
   readonly lineageSeq: Map<string, number>;
-  readonly keyEpochs: Map<string, { readonly key: DocumentKey; readonly epoch: number }>;
-  readonly pendingKeyTransitions: Map<
-    string,
-    {
-      readonly fromKey: DocumentKey;
-      readonly fromEpoch: number;
-      readonly toKey: DocumentKey;
-      readonly toEpoch: number;
-    }
-  >;
   cursor: number;
   streamLost: boolean;
   connection: string;
@@ -627,56 +616,13 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           ),
         );
 
-      const openingEpochKey = (incarnationId: string, openId: string) =>
-        `${incarnationId}\0${openId}`;
-
-      const resolveKeyEpoch = (
-        entry: SessionEntry,
-        incarnationId: string,
-        openId: string,
-        key: DocumentKey,
-        forcedEpoch?: number,
-      ): number => {
-        const slot = openingEpochKey(incarnationId, openId);
-        const existing = entry.keyEpochs.get(slot);
-        if (forcedEpoch !== undefined) {
-          entry.keyEpochs.set(slot, { key, epoch: forcedEpoch });
-          return forcedEpoch;
-        }
-        if (!existing) {
-          entry.keyEpochs.set(slot, { key, epoch: 0 });
-          return 0;
-        }
-        if (existing.key !== key) {
-          const next = existing.epoch + 1;
-          entry.keyEpochs.set(slot, { key, epoch: next });
-          entry.pendingKeyTransitions.set(slot, {
-            fromKey: existing.key,
-            fromEpoch: existing.epoch,
-            toKey: key,
-            toEpoch: next,
-          });
-          return next;
-        }
-        return existing.epoch;
-      };
-
-      const upsertTrackedDoc = (
+      const mergeTrackedDoc = (
         entry: SessionEntry,
         summary: TrackedDocumentSummary,
-        forcedKeyEpoch?: number,
+        prev: FleetDocument | undefined,
       ): { readonly doc: FleetDocument; readonly changed: boolean } | null => {
-        const openId = String(summary.fence.openSequence);
-        const keyEpoch = resolveKeyEpoch(
-          entry,
-          summary.fence.openIncarnationId,
-          openId,
-          summary.key.id as DocumentKey,
-          forcedKeyEpoch,
-        );
-        const mapped = trackedDocumentToFleet(entry.ref.sessionId, summary, undefined, keyEpoch);
+        const mapped = trackedDocumentToFleet(entry.ref.sessionId, summary);
         if (!mapped) return null;
-        const prev = entry.documents.get(openId);
         const cached = entry.projectHomes.get(projectHomeKey(mapped.act));
         const withHome: FleetDocument =
           cached && !mapped.isFamilyDocument
@@ -686,22 +632,34 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                 ...(cached.binding ? { projectBinding: cached.binding } : {}),
               }
             : mapped;
-        const ahead =
+        if (
           prev &&
-          projectHomeKey(prev.act) === projectHomeKey(withHome.act) &&
-          prev.changeRevision > withHome.changeRevision
-            ? prev
-            : null;
-        const doc: FleetDocument = ahead
-          ? {
-              ...withHome,
-              changeRevision: ahead.changeRevision,
-              source: ahead.source,
-              ...(ahead.sdkFence ? { sdkFence: ahead.sdkFence } : {}),
-            }
-          : withHome;
-        entry.documents.set(openId, doc);
-        return { doc, changed: prev !== undefined && doc.changeRevision > prev.changeRevision };
+          prev.act.fence.incarnationId === withHome.act.fence.incarnationId &&
+          prev.act.fence.openId === withHome.act.fence.openId &&
+          (prev.act.fence.keyEpoch > withHome.act.fence.keyEpoch ||
+            (prev.act.fence.keyEpoch === withHome.act.fence.keyEpoch &&
+              prev.changeRevision > withHome.changeRevision))
+        ) {
+          return { doc: prev, changed: false };
+        }
+        return {
+          doc: withHome,
+          changed:
+            prev !== undefined &&
+            (withHome.changeRevision > prev.changeRevision ||
+              withHome.act.fence.keyEpoch > prev.act.fence.keyEpoch),
+        };
+      };
+
+      const upsertTrackedDoc = (
+        entry: SessionEntry,
+        summary: TrackedDocumentSummary,
+      ): { readonly doc: FleetDocument; readonly changed: boolean } | null => {
+        const openId = String(summary.fence.openSequence);
+        const merged = mergeTrackedDoc(entry, summary, entry.documents.get(openId));
+        if (!merged) return null;
+        entry.documents.set(openId, merged.doc);
+        return merged;
       };
 
       const snapshotDocuments = Effect.fn("RevitFleet.snapshotDocuments")(function* (
@@ -713,41 +671,10 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         const changedDocs: FleetDocument[] = [];
         for (const summary of docs) {
           const openId = String(summary.fence.openSequence);
-          const prev = previous.get(openId);
-          const keyEpoch = resolveKeyEpoch(
-            entry,
-            summary.fence.openIncarnationId,
-            openId,
-            summary.key.id as DocumentKey,
-          );
-          const mapped = trackedDocumentToFleet(entry.ref.sessionId, summary, undefined, keyEpoch);
-          if (!mapped) continue;
-          const cached = entry.projectHomes.get(projectHomeKey(mapped.act));
-          const withHome: FleetDocument = {
-            ...mapped,
-            ...(cached && !mapped.isFamilyDocument
-              ? {
-                  projectHome: cached.path,
-                  ...(cached.binding ? { projectBinding: cached.binding } : {}),
-                }
-              : {}),
-          };
-          const ahead =
-            prev &&
-            projectHomeKey(prev.act) === projectHomeKey(withHome.act) &&
-            prev.changeRevision > withHome.changeRevision
-              ? prev
-              : null;
-          const doc: FleetDocument = ahead
-            ? {
-                ...withHome,
-                changeRevision: ahead.changeRevision,
-                source: ahead.source,
-                ...(ahead.sdkFence ? { sdkFence: ahead.sdkFence } : {}),
-              }
-            : withHome;
-          entry.documents.set(openId, doc);
-          if (prev && doc.changeRevision > prev.changeRevision) changedDocs.push(doc);
+          const merged = mergeTrackedDoc(entry, summary, previous.get(openId));
+          if (!merged) continue;
+          entry.documents.set(openId, merged.doc);
+          if (merged.changed) changedDocs.push(merged.doc);
         }
         entry.streamLost = false;
         yield* publishEvent({ type: "roster", roster: buildRoster() });
@@ -795,10 +722,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           const removedIds = new Set(parsed.data.removedOpenIds ?? []);
           for (const [openId, doc] of [...entry.documents.entries()]) {
             if (removedIds.has(openId) || doc.act.key === parsed.data.documentKeyId) {
-              const slot = openingEpochKey(doc.act.fence.incarnationId, openId);
               entry.documents.delete(openId);
-              entry.keyEpochs.delete(slot);
-              entry.pendingKeyTransitions.delete(slot);
               for (const [cacheKey, home] of entry.projectHomes) {
                 if (home.openId === openId) entry.projectHomes.delete(cacheKey);
               }
@@ -816,41 +740,10 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                 )
               : null;
           const incId = sdkDoc?.success ? sdkDoc.data.fence.openIncarnationId : undefined;
-          const openId = sdkDoc?.success ? String(sdkDoc.data.fence.openSequence) : undefined;
           const nextSeq = incId ? (entry.lineageSeq.get(incId) ?? 0) + 1 : undefined;
-          const slot = incId && openId ? openingEpochKey(incId, openId) : undefined;
-          const pending = slot ? entry.pendingKeyTransitions.get(slot) : undefined;
-          const priorSlot = slot ? entry.keyEpochs.get(slot) : undefined;
-          const prevKeyId =
-            evt.payload &&
-            typeof evt.payload === "object" &&
-            "previousDocumentKeyId" in evt.payload &&
-            typeof (evt.payload as { readonly previousDocumentKeyId?: unknown })
-              .previousDocumentKeyId === "string"
-              ? ((evt.payload as { readonly previousDocumentKeyId: string })
-                  .previousDocumentKeyId as DocumentKey)
-              : undefined;
-          const toKeyId = sdkDoc?.success ? (sdkDoc.data.key.id as DocumentKey) : undefined;
-          const matchedPending =
-            pending &&
-            toKeyId !== undefined &&
-            pending.toKey === toKeyId &&
-            (prevKeyId === undefined || pending.fromKey === prevKeyId)
-              ? pending
-              : undefined;
-          if (matchedPending && slot) {
-            entry.pendingKeyTransitions.delete(slot);
-          }
-          const fromKeyEpoch = matchedPending ? matchedPending.fromEpoch : (priorSlot?.epoch ?? 0);
-          const toKeyEpoch = matchedPending
-            ? matchedPending.toEpoch
-            : sdkDoc?.success && priorSlot && priorSlot.key === toKeyId
-              ? priorSlot.epoch
-              : fromKeyEpoch + 1;
           const ev = decodeLineagePayload(evt.payload, {
             seq: nextSeq,
             cursor: evt.cursor,
-            ...(sdkDoc?.success ? { fromKeyEpoch, toKeyEpoch } : {}),
           });
           if (ev) {
             entry.lineageSeq.set(
@@ -860,7 +753,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
             entry.lineage.push(ev);
           }
           if (sdkDoc?.success) {
-            upsertTrackedDoc(entry, sdkDoc.data, ev?.toFence?.keyEpoch ?? toKeyEpoch);
+            upsertTrackedDoc(entry, sdkDoc.data);
           }
           entry.streamLost = false;
           yield* publishEvent({ type: "roster", roster: buildRoster() });
@@ -907,8 +800,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           projectHomes: new Map(),
           lineage: [],
           lineageSeq: new Map(),
-          keyEpochs: new Map(),
-          pendingKeyTransitions: new Map(),
           cursor: 0,
           streamLost: false,
           connection: crypto.randomUUID(),

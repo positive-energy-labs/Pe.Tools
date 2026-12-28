@@ -32,7 +32,6 @@ public sealed class PeToolsProduct : IPeProduct {
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "1.0.0";
 
     private Action? _stopOpenTelemetry;
-    private IDisposable? _keyEpochWiring;
     private RevitActivityObserver? _observations;
     private HostStartupReadiness? _devHostStartup;
 #if !NET8_0_OR_GREATER
@@ -83,7 +82,6 @@ public sealed class PeToolsProduct : IPeProduct {
 
         var app = context.Application;
         var documents = context.Documents;
-        this._keyEpochWiring = PeAppShell.WireDocumentKeyEpochs(documents);
         this._observations = new RevitActivityObserver(documents, context.BuildStamp);
 
         RevitReceipts.Boot(app.ControlledApplication.VersionNumber);
@@ -243,9 +241,6 @@ public sealed class PeToolsProduct : IPeProduct {
 
         this._observations?.Dispose();
         this._observations = null;
-        this._keyEpochWiring?.Dispose();
-        this._keyEpochWiring = null;
-        PeAppShell.ClearDocumentKeyEpochs();
         this._stopOpenTelemetry?.Invoke();
         this._stopOpenTelemetry = null;
         RevitReceipts.Stop();

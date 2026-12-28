@@ -843,6 +843,14 @@ class ModelYearTest(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "saved in Revit 2026, and this setup starts Revit 2025"):
                 acceptance.refuse_model_year([(model, "m.rvt")], "2025")
 
+    def test_ticks_to_utc_iso_preserves_exact_100ns_precision(self):
+        # 2026-12-28T11:45:12.6176993Z -> exact .NET DateTime("O") 7-digit 100ns ticks
+        unix_whole = 1798458312
+        ticks = 621355968000000000 + unix_whole * 10_000_000 + 6176993
+        self.assertEqual(drive.ticks_to_utc_iso(str(ticks)), "2026-12-28T11:45:12.6176993Z")
+        self.assertEqual(drive.ticks_to_utc_iso(ticks), "2026-12-28T11:45:12.6176993Z")
+        self.assertEqual(drive.ticks_to_utc_iso(621355968000000000), "1970-01-01T00:00:00.0000000Z")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -33,7 +33,7 @@ public static class DocumentBasisWire {
             ? parsed
             : 0L;
         var opening = new DocumentOpening(basis.Key, basis.Fence.IncarnationId, openSeq);
-        var fence = new OpenFence(basis.Key, basis.Fence.IncarnationId, openSeq, basis.Revision);
+        var fence = new OpenFence(basis.Key, basis.Fence.IncarnationId, openSeq, basis.Revision, basis.Fence.KeyEpoch);
         var linkedSources = basis.LinkedSources?.Select(static link => new LinkedSourceObservation(
             link.LinkTypeId,
             link.LinkName,
