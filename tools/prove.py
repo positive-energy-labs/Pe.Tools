@@ -11,6 +11,7 @@ import argparse
 import csv
 import ctypes
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -259,6 +260,32 @@ def resolve_sdk_sandbox_dir(root: Path = ROOT, candidate_dir: Path | None = None
     return nuget / "pe.revit.sdk" / pin.lower() / "tools" / "release-sandbox"
 
 
+def _seed_wsb_proof_cert(sandbox_mod, session: dict) -> None:
+    script = r"""
+New-Item -ItemType Directory -Path 'C:\GateTemp' -Force | Out-Null
+$cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Pe.Tools Sandbox Proof' -CertStoreLocation 'Cert:\LocalMachine\My' -KeyExportPolicy Exportable -NotAfter (Get-Date).AddDays(2)
+$cerPath = 'C:\GateTemp\sandbox-proof.cer'
+$pfxPath = 'C:\GateTemp\sandbox-proof.pfx'
+$pwd = ConvertTo-SecureString 'sandbox-proof' -AsPlainText -Force
+$null = Export-Certificate -Cert $cert -FilePath $cerPath -Force
+$null = Export-PfxCertificate -Cert $cert -FilePath $pfxPath -Password $pwd -Force
+& certutil.exe -f -addstore Root $cerPath
+if ($LASTEXITCODE -ne 0) { throw "certutil Root failed: $LASTEXITCODE" }
+& certutil.exe -f -addstore TrustedPublisher $cerPath
+if ($LASTEXITCODE -ne 0) { throw "certutil TrustedPublisher failed: $LASTEXITCODE" }
+"""
+    res = sandbox_mod.wsb_exec_ps(
+        session["id"],
+        script,
+        run_as="System",
+        timeout=60,
+        guest_log=r"C:\GateEvidence\proof-cert-seed.error.txt",
+    )
+    print(json.dumps({"guestProofCertSeed": res}), flush=True)
+    if res["exitCode"] != 0:
+        raise RuntimeError(f"Failed to seed disposable sandbox code-signing cert: {res}")
+
+
 def prove_msi(
     *,
     pack_only: bool = False,
@@ -311,21 +338,38 @@ def prove_msi(
             raise SystemExit(f"Missing SDK Windows Sandbox launcher: {sandbox_py}")
         if evidence.exists():
             shutil.rmtree(evidence)
-        run_step(
-            [
-                sys.executable, str(sandbox_py), "run",
-                "--run-dir", str(evidence),
-                "--entry-script", "tools/sdk-release-sandbox/Lifecycle.ps1",
-                "--copy", f"{candidate}=candidate",
-                "--copy", f"{ROOT / 'tools/release-sandbox/Lifecycle.ps1'}=tools/sdk-release-sandbox/Lifecycle.ps1",
-                "--entry-arg=-CandidateDirectory",
-                "--entry-arg", r"C:\GateInput\candidate",
-                "--entry-arg=-Output",
-                "--entry-arg", r"C:\GateEvidence",
-                "--replace",
-            ],
-            env=proof_env,
+        mod_spec = importlib.util.spec_from_file_location("pe_sdk_sandbox", sandbox_py)
+        if mod_spec is None or mod_spec.loader is None:
+            raise SystemExit(f"Could not load SDK sandbox module: {sandbox_py}")
+        sandbox_mod = importlib.util.module_from_spec(mod_spec)
+        sys.modules["pe_sdk_sandbox"] = sandbox_mod
+        mod_spec.loader.exec_module(sandbox_mod)
+        run_spec = sandbox_mod.SandboxRunSpec(
+            entry_script="tools/sdk-release-sandbox/Lifecycle.ps1",
+            entry_args=(
+                "-CandidateDirectory",
+                r"C:\GateInput\candidate",
+                "-Output",
+                r"C:\GateEvidence",
+            ),
+            copy_items=(
+                sandbox_mod.CopySpec(source=candidate, guest_rel="candidate"),
+                sandbox_mod.CopySpec(
+                    source=ROOT / "tools/release-sandbox/Lifecycle.ps1",
+                    guest_rel="tools/sdk-release-sandbox/Lifecycle.ps1",
+                ),
+            ),
         )
+        out = sandbox_mod.run_lifecycle(
+            evidence,
+            run_spec,
+            harness_dir=sandbox_dir,
+            before_exec=lambda session: _seed_wsb_proof_cert(sandbox_mod, session),
+            replace=True,
+        )
+        print(json.dumps(out, indent=2), flush=True)
+        if not out.get("proven"):
+            raise SystemExit(1)
     return 0
 
 

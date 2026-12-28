@@ -280,11 +280,20 @@ Phase 'upgrade N to N+1 stops incumbent and starts healthy successor' @('later r
   $before = Read-Json "$root\services\host.json"
 
   Add-Type -AssemblyName System.Security
-  $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Pe.Tools Sandbox Proof' -CertStoreLocation 'Cert:\CurrentUser\My' -NotAfter (Get-Date).AddDays(2)
-  $cerPath = "$work\sandbox-proof.cer"
-  $null = Export-Certificate -Cert $cert -FilePath $cerPath -Force
-  $null = Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\LocalMachine\Root'
-  $null = Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\LocalMachine\TrustedPublisher'
+  $seededPfx = 'C:\GateTemp\sandbox-proof.pfx'
+  $seededCert = Test-Path -LiteralPath $seededPfx
+  if ($seededCert) {
+    $pwd = ConvertTo-SecureString 'sandbox-proof' -AsPlainText -Force
+    $cert = Import-PfxCertificate -FilePath $seededPfx -CertStoreLocation 'Cert:\CurrentUser\My' -Password $pwd
+  } else {
+    $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Pe.Tools Sandbox Proof' -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy Exportable -NotAfter (Get-Date).AddDays(2)
+    $cerPath = "$work\sandbox-proof.cer"
+    $null = Export-Certificate -Cert $cert -FilePath $cerPath -Force
+    & certutil.exe -f -addstore Root $cerPath | Out-Null
+    Need ($LASTEXITCODE -eq 0) "certutil Root failed with exit $LASTEXITCODE"
+    & certutil.exe -f -addstore TrustedPublisher $cerPath | Out-Null
+    Need ($LASTEXITCODE -eq 0) "certutil TrustedPublisher failed with exit $LASTEXITCODE"
+  }
 
   $db = Open-MsiDatabase $candidate 0
   $upgradeCode = @(Read-MsiRows $db "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='UpgradeCode'" 1)[0][0]
@@ -340,6 +349,7 @@ Phase 'upgrade N to N+1 stops incumbent and starts healthy successor' @('later r
       $bytes = [IO.File]::ReadAllBytes($manifestPath)
       $cms = New-Object System.Security.Cryptography.Pkcs.SignedCms (New-Object System.Security.Cryptography.Pkcs.ContentInfo (,$bytes)), $true
       $signer = New-Object System.Security.Cryptography.Pkcs.CmsSigner $cert
+      $signer.DigestAlgorithm = [System.Security.Cryptography.Oid]::new('2.16.840.1.101.3.4.2.1')
       $signer.IncludeOption = [System.Security.Cryptography.X509Certificates.X509IncludeOption]::WholeChain
       $cms.ComputeSignature($signer)
       [IO.File]::WriteAllBytes($sigPath, $cms.Encode())
@@ -383,7 +393,8 @@ Phase 'upgrade N to N+1 stops incumbent and starts healthy successor' @('later r
     }
   } finally {
     Remove-Item -LiteralPath "$root\releases.json", "$root\releases.json.p7s", "$root\release-publisher-policy.json" -Force -ErrorAction SilentlyContinue
-    foreach ($storePath in @('Cert:\CurrentUser\My', 'Cert:\LocalMachine\Root', 'Cert:\LocalMachine\TrustedPublisher')) {
+    $stores = if ($seededCert) { @('Cert:\CurrentUser\My') } else { @('Cert:\CurrentUser\My', 'Cert:\LocalMachine\Root', 'Cert:\LocalMachine\TrustedPublisher') }
+    foreach ($storePath in $stores) {
       Get-ChildItem -LiteralPath $storePath -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $cert.Thumbprint } | Remove-Item -Force -ErrorAction SilentlyContinue
     }
   }
