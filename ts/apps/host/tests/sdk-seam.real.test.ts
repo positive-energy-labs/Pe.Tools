@@ -22,7 +22,7 @@ import { RevitAgentClient, RevitAgentRpcError } from "@pe/revit-client/client";
 import { ERROR_CODES, type OpEnvelope } from "@pe/revit-client/protocol";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
@@ -85,8 +85,19 @@ interface LoopbackInstance {
   readonly stop: () => Promise<void>;
 }
 
+const LOOPBACK_PROGRAM_CS = resolve(REPO_ROOT, "dotnet/Pe.Revit.LoopbackHost/Program.cs");
+const GLOBAL_JSON = resolve(REPO_ROOT, "global.json");
+
 function ensureLoopbackBuilt(): void {
-  if (existsSync(LOOPBACK_DLL)) return;
+  if (existsSync(LOOPBACK_DLL)) {
+    const dllMtime = statSync(LOOPBACK_DLL).mtimeMs;
+    const latestSrcMtime = Math.max(
+      statSync(LOOPBACK_PROGRAM_CS).mtimeMs,
+      statSync(LOOPBACK_CSPROJ).mtimeMs,
+      statSync(GLOBAL_JSON).mtimeMs,
+    );
+    if (dllMtime >= latestSrcMtime) return;
+  }
   const built = spawnSync(
     "python",
     [
@@ -824,7 +835,7 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
         items: string[];
       };
       expect(logs.launchId).toBe(operatorHost.info.launchId);
-      expect(logs.sessionDir).toContain("/s/");
+      expect(logs.sessionDir?.replaceAll("\\", "/")).toContain("/s/");
       expect(logs.logFiles.some((f) => f.endsWith("startup.log"))).toBe(true);
       expect(logs.logFiles.some((f) => f.endsWith("journal.0000.txt"))).toBe(true);
       expect(logs.tailLines.some((l) => l.includes("loopback-started"))).toBe(true);
@@ -926,7 +937,7 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
       listRevitInstalls: async () => [],
     } as unknown as RevitOperatorService;
 
-    const claim = await settle(Deferred.make<never, never>());
+    const claim = (await settle(Deferred.make())) as Parameters<typeof machineSources>[4];
     const fakeFleet = {
       roster: Effect.succeed({ sessions: [], documents: [], complete: true }),
     } as unknown as RevitFleet["Service"];
