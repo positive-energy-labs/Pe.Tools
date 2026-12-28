@@ -72,7 +72,7 @@ test(
     const hostDir = join(root, "apps/host");
     const host = join(hostDir, "Pe.Host.exe");
     const trayDir = join(hostDir, "tray");
-    const claimPath = join(root, "state/service/host.json");
+    const claimPath = join(root, "services/host.json");
     const serverLog = join(root, "started");
     const windowLog = join(root, "opened");
     const openedWindows = async () =>
@@ -532,7 +532,7 @@ test(
       assert.equal((await fetch(base + receipt.health, { headers })).status, 200);
       assert.equal((await fetch(base + "/admin/shutdown", { method: "POST", headers })).ok, true);
       assert.deepEqual(await exited, [0, null]);
-      await assert.rejects(readFile(join(root, "state/service/host.json")), { code: "ENOENT" });
+      await assert.rejects(readFile(join(root, "services/host.json")), { code: "ENOENT" });
       assert.throws(() => process.kill(server.pid, 0), { code: "ESRCH" });
     }
 

@@ -16,7 +16,7 @@ permissions:
   packages: read
 
 env:
-  MSBUILDDISABLENODEREUSE: "1" # Restore workers must exit with the feed credential.
+  MSBUILDDISABLENODEREUSE: "1"
 
 jobs:
   pack:
@@ -24,7 +24,7 @@ jobs:
     runs-on: blacksmith-4vcpu-windows-2025
     timeout-minutes: 40
     env:
-      PeDistributionBuild: "true" # Rehearsal artifacts use the SDK's unsigned distribution path.
+      PeDistributionBuild: "true"
     steps:
       - uses: actions/checkout@v6
         with:
@@ -35,7 +35,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 10.0.404
+          dotnet-version: 10.0.x
 
       - uses: actions/setup-python@v6
         with:
@@ -45,7 +45,7 @@ jobs:
         with:
           package_json_file: ts/package.json
 
-      - uses: actions/setup-node@v7 # 7.1+ reads [tools] node from mise.toml; this Node ships byte-for-byte.
+      - uses: actions/setup-node@v7
         with:
           node-version-file: mise.toml
 
@@ -72,71 +72,28 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           python tools/ci_setup.py sdk-feed
-          # Stage the committed source in the host payload.
           git update-index --assume-unchanged nuget.config
           dotnet tool restore
 
       - name: Stage @pe/revit-client tarball
         env:
-          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+          GH_TOKEN: ${{ github.token }}
         run: python tools/workstation.py stage-npm-client
 
       - name: Install the TypeScript workspace
         run: pnpm --dir ts install --frozen-lockfile
 
-      # The payload builds run this too; its own step names the failure. Subsequent checks reuse its output.
       - name: Build the native op catalog
         env:
           NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
         run: node ts/packages/host-contracts/scripts/ops-catalog-hash.ts --release
 
-      - name: Pack the release artifacts
+      - name: Pack unsigned release artifacts and verify receipts
         env:
           NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
-          # Default T3 archive URL + SHA-256 live in git (product.payloads.json payloads[name=t3]).
-          # Repository variables override that pin only when explicitly set.
           T3CODE_PE_ARCHIVE: ${{ vars.T3CODE_PE_ARCHIVE }}
           T3CODE_PE_ARCHIVE_SHA256: ${{ vars.T3CODE_PE_ARCHIVE_SHA256 }}
-        run: |
-          $env:Path = "$(Join-Path $PWD 'ts/node_modules/.bin');$env:Path"
-          dotnet tool run pe-revit -- release --build --skip-github --skip-nuget
-
-      - name: Check package identities and collect original receipts
-        run: |
-          $manifest = Get-Content -Raw product.payloads.json | ConvertFrom-Json
-          $product = $manifest.product
-          $version = $manifest.version
-          $output = New-Item -ItemType Directory '.artifacts/installer-candidate'
-          if ($manifest.release.artifacts -notcontains 'Msi') {
-            throw 'product.payloads.json must declare the MSI in release.artifacts.'
-          }
-          $receipts = Get-ChildItem -LiteralPath '.artifacts/receipts' -File -Filter '*.json' | ForEach-Object {
-            @{
-              file = $_.FullName
-              data = (Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json)
-            }
-          }
-          foreach ($kind in $manifest.release.artifacts) {
-            $matching = @($receipts | Where-Object {
-              $_.data.productKind -eq $kind -and $_.data.releaseVersion -eq $version -and
-                $_.data.sourceRevision -eq $env:GITHUB_SHA
-            })
-            if ($matching.Count -ne 1) {
-              throw "Expected one $kind receipt for $product $version at $env:GITHUB_SHA. Found $($matching.Count)."
-            }
-            $receipt = $matching[0]
-            $file = $receipt.data.path
-            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash
-            if ($receipt.data.sha256 -ne $hash) {
-              throw "Package '$file' does not match receipt $($receipt.file)"
-            }
-            Copy-Item -LiteralPath $file, $receipt.file -Destination $output.FullName
-          }
-          Get-ChildItem -File -LiteralPath $output.FullName | Sort-Object Name | ForEach-Object {
-            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
-            "$hash  $($_.Name)"
-          } | Tee-Object -FilePath (Join-Path $output.FullName 'SHA256SUMS')
-          "Unsigned $product $version from $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
+        run: python tools/prove.py msi --pack-only --source-revision ${{ github.sha }}
 
       - name: Upload unsigned candidate
         uses: actions/upload-artifact@v4
@@ -157,10 +114,15 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            global.json
             product.payloads.json
-            tools/diagnostics
+            tools/prove.py
             tools/release-sandbox
           sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
 
       - uses: actions/download-artifact@v4
         with:
@@ -175,24 +137,8 @@ jobs:
           $receipt = Get-Content -Raw (Get-ChildItem "$env:RUNNER_TEMP/candidate" -Filter '*.installer.json') | ConvertFrom-Json
           ./tools/release-sandbox/TagGuard.ps1 -Version $receipt.releaseVersion -Repository $env:GITHUB_REPOSITORY
 
-      - name: Check the proof scripts
-        shell: powershell
-        run: |
-          ./tools/release-sandbox/Check.ps1
-          ./tools/diagnostics/Test-ExportPeDiagnostics.ps1 -Root "$env:RUNNER_TEMP/diagnostics-check"
-
-      - name: Download the released versions users upgrade from
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          '0.7.42', '0.7.47' | ForEach-Object -Parallel {
-            gh release download "v$_" --repo $env:GITHUB_REPOSITORY --pattern '*.msi' --dir "$env:RUNNER_TEMP/releases/v$_"
-          }
-
-      - name: Install, use, update, break, upgrade and uninstall
-        shell: powershell
-        run: ./tools/release-sandbox/Lifecycle.ps1 -CandidateDirectory "$env:RUNNER_TEMP/candidate" -ReleaseDirectory "$env:RUNNER_TEMP/releases" -Output "$env:RUNNER_TEMP/evidence"
+      - name: Prove installer lifecycle
+        run: python tools/prove.py msi --prove-only --candidate-dir "$env:RUNNER_TEMP/candidate" --output "$env:RUNNER_TEMP/evidence"
 
       - name: Keep the evidence
         if: always()

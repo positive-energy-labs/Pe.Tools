@@ -77,7 +77,7 @@ log(
 );
 
 const cliEnv = (origin: string): NodeJS.ProcessEnv => {
-  const dir = join(seed.stateDir, "state", "service");
+  const dir = join(seed.stateDir, "services");
   const port = Number(new URL(origin).port);
   const receipt = readdirSync(dir)
     .filter((name) => name.endsWith(".json"))

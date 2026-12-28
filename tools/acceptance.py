@@ -404,13 +404,25 @@ def guard_sdk(run: str, name: str, state: dict, args: list[str]) -> None:
 
 def record_revit(run: str, state: dict, payload: Any) -> None:
     rows: list[dict] = []
+    restarted_launch: str | None = None
     if isinstance(payload, list):
         rows = [row for row in payload if isinstance(row, dict)]
     elif isinstance(payload, dict):
         if isinstance(payload.get("session"), dict):
             rows.append(payload["session"])
+        if isinstance(payload.get("restartedSession"), dict) and isinstance(payload["restartedSession"].get("session"), dict):
+            restarted_row = payload["restartedSession"]["session"]
+            rows.append(restarted_row)
+            restarted_launch = session_launch_id(restarted_row) or None
         if "launchId" in payload and "process" in payload:
             rows.append(payload)
+    if restarted_launch:
+        sessions = list(state.get("sessions") or [])
+        if not any(existing.lower() == restarted_launch.lower() for existing in sessions):
+            sessions.append(restarted_launch)
+            state["sessions"] = sessions
+        state["activeSession"] = restarted_launch
+        save(run, state)
     owned = {name.lower() for name in state.get("sessions", [])}
     found = {
         pid
@@ -469,7 +481,7 @@ def sdk(run: str, name: str, args: list[str]) -> Any:
 def service(state: dict) -> dict | None:
     installed = state.get("lane") == "installed"
     folder = (Path(state["installation"]["root"]) if installed
-              else Path(state["home"]) / ".local-state") / "state" / "service"
+              else Path(state["home"]) / ".local-state") / "services"
     if installed:
         file = folder / "host.json"
         if not file.exists():
@@ -919,7 +931,7 @@ def setup(run: str, args: list[str]) -> None:
     }
     if installed:
         state["serviceBefore"] = service(state)
-        state["unrelatedServicesBefore"] = owner_files([str(LOCAL / "state" / "service")])
+        state["unrelatedServicesBefore"] = owner_files([str(LOCAL / "services")])
     if web:
         state["t3Port"] = free_port()
     state["t3Dir"] = str(t3_dir) if t3_dir else None
@@ -1068,8 +1080,8 @@ def census(run: str, label: str = "census") -> None:
     svc = service(state)
     if state.get("lane") == "installed":
         before = state["unrelatedServicesBefore"]
-        after = owner_files([str(LOCAL / "state" / "service")])
-        own_service = str(LOCAL / "state" / "service" / "host")
+        after = owner_files([str(LOCAL / "services")])
+        own_service = str(LOCAL / "services" / "host")
         foreign = {p: {"before": before.get(p), "after": after.get(p)}
                    for p in set(before) | set(after)
                    if not (p == own_service or p.startswith(own_service + "."))

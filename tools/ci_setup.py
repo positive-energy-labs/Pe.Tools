@@ -43,9 +43,8 @@ def configure_sdk_feed(root):
 
 def setup(root):
     configure_sdk_feed(root)
-    if os.environ.get("PE_SDK_FEED", "").strip():
-        if workstation.stage_npm_client() != 0:
-            raise SystemExit("Failed to stage @pe/revit-client tarball from PE_SDK_FEED")
+    if workstation.stage_npm_client() != 0:
+        raise SystemExit("Failed to stage @pe/revit-client tarball")
     subprocess.run(["dotnet", "tool", "restore"], check=True, cwd=root)
     subprocess.run(["dotnet", "restore", "Pe.Tools.slnx", "-p:Configuration=Debug.R25"], check=True, cwd=root)
     # Workspace verification and Host tests build these configurations after the feed credential is gone.

@@ -48,6 +48,7 @@
     <Project Path="dotnet/Pe.Revit/Pe.Revit.csproj" />
     <Project Path="dotnet/Pe.Revit.FamilyFoundry/Pe.Revit.FamilyFoundry.csproj" />
     <Project Path="dotnet/Pe.Revit.Global/Pe.Revit.Global.csproj" />
+    <Project Path="dotnet/Pe.Revit.LoopbackHost/Pe.Revit.LoopbackHost.csproj" />
     <Project Path="dotnet/Pe.Revit.Placement/Pe.Revit.Placement.csproj" />
     <Project Path="dotnet/Pe.Revit.Scripting/Pe.Revit.Scripting.csproj" />
     <Project Path="dotnet/Pe.Revit.Space/Pe.Revit.Space.csproj" />

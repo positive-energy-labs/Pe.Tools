@@ -356,6 +356,7 @@ export function desktopRevitTransportLayer(
                   void Promise.resolve(it.return?.()).catch(() => undefined);
                 }),
             );
+            let watchedChildPid = operator.childPid;
             let pendingNext: Promise<IteratorResult<SseEventEnvelope, void>> | null = null;
             return Stream.unfold(undefined, () =>
               Effect.gen(function* () {
@@ -364,16 +365,33 @@ export function desktopRevitTransportLayer(
                     pendingNext = iter.next();
                     void pendingNext.catch(() => {});
                   }
+                  if (watchedChildPid === null && operator.childPid !== null) {
+                    watchedChildPid = operator.childPid;
+                  }
                   const next = yield* Effect.tryPromise({
                     try: () => pendingNext!,
-                    catch: (cause) => new TransportLost({ sessionId, sent: "uncertain", cause }),
+                    catch: (cause) => {
+                      pendingNext = null;
+                      return new TransportLost({ sessionId, sent: "uncertain", cause });
+                    },
                   }).pipe(Effect.timeoutOption(eventsSilenceTimeout));
                   if (Option.isSome(next)) {
                     pendingNext = null;
                     if (next.value.done) {
                       return yield* new TransportLost({ sessionId, sent: "uncertain" });
                     }
+                    if (watchedChildPid === null && operator.childPid !== null) {
+                      watchedChildPid = operator.childPid;
+                    }
                     return [next.value.value, undefined] as const;
+                  }
+                  if (watchedChildPid !== null && operator.childPid !== watchedChildPid) {
+                    pendingNext = null;
+                    return yield* new TransportLost({
+                      sessionId,
+                      sent: "uncertain",
+                      cause: new Error("pe-revit serve child exited during watchEvents"),
+                    });
                   }
                   const ping = yield* withTimeout(
                     sessionId,
@@ -382,8 +400,16 @@ export function desktopRevitTransportLayer(
                       catch: (cause) => new TransportLost({ sessionId, sent: "uncertain", cause }),
                     }),
                   );
-                  if (!ping.ok) {
-                    return yield* new TransportLost({ sessionId, sent: "uncertain" });
+                  if (
+                    !ping.ok ||
+                    (watchedChildPid !== null && operator.childPid !== watchedChildPid)
+                  ) {
+                    pendingNext = null;
+                    return yield* new TransportLost({
+                      sessionId,
+                      sent: "uncertain",
+                      cause: new Error("pe-revit serve child restarted during watchEvents"),
+                    });
                   }
                 }
               }),

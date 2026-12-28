@@ -29,10 +29,16 @@ public static class ProductOpDispatcher {
 
     public static void BindOperation(PeOperationCatalog catalog, Op op, RevitTaskQueue queue, IUiDocumentTracker documents) =>
         catalog.ReplaceAsync(new ProductOpHandler(
-            new PeOperationDescriptor(op.Key, MapEffectClass(op.Definition.Effect),
+            new PeOperationDescriptor(op.Key, MapEffectClass(op),
                 op.Definition.Metadata?.Description ?? op.Definition.DisplayName,
-                RequiresFence: false, ExecutionMode: PeOperationExecutionMode.OffApiThread),
+                RequiresFence: RequiresFenceFor(op), ExecutionMode: PeOperationExecutionMode.OffApiThread),
             op, queue, documents));
+
+    internal static bool RequiresFenceFor(Op op) {
+        if (op.Key is "scripting.execute" or "document.temporary.release") return true;
+        return op.Definition.Needs != OpNeeds.Nothing
+            && op.Definition.Effect is OpEffect.ModelWrite or OpEffect.SessionWrite or OpEffect.Navigate or OpEffect.Handoff;
+    }
 
     public static async Task<(bool Forward, string Verdict, string? Code, string? Detail, string? ResultJson)> RunFindAsync(
         RevitTaskQueue queue, IUiDocumentTracker documents, Op op, Guid requestId, string body,
@@ -84,8 +90,20 @@ public static class ProductOpDispatcher {
         try {
             context.CancellationToken.ThrowIfCancellationRequested();
             OpCallGate.Require(op.Definition, meta.Via, body);
+            var requiresFence = RequiresFenceFor(op);
+            if (requiresFence && context.ExpectedFence is null)
+                return PeOperationOutcome.Rejected(new PeError(
+                    PeErrorCodes.FenceRequired,
+                    $"Mutating operation '{op.Key}' requires an expectedFence.",
+                    Retryable: false));
+            if (context.ExpectedFence is not null && meta.Key is not null
+                && !string.Equals(meta.Key, context.ExpectedFence.DocumentKeyId, StringComparison.Ordinal))
+                return PeOperationOutcome.Rejected(new PeError(
+                    PeErrorCodes.DocFenceMismatch,
+                    $"Metadata key '{meta.Key}' does not match expectedFence document '{context.ExpectedFence.DocumentKeyId}'.",
+                    Retryable: false));
             var needsDoc = op.Definition.Needs != OpNeeds.Nothing || op.Key == "document.temporary.release";
-            if (op.Thread == OpThread.Revit || needsDoc || context.ExpectedFence is not null || meta.Key is not null) {
+            if (op.Thread == OpThread.Revit || needsDoc || requiresFence || context.ExpectedFence is not null || meta.Key is not null) {
                 var (immediate, runTask, after) = await queue.InvokeAsync<(PeOperationOutcome?, Task<OpRun>?, DocumentBasis?)>((uiApp, staToken) => {
                     using var linked = CancellationTokenSource.CreateLinkedTokenSource(staToken, context.CancellationToken);
                     linked.Token.ThrowIfCancellationRequested();
@@ -93,8 +111,8 @@ public static class ProductOpDispatcher {
 
                     DbDocument? resolvedDoc = null;
                     object? wrappedTarget = null;
-                    if (needsDoc || context.ExpectedFence is not null || meta.Key is not null) {
-                        var (doc, refusal) = ResolveDocTarget(uiApp, documents, op.Key, body, meta, context.ExpectedFence);
+                    if (needsDoc || requiresFence || context.ExpectedFence is not null || meta.Key is not null) {
+                        var (doc, refusal) = ResolveDocTarget(uiApp, documents, op.Key, body, meta, context.ExpectedFence, requiresFence);
                         if (refusal is not null) return (refusal, null, null);
                         resolvedDoc = doc;
                         wrappedTarget = Wrap(op.Definition.Needs, resolvedDoc);
@@ -124,8 +142,19 @@ public static class ProductOpDispatcher {
     }
 
     private static (DbDocument? Doc, PeOperationOutcome? Refusal) ResolveDocTarget(
-        UIApplication uiApp, IUiDocumentTracker documents, string opKey, string body, OpInvocationMetadata meta, OpenFence? expectedFence) {
-        var resolution = documents.ResolveActTarget(uiApp, meta.Key ?? expectedFence?.DocumentKeyId, expectedFence);
+        UIApplication uiApp, IUiDocumentTracker documents, string opKey, string body, OpInvocationMetadata meta, OpenFence? expectedFence, bool requiresFence) {
+        if (requiresFence && expectedFence is null)
+            return (null, PeOperationOutcome.Rejected(new PeError(
+                PeErrorCodes.FenceRequired,
+                $"Mutating operation '{opKey}' requires an expectedFence.",
+                Retryable: false)));
+        if (expectedFence is not null && meta.Key is not null
+            && !string.Equals(meta.Key, expectedFence.DocumentKeyId, StringComparison.Ordinal))
+            return (null, PeOperationOutcome.Rejected(new PeError(
+                PeErrorCodes.DocFenceMismatch,
+                $"Metadata key '{meta.Key}' does not match expectedFence document '{expectedFence.DocumentKeyId}'.",
+                Retryable: false)));
+        var resolution = documents.ResolveActTarget(uiApp, expectedFence?.DocumentKeyId ?? meta.Key, expectedFence);
         if (!resolution.Resolved || resolution.Document is null)
             return (null, PeOperationOutcome.Rejected(resolution.Error
                 ?? new PeError(PeErrorCodes.DocFenceMismatch, "The selected document no longer has the requested execution fence.", false)));
@@ -184,12 +213,60 @@ public static class ProductOpDispatcher {
         if (run.Error is { } error) return OutcomeFromError(error, run.Touched, metadataJson);
         try {
             var resultJson = SerializeWire(run.Response);
-            return run.Response is ExecuteRevitScriptData { Status: ScriptExecutionStatus.Cancelled }
-                ? new PeOperationOutcome(OpVerdict.Cancelled, EffectKnowledge.Unknown, resultJson, new PeError(PeErrorCodes.Cancelled, "Script execution was cancelled.", false), metadataJson)
-                : PeOperationOutcome.Committed(resultJson, MapKnowledge(op.Definition.Effect, run.Touched, succeeded: true), metadataJson);
+            if (run.Response is ExecuteRevitScriptData script && script.Status != ScriptExecutionStatus.Succeeded)
+                return OutcomeFromScriptNonSuccess(op, script, resultJson, run.Touched, metadataJson);
+            return PeOperationOutcome.Committed(resultJson, MapKnowledge(op.Definition.Effect, run.Touched, succeeded: true), metadataJson);
         } catch (Exception ex) {
             return OutcomeFromError(ex, run.Touched, metadataJson);
         }
+    }
+
+    private static PeOperationOutcome OutcomeFromScriptNonSuccess(
+        Op op, ExecuteRevitScriptData script, string resultJson, Touched touched, string? metadataJson) {
+        var knowledge = MapKnowledge(op.Definition.Effect, touched, succeeded: false);
+        var message = ScriptStatusMessage(script);
+        var detailJson = SerializeWire(new {
+            status = script.Status.ToString(),
+            diagnostics = script.Diagnostics,
+            failures = script.Failures
+        });
+        if (script.Status == ScriptExecutionStatus.Cancelled) {
+            return new PeOperationOutcome(
+                OpVerdict.Cancelled,
+                knowledge,
+                resultJson,
+                new PeError(PeErrorCodes.Cancelled, message, Retryable: false, DetailJson: detailJson),
+                metadataJson);
+        }
+        var code = script.Status switch {
+            ScriptExecutionStatus.TimedOut => PeErrorCodes.Timeout,
+            ScriptExecutionStatus.CompilationFailed => "SCRIPT_COMPILATION_FAILED",
+            ScriptExecutionStatus.ReferenceResolutionFailed => "SCRIPT_REFERENCE_RESOLUTION_FAILED",
+            ScriptExecutionStatus.Rejected => "SCRIPT_REJECTED",
+            _ => "SCRIPT_RUNTIME_FAILED"
+        };
+        return new PeOperationOutcome(
+            OpVerdict.Failed,
+            knowledge,
+            resultJson,
+            new PeError(code, message, Retryable: false, DetailJson: detailJson),
+            metadataJson);
+    }
+
+    private static string ScriptStatusMessage(ExecuteRevitScriptData script) {
+        var firstError = script.Diagnostics
+            .FirstOrDefault(d => d.Severity == ScriptDiagnosticSeverity.Error)?.Message;
+        if (!string.IsNullOrWhiteSpace(firstError)) return firstError!;
+        var firstDiag = script.Diagnostics.FirstOrDefault()?.Message;
+        if (!string.IsNullOrWhiteSpace(firstDiag)) return firstDiag!;
+        return script.Status switch {
+            ScriptExecutionStatus.Cancelled => "Script execution was cancelled.",
+            ScriptExecutionStatus.TimedOut => "Script execution timed out.",
+            ScriptExecutionStatus.CompilationFailed => "Script compilation failed.",
+            ScriptExecutionStatus.ReferenceResolutionFailed => "Script reference resolution failed.",
+            ScriptExecutionStatus.Rejected => "Script execution was rejected.",
+            _ => "Script execution failed."
+        };
     }
 
     private static PeOperationOutcome OutcomeFromError(Exception error, Touched? touched = null, string? metadataJson = null) {
@@ -225,7 +302,11 @@ public static class ProductOpDispatcher {
     }
 
     private static string FindVerdict(OpVerdict v) => v switch { OpVerdict.Committed => "ok", OpVerdict.Cancelled => "cancelled", OpVerdict.Rejected => "refused", _ => "failed" };
-    private static EffectClass MapEffectClass(OpEffect e) => e switch { OpEffect.ModelWrite => EffectClass.DocumentMutating, OpEffect.SessionWrite or OpEffect.Navigate or OpEffect.Handoff => EffectClass.SessionMutating, _ => EffectClass.ReadOnly };
+    internal static EffectClass MapEffectClass(Op op) => op.Definition.Effect switch {
+        OpEffect.ModelWrite => op.Definition.Needs == OpNeeds.Nothing ? EffectClass.ExternalSideEffect : EffectClass.DocumentMutating,
+        OpEffect.SessionWrite or OpEffect.Navigate or OpEffect.Handoff => EffectClass.SessionMutating,
+        _ => EffectClass.ReadOnly
+    };
     private static EffectKnowledge MapKnowledge(OpEffect e, Touched t, bool succeeded) => t switch {
         Touched.Wrote => EffectKnowledge.Confirmed,
         Touched.Unknown or Touched.RestoreFailed => EffectKnowledge.Unknown,

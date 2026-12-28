@@ -449,6 +449,10 @@ export default async function registerPePlugin(
               updates.requestId,
             )
         : undefined,
+      isBusyForStop: () => {
+        if (host.hasLiveRun()) return "Pea has a live turn running.";
+        return false;
+      },
       requestShutdown: () => {
         if (process.connected && process.env.PE_DEV_SUPERVISED === "1") process.send?.("retired");
         requestShutdown();

@@ -39,7 +39,7 @@ internal static class InstalledTray {
 
     private static (TrayLaunch Launch, ServiceRecord Service)? ReadRunningService(string root, string host) {
         try {
-            var path = Path.Combine(root, "state", "service", "host.json");
+            var path = Path.Combine(root, "services", "host.json");
             using var json = JsonDocument.Parse(File.ReadAllText(path));
             var receipt = json.RootElement;
             var launch = new TrayLaunch(receipt.GetProperty("pid").GetInt32(),

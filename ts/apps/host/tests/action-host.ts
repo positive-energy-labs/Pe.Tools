@@ -78,7 +78,7 @@ export type ExchangeFn = (
 
 const decoder = new TextDecoder();
 
-function replyToEnvelope(reply: TestWireReply, requestId: string, opName: string): OpEnvelope {
+function toOpEnvelope(reply: TestWireReply, requestId: string, opName: string): OpEnvelope {
   let obj: Record<string, unknown>;
   try {
     const parsed: unknown = JSON.parse(decoder.decode(reply.body));
@@ -97,13 +97,16 @@ function replyToEnvelope(reply: TestWireReply, requestId: string, opName: string
       },
     });
   }
+  if (typeof obj.productId === "string" && typeof obj.effectKnowledge === "string") {
+    return obj as unknown as OpEnvelope;
+  }
   const rid = typeof obj.requestId === "string" ? obj.requestId : requestId;
   const key = typeof obj.key === "string" ? obj.key : opName;
-  const errObj =
-    typeof obj.error === "object" && obj.error !== null
-      ? (obj.error as Record<string, unknown>)
-      : null;
-  const rawCode = obj.code ?? errObj?.code;
+  const rawCode =
+    obj.code ??
+    (typeof obj.error === "object" && obj.error !== null
+      ? (obj.error as Record<string, unknown>).code
+      : undefined);
   const code: PeErrorCode =
     typeof rawCode === "string" && rawCode in ERROR_CODES
       ? (rawCode as PeErrorCode)
@@ -117,8 +120,10 @@ function replyToEnvelope(reply: TestWireReply, requestId: string, opName: string
   const detail =
     typeof obj.detail === "string"
       ? obj.detail
-      : typeof errObj?.message === "string"
-        ? errObj.message
+      : typeof obj.error === "object" &&
+          obj.error !== null &&
+          typeof (obj.error as Record<string, unknown>).message === "string"
+        ? ((obj.error as Record<string, unknown>).message as string)
         : undefined;
   const metadata: Record<string, JsonValue> = {};
   for (const field of [
@@ -131,18 +136,9 @@ function replyToEnvelope(reply: TestWireReply, requestId: string, opName: string
   ] as const) {
     if (obj[field] !== undefined) metadata[field] = obj[field] as JsonValue;
   }
-  if (obj.touched !== undefined && obj.opReceipt === undefined && obj.transport !== "bridge") {
-    metadata.transport = "sdk";
-    metadata.opReceipt = {
-      requestId: rid,
-      key,
-      pid: process.pid,
-      processStartUtc: "2026-12-24T09:00:00.000Z",
-      verdict: typeof obj.verdict === "string" ? obj.verdict : "ok",
-    };
-  }
   const metaOpt = Object.keys(metadata).length ? { metadata } : {};
-  if (reply.status === 404 || code === ERROR_CODES.OP_NOT_FOUND) {
+  const v = reply.status === 404 || code === ERROR_CODES.OP_NOT_FOUND ? "not_found" : obj.verdict;
+  if (v === "not_found")
     return makeOpEnvelope({
       requestId: rid,
       opName: key,
@@ -150,9 +146,7 @@ function replyToEnvelope(reply: TestWireReply, requestId: string, opName: string
       effectKnowledge: "unchanged",
       error: { code: ERROR_CODES.OP_NOT_FOUND, message: detail ?? "Unknown", retryable: false },
     });
-  }
-  const v = obj.verdict;
-  if (v === "ok" || v === "committed") {
+  if (v === "ok" || v === "committed")
     return makeOpEnvelope({
       requestId: rid,
       opName: key,
@@ -161,8 +155,7 @@ function replyToEnvelope(reply: TestWireReply, requestId: string, opName: string
       ...(obj.result !== undefined ? { result: obj.result as JsonValue } : {}),
       ...metaOpt,
     });
-  }
-  if (v === "refused" || v === "rejected") {
+  if (v === "refused" || v === "rejected")
     return makeOpEnvelope({
       requestId: rid,
       opName: key,
@@ -171,8 +164,7 @@ function replyToEnvelope(reply: TestWireReply, requestId: string, opName: string
       error: { code, message: detail ?? "Refused", retryable: false },
       ...metaOpt,
     });
-  }
-  if (v === "failed") {
+  if (v === "failed")
     return makeOpEnvelope({
       requestId: rid,
       opName: key,
@@ -184,8 +176,7 @@ function replyToEnvelope(reply: TestWireReply, requestId: string, opName: string
       error: { code, message: detail ?? "Failed", retryable: false },
       ...metaOpt,
     });
-  }
-  if (v === "cancelled") {
+  if (v === "cancelled")
     return makeOpEnvelope({
       requestId: rid,
       opName: key,
@@ -193,8 +184,7 @@ function replyToEnvelope(reply: TestWireReply, requestId: string, opName: string
       effectKnowledge: "unchanged",
       ...metaOpt,
     });
-  }
-  if (v === "running" || v === "pending" || v === "started") {
+  if (v === "running" || v === "pending" || v === "started")
     return makeOpEnvelope({
       requestId: rid,
       opName: key,
@@ -202,7 +192,6 @@ function replyToEnvelope(reply: TestWireReply, requestId: string, opName: string
       effectKnowledge: "none",
       ...metaOpt,
     });
-  }
   return makeOpEnvelope({
     requestId: rid,
     opName: key,
@@ -269,11 +258,11 @@ export function exchangeRevitTransport(options: {
     listDocs: options.listDocs,
     invokeOp: (sid, req) => {
       opNames.set(req.requestId, req.opName);
-      return Effect.map(run(sid, toReq(req)), (r) => replyToEnvelope(r, req.requestId, req.opName));
+      return Effect.map(run(sid, toReq(req)), (r) => toOpEnvelope(r, req.requestId, req.opName));
     },
     getOp: (sid, rid) =>
       Effect.map(run(sid, { method: "GET", path: `/op/${encodeURIComponent(rid)}` }), (r) =>
-        replyToEnvelope(r, rid, opNames.get(rid) ?? "op.unknown"),
+        toOpEnvelope(r, rid, opNames.get(rid) ?? "op.unknown"),
       ),
     cancelOp: (sid, rid) =>
       Effect.map(

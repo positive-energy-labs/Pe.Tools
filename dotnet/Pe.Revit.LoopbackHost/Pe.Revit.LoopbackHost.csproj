@@ -1,0 +1,26 @@
+<Project Sdk="Pe.Revit.Sdk">
+
+    <PropertyGroup>
+        <PeProjectKind>Tool</PeProjectKind>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Pe.Revit.Contracts" Version="$(PeSdkVersion)" />
+        <PackageReference Include="Pe.Revit.Operator" Version="$(PeSdkVersion)" />
+        <Reference Include="Pe.Revit.Runtime.Ui">
+            <HintPath>$(PeRevitSdkPackageRoot)runtime-payloads/net10.0-windows/Pe.Revit.Runtime.Ui.dll</HintPath>
+        </Reference>
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../Pe.Shared.HostContracts/Pe.Shared.HostContracts.csproj" />
+        <ProjectReference Include="../Pe.Shared.RevitData/Pe.Shared.RevitData.csproj" />
+    </ItemGroup>
+
+</Project>

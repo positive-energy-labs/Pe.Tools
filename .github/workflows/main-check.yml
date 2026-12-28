@@ -92,7 +92,7 @@ jobs:
 
       - name: Stage @pe/revit-client tarball
         env:
-          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+          GH_TOKEN: ${{ github.token }}
         run: python tools/workstation.py stage-npm-client
 
       - name: Install the TypeScript workspace
@@ -109,9 +109,8 @@ jobs:
             New-Item -Path $uninstallKey -Force | Out-Null
           }
 
-      - name: Run Windows-only TypeScript tests
-        working-directory: ts
-        run: node scripts/windows-tests.ts
+      - name: Run Windows OS proof
+        run: python tools/prove.py win-os
 
   verify:
     runs-on: blacksmith-8vcpu-ubuntu-2404
@@ -172,7 +171,7 @@ jobs:
 
       - name: Stage @pe/revit-client tarball
         env:
-          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+          GH_TOKEN: ${{ github.token }}
         run: mise exec -- python tools/workstation.py stage-npm-client
 
       - name: Install Node dependencies

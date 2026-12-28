@@ -1464,7 +1464,7 @@ export function instancesExecutors(
                   params: {
                     pid,
                     hwndHex: match.hwndHex,
-                    action: "dismiss",
+                    action: "close",
                     leaseId,
                     expectedObservationDigest: match.observationDigest,
                   },

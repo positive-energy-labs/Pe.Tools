@@ -675,9 +675,35 @@ class Drive:
         record = self.evidence / "host-code.json"
         return read_json(record) if record.is_file() else {"base": acceptance.load(self.run)["commit"], "contracts": "", "build": [""], "ts": ""}
 
+    def active_session_id(self) -> str:
+        state = acceptance.load(self.run)
+        active = state.get("activeSession")
+        if isinstance(active, str) and active:
+            return active
+        sessions = state.get("sessions") or []
+        return sessions[-1] if sessions else f"acc-{self.run}"
+
+    def _adopt_restarted_launch(self, answered: object) -> str:
+        current = self.active_session_id()
+        if not isinstance(answered, dict):
+            return current
+        restarted = answered.get("restartedSession")
+        new_session = restarted.get("session") if isinstance(restarted, dict) else None
+        new_launch = new_session.get("launchId") if isinstance(new_session, dict) else None
+        if not isinstance(new_launch, str) or not new_launch or new_launch == current:
+            return current
+        state = acceptance.load(self.run)
+        sessions = list(state.get("sessions") or [])
+        if not any(existing.lower() == new_launch.lower() for existing in sessions):
+            sessions.append(new_launch)
+            state["sessions"] = sessions
+        state["activeSession"] = new_launch
+        acceptance.save(self.run, state)
+        return new_launch
+
     def reload(self, args: list[str]) -> str | None:
         """Bring an open run to this checkout's code with clean model copies, or say why only a new setup can."""
-        state, session = acceptance.load(self.run), f"acc-{self.run}"
+        state, session = acceptance.load(self.run), self.active_session_id()
         started = self.host_started_from()
         now = self.host_code(started["base"])
         if now["ts"] != started["ts"]:
@@ -712,6 +738,7 @@ class Drive:
                     answered = self.envelope(row, receipt, "pe-revit session hr")
                     if isinstance(answered, dict) and (answered.get("restartRequired") or (edited and not cold and not answered.get("applied"))):
                         raise Failed("hot reload requires restart: " + "; ".join(answered.get("reasons") or ["no change applied"]))
+                    session = self._adopt_restarted_launch(answered)
                 except Failed as refused:
                     if cold:
                         raise
@@ -719,7 +746,8 @@ class Drive:
                     print(f"  cannot hot reload, so restarting Revit: {str(refused)[:300]}", flush=True)
                     row["name"] = "restart Revit"
                     self.execute(row, [*sdk, "--restart"], 600)
-                    self.envelope(row, receipt, "pe-revit session hr --restart")
+                    restarted_answer = self.envelope(row, receipt, "pe-revit session hr --restart")
+                    session = self._adopt_restarted_launch(restarted_answer)
                 loaded.write_text(edits, encoding="utf-8")
         if self.opened()["args"] != args:
             state = self.swap_models(args)
@@ -729,7 +757,7 @@ class Drive:
         return None
 
     def open_model(self, name: str, path, *args, limit: float = 600) -> dict:
-        return self.sdk(name, "docs", "open", "--launch", f"acc-{self.run}", "--path", path,
+        return self.sdk(name, "docs", "open", "--launch", self.active_session_id(), "--path", path,
                         "--links", "allow", *args, "--window", "headless", limit=limit)
 
     def recent(self, *paths) -> None:

@@ -9,7 +9,7 @@ import { shellRefusalCodes } from "./shell-state.ts";
 
 const uuid = z.uuid();
 export const receiptLabelSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$/);
-export const receiptProcessSchema = z.union([uuid, z.string().regex(/^session-[a-f0-9]{16}$/)]);
+export const receiptProcessSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/);
 const count = z.number().int().nonnegative();
 const milliseconds = z.number().finite().nonnegative();
 export const receiptComponentSchema = z.enum(["host", "web", "revit", "pea", "tray", "installer"]);

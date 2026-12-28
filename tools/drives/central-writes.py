@@ -85,8 +85,25 @@ with Drive("central-writes", needs="windows") as d:
         listed = d.sdk("open models", "docs", "list", "--launch", session)
         return listed if isinstance(listed, list) else (listed.get("documents") or [])
 
+    def row_key(row):
+        return row.get("key") or {}
+
+    def row_path(row):
+        return row_key(row).get("modelPath") or ""
+
+    def row_central_path(row):
+        return row_key(row).get("centralPath") or ""
+
+    def row_is_detached(row):
+        return bool(row_key(row).get("isDetached"))
+
+    def row_open_id(row):
+        fence = row.get("fence") or {}
+        seq = fence.get("openSequence")
+        return str(seq) if seq is not None else str(row_key(row).get("id") or "")
+
     def the_central(listed):
-        return next((row for row in listed if not row["isDetached"] and acceptance.same_path(row["path"], str(central))), None)
+        return next((row for row in listed if not row_is_detached(row) and acceptance.same_path(row_path(row), str(central))), None)
 
     def lifetime(doc=None):
         status = d.sdk("this Revit", "session", "status", "--launch", session)
@@ -104,7 +121,7 @@ with Drive("central-writes", needs="windows") as d:
         """The plain model setup opened. Reset closes every model, so open it again when it is gone."""
         path = acceptance.load(d.run)["docs"][0]
         d.until("Revit answers", lambda: own_sessions(d.sessions(), d.run), 300)
-        if not any(acceptance.same_path(row["path"], path) for row in rows()):
+        if not any(acceptance.same_path(row_path(row), path) for row in rows()):
             d.open_model("open the plain model again", path)
         return d.document()
 
@@ -205,7 +222,7 @@ with Drive("central-writes", needs="windows") as d:
         close("close the synchronized local", doc)
         doc, new = new_local("a new local, close first")
         works("a new local: close with keep before any save", "instances.close", lifetime(doc) | {"unsaved": "keep"}, doc, new)
-        if any(row["openId"] == doc["openId"] for row in rows()):
+        if any(row_open_id(row) == doc["openId"] for row in rows()):
             close("close the refused local", doc)
         file = Path(local["path"])
         saves_and_closes("a local", local, file)
@@ -213,7 +230,8 @@ with Drive("central-writes", needs="windows") as d:
         def mapped(through):
             d.open_model("open the local through a mapped drive", through(file))
             doc = d.document(file.name)
-            print("ANSWER the mapped local", json.dumps({k: next(r for r in rows() if r["openId"] == doc["openId"])[k] for k in ("path", "centralPath")}), flush=True)
+            matched = next(r for r in rows() if row_open_id(r) == doc["openId"])
+            print("ANSWER the mapped local", json.dumps({"path": row_path(matched), "centralPath": row_central_path(matched)}), flush=True)
             edit("the mapped local: edit", doc)
             works("a local through a mapped drive: save", "instances.save", lifetime(doc) | {"to": {"kind": "self"}}, doc, file)
             edit("the mapped local: edit again", doc)
@@ -233,20 +251,20 @@ with Drive("central-writes", needs="windows") as d:
             if worksets == "kept":
                 d.script("Save As the detached copy", SAVE_DETACHED, d.document(central.name), input={"path": str(file_)})
             else:
-                save_args = ["docs", "save", "--launch", session, "--doc-id", str(opened.get("docId") or opened.get("openId") or ""),
+                save_args = ["docs", "save", "--launch", session, "--doc-id", str((opened.get("key") or {}).get("id") or ""),
                              "--mode", "save-as", "--target", file_]
                 if opened.get("fence"):
                     save_args.extend(["--fence-json", json.dumps(opened["fence"])])
                 d.sdk("save the detached copy without worksets", *save_args)
-                if not any(acceptance.same_path(row["path"], str(file_)) for row in rows()):
+                if not any(acceptance.same_path(row_path(row), str(file_)) for row in rows()):
                     d.open_model("open the saved copy", file_)
             if worksets == "kept" and FIXED:
                 refuses_a_new_central(d.document(file_.name), file_)
             else:
                 saves_and_closes(f"a detached copy after Save As, worksets {worksets}", d.document(file_.name), file_)
             for row in rows():
-                if row["isDetached"] or acceptance.same_path(row["path"], str(file_)):
-                    close_args = ["docs", "close", "--launch", session, "--doc-id", str(row.get("docId") or row.get("openId") or "")]
+                if row_is_detached(row) or acceptance.same_path(row_path(row), str(file_)):
+                    close_args = ["docs", "close", "--launch", session, "--doc-id", str(row_key(row).get("id") or "")]
                     if row.get("fence"):
                         close_args.extend(["--fence-json", json.dumps(row["fence"])])
                     d.sdk("close what is left of it", *close_args)
@@ -263,7 +281,7 @@ with Drive("central-writes", needs="windows") as d:
             said = f"{failure}"
         restarted(old["session"]["process"]["pid"])
         saved, reached = (acceptance.sha256_file(f) != b for f, b in zip((file, central), before))
-        back = any(acceptance.same_path(row["path"], str(file)) for row in rows())
+        back = any(acceptance.same_path(row_path(row), str(file)) for row in rows())
         # The plain model has gained a window by now, and Restart cannot give it back in a background session (D-28).
         plain_window = "doc.background-no-window" in said and Path(acceptance.load(d.run)["docs"][0]).name in said
         note({"ordinary": "a local: Restart with keep", "worked": said == "done", "onlyD28": plain_window, "reopened": back, "fileChanged": saved, "centralChanged": reached, "said": said[:700]})
@@ -293,15 +311,16 @@ with Drive("central-writes", needs="windows") as d:
     print("ANSWER the central before any path", start, flush=True)
 
     def opening(path, how):
-        had = {row["openId"] for row in rows()}
+        had = {row_open_id(row) for row in rows()}
         says = how()
-        new = [row for row in rows() if row["openId"] not in had]
+        new = [row for row in rows() if row_open_id(row) not in had]
         itself = the_central(new)
-        note({"path": path, "opensTheCentralItself": bool(itself), "opened": [{k: row[k] for k in ("path", "isDetached")} for row in new], "said": says[:600]})
+        note({"path": path, "opensTheCentralItself": bool(itself), "opened": [{"path": row_path(row), "isDetached": row_is_detached(row)} for row in new], "said": says[:600]})
         if itself:
             wrong.append(path)
         for row in new:
-            close(f"{path}: close it", d.document(Path(row["path"]).name if row["path"] else row["title"]))
+            model_path = row_path(row)
+            close(f"{path}: close it", d.document(Path(model_path).name if model_path else (row_key(row).get("title") or "")))
         d.check(f"{path}: opening and closing left the central alone", acceptance.sha256_file(central) == start)
 
     def from_desk():

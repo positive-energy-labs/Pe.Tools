@@ -103,6 +103,7 @@ describe("dismissing a Revit dialog", () => {
     expect(calls.find((c) => c.method === "seat.dismiss")?.params).toMatchObject({
       pid: revit.pid,
       hwndHex: HWND_HEX,
+      action: "close",
       expectedObservationDigest: "obs-1",
       leaseId: "lease-1",
     });

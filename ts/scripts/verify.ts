@@ -109,7 +109,22 @@ console.log(
 );
 
 const stages: Stage[] = [
-  testStage("@pe/host", 8),
+  {
+    name: "build Pe.Revit.LoopbackHost",
+    cwd: ROOT,
+    command: [
+      ...(noRestore ? ([] as const) : sdkSource),
+      "dotnet",
+      "build",
+      "dotnet/Pe.Revit.LoopbackHost/Pe.Revit.LoopbackHost.csproj",
+      "-c",
+      "Debug.R25",
+      ...(noRestore ? ["--no-restore"] : []),
+      "-v:q",
+      "-nologo",
+    ],
+  },
+  { ...testStage("@pe/host", 8), after: ["build Pe.Revit.LoopbackHost"] },
   testStage("@pe/browser", 2),
   { name: "product boot smoke", cwd: TS, command: ["pnpm", "test:browser:product"], cpus: 2 },
   testStage("@pe/host-core", 4),

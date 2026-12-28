@@ -25,8 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKSPACE_INSTALL = ("pnpm", "install", "--frozen-lockfile", "--prefer-offline")
 FEED = "https://nuget.pkg.github.com/positive-energy-labs/index.json"
 FEED_NAME = "PeRevitSdkGitHub"
-NPM_REGISTRY = "https://npm.pkg.github.com"
-NPM_PACKAGES = ("@positive-energy-labs/revit-client", "@pe/revit-client")
+SDK_GITHUB_REPO = "positive-energy-labs/Pe.Revit.Sdk"
 CREDENTIAL_ENV = f"NuGetPackageSourceCredentials_{FEED_NAME}"
 AUTH_HINT = (
     "Run `gh auth refresh -s read:packages`, set "
@@ -227,90 +226,109 @@ def locate_cached_nuget_npm_tarball(pin):
     return None
 
 
-def npm_auth_token(source):
+def github_release_token(source=None):
+    token = (
+        os.environ.get("GH_TOKEN", "").strip()
+        or os.environ.get("GITHUB_TOKEN", "").strip()
+    )
+    if token:
+        return token
     if source and source.token:
         return source.token
     _, env_token = parse_nuget_env_credential(os.environ.get(CREDENTIAL_ENV, ""))
-    return env_token or os.environ.get("NODE_AUTH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    if env_token:
+        return env_token
+    return probe("gh", "auth", "token", "--hostname", "github.com").stdout.strip()
 
 
-def fetch_url_bytes(url, token=""):
-    request = urllib.request.Request(url, headers={"Accept": "application/json, application/octet-stream"})
+def fetch_url_bytes(url, token="", accept="application/json, application/octet-stream"):
+    headers = {"Accept": accept, "User-Agent": "Pe.Tools-workstation"}
+    request = urllib.request.Request(url, headers=headers)
     if token:
         request.add_header("Authorization", f"Bearer {token}")
     with urllib.request.urlopen(request, timeout=30) as response:
         return response.read()
 
 
-def download_npm_client_bytes(pin, source):
-    token = npm_auth_token(source)
+def download_npm_client_from_github_release(pin, source=None):
+    token = github_release_token(source)
     explicit_url = os.environ.get("PE_SDK_NPM_TARBALL_URL", "").strip()
     if explicit_url:
         try:
-            return fetch_url_bytes(explicit_url, token), f"PE_SDK_NPM_TARBALL_URL ({explicit_url})"
+            return fetch_url_bytes(explicit_url, token, accept="application/octet-stream"), f"PE_SDK_NPM_TARBALL_URL ({explicit_url})"
         except (urllib.error.URLError, OSError) as error:
             return None, f"failed downloading PE_SDK_NPM_TARBALL_URL ({explicit_url}): {error}"
 
-    if not token:
-        return None, f"no auth token available for GitHub Packages npm registry ({NPM_REGISTRY})"
-
-    registry = os.environ.get("PE_SDK_NPM_REGISTRY", NPM_REGISTRY).rstrip("/")
-    explicit_pkg = os.environ.get("PE_SDK_NPM_PACKAGE", "").strip()
-    packages = (explicit_pkg,) if explicit_pkg else NPM_PACKAGES
+    repo = os.environ.get("PE_SDK_GITHUB_REPO", SDK_GITHUB_REPO).strip() or SDK_GITHUB_REPO
+    asset_name = f"pe-revit-client-{pin}.tgz"
     errors = []
-    for pkg in packages:
-        meta_url = f"{registry}/{urllib.parse.quote(pkg, safe='')}"
+    for tag in (f"v{pin}", pin):
+        release_url = f"https://api.github.com/repos/{repo}/releases/tags/{urllib.parse.quote(tag, safe='')}"
         try:
-            meta = json.loads(fetch_url_bytes(meta_url, token).decode("utf-8"))
+            release = json.loads(
+                fetch_url_bytes(release_url, token, accept="application/vnd.github+json").decode("utf-8")
+            )
         except (urllib.error.URLError, OSError, ValueError) as error:
-            errors.append(f"{pkg}: {error}")
+            errors.append(f"{repo}@{tag}: {error}")
             continue
-        tarball_url = ((meta.get("versions") or {}).get(pin) or {}).get("dist", {}).get("tarball")
-        if not tarball_url:
-            errors.append(f"{pkg}: version {pin} not found in registry metadata")
+        assets = release.get("assets") or []
+        match = next((item for item in assets if item.get("name") == asset_name), None)
+        if not match or not match.get("url"):
+            errors.append(f"{repo}@{tag}: asset {asset_name} not found in release")
             continue
         try:
-            return fetch_url_bytes(tarball_url, token), f"{pkg}@{pin} ({registry})"
+            asset_bytes = fetch_url_bytes(match["url"], token, accept="application/octet-stream")
+            return asset_bytes, f"GitHub Release {repo}@{tag} ({asset_name})"
         except (urllib.error.URLError, OSError) as error:
-            errors.append(f"{tarball_url}: {error}")
-    return None, "; ".join(errors) or f"version {pin} not available at {registry}"
+            errors.append(f"{repo}@{tag} ({asset_name}): {error}")
+    hint = "" if token else " (set GH_TOKEN or GITHUB_TOKEN for private repos)"
+    return None, ("; ".join(errors) or f"release asset {asset_name} not found in {repo}") + hint
 
 
-def stage_npm_client(source=None, *, lockfile=None):
-    source = source or resolve_sdk_source()
+def stage_npm_client(source=None, *, lockfile=None, verify_lockfile=True):
     pin = sdk_pin()
     dest = sdk_npm_tarball_destination()
-    expected_sri, lock_version = lockfile_npm_client_spec(lockfile)
-    if lock_version and lock_version != pin:
+    expected_sri, lock_version = lockfile_npm_client_spec(lockfile) if verify_lockfile else (None, None)
+    if verify_lockfile and lock_version and lock_version != pin:
         print(
             f"SDK version mismatch: global.json pins {pin} but ts/pnpm-lock.yaml locks @pe/revit-client@{lock_version}.",
             file=sys.stderr,
         )
         return 1
 
-    if dest.is_file():
-        existing_bytes = dest.read_bytes()
-        if expected_sri:
-            ok, _ = verify_sri(existing_bytes, expected_sri)
-            if ok:
-                return 0
-        elif source.kind != "local":
+    if dest.is_file() and expected_sri:
+        ok, _ = verify_sri(dest.read_bytes(), expected_sri)
+        if ok:
             return 0
 
     src_bytes = None
     origin = ""
-    if source.kind == "local" and source.feed:
-        feed_dir = Path(source.feed)
-        tarball = locate_local_npm_tarball(feed_dir, pin)
+    explicit_feed = os.environ.get("PE_SDK_FEED", "").strip()
+    local_feed_dir = None
+    if explicit_feed:
+        feed_dir = (ROOT / Path(explicit_feed).expanduser()).resolve()
+        if not feed_dir.is_dir():
+            print(f"PE_SDK_FEED points to a missing directory: {feed_dir}", file=sys.stderr)
+            return 1
+        local_feed_dir = feed_dir
+    elif source is not None and source.kind == "local" and source.feed:
+        local_feed_dir = Path(source.feed)
+    else:
+        default_local = Path.home() / "source/feeds/pe-revit-sdk"
+        if locate_local_npm_tarball(default_local, pin) is not None:
+            local_feed_dir = default_local
+
+    if local_feed_dir is not None:
+        tarball = locate_local_npm_tarball(local_feed_dir, pin)
         if tarball is None:
             print(
-                f"Missing npm tarball for pinned SDK {pin} under {source.feed}/npm/.",
+                f"Missing npm tarball for pinned SDK {pin} under {local_feed_dir}/npm/.",
                 file=sys.stderr,
             )
             return 1
         src_bytes = tarball.read_bytes()
         origin = str(tarball)
-        expected_sha256 = local_feed_npm_sha256(feed_dir, pin)
+        expected_sha256 = local_feed_npm_sha256(local_feed_dir, pin)
         if expected_sha256:
             actual_sha256 = hashlib.sha256(src_bytes).hexdigest()
             if actual_sha256 != expected_sha256:
@@ -325,12 +343,12 @@ def stage_npm_client(source=None, *, lockfile=None):
             src_bytes = cached.read_bytes()
             origin = str(cached)
         else:
-            src_bytes, detail = download_npm_client_bytes(pin, source)
+            src_bytes, detail = download_npm_client_from_github_release(pin, source)
             origin = detail
             if src_bytes is None:
                 print(
-                    f"Cannot stage @pe/revit-client@{pin} tarball (SDK source '{source.kind}'): {detail}. "
-                    "Set PE_SDK_FEED, mirror ~/source/feeds/pe-revit-sdk, or publish @pe/revit-client to GitHub Packages.",
+                    f"Cannot stage @pe/revit-client@{pin} tarball: {detail}. "
+                    "Set PE_SDK_FEED, mirror ~/source/feeds/pe-revit-sdk, or attach pe-revit-client-<version>.tgz to the SDK GitHub Release.",
                     file=sys.stderr,
                 )
                 return 1
@@ -1076,7 +1094,15 @@ def main(argv=None):
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("doctor").add_argument("--json", action="store_true", help="emit doctor results as JSON")
     actions.add_parser("setup")
-    actions.add_parser("stage-npm-client", help="stage @pe/revit-client tarball from the local SDK feed into .artifacts/sdk/")
+    stage_npm = actions.add_parser(
+        "stage-npm-client",
+        help="stage @pe/revit-client tarball (PE_SDK_FEED -> ~/source/feeds/pe-revit-sdk -> GitHub Release asset)",
+    )
+    stage_npm.add_argument(
+        "--skip-lockfile-check",
+        action="store_true",
+        help="skip ts/pnpm-lock.yaml integrity check (for bumping SDK version before updating pnpm-lock.yaml)",
+    )
     sdk_source = actions.add_parser("with-sdk-source", help="run a command with the pinned SDK's NuGet source")
     sdk_source.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
@@ -1085,7 +1111,7 @@ def main(argv=None):
     if args.action == "setup":
         return setup()
     if args.action == "stage-npm-client":
-        return stage_npm_client()
+        return stage_npm_client(verify_lockfile=not args.skip_lockfile_check)
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
         sdk_source.error("a command is required")

@@ -53,7 +53,7 @@ async function run() {
   host.stdout!.on("data", read);
   host.stderr!.on("data", read);
   try {
-    const serviceDir = join(home, ".local-state", "state", "service");
+    const serviceDir = join(home, ".local-state", "services");
     const deadline = Date.now() + 300_000;
     while (phases.healthy === undefined || phases.frontend === undefined) {
       if (host.exitCode !== null) throw new Error(`Source host exited:\n${log.slice(-3000)}`);

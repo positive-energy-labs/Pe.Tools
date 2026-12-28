@@ -696,25 +696,28 @@ class CleanroomSdkWorkstationTests(unittest.TestCase):
                 self.assertIn("SHA-256 mismatch", err.getvalue())
                 self.assertFalse(dest.exists())
 
-    def test_stage_npm_client_from_github_packages_verifies_sri(self):
+    def test_stage_npm_client_from_default_local_feed_when_env_unset(self):
         import base64
         import hashlib
 
-        payload = b"github-packages-tgz-bytes"
+        payload = b"default-home-feed-tgz-bytes"
+        sha256 = hashlib.sha256(payload).hexdigest()
         sri = "sha512-" + base64.b64encode(hashlib.sha512(payload).digest()).decode("ascii")
-        pin = "2.0.0-cleanroom.22"
-        tarball_url = f"https://npm.pkg.github.com/download/@positive-energy-labs/revit-client/{pin}/abc.tgz"
-        meta_bytes = json.dumps({"versions": {pin: {"dist": {"tarball": tarball_url}}}}).encode("utf-8")
-        seen_urls = []
-
-        def fake_fetch(url, token=""):
-            seen_urls.append((url, token))
-            if url == tarball_url:
-                return payload
-            return meta_bytes
+        pin = "2.0.0-cleanroom.24"
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
+            home = root / "home"
+            feed = home / "source/feeds/pe-revit-sdk"
+            (feed / "npm").mkdir(parents=True)
+            (feed / "npm" / f"pe-revit-client-{pin}.tgz").write_bytes(payload)
+            (feed / "feed-manifest.json").write_text(
+                json.dumps({
+                    "version": pin,
+                    "artifacts": [{"kind": "npm", "relativePath": f"npm/pe-revit-client-{pin}.tgz", "sha256": sha256}],
+                }),
+                encoding="utf-8",
+            )
             lockfile = root / "pnpm-lock.yaml"
             lockfile.write_text(
                 "packages:\n"
@@ -723,18 +726,62 @@ class CleanroomSdkWorkstationTests(unittest.TestCase):
                 f"    version: {pin}\n",
                 encoding="utf-8",
             )
-            src = workstation.SdkSource("github", "GitHub Packages", workstation.FEED, "actor", "tok-123")
             with (
+                patch.dict(os.environ, {"PE_SDK_FEED": ""}, clear=False),
                 patch.object(workstation, "ROOT", root),
                 patch.object(workstation, "sdk_pin", return_value=pin),
+                patch.object(Path, "home", return_value=home),
+            ):
+                self.assertEqual(0, workstation.stage_npm_client(lockfile=lockfile))
+                self.assertEqual(payload, workstation.sdk_npm_tarball_destination().read_bytes())
+
+    def test_stage_npm_client_from_github_release_asset_verifies_sri(self):
+        import base64
+        import hashlib
+
+        payload = b"github-release-asset-tgz-bytes"
+        sri = "sha512-" + base64.b64encode(hashlib.sha512(payload).digest()).decode("ascii")
+        pin = "2.0.0-cleanroom.24"
+        asset_url = f"https://api.github.com/repos/positive-energy-labs/Pe.Revit.Sdk/releases/assets/42"
+        release_bytes = json.dumps({
+            "assets": [{"name": f"pe-revit-client-{pin}.tgz", "url": asset_url}],
+        }).encode("utf-8")
+        seen_calls = []
+
+        def fake_fetch(url, token="", accept=""):
+            seen_calls.append((url, token, accept))
+            if url == asset_url:
+                return payload
+            return release_bytes
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            empty_home = root / "empty-home"
+            empty_home.mkdir()
+            lockfile = root / "pnpm-lock.yaml"
+            lockfile.write_text(
+                "packages:\n"
+                "  '@pe/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
+                f"    resolution: {{integrity: {sri}, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}}\n"
+                f"    version: {pin}\n",
+                encoding="utf-8",
+            )
+            with (
+                patch.dict(os.environ, {"PE_SDK_FEED": "", "GH_TOKEN": "tok-gh-123"}, clear=False),
+                patch.object(workstation, "ROOT", root),
+                patch.object(workstation, "sdk_pin", return_value=pin),
+                patch.object(Path, "home", return_value=empty_home),
                 patch.object(workstation, "locate_cached_nuget_npm_tarball", return_value=None),
                 patch.object(workstation, "fetch_url_bytes", side_effect=fake_fetch),
             ):
-                self.assertEqual(0, workstation.stage_npm_client(src, lockfile=lockfile))
+                self.assertEqual(0, workstation.stage_npm_client(lockfile=lockfile))
                 self.assertEqual(payload, workstation.sdk_npm_tarball_destination().read_bytes())
-        self.assertEqual(2, len(seen_urls))
-        self.assertEqual("tok-123", seen_urls[0][1])
-        self.assertEqual(tarball_url, seen_urls[1][0])
+        self.assertEqual(2, len(seen_calls))
+        self.assertIn(f"/releases/tags/v{pin}", seen_calls[0][0])
+        self.assertEqual("tok-gh-123", seen_calls[0][1])
+        self.assertEqual("application/vnd.github+json", seen_calls[0][2])
+        self.assertEqual(asset_url, seen_calls[1][0])
+        self.assertEqual("application/octet-stream", seen_calls[1][2])
 
 
 if __name__ == "__main__":

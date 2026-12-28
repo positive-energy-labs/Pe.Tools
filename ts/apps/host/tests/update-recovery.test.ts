@@ -161,15 +161,13 @@ test("createInstalledUpdateReader refreshes from signed releases.json + .p7s + p
 
   const applied = await reader.apply("plan-0743", "web");
   expect(applied.ok).toBe(true);
-  expect(reader.current().phase).toBe("succeeded");
+  expect(reader.current().phase).toBe("installing");
   expect(shutdowns).toBe(1);
-  expect(events).toEqual(["apply:start", "apply:done", "fact:settled", "shutdown"]);
-  expect(facts).toMatchObject([
-    { kind: "settled", requestId: "plan-0743", state: "ok", version: "0.7.43" },
-  ]);
+  expect(events).toEqual(["apply:start", "apply:done", "shutdown"]);
+  expect(facts).toEqual([]);
 
   const refreshed = await reader.refresh(false);
-  expect(refreshed.phase).toBe("relaunching");
+  expect(refreshed.phase).toBe("installing");
 });
 
 test("missing feed manifest, detached CMS signature, or publisher policy reports a failed check without bumping observedAtUtc", async () => {

@@ -506,12 +506,43 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       );
       const pipeName = match ? findPeProduct(match)?.pipeName : null;
       if (!pipeName) return { result: { entries: [] } };
-      const res = await operator.forPipe(pipeName, PE_TOOLS_PRODUCT_ID).listCloudRecent();
+      const pipe = operator.forPipe(pipeName, PE_TOOLS_PRODUCT_ID);
+      const recent = await pipe.listCloudRecent();
+      const projectIds = [
+        ...new Set(recent.entries.map((entry) => entry.projectGuid).filter(Boolean)),
+      ];
+      const searched = await Promise.all(
+        projectIds.map((projectId) =>
+          pipe
+            .searchCloud({ projectId, fileExtension: ".rvt" })
+            .then((result) => result.entries)
+            .catch(() => []),
+        ),
+      );
+      const flat = searched.flat();
+      if (flat.length > 0) {
+        return {
+          result: {
+            entries: flat.map((entry) => ({
+              kind: "model",
+              name: entry.displayName,
+              path: entry.folderPath
+                ? `${entry.folderPath}/${entry.displayName}`
+                : entry.displayName,
+              selector: entry.modelGuid ?? entry.itemId,
+              exactSource:
+                entry.projectGuid && entry.modelGuid
+                  ? `cld://US/{${entry.projectGuid}}p/{${entry.modelGuid}}${encodeURIComponent(entry.displayName)}`
+                  : null,
+            })),
+          },
+        };
+      }
       return {
         result: {
-          entries: res.entries.map((entry) => ({
+          entries: recent.entries.map((entry) => ({
             kind: "model",
-            name: entry.modelGuid,
+            name: entry.title ?? entry.modelGuid,
             path: entry.localPath,
             selector: entry.modelGuid,
             exactSource: entry.localPath,

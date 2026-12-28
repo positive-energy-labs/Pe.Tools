@@ -169,7 +169,7 @@ def out(name, value): (root / "ev" / name).write_text(json.dumps(value))
 if verb == "setup":
     source, only = Path("source.rvt").resolve(), "--host-only" in rest
     host, home = json.loads(Path("host.json").read_text()), root / "home"
-    service = home / ".local-state/state/service/host-source-x.json"
+    service = home / ".local-state/services/host-source-x.json"
     service.parent.mkdir(parents=True)
     service.write_text(json.dumps(host | {"sourceRoot": str(Path.cwd())}))
     service.with_suffix(".context").write_text(run)

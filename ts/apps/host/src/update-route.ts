@@ -312,6 +312,19 @@ export function createInstalledUpdateReader(options: {
         detach: true,
         verifySuccessorHealth: true,
       });
+      const detachedHandoff = outcome.ok && !outcome.receipts?.install;
+      if (detachedHandoff) {
+        state = {
+          ...state,
+          check: outcome,
+          phase: "installing",
+          applyRefusal: null,
+          pausedVersion: null,
+        };
+        emit();
+        options.onShutdownRequested?.();
+        return outcome;
+      }
       applying = false;
       const nextPhase: UpdateProgressPhase = outcome.ok ? "succeeded" : "failed";
       state = {
@@ -432,7 +445,11 @@ export const updateRoutes = Layer.mergeAll(
           json(
             {
               accepted: outcome.ok,
-              status: outcome.ok ? "succeeded" : "failed",
+              status: outcome.ok
+                ? outcome.receipts?.install
+                  ? "succeeded"
+                  : "installing"
+                : "failed",
               planId,
               receiptsPath: outcome.receiptsPath ?? null,
               outcome,

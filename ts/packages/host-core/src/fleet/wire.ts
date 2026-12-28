@@ -78,11 +78,12 @@ export function trackedDocumentToFleet(
   sessionId: string,
   doc: TrackedDocumentSummary,
   cached?: { readonly path: string | null; readonly binding?: ProjectBinding },
+  keyEpoch = 0,
 ): FleetDocument | null {
   const act = decodeDocumentActTarget(doc.key.id, {
     incarnationId: doc.fence.openIncarnationId,
     openId: String(doc.fence.openSequence),
-    keyEpoch: 0,
+    keyEpoch,
   });
   if (!act) return null;
   const isFamily = doc.key.kind === "family";
@@ -128,9 +129,14 @@ export function buildExpectedFence(
   liveDoc?: FleetDocument,
   reviewed?: DocumentMark,
 ): SdkOpenFence {
-  if (liveDoc?.sdkFence && sameOpenFence(liveDoc.act.fence, target.fence)) {
+  if (
+    liveDoc?.sdkFence &&
+    liveDoc.act.key === target.key &&
+    sameOpenFence(liveDoc.act.fence, target.fence)
+  ) {
     return {
       ...liveDoc.sdkFence,
+      documentKeyId: target.key,
       revisionSequence: reviewed?.changeRevision ?? liveDoc.sdkFence.revisionSequence,
     };
   }
@@ -142,7 +148,7 @@ export function buildExpectedFence(
     documentKeyId: target.key,
     openIncarnationId: target.fence.incarnationId,
     openSequence,
-    revisionSequence: reviewed?.changeRevision ?? liveDoc?.changeRevision ?? target.fence.keyEpoch,
+    revisionSequence: reviewed?.changeRevision ?? liveDoc?.changeRevision ?? 0,
   };
 }
 
@@ -182,7 +188,12 @@ const SDK_LINEAGE_KINDS: Readonly<Record<string, DocumentLineageEvent["kind"]>> 
 
 export function decodeLineagePayload(
   raw: unknown,
-  context?: { readonly seq?: number; readonly cursor?: number },
+  context?: {
+    readonly seq?: number;
+    readonly cursor?: number;
+    readonly fromKeyEpoch?: number;
+    readonly toKeyEpoch?: number;
+  },
 ): DocumentLineageEvent | null {
   const direct = documentLineageEventSchema.safeParse(raw);
   if (direct.success) return direct.data;
@@ -198,17 +209,27 @@ export function decodeLineagePayload(
   ).data;
   if (kind === "save-as" && (!prevKey || prevKey === toKey)) return null;
   const prev = sdk.data.previousFence;
+  const resolvedFromEpoch = context?.fromKeyEpoch ?? prev?.revisionSequence ?? 0;
   const fromFence: OpenFence | null = prev
     ? {
         incarnationId: prev.openIncarnationId,
         openId: String(prev.openSequence),
-        keyEpoch: prev.revisionSequence,
+        keyEpoch: resolvedFromEpoch,
       }
     : null;
   const sameOpening =
     fromFence !== null &&
     fromFence.incarnationId === doc.fence.openIncarnationId &&
     fromFence.openId === String(doc.fence.openSequence);
+  const resolvedToEpoch =
+    context?.toKeyEpoch ??
+    (sameOpening
+      ? context?.fromKeyEpoch !== undefined
+        ? fromFence.keyEpoch + 1
+        : Math.max(doc.fence.revisionSequence, fromFence.keyEpoch + 1)
+      : context?.fromKeyEpoch !== undefined
+        ? 0
+        : doc.fence.revisionSequence);
   const seq = context?.seq && context.seq >= 1 ? context.seq : 1;
   const tag = context?.cursor !== undefined ? `${context.cursor}:${seq}` : String(seq);
   return {
@@ -222,9 +243,7 @@ export function decodeLineagePayload(
     toFence: {
       incarnationId: doc.fence.openIncarnationId,
       openId: String(doc.fence.openSequence),
-      keyEpoch: sameOpening
-        ? Math.max(doc.fence.revisionSequence, fromFence.keyEpoch + 1)
-        : doc.fence.revisionSequence,
+      keyEpoch: resolvedToEpoch,
     },
   };
 }

@@ -269,7 +269,7 @@ test("Settings blocks unsafe updates, toggles automatic updates, and applies via
       );
     await expect.poll(dialogText).toContain("Updating to 0.7.43");
     applyGate.resolve();
-    await expect.poll(() => host1.reader.current().phase).toBe("succeeded");
+    await expect.poll(() => host1.reader.current().phase).toBe("installing");
   } finally {
     await browser.close();
     await host1.close().catch(() => {});

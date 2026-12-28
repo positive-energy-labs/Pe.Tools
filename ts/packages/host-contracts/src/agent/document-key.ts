@@ -30,12 +30,32 @@ export const documentMarkSchema = z.strictObject({
 });
 export type DocumentMark = z.infer<typeof documentMarkSchema>;
 
+const documentLinkedSourceSchema = z
+  .strictObject({
+    linkTypeId: z.int(),
+    linkName: z.string(),
+    targetPath: z.string().nullable().optional(),
+    centralModelPath: z.string().nullable().optional(),
+    status: z.string().nullable().optional(),
+    isLoaded: z.boolean(),
+    versionKnown: z.boolean(),
+    documentVersionGuid: z.string().nullable().optional(),
+    numberOfSaves: z.int().nonnegative().nullable().optional(),
+    transform: z.array(z.number().finite()).nullable().optional(),
+  })
+  .readonly();
+
 export const documentBasisSchema = z
   .strictObject({
     key: documentKeySchema,
     source: documentKeySchema,
     fence: openFenceSchema,
     revision: z.int().nonnegative(),
+    savedRevision: z.int().nonnegative().nullable().optional(),
+    documentVersionGuid: z.string().nullable().optional(),
+    numberOfSaves: z.int().nonnegative().nullable().optional(),
+    fingerprint: z.string().nullable().optional(),
+    linkedSources: z.array(documentLinkedSourceSchema).nullable().optional(),
   })
   .readonly();
 export type DocumentBasisRef = z.infer<typeof documentBasisSchema>;

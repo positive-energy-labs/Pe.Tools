@@ -123,6 +123,23 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
         "Locates Autodesk Revit's per-user Addins manifest directory (%APPDATA%\\Autodesk\\Revit\\Addins\\<year>), not Pe.Tools storage.",
     },
   ],
+  "ts/apps/host/src/session-route.ts": [
+    {
+      line: 'return join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Pe.Revit.Sdk");',
+      reason:
+        "Reads Pe.Revit.Sdk's own session logs and durable op claims root when not overridden by isolated host state.",
+    },
+    {
+      line: 'return join(homedir(), ".local", "share", "Pe.Revit.Sdk");',
+      reason:
+        "Reads Pe.Revit.Sdk's own XDG session logs and durable op claims root on Linux/macOS when not overridden.",
+    },
+    {
+      line: '(process.platform === "win32" ? process.env.APPDATA : undefined);',
+      reason:
+        "Reads Autodesk Revit's per-user Revit.ini (%APPDATA%\\Autodesk\\Revit\\<year>\\Revit.ini) for recent documents, not Pe.Tools storage.",
+    },
+  ],
   "dotnet/Pe.App/PeToolsProduct.cs": [
     {
       line: 'File.WriteAllText(Path.Combine(Path.GetTempPath(), "Pe.Tools-startup-fault.txt"),',

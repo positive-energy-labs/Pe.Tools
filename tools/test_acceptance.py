@@ -138,7 +138,7 @@ def test_host_wait(tmp: Path) -> None:
     a.run_dir = lambda r: tmp / "run"
     (tmp / "run").mkdir()
     state = {"home": str(home), "lane": "dev", "web": False, "sessions": [], "docs": ["d.rvt"], "host": None}
-    service_file = home / ".local-state" / "state" / "service" / "host-source-t.json"
+    service_file = home / ".local-state" / "services" / "host-source-t.json"
     sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
     real_pid_alive, a.pid_alive = a.pid_alive, lambda pid: pid == sleeper.pid and sleeper.poll() is None
     resumed = []
@@ -194,7 +194,7 @@ def test_restart_host(tmp: Path) -> None:
         server.serve_forever()
     """))
     home = tmp / "Pe.Tools"
-    file = home / ".local-state/state/service/host-source-t.json"
+    file = home / ".local-state/services/host-source-t.json"
     children = []
     def alive(pid): return any(c.pid == pid and c.poll() is None for c in children)
     def start(argv, **options):

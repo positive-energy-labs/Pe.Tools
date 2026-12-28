@@ -1,6 +1,7 @@
 import {
   sameOpenFence,
   type DocumentActTarget,
+  type DocumentKey,
   type DocumentLineageEvent,
 } from "@pe/host-contracts/agent";
 import {
@@ -130,6 +131,7 @@ interface SessionEntry {
   >;
   lineage: DocumentLineageEvent[];
   readonly lineageSeq: Map<string, number>;
+  readonly keyEpochs: Map<string, { readonly key: DocumentKey; readonly epoch: number }>;
   cursor: number;
   streamLost: boolean;
   connection: string;
@@ -616,13 +618,49 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           ),
         );
 
+      const openingEpochKey = (incarnationId: string, openId: string) =>
+        `${incarnationId}\0${openId}`;
+
+      const resolveKeyEpoch = (
+        entry: SessionEntry,
+        incarnationId: string,
+        openId: string,
+        key: DocumentKey,
+        forcedEpoch?: number,
+      ): number => {
+        const slot = openingEpochKey(incarnationId, openId);
+        const existing = entry.keyEpochs.get(slot);
+        if (forcedEpoch !== undefined) {
+          entry.keyEpochs.set(slot, { key, epoch: forcedEpoch });
+          return forcedEpoch;
+        }
+        if (!existing) {
+          entry.keyEpochs.set(slot, { key, epoch: 0 });
+          return 0;
+        }
+        if (existing.key !== key) {
+          const next = existing.epoch + 1;
+          entry.keyEpochs.set(slot, { key, epoch: next });
+          return next;
+        }
+        return existing.epoch;
+      };
+
       const upsertTrackedDoc = (
         entry: SessionEntry,
         summary: TrackedDocumentSummary,
+        forcedKeyEpoch?: number,
       ): { readonly doc: FleetDocument; readonly changed: boolean } | null => {
-        const mapped = trackedDocumentToFleet(entry.ref.sessionId, summary);
+        const openId = String(summary.fence.openSequence);
+        const keyEpoch = resolveKeyEpoch(
+          entry,
+          summary.fence.openIncarnationId,
+          openId,
+          summary.key.id as DocumentKey,
+          forcedKeyEpoch,
+        );
+        const mapped = trackedDocumentToFleet(entry.ref.sessionId, summary, undefined, keyEpoch);
         if (!mapped) return null;
-        const openId = mapped.act.fence.openId;
         const prev = entry.documents.get(openId);
         const cached = entry.projectHomes.get(projectHomeKey(mapped.act));
         const withHome: FleetDocument =
@@ -656,7 +694,13 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         for (const summary of docs) {
           const openId = String(summary.fence.openSequence);
           const prev = previous.get(openId);
-          const mapped = trackedDocumentToFleet(entry.ref.sessionId, summary);
+          const keyEpoch = resolveKeyEpoch(
+            entry,
+            summary.fence.openIncarnationId,
+            openId,
+            summary.key.id as DocumentKey,
+          );
+          const mapped = trackedDocumentToFleet(entry.ref.sessionId, summary, undefined, keyEpoch);
           if (!mapped) continue;
           const cached = entry.projectHomes.get(projectHomeKey(mapped.act));
           const withHome: FleetDocument = {
@@ -727,6 +771,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           for (const [openId, doc] of [...entry.documents.entries()]) {
             if (removedIds.has(openId) || doc.act.key === parsed.data.documentKeyId) {
               entry.documents.delete(openId);
+              entry.keyEpochs.delete(openingEpochKey(doc.act.fence.incarnationId, openId));
               for (const [cacheKey, home] of entry.projectHomes) {
                 if (home.openId === openId) entry.projectHomes.delete(cacheKey);
               }
@@ -744,8 +789,20 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                 )
               : null;
           const incId = sdkDoc?.success ? sdkDoc.data.fence.openIncarnationId : undefined;
+          const openId = sdkDoc?.success ? String(sdkDoc.data.fence.openSequence) : undefined;
           const nextSeq = incId ? (entry.lineageSeq.get(incId) ?? 0) + 1 : undefined;
-          const ev = decodeLineagePayload(evt.payload, { seq: nextSeq, cursor: evt.cursor });
+          const priorSlot =
+            incId && openId ? entry.keyEpochs.get(openingEpochKey(incId, openId)) : undefined;
+          const fromKeyEpoch = priorSlot?.epoch ?? 0;
+          const toKeyEpoch =
+            sdkDoc?.success && priorSlot && priorSlot.key === (sdkDoc.data.key.id as DocumentKey)
+              ? priorSlot.epoch
+              : fromKeyEpoch + 1;
+          const ev = decodeLineagePayload(evt.payload, {
+            seq: nextSeq,
+            cursor: evt.cursor,
+            ...(sdkDoc?.success ? { fromKeyEpoch, toKeyEpoch } : {}),
+          });
           if (ev) {
             entry.lineageSeq.set(
               ev.incarnationId,
@@ -753,7 +810,9 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
             );
             entry.lineage.push(ev);
           }
-          if (sdkDoc?.success) upsertTrackedDoc(entry, sdkDoc.data);
+          if (sdkDoc?.success) {
+            upsertTrackedDoc(entry, sdkDoc.data, ev?.toFence?.keyEpoch ?? toKeyEpoch);
+          }
           entry.streamLost = false;
           yield* publishEvent({ type: "roster", roster: buildRoster() });
         }
@@ -799,6 +858,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           projectHomes: new Map(),
           lineage: [],
           lineageSeq: new Map(),
+          keyEpochs: new Map(),
           cursor: 0,
           streamLost: false,
           connection: crypto.randomUUID(),

@@ -5,6 +5,9 @@ import {
   authorizeShutdownFor,
   claimServiceHost,
   rememberServicePort,
+  startHostStopServer,
+  type HostStopDecision,
+  type HostStopServerHandle,
   type ServiceHostDescriptor,
   type ServiceHostHandle,
 } from "@pe/revit-client/pe-service-host";
@@ -42,8 +45,26 @@ export class HostLifecycle extends Context.Service<
     readonly onClaimRefused?: (reason: string, claim: ClaimTelemetry) => Promise<void>;
     readonly startTray?: (handle: ServiceHostHandle) => Promise<() => Promise<void>>;
     readonly requestShutdown?: () => void;
+    readonly isBusyForStop?: () => string | false | Promise<string | false>;
   }
 >()("pe/HostLifecycle") {}
+
+export async function startHostStopGuard(
+  installRoot: string,
+  options: {
+    readonly isBusy?: () => string | false | Promise<string | false>;
+    readonly requestShutdown?: () => void;
+  },
+): Promise<HostStopServerHandle> {
+  return startHostStopServer(installRoot, async (): Promise<HostStopDecision> => {
+    const busy = await options.isBusy?.();
+    if (typeof busy === "string" && busy.trim().length > 0) {
+      return { ok: false, reason: busy };
+    }
+    setImmediate(() => options.requestShutdown?.());
+    return { ok: true };
+  });
+}
 
 export const claimedServiceAuthority = Effect.fnUntraced(function* ({
   handle,
@@ -103,7 +124,13 @@ export const acquireHostServiceClaim = (port: number, bootToListenMs: number) =>
     const ownership = Option.getOrElse(yield* Effect.serviceOption(DesktopHostConfig), () =>
       resolveDesktopHostConfig(),
     );
-    const { handle: handleDeferred, startTray, onClaimRefused } = yield* HostLifecycle;
+    const {
+      handle: handleDeferred,
+      startTray,
+      onClaimRefused,
+      requestShutdown,
+      isBusyForStop,
+    } = yield* HostLifecycle;
     const appBase = ownership.rootPath;
     yield* Effect.acquireRelease(
       Effect.sync(() => {
@@ -211,6 +238,21 @@ export const acquireHostServiceClaim = (port: number, bootToListenMs: number) =>
       ),
     );
     console.log(`pe-host service claim acquired pid=${handle.serviceFile.pid} port=${port}`);
+    if (ownership.lane === "installed") {
+      yield* Effect.acquireRelease(
+        Effect.promise(() =>
+          startHostStopGuard(ownership.installedRoot ?? ownership.rootPath, {
+            isBusy: isBusyForStop,
+            requestShutdown,
+          }),
+        ),
+        (stopServer) => Effect.promise(() => stopServer.close().catch(() => {})),
+      ).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not start installed host stop server", cause),
+        ),
+      );
+    }
     if (ownership.lane === "installed" && startTray)
       yield* Effect.acquireRelease(
         Effect.promise(() => startTray(handle)),

@@ -68,8 +68,8 @@ public static class DocumentIdentityExtensions {
         return false;
     }
 
-    public static DocumentOpenFence ToWireFence(this OpenFence fence) =>
-        new(fence.OpenIncarnationId, fence.OpenSequence.ToString(CultureInfo.InvariantCulture), 0);
+    public static DocumentOpenFence ToWireFence(this OpenFence fence, int keyEpoch = 0) =>
+        new(fence.OpenIncarnationId, fence.OpenSequence.ToString(CultureInfo.InvariantCulture), keyEpoch);
 
     public static bool TryGetOpenLifetime(this Document doc, out DocumentKey key, out OpenFence fence) {
         try {

@@ -13,7 +13,25 @@ import {
 } from "@pe/host-core";
 import { classifyOpEnvelope } from "@pe/host-core/fleet";
 import { LocalOpError } from "@pe/host-internal/local-error";
-import { SessionStopResultSchema } from "@pe/revit-client/operator-protocol";
+import { RevitAgentRpcError } from "@pe/revit-client/client";
+import {
+  SeatActionResultSchema,
+  SeatDialogDismissRequestSchema,
+  SeatDialogPressRequestSchema,
+  ServeSessionHotReloadRequestSchema,
+  ServeSessionResetRequestSchema,
+  ServeSessionStartRequestSchema,
+  ServeSessionStopRequestSchema,
+  SessionStopResultSchema,
+} from "@pe/revit-client/operator-protocol";
+import {
+  CloudDownloadInputSchema,
+  DocsCloseInputSchema,
+  DocsOpenInputSchema,
+  DocsReloadInputSchema,
+  DocsSaveInputSchema,
+  ERROR_CODES,
+} from "@pe/revit-client/protocol";
 import type {
   RhvacListRequest,
   RhvacPathRequest,
@@ -100,27 +118,121 @@ const expectedProcessSchema = z.object({
   executablePath: z.string().optional(),
 });
 
-const operatorStepInput = z.object({
-  rpc: z.enum([
-    "session.start",
-    "session.stop",
-    "session.reset",
-    "session.hr",
-    "docs.open",
-    "docs.close",
-    "docs.save",
-    "docs.reload",
-    "cloud.download",
-    "seat.dismiss",
-    "seat.press",
-    "sessions.list",
-  ]),
-  pipeName: z.string().optional(),
-  params: z.unknown(),
+const stepCommonFields = {
   document: documentActTargetSchema.optional(),
   process: z.object({ pid: z.number().int(), processStartUtc: z.string() }).optional(),
   expectedProcess: expectedProcessSchema.optional(),
+};
+
+const stepEnvelopeSchema = z.object({
+  rpc: z.string().min(1),
+  ...stepCommonFields,
 });
+
+const operatorStepInput = z.discriminatedUnion("rpc", [
+  z.object({
+    rpc: z.literal("session.start"),
+    params: ServeSessionStartRequestSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("session.stop"),
+    params: ServeSessionStopRequestSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("session.reset"),
+    params: ServeSessionResetRequestSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("session.hr"),
+    params: ServeSessionHotReloadRequestSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("docs.open"),
+    pipeName: z.string().min(1),
+    params: DocsOpenInputSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("docs.close"),
+    pipeName: z.string().min(1),
+    params: DocsCloseInputSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("docs.save"),
+    pipeName: z.string().min(1),
+    params: DocsSaveInputSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("docs.reload"),
+    pipeName: z.string().min(1),
+    params: DocsReloadInputSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("cloud.download"),
+    pipeName: z.string().min(1),
+    params: CloudDownloadInputSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("seat.dismiss"),
+    params: SeatDialogDismissRequestSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("seat.press"),
+    params: SeatDialogPressRequestSchema,
+    ...stepCommonFields,
+  }),
+  z.object({
+    rpc: z.literal("sessions.list"),
+    params: z.unknown().optional(),
+    ...stepCommonFields,
+  }),
+]);
+
+const PRE_EFFECT_REFUSAL_CODES: ReadonlySet<string> = new Set([
+  ERROR_CODES.FENCE_REQUIRED,
+  ERROR_CODES.DOC_FENCE_MISMATCH,
+  ERROR_CODES.DOCUMENT_NOT_FOUND,
+  ERROR_CODES.CENTRAL_MODEL_GUARD,
+  ERROR_CODES.DOC_UNSYNCED_HELD,
+  ERROR_CODES.DOC_UPGRADE_REFUSED,
+  ERROR_CODES.DOC_MISSING_LINKS,
+  ERROR_CODES.INVALID_REQUEST,
+  ERROR_CODES.STALE_OBSERVATION,
+  ERROR_CODES.ELEVATED_WINDOW_REFUSED,
+  ERROR_CODES.USER_OWNED_SESSION,
+  ERROR_CODES.SEAT_BUSY,
+  ERROR_CODES.SEAT_LOCKED,
+  ERROR_CODES.OP_NOT_FOUND,
+  ERROR_CODES.UNAUTHORIZED,
+  ERROR_CODES.PIPE_ACCESS_DENIED,
+]);
+
+function classifyOperatorRpcFailure(error: unknown, requestId: string): AttemptOutcome {
+  if (error instanceof RevitAgentRpcError) {
+    if (error.opEnvelope) {
+      return classifyOpEnvelope(error.opEnvelope, { requestId }).outcome;
+    }
+    if (error.peError && PRE_EFFECT_REFUSAL_CODES.has(error.peError.code)) {
+      return { kind: "refused", message: error.peError.message || error.message };
+    }
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  for (const code of PRE_EFFECT_REFUSAL_CODES) {
+    if (message.includes(code)) {
+      return { kind: "refused", message };
+    }
+  }
+  return { kind: "unknown", dispatched: true, message };
+}
 
 type TeardownTarget = {
   readonly launchId?: string;
@@ -206,14 +318,10 @@ export function makeRevitOperatorStep(
     readonly key: string;
     readonly input: unknown;
   }): Effect.fn.Return<AttemptOutcome> {
-    const parsed = operatorStepInput.safeParse(step.input);
-    if (!parsed.success) return { kind: "refused", message: "Invalid Revit operator step input." };
-    if (!operator)
-      return {
-        kind: "refused",
-        message: "Revit operator stdio client is unavailable.",
-      };
-    const { rpc, pipeName, params, document, process: proc, expectedProcess } = parsed.data;
+    const envelope = stepEnvelopeSchema.safeParse(step.input);
+    if (!envelope.success)
+      return { kind: "refused", message: "Invalid Revit operator step input." };
+    const { document, process: proc, expectedProcess } = envelope.data;
     if (document || proc) {
       if (!document || !proc || !options?.verifyDocumentFence)
         return {
@@ -223,67 +331,74 @@ export function makeRevitOperatorStep(
       const fenced = yield* options.verifyDocumentFence(proc, document).pipe(Effect.result);
       if (fenced._tag === "Failure") return { kind: "refused", message: fenced.failure.message };
     }
-    const stopLaunchId =
-      rpc === "session.stop" &&
-      typeof params === "object" &&
-      params !== null &&
-      "launchId" in params &&
-      typeof (params as { launchId?: unknown }).launchId === "string"
-        ? (params as { launchId: string }).launchId
-        : undefined;
+    const parsed = operatorStepInput.safeParse(step.input);
+    if (!parsed.success) return { kind: "refused", message: "Invalid Revit operator step input." };
+    if (!operator)
+      return {
+        kind: "refused",
+        message: "Revit operator stdio client is unavailable.",
+      };
+    const input = parsed.data;
     const teardownTarget: TeardownTarget | undefined =
-      rpc === "session.stop" ? { launchId: stopLaunchId, expectedProcess } : undefined;
+      input.rpc === "session.stop"
+        ? { launchId: input.params.launchId, expectedProcess }
+        : undefined;
     if (teardownTarget) teardownTargets.set(step.requestId, teardownTarget);
 
     const call = yield* Effect.tryPromise({
       try: (signal): Promise<unknown> => {
-        switch (rpc) {
+        switch (input.rpc) {
           case "session.start":
-            return operator.startSession(params as never, signal);
+            return operator.startSession(input.params, signal);
           case "session.stop":
-            return operator.stopSession(params as never, signal);
+            return operator.stopSession(input.params, signal);
           case "session.reset":
-            return operator.resetSession(params as never, signal);
+            return operator.resetSession(input.params, signal);
           case "session.hr":
-            return operator.hotReloadSession(params as never, signal);
+            return operator.hotReloadSession(input.params, signal);
           case "docs.open":
             return operator
-              .forPipe(pipeName!, PE_TOOLS_PRODUCT_ID)
-              .openDocument(params as never, { requestId: step.requestId, signal });
+              .forPipe(input.pipeName, PE_TOOLS_PRODUCT_ID)
+              .openDocument(input.params, { requestId: step.requestId, signal });
           case "docs.close":
             return operator
-              .forPipe(pipeName!, PE_TOOLS_PRODUCT_ID)
-              .closeDocument(params as never, { requestId: step.requestId, signal });
+              .forPipe(input.pipeName, PE_TOOLS_PRODUCT_ID)
+              .closeDocument(input.params, { requestId: step.requestId, signal });
           case "docs.save":
             return operator
-              .forPipe(pipeName!, PE_TOOLS_PRODUCT_ID)
-              .saveDocument(params as never, { requestId: step.requestId, signal });
+              .forPipe(input.pipeName, PE_TOOLS_PRODUCT_ID)
+              .saveDocument(input.params, { requestId: step.requestId, signal });
           case "docs.reload":
             return operator
-              .forPipe(pipeName!, PE_TOOLS_PRODUCT_ID)
-              .reloadDocument(params as never, { requestId: step.requestId, signal });
+              .forPipe(input.pipeName, PE_TOOLS_PRODUCT_ID)
+              .reloadDocument(input.params, { requestId: step.requestId, signal });
           case "cloud.download":
             return operator
-              .forPipe(pipeName!, PE_TOOLS_PRODUCT_ID)
-              .downloadCloudVersion(params as never, { requestId: step.requestId, signal });
+              .forPipe(input.pipeName, PE_TOOLS_PRODUCT_ID)
+              .downloadCloudVersion(input.params, { requestId: step.requestId, signal });
           case "seat.dismiss":
-            return operator.seatDismiss(params as never, signal);
+            return operator.seatDismiss(input.params, signal);
           case "seat.press":
-            return operator.seatPress(params as never, signal);
+            return operator.seatPress(input.params, signal);
           case "sessions.list":
             return operator.listSessions(undefined, signal);
         }
       },
-      catch: (error) => (error instanceof Error ? error.message : String(error)),
+      catch: (error) => error,
     }).pipe(Effect.result);
 
     if (call._tag === "Failure") {
-      if (teardownTarget) {
-        return yield* reconcileTeardown(operator, teardownTarget, call.failure);
+      const classified = classifyOperatorRpcFailure(call.failure, step.requestId);
+      if (classified.kind === "refused" || classified.kind === "failed") {
+        return classified;
       }
-      return { kind: "unknown", dispatched: true, message: call.failure };
+      if (teardownTarget) {
+        const msg = call.failure instanceof Error ? call.failure.message : String(call.failure);
+        return yield* reconcileTeardown(operator, teardownTarget, msg);
+      }
+      return classified;
     }
-    if (rpc === "session.stop") {
+    if (input.rpc === "session.stop") {
       const stopParsed = SessionStopResultSchema.safeParse(call.success);
       if (!stopParsed.success || stopParsed.data.processStop.confirmedDead !== true) {
         return {
@@ -293,6 +408,40 @@ export function makeRevitOperatorStep(
           payload: call.success,
         };
       }
+    }
+    if (input.rpc === "seat.dismiss" || input.rpc === "seat.press") {
+      const seatParsed = SeatActionResultSchema.safeParse(call.success);
+      if (!seatParsed.success || seatParsed.data.ok !== true) {
+        return {
+          kind: "failed",
+          status: 409,
+          message: seatParsed.success
+            ? (seatParsed.data.detail ?? `Seat action failed (${seatParsed.data.outcome}).`)
+            : "Seat action returned an invalid result.",
+          payload: call.success,
+        };
+      }
+    }
+    if (
+      typeof call.success === "object" &&
+      call.success !== null &&
+      "ok" in call.success &&
+      (call.success as { readonly ok?: unknown }).ok === false
+    ) {
+      const detail =
+        "detail" in call.success &&
+        typeof (call.success as { detail?: unknown }).detail === "string"
+          ? (call.success as { detail: string }).detail
+          : "message" in call.success &&
+              typeof (call.success as { message?: unknown }).message === "string"
+            ? (call.success as { message: string }).message
+            : `Revit operator step '${input.rpc}' returned ok: false.`;
+      return {
+        kind: "failed",
+        status: 409,
+        message: detail,
+        payload: call.success,
+      };
     }
     return { kind: "succeeded", result: call.success };
   });
