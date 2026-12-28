@@ -3,7 +3,7 @@
   "isRoot": true,
   "tools": {
     "pe.revit.cli": {
-      "version": "2.0.0-cleanroom.31",
+      "version": "2.0.0-cleanroom.32",
       "commands": ["pe-revit"],
       "rollForward": true
     }
