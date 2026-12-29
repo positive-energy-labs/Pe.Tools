@@ -50,7 +50,13 @@ def titled(dialogs):
 
 
 def census_row(d, pid):
-    machine = d.request("POST", "/pe/reads/value", {"read": "host.resource", "args": {"kind": "machine"}})["body"]["value"]
+    answer = d.request("POST", "/pe/reads/value", {"read": "host.resource", "args": {"kind": "machine"}})
+    if answer["status"] != 200:
+        if "awaiting the current inventory" not in json.dumps(answer["body"]):
+            raise Failed(f"the Machine reading answered HTTP {answer['status']}", output=json.dumps(answer["body"]))
+        print("ANSWER the Machine reading is still catching up", flush=True)
+        return None
+    machine = answer["body"]["value"]
     d.keep("last-machine-reading", machine, numbered=False)
     if machine["revit"]["sessions"] is None and (machine["legs"].get("sessions") or {}).get("error"):
         raise Failed(f"the census could not read sessions: {machine['legs']['sessions']['error']}")
