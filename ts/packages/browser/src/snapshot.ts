@@ -72,6 +72,47 @@ const CONTEXT_ROLES = new Set([
   "list",
 ]);
 
+function pageLines(lines: string[], from = 0, maxLines = 400): string[] {
+  const left = lines.length - from - maxLines;
+  const shown = lines.slice(from, from + maxLines);
+  if (left > 0) shown.push(`[${left} more lines; continue with --from ${from + maxLines}]`);
+  return shown;
+}
+
+export interface TextOptions {
+  selector?: string;
+  from?: number;
+}
+
+export interface TextResult {
+  url: string;
+  title: string;
+  text: string;
+}
+
+export async function readPageText(
+  page: Pick<CdpClient, "evaluate">,
+  { selector, from }: TextOptions = {},
+): Promise<TextResult> {
+  const read = await page.evaluate((css) => {
+    let text: string | null = null;
+    try {
+      const shown = [...document.querySelectorAll<HTMLElement>(css)].find((e) =>
+        e.checkVisibility(),
+      );
+      text = shown?.innerText ?? null;
+    } catch {}
+    return { url: location.href, title: document.title, text };
+  }, selector ?? "body");
+  if (read.text === null)
+    throw new BrowserError(
+      "ElementNotFound",
+      `No visible element matches '${selector ?? "body"}'. Run text without --selector for the whole page, or snapshot to see what is there.`,
+      { outcome: "not-sent" },
+    );
+  return { ...read, text: pageLines(read.text.split("\n"), from).join("\n") };
+}
+
 interface LoadedRefTable {
   url: string;
   loaderId?: string;
@@ -152,7 +193,6 @@ export async function snapshotPage(
   options: SnapshotOptions = {},
 ): Promise<SnapshotResult> {
   const includeContext = options.includeContext ?? true;
-  const maxLines = options.maxLines ?? 400;
   const [meta, ax, doc] = await Promise.all([
     page.evaluate(() => ({ url: location.href, title: document.title })),
     page.send("Accessibility.getFullAXTree", {}),
@@ -163,7 +203,7 @@ export async function snapshotPage(
   const byId = new Map<string, Protocol.Accessibility.AXNode>();
   for (const node of nodes) byId.set(node.nodeId, node);
 
-  let lines: string[] = [];
+  const outline: string[] = [];
   const refs: Record<string, SnapshotRef> = {};
   let nextRef = 0;
   const visited = new Set<string>();
@@ -208,13 +248,13 @@ export async function snapshotPage(
       if (disabled) parts.push("[disabled]");
       if (checked === true) parts.push("[checked]");
       if (checked === "mixed") parts.push("[mixed]");
-      lines.push(parts.join(" "));
+      outline.push(parts.join(" "));
       nextDepth = depth + 1;
     } else if (contextual) {
-      lines.push(`${"  ".repeat(depth)}${role} ${JSON.stringify(name)}`);
+      outline.push(`${"  ".repeat(depth)}${role} ${JSON.stringify(name)}`);
       nextDepth = depth + 1;
     } else if (role.startsWith("iframe")) {
-      lines.push(`${"  ".repeat(depth)}iframe ${JSON.stringify(name)} [contents not read]`);
+      outline.push(`${"  ".repeat(depth)}iframe ${JSON.stringify(name)} [contents not read]`);
     }
 
     for (const childId of node.childIds ?? []) walk(childId, nextDepth);
@@ -232,10 +272,7 @@ export async function snapshotPage(
     await writeFile(options.storePath, JSON.stringify(stored, null, 2), "utf8");
   }
 
-  const from = options.from ?? 0;
-  const left = lines.length - from - maxLines;
-  lines = lines.slice(from, from + maxLines);
-  if (left > 0) lines.push(`[${left} more lines; continue with --from ${from + maxLines}]`);
+  const lines = pageLines(outline, options.from, options.maxLines);
 
   return {
     url: meta.url,

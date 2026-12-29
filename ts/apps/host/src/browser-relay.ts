@@ -556,7 +556,8 @@ export function createBrowserRelay(
     }
     session.clients.clear();
 
-    if (session.info.custody === "attached") {
+    const shared = session.info.persistent && conn.sessions.size > 0;
+    if (session.info.custody === "attached" || shared) {
       if (conn.upstream.readyState === 1) {
         for (const targetId of session.createdTargets) {
           const closeId = ++conn.nextUpstreamId;

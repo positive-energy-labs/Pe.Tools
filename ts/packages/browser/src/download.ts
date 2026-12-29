@@ -44,6 +44,93 @@ async function moveInto(downloadDir: string, saved: string, filename: string): P
   }
 }
 
+export async function saveAddress(
+  page: {
+    send(method: string, params?: Record<string, unknown>): Promise<unknown>;
+    subscribe(listener: (event: CdpEvent) => void): () => void;
+  },
+  url: string,
+): Promise<void> {
+  const { frameTree } = (await page.send(
+    "Page.getFrameTree",
+  )) as Protocol.Page.GetFrameTreeResponse;
+  let answered!: () => void;
+  const answer = new Promise<void>((done) => {
+    answered = done;
+  });
+  let judged = false;
+  let refused: { status: number; url: string } | undefined;
+  const unsubscribe = page.subscribe((event) => {
+    if (event.method !== "Fetch.requestPaused") return;
+    const paused = event.params as unknown as Protocol.Fetch.RequestPausedEvent;
+    const status = paused.responseStatusCode ?? 0;
+    const header = (name: string) =>
+      paused.responseHeaders?.find((one) => one.name.toLowerCase() === name)?.value ?? "";
+    const asked = header("content-disposition");
+    const file =
+      /^\s*attachment/i.test(asked) ||
+      !/^(text\/html|application\/xhtml\+xml)\b/i.test(header("content-type"));
+    const final =
+      !judged &&
+      paused.frameId === frameTree.frame.id &&
+      status >= 200 &&
+      !(status >= 300 && status < 400);
+    const save = final && status < 300 && file;
+    if (final && !save) refused = { status, url: paused.request.url };
+    judged ||= final;
+    void page
+      .send(
+        save ? "Fetch.continueResponse" : "Fetch.continueRequest",
+        save
+          ? {
+              requestId: paused.requestId,
+              responseCode: status,
+              responseHeaders: [
+                ...(paused.responseHeaders ?? []).filter(
+                  (one) => one.name.toLowerCase() !== "content-disposition",
+                ),
+                {
+                  name: "content-disposition",
+                  value: asked.replace(/^\s*inline/i, "attachment") || "attachment",
+                },
+              ],
+            }
+          : { requestId: paused.requestId },
+      )
+      .catch(() => undefined);
+    if (final) answered();
+  });
+  let failed: string | undefined;
+  try {
+    await page.send("Fetch.enable", {
+      patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Response" }],
+    });
+    const went = (await page.send("Page.navigate", { url })) as Protocol.Page.NavigateResponse;
+    if (!judged && !went.loaderId && !went.errorText) {
+      await page.send("Page.reload", { ignoreCache: true });
+      await Promise.race([answer, new Promise((done) => setTimeout(done, 15_000))]);
+    }
+    if (!judged && went.errorText !== "net::ERR_ABORTED") failed = went.errorText ?? "no answer";
+  } finally {
+    unsubscribe();
+    await page.send("Fetch.disable").catch(() => undefined);
+  }
+  if (failed)
+    throw new BrowserError(
+      "NavigationFailed",
+      `${url} could not be requested (${failed}). Check the address, or open the page that links to it and download with --click-ref.`,
+      { outcome: "rejected" },
+    );
+  if (refused)
+    throw new BrowserError(
+      "NotAFile",
+      refused.status >= 400
+        ? `${refused.url} answered ${refused.status}, so there is no file to save. On 401 or 403 this browser is not signed in to that site: use the person's own browser or the saved one and let them sign in there.`
+        : `${refused.url} is a page, not a file. If it is a sign-in page, this browser's session there has ended: let the person sign in in its window, then download again. Otherwise read it with text.`,
+      { outcome: "rejected", data: refused },
+    );
+}
+
 const frameIdsIn = ({ frame, childFrames = [] }: Protocol.Page.FrameTree): string[] => [
   frame.id,
   ...childFrames.flatMap(frameIdsIn),
@@ -91,7 +178,7 @@ export async function captureDownload(
               "Timeout",
               claimed
                 ? `${claimed.filename} did not finish within ${timeoutMs}ms. It carries on in the browser and lands in the browser's own download folder. If the browser is asking where to save it or whether to keep it, answer there.`
-                : `No download started from this tab within ${timeoutMs}ms`,
+                : `No download started from this tab within ${timeoutMs}ms. If the click opened the file in a tab instead, save that tab's address with download --url.`,
               { outcome: "unknown", data: claimed },
             ),
           ),

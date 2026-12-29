@@ -27,6 +27,7 @@ export type {
   GestureResult,
   GestureTarget,
   Gestures,
+  UploadResult,
 } from "./gestures.ts";
 export { formatProtocolHelp, getBrowserEndpoint, getProtocol, getTargets } from "./protocol.ts";
 export { resolveRevitBrowserEndpoint, revitSessionEndpoint } from "./revit-session.ts";
@@ -52,4 +53,10 @@ export type {
   Viewport,
 } from "./session.ts";
 export { snapshotPage } from "./snapshot.ts";
-export type { SnapshotOptions, SnapshotRef, SnapshotResult } from "./snapshot.ts";
+export type {
+  SnapshotOptions,
+  SnapshotRef,
+  SnapshotResult,
+  TextOptions,
+  TextResult,
+} from "./snapshot.ts";

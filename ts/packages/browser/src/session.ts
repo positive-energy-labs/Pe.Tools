@@ -52,11 +52,14 @@ import {
 import { resolveRevitBrowserEndpoint } from "./revit-session.ts";
 import {
   loadPersistedRefs,
+  readPageText,
   refStorePath,
   setPageRefs,
   snapshotPage,
   type SnapshotOptions,
   type SnapshotResult,
+  type TextOptions,
+  type TextResult,
 } from "./snapshot.ts";
 
 export interface Viewport {
@@ -154,6 +157,7 @@ export interface BrowserPage extends Evaluation {
   subscribe(listener: (event: CdpEvent) => void): () => void;
   bringToFront(): Promise<void>;
   snapshot(options?: SnapshotOptions): Promise<SnapshotResult>;
+  text(options?: TextOptions): Promise<TextResult>;
   download(
     trigger?: () => Promise<GestureResult | void>,
     options?: Partial<DownloadOptions>,
@@ -226,6 +230,11 @@ function assertAllowedChromeArgs(args: readonly string[] | undefined): void {
     }
   }
 }
+
+const NEXT_SESSION =
+  "Its browser was closed or restarted. Run list to see live sessions, then attach or launch again.";
+
+export const sessionGone = (id: string) => `No active browser session '${id}'. ${NEXT_SESSION}`;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
@@ -563,6 +572,15 @@ async function stopOwnedProcess(
   if (exited()) await removeOwnedEphemeralProfile(ephemeralProfile, ownerId);
 }
 
+async function sessionsSharing(homeDir: string, info: SessionInfo): Promise<SessionInfo[]> {
+  const names = await readdir(homeDir).catch(() => []);
+  const receipts = await Promise.all(names.map((name) => readReceipt(homeDir, name)));
+  return receipts.filter(
+    (other): other is SessionInfo =>
+      other !== null && other.id !== info.id && other.endpoint === info.endpoint,
+  );
+}
+
 async function forgetDeadSession(homeDir: string, info: SessionInfo): Promise<void> {
   if (info.custody === "owned")
     await stopOwnedProcess(undefined, undefined, info.pid, temporaryProfile(info), info.id);
@@ -581,13 +599,26 @@ function isUserPageTarget(target: CdpTarget): boolean {
 }
 
 async function navigate(page: BrowserPage, url: string): Promise<void> {
-  await page.send("Page.navigate", { url });
-  const deadline = Date.now() + 30_000;
-  while (!(await page.evaluate(() => document.readyState !== "loading").catch(() => false))) {
-    if (Date.now() > deadline)
-      throw new BrowserError("Timeout", `${url} did not finish loading within 30 seconds`, {
-        outcome: "unknown",
-      });
+  const { errorText } = await page.send("Page.navigate", { url });
+  if (errorText)
+    throw new BrowserError(
+      "NavigationFailed",
+      errorText === "net::ERR_ABORTED"
+        ? `${url} is not a page, most likely a file. Fetch it with download --url.`
+        : `${url} did not open: ${errorText}. Check the address and the connection, then try again.`,
+      { outcome: "rejected" },
+    );
+  const started = Date.now();
+  for (;;) {
+    const state = await page.evaluate(() => document.readyState).catch(() => "loading");
+    const waited = Date.now() - started;
+    if (state === "complete" || (state === "interactive" && waited > 5_000)) return;
+    if (waited > 30_000)
+      throw new BrowserError(
+        "Timeout",
+        `${url} did not finish loading within 30 seconds. Its tab stays open: find it with targets, then snapshot or shot shows how far it got.`,
+        { outcome: "unknown" },
+      );
     await sleep(50);
   }
 }
@@ -621,10 +652,19 @@ function makeSession(params: {
   };
 
   const attachPage = async (targetId: string, created: boolean): Promise<BrowserPage> => {
-    const { sessionId } = await client.send("Target.attachToTarget", {
-      targetId,
-      flatten: true,
-    });
+    const { sessionId } = await client
+      .send("Target.attachToTarget", {
+        targetId,
+        flatten: true,
+      })
+      .catch((error: unknown) => {
+        if (!(error instanceof BrowserError && error.code === "ProtocolError")) throw error;
+        throw new BrowserError(
+          "TargetNotFound",
+          `This browser has no tab '${targetId}'. Run targets to see the open ones, or open to make one.`,
+          { outcome: "not-sent", cause: error },
+        );
+      });
     const sendRaw: BrowserPage["sendRaw"] = (method, cmdParams = {}, options = {}) =>
       client.sendRaw(method, cmdParams, { ...options, sessionId });
     const send: BrowserPage["send"] = async (method, ...cmdParams) =>
@@ -665,6 +705,7 @@ function makeSession(params: {
         const storePath = options.storePath ?? refStorePath(homeDir, info.id, targetId);
         return snapshotPage(page, { ...options, storePath });
       },
+      text: (options) => readPageText(page, options),
       download: (trigger, options = {}) =>
         captureDownload(
           client,
@@ -776,7 +817,8 @@ function makeSession(params: {
         try {
           await navigate(createdPage, options.url);
         } catch (error) {
-          await createdPage.release().catch(() => undefined);
+          const loading = error instanceof BrowserError && error.code === "Timeout";
+          await (loading ? createdPage.release() : createdPage.close()).catch(() => undefined);
           throw error;
         }
       }
@@ -904,7 +946,8 @@ function makeSession(params: {
         info.status = "closed";
         return;
       }
-      if (info.custody === "attached") {
+      const shared = info.persistent && (await sessionsSharing(homeDir, info)).length > 0;
+      if (info.custody === "attached" || shared) {
         if (!client.disconnected.aborted) {
           for (const targetId of createdTargets) {
             await client.send("Target.closeTarget", { targetId }).catch(() => undefined);
@@ -1000,12 +1043,52 @@ export async function openBrowser(options: OpenBrowserOptions = {}): Promise<Bro
       : await newTemporaryProfile(homeDir, id);
   const ephemeralProfile = persistent ? undefined : userDataDir;
 
+  const joinSavedBrowser = async (endpoint: string): Promise<BrowserSession> => {
+    const client = await connectCdp(endpoint, { timeoutMs });
+    try {
+      const version = await client.send("Browser.getVersion");
+      const running = version.userAgent.includes("Headless") ? "headless" : "visible";
+      const info: SessionInfo = {
+        id,
+        custody: "attached",
+        mode: running,
+        status: "active",
+        endpoint,
+        port: endpointPort(endpoint),
+        profile: userDataDir,
+        browser: version.product,
+        userAgent: version.userAgent,
+        persistent: true,
+        viaRelay: false,
+        createdAt: new Date().toISOString(),
+        createdTargets: [],
+      };
+      const others = await sessionsSharing(homeDir, info);
+      if (mode === "visible" && running === "headless")
+        throw new BrowserError(
+          "ProfileBusy",
+          `The saved profile is open without a window, so nobody can sign in there. ${others.length ? `Stop ${others.map((other) => other.id).join(", ")}, then launch` : "Launch without --visible, stop that session, then launch"} --visible --persistent again.`,
+          { endpoint, outcome: "not-sent" },
+        );
+      if (!others.some((other) => other.custody === "owned")) {
+        info.custody = "owned";
+        info.pid = await browserPid(client);
+      }
+      await writeReceipt(homeDir, info);
+      return makeSession({ info, client, homeDir, persistReceipt: true });
+    } catch (error) {
+      await client.close().catch(() => undefined);
+      throw error;
+    }
+  };
+
   return withProfileLaunchLock(userDataDir, timeoutMs, async () => {
     const existingEndpoint = await activeEndpoint(userDataDir).catch(() => null);
     if (existingEndpoint && (await probeEndpointAlive(existingEndpoint))) {
+      if (!resolvedProfile) return joinSavedBrowser(existingEndpoint);
       throw new BrowserError(
         "ProfileBusy",
-        `Browser profile '${userDataDir}' is already in use by a running browser (${existingEndpoint}); use attach instead.`,
+        `Browser profile '${userDataDir}' is already open in a running browser. Join it with: attach --endpoint ${existingEndpoint}`,
         { endpoint: existingEndpoint, outcome: "not-sent" },
       );
     }
@@ -1264,7 +1347,7 @@ export async function connectBrowser(
 
   const info = await readReceipt(homeDir, id);
   if (!info) {
-    throw new BrowserError("SessionNotFound", `No active browser session '${id}'`, {
+    throw new BrowserError("SessionNotFound", sessionGone(id), {
       outcome: "not-sent",
     });
   }
@@ -1291,10 +1374,14 @@ export async function connectBrowser(
   } catch (error) {
     if (info.custody === "owned" && info.pid && !pidAlive(info.pid))
       await forgetDeadSession(homeDir, info);
-    throw new BrowserError("SessionClosed", `Browser session '${id}' could not be reached.`, {
-      endpoint,
-      outcome: "not-sent",
-      cause: error,
-    });
+    throw new BrowserError(
+      "SessionClosed",
+      `Browser session '${id}' could not be reached. ${NEXT_SESSION}`,
+      {
+        endpoint,
+        outcome: "not-sent",
+        cause: error,
+      },
+    );
   }
 }
