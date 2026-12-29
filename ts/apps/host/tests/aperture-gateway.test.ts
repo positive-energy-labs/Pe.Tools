@@ -7,6 +7,9 @@ import {
 } from "@pe/host-core";
 import { Context, Exit, Layer, Scope } from "effect";
 import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import {
   bindT3ProviderInstances,
@@ -123,7 +126,8 @@ describe("aperture gateway hiddenModels and MCP manager", () => {
       },
     };
 
-    const unbind = bindT3ProviderInstances(seam, mcp);
+    const homeRoot = mkdtempSync(join(tmpdir(), "pe-aperture-home-"));
+    const unbind = bindT3ProviderInstances(seam, mcp, homeRoot);
     try {
       const saved = await saveApertureGateway({ gateway }, services, humanIdentity, fakeFetch);
       expect("refused" in saved).toBe(false);
@@ -131,8 +135,13 @@ describe("aperture gateway hiddenModels and MCP manager", () => {
       const claude = state[claudeId] as { config: Record<string, unknown> };
       const codex = state[codexId] as { config: Record<string, unknown> };
       expect(claude.config.launchArgs).toBeUndefined();
+      expect(String(claude.config.homePath)).toContain("claude");
+      expect(String(codex.config.homePath)).toContain("codex");
       expect(String(codex.config.launchArgs)).not.toContain("mcp_servers.aperture.url");
       expect(String(codex.config.launchArgs)).toContain("model_providers.aperture.base_url");
+      expect(String(codex.config.launchArgs)).toContain(
+        "model_providers.aperture.requires_openai_auth=false",
+      );
 
       expect(hiddenCalls).toEqual([
         {
@@ -160,6 +169,7 @@ describe("aperture gateway hiddenModels and MCP manager", () => {
       expect(mcpRemovals).toEqual(["aperture"]);
     } finally {
       unbind();
+      rmSync(homeRoot, { recursive: true, force: true });
     }
   });
 

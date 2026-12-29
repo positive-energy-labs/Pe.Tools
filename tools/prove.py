@@ -3,7 +3,7 @@
     python tools/prove.py fast                          Linux/portable gate: C# builds + Python tests + verify:land
     python tools/prove.py win-os                        Windows-only OS & launcher tests (windows-tests.ts, junctions, workstation)
     python tools/prove.py msi [--pack-only|--prove-only] Pack unsigned Pe.Tools.msi via `pe-revit package` and run sandbox proof
-    python tools/prove.py revit                         Live Windows Revit R26 + R24 acceptance proof
+    python tools/prove.py revit [--years 2025,2026,2024] Live Windows Revit acceptance proof (auto-detects CLR from RevitNET.runtimeconfig.json)
 """
 from __future__ import annotations
 
@@ -70,7 +70,7 @@ async function main() {
     if (apply.kind !== "committed" || !apply.result) throw new Error(`Bad apply: ${JSON.stringify(apply)}`);
     const proofFn = evidenceFor({ key: "revit.apply.parameter-values", input: applyInput, result: apply.result });
     const [cell0, cell1] = [proofFn({ parameter: 0 }), proofFn({ parameter: 1 })];
-    if (cell0 !== "committed" || cell1 !== "refused") throw new Error(`cell-proof mismatch: ${cell0}/${cell1}`);
+    if (cell0 !== "committed" || cell1 !== "refused") throw new Error(`cell-proof mismatch: ${cell0}/${cell1}; applyInput=${JSON.stringify(applyInput)}; applyResult=${JSON.stringify(apply.result)}`);
     const docAfter = (await client.listDocs()).documents.find((d) => d.key.id === doc.key.id);
     if (!docAfter || docAfter.fence.revisionSequence <= beforeRev) throw new Error(`Revision did not advance: ${beforeRev}`);
     const readback = await call("revit.detail.parameter-values", docAfter.fence, detailBody, detailMeta);
@@ -78,9 +78,12 @@ async function main() {
     if (readback.kind !== "committed" || observed !== "Stage3 Live Shared Proof") throw new Error(`Readback mismatch: ${observed}`);
     const stale = await call("revit.detail.parameter-values", beforeFence, detailBody, detailMeta);
     if (stale.kind !== "refused_pre_effect" || stale.error?.code !== "DOC_FENCE_MISMATCH") throw new Error(`Bad stale refusal: ${JSON.stringify(stale)}`);
-    const savedPath = path.join(process.env.PE_PROOF_TMP_DIR!, "stage3-saved.rvt");
+    const savedPath = path.join(process.env.PE_PROOF_TMP_DIR!, `stage3-saved-${process.env.PE_PROOF_YEAR ?? "revit"}.rvt`);
+    const beforeKeyEpoch = docAfter.fence.keyEpoch ?? 0;
     const saved = await client.saveDocument({ documentKeyId: docAfter.key.id, mode: "save-as", targetPath: savedPath, overwrite: true, expectedFence: docAfter.fence });
+    const afterKeyEpoch = saved.document.fence.keyEpoch ?? 0;
     if (!saved.saved || !existsSync(savedPath)) throw new Error(`docs.save save-as failed: ${JSON.stringify(saved)}`);
+    if (afterKeyEpoch <= beforeKeyEpoch) throw new Error(`OpenFence.KeyEpoch did not bump on save-as: ${beforeKeyEpoch} -> ${afterKeyEpoch}`);
     const syncRelinquishChecks: Record<string, string> = {};
     for (const [label, relinquishAll] of [["none", false], ["all", true]] as const) {
       const out = await call("docs.save", saved.document.fence, { documentKeyId: saved.document.key.id, mode: "sync-to-central", relinquishAll, expectedFence: saved.document.fence });
@@ -90,7 +93,8 @@ async function main() {
     console.log(JSON.stringify({
       ok: true, productId: status.productId, pipeName: status.pipeName, runtimeTfm: status.runtimeTfm,
       genMode: genStatus.mode, genCurrent: genStatus.currentGeneration, beforeRev, afterRev: docAfter.fence.revisionSequence,
-      cell0, cell1, readbackValue: observed, staleRefusalCode: stale.error.code, savedAs: saved.savedPath ?? savedPath, syncRelinquishChecks,
+      beforeKeyEpoch, afterKeyEpoch, cell0, cell1, readbackValue: observed, staleRefusalCode: stale.error.code,
+      savedAs: saved.savedPath ?? savedPath, syncRelinquishChecks,
     }));
   } finally { await client.close(); }
 }
@@ -430,6 +434,107 @@ def _assert_no_nonce(obj, label: str) -> None:
             _assert_no_nonce(item, label)
 
 
+def detect_revit_clr(install_dir: Path) -> str:
+    rc_path = install_dir / "RevitNET.runtimeconfig.json"
+    if not rc_path.is_file():
+        return "net48"
+    data = json.loads(rc_path.read_text(encoding="utf-8"))
+    tfm = str((data.get("runtimeOptions") or {}).get("tfm") or "").strip().lower()
+    if tfm.endswith("-windows"):
+        tfm = tfm[: -len("-windows")]
+    if not tfm:
+        raise RuntimeError(f"Missing runtimeOptions.tfm in {rc_path}")
+    return tfm
+
+
+def revit_build_spec(year: int, clr: str) -> tuple[str, str, list[str]]:
+    cfg = f"Debug.R{str(year)[-2:]}"
+    if clr == "net48":
+        return cfg, "net48", []
+    return cfg, f"{clr}-windows", [f"-p:PeRevitClr={clr}"]
+
+
+def parse_revit_years(raw: str | None, available: list[int]) -> list[int]:
+    supported = (2025, 2026, 2024)
+    if not raw or not raw.strip():
+        chosen = [y for y in (2026, 2024) if y in available]
+        return chosen or [y for y in supported if y in available]
+    if raw.strip().lower() == "all":
+        return [y for y in supported if y in available]
+    years: list[int] = []
+    for tok in raw.replace(";", ",").split(","):
+        s = tok.strip()
+        if not s:
+            continue
+        if not s.isdigit() or int(s) not in supported:
+            raise ValueError(f"Unsupported Revit year '{s}'; expected one of {supported} or 'all'.")
+        yr = int(s)
+        if yr not in available:
+            raise RuntimeError(f"Requested Revit {yr} is not installed (installed: {available}).")
+        if yr not in years:
+            years.append(yr)
+    if not years:
+        raise ValueError("No Revit years selected.")
+    return years
+
+
+def _discover_revit_installs() -> dict[int, dict]:
+    raw, _ = _pe_revit("installs", "--json")
+    rows = raw if isinstance(raw, list) else raw.get("installs", [])
+    installs: dict[int, dict] = {}
+    for row in rows:
+        yr = int(row["majorYear"])
+        install_dir = Path(row["installDir"])
+        observed_clr = detect_revit_clr(install_dir)
+        reported_clr = str(row.get("targetFrameworkMoniker") or "").strip().lower()
+        if reported_clr.endswith("-windows"):
+            reported_clr = reported_clr[: -len("-windows")]
+        if reported_clr != observed_clr:
+            raise RuntimeError(
+                f"Revit {yr} CLR mismatch: RevitNET.runtimeconfig.json={observed_clr} vs pe-revit installs={reported_clr}"
+            )
+        installs[yr] = {**row, "observedClr": observed_clr}
+    return installs
+
+
+def _foreign_addin_modules(pid: int, year: int, appdata_addins: Path) -> tuple[list[str], int]:
+    programdata_addins = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Autodesk/Revit/Addins"
+    foreign_markers = {"pe.revit.sdk.bootstrap.dll", "bluebeamaddin21.dll", "formitconverter.dll"}
+    discovered_addins = 0
+    for root in (appdata_addins / str(year), programdata_addins / str(year)):
+        if not root.is_dir():
+            continue
+        for addin in root.glob("*.addin"):
+            discovered_addins += 1
+            text = addin.read_text(encoding="utf-8", errors="replace")
+            low = text.lower()
+            if "<assembly>" in low and "</assembly>" in low:
+                start = low.index("<assembly>") + len("<assembly>")
+                end = low.index("</assembly>", start)
+                asm_name = Path(text[start:end].strip().strip('"')).name.lower()
+                if asm_name and asm_name != "pe.app.dll":
+                    foreign_markers.add(asm_name)
+    proc = run_capture(
+        ["powershell.exe", "-NoProfile", "-Command", f"(Get-Process -Id {pid}).Modules | ForEach-Object {{ $_.FileName }}"],
+        check=False,
+        timeout=30,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"Failed to enumerate loaded modules for Revit PID {pid}: {proc.stderr}")
+    appdata_prefix = str(appdata_addins.resolve()).lower()
+    programdata_prefix = str(programdata_addins.resolve()).lower()
+    hits: list[str] = []
+    for line in proc.stdout.splitlines():
+        mod = line.strip()
+        if not mod:
+            continue
+        mod_low = mod.lower()
+        name_low = Path(mod).name.lower()
+        if mod_low.startswith(appdata_prefix) or mod_low.startswith(programdata_prefix) or name_low in foreign_markers:
+            hits.append(mod)
+    return sorted(set(hits)), discovered_addins
+
+
 def _find_pe_app_out(config: str, tfm: str) -> Path:
     for c in (ROOT / "dotnet/Pe.App/bin" / config / tfm, ROOT / ".artifacts/bin/Pe.App" / config / tfm):
         if (c / "Pe.App.dll").is_file():
@@ -445,7 +550,7 @@ def _assert_reload_clean(label: str, hr: dict) -> None:
     assert rr.get("shadowFilesTotal", 0) > 0 and rr.get("shadowFilesDeleted") == rr.get("shadowFilesTotal"), hr
 
 
-def prove_revit() -> int:
+def prove_revit(years: str | None = None) -> int:
     if os.name != "nt":
         print("prove.py revit requires Windows with Revit installed.", file=sys.stderr)
         return 5
@@ -459,135 +564,206 @@ def prove_revit() -> int:
     manual_procs: list[subprocess.Popen] = []
     stray_badges: list[int] = []
     orig_gen_cs = GEN_CS.read_text(encoding="utf-8")
+    year_reports: dict[str, dict] = {}
 
     try:
         run_capture([sys.executable, "tools/workstation.py", "stage-npm-client"])
         run_capture(["pnpm", "--dir", "ts", "install", "--frozen-lockfile", "--prefer-offline"])
         with_sdk = [sys.executable, "tools/workstation.py", "with-sdk-source", "--"]
         run_capture([*with_sdk, "dotnet", "tool", "restore"])
-        for proj, cfg, extra in (
-            (PE_APP_CSPROJ, "Debug.R26", ["-p:PeRevitClr=net10.0"]),
-            (PE_GEN_CSPROJ, "Debug.R26", ["-p:PeRevitClr=net10.0"]),
-            (PE_TESTS_CSPROJ, "Debug.R26", ["-p:PeRevitClr=net10.0"]),
-            (PE_APP_CSPROJ, "Debug.R24", []),
-        ):
-            run_capture([*with_sdk, "dotnet", "build", str(proj), "-c", cfg, *extra, "-v:q", "-nologo"])
+        run_capture([*with_sdk, "node", "ts/packages/host-contracts/scripts/ops-catalog-hash.ts"], timeout=300)
 
-        r26_out, r24_out = _find_pe_app_out("Debug.R26", "net10.0-windows"), _find_pe_app_out("Debug.R24", "net48")
-        assert (r26_out / "generation/Pe.App.Generation.dll").is_file() and not (r26_out / "Pe.Revit.Global.dll").is_file()
-        _pe_revit("dev-sign", "--create-cert", "--ensure-trust", "--path", str(r24_out), "--json")
+        installs = _discover_revit_installs()
+        selected_years = parse_revit_years(years, sorted(installs))
+        print(
+            "[proof 0] installs="
+            + json.dumps(
+                {
+                    str(y): {
+                        "productVersion": installs[y].get("productVersion"),
+                        "clr": installs[y]["observedClr"],
+                        "installDir": installs[y].get("installDir"),
+                    }
+                    for y in selected_years
+                }
+            ),
+            flush=True,
+        )
 
-        r26_id = f"s3-r26-{int(time.time())}"
-        start_res, _ = _pe_revit("session", "start", "--project", str(PE_APP_CSPROJ), "--year", "2026", "--configuration", "Debug.R26",
-                                 "--launch-id", r26_id, "--timeout-sec", "90", "--background", "--json", state_root=state_root, timeout=180)
-        started_launches.append(r26_id)
-        status_res, _ = _pe_revit("session", "status", "--launch", r26_id, "--json", state_root=state_root)
-        _assert_no_nonce((start_res, status_res), "r26 session")
-        agent_status, _ = _pe_revit("agent", "status", "--launch", r26_id, "--product-id", "Pe.Tools", "--json", state_root=state_root)
-        agent_ping, _ = _pe_revit("agent", "ping", "--launch", r26_id, "--product-id", "Pe.Tools", "--json", state_root=state_root)
-        docs_list, _ = _pe_revit("docs", "list", "--launch", r26_id, "--product-id", "Pe.Tools", "--json", state_root=state_root)
-        assert agent_status.get("isApiReady") is True and agent_status.get("productId") == "Pe.Tools" and agent_ping.get("ok") is True and isinstance(docs_list, dict)
-        r26_pid = (status_res.get("session") or status_res).get("process", {}).get("pid")
-        print(f"[proof 1] PASS launch={r26_id} pid={r26_pid} ping={agent_ping.get('ok')}", flush=True)
+        build_targets: dict[int, tuple[str, str, list[str], Path]] = {}
+        for yr in selected_years:
+            clr = installs[yr]["observedClr"]
+            cfg, tfm, extra = revit_build_spec(yr, clr)
+            projects = (PE_APP_CSPROJ, PE_GEN_CSPROJ, PE_TESTS_CSPROJ) if clr != "net48" else (PE_APP_CSPROJ,)
+            for proj in projects:
+                run_capture([*with_sdk, "dotnet", "build", str(proj), "-c", cfg, *extra, "-v:q", "-nologo"])
+            app_out = _find_pe_app_out(cfg, tfm)
+            if clr != "net48":
+                assert (app_out / "generation/Pe.App.Generation.dll").is_file() and not (app_out / "Pe.Revit.Global.dll").is_file()
+            else:
+                _pe_revit("dev-sign", "--create-cert", "--ensure-trust", "--path", str(app_out), "--json")
+            build_targets[yr] = (cfg, tfm, extra, app_out)
 
-        host_dir = ROOT / "ts/apps/host"
-        probe = host_dir / ".stage3-live-proof.tmp.ts"
-        probe.write_text(SHARED_EDITING_SCRIPT, encoding="utf-8")
-        try:
-            shared_res, _ = run_json(
-                ["pnpm", "exec", "tsx", str(probe)], cwd=host_dir, timeout=180,
-                env={**os.environ, "PE_PROOF_LAUNCH_ID": r26_id, "PE_PROOF_STATE_ROOT": str(state_root), "PE_PROOF_TMP_DIR": str(tmp_root)},
+        for yr in selected_years:
+            info = installs[yr]
+            clr = info["observedClr"]
+            cfg, tfm, _, app_out = build_targets[yr]
+
+            if clr == "net48":
+                lid = f"s3-r{yr}-{int(time.time())}"
+                _pe_revit("session", "start", "--project", str(PE_APP_CSPROJ), "--year", str(yr), "--configuration", cfg,
+                          "--launch-id", lid, "--timeout-sec", "120", "--background", "--json", state_root=state_root, timeout=240)
+                started_launches.append(lid)
+                st, _ = _pe_revit("session", "status", "--launch", lid, "--json", state_root=state_root)
+                _assert_no_nonce(st, f"r{yr} status")
+                ag, _ = _pe_revit("agent", "status", "--launch", lid, "--product-id", "Pe.Tools", "--json", state_root=state_root)
+                assert ag.get("isApiReady") is True and ag.get("productId") == "Pe.Tools" and ag.get("runtimeTfm") == clr, ag
+                pid = (st.get("session") or st).get("process", {}).get("pid")
+                foreign, suppressed_total = _foreign_addin_modules(pid, yr, appdata_addins)
+                assert not foreign, f"R{yr} loaded foreign add-ins: {foreign}"
+                hr, _ = _pe_revit("session", "hr", "--launch", lid, "--project", str(PE_GEN_CSPROJ), "--configuration", cfg,
+                                  "--json", state_root=state_root, check=False)
+                assert hr.get("restartRequired") is True, hr
+                stop_res, _ = _pe_revit("session", "stop", "--launch", lid, "--unsaved", "discard", "--json", state_root=state_root)
+                started_launches.remove(lid)
+                assert (stop_res.get("processStop") or {}).get("confirmedDead") is True and not _pid_alive(pid)
+                year_reports[str(yr)] = {
+                    "productVersion": info.get("productVersion"),
+                    "observedClr": clr,
+                    "runtimeTfm": ag.get("runtimeTfm"),
+                    "foreignAddinsLoaded": len(foreign),
+                    "foreignAddinsSuppressed": suppressed_total,
+                    "restartRequired": hr.get("restartRequired"),
+                }
+                print(f"[proof 6] PASS r{yr} net48 runtimeTfm={ag.get('runtimeTfm')} foreign=0/{suppressed_total} restartRequired={hr.get('restartRequired')}", flush=True)
+                continue
+
+            lid = f"s3-r{yr}-{int(time.time())}"
+            start_res, _ = _pe_revit("session", "start", "--project", str(PE_APP_CSPROJ), "--year", str(yr), "--configuration", cfg,
+                                     "--launch-id", lid, "--timeout-sec", "120", "--background", "--json", state_root=state_root, timeout=240)
+            started_launches.append(lid)
+            status_res, _ = _pe_revit("session", "status", "--launch", lid, "--json", state_root=state_root)
+            _assert_no_nonce((start_res, status_res), f"r{yr} session")
+            agent_status, _ = _pe_revit("agent", "status", "--launch", lid, "--product-id", "Pe.Tools", "--json", state_root=state_root)
+            agent_ping, _ = _pe_revit("agent", "ping", "--launch", lid, "--product-id", "Pe.Tools", "--json", state_root=state_root)
+            docs_list, _ = _pe_revit("docs", "list", "--launch", lid, "--product-id", "Pe.Tools", "--json", state_root=state_root)
+            assert agent_status.get("isApiReady") is True and agent_status.get("productId") == "Pe.Tools", agent_status
+            assert agent_status.get("runtimeTfm") == clr, f"R{yr} runtimeTfm mismatch: {agent_status.get('runtimeTfm')} != {clr}"
+            assert agent_ping.get("ok") is True and isinstance(docs_list, dict)
+            r_pid = (status_res.get("session") or status_res).get("process", {}).get("pid")
+            foreign, suppressed_total = _foreign_addin_modules(r_pid, yr, appdata_addins)
+            assert not foreign, f"R{yr} loaded foreign add-ins: {foreign}"
+            print(f"[proof 1] PASS r{yr} launch={lid} pid={r_pid} runtimeTfm={agent_status.get('runtimeTfm')} foreign=0/{suppressed_total} ping={agent_ping.get('ok')}", flush=True)
+
+            host_dir = ROOT / "ts/apps/host"
+            probe = host_dir / f".stage3-live-proof-r{yr}.tmp.ts"
+            probe.write_text(SHARED_EDITING_SCRIPT, encoding="utf-8")
+            try:
+                shared_res, _ = run_json(
+                    ["pnpm", "exec", "tsx", str(probe)], cwd=host_dir, timeout=180,
+                    env={**os.environ, "PE_PROOF_LAUNCH_ID": lid, "PE_PROOF_STATE_ROOT": str(state_root), "PE_PROOF_TMP_DIR": str(tmp_root), "PE_PROOF_YEAR": str(yr)},
+                )
+            finally:
+                probe.unlink(missing_ok=True)
+            assert shared_res.get("ok") is True
+            print(f"[proof 3A] PASS r{yr} {json.dumps(shared_res)}", flush=True)
+
+            durable_req_id = f"stage3-durable-{lid}"
+            durable_op, _ = _pe_revit("ops", "invoke", "--launch", lid, "--product-id", "Pe.Tools", "--request-id", durable_req_id,
+                                      "--op", "revit.context.summary", "--input-json", "{}", "--json", state_root=state_root)
+            assert str(durable_op.get("verdict") or "").lower() == "committed", durable_op
+
+            assert 'public string Revision => "1";' in orig_gen_cs
+            probe_cls = (
+                '\ninternal sealed class Stage3ReloadProbeHandler(string marker) : Pe.Revit.Public.Operations.IPeOperationHandler {\n'
+                '    public Pe.Revit.Public.Operations.PeOperationDescriptor Descriptor { get; } = new("pe.stage3.reload-probe", Pe.Revit.Public.Wire.EffectClass.ReadOnly, "Stage 3 live reload probe");\n'
+                '    public Pe.Revit.Public.Operations.PeOperationOutcome Execute(Pe.Revit.Public.Operations.IPeOperationContext context) =>\n'
+                '        Pe.Revit.Public.Operations.PeOperationOutcome.Committed("{\\"marker\\":\\"" + marker + "\\",\\"gen\\":2}", Pe.Revit.Public.Wire.EffectKnowledge.None);\n}\n'
             )
-        finally:
-            probe.unlink(missing_ok=True)
-        assert shared_res.get("ok") is True
-        print(f"[proof 3A] PASS {json.dumps(shared_res)}", flush=True)
+            GEN_CS.write_text(
+                orig_gen_cs.replace('public string Revision => "1";', 'public string Revision => "stage3-live-gen2";', 1)
+                .replace("        this._ownerToken = PeAppShell.ClaimGenerationOwnership();",
+                         '        host.Catalog.Register(new Stage3ReloadProbeHandler("stage3-live-gen2"));\n        this._ownerToken = PeAppShell.ClaimGenerationOwnership();', 1)
+                + probe_cls, encoding="utf-8",
+            )
+            hr1, hr1_proc = _pe_revit("session", "hr", "--launch", lid, "--project", str(PE_GEN_CSPROJ), "--configuration", cfg, "--json", state_root=state_root, timeout=240, check=False)
+            if hr1_proc.returncode != 0:
+                print(f"[proof 2] r{yr} g1->g2 NONZERO exit={hr1_proc.returncode}\nSTDOUT:\n{hr1_proc.stdout}\nSTDERR:\n{hr1_proc.stderr}", flush=True)
+            _assert_reload_clean(f"r{yr} g1->g2", hr1)
+            assert hr1_proc.returncode == 0
+            probe_res, _ = _pe_revit("ops", "invoke", "--launch", lid, "--product-id", "Pe.Tools", "--request-id", f"stage3-reload-probe-{lid}",
+                                     "--op", "pe.stage3.reload-probe", "--input-json", "{}", "--json", state_root=state_root)
+            assert "stage3-live-gen2" in json.dumps(probe_res)
+            GEN_CS.write_text(orig_gen_cs, encoding="utf-8")
+            hr2, hr2_proc = _pe_revit("session", "hr", "--launch", lid, "--project", str(PE_GEN_CSPROJ), "--configuration", cfg, "--json", state_root=state_root, timeout=240, check=False)
+            if hr2_proc.returncode != 0:
+                print(f"[proof 2] r{yr} g2->g3 NONZERO exit={hr2_proc.returncode}\nSTDOUT:\n{hr2_proc.stdout}\nSTDERR:\n{hr2_proc.stderr}", flush=True)
+            _assert_reload_clean(f"r{yr} g2->g3", hr2)
+            assert hr2_proc.returncode == 0
 
-        durable_req_id = f"stage3-durable-{r26_id}"
-        durable_op, _ = _pe_revit("ops", "invoke", "--launch", r26_id, "--product-id", "Pe.Tools", "--request-id", durable_req_id,
-                                  "--op", "revit.context.summary", "--input-json", "{}", "--json", state_root=state_root)
-        assert str(durable_op.get("verdict") or "").lower() == "committed", durable_op
+            test_passed_total = 0
+            for pattern in ("*BridgeDocumentWireTests*", "*OpenDocumentIdentityTests*", "*ReviewedStepChainProofTests*"):
+                tres, _ = _pe_revit("test", "--attach", "--no-hr", "--no-build", "--launch", lid, "--project", str(PE_TESTS_CSPROJ),
+                                    "--configuration", cfg, "--match", pattern, "--json", state_root=state_root, timeout=240)
+                tr = tres.get("testResult") or tres
+                assert tr.get("failed", 1) == 0 and tr.get("passed", 0) > 0, f"R{yr} test {pattern} failed: {tres}"
+                test_passed_total += int(tr.get("passed", 0))
+                print(f"[proof 4] PASS r{yr} {pattern} passed={tr.get('passed')} durationMs={tr.get('durationMs')}", flush=True)
 
-        assert 'public string Revision => "1";' in orig_gen_cs
-        probe_cls = (
-            '\ninternal sealed class Stage3ReloadProbeHandler(string marker) : Pe.Revit.Public.Operations.IPeOperationHandler {\n'
-            '    public Pe.Revit.Public.Operations.PeOperationDescriptor Descriptor { get; } = new("pe.stage3.reload-probe", Pe.Revit.Public.Wire.EffectClass.ReadOnly, "Stage 3 live reload probe");\n'
-            '    public Pe.Revit.Public.Operations.PeOperationOutcome Execute(Pe.Revit.Public.Operations.IPeOperationContext context) =>\n'
-            '        Pe.Revit.Public.Operations.PeOperationOutcome.Committed("{\\"marker\\":\\"" + marker + "\\",\\"gen\\":2}", Pe.Revit.Public.Wire.EffectKnowledge.None);\n}\n'
-        )
-        GEN_CS.write_text(
-            orig_gen_cs.replace('public string Revision => "1";', 'public string Revision => "stage3-live-gen2";', 1)
-            .replace("        this._ownerToken = PeAppShell.ClaimGenerationOwnership();",
-                     '        host.Catalog.Register(new Stage3ReloadProbeHandler("stage3-live-gen2"));\n        this._ownerToken = PeAppShell.ClaimGenerationOwnership();', 1)
-            + probe_cls, encoding="utf-8",
-        )
-        _assert_reload_clean("g1->g2", _pe_revit("session", "hr", "--launch", r26_id, "--project", str(PE_GEN_CSPROJ), "--configuration", "Debug.R26", "--json", state_root=state_root, timeout=240)[0])
-        probe_res, _ = _pe_revit("ops", "invoke", "--launch", r26_id, "--product-id", "Pe.Tools", "--request-id", f"stage3-reload-probe-{r26_id}",
-                                 "--op", "pe.stage3.reload-probe", "--input-json", "{}", "--json", state_root=state_root)
-        assert "stage3-live-gen2" in json.dumps(probe_res)
-        GEN_CS.write_text(orig_gen_cs, encoding="utf-8")
-        _assert_reload_clean("g2->g3", _pe_revit("session", "hr", "--launch", r26_id, "--project", str(PE_GEN_CSPROJ), "--configuration", "Debug.R26", "--json", state_root=state_root, timeout=240)[0])
+            stop_res, _ = _pe_revit("session", "stop", "--launch", lid, "--unsaved", "discard", "--json", state_root=state_root)
+            started_launches.remove(lid)
+            assert (stop_res.get("processStop") or {}).get("confirmedDead") is True and not _pid_alive(r_pid)
 
-        for pattern in ("*BridgeDocumentWireTests*", "*OpenDocumentIdentityTests*", "*ReviewedStepChainProofTests*"):
-            tres, _ = _pe_revit("test", "--attach", "--no-hr", "--no-build", "--launch", r26_id, "--project", str(PE_TESTS_CSPROJ),
-                                "--configuration", "Debug.R26", "--match", pattern, "--json", state_root=state_root, timeout=240)
-            tr = tres.get("testResult") or tres
-            assert tr.get("failed", 1) == 0 and tr.get("passed", 0) > 0, f"Test {pattern} failed: {tres}"
-            print(f"[proof 4] PASS {pattern} passed={tr.get('passed')} durationMs={tr.get('durationMs')}", flush=True)
+            for cmd in (("claims", "inspect"), ("claims", "reconcile"), ("ops", "get")):
+                rec, _ = _pe_revit(*cmd, "--product-id", "Pe.Tools", "--request-id", durable_req_id, "--json", state_root=state_root)
+                assert str((rec.get("terminal") or rec).get("verdict") or "").lower() == "committed", (cmd, rec)
+            print(f"[proof 3B] PASS r{yr} post-exit claim recovery req={durable_req_id}", flush=True)
 
-        stop26, _ = _pe_revit("session", "stop", "--launch", r26_id, "--unsaved", "discard", "--json", state_root=state_root)
-        started_launches.remove(r26_id)
-        assert (stop26.get("processStop") or {}).get("confirmedDead") is True and not _pid_alive(r26_pid)
+            install_root = tmp_root / f"installed-pe-tools-{yr}"
+            install_addin_dir = install_root / f"addins/PeTools/{yr}"
+            shutil.copytree(app_out, install_addin_dir)
+            _pe_revit("dev-sign", "--create-cert", "--ensure-trust", "--path", str(install_addin_dir), "--json")
+            (install_root / "product.install.json").write_text(json.dumps({"product": "Pe.Tools", "version": "0.7.54", "lane": "installed"}), encoding="utf-8")
+            jdir = tmp_root / f"user-owned-journal-{yr}"
+            jdir.mkdir(parents=True, exist_ok=True)
+            (jdir / "AddInsSettings.json").write_text('{"DisableAllAddIns":false,"AddInItemSettings":[]}', encoding="utf-8")
+            (jdir / "journal.0000.txt").write_text(f"' Build: {yr}\r\nDim Jrn\r\nSet Jrn = CrsJournalScript\r\n", encoding="utf-8")
+            sdk_addin = next(install_addin_dir.glob("*.addin")).read_text(encoding="utf-8")
+            (jdir / "00_PeTools.addin").write_text(sdk_addin.replace("<Assembly>Pe.App.dll</Assembly>", f"<Assembly>{install_addin_dir / 'Pe.App.dll'}</Assembly>"), encoding="utf-8")
+            uenv = {k: v for k, v in os.environ.items() if k not in ("PE_REVIT_INTENT_DIR", "PE_REVIT_STATE_ROOT")} | {"PE_REVIT_DISABLE_BADGE": "1"}
+            user_proc = subprocess.Popen([info["revitExePath"], str(jdir / "journal.0000.txt")], cwd=str(jdir), env=uenv)
+            manual_procs.append(user_proc)
+            user_session, deadline = None, time.time() + 180
+            while time.time() < deadline and user_session is None:
+                listed, _ = _pe_revit("session", "list", "--json")
+                rows = listed if isinstance(listed, list) else listed.get("sessions", [])
+                user_session = next((s for s in rows if (s.get("process") or {}).get("pid") == user_proc.pid), None)
+                if user_session is None:
+                    time.sleep(2)
+            assert user_session is not None and user_session.get("custody") == "user-owned", user_session
+            _assert_no_nonce(user_session, f"r{yr} user-owned session")
+            user_lid = user_session["launchId"]
+            refused, rproc = _pe_revit("session", "stop", "--launch", user_lid, "--json", check=False)
+            assert rproc.returncode != 0 and "USER_OWNED_SESSION" in (json.dumps(refused) + rproc.stderr) and _pid_alive(user_proc.pid)
+            user_proc.kill()
+            user_proc.wait(timeout=30)
+            manual_procs.remove(user_proc)
+            for p in (default_sdk_root / "sessions" / f"{user_lid}.json", default_sdk_root / "sessions/user-receipts" / f"{user_lid}.PeTools.ready.json"):
+                p.unlink(missing_ok=True)
+            print(f"[proof 5] PASS r{yr} user-owned refusal launch={user_lid} exit={rproc.returncode}", flush=True)
 
-        for cmd in (("claims", "inspect"), ("claims", "reconcile"), ("ops", "get")):
-            rec, _ = _pe_revit(*cmd, "--product-id", "Pe.Tools", "--request-id", durable_req_id, "--json", state_root=state_root)
-            assert str((rec.get("terminal") or rec).get("verdict") or "").lower() == "committed", (cmd, rec)
-        print(f"[proof 3B] PASS post-exit claim recovery req={durable_req_id}", flush=True)
-
-        install_root = tmp_root / "installed-pe-tools"
-        install_addin_dir = install_root / "addins/PeTools/2026"
-        shutil.copytree(r26_out, install_addin_dir)
-        _pe_revit("dev-sign", "--create-cert", "--ensure-trust", "--path", str(install_addin_dir), "--json")
-        (install_root / "product.install.json").write_text(json.dumps({"product": "Pe.Tools", "version": "0.7.54", "lane": "installed"}), encoding="utf-8")
-        jdir = tmp_root / "user-owned-journal"
-        jdir.mkdir(parents=True, exist_ok=True)
-        (jdir / "AddInsSettings.json").write_text('{"DisableAllAddIns":false,"AddInItemSettings":[]}', encoding="utf-8")
-        (jdir / "journal.0000.txt").write_text("' Build: 2026\r\nDim Jrn\r\nSet Jrn = CrsJournalScript\r\n", encoding="utf-8")
-        sdk_addin = next(install_addin_dir.glob("*.addin")).read_text(encoding="utf-8")
-        (jdir / "00_PeTools.addin").write_text(sdk_addin.replace("<Assembly>Pe.App.dll</Assembly>", f"<Assembly>{install_addin_dir / 'Pe.App.dll'}</Assembly>"), encoding="utf-8")
-        uenv = {k: v for k, v in os.environ.items() if k not in ("PE_REVIT_INTENT_DIR", "PE_REVIT_STATE_ROOT")} | {"PE_REVIT_DISABLE_BADGE": "1"}
-        user_proc = subprocess.Popen([r"C:\Program Files\Autodesk\Revit 2026\Revit.exe", str(jdir / "journal.0000.txt")], cwd=str(jdir), env=uenv)
-        manual_procs.append(user_proc)
-        user_session, deadline = None, time.time() + 180
-        while time.time() < deadline and user_session is None:
-            listed, _ = _pe_revit("session", "list", "--json")
-            rows = listed if isinstance(listed, list) else listed.get("sessions", [])
-            user_session = next((s for s in rows if (s.get("process") or {}).get("pid") == user_proc.pid), None)
-            if user_session is None:
-                time.sleep(2)
-        assert user_session is not None and user_session.get("custody") == "user-owned", user_session
-        _assert_no_nonce(user_session, "user-owned session")
-        user_lid = user_session["launchId"]
-        refused, rproc = _pe_revit("session", "stop", "--launch", user_lid, "--json", check=False)
-        assert rproc.returncode != 0 and "USER_OWNED_SESSION" in (json.dumps(refused) + rproc.stderr) and _pid_alive(user_proc.pid)
-        user_proc.kill()
-        user_proc.wait(timeout=30)
-        manual_procs.remove(user_proc)
-        for p in (default_sdk_root / "sessions" / f"{user_lid}.json", default_sdk_root / "sessions/user-receipts" / f"{user_lid}.PeTools.ready.json"):
-            p.unlink(missing_ok=True)
-        print(f"[proof 5] PASS user-owned refusal launch={user_lid} exit={rproc.returncode}", flush=True)
-
-        r24_id = f"s3-r24-{int(time.time())}"
-        _pe_revit("session", "start", "--project", str(PE_APP_CSPROJ), "--year", "2024", "--configuration", "Debug.R24",
-                  "--launch-id", r24_id, "--timeout-sec", "90", "--background", "--json", state_root=state_root, timeout=240)
-        started_launches.append(r24_id)
-        _assert_no_nonce(_pe_revit("session", "status", "--launch", r24_id, "--json", state_root=state_root)[0], "r24 status")
-        r24_hr, _ = _pe_revit("session", "hr", "--launch", r24_id, "--project", str(PE_GEN_CSPROJ), "--configuration", "Debug.R24",
-                              "--json", state_root=state_root, check=False)
-        assert r24_hr.get("restartRequired") is True, r24_hr
-        _pe_revit("session", "stop", "--launch", r24_id, "--unsaved", "discard", "--json", state_root=state_root)
-        started_launches.remove(r24_id)
-        print(f"[proof 6] PASS r24 net48 restartRequired={r24_hr.get('restartRequired')}", flush=True)
+            year_reports[str(yr)] = {
+                "productVersion": info.get("productVersion"),
+                "observedClr": clr,
+                "runtimeTfm": agent_status.get("runtimeTfm"),
+                "foreignAddinsLoaded": len(foreign),
+                "foreignAddinsSuppressed": suppressed_total,
+                "keyEpoch": [shared_res.get("beforeKeyEpoch"), shared_res.get("afterKeyEpoch")],
+                "g1g2": hr1.get("reloadResult"),
+                "g2g3": hr2.get("reloadResult"),
+                "staTestsPassed": test_passed_total,
+                "userOwnedRefusalExit": rproc.returncode,
+            }
     finally:
         if GEN_CS.read_text(encoding="utf-8") != orig_gen_cs:
             GEN_CS.write_text(orig_gen_cs, encoding="utf-8")
@@ -609,6 +785,7 @@ def prove_revit() -> int:
         "STRAY_BADGES": len(stray_badges),
         "APPDATA_ADDINS_COUNT": len(addins_after),
         "APPDATA_ADDINS_IDENTICAL": addins_before == addins_after,
+        "YEARS": year_reports,
     }
     print(f"[proof 7] teardown={json.dumps(summary)}", flush=True)
     assert summary["STRAY_REVITS"] == 0 and summary["STRAY_BADGES"] == 0 and summary["APPDATA_ADDINS_IDENTICAL"], (stray_revits, stray_badges)
@@ -628,7 +805,8 @@ def main(argv: list[str] | None = None) -> int:
     p_msi.add_argument("--candidate-dir", type=Path, default=None)
     p_msi.add_argument("--output", type=Path, default=None)
     p_msi.add_argument("--source-revision", default=None)
-    sub.add_parser("revit", help="Run live Windows Revit R26 + R24 acceptance proof")
+    p_revit = sub.add_parser("revit", help="Run live Windows Revit acceptance proof")
+    p_revit.add_argument("--years", default=None, help="Comma-separated Revit years (2024,2025,2026) or 'all'")
     args = parser.parse_args(argv)
     if args.mode == "fast":
         return prove_fast(verify_only=args.verify_only)
@@ -643,7 +821,7 @@ def main(argv: list[str] | None = None) -> int:
             source_revision=args.source_revision,
         )
     if args.mode == "revit":
-        return prove_revit()
+        return prove_revit(years=args.years)
     return 2
 
 
