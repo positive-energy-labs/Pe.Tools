@@ -60,7 +60,7 @@ if (!catalogPath)
 const raw = await readFile(resolve(catalogPath), "utf8").catch(() => null);
 if (raw === null) {
   console.error(
-    `host-typegen: catalog file ${catalogPath} is missing. Run \`pnpm run codegen:export\` to write .cache/ops-catalog.json.`,
+    `host-typegen: catalog file ${catalogPath} is missing. Run \`pnpm --dir ts codegen\` to write it.`,
   );
   process.exit(1);
 }

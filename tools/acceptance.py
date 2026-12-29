@@ -732,7 +732,13 @@ def record_build(kind: str, made_from: dict, outputs: dict) -> None:
     pending.replace(receipt)
 
 
-def build_host(web: bool, t3_dir, *, reuse: bool = False, forbid_fresh_web: str | None = None) -> None:
+def addin_build(year: str, configuration: str | None = None) -> list[str]:
+    """What tells one build of the add-in from another, as `dotnet build` arguments."""
+    return ["-c", configuration or f"Debug.R{int(year) % 100:02d}", *revit_runtime(year)]
+
+
+def build_host(web: bool, t3_dir, *, reuse: bool = False, forbid_fresh_web: str | None = None, addin: list[str] | None = None) -> None:
+    """`addin` is the build this run needs next: the operation catalog then comes from the same compile."""
     def outputs(web: bool) -> dict[str, str]:
         paths = ["packages/ui/dist/pe-ui.css", "packages/ui/dist/pe-ui.js",
                  *(["apps/host/dist/pe-plugin.mjs", "apps/web/dist/client/pe-web-build.json"] if web else [])]
@@ -755,7 +761,8 @@ def build_host(web: bool, t3_dir, *, reuse: bool = False, forbid_fresh_web: str 
     if code:
         sys.exit(f"Frozen workspace install failed with exit {code}; setup did not acquire resources.")
     began = made_from(web)
-    if run_command("node", "packages/host-contracts/scripts/ops-catalog-hash.ts", cwd=CHECKOUT / "ts"):
+    if run_command("node", "packages/host-contracts/scripts/ops-catalog-hash.ts", cwd=CHECKOUT / "ts",
+                   env=os.environ | ({"PE_ADDIN_BUILD": " ".join(addin)} if addin else {})):
         sys.exit("Host operation catalog preparation failed before launch.")
     if run_command("pnpm", "--filter", "@pe/ui", "build", cwd=CHECKOUT / "ts"):
         sys.exit("Page UI build failed; setup did not acquire resources.")
@@ -782,7 +789,8 @@ def revit_runtime(year: str) -> list[str]:
 
 
 def build_addin(year: str, configuration: str | None) -> None:
-    configuration = configuration or f"Debug.R{int(year) % 100:02d}"
+    build = addin_build(year, configuration)
+    configuration = build[1]
     folder = CHECKOUT / Path(ADDIN).parent / "bin" / configuration
 
     def outputs() -> dict[str, list[int]]:
@@ -790,7 +798,7 @@ def build_addin(year: str, configuration: str | None) -> None:
                 for file in sorted(folder.rglob("*")) if file.is_file()}
 
     def made_from() -> dict:
-        return {"source": source_digest(*NOT_BUILT, "ts"), "configuration": configuration, "runtime": revit_runtime(year)}
+        return {"source": source_digest(*NOT_BUILT, "ts"), "build": build}
 
     began = made_from()
     if already_built("addin", began, outputs()):
@@ -800,7 +808,7 @@ def build_addin(year: str, configuration: str | None) -> None:
     code = run_command(*with_sdk, "tool", "restore", cwd=CHECKOUT)
     if code:
         sys.exit(f"Restoring the pe-revit tool this checkout pins failed with exit {code}; setup did not acquire resources.")
-    code = run_command(*with_sdk, "build", ADDIN, "-c", configuration, *began["runtime"], cwd=CHECKOUT)
+    code = run_command(*with_sdk, "build", ADDIN, *build, cwd=CHECKOUT)
     if code:
         sys.exit(f"Building {ADDIN} for {configuration} failed with exit {code}; setup did not acquire resources.")
     if (built := outputs()) and made_from() == began:
@@ -935,9 +943,9 @@ def setup(run: str, args: list[str]) -> None:
             return
         sys.exit(f"{root} exists; pick a new run name or tear it down and delete it")
     if not installed:
-        build_host(web, t3_dir, reuse=True)
+        build_host(web, t3_dir, reuse=True, addin=None if host_only else addin_build(year, configuration))
         if not host_only and "--hot-reload" not in args:
-            build_addin(year, (value_list(args, "--configuration") or [None])[0])
+            build_addin(year, configuration)
     models = [] if host_only else pick_models(args, "2025" if installed else year)
     prior_revit = revit_pids()
     (root / "ev").mkdir(parents=True, exist_ok=True)

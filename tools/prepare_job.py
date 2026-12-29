@@ -34,7 +34,7 @@ def needs(command: list[str]) -> dict | None:
 
 if __name__ == "__main__":
     if wanted := needs(sys.argv[1:]):
-        acceptance.build_host(wanted["web"], None, reuse=True)
+        acceptance.build_host(wanted["web"], None, reuse=True, addin=acceptance.addin_build(wanted["year"]))
         acceptance.build_addin(wanted["year"], None)
         print(f"Prepared: Host{' and web' if wanted['web'] else ''}, add-in for Revit {wanted['year']}", flush=True)
     else:

@@ -21,6 +21,7 @@ const ROOT = resolve(PACKAGE, "../../..");
 const CATALOG = resolve(PACKAGE, ".cache/ops-catalog.json");
 const STAMP = resolve(PACKAGE, ".cache/ops-catalog.stamp.json");
 const SHARED = sharedCache("ops-catalog");
+const EXPORTER = resolve(ROOT, "dotnet/Pe.Dev.Catalog");
 const GENERATOR = resolve(import.meta.dirname, "host-typegen.ts");
 const outputs = ["host-ops", "host-catalog", "native-homes", "native-commands"].map((name) =>
   resolve(PACKAGE, `generated/${name}.generated.ts`),
@@ -110,10 +111,19 @@ if (import.meta.main) {
       console.log("ops-catalog: reuse the catalog another checkout exported from the same C#");
       copyFileSync(shared, CATALOG);
     } else {
-      const script = process.argv.includes("--release")
-        ? "codegen:export:release"
-        : "codegen:export";
-      run("export the C# op catalog", "pnpm", ["run", script]);
+      // Any Revit year exports the same catalog, so setup names the add-in build it needs next and compiles once.
+      const exporter = ["dotnet", "run", "--disable-build-servers", "--project", EXPORTER];
+      const [command, ...args] = process.argv.includes("--release")
+        ? [...exporter, "-c", "Release.R2025", "-p:IsRepackable=false"]
+        : [
+            "python",
+            resolve(ROOT, "tools/workstation.py"),
+            "with-sdk-source",
+            "--",
+            ...exporter,
+            ...(process.env.PE_ADDIN_BUILD?.split(" ") ?? ["-c", "Debug.R25"]),
+          ];
+      run("export the C# op catalog", command!, [...args, "--", "--out", CATALOG]);
       if (sourceDigest() === source) {
         mkdirSync(SHARED, { recursive: true });
         const partial = `${shared}.${process.pid}`;

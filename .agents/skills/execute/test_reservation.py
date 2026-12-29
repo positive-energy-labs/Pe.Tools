@@ -628,7 +628,8 @@ class LaneTests(unittest.TestCase):
 
     def test_a_build_gets_a_quarter_of_the_whole_cores(self):
         for count, expected in ((3, []), (4, [3, 7]), (8, [6, 14, 7, 15])):
-            self.assertEqual(R.build_cpus([[n, n + count] for n in range(count)]), expected)
+            self.assertEqual(R.build_cpus([[n, n + count] for n in range(count)], 1), expected)
+        self.assertEqual(R.build_cpus([[n] for n in range(8)], 2), [4, 5, 6, 7])
 
 
 @unittest.skipIf(os.name == "nt", "POSIX flock")

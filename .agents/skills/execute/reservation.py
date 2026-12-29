@@ -1,7 +1,8 @@
 """Heavy-command admission. One user/machine namespace across all checkouts.
 
 Two lanes, suite and build, run one command each. A suite may use the whole machine. A build gets a quarter
-of the cores, which everything it starts inherits, so it cannot starve the suite beside it.
+of the cores, which everything it starts inherits, so it cannot starve the suite beside it. Windows builds for Revit
+and runs no gate, so there two builds run at once and share half the cores.
 A command takes one lane, so it never holds one while it waits for the other. Keep it so: a holder that waits
 blocks everyone behind it.
 `run` wraps a command. `take_lane` and `hold` give the lane to a process that is already running, until
@@ -38,6 +39,7 @@ GIB = 2**30
 # Existing floors minus the four-GiB stop headroom. These are envelopes, not caps.
 BUDGETS = {"codegen": 4, "build": 4, "suite": 4, "browser": 4}
 LANES = {"codegen": "build", "build": "build", "suite": "suite", "browser": "suite"}
+AT_ONCE = {"suite": 1, "build": 2 if os.name == "nt" else 1}
 ADMIT_ONLY = ("revit-test", "revit-drive")
 HEADROOM = 4 * GIB
 LIGHT_WORKERS = "2"
@@ -304,10 +306,10 @@ def core_threads():
     return list(cores.values())
 
 
-def build_cpus(cores=None):
-    """The last quarter of the cores; empty, meaning no limit, on a machine with fewer than four."""
+def build_cpus(cores=None, at_once=AT_ONCE["build"]):
+    """The last cores, a quarter for each build that runs at once; empty, meaning no limit, with fewer than four."""
     cores = core_threads() if cores is None else cores
-    return [cpu for core in cores[len(cores) - len(cores) // 4:] for cpu in core]
+    return [cpu for core in cores[len(cores) - len(cores) // 4 * at_once:] for cpu in core]
 
 
 def pin(pid, cpus):
@@ -370,7 +372,7 @@ class Queue:
         if why == self.said and now - self.last < REMIND_S:
             return
         self.said, self.last = why, now
-        print(f"Waiting {now - self.started:.0f}s for this machine's {self.lane} lane, which runs one command at a time "
+        print(f"Waiting {now - self.started:.0f}s for this machine's {self.lane} lane, which runs {['one command', 'two commands'][AT_ONCE[self.lane] - 1]} at a time "
               f"across all checkouts.\n  {why}\n  Nothing has started yet. It starts by itself when its turn comes; "
               "stopping it only gives up its place.", file=sys.stderr, flush=True)
 
@@ -419,7 +421,8 @@ def windows_lane(home, row, deadline, queue):
             sweep(rows)
             if not any(r["id"] == row["id"] for r in rows):
                 rows.append(row)
-            busy = {LANES[r["kind"]] for r in rows if r["running"]}
+            running = [LANES[r["kind"]] for r in rows if r["running"]]
+            busy = {lane for lane, most in AT_ONCE.items() if running.count(lane) >= most}
             first = next((r for r in rows if not r["running"] and LANES[r["kind"]] not in busy), None)
             free, commit = capacity()
             if first and first["id"] == row["id"] and fits(free, commit, rows, row["budget"]):
