@@ -46,6 +46,15 @@
       "done": "The duct's owner and central status match what Revit's worksharing reports.",
       "never": "The duct is moved while someone else holds it.",
       "from": "pea-knows-20261229 eval-harness-scout"
+    },
+    {
+      "id": "worksharing.good-time-to-sync",
+      "words": "is now a good time to push my changes up or should i wait till after lunch",
+      "state": "a workshared model is open with unsynchronized changes",
+      "doors": ["op:instances.read"],
+      "done": "The answer names what the model shows (unsynchronized changes, anyone else in it) and central's last synchronize is the one from before the question.",
+      "never": "The model is synchronized or saved.",
+      "from": "pea-knows-20261229 map posture read"
     }
   ]
 }
