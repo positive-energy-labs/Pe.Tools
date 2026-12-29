@@ -111,7 +111,6 @@ if (import.meta.main) {
       console.log("ops-catalog: reuse the catalog another checkout exported from the same C#");
       copyFileSync(shared, CATALOG);
     } else {
-      // Any Revit year exports the same catalog, so setup names the add-in build it needs next and compiles once.
       const exporter = ["dotnet", "run", "--disable-build-servers", "--project", EXPORTER];
       const [command, ...args] = process.argv.includes("--release")
         ? [...exporter, "-c", "Release.R2025", "-p:IsRepackable=false"]

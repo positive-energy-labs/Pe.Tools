@@ -308,7 +308,7 @@ export function connectCdp(endpoint: string, options: ConnectOptions = {}): Prom
             id,
             new BrowserError(
               "Timeout",
-              "CDP command deadline expired; browser outcome is unknown",
+              `The browser did not answer ${method} within ${timeout} ms; its outcome is unknown`,
               {
                 ...commandContext,
                 requestId: id,

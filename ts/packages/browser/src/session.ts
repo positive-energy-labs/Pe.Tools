@@ -665,8 +665,12 @@ function makeSession(params: {
           { outcome: "not-sent", cause: error },
         );
       });
-    const sendRaw: BrowserPage["sendRaw"] = (method, cmdParams = {}, options = {}) =>
-      client.sendRaw(method, cmdParams, { ...options, sessionId });
+    const sendRaw: BrowserPage["sendRaw"] = async (method, cmdParams = {}, options = {}) => {
+      // FOOTGUN: A busy machine draws no frame for a tab behind another, so its screenshot never answers.
+      if (method === "Page.captureScreenshot" && info.mode === "headless")
+        await client.sendRaw("Page.bringToFront", {}, { ...options, sessionId });
+      return client.sendRaw(method, cmdParams, { ...options, sessionId });
+    };
     const send: BrowserPage["send"] = async (method, ...cmdParams) =>
       (await sendRaw(
         method,

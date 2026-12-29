@@ -153,3 +153,16 @@ test("upload fills visible, labelled and hidden file inputs and says what they h
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("a headless page behind another comes forward for its picture, so the browser draws one", async () => {
+  const front = await browser.page({ url: `${server.url}/gestures` });
+  const shown = () => page.evaluate(() => document.visibilityState);
+  try {
+    await expect.poll(shown).toBe("hidden");
+    const { data } = await page.send("Page.captureScreenshot", { format: "png" });
+    expect(data.length).toBeGreaterThan(1000);
+    expect(await shown()).toBe("visible");
+  } finally {
+    await front.close();
+  }
+});
