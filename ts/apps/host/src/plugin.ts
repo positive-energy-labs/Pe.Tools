@@ -659,7 +659,11 @@ export default async function registerPePlugin(
     return true;
   });
 
-  const unbindAperture = bindT3ProviderInstances(host.providerInstances, host.mcpServers);
+  const unbindAperture = bindT3ProviderInstances(
+    host.providerInstances,
+    host.mcpServers,
+    join(config.rootPath, "aperture"),
+  );
   const unbindSharing = bindT3Sharing(host.sharing);
   host.onListening(({ port }) => {
     boundPort = port;

@@ -269,7 +269,7 @@ def owner_diff(state: dict) -> dict:
 def sdk_state_root(state: dict) -> Path | None:
     if state.get("lane") == "installed" or not state.get("home"):
         return None
-    return Path(state["home"]) / ".local-state" / "sdk"
+    return Path(state["home"]) / ".local-state" / "sdk" / "state"
 
 
 def env(state: dict) -> dict:
@@ -333,14 +333,19 @@ def sdk_verb(args: list[str]) -> tuple[str, str]:
     return family, action
 
 
+PRODUCT_ID_FAMILIES = frozenset({"docs", "doc", "agent", "ops", "claims", "rehearse", "generation"})
+
+
 def sdk_argv(command: list[str], args: list[str], state_root: Path | None = None) -> list[str]:
     extra: list[str] = []
-    if state_root is not None and "--state-root" not in args:
-        extra.extend(["--state-root", str(state_root)])
-    if "--product-id" not in args:
-        extra.extend(["--product-id", PRODUCT_ID])
-    if "--json" not in args:
-        extra.append("--json")
+    if "-h" not in args and "--help" not in args:
+        family = next((arg for arg in args if not arg.startswith("-")), "")
+        if family in PRODUCT_ID_FAMILIES and "--product-id" not in args:
+            extra.extend(["--product-id", PRODUCT_ID])
+        if state_root is not None and "--state-root" not in args:
+            extra.extend(["--state-root", str(state_root)])
+        if "--json" not in args:
+            extra.append("--json")
     return [*command, *args, *extra]
 
 
@@ -624,6 +629,12 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def service_context_path(svc_file: str | Path) -> Path:
+    path = Path(svc_file)
+    canonical = path.parent.parent / "state" / "service" / f"{path.stem}.context"
+    return canonical if canonical.is_file() else path.with_suffix(".context")
+
+
 def http(state: dict, who: str, method: str, path: str, body: bytes | None = None, *,
          svc=None, timeout: float = 300, headers: dict | None = None) -> dict:
     if not path.startswith("/"):
@@ -634,8 +645,7 @@ def http(state: dict, who: str, method: str, path: str, body: bytes | None = Non
     refuse_owner(state, svc["pid"], svc["port"])
     headers = {"content-type": "application/json", "accept": "application/json", **(headers or {})}
     if who == "cli":
-        file = Path(svc["file"])
-        headers["x-pe-context"] = (file.parents[1] / "state" / "service" / f"{file.stem}.context").read_text().strip()
+        headers["x-pe-context"] = service_context_path(svc["file"]).read_text().strip()
     elif who.startswith("ctx:"):
         headers["x-pe-context"] = who[4:]
     elif who == "service":

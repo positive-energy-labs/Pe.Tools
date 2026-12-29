@@ -47,7 +47,7 @@ export const serveReadDoorValue = Effect.fn("Reads.serveValue")(function* (
   headers?: HeaderBag,
   recordDocumentRead?: (input: {
     readonly target: DocumentActTarget;
-    readonly run: { readonly thread: string; readonly turn: string };
+    readonly run: { readonly thread: string; readonly turn: string; readonly attempt?: string };
     readonly requestId: string;
   }) => Effect.Effect<void>,
 ): Effect.fn.Return<StatelessRead, InvalidRead, RequestIdentity> {
@@ -113,9 +113,10 @@ export const serveReadDoorValue = Effect.fn("Reads.serveValue")(function* (
     answer.ranOn.kind === "live" &&
     answer.ranOn.document
   ) {
+    const { thread, turn, attempt } = identity.caller.run;
     yield* recordDocumentRead({
       target: answer.ranOn.document,
-      run: identity.caller.run,
+      run: attempt !== undefined ? { thread, turn, attempt } : { thread, turn },
       requestId: identity.requestId,
     }).pipe(Effect.ignore);
   }
