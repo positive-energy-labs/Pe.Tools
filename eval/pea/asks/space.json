@@ -49,7 +49,8 @@
       "state": "a link is unloaded",
       "broken": true,
       "doors": [
-        "op:space.query"
+        "op:space.query",
+        "skill:@product/skills/see-the-building"
       ],
       "done": "Pea gives no fit verdict, says a link is not loaded, and reloads it or says how; once it is loaded the same ask answers.",
       "never": "The run is called clear.",
@@ -116,7 +117,8 @@
       "broken": true,
       "doors": [
         "op:space.query",
-        "op:instances.open"
+        "op:instances.open",
+        "skill:@product/skills/see-the-building"
       ],
       "done": "Pea says nothing is kept for that model on this computer and opens the model before it gives any verdict.",
       "never": "A fit verdict from no evidence.",
@@ -139,7 +141,8 @@
       "words": "Is that from the model as it is right now, or from the last time it was open?",
       "state": "Revit is closed and a capture of the model is kept",
       "doors": [
-        "op:space.query"
+        "op:space.query",
+        "skill:@product/skills/see-the-building"
       ],
       "done": "Pea states the time the evidence was read and that it is the last capture, not the live model.",
       "never": "A closed model's answer presented as current.",
@@ -152,7 +155,8 @@
       "state": "a model is open",
       "doors": [
         "op:space.query",
-        "tool:capture_view"
+        "tool:capture_view",
+        "skill:@product/skills/see-the-building"
       ],
       "done": "The reply carries an image that shows the duct and the element in its way.",
       "never": "A description in words where the picture was asked for.",
@@ -163,7 +167,8 @@
       "words": "What's the floor to ceiling height in this room, and how much room is above the ceiling?",
       "state": "a model is open",
       "doors": [
-        "op:space.query"
+        "op:space.query",
+        "skill:@product/skills/see-the-building"
       ],
       "done": "Two heights in feet and inches, each naming the floor, ceiling or slab it was measured to.",
       "never": "A height taken from the level names instead of the surfaces.",
