@@ -2,6 +2,7 @@ export * from "./action-receipts.ts";
 export { callPolicies } from "./call-policy.ts";
 export * from "./caller.ts";
 export * from "./capability-act.ts";
+export * from "./capability-family.ts";
 export * from "./capability.ts";
 export * from "./capture.ts";
 export * from "./catalog-work.ts";
