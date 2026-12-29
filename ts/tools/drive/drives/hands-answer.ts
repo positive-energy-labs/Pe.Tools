@@ -385,8 +385,6 @@ async function unsignedPrompt(d: Drive, pressButton: string): Promise<void> {
   );
 }
 
-const needsDesktop = process.argv.includes("--prompt") || process.argv.includes("--only-prompt");
-
 await runDrive(
   "hands-answer",
   async (d) => {
@@ -403,5 +401,5 @@ await runDrive(
       await unsignedPrompt(d, pressButton);
     }
   },
-  { needs: needsDesktop ? "windows" : "windows-desk" },
+  { needs: "windows" },
 );

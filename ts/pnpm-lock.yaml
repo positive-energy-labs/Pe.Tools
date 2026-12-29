@@ -2460,8 +2460,8 @@ packages:
     engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
 
   '@pe/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':
-    resolution: {integrity: sha512-Bk8G2XKqa3gngbJg1srdPDUAkL1TyMQxzu/+zqRIKPZNFTWmpY7JV2zyRkEBwxit1+vSWQWVHRS/4gaUcPh1Iw==, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}
-    version: 2.0.0-beta.2
+    resolution: {integrity: sha512-qoJysqEXpQp7MWIPNe55vbzAFbI5LFp5vXlpUK9C3lQG5SLxOVph66viZGdBkKu1v+RTXzUsbQQFVFOjgK9xUw==, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}
+    version: 2.0.0-beta.3
     engines: {node: '>=22.0.0'}
 
   '@polka/url@1.0.0-next.29':

@@ -23,7 +23,7 @@ After a write, read the result back through a different path. Call a failure old
 
 `dotnet tool run pe-revit -- <verb> --help` is the manual (`session`, `test`, `seat`, `docs`), and `session start --plan` shows what a start will stage. What they will not tell you in time:
 
-- **Write live checks on `tools/drive.py`.** Its docstring shows the shape. Check request fields and operation names on any machine before you spend a Revit start on them; most failed drives never reached the behavior.
+- **Write live checks on `@pe/drive` (`ts/tools/drive/`).** Run `node ts/tools/drive/drives/<name>.ts`; legacy `.py` drives are frozen. Check request fields and operation names on any machine before you spend a Revit start on them; most failed drives never reached the behavior.
 - **A failed drive leaves Revit open.** Fix it and run the same command again: it reloads your code, reopens a clean model and repeats the check, usually in under two minutes. A pass closes Revit. If that pass reused an open Revit, run it once more before landing.
 - **A dialog is never a dead end.** `pe-revit seat dialogs` lists the open dialogs of any Revit by pid, with their text, buttons, window handle and digest: one a session owns (`session list` has its pid) or one a person started. To answer one, take a lease with `seat acquire`, press the named button with `seat press`, and give the desk back with `seat release`; each verb's `--help` names its fields. On the unsigned add-in prompt for our own add-in the button is `Always Load`. A drive that stops at a dialog prints the first of them and starts clean on its next run, so press only in a Revit you mean to keep. A locked desktop refuses the press.
 - **Repeating Revit tests while you fix? Keep one Revit open.** Run `session start --launch-id <name> --year 2026 --background` once. After each edit run `test --attach --launch <name>`: about 20 seconds a round against a minute for a fresh run. It hot reloads your edit first, or refuses and says what to do. It cannot see that a new static field stays empty, so restart after adding one. Finish with one fresh run.
@@ -54,4 +54,4 @@ Revit, WPF, installers and signing need an interactive Windows desktop. Portable
 
 ## Moving the SDK
 
-Preview with `pe-revit sdk adopt --version <version> --plan`, then run it without `--plan`. It leaves out one pin: change `@pe/revit-client` in `ts/apps/host/package.json` yourself, then run `pnpm --dir ts codegen`.
+Preview with `pe-revit sdk adopt --version <version> --plan`, then run it without `--plan`. Stage the npm tarball (`python3 tools/workstation.py stage-npm-client --skip-lockfile-check`), restore the CLI (`python3 tools/workstation.py with-sdk-source -- dotnet tool restore`), update `ts/pnpm-lock.yaml` (`pnpm --dir ts install`), run `pnpm --dir ts codegen`, and verify `sdk-feed.guard.test.ts`.

@@ -9,6 +9,7 @@ import {
 } from "@pe/host-core";
 import {
   RevitAgentClient,
+  RevitRequestNotSentError,
   type RevitAgentClientOptions,
   type RevitPipeClient,
 } from "@pe/revit-client/client";
@@ -194,6 +195,14 @@ export interface DesktopRevitTransportOptions {
   readonly eventsSilenceTimeout?: Duration.Input;
 }
 
+export function transportLostForError(sessionId: string, cause: unknown): TransportLost {
+  return new TransportLost({
+    sessionId,
+    sent: cause instanceof RevitRequestNotSentError ? "not-sent" : "uncertain",
+    cause,
+  });
+}
+
 export function desktopRevitTransportLayer(
   options: DesktopRevitTransportOptions = {},
 ): Layer.Layer<RevitTransport, never, RevitOperatorClient> {
@@ -294,7 +303,7 @@ export function desktopRevitTransportLayer(
             sessionId,
             Effect.tryPromise({
               try: (signal) => run(pipe, signal),
-              catch: (cause) => new TransportLost({ sessionId, sent: "uncertain", cause }),
+              catch: (cause) => transportLostForError(sessionId, cause),
             }),
           );
         });

@@ -46,7 +46,7 @@ Agents are users of everything here. Give APIs, tools, and errors UI-level care:
 | Build C# | `python tools/workstation.py with-sdk-source -- dotnet build <csproj> -c Debug.R25` |
 | Portable C# tests (no Revit) | `python tools/workstation.py with-sdk-source -- dotnet tool run pe-revit -- test --project dotnet/Pe.Shared.Portable.Tests/Pe.Shared.Portable.Tests.csproj` |
 | Test in Revit (repeat quickly: `--attach`) | `dotnet tool run pe-revit -- test --project <csproj> --year 2026 --match '*Name*'` (`execute`) |
-| Live behavior check in Revit | a script on `tools/drive.py` (failed drive leaves Revit open; fix and re-run) |
+| Live behavior check in Revit | `node ts/tools/drive/drives/<name>.ts` on `@pe/drive` (legacy `.py` drives frozen; failed drive leaves Revit open) |
 | Delete a worktree or scratch tree | `python tools/clean.py <path>` |
 
 Code and tools (`--help`, script docstrings) outrank docs. `docs/ARCHITECTURE.md` is one page on how the parts fit. Feature decisions, dead ends, and open work live in `docs/features/<name>/LEDGER.md`; cross-feature choices live in `docs/adr/`. Read `docs` before writing Markdown, and `house` before changing UI. Scratch goes in `.artifacts/`.

@@ -13,7 +13,7 @@ import {
 } from "@pe/host-core";
 import { classifyOpEnvelope } from "@pe/host-core/fleet";
 import { LocalOpError } from "@pe/host-internal/local-error";
-import { RevitAgentRpcError } from "@pe/revit-client/client";
+import { RevitAgentRpcError, RevitRequestNotSentError } from "@pe/revit-client/client";
 import {
   HotReloadOutcomeSchema,
   SeatActionResultSchema,
@@ -217,7 +217,10 @@ const PRE_EFFECT_REFUSAL_CODES: ReadonlySet<string> = new Set([
   ERROR_CODES.PIPE_ACCESS_DENIED,
 ]);
 
-function classifyOperatorRpcFailure(error: unknown, requestId: string): AttemptOutcome {
+export function classifyOperatorRpcFailure(error: unknown, requestId: string): AttemptOutcome {
+  if (error instanceof RevitRequestNotSentError) {
+    return { kind: "refused", message: error.message };
+  }
   if (error instanceof RevitAgentRpcError) {
     if (error.opEnvelope) {
       return classifyOpEnvelope(error.opEnvelope, { requestId }).outcome;

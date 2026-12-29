@@ -351,7 +351,16 @@ export function classifyOpEnvelope(
     case "committed":
       return interpreted.hasResult
         ? reply({ kind: "succeeded", result: interpreted.result ?? null, ...ev }, true, true)
-        : reply(unknownWithEvidence(interpreted.summary, ev), false, true);
+        : reply(
+            unknownWithEvidence(
+              interpreted.error
+                ? `${interpreted.summary} (${interpreted.error.code}: ${interpreted.error.message})`
+                : interpreted.summary,
+              ev,
+            ),
+            false,
+            true,
+          );
     case "refused_pre_effect":
       return reply(
         { kind: "refused", message: interpreted.error?.message ?? interpreted.summary },
