@@ -45,7 +45,12 @@ const familyKeys = {
     "skill:@product/skills/edit-shared-work",
   ],
   decisions: ["op:decisions.", "op:findings.", "route:findings"],
-  space: ["op:space.", "op:revit.detail.space-", "route:crossing"],
+  space: [
+    "op:space.",
+    "op:revit.detail.space-",
+    "route:crossing",
+    "skill:@product/skills/see-the-building",
+  ],
   changes: [
     "op:document.sync.",
     "op:revit.context.document-changes",
@@ -54,7 +59,7 @@ const familyKeys = {
     "route:versions",
   ],
   alternatives: ["op:rehearsal.", "op:decision.compare", "route:compare"],
-  day: ["op:revit.context.journal", "skill:@product/skills/draft-time-entries"],
+  day: ["op:revit.context.journal", "skill:@product/skills/what-happened-when"],
   scripts: ["op:scripting.", "skill:@product/skills/write-revit-csharp-script"],
   families: [
     "op:family.",
