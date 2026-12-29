@@ -103,7 +103,7 @@ public sealed record CensusRequest(
     [property: Description("[minX, minY, minZ, maxX, maxY, maxZ] in host internal feet.")] double[] Box,
     FilterRequest? Filter = null);
 
-[Description("The cut lines of every element crossing a horizontal band, for drawing a plan at a height. Returns line pieces per element, not a picture.")]
+[Description("The cut lines of every element crossing a horizontal band, for drawing a plan at a height. Returns, per element, small flat polygons [x0, y0, x1, y1, ...] in plan feet, not a picture: draw each as a filled polygon.")]
 public sealed record SliceRequest(
     Region Region,
     [property: Description("Bottom of the band, feet. Must lie inside the region.")] double Z0,

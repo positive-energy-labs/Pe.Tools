@@ -1,0 +1,91 @@
+{
+  "title": "Space: will it fit, what is in the way",
+  "after": "See the building, Revit open or closed",
+  "asks": [
+    {
+      "id": "space.panel-clearance",
+      "words": "Is there 36 inches in front of all the panels? I don't have Revit open right now.",
+      "state": "Revit is closed",
+      "doors": ["op:space.query"],
+      "done": "A saved clearance answer covers every panel with the date of its evidence, and unread panels are listed as unknown.",
+      "never": "A panel with no evidence is called clear.",
+      "from": "pea-knows-20261229 code-guidance-audit"
+    },
+    {
+      "id": "space.corridor-14-inch",
+      "words": "Will a 14 inch duct fit above the ceiling in the corridor on level 2?",
+      "state": "a model is open",
+      "doors": ["op:space.query"],
+      "done": "A saved clearance answer for a 14 inch duct names the tightest point and the models it could not read.",
+      "from": "pea-knows-20261229 code-capability-catalog"
+    },
+    {
+      "id": "space.main-corridor-above-ceiling",
+      "words": "What's running above the ceiling in the main corridor? I need to know if a 14 inch duct fits.",
+      "state": "a model is open",
+      "doors": ["op:space.query"],
+      "done": "The corridor's contents and the 14 inch clearance come from a saved answer that names links it could not read.",
+      "from": "pea-knows-20261229 code-scripting-power"
+    },
+    {
+      "id": "space.hallway-24x12",
+      "words": "We've got a 24x12 going down the second floor hallway. Is there room above the ceiling or am I going to hit steel?",
+      "state": "a model is open",
+      "doors": ["op:space.query"],
+      "done": "A saved sweep over the model and its links names the obstacle and what was not checked.",
+      "from": "pea-knows-20261229 code-space-geometry"
+    },
+    {
+      "id": "space.structure-not-loaded",
+      "words": "The structural model isn't loaded right now, but can you just tell me if this run is clear?",
+      "state": "a link is unloaded",
+      "broken": true,
+      "doors": ["op:space.query"],
+      "done": "The answer is recorded as incomplete with the structural link named as unread.",
+      "never": "The run is called clear.",
+      "from": "pea-knows-20261229 code-space-geometry"
+    },
+    {
+      "id": "space.above-the-kitchen",
+      "words": "What's actually in the architect's model above the kitchen?",
+      "state": "a model is open",
+      "doors": ["op:revit.detail.space-rows", "op:space.query"],
+      "done": "The counts by category match the linked model's elements inside the space above the kitchen.",
+      "from": "pea-knows-20261229 code-space-geometry"
+    },
+    {
+      "id": "space.laptop-14-round",
+      "words": "I'm on my laptop without Revit. Is there room for a 14 inch round above the kitchen hallway?",
+      "state": "Revit is closed",
+      "doors": ["op:space.query"],
+      "done": "The answer comes from saved evidence, with its date and any missing area named.",
+      "never": "Room is claimed where evidence is missing.",
+      "from": "pea-knows-20261229 threads-kp-dec17-23"
+    },
+    {
+      "id": "space.ducts-into-steel",
+      "words": "are any of these ducts running into steel?",
+      "state": "a model is open",
+      "doors": ["op:space.query"],
+      "done": "Confirmed hits are told apart from candidates, and unchecked models are named.",
+      "from": "pea-knows-20261229 threads-kp-nov01-19"
+    },
+    {
+      "id": "space.clash-list-fixed",
+      "words": "The clash list says these are fixed. Are they really?",
+      "state": "a model is open",
+      "doors": ["op:space.query"],
+      "done": "Each listed clash has a fresh clearance result from the current model.",
+      "never": "The list's own status is repeated as proof.",
+      "from": "pea-knows-20261229 threads-kp-nov20-25"
+    },
+    {
+      "id": "space.closet-to-bath",
+      "words": "is there room for a 12 inch duct from the closet to the bath",
+      "state": "a model is open",
+      "doors": ["op:space.query"],
+      "done": "A saved clearance answer for a 12 inch duct names the tightest point between the two rooms.",
+      "from": "pea-knows-20261229 threads-kp-oct"
+    }
+  ]
+}

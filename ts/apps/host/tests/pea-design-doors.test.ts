@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -56,6 +56,7 @@ async function peaHost(sessions: boolean, prepare: (spoolRoot: string) => void =
   };
   return {
     host,
+    mcp,
     find: async (key: string) => (await tool("pe_find", { key })).matches[0],
     tool,
     ask: async (name: "pe_read" | "pe_do", args: Record<string, unknown>) => {
@@ -226,12 +227,28 @@ test("Pea finds sync ids where the row says, compares them with Revit closed, an
       });
     expect((await compare(first.id, moved.id)).result).toMatchObject({
       status: "compared",
-      moved: [{ uniqueId: "wall-uid-101" }],
+      moved: [{ uniqueId: "wall-uid-101", from: { minX: 0 }, to: { minX: 3 } }],
       arrived: [],
       departed: [],
       changed: [],
       unchanged: 1,
     });
+    const [{ from, to }] = (await compare(first.id, moved.id)).result.moved;
+    const drawn = [from, to]
+      .map(
+        (box, index) =>
+          `<rect x="${box.minX}" y="${-box.maxY}" width="${box.maxX - box.minX}" height="${box.maxY - box.minY}" fill="none" stroke="${["#ff0000", "#0000ff"][index]}" stroke-width="0.2"/>`,
+      )
+      .join("");
+    await pea.ask("pe_do", {
+      kind: "page",
+      slug: "what-moved",
+      title: "What moved",
+      html: `<!doctype html><html><head><title>What moved</title></head><body><svg viewBox="-5 -15 30 30" width="600">${drawn}</svg></body></html>`,
+    });
+    const picture = await pea.mcp.callTool("capture_page", { key: "page:@pages/what-moved" });
+    writeFileSync("/tmp/chg/picture.json", picture.text);
+    expect(picture.isError, picture.text).toBe(false);
     const none = (await compare(randomUUID(), randomUUID())).result;
     expect(none.status).toBe("gap");
     expect(none.gaps[0].reason).toContain("not workshared, or Pe was not running");
