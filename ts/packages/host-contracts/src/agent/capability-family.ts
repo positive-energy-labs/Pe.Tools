@@ -23,6 +23,7 @@ const familyKeys = {
     "op:revit.detail.sheets",
     "op:revit.resolve.references",
     "op:pointers.",
+    "route:captures.list",
     "skill:@product/skills/survey-revit-model",
   ],
   values: [
