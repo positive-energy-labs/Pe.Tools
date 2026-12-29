@@ -632,7 +632,8 @@ def http(state: dict, who: str, method: str, path: str, body: bytes | None = Non
     refuse_owner(state, svc["pid"], svc["port"])
     headers = {"content-type": "application/json", "accept": "application/json", **(headers or {})}
     if who == "cli":
-        headers["x-pe-context"] = Path(svc["file"]).with_suffix(".context").read_text().strip()
+        file = Path(svc["file"])
+        headers["x-pe-context"] = (file.parents[1] / "state" / "service" / f"{file.stem}.context").read_text().strip()
     elif who.startswith("ctx:"):
         headers["x-pe-context"] = who[4:]
     elif who == "service":
