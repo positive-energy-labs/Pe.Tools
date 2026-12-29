@@ -34,9 +34,9 @@ export function driveSdkCli(
   args: readonly string[],
   opts?: { refused?: string },
 ): Promise<unknown> {
-  return d.step(name, (row) => {
+  return d.step(name, async (row) => {
     const answerName = basename(d.path(row.name, ""));
-    const [code, payload] = sdkCall(d.run, answerName, args, d.checkout);
+    const [code, payload] = await sdkCall(d.run, answerName, args, d.checkout);
     row.evidence = join(d.evidence, `${answerName}.json`);
     const rec =
       payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;

@@ -76,6 +76,7 @@ export interface DriveOptions {
   argv?: readonly string[];
   checkout?: string;
   skipPlatformGuards?: boolean;
+  setupWaitMs?: number;
 }
 
 const short = (t: string, lim = 600) =>
@@ -107,12 +108,17 @@ export class Drive {
   lookAt = 0;
   deadlineTimer: NodeJS.Timeout | null = null;
   timedOut = false;
+  pendingSetup: Promise<unknown> | null = null;
+  readonly setupWaitMs: number;
   watchMinutes: number | null;
   watchSince: number | null = null;
   private sdkClient: RevitAgentClient | null = null;
+  private finishPromise: Promise<{ verdict: "PASS" | "FAIL" | "DEFER"; exitCode: number }> | null =
+    null;
 
   constructor(name: string, opts: DriveOptions = {}) {
     this.checkout = opts.checkout ?? CHECKOUT;
+    this.setupWaitMs = opts.setupWaitMs ?? 120_000;
     const rawArgs = opts.argv ? [...opts.argv] : process.argv.slice(2);
     if (!opts.skipPlatformGuards) {
       if (opts.needs && process.platform !== "win32")
@@ -175,17 +181,24 @@ export class Drive {
     return this;
   }
 
-  async finish(error: unknown) {
-    if (this.deadlineTimer) clearTimeout(this.deadlineTimer);
-    this.deadlineTimer = null;
-    await this.sdkClient?.close().catch(() => undefined);
-    this.sdkClient = null;
-    try {
-      return await finishDrive(this, error);
-    } finally {
-      this.lock?.release();
-      this.lock = null;
-    }
+  finish(error: unknown) {
+    if (this.finishPromise) return this.finishPromise;
+    this.finishPromise = (async () => {
+      if (this.deadlineTimer) clearTimeout(this.deadlineTimer);
+      this.deadlineTimer = null;
+      if (this.timedOut && this.pendingSetup) {
+        await Promise.race([this.pendingSetup.catch(() => undefined), sleep(this.setupWaitMs)]);
+      }
+      await this.sdkClient?.close().catch(() => undefined);
+      this.sdkClient = null;
+      try {
+        return await finishDrive(this, error);
+      } finally {
+        this.lock?.release();
+        this.lock = null;
+      }
+    })();
+    return this.finishPromise;
   }
 
   yieldToPerson(): void {

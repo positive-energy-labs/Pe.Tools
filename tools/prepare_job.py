@@ -39,8 +39,35 @@ def _check_syntax(script: str, file: Path, text: str) -> None:
         sys.exit(f"{script}: {reason}")
 
 
+NODE_VALUE_FLAGS = frozenset({"-e", "--eval", "-p", "--print", "-r", "--require", "--import", "--loader", "-C", "--conditions"})
+
+
+def _drive_script(command: list[str]) -> str | None:
+    if "--" in command:
+        sep = command.index("--")
+        if any(Path(word).name == "workstation.py" for word in command[:sep]):
+            command = command[sep + 1:]
+    for index, word in enumerate(command):
+        if Path(word).name.lower() in ("node", "node.exe"):
+            skip_next = False
+            for candidate in command[index + 1:]:
+                if skip_next:
+                    skip_next = False
+                    continue
+                if candidate == "--":
+                    continue
+                if candidate in NODE_VALUE_FLAGS:
+                    skip_next = True
+                    continue
+                if candidate.startswith("-"):
+                    continue
+                return candidate if candidate.endswith(".ts") else None
+            return None
+    return next((word for word in command if word.endswith(".py")), None)
+
+
 def needs(command: list[str]) -> dict | None:
-    script = next((word for word in command if word.endswith((".py", ".ts"))), None)
+    script = _drive_script(command)
     if not script:
         return None
     file = acceptance.CHECKOUT / script

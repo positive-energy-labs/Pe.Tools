@@ -309,7 +309,13 @@ export async function setupDrive(d: Drive, rawArgs: readonly string[]): Promise<
   await endIdleRuns(d);
   d.record(args, false);
   d.keep("host-code", hostCode(d.commit, d.checkout), false);
-  await d.step("setup", () => setupRun(d.run, args, { checkout: d.checkout }));
+  const running = d.step("setup", () => setupRun(d.run, args, { checkout: d.checkout }));
+  d.pendingSetup = running;
+  try {
+    await running;
+  } finally {
+    d.pendingSetup = null;
+  }
   d.record(args, true);
 }
 

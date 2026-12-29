@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
   closeSync,
   existsSync,
@@ -445,12 +445,12 @@ export function recordRevit(run: string, state: RunState, payload: unknown): voi
   }
 }
 
-export function sdkCall(
+export async function sdkCall(
   run: string,
   name: string,
   args: readonly string[],
   checkout = CHECKOUT,
-): [number, unknown] {
+): Promise<[number, unknown]> {
   const state = loadRun(run, checkout);
   const out = join(runDir(run, checkout), "ev");
   mkdirSync(out, { recursive: true });
@@ -466,22 +466,46 @@ export function sdkCall(
   ];
   const cwd = installed ? state.installation!.root : state.checkout || checkout;
   const start = new Date().toISOString();
-  const res = spawnSync(argv[0]!, argv.slice(1), {
-    cwd,
-    env: buildRunEnv(state),
-    encoding: "buffer",
+  const { exitCode, stdout, stderr } = await new Promise<{
+    exitCode: number;
+    stdout: Buffer;
+    stderr: Buffer;
+  }>((resolveSpawn) => {
+    const child = spawn(argv[0]!, argv.slice(1), {
+      cwd,
+      env: buildRunEnv(state),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const outChunks: Buffer[] = [];
+    const errChunks: Buffer[] = [];
+    child.stdout?.on("data", (chunk: Buffer) => outChunks.push(chunk));
+    child.stderr?.on("data", (chunk: Buffer) => errChunks.push(chunk));
+    child.on("error", (err) => {
+      errChunks.push(Buffer.from(String(err), "utf8"));
+      resolveSpawn({
+        exitCode: 1,
+        stdout: Buffer.concat(outChunks),
+        stderr: Buffer.concat(errChunks),
+      });
+    });
+    child.on("close", (code) => {
+      resolveSpawn({
+        exitCode: code ?? 1,
+        stdout: Buffer.concat(outChunks),
+        stderr: Buffer.concat(errChunks),
+      });
+    });
   });
-  const exitCode = res.status ?? 1;
   const stdoutPath = join(out, `${name}.json`);
-  writeFileSync(stdoutPath, res.stdout ?? Buffer.alloc(0));
-  writeFileSync(join(out, `${name}.stderr`), res.stderr ?? Buffer.alloc(0));
+  writeFileSync(stdoutPath, stdout);
+  writeFileSync(join(out, `${name}.stderr`), stderr);
   recordCommand(
     run,
     { argv, cwd, start, end: new Date().toISOString(), exitCode, output: stdoutPath },
     checkout,
   );
   try {
-    const payload = JSON.parse((res.stdout ?? Buffer.alloc(0)).toString("utf8"));
+    const payload = JSON.parse(stdout.toString("utf8"));
     appendRunLog(run, `sdk ${name}: exit ${exitCode}`, checkout);
     recordRevit(run, state, payload);
     return [exitCode, payload];

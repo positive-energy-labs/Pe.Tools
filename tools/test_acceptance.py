@@ -872,6 +872,15 @@ class PrepareJobTests(unittest.TestCase):
             self.assertEqual(drive('const x: string = "a"; d.setup("--web", "--model", x);'), {"web": True, "year": "2026"})
             self.assertEqual(drive('d.setup("--year", "2025", "--all-addins");'), {"web": False, "year": "2025"})
             self.assertEqual(drive("d.setup(...process.argv.slice(2));", "--web"), {"web": True, "year": "2026"})
+            self.assertEqual(prepare_job.needs(["node", "--no-warnings", "d.ts", "--web"]), {"web": True, "year": "2026"})
+            self.assertEqual(
+                prepare_job.needs(["python", "tools/workstation.py", "with-sdk-source", "--", "node", "d.ts", "--web"]),
+                {"web": True, "year": "2026"},
+            )
+            self.assertIsNone(
+                prepare_job.needs(["pnpm", "--dir", "ts/apps/host", "exec", "vp", "test", "run", "tests/open-plan.test.ts"])
+            )
+            self.assertIsNone(prepare_job.needs(["node", "-e", "tests/open-plan.test.ts"]))
             self.assertIsNone(drive("console.log(1);"))
             with self.assertRaisesRegex(SystemExit, "d.ts:"):
                 drive("d.setup((")

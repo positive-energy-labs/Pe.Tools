@@ -315,4 +315,55 @@ describe("Drive step, check, evidence, and verdict lifecycle", () => {
     expect(deferVerdict.verdict).toBe("DEFER");
     expect(deferVerdict.reason).toBe("desk is active");
   });
+
+  it("shares one finish promise across concurrent timeout and body failure and waits for pending setup", async () => {
+    const checkout = makeTempDir();
+    const d = new Drive("unit-timeout", {
+      argv: [],
+      checkout,
+      skipPlatformGuards: true,
+      setupWaitMs: 500,
+    });
+    d.use("unit-timeout-run");
+    d.commit = "deadbeef0123";
+    writeFileSync(join(d.root, "run.json"), JSON.stringify({ run: d.run, lane: "dev" }), "utf8");
+
+    let resolveSetup!: () => void;
+    let setupDone = false;
+    d.pendingSetup = new Promise<void>((resolve) => {
+      resolveSetup = () => {
+        setupDone = true;
+        resolve();
+      };
+    });
+
+    const events: string[] = [];
+    let teardownCalls = 0;
+    d.teardown = async () => {
+      teardownCalls += 1;
+      events.push(`teardown-start-${teardownCalls}-setupDone=${String(setupDone)}`);
+      await new Promise((r) => setTimeout(r, 40));
+      events.push(`teardown-end-${teardownCalls}`);
+    };
+
+    d.timedOut = true;
+    const first = d.finish(new Failed("OUT OF TIME: fleet ends this job"));
+    const second = d.finish(new Failed("secondary body error after stop"));
+    expect(second).toBe(first);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(teardownCalls).toBe(0);
+    resolveSetup();
+    const [o1, o2] = await Promise.all([first, second]);
+
+    expect(teardownCalls).toBe(1);
+    expect(events).toEqual(["teardown-start-1-setupDone=true", "teardown-end-1"]);
+    expect(o1).toEqual({ verdict: "FAIL", exitCode: 1 });
+    expect(o2).toEqual(o1);
+    const verdict = JSON.parse(readFileSync(join(d.evidence, "verdict.json"), "utf8")) as {
+      verdict: string;
+      failure: string;
+    };
+    expect(verdict.verdict).toBe("FAIL");
+    expect(verdict.failure).toContain("OUT OF TIME");
+  });
 });
