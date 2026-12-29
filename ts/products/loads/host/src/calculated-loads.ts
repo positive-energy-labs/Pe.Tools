@@ -1,4 +1,4 @@
-import { decisionSubject } from "@pe/host-contracts/agent";
+import { decisionSubject, type RefusalCode } from "@pe/host-contracts/agent";
 import {
   CALCULATED_MARK,
   LOADS_CALCULATED,
@@ -20,8 +20,8 @@ import { Effect, Schema, SchemaIssue } from "effect";
 
 type ReadFile = HostOffers["jsonFiles"]["at"];
 
-const refusal = (problem: string, message: string) =>
-  new Refused({ problem: `loads.${problem}`, status: 422, message });
+const refusal = (problem: Extract<RefusalCode, `loads.${string}`>, message: string) =>
+  new Refused({ problem, status: 422, message });
 const placeOf = SchemaIssue.makeFormatterStandardSchemaV1();
 
 const readJson = Effect.fn("Loads.readJson")(function* <S extends Schema.Top>(
@@ -34,12 +34,15 @@ const readJson = Effect.fn("Loads.readJson")(function* <S extends Schema.Top>(
   const about = what === "tables" ? `The Manual J tables file ${said}` : `The house file ${said}`;
   const { sha256, json, error } = readFile(path);
   if (sha256 === null)
-    return yield* refusal(what, `${about} cannot be read: ${error ?? "no file is there"}`);
-  if (json === undefined) return yield* refusal(what, `${about} is not a JSON object`);
+    return yield* refusal(
+      `loads.${what}`,
+      `${about} cannot be read: ${error ?? "no file is there"}`,
+    );
+  if (json === undefined) return yield* refusal(`loads.${what}`, `${about} is not a JSON object`);
   const value = yield* Schema.decodeUnknownEffect(schema)(json).pipe(
     Effect.mapError(({ issue }) =>
       refusal(
-        what,
+        `loads.${what}`,
         `${about} is not in the expected form at ${placeOf(issue).issues[0]?.path?.map(String).join(".") || "the top level"}`,
       ),
     ),
@@ -55,9 +58,12 @@ export const manualJTables = Effect.fn("Loads.manualJTables")(function* (
   },
 ) {
   if (firm.problem)
-    return yield* refusal("settings", `The firm's loads settings cannot be read: ${firm.problem}`);
+    return yield* refusal(
+      "loads.settings",
+      `The firm's loads settings cannot be read: ${firm.problem}`,
+    );
   const path = (firm.value as { manualJTables?: unknown } | null | undefined)?.manualJTables;
-  if (typeof path !== "string" || !path) return yield* refusal("no-tables", NO_TABLES);
+  if (typeof path !== "string" || !path) return yield* refusal("loads.no-tables", NO_TABLES);
   return yield* readJson(readFile, "tables", tablesSchema, path);
 });
 type ReadTables = Effect.Success<ReturnType<typeof manualJTables>>;
@@ -101,13 +107,13 @@ export const calculatedLoads = Effect.fn("Loads.calculatedLoads")(function* (
   );
   if (problems.length)
     return yield* refusal(
-      "house",
+      "loads.house",
       `${fileName} is not a complete house, so no load was calculated: ${problems.join("; ")}`,
     );
   const systems = yield* Effect.try({
     try: () => systemRows(house, tables.value),
     catch: (error) =>
-      refusal("house", `${fileName} cannot be calculated: ${(error as Error).message}`),
+      refusal("loads.house", `${fileName} cannot be calculated: ${(error as Error).message}`),
   });
   return {
     origin: "calculated",

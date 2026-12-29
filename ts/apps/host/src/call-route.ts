@@ -14,10 +14,11 @@ import {
   type Caller,
   type DocumentActTarget,
   type ExecutionTarget,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import type { HomesServices } from "./home-apply.ts";
 import { receiptsForWork } from "./host-facts.ts";
-import { logDoorFailure, refusalJson } from "./http-problems.ts";
+import { InvalidRead, logDoorFailure, refusalJson } from "./http-problems.ts";
 import { RevitOperatorClient } from "./local/revit-transport.ts";
 import { MachineOwner } from "./machine.ts";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
@@ -135,7 +136,7 @@ import { dispatchPlacementBuild } from "./local/build-dispatch.ts";
 import { pointerThread, type ThreadPointers } from "./thread-pointers.ts";
 import { settingsGatewayLocal } from "./tiered-settings.ts";
 
-const refuse = (problem: string, status: number, message: string) =>
+const refuse = (problem: RefusalCode, status: number, message: string) =>
   new Refused({ problem, status, message });
 
 const said = (error: unknown): string =>
@@ -352,7 +353,10 @@ const localReadEntries = {
       const { id, folder, directory, entrypoints, contributions, memberBundle, sourceBundle } =
         yield* Effect.tryPromise({
           try: () => capturePackage(pod),
-          catch: (error) => error,
+          catch: (error) =>
+            error instanceof InvalidRead
+              ? refuse(error.problem, error.status, error.message)
+              : error,
         });
       return { id, folder, directory, entrypoints, contributions, memberBundle, sourceBundle };
     }),
@@ -811,12 +815,8 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
               expectedPath: localCtx?.settingPath,
             }),
           catch: (error) =>
-            error && typeof error === "object" && "problem" in error && "status" in error
-              ? refuse(
-                  String((error as { problem: unknown }).problem),
-                  Number((error as { status: unknown }).status),
-                  said(error),
-                )
+            error instanceof InvalidRead
+              ? refuse(error.problem, error.status, error.message)
               : error,
         });
       }

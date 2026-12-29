@@ -4,6 +4,7 @@ import {
   type Caller,
   type Author,
   type ShellTimelineActor,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import { sha256Hex } from "./sha256.ts";
 import { z } from "zod";
@@ -22,7 +23,7 @@ export type HumanVia = z.infer<typeof humanViaSchema>;
 
 export type { RequestIdentityValue, Writer };
 
-const refused = (problem: string, status: number, message: string) =>
+const refused = (problem: RefusalCode, status: number, message: string) =>
   new Refused({ problem, status, message });
 
 const runRef = (ref: AgentRunRef): AgentRunRef =>

@@ -12,6 +12,7 @@ import {
   regionHasPlace,
   sha256Schema,
   sourceRevisionsOf,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import {
   ContentStore,
@@ -50,7 +51,7 @@ import { lastPersonState, recordingPerson } from "./last-person.ts";
 import type { DesktopBlobStore } from "./local/blob-store.ts";
 import { bindProjectFolder } from "./project-home-action.ts";
 
-const refuse = (problem: string, message: string, status = 409) =>
+const refuse = (problem: RefusalCode, message: string, status = 409) =>
   new Refused({ problem, status, message });
 
 export const windowsRootChars = (root: string) =>

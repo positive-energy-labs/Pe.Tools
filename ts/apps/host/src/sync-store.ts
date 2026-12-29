@@ -1,4 +1,9 @@
-import { documentBasisSchema, documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
+import {
+  documentBasisSchema,
+  documentKeySchema,
+  type DocumentKey,
+  type RefusalCode,
+} from "@pe/host-contracts/agent";
 import {
   AuthorityDb,
   BlobStore,
@@ -53,7 +58,7 @@ const syncOccurrenceSchema = z.strictObject({
 });
 export type SyncOccurrence = z.infer<typeof syncOccurrenceSchema>;
 
-export const refused = (problem: string, status: number, message: string) =>
+export const refused = (problem: RefusalCode, status: number, message: string) =>
   new Refused({ problem, status, message });
 export const docHead = (document: DocumentKey) => JSON.stringify(document);
 const prefixRange = (head: string) => and(gt(kv.key, `${head}|`), lt(kv.key, `${head}}`));

@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto";
 import { Context, Effect, type FileSystem } from "effect";
 import { NodeFileSystem } from "@effect/platform-node";
-import type { ExecutionTarget, PodDraftSource, PodMemberSource } from "@pe/host-contracts/agent";
+import type {
+  ExecutionTarget,
+  PodDraftSource,
+  PodMemberSource,
+  RefusalCode,
+} from "@pe/host-contracts/agent";
 import type {
   PodMemberSaveRequest,
   PodMemberWriteRequest,
@@ -31,7 +36,7 @@ export type PodDependencies = {
 
 export const runPodFs = <A>(
   effect: Effect.Effect<A, unknown, FileSystem.FileSystem>,
-  problem = "pod.fs",
+  problem: RefusalCode = "pod.fs",
 ) =>
   effect.pipe(
     Effect.provide(NodeFileSystem.layer),

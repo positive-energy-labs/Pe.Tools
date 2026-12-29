@@ -30,6 +30,7 @@ import type {
   WorkProblem,
 } from "@pe/host-contracts/agent";
 import type { ConsumedInputs, SavedSelection, WorkInputRef } from "./selection/schema.ts";
+import { everyRefusalCode } from "@pe/host-contracts/agent/walls";
 import { Context, Effect, type Option, Schema, type Stream } from "effect";
 
 import type {
@@ -57,7 +58,7 @@ type NativeViaTable = {
 };
 
 export class Refused extends Schema.TaggedError<Refused>()("Refused", {
-  problem: Schema.String,
+  problem: Schema.Literals(everyRefusalCode),
   message: Schema.String,
   status: Schema.Number,
   mayHaveRun: Schema.optionalKey(Schema.Literal(true)),

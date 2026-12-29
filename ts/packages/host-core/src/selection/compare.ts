@@ -7,6 +7,7 @@ import {
   type DocumentKey,
   type JsonValue,
   type WorkKey,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import type {
   HostSessionScope,
@@ -55,7 +56,7 @@ type SideGap = Side["gaps"][number];
 type Question = NonNullable<DecisionCompareRequest["question"]>;
 type Pin = z.output<typeof spacePinSchema>;
 
-const refused = (problem: string, status: number, message: string) =>
+const refused = (problem: RefusalCode, status: number, message: string) =>
   new Refused({ problem, status, message });
 const unavailable = () => refused("compare.unavailable", 503, "Compare storage could not be read");
 

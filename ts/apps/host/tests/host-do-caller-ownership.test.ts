@@ -456,6 +456,7 @@ describe("Host action ownership", () => {
           kind: "refused",
           refused: true,
           code: "capability.not-actionable",
+          next: "again",
           reason: expect.stringContaining(leaf),
         });
         const raw = { id: randomUUID(), key: leaf, target, input };
