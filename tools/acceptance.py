@@ -1097,7 +1097,7 @@ def dev_session(run: str, state: dict, args: list[str], *, on_planned=None) -> N
         open_code, opened = open_dev_model(run, label, state, doc, session,
                                            ["--window", "headless"] if window else [])
         if open_code != 0:
-            why = open_failure(run, label, opened, session_pid((started.get("statuses") or [{}])[0]))
+            why = open_failure(run, label, opened, session_pid(session_row))
             sys.exit(f"Model open failed: {why}. Receipts are under {label}; use acceptance teardown")
     census(run, "setup")
 

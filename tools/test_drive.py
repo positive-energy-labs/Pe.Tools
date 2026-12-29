@@ -116,7 +116,7 @@ class DriveTest(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "Windows runs the drive")
     def test_a_drive_for_one_windows_pc_asks_for_it_elsewhere(self):
-        given = ["tools/drives/open-review.py", "--year", "2025", "sandbox-a", "b", "c"]
+        given = ["tools/drives/central-writes.py", "--year", "2025", "sandbox-a", "b", "c"]
         done = subprocess.run([sys.executable, *given], cwd=acceptance.CHECKOUT, capture_output=True, text=True, timeout=60)
         self.assertEqual((done.returncode, done.stderr), (5, ""), done.stdout)
         self.assertEqual(json.loads(done.stdout.removeprefix("NEEDS ")),
