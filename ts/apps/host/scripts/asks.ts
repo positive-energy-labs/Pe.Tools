@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import { findCapabilities, type Capability } from "@pe/host-contracts/agent";
+import { capabilityFamilyIds, findCapabilities, type Capability } from "@pe/host-contracts/agent";
 import { peaAgentInstructions, peaProductTools } from "@pe/mcps";
 import { buildCapabilities } from "@pe/product-catalog/capability-rows";
 import { z } from "zod";
@@ -86,6 +86,11 @@ function catalogRows(): Capability[] {
   );
 }
 
+function stop(message: string): never {
+  console.error(message);
+  process.exit(1);
+}
+
 function readFamilies() {
   const folder = resolve(HOME, "asks");
   return readdirSync(folder)
@@ -93,13 +98,15 @@ function readFamilies() {
     .sort()
     .map((name) => {
       const family = basename(name, ".json");
+      if (!capabilityFamilyIds.some((id) => id === family))
+        stop(
+          `eval/pea/asks/${name}: "${family}" is not a capability family. An ask file is named for the family that should answer it, and the families are the catalog's (ts/packages/host-contracts/src/agent/capability-family.ts): ${capabilityFamilyIds.join(", ")}. Move these asks into the file of the family they belong to and start each id with that family.`,
+        );
       const parsed = familySchema.safeParse(
         JSON.parse(readFileSync(resolve(folder, name), "utf8")),
       );
       if (!parsed.success)
-        throw new Error(
-          `eval/pea/asks/${name} is not an ask file:\n${z.prettifyError(parsed.error)}`,
-        );
+        stop(`eval/pea/asks/${name} is not an ask file:\n${z.prettifyError(parsed.error)}`);
       return { family, ...parsed.data };
     });
 }
@@ -133,7 +140,13 @@ function problems(rows: readonly Capability[], asks: readonly Ask[]) {
   const keys = new Set(rows.map((row) => row.key));
   const named = [...keys, ...Object.keys(peaProductTools)].filter((name) => name.length > 5);
   const seen = new Set<string>();
-  return asks.flatMap((ask) => {
+  const homeless = rows
+    .filter((row) => !row.family)
+    .map(
+      (row) =>
+        `${row.key} has no family. Pea's prompt tells it what it can do one family at a time, so a capability outside every family is one Pea is never told about. Add its key prefix to the family a coworker would look under, in familyKeys (ts/packages/host-contracts/src/agent/capability-family.ts).`,
+    );
+  const said = asks.flatMap((ask) => {
     const said: string[] = [];
     if (!ask.id.startsWith(`${ask.family}.`))
       said.push(`its id must start with its file's family, "${ask.family}."`);
@@ -154,6 +167,7 @@ function problems(rows: readonly Capability[], asks: readonly Ask[]) {
     if (ask.opens && !ask.drive) said.push("opens records a drive's pass, so it needs drive");
     return said.map((line) => `Ask ${ask.id}: ${line}`);
   });
+  return [...homeless, ...said];
 }
 
 function measure() {
