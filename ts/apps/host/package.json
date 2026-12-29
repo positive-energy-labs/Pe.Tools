@@ -14,11 +14,12 @@
     "attach": "node scripts/run-t3-pe.ts --frontend",
     "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp pack && node scripts/build-sdk-types.ts",
     "build:plugin": "pnpm run build",
+    "build:tests": "pnpm run build:plugin && node tests/builds.global-setup.ts",
     "build:payload": "node scripts/build-plugin.ts && pnpm --filter @pe/ui build && pnpm --filter @pe/web build && node scripts/stage-web.ts && node scripts/stage-source.ts",
     "t3-pe": "node scripts/run-t3-pe.ts",
     "pretest": "pnpm run build:plugin",
     "test": "vp test && node --test ../../../examples/pods/snowdon-circuits/tests",
-    "test:browser": "vp test run --mode browser --maxWorkers=1",
+    "test:browser": "vp test run --mode browser --maxWorkers=40%",
     "check": "vp check"
   },
   "dependencies": {

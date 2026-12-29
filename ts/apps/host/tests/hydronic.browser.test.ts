@@ -615,20 +615,25 @@ test("Chromium: a Page gets its cells and is told of every save while the model 
 
 test("Chromium: typing in Hydronic keeps every key and redraws nothing on a large system, and a model edit starts no read", async () => {
   const pod = await hydronic({ pipes: 4000 });
-  const { at, input, text, open, type, valueOf } = pod;
+  const { at, input, page, text, open, type, valueOf } = pod;
+  const worked = async () => {
+    const { metrics } = await page.send("Performance.getMetrics");
+    return metrics.find(({ name }) => name === "TaskDuration")!.value * 1000;
+  };
   try {
     const opened = Date.now();
     await open();
     const waited = Date.now() - opened;
     await pod.focus(pod.REASON);
-    const started = Date.now();
+    await page.send("Performance.enable", { timeDomain: "threadTicks" });
+    const before = await worked();
     await type(pod.REASON, "Pressure drop, level 2");
-    const perKey = (Date.now() - started) / 22;
+    const perKey = ((await worked()) - before) / 22;
     await input.press("ArrowLeft");
     await input.press("ArrowLeft");
     await input.press("X");
     expect(await valueOf(pod.REASON)).toBe("Pressure drop, levelX 2");
-    console.log(`4000 pipes: open ${waited} ms, ${perKey.toFixed(1)} ms a key`);
+    console.log(`4000 pipes: open ${waited} ms, ${perKey.toFixed(1)} ms of page work a key`);
     expect(perKey).toBeLessThan(40);
     const reads = pod.reads();
     for (let revision = 2; revision < 8; revision++) await at.host.emitDocumentChanged(revision);

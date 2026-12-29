@@ -108,9 +108,32 @@ console.log(
     : `== ${label}: TLA+ runs: no recorded pass for input hash ${modelHash.slice(0, 12)}`,
 );
 
+const loopback = "build Pe.Revit.LoopbackHost";
+const hostBuild = "build @pe/host for its tests";
+const webBuild = "build @pe/web";
+const host = resolve(TS, "apps/host");
+const built = { PE_HOST_BUILDS: "ready" };
+const browserSuite: Stage[] = [
+  {
+    name: webBuild,
+    cwd: resolve(TS, "apps/web"),
+    command: ["pnpm", "build"],
+    env: { PE_WEB_CHECKOUT_HOST: "1" },
+    cpus: 4,
+  },
+  {
+    name: "@pe/host browser suite",
+    cwd: host,
+    command: ["pnpm", "test:browser"],
+    env: built,
+    cpus: 6,
+    needs: [webBuild, hostBuild],
+    summaries: 1,
+  },
+];
 const stages: Stage[] = [
   {
-    name: "build Pe.Revit.LoopbackHost",
+    name: loopback,
     cwd: ROOT,
     command: [
       ...(noRestore ? ([] as const) : sdkSource),
@@ -124,7 +147,28 @@ const stages: Stage[] = [
       "-nologo",
     ],
   },
-  { ...testStage("@pe/host", 8), after: ["build Pe.Revit.LoopbackHost"] },
+  {
+    name: hostBuild,
+    cwd: host,
+    command: ["pnpm", "build:tests"],
+    cpus: 2,
+    after: [loopback],
+  },
+  ...(landing ? browserSuite : []),
+  {
+    ...testStage("@pe/host", 8),
+    command: [
+      "pnpm",
+      "--config.enable-pre-post-scripts=false",
+      "--filter",
+      "@pe/host",
+      "--fail-if-no-match",
+      "run",
+      "test",
+    ],
+    env: built,
+    needs: [hostBuild],
+  },
   testStage("@pe/browser", 2),
   { name: "product boot smoke", cwd: TS, command: ["pnpm", "test:browser:product"], cpus: 2 },
   testStage("@pe/host-core", 4),
@@ -134,7 +178,7 @@ const stages: Stage[] = [
     .map((name) => testStage(name, 2)),
   {
     name: "node --test @pe/host scripts",
-    cwd: resolve(TS, "apps/host"),
+    cwd: host,
     command: [
       process.execPath,
       "--test",
@@ -207,33 +251,6 @@ if (!modelsPassed)
     command: [process.execPath, "tools/kernel-tla/run-tlc.ts"],
     cpus: Infinity,
   });
-
-if (landing) {
-  const host = resolve(TS, "apps/host");
-  const builds: Stage[] = [
-    {
-      name: "build @pe/web",
-      cwd: resolve(TS, "apps/web"),
-      command: ["pnpm", "build"],
-      env: { PE_WEB_CHECKOUT_HOST: "1" },
-      cpus: 4,
-    },
-    {
-      name: "build @pe/host plugin",
-      cwd: host,
-      command: ["pnpm", "build:plugin"],
-      after: ["test @pe/host"],
-    },
-  ];
-  stages.push(...builds, {
-    name: "@pe/host browser suite",
-    cwd: host,
-    command: ["pnpm", "test:browser"],
-    cpus: Infinity,
-    needs: builds.map(({ name }) => name),
-    summaries: 1,
-  });
-}
 
 const results = await runStages(
   label,

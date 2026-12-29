@@ -43,6 +43,8 @@ export async function runStages(label: string, stages: readonly Stage[]): Promis
   const logs = mkdtempSync(join(tmpdir(), "pe-stages-"));
   const waiting = [...stages];
   const results: StageResult[] = [];
+  const times: string[] = [];
+  const began = Date.now();
   const done = new Set<string>();
   const running = new Map<string, { pid: number | undefined; cpus: number }>();
   let free = total;
@@ -89,6 +91,9 @@ export async function runStages(label: string, stages: readonly Stage[]): Promis
           const seconds = (Date.now() - started) / 1000;
           const output = readFileSync(file, "utf8");
           results.push({ name: stage.name, green, seconds, output });
+          times.push(
+            `${((started - began) / 1000).toFixed(0).padStart(5)} s  +${seconds.toFixed(0).padStart(4)} s  ${stage.name}`,
+          );
           process.stdout.write(
             `\n== ${label}: ${stage.name} (${stage.command.join(" ")})\n${output}== ${label}: ${stage.name} ${green ? "GREEN" : "RED"} in ${seconds.toFixed(1)}s${detail}\n`,
           );
@@ -107,7 +112,7 @@ export async function runStages(label: string, stages: readonly Stage[]): Promis
           for (const stage of [...waiting]) {
             if (stage.after?.some((name) => !done.has(name))) continue;
             if (stage.needs?.some((name) => !passed(name))) continue;
-            if (Math.min(stage.cpus ?? 1, total) > free) continue;
+            if (Math.min(stage.cpus ?? 1, total) > free) break;
             waiting.splice(waiting.indexOf(stage), 1);
             start(stage);
           }
@@ -119,6 +124,9 @@ export async function runStages(label: string, stages: readonly Stage[]): Promis
     process.removeListener("SIGINT", stop).removeListener("SIGTERM", stop);
     removeLogs();
   }
+  console.log(
+    `\n== ${label}: every stage's start and length, ${((Date.now() - began) / 1000).toFixed(0)} s in all\n${times.sort().join("\n")}`,
+  );
   if (waiting.length)
     console.log(
       `\n== ${label}: not run after a red stage: ${waiting.map(({ name }) => name).join(", ")}`,
