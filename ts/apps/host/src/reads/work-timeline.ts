@@ -1,10 +1,9 @@
 import {
   isFileWorkRoute,
   siblingWork,
-  WORK_TIMELINE_READ,
   workKey,
   type WorkStepRequest,
-  workTimelineArgsSchema,
+  workTimeline,
   workTimelineSchema,
   type Caller,
   type StepRef,
@@ -43,7 +42,7 @@ const timelineMembers = (works: readonly WorkKey[]): WorkKey[] => {
   ];
   return bound ? [...members, siblingWork(bound, FINDINGS_OWNER)] : members;
 };
-const timelineInput = workTimelineArgsSchema.extend({ by: z.string().nullable() });
+const timelineInput = workTimeline.input.extend({ by: z.string().nullable() });
 type Input = z.output<typeof timelineInput>;
 
 export function hostTimeline(
@@ -93,7 +92,7 @@ const workTimelineDeps = (members: readonly WorkKey[], document?: WorkKey) => {
 };
 export const workTimelineRead = (runtime: DesktopReadRuntime) =>
   defineRead({
-    key: WORK_TIMELINE_READ,
+    key: workTimeline.key,
     input: timelineInput,
     output: workTimelineSchema,
     run: Effect.fn("Work.timeline")(function* (args) {
@@ -106,6 +105,6 @@ export const workTimelineRead = (runtime: DesktopReadRuntime) =>
     }),
   });
 export const withTimelineCaller = (name: string, args: unknown, caller: Caller): unknown =>
-  name === WORK_TIMELINE_READ
-    ? { ...workTimelineArgsSchema.strip().parse(args), by: workAuthor(caller)?.key ?? null }
+  name === workTimeline.key
+    ? { ...workTimeline.input.strip().parse(args), by: workAuthor(caller)?.key ?? null }
     : args;

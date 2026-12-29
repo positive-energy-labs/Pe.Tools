@@ -2403,7 +2403,19 @@ const askSpace = (
     Effect.provideContext(host.ctx),
   );
 
-const ROUTE_QUESTION = { kind: "route" as const, route: { corridor: [0, 0, 0, 1, 1, 1] } };
+const ROUTE_QUESTION = {
+  kind: "route" as const,
+  route: {
+    corridor: [0, 0, 0, 1, 1, 1],
+    from: { point: [0, 0.5, 0.5], direction: [1, 0, 0], leadFt: 0 },
+    to: { point: [1, 0.5, 0.5], direction: [-1, 0, 0], leadFt: 0 },
+    widthFt: 0.25,
+    heightFt: 0.25,
+    clearanceFt: 0,
+    cellFt: 0.25,
+    maxOptions: 1,
+  },
+};
 
 const withHost = <A, E>(
   spec: BootHostSpec,

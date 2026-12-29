@@ -1,9 +1,8 @@
 import {
   documentKeySchema,
   SHELL_TIMELINE_LIMIT,
-  SHELL_TIMELINE_READ,
   shellTimelineActor,
-  shellTimelineArgsSchema,
+  shellTimeline,
   shellTimelineSchema,
   workKey,
   type ActionReceipt,
@@ -35,8 +34,8 @@ import { readPromise } from "./read-promise.ts";
 
 export const shellTimelineRead = (runtime: DesktopReadRuntime) =>
   defineRead({
-    key: SHELL_TIMELINE_READ,
-    input: shellTimelineArgsSchema,
+    key: shellTimeline.key,
+    input: shellTimeline.input,
     output: shellTimelineSchema,
     run: Effect.fn("Shell.timeline")(function* ({ document }) {
       yield* recordFeedDeps([

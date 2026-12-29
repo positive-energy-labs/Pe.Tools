@@ -10,17 +10,6 @@ internal static class PeRoutes {
         }
     }
 
-    internal static class Captures {
-        public const string Path = "/captures";
-        internal static class Keys {
-            public const string ThreadSearch = "threadSearch";
-            public const string ThreadSort = "threadSort";
-            public const string Before = "before";
-            public const string After = "after";
-            public const string Selected = "selected";
-        }
-    }
-
     internal static class Pea {
         public const string Path = "/pea";
         internal static class Keys {
