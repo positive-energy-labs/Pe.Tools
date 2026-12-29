@@ -1,5 +1,5 @@
 import { Context, Effect, Layer } from "effect";
-import type { z } from "zod";
+import { z } from "zod";
 import { NestedRead, Refused, type ReadR, type ReadSource } from "../services.ts";
 
 const readBody = Symbol("pe/readBody");
@@ -87,7 +87,7 @@ export function defineRead<const K extends string, I, O>(
           return yield* new Refused({
             problem: "read.output",
             status: 500,
-            message: `Read '${spec.key}' output failed schema validation.`,
+            message: `Read '${spec.key}' output failed schema validation: ${z.prettifyError(parsedOutput.error).slice(0, 500)}`,
           });
         }
         return parsedOutput.data;

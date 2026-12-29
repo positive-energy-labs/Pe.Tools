@@ -26,8 +26,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const readline = require("node:readline");
 const argv = process.argv.slice(2);
-const at = argv.indexOf("--");
-if (argv.slice(0, 3).join(" ") !== "tool run pe-revit") {
+const dll = argv.findIndex((arg) => path.basename(arg) === "pe-revit.dll");
+const at = dll < 0 ? argv.indexOf("--") : dll;
+if (dll < 0 && argv.slice(0, 3).join(" ") !== "tool run pe-revit") {
   const rest = (process.env.PATH || "").split(path.delimiter).filter((p) => p !== __dirname);
   const env = { ...process.env, PATH: rest.join(path.delimiter) };
   const ran = require("node:child_process").spawnSync("dotnet", argv, { stdio: "inherit", env });
