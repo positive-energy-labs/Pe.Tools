@@ -135,7 +135,9 @@ describe("SDK v2 static conformance guards", () => {
       ...readdirSync(resolve(REPO, "tools"))
         .filter((f) => f.endsWith(".py") && !f.startsWith("test_"))
         .map((f) => resolve(REPO, "tools", f)),
-      resolve(REPO, "tools/drives/central-writes.py"),
+      ...readdirSync(resolve(REPO, "tools/drives"))
+        .filter((f) => f.endsWith(".py"))
+        .map((f) => resolve(REPO, "tools/drives", f)),
       ...readdirSync(resolve(REPO, "tools/release-sandbox"))
         .filter((f) => f.endsWith(".ps1"))
         .map((f) => resolve(REPO, "tools/release-sandbox", f)),

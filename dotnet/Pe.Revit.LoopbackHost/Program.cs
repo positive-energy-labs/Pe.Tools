@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Text.Json;
 using Pe.Revit.Operator;
 using Pe.Revit.Public.Claims;
@@ -326,10 +327,15 @@ catalog.Register(new LambdaHandler(
         return PeOperationOutcome.Committed(JsonSerializer.Serialize(new { cursor = envelope.Cursor, revision = updated.Fence.RevisionSequence }), EffectKnowledge.None);
     }));
 
+var sdkVersion = (typeof(AgentServerOptions).Assembly
+    .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+    ?? typeof(AgentServerOptions).Assembly.GetName().Version?.ToString()
+    ?? "0.0.0").Split('+', 2)[0];
+
 var options = new AgentServerOptions(
     productId: productId,
     productVersion: "0.7.54-loopback",
-    sdkVersion: "2.0.0-beta.2",
+    sdkVersion: sdkVersion,
     launchId: launchId,
     agentId: agentId,
     process: processIdentity,

@@ -863,6 +863,21 @@ class PrepareJobTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "gone.py is not in this commit"):
                 prepare_job.needs(["python", "gone.py"])
 
+    def test_a_ts_drive_is_read_and_syntax_checked_before_it_takes_a_seat(self):
+        import prepare_job
+        with tempfile.TemporaryDirectory() as folder, patch.object(a, "CHECKOUT", Path(folder)):
+            def drive(text: str, *more: str):
+                (Path(folder) / "d.ts").write_text(text, encoding="utf-8")
+                return prepare_job.needs(["node", "d.ts", *more])
+            self.assertEqual(drive('const x: string = "a"; d.setup("--web", "--model", x);'), {"web": True, "year": "2026"})
+            self.assertEqual(drive('d.setup("--year", "2025", "--all-addins");'), {"web": False, "year": "2025"})
+            self.assertEqual(drive("d.setup(...process.argv.slice(2));", "--web"), {"web": True, "year": "2026"})
+            self.assertIsNone(drive("console.log(1);"))
+            with self.assertRaisesRegex(SystemExit, "d.ts:"):
+                drive("d.setup((")
+            with self.assertRaisesRegex(SystemExit, "gone.ts is not in this commit"):
+                prepare_job.needs(["node", "gone.ts"])
+
 
 class InstalledLayoutTests(unittest.TestCase):
     def test_installed_identity_reads_wix5_product_install_layout(self):

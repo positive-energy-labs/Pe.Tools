@@ -73,23 +73,32 @@ export function gateStages(fast: boolean): Stage[] {
       env: { PE_KNIP: "1" },
     },
   ];
-  return (fast ? stages : [guards, ...stages, ...fullChecks()]).map((stage) =>
-    stage.name === catalogStage ? stage : { ...stage, after: [catalogStage] },
-  );
+  return (
+    fast
+      ? [...stages, ...typeCheckStages()]
+      : [guards, ...stages, ...typeCheckStages(), ...fullChecks()]
+  ).map((stage) => (stage.name === catalogStage ? stage : { ...stage, after: [catalogStage] }));
 }
 
-function fullChecks(): Stage[] {
+function typeCheckCommand(): readonly string[] {
   const compiler = fileURLToPath(new URL(tsrs.bin.tsrs, import.meta.resolve("tsrs/package.json")));
-  const typeCheck = [process.execPath, compiler, "--noEmit", "--singleThreaded"] as const;
-  const types = ["apps", "packages", "tests"].flatMap((folder) =>
+  return [process.execPath, compiler, "--noEmit", "--singleThreaded"];
+}
+
+function typeCheckStages(): Stage[] {
+  const typeCheck = typeCheckCommand();
+  return ["apps", "packages", "tests", "tools"].flatMap((folder) =>
     readdirSync(resolve(root, folder))
       .sort()
       .map((name) => ({ name: `types ${folder}/${name}`, cwd: resolve(root, folder, name) }))
       .filter(({ cwd }) => existsSync(resolve(cwd, "tsconfig.json")))
       .map((stage): Stage => ({ ...stage, command: [...typeCheck] })),
   );
+}
+
+function fullChecks(): Stage[] {
+  const typeCheck = typeCheckCommand();
   return [
-    ...types,
     {
       name: "neutral bundle",
       cwd: root,
