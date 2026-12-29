@@ -88,7 +88,7 @@ test("Chromium: a person reviews Pea's Fans edits as one group, and undo, record
       const { revision } = await host.work();
       await press(/^Undo /);
       await says(` r${revision + 1} `);
-      expect(await text()).not.toContain("re-read it first");
+      expect(await text()).not.toContain("Work moved to revision");
     };
     const summary = async (words: string | null, name: string) => {
       await press("Write to Revit");
@@ -275,7 +275,7 @@ test("Chromium: a person reviews Pea's Fans edits as one group, and undo, record
     await pea([{ target: flow, value: 420 }], "Overtake the Restore");
     const overtaken = await host.doc();
     await release("restore write");
-    await says(`the document moved to r${(await host.work()).revision}`);
+    await says(`Work moved to revision ${(await host.work()).revision}`);
     await loadsRecorded();
     await shoot("10-restore-refused");
     expect(await host.doc()).toEqual(overtaken);

@@ -28,6 +28,8 @@ const routeNeeds = (spec: Pick<RouteStateSpec<z.ZodType>, "scopeKind">): "docume
   spec.scopeKind === "file" ? "nothing" : "document";
 
 const routeOpenKey = (tool: string) => `route:${tool}.open` as const;
+const pageOf = (key: string) => routeManifest.find((route) => route.key === key);
+const pageFinds = (key: string) => [...(pageOf(key)?.aliases ?? [])];
 
 export type OpsCatalogEntry = HostOperationDefinition & {};
 
@@ -43,8 +45,9 @@ export function dynamicCapabilityProvider(
         key: routeOpenKey(route.key),
         kind: "tool",
         icon: { glyph: route.icon },
-        title: route.title,
+        title: `Open the ${route.title} page`,
         description: route.blurb,
+        finds: [...route.aliases],
         needs: "nothing",
         effect: "command",
         mutates: false,
@@ -56,12 +59,13 @@ export function dynamicCapabilityProvider(
     ...routeManifest
       .filter(({ key }) => !sources.routes.some((route) => route.route === key))
       .map(
-        ({ key }): Capability => ({
+        ({ key, title, aliases }): Capability => ({
           key: `route:${key}`,
           kind: "route-doc",
           icon: defaultCapabilityIcon("route-doc"),
-          title: key,
+          title: `${title} page: its fields and verbs`,
           description: `Read the current ${key} route graph, field schemas and verb input schemas from the host.`,
+          finds: [...aliases],
           needs: "nothing",
           effect: "query",
           mutates: false,
@@ -115,7 +119,7 @@ function routeViewRows(route: RouteViewRoute): Capability[] {
       icon: defaultCapabilityIcon("route-command"),
       title: `${title} visible view`,
       description: `Read the ${title} page associated with this conversation in the person's browser: its keys (${keys.join(", ")}; settable: ${sets.join(", ")}) with their current values, the identity of what is shown, and the facts it derives. ${policy} Needs a window showing it; ${`route:${route}.set`} needs none. If two panes are open, pass an instance from the ambiguity result. No Revit read.`,
-      finds: [lower, "visible", "page"],
+      finds: [lower, "visible", "page", "what am I looking at", ...pageFinds(route)],
       needs: "nothing",
       effect: "query",
       mutates: false,
@@ -129,7 +133,7 @@ function routeViewRows(route: RouteViewRoute): Capability[] {
       icon: defaultCapabilityIcon("route-command"),
       title: `Set ${title} visible view`,
       description: `${policy} Opens or changes this tool's Place on a document in Pe itself; no browser window is needed, and a window showing this conversation draws the result. Omit place to open the tool on documentKey's document with the keys you pass: the newest Place there already holding them, else a new one seeded with them (a Place someone else is using is never changed this way). Pass place (from an earlier answer) to change that Place. With facing (tutorial or settings) a window shows the tool's Tutorial or its settings in front of it; facing alone sets nothing. Pass a nonempty subset of ${sets.join(", ")}. The answer is Pe's saved Place, or why it was refused.`,
-      finds: [lower, "filter", "visible", "page"],
+      finds: [lower, "filter", "visible", "page", "show", ...pageFinds(route)],
       needs: "nothing",
       effect: "command",
       mutates: true,
@@ -161,21 +165,15 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
   const scopeHint = "Read the current Work before editing it with its revision.";
   const needs = routeNeeds(spec);
   const cells = Object.entries(productCells(spec.route) ?? {});
-  const finds = cells.length
-    ? [
-        ...new Set([
-          ...(spec.finds ?? []),
-          "stage",
-          ...cells.flatMap(([n, c]) => [
-            n,
-            ...(c.label ? [c.label] : []),
-            ...domainUnits(c.domain),
-          ]),
-        ]),
-      ]
-    : spec.finds
-      ? [...spec.finds]
-      : undefined;
+  const title = pageOf(spec.route)?.title ?? spec.title;
+  const finds = [
+    ...new Set([
+      ...(spec.finds ?? []),
+      ...pageFinds(spec.route),
+      ...(cells.length ? ["stage"] : []),
+      ...cells.flatMap(([, cell]) => (cell.label ? [cell.label] : [])),
+    ]),
+  ];
   const cellGuide =
     spec.route === PARAMETER_VALUES_ROUTE
       ? ' Stage edits with {edits:[{target:{at:"parameter",element:"<UniqueId>",parameter:"Flow"},text:"450 CFM"}]}. Alternatively supply target.canonical from Work instead of element and parameter. clear blanks Revit on apply. drop removes the draft. Preview and apply with op:sheet.plan and op:sheet.apply. Use op:sheet.written for restores.'
@@ -186,9 +184,9 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
     key: `route:${spec.route}`,
     kind: "route-doc",
     icon: defaultCapabilityIcon("route-doc"),
-    title: spec.title,
-    description: `Read the ${spec.title} document you co-edit with the user: current doc, revision, handle and host route graph with real field and verb input schemas. Pass input {schema: true} only when you need its JSON Schema. ${spec.description} ${scopeHint}`,
-    ...(finds ? { finds } : {}),
+    title,
+    description: `Read the ${title} document you co-edit with the user: current doc, revision, handle and host route graph with real field and verb input schemas. Pass input {schema: true} only when you need its JSON Schema. ${spec.description} ${scopeHint}`,
+    finds,
     needs,
     effect: "query",
     mutates: false,
@@ -200,9 +198,9 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
     key: `route:${spec.route}.edit`,
     kind: "route-doc",
     icon: defaultCapabilityIcon("route-doc"),
-    title: `${spec.title}: edit`,
+    title: `${title}: edit`,
     description: `Edit shared Work with expectedRevision from the read. Each cell holds one staged edit; either author may replace it. What Pea stages waits for the person to accept or reject it. Attribution and host evidence are host-owned. Omit value to delete an authored key. To take back your own edit, use route:${spec.route}.history, never a null or cleared value. ${spec.finds?.join(" ") ?? ""} ${scopeHint}${cellGuide}`,
-    finds,
+    finds: [...finds, "edit", "change", "set"],
     needs,
     effect: "command",
     mutates: true,
@@ -229,7 +227,7 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
     key: `route:${spec.route}.history`,
     kind: "route-doc",
     icon: defaultCapabilityIcon("route-doc"),
-    title: `${spec.title}: undo or redo`,
+    title: `${title}: undo or redo`,
     description: `Undo or redo your own last step through the host Timeline, the door the user's Undo uses for theirs: undo restores what your step changed (no null placeholders) as one new revision, and redo puts it back. It never takes the user's step. Refuses, writing nothing, when a Revit write already consumed the step, when its values changed elsewhere, or when you have no step left. ${scopeHint}`,
     finds: ["undo", "redo", "revert", "take back", "roll back edit"],
     needs,
@@ -311,19 +309,28 @@ const podInputSchema = z.toJSONSchema(
 ) as Record<string, unknown>;
 
 function skillRow(skill: SkillSnapshot): Capability {
+  const line = (name: string) =>
+    new RegExp(`^${name}:\\s*(.+)$`, "m").exec(skill.content)?.[1]?.trim() ?? "";
+  const description = line("description");
+  const finds = line("finds")
+    .split(",")
+    .map((find) => find.trim())
+    .filter(Boolean);
   return {
     key: skill.key,
     kind: "skill",
     icon: defaultCapabilityIcon("skill"),
-    title: skill.name,
-    description: /^description:\s*(.+)$/m.exec(skill.content)?.[1]?.trim() ?? "",
+    title: skill.name.replaceAll("-", " ").replace(/^./, (first) => first.toUpperCase()),
+    description,
+    ...(finds.length ? { finds } : {}),
+    ...(skill.home !== "product" && { home: skill.home }),
     needs: "nothing",
     effect: "query",
     mutates: false,
     input: {},
     source: "skills",
     package: skill.package,
-    rank: 0,
+    rank: 3,
   };
 }
 

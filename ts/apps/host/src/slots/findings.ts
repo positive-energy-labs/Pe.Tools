@@ -78,7 +78,13 @@ const writeFinding = (
         patches: [patch],
       }),
     );
-    if (!result.ok) return yield* productRefusal(refusalText(result), "findings.write");
+    if (!result.ok)
+      return yield* productRefusal(
+        "code" in result && result.code === "stale_revision"
+          ? `${refusalText(result)} Read op:${FINDINGS_DOORS.list} again, then resend without input.work.`
+          : refusalText(result),
+        "findings.write",
+      );
     return { revision: result.revision };
   });
 

@@ -1,6 +1,7 @@
 const skill = `---
 name: size-equipment
 description: Use to size or choose heating and cooling equipment (Manual S) against a load report - match report systems to units, enter cut sheet capacity, compare it with the loads and stage the choice for review.
+finds: size equipment, pick equipment, choose a unit, tonnage, capacity, equipment selection, match units to loads, big enough, is this unit big enough, undersized, oversized, cut sheet
 ---
 
 # Size equipment against the load report

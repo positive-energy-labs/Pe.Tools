@@ -25,21 +25,13 @@ const exceptions = [
     ["update-route.ts /host/update"],
     "Recover update receipts on recheck or the first plan read",
   ],
-  [
-    "content-catalog.ts:309",
-    "publishPeaSkills",
-    ["pe-routes.ts /pe/capabilities", "pe-routes.ts /pe/contributions"],
-    "Cold catalog refresh for capabilities and contributions",
-  ],
 ] as const;
-const coldCatalogRoutes = new Set(["/pe/capabilities", "/pe/contributions"]);
 const exceptionalCalls = new Set([
   "maybeSetBrowserCookie",
   "sse",
   "upgrade",
   "issuePlaceTicket",
   "reader.refresh",
-  "publishPeaSkills",
 ]);
 
 const wildcards = new Set([
@@ -290,12 +282,6 @@ export function getRouteViolations(sources: Readonly<Record<string, string>>): s
       }
       if (kind === "Read" || kind === "Reading" || (kind === "File" && readOnlyFiles.has(path)))
         return;
-      if (
-        kind === "SessionWrite" &&
-        exceptions.some(([, operation]) => operation === "publishPeaSkills") &&
-        coldCatalogRoutes.has(path)
-      )
-        return;
       if (method === "*" && wildcards.has(signature)) return;
       mark(node, `${method} ${path} declares ${kind}; expected Read or Reading`);
     };
@@ -431,14 +417,7 @@ export function getRouteViolations(sources: Readonly<Record<string, string>>): s
     if (!canRead(route.method)) continue;
     if (route.method === "*" || route.path.includes("*"))
       violations.add(`unclassified catalog wildcard ${id}: ${route.method} ${route.path}`);
-    if (
-      route.kind !== "Read" &&
-      !(
-        route.kind === "SessionWrite" &&
-        exceptions.some(([, operation]) => operation === "publishPeaSkills") &&
-        coldCatalogRoutes.has(route.path)
-      )
-    )
+    if (route.kind !== "Read")
       violations.add(`catalog ${id}: ${route.method} ${route.path} declares ${route.kind}`);
   }
   return [...violations].sort();
@@ -451,7 +430,7 @@ test("No GET/HEAD route can dispatch an application command or change durable us
       .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
       .map((file) => [file.replaceAll("\\", "/"), readFileSync(resolve(host, file), "utf8")]),
   );
-  expect(exceptions.length).toBeLessThanOrEqual(6);
+  expect(exceptions.length).toBeLessThanOrEqual(5);
   expect(getRouteViolations(sources)).toEqual([]);
 });
 

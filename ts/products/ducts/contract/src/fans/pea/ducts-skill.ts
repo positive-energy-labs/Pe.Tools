@@ -1,10 +1,11 @@
-import { FAN_CALC_GUIDE, GUIDE_CALC_READS } from "../calc-read.ts";
+import { FAN_CALC_GUIDE } from "../calc-read.ts";
 
 function renderDuctsSkill(): string {
   return [
     "---",
     "name: calc-duct-pressure-drop",
     "description: Use for any ductwork airflow question - what a unit (ERV, MUAS, fan coil, AHU) connects or ties into, what it feeds or draws from, which way air flows - and for duct pressure drop, static pressure or required ESP. Reads the fan calc and explains its path ends, blockers and sourced inputs.",
+    "finds: pressure drop, pdrop, static pressure, esp, external static, friction, duct losses, fan static, can the fan handle it, critical path, size my ducts, duct sizing, trunk size, what size duct, bigger return, air on the second floor, airflow problem, inches of water",
     "---",
     "",
     "# Calculate Duct Pressure Drop",
@@ -41,6 +42,7 @@ function renderDuctsSkill(): string {
 }
 
 export const peaGuide = {
-  instructions: `Duct pressure drop, static pressure, ESP and airflow/connectivity questions use /fans, the one authority for a fan's required static. Discover it, read fans.roster, then ${GUIDE_CALC_READS.calc} for the named fan port. Read ${GUIDE_CALC_READS.detail} for legs, inputs and provenance, and ${GUIDE_CALC_READS.breakdown} for runs and sections. Follow skill:@product/skills/calc-duct-pressure-drop. Never infer airflow from connector Direction, grep snapshots, elect groups or calculate pressure drop by hand. Cite an element as its label and #elementId, never a UniqueId. Read blockers back with their effect on the total. Required ESP is a result, never staged; an incomplete subtotal is never required ESP. Joins remain Fix in /duct-systems. Questions about pressure drop, ESP, airflow slots, heals, value provenance or comparisons with other calculators are answered from that skill, never general knowledge.`,
+  instructions:
+    "Required ESP comes from the Fans tool, never from a hand calculation; an incomplete subtotal is never required ESP.",
   skills: [{ name: "calc-duct-pressure-drop", content: renderDuctsSkill() }],
 };

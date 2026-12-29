@@ -1,159 +1,86 @@
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readdir, rm } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { read as readStoredFile, updateState, stateKind } from "@pe/host-contracts/node/kinds";
-import type { StateDirectory } from "@pe/host-contracts/storage-types";
-import { stateDirectory } from "@pe/host-contracts/node/service-identity";
-import { z } from "zod";
-import { bundledPeaSkills, retiredPeaSkillNames } from "@pe/product-catalog/skills";
-
+import { bundledPeaSkills } from "@pe/product-catalog/skills";
 import {
   skillSnapshot,
   type SkillFile,
   type SkillSnapshot,
 } from "@pe/product-catalog/skill-snapshot";
+import { podHome, type AdmittedPackage, type captureDirectory } from "../pod-index.ts";
 
-type SkillDirectoryCapture = (
-  directory: string,
-) => Promise<{ members: SkillFile[]; diagnostics: { severity: string; message: string }[] }>;
-type SkillPublicationOptions = {
-  productHomePath: string;
-  agent: StateDirectory;
-  captureDirectory: SkillDirectoryCapture;
-};
-type SkillPublication = { skills: SkillSnapshot[]; notices: string[] };
 const hash = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
-const receiptName = ".pe-projection.json";
-const projectionReceipt = z.record(
-  z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/),
-  z.string().regex(/^[a-f0-9]{64}$/),
-);
-
-const projectionReceiptKind = stateKind({
-  schema: projectionReceipt,
-  place: () => "Skill projection receipt",
-  segments: () => [receiptName],
-});
 
 export function builtinPeaSkillSnapshots(): SkillSnapshot[] {
   return bundledPeaSkills.map((s) => {
     const bytes = Buffer.from(`${s.content.trimEnd()}\n`);
-    return skillSnapshot("product", s.name, [{ path: "SKILL.md", bytes, sha256: hash(bytes) }]);
+    return skillSnapshot(
+      "product",
+      s.name,
+      [{ path: "SKILL.md", bytes, sha256: hash(bytes) }],
+      "product",
+    );
   });
 }
 
-export async function publishPeaSkills(
-  options: SkillPublicationOptions,
-  packaged: readonly SkillSnapshot[],
-  builtins: readonly SkillSnapshot[],
-): Promise<SkillPublication> {
-  const capture = async (directory: string) => {
-    const admitted = await options.captureDirectory(directory);
-    const errors = admitted.diagnostics.filter((d) => d.severity === "error");
-    if (errors.length) throw Error(errors.map((d) => d.message).join("; "));
-    return admitted.members.map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 }));
-  };
-  const home = options.productHomePath;
-  const roots = [
-    stateDirectory(options.agent, ".agents", "skills"),
-    stateDirectory(options.agent, ".claude", "skills"),
-  ];
-  const bundled = builtins;
-  const canonicalRoot = join(home, "Skills");
-  const personal = new Map<string, SkillFile[]>();
+export async function readPeaSkills(options: {
+  home: string | undefined;
+  pods: readonly AdmittedPackage[];
+  builtins: readonly SkillSnapshot[];
+  capture: typeof captureDirectory;
+}): Promise<{ skills: SkillSnapshot[]; notices: string[] }> {
+  const skills = [...options.builtins];
   const notices: string[] = [];
-  for (const name of await personalSkillDirectories(home))
-    personal.set(name, await capture(join(canonicalRoot, name)));
-  const projections = roots.map((root) => {
-    const result = readStoredFile(projectionReceiptKind.in(root));
-    return {
-      root,
-      managed: result.kind === "ok" ? result.value : {},
-      proven: new Set<string>(),
-    };
-  });
-  for (const { root, managed, proven } of projections) {
-    for (const name of await directories(root.path)) {
-      const receipt = managed[name];
-      if (receipt && receipt === signature(await capture(join(root.path, name)))) proven.add(name);
-      else if (retiredPeaSkillNames.includes(name))
-        notices.push(
-          `Skill folder ${join(root.path, name)} carries a retired product name but no matching product receipt, so it was left untouched; delete it if it is not yours.`,
-        );
-      // TODO: 2026-12-21 Preserve local skill edits on product update before treating published folders as editable.
-      else if (!receipt && !bundled.some((s) => s.name === name) && !personal.has(name))
-        notices.push(
-          `Skill folder ${join(root.path, name)} is not a source, so only that harness sees it; move it to ${join(canonicalRoot, name)} to publish it.`,
-        );
+  const attempt = async (source: string, read: () => Promise<void>) => {
+    try {
+      await read();
+    } catch (error) {
+      notices.push(`${source}: ${error instanceof Error ? error.message : String(error)}`);
     }
+  };
+  if (options.home) {
+    const root = join(options.home, "Skills");
+    await attempt(root, async () => {
+      for (const name of await skillFolders(root))
+        await attempt(join(root, name), async () => {
+          const { members, diagnostics } = await options.capture(join(root, name));
+          const errors = diagnostics.filter((d) => d.severity === "error");
+          if (errors.length) throw Error(errors.map((d) => `${d.path}: ${d.message}`).join("; "));
+          skills.push(skillSnapshot("skills", name, members.map(skillFile), "user"));
+        });
+    });
   }
-  const skills = [
-    ...bundled,
-    ...[...personal].map(([name, files]) => skillSnapshot("skills", name, files)),
-    ...packaged,
-  ];
-  const destinations = new Map<string, SkillSnapshot>();
-  for (const skill of skills) {
-    const name =
-      skill.package.id === "product" || skill.package.id === "skills"
-        ? skill.name
-        : `${skill.package.id}--${skill.name}`;
-    if (destinations.has(name.toLowerCase())) throw Error(`Conflicting skill projection: ${name}`);
-    destinations.set(name.toLowerCase(), skill);
-  }
-  for (const { root, managed, proven } of projections) {
-    await mkdir(root.path, { recursive: true });
-    const receipt: Record<string, string> = {};
-    for (const [name, skill] of destinations) {
-      receipt[name] = signature(skill.files);
-      if (proven.has(name) && managed[name] === receipt[name]) continue;
-      await rm(join(root.path, name), { recursive: true, force: true });
-      await writeFiles(stateDirectory(root, name), skill.files);
+  for (const pod of options.pods)
+    for (const { kind, path } of pod.contributions) {
+      if (kind !== "skill") continue;
+      const prefix = `${path}/`;
+      await attempt(`${pod.id}/${path}`, async () => {
+        const members = pod.members.filter((m) => m.path.startsWith(prefix));
+        skills.push(
+          skillSnapshot(
+            pod.id,
+            path.slice(path.lastIndexOf("/") + 1),
+            members.map((m) => skillFile({ ...m, path: m.path.slice(prefix.length) })),
+            podHome(pod.directory)?.tier === "firm" ? "firm" : "user",
+          ),
+        );
+      });
     }
-    for (const name of proven)
-      if (!destinations.has(name))
-        await rm(join(root.path, name), { recursive: true, force: true });
-    if (canonical(receipt) !== canonical(managed))
-      updateState(projectionReceiptKind.in(root), () => receipt);
-  }
   return { skills, notices };
 }
 
-const canonical = (receipt: Record<string, string>) =>
-  JSON.stringify(Object.entries(receipt).sort(([a], [b]) => a.localeCompare(b)));
-const signature = (files: readonly SkillFile[]) =>
-  hash(
-    files
-      .map((f) => `${f.path}:${f.sha256}`)
-      .sort()
-      .join("\n"),
-  );
-const personalSkillDirectories = (home: string) => directories(join(home, "Skills"));
+const skillFile = ({ path, bytes, sha256 }: SkillFile): SkillFile => ({ path, bytes, sha256 });
 
-async function directories(root: string) {
+async function skillFolders(root: string) {
   try {
-    if ((await lstat(root)).isSymbolicLink()) throw Error("Skill roots cannot be links");
+    if ((await lstat(root)).isSymbolicLink()) throw Error("The Skills folder cannot be a link");
     const entries = await readdir(root, { withFileTypes: true });
-    if (entries.some((e) => e.isSymbolicLink())) throw Error("Skill directories cannot be links");
     return entries
-      .filter((e) => e.isDirectory())
+      .filter((e) => e.isDirectory() || e.isSymbolicLink())
       .map((e) => e.name)
       .sort();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;
   }
-}
-const skillFileKind = stateKind({
-  schema: z.unknown(),
-  place: (_parts: readonly string[]) => "Skill projection",
-  segments: (parts: readonly string[]) => parts,
-});
-async function writeFiles(root: StateDirectory, files: readonly SkillFile[]) {
-  for (const file of files)
-    updateState(
-      skillFileKind.in(root, file.path.split("/")),
-      () => file.bytes,
-      (bytes) => bytes,
-    );
 }

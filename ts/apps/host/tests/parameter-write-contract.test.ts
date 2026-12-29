@@ -174,7 +174,7 @@ test("a reviewed subset survives an unrelated edit in the same Work and writes o
     },
   });
   await expect(h.run("sheet.apply", revision, ["b"], plan.id)).rejects.toThrow(
-    "Choose each staged target once",
+    "input.targets must name each staged target of route:parameter-values once",
   );
   await h.stage({ b: "750" });
   const applied = await h.run("sheet.apply", revision, ["a"], plan.id);
@@ -423,6 +423,9 @@ test("sheet writes require explicit targets on both plan and apply", async () =>
   const plan = await h.run("sheet.plan", revision, ["a"]);
   for (const ids of [undefined, []]) {
     await expect(h.run("sheet.plan", revision, ids)).rejects.toThrow("sheet.empty");
+    await expect(h.run("sheet.plan", revision, ids)).rejects.toThrow(
+      "This write names no parameters. Read route:parameter-values and pass the staged ones to write as input.targets.",
+    );
     await expect(h.run("sheet.apply", revision, ids, plan.id)).rejects.toThrow("sheet.empty");
   }
   expect(h.wet).toHaveLength(0);

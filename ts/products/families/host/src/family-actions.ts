@@ -491,7 +491,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
       const current = yield* deps.readMember(fact.probe, pods);
       if (current.sha256 !== fact.expected || !sourceHashMatches(current))
         return yield* refused(
-          `Family source '${fact.probe.path}' changed; plan again.`,
+          `Family source '${fact.probe.path}' changed after the plan. Run op:families.plan again and use the new receipt.`,
           "preview.stale",
         );
     }
@@ -671,7 +671,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
             (row.target.session && row.target.session !== ctx.sessionId)
           )
             return yield* refused(
-              "Apply must name a succeeded Families plan for this exact opening",
+              "input.plan is not a finished Families plan of this open document. Run op:families.plan again and pass the new receipt's id as input.plan.",
               "preview.stale",
             );
           const bound = row.consumes.find((item) => item.kind === "work");
@@ -681,7 +681,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
             Agent.canonicalRouteInput(reviewed.data) !== Agent.canonicalRouteInput(work)
           )
             return yield* refused(
-              "Families Work changed since the plan; plan again",
+              "Families Work changed after the plan. Run op:families.plan again and pass the new receipt's id as input.plan.",
               "preview.stale",
             );
           const { sealedPlan: saved } = yield* productDecode(
@@ -713,7 +713,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
             )
           )
             return yield* refused(
-              "The Families preview came from a different Revit process",
+              "Revit restarted after the plan. Run op:families.plan again and pass the new receipt's id as input.plan.",
               "preview.stale",
             );
           batch = saved.kind === "batch";
@@ -818,7 +818,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
             !sameDocumentMark(reading.documentMark, opening.mark)
           )
             return yield* refused(
-              "The reviewed Families reading changed; read and plan again",
+              "The Families reading changed after it was reviewed. Run op:families.read again, then plan and apply from the new reading.",
               "preview.stale",
             );
         }

@@ -215,6 +215,14 @@ test("Pea discovers, corrects and writes one type, reopens SQLite and restores o
   expect(h.model.parses).toContain("450 CFM");
   expect(h.sql(key.route).targets[id].edit.value.value).toBe("450");
   const input = { work: (await h.read()).handle, targets: [id] };
+  expect(JSON.stringify(await h.sheet("apply", input, true))).toContain(
+    "This write needs a reviewed plan. Run op:sheet.plan with the same input.work, then resend this with that receipt's id as input.previewRef.",
+  );
+  expect(
+    JSON.stringify(await h.sheet("apply", { ...input, previewRef: "not-a-plan" }, true)),
+  ).toContain(
+    "Receipt not-a-plan is not a finished sheet.plan of this Work in this open document. Run op:sheet.plan again and pass the new receipt's id as input.previewRef.",
+  );
   const plan = await h.sheet("plan", input);
   expect(plan.result).toMatchObject({
     types: [{ affectedCount: 6 }],
@@ -224,6 +232,17 @@ test("Pea discovers, corrects and writes one type, reopens SQLite and restores o
   expect(h.model.writes).toHaveLength(1);
   expect(h.model.raw).toBe("450");
   expect(h.sql(key.route).targets[id].edit).toBeUndefined();
+  const { revision } = await h.read();
+  const undo = (expectedRevision: number) =>
+    h.call("pe_do", route + ".history", { direction: "undo" }, expectedRevision, true);
+  expect(JSON.stringify(await undo(revision - 1))).toContain(
+    `Nothing was restored: Work is not at revision ${revision - 1} any more. Read ${route} again and resend with its revision as expectedRevision.`,
+  );
+  const consumed = JSON.stringify(await undo(revision));
+  expect(consumed).toContain(`a write (${applied.id}) already consumed it`);
+  expect(consumed).toContain(
+    `Nothing was restored. To go back, read ${route} for the earlier value and stage it as a new edit.`,
+  );
   await h.reopen();
   const written = await h.sheet("written");
   expect(written.result.values).toMatchObject([

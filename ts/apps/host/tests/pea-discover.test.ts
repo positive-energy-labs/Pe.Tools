@@ -73,7 +73,7 @@ test("Pea finds a tool's edit and stages an airflow from an element number with 
 
     const nowhere = await pea.callTool("pe_read", { key: "route:fans" });
     expect(nowhere).toMatchObject({ isError: true });
-    expect(nowhere.text).toContain("Pass documentKey from pe_find.");
+    expect(nowhere.text).toContain("Pass its documentKey from pe_find.");
 
     const skill = [whole(await pea.callTool("pe_read", { key: SKILL })).result].flat().join("\n");
     const recipe = /Stage a terminal airflow with[^\n]*/.exec(skill)?.[0];
@@ -100,7 +100,7 @@ test("Pea finds a tool's edit and stages an airflow from an element number with 
     const edit = { key: "route:fans.edit", expectedRevision: 0, input };
     const unbound = await pea.callTool("pe_do", edit);
     expect(unbound).toMatchObject({ isError: true });
-    expect(unbound.text).toContain("Pass documentKey from pe_find.");
+    expect(unbound.text).toContain("Pass its documentKey from pe_find.");
     const staged = await pea.callTool("pe_do", { ...edit, documentKey: DOC_KEY });
     expect(staged.parsed, staged.text).toMatchObject({ ok: true, result: { ok: true } });
     expect((await read()).parsed).toMatchObject({

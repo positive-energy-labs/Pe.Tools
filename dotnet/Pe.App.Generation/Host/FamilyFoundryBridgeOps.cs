@@ -27,13 +27,13 @@ using System.IO;
 namespace Pe.App.Host;
 
 internal static class FamilyFoundryBridgeOps {
-    [Op("family.capture", OpSubject.FamilyDocument, OpTouches.Geometry, Does = "Capture the active Revit family document as a family.json spec, with per-section coverage and the unmodeled ledger.", Title = "Capture Family", Finds = ["family", "family-json", "capture", "spec", "coverage"], Cost = OpCost.Bounded)]
+    [Op("family.capture", OpSubject.FamilyDocument, OpTouches.Geometry, Does = "Capture the active Revit family document as a family.json spec, with per-section coverage and the unmodeled ledger.", Title = "Capture the open family as a spec", Finds = ["capture family", "family to json", "describe this family", "reverse a family", "copy this family"], Cost = OpCost.Bounded)]
     private static FamilyCaptureData CaptureFamily(FamilyCaptureRequest _, FamilyDocument document, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         return CaptureActiveFamily(document.Value);
     }
 
-    [Op("family.plan", OpSubject.FamilyDocument, OpTouches.Geometry, Does = "Diff an inline family spec (`{ select, patch, run }`) against the active family document and return the plan with a deterministic hash.", Title = "Plan Family", Finds = ["family", "spec", "plan", "plan-hash", "reconcile"], Cost = OpCost.Expensive)]
+    [Op("family.plan", OpSubject.FamilyDocument, OpTouches.Geometry, Does = "Diff an inline family spec (`{ select, patch, run }`) against the active family document and return the plan with a deterministic hash.", Title = "Preview changes to the open family", Finds = ["plan family", "what would change", "family diff", "compare family to spec"], Cost = OpCost.Expensive)]
     private static FamilyFoundryPlanData PlanFamily(FamilyPlanRequest request, FamilyDocument document, TransactRead scope, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         return PlanFamilies(request.SpecJson, document.Value, null, request.ExecutionOptions, cancellationToken);
@@ -65,7 +65,7 @@ internal static class FamilyFoundryBridgeOps {
             request.ExpectedPlanHashes, document.Value, request.ExecutionOptions, familyNames: request.FamilyNames, plan: request.Plan, cancellationToken: cancellationToken);
     }
 
-    [Op("family.build", OpSubject.FamilyDocument, OpTouches.Geometry, Does = "Build a new Revit family (.rfa) from a family spec JSON file on disk. Nested families resolve beside the spec, or in `modelDirectory`, as a sibling .json spec or .rfa. Touches no open document: the .rfa lands in a fresh run folder beside its receipt and the result names both paths. A build converges or fails; the failure message lists the residue.", Title = "Build Family", Finds = ["family", "family-json", "build", "rfa", "template", "spec", "receipt", "create family"], Cost = OpCost.Mutation,
+    [Op("family.build", OpSubject.FamilyDocument, OpTouches.Geometry, Does = "Build a new Revit family (.rfa) from a family spec JSON file on disk. Nested families resolve beside the spec, or in `modelDirectory`, as a sibling .json spec or .rfa. Touches no open document: the .rfa lands in a fresh run folder beside its receipt and the result names both paths. A build converges or fails; the failure message lists the residue.", Title = "Build a Revit family from a spec", Finds = ["build family", "create family", "make a family", "new family", "rfa", "from a cut sheet", "submittal", "manufacturer data", "family from spec"], Cost = OpCost.Mutation,
         Example = "{ \"specPath\": \"C:/Pods/my-pod/settings/family/air-handler.json\" }", Thread = OpThread.Revit)]
     private static FamilyBuildData BuildFamily(FamilyBuildRequest request, ModelWrite scope, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();

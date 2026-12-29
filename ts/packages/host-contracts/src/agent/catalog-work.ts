@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { hostOpCatalog } from "../../generated/host-catalog.generated.ts";
 import { authorSchema, type Author } from "./author.ts";
-import type { WorkPath } from "./command.ts";
+import { previewWords, type WorkPath } from "./command.ts";
 import { draftCellSchema } from "./draft.ts";
 import {
   parameterLinkProfileSchema,
@@ -229,10 +229,12 @@ function catalogWorkCommand<const K extends string>(
   owner: Owner,
   key: K,
   dirties: readonly ActionReadingKey[],
+  words: { title: string; finds: readonly string[] },
 ) {
   const work: Pick<CatalogWork, "op" | "schema" | "base"> = catalogWorks[owner];
   const leaf = native(work.op);
   const definition = {
+    ...words,
     says: leaf.description,
     native: [work.base.op, work.op],
     needs: "project-document",
@@ -247,6 +249,7 @@ function catalogWorkCommand<const K extends string>(
       definition: {
         ...definition,
         native: [work.base.op],
+        ...previewWords(words),
         says: `Plan, nothing committed: ${definition.says}`,
       },
     },
@@ -254,6 +257,29 @@ function catalogWorkCommand<const K extends string>(
 }
 
 export const catalogWorkCommands = {
-  ...catalogWorkCommand("data-tables", "data-table.apply", ["schedules"]),
-  ...catalogWorkCommand("parameter-links", "parameter-links.apply", ["parameter-links"]),
+  ...catalogWorkCommand("data-tables", "data-table.apply", ["schedules"], {
+    title: "Write a note table onto a sheet",
+    finds: [
+      "note table",
+      "data table",
+      "table on a sheet",
+      "key schedule",
+      "general notes table",
+      "custom table",
+      "editable table",
+      "notes table",
+      "general notes",
+      "missing from the sheet",
+    ],
+  }),
+  ...catalogWorkCommand("parameter-links", "parameter-links.apply", ["parameter-links"], {
+    title: "Save parameter links and update what they drive",
+    finds: [
+      "link parameters",
+      "drive one parameter from another",
+      "formula between parameters",
+      "keep parameters in sync",
+      "apply parameter links",
+    ],
+  }),
 };

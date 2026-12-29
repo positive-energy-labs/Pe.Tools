@@ -154,7 +154,13 @@ type DoorDependencies = { reads: readonly string[]; commands: readonly string[] 
 type DoorPolicy = CatalogAxes & {
   uses: CatalogLink["uses"] | ((dependencies: DoorDependencies) => CatalogLink["uses"]);
 };
-type DoorDiscovery = { description: string; input?: z.ZodType; namedReads?: true };
+type DoorDiscovery = {
+  title: string;
+  finds: readonly string[];
+  description: string;
+  input?: z.ZodType;
+  namedReads?: true;
+};
 type DoorOptions = {
   format?: ReturnType<typeof route>["format"];
   query?: z.ZodType;
@@ -268,6 +274,17 @@ export const httpRoutes = {
   ),
   "captures.list": gateway("GET", "/captures", none, captureListSchema, metadataRead, {
     discovery: {
+      title: "List the pictures Pe has kept",
+      finds: [
+        "kept pictures",
+        "pictures",
+        "screenshots",
+        "captures",
+        "before and after",
+        "compare two pictures",
+        "the picture from earlier",
+        "what did it look like",
+      ],
       description:
         "Every picture Pe has kept on this computer, newest first: Revit view captures, Revit window captures and Page captures, taken by you, the person or a page. Each row says when it was taken (at), by whom (origin), the document and view, the elements it was cropped to (focus) and its url; read_image shows it. Use it to find a picture from earlier, such as the view before an edit, or what a view looked like at a time the person names.",
       input: z.strictObject({}),
@@ -296,6 +313,8 @@ export const httpRoutes = {
     axes("None", "SessionWrite", "Bounded"),
     {
       discovery: {
+        title: "Upload a file for a command to use",
+        finds: ["upload", "attach a file", "send a file", "file bytes", "blob"],
         description:
           "Retain uploaded bytes before command admission. Send fileName and base64, then use the returned immutable BlobRef as command input.",
       },
@@ -342,7 +361,7 @@ export const httpRoutes = {
     "/pe/capabilities",
     none,
     capabilityList,
-    axes("Session", "SessionWrite", "Expensive", ["host.ops.catalog", "revit.read.commands.list"]),
+    axes("Session", "Read", "Expensive", ["host.ops.catalog", "revit.read.commands.list"]),
     { query: capabilityFindQuerySchema },
   ),
   "capabilities.act": pe(
@@ -357,7 +376,7 @@ export const httpRoutes = {
     "/pe/contributions",
     none,
     object,
-    axes("None", "SessionWrite", "Expensive"),
+    axes("None", "Read", "Expensive"),
   ),
   "family.spec": pe(
     "GET",
@@ -425,6 +444,17 @@ export const httpRoutes = {
     axes("None", "Read", "Bounded"),
     {
       discovery: {
+        title: "Read a calculated value or the day's activity",
+        finds: [
+          "calculated value",
+          "numbers behind a page",
+          "what was I doing",
+          "what did everybody do",
+          "yesterday",
+          "this week",
+          "who changed that file",
+          "markups",
+        ],
         description:
           "Read a registered host value. Pass {read, args} as pe_read input and use result.value.",
         namedReads: true,

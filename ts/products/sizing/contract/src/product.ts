@@ -276,18 +276,48 @@ export const product = define({
   },
   consumes: [LOADS_SYSTEMS, LOADS_CALCULATED, "rooms.cfm"],
   commands: {
-    "sizing.match": decision(
-      "Record which load report systems one placed unit serves. An indoor unit usually serves one; match an outdoor unit to all of its systems. systems are ids from sizing.units and replace the whole match. saw is the unit's matchSaw. To unmatch, use decisions.record with a withdrawal for { product: sizing, cell: unit-match, subject: the unit }.",
-      z.object({ unit, role, systems: z.array(systemId).min(1), saw }),
-    ),
-    "sizing.select": decision(
-      "Record the unit's equipment choice as sizing.units shows it: the recorded values with the staged edits over them, compared with today's loads. Refused while refusal is not null. against is the unit's against and saw its selectionSaw; if either has changed, nothing is recorded. With nothing staged this keeps the recorded choice against today's loads.",
-      z.object({ unit, against: amounts, why: z.string().default(""), saw }),
-    ),
-    "sizing.override": decision(
-      "Size one unit against a different load, in Btu/h, than the report gives. why is required. saw is that line's overrideSaw. To go back to the report, use decisions.record with a withdrawal for { product: sizing, cell: override, ruling: the load, subject: the unit }.",
-      z.object({ unit, load: z.enum(LOADS), value: amount, why: z.string().trim().min(1), saw }),
-    ),
+    "sizing.match": {
+      title: "Match a unit to the systems it serves",
+      finds: [
+        "match unit to load",
+        "which system does this unit serve",
+        "link equipment to load calc",
+      ],
+      ...decision(
+        "Record which load report systems one placed unit serves. An indoor unit usually serves one; match an outdoor unit to all of its systems. systems are ids from sizing.units and replace the whole match. saw is the unit's matchSaw. To unmatch, use decisions.record with a withdrawal for { product: sizing, cell: unit-match, subject: the unit }.",
+        z.object({ unit, role, systems: z.array(systemId).min(1), saw }),
+      ),
+    },
+    "sizing.select": {
+      title: "Record an equipment choice",
+      finds: [
+        "pick equipment",
+        "choose a unit",
+        "select equipment",
+        "which model",
+        "equipment selection",
+        "tonnage",
+        "capacity",
+      ],
+      ...decision(
+        "Record the unit's equipment choice as sizing.units shows it: the recorded values with the staged edits over them, compared with today's loads. Refused while refusal is not null. against is the unit's against and saw its selectionSaw; if either has changed, nothing is recorded. With nothing staged this keeps the recorded choice against today's loads.",
+        z.object({ unit, against: amounts, why: z.string().default(""), saw }),
+      ),
+    },
+    "sizing.override": {
+      title: "Size a unit against a different load",
+      finds: [
+        "override the load",
+        "use a different load",
+        "size for",
+        "custom load",
+        "btu override",
+      ],
+      ...decision(
+        "Size one unit against a different load, in Btu/h, than the report gives. why is required. saw is that line's overrideSaw. To go back to the report, use decisions.record with a withdrawal for { product: sizing, cell: override, ruling: the load, subject: the unit }.",
+        z.object({ unit, load: z.enum(LOADS), value: amount, why: z.string().trim().min(1), saw }),
+      ),
+    },
   },
   routes: {
     sizing: {

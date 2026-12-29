@@ -95,6 +95,8 @@ export function suggestionsWaiting(value: unknown): number {
   if ("edit" in value) return 0;
   return Object.values(value).reduce<number>((n, v) => n + suggestionsWaiting(v), 0);
 }
+export const suggestionsWaitingText = (count: number, route: string): string =>
+  `Pea suggested ${count} ${count === 1 ? "value" : "values"} that nobody has reviewed, so nothing was written. A person accepts or rejects them on route:${route}; until then Pea can keep staging other edits.`;
 export interface CellLike {
   edit?: Change | null | undefined;
   suggestion?: Change;

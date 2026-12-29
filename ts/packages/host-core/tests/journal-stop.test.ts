@@ -391,11 +391,23 @@ describe("journal + Stop on two in-process hosts", () => {
         expect(yield* refusal(me((by) => work.undo(familiesWork, by, { restoreOf: 1 })))).toBe(
           "work.undo-consumed",
         );
+        expect(
+          (yield* Effect.flip(me((by) => work.undo(familiesWork, by, { restoreOf: 1 })))).message,
+        ).toBe(
+          'Revit already applied this step, so it cannot be undone. Read op:action.read, input { id: "fam-1" }, for what it wrote, then stage the earlier value on route:families as a new edit.',
+        );
         const undone = yield* me((by) => work.undo(familiesWork, by));
         expect(undone.doc).toEqual({ cells: { B: { edit: 2 }, C: { edit: 3 } }, note: "keep" });
         expect(
           yield* refusal(me((by) => work.put(familiesWork, { doc: {}, expectedRevision: 1 }, by))),
         ).toBe("work.stale");
+        expect(
+          (yield* Effect.flip(
+            me((by) => work.put(familiesWork, { doc: {}, expectedRevision: 1 }, by)),
+          )).message,
+        ).toBe(
+          "Work moved to revision 4 since you read revision 1. Read route:families again and resend with expectedRevision: 4.",
+        );
       }),
   );
 

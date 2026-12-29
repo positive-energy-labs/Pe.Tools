@@ -61,43 +61,96 @@ const { fittingResults, specificCoefficient, specificLoss } = base.homes;
 const fittingHomes = { fittingResults, specificCoefficient, specificLoss };
 const actions = {
   "ducts.refresh": {
+    title: "Read the duct systems again",
+    finds: ["refresh ducts", "reload ducts", "duct data is stale", "update duct readings"],
     ...action([], "query", "Read this document's duct snapshots and pricing inputs again.", [
       "snapshot",
     ]),
     catalogEffect: "Read",
   },
-  "ducts.plan-heal": action(
-    [walk, roster],
-    "query",
-    "Plan and seal the staged groups' repairs: cap dangling ends, connect coincident same-size ends, and close same-size gaps up to 3 in. Show the plan before apply.",
-  ),
-  "ducts.rehearse-heal": action(
-    [walk, roster, "ducts.heal.preview"],
-    "query",
-    "Rehearse the repair and post-check in Revit, then roll back. Refuses workshared models. Apply still requires a plan.",
-  ),
-  "ducts.apply-heal": action(
-    [walk, roster, "ducts.heal"],
-    "command",
-    "Apply the approved repairs, one transaction per group. Items failing Pe's post-check are refused and rolled back. Read the snapshot again for rebuilt element ids.",
-    ["snapshot"],
-  ),
-  "ducts.plan-assign-fan": action(
-    [walk],
-    "query",
-    "Plan making the staged unit the system's base equipment. Show the sealed plan before apply.",
-  ),
-  "ducts.rehearse-assign-fan": action(
-    [walk, "ducts.assign-fan.preview"],
-    "query",
-    "Rehearse the fan assignment and read back, then roll back. Refuses workshared models, systems with base equipment, and equipment with no port of the system's classification. Apply still requires a plan.",
-  ),
-  "ducts.apply-assign-fan": action(
-    [walk, "ducts.assign-fan"],
-    "command",
-    "Make the approved unit the system's base equipment. Read the snapshot again to confirm its role.",
-    ["snapshot"],
-  ),
+  "ducts.plan-heal": {
+    title: "Plan duct repairs: caps, joins and gaps",
+    finds: [
+      "cap open ends",
+      "open ends",
+      "disconnected ducts",
+      "gaps",
+      "repair ducts",
+      "fix ducts",
+      "not connected",
+      "connect these ducts",
+      "dangling",
+      "heal",
+    ],
+    ...action(
+      [walk, roster],
+      "query",
+      "Plan and seal the staged groups' repairs: cap dangling ends, connect coincident same-size ends, and close same-size gaps up to 3 in. Show the plan before apply.",
+    ),
+  },
+  "ducts.rehearse-heal": {
+    title: "Try a duct repair, then roll back",
+    finds: ["test the repair", "try capping", "dry run repair", "rehearse"],
+    ...action(
+      [walk, roster, "ducts.heal.preview"],
+      "query",
+      "Rehearse the repair and post-check in Revit, then roll back. Refuses workshared models. Apply still requires a plan.",
+    ),
+  },
+  "ducts.apply-heal": {
+    title: "Repair ducts: cap ends and close gaps",
+    finds: [
+      "cap open ends",
+      "close gaps",
+      "fix disconnected ducts",
+      "repair ducts",
+      "connect ducts",
+      "open ends",
+      "leaks",
+      "dangling duct",
+      "apply repair",
+    ],
+    ...action(
+      [walk, roster, "ducts.heal"],
+      "command",
+      "Apply the approved repairs, one transaction per group. Items failing Pe's post-check are refused and rolled back. Read the snapshot again for rebuilt element ids.",
+      ["snapshot"],
+    ),
+  },
+  "ducts.plan-assign-fan": {
+    title: "Plan making a unit the system's fan",
+    finds: ["plan fan assignment", "which fan", "base equipment", "unit for this system"],
+    ...action(
+      [walk],
+      "query",
+      "Plan making the staged unit the system's base equipment. Show the sealed plan before apply.",
+    ),
+  },
+  "ducts.rehearse-assign-fan": {
+    title: "Try a fan assignment, then roll back",
+    finds: ["test fan assignment", "try the fan", "dry run fan", "rehearse"],
+    ...action(
+      [walk, "ducts.assign-fan.preview"],
+      "query",
+      "Rehearse the fan assignment and read back, then roll back. Refuses workshared models, systems with base equipment, and equipment with no port of the system's classification. Apply still requires a plan.",
+    ),
+  },
+  "ducts.apply-assign-fan": {
+    title: "Make a unit the system's fan",
+    finds: [
+      "assign fan",
+      "set base equipment",
+      "which unit serves this system",
+      "connect unit to system",
+      "apply fan",
+    ],
+    ...action(
+      [walk, "ducts.assign-fan"],
+      "command",
+      "Make the approved unit the system's base equipment. Read the snapshot again to confirm its role.",
+      ["snapshot"],
+    ),
+  },
 } as const satisfies Record<string, ProductCommand>;
 
 const derive = (work: unknown): DuctsRouteDocument => product.work.schema.parse(work);

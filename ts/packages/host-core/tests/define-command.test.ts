@@ -490,6 +490,9 @@ describe("defineCommand: bound edits and partial retirement", () => {
           );
           expect(newer.state).toBe(outcome === "failed" ? "failed" : "succeeded");
           expect(yield* refusal(apply("implicit-" + outcome))).toBe("preview.missing");
+          expect((yield* Effect.flip(apply("implicit-" + outcome))).message).toContain(
+            `Run op:${pair.preview.key} with the same input.work`,
+          );
           expect(yield* refusal(apply("named-" + outcome, newer.id))).toBe(
             outcome === "refused" ? "ducts.plan-refused" : "preview.stale",
           );

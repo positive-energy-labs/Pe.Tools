@@ -1,5 +1,5 @@
 import { seedWorkFixture } from "./storage.ts";
-import { stateMachine, stateFixture } from "../../../tests/isolated-home/storage.ts";
+import { stateMachine } from "../../../tests/isolated-home/storage.ts";
 import { dirname as storedParent } from "node:path";
 import { ledgerFixture } from "./storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -8,7 +8,6 @@ import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
-import { stateDirectory } from "@pe/host-contracts/node/service-identity";
 import { closeAllSharedPeDbs } from "@pe/host-internal/sqlite";
 import { importShippedPods } from "../src/installed-pods.ts";
 import { listPackages } from "../src/pod-index.ts";
@@ -17,7 +16,6 @@ import { createContributionContent } from "../src/content-catalog.ts";
 import { asCaller, human } from "./callers.ts";
 import { pictureCaptures } from "./effect-test.ts";
 
-const DOCUMENT = "opaque:document%3Akey";
 const SENTINEL = join("Skills", "office", "SKILL.md");
 const SENTINEL_BYTES = "---\nname: office\ndescription: Office rules.\n---\n\nAuthored bytes.\r\n";
 
@@ -47,7 +45,6 @@ async function bytesOf(root: string): Promise<Record<string, string>> {
 }
 
 type Machine = { name: string; state: string; install: string; port: number };
-const agentOf = (machine: Machine) => join(machine.state, "Agent");
 
 async function world() {
   const root = await mkdtemp(join(tmpdir(), "pe-m1-"));
@@ -88,13 +85,8 @@ async function world() {
 
 async function bootstrap(machine: Machine, home: string) {
   const pods = join(home, "Pods");
-  const agent = agentOf(machine);
-  const stray = stateDirectory(stateFixture(agent), ".claude", "skills", "stray").path;
-  await mkdir(stray, { recursive: true });
-  await writeFile(join(stray, "SKILL.md"), `written by an agent on ${machine.name}`);
   let imported: Promise<unknown> = Promise.resolve();
   const content = createContributionContent({
-    worldRoot: stateFixture(agent),
     homeRoot: home,
     packages: () => listPackages({ podsRoots: pods }),
     decisionsMachine: stateMachine(storedParent(join(machine.state, "plugins.json"))),
@@ -129,7 +121,7 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
   expect(a.install).not.toBe(b.install);
   expect(a.port).not.toBe(b.port);
   for (const machine of machines)
-    for (const path of [machine.state, machine.install, agentOf(machine)])
+    for (const path of [machine.state, machine.install])
       expect(outside(home, path), `${path} is outside the home`).toBe(true);
 
   const seeded = await bytesOf(home);
@@ -159,16 +151,7 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
 
   for (const machine of machines) {
     const held = await files(machine.state);
-    for (const path of [
-      join("Agent", ".agents", "skills", "office", "SKILL.md"),
-      join("Agent", ".claude", "skills", "office", "SKILL.md"),
-      join("Agent", ".claude", "skills", "stray", "SKILL.md"),
-      "pe.db",
-    ])
-      expect(held, `${machine.name} holds ${path}`).toContain(path);
+    expect(held).toContain("pe.db");
     expect(held).toContain(join("Work", "pe.db"));
-    expect(
-      await readFile(join(agentOf(machine), ".agents", "skills", "office", "SKILL.md"), "utf8"),
-    ).toBe(SENTINEL_BYTES);
   }
 });

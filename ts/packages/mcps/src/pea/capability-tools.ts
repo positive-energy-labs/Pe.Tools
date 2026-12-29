@@ -26,17 +26,39 @@ import { peSourceTree } from "./source-tree.ts";
 
 type DocumentRequest = z.infer<typeof documentRequestSchema>;
 
-function capabilityMap(rows: readonly Agent.Capability[], perKind = 4) {
-  const kinds = Agent.capabilityKindSchema.options.map((kind) => {
-    const of = rows.filter((row) => row.kind === kind).sort((a, b) => b.rank - a.rank);
-    return {
-      kind,
-      count: of.length,
-      mutating: of.filter((row) => row.mutates).length,
-      top: of.slice(0, perKind).map((row) => ({ key: row.key, title: row.title })),
-    };
-  });
-  return { total: rows.length, kinds: kinds.filter((entry) => entry.count > 0) };
+const doorOrder = (a: Agent.Capability, b: Agent.Capability) =>
+  Number(b.kind === "skill") - Number(a.kind === "skill") ||
+  Number(b.kind === "op") - Number(a.kind === "op") ||
+  b.rank - a.rank;
+const lead = (rows: readonly Agent.Capability[], count: number) =>
+  rows.slice(0, count).map(({ key, title }) => ({ key, title }));
+
+const whose = ({ home }: Agent.Capability) =>
+  home && { from: home === "firm" ? "your firm" : "you" };
+const firstSentence = (text: string) => text.split(/(?<=[.!?])\s/, 1)[0]!.slice(0, 200);
+
+function capabilityMap(rows: readonly Agent.Capability[]) {
+  const installed = rows.filter((row) => !row.family && row.kind !== "skill");
+  return {
+    total: rows.length,
+    skills: rows
+      .filter((row) => row.kind === "skill")
+      .sort((a, b) => Number(Boolean(b.home)) - Number(Boolean(a.home)))
+      .map((row) => ({
+        key: row.key,
+        title: row.title,
+        ...whose(row),
+        when: firstSentence(row.description),
+      })),
+    families: Agent.capabilityFamilyIds.map((family) => {
+      const of = rows.filter((row) => row.family === family).sort(doorOrder);
+      return { family, count: of.length, top: lead(of, 2) };
+    }),
+    installed: Agent.capabilityKindSchema.options.flatMap((kind) => {
+      const of = installed.filter((row) => row.kind === kind).sort((a, b) => b.rank - a.rank);
+      return of.length ? [{ kind, count: of.length, top: lead(of, 4) }] : [];
+    }),
+  };
 }
 
 async function callCatalogRoute(
@@ -63,9 +85,17 @@ async function callCatalogRoute(
   });
 }
 
-const requireDocumentKey = (needs: string, key: string | undefined) => {
-  if (needs !== "nothing" && needs !== "session" && !Agent.documentKeySchema.safeParse(key).success)
-    throw Error("Target choose: missing. Pass documentKey from pe_find.");
+const missingDocument = (capability: string) =>
+  Error(
+    `'${capability}' acts on one open document and none was named. Pass its documentKey from pe_find.`,
+  );
+const requireDocumentKey = (row: Agent.Capability, key: string | undefined) => {
+  if (
+    row.needs !== "nothing" &&
+    row.needs !== "session" &&
+    !Agent.documentKeySchema.safeParse(key).success
+  )
+    throw missingDocument(row.key);
 };
 
 function fileWorkKey(address: string, route: string) {
@@ -92,7 +122,7 @@ function routeWorkScope(target: DocumentRequest, catalog?: Agent.CapabilityCatal
     : [];
   if (matches.length > 1)
     throw Error(
-      `Document key '${target.key}' is ambiguous: more than one open document reports it. Pass session from pe_find to choose one Revit session.`,
+      `Document '${target.key}' is open more than once. Resend with documentKey and session set to one of: ${matches.join(", ")}.`,
     );
   return {
     query: new URLSearchParams({ target: target.key }).toString(),
@@ -113,14 +143,15 @@ type InputSchema = {
 const inputNames = ({ properties = {}, anyOf = [], oneOf = [] }: InputSchema): string[] => [
   ...new Set([...Object.keys(properties), ...[...anyOf, ...oneOf].flatMap(inputNames)]),
 ];
-const compactRow = ({ key, kind, title, description, needs, effect, input }: Agent.Capability) => ({
-  key,
-  kind,
-  title,
-  summary: description.split(/(?<=[.!?])\s/, 1)[0]!.slice(0, 200),
-  needs,
-  effect,
-  inputs: inputNames(input),
+const compactRow = (row: Agent.Capability) => ({
+  key: row.key,
+  kind: row.kind,
+  title: row.title,
+  ...whose(row),
+  summary: firstSentence(row.description),
+  needs: row.needs,
+  effect: row.effect,
+  inputs: inputNames(row.input),
 });
 
 const isBinaryMember = (content: unknown, bytesBase64: unknown) =>
@@ -150,14 +181,20 @@ const compactSources = (sources: Agent.CapabilityCatalog["sources"]) =>
 export const peFind = createTool({
   id: "pe_find",
   description:
-    "Find a capability. No query returns the map: connected Revit sessions with their active document and custody, counts per kind, top rows per kind, and which sources answered. A query ranks rows across host operations (op:), the collaborative route documents you co-edit with the user and their commands (route:), packaged scripts (script:@), Pages (page:@), skills (skill:@), and read-only members (member:@), documents open in Revit (the same SDK document key the user @-mentions; each match's observedAt is when the census last saw it open, or unknown: an old one may be closed now), and Revit's recent documents, not open (recent:<path> or recent:cloud:<region>/<project>/<model>). Filter with kind, needs, mutates. Every row you may run is visible; nothing is tiered, and human and Pea share semantic commands. Matches are short: a one-sentence summary and input field names. Pass key for one row's full description and its input and output schemas before you first call it. Each row declares effect query or command; pe_read runs queries and pe_do runs either.",
+    "Find what Pe can do, in plain words. No arguments returns the map: connected Revit sessions with their active document and custody, every skill with when to use it (yours and your firm's first; read one with pe_read and its key before the work it covers), every capability family with its count and lead doors, what is installed on this computer (Pod scripts, Pages, members), and which sources answered. family lists every door in one family. query ranks every door by the words a coworker would use (what they want done, not our names for it) across host operations (op:), the collaborative route documents you co-edit with the user and their commands (route:), packaged scripts (script:@), Pages (page:@), skills (skill:@), and read-only members (member:@), documents open in Revit (the same SDK document key the user @-mentions; each match's observedAt is when the census last saw it open, or unknown: an old one may be closed now), and Revit's recent documents, not open (recent:<path> or recent:cloud:<region>/<project>/<model>). A query that matches nothing answers the families instead. Narrow with family, kind, needs, mutates. Every row you may run is visible; nothing is tiered, and human and Pea share semantic commands. Matches are short: a one-sentence summary and input field names. Pass key for one row's full description and its input and output schemas before you first call it. Each row declares effect query or command; pe_read runs queries and pe_do runs either.",
   inputSchema: z.object({
     key: z
       .string()
       .min(1)
       .optional()
       .describe("One exact capability key: answers that row with its full schemas."),
-    query: z.string().optional().describe("Keywords describing what you need."),
+    query: z
+      .string()
+      .optional()
+      .describe("What you need, in the words the person used or a few keywords."),
+    family: Agent.capabilityFamilySchema
+      .optional()
+      .describe("One family from the map: alone it lists every door in that family."),
     kind: Agent.capabilityKindSchema.optional(),
     needs: Agent.capabilityNeedsSchema
       .optional()
@@ -165,30 +202,90 @@ export const peFind = createTool({
         "document includes project-document and family-document capabilities. Other needs match exactly. This filters requirements, not current availability.",
       ),
     mutates: z.boolean().optional(),
-    limit: z.number().int().min(1).max(50).default(8),
+    documentKey: Agent.documentKeySchema
+      .optional()
+      .describe(
+        "An open document's key from the map. With it, Revit's own ribbon commands (kind revit) are listed and each operation says whether that Revit can run it now.",
+      ),
+    session: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("With documentKey, the exact Revit session when two have the document open."),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(50)
+      .optional()
+      .describe("Default 8 for a query, 50 for a family listing."),
   }),
   execute: async (input, { host }) => {
-    const catalog = await readCatalog(host.baseUrl);
+    if (input.kind === "revit") {
+      if (!input.documentKey)
+        return refuse(
+          input.key ?? "kind:revit",
+          "Revit's ribbon commands belong to one open document: pass its documentKey from pe_find's map.",
+        );
+      const response = await createPeClient(host.baseUrl, fetch).response("capabilities.find", {
+        query: {
+          kind: "revit",
+          target: input.documentKey,
+          ...(input.session && { session: input.session }),
+          ...(input.key && { key: input.key }),
+          ...(input.query && { query: input.query }),
+          limit: String(input.limit ?? 50),
+        },
+      });
+      const ribbon = Agent.capabilitySearchSchema.safeParse(await response.json());
+      if (!response.ok || !ribbon.success)
+        return refuse("kind:revit", `GET /pe/capabilities failed (${response.status}).`);
+      return {
+        matches: ribbon.data.capabilities.map(compactRow),
+        hint: "Run one with pe_do {key, documentKey}.",
+        sources: compactSources(ribbon.data.sources),
+      };
+    }
+    const catalog = await readCatalog(host.baseUrl, {
+      documentKey: input.documentKey,
+      bridgeSessionId: input.session,
+    });
     if ("isError" in catalog) return catalog;
     const filtered =
-      input.key || input.query || input.kind || input.needs || input.mutates !== undefined;
+      input.key ||
+      input.query ||
+      input.family ||
+      input.kind ||
+      input.needs ||
+      input.mutates !== undefined;
     if (!filtered)
       return {
         at: catalog.at,
         bridgeSessionId: catalog.bridgeSessionId,
         machine: catalog.machine,
         sources: compactSources(catalog.sources),
-        source: await peSourceTree(),
+        source: await peSourceTree().catch((error) => ({ unavailable: Agent.message(error) })),
         diagnostics: catalog.diagnostics,
         map: capabilityMap(catalog.capabilities),
-        hint: "Query pe_find for rows, then pass one row's key for its schemas. pe_read runs queries; pe_do runs commands and queries. Pass documentKey for every document capability, and session from pe_find if the key is ambiguous. Synchronize stays separate from Apply; Pea may synchronize, save over, or discard project state when directed on the intended target. Files sent outward go at once with a notice. Draft edits and receipts remain immediate. Unknown effects refuse. Scripts own their Revit transactions natively (Transact) and can reach sibling open documents; rollback: true previews only the target document and does not undo changes to sibling documents or external files.",
+        hint: "Pass family for every door in one family, or query in plain words to rank all of them; then pass one row's key for its schemas. pe_read runs queries; pe_do runs commands and queries. Pass documentKey for every document capability, and session from pe_find if the key is ambiguous. Synchronize stays separate from Apply; Pea may synchronize, save over, or discard project state when directed on the intended target. Files sent outward go at once with a notice. Draft edits and receipts remain immediate. Unknown effects refuse. Scripts own their Revit transactions natively (Transact) and can reach sibling open documents; rollback: true previews only the target document and does not undo changes to sibling documents or external files.",
       };
-    const rows = Agent.findCapabilities(catalog.capabilities, input);
+    const rows = Agent.findCapabilities(catalog.capabilities, {
+      ...input,
+      limit: input.limit ?? (input.query ? 8 : 50),
+    });
     const documentsObservedAt = catalog.machine.legs.attachments?.observedAtUtc ?? "unknown";
     if (input.key && !rows.length) return refuse(input.key, unknownCapability(input.key));
+    if (!rows.length)
+      return {
+        matches: [],
+        hint: "No door matched those words. Pick a family below and pass it as family, or say it the way the person would. If nothing here covers it, a C# script (family scripts) or a Pod (family pods) usually can.",
+        families: capabilityMap(catalog.capabilities).families,
+        at: catalog.at,
+        sources: compactSources(catalog.sources),
+      };
     return {
       matches: rows.map((r) => ({
-        ...(input.key ? r : compactRow(r)),
+        ...(input.key ? (({ finds: _finds, ...row }) => row)(r) : compactRow(r)),
         ...(r.kind === "document" && { observedAt: documentsObservedAt }),
       })),
       ...(!input.key && {
@@ -273,7 +370,7 @@ const peDoInputSchema = z
 export const peRead = createTool({
   id: "pe_read",
   description:
-    "Run one capability that does not mutate: an op: row with mutates false, a route: document read, a skill: body, a page: row's HTML source, or a doc: row's mention (its document key and custody, read now), or a recent: row's mention (its path, year and the openWith source that opens it). Refuses mutating rows with a hint to use pe_do. Split from pe_do so reads never wait on an approval prompt. The result names the resolved target.",
+    "Run one capability that does not mutate: an op: row with mutates false, a route: document read, a skill: body, a page: row's HTML source, or a doc: row's mention (its document key and custody, read now), or a recent: row's mention (its path, year and the openWith source that opens it). Refuses mutating rows with a hint to use pe_do. The result names the resolved target.",
   inputSchema: runInputSchema,
   execute: (input, context) =>
     executeTool(input, context, (row) =>
@@ -286,7 +383,7 @@ export const peRead = createTool({
 export const peDo = createTool({
   id: "pe_do",
   description:
-    "Publish a Page with {kind: 'page', slug, title, html}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Synchronize stays separate from Apply; synchronize, save over, or discard project state only when directed on the intended target. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
+    "Publish a Page with {kind: 'page', slug, title, html}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Synchronize stays separate from Apply; synchronize, save over, or discard project state only when directed on the intended target. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome. A refusal may carry next. A key there is the call to make next. again: this same call works once what the reason names is true (read the revision again, fix the input, make a fresh plan), never an identical retry. person: only the person can do it, so tell them what the reason says. internal: Pe is at fault, so say what happened. No next: the host knows no next call, so take the reason as information and find another route.",
   inputSchema: peDoInputSchema,
   execute: async (input, context) => {
     if (input.kind === "page") {
@@ -383,7 +480,11 @@ async function executeTool(
   if ("isError" in catalog) return catalog;
   const found = catalog.capabilities.find((candidate) => candidate.key === input.key);
   const row = !found || found.kind === "document" ? readDocumentMention(catalog, input.key) : found;
-  if (row?.kind === "ambiguous") return refuse(input.key, "ambiguous");
+  if (row?.kind === "ambiguous")
+    return refuse(
+      input.key,
+      `'${input.key}' is open more than once. Pass it as documentKey with its session from pe_find to the capability you need.`,
+    );
   if (!row && contribution?.kind === "member" && !input.target) {
     const response = await createPeClient(host.baseUrl, fetch).response("contributions.read", {
       query: { key: input.key },
@@ -419,7 +520,7 @@ async function executeTool(
       }`,
     );
   try {
-    requireDocumentKey(row.needs, documentTarget(input.target)?.key);
+    requireDocumentKey(row, documentTarget(input.target)?.key);
     const outcome = await dispatch(
       host,
       row,
@@ -727,7 +828,7 @@ async function dispatch(
           );
           if (!catalogRow) throw Error("Loaded-families catalog capability unavailable.");
           const doc = documentTarget(input.target);
-          if (!doc) throw Error("Target choose: missing. Pass documentKey from pe_find.");
+          if (!doc) throw missingDocument(row.key);
           const res = (await new HostRpcCaller({
             hostBaseUrl: host.baseUrl,
             documentKey: doc.key,
@@ -752,7 +853,9 @@ async function dispatch(
       }
       if (row.kind === "route-doc") {
         if (input.expectedRevision === undefined)
-          throw new Error(`Read route:${parsed.route} first and pass its expectedRevision.`);
+          throw new Error(
+            `Read route:${parsed.route} first and pass its revision as expectedRevision.`,
+          );
         if (parsed.member === "history") {
           const direction = payload.direction;
           if (direction !== "undo" && direction !== "redo")
@@ -970,7 +1073,7 @@ async function timelineStep(
   const key = Agent.workHandleSchema.safeParse(view.handle).data?.key;
   if (!key || view.revision !== expectedRevision)
     throw Error(
-      `Work changed before restoring. Read route:${route} again and pass its expectedRevision.`,
+      `Nothing was restored: Work is not at revision ${expectedRevision} any more. Read route:${route} again and resend with its revision as expectedRevision.`,
     );
   const place = timelineReads[route];
   const read =
@@ -985,7 +1088,9 @@ async function timelineStep(
   const expected = timeline[direction];
   if (!expected)
     throw Error(
-      timeline.refusal[direction] ?? `Nothing of Pea's to ${direction} on route:${route}.`,
+      timeline.refusal[direction]
+        ? `${timeline.refusal[direction]}. Nothing was restored. To go back, read route:${route} for the earlier value and stage it as a new edit.`
+        : `Nothing of Pea's to ${direction} on route:${route}. Undo takes only your own last step; the person undoes theirs in the tool.`,
     );
   return routeFetch(host, route, queryString, { direction, works, expected }, "work.history");
 }

@@ -6,6 +6,7 @@ export const peaGuide = {
       content: String.raw`---
 name: place-mep-ducts
 description: Lay out ductwork in Revit - rough in a supply, return, or exhaust trunk on a level, branch to air terminals, draft a collision-free layout the user can refine, then commit real ducts and fittings. Use for lay out ductwork, run a duct, rough in supply on a level, route duct to these terminals, duct clash check.
+finds: lay out ductwork, run a duct, route ducts, draw ducts, connect diffusers, unit to diffusers, fan to louver, duct layout, run a trunk, branch ducts, lay out the exhaust, ways to get from, ductwork, clash check ducts
 ---
 
 # Lay Out MEP Ducts: DECLARE -> SOLVE -> DRAFT -> DIFF -> COMMIT

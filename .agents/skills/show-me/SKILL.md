@@ -1,6 +1,7 @@
 ---
 name: show-me
 description: Explain a system, tradeoff, or concept visually—or coach the user until they own it. Trigger on "show me", "diagram this", "visualize", "walk me through", "help me understand", "teach me", "I want to learn", "explain how X works", or when an answer is spatial, relational, combinatorial, or dense in prose.
+finds: show me, explain, walk me through, how does this work, teach me, visualize
 argument-hint: "What topic, and do you want a visual map/board or hands-on teaching?"
 scope: core
 ---

@@ -122,6 +122,20 @@ const authored = { proposedBy: true, acceptedBy: true } as const;
 export const decisionsCommands = {
   "decisions.read": {
     catalogEffect: "Read",
+    title: "Read what the team decided",
+    finds: [
+      "what did we decide",
+      "what did we settle on",
+      "decided",
+      "decision",
+      "agreed",
+      "why did we",
+      "where did that number come from",
+      "who decided",
+      "ruling",
+      "team notes",
+      "history of a choice",
+    ],
     says: "Read what the team has recorded in a model's decision set, from the shared project folder. Target a document to use its stamped folder and set, or pass folder (the project folder, relative to the shared drive root) and set with Revit closed. For each key (product, cell, ruling, subject, pair) it returns unreplaced personal or accepted decisions as open, newest first, and the newest pending Pea proposal as waiting. A proposal leaves the current judgment in effect until review. contested is true when they give different values; inEffect is the newest, or null when that is a withdrawal. replaces is what to send as saw to decisions.record. heard gives each person's newest recordedAt, which is the only freshness there is: Drive cannot say whether it is still syncing. unusable counts the hash-named files in the folder that are not whole or not a decision yet; above 0, a coworker's decision may still be arriving and this answer is not complete. Pass key to read one. Each value lists its citations; open one in a browser at GET /pe/citations/<sha256>?folder=<folder>&set=<set> (or ?document=<document key>), or read it with pea host call --key http:decisions.citation and a request of {params: {sha256}, query}. A cited document that is missing or does not match its hash is refused. An unreachable folder is refused as decision.folder-unreachable, never answered as empty.",
     needs: "nothing",
     takesDocument: true,
@@ -131,6 +145,16 @@ export const decisionsCommands = {
   },
   "decisions.record": {
     catalogEffect: "SessionWrite",
+    title: "Record a team decision",
+    finds: [
+      "write down a decision",
+      "record what we decided",
+      "log a decision",
+      "note for the team",
+      "settle",
+      "make it official",
+      "remember this choice",
+    ],
     says: "Record one judgment as a write-once file in the shared project folder, where coworkers see it. decision.kind is 'value' (value, optional unit, basis, fingerprints) or 'withdrawal'. saw is the replaces list decisions.read returned for this key ([] when nothing is open): a person’s record settles those files. Pea’s proposal leaves settled decisions in effect until a person records the result. If the open files in the folder are not exactly saw, nothing is written and the record is refused as decision.stale-view, naming each unseen file, so nobody closes a coworker's value unseen; read it, then record again. The reply carries unusable, as decisions.read does. A value cites its sources in decision.citations, and each is stored beside the decision under its hash before the decision is written. A source is path (a document on this computer; also pass sha256, the hash of the document you read, and a file that has changed since is refused), text (words or JSON you composed, stored as UTF-8), or sha256 alone (a document a decision here already cites). Each may say label, page (counted from 1), region (the rectangle of that page, or of a picture), supports (what it backs up) and mediaType. If any source cannot be read or stored, nothing is recorded. recordedBy is the last Autodesk sign-in this computer saw; a computer that never saw one is refused. An agent's record is proposedBy Pea.",
     needs: "nothing",
     takesDocument: true,
@@ -154,6 +178,8 @@ export const decisionsCommands = {
   },
   "decisions.seed": {
     catalogEffect: "SessionWrite",
+    title: "Copy a decision set into a model",
+    finds: ["start decisions", "copy decisions", "seed decisions", "new project decisions"],
     says: "Finish or repeat the copy a model's decision set started from. Target a model whose stamp names the set it was copied from: every whole file in the original's folder that the copy lacks is added, unchanged. It only adds files, so a decision made in the copy since still stands, and anything recorded in the original since comes over too. Returns files (whole in the original, all now in the copy) and skipped. When a file in the original is not whole yet it is refused as decision.copy-incomplete with both counts; run it again once the file has arrived.",
     needs: "project-document",
     effect: "command",
@@ -162,6 +188,14 @@ export const decisionsCommands = {
   },
   "decisions.folders": {
     catalogEffect: "SessionWrite",
+    title: "List project folders with recorded decisions",
+    finds: [
+      "project folders",
+      "decision folders",
+      "which projects",
+      "revit closed",
+      "shared drive",
+    ],
     says: "List the project folders kept open on this computer, so their recorded decisions can be read with Revit closed. Pass open with a project folder (absolute, or relative to the shared drive root) to keep one, or forget with the folder as listed. Each folder answers its sets, to pass to decisions.read with the folder; sets is null when the folder cannot be reached now, which is not the same as nothing decided. Forgetting removes the folder from this list only and deletes no decision.",
     needs: "nothing",
     effect: "command",

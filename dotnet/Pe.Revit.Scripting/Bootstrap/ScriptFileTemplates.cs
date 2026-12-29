@@ -117,7 +117,7 @@ internal static class ScriptFileTemplates {
         | capture and apply a schedule, push cell values | the `/schedules` route |
         | run an entrypoint from a terminal or a non-Pea agent | `pea script execute --workspace <folder> --source-path src/YourScript.cs --document-key <key>` |
         | run an entrypoint from a Page | `pe.script(key, { expectedDocument })` |
-        | follow a workflow Pea already knows | `.agents/skills/` beside this file |
+        | follow a workflow Pea already knows | `pe_find` with kind `skill`, then `pe_read` its key |
 
         `/pods` runs no entrypoint. It browses and edits members, runs and captures schedules, and hands a Family Foundry member to the `/families` route.
 

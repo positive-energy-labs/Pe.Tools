@@ -99,8 +99,8 @@ export function createPeCatalog<const Extra extends HttpReads>(
                 ? {
                     discovery: {
                       key: `route:${key}`,
-                      title: key,
-                      ...(discovery.namedReads ? { finds: namedFinds } : {}),
+                      title: discovery.title,
+                      finds: [...discovery.finds, ...(discovery.namedReads ? namedFinds : [])],
                       description: discovery.namedReads
                         ? [
                             discovery.description,
@@ -143,7 +143,8 @@ export function createPeCatalog<const Extra extends HttpReads>(
             ...commandAxes(key, action),
             discovery: {
               key: `op:${key}`,
-              title: key,
+              title: action.title ?? key,
+              ...(action.finds ? { finds: action.finds } : {}),
               description: action.says,
               needs: action.needs,
               input: z.toJSONSchema(action.input, { override: handleInWords }),

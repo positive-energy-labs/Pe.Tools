@@ -439,7 +439,7 @@ export async function actCapability(
         throw refuse(
           "target.missing",
           409,
-          "Target choose: missing. Pass documentKey from pe_find.",
+          `'${key}' acts on one open document and none was named. Pass its documentKey from pe_find.`,
         );
       if (caller.kind === "page" && intent.mutates && !scope.documentFence)
         return refuseUnsent("stale-fence", "Read the document opening before acting.");
@@ -449,14 +449,20 @@ export async function actCapability(
           ...(target.session && { session: target.session }),
         };
       } else {
-        const resolved = resolveRoster(await run(fleet.roster), scope, "native");
+        const roster = await run(fleet.roster);
+        const resolved = resolveRoster(roster, scope, "native");
         if (resolved instanceof Refused || !resolved.document) {
           if (caller.kind === "page" && resolved instanceof Refused) throw resolved;
           const ambiguous = resolved instanceof Refused && resolved.problem === "ambiguous";
           throw refuse(
             ambiguous ? "target.ambiguous" : "target.closed",
             409,
-            `Document key '${target.key}' is ${ambiguous ? "ambiguous" : "closed"}.`,
+            ambiguous
+              ? `Document '${target.key}' is open more than once. Resend with documentKey and session set to one of: ${roster.documents
+                  .filter((doc) => doc.act.key === target.key)
+                  .map((doc) => doc.sessionId)
+                  .join(", ")}.`
+              : `Document '${target.key}' is not open in Revit. Call pe_find for the documents open now, or open it with op:instances.open and use its new documentKey.`,
           );
         }
         const doc = resolved.document;

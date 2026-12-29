@@ -14,10 +14,13 @@ type Match = Record<string, unknown> & { key: string; summary: string; inputs: s
 type Found = { spilled?: true; matches: Match[] };
 const READ = "route:reads.value";
 
-async function open() {
+async function open(setupHomes?: (homes: { userHome: string; firmHome: string }) => void) {
   let pods = "";
   const host = await bootHost({
-    setupHomes: ({ userHome }) => void (pods = join(userHome, "Pods")),
+    setupHomes: (homes) => {
+      pods = join(homes.userHome, "Pods");
+      setupHomes?.(homes);
+    },
     mcpSessions: new Map([
       [
         "pea-bearer",
@@ -67,7 +70,7 @@ test("pe_find answers fit, lead with the matches, and give one row's schemas by 
   expect(found.matches.find(({ key }) => key === READ)).toEqual({
     key: READ,
     kind: "route-command",
-    title: "reads.value",
+    title: "Read a calculated value or the day's activity",
     summary: "Read a registered host value.",
     needs: "nothing",
     effect: "query",
@@ -304,6 +307,81 @@ test("pe_read omits bytesBase64 for skills and text members, and keeps it for bi
   expect(binMember.parsed).toMatchObject({
     ok: true,
     result: { bytesBase64: binary.toString("base64") },
+  });
+}, 60_000);
+
+test("a personal skill is found and read, and a broken neighbor is named without hiding it", async () => {
+  const body =
+    "---\nname: office\ndescription: Office duct tagging rules.\n---\n\nTag every riser.\n";
+  const { pea } = await open(({ userHome }) => {
+    mkdirSync(join(userHome, "Skills", "office"), { recursive: true });
+    writeFileSync(join(userHome, "Skills", "office", "SKILL.md"), body);
+    mkdirSync(join(userHome, "Skills", "empty"));
+  });
+  const key = "skill:@skills/skills/office";
+  const found = await pea.callTool("pe_find", { query: "office duct tagging", kind: "skill" });
+  expect((found.parsed as Found).matches.map((m) => m.key)).toContain(key);
+  expect(found.parsed).toMatchObject({
+    sources: { skills: { reason: expect.stringMatching(/empty: .*has no SKILL\.md/) } },
+  });
+  const read = await pea.callTool("pe_read", { key });
+  expect(read.parsed, read.text).toMatchObject({ ok: true });
+  expect(read.text).toContain("Tag every riser.");
+}, 60_000);
+
+test("pe_find with no arguments lists every skill, the firm's and the person's first and marked", async () => {
+  const skill = (name: string, description: string) =>
+    `---\nname: ${name}\ndescription: ${description}\n---\n\nBody.\n`;
+  const { pea } = await open(({ userHome, firmHome }) => {
+    mkdirSync(join(userHome, "Skills", "office"), { recursive: true });
+    writeFileSync(
+      join(userHome, "Skills", "office", "SKILL.md"),
+      skill("office", "My duct tagging habits. Use before tagging."),
+    );
+    const pod = join(firmHome, "Pods", "firm-rules");
+    mkdirSync(join(pod, "skills", "breaker-sizing"), { recursive: true });
+    writeFileSync(
+      join(pod, "pod.json"),
+      JSON.stringify({
+        schemaVersion: 2,
+        id: "firm-rules",
+        name: "Firm rules",
+        version: "1.0.0",
+        entrypoints: [],
+      }),
+    );
+    writeFileSync(
+      join(pod, "skills", "breaker-sizing", "SKILL.md"),
+      skill("breaker-sizing", "How this firm states breaker sizes. Use before filling one in."),
+    );
+  });
+  const map = await pea.callTool("pe_find", {});
+  expect(map.text.length).toBeLessThan(20_000);
+  const { skills } = (map.parsed as { map: { skills: Record<string, string>[] } }).map;
+  expect(skills.slice(0, 2)).toEqual(
+    expect.arrayContaining([
+      {
+        key: "skill:@firm-rules/skills/breaker-sizing",
+        title: "Breaker sizing",
+        from: "your firm",
+        when: "How this firm states breaker sizes.",
+      },
+      {
+        key: "skill:@skills/skills/office",
+        title: "Office",
+        from: "you",
+        when: "My duct tagging habits.",
+      },
+    ]),
+  );
+  expect(skills.map(({ key }) => key)).toContain("skill:@product/skills/build-pod");
+  expect(skills.find(({ key }) => key === "skill:@product/skills/build-pod")).not.toHaveProperty(
+    "from",
+  );
+  const asked = await pea.callTool("pe_find", { query: "what size breaker does our firm use" });
+  expect((asked.parsed as Found).matches[0]).toMatchObject({
+    key: "skill:@firm-rules/skills/breaker-sizing",
+    from: "your firm",
   });
 }, 60_000);
 

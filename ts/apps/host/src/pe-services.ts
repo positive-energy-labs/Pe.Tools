@@ -13,7 +13,6 @@ import type { StateRoot } from "@pe/host-contracts/storage-types";
 import { homeLogLines } from "@pe/host-internal/target-homes";
 import { HttpRouter } from "effect/http";
 import { z } from "zod";
-import { stateScope } from "./desktop-config.ts";
 import type { Receipt, HostFacts } from "./host-facts.ts";
 import { HostLifecycle } from "./host-lifecycle.ts";
 import { httpProblems } from "./http-problems.ts";
@@ -261,7 +260,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   let contributionChanged = () => {};
   let contributionPublication = Promise.resolve();
   const content = createContributionContent({
-    worldRoot: stateScope(hostState(), hostState().agent),
     homeRoot: () => contentHomes().find((home) => home.tier === "user")?.root,
     pagesRoots: productPagesRoots,
     changed: () => contributionChanged(),

@@ -10,8 +10,7 @@ import { ContentHomeUnavailable, contentRootsReady } from "./content-roots.ts";
 import { scriptSourceRevision } from "./script-revision.ts";
 import { dirname, join, resolve } from "node:path";
 import type { CapabilityContent } from "./catalog/capabilities.ts";
-import { publishPeaSkills } from "./catalog/skill-publication.ts";
-import { skillSnapshot } from "@pe/product-catalog/skill-snapshot";
+import { readPeaSkills } from "./catalog/skill-publication.ts";
 
 import { userRoot } from "@pe/host-internal/target-homes";
 import {
@@ -37,7 +36,6 @@ import {
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export function createContributionContent(options: {
-  worldRoot: import("@pe/host-contracts/storage-types").StateDirectory;
   homeRoot?: string | (() => string | undefined);
   pagesRoots?: readonly string[] | (() => readonly string[]);
   packages?: typeof listPackages;
@@ -256,49 +254,21 @@ export function createContributionContent(options: {
         stage(part);
         return { ...part, descriptors };
       }),
-      readSkills().then(({ skills, notices, problem }) => {
+      readPeaSkills({
+        home: userHome,
+        pods: pods.filter((pod) => !pod.diagnostics.some((d) => d.severity === "error")),
+        builtins: lifecycle.skills(),
+        capture: captureDirectory,
+      }).then(({ skills, notices }) => {
+        const missing = userHome ? [] : [new ContentHomeUnavailable().message];
         const part = {
           skills,
-          sources: { skills: problem ? sourceStatus([problem], true) : sourceStatus(notices) },
+          sources: { skills: sourceStatus([...missing, ...notices], !userHome) },
         };
         stage(part);
         return part;
       }),
     ]);
-    async function readSkills() {
-      const builtins = lifecycle.skills();
-      try {
-        if (!userHome) throw new ContentHomeUnavailable();
-        const packagedSkills = pods.flatMap((pod) =>
-          pod.diagnostics.some((d) => d.severity === "error")
-            ? []
-            : pod.contributions
-                .filter((c) => c.kind === "skill")
-                .map((c) => {
-                  const prefix = `${c.path}/`;
-                  return skillSnapshot(
-                    pod.id,
-                    c.path.slice(c.path.lastIndexOf("/") + 1),
-                    pod.members
-                      .filter((m) => m.path.startsWith(prefix))
-                      .map((m) => ({
-                        path: m.path.slice(prefix.length),
-                        sha256: m.sha256,
-                        bytes: m.bytes,
-                      })),
-                  );
-                }),
-        );
-        const publication = await publishPeaSkills(
-          { productHomePath: userHome, agent: options.worldRoot, captureDirectory },
-          packagedSkills,
-          builtins,
-        );
-        return { ...publication, problem: undefined };
-      } catch (error) {
-        return { skills: builtins, notices: [], problem: message(error) };
-      }
-    }
     const members: [string, StoredMember][] = [];
     for (const pod of pods) {
       if (pod.diagnostics.some((d) => d.severity === "error")) continue;

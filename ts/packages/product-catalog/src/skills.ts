@@ -190,6 +190,7 @@ export const bundledPeaSkills: readonly BundledPeaSkill[] = [
     content: String.raw`---
 name: make-page
 description: Use for diagrams, visual explainers, Revit UI facsimiles, or interactive model tools. The pe_do Page call validates, captures a 2x PNG, and publishes a scratch Page, returning capturePath and openPath to show inline in chat. capture_page snapshots existing Scratch or Pod Pages. Build-pod owns Pages that belong to Pods.
+finds: diagram, draw a diagram, chart, picture, visual, dashboard, report page, interactive, live tool, one-line diagram, riser diagram, mockup, show it to the client
 ---
 
 # Make a Page
@@ -236,11 +237,12 @@ Published rows live in the running host only. After Pe restarts, or before the P
     content: String.raw`---
 name: survey-revit-model
 description: Survey what is open or diagnose why something is hidden, missing, or behaving strangely in Revit before touching it. Use when the user asks what is in the model, what is open, selected, loaded, visible, or scheduled, asks for an audit or report, or reports strange Revit behavior. Reads only; ends with evidence and the next move.
+finds: what is in the model, rundown, audit, survey, model report, why is it hidden, why can't I see it, missing, strange behavior, slow, why is the model slow, what is loaded, what is visible, investigate
 ---
 
 # Survey Revit Model
 
-Writes are off. Map what is actually in the live model, in the user's words, leading with any difference between what they expect and what the model shows. For strange behavior, isolate the smallest reproduction (one element, one view) and rule out cheap causes from live state before proposing a fix.
+Map what is actually in the live model, in the user's words, leading with any difference between what they expect and what the model shows. For strange behavior, isolate the smallest reproduction (one element, one view) and rule out cheap causes from live state before proposing a fix.
 
 ## Method
 
@@ -262,6 +264,7 @@ A small question gets a one-sentence answer with its evidence. A full survey or 
     content: String.raw`---
 name: see-the-building
 description: Fit, clearance, headroom and clash answers measured against real geometry, links included, Revit running or closed, returned as pictures. Covers a duct or pipe hitting a beam, space above a ceiling, access clearance facing equipment, a clear path between two points.
+finds: will it fit, does it fit, clash, hits a beam, in the way, clearance, headroom, above the ceiling, room for, path between, route around, what is around it, show me the clash, picture of the conflict, is that current, structure not loaded, link unloaded
 ---
 
 # See the building
@@ -310,6 +313,7 @@ When the answer is a place, give a picture with the words.
     content: String.raw`---
 name: write-revit-csharp-script
 description: Author C# Revit scripts offline or run them against a connected model. Use for one-off probes, gaps in host operations, and durable multi-step work. Covers inline snippets and workspace files; build-pod owns scripts that live in a Pod. Not for changing values a route shows (loaded family and type parameters, load calculations, parameter links); edit those with edit-shared-work and use their semantic apply command.
+finds: write a script, c# script, revit api, automate, bulk change, tag everything, create sheets, place views, rename, export, print, pdf, anything revit can do, custom tool, macro
 ---
 
 # Write Revit C# Script
@@ -336,6 +340,7 @@ For reusable scripts see skill:@product/skills/build-pod. For a family from a cu
     content: String.raw`---
 name: build-revit-family
 description: Build, extend, or fix a Revit family from a family spec file (.json) or from a manufacturer cut sheet or submittal. Use when the user asks to build a family from a spec, add a type and rebuild, build out, add sizes, connectors, clearances, or accessories to a family, or make a family match a spec sheet.
+finds: build a family, new family, family from a cut sheet, submittal, manufacturer, add a type, add sizes, connectors, clearances, fix a family
 ---
 
 # Build Revit Family
@@ -426,13 +431,14 @@ Report the inventory with each item built or not, the PE and family parameters u
     content: String.raw`---
 name: build-pod
 description: Turn a repeated workflow or an add-in idea into a shareable Pod, or adapt a Pod the user already has. Use when the user says "make this a Pod", "automate this", "every week I have to", "share this with my team", "update my Pod", "my Pod stopped working", or when the same script has run twice. Shape first, then make it real, then delete what did not earn its place.
+finds: make this a tool, make me a tool, my tool, button, button in revit, ribbon button, toolbar, add-in, save it so I can run it again, run it on every job, automate this, every week, every monday, every morning, end of day, run on a schedule, on sync, webhook, share with my team, give it to the office, everyone in the office, reusable, pod, recurring
 ---
 
 # Build Pod
 
 The user supplies intent and ideas; you handle the code. Nothing that does not connect to the workflow, nothing longer than it must be.
 
-You can write the Pod and declare scripts offline. Bootstrap supplies machine references so dotnet build checks src/**/*.cs classes. Use pe_find to confirm the exact document before executing. Report any untested entrypoints.
+You can write the Pod and declare scripts offline. Bootstrap supplies machine references so dotnet build checks src/**/*.cs classes. Resolve the exact document with pe_find before executing. Report any untested entrypoints.
 
 ## What a Pod is
 
@@ -554,6 +560,7 @@ Read pod.json, the entrypoints and the Pod skill. Identify side effects before r
     content: String.raw`---
 name: edit-shared-work
 description: Edit shared tool Work and apply it through the same semantic commands the person uses. Use for parameter values, families, load calculations, parameter links, and pod members.
+finds: change values, edit parameters, stage edits, fill in, suggest a value, shared sheet, edit together, both of us, set the cfm, update the schedule
 ---
 
 # Edit shared Work
@@ -563,9 +570,9 @@ description: Edit shared tool Work and apply it through the same semantic comman
 2a. The read's peaMay says what the user allows you there without being asked: stage (the default) or apply. It is their setting pea standing <tool> at the user tier. Plan before any apply either way.
 3. When explicitly asked to stage effective values, pass asked: true for just those named cells. Typed or accepted values stay protected. Otherwise your suggestions wait for review: one call is one group, shown with old and new values. The person accepts or rejects it on the tool's page; rejecting brings back their own staged value. A cell a person accepted needs review again once you change it. A stale revision refuses; reread and submit a new explicit edit.
 4. For Families, set scope.edit with exact loaded family names before writing its cells. Keys are the SubjectRef name:["<familyName>","<typeName>"]#field:<parameter>. The host validates those identities against Revit.
-5. After staging, stop and say what is waiting. Run the semantic apply/save/push/sync command yourself only when the user asked for it or peaMay is apply. Family apply accepts {source, include: "all"}, several sources, a prior preview plan id, or the reviewed Work drafts when no source is supplied. The host plans, checks freshness, applies, reads back and retires only unchanged consumed edits. For commands with a plan, send that plan's exact receipt id as input.previewRef on apply. Parameter writes require explicit targets. Waiting suggestions block writes.
+5. After staging, say what is waiting and carry on with whatever does not depend on it. When the user asked for the result in the model, or peaMay is apply, the semantic apply/save/push command is part of the job: run it. Family apply accepts {source, include: "all"}, several sources, a prior preview plan id, or the reviewed Work drafts when no source is supplied. The host plans, checks freshness, applies, reads back and retires only unchanged consumed edits. For commands with a plan, send that plan's exact receipt id as input.previewRef on apply. Parameter writes require explicit targets. Waiting suggestions block writes.
 6. Apply does not imply synchronization. Sync, save over or discard changes only when the user intends that action on that document. Stop blocks queued work and requests cancellation of dispatched Revit operations. Committed changes can remain. Keep the original actionId through retries. After Stop or an uncertain result, use it to recover the receipt and read back what changed. Never submit a replacement while the outcome is unknown. Sending a file outside takes effect immediately, with one notice naming the file and destination.
-7. Report completed work and exact tool/Work links. If accepted commands still run, say so. Work is shared. Undo applies to your own edits and can refuse conflicts.
+7. Report completed work and exact tool/Work links. If accepted commands still run, say so. Work is shared. Take your own last edit back with route:<tool>.history and direction undo (redo puts it back); it refuses a step Revit already applied or a conflicting later edit. Never undo by writing a blank, which is a new edit.
 `,
   },
   {
@@ -573,6 +580,7 @@ description: Edit shared tool Work and apply it through the same semantic comman
     content: String.raw`---
 name: what-happened-when
 description: Say what happened on this computer and when, from its own record of the day. Use for "what did I work on yesterday", "what was I doing when Revit crashed", "when did I last sync", "who synced", "what did you change", "open what I had Friday afternoon", last week, a timesheet or time entries, a blank stretch in the day, or "are you recording me".
+finds: what did I work on, what did I get done, timesheet, time entries, hours, put my hours in, yesterday, today, tuesday, last week, by project, time tracking, billable, my day, when did I last sync, who synced, what was I doing, when revit crashed, what did you change, open what I had, where did the time go
 ---
 
 # What happened, and when
@@ -648,22 +656,4 @@ Answer plainly:
   },
   { name: "edit-loaded-families", content: renderFamiliesSkill() },
   ...productGuides.flatMap((guide) => guide.skills),
-];
-
-export const retiredPeaSkillNames: readonly string[] = [
-  "propose-changes",
-  "audit-visible-revit-equipment",
-  "inspect-active-revit-document",
-  "author-family-foundry-profile",
-  "debug-family-foundry-artifacts",
-  "validate-pe-settings-workspace",
-  "author-pe-settings",
-  "edit-family",
-  "edit-schedule-grid",
-  "settle-intent",
-  "diagnose-revit-behavior",
-  "prove-revit-change",
-  "teach-revit-mechanism",
-  "use-browser",
-  "draft-time-entries",
 ];

@@ -159,12 +159,12 @@ const provenance = (caller: Caller): Pick<WorkEditRecord, "actor" | "surface"> =
   ...(caller.kind === "page" && { surface: { kind: "page" as const, id: caller.page } }),
 });
 
-const fence = (stored: Stored, expected: number | undefined) =>
+const fence = (key: WorkKey, stored: Stored, expected: number | undefined) =>
   expected === undefined || expected === stored.revision
     ? null
     : refuse(
         "work.stale",
-        `Work is at revision ${stored.revision}, not ${expected}; re-read it first`,
+        `Work moved to revision ${stored.revision} since you read revision ${expected}. Read route:${key.route} again and resend with expectedRevision: ${stored.revision}.`,
       );
 
 function changesBetween(
@@ -217,7 +217,7 @@ export function putWorks(
     [];
   for (const { key, update } of puts) {
     const stored = readWork(db, key);
-    const stale = fence(stored, update.expectedRevision);
+    const stale = fence(key, stored, update.expectedRevision);
     if (stale) return stale;
     const prior = stored.id === null ? routes.defaults(key.route) : stored.doc;
     const doc =
@@ -277,7 +277,7 @@ export function restoreWorks(
   for (const { key, expectedRevision, revisions, inverse } of restores) {
     const stored = readWork(db, key);
     if (stored.id === null) return refuse("work.none", "There is no Work to undo", 404);
-    const stale = fence(stored, expectedRevision);
+    const stale = fence(key, stored, expectedRevision);
     if (stale) return stale;
     const history = rows(db, stored.id);
     const part = projectWorks([{ key, ...stored, edits: history }], receipts, author.key);
@@ -289,13 +289,16 @@ export function restoreWorks(
     if (consumed)
       return refuse(
         "work.undo-consumed",
-        `Revit already applied this step (action ${consumed.record.consumedBy})`,
+        `Revit already applied this step, so it cannot be undone. Read op:action.read, input { id: "${consumed.record.consumedBy}" }, for what it wrote, then stage the earlier value on route:${key.route} as a new edit.`,
       );
     const candidate = [part.undo, part.redo].find(
       (c) => wanted.length && wanted.every((r, i) => c?.plan?.[0]?.revisions[i] === r),
     );
     if (own.length !== wanted.length || !candidate)
-      return refuse("work.undo-none", "This is not your next Timeline step");
+      return refuse(
+        "work.undo-none",
+        `This is not your own next step to undo or redo. Read route:${key.route} again, then call route:${key.route}.history with its revision as expectedRevision.`,
+      );
     if (candidate.refusal) return refuse("work.undo-moved", candidate.refusal);
     if (
       inverse &&
@@ -309,7 +312,11 @@ export function restoreWorks(
     for (const step of own) {
       const from = steps.at(-1)?.doc ?? stored.doc;
       const doc = restored(from, step);
-      if (doc == null) return refuse("work.undo-moved", "Work changed since this step");
+      if (doc == null)
+        return refuse(
+          "work.undo-moved",
+          `Work changed after this step, so it cannot be undone. Read route:${key.route} again and stage the earlier value as a new edit.`,
+        );
       const invalid = routes.check(key.route, doc, from);
       if (invalid) return invalid;
       steps.push({ step, doc });
