@@ -208,7 +208,11 @@ export const alternativeForkRequestSchema = z.strictObject({
     .optional()
     .describe("Start from another alternative's revision instead. Omit point."),
   readings: retainedReadingsSchema.describe("Ids of schedule readings to keep as evidence."),
-  pins: z.array(z.uuid()).max(64).default([]).describe("Ids of crossing pins to keep as evidence."),
+  pins: z
+    .array(z.uuid())
+    .max(64)
+    .default([])
+    .describe("Ids of crossings the person pinned, to keep as evidence. Omit when you have none."),
 });
 export const alternativeEditRequestSchema = z
   .strictObject({

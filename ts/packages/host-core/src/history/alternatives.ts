@@ -245,7 +245,11 @@ export const makeDesignAlternatives = Effect.gen(function* () {
       const raw = yield* read((db) => readKv(db, NS_PIN, id));
       const pin = parseRow(spacePinSchema, raw);
       if (!pin || pin.selection.basis.key !== input.document)
-        return yield* refused("alternative.pin", 409, `Pin '${id}' is not a pin of this document`);
+        return yield* refused(
+          "alternative.pin",
+          409,
+          `Pin '${id}' is not a pin of this document. Omit pins to start without it.`,
+        );
       evidence = mergeEvidence(evidence, [
         { kind: "space-pin", id, ...(yield* keep(new TextEncoder().encode(raw!))) },
       ]);
