@@ -130,6 +130,13 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
         "Locates Autodesk Revit's per-user Addins manifest directory (%APPDATA%\\Autodesk\\Revit\\Addins\\<year>), not Pe.Tools storage.",
     },
   ],
+  "ts/apps/host/src/local/revit-transport.ts": [
+    {
+      line: 'const nugetRoot = process.env.NUGET_PACKAGES?.trim() || join(homedir(), ".nuget", "packages");',
+      reason:
+        "Reads the NuGet global package cache in dev mode to launch pe-revit.dll directly instead of via dotnet tool run.",
+    },
+  ],
   "ts/apps/host/src/session-route.ts": [
     {
       line: 'return join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Pe.Revit.Sdk");',

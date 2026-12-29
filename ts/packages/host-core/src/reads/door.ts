@@ -6,6 +6,7 @@ import {
   type FeedDep,
   type StatelessRead,
 } from "@pe/host-contracts/agent";
+import { z } from "zod";
 import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";
 import { RequestIdentity } from "../ports.ts";
 import {
@@ -333,7 +334,7 @@ export const ReadDoorLive: Layer.Layer<
           return yield* new Refused({
             problem: "read.output",
             status: 500,
-            message: `Read '${source.key}' output failed schema validation.`,
+            message: `Read '${source.key}' output failed schema validation: ${z.prettifyError(output.error).slice(0, 500)}`,
           });
         return output.data;
       });

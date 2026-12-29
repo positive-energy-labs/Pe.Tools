@@ -645,7 +645,12 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       journal,
       runs,
       workspace: hostWork.workspace,
-      machine: machine.current,
+      machine: () =>
+        committedMachine &&
+        holds(committedMachine) &&
+        shell.read().Machine.outcome.kind === "success"
+          ? committedMachine.value
+          : null,
       readInstances,
       pages: async (scope) => {
         const pointer = scope.documentKey ? await scopedPointer(scope) : null;
