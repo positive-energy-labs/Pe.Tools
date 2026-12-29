@@ -122,6 +122,11 @@ restated here.
 
 ### Context ladder and capability map
 
+- 2026-12-29, agent: `pe_find` ranks by a coworker's words, and the words live where the door is declared. `findCapabilities` matches whole words, drops stop words, stems lightly, weighs a term by how rare it is across rows and by where it hit (title, then search terms, then key, then description), and an exact key always wins. Why: matching substrings with no stop words let "it" inside "revit" and the length of a description decide a whole sentence, so a ranker fix without plain words on the rows, or words without the ranker fix, each moved the asks only partway. No embedding and no network call: the catalog is a few hundred rows and the gap was vocabulary.
+- 2026-12-29, agent: a door's title and search terms are written once at its declaration (`Title`/`Finds` on a C# `[Op]`, `displayName`/`searchTerms` on a host-local operation, `title`/`finds` on a Command or an HTTP door's `discovery`, a `finds:` line in a skill's front matter, `aliases` in the route manifest for every row of a page). C# no longer infers search terms from a key and description, because inferred terms hid every operation that had none. `capability-words.guard.test.ts` fails a door with its key as its title or with no search terms and says where to write them.
+- 2026-12-29, agent: a row's `family` comes from one table of key prefixes (`capability-family.ts`), longest prefix first, stamped once in `buildCapabilities`. Why not a field on each declaration: rows come from eight declaration shapes in two languages, and the map, the asks files and `pe_find` all need the same closed list. A family may hold no row yet, so an ask can belong to it before its door exists.
+- 2026-12-29, agent: `pe_find` with no arguments answers the families, each with its count and two lead doors, and every skill with when to use it, a firm Pod's and the person's own first and marked. `family` lists one family. A query that matches nothing answers the families instead of an empty list. A stale source manifest is reported in the answer and no longer fails it.
+
 - 2026-07, context grows progressively: Context, Catalog, Resolve, Matrix, Detail, then Apply after proof. Generated operation metadata owns discovery; no standing dump or one tool per Revit task. The generated catalog, not a frozen operation count, defines coverage.
 - 2026-07 — The hand-maintained C# client ladder (`PeHostClient.Revit.Context/Catalog/Matrix/Detail/Resolve`) stays small and blessed for script/repo callers; `ExecuteAsync<TReq,TResp>` is the escape hatch. It is NOT replaced by generic schema compression, and no generated TS wrapper universe is built for it.
 - 2026-07 — Default responses stay cheap: counts, top candidates, labels, stable ids/uniqueids, provenance (active document / active view / selection / explicit lookup / derived), truncation diagnostics, and next-query hints. Full element tables / parameter bags / schedule rows only on explicit export-or-audit intent.
@@ -252,6 +257,10 @@ restated here.
 
 ## Tried & rejected
 
+- 2026-12-29, a skill's whole description as its search terms: the bundled descriptions are long and share words, and they filled the top eight for asks about operations. A skill now names its own `finds:`.
+- 2026-12-29, search terms derived from a Work document's cell ids and units (`velocitySupplyFpm`, `in`, `%`): they are our names, not a coworker's, and `in` and `%` matched everything. Cell labels stay.
+- 2026-12-29, required `title` and `finds` on the TypeScript types in place of a guard: internal operations, tests and live Revit command rows have no honest search terms, so the types would have been satisfied with filler.
+
 - 2026-12-29, counting an ask as told when its door's key appeared anywhere in the always-loaded text: a short key matched inside a longer one, and over a quarter of the credit was false. Told now needs the whole key.
 - 2026-12-29, hand-written search keywords on each ask, to stand in for what Pea types: whoever writes them fits them to the ranker. The second reading of found comes from queries Pea really sent, taken from run records.
 - 2026-12-29, one score per family that averages the rungs: a guard, a ratchet, a dated proof, a rate and a field count do not share a unit, and an average hid which one moved.
@@ -310,7 +319,11 @@ restated here.
 
 ## Owed
 
-- 2026-12-24, `pe_find "draw room region on plan view"` does not lead to drawing: no row names `rooms.draw`, which only the `route:rooms` read lists, and with the Revit operations included that row ranks 40th behind reads and view rows. `scoreCapability` matches substrings, so "on" scores in "region" and "session".
+- 2026-12-29, the named reads behind `route:reads.value` share one row, one description and one family (`pages`), though the day's activity is the main door of `day` and the calc reads belong to `air`, `ducts`, `rooms` and `sizing`. Wanted: one row per read with its help as description, its own input and its own family. Not done on 2026-12-29 because the union of named reads was being changed in the same hours.
+- 2026-12-29, a skill in a Pod that ships with Pe and is installed into the person's Pods folder reads `from: you` in `pe_find`, because the mark is the home the Pod sits in. A mark for "came with Pe" needs the Pod to carry its origin.
+- 2026-12-29, `pe_find` over a booted host finds fewer of the committed asks than over the static catalog (measured at `95e614e8b2`): rows of installed Pods take top-eight places. The ratchet reads the static catalog only.
+- 2026-12-29, the `pea` app bakes its source commit at its own build and `src-manifest.json` is written when the host is packaged, so a host packaged from another commit reports a source it cannot serve. `pe_find` now says so in `source`; the packaging still disagrees.
+
 - Check layering and lag when resizing the pane or zooming. Keep standalone T3 usable.
 
 - 2026-12-02, the Runs reading carries one activity row per chat with no bound; about 2,500 chats exceed the 2 MiB shell frame (`buildRuns`, `ts/apps/host/src/pe-services.ts`). The unread replies beside them are bounded (one per chat, at most 200).
