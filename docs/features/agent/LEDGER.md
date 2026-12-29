@@ -11,6 +11,7 @@ restated here.
 
 ## Decided
 
+- 2026-12-29, agent: "Pea knows what it can do" is a number the repo computes from asks ([ADR 0082](../../adr/0082-pea-knows-a-capability-when-a-coworkers-words-reach-it.md)). An ask is what a coworker types, stored in `eval/pea/asks/`; `ts/apps/host/scripts/asks.ts --check` runs in the fast gate, holds every ask the search already finds, and fails a new operation or skill that no ask reaches. The search is the product's own `findCapabilities` over a catalog built without a host or Revit, so the gate costs seconds. Full gate green at `1b29bc2e07`.
 - 2026-12-27, owner (Option 3A): unified Page-as-Picture replaces T3's `html_render` / `html_preview` (now in `peaDroppedT3Tools`) and deletes the dead `diagram` MCP tool. `pe_do({ kind: "page" })` captures a 2x PNG via headless Edge (`ts/apps/host/src/page-capture.ts`), `capture_page` (`POST /pe/pages/capture`) snapshots existing Scratch or Pod Pages, and Pea embeds `![Title](<capturePath>)` (native T3 Markdown image + lightbox + Tailscale streaming across every provider, 0 `p3` lines) paired with `[Open Title](<openPath>)` into Pe's Desk pane. `rv` (`/pages/revit.js` + `/pages/revit.css`) is Revit 2025 desktop UI chrome only; prose/data cards, tabs, and accordions are banned in favor of real `<svg>` diagrams, `rv` facsimiles, and flat tables.
 - 2026-12-27, owner: `@` in Pea chat lists Revit documents (Open + Every Recent + Cloud via `GET /pe/documents`, ops excluded), piggybacking on `p3`'s existing `@` composer menu hook (~20 upstream lines across `ChatComposer.tsx` + `ComposerCommandMenu.tsx`).
 - 2026-12-24, agent: `read_image` opens any image the person's account can read, the same rule as `read_document` and the harness's shell ([ADR 0077](../../adr/0077-shared-capabilities-after-admission.md)). The old limit compared the path with the host process's folder, which in an install is the program folder, so it refused Desktop, Downloads and project shares. It was half of an ask-first flow whose `request_access` tool went away with Mastra.
@@ -246,6 +247,9 @@ restated here.
 
 ## Tried & rejected
 
+- 2026-12-29, counting an ask as told when its door's key appeared anywhere in the always-loaded text: a short key matched inside a longer one and a third of the credit was false. Told now needs the whole key.
+- 2026-12-29, hand-written search keywords on each ask, to stand in for what Pea types: whoever writes them fits them to the ranker. The second reading of found comes from queries Pea really sent, taken from run records.
+- 2026-12-29, one score per family that averages the rungs: a guard, a ratchet, a dated proof, a rate and a field count do not share a unit, and an average hid which one moved.
 - 2026-12-15, a keep list of T3 tools for Pea, and sending Pea's instructions without T3's guidance: Pea lost delegation and every tool T3 adds later, and T3's instruction files had to diverge from upstream.
 - 2026-12-01, checking credentials at send time read saved state apart from dispatch. It could not tell what a reused process held, and comparing generated files refused valid setups.
 - 2026-12-01, credential-derived setup IDs could still be rewritten under the same ID by T3. Rolling over identities and retiring provider homes could strand chats or lose their native state.
