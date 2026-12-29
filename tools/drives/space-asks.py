@@ -107,6 +107,8 @@ def plan_svg(pieces, run, box):
 
 
 with Drive("space-asks") as d:
+    d.command("build the Space runner the Host asks", "python", "tools/workstation.py", "with-sdk-source", "--", "dotnet", "build",
+              "dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "-c", "Release", "-v", "q", limit=600)
     d.setup("--year", "2026", "--model", f"{args.model}=A.rvt")
     doc = d.document()
     found = d.script("the longest level duct", FIND, doc)
