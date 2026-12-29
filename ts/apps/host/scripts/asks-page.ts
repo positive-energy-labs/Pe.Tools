@@ -10,7 +10,7 @@ that pass, with the commit and date a dated rung was last proven. Everything on 
   built, told, found   from asks.ts --json, computed now
   opens                from each ask's opens stamp (the last pass of its drive)
   gets there           from the newest eval/pea/runs/*.json that ran the ask
-  used                 from eval/pea/field.json
+  used                 from eval/pea/field.json: calls in 30 days through doors only this family names
 Default output: .artifacts/pea/scorecard.html
 `;
 
@@ -38,7 +38,12 @@ const runsSchema = z.object({
 });
 const fieldSchema = z.object({
   to: z.string(),
-  families: z.record(z.string(), z.object({ calls: z.number(), failed: z.number() })),
+  days30: z.object({
+    from: z.string(),
+    installs: z.number(),
+    families: z.record(z.string(), z.object({ calls: z.number(), ownCalls: z.number() })),
+    blind: z.array(z.string()),
+  }),
 });
 type Ask = z.infer<typeof askSchema>;
 type Cell = { pass: number; of: number; note?: string };
@@ -98,11 +103,7 @@ function gets(rows: readonly Ask[]): Cell {
     note: oldest(ran.map(({ run }) => run)),
   };
 }
-function rungs(rows: readonly Ask[], family?: string): Cell[] {
-  const used = family === undefined ? undefined : field?.families[family];
-  const everyUse = Object.values(field?.families ?? {});
-  const calls = used?.calls ?? everyUse.reduce((sum, row) => sum + row.calls, 0);
-  const failed = used?.failed ?? everyUse.reduce((sum, row) => sum + row.failed, 0);
+function rungs(rows: readonly Ask[]): Cell[] {
   return [
     share(rows, (ask) => ask.built),
     share(rows, (ask) => ask.told),
@@ -113,8 +114,13 @@ function rungs(rows: readonly Ask[], family?: string): Cell[] {
     },
     gets(rows.filter((ask) => !ask.broken)),
     gets(rows.filter((ask) => ask.broken)),
-    field ? { pass: calls - failed, of: calls, note: `to ${field.to}` } : { pass: 0, of: 0 },
   ];
+}
+function used(family: string): string {
+  if (!field) return `<td class="c none"><b>–</b></td>`;
+  if (field.days30.blind.includes(family)) return `<td class="c none"><b>–</b><i>not seen</i></td>`;
+  const row = field.days30.families[family] ?? { calls: 0, ownCalls: 0 };
+  return `<td class="c ${row.ownCalls ? "all" : "zero"}"><b>${row.ownCalls}</b><i>+${row.calls - row.ownCalls} shared</i></td>`;
 }
 
 const cell = ({ pass, of, note }: Cell) => {
@@ -144,7 +150,7 @@ const body = families
     const { title, after } = titles.get(family)!;
     return `<tr><td class="f"><details><summary><b>${esc(title)}</b><i>${esc(after)} · ${rows.length} asks</i></summary><ul>${rows
       .map(askRow)
-      .join("")}</ul></details></td>${rungs(rows, family).map(cell).join("")}</tr>`;
+      .join("")}</ul></details></td>${rungs(rows).map(cell).join("")}${used(family)}</tr>`;
   })
   .join("\n");
 const commit = git("rev-parse", "--short=10", "HEAD");
@@ -155,8 +161,8 @@ body{margin:0;padding:16px;font:14px/1.4 var(--font-sans,system-ui,sans-serif);c
 h1{font-size:18px;margin:0 0 2px}
 p{margin:0 0 12px;color:var(--muted-foreground,GrayText);font-size:12px}
 .w{overflow-x:auto}
-table{border-collapse:collapse;width:100%;min-width:720px}
-th{font-size:11px;font-weight:600;color:var(--muted-foreground,GrayText);text-align:center;vertical-align:bottom;padding:4px 4px 8px;width:76px}
+table{border-collapse:collapse;width:100%;min-width:660px}
+th{font-size:11px;font-weight:600;color:var(--muted-foreground,GrayText);text-align:center;vertical-align:bottom;padding:4px 4px 8px;width:68px}
 th:first-child{text-align:left;width:auto}
 td{border-top:1px solid var(--border,color-mix(in srgb,CanvasText 15%,transparent));padding:8px 4px;vertical-align:top}
 td.c{text-align:center}
@@ -174,11 +180,11 @@ li q{display:block}
 li span{display:block;font-size:11px;color:var(--muted-foreground,GrayText)}
 </style>
 <h1>What Pea knows</h1>
-<p>${asks.length} asks at ${commit}, ${new Date().toISOString().slice(0, 10)}. Each cell is asks that pass out of asks that rung can score. Built, Told and Found are computed from this commit. Opens and Pea carry the date and commit of their oldest proof. A dash means not measured yet.</p>
+<p>${asks.length} asks at ${commit}, ${new Date().toISOString().slice(0, 10)}. Each cell is asks that pass out of asks that rung can score. Built, Told and Found are computed from this commit. Opens and Pea carry the date and commit of their oldest proof. A dash means not measured yet. Used counts calls in the field through doors only that family names; shared is the rest, through doors several families name, and not seen means telemetry cannot name the family's doors.</p>
 <div class="w"><table>
 <tr><th>What a coworker asks for</th>${heads.map((head) => `<th>${head}</th>`).join("")}</tr>
 ${body}
-<tr class="t"><td class="f">All</td>${rungs(asks).map(cell).join("")}</tr>
+<tr class="t"><td class="f">All</td>${rungs(asks).map(cell).join("")}<td class="c none"><b>–</b>${field ? `<i>${field.days30.installs} installs, 30 days to ${field.to}</i>` : ""}</td></tr>
 </table></div>
 </html>
 `;

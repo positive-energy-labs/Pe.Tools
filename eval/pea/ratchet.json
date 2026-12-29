@@ -12,6 +12,7 @@
     "changes.near-my-ductwork",
     "changes.since-yesterdays-sync",
     "documents.see-sheet-m102",
+    "engineering.fans-and-rooms",
     "engineering.makeup-air-pdrop",
     "engineering.one-giant-room",
     "engineering.report-revised",
@@ -147,7 +148,6 @@
     "op:work.start",
     "skill:@product/skills/edit-shared-work",
     "skill:@product/skills/grill",
-    "skill:@product/skills/make-page",
     "skill:@product/skills/muse",
     "skill:@product/skills/show-me",
     "skill:@product/skills/write-revit-csharp-script"
