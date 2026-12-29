@@ -20,6 +20,15 @@ export async function portalServer() {
       setTimeout(() => response.end(name), wait);
       return;
     }
+    if (pathname === "/sheet" || pathname === "/locked") {
+      const locked = pathname === "/locked";
+      response.writeHead(locked ? 401 : 200, {
+        "content-type": locked ? "text/plain" : "application/pdf",
+        ...(locked ? {} : { "content-disposition": 'inline; filename="sheet.pdf"' }),
+      });
+      response.end(locked ? "Sign in first." : "%PDF-1.4\n");
+      return;
+    }
     response.setHeader("content-type", "text/html");
     if (pathname === "/cookie") response.setHeader("set-cookie", "who=earlier; Max-Age=9999");
     const body = {

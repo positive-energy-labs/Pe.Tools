@@ -16,8 +16,13 @@ export type BlockedReason = "disabled" | "covered" | "absent" | "offscreen" | "f
 export type GestureResult =
   | { outcome: "done"; rect: GestureRect | null; url: string; file?: string }
   | { outcome: "blocked"; reason: BlockedReason; hit?: string; url: string }
-  | { outcome: "mismatch"; wanted: string; got: string; url: string }
+  | { outcome: "mismatch"; had: number; typed: number; has: number; url: string }
   | { outcome: "misplaced"; wanted: string; hit: string; next: string; url: string };
+export interface UploadResult {
+  files: string[];
+  count: number;
+  url: string;
+}
 export interface GestureOptions {
   trace?: string;
   shots?: boolean;
@@ -31,8 +36,9 @@ interface Wire {
   source: string | null;
   flags: string;
   within: string | null;
+  hidden?: boolean;
 }
-type Mode = "press" | "arm" | "hover" | "locate" | "focus" | "value";
+type Mode = "press" | "arm" | "hover" | "locate" | "focus" | "select" | "value";
 type Point = { x: number; y: number };
 interface Probe {
   url: string;
@@ -78,13 +84,14 @@ async function probeResolvedElement(this: Element | null, mode: Mode): Promise<P
   const field = el.matches("input, textarea, select")
     ? (el as HTMLInputElement)
     : el.querySelector<HTMLInputElement>("input, textarea, select");
-  const read = () => (field ? field.value : el.innerText);
+  const read = () => (field ? field.value : el.innerText.replace(/\n$/, ""));
   if (mode === "value") return out(null, null, null, read());
-  if (mode === "focus") {
+  if (mode === "focus" || mode === "select") {
     const active = deepActive();
     if (!active || !(active === el || el.contains(active)))
       return out("focus", null, active ? active.tagName.toLowerCase() : null);
-    if (field && "setSelectionRange" in field && typeof field.value === "string")
+    if (mode === "select") document.execCommand("selectAll");
+    else if (field && "setSelectionRange" in field && typeof field.value === "string")
       try {
         field.setSelectionRange(field.value.length, field.value.length);
       } catch {}
@@ -217,7 +224,16 @@ function locateTargetElement(spec: Wire): HTMLElement | null {
       ].filter(
         (e) => (!spec.role || (e.getAttribute("role") || implicit(e)) === spec.role) && named(e),
       );
-  return pool.find(shown) ?? null;
+  return pool.find(shown) ?? (spec.hidden ? pool[0] : null) ?? null;
+}
+
+function fileInputOf(this: HTMLElement): HTMLInputElement | null {
+  const isFile = (e: Element | null | undefined) => e?.matches('input[type="file"]');
+  const labelled = (this as HTMLLabelElement).control;
+  if (isFile(this)) return this as HTMLInputElement;
+  return isFile(labelled)
+    ? (labelled as HTMLInputElement)
+    : this.querySelector<HTMLInputElement>('input[type="file"]');
 }
 
 const wire = (target: GestureTarget): Wire =>
@@ -287,17 +303,20 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
     }
   };
 
-  const run = async (target: GestureTarget, mode: Mode): Promise<Probe> => {
-    if (typeof target === "string" && isSnapshotRef(target)) {
-      const objectId = await resolveRefObjectId(page, target);
-      return runOnObjectId(objectId, mode);
-    }
+  const resolveObjectId = async (target: GestureTarget, hidden = false) => {
+    if (typeof target === "string" && isSnapshotRef(target))
+      return resolveRefObjectId(page, target);
+    const spec: Wire = { ...wire(target), hidden };
     const located = await page.send("Runtime.evaluate", {
-      expression: `(${locateTargetElement.toString()})(${JSON.stringify(wire(target))})`,
+      expression: `(${locateTargetElement.toString()})(${JSON.stringify(spec)})`,
       returnByValue: false,
     });
-    const objectId = located.result.objectId;
-    if (located.exceptionDetails || !objectId) {
+    return located.exceptionDetails ? undefined : located.result.objectId;
+  };
+
+  const run = async (target: GestureTarget, mode: Mode): Promise<Probe> => {
+    const objectId = await resolveObjectId(target);
+    if (!objectId) {
       return {
         url: await page.evaluate(() => location.href),
         reason: "absent",
@@ -389,10 +408,13 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
     }
     return { outcome: "done", rect: p.rect, url: p.url };
   };
-  const focus = async (target: GestureTarget): Promise<GestureResult | Probe> => {
+  const focus = async (
+    target: GestureTarget,
+    mode: "focus" | "select" = "focus",
+  ): Promise<GestureResult | Probe> => {
     const clicked = await point("click", target);
     if (clicked.outcome !== "done") return clicked;
-    const p = await run(target, "focus");
+    const p = await run(target, mode);
     return p.reason ? blocked(p) : { ...p, rect: clicked.rect };
   };
 
@@ -431,21 +453,31 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
     click: async (target: GestureTarget) => record("click", target, await point("click", target)),
     clickAt: async (selector: string) => record("click", selector, await point("click", selector)),
     hover: async (target: GestureTarget) => record("hover", target, await point("hover", target)),
-    async type(target: GestureTarget, text: string): Promise<GestureResult> {
-      const focused = await focus(target);
+    async type(
+      target: GestureTarget,
+      text: string,
+      { replace = false }: { replace?: boolean } = {},
+    ): Promise<GestureResult> {
+      const focused = await focus(target, replace ? "select" : "focus");
       if ("outcome" in focused) return record("type", target, focused);
       const before = focused.value ?? "";
-      await page.send("Input.insertText", { text });
+      if (text) await page.send("Input.insertText", { text });
+      else if (replace) await key("Delete");
       const after = await run(target, "value");
       if (after.reason) return record("type", target, blocked(after));
-      const wanted = before + text;
       const got = after.value ?? "";
       return record(
         "type",
         target,
-        got === wanted
+        got === (replace ? text : before + text)
           ? { outcome: "done", rect: focused.rect, url: after.url }
-          : { outcome: "mismatch", wanted, got, url: after.url },
+          : {
+              outcome: "mismatch",
+              had: before.length,
+              typed: text.length,
+              has: got.length,
+              url: after.url,
+            },
       );
     },
     async press(
@@ -471,6 +503,41 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
       }
       await capture(file, rect);
       return record("shot", target ?? null, { outcome: "done", rect, url: await url(), file });
+    },
+    async upload(target: GestureTarget, files: string[]): Promise<UploadResult> {
+      const near = await resolveObjectId(target, true);
+      const found = near
+        ? await page.send("Runtime.callFunctionOn", {
+            objectId: near,
+            functionDeclaration: fileInputOf.toString(),
+          })
+        : undefined;
+      const objectId = found?.result.objectId;
+      if (!objectId)
+        throw new BrowserError(
+          "NotFileInput",
+          `${describeTarget(target)} is not a file input and holds none. Try --selector 'input[type=file]', which finds a hidden one too; some pages add it only after you click their upload button.`,
+          { outcome: "not-sent" },
+        );
+      const read = async (functionDeclaration: string) =>
+        (
+          await page.send("Runtime.callFunctionOn", {
+            objectId,
+            functionDeclaration,
+            returnByValue: true,
+          })
+        ).result.value;
+      if (files.length > 1 && !(await read("function () { return this.multiple; }")))
+        throw new BrowserError(
+          "InvalidArgument",
+          `${describeTarget(target)} takes one file at a time. Run upload once per --file.`,
+          { outcome: "not-sent" },
+        );
+      await page.send("DOM.setFileInputFiles", { files, objectId });
+      const names = (await read(
+        "function () { return [...this.files].map((file) => file.name); }",
+      )) as string[];
+      return { files: names, count: names.length, url: await url() };
     },
     async locate(target: GestureTarget): Promise<GestureRect | null> {
       return (await run(target, "locate")).rect;

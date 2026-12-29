@@ -3,6 +3,7 @@ import { Option, Schema } from "effect";
 import { McpServer, type CallToolResult, type ServerContext } from "@modelcontextprotocol/server";
 import { peaProductTools } from "./pea/index.ts";
 import { peaAgentInstructions } from "./pea/instructions.ts";
+import { picturesOf } from "./shared/read-image.ts";
 import { capResultText } from "./shared/spill.ts";
 import type { McpTool, PeaToolHost } from "./shared/tool.ts";
 
@@ -17,19 +18,17 @@ const engineCallId = (meta: unknown) =>
   });
 
 function toContent(tool: McpTool, result: unknown): CallToolResult {
-  const modelOutput = tool.toModelOutput?.(result) as
-    | {
-        type: "content";
-        value: Array<{ type: string; text?: string; data?: string; mediaType?: string }>;
-      }
-    | undefined;
-  if (modelOutput?.type === "content")
+  const shown = picturesOf(result);
+  if (shown)
     return {
-      content: modelOutput.value.map((part) =>
-        part.type === "media"
-          ? { type: "image", data: part.data ?? "", mimeType: part.mediaType ?? "image/png" }
-          : { type: "text", text: part.text ?? "" },
-      ),
+      content: [
+        { type: "text", text: shown.text },
+        ...shown.images.map((image) => ({
+          type: "image" as const,
+          data: image.data,
+          mimeType: image.mediaType,
+        })),
+      ],
     };
   const record = result as { isError?: unknown; text?: unknown; content?: unknown } | null;
   if (record?.isError === true) {

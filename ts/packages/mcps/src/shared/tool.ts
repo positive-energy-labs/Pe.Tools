@@ -22,7 +22,6 @@ export type McpTool<S extends z.ZodType = z.ZodType> = {
   description: string;
   inputSchema: S;
   execute: (input: z.infer<S>, context: McpToolContext) => Promise<unknown>;
-  toModelOutput?: (output: unknown) => unknown;
 };
 
 export const createTool = <S extends z.ZodType>(tool: McpTool<S>): McpTool<S> => tool;

@@ -276,6 +276,34 @@ test("relay isolates attached custody from owned browsers and preserves persiste
   }
 });
 
+test("two chats on the saved profile share its browser, and the launcher's stop leaves the other's tab open", async () => {
+  const launch = () => openBrowser({ mode: "headless", persistent: true, lifetime: "session" });
+  const first = await launch();
+  ownedToClose.push(first);
+  const second = await launch();
+  ownedToClose.push(second);
+  expect(first.info).toMatchObject({ viaRelay: true, custody: "owned" });
+  expect(second.info).toMatchObject({
+    viaRelay: true,
+    custody: "attached",
+    upstreamEndpoint: first.info.upstreamEndpoint,
+  });
+  const one = await first.page({ url: "data:text/html,<title>One" });
+  const two = await second.page({ url: "data:text/html,<title>Two" });
+  await first.close();
+  await vi.waitFor(async () =>
+    expect((await second.targets()).map(({ id }) => id)).not.toContain(one.targetId),
+  );
+  expect(await two.evaluate(() => document.title)).toBe("Two");
+
+  const third = await launch();
+  ownedToClose.push(third);
+  expect(third.info.custody).toBe("owned");
+  await second.close();
+  await third.close();
+  expect(await listBrowsers()).toEqual([]);
+}, 60_000);
+
 test("a browser that has not answered keeps one pending connection across attach calls", async () => {
   const sockets = new WebSocketServer({ noServer: true });
   sockets.on("connection", (socket) =>

@@ -32,8 +32,10 @@ pea browser guide
 pea browser attach
 pea browser launch --visible --persistent
 pea browser active SESSION
+pea browser SESSION open https://example.com
 pea browser targets SESSION
 pea browser SESSION snapshot --target TARGET
+pea browser SESSION text --target TARGET
 pea browser SESSION click --target TARGET --ref @e1
 pea browser SESSION download --target TARGET --click-ref @e2 --dir ./downloads
 pea browser SESSION Page.navigate --target TARGET --params-file nav.json
