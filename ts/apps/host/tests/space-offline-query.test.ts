@@ -512,7 +512,30 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           { key: "space.query", request: { documentKey: DOC, question: route } },
           human,
         );
-        expect([unselected.status, unselected.json?.error?.code]).toEqual([400, "read.invalid"]);
+        expect(unselected.status, unselected.text).toBe(200);
+        expect(unselected.json).toMatchObject({
+          asOf: "last-capture",
+          status: "answered",
+          liveSession: null,
+          provenance: { basis: { key: DOC, revision: 9 }, observedAt: "2026-12-16T10:31:00.000Z" },
+        });
+        expect(unselected.json.answer.certified[0].verdict).toBe("CLEAR");
+        const neverCaptured = await offline.http(
+          "/call",
+          {
+            key: "space.query",
+            request: { documentKey: DOC.replace(/.$/, "x"), question: route },
+          },
+          human,
+        );
+        expect(neverCaptured.status, neverCaptured.text).toBe(200);
+        expect(neverCaptured.json).toMatchObject({
+          asOf: "last-capture",
+          status: "gap",
+          gap: { kind: "missing-observation" },
+        });
+        expect(neverCaptured.json.gap.reason).toContain("op:instances.open");
+        for (const chosen of [insideGot, emptyAnswer]) expect(chosen.asOf).toBe("chosen");
 
         const crossing = await viaHttp({
           observationId: occupiedId,
@@ -556,6 +579,9 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         });
         expect(exactBasis.status).toBe("answered");
         expect(exactBasis.provenance.observationIds).toEqual([occupiedId, emptyId].toSorted());
+        expect(unselected.json.provenance.observationIds).toEqual(
+          exactBasis.provenance.observationIds,
+        );
 
         const own = { key: DOC, source: DOC, fence: FENCE, revision: 9 };
         const conflicts: Array<[object, string, string[]]> = [
