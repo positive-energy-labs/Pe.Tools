@@ -12,7 +12,7 @@ import {
   PE_MCP_PATH,
   PE_SIGN_IN_PATH,
 } from "@pe/host-contracts/contracts";
-import { LastPerson, pageKeyOf, pageSlugOf } from "@pe/host-contracts/agent";
+import { LastPerson, pageKeyOf, pageSlugOf, routeKeys } from "@pe/host-contracts/agent";
 import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 
 import {
@@ -76,7 +76,7 @@ import {
   HostLifecycle,
   resolveHostVersion,
 } from "./host-lifecycle.ts";
-import { identityRefusal, refusalJson } from "./http-problems.ts";
+import { identityRefusal, refusalJson, refusalOf } from "./http-problems.ts";
 import { getHostStatus } from "./local-ops.ts";
 import { resolveSessionLaunchSpec } from "./local/installed-app.ts";
 import { findPeProduct, RevitOperatorClient } from "./local/index.ts";
@@ -203,7 +203,14 @@ const transportAdmission = HttpRouter.middleware(
       if (admission._tag === "Failure")
         return Response.jsonUnsafe(...refusalJson("permission", admission.failure));
       return yield* handler;
-    }),
+    }).pipe(
+      Effect.tap((response) =>
+        Effect.gen(function* () {
+          const code = refusalOf(response);
+          if (code) (yield* ReceiptExport).countRefusal(code, (yield* RequestIdentity).caller);
+        }),
+      ),
+    ),
   { global: true },
 );
 
@@ -218,7 +225,7 @@ export const coreRequestIdentityMiddleware = (
   const mintedBrowserTokens = new Set<string>();
   return HttpRouter.middleware<{
     provides: RequestIdentity;
-    requires: PrincipalVerifier | RunRegistry | HostLifecycle | LastPerson;
+    requires: PrincipalVerifier | RunRegistry | HostLifecycle | LastPerson | ReceiptExport;
   }>()(
     (handler) =>
       Effect.gen(function* () {
@@ -226,6 +233,12 @@ export const coreRequestIdentityMiddleware = (
         const verifier = yield* PrincipalVerifier;
         const lastPerson = yield* LastPerson;
         const lifecycle = yield* HostLifecycle;
+        const receipts = yield* ReceiptExport;
+        const refuse = (...[code, message, status]: Parameters<typeof identityRefusal>) =>
+          Effect.sync(() => {
+            receipts.countRefusal(code, { kind: "anonymous" });
+            return identityRefusal(code, message, status);
+          });
         const raw = rawNodeRequest(req);
         const boundPort = port();
         const peerAddress = Option.getOrUndefined(req.remoteAddress) ?? raw?.socket?.remoteAddress;
@@ -248,7 +261,7 @@ export const coreRequestIdentityMiddleware = (
           ...url.searchParams.getAll(HOST_RUNTIME_SERVICE_QUERY),
         ])
           if (service !== undefined && service !== config.serviceName)
-            return identityRefusal(
+            return yield* refuse(
               "runtime.owner-mismatch",
               `This host serves '${config.serviceName}', not '${service}'.`,
               403,
@@ -264,7 +277,7 @@ export const coreRequestIdentityMiddleware = (
           path === hostProcessIdentity.healthPath;
         if (flatHeaders["x-pe-service-token"] !== undefined && !serviceAdmin) {
           if (!health)
-            return identityRefusal(
+            return yield* refuse(
               "grant.context-cannot-hold",
               "Service credentials require a local service control.",
               403,
@@ -289,14 +302,14 @@ export const coreRequestIdentityMiddleware = (
         const hasBearer = /^Bearer\s+\S+/i.test(flatHeaders.authorization ?? "");
         if (hasBearer) {
           if (browser) {
-            return identityRefusal(
+            return yield* refuse(
               "context.unknown",
               "A browser request cannot present a T3 thread bearer.",
               403,
             );
           }
           if (!directLoopback && !isMcpPath) {
-            return identityRefusal(
+            return yield* refuse(
               "identity.local-only",
               "A T3 thread bearer is honored only on the loopback.",
               403,
@@ -310,13 +323,13 @@ export const coreRequestIdentityMiddleware = (
         if (verified.kind === "rejected") {
           if (hasBearer) {
             if (verified.reason === "local-only") {
-              return identityRefusal(
+              return yield* refuse(
                 "identity.local-only",
                 "A T3 thread bearer is honored only on the loopback.",
                 403,
               );
             }
-            const rejected = identityRefusal(
+            const rejected = yield* refuse(
               "context.unknown",
               "T3 does not know this bearer, or its session ended.",
               401,
@@ -334,13 +347,13 @@ export const coreRequestIdentityMiddleware = (
               },
             });
           }
-          return identityRefusal("identity.host", "Credential rejected.", 403);
+          return yield* refuse("identity.host", "Credential rejected.", 403);
         }
         if (
           (verified.kind === "person" && verified.role === "guest") ||
           (verified.kind === "agent" && verified.initiator === "guest")
         ) {
-          return identityRefusal("identity.host", "Guest Share has no Pe access.", 403);
+          return yield* refuse("identity.host", "Guest Share has no Pe access.", 403);
         }
 
         if (health && peaActive?.())
@@ -353,7 +366,7 @@ export const coreRequestIdentityMiddleware = (
           );
 
         if (!directLoopback && verified.kind === "absent" && !isMcpResourceMetadata) {
-          const required = identityRefusal("identity.required", "Authentication required.", 401);
+          const required = yield* refuse("identity.required", "Authentication required.", 401);
           return isMcpPath
             ? Response.setHeader(required, "www-authenticate", mcpChallenge())
             : required;
@@ -365,7 +378,7 @@ export const coreRequestIdentityMiddleware = (
             pathname === "/pe/share" ||
             pathname.startsWith("/pe/share/"))
         ) {
-          return identityRefusal(
+          return yield* refuse(
             "identity.local-only",
             "This control is available only on the local loopback authority.",
             403,
@@ -377,7 +390,7 @@ export const coreRequestIdentityMiddleware = (
           verified.role === "client" &&
           (pathname === "/pe/mcp" || pathname.startsWith("/pe/mcp/"))
         ) {
-          return identityRefusal(
+          return yield* refuse(
             "identity.host",
             "A client session reads Pe; it cannot open an MCP session.",
             403,
@@ -402,7 +415,7 @@ export const coreRequestIdentityMiddleware = (
             return yield* Effect.provideService(next, RequestIdentity, serviceId);
           }
           if (presentedServiceToken !== undefined)
-            return identityRefusal("identity.host", "Service credential rejected.", 403);
+            return yield* refuse("identity.host", "Service credential rejected.", 403);
         }
 
         const serve = Effect.fnUntraced(function* (admitted: RequestIdentityValue) {
@@ -428,13 +441,13 @@ export const coreRequestIdentityMiddleware = (
             pageSlugOf(page) !== slug ||
             (caller.kind === "page" && caller.page !== page)
           )
-            return identityRefusal("identity.page", "Expected one canonical Page slug.", 400);
+            return yield* refuse("identity.page", "Expected one canonical Page slug.", 400);
           if (
             caller.kind === "anonymous" ||
             caller.kind === "service" ||
             (caller.kind === "external-mcp" && !caller.device && !identity.readOnly)
           )
-            return identityRefusal(
+            return yield* refuse(
               "context.missing",
               "Page attribution requires an admitted caller.",
               401,
@@ -452,7 +465,7 @@ export const coreRequestIdentityMiddleware = (
             verified.kind === "agent" ||
             (verified.kind === "person" && (verified.role !== "owner" || verified.device))
           ) {
-            return identityRefusal(
+            return yield* refuse(
               "context.unknown",
               "A browser or remote request cannot present a caller context.",
               403,
@@ -460,7 +473,7 @@ export const coreRequestIdentityMiddleware = (
           }
           const ctxCaller = contextCallerOf(presentedContext);
           if (!ctxCaller) {
-            return identityRefusal(
+            return yield* refuse(
               "context.unknown",
               "This host never minted that caller context.",
               403,
@@ -477,14 +490,14 @@ export const coreRequestIdentityMiddleware = (
         if (directLoopback && browser) {
           const allowedFrontend = yield* frontendOrigin;
           if (!documentRead && flatHeaders["sec-fetch-site"] === "cross-site")
-            return identityRefusal(
+            return yield* refuse(
               "identity.origin",
               "Cross-site requests cannot change this host.",
               403,
             );
           const expectedHostOrigin = `http://127.0.0.1:${boundPort}`;
           if (origin !== undefined && origin !== expectedHostOrigin && origin !== allowedFrontend) {
-            return identityRefusal(
+            return yield* refuse(
               "identity.origin",
               "Origin is not this host or its recorded checkout frontend.",
               403,
@@ -496,7 +509,7 @@ export const coreRequestIdentityMiddleware = (
               Effect.succeed(Response.setHeader(response, "x-pe-web-build", webBuild)),
             );
             if (!documentRead && req.method !== "OPTIONS" && pageBuild !== webBuild)
-              return identityRefusal("context.missing", "Reload to use the updated Pe.Tools.", 403);
+              return yield* refuse("context.missing", "Reload to use the updated Pe.Tools.", 403);
           }
           const staticResource = isStaticPublicRead(documentRead, pathname);
           if (
@@ -505,7 +518,7 @@ export const coreRequestIdentityMiddleware = (
             expectedService === undefined &&
             queryService === null
           ) {
-            return identityRefusal(
+            return yield* refuse(
               "runtime.owner-missing",
               "Browser API requests require their original runtime service identity.",
               403,
@@ -559,7 +572,7 @@ export const coreRequestIdentityMiddleware = (
             cookieToken !== undefined &&
             !mintedBrowserTokens.has(cookieToken)
           ) {
-            return identityRefusal(
+            return yield* refuse(
               "context.missing",
               "Browser session cookie is no longer valid on this host.",
               403,
@@ -581,7 +594,7 @@ export const coreRequestIdentityMiddleware = (
 
         const identified = yield* Effect.result(identify(verified, randomUUID(), via));
         if (identified._tag === "Failure") {
-          return identityRefusal(
+          return yield* refuse(
             identified.failure.problem,
             identified.failure.message,
             identified.failure.status,
@@ -592,7 +605,7 @@ export const coreRequestIdentityMiddleware = (
           identified.success.caller.kind === "anonymous" &&
           !(ownNavigation && destination === "document")
         )
-          return identityRefusal("context.missing", "Open this Page in the current app.", 403);
+          return yield* refuse("context.missing", "Open this Page in the current app.", 403);
         return maybeSetBrowserCookie(yield* serve(identified.success));
       }),
     { global: true },
@@ -927,7 +940,11 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
       const { door: inProc, httpApp } = yield* makeSharedInProcDoor(innerRoutes);
       liveInProc = inProc;
       return Layer.mergeAll(
-        mcpRoute(inProc, port),
+        mcpRoute(
+          inProc,
+          new Set([...routeKeys, ...registrations.map(({ spec }) => spec.route)]),
+          port,
+        ),
         HttpRouter.add("*", "/", httpApp),
         HttpRouter.add("*", "/*", httpApp),
       );

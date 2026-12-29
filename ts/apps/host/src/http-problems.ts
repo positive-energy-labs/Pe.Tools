@@ -30,6 +30,9 @@ export const nextDoor = (code: RefusalCode) => {
 
 export const REFUSAL_HEADER = "x-pe-refusal";
 
+export const refusalOf = (response: HttpServerResponse.HttpServerResponse) =>
+  everyRefusalCode.find((code) => code === response.headers[REFUSAL_HEADER]);
+
 type HttpRefusal = Pick<DoorFailure, "message" | "status"> & { readonly problem: RefusalCode };
 
 export function refusalJson(

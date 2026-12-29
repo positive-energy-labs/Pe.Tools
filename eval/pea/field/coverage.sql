@@ -1,5 +1,12 @@
 SELECT
-  multiIf(event != 'host_op', event, properties.origin_class = 'pea', 'host_op by Pea', 'host_op by others') AS signal,
+  multiIf(
+    event = '$mcp_tool_call' AND notEmpty(coalesce(toString(properties.capability_key), '')), '$mcp_tool_call naming its capability',
+    event = 'refusal_count' AND properties.origin_class = 'pea', 'refusal_count by Pea',
+    event = 'refusal_count' AND notEmpty(coalesce(toString(properties.origin_class), '')), 'refusal_count by others',
+    event != 'host_op', event,
+    properties.origin_class = 'pea', 'host_op by Pea',
+    'host_op by others'
+  ) AS signal,
   countIf(timestamp >= toDateTime('{to}') - INTERVAL 30 DAY) AS events_30,
   uniqIf(properties.install_id, timestamp >= toDateTime('{to}') - INTERVAL 30 DAY) AS installs_30,
   uniqIf(properties.install_id, timestamp >= toDateTime('{to}') - INTERVAL 7 DAY) AS installs_7,

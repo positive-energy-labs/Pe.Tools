@@ -538,6 +538,7 @@ class BuildLaneTests(unittest.TestCase):
         pe_revit = ["dotnet", "tool", "run", "pe-revit", "--"]
         for command, laned in (
             (["dotnet", "build", "dotnet/Pe.App/Pe.App.csproj"], True),
+            (["dotnet", "tool", "restore"], False),
             ([*pe_revit, "test", "--project", "dotnet/Pe.Shared.Tests/Pe.Shared.Tests.csproj"], True),
             ([*pe_revit, "test", "--project", "dotnet/Pe.Revit.Tests/Pe.Revit.Tests.csproj"], False),
             ([*pe_revit, "test"], False),

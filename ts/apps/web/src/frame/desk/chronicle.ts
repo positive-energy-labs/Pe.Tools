@@ -401,7 +401,7 @@ async function readActivity(toMs: number, signal: AbortSignal) {
 
 export function useDeskChronicle(register: ReturnType<typeof currentRegister>, visible = true) {
   const [activity, setActivity] = useState<Awaited<ReturnType<typeof readActivity>>>();
-  const [loading, setLoading] = useState(true);
+  const [reading, setReading] = useState<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now);
   const [revision, reload] = useReducer((n: number) => n + 1, 0);
@@ -414,11 +414,11 @@ export function useDeskChronicle(register: ReturnType<typeof currentRegister>, v
       clearTimeout(timer);
       request?.abort();
       if (document.visibilityState === "hidden") return;
-      request = new AbortController();
-      const { signal } = request;
+      const mine = (request = new AbortController());
+      const { signal } = mine;
       const end = Date.now();
       setNow(end);
-      setLoading(true);
+      setReading(mine);
       try {
         const result = await readActivity(end, signal).catch((failure: unknown) => {
           if (
@@ -436,8 +436,9 @@ export function useDeskChronicle(register: ReturnType<typeof currentRegister>, v
       } catch {
         if (signal.aborted) return;
         setError("Couldn’t refresh activity. Try Refresh to check for newer events.");
+      } finally {
+        setReading((current) => (current === mine ? null : current));
       }
-      setLoading(false);
       timer = setTimeout(refresh, 60_000);
     };
     void refresh();
@@ -454,5 +455,13 @@ export function useDeskChronicle(register: ReturnType<typeof currentRegister>, v
     return live.concat(activity?.events ?? []).sort((a, b) => b.at - a.at);
   }, [activity, register, now]);
 
-  return { events, loading, error, now, reload, truncated: activity?.truncated ?? false };
+  return {
+    events,
+    answered: activity !== undefined,
+    reading: reading !== null,
+    error,
+    now,
+    reload,
+    truncated: activity?.truncated ?? false,
+  };
 }
