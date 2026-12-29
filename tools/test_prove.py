@@ -168,6 +168,39 @@ class ProveTests(unittest.TestCase):
             self.assertEqual(expected_sandbox, calls[0][1].get("PE_SDK_RELEASE_SANDBOX"))
             self.assertEqual(expected_sandbox, calls[1][1].get("PE_SDK_RELEASE_SANDBOX"))
 
+    def test_detect_revit_clr_reads_runtimeconfig_or_defaults_to_net48(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r24 = Path(tmp) / "Revit 2024"
+            r24.mkdir()
+            self.assertEqual("net48", prove.detect_revit_clr(r24))
+
+            r25 = Path(tmp) / "Revit 2025"
+            r25.mkdir()
+            (r25 / "RevitNET.runtimeconfig.json").write_text(
+                json.dumps({"runtimeOptions": {"tfm": "net8.0"}}),
+                encoding="utf-8",
+            )
+            self.assertEqual("net8.0", prove.detect_revit_clr(r25))
+
+            r26_10 = Path(tmp) / "Revit 2026"
+            r26_10.mkdir()
+            (r26_10 / "RevitNET.runtimeconfig.json").write_text(
+                json.dumps({"runtimeOptions": {"tfm": "net10.0-windows"}}),
+                encoding="utf-8",
+            )
+            self.assertEqual("net10.0", prove.detect_revit_clr(r26_10))
+
+    def test_revit_build_spec_and_year_selection(self):
+        self.assertEqual(("Debug.R24", "net48", []), prove.revit_build_spec(2024, "net48"))
+        self.assertEqual(("Debug.R25", "net8.0-windows", ["-p:PeRevitClr=net8.0"]), prove.revit_build_spec(2025, "net8.0"))
+        self.assertEqual(("Debug.R26", "net8.0-windows", ["-p:PeRevitClr=net8.0"]), prove.revit_build_spec(2026, "net8.0"))
+        self.assertEqual(("Debug.R26", "net10.0-windows", ["-p:PeRevitClr=net10.0"]), prove.revit_build_spec(2026, "net10.0"))
+        self.assertEqual([2026, 2024], prove.parse_revit_years(None, [2024, 2025, 2026]))
+        self.assertEqual([2025, 2026, 2024], prove.parse_revit_years("all", [2024, 2025, 2026]))
+        self.assertEqual([2025, 2024], prove.parse_revit_years("2025,2024", [2024, 2025, 2026]))
+        with self.assertRaises(RuntimeError):
+            prove.parse_revit_years("2025", [2024, 2026])
+
 
 if __name__ == "__main__":
     unittest.main()
