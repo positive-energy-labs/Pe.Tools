@@ -50,7 +50,7 @@ export const roomWrite = (
       yield* productDecode(nativeRequestSchema(key), input, "native.input");
       const replacement = yield* replacementEvidence(target, `${key}.preview`, ctx.preview);
       return {
-        request: { ...input, replacing: replacement.regions ?? undefined },
+        request: replacement.regions ? { ...input, replacing: replacement.regions } : input,
         evidence: replacement,
         edit: ctx.bindEdit(["writeIntent", key], "success"),
       };

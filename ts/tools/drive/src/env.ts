@@ -397,13 +397,13 @@ export async function cleanHome(state: Pick<RunState, "lane" | "home">): Promise
         ? `\\\\?\\UNC\\${container.slice(2)}`
         : `\\\\?\\${container}`
       : container;
-  for (let i = 0; i < 5; i += 1) {
+  for (let i = 0; i < 8; i += 1) {
     try {
-      rmSync(target, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true, maxRetries: 3, retryDelay: 250 });
       return;
     } catch (error) {
       if (!existsSync(container)) return;
-      if (i === 4)
+      if (i === 7)
         throw new Error(`No Revit left open, but home stays on disk: ${target} (${String(error)})`);
       await sleep(2000);
     }
