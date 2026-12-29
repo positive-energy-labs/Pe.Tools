@@ -53,6 +53,10 @@ def census_row(d, pid):
     return next((row for row in machine["revit"]["sessions"] or [] if (row.get("process") or {}).get("pid") == pid), None)
 
 
+def build(who, row):
+    print(f"ANSWER {who} runs the add-in build " + json.dumps({k: row.get(k) for k in ("buildStamp", "lane", "sourceRoot", "installedRoot")}), flush=True)
+
+
 def reading(d, name, session):
     return d.http(name, "GET", f"/instances/readings?{urlencode({'read': 'dialogs', 'session': json.dumps(session)})}")
 
@@ -116,6 +120,7 @@ def our_revit(d):
     first = reading(d, "windows of a quiet Revit", own)
     d.check("the reading names the process", first["process"]["pid"] and first["dialogsUnread"] is None, first)
     pid = first["process"]["pid"]
+    build("our Revit", d.until("our Revit is in the census", lambda: census_row(d, pid), 100))
     answered(d, "our Revit", model, pid, own, {"press": "No"}, "answered No")
     answered(d, "our Revit, closed", model, pid, own, {"close": True}, "answered Cancel")
     d.http("a session that does not exist", "GET",
@@ -128,9 +133,10 @@ def persons_revit(d):
         by_pid = {"pid": person.pid}
         started = time.monotonic()
         d.until("the person's Revit registers with the SDK", lambda: registered(d, person.pid), 240)
-        row = d.until("the person's Revit is listed", lambda: (r := census_row(d, person.pid)) and r["products"] and r, 60)
+        row = d.until("the person's Revit is listed", lambda: (r := census_row(d, person.pid)) and r["products"] and r, 100)
         d.keep("person-row", row)
         print(f"ANSWER the person's Revit connected after {time.monotonic() - started:.0f} s", flush=True)
+        build("the person's Revit", row)
         d.check("it is a person's", row["custody"] == "observed", row)
         quiet = reading(d, "windows of the person's quiet Revit", by_pid)
         print("ANSWER modal windows of the person's quiet Revit " + json.dumps([[w["className"], w["title"]] for w in quiet["dialogs"] or [] if w["isModal"]]), flush=True)
@@ -178,7 +184,8 @@ def unsigned_prompt(d):
         left = d.sdk("pe-revit after the press", "seat", "dialogs", "--pid", person.pid)["dialogs"]
         d.check("pe-revit says it is gone", window["hwndHex"].lower() not in [w["hwndHex"].lower() for w in left], left)
         d.until("that Revit registers with the SDK", lambda: registered(d, person.pid), 180)
-        row = d.until("the Machine reading lists it as connected", lambda: (r := census_row(d, person.pid)) and r["products"] and r, 60)
+        row = d.until("the Machine reading lists it as connected", lambda: (r := census_row(d, person.pid)) and r["products"] and r, 100)
+        build("the prompted Revit", row)
         d.check("as a person's Revit", row["custody"] == "observed", row)
     finally:
         person.kill()

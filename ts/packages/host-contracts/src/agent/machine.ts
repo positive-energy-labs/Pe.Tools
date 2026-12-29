@@ -215,10 +215,12 @@ export const planWaits = (machine: Pick<Machine, "update">): OfferedUpdate | nul
 
 export function dialogWords(dialogs: readonly SeatDialogSnapshot[]) {
   const w = dialogs.find((x) => x.isModal) ?? dialogs[0];
-  const parts = [w?.title.trim(), w?.bodyText.trim()].filter(Boolean);
   if (!w) return "a dialog";
+  const title = w.title.trim();
+  const body = w.bodyText.trim();
+  const named = title ? `"${title}"` : "a dialog";
+  const says = body ? `${named}: "${body}"` : `${named}, whose text could not be read`;
   const buttons = w.buttons.map((button) => button.text.trim()).filter(Boolean);
-  const says = parts.length ? parts.map((s) => `"${s}"`).join(": ") : "a dialog";
   return `${says} (window ${w.hwndHex}${buttons.length ? `, buttons: ${buttons.join(", ")}` : ""})`;
 }
 

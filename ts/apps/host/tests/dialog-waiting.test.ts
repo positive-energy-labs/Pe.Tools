@@ -544,10 +544,17 @@ test("a failed session dialogs read still gives the title without inventing text
   const outcome = JSON.parse(res.text) as CapabilityActOutcome;
   expect(outcome).toMatchObject({ kind: "refused", code: "capability.pending" });
   if (outcome.kind !== "refused") throw new Error("expected refused");
-  expect(outcome.reason).toContain(`Revit waits on "${TITLE}" (window 0x2329).`);
+  expect(outcome.reason).toContain(
+    `Revit waits on "${TITLE}", whose text could not be read (window 0x2329).`,
+  );
   expect(outcome.reason).not.toContain(`"${TITLE}":`);
   expect(attention(await readMachine()).join(" ")).toContain(`Revit 2026 waits on "${TITLE}"`);
   expect(dialogWords([])).toBe("a dialog");
+  expect(
+    dialogWords([
+      { ...dialogsResult.dialogs[0]!, title: "Revit", bodyText: "", buttons: [{ text: "OK" }] },
+    ]),
+  ).toBe('"Revit", whose text could not be read (window 0x2329, buttons: OK)');
 
   release = true;
 }, 30_000);
