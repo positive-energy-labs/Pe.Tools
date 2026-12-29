@@ -93,7 +93,8 @@ async function answered(
   answer: { press?: string; close?: boolean },
   expectName: string,
 ): Promise<void> {
-  await d.script(`${who}: raise the question`, ASK, model);
+  const docTarget: DocumentRow = { ...model, target: { kind: "document", key: model.key } };
+  await d.script(`${who}: raise the question`, ASK, docTarget);
   const row = await d.until(
     `${who}: the Machine reading lists it`,
     async () => {
@@ -150,7 +151,7 @@ async function answered(
     `${who}: pe-revit says it is gone`,
     (await secondReader(d, `${who}: pe-revit after`, pid)).length === 0,
   );
-  const nameRes = await d.script<{ name: string }>(`${who}: the project's name`, NAME, model);
+  const nameRes = await d.script<{ name: string }>(`${who}: the project's name`, NAME, docTarget);
   await d.check(`${who}: Revit took that branch`, nameRes.name === expectName, nameRes.name);
 }
 
