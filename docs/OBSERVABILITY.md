@@ -19,8 +19,8 @@ the firm's explicit `posthog.api-key` in `keys.json`. Missing configuration disa
 | `revit_process_exit` | Installed host through Tray | Windows reported a signed `exit_code` for a verified Revit process. Join `revit_process_session_id` to the add-in's `process_session_id` on the same installation. |
 | `revit_watch_failed` | Installed host through Tray | The observer could not verify the process or read its exit code. Exclude these from exit counts. |
 | `app_boot` | Revit add-in startup, host startup | Version fleet and daily active users. Host startup also reports listener and service claim timings, claim attempts and whether an update preceded startup. |
-| `host_op` | host `POST /call` dispatch, and each settled action receipt | op, origin_class, ts_only, outcome, `duration_ms`. A settled action adds `status` and, when it failed, a closed `fault_code`: the refusal code it carries, else `action.failed`. Never the input, error text or issue messages (ADR 0018) |
-| `refusal_count` | host request admission (`request-identity.ts`) | `reason_code`, `count: 1` per refused request. Admission counts its own refusals and every door 403 that names its code in `x-pe-refusal`; the code is the closed `receiptReasonCodeSchema`, else `refused` |
+| `host_op` | each settled action receipt | op, origin_class, ts_only, outcome, `duration_ms`. Every catalog action, C# or TypeScript; a read is not an action. An action that did not succeed adds `status` and, when it failed, a closed `fault_code`: the refusal code it carries, else `action.failed`. Never the input, error text or issue messages (ADR 0018) |
+| `refusal_count` | host request identity and the inner router (`app.ts`) | One per HTTP or in-process response that carries a refusal code in `x-pe-refusal`: `reason_code` (a key of `walls.ts`), `next` (its next door, absent when there is none), `origin_class` (`system` when the caller was refused before it was identified), `count: 1`, and `turn_id` when Pea was refused in a turn. Never the sentence. |
 | `bridge_queue` | host Revit queue | `phase: queued` only when another op is ahead at enqueue; `phase: started` whenever the gate opens, with `wait_ms`. Both carry `op`, `request_id` (wire id), `session_id`, and `queue_depth` (at enqueue, including this op). Join phases by `request_id`; a blocked op retains its queued event. |
 | `ribbon_click` | AdWindows `ItemExecuted`, filtered to `Pe.App.Commands` | `doc_title` leaves export (ADR 0018) |
 | `palette_action` | none since the Do palette was deleted (2026-12-08); the host still accepts it so retained journals decode | Command posts recorded their queue outcome. Script clicks recorded the selected run mode. |
@@ -99,8 +99,10 @@ results, raw messages and stacks. Revit process events use the verified session 
 The host omits free-form action, thread and turn identifiers and forwards existing UUIDs.
 
 Explicit feedback and Pea's reports on its own tools carry written content (ADR 0019).
-MCP usage events include tool name, duration, error flag, declared argument names and client
-identity. Parameter values, results and intent stay local.
+MCP usage events include tool name, duration, error flag, declared argument names, client
+identity and, for `pe_do` and `pe_read`, `capability_key`: the built-in capability called, or only
+its kind (`op:`, `pod:`, `revit:`) when the key is not one of ours. Other parameter values, results
+and intent stay local.
 
 The host masks Bearer tokens, `sk-` and `ghp_` prefixes and active registered credentials
 in event text and captured console output. This is a limited text scrub. Other secrets,

@@ -1,10 +1,12 @@
 import {
   callerSchema,
   readingRequestSchema,
-  receiptReasonCodeSchema,
+  everyRefusalCode,
   safeMcpMetadataSchema,
+  walls,
   type Caller,
   type ActionReceipt,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import { redactDiagnosticText } from "@pe/host-contracts/agent/diagnostic-redaction";
 import { productPathNames } from "@pe/host-contracts/contracts";
@@ -12,6 +14,7 @@ import { reveal } from "@pe/host-contracts/credential-read";
 import { commandCodes as nativeCommandCodes } from "@pe/host-contracts/native-commands";
 import { AuthorityDb, HostConfig, type CoreDb } from "@pe/host-core";
 import { peDbSchema } from "@pe/host-internal/sqlite";
+import { commands } from "@pe/product-catalog/actions";
 import { peRoutes } from "@pe/product-catalog/catalog";
 import { isAnyOperationKey, isTsOnlyOperationKey } from "@pe/product-catalog/operations";
 import { analyticsConfig, readOrCreateInstallId } from "@pe/runtime/analytics";
@@ -49,9 +52,15 @@ const words = (text: string) => text.split(" ");
 const snakeKeys = (obj: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(obj).map(([k, v]) => [snake(k), v]));
 
+const mcpField = (key: string) =>
+  key === "sessionId"
+    ? "$session_id"
+    : key === "capabilityKey"
+      ? "capability_key"
+      : `$mcp_${snake(key)}`;
 const mcpFields = Object.keys(safeMcpMetadataSchema.shape)
-  .filter((k) => k !== "faultCode")
-  .map((k) => (k === "sessionId" ? "$session_id" : `$mcp_${snake(k)}`));
+  .filter((key) => key !== "faultCode" && key !== "capabilityKey")
+  .map(mcpField);
 
 const eventFields = {
   revit_document_open: words("revit_version open_document_count phase outcome duration_ms"),
@@ -70,12 +79,12 @@ const eventFields = {
   stream_fault: words("stream_kind fault_code elapsed_ms"),
   host_fault: words("route_code fault_code status claim_ms claim_attempts"),
   telemetry_dropped: words("producer count"),
-  refusal_count: words("reason_code count"),
+  refusal_count: words("reason_code next origin_class count"),
   update_outcome: words(
     "phase outcome fault_code candidate_version from_version mode failed_leg exit_code",
   ),
   $exception: [...words("fault_code $exception_fingerprint $exception_list"), ...mcpFields],
-  $mcp_tool_call: mcpFields,
+  $mcp_tool_call: [...mcpFields, "capability_key"],
   $mcp_initialize: mcpFields,
   ui_feedback: words(
     "feedback_id comment url selector ui_component components html rect viewport picture picture_error",
@@ -101,7 +110,7 @@ const readings = new Set(
 );
 const streams = new Set(words("readings machine bridge notices"));
 const routes = new Set(words("call actions feedback diagnostics mcp resources update host"));
-const reasons = new Set<string>(receiptReasonCodeSchema.options);
+const reasons = new Set<string>(everyRefusalCode);
 const exceptionCodes = new Set(
   words("pane.failed parts.failed native.failed process.uncaught process.unhandled-rejection"),
 );
@@ -112,7 +121,7 @@ const diagnosticEvents: Partial<Record<string, EventName>> = {
 };
 
 const actionFault = (error: string) => {
-  const code = /^(?:\w*Error: )?([a-z][a-z.-]*):/.exec(error)?.[1];
+  const code = /^(?:\w*Error: )?([a-z][a-z0-9._-]*):/.exec(error)?.[1];
   return code && reasons.has(code) ? code : "action.failed";
 };
 const elapsed = (from: string, to: string) => {
@@ -131,9 +140,17 @@ const exception = (code: string, component: string, handled: boolean) => ({
   $exception_list: [{ type: code, value: code, mechanism: { handled, synthetic: true } }],
 });
 
+const originClass = ({ kind }: Caller) =>
+  kind === "pea" || kind === "human" || kind === "page"
+    ? kind
+    : kind === "external-mcp"
+      ? "external"
+      : "system";
+
 function projectAction(action: ActionReceipt, at: Date, stamp: ReceiptStamp): ExportEvent | null {
-  if (!isAnyOperationKey(action.key) || action.state === "running") return null;
-  const k = action.caller.kind;
+  const operation = isAnyOperationKey(action.key);
+  if ((!operation && !Object.hasOwn(commands, action.key)) || action.state === "running")
+    return null;
   const actionId = uuid(action.id);
   return stamped(
     "host_op",
@@ -146,13 +163,8 @@ function projectAction(action: ActionReceipt, at: Date, stamp: ReceiptStamp): Ex
         action.state === "succeeded" || action.state === "cancelled" || !action.error
           ? undefined
           : actionFault(action.error),
-      ts_only: isTsOnlyOperationKey(action.key),
-      origin_class:
-        k === "pea" || k === "human" || k === "page"
-          ? k
-          : k === "external-mcp"
-            ? "external"
-            : "system",
+      ts_only: !operation || isTsOnlyOperationKey(action.key),
+      origin_class: originClass(action.caller),
     },
     at,
     stamp,
@@ -209,7 +221,7 @@ function projectReceipt({ at, body, join, stamp }: Receipt): ExportEvent | null 
         body.event,
         body.event === "$exception"
           ? exception(c.faultCode ?? "host.failed", stamp.component, true)
-          : snakeKeys(c),
+          : { ...snakeKeys(c), next: (c.reasonCode && walls[c.reasonCode]) ?? undefined },
         ts,
         stamp,
         join,
@@ -220,10 +232,7 @@ function projectReceipt({ at, body, join, stamp }: Receipt): ExportEvent | null 
         body.event,
         {
           ...Object.fromEntries(
-            Object.entries(body.metadata).map(([k, v]) => [
-              k === "sessionId" ? "$session_id" : `$mcp_${snake(k)}`,
-              v,
-            ]),
+            Object.entries(body.metadata).map(([key, value]) => [mcpField(key), value]),
           ),
           ...(body.event === "$exception" ? exception("mcp.failed", stamp.component, true) : {}),
         },
@@ -470,6 +479,8 @@ export function createReceiptExport(
     return receipt;
   });
 
+  const record = (...args: Parameters<typeof recordEffect>) => run(recordEffect(...args));
+
   const requestJoin = Effect.fn("ReceiptExport.requestJoin")(function* (requestId: string) {
     const row = yield* db.read((tx) =>
       tx
@@ -498,7 +509,18 @@ export function createReceiptExport(
     requestJoin,
     callerReceiptJoin,
     onFact: actionSubscriber(stamps.host, enqueue),
-    record: (...args: Parameters<typeof recordEffect>) => run(recordEffect(...args)),
+    record,
+    countRefusal: (reasonCode: RefusalCode, caller: Caller) =>
+      track(
+        record(
+          {
+            kind: "usage",
+            event: "refusal_count",
+            counters: { reasonCode, originClass: originClass(caller), count: 1 },
+          },
+          { requestId: randomUUID(), turnId: callerReceiptJoin(caller).turnId },
+        ),
+      ),
     submitFeedback: (
       { component, ...note }: z.infer<typeof feedbackSchema>,
       build?: string | null,

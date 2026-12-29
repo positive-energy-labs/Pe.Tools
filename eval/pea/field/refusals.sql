@@ -3,7 +3,10 @@ SELECT
   sumIf(coalesce(toFloat(properties.count), 1), timestamp >= toDateTime('{to}') - INTERVAL 30 DAY) AS count_30,
   uniqIf(properties.install_id, timestamp >= toDateTime('{to}') - INTERVAL 30 DAY) AS installs_30,
   sum(coalesce(toFloat(properties.count), 1)) AS count_90,
-  uniq(properties.install_id) AS installs_90
+  uniq(properties.install_id) AS installs_90,
+  sumIf(coalesce(toFloat(properties.count), 1), properties.origin_class = 'pea' AND timestamp >= toDateTime('{to}') - INTERVAL 30 DAY) AS pea_30,
+  sumIf(coalesce(toFloat(properties.count), 1), properties.origin_class = 'pea') AS pea_90,
+  argMaxIf(coalesce(toString(properties.next), ''), timestamp, event = 'refusal_count' AND notEmpty(coalesce(toString(properties.origin_class), ''))) AS next
 FROM events
 WHERE timestamp >= toDateTime('{to}') - INTERVAL 90 DAY
   AND timestamp < toDateTime('{to}')

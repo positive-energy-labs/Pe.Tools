@@ -13,6 +13,7 @@ import { coreRequestIdentityMiddleware, hostStatusRoute } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { HostLifecycle } from "../src/host-lifecycle.ts";
+import { ReceiptExport } from "../src/receipt-export.ts";
 
 test("real loopback HTTP refuses a foreign checkout before routing", async () => {
   const config = resolveDesktopHostConfig();
@@ -23,9 +24,11 @@ test("real loopback HTTP refuses a foreign checkout before routing", async () =>
   );
   // effect-edge: island, phase 5
   const handle = Effect.runSync(Deferred.make<ServiceHostHandle>());
+  const core = desktopHostLayer(config, { ports: { principalVerifier: { port } } });
   const services = Layer.mergeAll(
     NodeHttpServer.layer(() => server, { host: "127.0.0.1", port: 0 }),
-    desktopHostLayer(config, { ports: { principalVerifier: { port } } }),
+    core,
+    ReceiptExport.layer({ host: null, web: null }).pipe(Layer.provide(core)),
     Layer.succeed(HostLifecycle, { handle, requestShutdown: () => {} }),
     NodeServices.layer,
     Layer.succeed(LastPerson, { read: Effect.succeedNone, first: Effect.succeedNone }),

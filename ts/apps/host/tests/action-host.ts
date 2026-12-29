@@ -46,6 +46,7 @@ import {
 import type { T3McpSession, T3PluginAuthResult } from "../src/local/plugin-types.ts";
 import { MachineOwner } from "../src/machine.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
+import type { ReceiptExporter } from "../src/receipt-export.ts";
 import { expect } from "vite-plus/test";
 import {
   ERROR_CODES,
@@ -363,6 +364,7 @@ export async function bootHost(options: {
   readonly documentPath?: string;
   readonly secondModel?: { readonly key: DocumentKey; readonly title: string };
   readonly rhvacRunner?: Layer.Layer<RhvacRunner>;
+  readonly receipts?: (db: AuthorityDb["Service"]) => ReceiptExporter;
   readonly asksProjectHome?: true;
   readonly revitState?: (homes: {
     isolatedRoot: string;
@@ -481,7 +483,7 @@ export async function bootHost(options: {
     }),
   );
 
-  const coreLayer = desktopHostLayer(hostOwnership, {
+  const desktopLayer = desktopHostLayer(hostOwnership, {
     readRuntime,
     ports: {
       authorityDb: { path: dbPath },
@@ -499,6 +501,11 @@ export async function bootHost(options: {
     },
   });
 
+  const core = options.receipts
+    ? await settle(Layer.build(desktopLayer).pipe(Scope.provide(scope)))
+    : undefined;
+  const coreLayer = core ? Layer.succeedContext(core) : desktopLayer;
+
   const { routes, services, inProc } = makePeAppLayer(
     {
       config: hostOwnership,
@@ -506,6 +513,7 @@ export async function bootHost(options: {
       readRuntime,
       capabilities: { ...toDesktopCapabilities(hostOwnership), revit: true },
       lifecycle: { handle },
+      receipts: core && options.receipts?.(Context.get(core, AuthorityDb)),
       webRoot: options.webRoot ?? null,
     },
     () => port,
