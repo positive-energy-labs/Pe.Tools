@@ -1,7 +1,10 @@
-import { safeMcpMetadataSchema } from "@pe/host-contracts/agent";
+import { contributionKey, parseRouteKey, safeMcpMetadataSchema } from "@pe/host-contracts/agent";
 import { peaProductTools } from "@pe/mcps";
+import { linkedCatalog } from "@pe/product-catalog/catalog";
+import { bundledPeaSkills } from "@pe/product-catalog/skills";
 import { getToolInputProperties, instrument, type BeforeSendFn } from "@posthog/mcp";
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import { receiptJoinSchema, type ReceiptJoin } from "./host-facts.ts";
 
 import type { Caller } from "@pe/host-contracts/agent";
@@ -21,11 +24,39 @@ const clientNames = new Set([
   "mcp-inspector",
 ]);
 
-function mcpBeforeSend(exporter: ReceiptExporter, sessionId = randomUUID()): BeforeSendFn {
+const productSkills = new Set(
+  bundledPeaSkills.map(({ name }) =>
+    contributionKey({ kind: "skill", packageId: "product", path: `skills/${name}` }),
+  ),
+);
+const routeMembers = new Set([undefined, "edit", "history", "view", "set", "open"]);
+const toolCallSchema = z.object({
+  request: z.object({ params: z.object({ arguments: z.object({ key: z.string() }) }) }),
+});
+
+function capabilityKey(parameters: unknown, routes: ReadonlySet<string>) {
+  const key = toolCallSchema.safeParse(parameters).data?.request.params.arguments.key;
+  if (!key) return undefined;
+  const { entries } = linkedCatalog();
+  const operation = /^op:(.+)$/.exec(key)?.[1];
+  const route = parseRouteKey(key);
+  const ours =
+    productSkills.has(key) ||
+    (operation && (entries.has(operation) || entries.has(`command:${operation}`))) ||
+    (route && (entries.has(key) || (routes.has(route.route) && routeMembers.has(route.member))));
+  return ours ? key : /^(?:op|route|skill|page|script|member|pod|revit|doc|recent):/.exec(key)?.[0];
+}
+
+function mcpBeforeSend(
+  exporter: ReceiptExporter,
+  routes: ReadonlySet<string>,
+  sessionId = randomUUID(),
+): BeforeSendFn {
   return (event) => {
     if (!["$mcp_initialize", "$mcp_tool_call", "$exception"].includes(event.event)) return null;
     const p = event.properties;
     const carried = p[JOIN_PROPERTY];
+    const parameters = p.$mcp_parameters;
     delete p[JOIN_PROPERTY];
     delete p.$mcp_parameters;
     delete p.$mcp_response;
@@ -49,6 +80,10 @@ function mcpBeforeSend(exporter: ReceiptExporter, sessionId = randomUUID()): Bef
       source: "server",
       sessionId,
       toolName: tool?.id,
+      capabilityKey:
+        event.event === "$mcp_tool_call" && (tool?.id === "pe_do" || tool?.id === "pe_read")
+          ? capabilityKey(parameters, routes)
+          : undefined,
       durationMs: typeof p.$mcp_duration_ms === "number" ? p.$mcp_duration_ms : undefined,
       isError: typeof p.$mcp_is_error === "boolean" ? p.$mcp_is_error : undefined,
       inputKeys: Array.isArray(declared)
@@ -83,7 +118,11 @@ function mcpBeforeSend(exporter: ReceiptExporter, sessionId = randomUUID()): Bef
   };
 }
 
-export function instrumentHostMcp(server: unknown, exporter: ReceiptExporter) {
+export function instrumentHostMcp(
+  server: unknown,
+  exporter: ReceiptExporter,
+  routes: ReadonlySet<string>,
+) {
   const joins = new Map<string | number, ReceiptJoin>();
   const joinOf = (request: { readonly id?: string | number }) =>
     request.id === undefined ? undefined : joins.get(request.id);
@@ -101,7 +140,7 @@ export function instrumentHostMcp(server: unknown, exporter: ReceiptExporter) {
         const join = joinOf(request);
         return join ? { pe_request_id: join.requestId, [JOIN_PROPERTY]: join } : null;
       },
-      beforeSend: mcpBeforeSend(exporter),
+      beforeSend: mcpBeforeSend(exporter, routes),
     });
   return {
     async run<T>(
