@@ -6,6 +6,7 @@ import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
 import { callerRunRefSchema, identityRefusalCodes, refusalCodes } from "./caller.ts";
 import { routeKeys } from "./route-address.ts";
 import { shellRefusalCodes } from "./shell-state.ts";
+import { everyRefusalCode } from "./walls.ts";
 
 const uuid = z.uuid();
 export const receiptLabelSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$/);
@@ -39,11 +40,6 @@ const receiptFaultCodeSchema = z.enum([
   "bridge.failed",
   "navigation",
   "claim.refused",
-]);
-export const receiptReasonCodeSchema = z.enum([
-  ...refusalCodes,
-  ...identityRefusalCodes,
-  "refused",
 ]);
 const receiptEvidenceRefSchema = z.strictObject({
   path: z.string().min(1),
@@ -119,7 +115,7 @@ const receiptCountersSchema = z.strictObject({
   readingKind: receiptLabelSchema.optional(),
   streamKind: receiptLabelSchema.optional(),
   routeCode: receiptLabelSchema.optional(),
-  reasonCode: receiptReasonCodeSchema.optional(),
+  reasonCode: z.enum(everyRefusalCode).optional(),
   phase: z
     .enum(["started", "finished", "failed", "available", "applying", "restarting"])
     .optional(),
@@ -139,6 +135,11 @@ export const safeMcpMetadataSchema = z.strictObject({
   toolName: receiptLabelSchema.optional(),
   durationMs: milliseconds.optional(),
   isError: z.boolean().optional(),
+  capabilityKey: z
+    .string()
+    .max(128)
+    .regex(/^(?:op|route|skill|page|script|member|pod|revit|doc|recent):[a-zA-Z0-9@/._-]*$/)
+    .optional(),
   inputKeys: z.array(receiptLabelSchema).max(64).optional(),
   clientName: receiptLabelSchema.optional(),
   clientVersion: receiptLabelSchema.optional(),

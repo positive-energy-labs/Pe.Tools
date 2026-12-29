@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { basename, relative, resolve } from "node:path";
 import { capabilityFamilyIds, findCapabilities, type Capability } from "@pe/host-contracts/agent";
 import { everyRefusalCode, walls } from "@pe/host-contracts/agent/walls";
 import { peaAgentInstructions, peaProductTools } from "@pe/mcps";
@@ -11,7 +11,7 @@ import { createRouteRegistrations } from "../src/catalog/routes.ts";
 import { builtinPeaSkillSnapshots } from "../src/catalog/skill-publication.ts";
 import { scriptSourceRevision } from "../src/script-revision.ts";
 
-const HELP = `asks.ts [--check | --write | --json | --doors | --find <words>]
+const HELP = `asks.ts [--check | --write | --json | --doors | --find <words> | --held [folder]]
 
 An ask is what a coworker types to Pea, never naming the feature. Asks are the one stored truth about
 whether Pea knows what it can do; every score is derived from them.
@@ -38,6 +38,8 @@ whether Pea knows what it can do; every score is derived from them.
   --json      every ask with its rungs, for the scorecard page and the drives
   --doors     every key an ask may name as a door, with what it does
   --find      the rows Pea's search returns for some words
+  --held      the same table for the held-out asks in .private/pea/asks, which are never committed and
+              never read while search terms or guidance are written. Prints counts, never their words.
 
 The scorecard page (family by rung, with what was proven when): node apps/host/scripts/asks-page.ts
 Why it is built this way: docs/adr/0082-pea-knows-a-capability-when-a-coworkers-words-reach-it.md
@@ -46,6 +48,7 @@ Why it is built this way: docs/adr/0082-pea-knows-a-capability-when-a-coworkers-
 const ROOT = resolve(import.meta.dirname, "../../../..");
 const HOME = resolve(ROOT, "eval/pea");
 const RATCHET = resolve(HOME, "ratchet.json");
+const HELD = ".private/pea/asks";
 
 const askSchema = z.strictObject({
   id: z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/),
@@ -109,8 +112,8 @@ function stop(message: string): never {
   process.exit(1);
 }
 
-function readFamilies() {
-  const folder = resolve(HOME, "asks");
+function readFamilies(folder: string) {
+  const home = relative(ROOT, folder);
   return readdirSync(folder)
     .filter((name) => name.endsWith(".json"))
     .sort()
@@ -118,13 +121,13 @@ function readFamilies() {
       const family = basename(name, ".json");
       if (!capabilityFamilyIds.some((id) => id === family))
         stop(
-          `eval/pea/asks/${name}: "${family}" is not a capability family. An ask file is named for the family that should answer it, and the families are the catalog's (ts/packages/host-contracts/src/agent/capability-family.ts): ${capabilityFamilyIds.join(", ")}. Move these asks into the file of the family they belong to and start each id with that family.`,
+          `${home}/${name}: "${family}" is not a capability family. An ask file is named for the family that should answer it, and the families are the catalog's (ts/packages/host-contracts/src/agent/capability-family.ts): ${capabilityFamilyIds.join(", ")}. Move these asks into the file of the family they belong to and start each id with that family.`,
         );
       const parsed = familySchema.safeParse(
         JSON.parse(readFileSync(resolve(folder, name), "utf8")),
       );
       if (!parsed.success)
-        stop(`eval/pea/asks/${name} is not an ask file:\n${z.prettifyError(parsed.error)}`);
+        stop(`${home}/${name} is not an ask file:\n${z.prettifyError(parsed.error)}`);
       return { family, ...parsed.data };
     });
 }
@@ -188,9 +191,9 @@ function problems(rows: readonly Capability[], asks: readonly Ask[]) {
   return [...homeless, ...said];
 }
 
-function measure() {
+function measure(folder = resolve(HOME, "asks")) {
   const rows = catalogRows();
-  const families = readFamilies();
+  const families = readFamilies(folder);
   const asks = families.flatMap(({ family, asks }) => asks.map((ask) => ({ ...ask, family })));
   const scored = asks.map((ask) => ({ ask, ...score(rows, ask) }));
   const doors = new Set(asks.flatMap((ask) => ask.doors));
@@ -303,6 +306,15 @@ else if (flag("--doors")) {
   const words = process.argv.slice(process.argv.indexOf("--find") + 1).join(" ");
   for (const row of findCapabilities(catalogRows(), { query: words }))
     console.log(`${row.key.padEnd(44)} ${row.title}`);
+} else if (flag("--held")) {
+  const folder = resolve(ROOT, process.argv[process.argv.indexOf("--held") + 1] ?? HELD);
+  if (!existsSync(folder))
+    stop(
+      `No held-out asks at ${folder}. They are never committed; they live in the main checkout's ${HELD}. Pass that folder: --held <folder>.`,
+    );
+  const now = measure(folder);
+  if (now.problems.length) stop(now.problems.join("\n"));
+  console.log(table(now).split("\n").slice(0, -2).join("\n"));
 } else {
   const now = measure();
   if (now.problems.length) {

@@ -32,15 +32,20 @@ release builds would still count.
 Reading eval/pea/field.json
   calls      one per request. A family counts every door its asks name, so an operation named by two
              families is in both and families do not add up. A tool and the operation it runs are two.
+             An operation counts from its settled action, or from pe_read. One that pe_do refused before
+             it became an action is in refusals; a read run through pe_do is only its tool. A key a
+             person named (a Pod, a Revit command) is its kind alone, such as "revit:".
   ownCalls   the part that came through doors no other family names. A family with calls and no ownCalls
              was reached only through a shared door such as scripting.execute, which proves nothing about it.
   failed     did not succeed and was not cancelled (failed.sql). Builds to 0.7.33 logged a successful
              read as "incomplete" with no action; those count as succeeded.
   silent     families with a door telemetry can name, and no call. Not proof of no use.
-  blind      families where telemetry can name no door. Routes, skills, shell and T3 doors, and actions
-             that are not C# operations (instances.*, sheet.*, action.read) are never exported.
+  blind      families where telemetry can name no door. Shell and T3 doors are never exported. Routes,
+             skills and actions that are not C# operations count only once a build names capabilities
+             (coverage: "$mcp_tool_call naming its capability"); until then they are blind.
   unasked    what Pea called that no ask names; retired is the same for keys the catalog dropped.
-  refusals   by closed code, from any caller: refusal_count does not say who was refused.
+  refusals   by closed code, from any caller. fromPea is the part Pea was refused, and next is the next
+             door the newest build named. Builds to 0.7.36 did not say who was refused.
   uncoded    failed Pea operations that carried no refusal code.
   finds      turns with a pe_find: withoutDo had no pe_do or pe_read after the first one, and
              withoutAnything had no other Pea tool or operation either. Shell work is not seen.
@@ -98,6 +103,9 @@ const rowSchemas = {
     installs_30: count,
     count_90: count,
     installs_90: count,
+    pea_30: count,
+    pea_90: count,
+    next: z.string(),
   }),
   turns: z.object({
     days: count,
@@ -170,8 +178,11 @@ function snapshot(to: string) {
     families.set(family, new Set([...(families.get(family) ?? []), ...doors]));
   const asked = new Set(askDoors.flatMap(({ doors }) => doors));
   const owners = (door: string) => [...families.values()].filter((doors) => doors.has(door)).length;
+  const named = coverage.some(({ signal }) => signal === "$mcp_tool_call naming its capability");
   const visible = (door: string) =>
-    door.startsWith("tool:") || (door.startsWith("op:") && isAnyOperationKey(door.slice(3)));
+    door.startsWith("tool:") ||
+    (door.startsWith("op:") && isAnyOperationKey(door.slice(3))) ||
+    (named && /^(op|route|skill):/.test(door));
 
   const window = (days: 30 | 90) => {
     const used = calls
@@ -206,6 +217,8 @@ function snapshot(to: string) {
         code: row.code,
         count: row[`count_${days}`],
         installs: row[`installs_${days}`],
+        fromPea: row[`pea_${days}`],
+        ...(row.next && { next: row.next }),
       }))
       .filter((row) => row.count > 0);
     const uncoded = ["none", "action.failed", "host.failed"];
@@ -227,7 +240,7 @@ function snapshot(to: string) {
         codes
           .filter(({ code }) => !uncoded.includes(code))
           .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code))
-          .map(({ code, count, installs }) => [code, { count, installs }]),
+          .map(({ code, ...row }) => [code, row]),
       ),
       uncoded: codes
         .filter(({ code }) => uncoded.includes(code))

@@ -257,7 +257,6 @@ class StandInTest(unittest.TestCase):
 
     def start(self, *lines, setup="d.setup('--model', 'source.rvt')", name="x", flags=()):
         head = HEAD.replace("with Drive", f"import acceptance, os; from pathlib import Path; acceptance.CHECKOUT = Path({str(self.checkout)!r})\n"
-                            + ("" if os.name == "nt" else "acceptance.processes = lambda: [{'ProcessId': int(p)} for p in os.listdir('/proc') if p.isdigit()]\n")
                             + "with Drive")
         process = subprocess.Popen([sys.executable, "-c", head + "\n".join("    " + line for line in (setup, *lines)), name, *flags],
                                    cwd=acceptance.CHECKOUT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")

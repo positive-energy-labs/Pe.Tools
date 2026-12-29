@@ -70,6 +70,7 @@ import {
   doorProblemJson,
   isDoorFailure,
   logDoorFailure,
+  REFUSAL_HEADER,
   refusalJson,
 } from "./http-problems.ts";
 import { readThreadWork } from "./navigation.ts";
@@ -723,6 +724,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       const headers: Record<string, string> = {
         ...(resolvedTarget ? resolvedTargetHeaders(resolvedTarget) : {}),
         ...(notDispatched ? { "x-pe-not-dispatched": "1" } : {}),
+        ...(outcome.kind === "refused" ? { [REFUSAL_HEADER]: outcome.code } : {}),
       };
       if (
         outcome.kind === "refused" &&
@@ -737,7 +739,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
                 : outcome.code === "run.stopped"
                   ? 409
                   : 403,
-            headers: { "x-pe-not-dispatched": "1" },
+            headers: { "x-pe-not-dispatched": "1", [REFUSAL_HEADER]: outcome.code },
           },
         );
       return Object.keys(headers).length ? Response.json(outcome, { headers }) : json(outcome);
