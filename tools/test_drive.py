@@ -172,9 +172,7 @@ if verb == "setup":
     service = home / ".local-state/services/host-source-x.json"
     service.parent.mkdir(parents=True)
     service.write_text(json.dumps(host | {"sourceRoot": str(Path.cwd())}))
-    context = home / ".local-state/state/service/host-source-x.context"
-    context.parent.mkdir(parents=True)
-    context.write_text(run)
+    service.with_suffix(".context").write_text(run)
     (root / "docs").mkdir()
     head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     (root / "run.json").write_text(json.dumps({"lane": "dev", "home": str(home), "commit": head, "hostOnly": only, "devYear": "2026",
