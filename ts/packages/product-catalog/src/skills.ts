@@ -545,20 +545,3 @@ finds: what did I work on, what did I get done, timesheet, time entries, hours, 
   { name: "edit-loaded-families", content: renderFamiliesSkill() },
   ...productGuides.flatMap((guide) => guide.skills),
 ];
-
-export const retiredPeaSkillNames: readonly string[] = [
-  "propose-changes",
-  "audit-visible-revit-equipment",
-  "inspect-active-revit-document",
-  "author-family-foundry-profile",
-  "debug-family-foundry-artifacts",
-  "validate-pe-settings-workspace",
-  "author-pe-settings",
-  "edit-family",
-  "edit-schedule-grid",
-  "settle-intent",
-  "diagnose-revit-behavior",
-  "prove-revit-change",
-  "teach-revit-mechanism",
-  "use-browser",
-];

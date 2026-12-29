@@ -144,9 +144,6 @@ describe("Host action ownership", () => {
     requests.subscribe(observe);
     const cliCtx = mintContext({ kind: "human", via: "cli" });
     try {
-      const projectedSkillsDir = stateTree(host.stateDir).agent;
-      expect(existsSync(projectedSkillsDir)).toBe(false);
-
       const actRes = await rawHttp(`${host.baseUrl}/pe/do`, {
         method: "POST",
         headers: {
@@ -171,7 +168,6 @@ describe("Host action ownership", () => {
       expect(loopbackFetches).toEqual([]);
       expect(dispatched.some((d) => d.key === "revit.commands.list")).toBe(false);
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(1);
-      expect(existsSync(projectedSkillsDir)).toBe(false);
 
       const recent = {
         title: "Hospital",
@@ -201,7 +197,6 @@ describe("Host action ownership", () => {
         recents: [recent],
       });
 
-      expect(existsSync(projectedSkillsDir)).toBe(true);
       const invoke = async (bearer: string, client: string) => {
         const session = await openMcpSession(
           host.baseUrl,

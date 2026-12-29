@@ -14,10 +14,13 @@ type Match = Record<string, unknown> & { key: string; summary: string; inputs: s
 type Found = { spilled?: true; matches: Match[] };
 const READ = "route:reads.value";
 
-async function open() {
+async function open(setupHomes?: (homes: { userHome: string }) => void) {
   let pods = "";
   const host = await bootHost({
-    setupHomes: ({ userHome }) => void (pods = join(userHome, "Pods")),
+    setupHomes: (homes) => {
+      pods = join(homes.userHome, "Pods");
+      setupHomes?.(homes);
+    },
     mcpSessions: new Map([
       [
         "pea-bearer",
@@ -284,6 +287,25 @@ test("pe_read omits bytesBase64 for skills and text members, and keeps it for bi
     ok: true,
     result: { bytesBase64: binary.toString("base64") },
   });
+}, 60_000);
+
+test("a personal skill is found and read, and a broken neighbor is named without hiding it", async () => {
+  const body =
+    "---\nname: office\ndescription: Office duct tagging rules.\n---\n\nTag every riser.\n";
+  const { pea } = await open(({ userHome }) => {
+    mkdirSync(join(userHome, "Skills", "office"), { recursive: true });
+    writeFileSync(join(userHome, "Skills", "office", "SKILL.md"), body);
+    mkdirSync(join(userHome, "Skills", "empty"));
+  });
+  const key = "skill:@skills/skills/office";
+  const found = await pea.callTool("pe_find", { query: "office duct tagging", kind: "skill" });
+  expect((found.parsed as Found).matches.map((m) => m.key)).toContain(key);
+  expect(found.parsed).toMatchObject({
+    sources: { skills: { reason: expect.stringMatching(/empty: .*has no SKILL\.md/) } },
+  });
+  const read = await pea.callTool("pe_read", { key });
+  expect(read.parsed, read.text).toMatchObject({ ok: true });
+  expect(read.text).toContain("Tag every riser.");
 }, 60_000);
 
 test("pe_find compacts broken Pod source reasons, indexes reads.value read keys, and ranks route edits above staged Pod members", async () => {

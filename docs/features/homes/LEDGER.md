@@ -79,7 +79,7 @@ All under `<install folder>\state\` for the installed product, and `<checkout>\.
 | `Runs\<pod>\<run>\` | A Pod run's inputs, outputs and receipt | /pods, /family, /families, /schedules | the same, and the script runner inside Revit |
 | `Blobs\sha256\` and `pe.db` `home_write` | The bytes each home write replaced, and the list of home writes (this is what settings undo uses) | /settings, /fans, /duct-systems (undo of a save) | every write into a home |
 | `Derived\` | Document parses for a source that sits in no project | Pea's document reader, /family | the same |
-| `t3\`, `t3-provider-homes\`, `Agent\` | T3 conversations and settings, Pea-managed provider configuration, and Pea's working folder and skills | /chat, /settings | /chat, /settings |
+| `t3\`, `t3-provider-homes\`, `Agent\` | T3 conversations and settings, Pea-managed provider configuration, and the generated agent guide | /chat, /settings | /chat, /settings |
 | `pea-work\` | The copies of models Pea opens, so your own file is never its scratch | Pea, /open | Pea |
 | `captures\`, `ducts\analyses\` | Captured view images and stored duct calculations (learned Family Foundry read timings live bounded in `cache.db`) | /captures, /takeoffs, /duct-loss, /families | the same |
 | `homes.json`, `plugins.json`, `places.json`, `share.json`, `<service>\devices.json`, `scheduled-tasks.json`, `host-update.json`, `install.json`, `aps-auth\`, `shipped-pods*`, `pod-imports\`, `pod-discovery.jsonl`, `browser\` | Machine settings: which folders are your homes, which Pods are on, pairing, scheduled tasks, update state, install id, Autodesk sign-in | /settings, /pods, /open | /settings, /pods, the host at start |

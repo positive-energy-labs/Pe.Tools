@@ -353,7 +353,7 @@ export const httpRoutes = {
     "/pe/capabilities",
     none,
     capabilityList,
-    axes("Session", "SessionWrite", "Expensive", ["host.ops.catalog", "revit.read.commands.list"]),
+    axes("Session", "Read", "Expensive", ["host.ops.catalog", "revit.read.commands.list"]),
     { query: capabilityFindQuerySchema },
   ),
   "capabilities.act": pe(
@@ -368,7 +368,7 @@ export const httpRoutes = {
     "/pe/contributions",
     none,
     object,
-    axes("None", "SessionWrite", "Expensive"),
+    axes("None", "Read", "Expensive"),
   ),
   "family.spec": pe(
     "GET",
