@@ -19,6 +19,28 @@ export const spaceQuestionExamples: readonly SpaceQuestion[] = [
     },
   },
   {
+    kind: "sweep",
+    sweep: {
+      region: room,
+      polyline: [
+        [2, 10, 9],
+        [30, 10, 9],
+      ],
+      widthFt: 1.167,
+      heightFt: 1.167,
+      clearanceFt: 0,
+      filter: {
+        exclusions: [
+          {
+            documentKey: "the model's documentKey",
+            placement: { hostDocumentKey: "the model's documentKey", linkUniqueId: null },
+            subjectUniqueId: "UniqueId of the existing duct being checked",
+          },
+        ],
+      },
+    },
+  },
+  {
     kind: "route",
     route: {
       corridor: [0, 0, 0.5, 32, 20, 11.5],

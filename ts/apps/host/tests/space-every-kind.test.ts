@@ -619,7 +619,7 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
         },
       });
       try {
-        const seen: Record<string, unknown> = {};
+        const seen: unknown[] = [];
         for (const question of spaceQuestionExamples) {
           const res = await live.http(
             "/call",
@@ -629,11 +629,9 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
           );
           expect(res.status, `${question.kind}: ${res.text}`).toBe(200);
           const got = res.json as Record<string, any>;
-          seen[question.kind] = [got.status, got.asOf, got.gap?.kind ?? null];
+          seen.push([question.kind, got.status, got.asOf, got.gap?.kind ?? null]);
         }
-        expect(seen).toEqual(
-          Object.fromEntries(spaceQuestionExamples.map((q) => [q.kind, ["answered", "now", null]])),
-        );
+        expect(seen).toEqual(spaceQuestionExamples.map((q) => [q.kind, "answered", "now", null]));
       } finally {
         await live.close();
       }
