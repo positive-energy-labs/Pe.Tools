@@ -147,6 +147,20 @@ export const sameDocumentMark = (a: A.DocumentMark | undefined, b: A.DocumentMar
   a.changeRevision === b.changeRevision &&
   a.connection === b.connection;
 
+interface BasisIdentity {
+  readonly key: string;
+  readonly source: string;
+  readonly fence: A.OpenFence;
+  readonly revision: number;
+}
+export const basisConflicts = (asked: BasisIdentity, own: BasisIdentity) =>
+  [
+    asked.key !== own.key && "key",
+    asked.source !== own.source && "source",
+    !sameOpenFence(asked.fence, own.fence) && "fence",
+    asked.revision !== own.revision && "revision",
+  ].filter((field): field is string => field !== false);
+
 export const sealedMarkProbe = (mark: A.DocumentMark): ReadonlyArray<A.Consumed> => [
   { kind: "document-mark", probe: mark, expected: true },
 ];

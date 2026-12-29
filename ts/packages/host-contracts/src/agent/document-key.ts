@@ -60,23 +60,6 @@ export const documentBasisSchema = z
   .readonly();
 export type DocumentBasisRef = z.infer<typeof documentBasisSchema>;
 
-interface BasisIdentity {
-  readonly key: string;
-  readonly source: string;
-  readonly fence: OpenFence;
-  readonly revision: number;
-}
-export const basisConflicts = (asked: BasisIdentity, own: BasisIdentity) =>
-  [
-    asked.key !== own.key && "key",
-    asked.source !== own.source && "source",
-    (asked.fence.incarnationId !== own.fence.incarnationId ||
-      asked.fence.openId !== own.fence.openId ||
-      asked.fence.keyEpoch !== own.fence.keyEpoch) &&
-      "fence",
-    asked.revision !== own.revision && "revision",
-  ].filter((field): field is string => field !== false);
-
 export const documentChangeSpanSchema = z.strictObject({
   before: documentBasisSchema,
   after: documentBasisSchema,

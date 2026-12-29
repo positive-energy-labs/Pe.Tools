@@ -1,5 +1,4 @@
 import {
-  basisConflicts,
   sameOpenFence,
   type DocumentActTarget,
   type DocumentLineageEvent,
@@ -39,7 +38,7 @@ import {
   type RevitSessionRef,
   type Sha256,
 } from "../ports.ts";
-import { sameDocumentMark } from "../commands.ts";
+import { basisConflicts, sameDocumentMark } from "../commands.ts";
 import {
   RevitFleet,
   type Attempt,
