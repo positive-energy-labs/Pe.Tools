@@ -715,6 +715,17 @@ test("equipment-schedule Pod edits type & instance parameters, refuses locked/st
   await expect
     .poll(() => page.evaluate(() => document.querySelector("[data-outcome]")?.textContent ?? ""))
     .toContain("1 committed");
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const reread = document.querySelector('[data-grid-cell="1:0"]');
+        return {
+          text: reread?.textContent ?? "",
+          staged: Boolean(reread?.hasAttribute("data-staged")),
+        };
+      }),
+    )
+    .toEqual({ text: expect.stringContaining("P-2A"), staged: false });
   expect(world.getValue(PUMP_1, PARAM_MARK)).toBe("P-1");
   expect(world.getValue(PUMP_3, PARAM_MARK)).toBe("P-3");
 
