@@ -1,24 +1,11 @@
-import { everyRefusalCode, refusalSchema } from "@pe/host-contracts/agent";
-import { Schema } from "effect";
+import { documentActTargetSchema, refusalCodes } from "@pe/host-contracts/agent";
 import { z } from "zod";
 
+export const refusalSchema = z.strictObject({
+  code: z.enum(refusalCodes),
+  door: z.string(),
+  reason: z.string(),
+  remedy: z.string().optional(),
+  lifetime: documentActTargetSchema.optional(),
+});
 export type Refusal = z.infer<typeof refusalSchema>;
-
-export class Refused extends Schema.TaggedError<Refused>()("Refused", {
-  message: Schema.String,
-  status: Schema.Number,
-  problem: Schema.Literals(everyRefusalCode),
-  refusal: Schema.declare<Refusal>(
-    (value): value is Refusal =>
-      typeof value === "object" && value !== null && "code" in value && "reason" in value,
-  ),
-}) {
-  constructor(refusal: Refusal) {
-    super({
-      message: `${refusal.code}: ${refusal.reason}`,
-      status: 403,
-      problem: refusal.code,
-      refusal,
-    });
-  }
-}

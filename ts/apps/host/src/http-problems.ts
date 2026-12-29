@@ -1,4 +1,4 @@
-import { everyRefusalCode, nextDoor, type RefusalCode } from "@pe/host-contracts/agent";
+import { everyRefusalCode, type RefusalCode, walls } from "@pe/host-contracts/agent";
 import type { Refusal } from "@pe/host-internal/refused";
 import { Effect, Schema } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
@@ -21,6 +21,11 @@ export type DoorFailure = {
   readonly nativeOutcome?: unknown;
   readonly refusal?: Refusal;
   readonly read?: InvalidRead["read"];
+};
+
+export const nextDoor = (code: RefusalCode) => {
+  const next = walls[code];
+  return next === null ? {} : { next };
 };
 
 export const REFUSAL_HEADER = "x-pe-refusal";

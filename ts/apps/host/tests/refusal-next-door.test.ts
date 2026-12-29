@@ -3,13 +3,13 @@ import { walls } from "@pe/host-contracts/agent";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { expect, test } from "vite-plus/test";
 import { mintContext, retireContext } from "../src/page-identity.ts";
-import { bootHost, DOC_KEY, openMcpSession, rawHttp } from "./action-host.ts";
+import { bootHost, DOC_KEY, jsonReply, openMcpSession, rawHttp } from "./action-host.ts";
 
 const CLOSED_KEY = `${DOC_KEY.slice(0, -1)}${DOC_KEY.endsWith("0") ? "1" : "0"}`;
 const script = { key: "op:scripting.execute", input: { scriptContent: 'WriteLine("x");' } };
 
 test("a refusal carries its wall's next door through the act door, the call door and Pea's tool", async () => {
-  const host = await bootHost({});
+  const host = await bootHost({ exchange: () => jsonReply({}) });
   const context = mintContext({ kind: "human", via: "local" });
   const post = async (path: string, body: unknown) => {
     const answer = await rawHttp(host.baseUrl + path, {

@@ -1,4 +1,4 @@
-export type NextDoor = `${"op" | "route" | "skill"}:${string}` | "person" | "again" | "internal";
+type NextDoor = `${"op" | "route" | "skill"}:${string}` | "person" | "again" | "internal";
 
 export const walls = {
   "acquisition.changed-after-handover": null,
@@ -403,11 +403,3 @@ export const walls = {
 export type RefusalCode = keyof typeof walls;
 
 export const everyRefusalCode = Object.keys(walls) as RefusalCode[];
-
-export const isRefusalCode = (code: unknown): code is RefusalCode =>
-  typeof code === "string" && Object.hasOwn(walls, code);
-
-export const nextDoor = (code: RefusalCode): { next?: NextDoor } => {
-  const next = walls[code];
-  return next === null ? {} : { next };
-};

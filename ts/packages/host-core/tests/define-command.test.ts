@@ -111,7 +111,7 @@ function makeBatchPair(options: BatchOptions = {}) {
           Effect.gen(function* () {
             if (ctx.target?.kind !== "document")
               return yield* new Refused({
-                problem: "target.document-required",
+                problem: "target.missing",
                 status: 422,
                 message: "Exact document target is required",
               });

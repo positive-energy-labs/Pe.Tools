@@ -8,7 +8,7 @@ import {
   workHandleSchema,
   workKey,
   writePreviewSchema,
-  isRefusalCode,
+  everyRefusalCode,
   type RefusalCode,
 } from "@pe/host-contracts/agent";
 import { canonicalJson, overlaps, sameJson, setAt, valueAt } from "./journal/json.ts";
@@ -223,8 +223,9 @@ export const selectPreviewReceipt = Effect.fn("Command.selectPreviewReceipt")(fu
     return yield* refuse("preview.stale", "Plan the current Work first");
   if (plan.planRefusal) {
     const { planRefusal, planRefusalCode: code = "preview.refused" } = plan;
-    return yield* isRefusalCode(code)
-      ? refuse(code, planRefusal)
+    const known = everyRefusalCode.find((row) => row === code);
+    return yield* known
+      ? refuse(known, planRefusal)
       : refuse("preview.refused", `${code}: ${planRefusal}`);
   }
   return { preview, seal: plan.seal };
