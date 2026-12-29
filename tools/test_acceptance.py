@@ -490,6 +490,14 @@ class CleanroomCustodyTests(unittest.TestCase):
 
 
 class DevSessionStartupTests(unittest.TestCase):
+    def test_the_addin_is_built_for_the_net_that_the_installed_revit_runs_on(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, ProgramFiles=folder):
+            revit = Path(folder) / "Autodesk/Revit 2026"
+            revit.mkdir(parents=True)
+            self.assertEqual(a.revit_runtime("2026"), [])
+            (revit / "RevitNET.runtimeconfig.json").write_text('{"runtimeOptions": {"tfm": "net10.0"}}', encoding="utf-8")
+            self.assertEqual(a.revit_runtime("2026"), ["-p:PeRevitClr=net10.0"])
+
     def test_all_addins_plan_must_confirm_policy_before_start(self):
         for exit_code, shape in ((0, "isolated"), (2, "userWithAddins"), (0, None)):
             with self.subTest(exit_code=exit_code, shape=shape):

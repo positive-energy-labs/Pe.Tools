@@ -769,13 +769,22 @@ def build_host(web: bool, t3_dir, *, reuse: bool = False, forbid_fresh_web: str 
         pending.replace(receipt)
 
 
+def revit_runtime(year: str) -> list[str]:
+    """The build property for the .NET this machine's Revit runs on, which a Revit update can change within its year: 2026.5 runs on .NET 10.
+    pe-revit loads the build of that .NET, however old, and not the one built last."""
+    config = Path(os.environ.get("ProgramFiles", "")) / "Autodesk" / f"Revit {year}" / "RevitNET.runtimeconfig.json"
+    if not config.is_file():
+        return []
+    return [f"-p:PeRevitClr={json.loads(config.read_text(encoding='utf-8-sig'))['runtimeOptions']['tfm']}"]
+
+
 def build_addin(year: str, configuration: str | None) -> None:
     configuration = configuration or f"Debug.R{int(year) % 100:02d}"
     with_sdk = (sys.executable, str(CHECKOUT / "tools" / "workstation.py"), "with-sdk-source", "--", "dotnet")
     code = run_command(*with_sdk, "tool", "restore", cwd=CHECKOUT)
     if code:
         sys.exit(f"Restoring the pe-revit tool this checkout pins failed with exit {code}; setup did not acquire resources.")
-    code = run_command(*with_sdk, "build", ADDIN, "-c", configuration, cwd=CHECKOUT)
+    code = run_command(*with_sdk, "build", ADDIN, "-c", configuration, *revit_runtime(year), cwd=CHECKOUT)
     if code:
         sys.exit(f"Building {ADDIN} for {configuration} failed with exit {code}; setup did not acquire resources.")
 
