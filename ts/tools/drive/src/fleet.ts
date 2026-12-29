@@ -11,18 +11,16 @@ import {
 } from "node:fs";
 import { hostname } from "node:os";
 import { join, relative, resolve } from "node:path";
-import { CHECKOUT, git } from "./env.ts";
+import { CHECKOUT, git, pidAlive, sleep } from "./env.ts";
 
 export const LOOK_EVERY = 15;
 export const TO_CLOSE = 240;
-export const TO_LAUNCH = 120;
 export const NO_THREAD = "a fleet job without a thread";
 
 export class Failed extends Error {
   readonly did: string;
   readonly output: string;
   readonly codes: readonly string[];
-
   constructor(why: string, did = "", output = "", codes: readonly string[] = []) {
     super(why);
     this.name = "Failed";
@@ -39,33 +37,25 @@ export class Deferred extends Error {
   }
 }
 
-export interface NeedsPayload {
-  capability: string;
-  ref: string;
-  argv: string[];
-}
-
-export function buildNeedsPayload(
+export const buildNeedsPayload = (
   capability: string,
   scriptPath: string,
   extraArgs: readonly string[],
   checkout = CHECKOUT,
-): NeedsPayload {
-  const rel = relative(checkout, resolve(scriptPath)).replaceAll("\\", "/");
-  return {
-    capability,
-    ref: git(["rev-parse", "HEAD"], checkout),
-    argv: ["node", rel, ...extraArgs],
-  };
-}
+) => ({
+  capability,
+  ref: git(["rev-parse", "HEAD"], checkout),
+  argv: ["node", relative(checkout, resolve(scriptPath)).replaceAll("\\", "/"), ...extraArgs],
+});
 
 export function emitNeedsAndExit(
   capability: string,
   scriptPath = process.argv[1] || "",
   extraArgs = process.argv.slice(2),
 ): never {
-  const payload = buildNeedsPayload(capability, scriptPath, extraArgs);
-  process.stdout.write(`NEEDS ${JSON.stringify(payload)}\n`);
+  process.stdout.write(
+    `NEEDS ${JSON.stringify(buildNeedsPayload(capability, scriptPath, extraArgs))}\n`,
+  );
   process.exit(5);
 }
 
@@ -85,12 +75,10 @@ export function maybeReexecWithSdkSource(): void {
   process.exit(res.status ?? 1);
 }
 
-export function computeDeadlineDelayMs(
+export const computeDeadlineDelayMs = (
   jobEndsEpochSec: number,
   nowEpochSec = Date.now() / 1000,
-): number {
-  return Math.max(0, Math.round((jobEndsEpochSec - TO_CLOSE - nowEpochSec) * 1000));
-}
+): number => Math.max(0, Math.round((jobEndsEpochSec - TO_CLOSE - nowEpochSec) * 1000));
 
 export interface JobVerdictRecord {
   check: string;
@@ -109,17 +97,15 @@ export interface JobVerdictRecord {
   steps: readonly { name: string; ok: boolean; seconds: number }[];
 }
 
-export function formatJobResultLine(record: JobVerdictRecord): string {
-  return JSON.stringify({
+export const formatJobResultLine = (record: JobVerdictRecord): string =>
+  JSON.stringify({
     ...record,
     host: record.host ?? hostname(),
     checkout: record.checkout ?? CHECKOUT,
   });
-}
 
-export function appendJobResult(resultFile: string, record: JobVerdictRecord): void {
+export const appendJobResult = (resultFile: string, record: JobVerdictRecord): void =>
   appendFileSync(resultFile, `${formatJobResultLine(record)}\n`, "utf8");
-}
 
 export interface SessionLock {
   path: string;
@@ -143,7 +129,7 @@ export function holdSessionLock(
     }
     return {
       path,
-      release() {
+      release: () => {
         try {
           unlinkSync(path);
         } catch {
@@ -152,58 +138,22 @@ export function holdSessionLock(
       },
     };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-      try {
-        const text = readFileSync(path, "utf8");
-        const m = /process (\d+)/.exec(text);
-        const ownerPid = m ? Number(m[1]) : 0;
-        if (ownerPid > 0) {
-          try {
-            process.kill(ownerPid, 0);
-            return null;
-          } catch (killErr) {
-            if ((killErr as NodeJS.ErrnoException).code === "EPERM") return null;
-          }
-        }
-        unlinkSync(path);
-        return holdSessionLock(session, driveName, checkout);
-      } catch {
-        return null;
-      }
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
+    try {
+      const m = /process (\d+)/.exec(readFileSync(path, "utf8"));
+      if (m && pidAlive(Number(m[1]))) return null;
+      unlinkSync(path);
+      return holdSessionLock(session, driveName, checkout);
+    } catch {
+      return null;
     }
-    return null;
   }
 }
 
-export function readSessionHolder(session: string, checkout = CHECKOUT): string {
+export const readSessionHolder = (session: string, checkout = CHECKOUT): string => {
   const path = join(checkout, ".artifacts", "drive-sessions", `${session}.lock`);
   return existsSync(path) ? readFileSync(path, "utf8") : "another drive";
-}
-
-export function admissionRefusal(kind: string, checkout = CHECKOUT): string | null {
-  const script = join(checkout, ".agents", "skills", "execute", "machine.py");
-  const reading = spawnSync("python", [script, "admit", kind, "--json"], {
-    encoding: "utf8",
-    timeout: 8000,
-  });
-  if (reading.error) {
-    return `HOLD setup: machine admission failed: ${reading.error.message}`;
-  }
-  try {
-    const verdict = JSON.parse(reading.stdout || "{}") as Record<string, unknown>;
-    if (
-      reading.status !== 0 ||
-      verdict.verdict !== "ADMIT" ||
-      verdict.kind !== kind ||
-      "error" in verdict
-    ) {
-      return `HOLD setup: machine admission refused: ${(reading.stdout || "").trim()}`;
-    }
-    return null;
-  } catch (error) {
-    return `HOLD setup: machine admission failed: ${String(error)}`;
-  }
-}
+};
 
 export async function requireSetupAdmission(
   kind: string,
@@ -212,81 +162,53 @@ export async function requireSetupAdmission(
 ): Promise<void> {
   const deadline = Date.now() + waitMinutes * 60_000;
   for (;;) {
-    const refused = admissionRefusal(kind, checkout);
+    const r = spawnSync(
+      "python",
+      [join(checkout, ".agents", "skills", "execute", "machine.py"), "admit", kind, "--json"],
+      { encoding: "utf8", timeout: 8000 },
+    );
+    let refused: string | null = r.error
+      ? `HOLD setup: machine admission failed: ${r.error.message}`
+      : null;
+    if (!refused) {
+      try {
+        const v = JSON.parse(r.stdout || "{}") as Record<string, unknown>;
+        if (r.status !== 0 || v.verdict !== "ADMIT" || v.kind !== kind || "error" in v) {
+          refused = `HOLD setup: machine admission refused: ${(r.stdout || "").trim()}`;
+        }
+      } catch (e) {
+        refused = `HOLD setup: machine admission failed: ${String(e)}`;
+      }
+    }
     if (!refused) return;
     if (Date.now() >= deadline) throw new Failed(refused);
-    await new Promise((r) => setTimeout(r, 30_000));
+    await sleep(30_000);
   }
 }
 
+const IDLE_PS = [
+  "$c = @'\nusing System; using System.Runtime.InteropServices;",
+  'public static class IdleProbe { [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; } [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO i); [DllImport("kernel32.dll")] public static extern uint GetTickCount(); [DllImport("kernel32.dll")] public static extern uint WTSGetActiveConsoleSessionId(); [DllImport("kernel32.dll")] public static extern bool ProcessIdToSessionId(uint p, out uint s); }\n\'@',
+  "Add-Type -TypeDefinition $c; $sid = [uint32]0",
+  "if (-not [IdleProbe]::ProcessIdToSessionId([uint32]$PID, [ref]$sid) -or $sid -ne [IdleProbe]::WTSGetActiveConsoleSessionId()) { exit 42 }",
+  "$i = New-Object IdleProbe+LASTINPUTINFO; $i.cbSize = 8; if (-not [IdleProbe]::GetLastInputInfo([ref]$i)) { exit 43 }",
+  "[Console]::Write(([uint32]([IdleProbe]::GetTickCount() - $i.dwTime)) / 1000.0)",
+].join("\n");
+
 export function secondsSinceInput(): number {
-  if (process.platform !== "win32") {
-    throw new Failed("--when-idle works on Windows only");
-  }
-  const ps = [
-    "$code = @'",
-    "using System; using System.Runtime.InteropServices;",
-    "public static class IdleProbe {",
-    "  [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }",
-    '  [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO info);',
-    '  [DllImport("kernel32.dll")] public static extern uint GetTickCount();',
-    '  [DllImport("kernel32.dll")] public static extern uint WTSGetActiveConsoleSessionId();',
-    '  [DllImport("kernel32.dll")] public static extern bool ProcessIdToSessionId(uint pid, out uint sid);',
-    "}",
-    "'@",
-    "Add-Type -TypeDefinition $code",
-    "$sid = [uint32]0",
-    "if (-not [IdleProbe]::ProcessIdToSessionId([uint32]$PID, [ref]$sid) -or $sid -ne [IdleProbe]::WTSGetActiveConsoleSessionId()) { exit 42 }",
-    "$info = New-Object IdleProbe+LASTINPUTINFO; $info.cbSize = 8",
-    "if (-not [IdleProbe]::GetLastInputInfo([ref]$info)) { exit 43 }",
-    "[Console]::Write(([uint32]([IdleProbe]::GetTickCount() - $info.dwTime)) / 1000.0)",
-  ].join("\n");
-  const res = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", ps], {
+  if (process.platform !== "win32") throw new Failed("--when-idle works on Windows only");
+  const res = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", IDLE_PS], {
     encoding: "utf8",
     timeout: 8000,
   });
-  if (res.status === 42) {
-    throw new Failed(
-      "this drive is not in the desktop session a person uses, so it cannot see whether they are here",
-    );
-  }
-  if (res.status !== 0) {
-    throw new Failed(`Windows did not say when it last had input: ${res.stderr}`);
-  }
+  if (res.status === 42) throw new Failed("this drive is not in the active desktop session");
+  if (res.status !== 0) throw new Failed(`Windows idle check failed: ${res.stderr}`);
   const value = Number(res.stdout.trim());
   if (!Number.isFinite(value)) throw new Failed(`Unexpected idle reading: ${res.stdout}`);
   return value;
 }
 
-export function requireCli(name: string, timeoutMs = 10_000): string {
-  const hint = `${name} CLI is unavailable or blocked on this host; Pea live drives must target --needs windows (kp-pc)`;
-  const done = spawnSync(name, ["--version"], {
-    encoding: "utf8",
-    timeout: timeoutMs,
-    shell: process.platform === "win32",
-  });
-  if (done.error) {
-    throw new Failed(`${hint} (${name}: ${done.error.message})`);
-  }
-  if (done.status !== 0) {
-    const detail = (done.stderr || done.stdout || "").trim();
-    throw new Failed(`${hint} (${name} --version exited ${done.status})`, "", detail);
-  }
-  return name;
-}
-
-export interface ParsedDriveFlags {
-  keepOpen: boolean;
-  reuseSession: boolean;
-  session: string | null;
-  whenIdleMinutes: number | null;
-  remaining: string[];
-}
-
-export function parseDriveFlags(
-  argv: readonly string[],
-  envVars: NodeJS.ProcessEnv = process.env,
-): ParsedDriveFlags {
+export function parseDriveFlags(argv: readonly string[], envVars: NodeJS.ProcessEnv = process.env) {
   let keepOpen = envVars.PE_KEEP_WARM === "1";
   let reuseSession = envVars.PE_KEEP_WARM === "1";
   let session: string | null = null;
@@ -294,19 +216,11 @@ export function parseDriveFlags(
   const remaining: string[] = [];
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!;
-    if (arg === "--keep") {
-      keepOpen = true;
-    } else if (arg === "--reuse") {
-      reuseSession = true;
-    } else if (arg === "--session" && i + 1 < argv.length) {
-      session = argv[i + 1]!;
-      i += 1;
-    } else if (arg === "--when-idle" && i + 1 < argv.length) {
-      whenIdleMinutes = Number(argv[i + 1]!);
-      i += 1;
-    } else {
-      remaining.push(arg);
-    }
+    if (arg === "--keep") keepOpen = true;
+    else if (arg === "--reuse") reuseSession = true;
+    else if (arg === "--session" && i + 1 < argv.length) session = argv[++i]!;
+    else if (arg === "--when-idle" && i + 1 < argv.length) whenIdleMinutes = Number(argv[++i]!);
+    else remaining.push(arg);
   }
   return { keepOpen, reuseSession, session, whenIdleMinutes, remaining };
 }

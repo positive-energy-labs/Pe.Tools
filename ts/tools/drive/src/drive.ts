@@ -4,49 +4,47 @@ import { dirname, join } from "node:path";
 import { openBrowser, type BrowserSession, type OpenBrowserOptions } from "@pe/browser";
 import type { RevitAgentClient } from "@pe/revit-client/client";
 import {
+  activeSessionIdFor,
+  createSdkClient,
+  createTypedHostClient,
+  discoverRunService,
+  restartHost,
+  type HostSessionRow,
+  type HttpResponse,
+} from "./clients.ts";
+import {
   driveAct,
-  driveDialog,
   driveDocument,
   driveFollow,
   driveHttp,
-  driveInstallExamplePod,
   driveRequest,
   driveScript,
   driveSdkCli,
   driveSessions,
   driveValue,
-  runDriveCommand,
+  runChildCommand,
   textOf,
-} from "./drive-exec.ts";
-import { finishDrive } from "./drive-finish.ts";
+} from "./drive-ops.ts";
 import {
+  endIdleRuns,
   enterDrive,
+  finishDrive,
   listLeftOpen,
-  pollUntil,
-  runSetup,
-  runStep,
+  setupDrive,
   stampNow,
-  stopAtDialogCheck,
-} from "./drive-lifecycle.ts";
-import { buildRunEnv, CHECKOUT, loadRun, runDir } from "./env.ts";
+} from "./drive-session.ts";
+import { buildRunEnv, CHECKOUT, loadRun, runDir, sleep } from "./env.ts";
 import {
+  Deferred,
   emitNeedsAndExit,
   Failed,
+  LOOK_EVERY,
   maybeReexecWithSdkSource,
   NO_THREAD,
   parseDriveFlags,
-  requireCli,
   secondsSinceInput,
   type SessionLock,
 } from "./fleet.ts";
-import {
-  createTypedHostClient,
-  discoverRunService,
-  restartHost,
-  type HttpResponse,
-} from "./host.ts";
-import { centralRun, endIdleRuns, templateCentralRun } from "./reuse.ts";
-import { activeSessionIdFor, createSdkClient, type HostSessionRow } from "./sdk-cli.ts";
 import { setupRun } from "./setup.ts";
 import { teardown } from "./teardown.ts";
 
@@ -79,6 +77,9 @@ export interface DriveOptions {
   checkout?: string;
   skipPlatformGuards?: boolean;
 }
+
+const short = (t: string, lim = 600) =>
+  t.length <= lim ? t : `${t.slice(0, lim)} (cut, ${t.length} chars)`;
 
 export class Drive {
   readonly given: string;
@@ -114,20 +115,20 @@ export class Drive {
     this.checkout = opts.checkout ?? CHECKOUT;
     const rawArgs = opts.argv ? [...opts.argv] : process.argv.slice(2);
     if (!opts.skipPlatformGuards) {
-      if (opts.needs && process.platform !== "win32") {
+      if (opts.needs && process.platform !== "win32")
         emitNeedsAndExit(opts.needs, process.argv[1] || "", rawArgs);
-      }
       maybeReexecWithSdkSource();
     }
     const parsed = parseDriveFlags(rawArgs);
-    this.keepOpen = parsed.keepOpen;
-    this.reuseSession = parsed.reuseSession;
-    this.session = parsed.session;
-    this.watchMinutes = parsed.whenIdleMinutes;
-    this.args = parsed.remaining;
-    if ("JOB_REVIT_SEAT" in process.env && !process.env.JOB_THREAD) {
+    ({
+      keepOpen: this.keepOpen,
+      reuseSession: this.reuseSession,
+      session: this.session,
+      whenIdleMinutes: this.watchMinutes,
+      remaining: this.args,
+    } = parsed);
+    if ("JOB_REVIT_SEAT" in process.env && !process.env.JOB_THREAD)
       process.env.JOB_THREAD = `${NO_THREAD} (${randomUUID().slice(0, 8)})`;
-    }
     this.given = name;
     this.owner = process.env.JOB_THREAD ?? null;
     this.alone = Boolean(this.owner?.startsWith(NO_THREAD));
@@ -142,16 +143,14 @@ export class Drive {
     mkdirSync(this.evidence, { recursive: true });
   }
 
-  leftOpen(): string[] {
-    return listLeftOpen(this.checkout);
-  }
-
-  opened(): Record<string, unknown> {
-    const file = join(this.evidence, "open.json");
-    return existsSync(file)
-      ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>)
+  leftOpen = (): string[] => listLeftOpen(this.checkout);
+  opened = (): Record<string, unknown> =>
+    existsSync(join(this.evidence, "open.json"))
+      ? (JSON.parse(readFileSync(join(this.evidence, "open.json"), "utf8")) as Record<
+          string,
+          unknown
+        >)
       : {};
-  }
 
   record(args: readonly string[], ready: boolean): void {
     const file = join(this.root, "ev", "open.json");
@@ -176,41 +175,13 @@ export class Drive {
     return this;
   }
 
-  async finish(error: unknown): Promise<{ verdict: "PASS" | "FAIL" | "DEFER"; exitCode: number }> {
+  async finish(error: unknown) {
     if (this.deadlineTimer) clearTimeout(this.deadlineTimer);
     this.deadlineTimer = null;
-    if (this.sdkClient) {
-      await this.sdkClient.close().catch(() => undefined);
-      this.sdkClient = null;
-    }
+    await this.sdkClient?.close().catch(() => undefined);
+    this.sdkClient = null;
     try {
-      return await finishDrive(
-        {
-          given: this.given,
-          verdictName: this.verdictName,
-          checkout: this.checkout,
-          keepOpen: this.keepOpen,
-          session: this.session,
-          alone: this.alone,
-          run: this.run,
-          root: this.root,
-          evidence: this.evidence,
-          reused: this.reused,
-          commit: this.commit,
-          edited: this.edited,
-          steps: this.steps,
-          peers: this.peers,
-          watchMinutes: this.watchMinutes,
-          timedOut: this.timedOut,
-          clearWatchSince: () => {
-            this.watchSince = null;
-          },
-          opened: () => this.opened(),
-          keep: (n, v, num) => this.keep(n, v, num),
-          teardown: (r) => this.teardown(r),
-        },
-        error,
-      );
+      return await finishDrive(this, error);
     } finally {
       this.lock?.release();
       this.lock = null;
@@ -225,24 +196,105 @@ export class Drive {
     }
   }
 
-  dialog(): Promise<Record<string, unknown> | null> {
-    return driveDialog(this);
+  async dialog(): Promise<Record<string, unknown> | null> {
+    if (!this.opened().ready || loadRun(this.run, this.checkout).hostOnly) return null;
+    const qs = new URLSearchParams({
+      read: "dialogs",
+      session: JSON.stringify({ id: this.activeSessionId() }),
+    });
+    const answer = await this.request("GET", `/instances/readings?${qs.toString()}`, undefined, {
+      limit: LOOK_EVERY,
+    }).catch(() => null);
+    const dialogs = (answer?.body as { dialogs?: unknown } | null)?.dialogs;
+    return Array.isArray(dialogs)
+      ? (dialogs.find((w): w is Record<string, unknown> =>
+          Boolean(w && typeof w === "object" && (w as { isModal?: unknown }).isModal),
+        ) ?? null)
+      : null;
   }
 
-  stopAtDialog(): Promise<void> {
-    return stopAtDialogCheck(this);
+  async stopAtDialog(): Promise<void> {
+    if (Date.now() < this.lookAt) return;
+    const before = this.asks;
+    this.asks = await this.dialog();
+    this.lookAt = Date.now() + LOOK_EVERY * 1000;
+    if (before && this.asks && before.hwndHex && before.hwndHex === this.asks.hwndHex) {
+      throw new Failed(
+        `Revit waiting on dialog ${JSON.stringify(this.asks.title)}`,
+        "",
+        String(this.asks.bodyText ?? ""),
+      );
+    }
   }
 
-  step<T>(name: string, fn: (row: StepRecord) => Promise<T> | T): Promise<T> {
-    return runStep(this, name, fn);
+  async step<T>(name: string, fn: (row: StepRecord) => Promise<T> | T): Promise<T> {
+    const row: StepRecord = {
+      step: this.steps.length + 1,
+      name,
+      ok: false,
+      seconds: 0,
+      evidence: null,
+    };
+    this.steps.push(row);
+    const began = Date.now();
+    this.asks = null;
+    this.lookAt = began + LOOK_EVERY * 1000;
+    let shown: Failed | null = null;
+    try {
+      this.yieldToPerson();
+      const result = await fn(row);
+      row.ok = true;
+      return result;
+    } catch (error) {
+      if (error instanceof Deferred) {
+        row.deferred = error.message;
+        throw error;
+      }
+      shown =
+        error instanceof Failed
+          ? error
+          : new Failed(error instanceof Error ? `${error.name}: ${error.message}` : String(error));
+      row.failure = shown.message;
+      throw new Failed(
+        `step ${row.step} (${name}): ${shown.message}`,
+        shown.did,
+        shown.output,
+        shown.codes,
+      );
+    } finally {
+      row.seconds = Math.round(((Date.now() - began) / 1000) * 10) / 10;
+      const said = row.deferred
+        ? "DEFER"
+        : !row.ok
+          ? "FAIL"
+          : row.known
+            ? `KNOWN FAULT ${row.known}`
+            : row.refused
+              ? "REFUSED (expected)"
+              : "PASS";
+      process.stdout.write(`${said} ${row.step} ${name} ${row.seconds} s\n`);
+      if (row.deferred) process.stdout.write(`  why: ${short(row.deferred)}\n`);
+      else if (row.failure && shown) {
+        const tail = shown.output.trim()
+          ? `\n  output ends:\n${shown.output
+              .trim()
+              .split(/\r?\n/)
+              .slice(-25)
+              .map((l) => `    ${l.slice(0, 300)}`)
+              .join("\n")}`
+          : "";
+        process.stdout.write(
+          `  why: ${short(shown.message)}${shown.did ? `\n  did: ${short(shown.did)}` : ""}${row.evidence ? `\n  evidence: ${row.evidence}` : ""}${tail}\n`,
+        );
+      }
+    }
   }
 
-  path(name: string, suffix: string, stepNum?: number): string {
-    return join(
+  path = (name: string, suffix: string, stepNum?: number): string =>
+    join(
       this.evidence,
       `${this.tag}${String(stepNum ?? this.steps.length).padStart(2, "0")}-${name.replace(/[^A-Za-z0-9.-]+/g, "-").slice(0, 80)}${suffix}`,
     );
-  }
 
   keep(name: string, value: unknown, numbered = true): string {
     const target = numbered ? this.path(name, ".json") : join(this.evidence, `${name}.json`);
@@ -251,99 +303,74 @@ export class Drive {
     return target;
   }
 
-  async check(name: string, truth: unknown, detail?: unknown): Promise<void> {
-    await this.step(name, (row) => {
+  check = (name: string, truth: unknown, detail?: unknown) =>
+    this.step(name, (row) => {
       if (detail !== undefined) row.evidence = this.keep(name, detail);
-      if (!truth) {
+      if (!truth)
         throw new Failed(
-          `expected something true, got ${JSON.stringify(truth)}`,
+          `expected true, got ${JSON.stringify(truth)}`,
           "",
           detail === undefined ? "" : textOf(detail),
         );
-      }
     });
-  }
 
-  poll<T>(
+  async poll<T>(
     probe: () => Promise<T | null | undefined | false> | T | null | undefined | false,
     limitSec: number,
     showing: () => unknown = () => "",
     why: () => string = () => "",
   ): Promise<T> {
-    return pollUntil(this, probe, limitSec, showing, why);
+    const deadline = Date.now() + limitSec * 1000;
+    for (let lastValue: unknown; ; ) {
+      lastValue = await probe();
+      if (lastValue) return lastValue as T;
+      this.yieldToPerson();
+      await this.stopAtDialog();
+      if (Date.now() > deadline)
+        throw new Failed(
+          `${why() || `still ${JSON.stringify(lastValue)}`} after ${limitSec.toFixed(0)} s`,
+          "",
+          textOf(showing()),
+        );
+      await sleep(500);
+    }
   }
 
-  until<T>(
+  until = <T>(
     name: string,
     probe: () => Promise<T | null | undefined | false> | T | null | undefined | false,
     limitSec = 60,
-  ): Promise<T> {
-    return this.step(name, () => this.poll(probe, limitSec));
-  }
-
-  environment(): NodeJS.ProcessEnv {
-    const statePath = join(this.root, "run.json");
-    if (!existsSync(statePath)) return { ...process.env };
-    const state = loadRun(this.run, this.checkout);
-    return state.home ? buildRunEnv(state) : { ...process.env };
-  }
-
-  setup(...rawArgs: string[]): Promise<void> {
-    return runSetup(this, rawArgs);
-  }
-
-  async teardown(run?: string): Promise<void> {
-    const target = run ?? this.run;
-    await this.step(run ? `teardown ${run}` : "teardown", async () => {
-      const receipt = await teardown(target, this.checkout);
-      const livePids = Array.isArray(receipt.livePids) ? receipt.livePids : [];
-      if (receipt.hostAlive || livePids.length > 0 || !receipt.sourceModelsUnchanged) {
+  ) => this.step(name, () => this.poll(probe, limitSec));
+  environment = (): NodeJS.ProcessEnv =>
+    existsSync(join(this.root, "run.json"))
+      ? buildRunEnv(loadRun(this.run, this.checkout))
+      : { ...process.env };
+  setup = (...rawArgs: string[]) => setupDrive(this, rawArgs);
+  teardown = (run?: string) =>
+    this.step(run ? `teardown ${run}` : "teardown", async () => {
+      const r = await teardown(run ?? this.run, this.checkout);
+      const livePids = Array.isArray(r.livePids) ? r.livePids : [];
+      if (r.hostAlive || livePids.length > 0 || !r.sourceModelsUnchanged)
         throw new Failed(
-          `left behind hostAlive=${String(receipt.hostAlive)} livePids=${JSON.stringify(livePids)}; source models unchanged: ${String(receipt.sourceModelsUnchanged)}`,
+          `left behind hostAlive=${String(r.hostAlive)} livePids=${JSON.stringify(livePids)}`,
         );
-      }
     });
-  }
 
-  activeSessionId(): string {
-    return activeSessionIdFor(this.run, this.checkout);
-  }
-  sdk(): RevitAgentClient {
-    return (this.sdkClient ??= createSdkClient(loadRun(this.run, this.checkout)));
-  }
-  hostClient(who = "cli") {
-    return createTypedHostClient(loadRun(this.run, this.checkout), who);
-  }
+  activeSessionId = () => activeSessionIdFor(this.run, this.checkout);
+  sdk = (): RevitAgentClient =>
+    (this.sdkClient ??= createSdkClient(loadRun(this.run, this.checkout)));
+  hostClient = (who = "cli") => createTypedHostClient(loadRun(this.run, this.checkout), who);
   get origin(): string {
     const svc = discoverRunService(loadRun(this.run, this.checkout));
     if (!svc) throw new Failed("No Host service file found for this run");
     return `http://127.0.0.1:${svc.port}`;
   }
-  async restartHost(opts?: {
-    web?: boolean;
-    reuseBuild?: boolean;
-    env?: NodeJS.ProcessEnv;
-  }): Promise<void> {
-    await this.step("restart Host", () =>
-      restartHost(this.run, { ...opts, checkout: this.checkout }),
-    );
-  }
-  async servePages(): Promise<void> {
-    if (!loadRun(this.run, this.checkout).t3Port) {
-      await this.restartHost({ web: true, reuseBuild: true });
-    }
-  }
-  requireCli(name: string, timeoutMs = 10_000): Promise<string> {
-    return this.step(`${name} CLI is runnable`, () => requireCli(name, timeoutMs));
-  }
-  installExamplePod(name: string): Promise<void> {
-    return driveInstallExamplePod(this, name);
-  }
-  sdkCli(name: string, args: readonly string[], opts?: { refused?: string }): Promise<unknown> {
-    return driveSdkCli(this, name, args, opts);
-  }
-  openModel(name: string, modelPath: string, extraArgs: readonly string[] = []): Promise<unknown> {
-    return this.sdkCli(name, [
+  restartHost = (opts?: { web?: boolean; reuseBuild?: boolean; env?: NodeJS.ProcessEnv }) =>
+    this.step("restart Host", () => restartHost(this.run, { ...opts, checkout: this.checkout }));
+  sdkCli = (name: string, args: readonly string[], opts?: { refused?: string }) =>
+    driveSdkCli(this, name, args, opts);
+  openModel = (name: string, modelPath: string, extraArgs: readonly string[] = []) =>
+    this.sdkCli(name, [
       "docs",
       "open",
       "--launch",
@@ -356,95 +383,68 @@ export class Drive {
       "--window",
       "headless",
     ]);
-  }
-  command(
+  command = (
     name: string,
     argv: readonly string[],
     opts?: { limit?: number; cwd?: string; env?: NodeJS.ProcessEnv; codes?: readonly number[] },
-  ): Promise<string> {
-    return runDriveCommand(this, name, argv, opts);
-  }
-  request(
+  ) => runChildCommand(this, name, argv, opts);
+
+  request = (
     method: string,
     reqPath: string,
     body?: unknown,
     opts?: { doc?: DocumentRow; limit?: number; who?: string },
-  ): Promise<HttpResponse> {
-    return driveRequest(this, method, reqPath, body, opts);
-  }
-  http<T = unknown>(
+  ): Promise<HttpResponse> => driveRequest(this, method, reqPath, body, opts);
+
+  http = <T = unknown>(
     name: string,
     method: string,
     reqPath: string,
     body?: unknown,
     opts?: { status?: number; doc?: DocumentRow; limit?: number },
-  ): Promise<T> {
-    return driveHttp<T>(this, name, method, reqPath, body, opts);
-  }
-  read<T = unknown>(
+  ): Promise<T> => driveHttp<T>(this, name, method, reqPath, body, opts);
+
+  read = <T = unknown>(
     name: string,
     op: string,
     req: Record<string, unknown> = {},
     opts?: { doc?: DocumentRow; limit?: number },
-  ): Promise<T> {
-    return this.http<T>(name, "POST", "/call", { key: op, request: req }, opts);
-  }
-  value<T = unknown>(
+  ) => this.http<T>(name, "POST", "/call", { key: op, request: req }, opts);
+  value = <T = unknown>(
     name: string,
     read: string,
     doc: DocumentRow,
     args: Record<string, unknown> = {},
     limitSec = 900,
-  ): Promise<T> {
-    return driveValue<T>(this, name, read, doc, args, limitSec);
-  }
-  sessions(): Promise<HostSessionRow[]> {
-    return driveSessions(this);
-  }
-  document(name?: string, limitSec = 120): Promise<DocumentRow> {
-    return driveDocument(this, name, limitSec);
-  }
-  follow(
+  ) => driveValue<T>(this, name, read, doc, args, limitSec);
+  sessions = (): Promise<HostSessionRow[]> => driveSessions(this);
+  document = (name?: string, limitSec = 120) => driveDocument(this, name, limitSec);
+  follow = (
     command: string,
     input: Record<string, unknown>,
     target?: DocumentRow | Record<string, unknown>,
     limitSec = 600,
-  ) {
-    return driveFollow(this, command, input, target, limitSec);
-  }
-  act<T = Record<string, unknown>>(
+  ) => driveFollow(this, command, input, target, limitSec);
+  act = <T = Record<string, unknown>>(
     name: string,
     command: string,
     input: Record<string, unknown>,
     target?: DocumentRow | Record<string, unknown>,
     opts?: { refused?: string; known?: Record<string, string>; limit?: number },
-  ): Promise<T> {
-    return driveAct<T>(this, name, command, input, target, opts);
-  }
-  script<T = Record<string, unknown>>(
+  ) => driveAct<T>(this, name, command, input, target, opts);
+  script = <T = Record<string, unknown>>(
     name: string,
     source: string,
     doc: DocumentRow,
     opts?: { input?: Record<string, unknown>; rollback?: boolean; limit?: number },
-  ): Promise<T> {
-    return driveScript<T>(this, name, source, doc, opts);
-  }
-  templateCentral(centralPath: string, localPath: string): Promise<void> {
-    return templateCentralRun(this, centralPath, localPath);
-  }
-  central(name: string, source?: string, opts?: { locals?: number; limit?: number }) {
-    return centralRun(this, name, source, opts);
-  }
+  ) => driveScript<T>(this, name, source, doc, opts);
+
   async peer(
     name: string,
     args: readonly string[] = ["--host-only"],
     opts?: { env?: NodeJS.ProcessEnv },
   ): Promise<Drive> {
-    if (!args.includes("--host-only")) {
-      throw new Failed(
-        `peer ${name}: a peer is --host-only; one desktop drives one Revit at a time`,
-      );
-    }
+    if (!args.includes("--host-only")) throw new Failed(`peer ${name}: a peer is --host-only`);
     const effective = args.includes("--reuse-build") ? [...args] : [...args, "--reuse-build"];
     await endIdleRuns(this);
     const peer = new Drive(`${this.name}-peer-${name}`, {
@@ -463,13 +463,13 @@ export class Drive {
     peer.record(effective, true);
     return peer;
   }
-  browser(opts?: OpenBrowserOptions): Promise<BrowserSession> {
-    return openBrowser({
+
+  browser = (opts?: OpenBrowserOptions): Promise<BrowserSession> =>
+    openBrowser({
       mode: "headless",
       args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
       ...opts,
     });
-  }
 }
 
 export async function runDrive(

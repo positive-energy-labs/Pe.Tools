@@ -19,7 +19,6 @@ import {
   statSync,
   utimesSync,
   writeFileSync,
-  writeSync,
 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -27,15 +26,14 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { fileURLToPath } from "node:url";
 import { resolveStateRoot } from "@pe/revit-client/session-discovery";
 
-const THIS_DIR = dirname(fileURLToPath(import.meta.url));
-export const CHECKOUT = resolve(THIS_DIR, "../../../..");
-export const MODEL_CATALOG_REL = join("models", "catalog.json");
+export const CHECKOUT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 export const ADDIN = "dotnet/Pe.App/Pe.App.csproj";
 export const ADDIN_GENERATION = "dotnet/Pe.App.Generation/Pe.App.Generation.csproj";
 export const DEV_REVIT_YEAR = "2026";
 export const PRODUCT_ID = "Pe.Tools";
 export const PRODUCT_SLUG = "PeTools";
-export const COPIED = [
+export const NOT_BUILT = ["tools/[!w]*", "docs", "eval", ".agents", "dotnet/*Tests/*"] as const;
+const COPIED = [
   "Pods",
   "Pages",
   ".agents",
@@ -45,30 +43,31 @@ export const COPIED = [
   "settings",
   "preferences.json",
   "AGENTS.md",
-] as const;
-export const NOT_BUILT = ["tools/[!w]*", "docs", "eval", ".agents", "dotnet/*Tests/*"] as const;
+];
+const INSTALLED_UNSET = [
+  "PE_TOOLS_PRODUCT_HOME",
+  "PE_TOOLS_SOURCE_ROOT",
+  "PE_TOOLS_HOST_SERVICE_NAME",
+  "PE_TOOLS_FRONTEND_BASE_URL",
+  "PE_TOOLS_HOST_BASE_URL",
+  "PE_TOOLS_HOST_EXECUTABLE_PATH",
+  "PE_REVIT_STATE_ROOT",
+];
 
-export function localInstallRoot(): string {
-  const localAppData = process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
-  return join(localAppData, "Positive Energy", "Pe.Tools");
-}
+export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+export const localInstallRoot = (): string =>
+  join(
+    process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"),
+    "Positive Energy",
+    "Pe.Tools",
+  );
 
 export interface ModelCopy {
   source: string;
   copy: string;
   sourceSha256: string;
   copySha256: string;
-  central?: boolean;
   replaced?: boolean;
-}
-
-export interface HostRecord {
-  launcher?: number;
-  pid?: number;
-  port?: number;
-  service?: string;
-  instanceId?: string;
-  owned?: boolean;
 }
 
 export interface InstalledIdentity {
@@ -95,13 +94,20 @@ export interface RunState {
   ownerBefore: string;
   sessions: string[];
   activeSession?: string;
-  host: HostRecord | null;
+  host: {
+    launcher?: number;
+    pid?: number;
+    port?: number;
+    service?: string;
+    instanceId?: string;
+    owned?: boolean;
+  } | null;
   web: boolean | string;
   hostOnly: boolean;
   commit: string;
   revitBefore: number[];
   revitPids?: number[];
-  serviceBefore?: Record<string, unknown> | null;
+  serviceBefore?: { pid?: number; port?: number } | null;
   unrelatedServicesBefore?: Record<string, [number, number]>;
   t3Port?: number;
   t3Dir?: string | null;
@@ -110,13 +116,7 @@ export interface RunState {
   reuse?: boolean;
   configuration?: string;
   addinBuilds?: string[] | null;
-  browser?: { pid?: number; port?: number };
-}
-
-export interface OwnerDiff {
-  added: string[];
-  removed: string[];
-  changed: string[];
+  browser?: { pid?: number };
 }
 
 export interface ProcessInfo {
@@ -126,42 +126,28 @@ export interface ProcessInfo {
   CommandLine: string;
 }
 
-export function runDir(run: string, checkout = CHECKOUT): string {
-  return join(checkout, ".artifacts", "accept", run);
-}
-
-export function loadRun(run: string, checkout = CHECKOUT): RunState {
-  return JSON.parse(readFileSync(join(runDir(run, checkout), "run.json"), "utf8")) as RunState;
-}
+export const runDir = (run: string, checkout = CHECKOUT): string =>
+  join(checkout, ".artifacts", "accept", run);
+export const loadRun = (run: string, checkout = CHECKOUT): RunState =>
+  JSON.parse(readFileSync(join(runDir(run, checkout), "run.json"), "utf8")) as RunState;
 
 export function saveRun(run: string, state: RunState, checkout = CHECKOUT): void {
   const target = join(runDir(run, checkout), "run.json");
   mkdirSync(dirname(target), { recursive: true });
-  const pending = `${target}.tmp`;
-  writeFileSync(pending, JSON.stringify(state, null, 2), "utf8");
-  renameSync(pending, target);
+  writeFileSync(`${target}.tmp`, JSON.stringify(state, null, 2), "utf8");
+  renameSync(`${target}.tmp`, target);
 }
 
 export function appendRunLog(run: string, text: string, checkout = CHECKOUT): void {
-  const stamp = new Date().toISOString().slice(0, 19);
-  const line = `- ${stamp} ${text}`;
+  const line = `- ${new Date().toISOString().slice(0, 19)} ${text}`;
   process.stdout.write(`${line}\n`);
-  const dir = runDir(run, checkout);
-  mkdirSync(dir, { recursive: true });
-  appendFileSync(join(dir, "LOG.md"), `${line}\n`, "utf8");
+  mkdirSync(runDir(run, checkout), { recursive: true });
+  appendFileSync(join(runDir(run, checkout), "LOG.md"), `${line}\n`, "utf8");
 }
 
 export function recordCommand(
   run: string,
-  entry: {
-    argv: string[];
-    cwd: string;
-    start: string;
-    end: string;
-    exitCode: number;
-    output: string | null;
-    source?: string;
-  },
+  entry: Record<string, unknown>,
   checkout = CHECKOUT,
 ): void {
   const path = join(runDir(run, checkout), "ev", "commands.jsonl");
@@ -171,41 +157,32 @@ export function recordCommand(
 
 export function git(args: readonly string[], cwd = CHECKOUT): string {
   const res = spawnSync("git", [...args], { cwd, encoding: "utf8" });
-  if (res.status !== 0) {
+  if (res.status !== 0)
     throw new Error(`git ${args.join(" ")} failed (${res.status}): ${res.stderr}`);
-  }
-  return (res.stdout ?? "").replace(/\r?\n$/, "");
+  return (res.stdout ?? "").replace(/[\r\n]+$/, "");
 }
 
-export function mainCheckout(cwd = CHECKOUT): string {
-  return dirname(git(["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd));
-}
-
-export function samePath(left: string | null | undefined, right: string): boolean {
+export const mainCheckout = (cwd = CHECKOUT): string =>
+  dirname(git(["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd));
+export const samePath = (left: string | null | undefined, right: string): boolean => {
   if (!left) return false;
-  const a = resolve(left);
-  const b = resolve(right);
+  const [a, b] = [resolve(left), resolve(right)];
   return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
-}
-
-export function valueList(args: readonly string[], flag: string): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < args.length - 1; i += 1) {
-    if (args[i] === flag) out.push(args[i + 1]!);
-  }
-  return out;
-}
+};
+export const valueList = (args: readonly string[], flag: string): string[] =>
+  args.flatMap((a, i) => (a === flag && i + 1 < args.length ? [args[i + 1]!] : []));
 
 export function sha256File(filePath: string): string {
   const digest = createHash("sha256");
   const fd = openSync(filePath, "r");
   const buf = Buffer.allocUnsafe(1 << 20);
   try {
-    for (;;) {
-      const read = readSync(fd, buf, 0, buf.length, null);
-      if (read === 0) break;
-      digest.update(buf.subarray(0, read));
-    }
+    for (
+      let n = readSync(fd, buf, 0, buf.length, null);
+      n > 0;
+      n = readSync(fd, buf, 0, buf.length, null)
+    )
+      digest.update(buf.subarray(0, n));
   } finally {
     closeSync(fd);
   }
@@ -214,159 +191,142 @@ export function sha256File(filePath: string): string {
 
 export function copyHashed(source: string, target: string): string {
   mkdirSync(dirname(target), { recursive: true });
-  const digest = createHash("sha256");
-  const rfd = openSync(source, "r");
-  const wfd = openSync(target, "w");
-  const buf = Buffer.allocUnsafe(1 << 20);
-  try {
-    for (;;) {
-      const read = readSync(rfd, buf, 0, buf.length, null);
-      if (read === 0) break;
-      const slice = buf.subarray(0, read);
-      digest.update(slice);
-      writeSync(wfd, slice);
-    }
-  } finally {
-    closeSync(rfd);
-    closeSync(wfd);
-  }
+  const hash = sha256File(source);
+  copyFileSync(source, target);
   const st = statSync(source);
   utimesSync(target, st.atime, st.mtime);
   chmodSync(target, st.mode | 0o200);
-  return digest.digest("hex");
+  return hash;
 }
 
+let cachedDocsDir: string | null = null;
 export function ownerHome(): string {
-  return join(homedir(), "Documents", "Pe.Tools");
+  if (!cachedDocsDir) {
+    const ps =
+      process.platform === "win32"
+        ? spawnSync(
+            "powershell",
+            [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              "[Environment]::GetFolderPath('MyDocuments')",
+            ],
+            { encoding: "utf8", timeout: 8000 },
+          )
+        : null;
+    cachedDocsDir = (ps?.status === 0 ? ps.stdout.trim() : "") || join(homedir(), "Documents");
+  }
+  return join(cachedDocsDir, "Pe.Tools");
 }
 
 export function createIsolatedHome(ownerDir: string | null, hostOnly: boolean): string {
-  const container = mkdtempSync(join(tmpdir(), "pe-accept-"));
-  const home = join(container, "Pe.Tools");
+  const home = join(mkdtempSync(join(tmpdir(), "pe-accept-")), "Pe.Tools");
   mkdirSync(home, { recursive: true });
   if (hostOnly || !ownerDir) return home;
   const podsRoot = resolve(ownerDir, "Pods");
   for (const name of COPIED) {
     const src = join(ownerDir, name);
     if (!existsSync(src)) continue;
-    const dst = join(home, name);
     const st = lstatSync(src);
     if (st.isDirectory()) {
-      cpSync(src, dst, {
+      cpSync(src, join(home, name), {
         recursive: true,
         verbatimSymlinks: true,
-        filter: (entryPath) => {
-          const base = basename(entryPath);
-          if (base === "obj" || base === "bin") return false;
-          if (name === "Pods" && base === "output" && dirname(dirname(entryPath)) === podsRoot) {
-            return false;
-          }
-          return true;
+        filter: (p) => {
+          const b = basename(p);
+          return (
+            b !== "obj" &&
+            b !== "bin" &&
+            !(name === "Pods" && b === "output" && dirname(dirname(p)) === podsRoot)
+          );
         },
       });
-    } else if (st.isFile()) {
-      copyFileSync(src, dst);
-    }
+    } else if (st.isFile()) copyFileSync(src, join(home, name));
   }
   return home;
 }
 
-export function ownerFiles(roots: readonly string[]): Record<string, [number, number]> {
-  const files: Record<string, [number, number]> = {};
+export function walkFileStats(
+  roots: readonly string[],
+  relBase?: string,
+): Record<string, [number, number]> {
+  const entries: Array<[string, [number, number]]> = [];
   const queue = [...roots];
   while (queue.length > 0) {
-    const dir = queue.pop()!;
-    let entries;
+    let dirEntries;
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
+      dirEntries = readdirSync(queue.pop()!, { withFileTypes: true });
     } catch {
       continue;
     }
-    for (const entry of entries) {
-      const full = join(dir, entry.name);
+    for (const e of dirEntries) {
+      if (e.isSymbolicLink()) continue;
+      const full = join(e.parentPath, e.name);
       try {
-        if (entry.isSymbolicLink()) continue;
-        if (entry.isDirectory()) {
-          queue.push(full);
-        } else {
-          const st = statSync(full);
-          files[full] = [st.size, Math.trunc(st.mtimeMs * 1_000_000)];
+        if (e.isDirectory()) queue.push(full);
+        else {
+          const st = statSync(full, { bigint: true });
+          const key = relBase ? full.slice(relBase.length + 1).replaceAll("\\", "/") : full;
+          entries.push([key, [Number(st.size), Number(st.mtimeNs)]]);
         }
       } catch {
         continue;
       }
     }
   }
-  return files;
+  return Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b)));
 }
 
-export function ownerDiff(
+export const ownerFiles = (roots: readonly string[]): Record<string, [number, number]> =>
+  walkFileStats(roots);
+export const ownerDiff = (
   before: Record<string, [number, number]>,
   after: Record<string, [number, number]>,
-): OwnerDiff {
-  const added: string[] = [];
-  const removed: string[] = [];
-  const changed: string[] = [];
-  for (const key of Object.keys(after)) {
-    if (!(key in before)) {
-      added.push(key);
-    } else {
-      const b = before[key]!;
-      const a = after[key]!;
-      if (b[0] !== a[0] || b[1] !== a[1]) changed.push(key);
-    }
-  }
-  for (const key of Object.keys(before)) {
-    if (!(key in after)) removed.push(key);
-  }
-  added.sort();
-  removed.sort();
-  changed.sort();
-  return { added, removed, changed };
-}
+) => ({
+  added: Object.keys(after)
+    .filter((k) => !(k in before))
+    .sort(),
+  removed: Object.keys(before)
+    .filter((k) => !(k in after))
+    .sort(),
+  changed: Object.keys(after)
+    .filter(
+      (k) => k in before && (before[k]![0] !== after[k]![0] || before[k]![1] !== after[k]![1]),
+    )
+    .sort(),
+});
 
-export function sdkStateRoot(state: Pick<RunState, "lane" | "home">): string | null {
-  if (state.lane === "installed" || !state.home) return null;
-  return resolveStateRoot(join(state.home, ".local-state", "sdk", "state"));
-}
+export const sdkStateRoot = (state: Pick<RunState, "lane" | "home">): string | null =>
+  state.lane === "installed" || !state.home
+    ? null
+    : resolveStateRoot(join(state.home, ".local-state", "sdk", "state"));
 
 export function buildRunEnv(
   state: Pick<RunState, "lane" | "home">,
   base: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  const result: NodeJS.ProcessEnv = { ...base };
+  const env: NodeJS.ProcessEnv = { ...base };
   if (state.lane === "installed") {
-    for (const key of [
-      "PE_TOOLS_PRODUCT_HOME",
-      "PE_TOOLS_SOURCE_ROOT",
-      "PE_TOOLS_HOST_SERVICE_NAME",
-      "PE_TOOLS_FRONTEND_BASE_URL",
-      "PE_TOOLS_HOST_BASE_URL",
-      "PE_TOOLS_HOST_EXECUTABLE_PATH",
-      "PE_REVIT_STATE_ROOT",
-    ]) {
-      delete result[key];
-    }
-    result.PE_LANE = "installed";
+    for (const k of INSTALLED_UNSET) delete env[k];
+    env.PE_LANE = "installed";
   } else {
-    result.PE_TOOLS_PRODUCT_HOME = state.home;
+    env.PE_TOOLS_PRODUCT_HOME = state.home;
     const root = sdkStateRoot(state);
-    if (root) result.PE_REVIT_STATE_ROOT = root;
+    if (root) env.PE_REVIT_STATE_ROOT = root;
   }
-  return result;
+  return env;
 }
 
-export async function freePort(): Promise<number> {
-  return await new Promise<number>((resolvePort, rejectPort) => {
-    const server = createServer();
-    server.once("error", rejectPort);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      server.close(() => resolvePort(port));
+export const freePort = (): Promise<number> =>
+  new Promise((res, rej) => {
+    const s = createServer();
+    s.once("error", rej);
+    s.listen(0, "127.0.0.1", () => {
+      const a = s.address();
+      s.close(() => res(typeof a === "object" && a ? a.port : 0));
     });
   });
-}
 
 export function pidAlive(pid: number | null | undefined): boolean {
   if (!pid || !Number.isInteger(pid) || pid <= 0) return false;
@@ -391,41 +351,31 @@ export function listProcesses(): ProcessInfo[] {
       { encoding: "utf8" },
     );
     if (!res.stdout?.trim()) return [];
-    const parsed = JSON.parse(res.stdout) as ProcessInfo | ProcessInfo[];
-    return Array.isArray(parsed) ? parsed : [parsed];
+    const p = JSON.parse(res.stdout) as ProcessInfo | ProcessInfo[];
+    return Array.isArray(p) ? p : [p];
   }
-  const res = spawnSync("ps", ["-eo", "pid=,ppid=,comm=,args="], { encoding: "utf8" });
-  const rows: ProcessInfo[] = [];
-  for (const line of (res.stdout ?? "").split(/\r?\n/)) {
-    const parts = line.trim().split(/\s+/);
-    if (parts.length < 3) continue;
-    rows.push({
-      ProcessId: Number(parts[0]),
-      ParentProcessId: Number(parts[1]),
-      Name: parts[2]!,
-      CommandLine: parts.slice(3).join(" "),
-    });
-  }
-  return rows;
-}
-
-export function ancestorPids(rows: readonly ProcessInfo[], startPid = process.pid): Set<number> {
-  const parents = new Map<number, number>();
-  for (const row of rows) parents.set(row.ProcessId, row.ParentProcessId);
-  const seen = new Set<number>();
-  let current: number | undefined = startPid;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    let parent = parents.get(current);
-    if (parent === undefined && current === process.pid) parent = process.ppid;
-    current = parent && parent > 0 ? parent : undefined;
-  }
-  return seen;
+  return (spawnSync("ps", ["-eo", "pid=,ppid=,comm=,args="], { encoding: "utf8" }).stdout ?? "")
+    .split(/\r?\n/)
+    .map((l) => l.trim().split(/\s+/))
+    .filter((p) => p.length >= 3)
+    .map((p) => ({
+      ProcessId: Number(p[0]),
+      ParentProcessId: Number(p[1]),
+      Name: p[2]!,
+      CommandLine: p.slice(3).join(" "),
+    }));
 }
 
 export function checkoutResidue(rows: readonly ProcessInfo[], checkout = CHECKOUT): ProcessInfo[] {
+  const parents = new Map(rows.map((r) => [r.ProcessId, r.ParentProcessId]));
+  const ancestors = new Set<number>();
+  for (let cur: number | undefined = process.pid; cur && !ancestors.has(cur); ) {
+    ancestors.add(cur);
+    const next: number | undefined =
+      parents.get(cur) ?? (cur === process.pid ? process.ppid : undefined);
+    cur = next && next > 0 ? next : undefined;
+  }
   const key = checkout.toLowerCase();
-  const ancestors = ancestorPids(rows);
   return rows.filter(
     (p) => !ancestors.has(p.ProcessId) && (p.CommandLine || "").toLowerCase().includes(key),
   );
@@ -439,27 +389,23 @@ export async function cleanHome(state: Pick<RunState, "lane" | "home">): Promise
     basename(home) !== "Pe.Tools" ||
     !basename(container).startsWith("pe-accept-") ||
     dirname(container) !== resolve(tmpdir())
-  ) {
+  )
     return;
-  }
   const target =
     process.platform === "win32" && !container.startsWith("\\\\?\\")
       ? container.startsWith("\\\\")
         ? `\\\\?\\UNC\\${container.slice(2)}`
         : `\\\\?\\${container}`
       : container;
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  for (let i = 0; i < 5; i += 1) {
     try {
       rmSync(target, { recursive: true, force: true });
       return;
     } catch (error) {
       if (!existsSync(container)) return;
-      if (attempt === 4) {
-        throw new Error(
-          `No Revit of this run is left open, but its home stays on disk: ${target} (${String(error)})`,
-        );
-      }
-      await new Promise((r) => setTimeout(r, 2000));
+      if (i === 4)
+        throw new Error(`No Revit left open, but home stays on disk: ${target} (${String(error)})`);
+      await sleep(2000);
     }
   }
 }

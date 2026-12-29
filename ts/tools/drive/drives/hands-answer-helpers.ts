@@ -171,7 +171,7 @@ export function findCaptureFile(dir: string, sha: string): string | null {
 
 export function trustedAddins(): string[] {
   const res = spawnSync(
-    "reg",
+    "reg.exe",
     ["query", "HKCU\\Software\\Autodesk\\Revit\\Autodesk Revit 2026\\CodeSigning"],
     { encoding: "utf8" },
   );

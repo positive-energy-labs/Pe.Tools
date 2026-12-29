@@ -1,17 +1,12 @@
 import { pathToFileURL } from "node:url";
-import { formatModelList } from "./models.ts";
+import { formatModelList } from "./prepare.ts";
 import { census, teardown } from "./teardown.ts";
 
 export async function runCli(argv: readonly string[]): Promise<number> {
   const [verb, run, label] = argv;
   if (!verb || verb === "-h" || verb === "--help") {
     process.stdout.write(
-      [
-        "Usage:",
-        "  node ts/tools/drive/src/cli.ts models",
-        "  node ts/tools/drive/src/cli.ts teardown <run>",
-        "  node ts/tools/drive/src/cli.ts census <run> [label]",
-      ].join("\n") + "\n",
+      "Usage:\n  node ts/tools/drive/src/cli.ts models\n  node ts/tools/drive/src/cli.ts teardown <run>\n  node ts/tools/drive/src/cli.ts census <run> [label]\n",
     );
     return 0;
   }
@@ -19,20 +14,16 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     process.stdout.write(`${formatModelList()}\n`);
     return 0;
   }
+  if ((verb === "teardown" || verb === "census") && !run) {
+    process.stderr.write(`Usage: ${verb} <run>\n`);
+    return 1;
+  }
   if (verb === "teardown") {
-    if (!run) {
-      process.stderr.write("Usage: teardown <run>\n");
-      return 1;
-    }
-    await teardown(run);
+    await teardown(run!);
     return 0;
   }
   if (verb === "census") {
-    if (!run) {
-      process.stderr.write("Usage: census <run> [label]\n");
-      return 1;
-    }
-    census(run, label || "census");
+    await census(run!, label || "census");
     return 0;
   }
   process.stderr.write(`Unknown command: ${verb}\n`);
