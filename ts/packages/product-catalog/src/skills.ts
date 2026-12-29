@@ -204,7 +204,7 @@ Use pe_do({kind: "page", slug, title, html}) for a new scratch Page (or capture_
 
 1. For adapting a prior Page from an earlier session, find its canonical key and read it first: pe_read page:@... answers its HTML source.
 2. Inline CSS, JavaScript, and SVG are sufficient. /pages/pe.js and pe.ui (after await pe.uiReady) are available when the Page needs host state or richer controls. Keep the explanation focused; do not fetch their source for a simple illustration.
-3. pe.read(key, args) also runs any Host read Pea reads through route:reads.value, such as shell.activity (this machine's dated activity, read as in draft-time-entries) or settings.machine, and answers its value. For model-backed work, use await pe.target(), pe.read(key) and pe.do(key, input, expectedDocument). Capture expectedDocument with await pe.documentAct() before a model read or edit preparation. Keep it with the resulting input, and pass it to pe.read(key, input, expectedDocument) when the read must use that exact opening. pe.js passes the document from ?target=<documentKey> to the same host endpoints built-in tools use. Never choose Revit session/document headers or hide a refusal. A Page that reads or writes a model declares <meta name="pe-needs" content="document">, or project or family when it works on only that kind: the app then refuses to open it from its list on the other kind, but nothing checks a Page opened by its address. The Page must still draw without throwing when it has no target, or the publish fails. These are the other pe.js doors, and this is their whole contract; do not go looking for its source. pe.fetch(url, init) adds runtime metadata and x-pe-page attribution to same-origin requests. Relative GETs can read Page files. pe.find(words, { kind, actions }) answers { capabilities, sources, diagnostics } for the Page's document. Capabilities are ranked like pe_find, and actions: true limits them to keys <pe-do> can run. Unknown sources include their reason. pe.followCatalog(listener) calls listener() each time that catalog changes, a new answer to read again with pe.find, and returns an unsubscribe function. pe.reading(source, run) awaits run() and answers { source, at, rows }: rows is whatever run answered, source is your name for where it came from (the op or script key), at is the time in ms. It saves nothing. pe.picture(elementIds, { expectedDocument }) boxes a 3D view around the elements and answers its image as { url, sha, at, viewId, viewName, registration, marks, notDrawn }; it is a mutation and runs as pe.do does. For a target-document preview, use pe.script(script, { input, rollback: true, expectedDocument }). A workshared model must be a detached copy to preview. Other documents and files can still change. pe.diff({ script, input, expect, expectedDocument }, parameterNames) requires expectedDocument. It reads the element ids in expect, runs the script once for real, then reads observed additions and modifications. Inspect changes, elements, rows (id, change, parameter, before, after), unread and truncated before claiming coverage. A failed readback may follow a commit. <pe-do key="op:..." input='{...}'></pe-do> runs a catalog action as a button with its icon, title, description, busy state, refusal reason and receipt. Set element.input from code. Each press fires a bubbling pe-do event with detail { key, state, receipt, error }. element.press() presses from code: it answers undefined when the action did not start, else { key, settled }, where settled resolves to that same detail even if the element has left the page. In Revit's toolbar strip, a click on anything but a field hands the keyboard back to the drawing, as do Escape and a settled pe-do; pe.focusReturn() does the same from Page code, and data-pe-keep-focus on an element keeps focus in the Page.
+3. pe.read(key, args) also runs any Host read Pea reads through route:reads.value, such as shell.activity (this machine's dated activity, read as in what-happened-when) or settings.machine, and answers its value. For model-backed work, use await pe.target(), pe.read(key) and pe.do(key, input, expectedDocument). Capture expectedDocument with await pe.documentAct() before a model read or edit preparation. Keep it with the resulting input, and pass it to pe.read(key, input, expectedDocument) when the read must use that exact opening. pe.js passes the document from ?target=<documentKey> to the same host endpoints built-in tools use. Never choose Revit session/document headers or hide a refusal. A Page that reads or writes a model declares <meta name="pe-needs" content="document">, or project or family when it works on only that kind: the app then refuses to open it from its list on the other kind, but nothing checks a Page opened by its address. The Page must still draw without throwing when it has no target, or the publish fails. These are the other pe.js doors, and this is their whole contract; do not go looking for its source. pe.fetch(url, init) adds runtime metadata and x-pe-page attribution to same-origin requests. Relative GETs can read Page files. pe.find(words, { kind, actions }) answers { capabilities, sources, diagnostics } for the Page's document. Capabilities are ranked like pe_find, and actions: true limits them to keys <pe-do> can run. Unknown sources include their reason. pe.followCatalog(listener) calls listener() each time that catalog changes, a new answer to read again with pe.find, and returns an unsubscribe function. pe.reading(source, run) awaits run() and answers { source, at, rows }: rows is whatever run answered, source is your name for where it came from (the op or script key), at is the time in ms. It saves nothing. pe.picture(elementIds, { expectedDocument }) boxes a 3D view around the elements and answers its image as { url, sha, at, viewId, viewName, registration, marks, notDrawn }; it is a mutation and runs as pe.do does. For a target-document preview, use pe.script(script, { input, rollback: true, expectedDocument }). A workshared model must be a detached copy to preview. Other documents and files can still change. pe.diff({ script, input, expect, expectedDocument }, parameterNames) requires expectedDocument. It reads the element ids in expect, runs the script once for real, then reads observed additions and modifications. Inspect changes, elements, rows (id, change, parameter, before, after), unread and truncated before claiming coverage. A failed readback may follow a commit. <pe-do key="op:..." input='{...}'></pe-do> runs a catalog action as a button with its icon, title, description, busy state, refusal reason and receipt. Set element.input from code. Each press fires a bubbling pe-do event with detail { key, state, receipt, error }. element.press() presses from code: it answers undefined when the action did not start, else { key, settled }, where settled resolves to that same detail even if the element has left the page. In Revit's toolbar strip, a click on anything but a field hands the keyboard back to the drawing, as do Escape and a settled pe-do; pe.focusReturn() does the same from Page code, and data-pe-keep-focus on an element keeps focus in the Page.
 4. A scratch Page stores nothing, and that is right for a diagram or a visual explainer: it is meant to be thrown away. Its toggles, sliders and tabs are plain JavaScript variables that work while it is open and start again on reload. Do not promote it to a Pod for them. Only a tool, or something that must remember a choice after a reload, becomes a Pod, and that takes both steps: (a) pe_do({ key: "op:pod.promote", input: { page: "<slug>", id: "<pod-id>" } }) moves the Page into a new Pod and answers its directory and new page key; (b) with your file tools, declare each remembered value under cells in that directory's pod.json (skill:@product/skills/build-pod has the form) and call pe.cells in its pages/<slug>/index.html. Promotion alone remembers nothing: the pod.json it writes has no cells. The host rereads pod.json within 30 seconds; until then the Page says nothing declares its cells.
 5. Read actual observations before presenting model claims. Label illustrations and stale observations. The publication call already validates and writes the Page; use its returned openUrl instead of rediscovering it. Publishing validates HTML, not live browser rendering, engineering correctness, or a Revit action. After a model edit, obtain an independent reading and its receipt.
 6. The same move serves a scratch Page worth sharing or giving scripts: op:pod.promote removes the scratch copy and puts it in the new Pod as pages/<slug>/, and build-pod takes it from there.
@@ -521,18 +521,81 @@ description: Edit shared tool Work and apply it through the same semantic comman
 `,
   },
   {
-    name: "draft-time-entries",
+    name: "what-happened-when",
     content: String.raw`---
-name: draft-time-entries
-description: Draft today's or yesterday's time entries from this machine's dated activity record. Use when the person asks what they worked on, for a timesheet, or for time entries for a day.
+name: what-happened-when
+description: Say what happened on this computer and when, from its own record of the day. Use for "what did I work on yesterday", "what was I doing when Revit crashed", "when did I last sync", "who synced", "what did you change", "open what I had Friday afternoon", last week, a timesheet or time entries, a blank stretch in the day, or "are you recording me".
 ---
 
-# Draft time entries
+# What happened, and when
 
-1. Read the day: pe_read key route:reads.value, input {read: "shell.activity", args: {fromMs, toMs}}, the person's local day in UTC milliseconds. Repeat with args.after = next until null.
-2. Attention rows are the time. Group foreground spans by project, using window titles, document keys, saves, syncs and Pea's own runs to name the work. Leave idle, locked, unknown and conflict out and say how much was unaccounted.
-3. Add context you already reach: mail, chat and meetings from that day. Name the source of each entry.
-4. Answer in chat: one row per entry with start, end, duration, project and a short description. Mark guesses as guesses.
+This computer keeps a private record: the window in front every few seconds, models opened, saved and synced, Pea's turns and commands, Revit exits, calls, Bluebeam Studio actions, and whatever mail, chat and meetings its scripts copy in. Read it before asking the person what they were doing, which model it was, or what changed.
+
+Read with pe_read key route:reads.value, input {read, args}:
+
+- shell.activity, args {fromMs, toMs, sources?, newestFirst?}: everything on the computer. Work out the person's local day or hour, then pass UTC milliseconds. Repeat with after = next until null. Pass sources to skip the window rows when you need only a few kinds.
+- shell.timeline, args {document}: one model's own history, over any length of time, with who synced.
+
+Times in the answer are UTC milliseconds. Say them in the person's local time, and name models by title, never by id.
+
+## Reconstruct a moment
+
+Read 15 minutes either side with every source, then widen if it is thin. Put the rows in order: the window in front (attention rows), the model and view in Revit (revit), saves and syncs, calls, and what Pea was running. Say what was on screen and what was saved. A window in front does not prove work in it.
+
+## What did I work on
+
+1. Read the whole local day, or each day of the week in turn, every page.
+2. Attention rows are the time; the other rows overlap them, so never add those up. Leave out idle, locked, unknown and conflict.
+3. Group by project from window titles, document keys, saves, syncs and Pea's chats. Mail, chat and meetings from the same hours explain what a stretch was for.
+4. Lead with the projects and what was done on each. Then say how much time is unaccounted for and why.
+
+For time entries, answer in chat with one row per entry: start, end, duration, project, short description, and what it rests on. Mark a guess as a guess. Never fill a gap with hours, and never round a gap into a project; ask the person what the gap was.
+
+## Revit died
+
+1. Read the last hours with sources ["machine", "document", "save", "sync", "action", "revit"], newestFirst true. A revit_process_exit row is the exit. One with no revit_closing shortly before it, or with a nonzero exitCode, did not close normally. If there is no exit row, the tray was not watching: use the last revit and document rows and say the time is approximate.
+2. Find the last save and the last succeeded sync of each model that was open. Work up to the save is in the file on this computer. Work up to the sync reached central. Anything after the last save may be lost.
+3. Say those two times and what was on screen between them and the exit. You cannot know which edits were lost, so do not list any. Reopen the model and compare with what the person remembers. If Revit offers a recovery file, tell them before they dismiss it.
+4. A local with a save newer than its last sync still holds work central does not have. Open that local, not a new one.
+
+## When did I last sync, and who synced
+
+shell.timeline for the model: the last document-sync row. Its label says whether it succeeded, what was captured, and who synchronized. For every model at once, use shell.activity with sources ["sync"], newestFirst true. Only syncs made from this computer are recorded; a coworker's sync from theirs is not, so say that rather than "nobody else synced".
+
+For what changed between two syncs, pass their ids as before and after to op:document.sync.compare. It works with Revit closed. A gap answer names the sync that kept no inventory: pick the nearest sync that did, and give its date.
+
+## What did you change
+
+1. For one model, shell.timeline: the run rows name the command. For everything, shell.activity with sources ["action"]: key is the command, label the script or Revit command it ran, document the model. Rows with run set are Pea's; the rest are the person's or a Page's. An action has a row for each state, so the last row with its id is how it ended.
+2. Read op:action.read with the id for the ones that matter: what went in, what it wrote, why it failed.
+3. Answer with what changed in the model, not a list of commands. A command that ended unknown or incomplete may have changed something: read the model back before calling it done or undone. A Pod's TypeScript script leaves no action row, so say so if one ran.
+
+## Open what I had Friday afternoon
+
+Read that afternoon with sources ["document", "revit", "save"]. Find each model by its title among the recent rows of pe_find; a file on this computer also opens by its path. Ask op:instances.plan-open what opening it would do, then run op:instances.open with the same input and that plan's id. If the record holds several models and the request means one, take the one in front longest and name the others.
+
+## When the record has holes
+
+Check coverage before saying nothing happened.
+
+| What you see | What it means | What to do |
+|---|---|---|
+| A long unknown stretch in attention rows | Recording was paused, the Pe.Tools tray was not running, or the computer was off | Rebuild what you can from saves, syncs, actions, mail and calendar, which are kept anyway. The windows are gone for good |
+| Reading up to now, trayCutoffMs equals asOfMs | Nothing is recording windows right now | Ask the person to point at the Pe.Tools icon by the clock. "Activity paused": right-click it and choose "Resume local activity recording". No icon: start Pe.Tools again |
+| activity evicted, or hostFacts gap | The record is full and its oldest rows were dropped, or some cannot be read | Say how far back it goes. Do not call earlier days empty |
+| An observed source with an old syncedMs, or missing | That script stopped or was never set up, so its mail, chat or meetings are missing | Find it with pe_find and run it. Mail and Drive accept {fromMs, toMs} for an older day |
+| pea or bluebeam unreadable | That source could not be read this time | Say so and carry on with the rest |
+
+If a read answers activity.changed, send it again without after. If it answers activity.size, read the time on either side of the row it names.
+
+## Are you recording me
+
+Answer plainly:
+
+- Yes, unless it is paused. It keeps the title of the window in front, the web address without its query, the page or sheet in Bluebeam, Word and Excel, idle and locked time, and which app used the microphone or camera. It keeps no keystrokes, screenshots, sound or video. Addresses in private browser windows are kept too.
+- It stays on this computer, in Pe.Tools' own database. Old rows drop off as new ones arrive.
+- To pause it, right-click the Pe.Tools icon by the clock and choose "Stop local activity recording". What was already kept stays. Opens, saves, syncs and Pea's commands are still recorded while it is paused.
+- When Pea reads the record to answer a question, the AI provider sees the titles and addresses it reads.
 `,
   },
   { name: "edit-loaded-families", content: renderFamiliesSkill() },
@@ -554,4 +617,5 @@ export const retiredPeaSkillNames: readonly string[] = [
   "prove-revit-change",
   "teach-revit-mechanism",
   "use-browser",
+  "draft-time-entries",
 ];

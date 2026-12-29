@@ -17,6 +17,11 @@ type Row = Page["rows"][number];
 type Tray = Extract<Row, { source: "tray" }>;
 type Attention = Extract<Row, { source: "attention" }>;
 
+function actionLabel({ sourceName, sourcePath, commandId }: Record<string, unknown>) {
+  const label = [sourceName, sourcePath, commandId].find((v) => typeof v === "string" && v);
+  return typeof label === "string" ? label.slice(0, 128) : null;
+}
+
 function factRow({ event, at: time, seq }: HostFactEntry): Row | undefined {
   const fact = { seq, at: Date.parse(time) };
   switch (event.kind) {
@@ -44,12 +49,14 @@ function factRow({ event, at: time, seq }: HostFactEntry): Row | undefined {
       if (body.kind === "document-read")
         return { source: "document-read", ...receipt, run: body.run, target: body.target };
       if (body.kind === "action") {
-        const { target, caller, state } = body.value;
+        const { key, input, target, caller, state } = body.value;
         const run = caller.kind === "pea" && caller.run;
         return {
           source: "action",
           ...receipt,
           id: body.value.id,
+          key,
+          label: actionLabel(input),
           state,
           run: run ? { thread: run.thread, turn: run.turn, attempt: run.attempt } : null,
           document: target.kind === "document" ? target.key : null,
@@ -185,7 +192,7 @@ function project(
   recorder: Recorder,
   bluebeamRoot: string | undefined,
   pea: Pea,
-  { fromMs, toMs, after }: Args,
+  { fromMs, toMs, sources, after }: Args,
   now: number,
   asOfMs: number,
 ) {
@@ -235,10 +242,11 @@ function project(
   const observed = readObserved(db, fromMs, until, asOfMs);
   rows.push(...observed.rows, ...pea.rows);
   const totals = partition(rows, { fromMs, toMs: Math.max(fromMs, asOfMs) });
-  rows.sort((a, b) => a.at - b.at);
+  const kept = sources ? rows.filter((row) => sources.includes(row.source)) : rows;
+  kept.sort((a, b) => a.at - b.at);
   const coverage: Page["coverage"] = {
     trayCutoffMs,
-    totalRows: rows.length,
+    totalRows: kept.length,
     truncated: asOfMs < toMs,
     ...totals,
     activity: activityEvicted(db) ? "evicted" : "retained-only",
@@ -248,24 +256,25 @@ function project(
     pea: pea.state,
     observed: observed.coverage,
   };
-  return { rows, coverage, asOfMs };
+  return { rows: kept, coverage, asOfMs };
 }
 
 const changed = () =>
   new Refused({
     problem: "activity.changed",
     status: 409,
-    message: "Restart the activity read without after.",
+    message:
+      "The record changed while you were paging it. Send the same activity read without after to start again from its first page.",
   });
 
 function page(
   { rows, coverage, asOfMs }: ReturnType<typeof project>,
-  { fromMs, toMs, after, newestFirst = false }: Args,
+  { fromMs, toMs, after, newestFirst = false, sources = [] }: Args,
 ): Page | Refused {
   if (newestFirst) rows.reverse();
   const start = after?.offset ?? 0;
   const hash = createHash("sha256").update(
-    JSON.stringify([fromMs, toMs, asOfMs, newestFirst, { ...coverage, observed: null }]),
+    JSON.stringify([fromMs, toMs, asOfMs, newestFirst, sources, { ...coverage, observed: null }]),
   );
   const escapedBytes = (json: string) => Buffer.byteLength(JSON.stringify(json)) - 2;
   let remaining = 16_000 - escapedBytes(JSON.stringify(coverage)) - 2;
@@ -279,12 +288,15 @@ function page(
   }
   const version = hash.digest("hex");
   if (after && (after.version !== version || start >= rows.length)) return changed();
-  if (offset === start && rows.length)
+  const large = rows[start];
+  if (offset === start && large) {
+    const through = "through" in large ? large.through : large.at;
     return new Refused({
       problem: "activity.size",
       status: 413,
-      message: "One observation exceeds the activity page limit.",
+      message: `One ${large.source} row is too large to return. Ask for a shorter range on either side of it: one ending at toMs ${large.at}, then one starting at fromMs ${through + 1}. Or pass sources without "${large.source}".`,
     });
+  }
   const next =
     offset < rows.length ? { offset, version, asOfMs, trayCutoffMs: coverage.trayCutoffMs } : null;
   return { fromMs, toMs, asOfMs, version, coverage, rows: rows.slice(start, offset), next };
@@ -294,7 +306,8 @@ const unavailable = () =>
   new Refused({
     problem: "activity.unavailable",
     status: 503,
-    message: "Local activity could not be read.",
+    message:
+      "This computer's activity record could not be read. Pe.Tools may still be starting, so try once more in a few seconds. If it refuses again, read op:logs.tail for the Host's error.",
   });
 
 export const activityReader = (
@@ -321,7 +334,8 @@ export const activityReader = (
       .read((db) => {
         try {
           return page(project(db, facts, recorder, bluebeamRoot, pea, args, now, asOfMs), args);
-        } catch {
+        } catch (error) {
+          console.error("Activity read failed", error);
           return unavailable();
         }
       })

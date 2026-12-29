@@ -87,5 +87,12 @@ export type ShellTimelineEvent = z.infer<typeof shellTimelineEventSchema>;
 
 export const shellTimelineSchema = z.strictObject({
   events: z.array(shellTimelineEventSchema).max(SHELL_TIMELINE_LIMIT).readonly(),
+  syncGap: z.string().nullable(),
 });
 export type ShellTimeline = z.infer<typeof shellTimelineSchema>;
+
+export const shellTimeline = {
+  key: SHELL_TIMELINE_READ,
+  help: "shell.timeline reads one model's own history, Revit open or closed: its latest 500 events, oldest first. Pass document, a documentKey from pe_find or a shell.activity row. Rows are opens, closes, syncs (label says who synchronized), commands run on it (label is the command; op:action.read takes target.id), Work edits, History points and alternatives. A document-sync row's target.id is the occurrence id op:document.sync.compare and op:document.sync.impact take. syncGap says why there are no sync rows. Saves are in shell.activity.",
+  input: shellTimelineArgsSchema,
+} as const;

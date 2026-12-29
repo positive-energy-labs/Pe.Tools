@@ -126,10 +126,11 @@ test("a Page reads the activity record and named Host resources", async ({ onTes
   sample(10000, foreground, 5000);
   const slug = "activity-reader";
   const html = "<!doctype html><html><body>reader</body></html>";
+  const action = randomUUID();
   const published = await host.http(
     "/actions",
     {
-      id: randomUUID(),
+      id: action,
       key: "page.publish",
       target: { kind: "host" },
       input: { kind: "page", slug, title: slug, html },
@@ -146,6 +147,25 @@ test("a Page reads the activity record and named Host resources", async ({ onTes
     coverage: { trayCutoffMs: toMs - 5000, foregroundMs: 5000, unknownMs: 5000 },
   });
   expect(read.text).toContain(title);
+  const receipt = await host.get(`/actions?id=${action}&wait=10000`, human);
+  expect(JSON.parse(new TextDecoder().decode(receipt.bytes))).toMatchObject([
+    { id: action, key: "page.publish", state: "succeeded" },
+  ]);
+  const acts = await call(shellActivity.key, {
+    fromMs: toMs,
+    toMs: Date.now() + 1,
+    sources: ["action"],
+  });
+  expect(acts.status, acts.text).toBe(200);
+  const { rows } = shellActivity.data.parse(acts.json.value);
+  expect(new Set(rows.map((row) => row.source))).toEqual(new Set(["action"]));
+  expect(rows.at(-1)).toMatchObject({
+    id: action,
+    key: "page.publish",
+    label: null,
+    state: "succeeded",
+    run: null,
+  });
   const pointers = await call("host.resource", { kind: "thread-pointers", thread: "t" });
   expect(pointers.status, pointers.text).toBe(200);
   expect(pointers.json.value).toMatchObject({ threadId: "t", pointers: [] });
