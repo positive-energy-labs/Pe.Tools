@@ -62,7 +62,11 @@ export function checkDocumentKind(needs: string, document: FleetDocument) {
     (family === true && (needs === "project" || needs === "project-document")) ||
     (family === false && (needs === "family" || needs === "family-document"))
   )
-    throw refuse("target.wrong-document-kind", 409, "Target choose: wrong-document-kind");
+    throw refuse(
+      "target.wrong-document-kind",
+      409,
+      `This needs a ${family ? "project" : "family"} document, and '${document.act.key}' is a ${family ? "family" : "project"}. Choose another documentKey from pe_find.`,
+    );
 }
 
 export async function operationDefinition(

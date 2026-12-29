@@ -222,7 +222,7 @@ export function ductActionBody(
           );
           if (isApply && rulings?.some((row) => row.waiting))
             return yield* productRefusal(
-              "Review Pea’s proposed decisions before writing.",
+              "Pea proposed decisions that nobody has reviewed, so nothing was written. A person accepts or rejects them in the tool; until then Pea can keep staging other edits.",
               "work.suggestions-waiting",
             );
           const decisions = journal && rulings ? { ...journal, decisions: rulings } : null;

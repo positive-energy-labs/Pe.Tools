@@ -33,6 +33,7 @@ import type {
 import {
   documentChangeSpanSchema,
   suggestionsWaiting,
+  suggestionsWaitingText,
   isRecord,
   normalizePersistedReceipt,
   retainedAttempt,
@@ -601,11 +602,9 @@ function workRefusal(db: CoreDb, draft: Draft) {
     const live = readWork(db, handle.key);
     const scope = paths.map((path) => (path.at(-1) === "edit" ? path.slice(0, -1) : path));
     const cells = scope.length ? scope.map((path) => valueAt(live.doc, path)) : live.doc;
-    if (suggestionsWaiting(cells))
-      return refuse(
-        "work.suggestions-waiting",
-        `Review Pea’s values in ${handle.key.route} before writing.`,
-      );
+    const waiting = suggestionsWaiting(cells);
+    if (waiting)
+      return refuse("work.suggestions-waiting", suggestionsWaitingText(waiting, handle.key.route));
     if (live.revision === handle.revision) continue;
     const history = workHistory(db, live);
     const changed = history.some(
@@ -614,7 +613,10 @@ function workRefusal(db: CoreDb, draft: Draft) {
         record.changes.some((change) => scope.some((path) => overlaps(change.path, path))),
     );
     if (!scope.length || (history[0]?.base ?? live.revision) > handle.revision || changed)
-      return refuse("preview.stale", "Work changed during planning. Plan again.");
+      return refuse(
+        "preview.stale",
+        `Work moved to revision ${live.revision} before this could write. Read route:${handle.key.route} again and send its handle as input.work${draft.previewRef ? ", with a new plan's receipt id as input.previewRef" : ""}.`,
+      );
   }
   return null;
 }

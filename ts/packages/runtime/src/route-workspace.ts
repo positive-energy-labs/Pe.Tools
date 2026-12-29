@@ -35,6 +35,8 @@ function refuse(
   return { ok: false, kind, error, hint, ...(code ? { code } : {}) };
 }
 
+const STAGE_EARLIER =
+  "Nothing was restored. Read the Work again and stage the earlier value as a new edit.";
 const sameStep = (a: Agent.StepRef, b: Agent.StepRef): boolean =>
   "step" in a ? "step" in b && a.step === b.step : "homeWrite" in b && a.homeWrite === b.homeWrite;
 
@@ -635,13 +637,9 @@ export class RouteWorkspace {
       error: string,
       cells: Agent.CellRefusal[],
       stale = false,
+      hint = "Read the named cells again.",
     ): Agent.CellEditResult => ({
-      ...refuse(
-        "refused",
-        error,
-        "Read the named cells again.",
-        stale ? "stale_revision" : undefined,
-      ),
+      ...refuse("refused", error, hint, stale ? "stale_revision" : undefined),
       cells,
     });
     const by = workAuthor(writer.caller)?.by;
@@ -692,7 +690,19 @@ export class RouteWorkspace {
               reason: `Its draft moved to r${envelope.revision} after you read r${draft.seen}`,
             })),
       );
-      if (stale.length) return no("A cell's draft changed. Nothing was staged.", stale, true);
+      if (stale.length)
+        return no(
+          "A cell's draft changed. Nothing was staged.",
+          stale,
+          true,
+          `Read ${held
+            .filter(({ draft, envelope }) => draft.seen !== envelope.revision)
+            .map(
+              ({ draft, envelope }) =>
+                `route:${draft.key.route} (now revision ${envelope.revision})`,
+            )
+            .join(" and ")} again and resend your edits with that revision as expectedRevision.`,
+        );
       const puts = [];
       for (const { draft, registration, envelope } of held) {
         const route = draft.key.route;
@@ -865,8 +875,8 @@ export class RouteWorkspace {
         return {
           ...refuse(
             "refused",
-            `the document moved to r${envelope.revision}`,
-            "re-read before patching.",
+            `Work moved to revision ${envelope.revision} since you read it.`,
+            `Read route:${route} again and resend your edits with expectedRevision: ${envelope.revision}.`,
             "stale_revision",
           ),
           revision: envelope.revision,
@@ -1015,10 +1025,10 @@ export class RouteWorkspace {
         return refuse(
           "refused",
           "The Timeline changed. Nothing was restored.",
-          "Re-read the Timeline.",
+          "Read the Work again and resend with its revision as expectedRevision.",
           "stale_revision",
         );
-      if (next.refusal) return refuse("refused", next.refusal, "Re-read the Timeline.");
+      if (next.refusal) return refuse("refused", next.refusal, STAGE_EARLIER);
       if ("homeWrite" in next.ref && undoHome) return undoHome(next.ref);
       if (!next.plan) throw Error("Missing Work step");
       for (const { key } of next.plan) {
@@ -1038,7 +1048,7 @@ export class RouteWorkspace {
         ),
       );
       if (outcome._tag === "Failure")
-        return refuse("refused", outcome.failure.message, "Re-read the Timeline.");
+        return refuse("refused", outcome.failure.message, STAGE_EARLIER);
       let result: Agent.RouteStateWriteResult | undefined;
       for (const { key, revision, doc } of outcome.success)
         result = await this.#written(key, revision, doc);

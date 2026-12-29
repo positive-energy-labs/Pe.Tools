@@ -68,16 +68,25 @@ export function resolveRoster(
       (doc) => doc.act.key === documentKey && sessions.some((s) => s.sessionId === doc.sessionId),
     );
     if (!candidates.length)
-      return refused("document-closed", "No connected Revit session holds the requested document");
+      return refused(
+        "document-closed",
+        "That document is not open in Revit. Call pe_find for the documents open now, or open it with op:instances.open.",
+      );
     if (policy !== "lookup" && candidates.length > 1)
-      return refused("ambiguous", "More than one open Revit document holds this document key.");
+      return refused(
+        "ambiguous",
+        "That document is open more than once in Revit. Pass its session from pe_find with documentKey to choose one.",
+      );
     const matches = documentFence
       ? candidates.filter((doc) => sameOpenFence(doc.act.fence, documentFence))
       : candidates;
     if (!matches.length)
       return refused("stale-fence", "The document opening changed before read admission.");
     if (matches.length > 1)
-      return refused("ambiguous", "More than one open Revit document holds this document key.");
+      return refused(
+        "ambiguous",
+        "That document is open more than once in Revit. Pass its session from pe_find with documentKey to choose one.",
+      );
     document = matches[0];
   } else if (sessions.length > 1)
     return refused("session-ambiguous", "Session selector matches more than one Revit session.");

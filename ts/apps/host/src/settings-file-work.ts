@@ -5,6 +5,7 @@ import {
   HOME_SETTINGS_FILE,
   settingsCandidate,
   suggestionsWaiting,
+  suggestionsWaitingText,
   type Caller,
   type FileAddress,
   type SettingTier,
@@ -231,9 +232,12 @@ export function settingsFileExecutors(
         Effect.gen(function* () {
           const handle = yield* fileHandleOf(input.work);
           const live = yield* readProductWork(tools.settings.work.schema, handle);
-          if (suggestionsWaiting(fields ? fields.map((field) => live.fields[field]) : live.fields))
+          const waiting = suggestionsWaiting(
+            fields ? fields.map((field) => live.fields[field]) : live.fields,
+          );
+          if (waiting)
             return yield* productRefusal(
-              "Review Pea’s settings before writing.",
+              suggestionsWaitingText(waiting, handle.key.route),
               "work.suggestions-waiting",
             );
           if (

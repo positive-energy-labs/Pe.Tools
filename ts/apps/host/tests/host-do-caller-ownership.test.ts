@@ -698,6 +698,7 @@ describe("Host action ownership", () => {
         ok: false,
         result: {
           code: "stale_revision",
+          hint: "Read route:rooms (now revision 3) again and resend your edits with that revision as expectedRevision.",
           cells: [{ target: people, reason: "Its draft moved to r3 after you read r2" }],
         },
       });
@@ -835,7 +836,9 @@ describe("Host action ownership", () => {
       ).toMatchObject({ state: "succeeded" });
       expect(await act("page", "findings.retract", { id, work: handle })).toMatchObject({
         state: "failed",
-        error: expect.stringContaining("moved to r2"),
+        error: expect.stringContaining(
+          "Work moved to revision 2 since you read it. Read op:findings.list again, then resend without input.work.",
+        ),
       });
       expect(Object.values((await read()).doc.findings)).toMatchObject([
         { id, said: { by: "human" }, verdict: { by: "human", value: "yes" } },
@@ -1582,7 +1585,35 @@ rl.on("line", (line) => {
       expect(missingTargetRes.status).toBe(200);
       const missingOutcome = JSON.parse(missingTargetRes.text) as CapabilityActOutcome;
       expect(missingOutcome.kind).toBe("refused");
-      if (missingOutcome.kind === "refused") expect(missingOutcome.code).toBe("target.missing");
+      if (missingOutcome.kind === "refused") {
+        expect(missingOutcome.code).toBe("target.missing");
+        expect(missingOutcome.reason).toBe(
+          "'op:scripting.execute' acts on one open document and none was named. Pass its documentKey from pe_find.",
+        );
+      }
+      const doAs = async (body: object) => {
+        const answer = await rawHttp(`${host.baseUrl}/pe/do`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            [HOST_CONTEXT_HEADER]: reveal(cliCtx),
+          },
+          body: JSON.stringify(body),
+        });
+        return JSON.parse(answer.text) as CapabilityActOutcome;
+      };
+      expect(
+        await doAs({
+          key: "op:scripting.execute",
+          target: { kind: "document", key: "doc:not-open" },
+          input: { scriptContent: 'WriteLine("closed");' },
+        }),
+      ).toMatchObject({
+        kind: "refused",
+        code: "target.closed",
+        reason:
+          "Document 'doc:not-open' is not open in Revit. Call pe_find for the documents open now, or open it with op:instances.open and use its new documentKey.",
+      });
       expect(dispatched.filter((d) => d.key === "scripting.execute")).toHaveLength(0);
 
       const sdkRes = await rawHttp(`${host.baseUrl}/pe/do`, {

@@ -425,7 +425,6 @@
     "target.mismatch",
     "target.missing-fence",
     "target.no-session",
-    "target.wrong-document-kind",
     "work.alternative-only",
     "work.author",
     "work.closed",
@@ -435,9 +434,7 @@
     "work.route-unknown",
     "work.start",
     "work.unavailable",
-    "work.undo-consumed",
     "work.undo-moved",
-    "work.undo-none",
     "work.view",
     "wrong-model"
   ]

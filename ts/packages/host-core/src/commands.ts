@@ -70,7 +70,7 @@ export const consumedWorkSubset = Effect.fn("Command.consumedWorkSubset")(functi
     )
       return yield* refuse(
         "preview.stale",
-        "A reviewed cell changed. Plan the current Work again.",
+        `A reviewed cell changed after the plan. Read route:${handle.key.route} again, plan it again, and pass the new receipt's id as input.previewRef.`,
       );
   }
   const expected = paths.reduce<unknown>((subset, path) => {
@@ -180,8 +180,8 @@ export const resolveOpenDocument = (sel: Extract<A.ExecutionTarget, { kind: "doc
       return yield* refuse(
         docs.length ? "target.ambiguous" : "target.document-closed",
         docs.length
-          ? `${sel.key} is open in several Revit sessions; name one`
-          : `${sel.key} is not open in this exact lifetime`,
+          ? `Document '${sel.key}' is open more than once. Resend with documentKey and session set to one of: ${docs.map((d) => d.sessionId).join(", ")}.`
+          : `Document '${sel.key}' was closed or reopened since it was read. Find it again with pe_find and resend with the documentKey it gives.`,
       );
     const openDoc = docs[0]!;
     return {
@@ -202,7 +202,7 @@ export const selectPreviewReceipt = Effect.fn("Command.selectPreviewReceipt")(fu
   if (!previewRef)
     return yield* refuse(
       "preview.missing",
-      "Pass previewRef with the receipt ID of the plan you reviewed.",
+      `This write needs a reviewed plan. Run op:${previewKey} with the same input.work, then resend this with that receipt's id as input.previewRef.`,
     );
   const [preview] = yield* readReceipts({ id: previewRef, document: act.key });
   const handle = workHandleSchema.safeParse(preview?.input.work).data;
@@ -220,7 +220,10 @@ export const selectPreviewReceipt = Effect.fn("Command.selectPreviewReceipt")(fu
     !handle ||
     workKey(handle.key) !== workKey(work.key)
   )
-    return yield* refuse("preview.stale", "Plan the current Work first");
+    return yield* refuse(
+      "preview.stale",
+      `Receipt ${previewRef} is not a finished ${previewKey} of this Work in this open document. Run op:${previewKey} again and pass the new receipt's id as input.previewRef.`,
+    );
   if (plan.planRefusal) {
     const { planRefusal, planRefusalCode: code = "preview.refused" } = plan;
     const known = everyRefusalCode.find((row) => row === code);

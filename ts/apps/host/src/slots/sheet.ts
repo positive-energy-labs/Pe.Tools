@@ -3,6 +3,7 @@ import {
   workKey,
   PARAMETER_VALUES_ROUTE,
   parameterValuesDocSchema,
+  suggestionsWaitingText,
   type ParameterValuesDoc,
   type Consumed,
   type Tool,
@@ -216,23 +217,24 @@ function parameterExecutor(
           const live = yield* (yield* WorkRead).get(handle.key);
           if (handle.revision !== live.revision && handle.revision !== prior?.handle.revision)
             return yield* productRefusal(
-              `Work changed to r${live.revision}.`,
+              `Work moved to revision ${live.revision} since you read it. Read route:${route} again and send its handle as input.work.`,
               "action.stale_revision",
             );
           const shared = route === PARAMETER_VALUES_ROUTE;
           const targets = admission.targets;
           if (!targets?.length)
             return yield* productRefusal(
-              "Choose staged parameter targets explicitly.",
+              `This write names no parameters. Read route:${route} and pass the staged ones to write as input.targets.`,
               "sheet.empty",
             );
           const sheet = deps.workspace?.sheet(route);
           let all: readonly SheetWrite[];
           if (shared) {
             const doc = yield* productDecode(parameterValuesDocSchema, live.doc, "work.invalid");
-            if (targets.some((key) => doc.targets[key]?.suggestion))
+            const waiting = targets.filter((key) => doc.targets[key]?.suggestion).length;
+            if (waiting)
               return yield* productRefusal(
-                "Review Pea’s parameter suggestions before writing.",
+                suggestionsWaitingText(waiting, route),
                 "work.suggestions-waiting",
               );
             all = sharedWrites(doc);
@@ -278,7 +280,7 @@ function parameterExecutor(
           );
           if (targets.length !== writes.length || (prior && prior.paths.length !== writes.length))
             return yield* productRefusal(
-              "Choose each staged target once and plan again.",
+              `input.targets must name each staged target of route:${route} once, the same ones as the plan. Read it again, then run op:${SHEET_COMMANDS.plan} with those targets.`,
               "preview.stale",
             );
           if (!writes.length)
@@ -310,7 +312,7 @@ function parameterExecutor(
                 current.scope !== write.scope)
             )
               return yield* productRefusal(
-                "The reviewed parameter owner changed.",
+                `A planned parameter now belongs to another element or type. Read route:${route} again and run op:${SHEET_COMMANDS.plan} again.`,
                 "preview.stale",
               );
             edits.push({
@@ -354,7 +356,7 @@ function parameterExecutor(
           const changed = selected ? sealDiff(selected.seal, seal) : [];
           if (changed.length)
             return yield* productRefusal(
-              `Plan changed; plan the current Work again (${changed.join(", ")})`,
+              `Plan changed (${changed.join(", ")}). Run op:${SHEET_COMMANDS.plan} again and pass the new receipt's id as input.previewRef.`,
               "preview.stale",
             );
           return {

@@ -62,7 +62,7 @@ const decide =
         const read = yield* readUnits(deps, target);
         if (read.work.revision !== asked.work?.revision)
           return yield* productRefusal(
-            `Work changed to r${read.work.revision}.`,
+            `Work moved to revision ${read.work.revision} since you read it. Read route:sizing again and send its handle as input.work.`,
             "action.stale_revision",
           );
         const unit = read.units.find(({ subject }) => subject === asked.unit);

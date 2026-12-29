@@ -113,6 +113,7 @@ export {
   oneWrite,
   unreviewed,
   suggestionsWaiting,
+  suggestionsWaitingText,
   sameValue,
   type Change,
 } from "./draft.ts";

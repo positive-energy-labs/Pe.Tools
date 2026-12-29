@@ -282,6 +282,8 @@ test("Pea reads the refusal of its own Write through its tool, and leaves its su
     input: { work: await work(), ...(previewRef && { previewRef }) },
   });
   expect(said.text).toContain("work.suggestions-waiting");
+  expect(said.text).toContain("Pea suggested 1 value that nobody has reviewed");
+  expect(said.text).toContain("A person accepts or rejects them on route:rooms");
   expect(sent()).toEqual([]);
   expect(await people.cell(name)).toMatchObject({
     edit: { value: "Kitchen 1", by: "human" },

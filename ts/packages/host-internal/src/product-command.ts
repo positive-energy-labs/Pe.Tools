@@ -5,6 +5,7 @@ import {
   bindWork,
   workKey,
   suggestionsWaiting,
+  suggestionsWaitingText,
   type WorkPath,
   type WorkHandle,
   type Consumed,
@@ -92,7 +93,10 @@ export const readProductWork = Effect.fn("Product.readWork")(function* <A>(
 ) {
   const live = yield* (yield* WorkRead).get(handle.key);
   if (live.revision !== handle.revision)
-    return yield* productRefusal(`Work changed to r${live.revision}.`, "action.stale_revision");
+    return yield* productRefusal(
+      `Work moved to revision ${live.revision} since you read it. Read route:${handle.key.route} again and send its handle as input.work.`,
+      "action.stale_revision",
+    );
   return yield* productDecode(
     schema,
     live.revision === 0 ? (live.doc ?? {}) : live.doc,
@@ -261,7 +265,7 @@ export function productWorkWrite<D, P extends ProductPrepared>(
         const waiting = suggestionsWaiting(work.consumes ? workValue(doc, work.consumes) : doc);
         if (!previewOnly && waiting)
           return yield* productRefusal(
-            `Review ${waiting} ${waiting === 1 ? "value" : "values"} from Pea before writing.`,
+            suggestionsWaitingText(waiting, work.route),
             "work.suggestions-waiting",
           );
         const selected = previewOnly
@@ -310,7 +314,7 @@ export function productWorkWrite<D, P extends ProductPrepared>(
         const changed = selected ? sealDiff(selected.seal, seal) : [];
         if (changed.length)
           return yield* productRefusal(
-            `Plan changed; plan the current Work again (${changed.join(", ")})`,
+            `Plan changed (${changed.join(", ")}). Run op:${previewKey} again and pass the new receipt's id as input.previewRef.`,
             "preview.stale",
           );
         return {

@@ -63,9 +63,17 @@ async function callCatalogRoute(
   });
 }
 
-const requireDocumentKey = (needs: string, key: string | undefined) => {
-  if (needs !== "nothing" && needs !== "session" && !Agent.documentKeySchema.safeParse(key).success)
-    throw Error("Target choose: missing. Pass documentKey from pe_find.");
+const missingDocument = (capability: string) =>
+  Error(
+    `'${capability}' acts on one open document and none was named. Pass its documentKey from pe_find.`,
+  );
+const requireDocumentKey = (row: Agent.Capability, key: string | undefined) => {
+  if (
+    row.needs !== "nothing" &&
+    row.needs !== "session" &&
+    !Agent.documentKeySchema.safeParse(key).success
+  )
+    throw missingDocument(row.key);
 };
 
 function fileWorkKey(address: string, route: string) {
@@ -92,7 +100,7 @@ function routeWorkScope(target: DocumentRequest, catalog?: Agent.CapabilityCatal
     : [];
   if (matches.length > 1)
     throw Error(
-      `Document key '${target.key}' is ambiguous: more than one open document reports it. Pass session from pe_find to choose one Revit session.`,
+      `Document '${target.key}' is open more than once. Resend with documentKey and session set to one of: ${matches.join(", ")}.`,
     );
   return {
     query: new URLSearchParams({ target: target.key }).toString(),
@@ -272,7 +280,7 @@ const peDoInputSchema = z
 export const peRead = createTool({
   id: "pe_read",
   description:
-    "Run one capability that does not mutate: an op: row with mutates false, a route: document read, a skill: body, a page: row's HTML source, or a doc: row's mention (its document key and custody, read now), or a recent: row's mention (its path, year and the openWith source that opens it). Refuses mutating rows with a hint to use pe_do. Split from pe_do so reads never wait on an approval prompt. The result names the resolved target.",
+    "Run one capability that does not mutate: an op: row with mutates false, a route: document read, a skill: body, a page: row's HTML source, or a doc: row's mention (its document key and custody, read now), or a recent: row's mention (its path, year and the openWith source that opens it). Refuses mutating rows with a hint to use pe_do. The result names the resolved target.",
   inputSchema: runInputSchema,
   execute: (input, context) =>
     executeTool(input, context, (row) =>
@@ -285,7 +293,7 @@ export const peRead = createTool({
 export const peDo = createTool({
   id: "pe_do",
   description:
-    "Publish a Page with {kind: 'page', slug, title, html}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Synchronize stays separate from Apply; synchronize, save over, or discard project state only when directed on the intended target. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome.",
+    "Publish a Page with {kind: 'page', slug, title, html}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Synchronize stays separate from Apply; synchronize, save over, or discard project state only when directed on the intended target. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome. A refusal may carry next. A key there is the call to make next. again: this same call works once what the reason names is true (read the revision again, fix the input, make a fresh plan), never an identical retry. person: only the person can do it, so tell them what the reason says. internal: Pe is at fault, so say what happened. No next: the host knows no next call, so take the reason as information and find another route.",
   inputSchema: peDoInputSchema,
   execute: async (input, context) => {
     if (input.kind === "page") {
@@ -382,7 +390,11 @@ async function executeTool(
   if ("isError" in catalog) return catalog;
   const found = catalog.capabilities.find((candidate) => candidate.key === input.key);
   const row = !found || found.kind === "document" ? readDocumentMention(catalog, input.key) : found;
-  if (row?.kind === "ambiguous") return refuse(input.key, "ambiguous");
+  if (row?.kind === "ambiguous")
+    return refuse(
+      input.key,
+      `'${input.key}' is open more than once. Pass it as documentKey with its session from pe_find to the capability you need.`,
+    );
   if (!row && contribution?.kind === "member" && !input.target) {
     const response = await createPeClient(host.baseUrl, fetch).response("contributions.read", {
       query: { key: input.key },
@@ -418,7 +430,7 @@ async function executeTool(
       }`,
     );
   try {
-    requireDocumentKey(row.needs, documentTarget(input.target)?.key);
+    requireDocumentKey(row, documentTarget(input.target)?.key);
     const outcome = await dispatch(
       host,
       row,
@@ -723,7 +735,7 @@ async function dispatch(
           );
           if (!catalogRow) throw Error("Loaded-families catalog capability unavailable.");
           const doc = documentTarget(input.target);
-          if (!doc) throw Error("Target choose: missing. Pass documentKey from pe_find.");
+          if (!doc) throw missingDocument(row.key);
           const res = (await new HostRpcCaller({
             hostBaseUrl: host.baseUrl,
             documentKey: doc.key,
@@ -748,7 +760,9 @@ async function dispatch(
       }
       if (row.kind === "route-doc") {
         if (input.expectedRevision === undefined)
-          throw new Error(`Read route:${parsed.route} first and pass its expectedRevision.`);
+          throw new Error(
+            `Read route:${parsed.route} first and pass its revision as expectedRevision.`,
+          );
         if (parsed.member === "history") {
           const direction = payload.direction;
           if (direction !== "undo" && direction !== "redo")
@@ -966,7 +980,7 @@ async function timelineStep(
   const key = Agent.workHandleSchema.safeParse(view.handle).data?.key;
   if (!key || view.revision !== expectedRevision)
     throw Error(
-      `Work changed before restoring. Read route:${route} again and pass its expectedRevision.`,
+      `Nothing was restored: Work is not at revision ${expectedRevision} any more. Read route:${route} again and resend with its revision as expectedRevision.`,
     );
   const place = timelineReads[route];
   const read =
@@ -981,7 +995,9 @@ async function timelineStep(
   const expected = timeline[direction];
   if (!expected)
     throw Error(
-      timeline.refusal[direction] ?? `Nothing of Pea's to ${direction} on route:${route}.`,
+      timeline.refusal[direction]
+        ? `${timeline.refusal[direction]}. Nothing was restored. To go back, read route:${route} for the earlier value and stage it as a new edit.`
+        : `Nothing of Pea's to ${direction} on route:${route}. Undo takes only your own last step; the person undoes theirs in the tool.`,
     );
   return routeFetch(host, route, queryString, { direction, works, expected }, "work.history");
 }

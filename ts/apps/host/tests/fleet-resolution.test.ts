@@ -50,7 +50,11 @@ test("an SDK reference binds the label and incarnation, a bridge binds only its 
     ...roster,
     documents: [row, { ...row, act: { key, fence: { ...fence, openId: "two" } } }],
   };
-  expect(resolveRoster(duplicate, { documentKey: key })).toMatchObject({ problem: "ambiguous" });
+  expect(resolveRoster(duplicate, { documentKey: key })).toMatchObject({
+    problem: "ambiguous",
+    message:
+      "That document is open more than once in Revit. Pass its session from pe_find with documentKey to choose one.",
+  });
   for (const policy of ["command", "native"] as const) {
     expect(
       resolveRoster(duplicate, { documentKey: key, documentFence: fence }, policy),
