@@ -34,6 +34,8 @@ whether Pea knows what it can do; every score is derived from them.
   --json      every ask with its rungs, for the scorecard page and the drives
   --doors     every key an ask may name as a door, with what it does
   --find      the rows Pea's search returns for some words
+
+The scorecard page (family by rung, with what was proven when): node apps/host/scripts/asks-page.ts
 `;
 
 const ROOT = resolve(import.meta.dirname, "../../../..");
