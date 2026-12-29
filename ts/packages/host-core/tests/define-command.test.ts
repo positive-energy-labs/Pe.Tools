@@ -111,7 +111,7 @@ function makeBatchPair(options: BatchOptions = {}) {
           Effect.gen(function* () {
             if (ctx.target?.kind !== "document")
               return yield* new Refused({
-                problem: "target.document-required",
+                problem: "target.missing",
                 status: 422,
                 message: "Exact document target is required",
               });
@@ -196,13 +196,13 @@ function makeBatchPair(options: BatchOptions = {}) {
             if (prepared.envelope.previewOnly) {
               if (options.review === "failed")
                 return yield* new Refused({
-                  problem: "plan.failed",
+                  problem: "domain.refused",
                   message: "Failed review",
                   status: 409,
                 });
               const refusal =
                 options.review === "refused"
-                  ? { planRefusal: "No applicable edits", planRefusalCode: "batch.empty" }
+                  ? { planRefusal: "No applicable edits", planRefusalCode: "ducts.plan-refused" }
                   : undefined;
               return { result: workWriteEnvelope(prepared.envelope, refusal) };
             }
@@ -236,7 +236,7 @@ function makeBatchPair(options: BatchOptions = {}) {
                 yield* Deferred.await(options.pause.resume);
               } else {
                 return yield* new Refused({
-                  problem: `leaf.${sent.outcome.kind}`,
+                  problem: `step.${sent.outcome.kind}`,
                   status: 409,
                   message: `Leaf ${leaf.name} did not succeed`,
                 });
@@ -491,7 +491,7 @@ describe("defineCommand: bound edits and partial retirement", () => {
           expect(newer.state).toBe(outcome === "failed" ? "failed" : "succeeded");
           expect(yield* refusal(apply("implicit-" + outcome))).toBe("preview.missing");
           expect(yield* refusal(apply("named-" + outcome, newer.id))).toBe(
-            outcome === "refused" ? "batch.empty" : "preview.stale",
+            outcome === "refused" ? "ducts.plan-refused" : "preview.stale",
           );
           expect(yield* journal.read({ id: "implicit-" + outcome })).toEqual([]);
         }

@@ -1,3 +1,4 @@
+import { everyRefusalCode, type RefusalCode, walls } from "@pe/host-contracts/agent";
 import type { Refusal } from "@pe/host-internal/refused";
 import { Effect, Schema } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
@@ -5,7 +6,7 @@ import { HttpRouter, HttpServerResponse } from "effect/http";
 export class InvalidRead extends Schema.TaggedError<InvalidRead>()("InvalidRequest", {
   message: Schema.String,
   status: Schema.Number,
-  problem: Schema.String,
+  problem: Schema.Literals(everyRefusalCode),
   read: Schema.optionalKey(
     Schema.Struct({ seq: Schema.Number, deps: Schema.Array(Schema.String) }),
   ),
@@ -22,9 +23,14 @@ export type DoorFailure = {
   readonly read?: InvalidRead["read"];
 };
 
+export const nextDoor = (code: RefusalCode) => {
+  const next = walls[code];
+  return next === null ? {} : { next };
+};
+
 export const REFUSAL_HEADER = "x-pe-refusal";
 
-type HttpRefusal = Pick<DoorFailure, "problem" | "message" | "status">;
+type HttpRefusal = Pick<DoorFailure, "message" | "status"> & { readonly problem: RefusalCode };
 
 export function refusalJson(
   door: "identity" | "permission" | "call" | "work",
@@ -43,7 +49,7 @@ export function refusalJson(
         {
           error: message,
           message,
-          refusal: { code, reason: message },
+          refusal: { code, reason: message, ...nextDoor(code) },
           ...(neverSent && { notDispatched: true }),
         },
         init,
@@ -53,7 +59,7 @@ export function refusalJson(
   }
 }
 
-export const identityRefusal = (problem: string, message: string, status: number) =>
+export const identityRefusal = (problem: RefusalCode, message: string, status: number) =>
   HttpServerResponse.jsonUnsafe(...refusalJson("identity", { problem, message, status }));
 
 export const doorProblemJson = (failure: DoorFailure) =>
@@ -80,7 +86,11 @@ export const doorProblemJson = (failure: DoorFailure) =>
     },
   ] as const;
 
-export const logDoorFailure = ({ problem, status, message }: HttpRefusal) =>
+export const logDoorFailure = ({
+  problem,
+  status,
+  message,
+}: Pick<DoorFailure, "problem" | "message" | "status">) =>
   Effect.logWarning(
     `door.failed problem=${problem} status=${status} reason=${JSON.stringify(message)}`,
   );

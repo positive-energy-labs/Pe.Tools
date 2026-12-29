@@ -36,6 +36,7 @@ import type { HttpClient } from "effect/http";
 import { randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
+import { InvalidRead } from "./http-problems.ts";
 import { contentHomes, refreshProjectContent } from "./content-roots.ts";
 import { copyCanStart, seedCopiedSet } from "./decisions-verbs.ts";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
@@ -132,7 +133,7 @@ const mapGatewayError = (key: string, error: unknown): Refused => {
         ? error.status === 409
           ? "action.stale"
           : "action.invalid"
-        : "problem" in error && typeof error.problem === "string"
+        : error instanceof InvalidRead
           ? error.problem
           : "gateway.failed";
     return new Refused({ problem, status: error.status, message });

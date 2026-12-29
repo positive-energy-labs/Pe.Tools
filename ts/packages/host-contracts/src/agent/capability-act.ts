@@ -55,6 +55,16 @@ export const capabilityActRequestSchema = z.union([
 ]);
 export type CapabilityActRequest = z.infer<typeof capabilityActRequestSchema>;
 
+const nextDoorSchema = z.union([
+  z.enum(["person", "again", "internal"]),
+  z.templateLiteral([z.enum(["op", "route", "skill"]), ":", z.string()]),
+]);
+export const refusalAnswerSchema = z.looseObject({
+  code: z.string().min(1),
+  reason: z.string().min(1),
+  next: nextDoorSchema.optional(),
+});
+
 export const capabilityActOutcomeSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("executed"),
@@ -73,8 +83,7 @@ export const capabilityActOutcomeSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("refused"),
     refused: z.literal(true),
-    reason: z.string().min(1),
-    code: z.string().min(1),
+    ...refusalAnswerSchema.shape,
     actionId: z.uuid().optional(),
   }),
 ]);

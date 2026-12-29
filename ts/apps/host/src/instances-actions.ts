@@ -15,6 +15,7 @@ import {
   type NativeProcess,
   type OpenPlan,
   type SdkSessionSelection,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import { DOCUMENT_IDENTITY_AUTHORITY } from "@pe/host-contracts/contracts";
 import type { HostOps } from "@pe/host-contracts/generated";
@@ -87,7 +88,7 @@ const requireOperator = (deps: InstancesActionDependencies) =>
 
 const operatorCall = <T>(
   run: (signal: AbortSignal) => Promise<T>,
-  problem = "sdk.read",
+  problem: RefusalCode = "sdk.read",
 ): Effect.Effect<T, Refused> =>
   Effect.tryPromise({
     try: run,
@@ -221,7 +222,7 @@ function assertLifecycleAct(
     );
 }
 
-const lifecycleRoster = Effect.fnUntraced(function* (problem: string) {
+const lifecycleRoster = Effect.fnUntraced(function* (problem: RefusalCode) {
   const machine = yield* Effect.serviceOption(MachineOwner);
   if (Option.isNone(machine))
     return yield* productRefusal("Machine census is unavailable.", problem);

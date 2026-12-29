@@ -10,6 +10,7 @@ import {
   type WorkEditRecord,
   type WorkKey,
   type WorkPath,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import { documentLineage } from "../../../host-internal/src/sqlite/schema-revit.ts";
 import { subject, workEdit } from "../../../host-internal/src/sqlite/schema-work.ts";
@@ -38,7 +39,7 @@ export interface Stored {
   readonly floor: number;
 }
 
-const refuse = (problem: string, message: string, status = 409) =>
+const refuse = (problem: RefusalCode, message: string, status = 409) =>
   new Refused({ problem, message, status });
 
 export const authorOf = (caller: Caller): string => {

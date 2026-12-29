@@ -27,10 +27,11 @@ type Prepared<V> = {
   readonly staged: RetirementCellSpec[];
 };
 const MOST_AT_ONCE = 500;
+type PutBackRoute = "fans" | "parameter-values";
 type WriteArgs<D> = Parameters<typeof productWorkWrite<D, Prepared<unknown>>>;
 
 export const takeWritten = <V extends WrittenCell>(
-  product: string,
+  product: PutBackRoute,
   receipts: readonly ActionReceipt[],
   cellsOf: CellsOf<ActionReceipt, V>,
   asked: z.output<typeof putBackInput>["values"],
@@ -154,7 +155,7 @@ export const putBackWrite = <D, V extends WrittenCell>({
   restore,
 }: {
   readonly contract: WriteArgs<D>[0];
-  readonly work: WriteArgs<D>[1];
+  readonly work: WriteArgs<D>[1] & { readonly route: PutBackRoute };
   readonly mark: WriteArgs<D>[2];
   readonly cellsOf: CellsOf<ActionReceipt, V>;
   readonly restore?: {

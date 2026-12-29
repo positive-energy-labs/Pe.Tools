@@ -3,6 +3,7 @@ import {
   type DocumentActTarget,
   type DocumentKey,
   type Footprint,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { Effect, Schema } from "effect";
@@ -23,7 +24,7 @@ const generatedByKey = new Map<string, GeneratedOperation>(
   hostOpCatalog.map((operation) => [operation.key, operation]),
 );
 
-const refuse = (problem: string, status: number, message: string) =>
+const refuse = (problem: RefusalCode, status: number, message: string) =>
   new Refused({ problem, status, message });
 
 const boundOperationsSchema = Schema.Struct({

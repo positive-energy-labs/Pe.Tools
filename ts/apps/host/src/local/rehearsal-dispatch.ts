@@ -1,4 +1,4 @@
-import type { ExecutionTarget } from "@pe/host-contracts/agent";
+import type { ExecutionTarget, RefusalCode } from "@pe/host-contracts/agent";
 import { nativeRequestSchema } from "@pe/host-contracts/native-schemas";
 import { Refused, writerFromContext, RevitRead, resolveOpenDocument } from "@pe/host-core";
 import {
@@ -13,7 +13,7 @@ import { Effect } from "effect";
 import { z } from "zod";
 
 const NATIVE_KEY = "rehearsal.native-run";
-const refused = (problem: string, status: number, message: string) =>
+const refused = (problem: RefusalCode, status: number, message: string) =>
   new Refused({ problem, status, message });
 
 export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (

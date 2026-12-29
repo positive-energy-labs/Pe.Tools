@@ -7,6 +7,7 @@ import {
   type DecisionsReading,
   type DocumentKey,
   type FeedDep,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import { HOME_SETTINGS_FILE } from "@pe/host-contracts/agent/route-state";
 import { feedDep } from "@pe/host-contracts/agent/feed";
@@ -60,7 +61,7 @@ export const isLogicalRelPath = (relPath: string): boolean =>
   relPath.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
 
 const describe = (at: ContentAddress) => `${at.relPath} (${at.tier})`;
-const refused = (problem: string, status: number, message: string) =>
+const refused = (problem: RefusalCode, status: number, message: string) =>
   new Refused({ problem, status, message });
 
 const fromContent =

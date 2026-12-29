@@ -1,10 +1,10 @@
+import type { RefusalCode } from "@pe/host-contracts/agent";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   type HostSessionScope,
 } from "@pe/host-contracts/operation-types";
 import { Effect } from "effect";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
-import { HOST_CONTRACT_VERSION } from "./build-stamp.ts";
 
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { Refused, RevitFleet, RevitRead } from "@pe/host-core";
@@ -20,7 +20,7 @@ export type SpaFallback = (
 export const isNavigation = (req: HttpServerRequest.HttpServerRequest) =>
   (req.headers.accept ?? "").includes("text/html");
 
-const refused = (message: string, problem = "domain.refused", status = 409) =>
+const refused = (message: string, problem: RefusalCode = "domain.refused", status = 409) =>
   new Refused({ problem, status, message });
 
 export const operationRows = (native: ReturnType<typeof boundOperations>["operations"]) => [
@@ -55,16 +55,7 @@ export const readOpsCatalog = Effect.fn("OpsCatalog.read")(
         request: {},
         target: { kind: "session", session: sessionId },
       })
-      .pipe(
-        Effect.provide(FeedDepsNoopLayer),
-        Effect.mapError((error) =>
-          error.problem === "read.response"
-            ? refused(
-                `Revit returned an invalid host.ops.catalog response. Expected host contract ${HOST_CONTRACT_VERSION} and native bound keys. ${error.message}`,
-              )
-            : error,
-        ),
-      );
+      .pipe(Effect.provide(FeedDepsNoopLayer));
     const bound = yield* Effect.try({
       try: () => boundOperations(answer.body),
       catch: (error) => refused(error instanceof Error ? error.message : String(error)),

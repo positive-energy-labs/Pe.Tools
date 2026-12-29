@@ -1073,7 +1073,7 @@ const refuse = (key: string, content: string) => ({
   target: { session: null } satisfies ResolvedTarget,
 });
 const refuseError = (key: string, error: unknown) => {
-  const refusal = Agent.refusalSchema.safeParse(
+  const refusal = Agent.refusalAnswerSchema.safeParse(
     (error as { refusal?: unknown } | null)?.refusal,
   ).data;
   return refusal

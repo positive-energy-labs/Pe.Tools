@@ -8,6 +8,7 @@ import {
   type DocumentKey,
   type HistoryPoint,
   type StatelessRead,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import { documentKeySchema } from "@pe/host-contracts/agent/subject-ref";
 import { z } from "zod";
@@ -46,8 +47,11 @@ type HistoryBinding = z.infer<typeof historyBindingSchema>;
 
 const HISTORY_POSE_READ = "__history.pose";
 
-const historyUnavailable = (message: string, status = 409, problem = "history.unavailable") =>
-  new InvalidRead({ message, status, problem });
+const historyUnavailable = (
+  message: string,
+  status = 409,
+  problem: RefusalCode = "history.unavailable",
+) => new InvalidRead({ message, status, problem });
 
 const mapRefused = (error: Refused) =>
   new InvalidRead({

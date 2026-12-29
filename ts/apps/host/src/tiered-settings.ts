@@ -23,7 +23,7 @@ import { throughPodUndoDoor } from "./settings.ts";
 import { userInfo } from "node:os";
 
 import { productPathNames } from "@pe/host-contracts/contracts";
-import { workAuthor, type Refused, type RequestIdentityValue } from "@pe/host-core";
+import { workAuthor, Refused, type RequestIdentityValue } from "@pe/host-core";
 import type { TimelineSource } from "./reads/work-timeline.ts";
 
 type HomeWriteRow = z.infer<typeof homeWriteRowSchema>;
@@ -211,7 +211,11 @@ export const settingsGatewayLocal = (
       expectedPath,
     });
     if (!wrote.ok)
-      throw { status: wrote.status, message: wrote.message, problem: "settings.write" };
+      throw new Refused({
+        problem: "settings.write",
+        status: wrote.status,
+        message: wrote.message,
+      });
     const { seq: _seq, ...wire } = wrote;
     return wire;
   },
