@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 import { sha256Hex } from "@pe/host-core";
+import { builtinLocalCatalog, spaceQuestionExamples } from "@pe/host-contracts/operation-types";
 import { findOpenSharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 import { eq } from "drizzle-orm";
 import { mintContext } from "../src/page-identity.ts";
@@ -548,4 +549,96 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
       rmSync(stateRoot, { recursive: true, force: true });
     }
   }, 60_000);
+
+  test("every question the schema shows Pea runs as written on a never-captured opening", async () => {
+    expect(existsSync(RUNNER_BINARY), `Build Pe.Space.Runner first: ${RUNNER_BINARY}`).toBe(true);
+    const row = builtinLocalCatalog.find((op) => op.key === "space.query");
+    const taught = JSON.parse(row?.requestSchemaJson ?? "{}").$defs?.SpaceReplayQuestionEncoded;
+    expect(taught?.examples, "Pea reads these examples on the op:space.query row").toEqual(
+      spaceQuestionExamples,
+    );
+    const stateRoot = join(tmpdir(), `pe-space-examples-${randomUUID()}`);
+    const human = mintContext({ kind: "human", via: "local" });
+    try {
+      let captures = 0;
+      const live = await bootSpaceHost({
+        stateRoot,
+        doc: DOC,
+        fence: FENCE,
+        sessions: true,
+        reply: (key, body) => {
+          if (key !== "revit.detail.space-scene") return null;
+          const bounds = (body as { bounds?: Record<string, number> }).bounds;
+          if (!bounds) return null;
+          captures += 1;
+          const level = (elementId: number, projectElevationFt: number) => ({
+            point: [0, 0, projectElevationFt],
+            normal: [0, 0, 1],
+            members: [
+              {
+                source: 0,
+                elementId,
+                uniqueId: `level-${elementId}`,
+                name: `Level ${elementId}`,
+                projectElevationFt,
+                buildingStory: true,
+                scope: null,
+              },
+            ],
+          });
+          const staged = stage(live.stateDir, {
+            snapshot: {
+              ...snapshotOf({
+                token: `example-${captures}`,
+                revision: 9,
+                observedAt: "2026-12-16T11:00:00Z",
+                reach: bounds as unknown as Aabb,
+                sources: [hostSource(9)],
+                placed: [],
+                chunks: [],
+              }),
+              levels: {
+                sources: [
+                  {
+                    source: 0,
+                    documentKey: DOC,
+                    linkInstanceId: null,
+                    name: "Host",
+                    status: "loaded",
+                    countedLevels: 2,
+                    unavailableLevelIds: [],
+                    reason: null,
+                  },
+                ],
+                planes: [level(1, 0), level(2, 12)],
+                work: { nativeMilliseconds: 0, startPrivateBytes: 0, endPrivateBytes: 0 },
+              },
+            },
+          });
+          return { evidence: { documentKey: DOC, staging: staged.receipt } };
+        },
+      });
+      try {
+        const seen: Record<string, unknown> = {};
+        for (const question of spaceQuestionExamples) {
+          const res = await live.http(
+            "/call",
+            { key: "space.query", request: { documentKey: DOC, question } },
+            human,
+            { document: DOC },
+          );
+          expect(res.status, `${question.kind}: ${res.text}`).toBe(200);
+          const got = res.json as Record<string, any>;
+          seen[question.kind] = [got.status, got.asOf, got.gap?.kind ?? null];
+        }
+        expect(seen).toEqual(
+          Object.fromEntries(spaceQuestionExamples.map((q) => [q.kind, ["answered", "now", null]])),
+        );
+      } finally {
+        await live.close();
+      }
+    } finally {
+      rmSync(stateRoot, { recursive: true, force: true });
+    }
+  }, 120_000);
 });
