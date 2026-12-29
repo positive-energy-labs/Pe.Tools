@@ -3,6 +3,31 @@ import { Schema } from "effect";
 export const isReadEffect = (effect: string): boolean =>
   effect === "Read" || effect === "TransactRead";
 
+type JsonField = { type?: string; anyOf?: JsonField[] };
+const requiredOnly = (_key: string, node: unknown) => {
+  if (!node || typeof node !== "object" || !("properties" in node)) return node;
+  const { properties, required = [] } = node as {
+    properties: Record<string, JsonField>;
+    required?: string[];
+  };
+  for (const [name, field] of Object.entries(properties)) {
+    const absent = field.anyOf?.findLastIndex(({ type }) => type === "null") ?? -1;
+    if (required.includes(name) || absent < 0) continue;
+    const anyOf = field.anyOf!.toSpliced(absent, 1);
+    const { anyOf: _, ...rest } = field;
+    properties[name] = anyOf.length === 1 ? { ...anyOf[0], ...rest } : { ...rest, anyOf };
+  }
+  return node;
+};
+
+export function operationSchemaJson(schema: Schema.Top): string {
+  const { schema: root, definitions } = Schema.toJsonSchemaDocument(schema, {
+    onExcessProperty: "error",
+  });
+  const defined = Object.keys(definitions).length ? { ...root, $defs: definitions } : root;
+  return JSON.stringify(JSON.parse(JSON.stringify(defined), requiredOnly));
+}
+
 const hostOperationIntentSchema = Schema.Literals(["Read", "Mutate"]);
 
 const hostOperationCostTierSchema = Schema.Literals(["Cheap", "Bounded", "Expensive", "Mutation"]);

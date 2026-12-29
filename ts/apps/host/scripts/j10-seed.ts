@@ -1,4 +1,4 @@
-import { bindWork, SPACE_PROPOSALS_ROUTE } from "@pe/host-contracts/agent";
+import { bindWork } from "@pe/host-contracts/agent";
 import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -7,7 +7,7 @@ import { mintContext, retireContext } from "../src/page-identity.ts";
 import { updateKvJson } from "../src/pe-db-kv.ts";
 import { z } from "zod";
 import { AFTER, BEFORE, CROSSING, FENCE, PIPE, beam, capture } from "../tests/j10-world.ts";
-import { bootSpaceHost } from "../tests/space-host.ts";
+import { bootSpaceHost, designed } from "../tests/space-host.ts";
 import { basis, digestOf, duct, local2, spool } from "../tests/sync-spool-fixtures.ts";
 
 const [stateRoot] = process.argv.slice(2);
@@ -117,14 +117,15 @@ try {
   const point = (await post(host, "/pe/history", { kind: "captured", document: DOC })).id as string;
 
   const fork = (name: string, pins: string[] = []) =>
-    post(host, "/pe/alternatives", { document: DOC, point, name, pins });
+    designed(host, human, "fork", { document: DOC, point, name, pins });
   const a = await fork("A");
   const b = await fork("B", [pin.id]);
   const baseOf = (route: string) =>
     a.docs.find((d: { key: { route: string } }) => d.key.route === route).doc;
   const [fansBase, ductsBase] = [baseOf("fans"), baseOf("duct-systems")];
   const revised = {
-    A: await post(host, `/pe/alternatives/${a.alternativeId}/work`, {
+    A: await designed(host, human, "edit", {
+      alternativeId: a.alternativeId,
       expectedRevision: 0,
       work: [
         {
@@ -134,10 +135,11 @@ try {
             equipmentFlows: { [FAN]: valued(fansBase.equipmentFlows[FAN], 650) },
           },
         },
-        { key: bindWork(SPACE_PROPOSALS_ROUTE, DOC), doc: { edits: [PIPE] } },
       ],
+      edits: [PIPE],
     }),
-    B: await post(host, `/pe/alternatives/${b.alternativeId}/work`, {
+    B: await designed(host, human, "edit", {
+      alternativeId: b.alternativeId,
       expectedRevision: 0,
       work: [
         {

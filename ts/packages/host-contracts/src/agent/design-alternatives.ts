@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { putBackInput } from "../put-back-input.ts";
 import { workPathSchema } from "./command.ts";
+import { canonicalRouteInput } from "./route-doc.ts";
 import { documentKeySchema, type DocumentKey } from "./document-key.ts";
 import {
   PARAMETER_VALUES_ROUTE,
@@ -201,24 +202,143 @@ export const alternativeViewSchema = alternativeSummarySchema.extend({
   gaps: z.array(z.strictObject({ subject: z.string(), reason: z.enum(["missing", "corrupt"]) })),
 });
 
+const proposalText = z.string().regex(/\S/);
+const xyz = z.tuple([z.number(), z.number(), z.number()]);
+const length = z.number().positive();
+const proposalSubjectSchema = z
+  .strictObject({
+    placement: z.strictObject({
+      hostDocumentKey: documentKeySchema,
+      linkUniqueId: proposalText
+        .nullish()
+        .transform((value) => value ?? undefined)
+        .describe("UniqueId of the link instance when the element lives in a link."),
+    }),
+    uniqueId: proposalText,
+  })
+  .describe("The existing element, by Revit UniqueId.");
+const proposalRunSchema = z.strictObject({
+  start: xyz,
+  end: xyz,
+  profile: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("round"), diameterFt: length }),
+    z.strictObject({
+      kind: z.literal("rect"),
+      widthFt: length,
+      heightFt: length,
+      up: xyz.describe("Direction of the height, perpendicular to the run; [0,0,1] when level."),
+    }),
+  ]),
+});
+const proposalBoxSchema = z.strictObject({
+  center: xyz,
+  axisX: xyz,
+  axisY: xyz,
+  axisZ: xyz,
+  halfSize: z.tuple([length, length, length]),
+});
+const proposalShapeSchema = z
+  .union([
+    z.strictObject({ category: proposalText, run: proposalRunSchema }),
+    z.strictObject({ category: proposalText, box: proposalBoxSchema }),
+  ])
+  .describe("Host internal feet. category is the Revit category name, such as Ducts.");
+const proposalEditSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    id: proposalText,
+    kind: z.literal("move"),
+    subject: proposalSubjectSchema,
+    delta: z
+      .array(z.number())
+      .length(16)
+      .describe(
+        "Column-major 4x4 rigid motion in feet. A move by dx,dy,dz is [1,0,0,0, 0,1,0,0, 0,0,1,0, dx,dy,dz,1].",
+      ),
+  }),
+  z.strictObject({ id: proposalText, kind: z.literal("remove"), subject: proposalSubjectSchema }),
+  z.strictObject({
+    id: proposalText,
+    kind: z.literal("replace"),
+    subject: proposalSubjectSchema,
+    shape: proposalShapeSchema,
+  }),
+  z.strictObject({ id: proposalText, kind: z.literal("add"), shape: proposalShapeSchema }),
+]);
+export const proposalsSchema = z
+  .strictObject({ edits: z.array(proposalEditSchema) })
+  .superRefine(({ edits }, ctx) => {
+    const ids = new Set<string>();
+    const targets = new Set<string>();
+    for (const [i, entry] of edits.entries()) {
+      if (ids.has(entry.id))
+        ctx.addIssue({
+          code: "custom",
+          path: ["edits", i, "id"],
+          message: "Each edit needs a distinct id",
+        });
+      ids.add(entry.id);
+      if (entry.kind === "add") continue;
+      const target = canonicalRouteInput(entry.subject);
+      if (targets.has(target))
+        ctx.addIssue({
+          code: "custom",
+          path: ["edits", i, "subject"],
+          message: "Only one edit may target a placed subject",
+        });
+      targets.add(target);
+    }
+  });
+
+const alternativeIdSchema = z
+  .uuid()
+  .describe("alternativeId from op:alternatives.list or op:alternatives.fork.");
+const expectedRevisionSchema = z
+  .int()
+  .nonnegative()
+  .describe("latest from op:alternatives.list or op:alternatives.get. A new fork is 0.");
+const retainedReadingsSchema = z.array(sha256Schema).max(32).default([]);
+
+export const alternativeListRequestSchema = z.strictObject({ document: documentKeySchema });
+export const alternativeGetRequestSchema = z.strictObject({
+  alternativeId: alternativeIdSchema,
+  revision: z.int().nonnegative().optional().describe("Omit for the latest."),
+});
 export const alternativeForkRequestSchema = z.strictObject({
   document: documentKeySchema,
-  point: z.string().min(1),
-  name: z.string().trim().min(1).max(120),
-  parent: alternativeRefSchema.optional(),
-  readings: z.array(sha256Schema).max(32).default([]),
-  pins: z.array(z.uuid()).max(64).default([]),
-});
-export const alternativeWorkRequestSchema = z.strictObject({
-  expectedRevision: z.int().nonnegative(),
-  work: z
-    .array(z.strictObject({ key: workKeySchema, doc: z.json() }))
+  name: z.string().trim().min(1).max(120).describe("What to call this option."),
+  point: z
+    .string()
     .min(1)
-    .max(64)
+    .optional()
     .describe(
-      `Stage whole Work documents at this revision. For spatial edits use route ${SPACE_PROPOSALS_ROUTE}, binding document, target the document key and doc { edits: [...] }. An empty edits array withdraws the proposals.`,
+      'Omit to start from today. To start from an earlier state, pass the target.id of a history-point event from route:reads.value { read: "shell.timeline", args: { document } }.',
     ),
+  parent: alternativeRefSchema
+    .optional()
+    .describe("Start from another alternative's revision instead. Omit point."),
+  readings: retainedReadingsSchema.describe("Ids of schedule readings to keep as evidence."),
+  pins: z.array(z.uuid()).max(64).default([]).describe("Ids of crossing pins to keep as evidence."),
 });
+export const alternativeEditRequestSchema = z
+  .strictObject({
+    alternativeId: alternativeIdSchema,
+    expectedRevision: expectedRevisionSchema,
+    edits: proposalsSchema.shape.edits
+      .optional()
+      .describe(
+        "The whole list of proposed geometry, replacing the last one. An empty array withdraws it.",
+      ),
+    work: z
+      .array(z.strictObject({ key: workKeySchema, doc: z.json() }))
+      .max(64)
+      .optional()
+      .describe(
+        "Whole tool Work documents to hold in this alternative. Copy key and doc from docs in op:alternatives.get, then change doc.",
+      ),
+  })
+  .refine(({ edits, work }) => edits !== undefined || work?.length, {
+    message: "Pass edits, work or both",
+  });
 
 const adoptionSlotSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("absent") }),
@@ -248,9 +368,18 @@ const adoptionResolutionSchema = z.strictObject({
 });
 
 export const alternativeAdoptRequestSchema = z.strictObject({
-  expectedRevision: z.int().nonnegative(),
-  views: z.array(sha256Schema).max(32).default([]),
-  resolutions: z.array(adoptionResolutionSchema).max(512).default([]),
+  alternativeId: alternativeIdSchema,
+  expectedRevision: expectedRevisionSchema,
+  views: retainedReadingsSchema.describe(
+    "Ids of schedule readings used to show where a conflicting value appears.",
+  ),
+  resolutions: z
+    .array(adoptionResolutionSchema)
+    .max(512)
+    .default([])
+    .describe(
+      "Omit first. When the answer is kind conflicts, copy work, path and current from each conflict and choose take.",
+    ),
 });
 
 export const adoptionConflictsSchema = z.strictObject({
@@ -263,3 +392,4 @@ export const adoptionConflictsSchema = z.strictObject({
 export const alternativeListSchema = z.strictObject({
   alternatives: z.array(alternativeSummarySchema),
 });
+export const alternativeAdoptResultSchema = z.union([adoptedSchema, adoptionConflictsSchema]);

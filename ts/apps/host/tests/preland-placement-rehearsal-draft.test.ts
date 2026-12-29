@@ -8,7 +8,7 @@ import { z } from "zod";
 import { converted, PLACEMENT_REPORT } from "../../../packages/host-core/tests/j11-fixtures.ts";
 import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
-import { bootSpaceHost } from "./space-host.ts";
+import { bootSpaceHost, designed } from "./space-host.ts";
 import { DOC, FENCE } from "./space-snapshot-fixtures.ts";
 
 const key = "placement.build.apply";
@@ -100,13 +100,12 @@ async function open(
   });
   const point = await host.http("/pe/history", { kind: "captured", document: DOC }, human);
   expect(point.status, point.text).toBe(200);
-  const fork = await host.http(
-    "/pe/alternatives",
-    { document: DOC, point: point.json.id, name: "Winner" },
-    human,
-  );
-  expect(fork.status, fork.text).toBe(200);
-  const alternative = { id: z.uuid().parse(fork.json.alternativeId), revision: 0 };
+  const fork = await designed(host, human, "fork", {
+    document: DOC,
+    point: point.json.id,
+    name: "Winner",
+  });
+  const alternative = { id: z.uuid().parse(fork.alternativeId), revision: 0 };
   const answer = await host.http(
     "/call",
     {

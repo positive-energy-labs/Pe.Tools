@@ -38,6 +38,7 @@ import {
   ActionJournal,
   AuthorityDb,
   CacheDb,
+  CheckpointHistory,
   ContentStore,
   HeavyReadCache,
   HomeRead,
@@ -58,6 +59,7 @@ import {
   type FleetRoster,
   type RequestIdentityValue,
 } from "@pe/host-core";
+import { DesignAlternatives } from "@pe/host-core/history";
 import { Readings } from "@pe/host-core/readings";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { dispatchRehearsal } from "./local/rehearsal-dispatch.ts";
@@ -68,6 +70,7 @@ import {
   requireLive,
 } from "@pe/host-core/selection";
 import { answerSpace, ingestSpaceStaging } from "@pe/host-core/space";
+import { alternativeReads, alternativeWrites } from "./alternatives.ts";
 import { syncImpact } from "./sync-impact.ts";
 import { compareSyncOccurrences } from "./sync-store.ts";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
@@ -338,6 +341,8 @@ const localReadEntries = {
     Effect.flatMap(decodeRequest("decision.compare", call.request), (input) =>
       compareDecisions(input, call.scope),
     ),
+  "alternatives.list": ({ request }: LocalCall) => alternativeReads["alternatives.list"](request),
+  "alternatives.get": ({ request }: LocalCall) => alternativeReads["alternatives.get"](request),
   "pod.list": (call: LocalCall) =>
     Effect.gen(function* () {
       const input = yield* decodeRequest("pod.list", call.request);
@@ -764,6 +769,17 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       return { pointer, homesServices };
     });
 
+  type DesignServices = CheckpointHistory | DesignAlternatives | HeavyReadCache | RunRegistry;
+  const designServices = yield* Effect.context<DesignServices>();
+  const designWrite =
+    (
+      write: (input: unknown) => Effect.Effect<unknown, Refused, DesignServices | RequestIdentity>,
+    ): LocalWriteDispatch =>
+    (localInput, _scope, identity) =>
+      write(localInput).pipe(
+        Effect.provideService(RequestIdentity, identity),
+        Effect.provideContext(designServices),
+      );
   const localWriteEntries: Partial<Record<TsOnlyOperationKey, LocalWriteDispatch>> = {
     "host.shell.open": (localInput) =>
       Effect.flatMap(decodeRequest("host.shell.open", localInput), (req) =>
@@ -779,6 +795,9 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
         const input = yield* decodeRequest("pointers.dismiss", localInput);
         return composition.pointers.dismiss(pointerThread(identity.caller, input.thread), input.id);
       }),
+    "alternatives.fork": designWrite(alternativeWrites["alternatives.fork"]),
+    "alternatives.edit": designWrite(alternativeWrites["alternatives.edit"]),
+    "alternatives.adopt": designWrite(alternativeWrites["alternatives.adopt"]),
     "pod.member.write": (localInput, localScope, identity) =>
       Effect.gen(function* () {
         const input = yield* decodeRequest("pod.member.write", localInput);

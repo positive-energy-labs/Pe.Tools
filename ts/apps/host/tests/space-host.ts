@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Touched } from "@pe/host-contracts/agent";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { NodeHttpServer } from "@effect/platform-node";
@@ -567,6 +568,28 @@ export const peDbGet = <Row>(
   ...params: SQLInputValue[]
 ) => readPeDb(host, (db) => db.prepare(sql).get(...params) as Row | undefined);
 
+type DesignVerb = "list" | "get" | "fork" | "edit" | "adopt";
+export const design = async (
+  host: Pick<Awaited<ReturnType<typeof bootSpaceHost>>, "http">,
+  who: Context_,
+  verb: DesignVerb,
+  input: object,
+) => {
+  const { status, text, json } = await host.http(
+    "/pe/do",
+    { id: randomUUID(), key: `op:alternatives.${verb}`, target: { kind: "host" }, input },
+    who,
+  );
+  const result = json?.result;
+  const value = result?.kind === "immediate" ? result.data : result?.receipt?.result;
+  return { ok: status === 200 && json?.kind === "executed" && value !== undefined, text, value };
+};
+export const designed = async (...args: Parameters<typeof design>) => {
+  const { ok, text, value } = await design(...args);
+  if (!ok) throw new Error(`alternatives.${args[2]}: ${text}`);
+  return value;
+};
+
 export const NATIVE_REHEARSAL = "rehearsal.native-run";
 export type RehearsalAsk = { run: string; alternative: { id: string; revision: number } };
 
@@ -587,9 +610,8 @@ export const bootRehearsalHost = async (
   const human = mintContext({ kind: "human", via: "local" });
   const alternative = async (name: string) => {
     const p0 = (await host.http("/pe/history", { kind: "captured", document: DOC }, human)).json;
-    const alt = await host.http("/pe/alternatives", { document: DOC, point: p0.id, name }, human);
-    if (alt.status !== 200) throw new Error(`fork ${name}: ${alt.status} ${alt.text}`);
-    return { id: alt.json.alternativeId as string, revision: 0 };
+    const alt = await designed(host, human, "fork", { document: DOC, point: p0.id, name });
+    return { id: alt.alternativeId as string, revision: 0 };
   };
   const call = (key: string, request: unknown, as: Context_ = human) =>
     host.http("/call", { key, request }, as, { document: DOC });

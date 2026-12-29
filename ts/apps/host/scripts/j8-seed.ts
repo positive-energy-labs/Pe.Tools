@@ -1,8 +1,7 @@
-import { bindWork, SPACE_PROPOSALS_ROUTE } from "@pe/host-contracts/agent";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { DOC, FENCE, J8_ROSTER, basis, duct, edits, fan, snapshot } from "../tests/j8-world.ts";
-import { bootSpaceHost } from "../tests/space-host.ts";
+import { bootSpaceHost, designed } from "../tests/space-host.ts";
 import { stage } from "../tests/space-snapshot-fixtures.ts";
 
 const [stateRoot] = process.argv.slice(2);
@@ -52,12 +51,13 @@ try {
   }
   const point = (await post("/pe/history", { kind: "captured", document: DOC })).id as string;
   const fork = async (name: string) =>
-    (await post("/pe/alternatives", { document: DOC, point, name })).alternativeId as string;
+    (await designed(host, human, "fork", { document: DOC, point, name })).alternativeId as string;
   const a = await fork("A");
   const b = await fork("B");
-  const revised = await post(`/pe/alternatives/${b}/work`, {
+  const revised = await designed(host, human, "edit", {
+    alternativeId: b,
     expectedRevision: 0,
-    work: [{ key: bindWork(SPACE_PROPOSALS_ROUTE, DOC), doc: { edits } }],
+    edits,
   });
   process.stdout.write(
     `${JSON.stringify({

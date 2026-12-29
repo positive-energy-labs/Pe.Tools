@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { DocumentKey } from "@pe/host-contracts/agent";
 import type { OpResponseOf } from "@pe/host-contracts/operation-types";
 import { Button, Input, OutcomeLine } from "@pe/ui/write";
-import { explicitPeClient } from "#/host/pe-client";
+import { actionResult, submitAction } from "@pe/product-catalog/client/actions";
 import { askSpace } from "#/scene/scene-source";
 import {
   callExplicit,
@@ -99,7 +99,7 @@ function OfflineSweep({ document, pin }: { document: DocumentKey; pin: Pin }) {
 }
 
 const forkedFrom = async (document: DocumentKey, point: string): Promise<Forked[]> =>
-  (await explicitPeClient.call("alternatives.list", { query: { document } })).alternatives
+  (await callExplicit("alternatives.list", { document })).alternatives
     .filter((a) => a.basePointId === point)
     .map((a) => ({ id: a.alternativeId, name: a.name, latest: a.latest }));
 
@@ -120,9 +120,14 @@ function ForkFromPoint(p: { document: DocumentKey; point: string; onForked: () =
   const fork = async () => {
     setState((s) => ({ ...s, busy: true, error: undefined }));
     try {
-      await explicitPeClient.call("alternatives.fork", {
-        body: { document: p.document, point: p.point, name: name.trim(), readings: [], pins: [] },
-      });
+      actionResult(
+        await submitAction({
+          id: crypto.randomUUID(),
+          key: "alternatives.fork",
+          target: { kind: "host" },
+          input: { document: p.document, point: p.point, name: name.trim() },
+        }),
+      );
       setName("");
       setState({ forked: await forkedFrom(p.document, p.point) });
       p.onForked();

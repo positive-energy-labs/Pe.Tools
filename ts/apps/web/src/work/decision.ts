@@ -65,11 +65,9 @@ export const compareHref = (...args: Parameters<typeof compareQuery>) =>
 
 export const crossingHref = (pin: string) => `/crossing?pin=${encodeURIComponent(pin)}`;
 
-export async function callExplicit<K extends "decision.compare" | "document.sync.impact">(
-  key: K,
-  request: OpRequestOf<K>,
-  signal?: AbortSignal,
-): Promise<HostOpResponse<K>> {
+export async function callExplicit<
+  K extends "decision.compare" | "document.sync.impact" | "alternatives.list",
+>(key: K, request: OpRequestOf<K>, signal?: AbortSignal): Promise<HostOpResponse<K>> {
   const response = await explicitPeClient.response(
     "operation.call",
     { body: { key, request } },

@@ -1,5 +1,6 @@
 import { hostOpKeys } from "@pe/host-contracts/generated";
 import { operationWrites } from "@pe/host-contracts/native-homes";
+import { operationSchemaJson } from "@pe/host-contracts/contracts";
 import type { LocalOperation, ProductDeclaration } from "@pe/host-contracts/agent/product";
 import type { HostLocalCatalogEntry, HostOperationKey } from "@pe/host-contracts/operation-types";
 
@@ -24,6 +25,7 @@ export function localCatalog<K extends string>(
       requestTypeName: entry.requestTypeName,
       responseTypeName: entry.responseTypeName,
       searchTerms: entry.searchTerms,
+      ...(entry.request && { requestSchemaJson: operationSchemaJson(entry.request) }),
     });
   }
   return rows;

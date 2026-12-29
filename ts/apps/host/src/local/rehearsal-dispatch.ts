@@ -42,7 +42,7 @@ export const dispatchRehearsal = Effect.fn("Rehearsal.dispatch")(function* (
     return yield* refused(
       "rehearsal.unbound",
       400,
-      "A rehearsal rehearses one design alternative revision: name `alternative: { id, revision }`.",
+      "Pass alternative { id, revision }: the alternativeId and latest of one row from op:alternatives.list. If there is none, op:alternatives.fork starts one from today.",
     );
   if (run != null && !z.uuid().safeParse(run).success)
     return yield* refused("read.invalid", 400, "A rehearsal run id is a UUID the host can key.");

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { mintContext } from "../src/page-identity.ts";
-import { bootSpaceHost, peDbAll, peDbGet } from "./space-host.ts";
+import { bootSpaceHost, designed, peDbAll, peDbGet } from "./space-host.ts";
 import { RUNNER_BINARY } from "./space-fixtures.ts";
 import {
   LINKED,
@@ -121,7 +121,7 @@ test("J9 through the host doors: a kept rehearsal stays trial evidence across re
     ]);
     const p0 = await post("/pe/history", { kind: "captured", document: DOC });
     expect(sealed(host, p0.id).basisId).toMatch(/^[0-9a-f]{64}$/);
-    const alt = await post("/pe/alternatives", { document: DOC, point: p0.id, name: "Heal" });
+    const alt = await designed(host, human, "fork", { document: DOC, point: p0.id, name: "Heal" });
 
     const region = stage(host.stateDir, trialRegion());
     pendingRegion = region.receipt;

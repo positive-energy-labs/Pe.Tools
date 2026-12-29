@@ -78,7 +78,7 @@ export class MixedScopeError extends Error {}
 export function diffDigests(before: ElementVersionDigest, after: ElementVersionDigest): DigestDiff {
   if (before.scope !== after.scope)
     throw new MixedScopeError(
-      `Captures of scope ${before.scope} and ${after.scope} cannot be compared.`,
+      `These syncs recorded different sets of elements (${before.scope} and ${after.scope}), so they cannot be compared.`,
     );
   const element = (row: ElementVersionRow): DigestElement => ({
     uniqueId: row.uniqueId,

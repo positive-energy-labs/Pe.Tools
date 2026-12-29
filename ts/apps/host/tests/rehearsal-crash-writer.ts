@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { converted, PLACEMENT_REPORT } from "../../../packages/host-core/tests/j11-fixtures.ts";
 import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
 import { mintContext } from "../src/page-identity.ts";
-import { bootSpaceHost } from "./space-host.ts";
+import { bootSpaceHost, designed } from "./space-host.ts";
 import { DOC, FENCE, stage } from "./space-snapshot-fixtures.ts";
 
 const [, , stateRoot, run] = process.argv;
@@ -36,12 +36,12 @@ const host = await bootSpaceHost({
 });
 const region = stage(host.stateDir, {});
 const point = await host.http("/pe/history", { kind: "captured", document: DOC }, human);
-const fork = await host.http(
-  "/pe/alternatives",
-  { document: DOC, point: point.json.id, name: "Winner" },
-  human,
-);
-const alternative = { id: fork.json.alternativeId, revision: 0 };
+const fork = await designed(host, human, "fork", {
+  document: DOC,
+  point: point.json.id,
+  name: "Winner",
+});
+const alternative = { id: fork.alternativeId, revision: 0 };
 const db = sharedPeDb(host.dbPath).raw;
 db.function("interrupt_run", () => {
   queueMicrotask(() => {
