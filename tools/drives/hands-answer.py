@@ -102,7 +102,7 @@ def registered(d, pid):
 def person_starts_revit(d):
     state, journal = acceptance.load(d.run), d.root / "person"
     journal.mkdir(parents=True)
-    shutil.copyfile(next((acceptance.sdk_state_root(state) / "s").rglob("*_PeTools.addin")), journal / "00_PeTools.addin")
+    shutil.copyfile(next((acceptance.sdk_state_root(state) / "j").rglob("*_PeTools.addin")), journal / "00_PeTools.addin")
     (journal / "AddInsSettings.json").write_text('{"DisableAllAddIns":false,"AddInItemSettings":[]}', encoding="utf-8")
     script = journal / "journal.0000.txt"
     script.write_text("' Build: 2026\r\nDim Jrn\r\nSet Jrn = CrsJournalScript\r\n", encoding="utf-8")
