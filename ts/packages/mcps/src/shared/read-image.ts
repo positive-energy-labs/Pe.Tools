@@ -38,7 +38,7 @@ const readImageInputSchema = z.object({
     .describe("Refuse files larger than this many bytes. Defaults to 5MB."),
 });
 
-export interface ReadImageSuccess {
+interface ReadImageSuccess {
   text: string;
   mediaType: string;
   byteSize: number;
@@ -52,15 +52,24 @@ export interface ReadImageFailure {
 
 export type ReadImageResult = ReadImageSuccess | ReadImageFailure;
 
-function isReadImageSuccess(value: unknown): value is ReadImageSuccess {
-  if (typeof value !== "object" || value === null) return false;
-  const record = value as Record<string, unknown>;
-  return (
-    record.isError !== true &&
-    typeof record.text === "string" &&
-    typeof record.data === "string" &&
-    typeof record.mediaType === "string"
-  );
+interface ShownPictures {
+  text: string;
+  images: ReadonlyArray<{ data: string; mediaType: string }>;
+}
+
+export function picturesOf(result: unknown): ShownPictures | undefined {
+  if (typeof result !== "object" || result === null) return undefined;
+  const record = result as { isError?: unknown; text?: unknown; images?: unknown };
+  if (record.isError === true || typeof record.text !== "string") return undefined;
+  const picture = (value: unknown): value is { data: string; mediaType: string } =>
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { data?: unknown }).data === "string" &&
+    String((value as { mediaType?: unknown }).mediaType).startsWith("image/");
+  if (picture(record)) return { text: record.text, images: [record] };
+  return Array.isArray(record.images) && record.images.every(picture)
+    ? { text: record.text, images: record.images }
+    : undefined;
 }
 
 export const readImage = createTool({
@@ -99,16 +108,6 @@ export const readImage = createTool({
       mediaType,
       byteSize,
       data: bytes.toString("base64"),
-    };
-  },
-  toModelOutput: (output) => {
-    if (!isReadImageSuccess(output)) return undefined;
-    return {
-      type: "content",
-      value: [
-        { type: "text", text: output.text },
-        { type: "media", data: output.data, mediaType: output.mediaType },
-      ],
     };
   },
 });

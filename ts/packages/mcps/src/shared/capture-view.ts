@@ -1,5 +1,5 @@
 import { createTool, type PeaToolHost } from "./tool.ts";
-import { readImage, type ReadImageResult } from "./read-image.ts";
+import type { ReadImageResult } from "./read-image.ts";
 import { deliverCapturePng } from "./capture-png.ts";
 import { captureRevitWindow } from "./capture-revit-window.ts";
 import z from "zod";
@@ -178,6 +178,5 @@ Warning: ${data.warning}`
         "Image exceeds the 5MB limit; capture again with a smaller pixelSize",
       );
     },
-    toModelOutput: readImage.toModelOutput,
   });
 }

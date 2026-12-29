@@ -271,18 +271,4 @@ export const createReadDocumentTool = (projectHomeOf: (host: PeaToolHost) => Pro
     ].join("\n"),
     inputSchema,
     execute: (input: ReadDocumentInput, { host }) => runReadDocument(input, projectHomeOf(host)),
-    toModelOutput: (output) => {
-      const result = output as ReadDocumentResult;
-      return {
-        type: "content",
-        value: [
-          { type: "text", text: result.text },
-          ...result.images.map((image) => ({
-            type: "media",
-            data: image.data,
-            mediaType: image.mediaType,
-          })),
-        ],
-      };
-    },
   });
