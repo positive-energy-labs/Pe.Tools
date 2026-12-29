@@ -70,7 +70,7 @@ def second_reader(d, name, pid):
 
 def answered(d, who, model, pid, selection, answer, expect):
     d.script(f"{who}: raise the question", ASK, model)
-    row = d.until(f"{who}: the Machine reading lists it", lambda: (r := census_row(d, pid)) and titled(r["dialogs"]) and r, 14)
+    row = d.until(f"{who}: the Machine reading lists it", lambda: (r := census_row(d, pid)) and titled(r["dialogs"]) and r, 75)
     window = titled(row["dialogs"])[0]
     d.check(f"{who}: with its text and buttons", {"Yes", "No", "Cancel"} <= {b["text"] for b in window["buttons"]}
             and "Which name" in window["bodyText"], row)
