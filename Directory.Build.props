@@ -35,6 +35,9 @@
         <!-- Base already carries the configuration; stock MSBuild would append it again -->
         <IntermediateOutputPath>$(BaseIntermediateOutputPath)</IntermediateOutputPath>
     </PropertyGroup>
+    <PropertyGroup>
+        <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
+    </PropertyGroup>
     <!-- Product layout names (Pe.App descriptor target, installer). -->
     <PropertyGroup>
         <PeRevitAddinManifestFileName>PeTools.addin</PeRevitAddinManifestFileName>
