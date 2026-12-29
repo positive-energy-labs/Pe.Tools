@@ -52,7 +52,7 @@ import {
 import { captureLogs } from "./capture-logs.ts";
 import { settle } from "./settle.ts";
 import { RUNNER_BINARY } from "./space-fixtures.ts";
-import { DOC, FENCE } from "./space-snapshot-fixtures.ts";
+import { DOC, FENCE, REVIT_SAVE_FACTS } from "./space-snapshot-fixtures.ts";
 
 const SESSION = "revit-space-session";
 const encoder = new TextEncoder();
@@ -181,7 +181,15 @@ export async function bootSpaceHost(options: {
               opening: l.fence,
               ...(l.basis === false
                 ? {}
-                : { basis: { key: l.key, source: l.key, fence: l.fence, revision: l.revision } }),
+                : {
+                    basis: {
+                      key: l.key,
+                      source: l.key,
+                      fence: l.fence,
+                      revision: l.revision,
+                      ...REVIT_SAVE_FACTS,
+                    },
+                  }),
             },
             toHost: l.toHost ?? IDENTITY,
             availability: "loaded",

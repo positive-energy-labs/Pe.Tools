@@ -1,4 +1,4 @@
-import { type DocumentBasisRef, type DocumentKey } from "@pe/host-contracts/agent";
+import { basisConflicts, type DocumentBasisRef, type DocumentKey } from "@pe/host-contracts/agent";
 import { observedLabel, type DesignSelection, type SelectionLabel } from "./schema.ts";
 import type { AuthorityDb, BlobStore } from "../ports.ts";
 import { RehearsalOutcomes } from "../rehearsal/store.ts";
@@ -74,17 +74,6 @@ const trialNotReality = (id: string) =>
     409,
     `Observation ${id} is rehearsal evidence; it never answers for observed reality.`,
   );
-
-export const basisConflicts = (asked: DocumentBasisRef, own: DocumentBasisRef) =>
-  [
-    asked.key !== own.key && "key",
-    asked.source !== own.source && "source",
-    (asked.fence.incarnationId !== own.fence.incarnationId ||
-      asked.fence.openId !== own.fence.openId ||
-      asked.fence.keyEpoch !== own.fence.keyEpoch) &&
-      "fence",
-    asked.revision !== own.revision && "revision",
-  ].filter((field): field is string => field !== false);
 
 const sealedBy = (view: PointView, record: SpaceObservationRecord) =>
   record.origin.kind === "observed" &&

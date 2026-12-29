@@ -605,7 +605,7 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
               fields,
               null,
             ]);
-            expect(got.provenance.basis).toEqual(own);
+            expect(got.provenance.basis).toMatchObject(own);
           }
           const matched = await ask({ observationId: occupiedId, basis: own, question: route });
           expect([matched.status, matched.provenance.observationId]).toEqual([

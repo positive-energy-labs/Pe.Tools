@@ -1,4 +1,5 @@
 import {
+  basisConflicts,
   canonicalRouteInput,
   type DocumentBasisRef,
   documentBasisSchema,
@@ -17,7 +18,6 @@ import { sha256Hex } from "../sha256.ts";
 import { SpaceRunner, SpaceStagingInbox, type SpaceRunnerError } from "../contributions.ts";
 import { HeavyReadCache, Refused } from "../services.ts";
 import {
-  basisConflicts,
   DesignSelectionResolver,
   type EvidenceGap,
   type EvidenceSet,

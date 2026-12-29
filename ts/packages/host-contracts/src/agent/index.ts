@@ -76,6 +76,7 @@ export { blobRefSchema, blobUploadSchema } from "./blob-ref.ts";
 
 export {
   documentActTargetSchema,
+  basisConflicts,
   documentBasisSchema,
   documentChangeSpanSchema,
   documentKeyCodec,
