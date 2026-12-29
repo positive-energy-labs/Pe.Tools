@@ -320,15 +320,13 @@ test("Chromium: a disagreement shows both people and closes on either, an unreac
     const go = (path: string) => page.send("Page.navigate", { url: `${host.baseUrl}${path}` });
     const press = (name: string | RegExp, within?: string) =>
       expect
-        .poll(() => input.click({ role: "button", name, ...(within && { within }) }), {
-          timeout: 8_000,
-        })
+        .poll(() => input.click({ role: "button", name, ...(within && { within }) }))
         .toMatchObject({ outcome: "done" });
     const type = (name: string | RegExp, words: string) =>
       expect
-        .poll(() => input.type({ role: "textbox", name }, words), { timeout: 8_000 })
+        .poll(() => input.type({ role: "textbox", name }, words))
         .toMatchObject({ outcome: "done" });
-    const says = (words: string) => expect.poll(text, { timeout: 8_000 }).toContain(words);
+    const says = (words: string) => expect.poll(text).toContain(words);
     const ducts = routeAddress("duct-systems").link(
       { system: { kind: "ids", ids: [subjectCode({ keyKind: "system-name", key: "SA" })] } },
       { target: DOC_KEY },
@@ -343,7 +341,7 @@ test("Chromium: a disagreement shows both people and closes on either, an unreac
     await says("1 file cannot be read yet");
     await shoot("1-contested");
     await press("Keep passive");
-    await expect.poll(text, { timeout: 8_000 }).not.toContain("people disagree");
+    await expect.poll(text).not.toContain("people disagree");
     await press("Withdraw", "[data-decision='role at FC-1 · #100']");
     await says("withdrawn ana@firm");
     await shoot("2-closed-then-withdrawn");
@@ -352,14 +350,12 @@ test("Chromium: a disagreement shows both people and closes on either, an unreac
     await host.emitDocumentChanged(2);
     await go(ducts);
     await expect
-      .poll(
-        () =>
-          page.evaluate(
-            () =>
-              document.querySelector<HTMLElement>("[data-decisions-problem=unreachable]")
-                ?.innerText ?? "",
-          ),
-        { timeout: 8_000 },
+      .poll(() =>
+        page.evaluate(
+          () =>
+            document.querySelector<HTMLElement>("[data-decisions-problem=unreachable]")
+              ?.innerText ?? "",
+        ),
       )
       .toContain("clinic");
     expect(await text()).not.toContain("Nothing recorded here yet");
@@ -379,7 +375,7 @@ test("Chromium: a disagreement shows both people and closes on either, an unreac
     })) as { identifier: string };
     const loading = () => page.evaluate(() => Reflect.get(window, "loading") === true);
     await go("/settings?section=host");
-    await expect.poll(loading, { timeout: 8_000 }).toBe(true);
+    await expect.poll(loading).toBe(true);
     await type("Project folder", FOLDER);
     await press("open folder");
     expect(await loading()).toBe(true);
@@ -449,7 +445,7 @@ test("Chromium: a disagreement shows both people and closes on either, an unreac
       label: "role at FC-11",
     });
     await says("Clears refresh error.");
-    await expect.poll(text, { timeout: 8_000 }).not.toContain("Temporary read outage");
+    await expect.poll(text).not.toContain("Temporary read outage");
     mkdirSync(join(drive, "Other", "Pe.Tools"), { recursive: true });
     renameSync(join(drive, "Projects"), join(drive, "Away"));
     await record(
@@ -478,7 +474,7 @@ test("Chromium: a disagreement shows both people and closes on either, an unreac
       },
       "Other",
     );
-    await expect.poll(text, { timeout: 8_000 }).not.toContain("may be out of date");
+    await expect.poll(text).not.toContain("may be out of date");
     await shoot("4-folder-revit-closed");
     renameSync(join(drive, "Projects"), join(drive, "Away"));
     await go("/settings?section=host");
@@ -486,12 +482,10 @@ test("Chromium: a disagreement shows both people and closes on either, an unreac
     await shoot("5-folder-offline");
     renameSync(join(drive, "Away"), join(drive, "Projects"));
     await press("forget");
-    await expect.poll(text, { timeout: 8_000 }).not.toContain("cannot be reached now");
+    await expect.poll(text).not.toContain("cannot be reached now");
 
     await go(`${ducts}&context=glass`);
-    await expect
-      .poll(() => input.locate("[data-model-picture] canvas"), { timeout: 8_000 })
-      .toBeTruthy();
+    await expect.poll(() => input.locate("[data-model-picture] canvas")).toBeTruthy();
     let tries = 0;
     await expect
       .poll(
@@ -507,7 +501,7 @@ test("Chromium: a disagreement shows both people and closes on either, an unreac
           await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
           return text();
         },
-        { timeout: 10_000, interval: 600 },
+        { interval: 600 },
       )
       .toContain("Structural Framing in a link");
     const drawn = captures;

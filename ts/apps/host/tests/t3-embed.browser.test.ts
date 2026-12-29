@@ -109,7 +109,7 @@ test("every framed Place embeds the T3 conversation, and the frame's requests la
         )
         .toEqual({ find: true, frame: false });
       await page.send("Page.navigate", { url: `${base}/fans` });
-      await expect.poll(embedded, { timeout: 30_000 }).toMatchObject({ heard: [{}] });
+      await expect.poll(embedded).toMatchObject({ heard: [{}] });
       expect(asked.every((url) => url === "/_t3/?embed=pea")).toBe(true);
 
       await page.evaluate(() => {

@@ -63,10 +63,8 @@ test("Chromium: a person reviews Pea's Fans edits as one group, and undo, record
     };
     const input = gestures(page);
     const press = (name: string | RegExp) =>
-      expect
-        .poll(() => input.click({ role: "button", name }), { timeout: 8_000 })
-        .toMatchObject({ outcome: "done" });
-    const says = (words: string) => expect.poll(text, { timeout: 8_000 }).toContain(words);
+      expect.poll(() => input.click({ role: "button", name })).toMatchObject({ outcome: "done" });
+    const says = (words: string) => expect.poll(text).toContain(words);
     const items = () =>
       page.evaluate(() =>
         [...document.querySelectorAll<HTMLElement>("[data-review-group]")].map((group) =>
@@ -76,9 +74,7 @@ test("Chromium: a person reviews Pea's Fans edits as one group, and undo, record
         ),
       );
     const waiting = (groups: number[]) =>
-      expect
-        .poll(async () => (await items()).map((group) => group.length), { timeout: 8_000 })
-        .toEqual(groups);
+      expect.poll(async () => (await items()).map((group) => group.length)).toEqual(groups);
     const plain = async () => {
       const seen = await text();
       for (const raw of ["UniqueId:", "equipmentFlows", "terminalDrops", "fixture-"])
@@ -93,13 +89,11 @@ test("Chromium: a person reviews Pea's Fans edits as one group, and undo, record
     const summary = async (words: string | null, name: string) => {
       await press("Write to Revit");
       await says("cannot put back");
-      await (words
-        ? says(words)
-        : expect.poll(text, { timeout: 8_000 }).not.toContain("Nobody has reviewed"));
+      await (words ? says(words) : expect.poll(text).not.toContain("Nobody has reviewed"));
       await plain();
       await shoot(name);
       await input.press("Escape");
-      await expect.poll(text, { timeout: 8_000 }).not.toContain("cannot put back");
+      await expect.poll(text).not.toContain("cannot put back");
     };
     const pea = async (edits: CellWrite[], label: string) =>
       expect(await host.edit("pea", edits, label)).toMatchObject({ ok: true });
@@ -253,18 +247,18 @@ test("Chromium: a person reviews Pea's Fans edits as one group, and undo, record
     };
     const loadsRecorded = async () => {
       await release("first read");
-      await expect.poll(shownRevision, { timeout: 8_000 }).toBe(`r${recorded}`);
+      await expect.poll(shownRevision).toBe(`r${recorded}`);
     };
     await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/pe/route-state/fans*" }] });
 
     await restoreBeforeWorkLoads();
     await expect
-      .poll(async () => (await host.doc()).equipmentFlows[FAN], { timeout: 8_000 })
+      .poll(async () => (await host.doc()).equipmentFlows[FAN])
       .toEqual(accepted.equipmentFlows[FAN]);
     expect((await host.doc()).ratedEsp).toEqual(accepted.ratedEsp);
     await loadsRecorded();
     await press("Return to live");
-    await expect.poll(shownRevision, { timeout: 8_000 }).toBe(`r${(await host.work()).revision}`);
+    await expect.poll(shownRevision).toBe(`r${(await host.work()).revision}`);
     await says("FC-1 · Unit airflow 400 cfm");
     await waiting([]);
     await shoot("9-restored");
@@ -307,9 +301,7 @@ test("Chromium: Restore recorded Work stays under the pointer while the History 
     });
     const input = gestures(page);
     const press = (name: string | RegExp) =>
-      expect
-        .poll(() => input.click({ role: "button", name }), { timeout: 8_000 })
-        .toMatchObject({ outcome: "done" });
+      expect.poll(() => input.click({ role: "button", name })).toMatchObject({ outcome: "done" });
 
     await host.stageFlow(120);
     expect(
@@ -488,10 +480,10 @@ test("Chromium: Restore recorded Work stays under the pointer while the History 
       "Restore recorded Work shifted out from under the pointer when SidePanel loaded",
     ).toMatchObject({ shiftPx: 0, hitRestore: true });
     await expect
-      .poll(async () => (await host.doc()).equipmentFlows[FAN], { timeout: 8_000 })
+      .poll(async () => (await host.doc()).equipmentFlows[FAN])
       .toEqual(accepted.equipmentFlows[FAN]);
     await release("first read");
-    await expect.poll(shownRevision, { timeout: 8_000 }).toBe(`r${recorded}`);
+    await expect.poll(shownRevision).toBe(`r${recorded}`);
   } finally {
     await browser.close();
     await host.close();

@@ -63,13 +63,11 @@ test("Chromium: Sizing matches a unit, names a short load without calling anythi
     failed = () => shoot("failed");
     const input = gestures(page);
     const press = (name: string | RegExp) =>
-      expect
-        .poll(() => input.click({ role: "button", name }), { timeout: 8_000 })
-        .toMatchObject({ outcome: "done" });
-    const says = (words: string) => expect.poll(text, { timeout: 8_000 }).toContain(words);
+      expect.poll(() => input.click({ role: "button", name })).toMatchObject({ outcome: "done" });
+    const says = (words: string) => expect.poll(text).toContain(words);
     const type = async (name: string, value: string) => {
       await expect
-        .poll(() => input.click({ role: "textbox", name }), { timeout: 8_000 })
+        .poll(() => input.click({ role: "textbox", name }))
         .toMatchObject({ outcome: "done" });
       await page.evaluate(() => {
         (document.activeElement as HTMLInputElement).select();
@@ -112,7 +110,7 @@ test("Chromium: Sizing matches a unit, names a short load without calling anythi
     await press("Use 1 AHU-1, which this unit's mark names");
     await press("Record this match");
     await expect
-      .poll(async () => (await host.unit("AHU-1")).match, { timeout: 8_000 })
+      .poll(async () => (await host.unit("AHU-1")).match)
       .toMatchObject({ staged: null, role: "indoor" });
     await says("Needs capacity. Enter this unit's capacity at design conditions");
     for (const [name, value] of [
@@ -150,7 +148,7 @@ test("Chromium: Sizing matches a unit, names a short load without calling anythi
     await type("Cut sheet page of AHU-1", "3");
     await press("Record this choice");
     await expect
-      .poll(async () => await host.unit("AHU-1"), { timeout: 8_000 })
+      .poll(async () => await host.unit("AHU-1"))
       .toMatchObject({ recorded: { model: "MX-24" }, choice: { staged: {} } });
     await says("Recorded: MX-24, by ana@firm");
     await says("from made-up-cut-sheet.txt, page 3 for capacity");
@@ -167,14 +165,10 @@ test("Chromium: Sizing matches a unit, names a short load without calling anythi
     await says("Look at this choice again");
     await shoot("5-report-changed");
     await press("Keep this choice");
-    await expect
-      .poll(async () => (await host.unit("AHU-1")).state, { timeout: 8_000 })
-      .toBe("Sensible short by 1,000");
-    await expect.poll(text, { timeout: 8_000 }).not.toContain("Look at this choice again");
+    await expect.poll(async () => (await host.unit("AHU-1")).state).toBe("Sensible short by 1,000");
+    await expect.poll(text).not.toContain("Look at this choice again");
     await press("Withdraw");
-    await expect
-      .poll(async () => (await host.unit("AHU-1")).recorded, { timeout: 8_000 })
-      .toBeNull();
+    await expect.poll(async () => (await host.unit("AHU-1")).recorded).toBeNull();
     failed = undefined;
   } finally {
     await failed?.();

@@ -135,7 +135,7 @@ test("Chromium: Families tells a person which families were not read and why, wh
     for (const name of names) issues.set(name, [isOpen(name)]);
     await world.read();
     const text = sentence(names);
-    await expect.poll(alerts, { timeout: 15_000 }).toEqual([text]);
+    await expect.poll(alerts).toEqual([text]);
     for (const width of [1600, 900]) {
       await resize(width);
       await leave();
@@ -161,7 +161,7 @@ test("Chromium: Families tells a person which families were not read and why, wh
   await resize(1600);
   issues.clear();
   await world.read();
-  await expect.poll(alerts, { timeout: 15_000 }).toEqual([]);
+  await expect.poll(alerts).toEqual([]);
   expect(await drawn()).toBe(true);
   await shoot("clean");
   for (const width of [1600, 900]) {

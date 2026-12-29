@@ -144,7 +144,7 @@ test.each(pages)(
         await tab.send("Page.navigate", {
           url: `${host.baseUrl}/pages/${pod}--${name}/${target ? `?target=${target}` : ""}`,
         });
-        await expect.poll(() => at(`${box}:not(:disabled)`), { timeout: 30_000 }).not.toBe(null);
+        await expect.poll(() => at(`${box}:not(:disabled)`)).not.toBe(null);
       };
       const work = async (target: string) =>
         JSON.parse(

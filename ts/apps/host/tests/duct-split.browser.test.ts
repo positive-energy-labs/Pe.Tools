@@ -68,12 +68,10 @@ test("Chromium: an ignored open end is flagged when its duct is split, a person 
       await shoot("failed");
       console.error(await decided());
     };
-    const says = (words: string) => expect.poll(decided, { timeout: 8_000 }).toContain(words);
-    const quiet = (words: string) => expect.poll(decided, { timeout: 8_000 }).not.toContain(words);
+    const says = (words: string) => expect.poll(decided).toContain(words);
+    const quiet = (words: string) => expect.poll(decided).not.toContain(words);
     const press = (name: string | RegExp) =>
-      expect
-        .poll(() => input.click({ role: "button", name }), { timeout: 8_000 })
-        .toMatchObject({ outcome: "done" });
+      expect.poll(() => input.click({ role: "button", name })).toMatchObject({ outcome: "done" });
     const ignored = async () => {
       const { survey }: DuctsPricingData = await host.value("ducts.pricing", { system: ["SA"] });
       return Object.keys(survey.effective.assumptions);
@@ -123,9 +121,9 @@ test("Chromium: an ignored open end is flagged when its duct is split, a person 
         ),
       );
     await expect
-      .poll(async () => (await rows()).sort(), { timeout: 8_000 })
+      .poll(async () => (await rows()).sort())
       .toEqual(["open end at 8 in duct · #5", "open end at 8 in duct · #990000001"]);
-    await expect.poll(ignored, { timeout: 8_000 }).toEqual([SPLIT_END]);
+    await expect.poll(ignored).toEqual([SPLIT_END]);
     await shoot("3-moved");
   } catch (error) {
     await failed?.();

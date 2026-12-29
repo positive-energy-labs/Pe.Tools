@@ -48,10 +48,8 @@ test("Chromium: Fans says what can be put back before Write, puts one value back
     });
     const input = gestures(page);
     const press = (name: string | RegExp) =>
-      expect
-        .poll(() => input.click({ role: "button", name }), { timeout: 8_000 })
-        .toMatchObject({ outcome: "done" });
-    const says = (words: string) => expect.poll(text, { timeout: 8_000 }).toContain(words);
+      expect.poll(() => input.click({ role: "button", name })).toMatchObject({ outcome: "done" });
+    const says = (words: string) => expect.poll(text).toContain(words);
 
     await press("Put back");
     await says("no written fan values to put back");

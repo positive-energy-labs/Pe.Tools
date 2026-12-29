@@ -157,7 +157,7 @@ async function hydronic(options: { pipes: number; members?: number }) {
   };
   const open = async (target: string = DOC_KEY) => {
     await go("hydronic--sizing", target);
-    await expect.poll(text, { timeout: 20_000 }).toContain("Pump head");
+    await expect.poll(text).toContain("Pump head");
   };
   const grid = () =>
     page.evaluate(() =>
@@ -279,7 +279,7 @@ test("Chromium: Hydronic keeps limits and diameters, records one, shares its res
     expect(await valueOf(pod.diameterOf(0))).toBe("40");
 
     await pod.go("hydronic--sizing", SECOND.key);
-    await expect.poll(text, { timeout: 20_000 }).toContain("0 of 3 pipes");
+    await expect.poll(text).toContain("0 of 3 pipes");
     expect(await valueOf(pod.diameterOf(0))).toBe("");
     expect(await text()).not.toContain("ana@firm");
     expect(await text()).toContain("This model has no project folder yet");
@@ -308,7 +308,7 @@ test("Chromium: Hydronic keeps limits and diameters, records one, shares its res
     at.host = await pod.boot();
     await pod.go("sizing-reader--reader", DOC_KEY);
     await expect
-      .poll(async () => (await consume().catch(() => null))?.reason, { timeout: 20_000 })
+      .poll(async () => (await consume().catch(() => null))?.reason)
       .toContain("has not published");
 
     await open();
@@ -587,15 +587,15 @@ test("Chromium: a Page gets its cells and is told of every save while the model 
     await page.send("Network.enable");
     change();
     await pod.go("hydronic--sizing", DOC_KEY);
-    await expect.poll(() => refused, { timeout: 20_000 }).toBeGreaterThan(0);
+    await expect.poll(() => refused).toBeGreaterThan(0);
     clearInterval(changing);
-    await expect.poll(text, { timeout: 20_000 }).toContain("From the firm setting");
+    await expect.poll(text).toContain("From the firm setting");
 
     change();
     await inPage(`{ win.pe.cells().then((cells) => { win.mine = cells; }); }`);
     await expect.poll(() => refused).toBeGreaterThan(0);
     clearInterval(changing);
-    await expect.poll(() => inPage(`!!win.mine`), { timeout: 20_000 }).toBe(true);
+    await expect.poll(() => inPage(`!!win.mine`)).toBe(true);
 
     change();
     for (const mm of [32, 40, 50])

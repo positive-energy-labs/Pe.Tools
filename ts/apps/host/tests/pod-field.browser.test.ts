@@ -279,7 +279,7 @@ async function fieldsPage() {
   const open = async () => {
     await tab.send("Page.navigate", { url: "about:blank" });
     await at.open("fields--all");
-    await expect.poll(() => value("friction"), { timeout: 30_000 }).not.toBe(null);
+    await expect.poll(() => value("friction")).not.toBe(null);
     await expect.poll(() => inPage(`!!win.cells`)).toBe(true);
   };
   return { ...at, value, says, focus, type, away, idle, open };
@@ -765,7 +765,7 @@ test.each(early)(
       await kept.pea(stored);
       hold(READS);
       await at.open(`${pod}--${name}`);
-      await expect.poll(() => held.length, { timeout: 30_000 }).toBeGreaterThan(0);
+      await expect.poll(() => held.length).toBeGreaterThan(0);
       await type();
       await input.press("Tab");
       await flow();
@@ -795,7 +795,7 @@ test.each(early)(
     try {
       hold(READS);
       await at.open(`${pod}--${name}`);
-      await expect.poll(() => held.length, { timeout: 30_000 }).toBeGreaterThan(0);
+      await expect.poll(() => held.length).toBeGreaterThan(0);
       const answerAll = (method: "Fetch.failRequest" | "Fetch.fulfillRequest", how: object) =>
         Promise.all(
           held.splice(0).map((requestId) => tab.send(method, { requestId, ...how } as never)),
@@ -886,7 +886,7 @@ test("Chromium: Snowdon Circuits keeps a typed target and a selected circuit's t
   };
   try {
     await at.open("snowdon-circuits--tour");
-    await expect.poll(() => value(TARGET), { timeout: 30_000 }).toBe("3");
+    await expect.poll(() => value(TARGET)).toBe("3");
     const target = setting("target");
     const overrides = cell("overrides");
     await type("Panel names", "LP-1");
@@ -964,7 +964,7 @@ test("Chromium: a Snowdon Circuits dropdown saves another choice over Pea's only
   try {
     await at.open("snowdon-circuits--tour");
     await expect
-      .poll(() => inPage(`!!doc?.querySelector('[aria-label="Panel names"]')`), { timeout: 30_000 })
+      .poll(() => inPage(`!!doc?.querySelector('[aria-label="Panel names"]')`))
       .toBe(true);
     await inPage(`{ doc.querySelector('[aria-label="Panel names"]').focus(); }`);
     for (const key of "LP-1") await input.press(key);
@@ -1029,9 +1029,7 @@ test.each(["Enter", "Alt+ArrowDown", "Space"])(
     try {
       await at.open("snowdon-circuits--tour");
       await expect
-        .poll(() => inPage(`!!doc?.querySelector('[aria-label="Panel names"]')`), {
-          timeout: 30_000,
-        })
+        .poll(() => inPage(`!!doc?.querySelector('[aria-label="Panel names"]')`))
         .toBe(true);
       await inPage(`{ doc.querySelector('[aria-label="Panel names"]').focus(); }`);
       for (const key of "LP-1") await input.press(key);

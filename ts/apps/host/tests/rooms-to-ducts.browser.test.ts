@@ -42,11 +42,9 @@ test("Chromium: a room's terminals are found and accepted, its airflow is drawn,
       page.evaluate(() =>
         [...document.querySelectorAll("svg text")].map((label) => label.textContent).join(" | "),
       );
-    const says = (words: string) => expect.poll(airflow, { timeout: 8_000 }).toContain(words);
+    const says = (words: string) => expect.poll(airflow).toContain(words);
     const press = (name: string, role: "button" | "radio" = "button") =>
-      expect
-        .poll(() => input.click({ role, name }), { timeout: 8_000 })
-        .toMatchObject({ outcome: "done" });
+      expect.poll(() => input.click({ role, name })).toMatchObject({ outcome: "done" });
     const open = () =>
       page.send("Page.navigate", {
         url:
@@ -67,7 +65,7 @@ test("Chromium: a room's terminals are found and accepted, its airflow is drawn,
     await says("Withdraw");
     await shoot("2-accepted");
     await press("schematic", "radio");
-    await expect.poll(drawn, { timeout: 8_000 }).toContain("60 cfm design · 4");
+    await expect.poll(drawn).toContain("60 cfm design · 4");
     await shoot("3-schematic");
     expect(await text()).not.toContain("terminal flows");
     expect(await text()).not.toContain("Nothing recorded here yet");

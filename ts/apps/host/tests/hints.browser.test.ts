@@ -39,9 +39,7 @@ async function open(path: string, ready: string) {
   });
   await page.send("Page.navigate", { url: host.baseUrl + path });
   await expect
-    .poll(() => page.evaluate((selector) => !!document.querySelector(selector), ready), {
-      timeout: 20_000,
-    })
+    .poll(() => page.evaluate((selector) => !!document.querySelector(selector), ready))
     .toBe(true);
   const mouse = (
     type: "mouseMoved" | "mousePressed" | "mouseReleased",

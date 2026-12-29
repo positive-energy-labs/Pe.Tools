@@ -76,7 +76,7 @@ test("Chromium: Settings > Revit names the waiting dialog title and text and doe
   const statusText = () =>
     page.evaluate(() => document.querySelector<HTMLElement>('[role="status"]')?.innerText ?? "");
 
-  await expect.poll(sectionText, { timeout: 30_000 }).toContain(`"${TITLE}": "${TEXT}"`);
+  await expect.poll(sectionText).toContain(`"${TITLE}": "${TEXT}"`);
   const rowText = await sectionText();
   expect(rowText).toContain("Answer it in Revit");
   expect(rowText).toContain("dialog");

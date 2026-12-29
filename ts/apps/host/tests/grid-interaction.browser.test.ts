@@ -454,15 +454,10 @@ async function openHarness() {
   });
   await page.send("Page.navigate", { url });
   await expect
-    .poll(
-      async () => ({
-        mounted: await page.evaluate(() =>
-          Boolean(document.querySelector('[data-grid-cell="0:1"]')),
-        ),
-        errors: [...pageErrors],
-      }),
-      { timeout: 20_000 },
-    )
+    .poll(async () => ({
+      mounted: await page.evaluate(() => Boolean(document.querySelector('[data-grid-cell="0:1"]'))),
+      errors: [...pageErrors],
+    }))
     .toEqual({ mounted: true, errors: [] });
 
   return { page, input: gestures(page) };

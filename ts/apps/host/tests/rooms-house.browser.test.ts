@@ -66,10 +66,8 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
     failed = () => shoot("failed");
     const input = gestures(page);
     const press = (name: string | RegExp) =>
-      expect
-        .poll(() => input.click({ role: "button", name }), { timeout: 8_000 })
-        .toMatchObject({ outcome: "done" });
-    const says = (words: string) => expect.poll(text, { timeout: 8_000 }).toContain(words);
+      expect.poll(() => input.click({ role: "button", name })).toMatchObject({ outcome: "done" });
+    const says = (words: string) => expect.poll(text).toContain(words);
     const room = async (name: string) =>
       (await host.house()).rooms.find((row) => row.name === name)!;
     const kitchen = await room("Kitchen");
@@ -104,9 +102,7 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
 
     const choose = async () => {
       const cell = { role: "textbox", name: "Load report file" };
-      await expect
-        .poll(() => input.click(cell), { timeout: 8_000 })
-        .toMatchObject({ outcome: "done" });
+      await expect.poll(() => input.click(cell)).toMatchObject({ outcome: "done" });
       await page.evaluate(() => {
         (document.activeElement as HTMLInputElement).select();
         return true;
@@ -191,7 +187,7 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
     expect(Math.max(...offsets.flat())).toBeLessThanOrEqual(1);
     expect(await airflows(false)).toEqual(readable);
     await resize(1280);
-    await expect.poll(() => airflows(true), { timeout: 8_000 }).toEqual(readable);
+    await expect.poll(() => airflows(true)).toEqual(readable);
     await shoot("2-matched-heating-larger-1280");
     await resize(1600);
     await airflows(false);
@@ -205,7 +201,7 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
       ["Hall", 100],
     ] as const)
       await expect
-        .poll(async () => (await room(name)).accepted.map((value) => value.cfm), { timeout: 8_000 })
+        .poll(async () => (await room(name)).accepted.map((value) => value.cfm))
         .toEqual([cfm]);
     await says("from clinic.r10");
     const cited = await page.evaluate(() => {
@@ -232,12 +228,12 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
           .map((frame) => frame.contentDocument?.body.innerText.replace(/\s+/g, " "))
           .join(" "),
       );
-    await expect.poll(desk, { timeout: 8_000 }).toContain("Hospital.rvt");
+    await expect.poll(desk).toContain("Hospital.rvt");
     expect(await desk()).not.toMatch(/Work without a Place|not written/);
     expect((await room("Kitchen")).accepted.map(({ cfm }) => cfm)).toEqual([120]);
 
     await press("Keep 120 cfm for Kitchen against clinic.r10");
-    await expect.poll(text, { timeout: 8_000 }).not.toContain("Needs review");
+    await expect.poll(text).not.toContain("Needs review");
     expect(await room("Kitchen")).toMatchObject({
       accepted: [{ cfm: 120 }],
       review: { state: "unchanged" },
@@ -245,13 +241,13 @@ test("Chromium: the House list matches a room to a load report, accepts its airf
     });
     await shoot("4-kept-against-the-new-report");
     await press("Withdraw 120 cfm for Kitchen");
-    await expect.poll(async () => (await room("Kitchen")).accepted, { timeout: 8_000 }).toEqual([]);
-    await expect.poll(text, { timeout: 8_000 }).not.toContain("Withdraw 120");
+    await expect.poll(async () => (await room("Kitchen")).accepted).toEqual([]);
+    await expect.poll(text).not.toContain("Withdraw 120");
     await shoot("4-withdrawn");
 
     await press("Accept actual 140 cfm for Kitchen");
     await says("recorded");
-    await expect.poll(text, { timeout: 8_000 }).not.toContain("Needs review");
+    await expect.poll(text).not.toContain("Needs review");
     expect((await room("Kitchen")).accepted.map(({ cfm }) => cfm)).toEqual([140]);
 
     const theirs = await host.coworker(await room("Kitchen"), 165);

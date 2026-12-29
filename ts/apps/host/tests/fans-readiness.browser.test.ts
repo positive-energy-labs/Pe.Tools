@@ -45,10 +45,8 @@ test("Chromium: a fan says before Write why its pressure cannot be written, wher
     failed = () => shoot("failed");
     const input = gestures(page);
     const press = (name: string | RegExp) =>
-      expect
-        .poll(() => input.click({ role: "button", name }), { timeout: 8_000 })
-        .toMatchObject({ outcome: "done" });
-    const says = (words: string) => expect.poll(text, { timeout: 8_000 }).toContain(words);
+      expect.poll(() => input.click({ role: "button", name })).toMatchObject({ outcome: "done" });
+    const says = (words: string) => expect.poll(text).toContain(words);
     const links = (kind: string) =>
       page.evaluate((kind) => {
         const row = [...document.querySelectorAll("[data-blocker]")].find((one) =>
@@ -87,7 +85,7 @@ test("Chromium: a fan says before Write why its pressure cannot be written, wher
       Object.values((await host.doc()).terminalDrops as Record<string, { edit?: unknown }>).filter(
         (cell) => cell.edit,
       );
-    await expect.poll(async () => (await drops()).length, { timeout: 8_000 }).toBe(2);
+    await expect.poll(async () => (await drops()).length).toBe(2);
     expect(await drops()).toMatchObject([
       { edit: { value: { inWg: 0.03 }, by: "human" } },
       { edit: { value: { inWg: 0.03 }, by: "human" } },
@@ -96,7 +94,7 @@ test("Chromium: a fan says before Write why its pressure cannot be written, wher
     await shoot("3-accepted");
     await says(` r${before.revision + 1} `);
     await press(/^Undo /);
-    await expect.poll(async () => (await drops()).length, { timeout: 8_000 }).toBe(0);
+    await expect.poll(async () => (await drops()).length).toBe(0);
     await shoot("4-undone");
   } catch (error) {
     await failed?.();

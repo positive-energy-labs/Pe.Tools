@@ -106,6 +106,7 @@ class AdmissionTests(unittest.TestCase):
             barriers(stack)
             stack.enter_context(patch.object(a, "require_setup_admission"))
             stack.enter_context(patch.object(a, "run_dir", return_value=root))
+            stack.enter_context(patch.object(a, "source_digest", return_value="any"))  # it reads git
             install = stack.enter_context(patch.object(a, "run_command", side_effect=[0, 9]))
             with self.assertRaisesRegex(SystemExit, "Frozen workspace install failed with exit 9"):
                 a.setup("guard", ["--host-only"])

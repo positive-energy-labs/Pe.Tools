@@ -53,13 +53,11 @@ async function pressRoomsApplyAfterASecondPreview(second: SecondCaller, hallRetu
     });
     const input = gestures(page);
     const press = (name: string) =>
-      expect
-        .poll(() => input.click({ role: "button", name }), { timeout: 8_000 })
-        .toMatchObject({ outcome: "done" });
+      expect.poll(() => input.click({ role: "button", name })).toMatchObject({ outcome: "done" });
 
     await press("Write to Revit");
     await expect
-      .poll(() => page.evaluate(() => document.body.innerText), { timeout: 8_000 })
+      .poll(() => page.evaluate(() => document.body.innerText))
       .toContain("Apply Write to Revit");
     const [shown] = await host.receipts("sheet.plan");
 
@@ -83,7 +81,7 @@ async function pressRoomsApplyAfterASecondPreview(second: SecondCaller, hallRetu
     const previews = { shown: await host.cellsOf(shown!.id), second: await host.cellsOf(id) };
 
     await press("apply");
-    await expect.poll(() => writeOutcome(page), { timeout: 15_000 }).not.toBeNull();
+    await expect.poll(() => writeOutcome(page)).not.toBeNull();
     const [applied] = await host.receipts("sheet.apply");
     const seen = {
       previews,
@@ -115,16 +113,12 @@ async function pressFansApplyAfterASecondPreview(
     });
     const input = gestures(page);
     const press = (name: string) =>
-      expect
-        .poll(() => input.click({ role: "button", name }), { timeout: 8_000 })
-        .toMatchObject({ outcome: "done" });
+      expect.poll(() => input.click({ role: "button", name })).toMatchObject({ outcome: "done" });
 
-    await expect
-      .poll(() => page.evaluate(() => document.body.innerText), { timeout: 8_000 })
-      .toContain("r1");
+    await expect.poll(() => page.evaluate(() => document.body.innerText)).toContain("r1");
     await press("Write to Revit");
     await expect
-      .poll(() => page.evaluate(() => document.body.innerText), { timeout: 8_000 })
+      .poll(() => page.evaluate(() => document.body.innerText))
       .toContain("You can put back 2 parameter values later.");
     const [shown] = await host.receipts("sheet.plan");
 
@@ -140,7 +134,7 @@ async function pressFansApplyAfterASecondPreview(
     const secondWrites = await host.planWrites(secondPlan.id);
 
     await press("apply");
-    await expect.poll(() => writeOutcome(page), { timeout: 15_000 }).not.toBeNull();
+    await expect.poll(() => writeOutcome(page)).not.toBeNull();
     const [applied] = await host.receipts("sheet.apply");
     const cellKeys = (rows: typeof shownWrites) =>
       rows.map(({ kind, parameter }) => [kind, parameter]);

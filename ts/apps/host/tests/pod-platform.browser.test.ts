@@ -157,14 +157,12 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
       const query = target ? `?target=${encodeURIComponent(target)}` : "";
       await on.send("Page.navigate", { url: `${host.baseUrl}/pages/${slug}/${query}` });
       await expect
-        .poll(
-          () =>
-            on.evaluate(
-              () =>
-                !!(document.querySelector("iframe")?.contentWindow as any)?.pe?.consume ||
-                document.body.innerText,
-            ),
-          { timeout: 10_000 },
+        .poll(() =>
+          on.evaluate(
+            () =>
+              !!(document.querySelector("iframe")?.contentWindow as any)?.pe?.consume ||
+              document.body.innerText,
+          ),
         )
         .toBe(true);
     };
@@ -195,7 +193,7 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
     const heard = () => inFrame<number>(other, "win.heard");
 
     await open(page, "pipe-sizes--sizes");
-    await expect.poll(grid, { timeout: 10_000 }).toHaveLength(3);
+    await expect.poll(grid).toHaveLength(3);
     await expect.poll(heard).toBeGreaterThan(0);
     const published = await consume();
     expect(published).toMatchObject({
@@ -444,21 +442,21 @@ test("Chromium: the documented Pod publishes, records and shows its grid, anothe
     write("pipe-sizes/pod.json", JSON.stringify(manifest));
     await reconcilePackageChanges();
     await expect
-      .poll(consume, { timeout: 10_000 })
+      .poll(consume)
       .toEqual({ ok: false, reason: `nothing on this computer publishes ${PIPES}` });
     await expect.poll(heard).toBeGreaterThan(before);
     write("pipe-sizes/pod.json", podExample.manifest);
     await reconcilePackageChanges();
-    await expect.poll(async () => (await consume()).ok, { timeout: 10_000 }).toBe(true);
+    await expect.poll(async () => (await consume()).ok).toBe(true);
     await page.send("Page.navigate", { url: "about:blank" });
     await host.close();
     host = await boot();
     await open(other, "pipe-reader--reader");
     await expect
-      .poll(consume, { timeout: 10_000 })
+      .poll(consume)
       .toMatchObject({ ok: false, reason: expect.stringContaining("has not published") });
     await open(page, "pipe-sizes--sizes");
-    await expect.poll(async () => (await consume()).ok, { timeout: 10_000 }).toBe(true);
+    await expect.poll(async () => (await consume()).ok).toBe(true);
     await expect.poll(() => shown("Pipe 1")).toBe("5");
   } finally {
     await browser.close();
@@ -487,12 +485,10 @@ test("Chromium: the Activity Pod, which declares nothing, opens with no Revit, s
     await page.send("Page.enable");
     await page.send("Page.navigate", { url: `${host.baseUrl}/pages/activity--time-entries/` });
     await expect
-      .poll(
-        () =>
-          page.evaluate(
-            () => document.querySelector("iframe")?.contentDocument?.body?.innerText.trim() ?? "",
-          ),
-        { timeout: 10_000 },
+      .poll(() =>
+        page.evaluate(
+          () => document.querySelector("iframe")?.contentDocument?.body?.innerText.trim() ?? "",
+        ),
       )
       .toMatch(/\w{3}/);
     await new Promise((done) => setTimeout(done, 1000));

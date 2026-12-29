@@ -122,7 +122,7 @@ test("Chromium: a setting is typed, staged and saved in the user, project and fi
         .poll(() => input.click(`[aria-label="Save ${ownerName} settings at ${tier}"]`))
         .toMatchObject({ outcome: "done" });
 
-    await expect.poll(text, { timeout: 30_000 }).toContain("Design friction");
+    await expect.poll(text).toContain("Design friction");
     await input.shot(join(shots, "0-settings.png"));
 
     for (const [tier, typed, root] of [
@@ -367,7 +367,7 @@ test.each(screens)(
         if (screen === "/pods") await click("3 more verbs");
         await click(SAVE);
       };
-      const idle = () => expect.poll(() => button(DISCARD), { timeout: 5_000 }).not.toBe(true);
+      const idle = () => expect.poll(() => button(DISCARD)).not.toBe(true);
       const type = async (change: Record<string, unknown>) => {
         const next = JSON.stringify({ ...JSON.parse(await shown()), ...change });
         await page.evaluate(() => {
@@ -396,23 +396,20 @@ test.each(screens)(
 
       if (screen === "/settings") {
         await expect
-          .poll(
-            async () => {
-              await page.evaluate(() => {
-                const select = document.querySelector<HTMLSelectElement>(
-                  'select[aria-label="Setting owner"]',
-                );
-                if (!select || select.value === "ducts") return true;
-                Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(
-                  select,
-                  "ducts",
-                );
-                return select.dispatchEvent(new Event("change", { bubbles: true }));
-              });
-              return button("Stage ducts user settings");
-            },
-            { timeout: 30_000 },
-          )
+          .poll(async () => {
+            await page.evaluate(() => {
+              const select = document.querySelector<HTMLSelectElement>(
+                'select[aria-label="Setting owner"]',
+              );
+              if (!select || select.value === "ducts") return true;
+              Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(
+                select,
+                "ducts",
+              );
+              return select.dispatchEvent(new Event("change", { bubbles: true }));
+            });
+            return button("Stage ducts user settings");
+          })
           .toBe(false);
         await expect
           .poll(async () => {
@@ -422,7 +419,7 @@ test.each(screens)(
           .toBe(false);
       } else {
         await expect
-          .poll(() => input.click({ name: /spec\.json/ }), { timeout: 30_000 })
+          .poll(() => input.click({ name: /spec\.json/ }))
           .toMatchObject({ outcome: "done" });
         await click("Edit raw JSON");
       }

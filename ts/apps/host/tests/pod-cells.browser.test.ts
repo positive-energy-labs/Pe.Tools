@@ -71,18 +71,16 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
     const open = async (path: string) => {
       await page.send("Page.navigate", { url: `${host.baseUrl}${path}` });
       await expect
-        .poll(
-          () =>
-            page.evaluate(async () => {
-              const framed = document.querySelector("iframe")?.contentWindow as
-                | (Window & { pe?: { cells(): Promise<unknown> }; cells?: unknown })
-                | undefined;
-              if (!framed?.pe || !framed.document.querySelector("#app")?.childElementCount)
-                return framed?.document.querySelector("#app")?.textContent || false;
-              framed.cells = await framed.pe.cells();
-              return true;
-            }),
-          { timeout: 30_000 },
+        .poll(() =>
+          page.evaluate(async () => {
+            const framed = document.querySelector("iframe")?.contentWindow as
+              | (Window & { pe?: { cells(): Promise<unknown> }; cells?: unknown })
+              | undefined;
+            if (!framed?.pe || !framed.document.querySelector("#app")?.childElementCount)
+              return framed?.document.querySelector("#app")?.textContent || false;
+            framed.cells = await framed.pe.cells();
+            return true;
+          }),
         )
         .toBe(true);
     };
@@ -246,9 +244,7 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
           ),
         ),
       );
-    await expect
-      .poll(desk, { timeout: 30_000 })
-      .toContain("Work without a Place: Snowdon Circuits");
+    await expect.poll(desk).toContain("Work without a Place: Snowdon Circuits");
     expect(await desk()).not.toContain("Closed or unavailable Work: Snowdon Circuits");
     await input.shot(join(shots, "2-desk-pod-work.png"));
 
@@ -341,7 +337,7 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
             ?.options ?? []),
         ].map((option) => option.value),
       );
-    await expect.poll(owners, { timeout: 30_000 }).toContain(POD);
+    await expect.poll(owners).toContain(POD);
     const chosen = () =>
       page.evaluate(
         () =>
@@ -369,7 +365,7 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
         return at && { text: at.innerText.trim(), staged: at.dataset.staged ?? null };
       });
     await wheelToSetting(page, "Voltage drop design target");
-    await expect.poll(target, { timeout: 30_000 }).toMatchObject({ staged: "human" });
+    await expect.poll(target).toMatchObject({ staged: "human" });
     expect((await target())?.text).toContain("7");
     await input.shot(join(shots, "1-pod-setting-in-settings.png"));
   } finally {
@@ -475,22 +471,20 @@ test("Chromium: a Pod page catches Pea's edit that arrives while pe.cells is run
     await readHeld;
 
     await expect
-      .poll(
-        () =>
-          page.evaluate(() => {
-            const framed = document.querySelector("iframe")?.contentWindow as
-              | (Window & { pe?: { events?: EventSource }; __workHeard?: number })
-              | undefined;
-            if (!framed?.pe?.events || framed.pe.events.readyState !== 1) return false;
-            if (framed.__workHeard === undefined) {
-              framed.__workHeard = 0;
-              framed.pe.events.addEventListener("work", () => {
-                framed.__workHeard = (framed.__workHeard ?? 0) + 1;
-              });
-            }
-            return true;
-          }),
-        { timeout: 30_000 },
+      .poll(() =>
+        page.evaluate(() => {
+          const framed = document.querySelector("iframe")?.contentWindow as
+            | (Window & { pe?: { events?: EventSource }; __workHeard?: number })
+            | undefined;
+          if (!framed?.pe?.events || framed.pe.events.readyState !== 1) return false;
+          if (framed.__workHeard === undefined) {
+            framed.__workHeard = 0;
+            framed.pe.events.addEventListener("work", () => {
+              framed.__workHeard = (framed.__workHeard ?? 0) + 1;
+            });
+          }
+          return true;
+        }),
       )
       .toBe(true);
 
@@ -528,17 +522,14 @@ test("Chromium: a Pod page catches Pea's edit that arrives while pe.cells is run
     releaseRead();
 
     await expect
-      .poll(
-        () =>
-          page.evaluate(() => {
-            const framed = document.querySelector("iframe")?.contentWindow;
-            return (
-              framed?.document.querySelector<HTMLInputElement>(
-                '[aria-label="Design target percent"]',
-              )?.value ?? null
-            );
-          }),
-        { timeout: 10_000 },
+      .poll(() =>
+        page.evaluate(() => {
+          const framed = document.querySelector("iframe")?.contentWindow;
+          return (
+            framed?.document.querySelector<HTMLInputElement>('[aria-label="Design target percent"]')
+              ?.value ?? null
+          );
+        }),
       )
       .toBe("9");
   } finally {

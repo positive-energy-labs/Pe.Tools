@@ -115,9 +115,7 @@ test("Chromium: a scratch Page that wants to remember is told both steps, and af
     });
     expect(made.isError, made.text).toBe(false);
     await open("duct-shape");
-    await expect
-      .poll(() => text("said"), { timeout: 30_000 })
-      .toMatch(/scratch Page stores nothing/);
+    await expect.poll(() => text("said")).toMatch(/scratch Page stores nothing/);
     const refusal = await text("said");
     expect(refusal).toContain('op:pod.promote with { page: "duct-shape"');
     expect(refusal).toMatch(/cells in that Pod's pod\.json, then call pe\.cells/);
@@ -160,7 +158,7 @@ test("Chromium: a scratch Page that wants to remember is told both steps, and af
     const moved = await pea.callTool("pe_read", { key: "page:@duct-shape-tool/pages/duct-shape" });
     expect(moved.parsed.result, moved.text).toBe(chooser(REMEMBERS));
     await open("duct-shape-tool--duct-shape");
-    await expect.poll(() => text("said"), { timeout: 30_000 }).toBe("ready");
+    await expect.poll(() => text("said")).toBe("ready");
     await tab.evaluate(() => {
       document
         .querySelector("iframe")!
@@ -173,7 +171,7 @@ test("Chromium: a scratch Page that wants to remember is told both steps, and af
       .poll(async () => `${await choice()} ${await text("said")}`)
       .toBe("rectangular kept");
     await open("duct-shape-tool--duct-shape");
-    await expect.poll(choice, { timeout: 30_000 }).toBe("rectangular");
+    await expect.poll(choice).toBe("rectangular");
     await input.shot(join(shots, "2-promoted-choice-after-reload.png"));
   } finally {
     await stop();
@@ -216,9 +214,7 @@ test("Chromium: a throwaway explainer keeps its toggle while open, reads the liv
     };
     await publish(explainer("Pressure falls as flow rises."));
     await open("fan-curves");
-    await expect
-      .poll(() => text("live"), { timeout: 30_000 })
-      .toMatch(/^Hospital\.rvt, Level \d+$/);
+    await expect.poll(() => text("live")).toMatch(/^Hospital\.rvt, Level \d+$/);
     const first = await text("live");
     await toggle();
     await expect.poll(() => text("curve")).toBe("shown");
@@ -235,7 +231,7 @@ test("Chromium: a throwaway explainer keeps its toggle while open, reads the liv
     await toggle();
     await expect.poll(() => text("curve")).toBe("shown");
     await open("fan-curves");
-    await expect.poll(() => text("curve"), { timeout: 30_000 }).toBe("hidden");
+    await expect.poll(() => text("curve")).toBe("hidden");
     expect(await text("takeaway")).toBe("The fan runs where the curves cross.");
     expect(await source()).toBe(explainer("The fan runs where the curves cross."));
     expect(readdirSync(join(host.userHome, "Pages", "fan-curves"))).toEqual(["index.html"]);

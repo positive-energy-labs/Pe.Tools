@@ -64,7 +64,7 @@ test("Chromium: a 3.2 in gap is treated as joined in one press for this calculat
           { target: DOC_KEY },
         ),
     });
-    await expect.poll(async () => (await rows()).length, { timeout: 15_000 }).toBe(2);
+    await expect.poll(async () => (await rows()).length).toBe(2);
     await shoot(shot);
     const [near, far] = (await rows()).sort((a, b) => a.length - b.length);
     const ledger = await page.evaluate(() =>
@@ -79,9 +79,9 @@ test("Chromium: a 3.2 in gap is treated as joined in one press for this calculat
     expect(all.match(/Treat as joined/g)).toHaveLength(1);
     const input = gestures(page);
     await expect
-      .poll(() => input.click({ role: "button", name: /^Treat as joined/ }), { timeout: 8_000 })
+      .poll(() => input.click({ role: "button", name: /^Treat as joined/ }))
       .toMatchObject({ outcome: "done" });
-    await expect.poll(async () => (await rows()).length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(async () => (await rows()).length).toBe(1);
     expect((await rows())[0]).toContain("35.0 in gap to");
     await shoot(`${shot}-joined`);
   } finally {

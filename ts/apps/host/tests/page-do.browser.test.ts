@@ -505,27 +505,24 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
         ) as T;
 
       await expect
-        .poll(
-          async () => {
-            try {
-              const snap = await askPage<PageSnapshot & { errs?: string[] }>("snapshot");
-              return {
-                origin: snap.origin,
-                hasPe: snap.hasPe,
-                warning: snap.warning,
-                errs: snap.errs ?? [],
-                mutateState: snap.mutateState,
-                docQueryState: snap.docQueryState,
-                hostQueryState: snap.hostQueryState,
-                deniedState: snap.deniedState,
-                wire: wireRequests.filter((r) => r.path.includes("pe.js")).slice(-3),
-              };
-            } catch {
-              return { waiting: true, wire: wireRequests.slice(-8) };
-            }
-          },
-          { timeout: 6_000 },
-        )
+        .poll(async () => {
+          try {
+            const snap = await askPage<PageSnapshot & { errs?: string[] }>("snapshot");
+            return {
+              origin: snap.origin,
+              hasPe: snap.hasPe,
+              warning: snap.warning,
+              errs: snap.errs ?? [],
+              mutateState: snap.mutateState,
+              docQueryState: snap.docQueryState,
+              hostQueryState: snap.hostQueryState,
+              deniedState: snap.deniedState,
+              wire: wireRequests.filter((r) => r.path.includes("pe.js")).slice(-3),
+            };
+          } catch {
+            return { waiting: true, wire: wireRequests.slice(-8) };
+          }
+        })
         .toEqual({
           origin: baseUrl,
           hasPe: true,
@@ -568,7 +565,6 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
           async () =>
             (await askPage<PageSnapshot>("snapshot")).events.find((e) => e.id === "do-mutate")
               ?.detail.state ?? null,
-          { timeout: 15_000 },
         )
         .toBe("succeeded");
       expect(countDoor("/pe/do")).toBe(1);
@@ -681,17 +677,12 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       wireRequests.length = 0;
       await click("#do-doc-query button");
       await expect
-        .poll(
-          async () => {
-            const found = (await askPage<PageSnapshot>("snapshot")).events.find(
-              (e) => e.id === "do-doc-query",
-            );
-            return found
-              ? { state: found.detail.state, result: found.detail.receipt?.result }
-              : null;
-          },
-          { timeout: 15_000 },
-        )
+        .poll(async () => {
+          const found = (await askPage<PageSnapshot>("snapshot")).events.find(
+            (e) => e.id === "do-doc-query",
+          );
+          return found ? { state: found.detail.state, result: found.detail.receipt?.result } : null;
+        })
         .toMatchObject({
           state: "succeeded",
           result: { documentTitle: "Hospital.rvt", activeViewName: "Level 1" },
@@ -706,7 +697,6 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
           async () =>
             (await askPage<PageSnapshot>("snapshot")).events.find((e) => e.id === "do-host-query")
               ?.detail.state ?? null,
-          { timeout: 15_000 },
         )
         .toBe("succeeded");
       expect(countDoor("/pe/do")).toBe(1);
@@ -715,20 +705,17 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       wireRequests.length = 0;
       await click("#do-denied button");
       await expect
-        .poll(
-          async () => {
-            const found = (await askPage<PageSnapshot>("snapshot")).events.find(
-              (e) => e.id === "do-denied",
-            );
-            return found
-              ? {
-                  state: found.detail.state,
-                  error: (found.detail as { error?: string | null }).error ?? null,
-                }
-              : null;
-          },
-          { timeout: 10_000 },
-        )
+        .poll(async () => {
+          const found = (await askPage<PageSnapshot>("snapshot")).events.find(
+            (e) => e.id === "do-denied",
+          );
+          return found
+            ? {
+                state: found.detail.state,
+                error: (found.detail as { error?: string | null }).error ?? null,
+              }
+            : null;
+        })
         .toMatchObject({
           state: "refused",
           error: expect.stringMatching(/Missing key/),
@@ -822,35 +809,33 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
             "",
         );
       const useControl = async (label: string, value?: string) => {
-        const { x, y, steps } = await vi.waitFor(
-          () =>
-            page.evaluate(
-              ({ label, value }) => {
-                const frame = document.querySelector("iframe")!;
-                const doc = frame.contentDocument!;
-                const control = value
-                  ? doc.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)
-                  : Array.from(doc.querySelectorAll("button")).find(
-                      (b) => b.textContent?.trim() === label,
-                    );
-                if (!control || control.disabled) throw Error(`Unavailable control: ${label}`);
-                control.scrollIntoView({ block: "center" });
-                const box = control.getBoundingClientRect();
-                const outer = frame.getBoundingClientRect();
-                const steps = value
-                  ? Array.from((control as HTMLSelectElement).options).findIndex(
-                      (o) => o.value === value,
-                    )
-                  : 0;
-                return {
-                  x: outer.x + frame.clientLeft + box.x + box.width / 2,
-                  y: outer.y + frame.clientTop + box.y + box.height / 2,
-                  steps,
-                };
-              },
-              { label, value: value ?? null },
-            ),
-          { timeout: 10000 },
+        const { x, y, steps } = await vi.waitFor(() =>
+          page.evaluate(
+            ({ label, value }) => {
+              const frame = document.querySelector("iframe")!;
+              const doc = frame.contentDocument!;
+              const control = value
+                ? doc.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)
+                : Array.from(doc.querySelectorAll("button")).find(
+                    (b) => b.textContent?.trim() === label,
+                  );
+              if (!control || control.disabled) throw Error(`Unavailable control: ${label}`);
+              control.scrollIntoView({ block: "center" });
+              const box = control.getBoundingClientRect();
+              const outer = frame.getBoundingClientRect();
+              const steps = value
+                ? Array.from((control as HTMLSelectElement).options).findIndex(
+                    (o) => o.value === value,
+                  )
+                : 0;
+              return {
+                x: outer.x + frame.clientLeft + box.x + box.width / 2,
+                y: outer.y + frame.clientTop + box.y + box.height / 2,
+                steps,
+              };
+            },
+            { label, value: value ?? null },
+          ),
         );
         expect(steps).toBeGreaterThanOrEqual(0);
         for (const type of ["mousePressed", "mouseReleased"] as const)

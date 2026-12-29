@@ -163,15 +163,10 @@ test("Chromium: a first census that takes over two seconds is loading, then the 
   const { page } = await openPage(slow, "/settings?desk=whole");
   const said = new Set<boolean>();
   await expect
-    .poll(
-      async () => {
-        said.add(
-          await page.evaluate((text) => !!document.body?.textContent?.includes(text), FAILED),
-        );
-        return verbsAt(page, SESSION_ID);
-      },
-      { timeout: 30_000 },
-    )
+    .poll(async () => {
+      said.add(await page.evaluate((text) => !!document.body?.textContent?.includes(text), FAILED));
+      return verbsAt(page, SESSION_ID);
+    })
     .toEqual(["restart", "stop"]);
   expect([...said]).toEqual([false]);
 }, 60_000);
@@ -280,7 +275,7 @@ test("Chromium: a Desk row does not stop or restart Revit until an outdated read
     },
   ]);
   await expect.poll(() => blockedVerbs(page)).toEqual(["restart", "stop"]);
-  await expect.poll(() => blockedVerbs(page), { timeout: 30_000 }).toEqual([]);
+  await expect.poll(() => blockedVerbs(page)).toEqual([]);
   expect(await verbsAt(page, SESSION_ID)).toEqual(["restart", "stop"]);
 }, 60_000);
 
@@ -329,12 +324,8 @@ test("Chromium: a force stop of a Revit that answers again is refused, and the D
   });
   expect(await clickIn(page, "[data-desk-verbs]", "force stop")).toBe(true);
   await expect.poll(() => clickIn(page, ":popover-open", "force stop, discard edits")).toBe(true);
-  await expect
-    .poll(() => deskText(page), { timeout: 20_000 })
-    .toContain("Revit answers again, so nothing was stopped.");
-  await expect
-    .poll(() => verbsAt(page, SESSION_ID), { timeout: 20_000 })
-    .toEqual(["restart", "stop"]);
+  await expect.poll(() => deskText(page)).toContain("Revit answers again, so nothing was stopped.");
+  await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["restart", "stop"]);
   expect(await clickIn(page, "[data-desk-verbs]", "stop")).toBe(true);
   await expect
     .poll(() =>

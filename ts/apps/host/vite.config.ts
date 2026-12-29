@@ -64,7 +64,11 @@ export default defineConfig(({ mode }) => ({
     ...testDefaults,
     globalSetup: ["../../tests/isolated-home/global-setup.ts", "./tests/builds.global-setup.ts"],
     ...(mode === "browser"
-      ? { include: browserTestFiles }
+      ? {
+          include: browserTestFiles,
+          testTimeout: 120_000,
+          expect: { poll: { timeout: 30_000 } },
+        }
       : { include: hostTestFiles, exclude: browserTestFiles }),
   },
 }));

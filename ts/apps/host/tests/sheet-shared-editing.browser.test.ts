@@ -422,7 +422,7 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
   const bodyText = () => page.evaluate(() => document.body.innerText.replace(/\s+/g, " "));
 
   await page.send("Page.navigate", { url: `${host.baseUrl}/sheet?target=${DOC_KEY}` });
-  await expect.poll(bodyText, { timeout: 30_000 }).toContain("6/6");
+  await expect.poll(bodyText).toContain("6/6");
   await expect.poll(() => cellState("0:1")).toMatchObject({ value: "500 CFM", staged: null });
 
   await setFilter("EF-1, EF-2");
@@ -555,7 +555,7 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
   });
 
   await page.send("Page.navigate", { url: `${host.baseUrl}/sheet?target=${DOC_KEY}` });
-  await expect.poll(bodyText, { timeout: 30_000 }).toContain("from lbp.pdf, page 2 for 450 CFM");
+  await expect.poll(bodyText).toContain("from lbp.pdf, page 2 for 450 CFM");
   await expect.poll(() => cellState("0:1")).toMatchObject({ value: "450 CFM", staged: null });
 
   await expect.poll(() => input.click('[data-grid-cell="0:1"]')).toMatchObject({ outcome: "done" });
@@ -649,7 +649,7 @@ test("Chromium: J5 mixed paste rejects stale cell, blocks locked member write, k
   const bodyText = () => page.evaluate(() => document.body.innerText.replace(/\s+/g, " "));
 
   await page.send("Page.navigate", { url: `${host.baseUrl}/sheet?target=${DOC_KEY}` });
-  await expect.poll(bodyText, { timeout: 30_000 }).toContain("6/6");
+  await expect.poll(bodyText).toContain("6/6");
   await setFilter("EF-1");
   await expect.poll(bodyText).toContain("1/6");
   await expect

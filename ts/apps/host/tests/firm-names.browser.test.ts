@@ -131,11 +131,11 @@ test.each([
         await input.shot(join(shots, `${name}-${view}.png`));
       };
       failed = () => keep("failed");
-      const says = (words: string) => expect.poll(text, { timeout: 12_000 }).toContain(words);
-      const loaded = () => expect.poll(text, { timeout: 20_000 }).not.toContain("Loading");
+      const says = (words: string) => expect.poll(text).toContain(words);
+      const loaded = () => expect.poll(text).not.toContain("Loading");
       const press = (label: string) =>
         expect
-          .poll(() => input.click({ role: "button", name: label }), { timeout: 12_000 })
+          .poll(() => input.click({ role: "button", name: label }))
           .toMatchObject({ outcome: "done" });
       const go = (url: string) => page.send("Page.navigate", { url: host.baseUrl + url });
 

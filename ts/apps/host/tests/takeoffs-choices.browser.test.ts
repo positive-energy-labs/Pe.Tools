@@ -96,11 +96,9 @@ async function openTakeoffs() {
       GRID,
     );
   const reloaded = async (revision: number) => {
+    await expect.poll(async () => (await host.work("takeoffs")).revision).toBe(revision);
     await expect
-      .poll(async () => (await host.work("takeoffs")).revision, { timeout: 8_000 })
-      .toBe(revision);
-    await expect
-      .poll(() => page.evaluate(() => Reflect.get(window, "workRevision")), { timeout: 8_000 })
+      .poll(() => page.evaluate(() => Reflect.get(window, "workRevision")))
       .toBe(revision);
     await page.evaluate(
       () => new Promise<number>((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
@@ -109,9 +107,7 @@ async function openTakeoffs() {
   const review = () =>
     page.evaluate(() => document.querySelector<HTMLElement>(":popover-open")?.innerText ?? "");
   const press = (name: string) =>
-    expect
-      .poll(() => input.click({ role: "button", name }), { timeout: 8_000 })
-      .toMatchObject(done);
+    expect.poll(() => input.click({ role: "button", name })).toMatchObject(done);
   await page.send("Page.navigate", {
     url: host.baseUrl + routeAddress("takeoffs").link({ views: [VIEW] }, { target: DOC_KEY }),
   });
@@ -134,7 +130,7 @@ async function withTakeoffs(
 ) {
   const world = await openTakeoffs();
   try {
-    await expect.poll(world.drawn, { timeout: 15_000 }).toEqual([row(NORTH), row(SOUTH)]);
+    await expect.poll(world.drawn).toEqual([row(NORTH), row(SOUTH)]);
     await drive(world);
   } catch (error) {
     await world.input.shot(join(shots, `${name}-failed.png`)).catch(() => undefined);
@@ -154,7 +150,7 @@ test(
       expect(await input.type(field(0, "Name"), " wing")).toMatchObject(done);
       await input.press("Tab");
       await reloaded(1);
-      await expect.poll(() => revit.waiting, { timeout: 8_000 }).toBeGreaterThan(0);
+      await expect.poll(() => revit.waiting).toBeGreaterThan(0);
       expect(await input.type(field(0, "System tag"), "S-1")).toMatchObject(done);
       await input.press("Tab");
       await reloaded(2);
@@ -168,7 +164,7 @@ test(
       revit.held.resolve();
       revit.held = undefined;
       const kept = [row(`${NORTH} wing`, "S-1", true), row(`${SOUTH} wing`, "", true)];
-      await expect.poll(drawn, { timeout: 8_000 }).toEqual(kept);
+      await expect.poll(drawn).toEqual(kept);
       const { rows } = await host.value("takeoffs.adoption", { views: [VIEW] });
       expect(rows).toMatchObject([
         { name: `${NORTH} wing`, systemTag: "S-1", checked: true },
@@ -179,7 +175,7 @@ test(
 
       await press("adopt");
       await press("apply");
-      await expect.poll(() => sent.length, { timeout: 8_000 }).toBe(1);
+      await expect.poll(() => sent.length).toBe(1);
       expect(sent[0]!.items).toMatchObject([
         { uniqueId: "region-0", name: `${NORTH} wing`, systemTag: "S-1" },
         { uniqueId: "region-1", name: `${SOUTH} wing`, systemTag: "" },
@@ -196,25 +192,23 @@ test(
       async ({ host, input, drawn, reloaded, review, revit, sent, press }) => {
         expect(await input.click(field(0, "Select"))).toMatchObject(done);
         await reloaded(1);
-        await expect.poll(drawn, { timeout: 8_000 }).toEqual([row(NORTH, "", true), row(SOUTH)]);
+        await expect.poll(drawn).toEqual([row(NORTH, "", true), row(SOUTH)]);
 
         revit.held = Promise.withResolvers<void>();
         revit.waiting = 0;
         expect(await input.type(field(0, "Name"), " wing")).toMatchObject(done);
         await input.press("Tab");
         await reloaded(2);
-        await expect.poll(() => revit.waiting, { timeout: 8_000 }).toBeGreaterThan(0);
+        await expect.poll(() => revit.waiting).toBeGreaterThan(0);
         await press("adopt");
-        await expect
-          .poll(async () => (await host.work("takeoffs")).revision, { timeout: 8_000 })
-          .toBe(3);
+        await expect.poll(async () => (await host.work("takeoffs")).revision).toBe(3);
         revit.held.resolve();
         revit.held = undefined;
-        await expect.poll(review, { timeout: 8_000 }).toContain("(region-0)");
+        await expect.poll(review).toContain("(region-0)");
         await input.shot(join(shots, "adopt-early.png"));
         expect(await review()).toContain(`${NORTH} wing (region-0)`);
         await press("apply");
-        await expect.poll(() => sent.length, { timeout: 8_000 }).toBe(1);
+        await expect.poll(() => sent.length).toBe(1);
         expect(sent[0]!.items).toMatchObject([{ uniqueId: "region-0", name: `${NORTH} wing` }]);
       },
     ),
@@ -229,7 +223,7 @@ test(
       expect(await input.type(field(1, "Name"), " b")).toMatchObject(done);
       await input.press("Tab");
       await reloaded(1);
-      await expect.poll(() => revit.waiting, { timeout: 8_000 }).toBeGreaterThan(0);
+      await expect.poll(() => revit.waiting).toBeGreaterThan(0);
       await input.press("Backspace", { target: field(1, "Name") });
       await input.press("Backspace");
       await input.press("Tab");
@@ -238,7 +232,7 @@ test(
       revit.held = undefined;
       const { rows } = await host.value("takeoffs.adoption", { views: [VIEW] });
       expect(rows).toMatchObject([{ name: NORTH }, { name: SOUTH }]);
-      await expect.poll(drawn, { timeout: 8_000 }).toEqual([row(NORTH), row(SOUTH)]);
+      await expect.poll(drawn).toEqual([row(NORTH), row(SOUTH)]);
     }),
   120_000,
 );

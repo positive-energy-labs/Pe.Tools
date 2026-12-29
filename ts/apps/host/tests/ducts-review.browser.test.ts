@@ -148,24 +148,19 @@ test("Chromium: a person reviews every kind of value Pea stages on the Ducts pag
       writeFileSync(join(shots, "failed.txt"), await text());
     };
     const press = (name: string | RegExp) =>
-      expect
-        .poll(() => input.click({ role: "button", name }), { timeout: 8_000 })
-        .toMatchObject({ outcome: "done" });
-    const says = (words: string) => expect.poll(text, { timeout: 8_000 }).toContain(words);
+      expect.poll(() => input.click({ role: "button", name })).toMatchObject({ outcome: "done" });
+    const says = (words: string) => expect.poll(text).toContain(words);
     const items = () =>
       page.evaluate(() =>
         [...document.querySelectorAll<HTMLElement>("[data-review-item]")].map((item) =>
           item.innerText.replace(/\s+/g, " ").replace(/ Accept Reject$/, ""),
         ),
       );
-    const waiting = (count: number) =>
-      expect.poll(async () => (await items()).length, { timeout: 8_000 }).toBe(count);
+    const waiting = (count: number) => expect.poll(async () => (await items()).length).toBe(count);
     const go = (url: string) => page.send("Page.navigate", { url: host.baseUrl + url });
     const landed = () =>
       expect
-        .poll(() => page.evaluate(() => new URLSearchParams(location.search).has("place")), {
-          timeout: 8_000,
-        })
+        .poll(() => page.evaluate(() => new URLSearchParams(location.search).has("place")))
         .toBe(true);
     const openSystems = async () =>
       (await host.places())
@@ -183,9 +178,7 @@ test("Chromium: a person reviews every kind of value Pea stages on the Ducts pag
       await go(fans);
       await press("Write to Revit");
       await says("cannot put back");
-      await (words
-        ? says(words)
-        : expect.poll(text, { timeout: 8_000 }).not.toContain("Nobody has reviewed"));
+      await (words ? says(words) : expect.poll(text).not.toContain("Nobody has reviewed"));
       await shoot(name);
     };
 
@@ -255,7 +248,7 @@ test("Chromium: a person reviews every kind of value Pea stages on the Ducts pag
     await go(ducts);
     await waiting(stages.length);
     await expect
-      .poll(async () => (await items()).toSorted(), { timeout: 8_000 })
+      .poll(async () => (await items()).toSorted())
       .toEqual(stages.map(([, , , words]) => words).toSorted());
     const list = await page.evaluate(
       () =>
@@ -276,12 +269,12 @@ test("Chromium: a person reviews every kind of value Pea stages on the Ducts pag
     expect(reject.x + reject.width).toBeLessThanOrEqual(rulings.x + rulings.width);
     await wide(1600);
     await press("Clear systems");
-    await expect.poll(openSystems, { timeout: 8_000 }).toEqual(["none"]);
+    await expect.poll(openSystems).toEqual(["none"]);
     await go(routeAddress(DUCTS).link({}, { target: DOC_KEY }));
     await landed();
     await says("Choose a system to see its rulings.");
     await expect
-      .poll(async () => (await items()).toSorted(), { timeout: 8_000 })
+      .poll(async () => (await items()).toSorted())
       .toEqual(stages.map(([, , , words]) => words).toSorted());
     await summary(
       `Nobody has reviewed ${stages.length} values from Pea on the Ducts page; review them there.`,
@@ -328,9 +321,7 @@ test("Chromium: a person reviews every kind of value Pea stages on the Ducts pag
     await go(ducts);
     await press(/^Undo /);
     await expect
-      .poll(async () => (await host.doc(DUCTS)).rules["elbow-1d-le10"], {
-        timeout: 8_000,
-      })
+      .poll(async () => (await host.doc(DUCTS)).rules["elbow-1d-le10"])
       .toEqual(proposed.rules["elbow-1d-le10"]);
     expect(firstReads).not.toEqual([]);
     expect(await items()).toEqual([]);

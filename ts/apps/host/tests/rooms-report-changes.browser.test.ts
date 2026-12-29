@@ -118,7 +118,7 @@ test("Chromium: Rooms and Takeoffs draw each room's shape, Report changes lists 
     failed = () => shoot("failed");
     const input = gestures(page);
     const text = () => page.evaluate(() => document.body.innerText.replace(/\s+/g, " "));
-    const says = (words: string) => expect.poll(text, { timeout: 8_000 }).toContain(words);
+    const says = (words: string) => expect.poll(text).toContain(words);
     const cells = (label: string) =>
       page.evaluate(
         (name) =>
@@ -149,13 +149,13 @@ test("Chromium: Rooms and Takeoffs draw each room's shape, Report changes lists 
 
     await open(routeAddress("rooms").link({ view: VIEW }, { target: DOC_KEY }));
     await expect
-      .poll(() => shapes("Rooms of the house"), { timeout: 8_000 })
+      .poll(() => shapes("Rooms of the house"))
       .toEqual(Array(3).fill({ inside: true, wide: true, drawn: true }));
     await shoot("1-rooms-shapes");
     const showReport = async () => {
       const name = "report changes (4) · calculated loads";
       await expect
-        .poll(() => input.click({ role: "radio", name }), { timeout: 8_000 })
+        .poll(() => input.click({ role: "radio", name }))
         .toMatchObject({ outcome: "done" });
     };
     await showReport();
@@ -181,7 +181,7 @@ test("Chromium: Rooms and Takeoffs draw each room's shape, Report changes lists 
     await open(routeAddress("rooms").link({ view: VIEW }, { target: DOC_KEY }));
     await showReport();
     await says("made-up-house.json");
-    await expect.poll(text, { timeout: 8_000 }).not.toContain(NO_TABLES);
+    await expect.poll(text).not.toContain(NO_TABLES);
     const badges = await page.evaluate(
       (marks) =>
         marks.map((mark) => {
@@ -207,7 +207,7 @@ test("Chromium: Rooms and Takeoffs draw each room's shape, Report changes lists 
 
     await open(routeAddress("takeoffs").link({ views: [VIEW] }, { target: DOC_KEY }));
     await expect
-      .poll(() => shapes("Regions on the chosen plans"), { timeout: 8_000 })
+      .poll(() => shapes("Regions on the chosen plans"))
       .toEqual([
         { inside: true, wide: true, drawn: true },
         { inside: true, wide: false, drawn: true },
