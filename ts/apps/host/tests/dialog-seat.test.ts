@@ -278,6 +278,15 @@ describe("answering a Revit dialog", () => {
   });
 });
 
+test("a vendor's helper window in a person's Revit does not hide its open models", async () => {
+  const monitor = { ...dialogSnapshot, title: "Monitor", bodyText: "", buttons: [] };
+  const row = { ...openRevit(revit, [], { custody: "user-owned" }), dialogs: [monitor] };
+  const h = await sdkHost({}, { read: [row], documents: [openModel({ title: "Tower" })] });
+  const session = h.machine().revit.sessions?.[0];
+  expect(session?.row).toMatchObject({ custody: "observed", dialogs: [{ title: "Monitor" }] });
+  expect(session?.documents).toHaveLength(1);
+});
+
 describe("stopping and resetting controlled vs user_owned sessions", () => {
   const openTower = openModel({ title: "Tower" });
   const frozenRevit = openRevit(revit, [openTower], { unresponsive: true });

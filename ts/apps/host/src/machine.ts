@@ -671,7 +671,9 @@ export function processOf(row: Pick<SessionObservation, "process">): MachineProc
 const processKey = (proc: MachineProcessRef) => `${proc.pid}:${proc.processStartUtc}`;
 
 const sessionAnswering = (row: SessionObservation) =>
-  sessionMayBeLive(row) && Boolean(findPeProduct(row)?.pipeName) && !(row.dialogs?.length ?? 0);
+  sessionMayBeLive(row) &&
+  Boolean(findPeProduct(row)?.pipeName) &&
+  !(row.custody === "controlled" && row.dialogs?.length);
 
 const matches = (attachment: AttachmentRead, proc: MachineProcessRef) =>
   attachment.pid === proc.pid &&
