@@ -439,6 +439,11 @@ public sealed record HostOpsCatalogData(
         return result;
     }
 
+    public static IReadOnlyDictionary<string, string> ReadContracts() => new SortedDictionary<string, string>(StringComparer.Ordinal) {
+        [nameof(Pe.Shared.RevitData.Space.SpaceReplayQuestion)] = BridgeOpSchemaGenerator.GetRequestSchemaJson(typeof(Pe.Shared.RevitData.Space.SpaceReplayQuestion)),
+        [nameof(Pe.Shared.RevitData.Space.SpaceReplayResponse)] = BridgeOpSchemaGenerator.GetResponseSchemaJson(typeof(Pe.Shared.RevitData.Space.SpaceReplayResponse))
+    };
+
     private static string CamelCase(string name) => char.ToLowerInvariant(name[0]) + name.Substring(1);
 }
 

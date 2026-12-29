@@ -5,6 +5,7 @@ using Newtonsoft.Json.Converters;
 
 namespace Pe.Shared.RevitData.Space;
 
+[Description("full-clear: every surface was read and none comes within the clearance. full-blocked: something does; obstructions name it. sampled-gap and unknown: part of the surroundings could not be read, so this is not an answer that the run fits.")]
 [JsonConverter(typeof(StringEnumConverter))]
 public enum SweepClearanceVerdict {
     [EnumMember(Value = "full-clear")] FullClear,
@@ -88,27 +89,52 @@ public sealed record CensusAnswer(
     double Ms
 ) : IEvidenced<SpatialEvidence>;
 
-[Description("A room or space UniqueId, or a box in host internal feet.")]
-public sealed record Region(string Kind, string? UniqueId = null, double[]? Box = null);
+[Description("Where to look. space.query takes kind \"box\" with box only; revit.detail.space-rows also takes kind \"room\" or \"space\" with uniqueId.")]
+public sealed record Region(
+    [property: Description("\"box\", or for revit.detail.space-rows \"room\" or \"space\".")] string Kind,
+    [property: Description("UniqueId of the room or space, for kind room or space.")] string? UniqueId = null,
+    [property: Description("[minX, minY, minZ, maxX, maxY, maxZ] in host internal feet, each min below its max.")] double[]? Box = null);
 
 [Description("Read rows passing Filter; omitted axes use the resolved defaults in the answer stamp.")]
 public sealed record RowsRequest(Region Region, FilterRequest? Filter = null);
 
-public sealed record CensusRequest(double[] Box, FilterRequest? Filter = null);
+[Description("What is in this box: element and triangle counts by source (host, Revit link, IFC link), category and kind, and the largest elements. Answers \"what is above this ceiling\", \"what does the architect's link hold here\", \"is anything in this shaft\".")]
+public sealed record CensusRequest(
+    [property: Description("[minX, minY, minZ, maxX, maxY, maxZ] in host internal feet.")] double[] Box,
+    FilterRequest? Filter = null);
 
-public sealed record SliceRequest(Region Region, double Z0, double Z1, FilterRequest? Filter = null, int? MaxPieces = null);
+[Description("The cut lines of every element crossing a horizontal band, for drawing a plan at a height. Returns line pieces per element, not a picture.")]
+public sealed record SliceRequest(
+    Region Region,
+    [property: Description("Bottom of the band, feet. Must lie inside the region.")] double Z0,
+    [property: Description("Top of the band, feet, above z0 and inside the region.")] double Z1,
+    FilterRequest? Filter = null,
+    [property: Description("Stop after this many line pieces; the answer then says truncated.")] int? MaxPieces = null);
 
-public sealed record ProbeRequest(Region Region, double[] At, FilterRequest? Filter = null, double? MaxDistanceFt = null, ProbePurpose? Purpose = null);
+[Description("From one point, the nearest surface straight down and straight up. Answers \"what is the floor to ceiling height here\" and \"how much room is above this ceiling\" (probe again from just above the ceiling it found).")]
+public sealed record ProbeRequest(
+    [property: Description("A box that contains the point.")] Region Region,
+    [property: Description("[x, y, z] in host internal feet.")] double[] At,
+    FilterRequest? Filter = null,
+    [property: Description("How far up and down to look, feet. Default 200.")] double? MaxDistanceFt = null,
+    [property: Description("Obstructions (default) stops at any surface. RoomHeights stops only at a floor below and a floor, ceiling or roof above, passing through ducts, pipes and beams, and needs the host's levels.")] ProbePurpose? Purpose = null);
 
-public sealed record SweepRequest(Region Region, double[][] Polyline, double WidthFt, double HeightFt, double ClearanceFt, FilterRequest? Filter = null);
+[Description("Does a rectangular run of this outside size fit along this centreline with this much clearance, and what is in the way. Answers \"will a 24x12 fit down this corridor\", \"how close is my duct to that beam\", \"what if we drop it 6 inches\" (ask again at the new z). Only verdict full-clear means clear; sampled-gap and unknown mean something could not be read.")]
+public sealed record SweepRequest(
+    [property: Description("A box that contains every point of the polyline.")] Region Region,
+    [property: Description("The centreline, two or more [x, y, z] points in host internal feet.")] double[][] Polyline,
+    [property: Description("Outside width in feet (24 in is 2).")] double WidthFt,
+    [property: Description("Outside height in feet (12 in is 1).")] double HeightFt,
+    [property: Description("Required gap around the run in feet (2 in is 0.167). 0 asks only whether it touches.")] double ClearanceFt,
+    FilterRequest? Filter = null);
 
-[Description("The filter as the wire spells it: enum names as strings, every axis optional.")]
+[Description("Narrows what counts. Every axis is optional; leave the filter out to consider everything read.")]
 public sealed record FilterRequest(
-    IReadOnlyList<string>? Sources = null,
-    IReadOnlyList<string>? Categories = null,
-    IReadOnlyList<string>? Kinds = null,
-    IReadOnlyList<string>? Layers = null,
-    IReadOnlyList<SubjectExclusion>? Exclusions = null
+    [property: Description("Any of Host, RevitLink, IfcLink.")] IReadOnlyList<string>? Sources = null,
+    [property: Description("Revit category names as the model spells them, such as Ducts or Structural Framing. A census lists the names present.")] IReadOnlyList<string>? Categories = null,
+    [property: Description("Any of Solid, Mesh, Curve2D, Element.")] IReadOnlyList<string>? Kinds = null,
+    [property: Description("DWG layer names, for CAD imports.")] IReadOnlyList<string>? Layers = null,
+    [property: Description("Elements to ignore, such as the duct being checked so it does not block itself.")] IReadOnlyList<SubjectExclusion>? Exclusions = null
 ) {
     public Filter ToFilter() => new(
         this.Sources?.Select(s => (SourceKind)Enum.Parse(typeof(SourceKind), s, true)).ToList(),
