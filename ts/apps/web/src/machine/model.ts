@@ -10,7 +10,7 @@ import {
 } from "@pe/host-contracts/agent";
 import type { UpdateProgressPhase } from "@pe/host-contracts/pe-revit-contract";
 
-import { custodyOf, unsavedOf } from "./session";
+import { unsavedOf } from "./session";
 
 export const SETTINGS_SECTIONS = ["revit", "update", "host", "notices", "appearance"] as const;
 
@@ -112,12 +112,7 @@ export function chipText(reading: Reading<DiscoveryMachine>): string {
 export function autoOpen(machine: DiscoveryMachine | null): GroupKey | null {
   if (!machine) return null;
   if (planWaits(machine) || updateInProgress(machine.update.phase)) return "update";
-  if (
-    (machine.revit.sessions ?? []).some(
-      (session) =>
-        custodyOf(session.row) === "controlled" && (session.row.dialogs?.length ?? 0) > 0,
-    )
-  )
+  if ((machine.revit.sessions ?? []).some((session) => (session.row.dialogs?.length ?? 0) > 0))
     return "revit";
   return null;
 }
@@ -152,9 +147,7 @@ export function revitState(machine: DiscoveryMachine): Said {
   const booting = sessions.filter(({ row }) => row.state === "launching").length;
   const historical = sessions.length - active.length - booting;
   const unsaved = active.filter((session) => unsavedOf(session).length).length;
-  const dialogs = active.filter(
-    (session) => custodyOf(session.row) === "controlled" && (session.row.dialogs?.length ?? 0) > 0,
-  ).length;
+  const dialogs = active.filter((session) => (session.row.dialogs?.length ?? 0) > 0).length;
   return {
     text: [
       active.length ? `${active.length} running` : "none running",

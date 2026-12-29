@@ -1,4 +1,8 @@
-import { parseContributionKey, type DocumentActTarget } from "@pe/host-contracts/agent";
+import {
+  parseContributionKey,
+  type DocumentActTarget,
+  type RefusalCode,
+} from "@pe/host-contracts/agent";
 import { scriptPodMemberBounds, type ScriptingExecute } from "@pe/host-contracts/generated";
 import { Refused, sha256Hex, type StepRunner } from "@pe/host-core";
 import { stepResult } from "@pe/host-internal/product-command";
@@ -17,7 +21,7 @@ import {
 import { podModelSchema, wrongPodModel } from "./pod-model.ts";
 import { isCompilerInput } from "./script-revision.ts";
 
-const scriptRefused = (message: string, problem = "script.refused", status = 409) =>
+const scriptRefused = (message: string, problem: RefusalCode = "script.refused", status = 409) =>
   new Refused({ problem, message, status });
 
 const toDiscoveryRefusal = (error: unknown): never => {

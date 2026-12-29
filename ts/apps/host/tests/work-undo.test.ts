@@ -536,7 +536,7 @@ test("a foreign action arriving after selection blocks the recorded inverse unti
               yield* Effect.promise(() => gate.promise);
               if (outcome === "fail" || outcome === "reject")
                 return yield* new Refused({
-                  problem: "review.refused",
+                  problem: "domain.refused",
                   status: 409,
                   message: "rejected by reviewer",
                 });
@@ -884,7 +884,7 @@ async function pasted(
                 yield* step.retire(written, { kind: "op-attempt", stepId: sent.stepId });
                 if (fail)
                   return yield* new Refused({
-                    problem: "model.after",
+                    problem: "step.failed",
                     status: 500,
                     message: "The write landed and the rest failed",
                   });

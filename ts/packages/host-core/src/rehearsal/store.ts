@@ -1,4 +1,4 @@
-import { sameOpenFence } from "@pe/host-contracts/agent";
+import { sameOpenFence, type RefusalCode } from "@pe/host-contracts/agent";
 import { feedDep } from "@pe/host-contracts/agent/feed";
 import { z } from "zod";
 import { Clock, Context, Effect, Layer, Option } from "effect";
@@ -34,7 +34,7 @@ export class RehearsalOutcomes extends Context.Service<
   }
 >()("pe/RehearsalOutcomes") {}
 
-const refused = (problem: string, message: string, status = 409) =>
+const refused = (problem: RefusalCode, message: string, status = 409) =>
   new Refused({ problem, message, status });
 const unavailable = () => refused("rehearsal.unavailable", "Rehearsal storage unavailable.", 503);
 

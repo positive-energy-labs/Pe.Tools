@@ -7,6 +7,7 @@ const fansTool = fans.tool;
 import {
   type DecisionsReading,
   isRecord,
+  type RefusalCode,
   siblingWork,
   subjectOf,
   workKey,
@@ -380,7 +381,7 @@ export function ductActionBody(
                 } else if (action.entry.refusePlan?.(value)) {
                   return {
                     value,
-                    planRefusalCode: "ducts.plan-refused",
+                    planRefusalCode: "ducts.plan-refused" satisfies RefusalCode,
                     planRefusal: (value as DuctsApply.Res.Response).writes
                       .filter((w) => w.outcome === "refused")
                       .map(

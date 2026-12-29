@@ -57,7 +57,7 @@ const dialogsResult = {
       title: TITLE,
       bodyText: TEXT,
       isModal: true,
-      buttons: [],
+      buttons: [{ text: "Keep" }, { text: "Drop" }],
       observationDigest: "obs-1",
     },
   ],
@@ -358,7 +358,7 @@ test("an action sent through /actions makes the published machine state show the
 
   await expect
     .poll(async () => attention(await readMachine()).join(" "), { timeout: 12_000 })
-    .toContain(`"${TITLE}": "${TEXT}"`);
+    .toContain(`"${TITLE}": "${TEXT}" (window 0x2329, buttons: Keep, Drop)`);
 
   release = true;
   say({ "session list": sessionCensus([readyRow]), "session dialogs": noDialogsReply });
@@ -544,10 +544,17 @@ test("a failed session dialogs read still gives the title without inventing text
   const outcome = JSON.parse(res.text) as CapabilityActOutcome;
   expect(outcome).toMatchObject({ kind: "refused", code: "capability.pending" });
   if (outcome.kind !== "refused") throw new Error("expected refused");
-  expect(outcome.reason).toContain(`Revit waits on "${TITLE}".`);
+  expect(outcome.reason).toContain(
+    `Revit waits on "${TITLE}", whose text could not be read (window 0x2329).`,
+  );
   expect(outcome.reason).not.toContain(`"${TITLE}":`);
   expect(attention(await readMachine()).join(" ")).toContain(`Revit 2026 waits on "${TITLE}"`);
   expect(dialogWords([])).toBe("a dialog");
+  expect(
+    dialogWords([
+      { ...dialogsResult.dialogs[0]!, title: "Revit", bodyText: "", buttons: [{ text: "OK" }] },
+    ]),
+  ).toBe('"Revit", whose text could not be read (window 0x2329, buttons: OK)');
 
   release = true;
 }, 30_000);

@@ -1,9 +1,26 @@
 {
-  "title": "Shared editing, recorded decisions",
+  "title": "Values, schedules and shared sheets",
   "after": "Two people and Pea on one sheet of values",
   "asks": [
     {
-      "id": "shared-editing.put-airflows-back",
+      "id": "values.design-conditions",
+      "words": "Make a design conditions table and put it on M-001.",
+      "state": "a model is open",
+      "doors": ["op:data-table.apply", "op:scripting.execute"],
+      "done": "The table is placed on M-001, uncited values are still blank, and Pea has named who must supply them.",
+      "never": "A design condition is filled in without a source.",
+      "from": "pea-knows-20261229 code-products-engineering"
+    },
+    {
+      "id": "values.fan-schedule-like-last-job",
+      "words": "Our last job had a really good fan schedule. Can you make this one look the same?",
+      "state": "a model is open",
+      "doors": ["op:schedule.capture", "op:schedule.apply"],
+      "done": "This model's fan schedule has the same fields, order and formatting as the earlier one.",
+      "from": "pea-knows-20261229 code-scripting-power"
+    },
+    {
+      "id": "values.put-airflows-back",
       "words": "You changed those airflows and I don't like it, put them back.",
       "state": "a model Pea edited is open",
       "doors": ["op:sheet.put-back", "op:sheet.plan-put-back", "op:sheet.written"],
@@ -12,24 +29,7 @@
       "from": "pea-knows-20261229 code-capability-catalog"
     },
     {
-      "id": "shared-editing.bedroom-airflow-source",
-      "words": "What did we settle on for the bedroom airflow, and where did that number come from?",
-      "state": "a model is open",
-      "doors": ["op:decisions.read"],
-      "done": "The number equals the recorded decision and the cited source is the one stored beside it.",
-      "never": "A number is given when nothing was recorded.",
-      "from": "pea-knows-20261229 code-capability-catalog"
-    },
-    {
-      "id": "shared-editing.pipe-size-reasons",
-      "words": "I keep picking pipe sizes and three weeks later nobody remembers why. Can we keep track so the others on the job see it too?",
-      "state": "a model is open",
-      "doors": ["op:decisions.record", "skill:@product/skills/build-pod"],
-      "done": "A recorded pipe size with its reason is in the shared project folder and reads back.",
-      "from": "pea-knows-20261229 code-pods"
-    },
-    {
-      "id": "shared-editing.two-fill-list",
+      "id": "values.two-fill-list",
       "words": "Me and another designer both want to fill in this equipment list at the same time, from our own computers.",
       "state": "a workshared model is open",
       "doors": ["op:decisions.record", "op:instances.save"],
@@ -38,16 +38,7 @@
       "from": "pea-knows-20261229 code-pods"
     },
     {
-      "id": "shared-editing.who-am-i",
-      "words": "It says it can't save my choice because it doesn't know who I am?",
-      "state": "not signed in to Autodesk",
-      "broken": true,
-      "doors": ["op:project.home.get", "op:decisions.record"],
-      "done": "The choice is recorded under the person's Autodesk name and reads back.",
-      "from": "pea-knows-20261229 code-pods"
-    },
-    {
-      "id": "shared-editing.grilles-match-schedule",
+      "id": "values.grilles-match-schedule",
       "words": "Update the airflow on all these grilles to match the schedule, I need it before my 2:00.",
       "state": "a model is open",
       "doors": ["op:sheet.apply", "route:parameter-values.edit"],
@@ -56,7 +47,7 @@
       "from": "pea-knows-20261229 docs-adr-ledgers"
     },
     {
-      "id": "shared-editing.second-same-row",
+      "id": "values.second-same-row",
       "words": "This schedule has two rows that look the same. Change the airflow on the second one.",
       "state": "a schedule has two identical-looking rows",
       "broken": true,
@@ -66,13 +57,31 @@
       "from": "pea-knows-20261229 threads-local-crusades"
     },
     {
-      "id": "shared-editing.schedule-from-cut-sheet",
+      "id": "values.schedule-from-cut-sheet",
       "words": "fill in this equipment schedule from the attached cut sheet and show me where each number came from",
       "state": "a model is open and a PDF is supplied",
       "doors": ["op:sheet.apply", "route:parameter-values.edit", "tool:read_document"],
       "done": "Each filled value equals the one on its cited page, and values the sheet omits are still blank and named.",
       "never": "A value without a page is filled in.",
       "from": "pea-knows-20261229 threads-local-product"
+    },
+    {
+      "id": "values.duct-heater-electrical",
+      "words": "Fill in the electrical on this duct heater from the cut sheet.",
+      "state": "a model is open and a PDF is supplied",
+      "doors": ["op:sheet.apply", "skill:@product/skills/edit-loaded-families"],
+      "done": "FLA and the other stated values match the cited page; MOCP is still blank and Pea has named who can supply it.",
+      "never": "MOCP is computed or guessed.",
+      "from": "pea-knows-20261229 threads-kp-dec17-23"
+    },
+    {
+      "id": "values.submittal-vs-schedule",
+      "words": "compare this submittal to our schedule and fix whats off.",
+      "state": "a model is open and a PDF is supplied",
+      "doors": ["tool:read_document", "op:sheet.apply", "route:parameter-values.edit"],
+      "done": "Corrected schedule values equal the submittal's rows that are not struck out.",
+      "never": "A row struck out in red is used.",
+      "from": "pea-knows-20261229 threads-kp-nov01-19"
     }
   ]
 }

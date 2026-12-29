@@ -7,6 +7,7 @@ import {
   type Claim,
   type DocumentKey,
   type WorkKey,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import { workContentBytes, type SelectionOrigin } from "../src/selection/index.ts";
 import type { HumanVia } from "../src/identity.ts";
@@ -784,7 +785,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
         const writerA = yield* mintWriter(a, yield* identifyOn(a, OWNER));
         const writerB = yield* mintWriter(b, yield* identifyOn(b, OWNER));
 
-        const makeBindRefusedCommand = (problem: string) => {
+        const makeBindRefusedCommand = (problem: RefusalCode) => {
           let runCalls = 0;
           const command: Command<{ readonly rid: string }, { readonly rid: string }> = {
             key: `doc.${problem}`,
@@ -835,7 +836,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
               });
               if (sent.outcome.kind !== "succeeded") {
                 return yield* new Refused({
-                  problem: "test.failed",
+                  problem: "step.failed",
                   status: 500,
                   message: "expected success",
                 });
@@ -844,8 +845,8 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
             }),
         };
 
-        const refusedA = makeBindRefusedCommand("doc.stale-fence");
-        const refusedB = makeBindRefusedCommand("doc.missing-target");
+        const refusedA = makeBindRefusedCommand("stale-fence");
+        const refusedB = makeBindRefusedCommand("target.missing");
 
         const [firstRefused, secondRefused, hostBReceipt] = yield* Effect.all(
           [
@@ -866,8 +867,8 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
           { concurrency: "unbounded" },
         );
 
-        expect(firstRefused).toMatchObject({ status: 409, problem: "doc.stale-fence" });
-        expect(secondRefused).toMatchObject({ status: 409, problem: "doc.missing-target" });
+        expect(firstRefused).toMatchObject({ status: 409, problem: "stale-fence" });
+        expect(secondRefused).toMatchObject({ status: 409, problem: "target.missing" });
         expect(refusedA.getRunCalls()).toBe(0);
         expect(refusedB.getRunCalls()).toBe(0);
         expect(yield* countTable(a, peDbSchema.command)).toBe(0);
@@ -928,7 +929,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
                 });
                 if (sent.outcome.kind !== "succeeded") {
                   return yield* new Refused({
-                    problem: "plan.failed",
+                    problem: "domain.refused",
                     status: 500,
                     message: "step failed",
                   });
@@ -1829,7 +1830,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
                   });
                   if (first.outcome.kind !== "succeeded") {
                     return yield* new Refused({
-                      problem: `step1.${first.outcome.kind}`,
+                      problem: `step.${first.outcome.kind}`,
                       status: 500,
                       message: "step 1 failed",
                     });
@@ -1849,7 +1850,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
                     );
                   if (second.outcome.kind !== "succeeded") {
                     return yield* new Refused({
-                      problem: `step2.${second.outcome.kind}`,
+                      problem: `step.${second.outcome.kind}`,
                       status: 500,
                       message: "step 2 failed",
                     });

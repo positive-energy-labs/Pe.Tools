@@ -9,7 +9,7 @@ import {
 } from "@pe/runtime/context";
 import {
   canonicalRouteInput,
-  refusalSchema,
+  refusalAnswerSchema,
   actionAdmissionSchema,
   ADMISSION_RESEND_HEADER,
   actionReceiptSchema,
@@ -23,7 +23,11 @@ async function refusedAdmission(response: Response) {
   const problem = await readPeError(response);
   const notDispatched =
     (problem.details as { notDispatched?: unknown } | null)?.notDispatched === true;
-  const typed = z.object({ refusal: refusalSchema }).safeParse(problem.details);
+  const typed = z
+    .object({
+      refusal: refusalAnswerSchema.extend({ remedy: z.string().optional() }),
+    })
+    .safeParse(problem.details);
   if (!typed.success)
     return Object.assign(Error(problem.message), {
       notDispatched,

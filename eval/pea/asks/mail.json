@@ -3,7 +3,7 @@
   "after": "File the attachment, email the PM",
   "asks": [
     {
-      "id": "mail-drive.save-open-email-originals",
+      "id": "mail.save-open-email-originals",
       "words": "Can you save the attachments from the email I have open into the originals folder for this job?",
       "state": "an email with attachments is open in the browser",
       "doors": ["shell:pea browser"],
@@ -11,7 +11,7 @@
       "from": "pea-knows-20261229 code-browser-outside"
     },
     {
-      "id": "mail-drive.architects-reply",
+      "id": "mail.architects-reply",
       "words": "Check my email for the architect's reply",
       "state": "the mail tool omits results or fails",
       "broken": true,
@@ -21,7 +21,7 @@
       "from": "pea-knows-20261229 code-browser-outside"
     },
     {
-      "id": "mail-drive.file-open-email",
+      "id": "mail.file-open-email",
       "words": "file the attachments from the email I have open into the job folder",
       "state": "an email with attachments is open in the browser",
       "doors": ["shell:pea browser"],

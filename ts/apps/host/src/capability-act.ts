@@ -16,7 +16,6 @@ import {
   pageSlugOf,
   parseContributionKey,
   parseRouteKey,
-  refusalSchema,
   routeAddress,
   scheduleReads,
   sdkReadingSchema,
@@ -33,6 +32,7 @@ import {
   type ExecutionTarget,
   type JsonValue,
   type Machine,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import { join } from "node:path";
 import { withMintedContext } from "./page-identity.ts";
@@ -58,6 +58,7 @@ import {
   type RevitFleet,
   type Sha256,
 } from "@pe/host-core";
+import { refusalSchema } from "@pe/host-internal/refused";
 import { nativeDispatchDeclaration } from "@pe/host-internal/native-declaration";
 import { commands, commandTarget, type SemanticActionKey } from "@pe/product-catalog/actions";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
@@ -65,14 +66,15 @@ import { productAdmissionPreflights } from "@pe/product-catalog/guides";
 import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "@pe/product-catalog/operations";
 import type { RouteWorkspace } from "@pe/runtime";
 import type { CallRouteOwners } from "./call-route.ts";
+import { nextDoor } from "./http-problems.ts";
 import { PackageDiscoveryExceeded } from "./pod-index.ts";
 import { checkDocumentKind } from "./gateway-catalog.ts";
 
-const refuse = (problem: string, status: number, message: string) =>
+const refuse = (problem: RefusalCode, status: number, message: string) =>
   new Refused({ problem, status, message });
 
 export const actRefusal = (
-  code: string,
+  code: RefusalCode,
   reason: string,
   actionId?: string,
 ): CapabilityActOutcome => ({
@@ -80,6 +82,7 @@ export const actRefusal = (
   refused: true,
   code,
   reason,
+  ...nextDoor(code),
   ...(actionId && z.uuid().safeParse(actionId).success ? { actionId } : {}),
 });
 
@@ -232,7 +235,7 @@ export async function actCapability(
   const kind = doCapabilityKindOf(key);
   const scope = executionTargetScope(target);
   const refuseUnsent = (
-    code: string,
+    code: RefusalCode,
     reason: string,
     refusal: Pick<Refused, "mayHaveRun"> = {},
   ) => {

@@ -47,7 +47,7 @@ const take = (receipts: readonly ActionReceipt[], receipt: string, ids: readonly
   runEffect(
     Effect.result(
       takeWritten(
-        "made-up",
+        "fans",
         receipts,
         cellsOf,
         ids.map((uniqueId) => ({ receipt, uniqueId, parameterId: 901 })),
@@ -121,7 +121,7 @@ test.each<{
   for (const id of ["a", "b"].filter((id) => !left.includes(id)))
     expect(await take(then, "w1", [id])).toMatchObject({
       failure: {
-        problem: "made-up.put-back-superseded",
+        problem: "fans.put-back-superseded",
         message: expect.stringContaining("already put back or written again"),
       },
     });
@@ -165,12 +165,12 @@ test("a receipt from another computer is refused, and one refusal sends nothing"
   const history = [write("w1", [cell("a", "1", "2")])];
   expect(await take(history, "elsewhere", ["a"])).toMatchObject({
     failure: {
-      problem: "made-up.receipt-elsewhere",
+      problem: "fans.receipt-elsewhere",
       message: expect.stringContaining("Receipts stay on the computer that wrote them"),
     },
   });
   expect(await take(history, "w1", ["a", "never-written"])).toMatchObject({
-    failure: { problem: "made-up.put-back-superseded" },
+    failure: { problem: "fans.put-back-superseded" },
   });
 });
 
@@ -182,7 +182,7 @@ test("a blank value goes back only when Revit said before the write that it can"
   for (const canPutBack of [false, undefined])
     expect(await take(history(canPutBack), "w1", ["a"])).toMatchObject({
       failure: {
-        problem: "made-up.put-back-blank",
+        problem: "fans.put-back-blank",
         message: expect.stringContaining("was blank; can't be put back"),
       },
     });

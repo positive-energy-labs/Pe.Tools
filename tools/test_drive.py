@@ -172,7 +172,9 @@ if verb == "setup":
     service = home / ".local-state/services/host-source-x.json"
     service.parent.mkdir(parents=True)
     service.write_text(json.dumps(host | {"sourceRoot": str(Path.cwd())}))
-    service.with_suffix(".context").write_text(run)
+    context = home / ".local-state/state/service/host-source-x.context"
+    context.parent.mkdir(parents=True)
+    context.write_text(run)
     (root / "docs").mkdir()
     head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     (root / "run.json").write_text(json.dumps({"lane": "dev", "home": str(home), "commit": head, "hostOnly": only, "devYear": "2026",
@@ -255,7 +257,6 @@ class StandInTest(unittest.TestCase):
 
     def start(self, *lines, setup="d.setup('--model', 'source.rvt')", name="x", flags=()):
         head = HEAD.replace("with Drive", f"import acceptance, os; from pathlib import Path; acceptance.CHECKOUT = Path({str(self.checkout)!r})\n"
-                            + ("" if os.name == "nt" else "acceptance.processes = lambda: [{'ProcessId': int(p)} for p in os.listdir('/proc') if p.isdigit()]\n")
                             + "with Drive")
         process = subprocess.Popen([sys.executable, "-c", head + "\n".join("    " + line for line in (setup, *lines)), name, *flags],
                                    cwd=acceptance.CHECKOUT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")

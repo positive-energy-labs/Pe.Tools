@@ -15,7 +15,7 @@ import { expect } from "vite-plus/test";
 import type { ServiceHostHandle } from "@pe/revit-client/pe-service-host";
 
 import { stateTree } from "@pe/host-contracts/node/service-identity";
-import { RequestIdentity, RunRegistry } from "@pe/host-core";
+import { RequestIdentity, RunRegistry, type AuthorityDb } from "@pe/host-core";
 import { coreRequestIdentityMiddleware, makePeAppLayer } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";
 import {
@@ -27,7 +27,8 @@ import {
 import { acquireHostServiceClaim, HostLifecycle } from "../src/host-lifecycle.ts";
 import { desktopPrincipalVerifierLayer } from "../src/local/principal-verifier.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
-import { effectTest } from "./effect-test.ts";
+import { createReceiptExport, ReceiptExport } from "../src/receipt-export.ts";
+import { effectTest, settle } from "./effect-test.ts";
 
 effectTest(
   "a tab whose cookie the host forgot is re-admitted by a hidden frame navigation, with no reload",
@@ -76,6 +77,15 @@ effectTest(
               ),
               lifecycleLayer,
               Layer.succeed(LastPerson, { read: Effect.succeedNone, first: Effect.succeedNone }),
+              Layer.succeed(
+                ReceiptExport,
+                createReceiptExport(
+                  {} as AuthorityDb["Service"],
+                  { host: null, web: null },
+                  undefined,
+                  settle,
+                ),
+              ),
             ),
           ),
         ),

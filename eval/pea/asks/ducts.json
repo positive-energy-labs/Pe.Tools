@@ -3,7 +3,7 @@
   "after": "Propose routes, take steering, build",
   "asks": [
     {
-      "id": "duct-layout.unit-to-diffusers",
+      "id": "ducts.unit-to-diffusers",
       "words": "Run a duct from this unit to those diffusers.",
       "state": "a model is open with the unit and diffusers selected",
       "doors": ["skill:@product/skills/place-mep-ducts", "op:placement.build.apply"],
@@ -12,7 +12,7 @@
       "from": "pea-knows-20261229 code-scripting-power"
     },
     {
-      "id": "duct-layout.three-ways-fan-louver",
+      "id": "ducts.three-ways-fan-louver",
       "words": "Give me three ways to get from this fan to that louver and tell me what each one costs us.",
       "state": "a model is open",
       "doors": ["skill:@product/skills/place-mep-ducts", "op:space.query"],
@@ -21,7 +21,7 @@
       "from": "pea-knows-20261229 code-space-geometry"
     },
     {
-      "id": "duct-layout.exhaust-rolled-back",
+      "id": "ducts.exhaust-rolled-back",
       "words": "I tried to have you lay out the exhaust on 3 and it said it rolled back. Now what?",
       "state": "a duct build was rolled back",
       "broken": true,
@@ -34,7 +34,7 @@
       "from": "pea-knows-20261229 code-space-geometry"
     },
     {
-      "id": "duct-layout.24x16-to-louver",
+      "id": "ducts.24x16-to-louver",
       "words": "can we get a 24x16 from the unit to the louver without hitting anything? show me a couple options",
       "state": "a model is open",
       "doors": ["skill:@product/skills/place-mep-ducts", "op:space.query"],
@@ -43,7 +43,7 @@
       "from": "pea-knows-20261229 threads-kp-dec08-16"
     },
     {
-      "id": "duct-layout.east-wing-three",
+      "id": "ducts.east-wing-three",
       "words": "Give me three ways to run the supply to the east wing and tell me which one you'd pick.",
       "state": "a model is open",
       "doors": ["skill:@product/skills/place-mep-ducts", "op:space.query"],
@@ -52,7 +52,7 @@
       "from": "pea-knows-20261229 threads-kp-dec17-23"
     },
     {
-      "id": "duct-layout.look-before-change",
+      "id": "ducts.look-before-change",
       "words": "Try a couple of ways to run this duct and let me look before anything changes.",
       "state": "a model is open",
       "doors": ["skill:@product/skills/place-mep-ducts", "op:space.query"],
@@ -61,7 +61,7 @@
       "from": "pea-knows-20261229 threads-local-crusades"
     },
     {
-      "id": "duct-layout.here-to-there",
+      "id": "ducts.here-to-there",
       "words": "find a way to get this duct from here to there without hitting anything, and show me",
       "state": "a model is open",
       "doors": ["skill:@product/skills/place-mep-ducts", "op:space.query"],

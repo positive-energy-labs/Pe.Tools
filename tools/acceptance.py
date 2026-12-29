@@ -269,7 +269,7 @@ def owner_diff(state: dict) -> dict:
 def sdk_state_root(state: dict) -> Path | None:
     if state.get("lane") == "installed" or not state.get("home"):
         return None
-    return Path(state["home"]) / ".local-state" / "sdk"
+    return Path(state["home"]) / ".local-state" / "sdk" / "state"
 
 
 def env(state: dict) -> dict:
@@ -337,6 +337,8 @@ def sdk_argv(command: list[str], args: list[str], state_root: Path | None = None
     extra: list[str] = []
     if state_root is not None and "--state-root" not in args:
         extra.extend(["--state-root", str(state_root)])
+    if "--product-id" not in args:
+        extra.extend(["--product-id", PRODUCT_ID])
     if "--json" not in args:
         extra.append("--json")
     return [*command, *args, *extra]
@@ -632,7 +634,8 @@ def http(state: dict, who: str, method: str, path: str, body: bytes | None = Non
     refuse_owner(state, svc["pid"], svc["port"])
     headers = {"content-type": "application/json", "accept": "application/json", **(headers or {})}
     if who == "cli":
-        headers["x-pe-context"] = Path(svc["file"]).with_suffix(".context").read_text().strip()
+        file = Path(svc["file"])
+        headers["x-pe-context"] = (file.parents[1] / "state" / "service" / f"{file.stem}.context").read_text().strip()
     elif who.startswith("ctx:"):
         headers["x-pe-context"] = who[4:]
     elif who == "service":
@@ -725,6 +728,9 @@ def build_host(web: bool, t3_dir, *, reuse: bool = False, forbid_fresh_web: str 
             return
     if web and forbid_fresh_web:
         sys.exit(forbid_fresh_web)
+    code = run_command(sys.executable, str(CHECKOUT / "tools" / "workstation.py"), "stage-npm-client", cwd=CHECKOUT)
+    if code:
+        sys.exit(f"Staging the SDK client this checkout pins failed with exit {code}; setup did not acquire resources.")
     code = run_command(*WORKSPACE_INSTALL, cwd=CHECKOUT / "ts")
     if code:
         sys.exit(f"Frozen workspace install failed with exit {code}; setup did not acquire resources.")
@@ -753,6 +759,17 @@ def build_host(web: bool, t3_dir, *, reuse: bool = False, forbid_fresh_web: str 
         pending.replace(receipt)
 
 
+def build_addin(year: str, configuration: str | None) -> None:
+    configuration = configuration or f"Debug.R{int(year) % 100:02d}"
+    with_sdk = (sys.executable, str(CHECKOUT / "tools" / "workstation.py"), "with-sdk-source", "--", "dotnet")
+    code = run_command(*with_sdk, "tool", "restore", cwd=CHECKOUT)
+    if code:
+        sys.exit(f"Restoring the pe-revit tool this checkout pins failed with exit {code}; setup did not acquire resources.")
+    code = run_command(*with_sdk, "build", ADDIN, "-c", configuration, cwd=CHECKOUT)
+    if code:
+        sys.exit(f"Building {ADDIN} for {configuration} failed with exit {code}; setup did not acquire resources.")
+
+
 def host_command(state: dict) -> list[str]:
     return ["node", str(CHECKOUT / "ts" / "apps" / "host" / "scripts" / "run-t3-pe.ts"),
             *(["--t3-dir", state["t3Dir"]] if state.get("t3Dir") else []),
@@ -760,7 +777,7 @@ def host_command(state: dict) -> list[str]:
             *(["--port", str(state["t3Port"])] if state.get("t3Port") else ["--no-web"])]
 
 
-def start_host_process(run: str, state: dict) -> subprocess.Popen:
+def launch_host(run: str, state: dict) -> None:
     with (run_dir(run) / "host.log").open("ab") as host_log:
         process = subprocess.Popen(
             host_command(state), cwd=CHECKOUT / "ts" / "apps" / "host", env=env(state) | {"PE_LANE": "dev"},
@@ -769,11 +786,6 @@ def start_host_process(run: str, state: dict) -> subprocess.Popen:
         )
     state["host"] = {"launcher": process.pid}
     save(run, state)
-    return process
-
-
-def launch_host(run: str, state: dict) -> None:
-    process = start_host_process(run, state)
     adopt_host(run, state, process.pid, lambda: process.poll() is None)
 
 
@@ -887,6 +899,8 @@ def setup(run: str, args: list[str]) -> None:
         sys.exit(f"{root} exists; pick a new run name or tear it down and delete it")
     if not installed:
         build_host(web, t3_dir, reuse="--reuse-build" in args)
+        if not host_only and "--hot-reload" not in args:
+            build_addin(year, (value_list(args, "--configuration") or [None])[0])
     models = [] if host_only else pick_models(args, "2025" if installed else year)
     prior_revit = revit_pids()
     (root / "ev").mkdir(parents=True, exist_ok=True)
@@ -953,28 +967,7 @@ def setup(run: str, args: list[str]) -> None:
         launch_host(run, state)
         return
 
-    host_process: list[subprocess.Popen] = []
-    host_adopted = False
-
-    def start_host_after_plan(current_state: dict) -> None:
-        host_process.append(start_host_process(run, current_state))
-
-    def adopt_started_host(patience: int = 180) -> None:
-        nonlocal host_adopted
-        if host_process:
-            host_adopted = True
-            process = host_process[0]
-            adopt_host(run, load(run), process.pid, lambda: process.poll() is None, patience=patience)
-
-    try:
-        dev_session(run, state, args, on_planned=start_host_after_plan, before_census=adopt_started_host)
-    except BaseException:
-        if host_process and not host_adopted:
-            try:
-                adopt_started_host(patience=60)
-            except BaseException:
-                pass
-        raise
+    dev_session(run, state, args, on_planned=lambda: launch_host(run, state))
 
 
 def adopt_host(run: str, state: dict, launcher: int, launcher_alive, patience: int = 180) -> None:
@@ -1016,7 +1009,8 @@ def adopt_host(run: str, state: dict, launcher: int, launcher_alive, patience: i
     log(run, f"host pid {svc['pid']} port {svc['port']} ({'t3-pe' if t3_port else 'start'}), frontend {state['web']}")
 
 
-def dev_session(run: str, state: dict, args: list[str], *, on_planned=None, before_census=None) -> None:
+def dev_session(run: str, state: dict, args: list[str], *, on_planned=None) -> None:
+    """Start Revit once this run's Host serves: an add-in that finds no Host starts one of its own."""
     docs = state["docs"]
     session = f"acc-{run}"
     window = [] if "--foreground" in args else ["--background"]
@@ -1044,7 +1038,7 @@ def dev_session(run: str, state: dict, args: list[str], *, on_planned=None, befo
     if bool(plan.get("snapshot")) != snapshot:
         sys.exit(f"The start plan must confirm snapshot={snapshot!r} before launch")
     if on_planned is not None:
-        on_planned(state)
+        on_planned()
     state["sessions"].append(session)
     save(run, state)
     start_code, started = sdk_call(run, "session-start", start)
@@ -1055,13 +1049,24 @@ def dev_session(run: str, state: dict, args: list[str], *, on_planned=None, befo
         sys.exit(f"The session did not start with shape {expected_shape!r}; use acceptance teardown")
     for i, doc in enumerate(docs):
         label = f"doc-open-{i}"
-        open_code, _ = open_dev_model(run, label, state, doc, session,
-                                      ["--window", "headless"] if window else [])
+        open_code, opened = open_dev_model(run, label, state, doc, session,
+                                           ["--window", "headless"] if window else [])
         if open_code != 0:
-            sys.exit(f"Model open failed; inspect {label} receipts and use acceptance teardown")
-    if before_census is not None:
-        before_census()
+            why = open_failure(run, label, opened, session_pid((started.get("statuses") or [{}])[0]))
+            sys.exit(f"Model open failed: {why}. Receipts are under {label}; use acceptance teardown")
     census(run, "setup")
+
+
+def open_failure(run: str, label: str, receipt: Any, pid: int | None) -> str:
+    error = (receipt.get("error") if isinstance(receipt, dict) else None) or {}
+    said = f"{error.get('code')}: {error.get('message')}" if error else "the receipt holds no error"
+    if pid is None:
+        return said
+    _, seen = sdk_call(run, f"{label}-dialogs", ["seat", "dialogs", "--pid", str(pid)])
+    windows = [f"{w.get('title')!r} with buttons {[b.get('text') for b in w.get('buttons') or []]}"
+               f" saying {str(w.get('bodyText') or '')[:400]!r}"
+               for w in (seen.get("dialogs") if isinstance(seen, dict) else None) or []]
+    return f"{said}; Revit {pid} shows {'; '.join(windows) or 'no window'}"
 
 
 def open_dev_model(run, label, state, doc, session, extra=()):
@@ -1206,6 +1211,30 @@ def teardown_receipt(run: str, state: dict, sessions_stopped: list[str],
     print(json.dumps(receipt))
 
 
+def holders(path: str) -> str:
+    """The processes that have a file open, as the Windows Restart Manager lists them."""
+    if os.name != "nt":
+        return "an unknown process"
+
+    class Holder(ctypes.Structure):
+        _fields_ = [("pid", ctypes.c_uint32), ("started", ctypes.c_uint32 * 2), ("name", ctypes.c_wchar * 256),
+                    ("service", ctypes.c_wchar * 64), ("rest", ctypes.c_uint32 * 4)]
+
+    manager, session = ctypes.WinDLL("rstrtmgr"), ctypes.c_uint32()
+    if manager.RmStartSession(ctypes.byref(session), 0, ctypes.create_unicode_buffer(33)):
+        return "an unknown process"
+    try:
+        rows, count = (Holder * 16)(), ctypes.c_uint32(16)
+        files = (ctypes.c_wchar_p * 1)(path.removeprefix("\\\\?\\"))
+        failed = (manager.RmRegisterResources(session, 1, files, 0, None, 0, None)
+                  or manager.RmGetList(session, ctypes.byref(ctypes.c_uint32()), ctypes.byref(count), rows,
+                                       ctypes.byref(ctypes.c_uint32())))
+        found = [] if failed else [f"{row.name} (pid {row.pid})" for row in rows[:count.value]]
+        return ", ".join(found) or "an unknown process"
+    finally:
+        manager.RmEndSession(session)
+
+
 def clean_home(state: dict) -> None:
     if state.get("lane") != "installed" and os.environ.get("PE_ACCEPT_KEEP_HOME") != "1":
         home = Path(state["home"]).resolve()
@@ -1218,11 +1247,13 @@ def clean_home(state: dict) -> None:
             for attempt in range(5):
                 try:
                     return shutil.rmtree(target, onexc=writable)
-                except OSError:
+                except OSError as error:
                     if not container.exists():
                         return
                     if attempt == 4:
-                        raise
+                        held = error.filename or target
+                        raise RuntimeError(f"No Revit of this run is left open, but its home stays on disk: {held} "
+                                           f"({error.strerror}), open in {holders(held)}") from error
                     time.sleep(2)
 
 
@@ -1246,7 +1277,16 @@ def checkout_residue(active: list[dict], checkout: Path) -> list[dict]:
 
 
 def processes() -> list[dict]:
-    return []
+    if os.name == "nt":
+        listed = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process"
+             " | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress"],
+            capture_output=True, encoding="utf-8", errors="replace", creationflags=QUIET).stdout
+        return json.loads(listed or "[]", strict=False)
+    listed = subprocess.run(["ps", "-eo", "pid=,ppid=,comm=,args="], capture_output=True, encoding="utf-8", errors="replace").stdout
+    return [{"ProcessId": int(pid), "ParentProcessId": int(parent), "Name": name, "CommandLine": " ".join(rest)}
+            for pid, parent, name, *rest in (line.split() for line in listed.splitlines() if line.strip())]
 
 
 def revit_pids(state_root: Path | None = None) -> list[int]:

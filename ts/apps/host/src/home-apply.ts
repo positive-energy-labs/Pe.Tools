@@ -1,5 +1,5 @@
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
-import type { Caller } from "@pe/host-contracts/agent";
+import type { Caller, RefusalCode } from "@pe/host-contracts/agent";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import type { StateRoot } from "@pe/host-contracts/storage-types";
 import {
@@ -34,7 +34,7 @@ export interface HomeFileAt {
   readonly pointer?: string | null;
 }
 
-const refused = (problem: string, status: number, message: string) =>
+const refused = (problem: RefusalCode, status: number, message: string) =>
   new Refused({ problem, status, message });
 
 const fromContent = (error: ContentError) =>

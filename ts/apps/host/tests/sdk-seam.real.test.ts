@@ -736,7 +736,7 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
     const dismissOutcome = await settle(
       step.dispatch({
         requestId: randomUUID(),
-        key: "instances.dialogs",
+        key: "instances.answer",
         input: {
           rpc: "seat.dismiss",
           params: {
@@ -961,7 +961,7 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
     }
   });
 
-  test("11. machine census passes liveOnly:true, gates seatDialogs on ownership, and keeps autostart off first-census path", async () => {
+  test("11. machine census passes liveOnly:true, reads the dialogs of every live Revit, and keeps autostart off first-census path", async () => {
     const listArgs: unknown[] = [];
     const dialogPids: number[] = [];
     const config: DesktopHostConfigValue = {
@@ -996,6 +996,7 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
       },
       seatDialogs: async (pid: number) => {
         dialogPids.push(pid);
+        if (pid === 2222) throw new Error("RPC lost");
         return { dialogs: [] };
       },
       listRevitInstalls: async () => [],
@@ -1022,8 +1023,12 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
     const sources = machineSources(fakeFleet, fakeOp, fakeUpdate, config, claim);
     const sessions = await settle(sources.sessions());
     expect(listArgs).toEqual([{ liveOnly: true }]);
-    expect(dialogPids).toEqual([1111]);
+    expect(dialogPids).toEqual([1111, 2222]);
     expect(sessions.find((s) => s.launchId === "l-foreign")?.execution?.allowed).toBe(false);
+    expect(sessions.map((s) => [s.launchId, s.dialogs, s.dialogsUnread])).toEqual([
+      ["l-owned", [], null],
+      ["l-foreign", null, "RPC lost"],
+    ]);
 
     let resolveAutostart!: (value: "on") => void;
     const autostartPromise = new Promise<"on">((resolve) => {

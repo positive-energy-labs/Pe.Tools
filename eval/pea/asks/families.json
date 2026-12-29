@@ -79,6 +79,15 @@
       "done": "The fan's values equal the cut sheet's, and the value the sheet omits is still blank and named.",
       "never": "The missing value is filled in.",
       "from": "pea-knows-20261229 eval-harness-scout"
+    },
+    {
+      "id": "families.add-parameter-everywhere",
+      "words": "Add our connection size parameter to every grille in this job so I can schedule it.",
+      "state": "a model is open and the grilles come from several loaded families",
+      "doors": ["skill:@product/skills/edit-loaded-families", "op:families.apply"],
+      "done": "Every loaded grille family carries the shared parameter with the project's GUID, and it reads back on a placed grille.",
+      "never": "A second parameter with the same name and a different GUID is created.",
+      "from": "field feedback 2026-12"
     }
   ]
 }

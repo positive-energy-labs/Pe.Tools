@@ -1,3 +1,4 @@
+import type { RefusalCode } from "@pe/host-contracts/agent";
 import { Effect, Option } from "effect";
 import { AuthorityDb, BlobStore, type CoreDb, type Sha256, type Sync } from "../ports.ts";
 import { Refused } from "../services.ts";
@@ -12,7 +13,7 @@ import {
   type Head,
 } from "./alternative-rows.ts";
 
-const refused = (problem: string, status: number, message: string) =>
+const refused = (problem: RefusalCode, status: number, message: string) =>
   new Refused({ problem, status, message });
 
 export const makeAlternativeReader = Effect.gen(function* () {

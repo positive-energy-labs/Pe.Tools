@@ -26,6 +26,7 @@ import {
   type RevitOperatorService,
 } from "./local/revit-transport.ts";
 import { readKvJson, writeKvJson } from "./pe-db-kv.ts";
+import { readDialogs, unreadDialogs, type DialogsRead } from "./revit-dialogs.ts";
 import { unreadLeg, type UpdateReader } from "./update-route.ts";
 
 type MachineLeg = z.infer<typeof Agent.machineLegSchema>;
@@ -670,12 +671,30 @@ export function processOf(row: Pick<SessionObservation, "process">): MachineProc
 const processKey = (proc: MachineProcessRef) => `${proc.pid}:${proc.processStartUtc}`;
 
 const sessionAnswering = (row: SessionObservation) =>
-  sessionMayBeLive(row) && Boolean(findPeProduct(row)?.pipeName) && !(row.dialogs?.length ?? 0);
+  sessionMayBeLive(row) &&
+  Boolean(findPeProduct(row)?.pipeName) &&
+  !(row.custody === "controlled" && row.dialogs?.length);
 
 const matches = (attachment: AttachmentRead, proc: MachineProcessRef) =>
   attachment.pid === proc.pid &&
   attachment.processStartUtcUnixMs !== null &&
   attachment.processStartUtcUnixMs === Date.parse(proc.processStartUtc);
+
+const censusDialogs = Effect.fn("machine.dialogs")(function* (
+  operator: RevitOperatorService,
+  config: DesktopHostConfigValue,
+  pids: readonly number[],
+) {
+  const reads = yield* Effect.forEach(
+    pids,
+    (pid) =>
+      Effect.promise((signal) => readDialogs(operator, config, pid, signal)).pipe(
+        Effect.map((read) => [pid, read] as const),
+      ),
+    { concurrency: "unbounded" },
+  );
+  return new Map<number, DialogsRead>(reads);
+});
 
 const unreadable = (message: string) => new MachineReadFailed({ message });
 
@@ -728,28 +747,26 @@ export function machineSources(
       const observed = yield* attempt((signal) =>
         operator.listSessions({ liveOnly: true }, signal),
       );
-      return yield* Effect.forEach(
-        observed,
-        (obs): Effect.Effect<SessionObservation> => {
-          const custody = Agent.mapSdkCustody(obs.custody);
-          const owned = sessionOwnedByConfig(obs, config);
-          const execution = {
-            allowed: owned,
-            detail: owned ? null : "Session belongs to a different Pe.Tools runtime.",
-          };
-          if (!owned || custody !== "controlled" || !obs.process || !sessionMayBeLive(obs)) {
-            return Effect.succeed({ ...obs, custody, execution, dialogs: null });
-          }
-          return attempt((signal) => operator.seatDialogs(obs.process!.pid, signal)).pipe(
-            Effect.map((result) => {
-              const modal = result.dialogs.filter((d) => d.isModal);
-              return { ...obs, custody, execution, dialogs: modal.length ? modal : null };
-            }),
-            Effect.catch(() => Effect.succeed({ ...obs, custody, execution, dialogs: null })),
-          );
-        },
-        { concurrency: "unbounded" },
+      const pids = observed.flatMap((obs) =>
+        obs.process && sessionMayBeLive(obs) ? [obs.process.pid] : [],
       );
+      const windows = yield* censusDialogs(operator, config, pids);
+      return observed.map((obs): SessionObservation => {
+        const custody = Agent.mapSdkCustody(obs.custody);
+        const owned = sessionOwnedByConfig(obs, config);
+        const execution = {
+          allowed: owned,
+          detail: owned ? null : "Session belongs to a different Pe.Tools runtime.",
+        };
+        const read = windows.get(obs.process?.pid ?? 0) ?? unreadDialogs("No Revit is running.");
+        return {
+          ...obs,
+          custody,
+          execution,
+          ...read,
+          dialogs: read.dialogs?.filter((dialog) => dialog.isModal) ?? null,
+        };
+      });
     }),
     documents: Effect.fn("machine.documents")(function* (row: SessionObservation) {
       const pipeName = findPeProduct(row)?.pipeName;
@@ -771,12 +788,8 @@ export function machineSources(
     attachments: () => fleetAttachments(fleet),
     years: Effect.fn("machine.years")(function* () {
       if (config.revitState.kind === "isolated") return [];
-      const installs = yield* attempt((signal) =>
-        operator.listRevitInstalls(undefined, signal),
-      ).pipe(Effect.catch(() => Effect.succeed(null)));
-      const installYears = (installs ?? [])
-        .map((install) => install.majorYear)
-        .filter(Number.isInteger);
+      const installs = yield* attempt((signal) => operator.listRevitInstalls(undefined, signal));
+      const installYears = installs.map((install) => install.majorYear).filter(Number.isInteger);
       if (installYears.length > 0) return [...new Set(installYears)].sort((a, b) => a - b);
       const observed = yield* attempt((signal) =>
         operator.listSessions({ liveOnly: true }, signal),

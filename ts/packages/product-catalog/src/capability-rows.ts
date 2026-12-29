@@ -1,4 +1,5 @@
 import {
+  capabilityFamilyOf,
   capabilitySchema,
   defaultCapabilityIcon,
   type Capability,
@@ -41,7 +42,7 @@ export function buildCapabilities(
       "native" in command ? (command.native ?? []) : [],
     ),
   );
-  return [
+  const rows: Capability[] = [
     ...[...generated.values()]
       .filter((op) => !op.internal && !hidden.has(op.key) && !Object.hasOwn(commands, op.key))
       .map((op) => ({
@@ -75,4 +76,8 @@ export function buildCapabilities(
     }),
     ...dynamicCapabilityProvider(sources, scriptRevision),
   ];
+  return rows.map((row) => {
+    const family = capabilityFamilyOf(row.key);
+    return family ? { ...row, family } : row;
+  });
 }

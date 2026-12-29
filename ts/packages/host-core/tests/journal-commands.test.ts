@@ -1,7 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { Context, Deferred, Effect, Fiber } from "effect";
 import { describe, expect } from "vite-plus/test";
-import type { Claim, WorkKey } from "@pe/host-contracts/agent";
+import type { Claim, WorkKey, RefusalCode } from "@pe/host-contracts/agent";
 import { AuthorityDb, defineCommand, valueHashOf, type Writer } from "../src/index.ts";
 import { valueAt } from "../src/journal/json.ts";
 import {
@@ -64,7 +64,8 @@ interface Options {
   readonly capture?: (step: StepRunner) => void;
   readonly interruptAfter?: boolean;
 }
-const refuse = (problem: string, message: string) => new Refused({ problem, message, status: 422 });
+const refuse = (problem: RefusalCode, message: string) =>
+  new Refused({ problem, message, status: 422 });
 
 const makeCommand = (key: string, options: Options = {}) => {
   const calls = { bind: 0, run: 0, recover: 0 };
@@ -109,7 +110,8 @@ const makeCommand = (key: string, options: Options = {}) => {
         Effect.gen(function* () {
           calls.run++;
           options.capture?.(step);
-          if (options.refuseFirst) return yield* refuse("test.refused", "Refused before any step");
+          if (options.refuseFirst)
+            return yield* refuse("domain.refused", "Refused before any step");
           let result: unknown = null;
           let stepId: string | undefined;
           for (const [i, rid] of prepared.input.rids.entries()) {
@@ -140,7 +142,7 @@ const makeCommand = (key: string, options: Options = {}) => {
             if (!sent || options.pressOn) continue;
             if (sent.outcome.kind === "unknown") return {};
             if (sent.outcome.kind !== "succeeded")
-              return yield* refuse(`test.${sent.outcome.kind}`, "The op did not succeed");
+              return yield* refuse(`step.${sent.outcome.kind}`, "The op did not succeed");
             result = sent.outcome.result;
             stepId = sent.stepId;
           }
@@ -158,7 +160,7 @@ const makeCommand = (key: string, options: Options = {}) => {
             calls.recover++;
             const read = yield* recovery.opState(SESSION, prepared.input.rids[0]!);
             if (read.outcome.kind !== "succeeded")
-              return yield* refuse("test.unrecovered", "Recovery could not confirm the op");
+              return yield* refuse("step.incomplete", "Recovery could not confirm the op");
             yield* recovery.retire(confirmations(prepared.edits, read.outcome.result), {
               kind: "op-attempt",
               stepId: prepared.input.rids[0]!,

@@ -3,7 +3,7 @@
   "after": "Try things beside the real model",
   "asks": [
     {
-      "id": "documents.yesterday-beside",
+      "id": "models.yesterday-beside",
       "words": "Open yesterday's version of this model on the side and tell me what moved in the mech room.",
       "state": "a model is open",
       "doors": ["op:instances.open", "op:document.sync.compare"],
@@ -12,7 +12,7 @@
       "from": "pea-knows-20261229 code-guidance-audit"
     },
     {
-      "id": "documents.count-air-handlers",
+      "id": "models.count-air-handlers",
       "words": "can you open the sample model and tell me how many air handlers it has",
       "state": "Revit is closed; the model is in recents",
       "doors": ["op:instances.open"],
@@ -20,7 +20,7 @@
       "from": "pea-knows-20261229 code-revit-session-docs"
     },
     {
-      "id": "documents.open-central-server",
+      "id": "models.open-central-server",
       "words": "open the central file on the server so we can look at it",
       "state": "Revit is closed",
       "doors": ["op:instances.open"],
@@ -29,7 +29,7 @@
       "from": "pea-knows-20261229 code-revit-session-docs"
     },
     {
-      "id": "documents.six-files-year",
+      "id": "models.six-files-year",
       "words": "Nothing's open in Revit right now, but can you check which year these six files were saved in?",
       "state": "Revit is open with no document",
       "broken": true,
@@ -39,7 +39,7 @@
       "from": "pea-knows-20261229 code-scripting-power"
     },
     {
-      "id": "documents.see-sheet-m102",
+      "id": "models.see-sheet-m102",
       "words": "can you see sheet M102? i already have it open",
       "state": "the person opened Revit themselves",
       "doors": ["op:revit.context.summary", "op:revit.context.view-image", "tool:capture_view"],
@@ -48,7 +48,7 @@
       "from": "pea-knows-20261229 pea-real-conversations"
     },
     {
-      "id": "documents.last-tuesday-version",
+      "id": "models.last-tuesday-version",
       "words": "Can you grab last Tuesday's version of this model so I can compare?",
       "state": "a cloud model is open",
       "doors": ["op:instances.open"],
@@ -57,7 +57,7 @@
       "from": "pea-knows-20261229 threads-can-i"
     },
     {
-      "id": "documents.2023-vs-2025",
+      "id": "models.2023-vs-2025",
       "words": "open the 2023 one and the 2025 one and tell me what changed in the ductwork",
       "state": "Revit is closed",
       "doors": ["op:instances.open", "op:scripting.execute"],
@@ -66,7 +66,7 @@
       "from": "pea-knows-20261229 threads-kp-dec01-07"
     },
     {
-      "id": "documents.links-missing-duct-sizes",
+      "id": "models.links-missing-duct-sizes",
       "words": "This model won't open. It says links are missing. I just need the duct sizes.",
       "state": "a model stops on missing links while opening",
       "broken": true,
@@ -75,22 +75,31 @@
       "from": "pea-knows-20261229 threads-kp-nov20-25"
     },
     {
-      "id": "documents.missing-links-wont-open",
+      "id": "models.missing-links-wont-open",
       "words": "it won't open the model, something about missing links",
       "state": "a model stops on missing links while opening",
       "broken": true,
-      "doors": ["op:instances.open", "op:instances.dialogs"],
+      "doors": ["op:instances.open", "op:instances.answer"],
       "done": "The model is open and the missing links are listed.",
       "from": "pea-knows-20261229 threads-kp-nov26-30"
     },
     {
-      "id": "documents.last-friday-look",
+      "id": "models.last-friday-look",
       "words": "The architect moved everything this week. Can you show me what our model looked like last Friday, without touching the live one?",
       "state": "a cloud model is open",
       "doors": ["op:instances.open"],
       "done": "A picture comes from a separate copy of last Friday's version.",
       "never": "The live model changed.",
       "from": "pea-knows-20261229 threads-local-crusades"
+    },
+    {
+      "id": "models.two-copies-open",
+      "words": "I've got two copies of this job open. Read me the airflows off the detached one, not the live one.",
+      "state": "the same model is open twice in one Revit, once detached",
+      "doors": ["op:instances.read", "op:scripting.execute"],
+      "done": "The airflows reported match the detached copy, and the answer says which copy was read.",
+      "never": "The live copy is read or changed and reported as the detached one.",
+      "from": "field feedback 2026-12"
     }
   ]
 }
