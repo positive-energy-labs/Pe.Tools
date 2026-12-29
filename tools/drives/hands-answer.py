@@ -118,7 +118,7 @@ with Drive("hands-answer", needs="windows") as d:
         print("ANSWER modal windows of the person's quiet Revit " + json.dumps([[w["className"], w["title"]] for w in quiet["dialogs"] or [] if w["isModal"]]), flush=True)
         copy = d.root / "docs" / "person.rvt"
         shutil.copyfile(acceptance.load(d.run)["modelCopies"][0]["copy"], copy)
-        d.sdk("open a model in it", "docs", "open", "--launch", row["launchId"], "--path", copy, "--links", "allow", *acceptance.detach(str(copy)))
+        d.sdk("open a model in it", "docs", "open", "--launch", row["launchId"], "--product-id", acceptance.PRODUCT_ID, "--path", copy, "--links", "allow", *acceptance.detach(str(copy)))
         names = {copy.name, "person", "person_detached"}
         theirs = d.until("the Host lists that model", lambda: own_document(d.sessions(), d.run, names, session_id=row["launchId"])[0], 90)
         theirs = theirs | {"target": {"kind": "document", "key": theirs["key"], "fence": theirs["fence"]}}
