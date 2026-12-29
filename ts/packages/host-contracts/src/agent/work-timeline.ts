@@ -74,7 +74,7 @@ export const workTimelineSchema = z.strictObject({
 });
 export type WorkTimeline = z.infer<typeof workTimelineSchema>;
 
-export const workTimelineArgsSchema = z.strictObject({
+const workTimelineArgsSchema = z.strictObject({
   works: z
     .array(workKeySchema)
     .readonly()
