@@ -709,6 +709,7 @@ export async function bootHost(options: {
     userHome,
     dbPath,
     fleet,
+    machine,
     inProc,
     readRuntime,
     services: serviceContext,

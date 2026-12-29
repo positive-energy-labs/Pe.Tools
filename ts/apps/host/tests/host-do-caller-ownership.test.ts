@@ -1605,6 +1605,29 @@ rl.on("line", (line) => {
         cmds: (dbRead.prepare("SELECT COUNT(*) AS n FROM command").get() as { n: number }).n,
         attempts: (dbRead.prepare("SELECT COUNT(*) AS n FROM op_attempt").get() as { n: number }).n,
       });
+      const readSelectionDocListCalls = () =>
+        readFileSync(docListLog, "utf8").trim().split("\n").filter(Boolean).length;
+      await expect
+        .poll(
+          () =>
+            host.machine
+              .current()
+              .revit.sessions?.some(
+                (s) =>
+                  s.attachment !== null &&
+                  s.documents !== null &&
+                  s.holdingsLeg.attemptedAtUtc !== null,
+              ) ?? false,
+          { timeout: 25_000 },
+        )
+        .toBe(true);
+      let settledDocListCalls = -1;
+      await expect
+        .poll(() => settledDocListCalls === (settledDocListCalls = readSelectionDocListCalls()), {
+          interval: 200,
+          timeout: 10_000,
+        })
+        .toBe(true);
       const beforeCounts = countRows();
       writeFileSync(docListLog, "");
       writeFileSync(sdkMutationLog, "");
@@ -1614,8 +1637,6 @@ rl.on("line", (line) => {
           .split("\n")
           .filter(Boolean)
           .map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> });
-      const readSelectionDocListCalls = () =>
-        readFileSync(docListLog, "utf8").trim().split("\n").filter(Boolean).length;
       try {
         const mcp = await openMcpSession(host.baseUrl, { authorization: `Bearer ${peaBearer}` });
         const sessionPayload = {
