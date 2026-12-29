@@ -939,13 +939,13 @@ const { key: _nativeKey, ...rehearsal } = hostOpCatalog.find(
 const rehearsalSchema = JSON.parse(rehearsal.responseSchemaJson);
 rehearsalSchema.properties.region = { type: "null" };
 
-const zodSide = <A>(schema: z.ZodType) =>
-  Schema.Unknown.check(
+const zodSide = <A>(schema: z.ZodType): Schema.Codec<A> =>
+  Schema.declare((_u: unknown): _u is A => true).check(
     Schema.makeFilter((u) => {
       const parsed = schema.safeParse(u);
       return parsed.success || z.prettifyError(parsed.error);
     }),
-  ) as unknown as Schema.Codec<A>;
+  );
 const zodOperation = <I extends z.ZodType, O extends z.ZodType>(request: I, response: O) => ({
   request: zodSide<z.input<I>>(request),
   response: zodSide<z.output<O>>(response),

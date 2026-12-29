@@ -77,9 +77,9 @@ const ratchetSchema = z.strictObject({
 type Ask = z.infer<typeof askSchema> & { family: string };
 
 function catalogRows(): Capability[] {
-  const unbound = (() => {
+  const unbound: Parameters<typeof createRouteRegistrations>[0] = () => {
     throw new Error("asks.ts builds the catalog without a host");
-  }) as never;
+  };
   return buildCapabilities(
     {
       ops: [],

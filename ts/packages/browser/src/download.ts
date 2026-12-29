@@ -44,6 +44,45 @@ async function moveInto(downloadDir: string, saved: string, filename: string): P
   }
 }
 
+interface PausedFetch {
+  requestId: string;
+  frameId: string | undefined;
+  responseStatusCode: number;
+  requestUrl: string;
+  responseHeaders: Array<{ name: string; value: string }>;
+}
+
+function readPausedFetch(params: Record<string, unknown>): PausedFetch | null {
+  if (typeof params.requestId !== "string") return null;
+  const request =
+    typeof params.request === "object" && params.request !== null ? params.request : null;
+  const requestUrl =
+    request && "url" in request && typeof request.url === "string" ? request.url : "";
+  const responseHeaders: Array<{ name: string; value: string }> = [];
+  if (Array.isArray(params.responseHeaders)) {
+    for (const entry of params.responseHeaders) {
+      if (
+        typeof entry === "object" &&
+        entry !== null &&
+        "name" in entry &&
+        "value" in entry &&
+        typeof entry.name === "string" &&
+        typeof entry.value === "string"
+      ) {
+        responseHeaders.push({ name: entry.name, value: entry.value });
+      }
+    }
+  }
+  return {
+    requestId: params.requestId,
+    frameId: typeof params.frameId === "string" ? params.frameId : undefined,
+    responseStatusCode:
+      typeof params.responseStatusCode === "number" ? params.responseStatusCode : 0,
+    requestUrl,
+    responseHeaders,
+  };
+}
+
 export async function saveAddress(
   page: {
     send(method: string, params?: Record<string, unknown>): Promise<unknown>;
@@ -62,10 +101,11 @@ export async function saveAddress(
   let refused: { status: number; url: string } | undefined;
   const unsubscribe = page.subscribe((event) => {
     if (event.method !== "Fetch.requestPaused") return;
-    const paused = event.params as unknown as Protocol.Fetch.RequestPausedEvent;
-    const status = paused.responseStatusCode ?? 0;
+    const paused = readPausedFetch(event.params);
+    if (!paused) return;
+    const status = paused.responseStatusCode;
     const header = (name: string) =>
-      paused.responseHeaders?.find((one) => one.name.toLowerCase() === name)?.value ?? "";
+      paused.responseHeaders.find((one) => one.name.toLowerCase() === name)?.value ?? "";
     const asked = header("content-disposition");
     const file =
       /^\s*attachment/i.test(asked) ||
@@ -76,7 +116,7 @@ export async function saveAddress(
       status >= 200 &&
       !(status >= 300 && status < 400);
     const save = final && status < 300 && file;
-    if (final && !save) refused = { status, url: paused.request.url };
+    if (final && !save) refused = { status, url: paused.requestUrl };
     judged ||= final;
     void page
       .send(
@@ -86,7 +126,7 @@ export async function saveAddress(
               requestId: paused.requestId,
               responseCode: status,
               responseHeaders: [
-                ...(paused.responseHeaders ?? []).filter(
+                ...paused.responseHeaders.filter(
                   (one) => one.name.toLowerCase() !== "content-disposition",
                 ),
                 {
