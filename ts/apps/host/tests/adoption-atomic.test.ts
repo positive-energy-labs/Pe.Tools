@@ -70,7 +70,7 @@ test("a failed adoption record rolls back Work, then retry publishes both once",
     expect(adoptions()).toEqual([]);
     expect(effects()).toEqual(previous);
     expect(refused.ok, refused.text).toBe(false);
-    expect(refused.text).toContain("journal.storage");
+    expect(refused.text).toContain("pe.db work.put-all failed");
     db.exec("DROP TRIGGER fail_provenance");
     const retry = await adopt();
     expect(retry.value?.kind, retry.text).toBe("adopted");
