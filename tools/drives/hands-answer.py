@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 import acceptance
-from drive import Drive, own_document
+from drive import Drive, Failed, own_document
 
 PRESS = next((a for before, a in zip(sys.argv, sys.argv[1:]) if before == "--prompt"), None)
 REVIT = r"C:\Program Files\Autodesk\Revit 2026\Revit.exe"
@@ -50,6 +50,9 @@ def titled(dialogs):
 
 def census_row(d, pid):
     machine = d.request("POST", "/pe/reads/value", {"read": "host.resource", "args": {"kind": "machine"}})["body"]["value"]
+    d.keep("last-machine-reading", machine, numbered=False)
+    if machine["revit"]["sessions"] is None and (machine["legs"].get("sessions") or {}).get("error"):
+        raise Failed(f"the census could not read sessions: {machine['legs']['sessions']['error']}")
     return next((row for row in machine["revit"]["sessions"] or [] if (row.get("process") or {}).get("pid") == pid), None)
 
 
@@ -191,6 +194,8 @@ def unsigned_prompt(d):
         left = d.sdk("pe-revit after the press", "seat", "dialogs", "--pid", person.pid)["dialogs"]
         d.check("pe-revit says it is gone", window["hwndHex"].lower() not in [w["hwndHex"].lower() for w in left], left)
         d.until("that Revit registers with the SDK", lambda: registered(d, person.pid), 180)
+        d.sdk("the SDK's sessions in the Host's folder", "session", "list")
+        d.http("the Host's own session reading", "GET", "/instances/readings?read=sessions")
         row = d.until("the Machine reading lists it as connected", lambda: (r := census_row(d, person.pid)) and r["products"] and r, 100)
         build("the prompted Revit", row)
         d.check("as a person's Revit", row["custody"] == "observed", row)
