@@ -247,7 +247,7 @@ restated here.
 
 ## Tried & rejected
 
-- 2026-12-29, counting an ask as told when its door's key appeared anywhere in the always-loaded text: a short key matched inside a longer one and a third of the credit was false. Told now needs the whole key.
+- 2026-12-29, counting an ask as told when its door's key appeared anywhere in the always-loaded text: a short key matched inside a longer one, and over a quarter of the credit was false. Told now needs the whole key.
 - 2026-12-29, hand-written search keywords on each ask, to stand in for what Pea types: whoever writes them fits them to the ranker. The second reading of found comes from queries Pea really sent, taken from run records.
 - 2026-12-29, one score per family that averages the rungs: a guard, a ratchet, a dated proof, a rate and a field count do not share a unit, and an average hid which one moved.
 - 2026-12-15, a keep list of T3 tools for Pea, and sending Pea's instructions without T3's guidance: Pea lost delegation and every tool T3 adds later, and T3's instruction files had to diverge from upstream.
