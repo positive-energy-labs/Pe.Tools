@@ -5,6 +5,7 @@ import {
   type ExecutionTarget,
   type NativeReadOutput,
   type NativeValue,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import type { CatalogReadKey } from "@pe/host-contracts/agent/handle";
@@ -34,7 +35,7 @@ export function sessionFreshnessVersion(session: RevitSessionRef): string {
   return `session:${session.sessionId}:${session.process.instanceId}:${session.process.id}:${session.process.startUtcUnixMs}`;
 }
 
-const refused = (problem: string, message: string, status = 409) =>
+const refused = (problem: RefusalCode, message: string, status = 409) =>
   new Refused({ problem, message, status });
 
 export function resolveRoster(

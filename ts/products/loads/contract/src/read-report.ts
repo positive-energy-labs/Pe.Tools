@@ -1,4 +1,8 @@
-import { decisionSubject, type ReadingDeclaration } from "@pe/host-contracts/agent";
+import {
+  decisionSubject,
+  everyRefusalCode,
+  type ReadingDeclaration,
+} from "@pe/host-contracts/agent";
 import { Effect, Schema } from "effect";
 import {
   buildingFields,
@@ -18,7 +22,7 @@ interface RhvacFile {
   readonly tables: Readonly<Record<"Room" | "System" | "OutdoorDesign" | "Results", Table>>;
 }
 export class UnreadableReport extends Schema.TaggedError<UnreadableReport>()("UnreadableReport", {
-  problem: Schema.String,
+  problem: Schema.Literals(everyRefusalCode),
   message: Schema.String,
 }) {}
 

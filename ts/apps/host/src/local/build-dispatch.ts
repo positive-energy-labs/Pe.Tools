@@ -5,6 +5,7 @@ import {
   type BuildReceipt,
   type DocumentActTarget,
   type DocumentKey,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import type { PlacementBuild } from "@pe/host-contracts/generated";
 import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
@@ -28,7 +29,7 @@ import { Effect, Option } from "effect";
 import { z } from "zod";
 import { fleetLifetimeEffect } from "../fleet-helpers.ts";
 
-const refuse = (problem: string, message: string, status = 409) =>
+const refuse = (problem: RefusalCode, message: string, status = 409) =>
   new Refused({ problem, message, status });
 
 type Input = Omit<

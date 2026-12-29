@@ -2,6 +2,7 @@ import { z } from "zod";
 import { pageKeySchema } from "./contribution.ts";
 import { personKeySchema } from "./decision-key.ts";
 import { documentActTargetSchema } from "./document-key.ts";
+import type { RefusalCode } from "./walls.ts";
 
 export const humanViaSchema = z.enum(["local", "tailnet", "lan", "ssh", "cli"]);
 export const pairingIdSchema = z.string().regex(/^[0-9a-f]{64}$/);
@@ -78,7 +79,7 @@ export const refusalCodes = [
   "script.ungranted-documents",
   "stale-fence",
   "wrong-model",
-] as const;
+] as const satisfies readonly RefusalCode[];
 export const identityRefusalCodes = [
   "identity.path",
   "identity.host",
@@ -88,7 +89,7 @@ export const identityRefusalCodes = [
   "identity.local-only",
   "runtime.owner-mismatch",
   "runtime.owner-missing",
-] as const;
+] as const satisfies readonly RefusalCode[];
 
 export const refusalSchema = z.strictObject({
   code: z.enum(refusalCodes),

@@ -11,6 +11,7 @@ import {
   familyReads,
   instancesReading,
   jsonValue,
+  nextDoor,
   oneName,
   openerOf,
   pageSlugOf,
@@ -33,6 +34,7 @@ import {
   type ExecutionTarget,
   type JsonValue,
   type Machine,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import { join } from "node:path";
 import { withMintedContext } from "./page-identity.ts";
@@ -68,11 +70,11 @@ import type { CallRouteOwners } from "./call-route.ts";
 import { PackageDiscoveryExceeded } from "./pod-index.ts";
 import { checkDocumentKind } from "./gateway-catalog.ts";
 
-const refuse = (problem: string, status: number, message: string) =>
+const refuse = (problem: RefusalCode, status: number, message: string) =>
   new Refused({ problem, status, message });
 
 export const actRefusal = (
-  code: string,
+  code: RefusalCode,
   reason: string,
   actionId?: string,
 ): CapabilityActOutcome => ({
@@ -80,6 +82,7 @@ export const actRefusal = (
   refused: true,
   code,
   reason,
+  ...nextDoor(code),
   ...(actionId && z.uuid().safeParse(actionId).success ? { actionId } : {}),
 });
 
@@ -232,7 +235,7 @@ export async function actCapability(
   const kind = doCapabilityKindOf(key);
   const scope = executionTargetScope(target);
   const refuseUnsent = (
-    code: string,
+    code: RefusalCode,
     reason: string,
     refusal: Pick<Refused, "mayHaveRun"> = {},
   ) => {

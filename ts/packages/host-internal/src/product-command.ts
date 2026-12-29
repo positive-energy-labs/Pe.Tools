@@ -14,6 +14,7 @@ import {
   type DocumentActTarget,
   type DocumentMark,
   type SettingTierRead,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import {
   computeWriteSeal,
@@ -44,24 +45,27 @@ import type { DocumentDecisions } from "@pe/host-core/decisions";
 
 export type ProductDocumentMark = (act: DocumentActTarget) => Promise<DocumentMark>;
 
-export const productRefusal = (message: string, problem = "domain.refused", status = 409) =>
-  new Refused({ problem, message, status });
+export const productRefusal = (
+  message: string,
+  problem: RefusalCode = "domain.refused",
+  status = 409,
+) => new Refused({ problem, message, status });
 
-const productFailure = (problem: string) => (error: unknown) =>
+const productFailure = (problem: RefusalCode) => (error: unknown) =>
   error instanceof Refused
     ? error
     : productRefusal(error instanceof Error ? error.message : String(error), problem);
 
-export const productIO = <A>(problem: string, run: () => Promise<A>) =>
+export const productIO = <A>(problem: RefusalCode, run: () => Promise<A>) =>
   Effect.tryPromise({ try: run, catch: productFailure(problem) });
 
-export const productTry = <A>(problem: string, run: () => A) =>
+export const productTry = <A>(problem: RefusalCode, run: () => A) =>
   Effect.try({ try: run, catch: productFailure(problem) });
 
 export const productDecode = <S extends z.ZodType>(
   schema: S,
   raw: unknown,
-  problem = "input.invalid",
+  problem: RefusalCode = "input.invalid",
 ): Effect.Effect<z.output<S>, Refused> => {
   const result = z.safeParse(schema, raw);
   return result.success

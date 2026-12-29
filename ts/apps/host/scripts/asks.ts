@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { findCapabilities, type Capability } from "@pe/host-contracts/agent";
+import { everyRefusalCode, walls } from "@pe/host-contracts/agent/walls";
 import { peaAgentInstructions, peaProductTools } from "@pe/mcps";
 import { buildCapabilities } from "@pe/product-catalog/capability-rows";
 import { z } from "zod";
@@ -29,8 +30,10 @@ whether Pea knows what it can do; every score is derived from them.
     from    where the words came from
 
   (no flag)   the cheap scorecard: built, told, found per family
-  --check     the gate: asks are valid, no found ask was lost, no new door lacks an ask
-  --write     bank gains into eval/pea/ratchet.json. It never drops a found ask that still exists.
+  --check     the gate: asks are valid, no found ask was lost, no new door lacks an ask, no new wall
+              strands Pea, and every wall's next door exists
+  --write     bank gains into eval/pea/ratchet.json. It never drops a found ask that still exists
+              and never adds a wall to strands.
   --json      every ask with its rungs, for the scorecard page and the drives
   --doors     every key an ask may name as a door, with what it does
   --find      the rows Pea's search returns for some words
@@ -62,6 +65,7 @@ const familySchema = z.strictObject({
 const ratchetSchema = z.strictObject({
   found: z.array(z.string()),
   unasked: z.array(z.string()),
+  strands: z.array(z.string()),
 });
 type Ask = z.infer<typeof askSchema> & { family: string };
 
@@ -201,6 +205,40 @@ function ratchetProblems(now: ReturnType<typeof measure>) {
   ];
 }
 
+const WALLS = "ts/packages/host-contracts/src/agent/walls.ts";
+const strands = () => everyRefusalCode.filter((code) => walls[code] === null).sort();
+
+function wallProblems(rows: readonly Capability[]) {
+  const banked = ratchetSchema.parse(JSON.parse(readFileSync(RATCHET, "utf8"))).strands;
+  const keys = new Set(rows.map((row) => row.key));
+  const now: readonly string[] = strands();
+  const strangers = now.filter((code) => !banked.includes(code));
+  const dead = everyRefusalCode.flatMap((code) => {
+    const next: string | null = walls[code];
+    return next?.includes(":") && !keys.has(next) ? [{ code, next }] : [];
+  });
+  return [
+    ...dead.map(
+      ({ code, next }) =>
+        `Wall ${code} sends Pea to ${next}, which is not a row pe_find can return. Name a door that exists (--doors lists them) in ${WALLS}.`,
+    ),
+    ...strangers.map(
+      (code) =>
+        `Wall ${code} strands Pea. A wall is a refusal code, and every refusal names the next door Pea should try, so a new one lands with its door in ${WALLS}: a key from --doors (op:, route:, skill:), "person" when only the person can do it and the reason says what, "again" for the same call after fixing what the reason names or after a moment, or "internal" for a fault in Pe itself. null is only for the walls already listed under strands in eval/pea/ratchet.json.`,
+    ),
+    ...(!strangers.length && banked.some((code) => !now.includes(code))
+      ? [
+          "eval/pea/ratchet.json is behind: walls gained a next door. Bank it: pnpm --dir ts asks --write",
+        ]
+      : []),
+  ];
+}
+
+function wallLine() {
+  const stranded = strands().length;
+  return `${everyRefusalCode.length} refusal codes: ${everyRefusalCode.length - stranded} name a next door, ${stranded} strand Pea.`;
+}
+
 function table(now: ReturnType<typeof measure>) {
   const line = (label: string, entries: typeof now.scored) => {
     const searchable = entries.filter(({ found }) => found !== null);
@@ -217,6 +255,7 @@ function table(now: ReturnType<typeof measure>) {
     ),
     line("all", now.scored),
     `${now.unasked.length} of ${now.rows.filter((row) => row.kind === "op" || row.kind === "skill").length} operations and skills have no ask.`,
+    wallLine(),
   ].join("\n");
 }
 
@@ -242,15 +281,19 @@ else if (flag("--doors")) {
   if (flag("--write")) {
     const banked = existsSync(RATCHET)
       ? ratchetSchema.parse(JSON.parse(readFileSync(RATCHET, "utf8")))
-      : { found: [], unasked: now.unasked };
+      : { found: [], unasked: now.unasked, strands: strands() };
     const ids = new Set(now.scored.map(({ ask }) => ask.id));
     const kept = banked.found.filter((id) => ids.has(id));
     const found = [...new Set([...kept, ...now.found])].sort();
     const unasked = now.unasked.filter((key) => banked.unasked.includes(key));
-    writeFileSync(RATCHET, `${JSON.stringify({ found, unasked }, null, 2)}\n`);
+    const bankedStrands = strands().filter((code) => banked.strands.includes(code));
+    writeFileSync(
+      RATCHET,
+      `${JSON.stringify({ found, unasked, strands: bankedStrands }, null, 2)}\n`,
+    );
   }
   if (flag("--check") || flag("--write")) {
-    const red = ratchetProblems(now);
+    const red = [...ratchetProblems(now), ...wallProblems(now.rows)];
     if (red.length) {
       console.error(red.join("\n"));
       process.exit(1);

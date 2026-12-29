@@ -1,4 +1,4 @@
-import { refusalSchema } from "@pe/host-contracts/agent";
+import { everyRefusalCode, refusalSchema } from "@pe/host-contracts/agent";
 import { Schema } from "effect";
 import { z } from "zod";
 
@@ -7,7 +7,7 @@ export type Refusal = z.infer<typeof refusalSchema>;
 export class Refused extends Schema.TaggedError<Refused>()("Refused", {
   message: Schema.String,
   status: Schema.Number,
-  problem: Schema.String,
+  problem: Schema.Literals(everyRefusalCode),
   refusal: Schema.declare<Refusal>(
     (value): value is Refusal =>
       typeof value === "object" && value !== null && "code" in value && "reason" in value,

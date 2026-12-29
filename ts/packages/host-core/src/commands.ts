@@ -8,6 +8,8 @@ import {
   workHandleSchema,
   workKey,
   writePreviewSchema,
+  isRefusalCode,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import { canonicalJson, overlaps, sameJson, setAt, valueAt } from "./journal/json.ts";
 import type * as S from "./services.ts";
@@ -17,7 +19,7 @@ import { sha256Hex } from "./sha256.ts";
 type WriteSeal = z.infer<typeof writeSealSchema>;
 
 export const valueHashOf = (value: unknown) => sha256Hex(canonicalJson(value));
-const refuse = (problem: string, message: string, status = 409) =>
+const refuse = (problem: RefusalCode, message: string, status = 409) =>
   new Refused({ problem, status, message });
 export type CommandContract<I = unknown> = { readonly key: string; readonly input?: z.ZodType<I> };
 
@@ -219,7 +221,11 @@ export const selectPreviewReceipt = Effect.fn("Command.selectPreviewReceipt")(fu
     workKey(handle.key) !== workKey(work.key)
   )
     return yield* refuse("preview.stale", "Plan the current Work first");
-  if (plan.planRefusal)
-    return yield* refuse(plan.planRefusalCode ?? "preview.refused", plan.planRefusal);
+  if (plan.planRefusal) {
+    const { planRefusal, planRefusalCode: code = "preview.refused" } = plan;
+    return yield* isRefusalCode(code)
+      ? refuse(code, planRefusal)
+      : refuse("preview.refused", `${code}: ${planRefusal}`);
+  }
   return { preview, seal: plan.seal };
 });

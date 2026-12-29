@@ -1,4 +1,9 @@
-import { sameOpenFence, type DocumentKey, type OpenFence } from "@pe/host-contracts/agent";
+import {
+  sameOpenFence,
+  type DocumentKey,
+  type OpenFence,
+  type RefusalCode,
+} from "@pe/host-contracts/agent";
 import { Effect } from "effect";
 import { z } from "zod";
 import { SpaceStagingInbox } from "../contributions.ts";
@@ -16,7 +21,7 @@ import {
 } from "./outcome.ts";
 import { RehearsalOutcomes } from "./store.ts";
 
-const refused = (problem: string, status: number, message: string) =>
+const refused = (problem: RefusalCode, status: number, message: string) =>
   new Refused({ problem, status, message });
 
 const discardRegion = Effect.fn("Rehearsal.discardRegion")(function* (region: unknown) {

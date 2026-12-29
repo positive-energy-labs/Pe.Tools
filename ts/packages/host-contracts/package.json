@@ -76,6 +76,7 @@
     },
     "./agent/diagnostic-redaction": "./src/agent/diagnostic-redaction.ts",
     "./agent/canonical-target": "./src/agent/canonical-target.ts",
+    "./agent/walls": "./src/agent/walls.ts",
     "./agent/edit-meta": "./src/agent/edit-meta.ts",
     "./agent/author": "./src/agent/author.ts",
     "./agent/route-doc": "./src/agent/route-doc.ts",

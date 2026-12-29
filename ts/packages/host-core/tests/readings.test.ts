@@ -61,7 +61,9 @@ effectTest("Any caller publishes and consumes by name, and whatever cannot be re
       [Effect.succeed({ rows: new Map([[pump, { label: "Pump 1", values: {} }]]) }), "field flow"],
       [Effect.succeed({ rows: new Map() }), "no longer has UniqueId:pump-1"],
       [
-        Effect.fail(new Refused({ problem: "x", status: 504, message: "timed out after 120s" })),
+        Effect.fail(
+          new Refused({ problem: "read.timeout", status: 504, message: "timed out after 120s" }),
+        ),
         "timed out after 120s",
       ],
     ] as const) {

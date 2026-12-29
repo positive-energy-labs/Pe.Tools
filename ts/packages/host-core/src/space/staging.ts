@@ -1,4 +1,4 @@
-import { documentKeySchema } from "@pe/host-contracts/agent";
+import { documentKeySchema, type RefusalCode } from "@pe/host-contracts/agent";
 import { Effect } from "effect";
 import { z } from "zod";
 import type { Sha256 } from "../ports.ts";
@@ -14,7 +14,7 @@ import {
 import { sourceReadingOf } from "./sources.ts";
 import { spaceSceneCacheKey } from "./recipes.ts";
 
-const refused = (problem: string, status: number, message: string) =>
+const refused = (problem: RefusalCode, status: number, message: string) =>
   new Refused({ problem, status, message });
 const textDecoder = new TextDecoder();
 

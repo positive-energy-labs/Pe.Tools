@@ -1,4 +1,8 @@
-import { type DocumentBasisRef, type DocumentKey } from "@pe/host-contracts/agent";
+import {
+  type DocumentBasisRef,
+  type DocumentKey,
+  type RefusalCode,
+} from "@pe/host-contracts/agent";
 import { observedLabel, type DesignSelection, type SelectionLabel } from "./schema.ts";
 import type { AuthorityDb, BlobStore } from "../ports.ts";
 import { RehearsalOutcomes } from "../rehearsal/store.ts";
@@ -65,7 +69,7 @@ export class DesignSelectionResolver extends Context.Service<
   }
 >()("pe/DesignSelectionResolver") {}
 
-const refused = (problem: string, status: number, message: string) =>
+const refused = (problem: RefusalCode, status: number, message: string) =>
   new Refused({ problem, status, message });
 const documentMismatch = (message: string) => refused("selection.document-mismatch", 409, message);
 const trialNotReality = (id: string) =>

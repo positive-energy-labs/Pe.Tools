@@ -52,6 +52,7 @@ export * from "./documents.ts";
 export * from "./target.ts";
 export * from "./thread-work.ts";
 export * from "./turn-element-names.ts";
+export * from "./walls.ts";
 export * from "./write-intent.ts";
 
 export * from "./value.ts";
