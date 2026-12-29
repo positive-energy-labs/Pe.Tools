@@ -44,7 +44,7 @@ const familySkills = (family: CapabilityFamily) =>
     .filter((name) => capabilityFamilyOf(skillPrefix + name) === family);
 
 export const capabilityMap = [
-  `What you can do, one line per family. pe_find finds a family's doors; a [name] is its skill, read with pe_read ${skillPrefix}<name>.`,
+  `What you can do, one line per family. pe_find({family}) lists a family's doors; a [name] is its skill, read with pe_read ${skillPrefix}<name>.`,
   ...capabilityFamilyIds.map((family) => {
     const skills = familySkills(family);
     return `- ${family}: ${familyUnlocks[family]}${skills.length ? ` [${skills.join(", ")}]` : ""}`;
