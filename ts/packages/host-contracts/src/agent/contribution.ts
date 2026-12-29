@@ -1,43 +1,16 @@
 import { z } from "zod";
+import {
+  namespaceIdSchema,
+  packageIdSchema,
+  packageMemberPathSchema,
+  packageSlug,
+} from "../package-path.ts";
 
-const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export { packageIdSchema, packageMemberPathSchema } from "../package-path.ts";
+
 const pageFolder = /^[A-Za-z0-9](?:[A-Za-z0-9._]|-(?!-))*$/;
-export const isCanonicalSlug = (value: string) => slug.test(value);
-const namespaceIdSchema = z
-  .string()
-  .regex(slug)
-  .refine((id) => id.trim() === id);
-const reservedPackageIds = ["pages", "skills", "product"] as const;
-export const packageIdSchema = namespaceIdSchema.refine(
-  (id) => !reservedPackageIds.some((reserved) => reserved === id),
-  "Reserved package namespace",
-);
+export const isCanonicalSlug = (value: string) => packageSlug.test(value);
 export const contributionKindSchema = z.enum(["script", "page", "skill", "member"]);
-
-export const packageMemberPathSchema = z
-  .string()
-  .min(1)
-  .max(1024)
-  .refine(
-    (path) =>
-      path.normalize("NFC") === path &&
-      !/[\\<>:"|?*%#]/.test(path) &&
-      path
-        .split("")
-        .every((character) => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127) &&
-      path
-        .split("/")
-        .every(
-          (segment) =>
-            segment.length > 0 &&
-            segment !== "." &&
-            segment !== ".." &&
-            segment.trim() === segment &&
-            !segment.endsWith(".") &&
-            !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(segment),
-        ),
-    "Expected an exact portable package-relative path",
-  );
 
 const contributionReferenceSchema = z
   .strictObject({

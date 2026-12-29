@@ -28,7 +28,7 @@ import {
   alternativeListRequestSchema,
   alternativeListSchema,
   alternativeViewSchema,
-} from "./agent/design-alternatives.ts";
+} from "./design-alternatives.ts";
 import { bridgeDocumentLineageEventSchema } from "./contracts/session-contracts.ts";
 import { contractSchema, schemaJsonOf } from "./contract-schemas.ts";
 import { spaceQuestionExamples } from "./space-questions.ts";

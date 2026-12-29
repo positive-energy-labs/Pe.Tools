@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import type { DocumentKey } from "@pe/host-contracts/agent";
 import type { OpResponseOf } from "@pe/host-contracts/operation-types";
 import { Button, Input, OutcomeLine } from "@pe/ui/write";
-import { actionResult, submitAction } from "@pe/product-catalog/client/actions";
+import { actionResult } from "@pe/product-catalog/client/actions";
+import { admitOp } from "#/frame/host-call";
 import { askSpace } from "#/scene/scene-source";
 import {
   callExplicit,
@@ -121,12 +122,11 @@ function ForkFromPoint(p: { document: DocumentKey; point: string; onForked: () =
     setState((s) => ({ ...s, busy: true, error: undefined }));
     try {
       actionResult(
-        await submitAction({
-          id: crypto.randomUUID(),
-          key: "alternatives.fork",
-          target: { kind: "host" },
-          input: { document: p.document, point: p.point, name: name.trim() },
-        }),
+        await admitOp(
+          "alternatives.fork",
+          { document: p.document, point: p.point, name: name.trim() },
+          null,
+        ),
       );
       setName("");
       setState({ forked: await forkedFrom(p.document, p.point) });
