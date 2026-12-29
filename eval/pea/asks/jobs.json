@@ -3,7 +3,7 @@
   "after": "It just happens every Monday",
   "asks": [
     {
-      "id": "automations.friday-change-list",
+      "id": "jobs.friday-change-list",
       "words": "Every Friday around 4 I need a list of what changed in the model sent to me.",
       "state": "no model is needed",
       "doors": ["t3:schedule_task"],
@@ -12,7 +12,7 @@
       "from": "pea-knows-20261229 code-guidance-audit"
     },
     {
-      "id": "automations.overnight-at-7",
+      "id": "jobs.overnight-at-7",
       "words": "Every morning at 7 send me what changed in the model overnight.",
       "state": "no model is needed",
       "doors": ["t3:schedule_task"],
@@ -20,7 +20,7 @@
       "from": "pea-knows-20261229 code-capability-catalog"
     },
     {
-      "id": "automations.weekday-look-over",
+      "id": "jobs.weekday-look-over",
       "words": "Every weekday at 7 can you look over my project and tell me what changed since yesterday?",
       "state": "no model is needed",
       "doors": ["t3:schedule_task"],
@@ -29,7 +29,7 @@
       "from": "pea-knows-20261229 code-pods"
     },
     {
-      "id": "automations.summary-missing",
+      "id": "jobs.summary-missing",
       "words": "My end of day summary hasn't shown up all week.",
       "state": "a scheduled job has been failing",
       "broken": true,
@@ -38,7 +38,7 @@
       "from": "pea-knows-20261229 code-pods"
     },
     {
-      "id": "automations.new-rfis",
+      "id": "jobs.new-rfis",
       "words": "Can it grab new RFIs from the project website and put them in one list for me?",
       "state": "the person has a login to the website",
       "doors": ["t3:schedule_task", "shell:pea browser"],
@@ -47,7 +47,7 @@
       "from": "pea-knows-20261229 code-pods"
     },
     {
-      "id": "automations.friday-titleblocks",
+      "id": "jobs.friday-titleblocks",
       "words": "Every Friday afternoon can you check my sheets for missing titleblock info and have a list waiting for me?",
       "state": "no model is needed",
       "doors": ["t3:schedule_task"],
@@ -56,7 +56,7 @@
       "from": "pea-knows-20261229 docs-adr-ledgers"
     },
     {
-      "id": "automations.friday-sheets-changed",
+      "id": "jobs.friday-sheets-changed",
       "words": "every friday can you save me a list of the sheets that changed",
       "state": "no model is needed",
       "doors": ["t3:schedule_task"],
@@ -65,7 +65,7 @@
       "from": "pea-knows-20261229 threads-kp-dec01-07"
     },
     {
-      "id": "automations.morning-list-waiting",
+      "id": "jobs.morning-list-waiting",
       "words": "Every morning at 7 I want a list of what changed in my model yesterday waiting for me.",
       "state": "no model is needed",
       "doors": ["t3:schedule_task"],
@@ -74,7 +74,7 @@
       "from": "pea-knows-20261229 threads-kp-dec17-23"
     },
     {
-      "id": "automations.friday-emails-and-model",
+      "id": "jobs.friday-emails-and-model",
       "words": "Every Friday I have to check who emailed about this job and what changed in the model. Can that just happen?",
       "state": "no model is needed",
       "doors": ["t3:schedule_task"],
@@ -82,7 +82,7 @@
       "from": "pea-knows-20261229 threads-kp-dec24-29"
     },
     {
-      "id": "automations.morning-warnings",
+      "id": "jobs.morning-warnings",
       "words": "can you check the warnings every morning and tell me if there are new ones",
       "state": "no model is needed",
       "doors": ["t3:schedule_task"],
@@ -90,7 +90,7 @@
       "from": "pea-knows-20261229 threads-kp-nov26-30"
     },
     {
-      "id": "automations.monday-schedule-to-pm",
+      "id": "jobs.monday-schedule-to-pm",
       "words": "every monday i export the equipment schedule and email it to my pm. can you just make that happen",
       "state": "a model is open and no email is set up",
       "doors": ["t3:schedule_task"],

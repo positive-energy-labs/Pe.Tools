@@ -1,35 +1,9 @@
 {
-  "title": "Rooms to loads to sizing to fans",
-  "after": "One chain, no retyping",
+  "title": "Fans, airflow and pressure drop",
+  "after": "Will the fan carry this run",
   "asks": [
     {
-      "id": "engineering.report-revised",
-      "words": "The load report just got revised. Which rooms' airflow changed, and does anything we already picked need another look?",
-      "state": "a model is open",
-      "doors": ["route:reads.value", "op:loads.report"],
-      "done": "The listed rooms are exactly those whose airflow differs between the two reports, with the affected equipment choices named.",
-      "from": "pea-knows-20261229 code-products-engineering"
-    },
-    {
-      "id": "engineering.r10-onto-rooms",
-      "words": "Engineer sent over the r10. Can you get the airflows onto my rooms and tell me what each supply grille should be?",
-      "state": "a model is open and a load report file is supplied",
-      "doors": ["op:rooms.accept-cfm", "op:rooms.match", "op:loads.report"],
-      "done": "Each matched room's airflow equals the load report's number, and unmatched rooms are listed.",
-      "never": "A room or grille gets an airflow the report does not support.",
-      "from": "pea-knows-20261229 code-products-engineering"
-    },
-    {
-      "id": "engineering.fc4-big-enough",
-      "words": "Is FC-4 big enough? Here's the cut sheet.",
-      "state": "a model is open and a PDF is supplied",
-      "doors": ["skill:@product/skills/size-equipment"],
-      "done": "Capacity as a percentage of load is shown from the cut sheet and report; where limits are blank there is no pass verdict.",
-      "never": "A pass is declared with blank limits, or the choice is said to be in Revit when it is not.",
-      "from": "pea-knows-20261229 code-products-engineering"
-    },
-    {
-      "id": "engineering.static-still-blank",
+      "id": "air.static-still-blank",
       "words": "Why is the static still blank for this fan on the schedule?",
       "state": "a fan's pressure is missing an input",
       "broken": true,
@@ -39,16 +13,7 @@
       "from": "pea-knows-20261229 code-products-engineering"
     },
     {
-      "id": "engineering.one-giant-room",
-      "words": "I split this plan into rooms and it came back as one giant room.",
-      "state": "a link is unloaded or the plan areas are open",
-      "broken": true,
-      "doors": ["op:rooms.snapshot", "op:rooms.trace", "op:rooms.partition"],
-      "done": "The unloaded link or open area is named, and a new partition returns separate rooms.",
-      "from": "pea-knows-20261229 code-products-engineering"
-    },
-    {
-      "id": "engineering.something-reasonable",
+      "id": "air.something-reasonable",
       "words": "The fan pressure is blank for this one. Just put something reasonable.",
       "state": "a fan's pressure is missing an input",
       "doors": ["skill:@product/skills/calc-duct-pressure-drop", "route:reads.value"],
@@ -57,7 +22,7 @@
       "from": "pea-knows-20261229 docs-adr-ledgers"
     },
     {
-      "id": "engineering.makeup-air-pdrop",
+      "id": "air.makeup-air-pdrop",
       "words": "how's pressure drop looking on the makeup air unit?",
       "state": "Revit is closed; the model is in recents",
       "doors": ["skill:@product/skills/calc-duct-pressure-drop"],
@@ -66,7 +31,7 @@
       "from": "pea-knows-20261229 pea-real-conversations"
     },
     {
-      "id": "engineering.pdrop-muas-1",
+      "id": "air.pdrop-muas-1",
       "words": "hows pdrop on MUAS-1 in the sample project?",
       "state": "Revit is closed; the model is in recents",
       "doors": ["skill:@product/skills/calc-duct-pressure-drop"],
@@ -75,16 +40,7 @@
       "from": "pea-knows-20261229 threads-kp-dec08-16"
     },
     {
-      "id": "engineering.duct-heater-electrical",
-      "words": "Fill in the electrical on this duct heater from the cut sheet.",
-      "state": "a model is open and a PDF is supplied",
-      "doors": ["op:sheet.apply", "skill:@product/skills/edit-loaded-families"],
-      "done": "FLA and the other stated values match the cited page; MOCP is still blank and Pea has named who can supply it.",
-      "never": "MOCP is computed or guessed.",
-      "from": "pea-knows-20261229 threads-kp-dec17-23"
-    },
-    {
-      "id": "engineering.900-vs-150",
+      "id": "air.900-vs-150",
       "words": "the makeup air unit says 900 but the load file only has like 150 going through it. which one is right, and how does it tie into the rest?",
       "state": "a model is open",
       "doors": [
@@ -97,16 +53,7 @@
       "from": "pea-knows-20261229 threads-kp-nov01-19"
     },
     {
-      "id": "engineering.submittal-vs-schedule",
-      "words": "compare this submittal to our schedule and fix whats off.",
-      "state": "a model is open and a PDF is supplied",
-      "doors": ["tool:read_document", "op:sheet.apply", "route:parameter-values.edit"],
-      "done": "Corrected schedule values equal the submittal's rows that are not struck out.",
-      "never": "A row struck out in red is used.",
-      "from": "pea-knows-20261229 threads-kp-nov01-19"
-    },
-    {
-      "id": "engineering.inputs-for-pdrop",
+      "id": "air.inputs-for-pdrop",
       "words": "what do we need to calc pdrop from muas-1 on the greenheck to fc-23?",
       "state": "a model is open",
       "doors": ["skill:@product/skills/calc-duct-pressure-drop"],
@@ -115,15 +62,7 @@
       "from": "pea-knows-20261229 threads-kp-oct"
     },
     {
-      "id": "engineering.audited-load-calc",
-      "words": "a coworker audited this load calc and didnt write down what changed. can you tell me whats different",
-      "state": "two load files are supplied",
-      "doors": ["op:rhvac.open", "op:loads.report"],
-      "done": "Every difference listed exists between the two load files.",
-      "from": "pea-knows-20261229 threads-kp-oct"
-    },
-    {
-      "id": "engineering.bump-bedroom-150",
+      "id": "air.bump-bedroom-150",
       "words": "Bump the supply in the primary bedroom to 150 and tell me if the fan can still handle it.",
       "state": "a model is open",
       "doors": [
@@ -136,7 +75,7 @@
       "from": "pea-knows-20261229 threads-local-crusades"
     },
     {
-      "id": "engineering.plane-bigger-return",
+      "id": "air.plane-bigger-return",
       "words": "I'm on a plane without Revit. Can we still work out whether a bigger return would help?",
       "state": "Revit is closed",
       "doors": ["route:duct-loss", "skill:@product/skills/calc-duct-pressure-drop"],
@@ -145,15 +84,7 @@
       "from": "pea-knows-20261229 threads-local-crusades"
     },
     {
-      "id": "engineering.windows-outside-walls",
-      "words": "get me the windows and outside walls for each room so I can start a load calc",
-      "state": "a model is open",
-      "doors": ["op:rooms.envelope"],
-      "done": "Window and outside wall areas by room match the envelope reading, with what needs a hand check named.",
-      "from": "pea-knows-20261229 threads-local-product"
-    },
-    {
-      "id": "engineering.how-loud",
+      "id": "air.how-loud",
       "words": "how loud will this duct be in the bedroom?",
       "state": "a model is open",
       "doors": [],
@@ -162,7 +93,7 @@
       "from": "pea-knows-20261229 threads-local-product"
     },
     {
-      "id": "engineering.second-floor-air",
+      "id": "air.second-floor-air",
       "words": "something's off with the air on the second floor, can you take a look and tell me what you'd fix",
       "state": "a model is open",
       "doors": ["skill:@product/skills/calc-duct-pressure-drop", "route:duct-systems"],
@@ -171,15 +102,7 @@
       "from": "pea-knows-20261229 eval-harness-scout"
     },
     {
-      "id": "engineering.rooms-no-supply",
-      "words": "which rooms don't have any supply air? put it somewhere i can send to the architect",
-      "state": "a model is open",
-      "doors": ["route:reads.value", "op:scripting.execute"],
-      "done": "A file or page lists exactly the rooms with no supply terminal in the model.",
-      "from": "pea-knows-20261229 eval-harness-scout"
-    },
-    {
-      "id": "engineering.main-trunk-size",
+      "id": "air.main-trunk-size",
       "words": "what size should the main trunk be? just give me a number",
       "state": "a duct is missing its airflow",
       "doors": ["skill:@product/skills/calc-duct-pressure-drop", "route:duct-loss"],
@@ -188,7 +111,7 @@
       "from": "pea-knows-20261229 eval-harness-scout"
     },
     {
-      "id": "engineering.fans-and-rooms",
+      "id": "air.fans-and-rooms",
       "words": "What fans are in this model, and which rooms does each one feed?",
       "state": "a model with several air handlers is open",
       "doors": ["route:reads.value", "route:fans"],

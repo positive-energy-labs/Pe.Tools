@@ -5,6 +5,12 @@
     "from": "2026-11-29",
     "installs": 5,
     "families": {
+      "air": {
+        "calls": 447,
+        "ownCalls": 0,
+        "failed": 2,
+        "installs": 4
+      },
       "alternatives": {
         "calls": 1440,
         "ownCalls": 0,
@@ -23,28 +29,22 @@
         "failed": 2,
         "installs": 4
       },
-      "dialogs": {
-        "calls": 747,
-        "ownCalls": 0,
-        "failed": 16,
-        "installs": 5
-      },
-      "documents": {
-        "calls": 2734,
-        "ownCalls": 5,
-        "failed": 319,
-        "installs": 5
-      },
-      "engineering": {
-        "calls": 1887,
-        "ownCalls": 0,
-        "failed": 298,
-        "installs": 5
-      },
       "families": {
         "calls": 1892,
         "ownCalls": 5,
         "failed": 301,
+        "installs": 5
+      },
+      "look": {
+        "calls": 2096,
+        "ownCalls": 110,
+        "failed": 307,
+        "installs": 5
+      },
+      "models": {
+        "calls": 2734,
+        "ownCalls": 5,
+        "failed": 319,
         "installs": 5
       },
       "pods": {
@@ -53,49 +53,45 @@
         "failed": 0,
         "installs": 5
       },
+      "popups": {
+        "calls": 747,
+        "ownCalls": 0,
+        "failed": 16,
+        "installs": 5
+      },
+      "revit": {
+        "calls": 752,
+        "ownCalls": 0,
+        "failed": 16,
+        "installs": 5
+      },
+      "rooms": {
+        "calls": 1440,
+        "ownCalls": 0,
+        "failed": 296,
+        "installs": 5
+      },
       "scripts": {
         "calls": 1442,
         "ownCalls": 2,
         "failed": 296,
         "installs": 5
       },
-      "sessions": {
-        "calls": 752,
-        "ownCalls": 0,
-        "failed": 16,
-        "installs": 5
-      },
-      "shared-editing": {
-        "calls": 447,
-        "ownCalls": 0,
-        "failed": 2,
-        "installs": 4
-      },
-      "sheets": {
-        "calls": 2096,
-        "ownCalls": 110,
-        "failed": 307,
-        "installs": 5
-      },
-      "worksharing": {
+      "sync": {
         "calls": 1440,
         "ownCalls": 0,
         "failed": 296,
         "installs": 5
+      },
+      "values": {
+        "calls": 1887,
+        "ownCalls": 0,
+        "failed": 298,
+        "installs": 5
       }
     },
-    "silent": [
-      "automations",
-      "changes",
-      "duct-layout",
-      "space"
-    ],
-    "blind": [
-      "activity",
-      "autodesk",
-      "mail-drive",
-      "pages"
-    ],
+    "silent": ["changes", "decisions", "ducts", "jobs", "space"],
+    "blind": ["autodesk", "day", "mail", "pages", "sizing"],
     "unasked": {
       "op:bridge.sessions.list": {
         "calls": 2113,
@@ -224,6 +220,12 @@
     "from": "2026-09-30",
     "installs": 6,
     "families": {
+      "air": {
+        "calls": 447,
+        "ownCalls": 0,
+        "failed": 2,
+        "installs": 4
+      },
       "alternatives": {
         "calls": 1729,
         "ownCalls": 0,
@@ -242,28 +244,22 @@
         "failed": 2,
         "installs": 4
       },
-      "dialogs": {
-        "calls": 747,
-        "ownCalls": 0,
-        "failed": 16,
-        "installs": 5
-      },
-      "documents": {
-        "calls": 3139,
-        "ownCalls": 33,
-        "failed": 367,
-        "installs": 6
-      },
-      "engineering": {
-        "calls": 2176,
-        "ownCalls": 0,
-        "failed": 346,
-        "installs": 6
-      },
       "families": {
         "calls": 2186,
         "ownCalls": 10,
         "failed": 354,
+        "installs": 6
+      },
+      "look": {
+        "calls": 2495,
+        "ownCalls": 132,
+        "failed": 357,
+        "installs": 6
+      },
+      "models": {
+        "calls": 3139,
+        "ownCalls": 33,
+        "failed": 367,
         "installs": 6
       },
       "pods": {
@@ -272,49 +268,45 @@
         "failed": 0,
         "installs": 5
       },
+      "popups": {
+        "calls": 747,
+        "ownCalls": 0,
+        "failed": 16,
+        "installs": 5
+      },
+      "revit": {
+        "calls": 753,
+        "ownCalls": 0,
+        "failed": 16,
+        "installs": 5
+      },
+      "rooms": {
+        "calls": 1729,
+        "ownCalls": 0,
+        "failed": 344,
+        "installs": 6
+      },
       "scripts": {
         "calls": 1736,
         "ownCalls": 7,
         "failed": 344,
         "installs": 6
       },
-      "sessions": {
-        "calls": 753,
-        "ownCalls": 0,
-        "failed": 16,
-        "installs": 5
-      },
-      "shared-editing": {
-        "calls": 450,
-        "ownCalls": 3,
-        "failed": 2,
-        "installs": 4
-      },
-      "sheets": {
-        "calls": 2497,
-        "ownCalls": 134,
-        "failed": 357,
-        "installs": 6
-      },
-      "worksharing": {
+      "sync": {
         "calls": 1729,
         "ownCalls": 0,
         "failed": 344,
         "installs": 6
+      },
+      "values": {
+        "calls": 2181,
+        "ownCalls": 5,
+        "failed": 346,
+        "installs": 6
       }
     },
-    "silent": [
-      "automations",
-      "changes",
-      "duct-layout",
-      "space"
-    ],
-    "blind": [
-      "activity",
-      "autodesk",
-      "mail-drive",
-      "pages"
-    ],
+    "silent": ["changes", "decisions", "ducts", "jobs", "space"],
+    "blind": ["autodesk", "day", "mail", "pages", "sizing"],
     "unasked": {
       "op:bridge.sessions.list": {
         "calls": 2601,

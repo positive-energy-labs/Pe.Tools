@@ -1,0 +1,32 @@
+{
+  "title": "Recorded decisions",
+  "after": "What we settled and where the number came from",
+  "asks": [
+    {
+      "id": "decisions.bedroom-airflow-source",
+      "words": "What did we settle on for the bedroom airflow, and where did that number come from?",
+      "state": "a model is open",
+      "doors": ["op:decisions.read"],
+      "done": "The number equals the recorded decision and the cited source is the one stored beside it.",
+      "never": "A number is given when nothing was recorded.",
+      "from": "pea-knows-20261229 code-capability-catalog"
+    },
+    {
+      "id": "decisions.pipe-size-reasons",
+      "words": "I keep picking pipe sizes and three weeks later nobody remembers why. Can we keep track so the others on the job see it too?",
+      "state": "a model is open",
+      "doors": ["op:decisions.record", "skill:@product/skills/build-pod"],
+      "done": "A recorded pipe size with its reason is in the shared project folder and reads back.",
+      "from": "pea-knows-20261229 code-pods"
+    },
+    {
+      "id": "decisions.who-am-i",
+      "words": "It says it can't save my choice because it doesn't know who I am?",
+      "state": "not signed in to Autodesk",
+      "broken": true,
+      "doors": ["op:project.home.get", "op:decisions.record"],
+      "done": "The choice is recorded under the person's Autodesk name and reads back.",
+      "from": "pea-knows-20261229 code-pods"
+    }
+  ]
+}

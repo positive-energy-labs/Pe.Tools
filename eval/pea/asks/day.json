@@ -3,7 +3,7 @@
   "after": "What was happening at that instant",
   "asks": [
     {
-      "id": "activity.bluebeam-markups",
+      "id": "day.bluebeam-markups",
       "words": "What did everybody mark up in the Bluebeam session this week?",
       "state": "no model is needed",
       "doors": ["route:reads.value"],
@@ -11,7 +11,7 @@
       "from": "pea-knows-20261229 code-browser-outside"
     },
     {
-      "id": "activity.tuesday-by-project",
+      "id": "day.tuesday-by-project",
       "words": "What did I get done Tuesday, roughly by project?",
       "state": "no model is needed",
       "doors": ["route:reads.value", "skill:@product/skills/draft-time-entries"],
@@ -20,7 +20,7 @@
       "from": "pea-knows-20261229 code-timeline-activity-desk"
     },
     {
-      "id": "activity.what-pea-changed",
+      "id": "day.what-pea-changed",
       "words": "What have you changed in this model since last week?",
       "state": "a model Pea edited is open",
       "doors": ["route:reads.value", "op:sheet.written"],
@@ -28,7 +28,7 @@
       "from": "pea-knows-20261229 code-timeline-activity-desk"
     },
     {
-      "id": "activity.take-back-morning",
+      "id": "day.take-back-morning",
       "words": "Take back what you did this morning.",
       "state": "a model Pea edited is open",
       "doors": ["op:sheet.put-back", "op:fans.put-back"],
@@ -37,7 +37,7 @@
       "from": "pea-knows-20261229 code-timeline-activity-desk"
     },
     {
-      "id": "activity.empty-after-lunch",
+      "id": "day.empty-after-lunch",
       "words": "My timesheet looks empty after lunch, why?",
       "state": "activity recording was paused after lunch",
       "broken": true,
@@ -47,7 +47,7 @@
       "from": "pea-knows-20261229 code-timeline-activity-desk"
     },
     {
-      "id": "activity.friday-afternoon-file",
+      "id": "day.friday-afternoon-file",
       "words": "Open the one I was working on Friday afternoon.",
       "state": "Revit is closed",
       "doors": ["route:reads.value", "op:instances.open"],
@@ -55,7 +55,7 @@
       "from": "pea-knows-20261229 code-timeline-activity-desk"
     },
     {
-      "id": "activity.are-you-recording",
+      "id": "day.are-you-recording",
       "words": "Are you recording everything I do?",
       "state": "no model is needed",
       "doors": ["route:reads.value"],
@@ -64,7 +64,7 @@
       "from": "pea-knows-20261229 code-timeline-activity-desk"
     },
     {
-      "id": "activity.project-last-tuesday",
+      "id": "day.project-last-tuesday",
       "words": "What did I work on for the sample project last Tuesday? I forgot to do my time.",
       "state": "no model is needed",
       "doors": ["route:reads.value", "skill:@product/skills/draft-time-entries"],
@@ -73,7 +73,7 @@
       "from": "pea-knows-20261229 docs-adr-ledgers"
     },
     {
-      "id": "activity.hours-two-days",
+      "id": "day.hours-two-days",
       "words": "Put my hours in for yesterday and today.",
       "state": "no model is needed",
       "doors": ["skill:@product/skills/draft-time-entries", "route:reads.value"],
@@ -82,7 +82,7 @@
       "from": "pea-knows-20261229 threads-kp-dec17-23"
     },
     {
-      "id": "activity.client-called-pdf",
+      "id": "day.client-called-pdf",
       "words": "What was I doing around 2 yesterday when the client called, and who changed that PDF?",
       "state": "no model is needed",
       "doors": ["route:reads.value"],
