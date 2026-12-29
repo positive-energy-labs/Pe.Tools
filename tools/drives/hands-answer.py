@@ -53,6 +53,11 @@ def census_row(d, pid):
     return next((row for row in machine["revit"]["sessions"] or [] if (row.get("process") or {}).get("pid") == pid), None)
 
 
+def revit_clr():
+    options = json.loads((Path(REVIT).parent / "RevitNET.runtimeconfig.json").read_text(encoding="utf-8"))["runtimeOptions"]
+    return options["tfm"].removesuffix("-windows")
+
+
 def build(who, row):
     print(f"ANSWER {who} runs the add-in build " + json.dumps({k: row.get(k) for k in ("buildStamp", "lane", "sourceRoot", "installedRoot")}), flush=True)
 
@@ -97,10 +102,7 @@ def registered(d, pid):
 def person_starts_revit(d):
     folder = d.root / "person"
     addin, journal = folder / "addin", folder / "journal"
-    built = next(folder for folder in (acceptance.CHECKOUT / "dotnet/Pe.App/bin/Debug.R26", acceptance.CHECKOUT / ".artifacts/bin/Pe.App/Debug.R26")
-                 if folder.is_dir())
-    output = next(path.parent for path in built.glob("net*-windows/Pe.App.dll"))
-    shutil.copytree(output, addin)
+    shutil.copytree(acceptance.CHECKOUT / f"dotnet/Pe.App/bin/Debug.R26/{revit_clr()}-windows", addin)
     journal.mkdir(parents=True)
     (journal / "AddInsSettings.json").write_text('{"DisableAllAddIns":false,"AddInItemSettings":[]}', encoding="utf-8")
     script = journal / "journal.0000.txt"
@@ -111,6 +113,11 @@ def person_starts_revit(d):
     env = {k: v for k, v in d.environment().items() if k not in ("PE_REVIT_INTENT_DIR", "PE_REVIT_STATE_ROOT")} | {
         "PE_REVIT_DISABLE_BADGE": "1", "PE_REVIT_AUTO_AGENT": "1"}
     return subprocess.Popen([REVIT, str(script)], cwd=journal, env=env)
+
+
+def build_addin(d):
+    """A session start loads the add-in that is already built, so this checkout's own must be built first."""
+    d.command("build the add-in", "dotnet", "build", acceptance.ADDIN, "-c", "Debug.R26", f"-p:PeRevitClr={revit_clr()}", "-v:q", "-nologo", limit=600)
 
 
 def our_revit(d):
@@ -197,6 +204,7 @@ with Drive("hands-answer", needs="windows") as d:
     if "--only-prompt" in sys.argv:
         d.setup("--host-only")
     else:
+        build_addin(d)
         d.setup()
         our_revit(d)
         persons_revit(d)
