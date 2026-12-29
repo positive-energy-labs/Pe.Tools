@@ -3,7 +3,7 @@ import {
   updateFailure,
   updateInProgress,
   updatePlanRefusal,
-  type Machine,
+  type DiscoveryMachine,
 } from "@pe/host-contracts/agent";
 import type { UpdaterExecutionOutcome } from "@pe/host-contracts/pe-revit-contract";
 import { updateProgressWords, type Said } from "./model";
@@ -21,7 +21,7 @@ export type UpdateStatus =
   | { readonly state: "applying"; readonly label: string }
   | { readonly state: "failed"; readonly during: "check" | "apply"; readonly message: string };
 
-export function updateStatus(machine: Machine, checking: boolean): UpdateStatus {
+export function updateStatus(machine: DiscoveryMachine, checking: boolean): UpdateStatus {
   const { check, status, phase, currentVersion, planLeg } = machine.update;
   if (updateInProgress(phase))
     return { state: "applying", label: updateProgressWords(phase, check?.targetSemVer) };
@@ -48,7 +48,7 @@ export function updateStatus(machine: Machine, checking: boolean): UpdateStatus 
   return { state: "idle", current: currentVersion, checkError: planLeg.error };
 }
 
-export function updateSaid(machine: Machine, checking = false): Said {
+export function updateSaid(machine: DiscoveryMachine, checking = false): Said {
   const status = updateStatus(machine, checking);
   switch (status.state) {
     case "checking":

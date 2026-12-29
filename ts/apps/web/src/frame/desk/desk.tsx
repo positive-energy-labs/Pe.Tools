@@ -7,7 +7,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { LayoutPanelLeft, X as Close, type LucideIcon } from "lucide-react";
+import { LayoutPanelLeft, X as Close } from "lucide-react";
+import { glyph } from "../glyph";
 import { Scroll } from "@pe/ui/list";
 import { Button } from "@pe/ui/write";
 import { move, piece } from "../move";
@@ -19,8 +20,6 @@ import { useDeskPlaces, type DeskDoc, type DeskPlace } from "./model";
 import { DeskPlus } from "./plus";
 import { WholeDesk } from "./whole";
 import "./desk.css";
-
-export const glyph = (Icon: LucideIcon) => <Icon size={16} strokeWidth={1.75} aria-hidden />;
 
 export function useDeskState() {
   const address = useDeskAddress();
@@ -169,10 +168,11 @@ export function Desk({ sheet }: { sheet: ReactNode }) {
           {layer(
             "whole",
             <WholeDesk
+              visible={!up}
               top={<DeskToggle active={active} />}
               foot={plus}
               revealed={desk.revealed}
-              boards={<Boards groups={groups} />}
+              boards={groups.length ? <Boards groups={groups} /> : null}
             />,
           )}
         </aside>

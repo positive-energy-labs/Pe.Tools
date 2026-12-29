@@ -5,7 +5,6 @@ import { emptyListSearch, type ListSearch } from "@pe/host-contracts/agent/list-
 import { useHint } from "@pe/ui/overlay";
 import { Dialog, DialogContent, DialogTitle } from "@pe/ui/tactile";
 import { Button, OutcomeLine } from "@pe/ui/write";
-import { OpenControlScope } from "#/machine/context";
 import { admittedDestination, locationLabel } from "#/navigation/model";
 import { isUnseen } from "#/navigation/notice-feed";
 import { useDestination } from "#/navigation/state";
@@ -25,13 +24,7 @@ import { OneFind, type FindRow } from "./one-find";
 
 export function RegisterFind() {
   const { state } = useShellLine();
-  return (
-    state.find && (
-      <OpenControlScope>
-        <Find request={state.find} />
-      </OpenControlScope>
-    )
-  );
+  return state.find && <Find request={state.find} />;
 }
 
 function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> }) {
@@ -50,8 +43,8 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
   const face = useFace();
   const desk = useDeskDoor();
   const openRun = useOpenRegisterRow(line.closeFind);
-  const { sessions, idle, recents, years } = useDeskReadings();
-  const launch = useRevitLaunch();
+  const { sessions, recents, years, refusal: stale } = useDeskReadings();
+  const launch = useRevitLaunch(stale);
   const { start, setAsk, outcome, say } = launch;
   const { href: here, origin, pathname, search, hash } = browserAddress();
   const text = query.keywords.trim();
@@ -175,11 +168,12 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
       title: "Tutorial",
       open: () => opening(() => void face.toggle("tutorial")),
     },
-    ...idle.map(
+    ...years.map(
       (year): FindRow => ({
         key: `start:${year}`,
         group: "Desk and session",
         title: `Start Revit ${year}`,
+        refusal: launch.refusal,
         open: () => start(year),
       }),
     ),
@@ -189,7 +183,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
         words: "recent document",
         sub: recent.path,
       };
-      const refusal = recentRefusal(recent);
+      const refusal = launch.refusal ?? recentRefusal(recent);
       const targets = recentRevitTargets(recent, sessions, years);
       if (refusal || targets.length === 0)
         return [

@@ -4,8 +4,8 @@ import {
   updateFailure,
   updateInProgress,
   updatePlanRefusal,
-  type Machine,
-  type MachineSession,
+  type DiscoveryMachine,
+  type DiscoverySession,
   type Reading,
 } from "@pe/host-contracts/agent";
 import type { UpdateProgressPhase } from "@pe/host-contracts/pe-revit-contract";
@@ -21,14 +21,14 @@ export const settingsDestination = (section?: GroupKey, session?: string) =>
     ...(section === "revit" && session ? { session } : {}),
   });
 
-export const machineOf = (reading: Reading<Machine>): Machine | null =>
+export const machineOf = (reading: Reading<DiscoveryMachine>): DiscoveryMachine | null =>
   reading.state === "ready"
     ? reading.observation
     : reading.state === "absent"
       ? null
       : (reading.previous ?? null);
 
-export const disconnected = (reading: Reading<Machine>) =>
+export const disconnected = (reading: Reading<DiscoveryMachine>) =>
   reading.state === "stale" && reading.reason === "disconnected";
 
 export function updateAppReady(phase: UpdateProgressPhase | null) {
@@ -54,7 +54,7 @@ export function updateProgressWords(phase: UpdateProgressPhase | null, version?:
   }
 }
 
-export function runtimeIdentity(reading: Reading<Machine>) {
+export function runtimeIdentity(reading: Reading<DiscoveryMachine>) {
   const host = machineOf(reading)?.host;
   if (!host)
     return reading.state === "absent"
@@ -99,7 +99,7 @@ export function runtimeIdentity(reading: Reading<Machine>) {
   };
 }
 
-export function chipText(reading: Reading<Machine>): string {
+export function chipText(reading: Reading<DiscoveryMachine>): string {
   const identity = runtimeIdentity(reading);
   const waiting = reading.state === "ready" ? planWaits(reading.observation) : null;
   if (waiting)
@@ -109,7 +109,7 @@ export function chipText(reading: Reading<Machine>): string {
   return identity.text;
 }
 
-export function autoOpen(machine: Machine | null): GroupKey | null {
+export function autoOpen(machine: DiscoveryMachine | null): GroupKey | null {
   if (!machine) return null;
   if (planWaits(machine) || updateInProgress(machine.update.phase)) return "update";
   if (
@@ -124,10 +124,10 @@ export function autoOpen(machine: Machine | null): GroupKey | null {
 
 export type Said = { readonly text: string; readonly tone?: "caution" | "done" };
 
-const runningRevitSessions = (sessions: readonly MachineSession[]) =>
+const runningRevitSessions = (sessions: readonly DiscoverySession[]) =>
   sessions.filter(({ row }) => row.state === "ready" || row.state === "stopping");
 
-export function noRunningRevit(reading: Reading<Machine>) {
+export function noRunningRevit(reading: Reading<DiscoveryMachine>) {
   if (reading.state !== "ready") return false;
   const sessions = reading.observation.revit.sessions;
   return (
@@ -137,12 +137,12 @@ export function noRunningRevit(reading: Reading<Machine>) {
   );
 }
 
-export function noRevitConnection(reading: Reading<Machine>) {
+export function noRevitConnection(reading: Reading<DiscoveryMachine>) {
   return noRunningRevit(reading) ? "No Revit is running" : "No Revit is connected";
 }
 
-export function revitState(machine: Machine): Said {
-  const sessions: readonly MachineSession[] | null = machine.revit.sessions;
+export function revitState(machine: DiscoveryMachine): Said {
+  const sessions: readonly DiscoverySession[] | null = machine.revit.sessions;
   if (sessions === null)
     return {
       text: machine.legs.sessions?.error ? "Can’t check Revit" : "Checking Revit…",

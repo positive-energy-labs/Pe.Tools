@@ -1,12 +1,11 @@
 import type { ReactNode } from "react";
-import type { AppSurface, Machine, Reading } from "@pe/host-contracts/agent";
+import type { AppSurface, DiscoveryMachine, Reading } from "@pe/host-contracts/agent";
 import { OutcomeLine } from "@pe/ui/write";
 import { useDiagnostics } from "#/host/diagnostics";
 import { attention } from "@pe/host-contracts/agent";
 import { autoOpen, disconnected, hhmm, machineOf, revitState, type GroupKey } from "./model";
 import { staleRefusal } from "./use-machine";
 import { RevitGroup } from "./revit";
-import { OpenControlScope } from "./context";
 import { HomesSettings, HostGroup } from "./host";
 import { ProjectFolders } from "./project-folders";
 import { ApertureCard } from "../frame/aperture-card";
@@ -47,7 +46,7 @@ export function SettingsBody({
   onGroup,
   appearance = true,
 }: {
-  reading: Reading<Machine>;
+  reading: Reading<DiscoveryMachine>;
   shell: AppSurface;
   group?: GroupKey | null;
   session?: string;
@@ -81,11 +80,7 @@ export function SettingsBody({
           label: "Revit",
           state: revitState(machine).text,
           tone: revitState(machine).tone,
-          body: (
-            <OpenControlScope>
-              <RevitGroup machine={machine} refusal={refusal} session={session} />
-            </OpenControlScope>
-          ),
+          body: <RevitGroup machine={machine} refusal={refusal} session={session} />,
         },
         {
           key: "update",

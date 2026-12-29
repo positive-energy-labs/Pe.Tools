@@ -6,7 +6,7 @@ import { pagesOf, type CapabilityCatalog, type PageCatalog } from "@pe/host-cont
 import { previousOf, useResourceReading } from "#/host/environment-state";
 import { useShellLine } from "../line-scope";
 import { Picker, type PickRow } from "../line-slots";
-import { glyph } from "./desk";
+import { glyph } from "#/frame/glyph";
 import { toolRefusal, type DeskDoc } from "./model";
 
 type Tool = ReturnType<typeof useShellLine>["allTools"][number] & { page?: string };

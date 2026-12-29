@@ -1,6 +1,6 @@
 import { useEffect, useState, useTransition } from "react";
 import type { z } from "zod";
-import type { AppSurface, Machine } from "@pe/host-contracts/agent";
+import type { AppSurface, DiscoveryMachine } from "@pe/host-contracts/agent";
 import type { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { Button, Input, OutcomeLine } from "@pe/ui/write";
 import { peClient } from "#/host/pe-client";
@@ -14,7 +14,7 @@ export function HostGroup({
   surface,
   stale,
 }: {
-  machine: Machine;
+  machine: DiscoveryMachine;
   surface: AppSurface;
   stale: string | null;
 }) {

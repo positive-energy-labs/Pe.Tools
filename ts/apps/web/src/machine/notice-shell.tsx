@@ -1,8 +1,6 @@
-import type { Machine } from "@pe/host-contracts/agent";
-import { useResourceReading } from "#/host/environment-state";
+import { useMachine } from "./use-machine";
 import { NoticeCard } from "./notice";
 
 export function NoticeShell() {
-  const reading = useResourceReading<Machine>({ kind: "machine" });
-  return <NoticeCard reading={reading} />;
+  return <NoticeCard reading={useMachine()} />;
 }

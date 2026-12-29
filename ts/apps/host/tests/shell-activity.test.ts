@@ -600,6 +600,39 @@ effectTest(
     }),
 );
 
+effectTest("Desk reads the latest activity first without changing the chronological export", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(window.toMs);
+    const { db, connect, page, read } = yield* open();
+    const history = new ActivityHistory(db);
+    connect(history);
+    tray(history)(0);
+    for (let i = 1; i <= 105; i++)
+      history.observe({
+        source: "revit",
+        at: fromMs + i,
+        target,
+        event: { kind: "active" },
+        ...processId,
+      });
+    const args = { ...window, newestFirst: true };
+    const first = yield* page(args);
+    expect(first.rows[0]?.at).toBe(fromMs + 105);
+    expect(first.next).not.toBeNull();
+    expect((yield* Effect.flip(read({ ...window, after: first.next }))).status).toBe(409);
+    const readAll = Effect.fn(function* (query: typeof window) {
+      const rows = [];
+      let result = yield* page(query);
+      while (result.next) {
+        rows.push(...result.rows);
+        result = yield* page({ ...query, after: result.next });
+      }
+      return [...rows, ...result.rows];
+    });
+    expect(yield* readAll(args)).toEqual((yield* readAll(window)).reverse());
+  }),
+);
+
 const mail = { ...app, app: "Mail", pid: 19 };
 for (const [transition, event, lastInput, quietWindow = app] of [
   ["switch", mail, 5000],

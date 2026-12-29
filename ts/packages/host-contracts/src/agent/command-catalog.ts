@@ -98,7 +98,7 @@ const familiesPartsSchema = z.object({
   records: z.array(z.string()).nullable(),
 });
 
-const none = z.undefined();
+const none = z.undefined().optional();
 const object = z.record(z.string(), z.unknown());
 const ok = z.object({ ok: z.boolean() }).passthrough();
 type ActionReceiptOutput = z.ZodType<ActionReceipt>;

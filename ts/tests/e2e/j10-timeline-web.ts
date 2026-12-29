@@ -304,10 +304,24 @@ try {
 
   await page.send("Page.navigate", { url: fansLive });
   const B = seed.alternatives.B;
+  await pressShown(page, { role: "button", name: "Document history" });
   const markB = `[data-timeline="mark"][data-source="${B.id}"] button`;
   await until(
     "the Timeline with Alternative B",
     async () => !!(await attr(page, markB, "aria-label")),
+  );
+  const times = await evaluate<number[]>(page, () =>
+    JSON.stringify(
+      [...document.querySelectorAll<HTMLTimeElement>('[data-timeline="mark"] time')].map((time) =>
+        Date.parse(time.dateTime),
+      ),
+    ),
+  );
+  assert.ok(times.length > 1 && times.every(Number.isFinite));
+  assert.deepEqual(
+    times,
+    times.toSorted((a, b) => b - a),
+    "document history shows newest first",
   );
   await pressShown(page, markB);
   const detail = `[data-alternative-detail="${B.id}"]`;
@@ -502,6 +516,7 @@ try {
     );
   });
   const s = seed.syncs;
+  await pressShown(page, { role: "button", name: "Document history" });
   const markOf = (id: string) => `[data-timeline="mark"][data-source="${id}"] button`;
   await until("sync marks", async () => !!(await attr(page, markOf(s.s2), "aria-label")));
   assert.match(

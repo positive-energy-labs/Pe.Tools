@@ -114,6 +114,28 @@ test("Chromium: the Desk's Revit row has the restart and stop buttons, and Setti
     .toBe(SESSION_ID);
 });
 
+test("Chromium: user-owned Revit shows its model but cannot sync through the Desk", async () => {
+  const { page } = await openPage(
+    {
+      "session list": sessionCensus([{ ...session, custody: "user_owned" }]),
+      "doc list": {
+        result: { documents: [openModel({ title: "Pump room", isWorkshared: true })] },
+      },
+    },
+    "/settings?desk=whole",
+  );
+  await expect.poll(() => deskText(page)).toContain("Pump room");
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          document.querySelector('[data-desk-revit] button[aria-label="sync"]')?.ariaDisabled ??
+          null,
+      ),
+    )
+    .toBe("true");
+});
+
 test("Chromium: the Desk says which reading failed instead of leaving its lists out", async () => {
   const failed = (detail: string): SdkReply => ({
     error: { message: detail },

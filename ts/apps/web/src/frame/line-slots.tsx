@@ -14,7 +14,7 @@ import { canonicalRouteInput } from "@pe/host-contracts/agent";
 import { Menu, useCollection, type Node } from "@pe/ui/list";
 import { Key } from "@pe/ui/teach";
 import { Button } from "@pe/ui/write";
-import { glyph } from "./desk/desk";
+import { glyph } from "#/frame/glyph";
 import { piece } from "./move";
 import { useOpenRegisterRow } from "./register-rows";
 import { SHELL_REGIONS } from "#/route/teaching";

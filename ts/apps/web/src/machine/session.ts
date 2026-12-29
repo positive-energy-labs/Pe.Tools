@@ -1,18 +1,13 @@
-import { mapSdkCustody, type MachineSession } from "@pe/host-contracts/agent";
+import {
+  documentActTargetSchema,
+  mapSdkCustody,
+  type DiscoverySession,
+  type NativeProcess,
+} from "@pe/host-contracts/agent";
 
-type SessionObservation = MachineSession["row"];
+type SessionObservation = DiscoverySession["row"];
 
 const DOTNET_EPOCH_DIFF_TICKS = 621_355_968_000_000_000n;
-
-function formatTicksUtc(ticks: string): string {
-  try {
-    const value = BigInt(ticks);
-    if (value > DOTNET_EPOCH_DIFF_TICKS) {
-      return new Date(Number((value - DOTNET_EPOCH_DIFF_TICKS) / 10_000n)).toISOString();
-    }
-  } catch {}
-  return new Date(0).toISOString();
-}
 
 export const PHASE_TONE = {
   ready: undefined,
@@ -25,18 +20,16 @@ export const PHASE_TONE = {
 } as const;
 export type Phase = keyof typeof PHASE_TONE;
 
-export interface SessionProcessRef {
-  readonly pid: number;
-  readonly processStartUtc: string;
-  readonly executable: string;
-}
-
-export function processOf(row: SessionObservation): SessionProcessRef | null {
-  if (!row.process) return null;
+export function processOf({ process }: Pick<SessionObservation, "process">): NativeProcess | null {
+  if (!process) return null;
+  const ticks = BigInt(process.startTimeUtcTicks) - DOTNET_EPOCH_DIFF_TICKS;
+  if (ticks <= 0n) return null;
   return {
-    pid: row.process.pid,
-    processStartUtc: formatTicksUtc(row.process.startTimeUtcTicks),
-    executable: row.process.executablePath ?? "Revit.exe",
+    pid: process.pid,
+    processStartUtc: Temporal.Instant.fromEpochNanoseconds(ticks * 100n).toString({
+      fractionalSecondDigits: 7,
+    }),
+    executable: process.executablePath ?? "Revit.exe",
   };
 }
 
@@ -67,6 +60,11 @@ export function phaseOf(row: SessionObservation): Phase {
   }
 }
 
+export const controlRefusal = (row: SessionObservation) =>
+  custodyOf(row) === "controlled"
+    ? executionRefusal(row)
+    : "This Revit window is user-owned (observed only). Use Revit to stop, restart or sync.";
+
 export const selectionOf = (row: SessionObservation): { pid: number } | { id: string } =>
   custodyOf(row) === "observed" && row.process ? { pid: row.process.pid } : { id: row.launchId };
 
@@ -75,7 +73,7 @@ export const selectorWords = (row: SessionObservation) =>
     ? `--pid ${row.process.pid}`
     : `--id ${row.launchId}`;
 
-export const keyOf = (session: MachineSession) =>
+export const keyOf = (session: DiscoverySession) =>
   custodyOf(session.row) === "observed" && session.row.process
     ? `pid:${session.row.process.pid}`
     : session.row.launchId;
@@ -83,7 +81,17 @@ export const keyOf = (session: MachineSession) =>
 export const nameOf = (row: SessionObservation) =>
   custodyOf(row) === "observed" ? "started from the Revit icon" : row.launchId;
 
-export type OpenDocument = NonNullable<MachineSession["documents"]>[number];
+export type OpenDocument = NonNullable<DiscoverySession["documents"]>[number];
+
+export const documentActOf = ({ key, fence }: OpenDocument) =>
+  documentActTargetSchema.safeParse({
+    key: key.id,
+    fence: {
+      incarnationId: fence.openIncarnationId,
+      openId: String(fence.openSequence),
+      keyEpoch: fence.keyEpoch ?? 0,
+    },
+  }).data;
 
 export const documentName = (document: OpenDocument) =>
   document.key.title ?? document.key.modelPath ?? "Untitled document";
@@ -91,10 +99,10 @@ export const documentName = (document: OpenDocument) =>
 export const canSync = (document: OpenDocument) =>
   document.key.isWorkshared && document.key.kind !== "family" && !document.key.isDetached;
 
-export function stakeOf(session: MachineSession, document: OpenDocument) {
+export function stakeOf(session: DiscoverySession, document: OpenDocument) {
   const facts = session.holdingsLeg.error
     ? undefined
-    : session.holdings?.find((row) => row.documentKeyId === document.key.id);
+    : session.holdings?.find((row) => row.key === document.key.id)?.holdings;
   return {
     unsaved: facts?.hasUnsavedChanges ?? null,
     unsynced:
@@ -104,5 +112,5 @@ export function stakeOf(session: MachineSession, document: OpenDocument) {
   };
 }
 
-export const unsavedOf = (session: MachineSession) =>
+export const unsavedOf = (session: DiscoverySession) =>
   (session.documents ?? []).filter((document) => stakeOf(session, document).unsaved === true);

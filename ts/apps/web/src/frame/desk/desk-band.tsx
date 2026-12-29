@@ -1,9 +1,9 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Copy } from "lucide-react";
-import { Button } from "@pe/ui/write";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Copy, RefreshCw } from "lucide-react";
+import { Button, Empty, Input } from "@pe/ui/write";
 import { useShellLine } from "../line-scope";
 import { useOpenRegisterRow } from "../register-rows";
-import { glyph } from "./desk";
+import { glyph } from "../glyph";
 import {
   LANE_META,
   LOG_TICKS,
@@ -18,690 +18,522 @@ import {
 } from "./chronicle";
 import "./desk-band.css";
 
-function toneColor(tone: ChronicleEvent["tone"]): string {
-  switch (tone) {
-    case "alarm":
-      return "var(--alarm)";
-    case "caution":
-      return "var(--caution)";
-    case "done":
-      return "var(--done)";
-    case "accent":
-      return "var(--commit)";
-    default:
-      return "var(--ink-mute)";
-  }
-}
-
-function laneLabel(lane: ChronicleLane): string {
-  return LANE_META.find((item) => item.id === lane)?.label ?? lane;
-}
-
-function isNeedsYou(ev: ChronicleEvent): boolean {
-  return ev.lane === "needs" || ev.unread || ev.tone === "alarm";
-}
-
-function findNearestEvent(
-  events: readonly ChronicleEvent[],
-  targetMs: number,
-): ChronicleEvent | null {
-  let best: ChronicleEvent | null = null;
-  let bestDist = Infinity;
-  for (const ev of events) {
-    const dist = Math.abs(ev.at - targetMs);
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = ev;
-    }
-  }
-  return best;
-}
+const tone = {
+  alarm: "alarm",
+  caution: "caution",
+  done: "done",
+  accent: "commit",
+  neutral: undefined,
+};
+const caption = (lane: ChronicleLane) => LANE_META.find((l) => l.id === lane)?.label;
+const attention = (ev: ChronicleEvent) => ev.lane === "needs" || ev.unread || ev.tone === "alarm";
+const track = 24;
+const height = (LANE_META.length + 1) * track;
 
 function ChronicleBand({
   events,
   now,
-  mutedLanes,
-  onToggleLane,
-  playheadMs,
-  onScrub,
-  focusedId,
-  onSelectEvent,
+  muted,
+  toggle,
+  cursor,
+  scrub,
+  selected,
+  pick,
 }: {
   events: readonly ChronicleEvent[];
   now: number;
-  mutedLanes: ReadonlySet<ChronicleLane>;
-  onToggleLane: (lane: ChronicleLane) => void;
-  playheadMs: number | null;
-  onScrub: (atMs: number | null) => void;
-  focusedId: string | null;
-  onSelectEvent: (event: ChronicleEvent) => void;
+  muted: ReadonlySet<ChronicleLane>;
+  toggle: (lane: ChronicleLane) => void;
+  cursor: number | null;
+  scrub: (at: number | null) => void;
+  selected: string | null;
+  pick: (ev: ChronicleEvent) => void;
 }) {
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const svgRef = useRef<SVGSVGElement>(null);
-  const [dragging, setDragging] = useState(false);
-  const [hoverMs, setHoverMs] = useState<number | null>(null);
-  const [hoverEvent, setHoverEvent] = useState<ChronicleEvent | null>(null);
-  const [measuredWidth, setMeasuredWidth] = useState(920);
-
+  const svg = useRef<SVGSVGElement>(null);
+  const [width, setWidth] = useState(0);
+  const [hover, setHover] = useState<number | null>(null);
+  const [mark, setMark] = useState<ChronicleEvent | null>(null);
   useEffect(() => {
-    const el = wrapRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const update = () => {
-      const w = Math.floor(el.getBoundingClientRect().width);
-      if (w >= 160) setMeasuredWidth(w);
-    };
-    update();
-    const obs = new ResizeObserver(update);
-    obs.observe(el);
-    return () => obs.disconnect();
+    const observer = new ResizeObserver(([entry]) => entry && setWidth(entry.contentRect.width));
+    observer.observe(svg.current!);
+    return () => observer.disconnect();
   }, []);
-
-  const width = measuredWidth;
-  const labelWidth = 92;
-  const rightPad = 14;
-  const trackWidth = Math.max(80, width - labelWidth - rightPad);
-  const topPad = 20;
-  const rowH = 20;
-  const height = topPad + LANE_META.length * rowH + 8;
-
-  const xOf = (at: number) => labelWidth + logX(at, now) * trackWidth;
-
-  const clientToMs = (clientX: number) => {
-    const svg = svgRef.current;
-    if (!svg) return now;
-    const rect = svg.getBoundingClientRect();
-    const sx = ((clientX - rect.left) / Math.max(1, rect.width)) * width;
-    const frac = (sx - labelWidth) / trackWidth;
-    if (frac >= 0.985) return null;
-    return timeFromLogX(frac, now);
+  const x = (ms: number) => logX(ms, now) * width;
+  const pointer = (clientX: number, drag: boolean) => {
+    const rect = svg.current!.getBoundingClientRect();
+    const ms =
+      clientX >= rect.right - 4 ? null : timeFromLogX((clientX - rect.left) / rect.width, now);
+    setHover(ms ?? now);
+    if (drag) scrub(ms);
   };
-
-  const handlePointer = (clientX: number, commit: boolean) => {
-    const ms = clientToMs(clientX);
-    setHoverMs(ms ?? now);
-    if (commit) onScrub(ms);
-  };
-
-  const counts = new Map<ChronicleLane, number>();
-  for (const ev of events) counts.set(ev.lane, (counts.get(ev.lane) ?? 0) + 1);
-  const playX = playheadMs === null ? xOf(now) : xOf(playheadMs);
-
+  const time = hover ?? cursor;
+  const lanes = Map.groupBy(events, (event) => event.lane);
+  lanes.set("needs", events.filter(attention));
   return (
-    <div ref={wrapRef} style={{ width: "100%", minWidth: 0 }}>
-      <svg
-        ref={svgRef}
-        className="db-band-svg"
-        viewBox={`0 0 ${width} ${height}`}
-        style={{ height }}
-        onPointerDown={(e) => {
-          const target = e.target as Element;
-          if (target.closest("[data-lane-toggle]") || target.closest("[data-event-mark]")) return;
-          setDragging(true);
-          e.currentTarget.setPointerCapture(e.pointerId);
-          handlePointer(e.clientX, true);
-        }}
-        onPointerMove={(e) => handlePointer(e.clientX, dragging)}
-        onPointerUp={(e) => {
-          if (!dragging) return;
-          setDragging(false);
-          e.currentTarget.releasePointerCapture(e.pointerId);
-        }}
-        onPointerLeave={() => {
-          if (!dragging) setHoverMs(null);
-          setHoverEvent(null);
-        }}
-        onDoubleClick={() => onScrub(null)}
-      >
-        {LOG_TICKS.map((tick) => {
-          const tx = labelWidth + logX(now - tick.ageMs, now) * trackWidth;
-          const isNow = tick.ageMs === 0;
-          return (
-            <g key={tick.label}>
-              <line
-                x1={tx}
-                x2={tx}
-                y1={topPad - 4}
-                y2={height - 4}
-                stroke={isNow ? "var(--ink)" : "var(--line)"}
-                strokeWidth={isNow ? 1.5 : 1}
-                strokeDasharray={isNow ? undefined : "2 3"}
-              />
-              <text
-                x={tx}
-                y={11}
-                textAnchor={isNow ? "end" : "middle"}
-                fill={isNow ? "var(--ink)" : "var(--ink-mute)"}
-                fontSize={9.5}
-                fontFamily="var(--font-mono)"
-                fontWeight={isNow ? 700 : 400}
-              >
-                {tick.label}
-              </text>
-            </g>
-          );
-        })}
-
-        {LANE_META.map((lane, i) => {
-          const y = topPad + i * rowH;
-          const cy = y + rowH / 2;
-          const muted = mutedLanes.has(lane.id);
-          const count = counts.get(lane.id) ?? 0;
-          return (
-            <g key={lane.id}>
-              <line
-                x1={labelWidth}
-                x2={width - rightPad}
-                y1={y + rowH}
-                y2={y + rowH}
-                stroke="var(--line)"
-                strokeOpacity={0.5}
-              />
-              <g
-                className="db-band-lane"
-                data-lane-toggle=""
-                data-off={muted || undefined}
-                onClick={() => onToggleLane(lane.id)}
-              >
-                <rect x={0} y={y} width={labelWidth - 4} height={rowH} fill="transparent" />
-                <text
-                  x={4}
-                  y={cy + 3.5}
-                  fill="var(--ink)"
-                  fontSize={10.5}
-                  fontFamily="var(--font-mono)"
-                >
-                  {lane.short}
-                </text>
-                <text
-                  x={labelWidth - 10}
-                  y={cy + 3.5}
-                  textAnchor="end"
-                  fill="var(--ink-mute)"
-                  fontSize={9.5}
-                  fontFamily="var(--font-mono)"
-                >
-                  {count}
-                </text>
-              </g>
-            </g>
-          );
-        })}
-
-        {events.map((ev) => {
-          const laneIdx = LANE_META.findIndex((l) => l.id === ev.lane);
-          if (laneIdx < 0 || mutedLanes.has(ev.lane)) return null;
-          const cy = topPad + laneIdx * rowH + rowH / 2;
-          const x1 = xOf(ev.at);
-          const x2 = xOf(ev.through);
-          const span = Math.max(0, x2 - x1);
-          const active = ev.id === focusedId;
-          const color = toneColor(ev.tone);
-          const isSync = ev.lane === "model" && ev.kindLabel.startsWith("Sync");
-
-          return (
-            <g
-              key={ev.id}
-              data-event-mark=""
-              style={{ cursor: "pointer" }}
-              onClick={(e) => {
-                e.stopPropagation();
-                onSelectEvent(ev);
-              }}
-              onPointerEnter={() => setHoverEvent(ev)}
+    <div className="shrink-0 select-none border-b border-line px-3 py-1">
+      <div className="flex items-start gap-2">
+        <div className="flex flex-col">
+          <div className="flex h-row items-center font-serif text-title">Activity</div>
+          {LANE_META.map(({ id, label, short }) => (
+            <Button
+              key={id}
+              kind="quiet"
+              label={label}
+              aria-checked={!muted.has(id)}
+              role="checkbox"
+              hint={muted.has(id) ? `Show ${label}` : `Mute ${label}`}
+              onPress={() => toggle(id)}
             >
-              {span > 3 ? (
-                <rect
-                  x={Math.min(x1, x2)}
-                  y={cy - (active ? 5 : 3.5)}
-                  width={Math.max(4, span)}
-                  height={active ? 10 : 7}
-                  rx={2}
-                  fill={color}
-                  fillOpacity={0.85}
-                  stroke={active ? "var(--ink)" : color}
-                  strokeWidth={active ? 1.5 : 0.6}
+              <span
+                className={
+                  muted.has(id) ? "w-12 text-start text-ink-2 line-through" : "w-12 text-start"
+                }
+              >
+                {short}
+              </span>
+              <span className="min-w-7 text-end font-mono text-ink-2">
+                {lanes.get(id)?.length ?? 0}
+              </span>
+            </Button>
+          ))}
+        </div>
+        <svg
+          ref={svg}
+          aria-label="Recent activity by time, with the newest events on the right"
+          className="db-band-svg font-mono"
+          height={height}
+          onPointerDown={(e) => {
+            if (e.button || (e.target as Element).closest("[data-event-mark]")) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            pointer(e.clientX, true);
+          }}
+          onPointerMove={(e) => pointer(e.clientX, e.currentTarget.hasPointerCapture(e.pointerId))}
+          onPointerLeave={() => setHover(null)}
+          onDoubleClick={() => scrub(null)}
+        >
+          {LOG_TICKS.map(({ label, ageMs }, index) => {
+            const pos = x(now - ageMs);
+            const next = LOG_TICKS[index + 1];
+            return (
+              <g key={label}>
+                <line
+                  x1={pos}
+                  x2={pos}
+                  y1={track}
+                  y2={height}
+                  stroke="var(--line)"
+                  strokeDasharray="2 3"
                 />
-              ) : isSync ? (
-                <polygon
-                  points={`${x1},${cy - 5.5} ${x1 + 5.5},${cy} ${x1},${cy + 5.5} ${x1 - 5.5},${cy}`}
-                  fill={color}
-                  stroke={active ? "var(--ink)" : "var(--page)"}
-                  strokeWidth={active ? 1.5 : 1}
-                />
-              ) : (
-                <circle
-                  cx={x1}
-                  cy={cy}
-                  r={active ? 5 : ev.level === 1 ? 4 : 2.8}
-                  fill={color}
-                  fillOpacity={0.95}
-                  stroke={active ? "var(--ink)" : "var(--page)"}
-                  strokeWidth={active ? 1.5 : 0.8}
-                />
-              )}
+                {(!index || !next || (x(now - next.ageMs) - pos > 36 && pos > 45)) && (
+                  <text
+                    x={pos}
+                    y={16}
+                    textAnchor={!index ? "start" : next ? "middle" : "end"}
+                    fill="var(--ink-2)"
+                  >
+                    {label}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+          {LANE_META.map(({ id }, index) => {
+            const y = track * (index + 1.5);
+            return (
+              <g key={id}>
+                <line x2="100%" y1={y} y2={y} stroke="var(--line)" />
+                {!muted.has(id) &&
+                  lanes.get(id)?.map((ev) => {
+                    if (ev.undated) return null;
+                    const start = x(ev.at);
+                    const span = x(ev.through) - start;
+                    const active = selected === ev.id;
+                    return (
+                      <g
+                        key={ev.id}
+                        data-event-mark=""
+                        data-tone={tone[ev.tone]}
+                        fill="currentColor"
+                        stroke={active ? "var(--ink)" : "var(--page)"}
+                        strokeWidth={active ? 2 : 1}
+                        transform={`translate(${start} ${y})`}
+                        onClick={() => pick(ev)}
+                        onPointerEnter={() => setMark(ev)}
+                        onPointerLeave={() => setMark(null)}
+                      >
+                        {span > 3 ? (
+                          <rect y={-4} width={span} height={8} rx={2} />
+                        ) : ev.lane === "model" && ev.kindLabel.startsWith("Sync") ? (
+                          <path d="M0 -6 6 0 0 6 -6 0Z" />
+                        ) : (
+                          <circle r={active ? 5 : ev.level === 1 ? 4 : 3} />
+                        )}
+                      </g>
+                    );
+                  })}
+              </g>
+            );
+          })}
+          <g pointerEvents="none">
+            {hover !== null && (
+              <line
+                x1={x(hover)}
+                x2={x(hover)}
+                y1={track}
+                y2={height}
+                stroke="var(--ink-2)"
+                strokeDasharray="2 2"
+              />
+            )}
+            <g transform={`translate(${x(cursor ?? now)} ${track})`}>
+              <line y2={height - track} stroke="var(--alarm)" strokeWidth={1.5} />
+              <path d="M-4 -4H4L0 2Z" fill="var(--alarm)" />
             </g>
-          );
-        })}
-
-        {hoverMs !== null && (
-          <line
-            x1={xOf(hoverMs)}
-            x2={xOf(hoverMs)}
-            y1={topPad - 4}
-            y2={height - 4}
-            stroke="var(--ink-mute)"
-            strokeWidth={1}
-            strokeDasharray="2 2"
-            pointerEvents="none"
-          />
-        )}
-
-        <g pointerEvents="none">
-          <line
-            x1={playX}
-            x2={playX}
-            y1={topPad - 6}
-            y2={height - 2}
-            stroke="var(--alarm)"
-            strokeWidth={playheadMs === null ? 1.5 : 2}
-          />
-          <polygon
-            points={`${playX - 4},${topPad - 6} ${playX + 4},${topPad - 6} ${playX},${topPad}`}
-            fill="var(--alarm)"
-          />
-        </g>
-      </svg>
-
-      <div className="db-band-foot">
-        <span className="db-mono">
-          {hoverEvent
-            ? `${fmtClock(hoverEvent.at)} · ${hoverEvent.kindLabel} — ${hoverEvent.title}`
-            : hoverMs !== null
-              ? `Cursor: ${fmtClock(hoverMs)} (${fmtRelative(hoverMs, now)}) · click or drag to jump`
-              : playheadMs !== null
-                ? `Scrubbed to ${fmtClock(playheadMs)} (${fmtRelative(playheadMs, now)})`
-                : "Live NOW · click lane names to mute, click or drag band to scrub full history"}
+          </g>
+        </svg>
+      </div>
+      <div className="flex min-h-row items-center gap-2 text-ink-2">
+        <span className="min-w-0 flex-1 truncate">
+          {mark
+            ? `${fmtClock(mark.at)} · ${mark.kindLabel} · ${mark.title}`
+            : time !== null
+              ? `${new Date(time).toLocaleString()} · ${fmtRelative(time, now)}`
+              : "Drag to browse history · Select a lane name to mute it"}
         </span>
-        {playheadMs !== null && (
-          <button type="button" className="db-filter-quiet" onClick={() => onScrub(null)}>
-            Snap to NOW
-          </button>
-        )}
+        {cursor !== null && <Button kind="quiet" label="Back to now" onPress={() => scrub(null)} />}
       </div>
     </div>
   );
 }
 
+function Details({ event }: { event: ChronicleEvent }) {
+  const open = useOpenRegisterRow();
+  const [copy, setCopy] = useState("");
+  const { registerRow, detail, at, through, undated, unsettled } = event;
+  return (
+    <div data-ground="recess" className="grid gap-1 border-b border-line px-3 py-2 wrap-anywhere">
+      <div className="font-mono text-ink-2">
+        {undated ? "Time unknown" : new Date(at).toLocaleString()}
+        {unsettled ? " · End unknown" : through > at && ` · ${fmtDuration(through - at)}`}
+      </div>
+      {detail && <div className="whitespace-pre-wrap">{detail}</div>}
+      {registerRow?.refusal && <div data-tone="caution">{registerRow.refusal}</div>}
+      {(registerRow || detail) && (
+        <div className="flex items-center gap-2">
+          {registerRow && (
+            <Button
+              label={registerRow.url ? "Open in Tools" : "Mark read"}
+              refusal={registerRow.refusal}
+              onPress={() => open(registerRow)}
+            />
+          )}
+          {detail && (
+            <Button
+              kind="quiet"
+              icon={glyph(Copy)}
+              label="Copy details"
+              onPress={() =>
+                void navigator.clipboard.writeText(detail).then(
+                  () => setCopy("Copied"),
+                  () => setCopy("Could not copy"),
+                )
+              }
+            />
+          )}
+          {copy && <span role="status">{copy}</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type Filter = ChronicleLane | "all";
+
 export function DeskBandView({
+  visible,
   revealed,
   workspace,
 }: {
+  visible: boolean;
   revealed: string | null;
   workspace: ReactNode;
 }) {
   const line = useShellLine();
-  const openRegisterRow = useOpenRegisterRow();
-  const { events, loading, error, now, reload } = useDeskChronicle(line.register);
-
-  const [laneFilter, setLaneFilter] = useState<ChronicleLane | "all">("needs");
-  const [mutedLanes, setMutedLanes] = useState<Set<ChronicleLane>>(() => new Set());
+  const { events, loading, error, now, reload, truncated } = useDeskChronicle(
+    line.register,
+    visible,
+  );
+  const [lane, setLane] = useState<Filter | null>(null);
+  const [muted, setMuted] = useState(new Set<ChronicleLane>());
   const [query, setQuery] = useState("");
-  const [playheadMs, setPlayheadMs] = useState<number | null>(null);
-  const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [pendingScrollId, setPendingScrollId] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const ledgerRef = useRef<HTMLElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!revealed) return;
-    const match = events.find((ev) => ev.registerRow?.key === revealed);
-    if (!match) return;
-    setLaneFilter("all");
-    setFocusedRowId(match.id);
-    setExpandedId(match.id);
-    setPlayheadMs(match.at);
-    setPendingScrollId(match.id);
-  }, [revealed, events]);
-
-  const toggleLane = (lane: ChronicleLane) => {
-    setMutedLanes((prev) => {
-      const next = new Set(prev);
-      if (next.has(lane)) next.delete(lane);
-      else next.add(lane);
-      return next;
-    });
-  };
-
-  const needsCount = useMemo(() => events.filter(isNeedsYou).length, [events]);
-
-  const unmutedEvents = useMemo(
-    () => events.filter((ev) => !mutedLanes.has(ev.lane)),
-    [events, mutedLanes],
-  );
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return unmutedEvents.filter((ev) => {
-      if (laneFilter === "needs") {
-        if (!isNeedsYou(ev)) return false;
-      } else if (laneFilter !== "all" && ev.lane !== laneFilter) {
-        return false;
-      }
-      if (q) {
-        const hay = `${ev.title} ${ev.subtitle} ${ev.kindLabel} ${ev.docName ?? ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [unmutedEvents, laneFilter, query]);
-
-  useEffect(() => {
-    if (!pendingScrollId) return;
-    const container = ledgerRef.current;
-    if (!container) return;
-    const row = container.querySelector<HTMLElement>(
-      `[data-ledger-id="${CSS.escape(pendingScrollId)}"]`,
+  const [playhead, setPlayhead] = useState<{
+    at: number | null;
+    id?: string;
+    expanded?: boolean;
+  } | null>(null);
+  const selected = playhead?.id ?? null;
+  const ledger = useRef<HTMLElement>(null);
+  const needs = events.filter(attention).length;
+  const filter = lane ?? (needs ? "needs" : "all");
+  const inbox = line.register ? needs : "…";
+  const search = query.trim().toLowerCase();
+  const filtered = events.filter((ev) => {
+    if (
+      filter === "needs"
+        ? !attention(ev)
+        : muted.has(ev.lane) || (filter !== "all" && ev.lane !== filter)
+    )
+      return false;
+    return (
+      !search ||
+      [ev.title, ev.subtitle, ev.kindLabel, ev.docName].some((s) =>
+        s?.toLowerCase().includes(search),
+      )
     );
-    if (row) {
-      row.scrollIntoView({ block: "center", behavior: "smooth" });
-      setPendingScrollId(null);
-    }
-  }, [pendingScrollId, filtered]);
+  });
 
-  const handleScrub = useCallback(
-    (atMs: number | null) => {
-      setPlayheadMs(atMs);
-      if (atMs === null) {
-        setFocusedRowId(null);
-        return;
-      }
-      setLaneFilter("all");
-      setQuery("");
-      const nearest = findNearestEvent(unmutedEvents, atMs);
-      if (nearest) {
-        setFocusedRowId(nearest.id);
-        setPendingScrollId(nearest.id);
-      }
-    },
-    [unmutedEvents],
-  );
-
-  const handleSelectBandEvent = useCallback((ev: ChronicleEvent) => {
-    setLaneFilter("all");
+  function show(ev: ChronicleEvent | undefined, at: number | null, details = false) {
+    setLane("all");
     setQuery("");
-    setPlayheadMs(ev.at);
-    setFocusedRowId(ev.id);
-    setExpandedId(ev.id);
-    setPendingScrollId(ev.id);
-  }, []);
+    setPlayhead({ at, id: ev?.id, expanded: details });
+  }
+  function scrub(at: number | null) {
+    let nearest: ChronicleEvent | undefined;
+    if (at !== null) {
+      for (const ev of events) {
+        if (ev.undated || muted.has(ev.lane)) continue;
+        if (!nearest || Math.abs(ev.at - at) < Math.abs(nearest.at - at)) nearest = ev;
+      }
+    }
+    show(nearest, at);
+    if (at === null) ledger.current?.scrollTo(0, 0);
+  }
+  function choose(next: Filter) {
+    setLane(next);
+    setPlayhead(null);
+    setMuted((prev) => {
+      const updated = new Set(prev);
+      if (next === "all" || next === "needs") updated.clear();
+      else updated.delete(next);
+      return updated;
+    });
+    ledger.current?.scrollTo(0, 0);
+  }
+  const revealedEvent = revealed && events.find((ev) => ev.registerRow?.key === revealed);
+  const revealedId = revealedEvent ? revealedEvent.id : null;
+  useEffect(() => {
+    if (!revealedEvent) return;
+    setMuted(new Set());
+    show(revealedEvent, revealedEvent.undated ? null : revealedEvent.at, true);
+  }, [revealedId]);
+  useEffect(() => {
+    if (visible && selected)
+      ledger.current
+        ?.querySelector(`[data-ledger-id="${CSS.escape(selected)}"]`)
+        ?.scrollIntoView({ block: "nearest" });
+  }, [visible, selected]);
 
   useEffect(() => {
+    if (!visible) return;
     const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        target?.tagName === "INPUT" ||
-        target?.tagName === "TEXTAREA" ||
-        target?.isContentEditable
-      ) {
+      if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey)
         return;
-      }
+      const target = e.target;
+      if (!(target instanceof HTMLElement)) return;
+      const item = target.closest<HTMLElement>("[data-ledger-id]");
+      if (
+        target !== document.body &&
+        (!ledger.current?.contains(target) ||
+          target.closest("input,textarea,select,[contenteditable]"))
+      )
+        return;
       if (e.key === "/") {
         e.preventDefault();
-        searchRef.current?.focus();
+        ledger.current?.querySelector("input")?.focus();
         return;
       }
-      if (e.key !== "j" && e.key !== "k" && e.key !== "Enter") return;
-      if (!filtered.length) return;
-      const idx = filtered.findIndex((ev) => ev.id === focusedRowId);
-      if (e.key === "j") {
+      if (e.key === "Escape" && playhead?.expanded && item) {
         e.preventDefault();
-        const next = filtered[Math.min(filtered.length - 1, idx + 1)]!;
-        setFocusedRowId(next.id);
-        setPlayheadMs(next.at);
-        setPendingScrollId(next.id);
-      } else if (e.key === "k") {
-        e.preventDefault();
-        const prev = filtered[Math.max(0, idx <= 0 ? 0 : idx - 1)]!;
-        setFocusedRowId(prev.id);
-        setPlayheadMs(prev.at);
-        setPendingScrollId(prev.id);
-      } else if (e.key === "Enter" && focusedRowId) {
-        e.preventDefault();
-        setExpandedId((cur) => (cur === focusedRowId ? null : focusedRowId));
+        setPlayhead({ ...playhead, expanded: false });
+        return;
       }
+      const step =
+        e.key === "j" || e.key === "ArrowDown" ? 1 : e.key === "k" || e.key === "ArrowUp" ? -1 : 0;
+      if (
+        !step ||
+        !filtered.length ||
+        (!item &&
+          target !== document.body &&
+          target !== ledger.current &&
+          (e.key === "ArrowDown" || e.key === "ArrowUp"))
+      )
+        return;
+      const index = filtered.findIndex((ev) => ev.id === (item?.dataset.ledgerId ?? selected));
+      const next = filtered[Math.min(filtered.length - 1, Math.max(0, index + step))]!;
+      e.preventDefault();
+      setPlayhead({ at: next.undated ? null : next.at, id: next.id });
+      ledger.current
+        ?.querySelector<HTMLElement>(`[data-ledger-id="${CSS.escape(next.id)}"]`)
+        ?.focus();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [filtered, focusedRowId]);
+  }, [visible, playhead, filtered]);
 
-  const secondaryFilters: readonly { id: ChronicleLane | "all"; label: string }[] = [
-    { id: "all", label: "All" },
-    { id: "pea", label: "Pea" },
-    { id: "model", label: "Model" },
-    { id: "work", label: "Work" },
-    { id: "bluebeam", label: "Bluebeam" },
-    { id: "people", label: "People" },
-    { id: "apps", label: "Apps" },
+  const filters = [
+    { id: "all" as const, short: "All" },
+    ...LANE_META.filter(({ id }) => id !== "needs"),
   ];
-
+  const current = filtered.find((ev) => ev.id === selected) ?? filtered[0];
   return (
-    <div data-desk-band="">
-      <div className="db-band-wrap">
-        <ChronicleBand
-          events={events}
-          now={now}
-          mutedLanes={mutedLanes}
-          onToggleLane={toggleLane}
-          playheadMs={playheadMs}
-          onScrub={handleScrub}
-          focusedId={focusedRowId}
-          onSelectEvent={handleSelectBandEvent}
-        />
-      </div>
-
+    <div data-desk-band="" data-ground="page">
+      <ChronicleBand
+        {...{ events, now, muted, cursor: playhead?.at ?? null, scrub, selected }}
+        toggle={(id) => {
+          const next = new Set(muted);
+          if (next.has(id)) next.delete(id);
+          else next.add(id);
+          setMuted(next);
+        }}
+        pick={(ev) => {
+          if (muted.has(ev.lane)) {
+            const next = new Set(muted);
+            next.delete(ev.lane);
+            setMuted(next);
+          }
+          show(ev, ev.at, true);
+        }}
+      />
       <div className="db-body">
-        <section ref={ledgerRef} className="db-ledger" aria-label="Activity and inbox">
-          <div className="db-strip">
-            <button
-              type="button"
-              className="db-filter-needs"
-              aria-pressed={laneFilter === "needs"}
-              data-band-active={laneFilter === "needs" || undefined}
-              data-band-empty={needsCount === 0 || undefined}
-              onClick={() => {
-                setLaneFilter("needs");
-                setPlayheadMs(null);
-              }}
-            >
-              <span>Needs you</span>
-              <span className="db-filter-count">{needsCount}</span>
-            </button>
-
-            <span className="db-filter-sep" aria-hidden="true" />
-
-            <div className="db-chip-row">
-              {secondaryFilters.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  className="db-filter-quiet"
-                  aria-pressed={laneFilter === c.id}
-                  data-band-active={laneFilter === c.id || undefined}
-                  onClick={() => setLaneFilter(c.id)}
-                >
-                  {c.label}
-                </button>
+        <section ref={ledger} className="db-ledger" aria-label="Activity and inbox" data-scroll="">
+          <div className="sticky top-0 border-b border-line" data-ground="page">
+            <div className="flex flex-wrap items-center gap-1 px-2 py-1">
+              <Button
+                kind="quiet"
+                label={`Needs you (${inbox})`}
+                pressed={filter === "needs"}
+                onPress={() => choose("needs")}
+              >
+                <span data-tone={needs ? "alarm" : undefined}>
+                  Needs you <span className="font-mono">{inbox}</span>
+                </span>
+              </Button>
+              {filters.map(({ id, short }) => (
+                <Button
+                  key={id}
+                  kind="quiet"
+                  label={short}
+                  pressed={filter === id}
+                  onPress={() => choose(id)}
+                />
               ))}
+              <div className="min-w-28 flex-1">
+                <Input
+                  type="search"
+                  aria-label="Search activity"
+                  aria-keyshortcuts="/"
+                  placeholder="Search activity  /"
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setPlayhead(null);
+                    ledger.current?.scrollTo(0, 0);
+                  }}
+                />
+              </div>
+              <Button
+                kind="quiet"
+                label="Refresh"
+                icon={glyph(RefreshCw)}
+                iconOnly
+                busy={loading}
+                onPress={reload}
+              />
             </div>
-
-            <input
-              ref={searchRef}
-              className="db-search"
-              type="search"
-              placeholder="Search list… (/)"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-
-            <button type="button" className="db-filter-quiet" onClick={reload}>
-              {loading ? "…" : "Refresh"}
-            </button>
+            {(loading || error || truncated) && (
+              <div
+                role="status"
+                className="px-3 text-ink-2"
+                data-tone={error ? "alarm" : undefined}
+              >
+                {error || (loading ? "Reading activity…" : "Showing recent activity only")}
+              </div>
+            )}
+            <div className="db-columns py-1 text-ink-2" data-ground="recess">
+              <span>Time</span>
+              <span>
+                {filter === "all" ? "Activity" : caption(filter)} · {filtered.length}
+              </span>
+              <span>Scope</span>
+            </div>
           </div>
-
-          {error && (
-            <div style={{ padding: "6px 10px", color: "var(--alarm)", fontSize: 12 }}>{error}</div>
-          )}
-
-          <table className="db-table">
-            <thead>
-              <tr>
-                <th style={{ width: 66 }}>Time</th>
-                <th>
-                  {laneFilter === "needs"
-                    ? `Needs you (${filtered.length})`
-                    : laneFilter === "all"
-                      ? `All history (${filtered.length})`
-                      : `${laneLabel(laneFilter)} (${filtered.length})`}
-                </th>
-                <th style={{ width: 112 }}>Scope</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.length === 0 && (
-                <tr>
-                  <td
-                    colSpan={3}
-                    className="db-mute"
-                    style={{ padding: "22px 12px", textAlign: "center" }}
-                  >
-                    {laneFilter === "needs"
-                      ? "All clear — nothing needs your attention. Click All or scrub the band above to browse history."
-                      : "No events match this filter."}
-                  </td>
-                </tr>
+          {!filtered.length && !loading && !error && (
+            <div className="grid justify-items-center gap-2 p-4">
+              <Empty
+                story={events.length ? "filter" : "scope"}
+                exit={events.length ? "Show all activity" : "Refresh to check again"}
+              >
+                {filter === "needs" && !line.register
+                  ? "Inbox unavailable"
+                  : filter === "needs" && !search
+                    ? "Nothing needs your attention"
+                    : events.length
+                      ? "No matching activity"
+                      : "No recent activity"}
+              </Empty>
+              {events.length > 0 && (
+                <Button
+                  label="Show all"
+                  onPress={() => {
+                    setQuery("");
+                    choose("all");
+                  }}
+                />
               )}
-              {filtered.map((ev) => {
-                const selected = ev.id === focusedRowId;
-                const expanded = ev.id === expandedId;
-                return (
-                  <Fragment key={ev.id}>
-                    <tr
-                      className="db-row"
-                      data-ledger-id={ev.id}
-                      data-row={ev.registerRow?.key}
-                      data-band-selected={selected || undefined}
-                      onClick={() => {
-                        setFocusedRowId(ev.id);
-                        setPlayheadMs(ev.at);
-                        setExpandedId(expanded ? null : ev.id);
-                      }}
-                    >
-                      <td className="db-mono db-mute" style={{ whiteSpace: "nowrap" }}>
-                        <div>{fmtClock(ev.at)}</div>
-                        <div style={{ fontSize: 10 }}>{fmtRelative(ev.at, now)}</div>
-                      </td>
-                      <td>
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 6,
-                            flexWrap: "wrap",
-                          }}
-                        >
-                          <span className="db-tag" data-band-tone={ev.tone}>
-                            {ev.kindLabel}
-                          </span>
-                          <span style={{ fontWeight: ev.level === 1 ? 600 : 400 }}>{ev.title}</span>
-                        </div>
-                        {ev.subtitle && (
-                          <div className="db-mute" style={{ fontSize: 11, marginTop: 2 }}>
-                            {ev.subtitle}
-                          </div>
-                        )}
-                      </td>
-                      <td
-                        className="db-mono db-mute"
-                        style={{
-                          fontSize: 11,
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {ev.docName ?? laneLabel(ev.lane)}
-                      </td>
-                    </tr>
-                    {expanded && (
-                      <tr>
-                        <td colSpan={3} className="db-expand">
-                          <div style={{ fontWeight: 600 }}>{ev.title}</div>
-                          {ev.detail && (
-                            <div
-                              style={{
-                                marginTop: 4,
-                                whiteSpace: "pre-wrap",
-                                wordBreak: "break-word",
-                              }}
-                            >
-                              {ev.detail}
-                            </div>
-                          )}
-                          <div className="db-mono db-mute" style={{ fontSize: 11, marginTop: 4 }}>
-                            {new Date(ev.at).toLocaleString()}
-                            {ev.through > ev.at
-                              ? ` · duration ${fmtDuration(ev.through - ev.at)}`
-                              : ""}
-                          </div>
-                          {(ev.registerRow || ev.detail) && (
-                            <div
-                              style={{
-                                display: "flex",
-                                gap: 6,
-                                marginTop: 8,
-                                alignItems: "center",
-                              }}
-                            >
-                              {ev.registerRow && (
-                                <Button
-                                  kind="quiet"
-                                  label={ev.title}
-                                  refusal={ev.registerRow.refusal}
-                                  onPress={() => openRegisterRow(ev.registerRow!)}
-                                >
-                                  Open in Tools
-                                </Button>
-                              )}
-                              {ev.detail && (
-                                <Button
-                                  kind="quiet"
-                                  icon={glyph(Copy)}
-                                  iconOnly
-                                  label={
-                                    copiedKey === ev.id ? "Copied the details" : "Copy the details"
-                                  }
-                                  onPress={() =>
-                                    void navigator.clipboard
-                                      .writeText(ev.detail!)
-                                      .then(() => setCopiedKey(ev.id))
-                                  }
-                                />
-                              )}
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
+            </div>
+          )}
+          {filtered.map((ev) => (
+            <div key={ev.id} data-row={ev.registerRow?.key}>
+              <button
+                type="button"
+                className="db-columns db-entry"
+                data-ledger-id={ev.id}
+                tabIndex={current === ev ? 0 : -1}
+                aria-expanded={ev.id === selected && !!playhead?.expanded}
+                data-band-selected={ev.id === selected || undefined}
+                onClick={() => {
+                  setPlayhead({
+                    id: ev.id,
+                    at: ev.undated ? null : ev.at,
+                    expanded: ev.id !== selected || !playhead?.expanded,
+                  });
+                }}
+              >
+                <span className="font-mono text-ink-2">
+                  {ev.undated ? (
+                    "Unknown"
+                  ) : (
+                    <>
+                      {fmtClock(ev.at)}
+                      <br />
+                      {fmtRelative(ev.at, now)}
+                    </>
+                  )}
+                </span>
+                <span className="min-w-0">
+                  <span className="mr-2 font-mono" data-tone={tone[ev.tone]}>
+                    {ev.kindLabel}
+                  </span>
+                  <span className={ev.level === 1 ? "font-strong" : undefined}>{ev.title}</span>
+                  {ev.subtitle && <span className="block text-ink-2">{ev.subtitle}</span>}
+                </span>
+                <span className="font-mono text-ink-2">{ev.docName ?? caption(ev.lane)}</span>
+              </button>
+              {ev.id === selected && playhead?.expanded && <Details event={ev} />}
+            </div>
+          ))}
         </section>
-
-        <aside className="db-dock" aria-label="Workspace">
+        <aside className="db-dock" data-ground="recess" aria-label="Workspace" data-scroll="">
           {workspace}
         </aside>
       </div>

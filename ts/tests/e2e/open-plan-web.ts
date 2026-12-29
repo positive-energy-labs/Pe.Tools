@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gestures } from "@pe/browser";
-import { openRevit, sessionCensus } from "../isolated-home/fake-sdk.ts";
-import { log, press } from "./crossing-page.ts";
+import { openModel, openRevit, sessionCensus } from "../isolated-home/fake-sdk.ts";
+import { log } from "./crossing-page.ts";
 import { sdkWorld, until } from "./sdk-page.ts";
 
 const { root, sdk, recents, run } = await sdkWorld(
@@ -34,6 +34,8 @@ const say = (shape: "userWithAddins" | "isolated") => {
   sdk.say({
     replies: {
       "session list": sessionCensus([row]),
+      "doc list": { result: { documents: [] } },
+      "op:cloud.list_recent": { result: { entries: [] } },
       "op:docs.open": {
         result: {
           requestId: "req-open",
@@ -44,7 +46,8 @@ const say = (shape: "userWithAddins" | "isolated") => {
           responseAvailability: "available",
           admittedAtUtc: "2026-12-24T10:00:00.000Z",
           settledAtUtc: "2026-12-24T10:00:00.000Z",
-          resultJson: null,
+          effectClass: "sessionMutating",
+          result: openModel({ title: "Riverside plant" }),
         },
       },
     },
@@ -89,15 +92,59 @@ await run(async ({ page, errors, origin, shot, body }) => {
       const shown = await dialog();
       return !!shown.id && says.test(shown.all) && shown;
     });
-  const choose = (name: string) => press(page, { role: "radio", name });
-  const ask = (title: string) =>
-    press(page, { role: "button", name: `Open ${title} in Revit 2026 · ${revit.id}` });
+  const input = gestures(page);
+  const click = (name: string, role = "button") =>
+    until(`available ${name}`, async () => {
+      const result = await input.click({ role, name });
+      if (result.outcome === "blocked") return false;
+      assert.equal(result.outcome, "done");
+      return true;
+    });
+  const choose = (name: string) => click(name, "radio");
+  const ask = (title: string) => click(`Open ${title} in Revit 2026 · ${revit.id}`);
   const done = () =>
     until("the open to finish", async () => /Revit finished the request/.test(await body()));
 
   await visit("/settings?desk=whole");
   await until("the recent models", async () => /Riverside plant/.test(await body()));
 
+  await until("Desk activity", () =>
+    page.evaluate(() => !!document.querySelector("[data-event-mark]")),
+  );
+  await shot("0-desk.png");
+  await click("Host");
+  await input.press("j");
+  await input.press("Enter");
+  await until("inline details", () =>
+    page.evaluate(() => !!document.querySelector("[data-ledger-id][aria-expanded=true]")),
+  );
+  await input.press("/");
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.ariaLabel ?? null),
+    "Search activity",
+  );
+  await choose("Cloud");
+  await until("cloud models only", async () => {
+    const text = await body();
+    return text.includes("Cloud tower") && !text.includes("Riverside plant");
+  });
+  await choose("Recent");
+  const search = 'input[aria-label="Find a Revit model"]';
+  const family = join(root, "Pump.rfa");
+  writeFileSync(family, "a family");
+  await input.type(search, family);
+  await ask("Pump.rfa");
+  const original = await planned("pasted family", /Pump.rfa in Revit 2026/);
+  assert.doesNotMatch(original.all, /Attached|Detached/);
+  await click("Refuse if a link is missing", "switch");
+  const strict = await planned("required links", /refused if a linked file is missing/);
+  assert.notEqual(strict.id, original.id);
+  await click("cancel");
+  await until(
+    "model search",
+    async () => (await input.press("Control+A", { target: search })).outcome === "done",
+  );
+  await input.press("Backspace");
   await ask("Riverside plant");
   const attached = await planned("the attached sentence", /^Open Riverside plant/);
   await shot("1-attached.png");
@@ -114,7 +161,7 @@ await run(async ({ page, errors, origin, shot, body }) => {
   for (const shown of [attached, detached])
     assert(heard.includes(JSON.stringify(shown.says).slice(1, -1)), "the host wrote the sentence");
   assert.deepEqual(opens(), [], "asking opens nothing");
-  await press(page, { role: "button", name: "Open" });
+  await click("Open");
   await done();
   assert.equal(opens().length, 1);
   const firstOpen = JSON.stringify(opens()[0]);
@@ -126,18 +173,19 @@ await run(async ({ page, errors, origin, shot, body }) => {
   await ask("Riverside plant");
   await planned("the sentence again", /in Revit 2026/);
   say("isolated");
-  await press(page, { role: "button", name: "Open" });
+  await click("Open");
   const changed = await planned("the refusal", /what opening would do has changed/);
   await shot("3-changed.png");
   assert.doesNotMatch(changed.all, /Action '/, "no internal id in the reason");
   assert.match(changed.all, /in the background Revit 2026/);
   assert.equal(changed.all.split("in the background Revit 2026").length, 2, "said once");
   assert.equal(opens().length, 1, "a changed plan opens nothing");
-  await press(page, { role: "button", name: "Open" });
+  await click("Open");
   await until("the open after reading it", async () => opens().length === 2);
   assert(!JSON.stringify(opens()[1]).includes('"detachFromCentral":true'));
   await done();
 
+  await input.type(search, "Cloud");
   await ask("Cloud tower");
   const keep = await planned("the keep sentence", /keeps any work in it/);
   await shot("4-cloud-keep.png");
@@ -145,7 +193,7 @@ await run(async ({ page, errors, origin, shot, body }) => {
   await choose("Discard unsynced work");
   await planned("the discard sentence", /the dropped work cannot be recovered/);
   await shot("5-cloud-discard.png");
-  await press(page, { role: "button", name: "Discard and open" });
+  await click("Discard and open");
   await until("the cloud open", async () => opens().length === 3);
   const thirdOpen = JSON.stringify(opens()[2]);
   assert(thirdOpen.includes('"unsyncedPolicy":"discard"'), thirdOpen);
@@ -159,7 +207,6 @@ await run(async ({ page, errors, origin, shot, body }) => {
   );
   assert.equal(refused, "true", "a cloud row without an identity stays refused");
 
-  const input = gestures(page);
   await input.press("Control+Shift+K");
   await until(
     "Find's box",
@@ -174,7 +221,7 @@ await run(async ({ page, errors, origin, shot, body }) => {
   await input.press("Enter");
   await planned("the sentence over Find", /Opens .* in the background Revit 2026/);
   await shot("6-find.png");
-  await press(page, { role: "button", name: "Open" });
+  await click("Open");
   await until("the open from Find", async () => opens().length === 4);
 
   assert.deepEqual(errors, [], "no page errors");

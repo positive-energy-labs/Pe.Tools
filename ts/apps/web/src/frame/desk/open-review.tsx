@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import type { OpenPlan } from "@pe/host-contracts/agent";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@pe/ui/tactile";
-import { Button, Switcher } from "@pe/ui/write";
+import { Button, Switch, Switcher } from "@pe/ui/write";
 import { choicesOf, readOpenPlan, type OpenAsk, type useRevitLaunch } from "./model";
 
 export function OpenReview({
-  launch: { ask, setAsk, open },
+  launch: { ask, setAsk, open, refusal },
 }: {
   launch: ReturnType<typeof useRevitLaunch>;
 }) {
@@ -14,14 +14,23 @@ export function OpenReview({
       {ask && (
         <DialogContent className="grid gap-gutter" style={{ inlineSize: "min(36rem, 92vw)" }}>
           <DialogTitle>Open {ask.title}</DialogTitle>
-          <Review ask={ask} open={open} />
+          <Review ask={ask} open={open} blocked={refusal} />
         </DialogContent>
       )}
     </Dialog>
   );
 }
 
-function Review({ ask, open }: { ask: OpenAsk; open: ReturnType<typeof useRevitLaunch>["open"] }) {
+function Review({
+  ask: initial,
+  open,
+  blocked,
+}: {
+  blocked: string | null;
+  ask: OpenAsk;
+  open: ReturnType<typeof useRevitLaunch>["open"];
+}) {
+  const [ask, setOptions] = useState(initial);
   const choices = choicesOf(ask);
   const [choice, choose] = useState(ask.choice ?? choices[0]?.value);
   const [read, setRead] = useState<{ plan?: OpenPlan; refusal?: string }>({});
@@ -40,18 +49,33 @@ function Review({ ask, open }: { ask: OpenAsk; open: ReturnType<typeof useRevitL
   const refused = choice === ask.choice && ask.refused !== refusal ? ask.refused : undefined;
   return (
     <>
-      {choice && (
+      {choices.length > 1 && (
         <div className="flex">
           <Switcher
             label={ask.cloud ? "Work never synchronized" : "Central model"}
             value={choice}
             options={choices}
-            onChange={choose}
+            onChange={(next) => {
+              setRead({});
+              choose(next);
+            }}
           />
         </div>
       )}
+      <Switch
+        label="Refuse if a link is missing"
+        checked={!!ask.requireLinks}
+        act={(requireLinks) => {
+          setRead({});
+          setOptions({ ...ask, requireLinks, refused: undefined });
+        }}
+      />
       {refused && <p role="alert">{refused}</p>}
-      <p data-open-plan={plan?.id} aria-busy={!plan && !refusal ? true : undefined}>
+      <p
+        className="wrap-anywhere"
+        data-open-plan={plan?.id}
+        aria-busy={!plan && !refusal ? true : undefined}
+      >
         {refusal ??
           (plan ? !refused?.endsWith(plan.says) && plan.says : "Asking what this will do…")}
       </p>
@@ -63,7 +87,7 @@ function Review({ ask, open }: { ask: OpenAsk; open: ReturnType<typeof useRevitL
           kind="commit"
           label={choice === "discard" ? "Discard and open" : "Open"}
           busy={!plan && !refusal}
-          refusal={refusal}
+          refusal={refusal ?? blocked}
           onPress={() => plan && open(ask, plan.id, choice)}
         />
       </div>

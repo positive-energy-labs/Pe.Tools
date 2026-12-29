@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { Machine } from "@pe/host-contracts/agent";
+import { cloudIdentity, type Machine } from "@pe/host-contracts/agent";
 import { createDocumentsCatalog } from "../src/documents-catalog.ts";
 
 function fakeMachine(options?: {
@@ -129,6 +129,16 @@ const sampleRecents = {
 };
 
 describe("createDocumentsCatalog", () => {
+  it("recognizes the same cloud document across SDK and Revit addresses", () => {
+    const project = "11111111-1111-1111-1111-111111111111";
+    const model = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    const regionless = cloudIdentity({ path: `cloud:${project}:${model}` });
+    expect(regionless).toBe(`${project}/${model}`);
+    expect(cloudIdentity({ path: `cld://US/{${project}}p/{${model.toUpperCase()}}Pump.rvt` })).toBe(
+      regionless,
+    );
+  });
+
   it("lists open + all recents deduped, skips .rte, and reports disabled when cloud search is unwired", async () => {
     const catalog = createDocumentsCatalog({
       machine: () => fakeMachine(),

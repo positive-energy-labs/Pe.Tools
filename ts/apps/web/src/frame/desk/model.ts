@@ -2,17 +2,25 @@ import { useState } from "react";
 import {
   instancesActions,
   openPlanSchema,
+  parseCloudSource,
   type InstancesStart,
-  type MachineSession,
+  type DiscoverySession,
   type DocumentKey,
   type Place,
 } from "@pe/host-contracts/agent";
 import { useSubjects } from "@pe/web-kernel/shell/subject";
 import { previousOf, useResourceReading } from "#/host/environment-state";
-import { useOpenOwner, type OpenOutcome } from "#/machine/context";
+import { useOpenOwner, type OpenOutcome, type RevitCommand } from "#/machine/context";
 import { machineOf } from "#/machine/model";
 import { modelRows, type Recents } from "#/machine/open-model";
-import { custodyOf, executionRefusal, nameOf, pidOf, selectionOf } from "#/machine/session";
+import {
+  custodyOf,
+  executionRefusal,
+  nameOf,
+  phaseOf,
+  pidOf,
+  selectionOf,
+} from "#/machine/session";
 import { staleRefusal, useMachine } from "#/machine/use-machine";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { commandTarget } from "@pe/product-catalog/actions";
@@ -26,30 +34,28 @@ export function useDeskReadings() {
   const machineReading = useMachine();
   const { revit, legs } = machineOf(machineReading) ?? {};
   const reading = useResourceReading<Recents>({ kind: "sdk", read: "recents" });
-  const sessions = revit?.sessions ?? [];
-  const recents = modelRows(sessions, previousOf(reading)?.result?.recents ?? []).filter(
-    (row) => row.openIn === null,
-  );
-  const { revits } = useShellLine();
-  const years = revit?.years ?? [];
-  const idle = years.filter(
-    (year) =>
-      !revits.some((revit) => revit.year === String(year)) &&
-      !sessions.some((session) => session.row.revitMajorYear === year),
-  );
+  const sessions =
+    revit?.sessions?.filter(({ row }) => row.state !== "stopped" && row.state !== "failed") ?? [];
+  const recents = modelRows(sessions, previousOf(reading)?.result?.recents ?? []);
   const failures = {
     "Settings can’t connect. Check that Tools is running.": unread(machineReading),
     "Tools couldn’t check for open Revit windows.": !revit?.sessions && legs?.sessions?.error,
     "Tools couldn’t check for installed Revit years.": !revit?.years && legs?.years?.error,
     "Tools couldn’t read recent models.": unread(reading),
   };
-  return { recents, sessions, idle, years, failures, refusal: staleRefusal(machineReading) };
+  return {
+    recents,
+    sessions,
+    years: revit?.years ?? [],
+    failures,
+    loading: !revit && machineReading.state !== "failed",
+    refusal: staleRefusal(machineReading),
+  };
 }
 
-const CLOUD_IDENTITY = /^cld:\/\/[^/]+\/\{[0-9a-f-]{36}\}[^/]+\/\{[0-9a-f-]{36}\}[^/]+$/i;
 export const recentRefusal = (recent: { cloud: boolean; selector: string }) =>
-  recent.cloud && !CLOUD_IDENTITY.test(recent.selector)
-    ? "Reopen this cloud document in Revit. Recent files lack its cloud identity."
+  recent.cloud && !parseCloudSource(recent.selector)
+    ? "Cloud address incomplete. Choose a model with a project and model ID."
     : undefined;
 
 const newRevit = (year: number): InstancesStart => ({
@@ -58,28 +64,27 @@ const newRevit = (year: number): InstancesStart => ({
   addins: "on",
 });
 
-type RevitDestination =
-  | { session: ReturnType<typeof selectionOf> }
-  | { start: ReturnType<typeof newRevit> };
+type RevitDestination = RevitCommand<"instances.open">["input"]["into"];
 
 export function recentRevitTargets(
-  recent: { lastYear: number | null },
-  sessions: readonly MachineSession[],
+  recent: { year: number | null },
+  sessions: readonly DiscoverySession[],
   years: readonly number[],
 ) {
   return [
     ...sessions
       .filter(
         ({ row }) =>
+          phaseOf(row) === "ready" &&
           !executionRefusal(row) &&
-          (recent.lastYear === null || recent.lastYear === row.revitMajorYear),
+          (recent.year === null || recent.year === row.revitMajorYear),
       )
       .map(({ row }) => ({
         label: `Revit ${row.revitMajorYear} · ${custodyOf(row) === "observed" ? `PID ${pidOf(row)}` : nameOf(row)}`,
         into: { session: selectionOf(row) } satisfies RevitDestination,
       })),
     ...years
-      .filter((year) => recent.lastYear === null || recent.lastYear === year)
+      .filter((year) => recent.year === null || recent.year === year)
       .map((year) => ({
         label: `New Revit ${year}`,
         into: { start: newRevit(year) } satisfies RevitDestination,
@@ -90,38 +95,48 @@ export function recentRevitTargets(
 const FILE_CHOICES = [
   { value: "attached", label: "Attached", input: { detach: false } },
   { value: "detached", label: "Detached", input: { detach: true } },
-];
+] as const;
 const CLOUD_CHOICES = [
   { value: "keep", label: "Keep unsynced work", input: { unsynced: "keep" } },
   { value: "discard", label: "Discard unsynced work", input: { unsynced: "discard" } },
-];
+] as const;
 
+type OpenChoice = ReturnType<typeof choicesOf>[number]["value"];
 export type OpenAsk = Readonly<{
   title: string;
   source: string;
   cloud: boolean;
   into: RevitDestination;
-  choice?: string;
+  choice?: OpenChoice;
+  requireLinks?: boolean;
   refused?: string;
 }>;
-export const choicesOf = ({ cloud, source }: OpenAsk) =>
-  cloud ? CLOUD_CHOICES : /\.rvt$/i.test(source) ? FILE_CHOICES : [];
+export function choicesOf({ cloud, source, into }: Pick<OpenAsk, "cloud" | "source" | "into">) {
+  if (cloud) return CLOUD_CHOICES;
+  const file = /\.rvt$/i.test(source)
+    ? FILE_CHOICES
+    : [{ value: "original" as const, label: "Original", input: {} }];
+  return "start" in into && /\.r(vt|fa)$/i.test(source)
+    ? [...file, { value: "copy" as const, label: "Disposable copy", input: { copy: true } }]
+    : file;
+}
 
 export const askOf = (
   recent: { title: string; selector: string; cloud: boolean },
   into: RevitDestination,
 ): OpenAsk => ({ title: recent.title, source: recent.selector, cloud: recent.cloud, into });
 
-const openRequest = (ask: OpenAsk, choice?: string, plan?: string) =>
+const openRequest = (ask: OpenAsk, choice?: OpenChoice, plan?: string) =>
   instancesActions["instances.open"].input.parse({
     source: ask.source,
     into: ask.into,
     copy: false,
+    ...(ask.requireLinks && { links: "refuse" }),
     ...choicesOf(ask).find(({ value }) => value === choice)?.input,
     plan,
   });
 
-export async function readOpenPlan(ask: OpenAsk, choice?: string) {
+export async function readOpenPlan(ask: OpenAsk, choice?: OpenChoice) {
   const key = "instances.plan-open";
   const request = openRequest(ask, choice);
   const outcome = await sendOnce(key, commandTarget(key, request), request);
@@ -132,7 +147,7 @@ export async function readOpenPlan(ask: OpenAsk, choice?: string) {
   };
 }
 
-export function useRevitLaunch() {
+export function useRevitLaunch(refusal: string | null) {
   const owner = useOpenOwner();
   const [ask, setAsk] = useState<OpenAsk | null>(null);
   const [outcome, say] = useState<{
@@ -140,15 +155,13 @@ export function useRevitLaunch() {
     label: string;
   } | null>(null);
   const run = (
-    kind: "open" | "start",
-    request: Readonly<Record<string, unknown>>,
+    command: RevitCommand<"instances.open" | "instances.start">,
     label: string,
     refused?: (reason: string) => void,
   ) => {
     say({ kind: "busy", label });
     void owner
-      .control(kind, { request, refusal: null })
-      .run()
+      .run(command, refusal)
       .then((result) => {
         say(result);
         if (result.kind === "refused") refused?.(result.label);
@@ -156,13 +169,17 @@ export function useRevitLaunch() {
       .catch((error: unknown) => say({ kind: "error", label: String(error) }));
   };
   return {
-    start: (year: number) => run("start", newRevit(year), `Starting Revit ${year}…`),
+    refusal: refusal ?? (owner.busy ? "Another Revit command is still running" : null),
+    start: (year: number) =>
+      run({ key: "instances.start", input: newRevit(year) }, `Starting Revit ${year}…`),
     ask,
     setAsk,
-    open: (asked: OpenAsk, plan: string, choice?: string) => {
+    open: (asked: OpenAsk, plan: string, choice?: OpenChoice) => {
       setAsk(null);
-      run("open", openRequest(asked, choice, plan), "Opening document…", (refused) =>
-        setAsk({ ...asked, choice, refused }),
+      run(
+        { key: "instances.open", input: openRequest(asked, choice, plan) },
+        "Opening document…",
+        (refused) => setAsk({ ...asked, choice, refused }),
       );
     },
     outcome,

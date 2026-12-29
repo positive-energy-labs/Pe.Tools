@@ -1,5 +1,4 @@
 import { browserAddress } from "#/route/url";
-import { OpenControlsFactory } from "../machine/context";
 import { OpenControls } from "../machine/open-controls";
 import { ShellNavigationProvider } from "../frame/navigation";
 import { useEffect, useState } from "react";
@@ -166,10 +165,10 @@ function RootDocument({ children }: { children: React.ReactNode }) {
                 children
               ) : (
                 <SurfaceHostProvider>
-                  <OpenControlsFactory value={OpenControls}>
+                  <OpenControls>
                     {children}
                     <AppUtilities />
-                  </OpenControlsFactory>
+                  </OpenControls>
                 </SurfaceHostProvider>
               )}
               {hydrated && <HintHost />}

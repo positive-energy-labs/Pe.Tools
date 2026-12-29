@@ -260,11 +260,12 @@ const changed = () =>
 
 function page(
   { rows, coverage, asOfMs }: ReturnType<typeof project>,
-  { fromMs, toMs, after }: Args,
+  { fromMs, toMs, after, newestFirst = false }: Args,
 ): Page | Refused {
+  if (newestFirst) rows.reverse();
   const start = after?.offset ?? 0;
   const hash = createHash("sha256").update(
-    JSON.stringify([fromMs, toMs, asOfMs, { ...coverage, observed: null }]),
+    JSON.stringify([fromMs, toMs, asOfMs, newestFirst, { ...coverage, observed: null }]),
   );
   const escapedBytes = (json: string) => Buffer.byteLength(JSON.stringify(json)) - 2;
   let remaining = 16_000 - escapedBytes(JSON.stringify(coverage)) - 2;

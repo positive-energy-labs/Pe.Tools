@@ -1,3 +1,4 @@
+import type { DiscoveryMachine } from "./discovery-machine.ts";
 import {
   DocumentHoldingsSchema,
   PublicSessionObservationSchema,
@@ -188,7 +189,7 @@ export function updateFailure(update: Machine["update"]): string | null {
   return update.applyRefusal ?? null;
 }
 
-export const planWaits = (machine: Machine): OfferedUpdate | null => {
+export const planWaits = (machine: Pick<Machine, "update">): OfferedUpdate | null => {
   const { check, phase, status } = machine.update;
   if (!isOfferedUpdate(check) || updateInProgress(phase)) return null;
   const receipt = status?.latestReceipts;
@@ -210,7 +211,7 @@ export function dialogWords(dialogs: readonly SeatDialogSnapshot[]) {
   return parts.length ? parts.map((s) => `"${s}"`).join(": ") : "a dialog";
 }
 
-export function attention(machine: Machine): string[] {
+export function attention(machine: Machine | DiscoveryMachine): string[] {
   const out: string[] = [];
   const plan = planWaits(machine);
   if (plan) out.push(updatePlanRefusal(plan) ?? `Update ${plan.targetSemVer} waits for you`);

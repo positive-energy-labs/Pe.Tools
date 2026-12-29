@@ -99,7 +99,7 @@ function useLineValue(compact: boolean) {
   );
   const sentence = sentenceOf({
     document: nav?.document.closed
-      ? { state: "lost", word: nav.document.title ?? "A closed document" }
+      ? { state: "lost", word: nav.document.title ?? "This document" }
       : picked && choose.some((doc) => doc.key === picked.key)
         ? {
             state: "held",

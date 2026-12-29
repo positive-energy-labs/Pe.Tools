@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import type { Machine, MachineNotice, Reading } from "@pe/host-contracts/agent";
+import type { DiscoveryMachine, MachineNotice, Reading } from "@pe/host-contracts/agent";
 import {
   nativeMessageSchema,
   postRendererMessage,
@@ -10,7 +10,7 @@ import {
 } from "@pe/host-contracts/native-adapter";
 
 import { Button } from "@pe/ui/write";
-import { glyph } from "#/frame/desk/desk";
+import { glyph } from "#/frame/glyph";
 import { openFullWindow } from "#/navigation/surface-host";
 import { FailureNote } from "#/components/failure-note";
 
@@ -67,7 +67,7 @@ const tray = (message: TrayMessage) => postRendererMessage(window.chrome?.webvie
 
 const NOTICE_DRAIN_MS = 8_000;
 const TICK_MS = 100;
-export function NoticeCard({ reading }: { reading: Reading<Machine> }) {
+export function NoticeCard({ reading }: { reading: Reading<DiscoveryMachine> }) {
   const [items, setItems] = useState<Due[]>([]);
   const [at, setAt] = useState(0);
   const [elapsed, setElapsed] = useState(0);

@@ -59,7 +59,8 @@ export const discoveryMachineSchema = z.lazy(() =>
 );
 
 type DiscoveryHoldings = z.infer<typeof discoveryHoldingsSchema>;
-type DiscoveryMachine = z.infer<typeof discoveryMachineSchema>;
+export type DiscoveryMachine = z.infer<typeof discoveryMachineSchema>;
+export type DiscoverySession = NonNullable<DiscoveryMachine["revit"]["sessions"]>[number];
 
 export function discoveryMachine(machine: Machine | DiscoveryMachine): DiscoveryMachine {
   return {
@@ -72,11 +73,9 @@ export function discoveryMachine(machine: Machine | DiscoveryMachine): Discovery
 }
 
 function boundedSession(
-  session:
-    | NonNullable<Machine["revit"]["sessions"]>[number]
-    | NonNullable<DiscoveryMachine["revit"]["sessions"]>[number],
+  session: NonNullable<Machine["revit"]["sessions"]>[number] | DiscoverySession,
   budget: number,
-): NonNullable<DiscoveryMachine["revit"]["sessions"]>[number] {
+): DiscoverySession {
   try {
     const summary = {
       ...session,

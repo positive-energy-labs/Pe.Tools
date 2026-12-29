@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import {
   ArrowRightLeft,
   RefreshCw,
@@ -32,7 +32,8 @@ import {
   type ShellTimelineTarget,
 } from "@pe/host-contracts/agent";
 import { Hint } from "@pe/ui/overlay";
-import { Popover, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
+import { useDeskDoor } from "#/frame/desk";
 import { explicitPeClient } from "#/host/pe-client";
 import { browserAddress } from "#/route/url";
 import { crossingHref } from "./decision";
@@ -40,23 +41,6 @@ import { TimelineButtons, type TimelineOwner } from "./situation-band";
 import { AlternativeDetail, atHref, SyncDetail } from "./timeline-detail";
 import { useRead } from "./use-read";
 import "./shell-timeline.css";
-
-const timelineHitWidth = 24;
-const timelineOffset = (age: number, width: number) =>
-  (width * Math.log1p(Math.max(0, age) / 10_000)) / Math.log1p(86_400_000 / 10_000);
-
-function timelinePositions(events: readonly ShellTimelineEvent[], now: number, width = 360) {
-  const right = { work: -timelineHitWidth, machine: -timelineHitWidth };
-  const offsets = new Array<number>(events.length);
-  for (const [reverseIndex, event] of [...events].reverse().entries()) {
-    right[event.lane] = Math.max(
-      timelineOffset(now - event.at, width),
-      right[event.lane] + timelineHitWidth,
-    );
-    offsets[events.length - 1 - reverseIndex] = right[event.lane];
-  }
-  return offsets;
-}
 
 export function timelineDestination(
   target: ShellTimelineTarget,
@@ -91,10 +75,12 @@ export function timelineDestination(
   }
 }
 
-function activityTime(at: number | string) {
-  const date = new Date(at);
-  return Number.isFinite(date.getTime()) ? date.toLocaleString() : "Time unavailable";
-}
+const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const date = new Intl.DateTimeFormat(undefined, {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
 
 const glyphs = {
   "work-edit": [Pencil, "Work edited"],
@@ -132,161 +118,95 @@ function actorLabel(actor: ShellTimelineEvent["actor"]) {
   }
 }
 
-function detailOf(event: ShellTimelineEvent, previousSync: string | null, pathname: string) {
-  const target = event.target;
-  if (target?.kind === "alternative")
-    return <AlternativeDetail event={event} target={target} pathname={pathname} />;
-  if (target?.kind === "sync") return <SyncDetail event={event} previous={previousSync} />;
-  return null;
-}
-
-export function timelineMarkLabel(event: ShellTimelineEvent, crowded: boolean) {
+export function timelineMarkLabel(event: ShellTimelineEvent, detailed = true) {
   const [, kind] = glyphs[event.kind];
   const target = event.target;
-  const workPart =
-    target?.kind === "work"
-      ? target.work.route === PARAMETER_VALUES_ROUTE &&
-        !event.label.toLowerCase().includes("parameter values")
-        ? `Parameter values r${target.revision}`
-        : `r${target.revision}`
-      : null;
+  const revision =
+    target?.kind === "work" &&
+    (target.work.route === PARAMETER_VALUES_ROUTE &&
+    !event.label.toLowerCase().includes("parameter values")
+      ? `Parameter values r${target.revision}`
+      : `r${target.revision}`);
   return [
-    kind,
-    event.label === kind ? null : event.label,
-    workPart,
-    actorLabel(event.actor),
-    activityTime(event.at),
-    event.detail,
-    crowded ? "Spaced for access" : null,
+    !event.label.startsWith(kind) && kind,
+    event.label,
+    revision,
+    detailed && actorLabel(event.actor),
+    detailed && new Date(event.at).toLocaleString(),
+    detailed && event.detail,
   ]
     .filter(Boolean)
     .join(" · ");
 }
 
-function Mark({
-  event,
-  offset,
-  crowded,
-  previousSync,
-}: {
-  event: ShellTimelineEvent;
-  offset: number;
-  crowded: boolean;
-  previousSync: string | null;
-}) {
-  const [Glyph, kind] = glyphs[event.kind];
-  const target = event.target;
+function HistoryEvents({ events }: { events: readonly ShellTimelineEvent[] }) {
   const pathname = browserAddress().pathname;
-  const destination = target && timelineDestination(target, event.scope.document, pathname);
-  const detail = detailOf(event, previousSync, pathname);
-  const label = timelineMarkLabel(event, crowded);
-  const content = <Glyph aria-hidden size={14} />;
+  let previousSync: string | null = null;
   return (
-    <span
-      data-timeline="mark"
-      style={{ right: offset }}
-      data-event={event.kind}
-      data-source={event.source.id}
-      data-crowded={crowded || undefined}
-      data-target={target?.kind}
-    >
-      {detail ? (
-        <Popover>
-          <PopoverTrigger aria-label={label} data-hint={label}>
-            {content}
-          </PopoverTrigger>
-          <PopoverContent aria-label={kind} side="bottom" align="end">
-            {detail}
-          </PopoverContent>
-        </Popover>
-      ) : destination ? (
-        <a href={destination} aria-label={label} data-hint={label}>
-          {content}
-        </a>
-      ) : (
-        <span role="img" tabIndex={0} aria-label={label} data-hint={label}>
-          {content}
-        </span>
-      )}
-    </span>
-  );
-}
-
-const lanes = [
-  ["work", "Work"],
-  ["machine", "Machine"],
-] as const;
-const ticks = [
-  [86_400_000, "1 d"],
-  [3_600_000, "1 h"],
-  [600_000, "10 min"],
-  [60_000, "1 min"],
-  [0, "Now"],
-] as const;
-const emptyEvents: readonly ShellTimelineEvent[] = [];
-
-function TimelineLanes({
-  events,
-  now,
-  says,
-}: {
-  events: readonly ShellTimelineEvent[];
-  now: number;
-  says: string | null;
-}) {
-  const offsets = timelinePositions(events, now);
-  const previousSyncs = events.reduce<{ last: string | null; of: (string | null)[] }>(
-    (acc, event) => {
-      acc.of.push(acc.last);
-      if (event.kind === "document-sync") acc.last = event.source.id;
-      return acc;
-    },
-    { last: null, of: [] },
-  ).of;
-  const width = Math.max(360, ...offsets) + timelineHitWidth;
-  return (
-    <div data-timeline="tape">
-      <div data-timeline="labels" className="text-small text-ink-2">
-        <span aria-hidden />
-        {lanes.map(([lane, name]) => (
-          <span key={lane}>{name}</span>
-        ))}
-      </div>
-      <div data-timeline="scroll">
-        <div data-timeline="track" style={{ minWidth: width }}>
-          <div data-timeline="ticks" className="text-small text-ink-2">
-            {ticks.map(([age, name]) => (
-              <span key={age} style={{ right: timelineOffset(age, 360) }}>
-                {name}
+    <ol className="min-h-0 overflow-y-auto overscroll-contain">
+      {events
+        .map((event) => {
+          const [Glyph, kind] = glyphs[event.kind];
+          const target = event.target;
+          const destination = target && timelineDestination(target, event.scope.document, pathname);
+          const detail =
+            target?.kind === "alternative" ? (
+              <AlternativeDetail event={event} target={target} pathname={pathname} />
+            ) : target?.kind === "sync" ? (
+              <SyncDetail event={event} previous={previousSync} />
+            ) : null;
+          if (event.kind === "document-sync") previousSync = event.source.id;
+          const label = timelineMarkLabel(event);
+          const content = (
+            <>
+              <time
+                className="font-mono text-small text-ink-2"
+                dateTime={new Date(event.at).toISOString()}
+              >
+                {clock.format(event.at)}
+                <br />
+                {date.format(event.at)}
+              </time>
+              <Glyph aria-hidden size={14} />
+              <span className="grid min-w-0">
+                <span>{timelineMarkLabel(event, false)}</span>
+                <span className="text-small text-ink-2">
+                  {[event.actor && actorLabel(event.actor), event.detail]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
               </span>
-            ))}
-          </div>
-          {lanes.map(([lane, name]) => (
-            <div key={lane} data-timeline="lane" role="group" aria-label={name}>
-              {events.map((event, index) => {
-                if (event.lane !== lane) return null;
-                const scaled = timelineOffset(now - event.at, 360);
-                const offset = offsets[index] ?? scaled;
-                return (
-                  <Mark
-                    key={JSON.stringify([event.source, event.kind, event.scope, event.at])}
-                    event={event}
-                    offset={offset}
-                    crowded={offset > scaled + 1}
-                    previousSync={previousSyncs[index] ?? null}
-                  />
-                );
-              })}
-            </div>
-          ))}
-        </div>
-      </div>
-      {says && (
-        <span role="status" data-timeline="says" className="text-small text-ink-2">
-          {says}
-        </span>
-      )}
-    </div>
+            </>
+          );
+          return (
+            <li
+              key={JSON.stringify([event.source, event.kind, event.at])}
+              data-timeline="mark"
+              data-event={event.kind}
+              data-source={event.source.id}
+              data-target={target?.kind}
+            >
+              {detail ? (
+                <Popover>
+                  <PopoverTrigger data-control="quiet" aria-label={label}>
+                    {content}
+                  </PopoverTrigger>
+                  <PopoverContent aria-label={kind} side="left" align="start">
+                    {detail}
+                  </PopoverContent>
+                </Popover>
+              ) : destination ? (
+                <a data-control="quiet" href={destination} aria-label={label}>
+                  {content}
+                </a>
+              ) : (
+                <span data-control="quiet">{content}</span>
+              )}
+            </li>
+          );
+        })
+        .reverse()}
+    </ol>
   );
 }
 
@@ -304,28 +224,49 @@ export function ShellTimelineBand({
     { document },
     { schema: shellTimelineSchema, client: explicitPeClient },
   );
-  const value = read.data ?? null;
-  const reason = read.error ?? (read.status === "loading" && !value ? "Reading Timeline" : null);
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (value && !reason) setNow(Date.now());
-  }, [value, reason]);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
-  const events = value?.events ?? emptyEvents;
+  const desk = useDeskDoor();
+  const events = read.data?.events ?? [];
+  const latest = events.at(-1);
+  const reason =
+    read.error ??
+    (latest ? null : read.status === "loading" ? "Reading history…" : "No activity yet");
   return (
     <section
       aria-label="Timeline"
       data-timeline="shell"
       className="flex min-w-0 items-center gap-1"
     >
-      <TimelineLanes
-        events={events}
-        now={now}
-        says={reason ?? (events.length ? null : "No activity yet")}
-      />
+      <Popover>
+        <PopoverTrigger
+          data-control="quiet"
+          className="min-w-0 flex-1"
+          aria-label="Document history"
+        >
+          <History aria-hidden size={14} className="shrink-0" />
+          <span className="truncate">Document history</span>
+          <span className="min-w-0 flex-1 truncate text-start text-small text-ink-2">
+            {reason ??
+              (latest && `${clock.format(latest.at)} · ${timelineMarkLabel(latest, false)}`)}
+          </span>
+        </PopoverTrigger>
+        <PopoverContent
+          aria-label="Document history"
+          side="bottom"
+          align="end"
+          data-timeline="history"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-strong">Document history</span>
+            {desk && (
+              <PopoverClose data-control="quiet" onClick={() => desk.reveal()}>
+                Machine history in Desk <ArrowUpRight aria-hidden size={14} />
+              </PopoverClose>
+            )}
+          </div>
+          {reason && <p role="status">{reason}</p>}
+          <HistoryEvents events={events} />
+        </PopoverContent>
+      </Popover>
       <HistoryControls recorded={recorded} />
       <TimelineButtons owner={owner} />
     </section>

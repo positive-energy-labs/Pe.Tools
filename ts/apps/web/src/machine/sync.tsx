@@ -1,20 +1,20 @@
 import { useState } from "react";
 import {
-  documentActTargetSchema,
   instancesActions,
   type DocumentActTarget,
   type HoldingsReadingResult,
-  type MachineSession,
+  type DiscoverySession,
 } from "@pe/host-contracts/agent";
 import { OutcomeLine } from "@pe/ui/write";
 import { useResourceReading } from "#/host/environment-state";
 import { useOpenOwner, type OpenOutcome } from "./context";
-import { Arm } from "./lifecycle";
+import { Arm, stakeWords } from "./lifecycle";
 import { hhmm } from "./model";
 import {
   canSync,
+  documentActOf,
   documentName,
-  executionRefusal,
+  controlRefusal,
   processOf,
   selectionOf,
   type OpenDocument,
@@ -79,51 +79,50 @@ function Published({ documentKey }: { documentKey: DocumentActTarget["key"] }) {
 function SyncDocument({
   session,
   document,
+  act,
   refusal,
 }: {
-  session: MachineSession;
+  session: DiscoverySession;
   document: OpenDocument;
+  act: DocumentActTarget | undefined;
   refusal: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const [outcome, setOutcome] = useState<OpenOutcome | null>(null);
   const owner = useOpenOwner();
-  const act = documentActTargetSchema.safeParse({
-    key: document.key.id,
-    fence: {
-      incarnationId: document.fence.openIncarnationId,
-      openId: String(document.fence.openSequence),
-      keyEpoch: 0,
-    },
-  }).data;
+  const process = processOf(session.row);
   const blocked =
     refusal ??
-    executionRefusal(session.row) ??
-    (act ? null : "Revit has not identified this document yet.");
+    controlRefusal(session.row) ??
+    (act && process ? null : "Revit has not identified this document and process yet.");
   const sync = async () => {
     const request = instancesActions["instances.save"].input.parse({
-      session: { selection: selectionOf(session.row), process: processOf(session.row) },
+      session: { selection: selectionOf(session.row), process },
       document: act,
       to: { kind: "central" },
     });
-    setOutcome(await owner.control("sync", { request, refusal: blocked }).run());
+    setOutcome(await owner.run({ key: "instances.save", input: request }, blocked));
     setOpen(false);
   };
+  const status = stakeWords(session, document);
   return (
     <li className="flex flex-wrap items-center gap-2">
       <span>{documentName(document)}</span>
-      <Arm
-        open={open}
-        onOpenChange={setOpen}
-        label="sync"
-        hint={`Review, then sync ${documentName(document)} with central`}
-        refusal={blocked}
-        busy={owner.busy() !== null}
-        target={documentName(document)}
-        commit="sync with central"
-        says={open && act ? <Published documentKey={act.key} /> : null}
-        onCommit={() => void sync()}
-      />
+      {status && <span className="text-small text-ink-2">{status}</span>}
+      {canSync(document) && (
+        <Arm
+          open={open}
+          onOpenChange={setOpen}
+          label="sync"
+          hint={`Review, then sync ${documentName(document)} with central`}
+          refusal={blocked}
+          busy={owner.busy}
+          target={documentName(document)}
+          commit="sync with central"
+          says={open && act ? <Published documentKey={act.key} /> : null}
+          onCommit={() => void sync()}
+        />
+      )}
       {outcome && (
         <OutcomeLine
           kind={outcome.kind}
@@ -145,18 +144,21 @@ export function SyncDocuments({
   session,
   refusal,
 }: {
-  session: MachineSession;
+  session: DiscoverySession;
   refusal: string | null;
 }) {
-  const documents = (session.documents ?? []).filter(canSync);
+  const documents = session.documents ?? [];
   return documents.length ? (
-    <ul aria-label="Documents that sync with central">
-      {documents.map((document, index) => (
-        <SyncDocument
-          key={document.fence.openSequence ?? index}
-          {...{ session, document, refusal }}
-        />
-      ))}
+    <ul aria-label="Open documents">
+      {documents.map((document, index) => {
+        const act = documentActOf(document);
+        return (
+          <SyncDocument
+            key={JSON.stringify(act) ?? index}
+            {...{ session, document, act, refusal }}
+          />
+        );
+      })}
     </ul>
   ) : null;
 }

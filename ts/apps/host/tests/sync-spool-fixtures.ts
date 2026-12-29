@@ -14,7 +14,7 @@ import { settle } from "./settle.ts";
 
 export const local1 = documentKeySchema.parse("doc:central-local-1");
 export const local2 = documentKeySchema.parse("doc:central-local-2");
-const fence = { incarnationId: "inc-1", openId: "open-1", keyEpoch: 0 };
+const fence = { incarnationId: "inc-1", openId: "1", keyEpoch: 0 };
 export const basis = (revision: number, key = local1): DocumentBasisRef => ({
   key,
   source: key,

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
 import { shellActivity, type RegisterRow } from "@pe/host-contracts/agent";
 import type { z } from "zod";
-import { peClient } from "#/host/pe-client";
+import { explicitPeClient } from "#/host/pe-client";
 import { isUnseen, type currentRegister } from "#/navigation/notice-feed";
 import { runTitle } from "#/frame/register";
 
@@ -22,6 +22,8 @@ export interface ChronicleEvent {
   readonly id: string;
   readonly at: number;
   readonly through: number;
+  readonly undated?: true;
+  readonly unsettled?: true;
   readonly lane: ChronicleLane;
   readonly level: 1 | 2 | 3;
   readonly tone: "alarm" | "caution" | "done" | "accent" | "neutral";
@@ -89,10 +91,11 @@ export function fmtRelative(ms: number, now: number): string {
 
 export function fmtDuration(ms: number): string {
   if (ms < 1000) return "";
-  if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
-  if (ms < 3_600_000) return `${Math.round(ms / 60_000)}m`;
-  const h = Math.floor(ms / 3_600_000);
-  const m = Math.round((ms % 3_600_000) / 60_000);
+  if (ms < 59_500) return `${Math.round(ms / 1000)}s`;
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 60) return `${minutes}m`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
   return m ? `${h}h ${m}m` : `${h}h`;
 }
 
@@ -102,15 +105,32 @@ function docShortName(key: string | null | undefined): string | null {
   return (parts.at(-1) ?? key).replace(/\.rvt$/i, "");
 }
 
-function projectActivityRow(row: ActivityRow, index: number): ChronicleEvent | null {
+export function projectActivityRow(row: ActivityRow): ChronicleEvent | null {
+  if (row.source === "attention") return null;
+  const key =
+    "seq" in row
+      ? row.seq
+      : row.source === "pea"
+        ? [row.run.thread, row.run.turn]
+        : row.source === "observed"
+          ? [row.from, row.id]
+          : row.id;
+  const through = "through" in row ? row.through : row.at;
+  const unsettled = "end" in row && row.end === "unknown";
+  const duration = unsettled ? "End unknown" : fmtDuration(through - row.at);
+  const event = {
+    id: JSON.stringify([row.source, key]),
+    at: row.at,
+    through,
+    ...(unsettled && { unsettled: true as const }),
+    detail: null,
+    docName: null,
+    unread: false,
+  };
   switch (row.source) {
-    case "attention":
-      return null;
     case "pea":
       return {
-        id: `pea:${row.run.thread}:${row.run.turn}:${index}`,
-        at: row.at,
-        through: row.through,
+        ...event,
         lane: "pea",
         level:
           row.status === "failed" || row.status === "running" || row.status === "waiting" ? 1 : 2,
@@ -123,21 +143,16 @@ function projectActivityRow(row: ActivityRow, index: number): ChronicleEvent | n
         kindLabel: `Pea · ${row.status}`,
         title: row.title || `Chat ${row.run.thread.slice(0, 8)}`,
         subtitle: `Turn ${row.ordinal} · ${row.model}${row.parent ? " · subagent" : ""}`,
-        detail:
-          row.end === "unknown" ? "Running at read horizon" : fmtDuration(row.through - row.at),
-        docName: null,
         unread: row.status === "waiting" || row.status === "failed",
       };
     case "sync":
       return {
-        id: `sync:${row.id}:${index}`,
-        at: row.at,
-        through: row.at,
+        ...event,
         lane: "model",
         level: 1,
         tone: row.status === "failed" ? "alarm" : row.status === "succeeded" ? "done" : "caution",
         kindLabel: `Sync · ${row.status}`,
-        title: `Synchronized ${docShortName(row.document) ?? row.document}`,
+        title: docShortName(row.document) ?? row.document,
         subtitle: `Capture: ${row.captureOutcome}`,
         detail: row.document,
         docName: docShortName(row.document),
@@ -145,24 +160,18 @@ function projectActivityRow(row: ActivityRow, index: number): ChronicleEvent | n
       };
     case "save":
       return {
-        id: `save:${row.seq}:${index}`,
-        at: row.at,
-        through: row.at,
+        ...event,
         lane: "model",
         level: 2,
         tone: "done",
         kindLabel: row.saveAs ? "Save As" : "Saved",
-        title: `${row.saveAs ? "Saved copy of" : "Saved"} ${docShortName(row.document) ?? row.document}`,
+        title: docShortName(row.document) ?? row.document,
         subtitle: row.document,
-        detail: null,
         docName: docShortName(row.document),
-        unread: false,
       };
     case "document":
       return {
-        id: `doc:${row.seq}:${index}`,
-        at: row.at,
-        through: row.at,
+        ...event,
         lane: "model",
         level: 2,
         tone: "neutral",
@@ -171,13 +180,10 @@ function projectActivityRow(row: ActivityRow, index: number): ChronicleEvent | n
         subtitle: row.next ? `Moved to ${docShortName(row.next)}` : row.action,
         detail: row.document,
         docName: docShortName(row.document),
-        unread: false,
       };
     case "revit":
       return {
-        id: `revit:${row.id}:${index}`,
-        at: row.at,
-        through: row.at,
+        ...event,
         lane: "model",
         level: 3,
         tone: "neutral",
@@ -186,13 +192,10 @@ function projectActivityRow(row: ActivityRow, index: number): ChronicleEvent | n
         subtitle: row.event.kind === "view" ? `View #${row.event.viewId}` : "Active in Revit",
         detail: row.target.key,
         docName: docShortName(row.target.key),
-        unread: false,
       };
     case "work":
       return {
-        id: `work:${row.seq}:${index}`,
-        at: row.at,
-        through: row.at,
+        ...event,
         lane: "work",
         level: 2,
         tone: "accent",
@@ -202,15 +205,11 @@ function projectActivityRow(row: ActivityRow, index: number): ChronicleEvent | n
           row.key.binding === "document"
             ? (docShortName(row.key.target) ?? row.key.target)
             : row.key.binding,
-        detail: null,
         docName: row.key.binding === "document" ? docShortName(row.key.target) : null,
-        unread: false,
       };
     case "action":
       return {
-        id: `act:${row.seq}:${index}`,
-        at: row.at,
-        through: row.at,
+        ...event,
         lane: "work",
         level: row.state === "failed" || row.state === "incomplete" ? 1 : 3,
         tone:
@@ -228,9 +227,7 @@ function projectActivityRow(row: ActivityRow, index: number): ChronicleEvent | n
       };
     case "document-read":
       return {
-        id: `read:${row.seq}:${index}`,
-        at: row.at,
-        through: row.at,
+        ...event,
         lane: "work",
         level: 3,
         tone: "neutral",
@@ -239,13 +236,10 @@ function projectActivityRow(row: ActivityRow, index: number): ChronicleEvent | n
         subtitle: `Turn ${row.run.turn}`,
         detail: row.target.key,
         docName: docShortName(row.target.key),
-        unread: false,
       };
     case "bluebeam":
       return {
-        id: `bb:${row.id}:${index}`,
-        at: row.at,
-        through: row.at,
+        ...event,
         lane: "bluebeam",
         level: row.by.self ? 2 : 3,
         tone: row.by.self ? "accent" : "neutral",
@@ -254,22 +248,16 @@ function projectActivityRow(row: ActivityRow, index: number): ChronicleEvent | n
         subtitle: `${row.by.self ? "You" : (row.by.name ?? "Coworker")}${row.document?.name ? ` · ${row.document.name}` : ""}${row.page ? ` p.${row.page}` : ""}`,
         detail: `Session ${row.session}`,
         docName: row.document?.name ?? null,
-        unread: false,
       };
     case "capture":
       return {
-        id: `cap:${row.id}:${index}`,
-        at: row.at,
-        through: row.through,
+        ...event,
         lane: "people",
         level: 2,
         tone: "done",
         kindLabel: row.device === "microphone" ? "Mic active" : "Camera active",
-        title: `Call / ${row.device} (${row.app})`,
-        subtitle: fmtDuration(row.through - row.at) || "Active",
-        detail: null,
-        docName: null,
-        unread: false,
+        title: row.app,
+        subtitle: duration,
       };
     case "observed": {
       const isPeople =
@@ -286,9 +274,7 @@ function projectActivityRow(row: ActivityRow, index: number): ChronicleEvent | n
         (isAutomation && row.kind === "automation.failed");
       const by = typeof row.data.by === "string" ? row.data.by : null;
       return {
-        id: `obs:${row.from}:${row.id}:${index}`,
-        at: row.at,
-        through: row.through,
+        ...event,
         lane: isPeople ? "people" : isAutomation ? "work" : "apps",
         level: important ? 1 : 3,
         tone:
@@ -299,7 +285,7 @@ function projectActivityRow(row: ActivityRow, index: number): ChronicleEvent | n
               : "neutral",
         kindLabel: row.from.replace("google-", ""),
         title: row.title || `${row.from} · ${row.kind}`,
-        subtitle: [row.kind, by, fmtDuration(row.through - row.at)].filter(Boolean).join(" · "),
+        subtitle: [row.kind, by, duration].filter(Boolean).join(" · "),
         detail:
           typeof row.data.error === "string"
             ? row.data.error
@@ -308,58 +294,49 @@ function projectActivityRow(row: ActivityRow, index: number): ChronicleEvent | n
               : typeof row.data.link === "string"
                 ? row.data.link
                 : null,
-        docName: null,
         unread: row.kind === "automation.failed",
       };
     }
     case "tray": {
       if (row.event.kind !== "foreground") {
         return {
-          id: `tray:${row.id}:${index}`,
-          at: row.at,
-          through: row.through,
+          ...event,
           lane: "apps",
           level: 3,
           tone: "neutral",
           kindLabel: row.event.kind,
           title: row.event.kind === "locked" ? "Screen locked" : "Idle",
-          subtitle: fmtDuration(row.through - row.at),
-          detail: null,
-          docName: null,
-          unread: false,
+          subtitle: duration,
         };
       }
       const detailText = Object.entries(row.event.detail)
         .map(([k, v]) => `${k}: ${v}`)
         .join(" · ");
       return {
-        id: `tray:${row.id}:${index}`,
-        at: row.at,
-        through: row.through,
+        ...event,
         lane: "apps",
         level: 3,
         tone: "neutral",
         kindLabel: row.event.app,
         title: row.event.title || row.event.app,
-        subtitle: detailText || fmtDuration(row.through - row.at),
+        subtitle: detailText || duration,
         detail: detailText || null,
-        docName: null,
-        unread: false,
       };
     }
     case "machine":
       return {
-        id: `mach:${row.seq}:${index}`,
-        at: row.at,
-        through: row.at,
+        ...event,
         lane: "machine",
         level: row.event === "revit_watch_failed" ? 1 : 3,
         tone: row.event === "revit_watch_failed" ? "alarm" : "neutral",
-        kindLabel: row.event,
-        title: row.event.replaceAll("_", " "),
+        kindLabel: "Host",
+        title: {
+          app_boot: "Pe.Tools started",
+          revit_closing: "Revit closing",
+          revit_process_exit: "Revit closed",
+          revit_watch_failed: "Lost contact with Revit",
+        }[row.event],
         subtitle: row.exitCode !== null ? `Exit code ${row.exitCode}` : "Host event",
-        detail: null,
-        docName: null,
         unread: row.event === "revit_watch_failed",
       };
   }
@@ -377,9 +354,10 @@ function projectRegisterRow(
     row.group === "waits" || row.group === "failed" || row.group === "interrupted" || unread;
   return {
     id: `reg:${row.key}`,
+    ...(!Number.isFinite(parsed) && { undated: true }),
     at,
     through: at,
-    lane: "needs",
+    lane: urgent ? "needs" : "work",
     level: urgent ? 1 : 2,
     tone:
       row.group === "failed"
@@ -399,64 +377,82 @@ function projectRegisterRow(
   };
 }
 
-export function useDeskChronicle(register: ReturnType<typeof currentRegister>) {
-  const [rawRows, setRawRows] = useState<ActivityRow[]>([]);
+async function readActivity(toMs: number, signal: AbortSignal) {
+  const events: ChronicleEvent[] = [];
+  let after: ActivityPage["next"] = null;
+  const range = { fromMs: toMs - MAX_LOG_AGE_MS, toMs, newestFirst: true };
+  for (let page = 0; page < 6; page++) {
+    const args = after ? { ...range, after } : range;
+    const response = await explicitPeClient.call(
+      "reads.value",
+      { body: { read: shellActivity.key, args } },
+      { signal },
+    );
+    const value = shellActivity.data.parse(response.value);
+    for (const row of value.rows) {
+      const event = projectActivityRow(row);
+      if (event) events.push(event);
+    }
+    after = value.next;
+    if (!after) return { events, truncated: value.coverage.truncated };
+  }
+  return { events, truncated: true };
+}
+
+export function useDeskChronicle(register: ReturnType<typeof currentRegister>, visible = true) {
+  const [activity, setActivity] = useState<Awaited<ReturnType<typeof readActivity>>>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(Date.now);
+  const [revision, reload] = useReducer((n: number) => n + 1, 0);
 
-  const reload = useCallback(() => {
-    let cancelled = false;
-    const end = Date.now();
-    const start = end - MAX_LOG_AGE_MS;
-    setNow(end);
-    setLoading(true);
-    setError(null);
-    void (async () => {
+  useEffect(() => {
+    if (!visible) return;
+    let request: AbortController | undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      clearTimeout(timer);
+      request?.abort();
+      if (document.visibilityState === "hidden") return;
+      request = new AbortController();
+      const { signal } = request;
+      const end = Date.now();
+      setNow(end);
+      setLoading(true);
       try {
-        const collected: ActivityRow[] = [];
-        let after: ActivityPage["next"] = null;
-        for (let page = 0; page < 6; page++) {
-          const response = await peClient.call("reads.value", {
-            body: {
-              read: "shell.activity",
-              args: { fromMs: start, toMs: end, ...(after ? { after } : {}) },
-            },
-          });
-          const value = shellActivity.data.parse((response as { value: unknown }).value);
-          collected.push(...value.rows);
-          after = value.next;
-          if (!after) break;
-        }
-        if (!cancelled) {
-          setRawRows(collected);
-          setLoading(false);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : String(err));
-          setLoading(false);
-        }
+        const result = await readActivity(end, signal).catch((failure: unknown) => {
+          if (
+            !signal.aborted &&
+            failure instanceof Error &&
+            "status" in failure &&
+            failure.status === 409
+          )
+            return readActivity(end, signal);
+          throw failure;
+        });
+        if (signal.aborted) return;
+        setActivity(result);
+        setError(null);
+      } catch {
+        if (signal.aborted) return;
+        setError("Couldn’t refresh activity. Try Refresh to check for newer events.");
       }
-    })();
-    return () => {
-      cancelled = true;
+      setLoading(false);
+      timer = setTimeout(refresh, 60_000);
     };
-  }, []);
-
-  useEffect(() => reload(), [reload]);
+    void refresh();
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      document.removeEventListener("visibilitychange", refresh);
+      request?.abort();
+      clearTimeout(timer);
+    };
+  }, [visible, revision]);
 
   const events = useMemo(() => {
-    const live: ChronicleEvent[] = [];
-    if (register) {
-      for (const row of register.rows) live.push(projectRegisterRow(row, register, now));
-    }
-    for (let i = 0; i < rawRows.length; i++) {
-      const projected = projectActivityRow(rawRows[i]!, i);
-      if (projected) live.push(projected);
-    }
-    return live.sort((a, b) => b.at - a.at);
-  }, [rawRows, register, now]);
+    const live = register?.rows.map((row) => projectRegisterRow(row, register, now)) ?? [];
+    return live.concat(activity?.events ?? []).sort((a, b) => b.at - a.at);
+  }, [activity, register, now]);
 
-  return { events, loading, error, now, reload };
+  return { events, loading, error, now, reload, truncated: activity?.truncated ?? false };
 }

@@ -21,7 +21,7 @@ const cloudEnvelopeSchema = z.object({
 });
 
 type Documents = z.infer<typeof Agent.composerDocumentsResponseSchema>;
-type ComposerDocument = Documents["documents"][number];
+type ComposerDocument = Agent.ComposerDocument;
 type CloudEntry = z.infer<typeof cloudEntrySchema>;
 
 const escapeMarkdownLabel = (value: string) =>
@@ -35,33 +35,6 @@ const formatDocumentReference = (
   title: string,
   selector: string,
 ) => `[${escapeMarkdownLabel(title)}](pe-doc:${source}:${encodeReferenceDestination(selector)})`;
-
-const samePath = (value: string) => value.replace(/\//g, "\\").replace(/[{}]/g, "").toLowerCase();
-
-function cloudIdentity(value: {
-  path?: string | null;
-  region?: string | null;
-  projectGuid?: string | null;
-  modelGuid?: string | null;
-}): string | null {
-  const match = /^cld:\/\/([^/]+)\/([^/]+)\/([^/]+)$/i.exec(value.path ?? "");
-  const guid = (segment: string | undefined) => segment?.match(/^\{([^}]+)\}/)?.[1] ?? segment;
-  const region = value.region ?? match?.[1];
-  const project = value.projectGuid ?? guid(match?.[2]);
-  const model = value.modelGuid ?? guid(match?.[3]);
-  return region && project && model
-    ? `${region.toLowerCase()}/${project.toLowerCase()}/${model.toLowerCase()}`
-    : null;
-}
-
-const recentSelectorOf = (recent: Agent.CapabilityRecent): string =>
-  !recent.isCloud
-    ? recent.path
-    : recent.region && recent.projectGuid && recent.modelGuid
-      ? `cld://${recent.region}/{${recent.projectGuid}}p/{${recent.modelGuid}}${encodeURIComponent(recent.title)}.rvt`
-      : recent.path.startsWith("cld:")
-        ? recent.path
-        : `recent:${recent.title}`;
 
 function activeCloudSessionSelector(
   machine: Agent.Machine,
@@ -166,17 +139,17 @@ export function createDocumentsCatalog(options: DocumentsCatalogOptions) {
             (held) =>
               (held.key.modelPath &&
                 doc.address &&
-                samePath(held.key.modelPath) === samePath(doc.address)) ||
+                Agent.modelPathKey(held.key.modelPath) === Agent.modelPathKey(doc.address)) ||
               held.key.title === doc.title,
           );
-          const cloudId = cloudIdentity({
+          const cloudId = Agent.cloudIdentity({
             path: doc.address ?? matchingHeld?.key.modelPath,
-            region: matchingHeld?.key.cloudRegion ?? null,
             projectGuid: matchingHeld?.key.cloudProjectGuid ?? null,
             modelGuid: matchingHeld?.key.cloudModelGuid ?? null,
           });
-          if (doc.address) seenPaths.add(samePath(doc.address));
-          if (matchingHeld?.key.modelPath) seenPaths.add(samePath(matchingHeld.key.modelPath));
+          if (doc.address) seenPaths.add(Agent.modelPathKey(doc.address));
+          if (matchingHeld?.key.modelPath)
+            seenPaths.add(Agent.modelPathKey(matchingHeld.key.modelPath));
           if (cloudId) seenCloudIds.add(cloudId);
           seenIds.add(`open:${doc.key}`);
           documents.push({
@@ -198,8 +171,8 @@ export function createDocumentsCatalog(options: DocumentsCatalogOptions) {
       for (const attachment of machine.revit.unclassifiedAttachments) {
         for (const doc of attachment.documents ?? []) {
           if (!doc.key || seenIds.has(`open:${doc.key}`)) continue;
-          const cloudId = cloudIdentity({ path: doc.address });
-          if (doc.address) seenPaths.add(samePath(doc.address));
+          const cloudId = Agent.cloudIdentity({ path: doc.address });
+          if (doc.address) seenPaths.add(Agent.modelPathKey(doc.address));
           if (cloudId) seenCloudIds.add(cloudId);
           seenIds.add(`open:${doc.key}`);
           documents.push({
@@ -217,30 +190,11 @@ export function createDocumentsCatalog(options: DocumentsCatalogOptions) {
         }
       }
 
-      const sortedRecents = [...recentResult.recents].sort(
-        (a, b) => a.rank - b.rank || b.year - a.year,
-      );
-      for (const recent of sortedRecents) {
-        if (/\.rte$/i.test(recent.path)) continue;
-        const selector = recentSelectorOf(recent);
-        const cloudId = recent.isCloud ? cloudIdentity(recent) : null;
-        const pathNorm = samePath(recent.path);
-        const id = `recent:${cloudId ?? pathNorm}`;
-        if (seenPaths.has(pathNorm) || (cloudId && seenCloudIds.has(cloudId)) || seenIds.has(id)) {
-          continue;
-        }
-        seenPaths.add(pathNorm);
-        if (cloudId) seenCloudIds.add(cloudId);
-        seenIds.add(id);
+      for (const recent of Agent.recentModels(recentResult.recents, seenPaths, seenCloudIds)) {
         documents.push({
-          id,
-          title: recent.title,
+          ...recent,
           source: "recent",
-          cloud: recent.isCloud,
-          year: recent.savedYear ?? recent.year,
-          path: recent.path,
-          selector,
-          reference: formatDocumentReference("recent", recent.title, selector),
+          reference: formatDocumentReference("recent", recent.title, recent.selector),
           isFamily: /\.rfa$/i.test(recent.path),
         });
       }
@@ -249,8 +203,8 @@ export function createDocumentsCatalog(options: DocumentsCatalogOptions) {
       for (const entry of cloud.entries) {
         const selector = entry.exactSource ?? entry.selector ?? entry.path;
         if (!selector) continue;
-        const cloudId = cloudIdentity({ path: entry.exactSource });
-        const id = `cloud:${cloudId ?? samePath(entry.path)}`;
+        const cloudId = Agent.cloudIdentity({ path: selector });
+        const id = `cloud:${cloudId ?? Agent.modelPathKey(entry.path)}`;
         if ((cloudId && seenCloudIds.has(cloudId)) || seenIds.has(id)) continue;
         if (cloudId) seenCloudIds.add(cloudId);
         seenIds.add(id);

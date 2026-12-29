@@ -1,37 +1,26 @@
 import { useAddressVisit } from "#/route/url";
 import { useEffect, useRef, type ReactNode } from "react";
 import { GraduationCap } from "lucide-react";
-import { linkDocument, type MachineSession } from "@pe/host-contracts/agent";
+import { linkDocument } from "@pe/host-contracts/agent";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
-import { OpenControlScope } from "#/machine/context";
-import { useLifecycle } from "#/machine/lifecycle";
+import { SessionHealth, sessionKey, sessionRow } from "#/machine/revit";
+import { OpenModels } from "./open-models";
 import { useDestination } from "#/navigation/state";
 import { HELP_CHORD, useFace } from "../desk";
-import { glyph } from "./desk";
+import { glyph } from "#/frame/glyph";
 import { useShellLine, type ShellLine } from "../line-scope";
 import { DeskBandView } from "./desk-band";
 import { OpenReview } from "./open-review";
-import { askOf, recentRefusal, recentRevitTargets, useDeskReadings, useRevitLaunch } from "./model";
+import { useDeskReadings, useRevitLaunch } from "./model";
 
-export function WholeDesk(props: {
-  top: ReactNode;
-  foot: ReactNode;
-  boards: ReactNode;
-  revealed: string | null;
-}) {
-  return (
-    <OpenControlScope>
-      <Body {...props} />
-    </OpenControlScope>
-  );
-}
-
-function Body({
+export function WholeDesk({
+  visible,
   top,
   foot,
   boards,
   revealed,
 }: {
+  visible: boolean;
   top: ReactNode;
   foot: ReactNode;
   boards: ReactNode;
@@ -40,15 +29,21 @@ function Body({
   const table = useRef<HTMLDivElement>(null);
   const line = useShellLine();
   const { face, toggle } = useFace();
-  const { sessions, idle, recents, years, failures, refusal } = useDeskReadings();
-  const launch = useRevitLaunch();
-  const { start, setAsk, outcome } = launch;
+  const readings = useDeskReadings();
+  const { sessions, failures, refusal } = readings;
+  const launch = useRevitLaunch(refusal);
+  const { outcome } = launch;
+  const pending = line.revits.filter(
+    (bridge) => !sessions.some((s) => s.attachment?.session === bridge.id),
+  );
+  const revealedSession = visible && sessions.find((session) => sessionRow(session) === revealed);
+  const target = revealedSession ? sessionKey(revealedSession) : null;
   useEffect(() => {
-    if (!revealed) return;
+    if (!revealed || !target) return;
     const row = table.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(revealed)}"]`);
     row?.querySelector("button")?.focus({ preventScroll: true });
     row?.scrollIntoView?.({ block: "nearest" });
-  }, [revealed, line.register?.rows.length]);
+  }, [revealed, target]);
   return (
     <>
       <div data-desk-top="">
@@ -65,6 +60,7 @@ function Body({
         />
       </div>
       <DeskBandView
+        visible={visible}
         revealed={revealed}
         workspace={
           <div ref={table} data-desk-whole="">
@@ -73,63 +69,29 @@ function Body({
               ([text, why]) =>
                 why && <OutcomeLine key={text} kind="error" text={text} detail={why} />,
             )}
-            {boards}
+            <OpenModels readings={readings} launch={launch} visible={visible} />
             <section aria-label="Revit" data-desk-section="">
-              <h2>Revit</h2>
-              {!line.revits.length && (
-                <Empty story="scope" exit="start Revit below, or check Revit in Settings">
-                  No Revit is connected
+              <h2>
+                Revit windows <span data-mono="">{sessions.length + pending.length}</span>
+              </h2>
+              {!pending.length && !sessions.length && (
+                <Empty story="scope" exit="Start a window or choose a model above">
+                  {readings.loading ? "Checking Revit windows…" : "No Revit window found"}
                 </Empty>
               )}
-              {line.revits.map((revit) => (
-                <div key={revit.id} data-row={revit.id} data-desk-revit="">
+              {sessions.map((session) => (
+                <SessionHealth key={sessionKey(session)} session={session} refusal={refusal} desk />
+              ))}
+              {pending.map((revit) => (
+                <div key={revit.id} data-row={revit.id} className="flex flex-wrap gap-2 py-2">
                   <b>{revit.title}</b>
                   <span data-mono="">{revit.label}</span>
-                  {sessions.map((session) =>
-                    session.attachment?.session === revit.id ? (
-                      <RevitVerbs key={revit.id} {...{ session, refusal }} />
-                    ) : null,
-                  )}
+                  <span className="text-small text-ink-2">Session details unavailable</span>
                 </div>
               ))}
             </section>
+            {boards}
             <LooseWork />
-            {(idle.length > 0 || recents.length > 0) && (
-              <section aria-label="Open in Revit" data-desk-section="">
-                <h2>Open in Revit</h2>
-                {idle.map((year) => (
-                  <div key={year} data-desk-recent="">
-                    <Button kind="quiet" label={`Start Revit ${year}`} onPress={() => start(year)}>
-                      Start Revit {year}
-                    </Button>
-                  </div>
-                ))}
-                {recents.map((recent) => {
-                  const refusal = recentRefusal(recent);
-                  const targets = recentRevitTargets(recent, sessions, years);
-                  return (
-                    <div key={recent.path} data-desk-recent="" className="flex-wrap">
-                      <b>{recent.title}</b>
-                      <span data-mono="">{recent.path}</span>
-                      {targets.map(({ into, label }) => (
-                        <Button
-                          key={JSON.stringify(into)}
-                          kind="quiet"
-                          label={`Open ${recent.title} in ${label}`}
-                          refusal={refusal}
-                          onPress={() => setAsk(askOf(recent, into))}
-                        >
-                          {label}
-                        </Button>
-                      ))}
-                      {!targets.length && (
-                        <span>{refusal ?? "No available Revit for this document"}</span>
-                      )}
-                    </div>
-                  );
-                })}
-              </section>
-            )}
           </div>
         }
       />
@@ -179,15 +141,5 @@ function WorkCard({ work }: { work: ShellLine["works"][number] }) {
       <span className="text-small">{work.context}</span>
       {work.staged > 0 && <span data-mono="">{work.staged} not written</span>}
     </Button>
-  );
-}
-
-function RevitVerbs(props: { session: MachineSession; refusal: string | null }) {
-  const { verbs, strip } = useLifecycle(props);
-  return (
-    <>
-      <span className="flex min-w-0 flex-1 justify-end">{strip}</span>
-      <span data-desk-verbs="">{verbs}</span>
-    </>
   );
 }

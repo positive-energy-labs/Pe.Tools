@@ -1,4 +1,4 @@
-import type { Machine, Reading } from "@pe/host-contracts/agent";
+import type { DiscoveryMachine, Reading } from "@pe/host-contracts/agent";
 import { useBusy } from "@pe/ui/pane";
 import { Button, OutcomeLine, Switch } from "@pe/ui/write";
 import { useEffect, useRef, useState } from "react";
@@ -8,7 +8,7 @@ import { disconnected, hhmm, machineOf } from "./model";
 import { updateStatus } from "./update-state";
 import { useUpdateConsent } from "./use-machine";
 
-function useRefreshMachine(reading: Reading<Machine>) {
+function useRefreshMachine(reading: Reading<DiscoveryMachine>) {
   const settle = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (reading.state !== "loading") {
@@ -59,7 +59,7 @@ function useUpdateOp() {
   return { busy, error, run, wrap };
 }
 
-export function AutomaticUpdates({ reading }: { reading: Reading<Machine> }) {
+export function AutomaticUpdates({ reading }: { reading: Reading<DiscoveryMachine> }) {
   const machine = machineOf(reading);
   const op = useUpdateOp();
   const refreshMachine = useRefreshMachine(reading);
@@ -112,7 +112,7 @@ export function UpdateGroup({
   reading,
   checking = false,
 }: {
-  reading: Reading<Machine>;
+  reading: Reading<DiscoveryMachine>;
   checking?: boolean;
 }) {
   const machine = machineOf(reading);

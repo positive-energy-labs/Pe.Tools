@@ -1,5 +1,10 @@
 import { useState } from "react";
-import { planWaits, updatePlanRefusal, type Machine, type Reading } from "@pe/host-contracts/agent";
+import {
+  planWaits,
+  updatePlanRefusal,
+  type DiscoveryMachine,
+  type Reading,
+} from "@pe/host-contracts/agent";
 import { useBusy } from "@pe/ui/pane";
 import { useResourceReading, useResourceSlice } from "#/host/environment-state";
 import { acknowledgeUpdate } from "#/host/install";
@@ -7,17 +12,17 @@ import { useSurfaceHost } from "#/navigation/surface-host";
 import { machineOf } from "./model";
 
 export function useMachine() {
-  return useResourceReading<Machine>({ kind: "machine" });
+  return useResourceReading<DiscoveryMachine>({ kind: "machine" });
 }
 
-export function useMachineSlice<S>(select: (reading: Reading<Machine>) => S): S {
-  return useResourceSlice<Machine, S>({ kind: "machine" }, select);
+export function useMachineSlice<S>(select: (reading: Reading<DiscoveryMachine>) => S): S {
+  return useResourceSlice<DiscoveryMachine, S>({ kind: "machine" }, select);
 }
 
-export const staleRefusal = (reading: Reading<Machine>) =>
+export const staleRefusal = (reading: Reading<DiscoveryMachine>) =>
   reading.state === "ready" ? null : "Settings are out of date. This action is unavailable.";
 
-export function useUpdateConsent(reading: Reading<Machine>) {
+export function useUpdateConsent(reading: Reading<DiscoveryMachine>) {
   const machine = machineOf(reading);
   const { surface } = useSurfaceHost();
   const [pending, setPending] = useState(false);

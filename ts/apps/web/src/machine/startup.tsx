@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Machine } from "@pe/host-contracts/agent";
+import type { DiscoveryMachine } from "@pe/host-contracts/agent";
 import { Button } from "@pe/ui/write";
 import { useSurfaceHost } from "#/navigation/surface-host";
 
@@ -9,7 +9,7 @@ type InstallPrompt = Event & {
   userChoice?: Promise<InstallChoice>;
 };
 type InstallStatus = "waiting" | "accepted" | "dismissed" | "installed" | "failed" | null;
-export function StartupSettings({ machine }: { machine: Machine | null }) {
+export function StartupSettings({ machine }: { machine: DiscoveryMachine | null }) {
   const host = useSurfaceHost();
   const [edge, setEdge] = useState(false);
   useEffect(() => setEdge(/\bEdg\//.test(navigator.userAgent)), []);

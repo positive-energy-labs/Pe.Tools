@@ -1,86 +1,122 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import type { TrackedDocumentSummary } from "@pe/host-contracts/pe-revit-contract";
-import { openModel, openRevit, sessionCensus, type SdkReply } from "../isolated-home/fake-sdk.ts";
-import { log, press } from "./crossing-page.ts";
+import { gestures } from "@pe/browser";
+import {
+  ERROR_CODES,
+  DocsSaveInputSchema,
+  type SessionStartResult,
+  type SessionStopResult,
+  type DocumentHoldings,
+  type TrackedDocumentSummary,
+} from "@pe/host-contracts/pe-revit-contract";
+import { openModel, openRevit, sessionCensus } from "../isolated-home/fake-sdk.ts";
+import { log } from "./crossing-page.ts";
 import { sdkWorld, until } from "./sdk-page.ts";
 
-const {
-  sdk,
-  recents: writeRecents,
-  run,
-} = await sdkWorld(
-  "stop-sync",
-  process.env.STOP_SYNC_OUT ?? join(process.cwd(), "../.artifacts/stop-sync-web"),
-);
+const out = process.env.STOP_SYNC_OUT ?? join(process.cwd(), "../.artifacts/stop-sync-web");
 const revit = { id: "sdk-stop", pid: 4242, processStartUtc: "2026-12-24T09:00:00.000Z" };
+const annexRevit = { ...revit, id: "sdk-annex", pid: 4245 };
 const cloudRevit = { ...revit, id: "sdk-cloud", pid: 4243 };
 const frozenRevit = { ...revit, id: "sdk-frozen", pid: 4244 };
-const doc = (name: string, over: Parameters<typeof openModel>[0] = {}): TrackedDocumentSummary =>
-  openModel({
-    key: `doc-${name}`,
-    title: name,
-    path: `/models/${name}.rvt`,
-    isWorkshared: true,
-    ...over,
-  });
-const held = (name: string, over: Record<string, unknown> = {}) => ({
-  documentKeyId: `doc-${name}`,
+const tower = openModel({ isWorkshared: true });
+const annex = openModel({ title: "Annex", path: "/models/Annex.rvt", key: "doc-annex" });
+const cloud = openModel({
+  title: "Cloud tower",
+  path: null,
+  key: "doc-cloud",
+  isCloud: true,
   isWorkshared: true,
-  isModified: false,
-  hasUnsavedChanges: false,
-  hasSavedNotSyncedChanges: false,
-  isDetached: false,
-  ownedElementCount: 0,
-  borrowedElementIds: [],
-  checkedOutWorksetIds: [],
-  ...over,
 });
-const unsaveable: SdkReply = {
-  error: {
-    message:
-      "session.unsaved-unsaveable: --unsaved keep cannot save 1 document(s); nothing was stopped: Tower openId open-Tower",
-  },
-};
-const tower = doc("Tower");
-const annex = doc("Annex", { isWorkshared: false });
-const cloud = doc("Cloud tower", { isCloud: true });
-const frozen = [doc("Icebox"), doc("Frozen annex", { isWorkshared: false, openSequence: 2 })];
-const say = (towerHoldings: object | null) =>
+const { sdk, run, recents: writeRecents } = await sdkWorld("stop-sync", out);
+const say = (
+  session: typeof revit,
+  model: TrackedDocumentSummary | null,
+  changes: Partial<DocumentHoldings> | null,
+) => {
+  const facts: DocumentHoldings | null =
+    model && changes
+      ? {
+          observedAtUtc: new Date().toISOString(),
+          documentKeyId: model.key.id,
+          isWorkshared: model.key.isWorkshared,
+          isModified: false,
+          hasUnsavedChanges: false,
+          hasSavedNotSyncedChanges: false,
+          isDetached: false,
+          ownedElementCount: 0,
+          borrowedElementIds: [],
+          checkedOutWorksetIds: [],
+          ...changes,
+        }
+      : null;
   sdk.say({
     replies: {
-      "session list": sessionCensus([
-        openRevit(revit, [tower, annex]),
-        openRevit(cloudRevit, [cloud]),
-        openRevit(frozenRevit, frozen, { unresponsive: true }),
-      ]),
-      "doc list": { result: { documents: [tower, annex] } },
-      "op:docs.holdings": towerHoldings
+      "sessions.list": sessionCensus([openRevit(session, [], { unresponsive: !model })]),
+      "docs.list": { result: { documents: model ? [model] : [] } },
+      "op:docs.holdings": facts
         ? {
             result: {
-              requestId: "req-h",
               opName: "docs.holdings",
               productId: "Pe.Tools",
               verdict: "committed",
+              effectClass: "readOnly",
               effectKnowledge: "confirmed",
               responseAvailability: "available",
-              admittedAtUtc: "2026-12-24T10:00:00.000Z",
-              settledAtUtc: "2026-12-24T10:00:00.000Z",
-              resultJson: JSON.stringify(towerHoldings),
+              admittedAtUtc: facts.observedAtUtc,
+              settledAtUtc: facts.observedAtUtc,
+              result: facts,
             },
           }
         : { error: { message: "holdings unavailable" } },
-      "session stop": unsaveable,
-      "session reset": {
+      "op:docs.save": {
+        error: { message: `${ERROR_CODES.CENTRAL_MODEL_GUARD}: Central unavailable` },
+      },
+      "session.stop": model
+        ? {
+            error: {
+              message: `${ERROR_CODES.INVALID_REQUEST}: cannot save Tower, nothing was stopped`,
+            },
+          }
+        : {
+            result: {
+              launchId: session.id,
+              processStop: {
+                wasAlive: true,
+                exitedCleanly: false,
+                killed: true,
+                confirmedDead: true,
+              },
+              shutdownRequestedProducts: [],
+              reconciledClaimCount: 0,
+              startupDirectoryRetired: true,
+              journalPath: "/tmp/j",
+              unsavedPolicy: "discard",
+              seatReleased: true,
+            } satisfies SessionStopResult,
+          },
+      "session.reset": {
         result: {
-          session: openRevit(frozenRevit, []),
+          session: {
+            ...openRevit(frozenRevit),
+            startupDirectory: "/tmp/start",
+            journalPath: "/tmp/j",
+            stateRoot: "/tmp/state",
+            products: [],
+          },
           readyReceipts: [],
-        },
+          statuses: [],
+          reusedExisting: false,
+        } satisfies SessionStartResult,
       },
     },
   });
-say(held("Tower", { hasSavedNotSyncedChanges: true, borrowedElementIds: [1, 2] }));
-
+};
+const calls = (method: string) =>
+  sdk
+    .calls()
+    .filter((c) => c.method === method)
+    .map((c) => c.params);
+say(revit, tower, { hasSavedNotSyncedChanges: true, borrowedElementIds: [2, 1] });
 writeRecents([
   { title: "Riverside plant", year: 2026 },
   { title: "Old annex", year: 2024 },
@@ -111,8 +147,23 @@ await run(async ({ page, errors, origin, shot, body }) => {
       return text.includes(`${session}\npid`) && !(await popover()) && text;
     });
   };
+  const activate = async (label: string, scope = ":popover-open") => {
+    await until(`enabled ${label}`, () =>
+      page.evaluate(
+        ({ scope, label }) => {
+          const button = document.querySelector<HTMLButtonElement>(
+            `${scope} button[aria-label="${label}"]:not([aria-disabled=true]):enabled`,
+          );
+          button?.focus();
+          return !!button && document.activeElement === button;
+        },
+        { scope, label },
+      ),
+    );
+    await gestures(page).press("Enter");
+  };
   const open = async (name: string, shown: RegExp) => {
-    await press(page, { role: "button", name });
+    await activate(name, '[aria-label="Revit runtime"]');
     return until(`${name} popover saying ${shown}`, async () => {
       const text = await popover();
       return shown.test(text) && text;
@@ -136,69 +187,65 @@ await run(async ({ page, errors, origin, shot, body }) => {
   const stop = await open("stop", /save and stop/);
   await shot("1-stop.png");
   assert.match(stop, /Tower: saved here, not synced/);
-  assert.match(stop, /Annex: unsaved edits/);
   assert.match(stop, /Stop never syncs/);
   assert.match(stop, /stop, discard edits/);
-  await press(page, { role: "button", name: "save and stop" });
+  await activate("save and stop");
   await until("the blocked stop", async () =>
-    /Revit is still open and nothing was lost\. Not saved: Tower/.test(await body()),
+    (await body()).includes("cannot save Tower, nothing was stopped"),
   );
   await shot("2-stop-refused.png");
-  assert(sdk.asked().some((line) => /^session stop .*--unsaved keep/.test(line)));
+  assert.deepEqual(calls("session.stop"), [
+    { launchId: revit.id, unsavedPolicy: "keep", force: false },
+  ]);
 
-  const sync = await open("sync", /Main riser/);
+  const sync = await open("sync", /You hold 2 borrowed elements/);
   await shot("3-sync-holdings.png");
   assert.match(sync, /edits saved on this PC and not synced yet/);
-  assert.match(sync, /1 element you hold changed since the last sync/);
-  assert.match(sync, /You also hold 1 element with no change/);
-  assert.doesNotMatch(sync, /Unchanged duct/);
+  assert.match(sync, /Element 1\s+Element 2/);
+  assert.match(sync, /Held elements are not a full list of edits/);
 
-  say(held("Tower", { empty: true }));
+  say(revit, tower, {});
   await enter(revit.id);
   await open("sync", /no edits that Revit reports/);
   await shot("4-sync-none.png");
 
-  say(null);
+  say(revit, tower, null);
   await enter(revit.id);
   await open("sync", /can’t show what this sync will publish/);
   await shot("5-sync-unread.png");
-  const inert = await page.evaluate(
-    () =>
-      [...document.querySelectorAll(":popover-open button")]
-        .find((button) => button.textContent?.includes("sync with central"))
-        ?.getAttribute("aria-disabled") === "true",
-  );
-  assert.equal(inert, false, "an unread holdings answer never blocks a sync");
-  await press(page, { role: "button", name: "sync with central" });
-  await until("an answered sync", async () => /Not synced\./.test(await body()));
-
+  await activate("sync with central");
+  await until("an answered sync", async () => (await body()).includes("Not synced."));
+  const saves = calls("ops.invoke").filter((p) => p?.opName === "docs.save");
+  assert.equal(saves.length, 1);
+  const save = DocsSaveInputSchema.parse(saves[0]?.input);
+  assert.equal(save.documentKeyId, tower.key.id);
+  assert.equal(save.mode, "sync-to-central");
+  assert.equal(save.expectedFence?.openIncarnationId, tower.fence.openIncarnationId);
+  say(annexRevit, annex, { hasUnsavedChanges: true, isModified: true });
+  await enter(annexRevit.id);
+  const localStop = await open("stop", /save and stop/);
+  assert.match(localStop, /Annex: unsaved edits/);
+  assert.doesNotMatch(localStop, /Annex: .*not synced/);
+  say(cloudRevit, cloud, { hasUnsavedChanges: true, isModified: true });
   await enter(cloudRevit.id);
   const cloudStop = await open("stop", /can’t save an edited cloud model/);
   await shot("6-stop-cloud.png");
   assert.match(cloudStop, /Cloud tower: unsaved edits/);
   assert.doesNotMatch(cloudStop, /save and stop/);
-
+  say(frozenRevit, null, null);
   await enter(frozenRevit.id);
   const force = await open("force stop", /force stop, discard edits/);
   await shot("7-force-stop.png");
   assert(!(await buttons()).includes("restart"), "no restart on a Revit that does not answer");
-  assert.match(force, /Icebox: unknown whether synced/);
-  assert.match(force, /Frozen annex: unsaved edits/);
+  assert.match(force, /open documents are unknown until it answers/);
+  assert.match(force, /nothing can be saved/);
   assert.doesNotMatch(force, /keep work|save and stop|sync cloud/);
-  await press(page, { role: "button", name: "force stop, discard edits" });
+  await activate("force stop, discard edits");
   await until("the force stop to end", async () => /The request ended\./.test(await body()));
   await shot("8-force-stopped.png");
-  assert(
-    sdk
-      .asked()
-      .some(
-        (line) =>
-          /^session stop .*--force/.test(line) &&
-          line.includes(frozenRevit.id) &&
-          line.includes("--unsaved discard"),
-      ),
-  );
-
+  assert.deepEqual(calls("session.stop").slice(1), [
+    { launchId: frozenRevit.id, unsavedPolicy: "discard", force: true },
+  ]);
   const reset = await page.evaluate(
     async ({ input, service }) => {
       const response = await fetch("/pe/do", {
@@ -225,8 +272,9 @@ await run(async ({ page, errors, origin, shot, body }) => {
   );
   assert.match(reset, /"state":"succeeded"/, reset);
   assert.match(reset, /could not be confirmed/);
-  assert(sdk.asked().some((line) => /^session reset .*--unsaved discard/.test(line)));
-
+  assert.deepEqual(calls("session.reset"), [
+    { launchId: frozenRevit.id, unsavedPolicy: "discard" },
+  ]);
   assert.deepEqual(errors, [], "no page errors");
-  log("Stop and Sync web PASS");
 });
+log("Stop and Sync web PASS");

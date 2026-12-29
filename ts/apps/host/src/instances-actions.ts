@@ -4,6 +4,8 @@ import {
   instancesLaunchSchema,
   instancesStartSchema,
   mapSdkCustody,
+  isCloudSource,
+  parseCloudSource,
   nativeProcessSchema,
   sameOpenFence,
   type CapabilityRecent,
@@ -64,45 +66,6 @@ import { MachineOwner, processOf, sessionMayBeLive, type AttachmentRead } from "
 import { resolveRecent } from "./revit-home.ts";
 import { documentCensus } from "./sdk-document-identity.ts";
 import { resolveStartProject } from "./session-route.ts";
-
-const isCloudSource = (source: string) => /^(cld:\/\/|cloud:)/i.test(source);
-
-const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function parseCloudSource(source: string): {
-  readonly cloudProjectGuid: string;
-  readonly cloudModelGuid: string;
-  readonly cloudRegion?: string;
-} | null {
-  const cld = /^cld:\/\/([^/]+)\/([^/]+)\/([^/]+)$/i.exec(source);
-  if (cld) {
-    const region = cld[1]?.trim();
-    const guidOf = (segment: string | undefined) =>
-      segment?.match(/^\{([^}]+)\}/)?.[1]?.trim() ?? segment?.trim();
-    const projectGuid = guidOf(cld[2]);
-    const modelGuid = guidOf(cld[3]);
-    if (
-      region &&
-      projectGuid &&
-      modelGuid &&
-      GUID_PATTERN.test(projectGuid) &&
-      GUID_PATTERN.test(modelGuid)
-    ) {
-      return { cloudProjectGuid: projectGuid, cloudModelGuid: modelGuid, cloudRegion: region };
-    }
-    return null;
-  }
-  const colon = /^cloud:([^:]+):([^:]+)(?::([^:]+))?$/i.exec(source);
-  if (colon) {
-    if (colon[3] && GUID_PATTERN.test(colon[2]!) && GUID_PATTERN.test(colon[3])) {
-      return { cloudRegion: colon[1]!, cloudProjectGuid: colon[2]!, cloudModelGuid: colon[3] };
-    }
-    if (!colon[3] && GUID_PATTERN.test(colon[1]!) && GUID_PATTERN.test(colon[2]!)) {
-      return { cloudProjectGuid: colon[1]!, cloudModelGuid: colon[2]! };
-    }
-  }
-  return null;
-}
 
 export type InstancesActionDependencies = {
   config?: DesktopHostConfigValue;
