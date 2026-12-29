@@ -318,7 +318,7 @@ class CustodyTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "acceptance.main requires Windows")
     def test_commands_append_with_output_and_exit_status(self):
         a.save("drive", {"checkout": str(self.root), "home": str(self.root)})
-        sdk = ["dotnet", "tool", "run", "pe-revit", "--", "version", "--json"]
+        sdk = ["dotnet", "tool", "run", "pe-revit", "--", "version", "--state-root", str(self.root / ".local-state" / "sdk" / "state"), "--json"]
         driver = ["driver.exe", "argument with spaces"]
 
         def execute(argv, **kwargs):

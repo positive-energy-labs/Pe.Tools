@@ -7,6 +7,8 @@ import {
 } from "@pe/host-contracts/aperture";
 import { z } from "zod";
 import { createHash } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { Refused, type RequestIdentityValue } from "@pe/host-core";
@@ -62,15 +64,34 @@ export interface T3McpServers {
 
 let t3: T3ProviderInstances | undefined;
 let t3Mcp: T3McpServers | undefined;
-export function bindT3ProviderInstances(seam: T3ProviderInstances, mcpServers?: T3McpServers) {
+let t3ApertureHomeRoot: string | undefined;
+export function bindT3ProviderInstances(
+  seam: T3ProviderInstances,
+  mcpServers?: T3McpServers,
+  apertureHomeRoot?: string,
+) {
   t3 = seam;
   t3Mcp = mcpServers;
+  t3ApertureHomeRoot = apertureHomeRoot;
   return () => {
     if (t3 === seam) {
       t3 = undefined;
       t3Mcp = undefined;
+      t3ApertureHomeRoot = undefined;
     }
   };
+}
+
+const apertureHomePath = (family: ApertureFamily): string | undefined =>
+  t3ApertureHomeRoot
+    ? join(t3ApertureHomeRoot, family === "messages" ? "claude" : "codex")
+    : undefined;
+
+function ensureApertureHomes() {
+  for (const family of apertureFamilies) {
+    const dir = apertureHomePath(family);
+    if (dir) mkdirSync(dir, { recursive: true });
+  }
 }
 
 type GatewayModel = {
@@ -210,7 +231,7 @@ const apertureInstanceId = (gateway: string, family: ApertureFamily) =>
 
 const mcpUrl = (gateway: string) => `${gateway}/v1/mcp`;
 const cliToken = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-const tomlSetting = (key: string, value: string) => `${key}=${JSON.stringify(value)}`;
+const tomlSetting = (key: string, value: string | boolean) => `${key}=${JSON.stringify(value)}`;
 
 function apertureInstance(
   gateway: string,
@@ -230,6 +251,7 @@ function apertureInstance(
     ...(enabled === undefined ? {} : { enabled }),
   };
   const { launchArgs: _prevLaunchArgs, ...restConfig } = previous.config ?? {};
+  const homePath = apertureHomePath(family);
   if (family === "messages")
     return {
       driver: "claudeAgent",
@@ -238,23 +260,37 @@ function apertureInstance(
         { name: "ANTHROPIC_BASE_URL", value: gateway, sensitive: false },
         { name: "ANTHROPIC_AUTH_TOKEN", value: "aperture", sensitive: false },
         { name: "ANTHROPIC_API_KEY", value: "", sensitive: false },
+        { name: "ANTHROPIC_CUSTOM_HEADERS", value: "", sensitive: false },
+        { name: "CLAUDE_CODE_OAUTH_TOKEN", value: "", sensitive: false },
+        { name: "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR", value: "", sensitive: false },
+        { name: "CLAUDE_CODE_USE_BEDROCK", value: "0", sensitive: false },
+        { name: "CLAUDE_CODE_USE_VERTEX", value: "0", sensitive: false },
+        { name: "CLAUDE_CODE_USE_FOUNDRY", value: "0", sensitive: false },
       ],
       config: {
         ...restConfig,
+        ...(homePath ? { homePath } : {}),
         customModels: [...models],
       },
     };
   return {
     driver: "codex",
     ...common,
+    environment: [
+      { name: "OPENAI_API_KEY", value: "", sensitive: false },
+      { name: "CODEX_API_KEY", value: "", sensitive: false },
+      { name: "OPENAI_BASE_URL", value: "", sensitive: false },
+    ],
     config: {
       ...restConfig,
+      ...(homePath ? { homePath } : {}),
       customModels: [...models],
       launchArgs: [
         tomlSetting("model_provider", "aperture"),
         tomlSetting("model_providers.aperture.name", "Aperture"),
         tomlSetting("model_providers.aperture.base_url", `${gateway}/v1`),
         tomlSetting("model_providers.aperture.wire_api", "responses"),
+        tomlSetting("model_providers.aperture.requires_openai_auth", false),
       ]
         .map((setting) => `-c ${cliToken(setting)}`)
         .join(" "),
@@ -553,6 +589,7 @@ export async function saveApertureGateway(
         const mutations = planAperture(gateway, reading.models, await seam.read(), {
           remove: saved.gateway !== gateway ? "all" : "other-gateways",
         });
+        ensureApertureHomes();
         const next = mutations.length
           ? await seam.apply(mutations, initialApertureModel(gateway, reading.models))
           : await seam.read();
@@ -616,6 +653,7 @@ async function refreshAperture(
         const models = gateway && readings.get(gateway);
         if (!gateway || !models) return "reread" as const;
         const mutations = planAperture(gateway, models, existing, { remove: "none" });
+        ensureApertureHomes();
         const current = mutations.length
           ? await seam.apply(mutations, initialApertureModel(gateway, models))
           : existing;

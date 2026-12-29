@@ -19,6 +19,8 @@ import type {
 import { parseProcessStartUtcToTicks } from "@pe/revit-client/process-identity";
 import type { OpEnvelope, OpRequestEnvelope, SseEventEnvelope } from "@pe/revit-client/protocol";
 import { Context, type Duration, Effect, Layer, Option, PubSub, Ref, Stream } from "effect";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { DesktopHostConfig, type DesktopHostConfigValue } from "../desktop-config.ts";
 
@@ -37,6 +39,26 @@ export class RevitOperatorClient extends Context.Service<
   RevitOperatorService
 >()("pe/RevitOperatorClient") {}
 
+function resolveDevPeRevitDll(sourceRoot: string | null | undefined): string | null {
+  if (!sourceRoot) return null;
+  try {
+    const manifestPath = join(sourceRoot, ".config", "dotnet-tools.json");
+    if (!existsSync(manifestPath)) return null;
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+      tools?: Record<string, { version?: string }>;
+    };
+    const version = manifest.tools?.["pe.revit.cli"]?.version?.trim();
+    if (!version) return null;
+    const nugetRoot = process.env.NUGET_PACKAGES?.trim() || join(homedir(), ".nuget", "packages");
+    const toolsRoot = join(nugetRoot, "pe.revit.cli", version.toLowerCase(), "tools");
+    for (const tfm of ["net10.0", "net8.0"]) {
+      const dll = join(toolsRoot, tfm, "any", "pe-revit.dll");
+      if (existsSync(dll)) return dll;
+    }
+  } catch {}
+  return null;
+}
+
 function revitClientOptionsForConfig(config?: OperatorConfig): RevitAgentClientOptions {
   const stateRoot =
     config?.revitState.kind === "isolated" ? config.revitState.stateRoot : undefined;
@@ -54,9 +76,14 @@ function revitClientOptionsForConfig(config?: OperatorConfig): RevitAgentClientO
     };
   }
   const explicit = process.env.PE_REVIT_CLI?.trim();
+  const directDll = explicit ? null : resolveDevPeRevitDll(config?.sourceRoot);
   return {
     cliBinary: explicit || "dotnet",
-    cliPrefixArgs: explicit ? [] : ["tool", "run", "pe-revit", "--"],
+    cliPrefixArgs: explicit
+      ? []
+      : directDll
+        ? ["--roll-forward", "Major", directDll]
+        : ["tool", "run", "pe-revit", "--"],
     expectedProductId: PE_TOOLS_PRODUCT_ID,
     ...(stateRoot ? { stateRoot } : {}),
     ...(env ? { env } : {}),
