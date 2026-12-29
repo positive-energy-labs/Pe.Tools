@@ -317,21 +317,20 @@ export class Drive {
   async poll<T>(
     probe: () => Promise<T | null | undefined | false> | T | null | undefined | false,
     limitSec: number,
-    showing: () => unknown = () => "",
-    why: () => string = () => "",
+    showing?: () => unknown,
+    why?: () => string,
+    allowDialog = false,
   ): Promise<T> {
     const deadline = Date.now() + limitSec * 1000;
     for (let lastValue: unknown; ; ) {
       lastValue = await probe();
       if (lastValue) return lastValue as T;
       this.yieldToPerson();
-      await this.stopAtDialog();
-      if (Date.now() > deadline)
-        throw new Failed(
-          `${why() || `still ${JSON.stringify(lastValue)}`} after ${limitSec.toFixed(0)} s`,
-          "",
-          textOf(showing()),
-        );
+      if (!allowDialog) await this.stopAtDialog();
+      if (Date.now() > deadline) {
+        const msg = `${why?.() || `still ${JSON.stringify(lastValue)}`} after ${limitSec.toFixed(0)} s`;
+        throw new Failed(msg, "", showing ? textOf(showing()) : "");
+      }
       await sleep(500);
     }
   }
@@ -340,7 +339,8 @@ export class Drive {
     name: string,
     probe: () => Promise<T | null | undefined | false> | T | null | undefined | false,
     limitSec = 60,
-  ) => this.step(name, () => this.poll(probe, limitSec));
+    opts?: { allowDialog?: boolean },
+  ) => this.step(name, () => this.poll(probe, limitSec, undefined, undefined, opts?.allowDialog));
   environment = (): NodeJS.ProcessEnv =>
     existsSync(join(this.root, "run.json"))
       ? buildRunEnv(loadRun(this.run, this.checkout))

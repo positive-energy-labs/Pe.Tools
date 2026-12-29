@@ -101,6 +101,7 @@ async function answered(
       return r && titled(r.dialogs).length > 0 ? r : null;
     },
     75,
+    { allowDialog: true },
   );
   const window = titled(row.dialogs)[0]!;
   const buttonTexts = new Set(window.buttons.map((b) => b.text));

@@ -183,8 +183,13 @@ await runDrive(
       const work = {
         work: { key: { binding: "document", route: "rooms", target }, revision: next.revision },
       };
-      await d.act(`preview room ${name}`, "rooms.draw.preview", work, doc);
-      await d.act(`draw room ${name}`, "rooms.draw", work, doc);
+      const preview = await d.act<{ id: string }>(
+        `preview room ${name}`,
+        "rooms.draw.preview",
+        work,
+        doc,
+      );
+      await d.act(`draw room ${name}`, "rooms.draw", { ...work, previewRef: preview.id }, doc);
     };
 
     const plans = await d.value<{
