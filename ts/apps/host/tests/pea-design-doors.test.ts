@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -240,15 +240,15 @@ test("Pea finds sync ids where the row says, compares them with Revit closed, an
           `<rect x="${box.minX}" y="${-box.maxY}" width="${box.maxX - box.minX}" height="${box.maxY - box.minY}" fill="none" stroke="${["#ff0000", "#0000ff"][index]}" stroke-width="0.2"/>`,
       )
       .join("");
-    await pea.ask("pe_do", {
+    const published = await pea.tool("pe_do", {
       kind: "page",
       slug: "what-moved",
       title: "What moved",
       html: `<!doctype html><html><head><title>What moved</title></head><body><svg viewBox="-5 -15 30 30" width="600">${drawn}</svg></body></html>`,
     });
-    const picture = await pea.mcp.callTool("capture_page", { key: "page:@pages/what-moved" });
-    writeFileSync("/tmp/chg/picture.json", picture.text);
-    expect(picture.isError, picture.text).toBe(false);
+    expect(published.captureError).toBeUndefined();
+    const seen = await pea.mcp.callTool("read_image", { filePath: published.capturePath });
+    expect(seen.text).toContain('"mimeType":"image/png"');
     const none = (await compare(randomUUID(), randomUUID())).result;
     expect(none.status).toBe("gap");
     expect(none.gaps[0].reason).toContain("not workshared, or Pe was not running");

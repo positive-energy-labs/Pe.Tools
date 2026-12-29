@@ -6,7 +6,7 @@ The central, its two locals and a plain copy are made by this run from Revit's o
 Every read and action is the call Pea's tools send. A script in Revit is the second path.
   never synced   two unknown sync ids answer a gap that says why no sync was kept and what can be compared
   moved          local A syncs, moves the lone duct by a known vector and syncs again. The two ids come from shell.activity. The comparison lists
-                 that duct alone, and to minus from is the vector. Local B, after Reload Latest, reads the duct there.
+                 that duct alone, and to minus from is the vector; a Page drawn from the boxes answers with its picture. Local B, after Reload Latest, reads the duct there.
   attached       a rehearsal on local A runs nothing and names the copy door; local A still borrows nothing
   options        on the plain copy: list is empty, fork today, propose a run, compare today with the option, list again
   rehearsed      joining the 2 in gap on the plain copy confirms and names what it made; Revit reads the same elements as before
@@ -14,7 +14,9 @@ Every read and action is the call Pea's tools send. A script in Revit is the sec
                  worksets, forked and rehearsed. It starts and stops a second Revit.
 ANSWER lines carry what each state returned.
 """
-import json, sys, time, uuid; sys.path.insert(0, "tools")
+import json, shutil, sys, time, uuid; sys.path.insert(0, "tools")
+
+from pathlib import Path
 
 from drive import Drive, ticks_to_utc_iso
 
@@ -152,6 +154,12 @@ with Drive("what-changed", needs="windows") as d:
     left, now = changed["moved"][0]["from"], changed["moved"][0]["to"]
     by = [now[k] - left[k] for k in ("minX", "minY", "minZ")]
     d.check("its boxes say how far", all(abs(x - y) < 1e-3 for x, y in zip(by, BY)), by)
+    rects = "".join(f'<rect x="{b["minX"]}" y="{-b["maxY"]}" width="{b["maxX"] - b["minX"]}" height="{b["maxY"] - b["minY"]}" fill="none" stroke="{ink}" stroke-width="0.1"/>'
+                    for b, ink in ((left, "red"), (now, "blue")))
+    page = d.act("draw what moved on a Page", "page.publish", {"slug": "what-moved", "title": "What moved", "html":
+        f'<!doctype html><html><head><title>What moved</title></head><body><svg viewBox="{left["minX"] - 2} {-left["maxY"] - 2} 20 8" width="900">{rects}</svg></body></html>'}, {"kind": "host"})["result"]
+    d.check("the Page answers with its picture", Path(page["capturePath"]).is_file(), page)
+    shutil.copyfile(page["capturePath"], d.path("what-moved", ".png"))
     there = d.script("local B reloads latest and reads the duct", WHERE, b, input={"id": lone, "reload": True})
     say("local B reads the duct at", there)
     d.check("local B reads the same move", all(abs(there[i] - first_at[i] - BY[i]) < 1e-3 for i in range(3)), {"was": first_at, "is": there})

@@ -1205,7 +1205,7 @@ export const builtinLocalSchemas = {
     response: syncCompareResultSchema,
     displayName: "Compare Two Syncs",
     description:
-      "Compare the physical inventories two synchronize attempts retained, by sync id, with Revit open or closed. Returns elements that arrived, departed, moved or changed version by unique ID; a moved one carries the box it left (from) and the box it is in (to), in feet. To show what moved as a picture, draw both boxes as SVG in a Page (pe_do kind page), then capture_page it. Equal content means equal observed inventory, never the same version or a parent. A sync that retained no capture, or whose bytes are missing, is a dated gap; two captures of different scopes refuse. Never asks Revit.",
+      "Compare the physical inventories two synchronize attempts retained, by sync id, with Revit open or closed. Returns elements that arrived, departed, moved or changed version by unique ID; a moved one carries the box it left (from) and the box it is in (to), in feet. To show what moved as a picture, draw both boxes as SVG in a Page: pe_do kind page answers with its capturePath. Equal content means equal observed inventory, never the same version or a parent. A sync that retained no capture, or whose bytes are missing, is a dated gap; two captures of different scopes refuse. Never asks Revit.",
     costTier: "Bounded",
     requestTypeName: "SyncCompareRequest",
     responseTypeName: "SyncCompareResult",
