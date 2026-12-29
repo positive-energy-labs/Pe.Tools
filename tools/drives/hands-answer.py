@@ -80,6 +80,16 @@ def answered(d, who, model, pid, selection, answer, expect):
     d.check(f"{who}: Revit took that branch", (name := d.script(f"{who}: the project's name", NAME, model)["name"]) == expect, name)
 
 
+def registered(d, pid):
+    """A person's Revit registers in this user's default SDK folder. The drive's Host watches its own, so it gets a copy of that one record."""
+    for record in (Path(os.environ["LOCALAPPDATA"]) / "Pe.Revit.Sdk/sessions").glob("user-*.session.json"):
+        if json.loads(record.read_text(encoding="utf-8"))["process"]["pid"] == pid:
+            target = acceptance.sdk_state_root(acceptance.load(d.run)) / "sessions"
+            target.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(record, target / record.name)
+            return True
+
+
 def person_starts_revit(d):
     folder = d.root / "person"
     addin, journal = folder / "addin", folder / "journal"
@@ -94,7 +104,8 @@ def person_starts_revit(d):
     manifest = next(addin.glob("*.addin")).read_text(encoding="utf-8")
     (journal / "00_PeTools.addin").write_text(
         manifest.replace("<Assembly>Pe.App.dll</Assembly>", f"<Assembly>{addin / 'Pe.App.dll'}</Assembly>"), encoding="utf-8")
-    env = {k: v for k, v in d.environment().items() if k != "PE_REVIT_INTENT_DIR"} | {"PE_REVIT_DISABLE_BADGE": "1"}
+    env = {k: v for k, v in d.environment().items() if k not in ("PE_REVIT_INTENT_DIR", "PE_REVIT_STATE_ROOT")} | {
+        "PE_REVIT_DISABLE_BADGE": "1", "PE_REVIT_AUTO_AGENT": "1"}
     return subprocess.Popen([REVIT, str(script)], cwd=journal, env=env)
 
 
@@ -116,7 +127,8 @@ def persons_revit(d):
     try:
         by_pid = {"pid": person.pid}
         started = time.monotonic()
-        row = d.until("the person's Revit is listed", lambda: (r := census_row(d, person.pid)) and r["products"] and r, 240)
+        d.until("the person's Revit registers with the SDK", lambda: registered(d, person.pid), 240)
+        row = d.until("the person's Revit is listed", lambda: (r := census_row(d, person.pid)) and r["products"] and r, 60)
         d.keep("person-row", row)
         print(f"ANSWER the person's Revit connected after {time.monotonic() - started:.0f} s", flush=True)
         d.check("it is a person's", row["custody"] == "observed", row)
@@ -149,7 +161,7 @@ def trusted():
 
 def unsigned_prompt(d):
     before = trusted()
-    env = dict(os.environ) | {"PE_REVIT_DISABLE_BADGE": "1", "PE_REVIT_STATE_ROOT": d.environment()["PE_REVIT_STATE_ROOT"]}
+    env = dict(os.environ) | {"PE_REVIT_DISABLE_BADGE": "1"}
     person = subprocess.Popen([REVIT], env=env)
     try:
         by_pid = {"pid": person.pid}
@@ -165,7 +177,8 @@ def unsigned_prompt(d):
                 and receipt["result"]["disappeared"] and receipt["result"]["window"]["addin"]["ours"], receipt["result"])
         left = d.sdk("pe-revit after the press", "seat", "dialogs", "--pid", person.pid)["dialogs"]
         d.check("pe-revit says it is gone", window["hwndHex"].lower() not in [w["hwndHex"].lower() for w in left], left)
-        row = d.until("that Revit connects", lambda: (r := census_row(d, person.pid)) and r["products"] and r, 180)
+        d.until("that Revit registers with the SDK", lambda: registered(d, person.pid), 180)
+        row = d.until("the Machine reading lists it as connected", lambda: (r := census_row(d, person.pid)) and r["products"] and r, 60)
         d.check("as a person's Revit", row["custody"] == "observed", row)
     finally:
         person.kill()

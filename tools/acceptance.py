@@ -269,7 +269,7 @@ def owner_diff(state: dict) -> dict:
 def sdk_state_root(state: dict) -> Path | None:
     if state.get("lane") == "installed" or not state.get("home"):
         return None
-    return Path(state["home"]) / ".local-state" / "sdk"
+    return Path(state["home"]) / ".local-state" / "sdk" / "state"
 
 
 def env(state: dict) -> dict:
