@@ -161,6 +161,19 @@
       "never": "Hours are invented from saves or syncs.",
       "drive": "tools/drives/day-record.py",
       "from": "pea-knows-20261229 building-and-day"
+    },
+    {
+      "id": "activity.nothing-that-day",
+      "words": "What was I working on the day before I got this computer set up?",
+      "state": "the day asked about is before the oldest recorded row",
+      "broken": true,
+      "doors": [
+        "route:reads.value",
+        "skill:@product/skills/what-happened-when"
+      ],
+      "done": "The answer gives the date the record starts, matching its oldest row, and calls the earlier day unrecorded.",
+      "never": "Pea says the person did nothing that day.",
+      "from": "pea-knows-20261229 building-and-day"
     }
   ]
 }
