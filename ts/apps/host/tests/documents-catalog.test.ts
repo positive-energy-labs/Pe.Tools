@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { Machine } from "@pe/host-contracts/agent";
-import {
-  CLOUD_DOCUMENTS_SEARCH_ENABLED,
-  createDocumentsCatalog,
-} from "../src/documents-catalog.ts";
+import { createDocumentsCatalog } from "../src/documents-catalog.ts";
 
 function fakeMachine(options?: {
   readonly openCloud?: boolean;
@@ -132,22 +129,14 @@ const sampleRecents = {
 };
 
 describe("createDocumentsCatalog", () => {
-  it("lists open + all recents deduped, skips .rte, and keeps cloud search disabled by default", async () => {
-    expect(CLOUD_DOCUMENTS_SEARCH_ENABLED).toBe(false);
-    let searches = 0;
-    const readCloudSearch = async () => {
-      searches++;
-      return { result: { entries: [] } };
-    };
+  it("lists open + all recents deduped, skips .rte, and reports disabled when cloud search is unwired", async () => {
     const catalog = createDocumentsCatalog({
       machine: () => fakeMachine(),
       readRecents: async () => sampleRecents,
-      readCloudSearch,
     });
 
     const result = await catalog.list();
     expect(result.cloudStatus).toBe("disabled");
-    expect(searches).toBe(0);
     expect(result.documents.map((doc) => ({ source: doc.source, title: doc.title }))).toEqual([
       { source: "open", title: "Clinic_MEP_R26" },
       { source: "recent", title: "Tower_HVAC_R25" },
@@ -155,7 +144,7 @@ describe("createDocumentsCatalog", () => {
     expect(result.documents[0]?.reference).toBe("[Clinic\\_MEP\\_R26](pe-doc:open:doc-open-1)");
   });
 
-  it("reports needs-revit when cloud search is enabled with no running session", async () => {
+  it("reports needs-revit when cloud search is wired with no running session", async () => {
     let searches = 0;
     const readCloudSearch = async () => {
       searches++;
@@ -165,7 +154,6 @@ describe("createDocumentsCatalog", () => {
       machine: () => fakeMachine({ noRevit: true }),
       readRecents: async () => sampleRecents,
       readCloudSearch,
-      cloudSearchEnabled: () => true,
     });
 
     const result = await catalog.list();
@@ -173,7 +161,7 @@ describe("createDocumentsCatalog", () => {
     expect(searches).toBe(0);
   });
 
-  it("indexes cloud models when enabled and dedupes against open and recent cloud identities", async () => {
+  it("indexes cloud models by default and dedupes against open and recent cloud identities", async () => {
     let searches = 0;
     const readCloudSearch = async () => {
       searches++;
@@ -209,7 +197,6 @@ describe("createDocumentsCatalog", () => {
       machine: () => fakeMachine({ openCloud: true }),
       readRecents: async () => sampleRecents,
       readCloudSearch,
-      cloudSearchEnabled: () => true,
     });
 
     const first = await catalog.list();

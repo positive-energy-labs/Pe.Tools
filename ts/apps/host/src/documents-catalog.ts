@@ -2,12 +2,6 @@ import * as Agent from "@pe/host-contracts/agent";
 import { z } from "zod";
 import { recentsSource } from "./catalog/capability-readings.ts";
 
-export const CLOUD_DOCUMENTS_SEARCH_ENABLED = false;
-
-const isCloudDocumentsSearchEnabled = (
-  env: Readonly<Record<string, string | undefined>> = process.env,
-) => CLOUD_DOCUMENTS_SEARCH_ENABLED || env.PE_CLOUD_DOCUMENTS_SEARCH === "1";
-
 const CLOUD_CACHE_TTL_MS = 5 * 60_000;
 
 const cloudEntrySchema = z.object({
@@ -91,13 +85,11 @@ export interface DocumentsCatalogOptions {
     readonly sessionId?: string;
     readonly pid?: number;
   }) => Promise<unknown>;
-  readonly cloudSearchEnabled?: () => boolean;
   readonly now?: () => number;
 }
 
 export function createDocumentsCatalog(options: DocumentsCatalogOptions) {
   const recents = recentsSource(options.readRecents);
-  const cloudEnabled = options.cloudSearchEnabled ?? isCloudDocumentsSearchEnabled;
   const now = options.now ?? (() => Date.now());
 
   let cloudCache: {
@@ -114,7 +106,7 @@ export function createDocumentsCatalog(options: DocumentsCatalogOptions) {
     readonly entries: readonly CloudEntry[];
     readonly status: Documents["cloudStatus"];
   } => {
-    if (!cloudEnabled() || !options.readCloudSearch) {
+    if (!options.readCloudSearch) {
       return { entries: [], status: "disabled" };
     }
     const target = activeCloudSessionSelector(machine);

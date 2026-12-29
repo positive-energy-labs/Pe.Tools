@@ -301,7 +301,6 @@ restated here.
 
 ## Owed
 
-- 2026-12-27, cloud document index in `@`: recursive Autodesk Data Management `/search` (`pe-revit doc list --cloud --search`) is implemented and tested on isolated `Pe.Revit.Sdk` worktree `C:\Users\kaitp\source\repos\Pe.Revit.Sdk-cloud-search` (branch `feat/cloud-model-search`, commit `6a272c86`; held out of SDK `master` while active SDK work is in flight). `Pe.Tools` (`ts/apps/host/src/documents-catalog.ts`) is wired end-to-end but disabled via `CLOUD_DOCUMENTS_SEARCH_ENABLED = false` (override with `PE_CLOUD_DOCUMENTS_SEARCH=1`). Once the SDK branch merges and the SDK pin bumps, verify `/search` against a live signed-in Revit session and flip `CLOUD_DOCUMENTS_SEARCH_ENABLED = true`.
 - 2026-12-24, `pe_find "draw room region on plan view"` does not lead to drawing: no row names `rooms.draw`, which only the `route:rooms` read lists, and with the Revit operations included that row ranks 40th behind reads and view rows. `scoreCapability` matches substrings, so "on" scores in "region" and "session".
 - Check layering and lag when resizing the pane or zooming. Keep standalone T3 usable.
 - 2026-12-15, skill projections still land under `state/Agent`, which is no longer any conversation's start folder; Pea reaches skills through `pe_find`.
