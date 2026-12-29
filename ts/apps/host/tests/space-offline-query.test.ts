@@ -435,6 +435,12 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           human,
         );
         expect([200, 202], published.text).toContain(published.status);
+        const kept = await mcp.callTool("pe_read", { key: "route:captures.list", input: {} });
+        expect(kept.isError, kept.text).toBe(false);
+        expect(
+          Array.isArray((kept.parsed.value ?? kept.parsed.result ?? kept.parsed).captures),
+          kept.text,
+        ).toBe(true);
         const podCall = (key: string, request: unknown, extra: Record<string, string> = {}) =>
           offline.http(
             "/call",

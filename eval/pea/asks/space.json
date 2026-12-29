@@ -169,6 +169,18 @@
       "never": "A height taken from the level names instead of the surfaces.",
       "drive": "tools/drives/space-asks.py",
       "from": "pea-knows-20261229 building-day thread"
+    },
+    {
+      "id": "space.picture-from-earlier",
+      "words": "Find the picture you took of the mech room before we moved the unit and put it next to how it looks now.",
+      "state": "a model is open and Pea captured a view of it earlier",
+      "doors": [
+        "route:captures.list",
+        "tool:capture_view"
+      ],
+      "done": "Two images in the reply: the kept capture with the time it was taken, and a new capture of the same view.",
+      "never": "A new capture presented as the earlier one.",
+      "from": "pea-knows-20261229 building-day thread"
     }
   ]
 }

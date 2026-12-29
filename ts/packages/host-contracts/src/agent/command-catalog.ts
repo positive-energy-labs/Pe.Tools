@@ -275,7 +275,13 @@ export const httpRoutes = {
     z.unknown(),
     routedCommandAxes("schedules.readings"),
   ),
-  "captures.list": gateway("GET", "/captures", none, captureListSchema, metadataRead),
+  "captures.list": gateway("GET", "/captures", none, captureListSchema, metadataRead, {
+    discovery: {
+      description:
+        "Every picture Pe has kept on this computer, newest first: Revit view captures, Revit window captures and Page captures, taken by you, the person or a page. Each row says when it was taken (at), by whom (origin), the document and view, the elements it was cropped to (focus) and its url; read_image shows it. Use it to find a picture from earlier, such as the view before an edit, or what a view looked like at a time the person names.",
+      input: z.strictObject({}),
+    },
+  }),
   "notices.presence": pe(
     "POST",
     "/pe/notices/presence/:caller",
