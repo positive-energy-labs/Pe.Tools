@@ -18,6 +18,7 @@ import {
   capturesNow,
   guardLiveCapture,
   confirmLiveSources,
+  lastCaptured,
   liveModelState,
   type LiveModelState,
 } from "./live-state.ts";
@@ -232,9 +233,18 @@ const dispatchSpace = Effect.fn("Space.dispatch")(function* (
     input.basis === undefined
       ? liveModelState(yield* (yield* RevitFleet).roster, key.data, scope)
       : null;
-  if (!state) return yield* querySpace(input, point);
-  const result =
-    state.kind === "gap"
+  const named =
+    point !== null ||
+    input.alternative ||
+    input.observationId !== undefined ||
+    input.observationIds !== undefined ||
+    input.basis !== undefined;
+  if (!state)
+    return named || !key.success
+      ? yield* querySpace(input, point)
+      : yield* askLastCapture(input, key.data);
+  const result: SpaceAnswer = {
+    ...(state.kind === "gap"
       ? gapResult(input.question.kind, observedLabel("live", null), null, state.gap)
       : yield* askLive(input, state).pipe(
           Effect.catchIf(
@@ -247,9 +257,35 @@ const dispatchSpace = Effect.fn("Space.dispatch")(function* (
                 }),
               ),
           ),
-        );
+        )),
+    asOf: "now",
+  };
   yield* keep(state.kind === "gap" ? state.document : state.host.key, input, result);
   return result;
+});
+
+const askLastCapture = Effect.fn("Space.askLastCapture")(function* (
+  input: SpaceQueryInput,
+  document: DocumentKey,
+) {
+  const last = yield* lastCaptured(document);
+  if (!last)
+    return {
+      ...gapResult(input.question.kind, observedLabel("live", null), null, {
+        kind: "missing-observation",
+        reason: `${document} is not open in Revit and Pe has kept no capture of it on this computer. Open it (op:instances.open) and ask again: the first ask reads what the question needs.`,
+      }),
+      asOf: "last-capture",
+    } satisfies SpaceAnswer;
+  const kept = activeSet(yield* (yield* SpaceObservations).getByBasisId(last.basisId));
+  return {
+    ...(yield* querySpace(
+      { ...input, basis: last.host, observationIds: kept.map((r) => r.observationId) },
+      null,
+      true,
+    )),
+    asOf: "last-capture",
+  } satisfies SpaceAnswer;
 });
 
 const askLive = Effect.fn("Space.askLive")(function* (

@@ -6,9 +6,15 @@ using Newtonsoft.Json.Converters;
 
 namespace Pe.Shared.RevitData.Space;
 
-[Description("Stable source placement. Numeric Revit ids are payload, never exclusion identity.")]
-public sealed record Placement(string HostDocumentKey, string? LinkUniqueId);
-public sealed record SubjectExclusion(string DocumentKey, Placement Placement, string SubjectUniqueId);
+[Description("Which copy of a model an element sits in: the host itself, or one placed link instance of it. Numeric Revit ids are payload, never exclusion identity.")]
+public sealed record Placement(
+    [property: Description("The document key of the host model that was asked.")] string HostDocumentKey,
+    [property: Description("UniqueId of the link instance, or null for an element of the host itself.")] string? LinkUniqueId);
+[Description("One element, named the way every Space answer names it. Copy it from an answer's handle or obstruction.")]
+public sealed record SubjectExclusion(
+    [property: Description("The document key of the model the element belongs to: the host's, or the linked model's.")] string DocumentKey,
+    Placement Placement,
+    [property: Description("The element's UniqueId.")] string SubjectUniqueId);
 public enum RevisionKind {
     [EnumMember(Value = "observed")] Observed,
     [EnumMember(Value = "unavailable")] Unavailable

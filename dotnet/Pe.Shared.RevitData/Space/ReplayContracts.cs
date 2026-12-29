@@ -77,6 +77,7 @@ public enum SpaceReplayGapKind {
     [EnumMember(Value = "proposal-unresolved")] ProposalUnresolved
 }
 
+[Description("INSIDE: within a closed solid, which the answer names. OUTSIDE: within none. UNKNOWN: the geometry around the point is open or could not be read.")]
 [JsonConverter(typeof(StringEnumConverter))]
 public enum PointContainmentVerdict {
     [EnumMember(Value = "UNKNOWN")] Unknown,
@@ -148,17 +149,19 @@ public sealed record SpaceStagedFile(string Sha256, long ByteLength);
     "                Snapshot is null (and Chunks empty) when no complete region was searched; a scene still stages its PSC1.")]
 public sealed record SpaceStagingReceipt(string Token, SpaceStagedFile? Snapshot, IReadOnlyList<SpaceStagedFile> Chunks, SpaceStagedFile? Scene);
 
+[Description("The same fit check as sweep without a declared region: give polyline, widthFt and heightFt, or give proposal alone to check one proposed round run of a design alternative.")]
 public sealed record SweepClearanceRequest(
-    double[][]? Polyline = null,
-    double? WidthFt = null,
-    double? HeightFt = null,
-    double ClearanceFt = 0,
+    [property: Description("The centreline, two or more [x, y, z] points in host internal feet.")] double[][]? Polyline = null,
+    [property: Description("Outside width in feet.")] double? WidthFt = null,
+    [property: Description("Outside height in feet.")] double? HeightFt = null,
+    [property: Description("Required gap around the run in feet. Must be 0 with proposal.")] double ClearanceFt = 0,
     FilterRequest? Filter = null,
-    SpaceProposalShape? Proposal = null
+    [property: Description("A proposed round run, in place of polyline, widthFt and heightFt.")] SpaceProposalShape? Proposal = null
 );
 
+[Description("Is this point inside something solid. Answers \"is this point inside a wall or a duct\". INSIDE names the element; UNKNOWN means the surrounding geometry is not a closed solid.")]
 public sealed record PointContainmentRequest(
-    double[] Point,
+    [property: Description("[x, y, z] in host internal feet.")] double[] Point,
     FilterRequest? Filter = null
 );
 
@@ -171,8 +174,9 @@ public sealed record PointContainmentAnswer(
     double Ms
 ) : IEvidenced<SpatialEvidence>;
 
+[Description("Every element that reaches into this box, each with its own box and where it comes from. Answers \"what is in the way here\" and \"is the access clearance in front of this unit free\".")]
 public sealed record CorridorQueryRequest(
-    double[] Box,
+    [property: Description("[minX, minY, minZ, maxX, maxY, maxZ] in host internal feet, with positive volume.")] double[] Box,
     FilterRequest? Filter = null
 );
 
@@ -190,14 +194,16 @@ public sealed record CorridorQueryAnswer(
     double Ms
 ) : IEvidenced<SpatialEvidence>;
 
+[Description("A 3D picture of chosen elements with the building around them, as a scene file a Pe viewer draws. Give focus, bounds, or both.")]
 public sealed record SceneReplayRequest(
-    IReadOnlyList<SubjectExclusion> Focus,
-    double ContextPaddingFt,
-    SceneContextRepresentation ContextRepresentation,
+    [property: Description("The elements the picture is about. May be empty when bounds is given.")] IReadOnlyList<SubjectExclusion> Focus,
+    [property: Description("How far around each focus element to include its surroundings, feet, 0 to 1000.")] double ContextPaddingFt,
+    [property: Description("How the surroundings are drawn: overview (boxes, fast), meshes (true shapes, slower) or none.")] SceneContextRepresentation ContextRepresentation,
     [property: DefaultValue(SceneReplayRequest.DefaultMaxTriangles), JsonProperty(DefaultValueHandling = DefaultValueHandling.Populate)]
+    [property: Description("Triangle budget, 1 to 3,000,000. Default 1,500,000. A scene over budget is refused: narrow the focus.")]
     int MaxTriangles = SceneReplayRequest.DefaultMaxTriangles,
-    Aabb? Bounds = null,
-    IReadOnlyList<long>? UnresolvedElementIds = null
+    [property: Description("A box to draw, as an object { minX, minY, minZ, maxX, maxY, maxZ } in host internal feet.")] Aabb? Bounds = null,
+    [property: Description("Host ElementIds of focus elements whose UniqueId is not known yet.")] IReadOnlyList<long>? UnresolvedElementIds = null
 ) {
     public const int MinTriangles = 1;
     public const int DefaultMaxTriangles = 1_500_000;
@@ -246,7 +252,9 @@ public sealed record SceneReplayAnswer(
     IReadOnlyList<CoverageGap> Omissions
 );
 
+[Description("One spatial question. Set kind, and fill the one member named after it. All distances and coordinates are host internal feet in the host model's coordinates, links included.")]
 public sealed record SpaceReplayQuestion(
+    [property: Description("Which question: sweep (will it fit along this line), route (find a clear path), corridor (what is in this box), census (what kinds of things are in this box), probe (floor and ceiling above and below a point), slice (plan cut lines at a height), containment (is this point inside something), clearance (sweep without a region, or of a proposed run), scene (a 3D picture).")]
     SpaceReplayQuestionKind Kind,
     RouteRequest? Route = null,
     SweepClearanceRequest? Clearance = null,
