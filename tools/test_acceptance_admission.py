@@ -106,10 +106,11 @@ class AdmissionTests(unittest.TestCase):
             barriers(stack)
             stack.enter_context(patch.object(a, "require_setup_admission"))
             stack.enter_context(patch.object(a, "run_dir", return_value=root))
-            install = stack.enter_context(patch.object(a, "run_command", return_value=9))
+            install = stack.enter_context(patch.object(a, "run_command", side_effect=[0, 9]))
             with self.assertRaisesRegex(SystemExit, "Frozen workspace install failed with exit 9"):
                 a.setup("guard", ["--host-only"])
-            install.assert_called_once_with("pnpm", "install", "--frozen-lockfile", "--prefer-offline", cwd=a.CHECKOUT / "ts")
+            self.assertEqual(install.call_args_list[0].args[-1], "stage-npm-client")
+            install.assert_called_with("pnpm", "install", "--frozen-lockfile", "--prefer-offline", cwd=a.CHECKOUT / "ts")
             self.assertFalse(root.exists())
 
     def test_resume_is_also_gated(self):
