@@ -1,3 +1,4 @@
+import { parseProcessStartUtcToTicks } from "@pe/host-contracts/node/service-identity";
 import type { PublicSessionObservation } from "@pe/host-contracts/pe-revit-contract";
 import { randomUUID } from "node:crypto";
 import { describe, expect, test } from "vite-plus/test";
@@ -39,8 +40,18 @@ const leaseReply: SdkReply = {
   },
 };
 const seatOk: SdkReply = {
-  result: { ok: true, outcome: "dismissed", detail: "done" },
+  result: { ok: true, outcome: "dismissed", detail: "done", verifiedDisappeared: true },
 };
+const verified = (actualExecutablePath: string): SdkReply => ({
+  result: {
+    pid: revit.pid,
+    alive: true,
+    matched: true,
+    liveness: "alive",
+    actualStartTimeUtcTicks: parseProcessStartUtcToTicks(revit.processStartUtc),
+    actualExecutablePath,
+  },
+});
 const stoppedReply: SdkReply = {
   result: {
     launchId: revit.id,
@@ -86,52 +97,144 @@ async function host(
       h.sdk
         .calls()
         .map((c) => c.method)
-        .filter((m) => m === "seat.acquire" || m === "seat.dismiss" || m === "seat.release"),
+        .filter((m) => /^seat\.(acquire|press|dismiss|release)$/.test(m)),
   };
 }
 
-describe("dismissing a Revit dialog", () => {
-  test("takes the seat for that window, dismisses the expected dialog and gives the seat back", async () => {
-    const h = await host({ "seat.dismiss": seatOk });
-    const receipt = await h.run("instances.dialogs", { hwnd: HWND });
+const close = { hwnd: HWND, close: true };
+const byPid = (pid = revit.pid) => ({
+  selection: { pid },
+  process: { pid, processStartUtc: revit.processStartUtc, executable: "Revit.exe" },
+});
+type Receipt = {
+  readonly window: { readonly title: string; readonly bodyText: string; readonly addin?: unknown };
+  readonly answer: unknown;
+  readonly disappeared: boolean;
+  readonly remaining: readonly unknown[] | null;
+  readonly remainingUnread: string | null;
+};
+const resultOf = (receipt: object) => (receipt as { readonly result: Receipt }).result;
+
+describe("answering a Revit dialog", () => {
+  test("presses the named button of that window, gives the seat back and says what it did", async () => {
+    const h = await host({ "seat.press": seatOk });
+    const receipt = await h.run("instances.answer", { hwnd: HWND, press: "Yes" });
     expect(receipt.state, errorOf(receipt)).toBe("succeeded");
-    expect(h.acts()).toEqual(["seat.acquire", "seat.dismiss", "seat.release"]);
+    expect(h.acts()).toEqual(["seat.acquire", "seat.press", "seat.release"]);
     const calls = h.sdk.calls();
-    expect(calls.find((c) => c.method === "seat.acquire")?.params).toMatchObject({
-      targetPid: revit.pid,
-    });
-    expect(calls.find((c) => c.method === "seat.dismiss")?.params).toMatchObject({
+    expect(calls.find((c) => c.method === "seat.press")?.params).toEqual({
       pid: revit.pid,
       hwndHex: HWND_HEX,
-      action: "close",
+      buttonText: "Yes",
       expectedObservationDigest: "obs-1",
       leaseId: "lease-1",
     });
     expect(calls.find((c) => c.method === "seat.release")?.params).toMatchObject({
       leaseId: "lease-1",
     });
+    expect(resultOf(receipt)).toEqual({
+      window: { hwndHex: HWND_HEX, title: "Save changes", bodyText: "Save changes?" },
+      answer: { pressed: "Yes" },
+      disappeared: true,
+      remaining: [dialogSnapshot],
+      remainingUnread: null,
+    });
   });
 
-  test("refuses a user_owned (observed) session at the custody gate without taking a seat", async () => {
-    const userOwned = openRevit(revit, [], { custody: "user_owned" });
-    const h = await host({
-      "session list": sessionCensus([userOwned]),
-      "seat.dismiss": seatOk,
+  test("close sends the window close and presses no button", async () => {
+    const h = await host({ "seat.dismiss": seatOk });
+    const receipt = await h.run("instances.answer", { hwnd: HWND_HEX.toUpperCase(), close: true });
+    expect(receipt.state, errorOf(receipt)).toBe("succeeded");
+    expect(h.acts()).toEqual(["seat.acquire", "seat.dismiss", "seat.release"]);
+    expect(h.sdk.calls().find((c) => c.method === "seat.dismiss")?.params).toMatchObject({
+      hwndHex: HWND_HEX,
+      action: "close",
     });
+    expect(resultOf(receipt).answer).toEqual({ closed: true });
+  });
+
+  test.each([
+    ["one a person started", { custody: "user-owned" }],
+    ["one another checkout started", { sourceRoot: "/repo/other" }],
+    ["one whose add-in has not connected", { pipeName: null, state: "launching" as const }],
+  ])("answers %s by pid", async (_name, over) => {
+    const h = await host({
+      "session list": sessionCensus([openRevit(revit, [], over)]),
+      "seat.press": seatOk,
+    });
+    const receipt = await h.run("instances.answer", {
+      hwnd: HWND,
+      press: "Yes",
+      session: byPid(),
+    });
+    expect(receipt.state, errorOf(receipt)).toBe("succeeded");
+  });
+
+  test("answers a Revit no session lists, by pid", async () => {
+    const h = await host({
+      "session list": sessionCensus([]),
+      "process.verify": verified("C:\\Program Files\\Autodesk\\Revit 2026\\Revit.exe"),
+      "seat.press": seatOk,
+    });
+    const receipt = await h.run("instances.answer", {
+      hwnd: HWND,
+      press: "Yes",
+      session: byPid(),
+    });
+    expect(receipt.state, errorOf(receipt)).toBe("succeeded");
+  });
+
+  test("refuses a pid that is not Revit and names the next call", async () => {
+    const h = await host({
+      "session list": sessionCensus([]),
+      "process.verify": verified("C:\\Windows\\notepad.exe"),
+    });
+    await expect(h.run("instances.answer", { ...close, session: byPid() })).rejects.toThrow(
+      /No running Revit is process 4242.*op:instances\.read/,
+    );
+    expect(h.acts()).toEqual([]);
+  });
+
+  test("refuses when another Revit took the pid", async () => {
+    const h = await host({});
+    const stale = byPid();
     await expect(
-      h.run("instances.dialogs", {
-        hwnd: HWND,
+      h.run("instances.answer", {
+        ...close,
         session: {
-          selection: { pid: revit.pid },
-          process: {
-            pid: revit.pid,
-            processStartUtc: revit.processStartUtc,
-            executable: "Revit.exe",
-          },
+          ...stale,
+          process: { ...stale.process, processStartUtc: "2026-12-24T08:00:00.000Z" },
         },
       }),
-    ).rejects.toThrow(/user-owned/i);
+    ).rejects.toThrow(/another took its place.*op:instances\.read/);
     expect(h.acts()).toEqual([]);
+  });
+
+  test("a press Revit took but whose window stayed is a receipt, not a failure", async () => {
+    const h = await host({
+      "seat.press": {
+        result: { ok: false, outcome: "press-unconfirmed", verifiedDisappeared: false },
+      },
+    });
+    const receipt = await h.run("instances.answer", { hwnd: HWND, press: "Yes" });
+    expect(receipt.state, errorOf(receipt)).toBe("succeeded");
+    expect(resultOf(receipt)).toMatchObject({ disappeared: false, remaining: [dialogSnapshot] });
+  });
+
+  test("a button the window does not have fails with the ones it has", async () => {
+    const h = await host({
+      "seat.press": {
+        result: {
+          ok: false,
+          outcome: "button-not-found",
+          detail: "No button 'Maybe'. Available: Yes",
+        },
+      },
+    });
+    const receipt = await h.run("instances.answer", { hwnd: HWND, press: "Maybe" });
+    expect(receipt.state).toBe("failed");
+    expect(errorOf(receipt)).toContain("Available: Yes");
+    expect(h.acts()).toEqual(["seat.acquire", "seat.press", "seat.release"]);
   });
 
   test("names whoever holds the seat, sends nothing and takes nothing", async () => {
@@ -140,26 +243,35 @@ describe("dismissing a Revit dialog", () => {
         error: { message: "SEAT_BUSY: the seat is leased to 'driver' until 2026-12-24T10:05:00Z" },
       },
     });
-    const receipt = await h.run("instances.dialogs", { hwnd: HWND });
+    const receipt = await h.run("instances.answer", close);
     expect(receipt.state).toBe("failed");
     expect(errorOf(receipt)).toContain("leased to 'driver'");
     expect(h.acts()).toEqual(["seat.acquire"]);
   });
 
-  test("a dialog that is no longer open takes no seat", async () => {
+  test("a window that is no longer open takes no seat and lists what is open", async () => {
     const h = await host({});
-    const receipt = await h.run("instances.dialogs", { hwnd: "77" });
+    const receipt = await h.run("instances.answer", { hwnd: "77", close: true });
     expect(receipt.state).toBe("failed");
     expect(receipt.steps).toEqual([]);
     expect(errorOf(receipt)).toContain("no longer open");
+    expect(errorOf(receipt)).toContain(HWND_HEX);
     expect(h.acts()).toEqual([]);
   });
 
-  test("closing the host during a dismissal gives the seat back", async () => {
+  test("windows that could not be read are a refusal with the reason", async () => {
+    const h = await host({ "session dialogs": { error: { message: "UIA timed out" } } });
+    const receipt = await h.run("instances.answer", close);
+    expect(receipt.state).toBe("failed");
+    expect(errorOf(receipt)).toMatch(/UIA timed out.*op:instances\.read/);
+    expect(h.acts()).toEqual([]);
+  });
+
+  test("closing the host during an answer gives the seat back", async () => {
     const h = await host({
       "seat.dismiss": { ...seatOk, waitMs: 60_000 },
     });
-    await h.run("instances.dialogs", { hwnd: HWND }, { id: randomUUID(), wait: false });
+    await h.run("instances.answer", close, { id: randomUUID(), wait: false });
     await expect.poll(h.acts, { timeout: 15_000 }).toEqual(["seat.acquire", "seat.dismiss"]);
     await h.close();
     expect(h.acts()).toEqual(["seat.acquire", "seat.dismiss", "seat.release"]);

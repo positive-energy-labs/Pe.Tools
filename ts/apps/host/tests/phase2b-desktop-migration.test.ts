@@ -961,8 +961,8 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
 
       const inst = instancesExecutors({ config });
       expect(Object.keys(inst).sort()).toEqual([
+        "instances.answer",
         "instances.close",
-        "instances.dialogs",
         "instances.open",
         "instances.plan-open",
         "instances.reset",

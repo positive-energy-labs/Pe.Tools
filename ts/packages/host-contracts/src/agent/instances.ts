@@ -59,6 +59,7 @@ export const instancesLaunchSchema = z.union([
 const sessionInput = z.strictObject({
   session: z.strictObject({ selection: sdkSessionSelectionSchema, process: nativeProcessSchema }),
 });
+const dialogInput = sessionInput.extend({ hwnd: z.string().trim().min(1) });
 const unsaved = z.enum(["keep", "discard"]);
 const release = z.enum(["none", "all"]);
 const saveTo = z.discriminatedUnion("kind", [
@@ -125,13 +126,16 @@ export const instancesActions = {
       restart: z.boolean().default(false),
     }),
   },
-  "instances.dialogs": {
+  "instances.answer": {
     catalogEffect: "SessionWrite",
-    says: "Dismiss one window of the session incarnation by the handle a dialogs reading just listed.",
+    says: 'Answer a Revit dialog: when Revit is stuck on a window, popup or prompt, press one of its buttons by name, or close it. Works on any Revit on this computer, also one a person started or one still starting. To approve the unsigned add-in security prompt for a Pe.Tools add-in (addin.ours is true), press Always Load. Closing that prompt does not load the add-in. Copy hwnd, the button text and process from op:instances.read {read:"dialogs"}, and select a Revit without a session by pid. The receipt gives the window\'s title and text, the answer sent, whether the window disappeared, and the windows that remain.',
     dirties: ["sdk"],
     needs: "session",
     effect: "command",
-    input: sessionInput.extend({ hwnd: z.string().trim().min(1) }),
+    input: z.union([
+      dialogInput.extend({ press: z.string().trim().min(1) }),
+      dialogInput.extend({ close: z.literal(true) }),
+    ]),
   },
   "instances.save": {
     catalogEffect: "SessionWrite",
@@ -165,7 +169,7 @@ export function instancesSessionSelection(input: unknown): SdkSessionSelection |
 
 export const instancesReading = {
   catalogEffect: "Read",
-  says: "Read SDK sessions, installed years, recents, documents, visible windows (dialogs), session-journal logs, or op receipts including work outside the host journal. Holdings requires exact session, processStartUtc and document key, returns at most 100 elements with a content-bound cursor; null/failed observations refuse. Logs and ops accept tail (1–500, default 100); the SDK owns their lineage and envelopes.",
+  says: "Read SDK sessions, installed years, recents, documents, dialogs, session-journal logs, or op receipts including work outside the host journal. Holdings requires exact session, processStartUtc and document key, returns at most 100 elements with a content-bound cursor; null/failed observations refuse. Logs and ops accept tail (1–500, default 100); the SDK owns their lineage and envelopes. Dialogs lists the windows, popups and prompts Revit is stuck on, with text, buttons and the process that op:instances.answer takes to press one. It works on any Revit by id or pid, also one still starting; dialogs null means it could not look, and dialogsUnread says why.",
   dirties: [],
   needs: "nothing",
   effect: "query",

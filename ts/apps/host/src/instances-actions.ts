@@ -1,6 +1,7 @@
 import {
   capabilityRecentSchema,
   cloudVersionSchema,
+  dialogWords,
   instancesLaunchSchema,
   instancesStartSchema,
   mapSdkCustody,
@@ -27,6 +28,7 @@ import type {
   CloudDownloadResult,
   OpenFence as SdkOpenFence,
   PublicSessionObservation,
+  SeatActionResult,
   SessionStartResult,
   TrackedDocumentSummary,
 } from "@pe/host-contracts/pe-revit-contract";
@@ -63,6 +65,7 @@ import {
   type RevitOperatorService,
 } from "./local/revit-transport.ts";
 import { MachineOwner, processOf, sessionMayBeLive, type AttachmentRead } from "./machine.ts";
+import { findRevit, readDialogs } from "./revit-dialogs.ts";
 import { resolveRecent } from "./revit-home.ts";
 import { documentCensus } from "./sdk-document-identity.ts";
 import { resolveStartProject } from "./session-route.ts";
@@ -486,7 +489,7 @@ const acquireDialogSeat = Effect.fn("Instances.acquireDialogSeat")(function* (
   );
   if (!lease.leaseId || lease.revoked) {
     return yield* productRefusal(
-      `Nothing was dismissed: ${lease.revokeReason ?? "the SDK granted no seat lease"}.`,
+      `Nothing was answered: ${lease.revokeReason ?? "the SDK granted no seat lease"}.`,
       "seat.lease-refused",
     );
   }
@@ -501,6 +504,92 @@ const releaseDialogSeat = (operator: RevitOperatorService, leaseId: string) =>
     Effect.catch((msg) => Effect.logWarning(`Seat lease was not released: ${msg}`)),
     Effect.asVoid,
   );
+
+type InstancesAnswer = z.output<(typeof commands)["instances.answer"]["input"]>;
+
+const bindAnswer = Effect.fn("Instances.bindAnswer")(function* (
+  operator: RevitOperatorService,
+  ctx: BindContext,
+  input: InstancesAnswer,
+) {
+  const { selection, process: expected } = input.session;
+  const { process, launchId } = yield* productIO("session.gone", () =>
+    findRevit(operator, selection, AbortSignal.timeout(15_000)),
+  );
+  if (
+    process.pid !== expected.pid ||
+    !sameProcessStartUtc(process.processStartUtc, expected.processStartUtc)
+  )
+    return yield* productRefusal(
+      `Nothing was answered: that Revit has ended and another took its place. Read op:instances.read ${JSON.stringify({ read: "dialogs", session: selection })} and send its process.`,
+      "session.replaced",
+    );
+  const names = [`${process.pid}:${process.processStartUtc}`, ...(launchId ? [launchId] : [])];
+  return {
+    prepared: input,
+    target: ctx.target,
+    claims: [],
+    consumes: [
+      {
+        kind: "incarnation" as const,
+        probe: { target: ctx.target ?? { kind: "host" }, process },
+        expected: true as const,
+      },
+    ],
+    footprint: names.map((session) => ({ kind: "session" as const, session })),
+  };
+});
+
+const answerDialog = Effect.fn("Instances.answerDialog")(function* (
+  operator: RevitOperatorService,
+  config: DesktopHostConfigValue,
+  input: InstancesAnswer,
+  step: StepRunner,
+) {
+  const { pid } = input.session.process;
+  const reading = `op:instances.read ${JSON.stringify({ read: "dialogs", session: { pid } })}`;
+  const read = Effect.promise((signal) => readDialogs(operator, config, pid, signal));
+  const before = yield* read;
+  if (!before.dialogs)
+    return yield* productRefusal(
+      `Nothing was answered: ${before.dialogsUnread} Try ${reading} again.`,
+      "session.dialogs-unread",
+    );
+  const window = before.dialogs.find((row) => Number(row.hwndHex) === Number(input.hwnd));
+  if (!window)
+    return yield* productRefusal(
+      `Nothing was answered: window ${input.hwnd} is no longer open. ${
+        before.dialogs.length
+          ? `Open now: ${before.dialogs.map((row) => dialogWords([row])).join("; ")}.`
+          : `This Revit has no dialog open. Read it again with ${reading}.`
+      }`,
+      "session.dialog-identity-stale",
+    );
+  const { hwndHex, title, bodyText, addin } = window;
+  const params = { pid, hwndHex, expectedObservationDigest: window.observationDigest };
+  const sent = yield* Effect.acquireUseRelease(
+    acquireDialogSeat(operator, pid, hwndHex),
+    (leaseId) =>
+      runOperatorStep<SeatActionResult>(
+        step,
+        "instances.answer",
+        "press" in input
+          ? { rpc: "seat.press", params: { ...params, leaseId, buttonText: input.press } }
+          : { rpc: "seat.dismiss", params: { ...params, leaseId, action: "close" } },
+      ),
+    (leaseId) => releaseDialogSeat(operator, leaseId),
+  );
+  const after = yield* read;
+  return {
+    result: {
+      window: { hwndHex, title, bodyText, ...(addin && { addin }) },
+      answer: "press" in input ? { pressed: input.press } : { closed: true },
+      disappeared: sent.verifiedDisappeared === true,
+      remaining: after.dialogs,
+      remainingUnread: after.dialogsUnread,
+    },
+  };
+});
 
 type InstancesLaunch = z.infer<typeof instancesLaunchSchema>;
 type InstancesStart = z.infer<typeof instancesStartSchema>;
@@ -1395,47 +1484,15 @@ export function instancesExecutors(
       },
     ),
 
-    "instances.dialogs": defineCommand(
-      { key: "instances.dialogs", input: commands["instances.dialogs"].input },
+    "instances.answer": defineCommand(
+      { key: "instances.answer", input: commands["instances.answer"].input },
       {
         bind: (input, ctx) =>
+          Effect.flatMap(requireOperator(deps), (operator) => bindAnswer(operator, ctx, input)),
+        run: (input, step) =>
           Effect.flatMap(requireOperator(deps), (operator) =>
-            bindControl(getConfig(), operator, ctx, input, input.session, "process-only", true),
+            answerDialog(operator, getConfig(), input, step),
           ),
-        run: (p, step) =>
-          Effect.gen(function* () {
-            const operator = yield* requireOperator(deps);
-            const { pid } = p.target.process;
-            const { hwnd } = p.input;
-            const dlg = yield* operatorCall((signal) => operator.seatDialogs(pid, signal));
-            const wantedHex = /^0x/i.test(hwnd)
-              ? hwnd.toLowerCase()
-              : /^\d+$/.test(hwnd)
-                ? `0x${Number(hwnd).toString(16)}`
-                : hwnd.toLowerCase();
-            const match = dlg.dialogs.find((w) => w.hwndHex.toLowerCase() === wantedHex);
-            if (!match)
-              return yield* productRefusal(
-                "Nothing was dismissed: this dialog is no longer open. Read the dialogs again.",
-                "session.dialog-identity-stale",
-              );
-            const result = yield* Effect.acquireUseRelease(
-              acquireDialogSeat(operator, pid, match.hwndHex),
-              (leaseId) =>
-                runOperatorStep(step, "instances.dialogs", {
-                  rpc: "seat.dismiss",
-                  params: {
-                    pid,
-                    hwndHex: match.hwndHex,
-                    action: "close",
-                    leaseId,
-                    expectedObservationDigest: match.observationDigest,
-                  },
-                }),
-              (leaseId) => releaseDialogSeat(operator, leaseId),
-            );
-            return { result };
-          }),
       },
     ),
 

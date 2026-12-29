@@ -1,0 +1,132 @@
+"""Answer any Revit window: a real modal dialog in a Revit this run started and in one a person started, read, pressed and closed.
+
+    python tools/drives/hands-answer.py
+
+Needs a real, unlocked screen. The person's Revit is Revit.exe started directly, outside `pe-revit session start`, with this
+checkout's add-in in its own journal folder, so the SDK lists it as user-owned. The drive ends only the process it started.
+"""
+import json, shutil, subprocess, sys, time; sys.path.insert(0, "tools")
+from pathlib import Path
+from urllib.parse import urlencode
+
+import acceptance
+from drive import Drive, own_document
+
+TITLE = "Pe drive question"
+ASK = """using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
+using Autodesk.Revit.UI.Events;
+var model = doc;
+EventHandler<IdlingEventArgs>? once = null;
+once = (_, _) => {
+    app.Idling -= once;
+    var ask = new TaskDialog("Pe drive question") {
+        MainContent = "Which name does the project get?",
+        CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No | TaskDialogCommonButtons.Cancel,
+        DefaultButton = TaskDialogResult.Yes,
+        TitleAutoPrefix = false,
+    };
+    var answer = ask.Show();
+    using var change = new Transaction(model, "Drive: answer");
+    change.Start();
+    model.ProjectInformation.Name = "answered " + answer;
+    change.Commit();
+};
+app.Idling += once;
+Result(new { asked = true });
+"""
+NAME = "Result(new { name = doc.ProjectInformation.Name });"
+HOST = {"kind": "host"}
+
+
+def titled(dialogs):
+    return [row for row in dialogs or [] if row["title"] == TITLE]
+
+
+def census_row(d, pid):
+    machine = d.request("POST", "/pe/reads/value", {"read": "host.resource", "args": {"kind": "machine"}})["body"]["value"]
+    return next((row for row in machine["revit"]["sessions"] or [] if (row.get("process") or {}).get("pid") == pid), None)
+
+
+def reading(d, name, session):
+    return d.http(name, "GET", f"/instances/readings?{urlencode({'read': 'dialogs', 'session': json.dumps(session)})}")
+
+
+def second_reader(d, name, pid):
+    return titled(d.sdk(name, "seat", "dialogs", "--pid", pid)["dialogs"])
+
+
+def answered(d, who, model, pid, selection, answer, expect):
+    d.script(f"{who}: raise the question", ASK, model)
+    row = d.until(f"{who}: the Machine reading lists it", lambda: (r := census_row(d, pid)) and titled(r["dialogs"]) and r, 14)
+    window = titled(row["dialogs"])[0]
+    d.check(f"{who}: with its text and buttons", {"Yes", "No", "Cancel"} <= {b["text"] for b in window["buttons"]}
+            and "Which name" in window["bodyText"], row)
+    read = reading(d, f"{who}: the dialogs reading", selection)
+    d.check(f"{who}: the reading has the same window", titled(read["dialogs"])[0]["hwndHex"] == window["hwndHex"], read)
+    d.check(f"{who}: pe-revit sees it too", second_reader(d, f"{who}: pe-revit before", pid))
+    receipt = d.act(f"{who}: answer {answer}", "instances.answer",
+                    {"session": {"selection": selection, "process": read["process"]}, "hwnd": window["hwndHex"], **answer}, HOST)
+    result = receipt["result"]
+    d.check(f"{who}: the receipt says what it did", result["window"]["title"] == TITLE and result["disappeared"]
+            and result["answer"] == ({"pressed": answer["press"]} if "press" in answer else {"closed": True})
+            and not titled(result["remaining"]), result)
+    d.check(f"{who}: pe-revit says it is gone", not second_reader(d, f"{who}: pe-revit after", pid))
+    d.check(f"{who}: Revit took that branch", (name := d.script(f"{who}: the project's name", NAME, model)["name"]) == expect, name)
+
+
+def person_starts_revit(d):
+    folder = d.root / "person"
+    addin, journal = folder / "addin", folder / "journal"
+    built = next(folder for folder in (acceptance.CHECKOUT / "dotnet/Pe.App/bin/Debug.R26", acceptance.CHECKOUT / ".artifacts/bin/Pe.App/Debug.R26")
+                 if folder.is_dir())
+    output = next(path.parent for path in built.glob("net*-windows/Pe.App.dll"))
+    shutil.copytree(output, addin)
+    journal.mkdir(parents=True)
+    (journal / "AddInsSettings.json").write_text('{"DisableAllAddIns":false,"AddInItemSettings":[]}', encoding="utf-8")
+    script = journal / "journal.0000.txt"
+    script.write_text("' Build: 2026\r\nDim Jrn\r\nSet Jrn = CrsJournalScript\r\n", encoding="utf-8")
+    manifest = next(addin.glob("*.addin")).read_text(encoding="utf-8")
+    (journal / "00_PeTools.addin").write_text(
+        manifest.replace("<Assembly>Pe.App.dll</Assembly>", f"<Assembly>{addin / 'Pe.App.dll'}</Assembly>"), encoding="utf-8")
+    env = {k: v for k, v in d.environment().items() if k != "PE_REVIT_INTENT_DIR"} | {"PE_REVIT_DISABLE_BADGE": "1"}
+    return subprocess.Popen([r"C:\Program Files\Autodesk\Revit 2026\Revit.exe", str(script)], cwd=journal, env=env)
+
+
+with Drive("hands-answer", needs="windows") as d:
+    d.setup()
+    session = d.active_session_id()
+    model = d.document()
+    own = {"id": session}
+    first = reading(d, "windows of a quiet Revit", own)
+    d.check("the reading names the process", first["process"]["pid"] and first["dialogsUnread"] is None, first)
+    pid = first["process"]["pid"]
+    answered(d, "our Revit", model, pid, own, {"press": "No"}, "answered No")
+    answered(d, "our Revit, closed", model, pid, own, {"close": True}, "answered Cancel")
+    d.http("a session that does not exist", "GET",
+           f"/instances/readings?{urlencode({'read': 'dialogs', 'session': json.dumps({'id': 'no-such-session'})})}", status=503)
+
+    person = person_starts_revit(d)
+    try:
+        by_pid = {"pid": person.pid}
+        started = time.monotonic()
+        row = d.until("the person's Revit is listed", lambda: (r := census_row(d, person.pid)) and r["products"] and r, 240)
+        d.keep("person-row", row)
+        print(f"ANSWER the person's Revit connected after {time.monotonic() - started:.0f} s", flush=True)
+        d.check("it is a person's", row["custody"] == "observed", row)
+        quiet = reading(d, "windows of the person's quiet Revit", by_pid)
+        print("ANSWER modal windows of the person's quiet Revit " + json.dumps([[w["className"], w["title"]] for w in quiet["dialogs"] or [] if w["isModal"]]), flush=True)
+        copy = d.root / "docs" / "person.rvt"
+        shutil.copyfile(acceptance.load(d.run)["modelCopies"][0]["copy"], copy)
+        d.sdk("open a model in it", "docs", "open", "--launch", row["launchId"], "--path", copy, "--links", "allow", *acceptance.detach(str(copy)))
+        names = {copy.name, "person", "person_detached"}
+        theirs = d.until("the Host lists that model", lambda: own_document(d.sessions(), d.run, names, session_id=row["launchId"])[0], 90)
+        theirs = theirs | {"target": {"kind": "document", "key": theirs["key"], "fence": theirs["fence"]}}
+        answered(d, "a person's Revit", theirs, person.pid, by_pid, {"press": "No"}, "answered No")
+        shot = d.http("capture the person's Revit", "POST", "/captures/revit-window", {"session": row["launchId"]})
+        d.check("the capture is of that process", shot["capture"]["window"]["pid"] == person.pid, shot)
+        sha = Path(shot["capture"]["url"]).stem
+        shutil.copyfile(next(Path(acceptance.load(d.run)["home"]).rglob(f"*{sha}*")), d.path("the person's Revit", ".png"))
+    finally:
+        person.kill()
+        person.wait(30)

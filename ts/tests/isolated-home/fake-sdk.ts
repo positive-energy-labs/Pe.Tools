@@ -62,6 +62,20 @@ function resolveReply(world, method, params) {
     if (replies[pidKey]) return replies[pidKey];
   }
   if (replies[method]) return replies[method];
+  if (method === "process.verify") {
+    const listed = (replies["session list"] || {}).result || [];
+    const row = listed.find((session) => session.process && session.process.pid === params.pid);
+    return {
+      result: {
+        pid: params.pid,
+        alive: Boolean(row),
+        matched: Boolean(row),
+        liveness: row ? "alive" : "exited",
+        actualStartTimeUtcTicks: row ? row.process.startTimeUtcTicks : null,
+        actualExecutablePath: row ? row.process.executablePath : null,
+      },
+    };
+  }
   const alias = {
     "sessions.list": "session list",
     "session.start": "session start",

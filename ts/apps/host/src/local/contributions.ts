@@ -427,7 +427,10 @@ export function makeRevitOperatorStep(
     }
     if (input.rpc === "seat.dismiss" || input.rpc === "seat.press") {
       const seatParsed = SeatActionResultSchema.safeParse(call.success);
-      if (!seatParsed.success || seatParsed.data.ok !== true) {
+      if (
+        !seatParsed.success ||
+        (!seatParsed.data.ok && seatParsed.data.outcome !== "press-unconfirmed")
+      ) {
         return {
           kind: "failed",
           status: 409,
@@ -437,8 +440,7 @@ export function makeRevitOperatorStep(
           payload: call.success,
         };
       }
-    }
-    if (
+    } else if (
       typeof call.success === "object" &&
       call.success !== null &&
       "ok" in call.success &&
