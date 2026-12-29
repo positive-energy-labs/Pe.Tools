@@ -4,7 +4,6 @@ import {
   type ParameterValuesDoc,
   type CanonicalTarget,
   type TargetResolution,
-  type ViewCell,
 } from "@pe/host-contracts/agent";
 import { z } from "zod";
 
@@ -12,6 +11,7 @@ type ScheduleGridSnapshot = z.infer<typeof scheduleGridSnapshotSchema>;
 type ScheduleCellBinding = ScheduleGridSnapshot["rows"][number]["bindings"][number];
 export type TargetOccurrence = Extract<TargetResolution, { kind: "target" }>["occurrences"][number];
 type TargetRefusalCode = Extract<TargetResolution, { kind: "refused" }>["code"];
+type ViewCell = TargetResolution["cell"];
 
 export interface ScheduleView {
   readonly reading: string;

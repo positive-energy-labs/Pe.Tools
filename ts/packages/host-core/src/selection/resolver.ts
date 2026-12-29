@@ -1,5 +1,5 @@
+import { basisConflicts } from "../commands.ts";
 import {
-  basisConflicts,
   type DocumentBasisRef,
   type DocumentKey,
   type RefusalCode,

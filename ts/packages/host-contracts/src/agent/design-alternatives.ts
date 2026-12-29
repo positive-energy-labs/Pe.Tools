@@ -83,7 +83,6 @@ const viewCellSchema = z.strictObject({
   row: z.int().nonnegative(),
   column: z.int().nonnegative(),
 });
-export type ViewCell = z.infer<typeof viewCellSchema>;
 
 const targetRefusalCodeSchema = z.enum([
   "reading-unavailable",
