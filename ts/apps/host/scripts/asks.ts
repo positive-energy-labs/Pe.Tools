@@ -36,6 +36,7 @@ whether Pea knows what it can do; every score is derived from them.
   --find      the rows Pea's search returns for some words
 
 The scorecard page (family by rung, with what was proven when): node apps/host/scripts/asks-page.ts
+Why it is built this way: docs/adr/0082-pea-knows-a-capability-when-a-coworkers-words-reach-it.md
 `;
 
 const ROOT = resolve(import.meta.dirname, "../../../..");
