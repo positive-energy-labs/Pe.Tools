@@ -5,6 +5,7 @@ from pathlib import Path
 
 import acceptance
 import drive
+import side_by_side
 
 for name in ("JOB_REVIT_SEAT", "JOB_THREAD", "JOB_ENDS", "JOB_RESULT_FILE"):
     os.environ.pop(name, None)  # these tests may be a queued job themselves
@@ -625,30 +626,41 @@ class StandInTest(unittest.TestCase):
         self.assertEqual(process.returncode, 0, out)
         self.assertIn("PASS", out)
 
-    def test_a_drive_closes_its_revit_before_fleet_ends_its_job(self):
-        sleep = [sys.executable, "-c", "import time; time.sleep(90)"]
-        waits = {"a program of the drive's own": f"import subprocess; subprocess.Popen({sleep!r}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.read()",
-                 "a step's program": f"d.command('wait', *{sleep!r})", "a step": "with d.step('wait'): __import__('time').sleep(90)", "the setup": None}
+    def closes_its_revit_before_fleet_ends_its_job(self, line):
         results = self.checkout / "results.txt"
-        for name, line in waits.items():
-            for flags in ((), ("--session", "a"), ("--keep",)):
-                with self.subTest(name, flags=flags), unittest.mock.patch.dict(os.environ, JOB_REVIT_SEAT="none", JOB_THREAD="crusade-1", JOB_ENDS=str(time.time() + 240 + 4),
-                                                                                        JOB_RESULT_FILE=str(results)):
-                    results.unlink(missing_ok=True)
-                    shutil.rmtree(self.checkout / ".artifacts/accept", ignore_errors=True)
-                    (self.checkout / "slow-setup.txt").touch() if line is None else (self.checkout / "slow-setup.txt").unlink(missing_ok=True)
-                    began = time.monotonic()
-                    done, calls = self.drive(line or "d.check('never', True)", "d.check('never', True)", flags=flags,
-                                             setup="import drive; drive.TO_LAUNCH = 2; d.setup('--model', 'source.rvt')")
-                    self.assertLess(time.monotonic() - began, 30)
-                    self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["setup", "teardown"]), done.stdout + done.stderr)
-                    self.assertNotIn("LEFT OPEN", done.stdout)
-                    verdict = json.loads(next(self.checkout.glob(".artifacts/accept/*/ev/verdict*.json")).read_text(encoding="utf-8"))
-                    self.assertEqual(verdict["verdict"], "FAIL")
-                    self.assertIn("fleet ends this job in 4 minutes", verdict["failure"])
-                    self.assertRegex(done.stdout, rf"(?m)^FAIL {calls[0][1]}: \d+ steps", done.stderr)
-                    [row] = map(json.loads, results.read_text(encoding="utf-8").splitlines())
-                    self.assertEqual((row["verdict"], row["failure"]), ("FAIL", verdict["failure"]))
+        for flags in ((), ("--session", "a"), ("--keep",)):
+            with self.subTest(flags=flags), unittest.mock.patch.dict(os.environ, JOB_REVIT_SEAT="none", JOB_THREAD="crusade-1", JOB_ENDS=str(time.time() + 240 + 4),
+                                                                     JOB_RESULT_FILE=str(results)):
+                results.unlink(missing_ok=True)
+                shutil.rmtree(self.checkout / ".artifacts/accept", ignore_errors=True)
+                (self.checkout / "slow-setup.txt").touch() if line is None else (self.checkout / "slow-setup.txt").unlink(missing_ok=True)
+                began = time.monotonic()
+                done, calls = self.drive(line or "d.check('never', True)", "d.check('never', True)", flags=flags,
+                                         setup="import drive; drive.TO_LAUNCH = 2; d.setup('--model', 'source.rvt')")
+                self.assertLess(time.monotonic() - began, 30)
+                self.assertEqual((done.returncode, [c[0] for c in calls]), (1, ["setup", "teardown"]), done.stdout + done.stderr)
+                self.assertNotIn("LEFT OPEN", done.stdout)
+                verdict = json.loads(next(self.checkout.glob(".artifacts/accept/*/ev/verdict*.json")).read_text(encoding="utf-8"))
+                self.assertEqual(verdict["verdict"], "FAIL")
+                self.assertIn("fleet ends this job in 4 minutes", verdict["failure"])
+                self.assertRegex(done.stdout, rf"(?m)^FAIL {calls[0][1]}: \d+ steps", done.stderr)
+                [row] = map(json.loads, results.read_text(encoding="utf-8").splitlines())
+                self.assertEqual((row["verdict"], row["failure"]), ("FAIL", verdict["failure"]))
+
+    SLEEP = [sys.executable, "-c", "import time; time.sleep(90)"]
+
+    def test_a_program_of_the_drives_own_ends_before_fleet_ends_its_job(self):
+        self.closes_its_revit_before_fleet_ends_its_job(
+            f"import subprocess; subprocess.Popen({self.SLEEP!r}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.read()")
+
+    def test_a_steps_program_ends_before_fleet_ends_its_job(self):
+        self.closes_its_revit_before_fleet_ends_its_job(f"d.command('wait', *{self.SLEEP!r})")
+
+    def test_a_step_ends_before_fleet_ends_its_job(self):
+        self.closes_its_revit_before_fleet_ends_its_job("with d.step('wait'): __import__('time').sleep(90)")
+
+    def test_the_setup_ends_before_fleet_ends_its_job(self):
+        self.closes_its_revit_before_fleet_ends_its_job(None)
 
     def test_a_job_with_a_revit_seat_says_when_it_ends(self):
         for given, code in (({}, 1), ({"JOB_ENDS": str(time.time() + 900)}, 0)):
@@ -854,4 +866,4 @@ class ModelYearTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    side_by_side.main(__file__)
