@@ -93,7 +93,6 @@ const revitDialogSchema = SeatDialogSnapshotSchema.and(
     addin: z.object({ name: z.string(), location: z.string(), ours: z.boolean() }).optional(),
   }),
 );
-export type RevitDialog = z.infer<typeof revitDialogSchema>;
 
 const machineSessionRowSchema = PublicSessionObservationSchema.and(
   z
