@@ -1,6 +1,7 @@
 ---
 name: muse
 description: Explore genuinely different designs from first principles before converging on one. Trigger on "muse", "best long-term solution", "rethink from first principles", "cleanroom design", "explore options", "where should the seam go", "what are all the approaches", or when fighting an existing design.
+finds: different approaches, options, rethink, brainstorm, best way, from scratch
 argument-hint: "What shape is open, and what constrains it?"
 scope: core
 ---

@@ -38,6 +38,7 @@ export const catalogWorkSpecs = Object.fromEntries(
       route: work.owner,
       title: native(work.op).displayName,
       description: native(work.op).description,
+      finds: native(work.op).searchTerms,
       schema: work.schema,
       editable: editable[work.owner as Owner],
     },

@@ -1,6 +1,7 @@
 ---
 name: grill
 description: Interview the user until intent, boundaries, and tradeoffs are settled. Trigger on "grill me", "grill", "tastefully grill", "align", "confirm we're aligned", "am I confused", "restate your understanding", "stress-test my thinking", "push back", "help me decide", or before non-trivial work where key decisions are still open. Not for facts you can inspect directly.
+finds: help me decide, push back, am I wrong, ask me questions, stress test, not sure what I want
 argument-hint: "What idea or plan, and what is already settled?"
 scope: core
 ---

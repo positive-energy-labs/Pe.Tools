@@ -67,7 +67,7 @@ test("pe_find answers fit, lead with the matches, and give one row's schemas by 
   expect(found.matches.find(({ key }) => key === READ)).toEqual({
     key: READ,
     kind: "route-command",
-    title: "reads.value",
+    title: "Read a calculated value or the day's activity",
     summary: "Read a registered host value.",
     needs: "nothing",
     effect: "query",

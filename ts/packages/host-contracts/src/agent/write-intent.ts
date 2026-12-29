@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { callerSchema } from "./caller.ts";
-import { workHandleForRoute, workHandleSchema, type Command, type WorkHandle } from "./command.ts";
+import {
+  previewWords,
+  workHandleForRoute,
+  workHandleSchema,
+  type Command,
+  type WorkHandle,
+} from "./command.ts";
 import { documentMarkSchema } from "./document-key.ts";
 import { draftCellSchema } from "./draft.ts";
 export type { DocumentMark } from "./document-key.ts";
@@ -242,6 +248,7 @@ export function workWriteCommands<
   const previewDefinition = (options.preview?.definition ?? {
     ...definition,
     catalogEffect: previewEffect,
+    ...previewWords(definition),
     says: `Preview, nothing committed: ${definition.says}`,
     ...(axes ? { axes: { ...axes, effect: previewEffect } } : {}),
   }) as PC;

@@ -78,6 +78,8 @@ export const settingsFileActions = {
   "settings.adopt": {
     catalogEffect: "SessionWrite",
     autoAdopt: true,
+    title: "Take the saved settings file as the starting point",
+    finds: ["reload settings", "settings changed on disk", "use the saved file"],
     says: "Adopt the settings file's saved bytes as the Work's basis; replacing pending edits requires explicit intent.",
     needs: "nothing",
     effect: "command",
@@ -89,6 +91,8 @@ export const settingsFileActions = {
   },
   "settings.apply": {
     catalogEffect: "SessionWrite",
+    title: "Write reviewed settings edits to their file",
+    finds: ["save settings", "apply settings", "write settings"],
     says: "Apply the reviewed edits to the settings file they were staged on; refused when the file changed since its basis.",
     needs: "nothing",
     effect: "command",

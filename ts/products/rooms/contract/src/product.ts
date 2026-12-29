@@ -542,26 +542,55 @@ export const product = define({
     },
   },
   commands: {
-    "rooms.match": decision(
-      "Record which load report rooms one Pe room is. parts replaces the whole match; [] unmatches it. Several report rooms add up. When one report room is several Pe rooms, give each a share (0 to 1) that together make 1; nothing can be accepted until they do. saw is the room's matchSaw from rooms.house.",
-      z.object({
-        room: region,
-        parts: z.array(reportPart.omit({ label: true })),
-        saw,
-      }),
-    ),
-    "rooms.accept-cfm": decision(
-      "Set one room's supply CFM to the load report's number, as a recorded decision that stores the report beside it. use picks actual (the default), cooling or heating. report and cfm are the sha256 and number you saw in rooms.house, and saw is the room's cfmSaw; if any has changed, nothing is recorded. Heating is often larger than actual: say so before accepting.",
-      z.object({
-        room: region,
-        use: supply.default("CFMSupplyActual"),
-        report: sha256Schema,
-        cfm: amount,
-        saw,
-      }),
-    ),
+    "rooms.match": {
+      title: "Match a room to its row in the load report",
+      finds: [
+        "match rooms",
+        "which report room is this",
+        "link room to load calc",
+        "room names do not match",
+      ],
+      ...decision(
+        "Record which load report rooms one Pe room is. parts replaces the whole match; [] unmatches it. Several report rooms add up. When one report room is several Pe rooms, give each a share (0 to 1) that together make 1; nothing can be accepted until they do. saw is the room's matchSaw from rooms.house.",
+        z.object({
+          room: region,
+          parts: z.array(reportPart.omit({ label: true })),
+          saw,
+        }),
+      ),
+    },
+    "rooms.accept-cfm": {
+      title: "Set a room's airflow to the load report's number",
+      finds: [
+        "accept cfm",
+        "use the load calc airflow",
+        "set room cfm",
+        "room airflow",
+        "match the report",
+        "supply cfm",
+      ],
+      ...decision(
+        "Set one room's supply CFM to the load report's number, as a recorded decision that stores the report beside it. use picks actual (the default), cooling or heating. report and cfm are the sha256 and number you saw in rooms.house, and saw is the room's cfmSaw; if any has changed, nothing is recorded. Heating is often larger than actual: say so before accepting.",
+        z.object({
+          room: region,
+          use: supply.default("CFMSupplyActual"),
+          report: sha256Schema,
+          cfm: amount,
+          saw,
+        }),
+      ),
+    },
     ...workWriteCommands("rooms", "rooms.partition", {
       ...edit,
+      title: "Split a plan into rooms",
+      finds: [
+        "divide into rooms",
+        "find the rooms",
+        "auto rooms",
+        "room layout",
+        "partition",
+        "zones to rooms",
+      ],
       says: "Partition every zone on a plan into rooms, keeping locked and matched rooms.",
       input: z.object({ view, rejected: z.array(ring).optional() }),
       native: ["takeoffs.record-replacements", "rooms.partition"],
@@ -569,6 +598,8 @@ export const product = define({
     }),
     ...workWriteCommands("rooms", "rooms.draw", {
       ...edit,
+      title: "Draw a room on a plan",
+      finds: ["draw a room", "add a room", "new room", "trace a room", "room boundary", "outline"],
       says: "Draw one locked room, or one zone, from loops on a plan.",
       input: z.object({
         view,
@@ -581,6 +612,8 @@ export const product = define({
     }),
     ...workWriteCommands("rooms", "rooms.merge", {
       ...edit,
+      title: "Combine rooms into one",
+      finds: ["merge rooms", "combine rooms", "join rooms", "one zone"],
       says: "Combine two or more touching rooms of one zone into one locked room.",
       input: z.object({ view, regions: z.array(region).min(2), name: z.string().optional() }),
       native: ["takeoffs.record-replacements", "rooms.merge"],
@@ -588,6 +621,13 @@ export const product = define({
     }),
     ...workWriteCommands("takeoffs", "takeoffs.adopt", {
       ...edit,
+      title: "Adopt drawn regions as rooms and zones",
+      finds: [
+        "adopt regions",
+        "use the filled regions",
+        "regions to rooms",
+        "import zones from a view",
+      ],
       says: "Adopt selected regions using the submitted names and system tags.",
       input: z.object({
         views: z.array(z.object({ view, items: z.array(adoptItem).min(1) })).min(1),
@@ -597,6 +637,8 @@ export const product = define({
     }),
     ...workWriteCommands("takeoffs", "takeoffs.partition", {
       ...edit,
+      title: "Split an adopted zone into rooms",
+      finds: ["split zone", "divide zone", "zone to rooms"],
       says: "Partition the selected adopted zone.",
       input: z.object({
         zoneRegion: z.number().int(),
@@ -610,6 +652,8 @@ export const product = define({
     }),
     ...workWriteCommands("takeoffs", "takeoffs.sync", {
       ...edit,
+      title: "Send rooms to the RHVAC load calc",
+      finds: ["send rooms to rhvac", "update the load calc", "export rooms", "sync rooms"],
       says: "Insert eligible rooms, preserve system/link behavior, and update linked staged rooms in RHVAC.",
       input: z.object({
         path: z.string().min(1),

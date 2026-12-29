@@ -119,6 +119,8 @@ export const builtinTools = {
 const builtinCommandHead = {
   "work.start": {
     catalogEffect: "SessionWrite",
+    title: "Start a shared draft",
+    finds: ["start work", "new draft", "begin editing"],
     says: "Start this Work",
     needs: "nothing",
     effect: "command",
@@ -142,6 +144,24 @@ export const actionControls = {
   "action.read": {
     via: { route: "actions.read" },
     catalogEffect: "Read",
+    title: "See what a command did",
+    finds: [
+      "what did that do",
+      "did it finish",
+      "did it work",
+      "receipt",
+      "result",
+      "outcome",
+      "timed out",
+      "last command",
+      "what happened",
+      "status of a command",
+      "did that change anything",
+      "still spinning",
+      "is it still going",
+      "did it save",
+      "rolled back",
+    ],
     says: "Read the original action and its individual file/native/publication outcomes without Revit.",
     dirties: ["receipts"],
     needs: "nothing",
@@ -151,6 +171,17 @@ export const actionControls = {
   "action.cancel": {
     via: { route: "action.cancel" },
     catalogEffect: "SessionWrite",
+    title: "Stop what is running",
+    finds: [
+      "cancel",
+      "stop",
+      "abort",
+      "kill it",
+      "taking too long",
+      "still running",
+      "hung command",
+      "never mind",
+    ],
     says: "Stop the running action at the operation's next checkpoint. Work already written to Revit stands.",
     dirties: ["receipts"],
     needs: "nothing",
@@ -167,6 +198,8 @@ const hostActionHead = (local: LocalCatalog) =>
       native: [...hostOpCatalog, ...local]
         .filter((op) => isReadEffect(op.effect))
         .map((op) => op.key),
+      title: "Run one read-only Revit operation by name",
+      finds: ["native operation", "raw operation", "read operation"],
       says: "Read one native operation through the guarded operation door.",
       needs: "nothing",
       effect: "query",

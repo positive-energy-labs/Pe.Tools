@@ -3,6 +3,7 @@ export function renderFamiliesSkill(): string {
     "---",
     "name: edit-loaded-families",
     "description: Read loaded families, propose keyed type values, review a sealed Family Foundry plan, and inspect its receipts.",
+    "finds: change family parameters, edit loaded families, family types, type parameters, update families in the project, rename types, rename parameters, clean up parameter names, make the family match the cut sheet",
     "---",
     "",
     "# Edit loaded families",

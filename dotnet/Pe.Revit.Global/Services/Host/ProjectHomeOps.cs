@@ -12,12 +12,12 @@ namespace Pe.Revit.Global.Services.Host;
 internal static class ProjectHomeOps {
     [Op("project.home.get", OpSubject.Document, OpTouches.Metadata,
         Does = "Read the project folder and decision set stamped on Project Information, whether the model has moved or been copied since, and the Revit sign-in.",
-        Title = "Get Project Home", Finds = ["project", "home", "folder", "decision", "set"], Cost = OpCost.Bounded)]
+        Title = "Read the project folder and the Autodesk sign-in", Finds = ["project folder", "where does this project live", "shared drive", "signed in", "sign-in", "autodesk account", "login", "logged in", "who am i signed in as"], Cost = OpCost.Bounded)]
     private static ProjectHomeGetData Get(NoRequest _, ProjectDocument project) => Report(project.Value);
 
     [Op("project.home.set", OpSubject.Document, OpTouches.Metadata, Writes = ["projectHome"],
         Does = "Assign the selected shared-drive project folder to the exact open project model. The first assignment also gives the model its decision set. Returns the stamp read back from Project Information.",
-        Title = "Set Project Home", Finds = ["project", "home", "folder", "toolbar"], Cost = OpCost.Mutation)]
+        Title = "Set a model's project folder", Finds = ["set project folder", "choose project folder", "link model to folder", "shared drive folder"], Cost = OpCost.Mutation)]
     private static ProjectHomeGetData Set(ProjectHomeSetRequest request, ProjectDocument project, ModelWrite scope) {
         var held = Held(project.Value);
         if (held is null && Central(project.Value) is null)
@@ -28,7 +28,7 @@ internal static class ProjectHomeOps {
 
     [Op("project.home.answer", OpSubject.Document, OpTouches.Metadata, Writes = ["projectHome"],
         Does = "Answer moved-or-copy for a model open from a different place than the one stamped. 'moved' keeps its decision set and stamps the new location. 'copy' gives it a new decision set that starts from the original's.",
-        Title = "Answer Moved Or Copy", Finds = ["project", "moved", "copy", "save as", "decision", "set"], Cost = OpCost.Mutation)]
+        Title = "Say whether a model was moved or copied", Finds = ["moved or copied", "model moved", "copied model", "new location", "save as question"], Cost = OpCost.Mutation)]
     private static ProjectHomeGetData Answer(ProjectHomeAnswerRequest request, ProjectDocument project, ModelWrite scope) =>
         Stamp(project.Value, "Answer Pe.Tools moved or copy", Held(project.Value) is { } held
             ? held.Answer(request.Answer, Central(project.Value))

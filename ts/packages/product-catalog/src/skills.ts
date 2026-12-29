@@ -190,6 +190,7 @@ export const bundledPeaSkills: readonly BundledPeaSkill[] = [
     content: String.raw`---
 name: make-page
 description: Use for diagrams, visual explainers, Revit UI facsimiles, or interactive model tools. The pe_do Page call validates, captures a 2x PNG, and publishes a scratch Page, returning capturePath and openPath to show inline in chat. capture_page snapshots existing Scratch or Pod Pages. Build-pod owns Pages that belong to Pods.
+finds: diagram, draw a diagram, chart, picture, visual, dashboard, report page, interactive, live tool, one-line diagram, riser diagram, mockup, show it to the client
 ---
 
 # Make a Page
@@ -236,6 +237,7 @@ Published rows live in the running host only. After Pe restarts, or before the P
     content: String.raw`---
 name: survey-revit-model
 description: Survey what is open or diagnose why something is hidden, missing, or behaving strangely in Revit before touching it. Use when the user asks what is in the model, what is open, selected, loaded, visible, or scheduled, asks for an audit or report, or reports strange Revit behavior. Reads only; ends with evidence and the next move.
+finds: what is in the model, rundown, audit, survey, model report, why is it hidden, why can't I see it, missing, strange behavior, slow, why is the model slow, what is loaded, what is visible, investigate
 ---
 
 # Survey Revit Model
@@ -262,6 +264,7 @@ A small question gets a one-sentence answer with its evidence. A full survey or 
     content: String.raw`---
 name: write-revit-csharp-script
 description: Author C# Revit scripts offline or run them against a connected model. Use for one-off probes, gaps in host operations, and durable multi-step work. Covers inline snippets and workspace files; build-pod owns scripts that live in a Pod. Not for changing values a route shows (loaded family and type parameters, load calculations, parameter links); edit those with edit-shared-work and use their semantic apply command.
+finds: write a script, c# script, revit api, automate, bulk change, tag everything, create sheets, place views, rename, export, print, pdf, anything revit can do, custom tool, macro
 ---
 
 # Write Revit C# Script
@@ -288,6 +291,7 @@ For reusable scripts see skill:@product/skills/build-pod. For a family from a cu
     content: String.raw`---
 name: build-revit-family
 description: Build, extend, or fix a Revit family from a family spec file (.json) or from a manufacturer cut sheet or submittal. Use when the user asks to build a family from a spec, add a type and rebuild, build out, add sizes, connectors, clearances, or accessories to a family, or make a family match a spec sheet.
+finds: build a family, new family, family from a cut sheet, submittal, manufacturer, add a type, add sizes, connectors, clearances, fix a family
 ---
 
 # Build Revit Family
@@ -378,6 +382,7 @@ Report the inventory with each item built or not, the PE and family parameters u
     content: String.raw`---
 name: build-pod
 description: Turn a repeated workflow or an add-in idea into a shareable Pod, or adapt a Pod the user already has. Use when the user says "make this a Pod", "automate this", "every week I have to", "share this with my team", "update my Pod", "my Pod stopped working", or when the same script has run twice. Shape first, then make it real, then delete what did not earn its place.
+finds: make this a tool, make me a tool, my tool, button, button in revit, ribbon button, toolbar, add-in, save it so I can run it again, run it on every job, automate this, every week, every monday, every morning, end of day, run on a schedule, on sync, webhook, share with my team, give it to the office, everyone in the office, reusable, pod, recurring
 ---
 
 # Build Pod
@@ -506,6 +511,7 @@ Read pod.json, the entrypoints and the Pod skill. Identify side effects before r
     content: String.raw`---
 name: edit-shared-work
 description: Edit shared tool Work and apply it through the same semantic commands the person uses. Use for parameter values, families, load calculations, parameter links, and pod members.
+finds: change values, edit parameters, stage edits, fill in, suggest a value, shared sheet, edit together, both of us, set the cfm, update the schedule
 ---
 
 # Edit shared Work
@@ -525,6 +531,7 @@ description: Edit shared tool Work and apply it through the same semantic comman
     content: String.raw`---
 name: draft-time-entries
 description: Draft today's or yesterday's time entries from this machine's dated activity record. Use when the person asks what they worked on, for a timesheet, or for time entries for a day.
+finds: what did I work on, what did I get done, timesheet, time entries, hours, put my hours in, yesterday, today, tuesday, by project, time tracking, billable, my day
 ---
 
 # Draft time entries

@@ -112,6 +112,8 @@ export const commandRefusalSchema = z.discriminatedUnion("kind", [
 type ActionNeed = import("./capability.ts").CapabilityNeeds;
 
 export interface Command<I = unknown, R = unknown> {
+  title?: string;
+  finds?: readonly string[];
   says: string;
   dirties: readonly ActionReadingKey[];
   needs: ActionNeed;
@@ -136,6 +138,11 @@ export interface Command<I = unknown, R = unknown> {
     bind(input: Omit<I, "work">, handle: WorkHandle): I;
   };
 }
+
+export const previewWords = ({ title, finds }: Pick<Command, "title" | "finds">) => ({
+  ...(title && { title: `Preview: ${title}` }),
+  ...(finds && { finds: [...finds, "preview", "dry run", "what would happen"] }),
+});
 
 export function workCommand<S extends z.ZodRawShape, const C extends Command>(
   route: string,

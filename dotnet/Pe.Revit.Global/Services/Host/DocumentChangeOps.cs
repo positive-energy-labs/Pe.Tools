@@ -8,7 +8,7 @@ namespace Pe.Revit.Global.Services.Host;
 
 internal static class DocumentChangeOps {
     [Op("revit.context.document-changes", OpSubject.Document, OpTouches.Metadata,
-        Does = "Check whether the document or a named domain is unaffected since an exact SDK basis. Incomplete or opaque history always returns Unknown.",
+        Title = "Check whether a model changed since a reading", Finds = ["has the model changed", "is it still current", "stale", "changed since", "anything new"], Does = "Check whether the document or a named domain is unaffected since an exact SDK basis. Incomplete or opaque history always returns Unknown.",
         Cost = OpCost.Cheap)]
     private static DocumentChangesData Check(DocumentChangesRequest request, RevitDocument document) {
         if (request.Since?.Fence is null)

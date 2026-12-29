@@ -51,6 +51,7 @@ export const findingsWorkSchema = z.strictObject({
 export const findingsWork = {
   route: FINDINGS_OWNER,
   title: "Findings",
+  finds: ["notes", "comments", "flags", "issues", "checks", "review", "what did pea say"],
   description:
     "What Pea and people said about this document's subjects, with a ruling where the kind admits one",
   schema: findingsWorkSchema,
@@ -80,6 +81,17 @@ const sayInput = z
 export const findingsCommands = {
   [FINDINGS_DOORS.list]: workCommand(FINDINGS_OWNER, {
     catalogEffect: "Read",
+    title: "List notes and checks on a model",
+    finds: [
+      "notes",
+      "comments",
+      "flags",
+      "issues",
+      "open items",
+      "what was flagged",
+      "review comments",
+      "punch list",
+    ],
     says: "List this document's findings, oldest first, optionally only those on one subject (a SubjectRef code). Each has who said it (said) and, once ruled, who ruled it (verdict).",
     needs: "project-document",
     effect: "query",
@@ -88,6 +100,21 @@ export const findingsCommands = {
   }),
   [FINDINGS_DOORS.say]: workCommand(FINDINGS_OWNER, {
     catalogEffect: "WorkWrite",
+    title: "Leave a note on an element",
+    finds: [
+      "leave a note",
+      "add a note",
+      "comment",
+      "flag",
+      "mark",
+      "remember this",
+      "tag for review",
+      "needs sign off",
+      "issue",
+      "to do",
+      "note on a duct",
+      "note on equipment",
+    ],
     says: "Say one finding on a subject of this document: a note, a claim (ruled yes, no or not-this) or a check (ruled pass or fail). The verdict is optional and may come later through findings.rule. Returns the id the host minted. Never changes Revit.",
     needs: "project-document",
     effect: "command",
@@ -96,6 +123,16 @@ export const findingsCommands = {
   }),
   [FINDINGS_DOORS.rule]: workCommand(FINDINGS_OWNER, {
     catalogEffect: "WorkWrite",
+    title: "Answer a claim or check",
+    finds: [
+      "mark pass",
+      "mark fail",
+      "approve",
+      "reject",
+      "resolve an issue",
+      "sign off",
+      "answer a question on an element",
+    ],
     says: "Rule on a claim or a check by id: value is one its kind admits, or null to withdraw the ruling. The statement and who said it stay as they were. Never changes Revit.",
     needs: "project-document",
     effect: "command",
@@ -104,6 +141,8 @@ export const findingsCommands = {
   }),
   [FINDINGS_DOORS.retract]: workCommand(FINDINGS_OWNER, {
     catalogEffect: "WorkWrite",
+    title: "Remove a note",
+    finds: ["delete note", "remove comment", "retract", "take back a note", "clear flag"],
     says: "Remove one finding by id. Either author may retract any finding; it is one step and can be undone. Never changes Revit.",
     needs: "project-document",
     effect: "command",

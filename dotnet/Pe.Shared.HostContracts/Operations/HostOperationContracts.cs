@@ -113,34 +113,8 @@ public sealed record HostOperationDefinition(
         return metadata with {
             CostTier = InferCostTierFromKey(key, metadata.CostTier, metadata.Intent),
             Visibility = InferVisibilityFromKey(key, metadata.Visibility),
-            SearchTerms = DefaultIfEmpty(metadata.SearchTerms, InferSearchTermsFromKey(key, metadata.Description)),
             SafeDefaultRequestJson = metadata.SafeDefaultRequestJson ?? InferSafeDefaultRequestJson(key, requestType)
         };
-    }
-
-    private static IReadOnlyList<string> DefaultIfEmpty(IReadOnlyList<string> current, IReadOnlyList<string> fallback) =>
-        current.Count == 0 ? fallback : current;
-
-    private static IReadOnlyList<string> InferSearchTermsFromKey(
-        string key,
-        string description
-    ) {
-        var terms = new List<string>();
-        AddSplitTerms(terms, key);
-        AddSplitTerms(terms, description);
-        AddSplitTerms(terms, GetDefaultDomain(key));
-        return terms
-            .Where(term => term.Length > 1)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-    }
-
-    private static void AddSplitTerms(
-        List<string> terms,
-        string value
-    ) {
-        foreach (var term in value.Split(['.', '-', '_', '/', ' ', ',', ':', ';', '(', ')', '[', ']'], StringSplitOptions.RemoveEmptyEntries))
-            terms.Add(term.Trim().ToLowerInvariant());
     }
 
     private static string? InferSafeDefaultRequestJson(string key, Type requestType) {
@@ -209,11 +183,6 @@ public sealed record HostOperationDefinition(
             return HostOperationCostTier.Cheap;
 
         return fallback;
-    }
-
-    private static string GetDefaultDomain(string key) {
-        var dotIndex = key.IndexOf(".", StringComparison.Ordinal);
-        return dotIndex > 0 ? key[..dotIndex] : key;
     }
 }
 

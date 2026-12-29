@@ -163,7 +163,13 @@ type DoorDependencies = { reads: readonly string[]; commands: readonly string[] 
 type DoorPolicy = CatalogAxes & {
   uses: CatalogLink["uses"] | ((dependencies: DoorDependencies) => CatalogLink["uses"]);
 };
-type DoorDiscovery = { description: string; input?: z.ZodType; namedReads?: true };
+type DoorDiscovery = {
+  title: string;
+  finds: readonly string[];
+  description: string;
+  input?: z.ZodType;
+  namedReads?: true;
+};
 type DoorOptions = {
   format?: ReturnType<typeof route>["format"];
   query?: z.ZodType;
@@ -299,6 +305,8 @@ export const httpRoutes = {
     axes("None", "SessionWrite", "Bounded"),
     {
       discovery: {
+        title: "Upload a file for a command to use",
+        finds: ["upload", "attach a file", "send a file", "file bytes", "blob"],
         description:
           "Retain uploaded bytes before command admission. Send fileName and base64, then use the returned immutable BlobRef as command input.",
       },
@@ -428,6 +436,17 @@ export const httpRoutes = {
     axes("None", "Read", "Bounded"),
     {
       discovery: {
+        title: "Read a calculated value or the day's activity",
+        finds: [
+          "calculated value",
+          "numbers behind a page",
+          "what was I doing",
+          "what did everybody do",
+          "yesterday",
+          "this week",
+          "who changed that file",
+          "markups",
+        ],
         description:
           "Read a registered host value. Pass {read, args} as pe_read input and use result.value.",
         namedReads: true,
