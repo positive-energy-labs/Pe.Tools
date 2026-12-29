@@ -84,6 +84,15 @@ function secondReader(d: Drive, name: string, pid: number): Promise<DialogWindow
   });
 }
 
+async function freshDoc(d: Drive, key: string): Promise<DocumentRow> {
+  const all = await d.sessions();
+  for (const s of all) {
+    const hit = (s.openDocuments ?? []).find((doc) => doc.key === key);
+    if (hit) return { ...hit, target: { kind: "document", key: hit.key, fence: hit.fence } };
+  }
+  throw new Failed(`Document ${key} is no longer listed by the Host`);
+}
+
 async function answered(
   d: Drive,
   who: string,
@@ -93,8 +102,7 @@ async function answered(
   answer: { press?: string; close?: boolean },
   expectName: string,
 ): Promise<void> {
-  const docTarget: DocumentRow = { ...model, target: { kind: "document", key: model.key } };
-  await d.script(`${who}: raise the question`, ASK, docTarget);
+  await d.script(`${who}: raise the question`, ASK, await freshDoc(d, model.key));
   const row = await d.until(
     `${who}: the Machine reading lists it`,
     async () => {
@@ -151,7 +159,11 @@ async function answered(
     `${who}: pe-revit says it is gone`,
     (await secondReader(d, `${who}: pe-revit after`, pid)).length === 0,
   );
-  const nameRes = await d.script<{ name: string }>(`${who}: the project's name`, NAME, docTarget);
+  const nameRes = await d.script<{ name: string }>(
+    `${who}: the project's name`,
+    NAME,
+    await freshDoc(d, model.key),
+  );
   await d.check(`${who}: Revit took that branch`, nameRes.name === expectName, nameRes.name);
 }
 
