@@ -1275,7 +1275,16 @@ def checkout_residue(active: list[dict], checkout: Path) -> list[dict]:
 
 
 def processes() -> list[dict]:
-    return []
+    if os.name == "nt":
+        listed = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process"
+             " | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress"],
+            capture_output=True, encoding="utf-8", errors="replace", creationflags=QUIET).stdout
+        return json.loads(listed or "[]", strict=False)
+    listed = subprocess.run(["ps", "-eo", "pid=,ppid=,comm=,args="], capture_output=True, encoding="utf-8", errors="replace").stdout
+    return [{"ProcessId": int(pid), "ParentProcessId": int(parent), "Name": name, "CommandLine": " ".join(rest)}
+            for pid, parent, name, *rest in (line.split() for line in listed.splitlines() if line.strip())]
 
 
 def revit_pids(state_root: Path | None = None) -> list[int]:
