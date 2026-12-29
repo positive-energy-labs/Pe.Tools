@@ -204,6 +204,8 @@ export const familyActions = {
       "wider",
       "change a dimension",
       "swap a parameter",
+      "add a parameter",
+      "add a parameter to every family",
     ],
     says: "Plan and apply all reviewed Families drafts in one command, or apply an optional preview's sealed intent. Preserve per-family outcomes and retire only successful unchanged consumed edits.",
     needs: "project-document",

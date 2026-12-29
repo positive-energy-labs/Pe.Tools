@@ -53,6 +53,8 @@ const sheetActions = {
       "write the cfm",
       "commit the values",
       "fill in",
+      "fill in the equipment schedule",
+      "from the cut sheet",
       "match the schedule",
       "update the airflow",
       "fix what is off",
