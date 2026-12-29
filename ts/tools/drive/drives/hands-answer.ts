@@ -159,10 +159,30 @@ async function answered(
     `${who}: pe-revit says it is gone`,
     (await secondReader(d, `${who}: pe-revit after`, pid)).length === 0,
   );
-  const nameRes = await d.script<{ name: string }>(
+  const nameRes = await d.until<{ name: string }>(
     `${who}: the project's name`,
-    NAME,
-    await freshDoc(d, model.key),
+    async () => {
+      const current = await freshDoc(d, model.key);
+      const [, receipt] = await d.follow(
+        "scripting.execute",
+        {
+          workspaceKey: "default",
+          scriptContent: NAME,
+          sourceName: "project-name.cs",
+          timeoutSeconds: 60,
+          rollback: false,
+        },
+        current,
+      );
+      if (receipt.state === "succeeded") {
+        return (receipt.result as { data: { name: string } }).data;
+      }
+      if (String(receipt.error ?? "").includes("Expected fence for document")) return null;
+      throw new Failed(
+        `scripting.execute ${String(receipt.state)}: ${String(receipt.error ?? "")}`,
+      );
+    },
+    30,
   );
   await d.check(`${who}: Revit took that branch`, nameRes.name === expectName, nameRes.name);
 }

@@ -205,6 +205,7 @@ export function desktopRevitTransportLayer(
       const config = options.config ?? contextConfig;
       const pollInterval = options.pollInterval ?? "5 seconds";
       const rpcTimeout = options.rpcTimeout ?? "15 seconds";
+      const invokeTimeout = options.rpcTimeout ?? "10 minutes";
       const eventsSilenceTimeout = options.eventsSilenceTimeout ?? "25 seconds";
 
       const pipes = new Map<string, string>();
@@ -272,9 +273,10 @@ export function desktopRevitTransportLayer(
       const withTimeout = <A>(
         sessionId: string,
         effect: Effect.Effect<A, TransportLost>,
+        timeout: Duration.Input = rpcTimeout,
       ): Effect.Effect<A, TransportLost> =>
         effect.pipe(
-          Effect.timeout(rpcTimeout),
+          Effect.timeout(timeout),
           Effect.catchTag("TimeoutError", (cause) =>
             Effect.fail(new TransportLost({ sessionId, sent: "uncertain", cause })),
           ),
@@ -283,6 +285,7 @@ export function desktopRevitTransportLayer(
       const withPipe = <A>(
         sessionId: string,
         run: (pipe: RevitPipeClient, signal: AbortSignal) => Promise<A>,
+        timeout: Duration.Input = rpcTimeout,
       ): Effect.Effect<A, TransportLost> =>
         Effect.suspend(() => {
           const pipeName = pipes.get(sessionId);
@@ -296,6 +299,7 @@ export function desktopRevitTransportLayer(
               try: (signal) => run(pipe, signal),
               catch: (cause) => new TransportLost({ sessionId, sent: "uncertain", cause }),
             }),
+            timeout,
           );
         });
 
@@ -327,7 +331,16 @@ export function desktopRevitTransportLayer(
         sessionId: string,
         request: OpRequestEnvelope,
       ) {
-        return yield* withPipe(sessionId, (pipe, signal) => pipe.invokeOp(request, signal));
+        const timeout: Duration.Input =
+          options.rpcTimeout ??
+          (typeof request.timeoutMs === "number" && request.timeoutMs > 0
+            ? `${request.timeoutMs + 15_000} millis`
+            : invokeTimeout);
+        return yield* withPipe(
+          sessionId,
+          (pipe, signal) => pipe.invokeOp(request, signal),
+          timeout,
+        );
       });
 
       const getOp = Effect.fn("DesktopRevitTransport.getOp")(function* (
