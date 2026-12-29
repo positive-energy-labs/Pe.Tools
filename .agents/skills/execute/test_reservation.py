@@ -506,13 +506,26 @@ class LaneTests(unittest.TestCase):
         self.assertEqual(p.stdout.readline().strip(), 'in')
         return p
 
+    def leave_room_for_one_build(self):
+        for _ in range(R.AT_ONCE['build'] - 1):
+            self.node_holder()
+
     def test_one_lane_runs_one_job_at_a_time_and_says_who_holds_it(self):
+        self.leave_room_for_one_build()
         for kinds in (('suite', 'browser'), ('build', 'codegen')):
             with self.subTest(kinds=kinds):
                 spans, errors = self.intervals(*kinds)
                 self.assertLessEqual(spans[0][1], spans[1][0])
                 waited = ''.join(errors)
                 self.assertIn(f"{R.LANES[kinds[0]]} lane", waited)
+
+    @unittest.skipIf(R.AT_ONCE['build'] == 1, 'one build at a time here')
+    def test_two_builds_run_together_and_a_third_waits(self):
+        self.needs_memory_for(2)
+        spans, errors = self.intervals('build', 'build', 'build')
+        self.assertLess(spans[1][0], spans[0][1])
+        self.assertLessEqual(min(end for _, end in spans[:2]), spans[2][0])
+        self.assertEqual(sum('Waiting' in error for error in errors), 1)
 
     def test_the_two_lanes_run_together(self):
         self.needs_memory_for(2)
@@ -528,6 +541,7 @@ class LaneTests(unittest.TestCase):
                 self.assertNotIn('Waiting', err)
 
     def test_a_killed_holder_frees_the_lane_and_its_waiter_starts(self):
+        self.leave_room_for_one_build()
         holder = self.node_holder()
         waiter = self.run_kind('build', sys.executable, '-c', 'print("started")')
         first = waiter.stderr.readline() + waiter.stderr.readline() + waiter.stderr.readline()
@@ -538,6 +552,7 @@ class LaneTests(unittest.TestCase):
         self.assertIn('started', self.done(waiter)[0])
 
     def test_a_killed_waiter_leaves_the_queue(self):
+        self.leave_room_for_one_build()
         holder = self.node_holder()
         self.run_kind('build', sys.executable, '-c', 'pass').kill()
         holder.kill()
@@ -570,6 +585,7 @@ class LaneTests(unittest.TestCase):
         self.assertEqual(self.done(self.start('node', '--input-type=module', '-e', script))[0].strip(), 'false')
 
     def test_a_child_that_outlives_its_command_does_not_keep_the_lane(self):
+        self.leave_room_for_one_build()
         # Elsewhere the child may inherit the lane's lock file. Windows has none, and there it would hold this test's own output pipe open.
         leave = ('import subprocess,sys; print(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], close_fds=sys.platform == "win32",'
                  'start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid)')
@@ -596,6 +612,7 @@ class LaneTests(unittest.TestCase):
                         os.kill(child, 9)
 
     def test_a_process_that_only_reads_the_web_config_does_not_hold_the_lane(self):
+        self.leave_room_for_one_build()
         # `vp run` reads it as a build, then lives as long as the task it runs, a Host for one.
         script = ('const { resolveConfig } = await import("vite-plus"); await resolveConfig({}, "build");'
                   'console.log("read"); setTimeout(() => {}, 60_000)')
@@ -612,6 +629,7 @@ class LaneTests(unittest.TestCase):
         self.assertNotIn('Waiting', err)
 
     def test_an_expired_wait_launches_nothing(self):
+        self.leave_room_for_one_build()
         self.node_holder()
         marker = self.home / 'launched'
         _, err = self.done(self.run_kind('build', sys.executable, '-c', 'import sys; from pathlib import Path; Path(sys.argv[1]).touch()',
