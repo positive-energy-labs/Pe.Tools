@@ -11,6 +11,8 @@ import {
   hostOpSafety,
   type HostOps,
   type RevitDetailSpaceScene,
+  type SpaceReplayQuestionContract,
+  type SpaceReplayResponseContract,
 } from "../generated/host-ops.generated.ts";
 import {
   bridgeDocumentSnapshotSchema,
@@ -18,6 +20,8 @@ import {
   type HostOperationDefinition,
 } from "./contracts/index.ts";
 import { bridgeDocumentLineageEventSchema } from "./contracts/session-contracts.ts";
+import { contractSchema, schemaJsonOf } from "./contract-schemas.ts";
+import { spaceQuestionExamples } from "./space-questions.ts";
 
 export type HostOperationKey = keyof HostOps;
 
@@ -35,16 +39,6 @@ const spaceBasisSchema = Schema.Struct({
   revision: Schema.Number,
 });
 
-const nonSceneKinds = Schema.Literals([
-  "route",
-  "clearance",
-  "containment",
-  "corridor",
-  "census",
-  "slice",
-  "probe",
-  "sweep",
-]);
 const uuid = Schema.String.check(Schema.isUUID());
 const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const alternativeSelector = Schema.Struct({
@@ -52,33 +46,43 @@ const alternativeSelector = Schema.Struct({
   revision: count,
 });
 const proposalExclusions = Schema.optional(Schema.Array(Schema.String));
+type SpaceQuestion = SpaceReplayQuestionContract.SpaceReplayQuestion;
+const spaceQuestionSchema = contractSchema<SpaceQuestion>(
+  "SpaceReplayQuestion",
+  spaceQuestionExamples,
+);
 const spaceQueryRequestSchema = Schema.Struct({
+  documentKey: Schema.optional(Schema.String).annotate({
+    description:
+      "The model to ask about. Alone, it asks the model as it is now: open in Revit, Pe reads what the question needs and reuses what it already read at this exact model state; closed, Pe answers from the newest capture it kept and says so in asOf.",
+  }),
+  observationId: Schema.optional(Schema.String).annotate({
+    description:
+      "One exact kept capture, from an earlier answer's provenance.observationId. Never reads Revit.",
+  }),
+  observationIds: Schema.optional(Schema.Array(Schema.String)).annotate({
+    description:
+      "The exact set of kept captures a picture was drawn from (provenance.observationIds). Not with observationId or alternative.",
+  }),
+  basis: Schema.optional(spaceBasisSchema).annotate({
+    description:
+      "One exact model state (opening and revision), from an earlier answer's provenance.basis. Never reads Revit.",
+  }),
+  intent: Schema.optional(Schema.Literals(["saved", "analysis"])).annotate({
+    description:
+      "Only while a History point is viewed: saved returns the answer recorded at that point or refuses; analysis asks a new question over that point's evidence.",
+  }),
   alternative: Schema.optional(
     Schema.Struct({
       ...alternativeSelector.fields,
       rehearsal: Schema.optional(uuid),
     }),
-  ),
-  documentKey: Schema.optional(Schema.String),
-  observationId: Schema.optional(Schema.String),
-  observationIds: Schema.optional(Schema.Array(Schema.String)),
-  basis: Schema.optional(spaceBasisSchema),
-  intent: Schema.optional(Schema.Literals(["saved", "analysis"])),
-  question: Schema.Struct({
-    kind: Schema.Literals([...nonSceneKinds.literals, "scene"]),
-    proposalExclusions,
-    route: Schema.optional(Schema.Unknown),
-    clearance: Schema.optional(Schema.Unknown),
-    containment: Schema.optional(Schema.Unknown),
-    corridor: Schema.optional(Schema.Unknown),
-    census: Schema.optional(Schema.Unknown),
-    slice: Schema.optional(Schema.Unknown),
-    probe: Schema.optional(Schema.Unknown),
-    sweep: Schema.optional(Schema.Unknown),
-    scene: Schema.optional(Schema.Unknown),
+  ).annotate({
+    description:
+      "Ask about an unbuilt design alternative instead of the model: its base point plus its proposals at this revision. rehearsal (a run id from rehearsal.run) reads what Revit captured inside that rehearsal instead.",
   }),
+  question: spaceQuestionSchema,
 });
-
 const syncCompareRequestSchema = Schema.Struct({ before: Schema.String, after: Schema.String });
 const syncElementSchema = Schema.Struct({ uniqueId: Schema.String, elementId: Schema.Number });
 const syncCompareResultSchema = Schema.Struct({
@@ -99,13 +103,22 @@ const syncCompareResultSchema = Schema.Struct({
 });
 
 const spaceQueryCommon = {
-  status: Schema.Literals(["answered", "gap"]),
+  status: Schema.Literals(["answered", "gap"]).annotate({
+    description:
+      "answered: read answer. gap: nothing was answered; gap.kind and gap.reason say why and what to do.",
+  }),
+  asOf: Schema.Literals(["now", "last-capture", "chosen"]).annotate({
+    description:
+      "How fresh the evidence is. now: checked against the model open in Revit at this moment. last-capture: the model is not open, so this is the newest capture Pe kept, read at provenance.observedAt; anything changed since is not in it. chosen: the capture, model state, History point or alternative the request named.",
+  }),
   liveSession: Schema.Null,
   provenance: Schema.NullOr(
     Schema.Struct({
       observationId: Schema.String,
       observationIds: Schema.Array(Schema.String),
-      observedAt: Schema.String,
+      observedAt: Schema.String.annotate({
+        description: "When this evidence was read from Revit.",
+      }),
       basis: spaceBasisSchema,
       ruleVersion: Schema.NullOr(Schema.String),
       sources: Schema.NullOr(Schema.Array(Schema.Unknown)),
@@ -152,17 +165,30 @@ const spaceSceneAnswer = Schema.declare(
     readonly omissions: ReadonlyArray<RevitDetailSpaceScene.Artifact.CoverageGap>;
   } => typeof u === "object" && u !== null && "artifact" in u && "omissions" in u,
 );
+type SpaceResponse = SpaceReplayResponseContract.SpaceReplayResponse;
+const spaceAnswerOf = <K extends Exclude<SpaceQuestion["kind"], "scene">>(
+  kind: K,
+  record: string,
+) =>
+  Schema.Struct({
+    ...spaceQueryCommon,
+    kind: Schema.Literal(kind),
+    answer: Schema.NullOr(contractSchema<NonNullable<SpaceResponse[K]>>(record)),
+  });
 const spaceQueryResultSchema = Schema.Union([
   Schema.Struct({
     ...spaceQueryCommon,
     kind: Schema.Literal("scene"),
     answer: Schema.NullOr(spaceSceneAnswer),
   }),
-  Schema.Struct({
-    ...spaceQueryCommon,
-    kind: nonSceneKinds,
-    answer: Schema.Unknown,
-  }),
+  spaceAnswerOf("route", "RouteAnswer"),
+  spaceAnswerOf("clearance", "SweepAnswer"),
+  spaceAnswerOf("containment", "PointContainmentAnswer"),
+  spaceAnswerOf("corridor", "CorridorQueryAnswer"),
+  spaceAnswerOf("census", "CensusAnswer"),
+  spaceAnswerOf("slice", "SliceAnswer"),
+  spaceAnswerOf("probe", "ProbeAnswer"),
+  spaceAnswerOf("sweep", "SweepAnswer"),
 ]);
 
 const workKeyShape = Schema.Union([
@@ -201,7 +227,7 @@ const decisionCompareRequestSchema = Schema.Struct({
   document: Schema.String,
   left: compareSideSchema,
   right: compareSideSchema,
-  question: Schema.optional(spaceQueryRequestSchema.fields.question),
+  question: Schema.optional(spaceQuestionSchema),
 });
 const rehearsalStateSchema = Schema.Literals(["confirmed", "cancelled", "refused", "incident"]);
 const compareViewSchema = Schema.Struct({
@@ -1189,14 +1215,12 @@ export const builtinLocalSchemas = {
   },
 } satisfies Readonly<Record<string, BuiltinOperation>>;
 
+export { schemaJsonOf };
+
 export const builtinLocalCatalog: readonly HostLocalCatalogEntry[] = (
   Object.keys(builtinLocalSchemas) as TsOnlyOperationKey[]
 ).map((key) => {
-  const {
-    request: _request,
-    response: _response,
-    ...metadata
-  }: BuiltinOperation = builtinLocalSchemas[key];
+  const { request, response, ...metadata }: BuiltinOperation = builtinLocalSchemas[key];
   return {
     key,
     origin: "host-local",
@@ -1208,6 +1232,8 @@ export const builtinLocalCatalog: readonly HostLocalCatalogEntry[] = (
     costTier: "Cheap",
     visibility: "DefaultVisible",
     requestTypeName: "NoRequest",
+    ...(request ? { requestSchemaJson: schemaJsonOf(request) } : {}),
+    responseSchemaJson: schemaJsonOf(response),
     ...metadata,
   };
 });
