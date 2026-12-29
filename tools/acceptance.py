@@ -1058,13 +1058,26 @@ def dev_session(run: str, state: dict, args: list[str], *, on_planned=None, befo
         sys.exit(f"The session did not start with shape {expected_shape!r}; use acceptance teardown")
     for i, doc in enumerate(docs):
         label = f"doc-open-{i}"
-        open_code, _ = open_dev_model(run, label, state, doc, session,
-                                      ["--window", "headless"] if window else [])
+        open_code, opened = open_dev_model(run, label, state, doc, session,
+                                           ["--window", "headless"] if window else [])
         if open_code != 0:
-            sys.exit(f"Model open failed; inspect {label} receipts and use acceptance teardown")
+            why = open_failure(run, label, opened, session_pid((started.get("statuses") or [{}])[0]))
+            sys.exit(f"Model open failed: {why}. Receipts are under {label}; use acceptance teardown")
     if before_census is not None:
         before_census()
     census(run, "setup")
+
+
+def open_failure(run: str, label: str, receipt: Any, pid: int | None) -> str:
+    error = (receipt.get("error") if isinstance(receipt, dict) else None) or {}
+    said = f"{error.get('code')}: {error.get('message')}" if error else "the receipt holds no error"
+    if pid is None:
+        return said
+    _, seen = sdk_call(run, f"{label}-dialogs", ["seat", "dialogs", "--pid", str(pid)])
+    windows = [f"{w.get('title')!r} with buttons {[b.get('text') for b in w.get('buttons') or []]}"
+               f" saying {str(w.get('bodyText') or '')[:400]!r}"
+               for w in (seen.get("dialogs") if isinstance(seen, dict) else None) or []]
+    return f"{said}; Revit {pid} shows {'; '.join(windows) or 'no window'}"
 
 
 def open_dev_model(run, label, state, doc, session, extra=()):
