@@ -7,14 +7,19 @@ import {
   type SkillFile,
   type SkillSnapshot,
 } from "@pe/product-catalog/skill-snapshot";
-import type { AdmittedPackage, captureDirectory } from "../pod-index.ts";
+import { podHome, type AdmittedPackage, type captureDirectory } from "../pod-index.ts";
 
 const hash = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 
 export function builtinPeaSkillSnapshots(): SkillSnapshot[] {
   return bundledPeaSkills.map((s) => {
     const bytes = Buffer.from(`${s.content.trimEnd()}\n`);
-    return skillSnapshot("product", s.name, [{ path: "SKILL.md", bytes, sha256: hash(bytes) }]);
+    return skillSnapshot(
+      "product",
+      s.name,
+      [{ path: "SKILL.md", bytes, sha256: hash(bytes) }],
+      "product",
+    );
   });
 }
 
@@ -41,7 +46,7 @@ export async function readPeaSkills(options: {
           const { members, diagnostics } = await options.capture(join(root, name));
           const errors = diagnostics.filter((d) => d.severity === "error");
           if (errors.length) throw Error(errors.map((d) => `${d.path}: ${d.message}`).join("; "));
-          skills.push(skillSnapshot("skills", name, members.map(skillFile)));
+          skills.push(skillSnapshot("skills", name, members.map(skillFile), "user"));
         });
     });
   }
@@ -56,6 +61,7 @@ export async function readPeaSkills(options: {
             pod.id,
             path.slice(path.lastIndexOf("/") + 1),
             members.map((m) => skillFile({ ...m, path: m.path.slice(prefix.length) })),
+            podHome(pod.directory)?.tier === "firm" ? "firm" : "user",
           ),
         );
       });

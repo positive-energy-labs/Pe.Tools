@@ -323,6 +323,7 @@ function skillRow(skill: SkillSnapshot): Capability {
     title: skill.name.replaceAll("-", " ").replace(/^./, (first) => first.toUpperCase()),
     description,
     ...(finds.length ? { finds } : {}),
+    ...(skill.home !== "product" && { home: skill.home }),
     needs: "nothing",
     effect: "query",
     mutates: false,

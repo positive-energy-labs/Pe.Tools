@@ -33,10 +33,23 @@ const doorOrder = (a: Agent.Capability, b: Agent.Capability) =>
 const lead = (rows: readonly Agent.Capability[], count: number) =>
   rows.slice(0, count).map(({ key, title }) => ({ key, title }));
 
+const whose = ({ home }: Agent.Capability) =>
+  home && { from: home === "firm" ? "your firm" : "you" };
+const firstSentence = (text: string) => text.split(/(?<=[.!?])\s/, 1)[0]!.slice(0, 200);
+
 function capabilityMap(rows: readonly Agent.Capability[]) {
-  const installed = rows.filter((row) => !row.family);
+  const installed = rows.filter((row) => !row.family && row.kind !== "skill");
   return {
     total: rows.length,
+    skills: rows
+      .filter((row) => row.kind === "skill")
+      .sort((a, b) => Number(Boolean(b.home)) - Number(Boolean(a.home)))
+      .map((row) => ({
+        key: row.key,
+        title: row.title,
+        ...whose(row),
+        when: firstSentence(row.description),
+      })),
     families: Agent.capabilityFamilyIds.map((family) => {
       const of = rows.filter((row) => row.family === family).sort(doorOrder);
       return { family, count: of.length, top: lead(of, 2) };
@@ -129,14 +142,15 @@ type InputSchema = {
 const inputNames = ({ properties = {}, anyOf = [], oneOf = [] }: InputSchema): string[] => [
   ...new Set([...Object.keys(properties), ...[...anyOf, ...oneOf].flatMap(inputNames)]),
 ];
-const compactRow = ({ key, kind, title, description, needs, effect, input }: Agent.Capability) => ({
-  key,
-  kind,
-  title,
-  summary: description.split(/(?<=[.!?])\s/, 1)[0]!.slice(0, 200),
-  needs,
-  effect,
-  inputs: inputNames(input),
+const compactRow = (row: Agent.Capability) => ({
+  key: row.key,
+  kind: row.kind,
+  title: row.title,
+  ...whose(row),
+  summary: firstSentence(row.description),
+  needs: row.needs,
+  effect: row.effect,
+  inputs: inputNames(row.input),
 });
 
 const isBinaryMember = (content: unknown, bytesBase64: unknown) =>
@@ -166,7 +180,7 @@ const compactSources = (sources: Agent.CapabilityCatalog["sources"]) =>
 export const peFind = createTool({
   id: "pe_find",
   description:
-    "Find what Pe can do, in plain words. No arguments returns the map: connected Revit sessions with their active document and custody, every capability family with its count and lead doors, what is installed on this computer (Pod scripts, Pages, members), and which sources answered. family lists every door in one family. query ranks every door by the words a coworker would use (what they want done, not our names for it) across host operations (op:), the collaborative route documents you co-edit with the user and their commands (route:), packaged scripts (script:@), Pages (page:@), skills (skill:@), and read-only members (member:@), documents open in Revit (the same SDK document key the user @-mentions; each match's observedAt is when the census last saw it open, or unknown: an old one may be closed now), and Revit's recent documents, not open (recent:<path> or recent:cloud:<region>/<project>/<model>). A query that matches nothing answers the families instead. Narrow with family, kind, needs, mutates. Every row you may run is visible; nothing is tiered, and human and Pea share semantic commands. Matches are short: a one-sentence summary and input field names. Pass key for one row's full description and its input and output schemas before you first call it. Each row declares effect query or command; pe_read runs queries and pe_do runs either.",
+    "Find what Pe can do, in plain words. No arguments returns the map: connected Revit sessions with their active document and custody, every skill with when to use it (yours and your firm's first; read one with pe_read and its key before the work it covers), every capability family with its count and lead doors, what is installed on this computer (Pod scripts, Pages, members), and which sources answered. family lists every door in one family. query ranks every door by the words a coworker would use (what they want done, not our names for it) across host operations (op:), the collaborative route documents you co-edit with the user and their commands (route:), packaged scripts (script:@), Pages (page:@), skills (skill:@), and read-only members (member:@), documents open in Revit (the same SDK document key the user @-mentions; each match's observedAt is when the census last saw it open, or unknown: an old one may be closed now), and Revit's recent documents, not open (recent:<path> or recent:cloud:<region>/<project>/<model>). A query that matches nothing answers the families instead. Narrow with family, kind, needs, mutates. Every row you may run is visible; nothing is tiered, and human and Pea share semantic commands. Matches are short: a one-sentence summary and input field names. Pass key for one row's full description and its input and output schemas before you first call it. Each row declares effect query or command; pe_read runs queries and pe_do runs either.",
   inputSchema: z.object({
     key: z
       .string()
