@@ -53,7 +53,7 @@ def census_row(d, pid):
     d.keep("last-machine-reading", machine, numbered=False)
     if machine["revit"]["sessions"] is None and (machine["legs"].get("sessions") or {}).get("error"):
         raise Failed(f"the census could not read sessions: {machine['legs']['sessions']['error']}")
-    return next((row for row in machine["revit"]["sessions"] or [] if (row.get("process") or {}).get("pid") == pid), None)
+    return next((listed["row"] for listed in machine["revit"]["sessions"] or [] if (listed["row"].get("process") or {}).get("pid") == pid), None)
 
 
 def revit_clr():
