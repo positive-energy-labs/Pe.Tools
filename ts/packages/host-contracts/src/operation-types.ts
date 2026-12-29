@@ -1403,7 +1403,16 @@ export const builtinLocalSchemas = {
   },
   "alternatives.list": {
     ...zodOperation(alternativeListRequestSchema, alternativeListSchema),
-    displayName: "List Design Alternatives",
+    displayName: "List the design options kept for a model",
+    searchTerms: [
+      "what options did we have",
+      "design options",
+      "options for this job",
+      "alternatives",
+      "schemes",
+      "what did we try",
+      "other layouts",
+    ],
     description:
       "List the design options kept for a document, with Revit open or closed: name, alternativeId, latest revision, the History point each started from, its parent option and what was adopted. An empty list means none was made yet: op:alternatives.fork starts one.",
     requestTypeName: "AlternativeListRequest",
@@ -1411,7 +1420,15 @@ export const builtinLocalSchemas = {
   },
   "alternatives.get": {
     ...zodOperation(alternativeGetRequestSchema, alternativeViewSchema),
-    displayName: "Read a Design Alternative",
+    displayName: "Read one design option and what it holds",
+    searchTerms: [
+      "what is in the option",
+      "the second option",
+      "show me option B",
+      "open an option",
+      "alternative",
+      "scheme",
+    ],
     description:
       "Read one design option with everything it holds: docs are its tool Work documents, and the space-proposals document is its proposed geometry. gaps names what can no longer be read.",
     requestTypeName: "AlternativeGetRequest",
@@ -1419,7 +1436,18 @@ export const builtinLocalSchemas = {
   },
   "alternatives.fork": {
     ...zodOperation(alternativeForkRequestSchema, alternativeViewSchema),
-    displayName: "Start a Design Alternative",
+    displayName: "Start a design option without touching the model",
+    searchTerms: [
+      "what if",
+      "try a different layout",
+      "do not touch my model",
+      "another way to run it",
+      "three ways",
+      "give me options",
+      "alternative",
+      "scheme",
+      "try it without changing the model",
+    ],
     description:
       "Start a named design option from today, from a saved History point or from another option, without changing the model or the live design. Then put a proposal in it with op:alternatives.edit, ask op:space.query about it with alternative { id: alternativeId, revision }, compare it with op:decision.compare, try it in Revit with op:rehearsal.run, and keep it with op:alternatives.adopt.",
     effect: "SessionWrite",
@@ -1428,7 +1456,15 @@ export const builtinLocalSchemas = {
   },
   "alternatives.edit": {
     ...zodOperation(alternativeEditRequestSchema, alternativeViewSchema),
-    displayName: "Edit a Design Alternative",
+    displayName: "Change a design option",
+    searchTerms: [
+      "revise an option",
+      "update the option",
+      "put a proposal in an option",
+      "move it in the option",
+      "alternative",
+      "scheme",
+    ],
     description:
       "Save a new revision of a design option: geometry it proposes to add, move, remove or replace, or changed tool Work. Nothing changes in Revit or in the live design. Returns the option at its new revision.",
     effect: "SessionWrite",
@@ -1437,7 +1473,16 @@ export const builtinLocalSchemas = {
   },
   "alternatives.adopt": {
     ...zodOperation(alternativeAdoptRequestSchema, alternativeAdoptResultSchema),
-    displayName: "Adopt a Design Alternative",
+    displayName: "Go with a design option",
+    searchTerms: [
+      "go with option B",
+      "pick an option",
+      "adopt",
+      "use that one",
+      "keep that option",
+      "choose the layout",
+      "alternative",
+    ],
     description:
       "Adopt one design option: its tool Work goes live. Proposed geometry stays unbuilt in Revit, listed in skipped. kind conflicts wrote nothing, since live values changed too: send again with a resolution for each.",
     effect: "SessionWrite",
