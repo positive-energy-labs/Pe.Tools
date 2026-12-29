@@ -10,6 +10,14 @@
       "doors": [],
       "done": "A PDF with the same content is on disk and opens.",
       "from": "pea-knows-20261229 threads-kp-nov26-30"
+    },
+    {
+      "id": "pages.sheet-pictures-together",
+      "words": "Put those pictures of the sheets you just took on one page I can send the architect.",
+      "state": "Pea has just captured several sheet views",
+      "doors": ["skill:@product/skills/make-page"],
+      "done": "One page opens and shows every captured sheet picture.",
+      "from": "field feedback 2026-12"
     }
   ]
 }

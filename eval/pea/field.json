@@ -1,0 +1,531 @@
+{
+  "queried": "2026-12-29",
+  "to": "2026-12-29",
+  "days30": {
+    "from": "2026-11-29",
+    "installs": 5,
+    "families": {
+      "air": {
+        "calls": 447,
+        "ownCalls": 0,
+        "failed": 2,
+        "installs": 4
+      },
+      "alternatives": {
+        "calls": 1440,
+        "ownCalls": 0,
+        "failed": 296,
+        "installs": 5
+      },
+      "broken": {
+        "calls": 2011,
+        "ownCalls": 111,
+        "failed": 306,
+        "installs": 5
+      },
+      "browser": {
+        "calls": 447,
+        "ownCalls": 0,
+        "failed": 2,
+        "installs": 4
+      },
+      "families": {
+        "calls": 1892,
+        "ownCalls": 5,
+        "failed": 301,
+        "installs": 5
+      },
+      "look": {
+        "calls": 2096,
+        "ownCalls": 110,
+        "failed": 307,
+        "installs": 5
+      },
+      "models": {
+        "calls": 2734,
+        "ownCalls": 5,
+        "failed": 319,
+        "installs": 5
+      },
+      "pods": {
+        "calls": 1048,
+        "ownCalls": 1044,
+        "failed": 0,
+        "installs": 5
+      },
+      "popups": {
+        "calls": 747,
+        "ownCalls": 0,
+        "failed": 16,
+        "installs": 5
+      },
+      "revit": {
+        "calls": 752,
+        "ownCalls": 0,
+        "failed": 16,
+        "installs": 5
+      },
+      "rooms": {
+        "calls": 1440,
+        "ownCalls": 0,
+        "failed": 296,
+        "installs": 5
+      },
+      "scripts": {
+        "calls": 1442,
+        "ownCalls": 2,
+        "failed": 296,
+        "installs": 5
+      },
+      "sync": {
+        "calls": 1440,
+        "ownCalls": 0,
+        "failed": 296,
+        "installs": 5
+      },
+      "values": {
+        "calls": 1887,
+        "ownCalls": 0,
+        "failed": 298,
+        "installs": 5
+      }
+    },
+    "silent": ["changes", "decisions", "ducts", "jobs", "space"],
+    "blind": ["autodesk", "day", "mail", "pages", "sizing"],
+    "unasked": {
+      "op:bridge.sessions.list": {
+        "calls": 2113,
+        "failed": 0,
+        "installs": 5
+      },
+      "op:families.plan": {
+        "calls": 5,
+        "failed": 2,
+        "installs": 2
+      },
+      "op:family.capture": {
+        "calls": 1,
+        "failed": 0,
+        "installs": 1
+      },
+      "op:host.ops.catalog": {
+        "calls": 7,
+        "failed": 0,
+        "installs": 1
+      },
+      "op:pod.member.read": {
+        "calls": 2,
+        "failed": 0,
+        "installs": 2
+      },
+      "op:revit.apply.parameters-service-cache.refresh": {
+        "calls": 1,
+        "failed": 1,
+        "installs": 1
+      },
+      "op:revit.catalog.loaded-families": {
+        "calls": 13,
+        "failed": 0,
+        "installs": 1
+      },
+      "op:revit.catalog.project-browser": {
+        "calls": 1,
+        "failed": 0,
+        "installs": 1
+      },
+      "op:revit.context.document-session": {
+        "calls": 1,
+        "failed": 0,
+        "installs": 1
+      },
+      "op:revit.glance.model": {
+        "calls": 1,
+        "failed": 0,
+        "installs": 1
+      },
+      "op:settings.tiers.read": {
+        "calls": 7,
+        "failed": 0,
+        "installs": 3
+      },
+      "tool:pe_do": {
+        "calls": 1338,
+        "failed": 16,
+        "installs": 5
+      },
+      "tool:pe_feedback": {
+        "calls": 54,
+        "failed": 0,
+        "installs": 1
+      },
+      "tool:pe_read": {
+        "calls": 567,
+        "failed": 44,
+        "installs": 5
+      },
+      "tool:revit_docs_fetch": {
+        "calls": 4,
+        "failed": 0,
+        "installs": 1
+      },
+      "tool:revit_docs_search": {
+        "calls": 43,
+        "failed": 0,
+        "installs": 3
+      }
+    },
+    "retired": {
+      "tool:pe_page_append": {
+        "calls": 50,
+        "failed": 0,
+        "installs": 2
+      }
+    },
+    "refusals": {
+      "identity.origin": {
+        "count": 1439,
+        "installs": 3
+      },
+      "context.missing": {
+        "count": 168,
+        "installs": 6
+      },
+      "run.none": {
+        "count": 36,
+        "installs": 2
+      },
+      "context.unknown": {
+        "count": 20,
+        "installs": 3
+      },
+      "run.closed": {
+        "count": 5,
+        "installs": 3
+      }
+    },
+    "uncoded": 321,
+    "finds": {
+      "turns": 355,
+      "withoutDo": 65,
+      "withoutAnything": 39,
+      "installs": 5
+    },
+    "gaveUp": {
+      "failed": 141,
+      "turns": 11,
+      "installs": 4
+    }
+  },
+  "days90": {
+    "from": "2026-09-30",
+    "installs": 6,
+    "families": {
+      "air": {
+        "calls": 447,
+        "ownCalls": 0,
+        "failed": 2,
+        "installs": 4
+      },
+      "alternatives": {
+        "calls": 1729,
+        "ownCalls": 0,
+        "failed": 344,
+        "installs": 6
+      },
+      "broken": {
+        "calls": 2314,
+        "ownCalls": 124,
+        "failed": 354,
+        "installs": 6
+      },
+      "browser": {
+        "calls": 447,
+        "ownCalls": 0,
+        "failed": 2,
+        "installs": 4
+      },
+      "families": {
+        "calls": 2186,
+        "ownCalls": 10,
+        "failed": 354,
+        "installs": 6
+      },
+      "look": {
+        "calls": 2495,
+        "ownCalls": 132,
+        "failed": 357,
+        "installs": 6
+      },
+      "models": {
+        "calls": 3139,
+        "ownCalls": 33,
+        "failed": 367,
+        "installs": 6
+      },
+      "pods": {
+        "calls": 1048,
+        "ownCalls": 1044,
+        "failed": 0,
+        "installs": 5
+      },
+      "popups": {
+        "calls": 747,
+        "ownCalls": 0,
+        "failed": 16,
+        "installs": 5
+      },
+      "revit": {
+        "calls": 753,
+        "ownCalls": 0,
+        "failed": 16,
+        "installs": 5
+      },
+      "rooms": {
+        "calls": 1729,
+        "ownCalls": 0,
+        "failed": 344,
+        "installs": 6
+      },
+      "scripts": {
+        "calls": 1736,
+        "ownCalls": 7,
+        "failed": 344,
+        "installs": 6
+      },
+      "sync": {
+        "calls": 1729,
+        "ownCalls": 0,
+        "failed": 344,
+        "installs": 6
+      },
+      "values": {
+        "calls": 2181,
+        "ownCalls": 5,
+        "failed": 346,
+        "installs": 6
+      }
+    },
+    "silent": ["changes", "decisions", "ducts", "jobs", "space"],
+    "blind": ["autodesk", "day", "mail", "pages", "sizing"],
+    "unasked": {
+      "op:bridge.sessions.list": {
+        "calls": 2601,
+        "failed": 0,
+        "installs": 6
+      },
+      "op:families.plan": {
+        "calls": 5,
+        "failed": 2,
+        "installs": 2
+      },
+      "op:family.capture": {
+        "calls": 1,
+        "failed": 0,
+        "installs": 1
+      },
+      "op:host.ops.catalog": {
+        "calls": 7,
+        "failed": 0,
+        "installs": 1
+      },
+      "op:pod.capture": {
+        "calls": 4,
+        "failed": 1,
+        "installs": 1
+      },
+      "op:pod.member.read": {
+        "calls": 2,
+        "failed": 0,
+        "installs": 2
+      },
+      "op:revit.apply.parameters-service-cache.refresh": {
+        "calls": 1,
+        "failed": 1,
+        "installs": 1
+      },
+      "op:revit.catalog.loaded-families": {
+        "calls": 18,
+        "failed": 0,
+        "installs": 2
+      },
+      "op:revit.catalog.project-browser": {
+        "calls": 1,
+        "failed": 0,
+        "installs": 1
+      },
+      "op:revit.catalog.project-index": {
+        "calls": 1,
+        "failed": 0,
+        "installs": 1
+      },
+      "op:revit.catalog.schedules": {
+        "calls": 2,
+        "failed": 0,
+        "installs": 1
+      },
+      "op:revit.context.document-session": {
+        "calls": 5,
+        "failed": 0,
+        "installs": 1
+      },
+      "op:revit.glance.model": {
+        "calls": 1,
+        "failed": 0,
+        "installs": 1
+      },
+      "op:revit.resolve.references": {
+        "calls": 1,
+        "failed": 0,
+        "installs": 1
+      },
+      "op:settings.schema": {
+        "calls": 1,
+        "failed": 0,
+        "installs": 1
+      },
+      "op:settings.tiers.read": {
+        "calls": 7,
+        "failed": 0,
+        "installs": 3
+      },
+      "tool:pe_do": {
+        "calls": 1338,
+        "failed": 16,
+        "installs": 5
+      },
+      "tool:pe_feedback": {
+        "calls": 54,
+        "failed": 0,
+        "installs": 1
+      },
+      "tool:pe_read": {
+        "calls": 567,
+        "failed": 44,
+        "installs": 5
+      },
+      "tool:revit_docs_fetch": {
+        "calls": 4,
+        "failed": 0,
+        "installs": 1
+      },
+      "tool:revit_docs_search": {
+        "calls": 43,
+        "failed": 0,
+        "installs": 3
+      }
+    },
+    "retired": {
+      "tool:pe_page_append": {
+        "calls": 50,
+        "failed": 0,
+        "installs": 2
+      }
+    },
+    "refusals": {
+      "identity.origin": {
+        "count": 1439,
+        "installs": 3
+      },
+      "context.missing": {
+        "count": 401,
+        "installs": 6
+      },
+      "run.none": {
+        "count": 36,
+        "installs": 2
+      },
+      "context.unknown": {
+        "count": 20,
+        "installs": 3
+      },
+      "run.closed": {
+        "count": 5,
+        "installs": 3
+      },
+      "context.foreign-thread": {
+        "count": 1,
+        "installs": 1
+      },
+      "human.only": {
+        "count": 1,
+        "installs": 1
+      },
+      "page.binding-not-yours": {
+        "count": 1,
+        "installs": 1
+      },
+      "runtime.owner-missing": {
+        "count": 1,
+        "installs": 1
+      }
+    },
+    "uncoded": 385,
+    "finds": {
+      "turns": 355,
+      "withoutDo": 65,
+      "withoutAnything": 39,
+      "installs": 5
+    },
+    "gaveUp": {
+      "failed": 141,
+      "turns": 11,
+      "installs": 4
+    }
+  },
+  "coverage": {
+    "$mcp_tool_call": {
+      "events": 4392,
+      "withTurn": 4189,
+      "installs": 5,
+      "installsLast30": 5,
+      "installsLast7": 2,
+      "lastDay": "2026-12-23",
+      "lastBuild": "0.7.44"
+    },
+    "agent_feedback": {
+      "events": 59,
+      "withTurn": 59,
+      "installs": 2,
+      "installsLast30": 1,
+      "installsLast7": 0,
+      "lastDay": "2026-12-15",
+      "lastBuild": "0.7.36"
+    },
+    "app_boot": {
+      "events": 436,
+      "withTurn": 0,
+      "installs": 6,
+      "installsLast30": 6,
+      "installsLast7": 4,
+      "lastDay": "2026-12-28",
+      "lastBuild": "0.7.44"
+    },
+    "host_op by Pea": {
+      "events": 5257,
+      "withTurn": 1542,
+      "installs": 6,
+      "installsLast30": 5,
+      "installsLast7": 2,
+      "lastDay": "2026-12-23",
+      "lastBuild": "0.7.44"
+    },
+    "host_op by others": {
+      "events": 159704,
+      "withTurn": 0,
+      "installs": 6,
+      "installsLast30": 5,
+      "installsLast7": 1,
+      "lastDay": "2026-12-23",
+      "lastBuild": "0.7.43"
+    },
+    "refusal_count": {
+      "events": 1905,
+      "withTurn": 0,
+      "installs": 6,
+      "installsLast30": 6,
+      "installsLast7": 0,
+      "lastDay": "2026-12-17",
+      "lastBuild": "0.7.36"
+    }
+  }
+}

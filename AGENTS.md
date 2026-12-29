@@ -12,6 +12,8 @@ Pe.Tools improves how engineering designers at MEP firms work in Revit. **The pr
 
 Agents are users of everything here. Give APIs, tools, and errors UI-level care: discoverable, honest, inspectable. Libraries own meaning; the Revit add-in, host, CLI, and UI are thin adapters over them; C# operation definitions are the public contract and everything else is generated from them. One capability, one path to discover it; one stored truth, every view derived from it. Pea acts without asking and stages changes—safety nets (see, edit, undo, stop), not guardrails.
 
+**Pea knows a capability only when a coworker's plain words reach it.** A new door lands with an ask in `eval/pea/asks/`, and the gate says so when one is missing. Pea may do everything: a wall that survives must justify itself and name the next door. Rulings and the reasons are in [ADR 0082](docs/adr/0082-pea-knows-a-capability-when-a-coworkers-words-reach-it.md).
+
 ## How we work
 
 - **Drive to done—unless asked only to look.** Assume the owner walked away: make every choice that can be undone and say afterwards what you chose, verify it yourself, fix machine or tool blockers that trip you (they will trip the next agent too), clean up sessions/servers/agents/worktrees you started, and delegate independent work so the main thread stays clear for judgment (`delegate`). **Asked to look, explain, or review? Answer, and change nothing.** Architecture-first thinking means the owner or an outsider will gut-check the mechanism before code makes it expensive to change. Save numbered, self-contained questions (only what cannot be undone or only the owner can know) with recommendations for the end; never open a blocking question prompt.
@@ -40,6 +42,7 @@ Agents are users of everything here. Give APIs, tools, and errors UI-level care:
 | Format, then check quickly | `pnpm --dir ts gate --fmt`, then `--fast` |
 | Prove a commit is ready to land (all checks, portable C#, browser) | `pnpm --dir ts verify:land` |
 | Regenerate TypeScript after changing a C# operation | `pnpm --dir ts codegen` |
+| See what Pea can be asked and what its search finds (`--help` is the contract) | `pnpm --dir ts asks` |
 | Build C# | `python tools/workstation.py with-sdk-source -- dotnet build <csproj> -c Debug.R25` |
 | Portable C# tests (no Revit) | `python tools/workstation.py with-sdk-source -- dotnet tool run pe-revit -- test --project dotnet/Pe.Shared.Portable.Tests/Pe.Shared.Portable.Tests.csproj` |
 | Test in Revit (repeat quickly: `--attach`) | `dotnet tool run pe-revit -- test --project <csproj> --year 2026 --match '*Name*'` (`execute`) |

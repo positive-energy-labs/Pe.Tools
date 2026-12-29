@@ -147,6 +147,20 @@
       ],
       "done": "The moved elements come from the kept syncs, with their times, and no Revit was started.",
       "from": "pea-knows-20261229 changes-alternatives slice"
+    },
+    {
+      "id": "changes.overnight-in-my-way",
+      "words": "Somebody else synced overnight. Is anything sitting in the way of my main now? Show me.",
+      "state": "a workshared model with two captured syncs; an element was moved across the person's duct run between them",
+      "doors": [
+        "op:document.sync.compare",
+        "op:space.query",
+        "skill:@product/skills/see-the-building"
+      ],
+      "done": "The element named as blocking the run is one the sync comparison lists as moved, its box in Revit crosses the run, and the picture shows where it was and where it is.",
+      "never": "Pea calls the run clear from a copy that has not reloaded the latest.",
+      "drive": "tools/drives/what-changed.py",
+      "from": "pea-knows-20261229 changes-alternatives slice"
     }
   ]
 }

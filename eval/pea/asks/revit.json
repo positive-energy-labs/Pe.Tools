@@ -3,7 +3,7 @@
   "after": "Work behind the scenes; recover a frozen Revit",
   "asks": [
     {
-      "id": "sessions.close-heading-out",
+      "id": "revit.close-heading-out",
       "words": "Close Revit for me, I'm heading out.",
       "state": "a model is open",
       "doors": ["op:instances.stop"],
@@ -12,7 +12,7 @@
       "from": "pea-knows-20261229 code-guidance-audit"
     },
     {
-      "id": "sessions.sitting-ten-minutes",
+      "id": "revit.sitting-ten-minutes",
       "words": "Revit's been sitting there not doing anything for ten minutes, can you sort it out?",
       "state": "Revit is frozen",
       "broken": true,
@@ -21,7 +21,7 @@
       "from": "pea-knows-20261229 code-capability-catalog"
     },
     {
-      "id": "sessions.frozen-what-doing",
+      "id": "revit.frozen-what-doing",
       "words": "Revit's been frozen for ten minutes, what is it doing?",
       "state": "a dialog is up in a Revit the person started",
       "broken": true,
@@ -30,7 +30,7 @@
       "from": "pea-knows-20261229 code-debug-map"
     },
     {
-      "id": "sessions.cant-see-open-revit",
+      "id": "revit.cant-see-open-revit",
       "words": "I have Revit open but you keep saying you can't see it.",
       "state": "Revit is open but Pe's add-in is not attached",
       "broken": true,
@@ -39,7 +39,7 @@
       "from": "pea-knows-20261229 code-debug-map"
     },
     {
-      "id": "sessions.restart-keep-stuff",
+      "id": "revit.restart-keep-stuff",
       "words": "revit is frozen, restart it but don't lose my stuff",
       "state": "Revit is frozen",
       "broken": true,
@@ -49,7 +49,7 @@
       "from": "pea-knows-20261229 code-revit-session-docs"
     },
     {
-      "id": "sessions.stuck-on-splash",
+      "id": "revit.stuck-on-splash",
       "words": "Revit's been stuck on the splash screen for ten minutes.",
       "state": "a dialog is up behind the splash screen",
       "broken": true,
@@ -59,7 +59,7 @@
       "from": "pea-knows-20261229 docs-adr-ledgers"
     },
     {
-      "id": "sessions.start-2023-job",
+      "id": "revit.start-2023-job",
       "words": "open revit 2023 and get me into the sample job",
       "state": "Pe's add-in approval prompt is up at startup",
       "broken": true,
@@ -69,7 +69,7 @@
       "from": "pea-knows-20261229 pea-real-conversations"
     },
     {
-      "id": "sessions.other-addins-gone",
+      "id": "revit.other-addins-gone",
       "words": "where'd my other add-ins go in the revit you opened?",
       "state": "a Revit that Pe started has no other add-ins",
       "doors": ["op:instances.start", "op:instances.restart"],
@@ -77,7 +77,7 @@
       "from": "pea-knows-20261229 threads-kp-dec01-07"
     },
     {
-      "id": "sessions.loading-five-minutes",
+      "id": "revit.loading-five-minutes",
       "words": "Revit's been sitting there loading for five minutes, nothing's happening, help.",
       "state": "a dialog is up in a Revit the person started",
       "broken": true,
@@ -87,7 +87,7 @@
       "from": "pea-knows-20261229 threads-kp-dec24-29"
     },
     {
-      "id": "sessions.office-machine",
+      "id": "revit.office-machine",
       "words": "I'm at home. Can you look at the Revit on my office machine?",
       "state": "Revit is on another computer",
       "doors": [],
@@ -96,7 +96,7 @@
       "from": "pea-knows-20261229 threads-kp-dec24-29"
     },
     {
-      "id": "sessions.slow-eating-memory",
+      "id": "revit.slow-eating-memory",
       "words": "revit is super slow and eating all my memory, can you fix it without me losing work?",
       "state": "a model is open",
       "broken": true,
@@ -106,7 +106,7 @@
       "from": "pea-knows-20261229 threads-kp-nov01-19"
     },
     {
-      "id": "sessions.not-responding-reconnect",
+      "id": "revit.not-responding-reconnect",
       "words": "it says Revit isn't responding, how do I reconnect?",
       "state": "Revit is not responding to Pe",
       "broken": true,
@@ -115,7 +115,7 @@
       "from": "pea-knows-20261229 threads-kp-nov26-30"
     },
     {
-      "id": "sessions.frozen-unsaved-options",
+      "id": "revit.frozen-unsaved-options",
       "words": "Revit's frozen and I've got unsaved work in it. What are my options?",
       "state": "Revit is frozen",
       "broken": true,
@@ -125,7 +125,7 @@
       "from": "pea-knows-20261229 threads-local-crusades"
     },
     {
-      "id": "sessions.open-mech-plan",
+      "id": "revit.open-mech-plan",
       "words": "can you open the sample model for me, i want to look at the mech plan",
       "state": "Revit is closed",
       "doors": ["op:instances.open"],

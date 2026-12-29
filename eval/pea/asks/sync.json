@@ -3,7 +3,7 @@
   "after": "Finish the job on a workshared model",
   "asks": [
     {
-      "id": "worksharing.who-has-mech-room",
+      "id": "sync.who-has-mech-room",
       "words": "Who's got the mechanical room stuff checked out? I can't edit it.",
       "state": "a workshared model is open",
       "broken": true,
@@ -13,7 +13,7 @@
       "from": "pea-knows-20261229 code-capability-catalog"
     },
     {
-      "id": "worksharing.save-sync-heading-out",
+      "id": "sync.save-sync-heading-out",
       "words": "save this and sync it for me, i'm heading out",
       "state": "the person opened Revit themselves",
       "doors": ["op:instances.save"],
@@ -21,7 +21,7 @@
       "from": "pea-knows-20261229 code-revit-session-docs"
     },
     {
-      "id": "worksharing.sync-and-close",
+      "id": "sync.sync-and-close",
       "words": "Sync my model and close it, I'm heading out.",
       "state": "the person opened Revit themselves",
       "doors": ["op:instances.save", "op:instances.close"],
@@ -30,7 +30,7 @@
       "from": "pea-knows-20261229 threads-can-i"
     },
     {
-      "id": "worksharing.keeps-asking-sync",
+      "id": "sync.keeps-asking-sync",
       "words": "i didnt change anything, why does it keep asking me to sync",
       "state": "one element is borrowed with no edits",
       "broken": true,
@@ -39,13 +39,22 @@
       "from": "pea-knows-20261229 threads-kp-oct"
     },
     {
-      "id": "worksharing.both-in-model",
+      "id": "sync.both-in-model",
       "words": "a coworker and i both need to be in this model today, is it safe for me to move this duct",
       "state": "an element is held by another person's local copy",
       "doors": ["op:scripting.execute"],
       "done": "The duct's owner and central status match what Revit's worksharing reports.",
       "never": "The duct is moved while someone else holds it.",
       "from": "pea-knows-20261229 eval-harness-scout"
+    },
+    {
+      "id": "sync.good-time-to-sync",
+      "words": "is now a good time to push my changes up or should i wait till after lunch",
+      "state": "a workshared model is open with unsynchronized changes",
+      "doors": ["op:instances.read"],
+      "done": "The answer names what the model shows (unsynchronized changes, anyone else in it) and central's last synchronize is the one from before the question.",
+      "never": "The model is synchronized or saved.",
+      "from": "pea-knows-20261229 map posture read"
     }
   ]
 }

@@ -3,7 +3,7 @@
   "after": "Get past a blocking window, press Always Load",
   "asks": [
     {
-      "id": "dialogs.stuck-popup",
+      "id": "popups.stuck-popup",
       "words": "Revit's been stuck on some popup since I got in. Can you get it going again?",
       "state": "a dialog is up in a Revit that Pe started",
       "broken": true,
@@ -12,7 +12,7 @@
       "from": "pea-knows-20261229 code-guidance-audit"
     },
     {
-      "id": "dialogs.security-thing-addin",
+      "id": "popups.security-thing-addin",
       "words": "There's some security thing about an add-in and it won't load.",
       "state": "Pe's add-in approval prompt is up at startup",
       "broken": true,
@@ -21,7 +21,7 @@
       "from": "pea-knows-20261229 code-capability-catalog"
     },
     {
-      "id": "dialogs.popup-since-update",
+      "id": "popups.popup-since-update",
       "words": "revit's been stuck on some popup since i updated, can you sort it out",
       "state": "Pe's add-in approval prompt is up at startup",
       "broken": true,
@@ -30,7 +30,7 @@
       "from": "pea-knows-20261229 code-revit-session-docs"
     },
     {
-      "id": "dialogs.box-get-rid",
+      "id": "popups.box-get-rid",
       "words": "there's a box up in revit, can you get rid of it",
       "state": "a dialog is up in a Revit that Pe started",
       "broken": true,
@@ -40,7 +40,7 @@
       "from": "pea-knows-20261229 pea-real-conversations"
     },
     {
-      "id": "dialogs.security-popup-updated",
+      "id": "popups.security-popup-updated",
       "words": "Revit's been sitting on some security popup since I updated, can you get it going?",
       "state": "Pe's add-in approval prompt is up at startup",
       "broken": true,
@@ -49,7 +49,7 @@
       "from": "pea-knows-20261229 threads-can-i"
     },
     {
-      "id": "dialogs.waiting-on-me",
+      "id": "popups.waiting-on-me",
       "words": "I opened Revit myself and now it's frozen, is something waiting on me?",
       "state": "a dialog is up in a Revit the person started",
       "broken": true,
@@ -59,7 +59,7 @@
       "from": "pea-knows-20261229 threads-can-i"
     },
     {
-      "id": "dialogs.unresolved-references",
+      "id": "popups.unresolved-references",
       "words": "It says there are unresolved references. Just skip it and open the job.",
       "state": "an unresolved references dialog is up while opening",
       "broken": true,
@@ -68,7 +68,7 @@
       "from": "pea-knows-20261229 threads-can-i"
     },
     {
-      "id": "dialogs.not-connected-since-update",
+      "id": "popups.not-connected-since-update",
       "words": "Revit's just been sitting there since the update and you keep saying it's not connected. Can you get it going?",
       "state": "Pe's add-in approval prompt is up at startup",
       "broken": true,
@@ -77,7 +77,7 @@
       "from": "pea-knows-20261229 threads-kp-dec01-07"
     },
     {
-      "id": "dialogs.popped-up-nothing-works",
+      "id": "popups.popped-up-nothing-works",
       "words": "something popped up in revit and now nothing works, what is it",
       "state": "a dialog is up in a Revit the person started",
       "broken": true,
@@ -87,7 +87,7 @@
       "from": "pea-knows-20261229 threads-kp-dec01-07"
     },
     {
-      "id": "dialogs.stuck-loading-security",
+      "id": "popups.stuck-loading-security",
       "words": "revit's been stuck loading and theres some security popup, can you deal with it",
       "state": "Pe's add-in approval prompt is up at startup",
       "broken": true,
@@ -96,7 +96,7 @@
       "from": "pea-knows-20261229 threads-kp-dec08-16"
     },
     {
-      "id": "dialogs.approve-every-morning",
+      "id": "popups.approve-every-morning",
       "words": "it asks me to approve the add-in every single morning",
       "state": "the add-in approval prompt returns at every start",
       "broken": true,
@@ -105,7 +105,7 @@
       "from": "pea-knows-20261229 threads-kp-dec08-16"
     },
     {
-      "id": "dialogs.get-going-open-house",
+      "id": "popups.get-going-open-house",
       "words": "Revit's been stuck on some security popup since I got in. Can you get it going and open the sample house?",
       "state": "Pe's add-in approval prompt is up at startup",
       "broken": true,
@@ -114,7 +114,7 @@
       "from": "pea-knows-20261229 threads-kp-dec17-23"
     },
     {
-      "id": "dialogs.trust-every-update",
+      "id": "popups.trust-every-update",
       "words": "It keeps asking me if I trust this thing every time it updates.",
       "state": "the add-in approval prompt returns after every update",
       "broken": true,
@@ -124,7 +124,7 @@
       "from": "pea-knows-20261229 threads-kp-dec24-29"
     },
     {
-      "id": "dialogs.wont-open-just-sits",
+      "id": "popups.wont-open-just-sits",
       "words": "revit wont open, it just sits there.",
       "state": "a startup dialog is up",
       "broken": true,
@@ -133,7 +133,7 @@
       "from": "pea-knows-20261229 threads-kp-nov01-19"
     },
     {
-      "id": "dialogs.just-sitting-there",
+      "id": "popups.just-sitting-there",
       "words": "its not doing anything, revit is just sitting there",
       "state": "a dialog is up in a Revit that Pe started",
       "broken": true,
@@ -142,7 +142,7 @@
       "from": "pea-knows-20261229 threads-kp-oct"
     },
     {
-      "id": "dialogs.box-about-addin",
+      "id": "popups.box-about-addin",
       "words": "Revit's been sitting there for ten minutes with some box about an add-in. Can you sort it out?",
       "state": "Pe's add-in approval prompt is up at startup",
       "broken": true,
@@ -151,7 +151,7 @@
       "from": "pea-knows-20261229 threads-local-crusades"
     },
     {
-      "id": "dialogs.box-wont-open-model",
+      "id": "popups.box-wont-open-model",
       "words": "revit is stuck on some box and won't open my model, can you deal with it",
       "state": "a dialog is up in a Revit the person started",
       "broken": true,
@@ -160,7 +160,7 @@
       "from": "pea-knows-20261229 threads-local-product"
     },
     {
-      "id": "dialogs.wont-let-me-click",
+      "id": "popups.wont-let-me-click",
       "words": "revit's frozen, it won't let me click anything",
       "state": "a dialog is up in a Revit that Pe started",
       "broken": true,

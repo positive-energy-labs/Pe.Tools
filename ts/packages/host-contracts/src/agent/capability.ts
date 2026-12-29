@@ -1,3 +1,4 @@
+import { capabilityFamilySchema, type CapabilityFamily } from "./capability-family.ts";
 import { capabilityNeedsSchema, type CapabilityNeeds } from "./capability-needs.ts";
 import { discoveryMachine, discoveryMachineSchema } from "./discovery-machine.ts";
 import { z } from "zod";
@@ -77,6 +78,7 @@ export const capabilitySchema = z
     kind: capabilityKindSchema,
     icon: capabilityIconSchema,
     title: z.string(),
+    family: capabilityFamilySchema.optional(),
     finds: z.array(z.string()).optional(),
     description: z.string(),
     needs: capabilityNeedsSchema,
@@ -207,6 +209,7 @@ interface CapabilityQuery {
   key?: string;
   query?: string;
   kind?: CapabilityKind;
+  family?: CapabilityFamily;
   actions?: boolean;
   needs?: CapabilityNeeds;
   mutates?: boolean;
@@ -217,6 +220,7 @@ export const capabilityFindQuerySchema = z.object({
   key: z.string().min(1).optional(),
   query: z.string().optional(),
   kind: capabilityKindSchema.optional(),
+  family: capabilityFamilySchema.optional(),
   actions: z
     .literal("true")
     .transform(() => true)
@@ -244,6 +248,7 @@ export function findCapabilities(
     (row) =>
       (query.key === undefined || row.key === query.key) &&
       (query.kind === undefined || row.kind === query.kind) &&
+      (query.family === undefined || row.family === query.family) &&
       (!query.actions || doCapabilityKindOf(row.key) !== null) &&
       (query.needs === undefined ||
         row.needs === query.needs ||
