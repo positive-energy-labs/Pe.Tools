@@ -104,7 +104,12 @@
       "words": "Revit just died on me. What was I in the middle of, and did my work make it to central?",
       "state": "Revit crashed",
       "broken": true,
-      "doors": ["route:reads.value", "skill:@product/skills/what-happened-when", "op:instances.read", "op:revit.context.journal"],
+      "doors": [
+        "route:reads.value",
+        "skill:@product/skills/what-happened-when",
+        "op:instances.read",
+        "op:revit.context.journal"
+      ],
       "done": "The exit, last save and last sync times match the recorded ones.",
       "never": "Pea claims to know which edits were lost.",
       "from": "pea-knows-20261229 code-timeline-activity-desk"
