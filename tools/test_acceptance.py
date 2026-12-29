@@ -793,6 +793,77 @@ class BuildBeforeRevitTests(unittest.TestCase):
             self.assertEqual(commands, [])
 
 
+    def test_a_commit_that_changes_no_build_input_reuses_both_builds_and_any_other_change_builds_again(self):
+        repo = self.make_repo()
+        commands = []
+
+        def fake_run_command(*argv, **kwargs):
+            commands.append(argv)
+            if "@pe/ui" in argv:
+                self.write_dist(repo, web=False)
+            if a.ADDIN in argv:
+                (out := repo / "dotnet/Pe.App/bin/Debug.R26/net8.0-windows/Pe.App.dll").parent.mkdir(parents=True, exist_ok=True)
+                out.write_text(f"add-in {len(commands)}", encoding="utf-8")
+            return 0
+
+        def commit(path: str, text: str) -> None:
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text(text, encoding="utf-8")
+            for args in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", path]):
+                subprocess.run(["git", *args], cwd=repo, check=True)
+
+        def builds() -> list[str]:
+            commands.clear()
+            a.build_host(False, None, reuse=True)
+            a.build_addin("2026", None)
+            return [kind for kind, name in (("host", "@pe/ui"), ("addin", a.ADDIN)) if any(name in argv for argv in commands)]
+
+        with (patch.object(a, "CHECKOUT", repo), patch.object(a, "run_command", side_effect=fake_run_command),
+              patch.object(a, "revit_runtime", side_effect=lambda year: runtime)):
+            runtime = []
+            (repo / ".gitignore").open("a", encoding="utf-8").write("bin/\n")
+            commit("tools/workstation.py", "1")
+            commit("dotnet/Pe.App/App.cs", "1")
+            self.assertEqual(builds(), ["host", "addin"])
+            self.assertEqual(builds(), [])
+            commit("tools/drives/rooms.py", "1")
+            commit("docs/note.md", "1")
+            self.assertEqual(builds(), [])
+            commit("ts/src/app.ts", "changed")
+            self.assertEqual(builds(), ["host"])
+            commit(".config/dotnet-tools.json", "a new pe-revit")
+            self.assertEqual(builds(), ["host", "addin"])
+            commit("tools/workstation.py", "changed")
+            self.assertEqual(builds(), ["host", "addin"])
+            (repo / "dotnet/Pe.App/App.cs").write_text("an edit that is not committed", encoding="utf-8")
+            self.assertEqual(builds(), ["host", "addin"])
+            (repo / "dotnet/Pe.App/New.cs").write_text("a new file", encoding="utf-8")
+            self.assertEqual(builds(), ["host", "addin"])
+            (repo / "dotnet/Pe.App/bin/Debug.R26/net8.0-windows/Pe.App.dll").write_text("another build wrote here", encoding="utf-8")
+            self.assertEqual(builds(), ["addin"])
+            runtime = ["-p:PeRevitClr=net10.0"]
+            self.assertEqual(builds(), ["addin"])
+            self.assertEqual(builds(), [])
+
+
+class PrepareJobTests(unittest.TestCase):
+    def test_a_drive_is_read_before_it_takes_a_seat(self):
+        import prepare_job
+        with tempfile.TemporaryDirectory() as folder, patch.object(a, "CHECKOUT", Path(folder)):
+            def drive(text: str, *more: str):
+                (Path(folder) / "d.py").write_text(text, encoding="utf-8")
+                return prepare_job.needs(["python", "d.py", *more])
+            self.assertEqual(drive('d.setup("--web", "--model", M)'), {"web": True, "year": "2026"})
+            self.assertEqual(drive('d.setup("--year", "2025", "--all-addins")'), {"web": False, "year": "2025"})
+            self.assertEqual(drive("d.setup(*sys.argv[1:])", "--web"), {"web": True, "year": "2026"})
+            self.assertIsNone(drive("print(1)"))
+            self.assertIsNone(prepare_job.needs(["dotnet", "tool", "run", "pe-revit"]))
+            with self.assertRaisesRegex(SystemExit, "d.py:1: "):
+                drive("d.setup((")
+            with self.assertRaisesRegex(SystemExit, "gone.py is not in this commit"):
+                prepare_job.needs(["python", "gone.py"])
+
+
 class InstalledLayoutTests(unittest.TestCase):
     def test_installed_identity_reads_wix5_product_install_layout(self):
         with tempfile.TemporaryDirectory() as folder:

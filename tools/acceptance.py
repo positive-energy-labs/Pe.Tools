@@ -691,63 +691,70 @@ def admission_refusal(kind: str) -> str | None:
     return None
 
 
-def build_source_digest() -> str:
-    paths = ("ts", "dotnet", "Directory.Build.props", "global.json", ":!dotnet/*Tests/*")
+def source_digest(*without: str) -> str:
+    """The content of every file here that a build could read: what git tracks, local edits and new files, without
+    `without`. A new commit that changes none of them keeps the digest."""
+    paths = ["--", ".", *(f":!{path}" for path in without)]
     digest = hashlib.sha256()
-    digest.update(git("rev-parse", "HEAD").encode("utf-8"))
-    digest.update(b"\0diff\0")
-    digest.update(git("diff", "HEAD", "--", *paths).encode("utf-8"))
-    digest.update(b"\0untracked\0")
-    for rel in sorted(git("ls-files", "--others", "--exclude-standard", "--", *paths).splitlines()):
-        file = CHECKOUT / rel
-        if file.is_file():
-            digest.update(rel.encode("utf-8"))
-            digest.update(b"\0")
-            digest.update(sha256_file(file).encode("utf-8"))
-            digest.update(b"\0")
+    for part in (["ls-files", "-s"], ["diff", "HEAD"]):
+        digest.update(git(*part, *paths).encode("utf-8") + b"\0")
+    for rel in sorted(git("ls-files", "--others", "--exclude-standard", *paths).splitlines()):
+        if (file := CHECKOUT / rel).is_file():
+            digest.update(f"{rel}\0{sha256_file(file)}\0".encode("utf-8"))
     return digest.hexdigest()
 
 
+# Everything in tools but workstation.py, which runs the builds.
+NOT_BUILT = ("tools/[!w]*", "docs", "eval", ".agents", "dotnet/*Tests/*")
+
+
+def build_receipt(kind: str) -> Path:
+    return CHECKOUT / ".artifacts" / "accept" / f"{kind}-build.json"
+
+
+def already_built(kind: str, made_from: dict, outputs: dict) -> bool:
+    """Whether the last build of this kind here was made from this and nothing has touched its outputs since."""
+    try:
+        last = json.loads(build_receipt(kind).read_text(encoding="utf-8"))
+        same = bool(outputs) and last["madeFrom"] == made_from and last["outputs"] == outputs
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if same:
+        print(f"Reusing the {kind} build of {last['commit'][:9]}: its sources and outputs are unchanged", flush=True)
+    return same
+
+
+def record_build(kind: str, made_from: dict, outputs: dict) -> None:
+    receipt = build_receipt(kind)
+    receipt.parent.mkdir(parents=True, exist_ok=True)
+    pending = receipt.with_suffix(f".{os.getpid()}.tmp")
+    pending.write_text(json.dumps({"commit": git("rev-parse", "HEAD"), "madeFrom": made_from, "outputs": outputs}), encoding="utf-8")
+    pending.replace(receipt)
+
+
 def build_host(web: bool, t3_dir, *, reuse: bool = False, forbid_fresh_web: str | None = None) -> None:
-    receipt = CHECKOUT / ".artifacts" / "accept" / "host-build.json"
-    t3_dir_key = str(t3_dir or os.environ.get("T3CODE_PE_DIR") or "")
-    paths = ["packages/ui/dist/pe-ui.css", "packages/ui/dist/pe-ui.js"]
-    if web:
-        paths.extend(["apps/host/dist/pe-plugin.mjs", "apps/web/dist/client/pe-web-build.json"])
+    def outputs(web: bool) -> dict[str, str]:
+        paths = ["packages/ui/dist/pe-ui.css", "packages/ui/dist/pe-ui.js",
+                 *(["apps/host/dist/pe-plugin.mjs", "apps/web/dist/client/pe-web-build.json"] if web else [])]
+        found = {path: sha256_file(file) for path in paths if (file := CHECKOUT / "ts" / path).is_file()}
+        return found if len(found) == len(paths) else {}
 
-    def fingerprints() -> dict[str, str]:
-        return {path: sha256_file(file) for path in paths if (file := CHECKOUT / "ts" / path).is_file()}
+    def made_from(web: bool) -> dict:
+        return {"source": source_digest(*NOT_BUILT), "web": web, "t3Dir": str(t3_dir or os.environ.get("T3CODE_PE_DIR") or "")}
 
-    if reuse and receipt.is_file() and (CHECKOUT / "ts" / "node_modules").is_dir():
-        commit = git("rev-parse", "HEAD")
-        source_digest = build_source_digest()
-        try:
-            cached = json.loads(receipt.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            cached = {}
-        built = fingerprints()
-        cached_assets = cached.get("assets") if isinstance(cached, dict) else None
-        if (isinstance(cached, dict) and isinstance(cached_assets, dict)
-                and cached.get("commit") == commit
-                and cached.get("sourceDigest") == source_digest
-                and cached.get("t3Dir") == t3_dir_key
-                and (not web or bool(cached.get("web")))
-                and len(built) == len(paths)
-                and all(cached_assets.get(path) == digest for path, digest in built.items())):
-            print(f"Reusing the acceptance Host build at {commit[:9]}", flush=True)
-            return
+    if reuse and (CHECKOUT / "ts" / "node_modules").is_dir() and any(
+            already_built("host", made_from(kind), outputs(kind)) for kind in ([True] if web else [False, True])):
+        return
     if web and forbid_fresh_web:
         sys.exit(forbid_fresh_web)
+    build_receipt("host").unlink(missing_ok=True)
     code = run_command(sys.executable, str(CHECKOUT / "tools" / "workstation.py"), "stage-npm-client", cwd=CHECKOUT)
     if code:
         sys.exit(f"Staging the SDK client this checkout pins failed with exit {code}; setup did not acquire resources.")
     code = run_command(*WORKSPACE_INSTALL, cwd=CHECKOUT / "ts")
     if code:
         sys.exit(f"Frozen workspace install failed with exit {code}; setup did not acquire resources.")
-    commit = git("rev-parse", "HEAD")
-    source_digest = build_source_digest()
-    identity = {"commit": commit, "sourceDigest": source_digest, "web": web, "t3Dir": t3_dir_key}
-    receipt.unlink(missing_ok=True)
+    began = made_from(web)
     if run_command("node", "packages/host-contracts/scripts/ops-catalog-hash.ts", cwd=CHECKOUT / "ts"):
         sys.exit("Host operation catalog preparation failed before launch.")
     if run_command("pnpm", "--filter", "@pe/ui", "build", cwd=CHECKOUT / "ts"):
@@ -761,12 +768,8 @@ def build_host(web: bool, t3_dir, *, reuse: bool = False, forbid_fresh_web: str 
         if run_command("pnpm", "--filter", "@pe/web", "build", cwd=CHECKOUT / "ts",
                        env=os.environ | {"PE_WEB_CHECKOUT_HOST": "1"}):
             sys.exit("Pe web build failed; setup did not acquire resources.")
-    built = fingerprints()
-    if len(built) == len(paths) and build_source_digest() == source_digest:
-        receipt.parent.mkdir(parents=True, exist_ok=True)
-        pending = receipt.with_suffix(f".{os.getpid()}.tmp")
-        pending.write_text(json.dumps(identity | {"assets": built}), encoding="utf-8")
-        pending.replace(receipt)
+    if (built := outputs(web)) and made_from(web) == began:
+        record_build("host", began, built)
 
 
 def revit_runtime(year: str) -> list[str]:
@@ -780,13 +783,28 @@ def revit_runtime(year: str) -> list[str]:
 
 def build_addin(year: str, configuration: str | None) -> None:
     configuration = configuration or f"Debug.R{int(year) % 100:02d}"
+    folder = CHECKOUT / Path(ADDIN).parent / "bin" / configuration
+
+    def outputs() -> dict[str, list[int]]:
+        return {file.relative_to(folder).as_posix(): [file.stat().st_size, file.stat().st_mtime_ns]
+                for file in sorted(folder.rglob("*")) if file.is_file()}
+
+    def made_from() -> dict:
+        return {"source": source_digest(*NOT_BUILT, "ts"), "configuration": configuration, "runtime": revit_runtime(year)}
+
+    began = made_from()
+    if already_built("addin", began, outputs()):
+        return
+    build_receipt("addin").unlink(missing_ok=True)
     with_sdk = (sys.executable, str(CHECKOUT / "tools" / "workstation.py"), "with-sdk-source", "--", "dotnet")
     code = run_command(*with_sdk, "tool", "restore", cwd=CHECKOUT)
     if code:
         sys.exit(f"Restoring the pe-revit tool this checkout pins failed with exit {code}; setup did not acquire resources.")
-    code = run_command(*with_sdk, "build", ADDIN, "-c", configuration, *revit_runtime(year), cwd=CHECKOUT)
+    code = run_command(*with_sdk, "build", ADDIN, "-c", configuration, *began["runtime"], cwd=CHECKOUT)
     if code:
         sys.exit(f"Building {ADDIN} for {configuration} failed with exit {code}; setup did not acquire resources.")
+    if (built := outputs()) and made_from() == began:
+        record_build("addin", began, built)
 
 
 def host_command(state: dict) -> list[str]:
@@ -917,7 +935,7 @@ def setup(run: str, args: list[str]) -> None:
             return
         sys.exit(f"{root} exists; pick a new run name or tear it down and delete it")
     if not installed:
-        build_host(web, t3_dir, reuse="--reuse-build" in args)
+        build_host(web, t3_dir, reuse=True)
         if not host_only and "--hot-reload" not in args:
             build_addin(year, (value_list(args, "--configuration") or [None])[0])
     models = [] if host_only else pick_models(args, "2025" if installed else year)
