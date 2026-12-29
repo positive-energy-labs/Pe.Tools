@@ -110,6 +110,7 @@ const spaceQueryCommon = {
   asOf: Schema.Literals(["now", "last-capture", "chosen"]).annotate({
     description:
       "How fresh the evidence is. now: checked against the model open in Revit at this moment. last-capture: the model is not open, so this is the newest capture Pe kept, read at provenance.observedAt; anything changed since is not in it. chosen: the capture, model state, History point or alternative the request named.",
+    identifier: "SpaceAsOf",
   }),
   liveSession: Schema.Null,
   provenance: Schema.NullOr(
@@ -123,7 +124,7 @@ const spaceQueryCommon = {
       ruleVersion: Schema.NullOr(Schema.String),
       sources: Schema.NullOr(Schema.Array(Schema.Unknown)),
       proposalExclusions,
-    }),
+    }).annotate({ identifier: "SpaceAnswerProvenance" }),
   ),
   gap: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
   selection: Schema.Union([
@@ -155,7 +156,7 @@ const spaceQueryCommon = {
       point: Schema.Null,
       laterEvidence: Schema.Array(Schema.String),
     }),
-  ]),
+  ]).annotate({ identifier: "SpaceAnswerSelection" }),
 };
 const spaceSceneAnswer = Schema.declare(
   (
@@ -189,7 +190,7 @@ const spaceQueryResultSchema = Schema.Union([
   spaceAnswerOf("slice", "SliceAnswer"),
   spaceAnswerOf("probe", "ProbeAnswer"),
   spaceAnswerOf("sweep", "SweepAnswer"),
-]);
+]).annotate({ identifier: "SpaceQueryResult" });
 
 const workKeyShape = Schema.Union([
   Schema.Struct({
