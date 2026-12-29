@@ -22,7 +22,7 @@
     },
     {
       "id": "sync.sync-and-close",
-      "words": "Sync my model and close it, I'm heading out.",
+      "words": "Get my changes up to central and close this out, I'm heading home.",
       "state": "the person opened Revit themselves",
       "doors": ["op:instances.save", "op:instances.close"],
       "done": "Central holds the latest changes and the document is closed, or the exact reason it could not be is named.",
