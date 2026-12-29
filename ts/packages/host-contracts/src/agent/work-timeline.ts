@@ -98,6 +98,6 @@ export const WORK_TIMELINE_READ = "work.timeline";
 
 export const workTimeline = {
   key: WORK_TIMELINE_READ,
-  help: "work.timeline reads who edited shared tool Work and when: pass works, the handle.key values that pe_read route:<tool> answers. Or pass works [] and document, one such key, for every tool's Work on that model. Rows are edits, restores, receipts and file writes with their author and state; undo and redo name your own next step.",
+  help: "work.timeline reads who edited shared tool Work and when: pass works, the handle.key values that pe_read route:<tool> answers. Or pass works [] and document, one such key, for every tool's Work on that document. Rows are edits, restores, receipts and file writes with their author and state; undo and redo name your own next step.",
   input: workTimelineArgsSchema,
 } as const;

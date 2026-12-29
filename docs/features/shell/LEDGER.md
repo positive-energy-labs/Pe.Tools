@@ -150,17 +150,7 @@ The app shell owns the sentence line, desk, Find, control panel, Places, pane ar
 
 ## Asks
 
-What a coworker types, never naming the feature. `state` is where it starts, `doors` the catalog keys that count as getting there, `done` a second path that proves the outcome. `route:reads.value#<read>` is one named read of that door. They move to the shared asks home when it lands.
-
-- `ask = { id: "day-yesterday", family: "day", words: "what did I get done yesterday, roughly by project?", state: "a normal recorded day, no Revit open", doors: ["route:reads.value#shell.activity"], done: "the totals match coverage.foregroundMs of the same span, and the unaccounted time is stated" }`
-- `ask = { id: "day-pea-changed", family: "day", words: "what have you changed in this model since this morning?", state: "Pea ran a script and a save on the open model", doors: ["route:reads.value#shell.timeline", "route:reads.value#shell.activity"], done: "every command named agrees with op:action.read by its id" }`
-- `ask = { id: "day-last-sync", family: "day", words: "when did I last get my work up to central, and did it go through?", state: "a workshared local synchronized earlier today", doors: ["route:reads.value#shell.timeline", "route:reads.value#shell.activity"], done: "op:document.sync.compare knows the id of the sync named" }`
-- `ask = { id: "day-friday-model", family: "day", words: "open the one I was working on Friday afternoon", state: "Revit open on another model", doors: ["op:instances.open"], done: "op:instances.read lists the model that was in front longest that afternoon" }`
-- `ask = { id: "day-revit-died", family: "day", words: "Revit just died on me. what was I in the middle of, and did it make it to central?", state: "Revit closed after a crash; last save is newer than the last sync", doors: ["route:reads.value#shell.activity"], done: "the save and sync times named are the last ones in route:reads.value#shell.timeline and on the file, and no edit is claimed lost" }`
-- `ask = { id: "day-blank-after-lunch", family: "day", words: "my afternoon looks empty, why?", state: "recording paused since lunch, saves and syncs still made", doors: ["route:reads.value#shell.activity"], done: "the gap named matches the unknown attention rows, the saves in it are listed, and no hours are invented" }`
-- `ask = { id: "day-never-synced", family: "day", words: "who synced this last?", state: "no sync history yet for the open model", doors: ["route:reads.value#shell.timeline"], done: "syncGap is not null and the answer says this computer has seen no sync, not that nobody synced" }`
-- `ask = { id: "day-no-tray", family: "day", words: "fill in my hours for today", state: "tray not installed or not running, Revit used all day", doors: ["route:reads.value#shell.activity"], done: "coverage.foregroundMs is 0, and the answer gives saves, syncs and commands with no durations" }`
-- `ask = { id: "day-are-you-watching", family: "day", words: "are you recording everything I do?", state: "recording on", doors: ["skill:@product/skills/what-happened-when"], done: "what it says is kept matches the source kinds route:reads.value#shell.activity answers, and it names the tray switch and the AI provider" }`
+What a coworker types about their day, and how each answer is proven: [`eval/pea/asks/activity.json`](../../../eval/pea/asks/activity.json).
 
 ## Tried & rejected
 

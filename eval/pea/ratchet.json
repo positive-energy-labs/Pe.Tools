@@ -1,7 +1,11 @@
 {
   "found": [
+    "activity.are-you-recording",
     "activity.client-called-pdf",
+    "activity.last-sync",
     "activity.project-last-tuesday",
+    "activity.tuesday-by-project",
+    "activity.who-synced-never",
     "alternatives.different-duct-layout",
     "alternatives.erv-other-wall",
     "alternatives.up-a-size",
