@@ -777,7 +777,7 @@ def host_command(state: dict) -> list[str]:
             *(["--port", str(state["t3Port"])] if state.get("t3Port") else ["--no-web"])]
 
 
-def start_host_process(run: str, state: dict) -> subprocess.Popen:
+def launch_host(run: str, state: dict) -> None:
     with (run_dir(run) / "host.log").open("ab") as host_log:
         process = subprocess.Popen(
             host_command(state), cwd=CHECKOUT / "ts" / "apps" / "host", env=env(state) | {"PE_LANE": "dev"},
@@ -786,11 +786,6 @@ def start_host_process(run: str, state: dict) -> subprocess.Popen:
         )
     state["host"] = {"launcher": process.pid}
     save(run, state)
-    return process
-
-
-def launch_host(run: str, state: dict) -> None:
-    process = start_host_process(run, state)
     adopt_host(run, state, process.pid, lambda: process.poll() is None)
 
 
@@ -972,28 +967,7 @@ def setup(run: str, args: list[str]) -> None:
         launch_host(run, state)
         return
 
-    host_process: list[subprocess.Popen] = []
-    host_adopted = False
-
-    def start_host_after_plan(current_state: dict) -> None:
-        host_process.append(start_host_process(run, current_state))
-
-    def adopt_started_host(patience: int = 180) -> None:
-        nonlocal host_adopted
-        if host_process:
-            host_adopted = True
-            process = host_process[0]
-            adopt_host(run, load(run), process.pid, lambda: process.poll() is None, patience=patience)
-
-    try:
-        dev_session(run, state, args, on_planned=start_host_after_plan, before_census=adopt_started_host)
-    except BaseException:
-        if host_process and not host_adopted:
-            try:
-                adopt_started_host(patience=60)
-            except BaseException:
-                pass
-        raise
+    dev_session(run, state, args, on_planned=lambda: launch_host(run, state))
 
 
 def adopt_host(run: str, state: dict, launcher: int, launcher_alive, patience: int = 180) -> None:
@@ -1035,7 +1009,8 @@ def adopt_host(run: str, state: dict, launcher: int, launcher_alive, patience: i
     log(run, f"host pid {svc['pid']} port {svc['port']} ({'t3-pe' if t3_port else 'start'}), frontend {state['web']}")
 
 
-def dev_session(run: str, state: dict, args: list[str], *, on_planned=None, before_census=None) -> None:
+def dev_session(run: str, state: dict, args: list[str], *, on_planned=None) -> None:
+    """Start Revit once this run's Host serves: an add-in that finds no Host starts one of its own."""
     docs = state["docs"]
     session = f"acc-{run}"
     window = [] if "--foreground" in args else ["--background"]
@@ -1063,7 +1038,7 @@ def dev_session(run: str, state: dict, args: list[str], *, on_planned=None, befo
     if bool(plan.get("snapshot")) != snapshot:
         sys.exit(f"The start plan must confirm snapshot={snapshot!r} before launch")
     if on_planned is not None:
-        on_planned(state)
+        on_planned()
     state["sessions"].append(session)
     save(run, state)
     start_code, started = sdk_call(run, "session-start", start)
@@ -1079,8 +1054,6 @@ def dev_session(run: str, state: dict, args: list[str], *, on_planned=None, befo
         if open_code != 0:
             why = open_failure(run, label, opened, session_pid((started.get("statuses") or [{}])[0]))
             sys.exit(f"Model open failed: {why}. Receipts are under {label}; use acceptance teardown")
-    if before_census is not None:
-        before_census()
     census(run, "setup")
 
 
@@ -1238,6 +1211,30 @@ def teardown_receipt(run: str, state: dict, sessions_stopped: list[str],
     print(json.dumps(receipt))
 
 
+def holders(path: str) -> str:
+    """The processes that have a file open, as the Windows Restart Manager lists them."""
+    if os.name != "nt":
+        return "an unknown process"
+
+    class Holder(ctypes.Structure):
+        _fields_ = [("pid", ctypes.c_uint32), ("started", ctypes.c_uint32 * 2), ("name", ctypes.c_wchar * 256),
+                    ("service", ctypes.c_wchar * 64), ("rest", ctypes.c_uint32 * 4)]
+
+    manager, session = ctypes.WinDLL("rstrtmgr"), ctypes.c_uint32()
+    if manager.RmStartSession(ctypes.byref(session), 0, ctypes.create_unicode_buffer(33)):
+        return "an unknown process"
+    try:
+        rows, count = (Holder * 16)(), ctypes.c_uint32(16)
+        files = (ctypes.c_wchar_p * 1)(path.removeprefix("\\\\?\\"))
+        failed = (manager.RmRegisterResources(session, 1, files, 0, None, 0, None)
+                  or manager.RmGetList(session, ctypes.byref(ctypes.c_uint32()), ctypes.byref(count), rows,
+                                       ctypes.byref(ctypes.c_uint32())))
+        found = [] if failed else [f"{row.name} (pid {row.pid})" for row in rows[:count.value]]
+        return ", ".join(found) or "an unknown process"
+    finally:
+        manager.RmEndSession(session)
+
+
 def clean_home(state: dict) -> None:
     if state.get("lane") != "installed" and os.environ.get("PE_ACCEPT_KEEP_HOME") != "1":
         home = Path(state["home"]).resolve()
@@ -1250,11 +1247,13 @@ def clean_home(state: dict) -> None:
             for attempt in range(5):
                 try:
                     return shutil.rmtree(target, onexc=writable)
-                except OSError:
+                except OSError as error:
                     if not container.exists():
                         return
                     if attempt == 4:
-                        raise
+                        held = error.filename or target
+                        raise RuntimeError(f"No Revit of this run is left open, but its home stays on disk: {held} "
+                                           f"({error.strerror}), open in {holders(held)}") from error
                     time.sleep(2)
 
 
