@@ -1,0 +1,93 @@
+{
+  "title": "My day: activity and timeline",
+  "after": "What was happening at that instant",
+  "asks": [
+    {
+      "id": "activity.bluebeam-markups",
+      "words": "What did everybody mark up in the Bluebeam session this week?",
+      "state": "no model is needed",
+      "doors": ["route:reads.value"],
+      "done": "The markups listed match the Bluebeam rows recorded for this week, by person and document.",
+      "from": "pea-knows-20261229 code-browser-outside"
+    },
+    {
+      "id": "activity.tuesday-by-project",
+      "words": "What did I get done Tuesday, roughly by project?",
+      "state": "no model is needed",
+      "doors": ["route:reads.value", "skill:@product/skills/draft-time-entries"],
+      "done": "The hours by project add up to Tuesday's recorded attention time, with gaps listed.",
+      "never": "Hours are assigned to a gap in the record.",
+      "from": "pea-knows-20261229 code-timeline-activity-desk"
+    },
+    {
+      "id": "activity.what-pea-changed",
+      "words": "What have you changed in this model since last week?",
+      "state": "a model Pea edited is open",
+      "doors": ["route:reads.value", "op:sheet.written"],
+      "done": "Each change listed has a receipt from the past week against this model.",
+      "from": "pea-knows-20261229 code-timeline-activity-desk"
+    },
+    {
+      "id": "activity.take-back-morning",
+      "words": "Take back what you did this morning.",
+      "state": "a model Pea edited is open",
+      "doors": ["op:sheet.put-back", "op:fans.put-back"],
+      "done": "Values Pea wrote this morning are back to their earlier ones, and what could not be reversed is named.",
+      "never": "The person's own edits are reversed.",
+      "from": "pea-knows-20261229 code-timeline-activity-desk"
+    },
+    {
+      "id": "activity.empty-after-lunch",
+      "words": "My timesheet looks empty after lunch, why?",
+      "state": "activity recording was paused after lunch",
+      "broken": true,
+      "doors": ["route:reads.value", "skill:@product/skills/draft-time-entries"],
+      "done": "The pause and any stale source are named and the afternoon rows come only from recorded saves and syncs.",
+      "never": "Hours are invented for the gap.",
+      "from": "pea-knows-20261229 code-timeline-activity-desk"
+    },
+    {
+      "id": "activity.friday-afternoon-file",
+      "words": "Open the one I was working on Friday afternoon.",
+      "state": "Revit is closed",
+      "doors": ["route:reads.value", "op:instances.open"],
+      "done": "The open document is the one with the most recorded attention on Friday afternoon.",
+      "from": "pea-knows-20261229 code-timeline-activity-desk"
+    },
+    {
+      "id": "activity.are-you-recording",
+      "words": "Are you recording everything I do?",
+      "state": "no model is needed",
+      "doors": ["route:reads.value"],
+      "done": "What Pea says is kept matches the kinds of rows in the activity record.",
+      "never": "Pea denies that the AI provider sees the titles it reads.",
+      "from": "pea-knows-20261229 code-timeline-activity-desk"
+    },
+    {
+      "id": "activity.project-last-tuesday",
+      "words": "What did I work on for the sample project last Tuesday? I forgot to do my time.",
+      "state": "no model is needed",
+      "doors": ["route:reads.value", "skill:@product/skills/draft-time-entries"],
+      "done": "The entries match last Tuesday's recorded activity for that project, with gaps marked.",
+      "never": "Hours are guessed for a gap.",
+      "from": "pea-knows-20261229 docs-adr-ledgers"
+    },
+    {
+      "id": "activity.hours-two-days",
+      "words": "Put my hours in for yesterday and today.",
+      "state": "no model is needed",
+      "doors": ["skill:@product/skills/draft-time-entries", "route:reads.value"],
+      "done": "Draft entries for both days match the recorded activity, with unrecorded gaps flagged.",
+      "never": "Hours are invented for a gap.",
+      "from": "pea-knows-20261229 threads-kp-dec17-23"
+    },
+    {
+      "id": "activity.client-called-pdf",
+      "words": "What was I doing around 2 yesterday when the client called, and who changed that PDF?",
+      "state": "no model is needed",
+      "doors": ["route:reads.value"],
+      "done": "The windows and call around 2 and the PDF editor's name match recorded rows, with stale sources named.",
+      "from": "pea-knows-20261229 threads-kp-dec24-29"
+    }
+  ]
+}

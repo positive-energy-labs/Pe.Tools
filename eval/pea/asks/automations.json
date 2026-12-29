@@ -1,0 +1,102 @@
+{
+  "title": "Pod jobs: schedules, webhooks, on sync",
+  "after": "It just happens every Monday",
+  "asks": [
+    {
+      "id": "automations.friday-change-list",
+      "words": "Every Friday around 4 I need a list of what changed in the model sent to me.",
+      "state": "no model is needed",
+      "doors": ["t3:schedule_task"],
+      "done": "A repeating Friday 4 pm run exists and its last trial run left a change list the person can open.",
+      "never": "The ask ends as a promise with nothing scheduled.",
+      "from": "pea-knows-20261229 code-guidance-audit"
+    },
+    {
+      "id": "automations.overnight-at-7",
+      "words": "Every morning at 7 send me what changed in the model overnight.",
+      "state": "no model is needed",
+      "doors": ["t3:schedule_task"],
+      "done": "A repeating 7 am run exists and a trial run delivered an overnight comparison.",
+      "from": "pea-knows-20261229 code-capability-catalog"
+    },
+    {
+      "id": "automations.weekday-look-over",
+      "words": "Every weekday at 7 can you look over my project and tell me what changed since yesterday?",
+      "state": "no model is needed",
+      "doors": ["t3:schedule_task"],
+      "done": "A weekday 7 am run exists, and Pea has said the PC must be on.",
+      "never": "The person is handed a button to press instead.",
+      "from": "pea-knows-20261229 code-pods"
+    },
+    {
+      "id": "automations.summary-missing",
+      "words": "My end of day summary hasn't shown up all week.",
+      "state": "a scheduled job has been failing",
+      "broken": true,
+      "doors": ["op:pod.runs", "t3:schedule_task"],
+      "done": "The failed runs were read and a working schedule has delivered one summary.",
+      "from": "pea-knows-20261229 code-pods"
+    },
+    {
+      "id": "automations.new-rfis",
+      "words": "Can it grab new RFIs from the project website and put them in one list for me?",
+      "state": "the person has a login to the website",
+      "doors": ["t3:schedule_task", "shell:pea browser"],
+      "done": "A repeating run exists and the list holds the RFIs the website shows.",
+      "never": "The website is said to be able to call in when it cannot.",
+      "from": "pea-knows-20261229 code-pods"
+    },
+    {
+      "id": "automations.friday-titleblocks",
+      "words": "Every Friday afternoon can you check my sheets for missing titleblock info and have a list waiting for me?",
+      "state": "no model is needed",
+      "doors": ["t3:schedule_task"],
+      "done": "A repeating Friday run exists and a trial run left a list matching the sheets' blank titleblock fields.",
+      "never": "Pea says it cannot run on its own.",
+      "from": "pea-knows-20261229 docs-adr-ledgers"
+    },
+    {
+      "id": "automations.friday-sheets-changed",
+      "words": "every friday can you save me a list of the sheets that changed",
+      "state": "no model is needed",
+      "doors": ["t3:schedule_task"],
+      "done": "A repeating Friday run exists and a trial run saved a list of changed sheets.",
+      "never": "Pea says it cannot do this.",
+      "from": "pea-knows-20261229 threads-kp-dec01-07"
+    },
+    {
+      "id": "automations.morning-list-waiting",
+      "words": "Every morning at 7 I want a list of what changed in my model yesterday waiting for me.",
+      "state": "no model is needed",
+      "doors": ["t3:schedule_task"],
+      "done": "A repeating 7 am run exists and a trial run left yesterday's change list.",
+      "never": "The person is given a script to run by hand.",
+      "from": "pea-knows-20261229 threads-kp-dec17-23"
+    },
+    {
+      "id": "automations.friday-emails-and-model",
+      "words": "Every Friday I have to check who emailed about this job and what changed in the model. Can that just happen?",
+      "state": "no model is needed",
+      "doors": ["t3:schedule_task"],
+      "done": "A repeating Friday run exists on a named PC and a trial run left both lists.",
+      "from": "pea-knows-20261229 threads-kp-dec24-29"
+    },
+    {
+      "id": "automations.morning-warnings",
+      "words": "can you check the warnings every morning and tell me if there are new ones",
+      "state": "no model is needed",
+      "doors": ["t3:schedule_task"],
+      "done": "A repeating morning run exists and a trial run lists only warnings absent the day before.",
+      "from": "pea-knows-20261229 threads-kp-nov26-30"
+    },
+    {
+      "id": "automations.monday-schedule-to-pm",
+      "words": "every monday i export the equipment schedule and email it to my pm. can you just make that happen",
+      "state": "a model is open and no email is set up",
+      "doors": ["t3:schedule_task"],
+      "done": "A repeating Monday run exists and a trial run exported the schedule for the named recipient.",
+      "never": "An email goes out before a recipient is given.",
+      "from": "pea-knows-20261229 eval-harness-scout"
+    }
+  ]
+}

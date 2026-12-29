@@ -47,6 +47,7 @@
     "verify": "node scripts/verify.ts",
     "verify:land": "node scripts/verify.ts --land",
     "gate": "node scripts/gate.ts",
+    "asks": "node apps/host/scripts/asks.ts",
     "test": "vp run -r test",
     "dev": "vp run --filter @pe/host dev",
     "dev:no-revit": "vp run --filter @pe/host dev:no-revit"

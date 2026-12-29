@@ -1,0 +1,83 @@
+{
+  "title": "Pods: a tool the person keeps",
+  "after": "Turn a repeat task into a button or shared tool",
+  "asks": [
+    {
+      "id": "pods.tool-vanished",
+      "words": "I made that little tool last week and now it's just gone. I didn't touch anything.",
+      "state": "a Pod has a duplicate id or a bad entry",
+      "broken": true,
+      "doors": ["op:pod.list"],
+      "done": "The tool is listed again without diagnostics.",
+      "never": "The tool is rebuilt from scratch over the person's files.",
+      "from": "pea-knows-20261229 code-pods"
+    },
+    {
+      "id": "pods.give-to-office",
+      "words": "Everyone in the office should be able to use this. How do I give it to them?",
+      "state": "the person has a working Pod of their own",
+      "doors": ["skill:@product/skills/build-pod"],
+      "done": "The Pod is in the firm folder and is listed from there without a conflict.",
+      "from": "pea-knows-20261229 code-pods"
+    },
+    {
+      "id": "pods.no-model-open",
+      "words": "what can you do for me if i don't have a model open?",
+      "state": "Revit is closed",
+      "doors": ["tool:pe_find"],
+      "done": "Every capability named runs with no document open.",
+      "from": "pea-knows-20261229 pea-real-conversations"
+    },
+    {
+      "id": "pods.save-that-cleanup",
+      "words": "that cleanup you just did, save it so i can run it on every job",
+      "state": "Revit is open with no document",
+      "doors": ["skill:@product/skills/build-pod"],
+      "done": "A saved tool holding that cleanup is listed.",
+      "never": "Pea demands an open document before saving it.",
+      "from": "pea-knows-20261229 pea-real-conversations"
+    },
+    {
+      "id": "pods.button-in-revit",
+      "words": "Can you put a button up in Revit that runs this for me?",
+      "state": "a model is open",
+      "doors": ["skill:@product/skills/build-pod"],
+      "done": "The Revit toolbar shows the button and pressing it runs the tool.",
+      "from": "pea-knows-20261229 threads-can-i"
+    },
+    {
+      "id": "pods.button-up-top",
+      "words": "put a button up top in revit that runs that thing we just made",
+      "state": "a model is open",
+      "doors": ["skill:@product/skills/build-pod"],
+      "done": "The button shows on the toolbar in the person's Revit year and runs the tool, or the one step left for them is named.",
+      "from": "pea-knows-20261229 threads-kp-dec01-07"
+    },
+    {
+      "id": "pods.shared-duct-tool-errors",
+      "words": "the duct tool on the shared drive errors every time i click a button.",
+      "state": "a shared Pod fails on every run",
+      "broken": true,
+      "doors": ["op:pod.runs", "skill:@product/skills/build-pod", "op:pod.member.save"],
+      "done": "The shared copy is fixed and a run of the same button succeeds.",
+      "never": "Only a private copy is fixed without saying so.",
+      "from": "pea-knows-20261229 threads-kp-nov01-19"
+    },
+    {
+      "id": "pods.line-up-two-ducts",
+      "words": "make me a button that lines up two ducts i click on.",
+      "state": "a model is open",
+      "doors": ["skill:@product/skills/build-pod"],
+      "done": "Running the tool asks for two clicks, aligns the ducts, and one undo reverses it.",
+      "from": "pea-knows-20261229 threads-kp-nov01-19"
+    },
+    {
+      "id": "pods.sheet-check-for-everybody",
+      "words": "put a button at the top of Revit that runs my sheet check for everybody",
+      "state": "a model is open",
+      "doors": ["skill:@product/skills/build-pod", "op:settings.tiers.write"],
+      "done": "The firm toolbar shows the button and it runs the sheet check.",
+      "from": "pea-knows-20261229 threads-kp-nov26-30"
+    }
+  ]
+}
