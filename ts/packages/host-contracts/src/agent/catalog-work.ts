@@ -267,6 +267,9 @@ export const catalogWorkCommands = {
       "general notes table",
       "custom table",
       "editable table",
+      "notes table",
+      "general notes",
+      "missing from the sheet",
     ],
   }),
   ...catalogWorkCommand("parameter-links", "parameter-links.apply", ["parameter-links"], {
