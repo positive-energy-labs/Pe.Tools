@@ -728,6 +728,9 @@ def build_host(web: bool, t3_dir, *, reuse: bool = False, forbid_fresh_web: str 
             return
     if web and forbid_fresh_web:
         sys.exit(forbid_fresh_web)
+    code = run_command(sys.executable, str(CHECKOUT / "tools" / "workstation.py"), "stage-npm-client", cwd=CHECKOUT)
+    if code:
+        sys.exit(f"Staging the SDK client this checkout pins failed with exit {code}; setup did not acquire resources.")
     code = run_command(*WORKSPACE_INSTALL, cwd=CHECKOUT / "ts")
     if code:
         sys.exit(f"Frozen workspace install failed with exit {code}; setup did not acquire resources.")
