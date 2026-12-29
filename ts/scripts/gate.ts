@@ -60,6 +60,11 @@ export function gateStages(fast: boolean): Stage[] {
       cwd: root,
       command: [process.execPath, "scripts/refresh-command-table.ts", "--check"],
     },
+    {
+      name: "asks",
+      cwd: resolve(root, "apps/host"),
+      command: [process.execPath, "scripts/asks.ts", "--check"],
+    },
     { name: "format", cwd: root, command: ["vp", "fmt", "--check"] },
     {
       name: "knip",

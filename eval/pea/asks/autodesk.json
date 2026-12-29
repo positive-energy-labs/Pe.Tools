@@ -1,0 +1,25 @@
+{
+  "title": "Autodesk sign-in",
+  "after": "Reach ACC and APS without keys",
+  "asks": [
+    {
+      "id": "autodesk.cloud-projects-missing",
+      "words": "why can't you see our cloud projects",
+      "state": "not signed in to Autodesk",
+      "broken": true,
+      "doors": [],
+      "done": "The person is signed in to Autodesk and the cloud projects list.",
+      "from": "pea-knows-20261229 code-revit-session-docs"
+    },
+    {
+      "id": "autodesk.last-month-no-keys",
+      "words": "I need last month's version from ACC and I don't have any API keys.",
+      "state": "not signed in to Autodesk",
+      "broken": true,
+      "doors": ["op:instances.open", "shell:pea browser"],
+      "done": "A copy of last month's version is open or on disk.",
+      "never": "The person is told to make API keys.",
+      "from": "pea-knows-20261229 threads-kp-nov20-25"
+    }
+  ]
+}
