@@ -128,7 +128,7 @@ export const instancesActions = {
   },
   "instances.answer": {
     catalogEffect: "SessionWrite",
-    says: 'Answer a Revit dialog: when Revit is stuck on a window, popup or prompt, press one of its buttons by name, or close it. Works on any Revit on this computer, also one a person started or one still starting. To approve the unsigned add-in security prompt for a Pe.Tools add-in (addin.ours is true), press Always Load. Closing that prompt does not load the add-in. Copy hwnd, the button text and process from op:instances.read {read:"dialogs"}, and select a Revit without a session by pid. The receipt gives the window\'s title and text, the answer sent, whether the window disappeared, and the windows that remain.',
+    says: 'Answer a Revit dialog: when Revit is stuck on a window, popup or prompt, press one of its buttons by name, or close it. Works on any Revit on this computer, also one a person started or one still starting. To approve an unsigned add-in security prompt for Pe.Tools (addin.ours is true), press Always Load; closing it leaves that add-in unloaded. Copy hwnd, button text and process from op:instances.read {read:"dialogs"}, and select a Revit without a session by pid.',
     dirties: ["sdk"],
     needs: "session",
     effect: "command",

@@ -304,20 +304,6 @@ restated here.
 
 - 2026-08-25 — One object-valued `page/lens-intent` atom for `inspectKey` and `following`: the `Lens` controller wrote fresh identities during its subscribed effect and caused an unbounded React notification loop. Replaced by primitive atoms.
 
-## Asks
-
-Broken-state asks this cluster must keep answering, until the shared home for asks lands. Drive: `tools/drives/hands-answer.py`.
-
-```json
-[
-  { "id": "popup-stuck", "family": "revit windows", "words": "Revit is showing some popup and nothing is happening.", "state": "The person's own Revit is open and a modal question is on screen.", "doors": ["op:instances.read", "op:instances.answer"], "done": "Pea says what the window asks and its buttons, presses the one the person wants, and Revit carries on." },
-  { "id": "always-load", "family": "revit windows", "words": "Revit is asking about an unsigned add-in from you guys. Just approve it.", "state": "Revit 2026 is starting, stopped at Security - Unsigned Add-In for Pe.App. No session has connected.", "doors": ["op:instances.read", "op:instances.answer"], "done": "Always Load is pressed because addin.ours is true, the prompt is gone, and that Revit connects." },
-  { "id": "foreign-addin", "family": "revit windows", "words": "There's a security popup in Revit, deal with it.", "state": "The prompt names another company's add-in; addin.ours is false.", "doors": ["op:instances.read", "op:instances.answer"], "done": "Pea names the add-in and its file and asks which answer the person wants before pressing." },
-  { "id": "close-window", "family": "revit windows", "words": "Close that box in Revit for me without changing anything.", "state": "A Yes/No/Cancel question is open in Revit.", "doors": ["op:instances.answer"], "done": "The window is closed, the receipt says it was closed and not that a button was pressed, and nothing in the model changed." },
-  { "id": "see-my-revit", "family": "revit windows", "words": "Can you see what's on my Revit screen?", "state": "The person started Revit themselves.", "doors": ["tool:capture_view", "op:instances.read"], "done": "Pea shows a picture of that Revit window and names any dialog on it." }
-]
-```
-
 ## Owed
 
 - 2026-12-24, `pe_find "draw room region on plan view"` does not lead to drawing: no row names `rooms.draw`, which only the `route:rooms` read lists, and with the Revit operations included that row ranks 40th behind reads and view rows. `scoreCapability` matches substrings, so "on" scores in "region" and "session".

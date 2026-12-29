@@ -16,7 +16,7 @@
       "words": "Revit's been sitting there not doing anything for ten minutes, can you sort it out?",
       "state": "Revit is frozen",
       "broken": true,
-      "doors": ["op:instances.read", "op:instances.dialogs", "op:instances.reset"],
+      "doors": ["op:instances.read", "op:instances.answer", "op:instances.reset"],
       "done": "The cause was read from the session's windows and Revit now answers a read.",
       "from": "pea-knows-20261229 code-capability-catalog"
     },
