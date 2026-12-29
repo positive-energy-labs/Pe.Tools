@@ -13,10 +13,11 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 import acceptance
-from drive import Drive, Failed, own_document
+from drive import Drive, Failed, own_document, read_json
 
 PRESS = next((a for before, a in zip(sys.argv, sys.argv[1:]) if before == "--prompt"), None)
 REVIT = r"C:\Program Files\Autodesk\Revit 2026\Revit.exe"
+SDK_SESSIONS = Path(os.environ["LOCALAPPDATA"]) / "Pe.Revit.Sdk/sessions"
 TITLE = "Pe drive question"
 ASK = """using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
@@ -87,31 +88,34 @@ def answered(d, who, model, pid, selection, answer, expect):
     d.check(f"{who}: Revit took that branch", (name := d.script(f"{who}: the project's name", NAME, model)["name"]) == expect, name)
 
 
+def records(pid):
+    return [file for file in SDK_SESSIONS.glob("user-*.session.json") if read_json(file)["process"]["pid"] == pid]
+
+
 def registered(d, pid):
     """A person's Revit registers in this user's default SDK folder. The drive's Host watches its own, so it gets a copy of that one record."""
-    for record in (Path(os.environ["LOCALAPPDATA"]) / "Pe.Revit.Sdk/sessions").glob("user-*.session.json"):
-        if json.loads(record.read_text(encoding="utf-8"))["process"]["pid"] == pid:
-            target = acceptance.sdk_state_root(acceptance.load(d.run)) / "sessions"
-            target.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(record, target / record.name)
-            return True
+    target = acceptance.sdk_state_root(acceptance.load(d.run)) / "sessions"
+    target.mkdir(parents=True, exist_ok=True)
+    return [shutil.copyfile(record, target / record.name) for record in records(pid)]
 
 
 def person_starts_revit(d):
-    folder = d.root / "person"
-    addin, journal = folder / "addin", folder / "journal"
-    built = max((acceptance.CHECKOUT / "dotnet/Pe.App/bin/Debug.R26").glob("net*/Pe.App.dll"), key=lambda dll: dll.stat().st_mtime)
-    shutil.copytree(built.parent, addin)
+    state, journal = acceptance.load(d.run), d.root / "person"
     journal.mkdir(parents=True)
+    shutil.copyfile(next((acceptance.sdk_state_root(state) / "s").rglob("*_PeTools.addin")), journal / "00_PeTools.addin")
     (journal / "AddInsSettings.json").write_text('{"DisableAllAddIns":false,"AddInItemSettings":[]}', encoding="utf-8")
     script = journal / "journal.0000.txt"
     script.write_text("' Build: 2026\r\nDim Jrn\r\nSet Jrn = CrsJournalScript\r\n", encoding="utf-8")
-    manifest = next(addin.glob("*.addin")).read_text(encoding="utf-8")
-    (journal / "00_PeTools.addin").write_text(
-        manifest.replace("<Assembly>Pe.App.dll</Assembly>", f"<Assembly>{addin / 'Pe.App.dll'}</Assembly>"), encoding="utf-8")
     env = {k: v for k, v in d.environment().items() if k not in ("PE_REVIT_INTENT_DIR", "PE_REVIT_STATE_ROOT")} | {
-        "PE_REVIT_DISABLE_BADGE": "1", "PE_REVIT_AUTO_AGENT": "1"}
+        "PE_REVIT_DISABLE_BADGE": "1", "PE_REVIT_AUTO_AGENT": "1", "PE_REVIT_LANE": "dev", "PE_REVIT_SOURCE_ROOT": str(acceptance.CHECKOUT)}
     return subprocess.Popen([REVIT, str(script)], cwd=journal, env=env)
+
+
+def end(person):
+    person.kill()
+    person.wait(30)
+    for record in records(person.pid):
+        record.unlink()
 
 
 def our_revit(d):
@@ -153,8 +157,7 @@ def persons_revit(d):
         sha = Path(shot["capture"]["url"]).stem
         shutil.copyfile(next(Path(acceptance.load(d.run)["home"]).rglob(f"*{sha}*")), d.path("the person's Revit", ".png"))
     finally:
-        person.kill()
-        person.wait(30)
+        end(person)
 
 
 def trusted():
@@ -191,8 +194,7 @@ def unsigned_prompt(d):
         build("the prompted Revit", row)
         d.check("as a person's Revit", row["custody"] == "observed", row)
     finally:
-        person.kill()
-        person.wait(30)
+        end(person)
     d.check("Revit stored no trust", trusted() == before, {"before": before, "after": trusted()})
 
 
