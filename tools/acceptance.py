@@ -761,8 +761,11 @@ def build_host(web: bool, t3_dir, *, reuse: bool = False, forbid_fresh_web: str 
 
 def build_addin(year: str, configuration: str | None) -> None:
     configuration = configuration or f"Debug.R{int(year) % 100:02d}"
-    code = run_command(sys.executable, str(CHECKOUT / "tools" / "workstation.py"), "with-sdk-source", "--",
-                       "dotnet", "build", ADDIN, "-c", configuration, cwd=CHECKOUT)
+    with_sdk = (sys.executable, str(CHECKOUT / "tools" / "workstation.py"), "with-sdk-source", "--", "dotnet")
+    code = run_command(*with_sdk, "tool", "restore", cwd=CHECKOUT)
+    if code:
+        sys.exit(f"Restoring the pe-revit tool this checkout pins failed with exit {code}; setup did not acquire resources.")
+    code = run_command(*with_sdk, "build", ADDIN, "-c", configuration, cwd=CHECKOUT)
     if code:
         sys.exit(f"Building {ADDIN} for {configuration} failed with exit {code}; setup did not acquire resources.")
 
