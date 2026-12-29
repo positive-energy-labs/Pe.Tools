@@ -32,6 +32,7 @@ import {
   writeActivityExport,
 } from "../src/receipt-export.ts";
 import { RevitObservations } from "../src/revit-observations.ts";
+import { storeObserved } from "../src/observed.ts";
 import { importSyncSpool } from "../src/sync-handoff.ts";
 import { NS_RECORD } from "../src/sync-store.ts";
 import { effectTest } from "./effect-test.ts";
@@ -618,6 +619,50 @@ effectTest(
         recent.rows.slice(1, -1),
       );
     }),
+);
+
+effectTest("a refusal says how to go on, and following it answers the rest of the span", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(window.toMs);
+    const { db, connect, page, read } = yield* open();
+    const broken = yield* Effect.flip(read());
+    expect(broken).toMatchObject({ status: 503, message: expect.stringContaining("op:logs.tail") });
+    connect();
+    const huge = { id: "huge", at: fromMs + 20000, through: fromMs + 30000 };
+    const text = "\u8a2d".repeat(3700);
+    db.transaction("activity-test.sources", (tx) => {
+      for (let i = 0; i < 63; i++)
+        storeObserved(tx, { from: `source-${"x".repeat(50)}-${i}`, rows: [] }, fromMs);
+      const small = { kind: "note", title: "small", data: {}, through: null };
+      storeObserved(
+        tx,
+        {
+          from: "notes",
+          rows: [
+            { ...huge, kind: "note", title: "huge", data: { text } },
+            { ...small, id: "before", at: fromMs + 10000, through: fromMs + 10000 },
+            { ...small, id: "after", at: fromMs + 40000, through: fromMs + 40000 },
+          ],
+        },
+        fromMs,
+      );
+    });
+    const notes = { ...window, sources: ["observed"] };
+    const first = yield* page(notes);
+    expect(first.rows).toMatchObject([{ id: "before" }]);
+    const refused = yield* Effect.flip(read({ ...notes, after: first.next }));
+    expect(refused).toMatchObject({ status: 413 });
+    const [, toMs, next] = /toMs (\d+),.*fromMs (\d+)\./.exec(refused.message)!;
+    expect((yield* page({ ...notes, toMs: Number(toMs) })).rows).toMatchObject([{ id: "before" }]);
+    expect((yield* page({ ...notes, fromMs: Number(next) })).rows).toMatchObject([{ id: "after" }]);
+    expect((yield* page({ ...window, sources: ["attention"] })).coverage).toMatchObject({
+      trayCutoffMs: window.toMs,
+      unknownMs: 60000,
+      totalRows: 1,
+    });
+    const other = yield* Effect.flip(read({ ...window, after: first.next }));
+    expect(other).toMatchObject({ status: 409, message: expect.stringContaining("without after") });
+  }),
 );
 
 effectTest("Desk reads the latest activity first without changing the chronological export", () =>
