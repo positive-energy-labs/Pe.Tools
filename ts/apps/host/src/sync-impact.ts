@@ -3,6 +3,7 @@ import {
   subjectOf,
   type DocumentBasisRef,
   type DocumentKey,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
 import { querySpace, Refused } from "@pe/host-core";
@@ -50,7 +51,7 @@ const hostObstructions = (obstructions: ReadonlyArray<unknown>) =>
 const text = (value: unknown) => (typeof value === "string" ? value : null);
 const describe = (s: Synced) => `${s.change} element ${s.uniqueId} (#${s.elementId})`;
 const feet = (value: number | null) => (value === null ? "no clearance value" : `${value} ft`);
-const refuse = (problem: string, status: number, message: string) =>
+const refuse = (problem: RefusalCode, status: number, message: string) =>
   new Refused({ problem, status, message });
 
 const sweptRun = (edit: Edit) => {

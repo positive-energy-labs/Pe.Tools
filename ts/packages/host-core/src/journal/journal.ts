@@ -28,6 +28,7 @@ import type {
   Footprint,
   WorkKey,
   WorkPath,
+  RefusalCode,
 } from "@pe/host-contracts/agent";
 import {
   documentChangeSpanSchema,
@@ -590,7 +591,7 @@ function remark(db: CoreDb, draft: Draft, ran: boolean) {
       .all();
 }
 
-const refuse = (problem: string, message: string, status = 409) =>
+const refuse = (problem: RefusalCode, message: string, status = 409) =>
   new Refused({ problem, status, message });
 function workRefusal(db: CoreDb, draft: Draft) {
   if (!draft.effects.length && !draft.previewRef) return null;

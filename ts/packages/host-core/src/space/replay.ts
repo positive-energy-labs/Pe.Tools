@@ -4,6 +4,7 @@ import {
   documentBasisSchema,
   documentKeySchema,
   spaceSceneAnswerSchema,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
 import { isPsc1, readPsc1Header } from "./psc1.ts";
@@ -31,7 +32,7 @@ import {
 import { materializePicture, missingPicture, spaceSceneCacheKey, withRecipe } from "./recipes.ts";
 import { evidenceOf, SPACE_SNAPSHOT_INPUT_SCHEMA, stagingReceiptSchema } from "./staging.ts";
 
-const refused = (problem: string, status: number, message: string) =>
+const refused = (problem: RefusalCode, status: number, message: string) =>
   new Refused({ problem, status, message });
 const invalid = (message: string) => refused("space.runner-invalid", 502, message);
 

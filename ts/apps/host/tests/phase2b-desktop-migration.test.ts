@@ -1648,7 +1648,8 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
           republish: () => {},
         } as never,
         { config } as never,
-        () => Effect.fail(new Refused({ problem: "n/a", message: "n/a", status: 409 })),
+        () =>
+          Effect.fail(new Refused({ problem: "revit.unavailable", message: "n/a", status: 409 })),
         () => "http://127.0.0.1:0",
       );
       const unknownExit = await settle(
@@ -1676,7 +1677,8 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
       const composeCmd = gatewayExecutor(
         "pod.member.compose",
         fleet,
-        () => Effect.fail(new Refused({ problem: "n/a", message: "n/a", status: 409 })),
+        () =>
+          Effect.fail(new Refused({ problem: "revit.unavailable", message: "n/a", status: 409 })),
         undefined as never,
       );
       const composeExit = await settle(

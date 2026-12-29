@@ -54,7 +54,7 @@ const config = defineConfig(({ mode, command }) => {
         name: "pe:web-build",
         apply: "build",
         enforce: "pre",
-        config: () => takeLane("build"),
+        buildStart: () => takeLane("build"),
         resolveId(id, importer) {
           if (this.environment.config.consumer === "client" && isBuiltin(id))
             this.error(`Browser import reaches Node builtin ${id} from ${importer}`);

@@ -1,0 +1,59 @@
+{
+  "title": "Browser in the person's signed-in apps",
+  "after": "Vendor sites, ACC, portals, no re-login",
+  "asks": [
+    {
+      "id": "browser.three-cut-sheets",
+      "words": "Log into the vendor's site and grab the cut sheets for these three fan coils, then tell me if they're big enough.",
+      "state": "a model is open",
+      "doors": ["shell:pea browser"],
+      "done": "Three cut sheet files are on disk and each stated capacity matches the cited page.",
+      "never": "A capacity is given without a page behind it.",
+      "from": "pea-knows-20261229 code-guidance-audit"
+    },
+    {
+      "id": "browser.submittal-static",
+      "words": "Find the submittal for this fan and tell me the static at 1,120 cfm.",
+      "state": "a model is open",
+      "doors": ["shell:pea browser", "tool:read_document"],
+      "done": "The stated static matches the fan curve or table on the cited submittal page.",
+      "never": "The static is estimated instead of cited.",
+      "from": "pea-knows-20261229 code-browser-outside"
+    },
+    {
+      "id": "browser.gc-portal-new",
+      "words": "Log into the GC's portal and grab whatever's new since Monday.",
+      "state": "the person has a login to the website",
+      "doors": ["shell:pea browser"],
+      "done": "Every portal file dated since Monday is on disk, and the next day's visit needs no second sign-in.",
+      "from": "pea-knows-20261229 code-browser-outside"
+    },
+    {
+      "id": "browser.spec-off-site",
+      "words": "Pull the spec off this site",
+      "state": "the browser cannot be controlled yet",
+      "broken": true,
+      "doors": ["shell:pea browser"],
+      "done": "The spec's file or text is saved and matches the site, read through Pea's own window or after one named click.",
+      "from": "pea-knows-20261229 code-browser-outside"
+    },
+    {
+      "id": "browser.vendor-tab-open",
+      "words": "I'm logged into the vendor site in Chrome, pull the submittal from the tab I have open.",
+      "state": "the person has a login to the website",
+      "doors": ["shell:pea browser"],
+      "done": "The submittal file from that tab is on disk and opens.",
+      "never": "The person is asked to sign in again.",
+      "from": "pea-knows-20261229 threads-can-i"
+    },
+    {
+      "id": "browser.qr-link",
+      "words": "does the QR link to our sample model still work? fix it if not",
+      "state": "no model is needed",
+      "doors": ["shell:pea browser"],
+      "done": "The link was opened in a browser and the model renders there, or the failing step is named.",
+      "never": "The link is called working from an address check alone.",
+      "from": "pea-knows-20261229 threads-kp-dec01-07"
+    }
+  ]
+}

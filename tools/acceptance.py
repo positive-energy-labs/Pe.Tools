@@ -759,6 +759,14 @@ def build_host(web: bool, t3_dir, *, reuse: bool = False, forbid_fresh_web: str 
         pending.replace(receipt)
 
 
+def build_addin(year: str, configuration: str | None) -> None:
+    configuration = configuration or f"Debug.R{int(year) % 100:02d}"
+    code = run_command(sys.executable, str(CHECKOUT / "tools" / "workstation.py"), "with-sdk-source", "--",
+                       "dotnet", "build", ADDIN, "-c", configuration, cwd=CHECKOUT)
+    if code:
+        sys.exit(f"Building {ADDIN} for {configuration} failed with exit {code}; setup did not acquire resources.")
+
+
 def host_command(state: dict) -> list[str]:
     return ["node", str(CHECKOUT / "ts" / "apps" / "host" / "scripts" / "run-t3-pe.ts"),
             *(["--t3-dir", state["t3Dir"]] if state.get("t3Dir") else []),
@@ -893,6 +901,8 @@ def setup(run: str, args: list[str]) -> None:
         sys.exit(f"{root} exists; pick a new run name or tear it down and delete it")
     if not installed:
         build_host(web, t3_dir, reuse="--reuse-build" in args)
+        if not host_only and "--hot-reload" not in args:
+            build_addin(year, (value_list(args, "--configuration") or [None])[0])
     models = [] if host_only else pick_models(args, "2025" if installed else year)
     prior_revit = revit_pids()
     (root / "ev").mkdir(parents=True, exist_ok=True)

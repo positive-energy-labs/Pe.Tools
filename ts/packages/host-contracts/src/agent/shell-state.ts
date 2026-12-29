@@ -3,6 +3,7 @@ import { documentKeySchema } from "./document-key.ts";
 import { navigationSnapshotSchema } from "./navigation.ts";
 import { registerRowSchema } from "./notice-feed.ts";
 import { jsonValue, placeOpenTicketSchema, placeSchema, THREAD_TABS_MAX } from "./places.ts";
+import type { RefusalCode } from "./walls.ts";
 
 export const shellDomains = ["Machine", "Inventory", "Places", "Work", "Runs"] as const;
 export type ShellDomain = (typeof shellDomains)[number];
@@ -115,7 +116,7 @@ export const shellRefusalCodes = [
   "open-conflict",
   "open-forgotten",
   "moved",
-] as const;
+] as const satisfies readonly RefusalCode[];
 
 export const shellActResultSchema = z.discriminatedUnion("kind", [
   ...placeCommitSchemas,

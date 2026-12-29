@@ -1,4 +1,4 @@
-import type { Caller } from "@pe/host-contracts/agent";
+import type { Caller, RefusalCode } from "@pe/host-contracts/agent";
 import type { AgentRunRef, RunLifecycle } from "../ports.ts";
 import { Refused } from "../services.ts";
 
@@ -19,7 +19,7 @@ export const agentOf = (caller: Caller) => {
 export function makeRunBook() {
   const runs = new Map<string, Run>();
   const stopped = new Set<string>();
-  const refuse = (problem: string, message: string, status = 409) =>
+  const refuse = (problem: RefusalCode, message: string, status = 409) =>
     new Refused({ problem, message, status });
 
   return {

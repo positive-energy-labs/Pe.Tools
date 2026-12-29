@@ -38,8 +38,7 @@ const unreadable = (rows: readonly { parameter: string; reason: string }[] | nul
   (rows ?? []).map(({ parameter, reason }) => ({ parameter, reason }));
 const doc = (key: DocumentKey) => ({ kind: "document" as const, key });
 
-export const planGone = (error: Refused) =>
-  error.problem === "rooms.view-missing" || error.message.includes("RoomsViewMissing");
+export const planGone = (error: Refused) => error.message.includes("RoomsViewMissing");
 
 export const takeoffCaptureCodec: CacheCodec<z.output<typeof takeoffCaptureSchema>> = {
   encode: (value) => textEncoder.encode(JSON.stringify(value)),

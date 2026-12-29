@@ -4,6 +4,7 @@ import {
   documentKeySchema,
   openFenceSchema,
   type DocumentBasisRef,
+  type RefusalCode,
 } from "@pe/host-contracts/agent";
 import { selectionOriginSchema } from "../selection/schema.ts";
 import { and, desc, eq, gt, lt } from "drizzle-orm";
@@ -234,7 +235,7 @@ export class SpaceObservations extends Context.Service<
   }
 >()("pe/SpaceObservations") {}
 
-const refused = (problem: string, status: number, message: string) =>
+const refused = (problem: RefusalCode, status: number, message: string) =>
   new Refused({ problem, status, message });
 const unavailable = (message: string) => () => refused("space.unavailable", 503, message);
 const textEncoder = new TextEncoder();
