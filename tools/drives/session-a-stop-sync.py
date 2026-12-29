@@ -157,10 +157,10 @@ with Drive("stop-sync", needs="windows") as d:
     def windows(name):
         query = urlencode({"read": "dialogs", "session": json.dumps({"id": session})})
         answered = d.http(name, "GET", f"/instances/readings?{query}")
-        return [w for w in answered["result"]["windows"] or [] if w["title"] == "Pe drive dialog"]
+        return [w for w in answered["dialogs"] if w["title"] == "Pe drive dialog"]
 
     def dismiss(name, window, **expect):
-        return d.act(name, "instances.dialogs", revit | {"hwnd": window["handle"]}, host, **expect)
+        return d.act(name, "instances.answer", revit | {"hwnd": window["hwndHex"], "close": True}, host, **expect)
 
     def raised(name):
         d.script(name, DIALOG, model)
@@ -176,7 +176,7 @@ with Drive("stop-sync", needs="windows") as d:
         d.check("Revit answers again", d.script("after the dialog", "Result(new { ok = true });", model)["ok"])
 
         second = raised("open another dialog")
-        lease = d.sdk("lease the seat as driver", "seat", "acquire", "--actor", "driver", "--hwnd", second["handle"], "--pid", revit["session"]["process"]["pid"])
+        lease = d.sdk("lease the seat as driver", "seat", "acquire", "--actor", "driver", "--hwnd", second["hwndHex"], "--pid", revit["session"]["process"]["pid"])
         try:
             d.check("driver has the seat", lease.get("status") == "acquired" and lease.get("leaseId"), {k: lease.get(k) for k in ("status", "code", "detail")})
             dismiss("dismiss while driver has the seat", second, refused="driver")
@@ -225,7 +225,7 @@ with Drive("stop-sync", needs="windows") as d:
     def poll_windows():
         query = urlencode({"read": "dialogs", "session": json.dumps({"id": session})})
         answered = d.request("GET", f"/instances/readings?{query}")["body"]
-        return [w for w in ((answered.get("result") or {}).get("windows") or []) if w["title"] == "Pe drive dialog"]
+        return [w for w in answered.get("dialogs") or [] if w["title"] == "Pe drive dialog"]
 
     def check_in_op_dialog(label, code, *, page_caller):
         box = []

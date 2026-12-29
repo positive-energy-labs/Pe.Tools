@@ -79,7 +79,7 @@
       "words": "it won't open the model, something about missing links",
       "state": "a model stops on missing links while opening",
       "broken": true,
-      "doors": ["op:instances.open", "op:instances.dialogs"],
+      "doors": ["op:instances.open", "op:instances.answer"],
       "done": "The model is open and the missing links are listed.",
       "from": "pea-knows-20261229 threads-kp-nov26-30"
     },

@@ -746,9 +746,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const dialogSig = (rows: readonly MachineSession["row"][] | undefined) =>
     (rows ?? [])
       .flatMap((r) =>
-        r.custody === "controlled" && r.dialogs?.length && r.process
-          ? [JSON.stringify([r.process.pid, r.dialogs])]
-          : [],
+        r.dialogs?.length && r.process ? [JSON.stringify([r.process.pid, r.dialogs])] : [],
       )
       .join("|");
   yield* Effect.forkScoped(

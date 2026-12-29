@@ -88,6 +88,13 @@ export const machineAttachmentSchema = z
   })
   .readonly();
 
+const revitDialogSchema = SeatDialogSnapshotSchema.and(
+  z.object({
+    addin: z.object({ name: z.string(), location: z.string(), ours: z.boolean() }).optional(),
+  }),
+);
+export type RevitDialog = z.infer<typeof revitDialogSchema>;
+
 const machineSessionRowSchema = PublicSessionObservationSchema.and(
   z
     .object({
@@ -98,7 +105,8 @@ const machineSessionRowSchema = PublicSessionObservationSchema.and(
           detail: z.string().nullable(),
         })
         .optional(),
-      dialogs: z.array(SeatDialogSnapshotSchema).nullable().optional(),
+      dialogs: z.array(revitDialogSchema).readonly().nullable().optional(),
+      dialogsUnread: z.string().nullable().optional(),
     })
     .loose(),
 ).readonly();
@@ -207,8 +215,13 @@ export const planWaits = (machine: Pick<Machine, "update">): OfferedUpdate | nul
 
 export function dialogWords(dialogs: readonly SeatDialogSnapshot[]) {
   const w = dialogs.find((x) => x.isModal) ?? dialogs[0];
-  const parts = [w?.title.trim(), w?.bodyText.trim()].filter(Boolean);
-  return parts.length ? parts.map((s) => `"${s}"`).join(": ") : "a dialog";
+  if (!w) return "a dialog";
+  const title = w.title.trim();
+  const body = w.bodyText.trim();
+  const named = title ? `"${title}"` : "a dialog";
+  const says = body ? `${named}: "${body}"` : `${named}, whose text could not be read`;
+  const buttons = w.buttons.map((button) => button.text.trim()).filter(Boolean);
+  return `${says} (window ${w.hwndHex}${buttons.length ? `, buttons: ${buttons.join(", ")}` : ""})`;
 }
 
 export function attention(machine: Machine | DiscoveryMachine): string[] {
@@ -220,7 +233,7 @@ export function attention(machine: Machine | DiscoveryMachine): string[] {
     if (failure) out.push(failure);
   }
   for (const session of machine.revit.sessions ?? [])
-    if (session.row.custody === "controlled" && session.row.dialogs?.length)
+    if (session.row.dialogs?.length)
       out.push(`Revit ${session.row.revitMajorYear} waits on ${dialogWords(session.row.dialogs)}`);
   return out;
 }

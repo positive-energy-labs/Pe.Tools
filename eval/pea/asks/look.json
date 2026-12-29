@@ -27,6 +27,14 @@
       "doors": ["op:revit.context.view-image.focus", "op:revit.context.lens"],
       "done": "A readable close-up picture shows the elbow and its neighbours.",
       "from": "pea-knows-20261229 threads-kp-oct"
+    },
+    {
+      "id": "look.my-revit-screen",
+      "words": "Can you see what's on my Revit screen?",
+      "state": "the person started Revit themselves",
+      "doors": ["tool:capture_view", "op:instances.read"],
+      "done": "A picture of that Revit window is shown and any dialog on it is named.",
+      "from": "revit-hands-20261229 h1"
     }
   ]
 }

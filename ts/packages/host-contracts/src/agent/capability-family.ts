@@ -8,7 +8,7 @@ const familyKeys = {
     "op:revit.context.document-session",
     "route:machine-controls",
   ],
-  popups: ["op:instances.dialogs", "op:instances.answer"],
+  popups: ["op:instances.answer"],
   models: ["op:instances.open", "op:instances.plan-open", "op:document.temporary."],
   sync: ["op:instances.save", "op:instances.close"],
   autodesk: ["op:project.home.", "op:revit.apply.parameters-service-cache."],

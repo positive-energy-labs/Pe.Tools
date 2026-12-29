@@ -1,5 +1,4 @@
 import {
-  mapSdkCustody,
   revitWindowCapturePath,
   revitWindowCaptureRequestSchema,
   type RevitWindowCaptureRequest,
@@ -10,16 +9,7 @@ import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { readFile } from "node:fs/promises";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { requireHostMount } from "./command-registry.ts";
-import {
-  DesktopHostConfig,
-  resolveDesktopHostConfig,
-  type DesktopHostConfigValue,
-} from "./desktop-config.ts";
-import {
-  RevitOperatorClient,
-  sessionOwnedByConfig,
-  ticksToUnixMs,
-} from "./local/revit-transport.ts";
+import { RevitOperatorClient, ticksToUnixMs } from "./local/revit-transport.ts";
 
 class WindowCaptureProblem extends Schema.TaggedError<WindowCaptureProblem>()(
   "WindowCaptureProblem",
@@ -34,7 +24,8 @@ const stale = () =>
   new WindowCaptureProblem({
     status: 409,
     problem: "capture.stale",
-    message: "The Revit window no longer matches the previous observation.",
+    message:
+      "The Revit window no longer matches the previous observation. Capture it again without `previous`.",
   });
 
 const sdkUnavailable = () =>
@@ -54,7 +45,6 @@ const pngUnavailable = () =>
 const pngHeader = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 
 const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
-  config: DesktopHostConfigValue,
   request: RevitWindowCaptureRequest,
   origin: "agent" | "human",
   fleet?: RevitFleet["Service"],
@@ -80,7 +70,8 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
     return yield* new WindowCaptureProblem({
       status: 409,
       problem: "capture.ambiguous",
-      message: "More than one active SDK session matches this ID.",
+      message:
+        'More than one open Revit has this session ID. Read op:instances.read {"read":"sessions"} and pass the exact launchId.',
     });
   const row = rows[0];
   if (!row || !row.process) {
@@ -88,25 +79,10 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
     return yield* new WindowCaptureProblem({
       status: 409,
       problem: "capture.session-unavailable",
-      message: "No active SDK session matches this ID.",
-    });
-  }
-  if (mapSdkCustody(row.custody) !== "controlled") {
-    return yield* new WindowCaptureProblem({
-      status: 403,
-      problem: "capture.custody-refused",
       message:
-        "Window capture requires a controlled session; user-owned sessions are observed only.",
+        'No open Revit has this session ID. Read op:instances.read {"read":"sessions"} for the ones that do.',
     });
   }
-  if (!sessionOwnedByConfig(row, config)) {
-    return yield* new WindowCaptureProblem({
-      status: 409,
-      problem: "capture.session-owner-mismatch",
-      message: "This Revit session belongs to a different Pe.Tools runtime.",
-    });
-  }
-
   const pid = row.process.pid;
   const startedAt = ticksToUnixMs(row.process.startTimeUtcTicks);
   if (!Number.isSafeInteger(pid) || pid <= 0 || startedAt <= 0) return yield* sdkUnavailable();
@@ -197,9 +173,6 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
 
 export const revitWindowCaptureRoute = Layer.unwrap(
   Effect.gen(function* () {
-    const config = Option.getOrElse(yield* Effect.serviceOption(DesktopHostConfig), () =>
-      resolveDesktopHostConfig(),
-    );
     const runs = yield* RunRegistry;
     const fleet = Option.getOrUndefined(yield* Effect.serviceOption(RevitFleet));
     return HttpRouter.add(
@@ -232,7 +205,6 @@ export const revitWindowCaptureRoute = Layer.unwrap(
                 "Pass an exact SDK session ID and, optionally, a previous window observation.",
             });
           const capture = yield* captureWindow(
-            config,
             input.data,
             caller.kind === "human" ? "human" : "agent",
             fleet,

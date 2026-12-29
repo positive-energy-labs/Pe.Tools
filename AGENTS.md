@@ -49,4 +49,4 @@ Agents are users of everything here. Give APIs, tools, and errors UI-level care:
 | Live behavior check in Revit | a script on `tools/drive.py` (failed drive leaves Revit open; fix and re-run) |
 | Delete a worktree or scratch tree | `python tools/clean.py <path>` |
 
-Code and tools (`--help`, `pe-revit guide`, script docstrings) outrank docs. `docs/ARCHITECTURE.md` is one page on how the parts fit. Feature decisions, dead ends, and open work live in `docs/features/<name>/LEDGER.md`; cross-feature choices live in `docs/adr/`. Read `docs` before writing Markdown, and `house` before changing UI. Scratch goes in `.artifacts/`.
+Code and tools (`--help`, script docstrings) outrank docs. `docs/ARCHITECTURE.md` is one page on how the parts fit. Feature decisions, dead ends, and open work live in `docs/features/<name>/LEDGER.md`; cross-feature choices live in `docs/adr/`. Read `docs` before writing Markdown, and `house` before changing UI. Scratch goes in `.artifacts/`.

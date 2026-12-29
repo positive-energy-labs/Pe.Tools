@@ -5,7 +5,6 @@ import {
   type Machine,
 } from "@pe/host-contracts/agent";
 import type { PublicSessionObservation } from "@pe/revit-client/operator-protocol";
-import { resolveStateRoot } from "@pe/revit-client/process-identity";
 import type { CloudDocEntry, OpEnvelope } from "@pe/revit-client/protocol";
 import { Effect, Option, RcMap } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
@@ -26,6 +25,7 @@ import {
   type RevitOperatorService,
 } from "./local/revit-transport.ts";
 import type { SdkReading } from "./pe-services.ts";
+import { findRevit, readDialogs, sdkStateRootFor } from "./revit-dialogs.ts";
 
 export function resolveStartProject(lane: HostLane, sourceRoot: string | null): string | undefined {
   return lane === "dev" && sourceRoot
@@ -35,11 +35,14 @@ export function resolveStartProject(lane: HostLane, sourceRoot: string | null): 
 
 const STATUS_TIMEOUT_MS = 60_000;
 
-type SdkSessionSelector = Extract<SdkReading, { session?: unknown }>["session"];
+type SdkSessionSelector = NonNullable<Extract<SdkReading, { session?: unknown }>["session"]>;
 
-function sdkStateRootFor(config: DesktopHostConfigValue): string {
-  return config.revitState.kind === "isolated" ? config.revitState.stateRoot : resolveStateRoot();
-}
+const whenAbsent =
+  <T>(empty: T) =>
+  (error: NodeJS.ErrnoException): T => {
+    if (error.code === "ENOENT") return empty;
+    throw error;
+  };
 
 function parseCloudPathMeta(rawPath: string): {
   readonly isCloud: boolean;
@@ -117,7 +120,7 @@ async function readRevitIniRecents(appDataRoot?: string): Promise<CapabilityRece
     (process.platform === "win32" ? process.env.APPDATA : undefined);
   if (!base) return [];
   const revitDir = join(base, "Autodesk", "Revit");
-  const entries = await readdir(revitDir, { withFileTypes: true }).catch(() => []);
+  const entries = await readdir(revitDir, { withFileTypes: true }).catch(whenAbsent([]));
   const results: CapabilityRecent[] = [];
   for (const dir of entries) {
     if (!dir.isDirectory()) continue;
@@ -125,7 +128,7 @@ async function readRevitIniRecents(appDataRoot?: string): Promise<CapabilityRece
     if (!yearMatch) continue;
     const year = Number.parseInt(yearMatch[1]!, 10);
     const iniPath = join(revitDir, dir.name, "Revit.ini");
-    const rawBytes = await readFile(iniPath).catch(() => null);
+    const rawBytes = await readFile(iniPath).catch(whenAbsent(null));
     if (!rawBytes) continue;
     const raw = decodeRevitIni(rawBytes);
     let inRecentSection = false;
@@ -208,28 +211,29 @@ async function readDurableOps(
   stateRoot: string,
   limit?: number,
   sessionFilter?: DurableOpsSessionFilter,
-): Promise<readonly OpEnvelope[]> {
+): Promise<{ readonly operations: readonly OpEnvelope[]; readonly unreadable: readonly string[] }> {
   const productsDir = join(stateRoot, "products");
-  const products = await readdir(productsDir, { withFileTypes: true }).catch(() => []);
+  const products = await readdir(productsDir, { withFileTypes: true }).catch(whenAbsent([]));
   const envelopes: OpEnvelope[] = [];
+  const unreadable: string[] = [];
   for (const prod of products) {
     if (!prod.isDirectory()) continue;
     const claimsDir = join(productsDir, prod.name, "claims");
-    const shards = await readdir(claimsDir, { withFileTypes: true }).catch(() => []);
+    const shards = await readdir(claimsDir, { withFileTypes: true }).catch(whenAbsent([]));
     for (const shard of shards) {
       if (!shard.isDirectory()) continue;
       const reqDirs = await readdir(join(claimsDir, shard.name), { withFileTypes: true }).catch(
-        () => [],
+        whenAbsent([]),
       );
       for (const reqDir of reqDirs) {
         if (!reqDir.isDirectory()) continue;
         const folder = join(claimsDir, shard.name, reqDir.name);
-        const [admitRaw, terminalRaw] = await Promise.all([
-          readFile(join(folder, "admit.json"), "utf8").catch(() => null),
-          readFile(join(folder, "terminal.json"), "utf8").catch(() => null),
-        ]);
-        if (!admitRaw && !terminalRaw) continue;
         try {
+          const [admitRaw, terminalRaw] = await Promise.all([
+            readFile(join(folder, "admit.json"), "utf8").catch(whenAbsent(null)),
+            readFile(join(folder, "terminal.json"), "utf8").catch(whenAbsent(null)),
+          ]);
+          if (!admitRaw && !terminalRaw) continue;
           const admit = admitRaw ? (JSON.parse(admitRaw) as Record<string, unknown>) : null;
           if (sessionFilter && !claimMatchesSession(admit, sessionFilter)) {
             continue;
@@ -252,7 +256,9 @@ async function readDurableOps(
               envelopes.push(merged as OpEnvelope);
             }
           }
-        } catch {}
+        } catch (error) {
+          unreadable.push(`${folder}: ${error instanceof Error ? error.message : String(error)}`);
+        }
       }
     }
   }
@@ -261,7 +267,10 @@ async function readDurableOps(
     const timeB = Date.parse(b.settledAtUtc ?? b.admittedAtUtc ?? "") || 0;
     return timeB - timeA || a.requestId.localeCompare(b.requestId);
   });
-  return limit && limit > 0 ? envelopes.slice(0, limit) : envelopes;
+  return {
+    operations: limit && limit > 0 ? envelopes.slice(0, limit) : envelopes,
+    unreadable,
+  };
 }
 
 async function findSessionPipe(
@@ -284,21 +293,19 @@ async function findSessionPipe(
 
 async function resolveSessionObservation(
   operator: RevitOperatorService,
-  selection: SdkSessionSelector | undefined,
+  selection: SdkSessionSelector,
   signal?: AbortSignal,
-): Promise<PublicSessionObservation | null> {
-  if (selection && "pid" in selection) {
-    const live = await operator.listSessions({ liveOnly: true }, signal).catch(() => []);
-    return live.find((s) => s.process?.pid === selection.pid) ?? null;
-  }
-  if (selection && "id" in selection) {
-    const all = await operator.listSessions(undefined, signal).catch(() => []);
-    return all.find((s) => s.launchId === selection.id) ?? null;
-  }
-  const live = await operator.listSessions({ liveOnly: true }, signal).catch(() => []);
-  if (live.length > 0) return live[0] ?? null;
-  const all = await operator.listSessions(undefined, signal).catch(() => []);
-  return all.find((s) => s.state !== "stopped" && s.state !== "failed") ?? all[0] ?? null;
+): Promise<PublicSessionObservation> {
+  const byId = "id" in selection;
+  const sessions = await operator.listSessions(byId ? undefined : { liveOnly: true }, signal);
+  const row = sessions.find((session) =>
+    byId ? session.launchId === selection.id : session.process?.pid === selection.pid,
+  );
+  if (!row)
+    throw new Error(
+      `No Revit session matches ${JSON.stringify(selection)}. Read op:instances.read {"read":"sessions"} for the sessions this computer has.`,
+    );
+  return row;
 }
 
 const readSdk = Effect.fn("Sdk.reading")(function* (
@@ -337,7 +344,7 @@ const readSdk = Effect.fn("Sdk.reading")(function* (
         }
         case "doctor": {
           const [installs, sessions] = await Promise.all([
-            operator.listRevitInstalls(undefined, signal).catch(() => []),
+            operator.listRevitInstalls(undefined, signal),
             operator.listSessions(undefined, signal),
           ]);
           const revitYears = [
@@ -355,7 +362,9 @@ const readSdk = Effect.fn("Sdk.reading")(function* (
         }
         case "recents": {
           if (config.revitState.kind === "isolated") {
-            const raw = await readFile(config.revitState.recentsFile, "utf8").catch(() => null);
+            const raw = await readFile(config.revitState.recentsFile, "utf8").catch(
+              whenAbsent(null),
+            );
             const recents = raw ? (JSON.parse(raw) as unknown) : [];
             const valid = Array.isArray(recents)
               ? recents.flatMap((row) => {
@@ -391,71 +400,45 @@ const readSdk = Effect.fn("Sdk.reading")(function* (
           return { launchId: target.launchId, documents };
         }
         case "dialogs": {
-          if (request.session && "pid" in request.session) {
-            return await operator.seatDialogs(request.session.pid, signal);
-          }
-          const target = await findSessionPipe(operator, request.session, signal);
-          if (!target?.pid) return { dialogs: [] };
-          return await operator.seatDialogs(target.pid, signal);
+          const { process } = await findRevit(operator, request.session, signal);
+          return { process, ...(await readDialogs(operator, config, process.pid, signal)) };
         }
         case "logs": {
-          const selected = await resolveSessionObservation(operator, request.session, signal);
-          const launchId =
-            selected?.launchId ??
-            (request.session && "id" in request.session ? request.session.id : null);
-          if (!launchId) {
-            return { launchId: null, sessionDir: null, logFiles: [], tailLines: [], items: [] };
-          }
-          try {
-            const logs = await operator.getSessionLogs(
-              {
-                launchId,
-                tail: request.tail ?? 100,
-                ...(config.revitState.kind === "isolated"
-                  ? { stateRoot: config.revitState.stateRoot }
-                  : {}),
-              },
-              signal,
-            );
-            return { ...logs, items: logs.tailLines };
-          } catch {
-            return { launchId, sessionDir: null, logFiles: [], tailLines: [], items: [] };
-          }
+          const { launchId } = await resolveSessionObservation(operator, request.session, signal);
+          const logs = await operator.getSessionLogs(
+            {
+              launchId,
+              tail: request.tail ?? 100,
+              ...(config.revitState.kind === "isolated"
+                ? { stateRoot: config.revitState.stateRoot }
+                : {}),
+            },
+            signal,
+          );
+          return { ...logs, items: logs.tailLines };
         }
         case "ops": {
           const selected = await resolveSessionObservation(operator, request.session, signal);
-          const launchId =
-            selected?.launchId ??
-            (request.session && "id" in request.session ? request.session.id : null);
-          if (request.session && !selected) {
-            return {
-              launchId,
-              productId: PE_TOOLS_PRODUCT_ID,
-              operations: [],
-              items: [],
-            };
-          }
-          const sessionFilter: DurableOpsSessionFilter | undefined = selected
-            ? {
-                ...(findPeProduct(selected)?.agentId
-                  ? { agentId: findPeProduct(selected)!.agentId! }
-                  : {}),
-                ...(selected.process?.pid !== undefined ? { pid: selected.process.pid } : {}),
-                ...(selected.process?.startTimeUtcTicks
-                  ? { startTimeUtcTicks: selected.process.startTimeUtcTicks }
-                  : {}),
-              }
-            : undefined;
-          const operations = await readDurableOps(
+          const agentId = findPeProduct(selected)?.agentId;
+          const { operations, unreadable } = await readDurableOps(
             sdkStateRootFor(config),
             request.tail,
-            sessionFilter,
+            {
+              ...(agentId ? { agentId } : {}),
+              ...(selected.process
+                ? {
+                    pid: selected.process.pid,
+                    startTimeUtcTicks: selected.process.startTimeUtcTicks,
+                  }
+                : {}),
+            },
           );
           return {
-            launchId,
+            launchId: selected.launchId,
             productId: PE_TOOLS_PRODUCT_ID,
             operations,
             items: operations,
+            unreadable,
           };
         }
       }
