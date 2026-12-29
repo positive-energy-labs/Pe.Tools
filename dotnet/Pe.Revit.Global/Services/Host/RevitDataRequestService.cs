@@ -216,7 +216,7 @@ internal sealed class RevitDataRequestService {
             if (Lib.WorksharingDisclosures.Disclose(document, ids) is { } disclosed) {
                 var named = string.Join(", ", disclosed.Elements.Select(e => $"{e.Id} {e.Name} ({e.Status})"));
                 var message = $"Rehearsal refused on a workshared model. It could borrow {named}. No transaction was opened.";
-                throw BridgeOperationExceptions.Conflict(message, [BridgeOperationExceptions.Issue("$", "DuctsRehearsalWouldBorrow", message, "Plan the write, or rehearse on a non-workshared copy.")]);
+                throw BridgeOperationExceptions.Conflict(message, [BridgeOperationExceptions.Issue("$", "DuctsRehearsalWouldBorrow", message, $"Plan the write instead. {RehearsalPolicy.CopyDoor}")]);
             }
             var detail = outcome.Reason ?? "Rehearsal was refused before opening any transaction.";
             throw BridgeOperationExceptions.Conflict(detail, [BridgeOperationExceptions.Issue("$", "RehearsalRefused", detail, "Resolve the rehearsal precondition and retry.")]);

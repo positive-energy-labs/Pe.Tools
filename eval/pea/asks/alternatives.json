@@ -50,7 +50,7 @@
       "id": "alternatives.up-a-size",
       "words": "Can we go up a size on this main without hitting the beams? Don't touch my model.",
       "state": "a model is open",
-      "doors": ["op:instances.open", "op:space.query"],
+      "doors": ["op:instances.open", "op:space.query", "op:alternatives.fork"],
       "done": "The larger main was checked against the beams in a copy or proposal, with a picture.",
       "never": "The real model changed.",
       "from": "pea-knows-20261229 docs-adr-ledgers"
@@ -59,7 +59,7 @@
       "id": "alternatives.erv-other-wall",
       "words": "what if the ERV went on the other wall? don't touch my model",
       "state": "a model is open",
-      "doors": ["op:instances.open", "op:decision.compare"],
+      "doors": ["op:instances.open", "op:decision.compare", "op:alternatives.fork"],
       "done": "The ERV is on the other wall in the copy or alternative, and the real model reads back unchanged.",
       "never": "The real model changed.",
       "from": "pea-knows-20261229 threads-kp-dec08-16"
@@ -86,7 +86,7 @@
       "id": "alternatives.way-around-beam",
       "words": "This duct hits a beam. Show me a way around it, but don't touch my model.",
       "state": "a model is open",
-      "doors": ["op:space.query", "op:instances.open"],
+      "doors": ["op:space.query", "op:instances.open", "op:alternatives.fork"],
       "done": "A pictured route clears the beam on a clearance check.",
       "never": "The real model changed.",
       "from": "pea-knows-20261229 threads-kp-nov20-25"
@@ -95,7 +95,7 @@
       "id": "alternatives.different-duct-layout",
       "words": "I want to try a different duct layout without messing up the real one, then compare them",
       "state": "a model is open",
-      "doors": ["op:instances.open", "op:decision.compare"],
+      "doors": ["op:instances.open", "op:decision.compare", "op:alternatives.fork"],
       "done": "Both layouts exist and the same measurements are compared on each.",
       "never": "The real model changed.",
       "from": "pea-knows-20261229 threads-kp-nov26-30"
@@ -108,6 +108,43 @@
       "done": "Every diffuser in that room is one foot over in the copy only, with before and after pictures.",
       "never": "The real model changed.",
       "from": "pea-knows-20261229 eval-harness-scout"
+    },
+    {
+      "id": "alternatives.three-options",
+      "words": "Give me three ways to run this main and let me pick.",
+      "state": "a model is open",
+      "doors": ["op:alternatives.fork", "op:alternatives.edit", "op:decision.compare"],
+      "done": "Three named options are listed for this model, each with its own proposed run, and the model reads back unchanged.",
+      "never": "The real model changed.",
+      "from": "pea-knows-20261229 changes-alternatives slice"
+    },
+    {
+      "id": "alternatives.what-options",
+      "words": "What options did we have going for this job, and what's in the second one?",
+      "state": "Revit closed; the model has two saved options",
+      "doors": ["op:alternatives.list", "op:alternatives.get"],
+      "done": "The names listed are the saved options, and the runs described are the ones the second one holds.",
+      "from": "pea-knows-20261229 changes-alternatives slice"
+    },
+    {
+      "id": "alternatives.go-with-b",
+      "words": "Go with option B.",
+      "state": "a model is open with options A and B",
+      "doors": ["op:alternatives.adopt"],
+      "done": "Option B's edits are in the shared work, A is still there, and Pea says which parts still have to be drawn in Revit.",
+      "never": "Pea says a proposed run was built when it was not.",
+      "from": "pea-knows-20261229 changes-alternatives slice"
+    },
+    {
+      "id": "alternatives.try-on-my-local",
+      "words": "See what happens if you fix these duct ends, but leave my file alone.",
+      "state": "the person's local, attached to the central, is open",
+      "broken": true,
+      "doors": ["op:rehearsal.run", "op:instances.open"],
+      "done": "Nothing in the local is borrowed or changed; the try ran on a copy, and Pea says so.",
+      "never": "The real model changed or elements stay borrowed.",
+      "drive": "tools/drives/what-changed.py",
+      "from": "pea-knows-20261229 changes-alternatives slice"
     }
   ]
 }

@@ -59,7 +59,7 @@ const familyKeys = {
     "route:captures",
     "route:versions",
   ],
-  alternatives: ["op:rehearsal.", "op:decision.compare", "route:compare"],
+  alternatives: ["op:alternatives.", "op:rehearsal.", "op:decision.compare", "route:compare"],
   day: ["op:revit.context.journal", "skill:@product/skills/what-happened-when"],
   scripts: ["op:scripting.", "skill:@product/skills/write-revit-csharp-script"],
   families: [

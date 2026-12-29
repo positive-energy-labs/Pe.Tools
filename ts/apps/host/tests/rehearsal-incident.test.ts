@@ -18,7 +18,13 @@ import { snapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
 import { connOf } from "../../../products/ducts/domain/src/snapshot.fixture.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { settle } from "./settle.ts";
-import { bootSpaceHost, NATIVE_REHEARSAL, peDbGet, type RehearsalAsk } from "./space-host.ts";
+import {
+  bootSpaceHost,
+  designed,
+  NATIVE_REHEARSAL,
+  peDbGet,
+  type RehearsalAsk,
+} from "./space-host.ts";
 import {
   DOC,
   FENCE,
@@ -154,13 +160,12 @@ async function proveIncident({
   try {
     const point = await host.http("/pe/history", { kind: "captured", document: DOC }, human);
     const fork = async (name: string) => {
-      const result = await host.http(
-        "/pe/alternatives",
-        { document: DOC, point: point.json.id, name },
-        human,
-      );
-      expect(result.status, result.text).toBe(200);
-      return { id: result.json.alternativeId, revision: 0 };
+      const forked = await designed(host, human, "fork", {
+        document: DOC,
+        point: point.json.id,
+        name,
+      });
+      return { id: forked.alternativeId, revision: 0 };
     };
     const alternative = await fork("Try placement");
     const request = { kind: "placement-commit", placement: { level: "Level 9" }, alternative };

@@ -28,12 +28,12 @@ export const readOp = (
     bridgeSessionId: session ?? undefined,
   });
 
-export const admitOp = (key: string, input: object, target: OpenedTarget) =>
+export const admitOp = (key: string, input: object, target: OpenedTarget | null) =>
   submitAction(
     {
       id: crypto.randomUUID(),
       key,
-      target: documentTarget(target),
+      target: target ? documentTarget(target) : { kind: "host" },
       input: { ...input },
     },
     "",

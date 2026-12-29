@@ -1,4 +1,5 @@
 import {
+  proposalsSchema,
   spacePinSchema,
   SPACE_PROPOSALS_ROUTE,
   type adoptedSchema,
@@ -12,7 +13,7 @@ import { z } from "zod";
 import { AuthorityDb, BlobStore, type CoreDb, type Sync, type Writer } from "../ports.ts";
 import { CheckpointHistory, Refused, WorkRoutes, WorkWrite } from "../services.ts";
 import { makeAlternativeReader } from "./alternative-reader.ts";
-import { proposalsSchema, validateProposals } from "../selection/proposals.ts";
+import { validateProposals } from "../selection/proposals.ts";
 import { workAuthor } from "../identity.ts";
 import { workAddress } from "../journal/json.ts";
 import { readWork } from "../journal/work-rows.ts";
@@ -186,7 +187,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
       return yield* refused(
         "history.unavailable",
         409,
-        `History point '${input.point}' is unavailable`,
+        `History point '${input.point}' is not stored. Omit point to fork from today.`,
       );
     if (point.value.point.document !== input.document)
       return yield* refused(
@@ -199,7 +200,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
       return yield* refused(
         "alternative.base-gap",
         409,
-        `History point '${input.point}' cannot serve its Work for ${lost.map((g) => g.subject).join(", ")}`,
+        `History point '${input.point}' cannot serve its Work for ${lost.map((g) => g.subject).join(", ")}. Omit point to fork from today.`,
       );
     const base: Head["base"] = [];
     for (const captured of point.value.work)
@@ -281,7 +282,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
       return yield* refused(
         "alternative.name-taken",
         409,
-        `An alternative named '${input.name}' exists`,
+        `An alternative named '${input.name}' exists. Change it with op:alternatives.edit, or fork under another name.`,
       );
     if (written === "full")
       return yield* refused(
@@ -319,7 +320,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
       return yield* refused(
         "alternative.stale",
         409,
-        `Alternative '${head.name}' is at revision ${head.latest}, not ${input.expectedRevision}`,
+        `Alternative '${head.name}' is at revision ${head.latest}, not ${input.expectedRevision}. Read it with op:alternatives.get and send again with expectedRevision ${head.latest}.`,
       );
     if (head.latest + 1 >= MAX_ALTERNATIVE_REVISIONS)
       return yield* refused("alternative.full", 507, `Alternative '${head.name}' is full`);
@@ -379,7 +380,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
       return yield* refused(
         "alternative.stale",
         409,
-        `Alternative '${head.name}' moved; re-read it`,
+        `Alternative '${head.name}' changed while this was saved. Read it with op:alternatives.get and send again.`,
       );
     return yield* view(nextHead, rev);
   });
@@ -464,7 +465,7 @@ export const makeDesignAlternatives = Effect.gen(function* () {
       return yield* refused(
         "alternative.stale",
         409,
-        `Alternative '${head.name}' is at revision ${head.latest}, not ${input.expectedRevision}`,
+        `Alternative '${head.name}' is at revision ${head.latest}, not ${input.expectedRevision}. Read it with op:alternatives.get and send again with expectedRevision ${head.latest}.`,
       );
     const chosen = yield* view(head, yield* loadRevision(head, head.latest));
     if (chosen.gaps.length > 0)

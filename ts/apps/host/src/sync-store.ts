@@ -168,6 +168,9 @@ export const timelineSyncs = Effect.fn("SyncHandoff.timeline")(function* (
   );
 });
 
+const ANOTHER_SYNC =
+  'Choose another sync row whose captureOutcome is "captured" or "no-change" from route:reads.value { read: "shell.activity" }.';
+
 interface SyncCompareGap {
   readonly occurrenceId: string;
   readonly at: string | null;
@@ -200,14 +203,15 @@ export const compareSyncOccurrences = Effect.fn("SyncHandoff.compare")(function*
     return yield* refused(
       "selection.document-mismatch",
       409,
-      `Sync ${beforeId} is of Source ${first.after.source} and sync ${afterId} of Source ${second.after.source}: two models' syncs do not compare.`,
+      `Sync ${beforeId} is of Source ${first.after.source} and sync ${afterId} of Source ${second.after.source}: two models' syncs do not compare. Choose two rows with the same after.source.`,
     );
   for (const [id, found] of records) {
     if (Option.isNone(found)) {
       gaps.push({
         occurrenceId: id,
         at: null,
-        reason: "No sync occurrence with this ID is stored.",
+        reason:
+          'Pe kept no sync with this id on this PC. Find sync ids in rows with source "sync" from route:reads.value { read: "shell.activity" }. If the model has none, it is not workshared, or Pe was not running in Revit when it was synchronized. Two syncs made with Pe running can be compared.',
       });
       continue;
     }
@@ -218,7 +222,7 @@ export const compareSyncOccurrences = Effect.fn("SyncHandoff.compare")(function*
       gaps.push({
         occurrenceId: id,
         at: record.at,
-        reason: captureGapReason(record, capture.state),
+        reason: `${captureGapReason(record, capture.state)} ${ANOTHER_SYNC}`,
       });
   }
   if (gaps.length) return { status: "gap", gaps };
@@ -233,7 +237,7 @@ export const compareSyncOccurrences = Effect.fn("SyncHandoff.compare")(function*
     };
   } catch (error) {
     if (error instanceof MixedScopeError)
-      return yield* refused("sync.mixed-scope", 409, error.message);
+      return yield* refused("sync.mixed-scope", 409, `${error.message} ${ANOTHER_SYNC}`);
     throw error;
   }
 });

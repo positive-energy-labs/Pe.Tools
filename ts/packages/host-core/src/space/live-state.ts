@@ -1,4 +1,5 @@
 import {
+  basisConflicts,
   canonicalRouteInput,
   type DocumentBasisRef,
   type DocumentKey,
@@ -116,8 +117,7 @@ export const liveSourcesLayer = Layer.effect(
   }),
 );
 
-const sameBasis = (a: DocumentBasisRef, b: DocumentBasisRef) =>
-  canonicalRouteInput(a) === canonicalRouteInput(b);
+const sameBasis = (a: DocumentBasisRef, b: DocumentBasisRef) => basisConflicts(a, b).length === 0;
 
 const readSources = new WeakMap<LiveModelState, string | null>();
 
@@ -268,9 +268,7 @@ export const notCaptured = (
     return `Revit could not report the links loaded in the open model at ${open}; no capture stands for it.`;
   const since = last
     ? `the last capture is revision ${last.host.revision} of opening ${last.host.fence.openId}, read ${last.observedAt}${
-        canonicalRouteInput(last.host) === canonicalRouteInput(state.host)
-          ? " with other linked models"
-          : ""
+        sameBasis(last.host, state.host) ? " with other linked models" : ""
       }.`
     : "nothing of it is captured.";
   return `No capture of the open model at ${open}; ${since}`;

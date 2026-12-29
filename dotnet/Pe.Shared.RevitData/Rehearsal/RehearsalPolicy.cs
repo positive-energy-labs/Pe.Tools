@@ -6,9 +6,11 @@ using Pe.Shared.RevitData.Serialization;
 namespace Pe.Shared.RevitData.Rehearsal;
 
 public static class RehearsalPolicy {
+    public const string CopyDoor = "Open a copy with instances.open (copy: true, into.start), save it with instances.save (to: { kind: save-as, out, worksets: strip }), then rehearse there.";
+
     // FOOTGUN: Revit rollback does not release a worksharing checkout, even on a copy that retained worksets.
     public static string? Refusal(bool workshared, bool readOnly, bool modifiable, int optionCount) =>
-        workshared ? "Rehearsal could borrow elements on a workshared document. Use a writable non-workshared copy."
+        workshared ? $"Nothing ran. A rehearsal on a workshared model would keep the elements it touches reserved for you. {CopyDoor} An alternative belongs to one model, so fork it again on the copy with alternatives.fork."
         : readOnly ? "Rehearsal requires a writable document."
         : modifiable ? "Finish the open transaction before rehearsing."
         : optionCount != 1 ? "Rehearse one design option at a time."

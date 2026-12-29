@@ -46,7 +46,11 @@ export const makeAlternativeReader = Effect.gen(function* () {
   const loadHead = Effect.fn("Alternatives.head")(function* (id: string) {
     const head = parseRow(headSchema, yield* read((db) => readKv(db, NS_HEAD, id)));
     if (head?.alternativeId !== id)
-      return yield* refused("alternative.unknown", 404, `Alternative '${id}' is not stored`);
+      return yield* refused(
+        "alternative.unknown",
+        404,
+        `Alternative '${id}' is not stored. op:alternatives.list names the ones kept for a document.`,
+      );
     return head;
   });
   const loadRevision = Effect.fn("Alternatives.revision")(function* (head: Head, revision: number) {
@@ -58,7 +62,7 @@ export const makeAlternativeReader = Effect.gen(function* () {
       return yield* refused(
         "alternative.unknown",
         404,
-        `Alternative '${head.name}' has no revision ${revision}`,
+        `Alternative '${head.name}' has no revision ${revision}; its latest is ${head.latest}.`,
       );
     return found;
   });

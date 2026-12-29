@@ -1,4 +1,5 @@
 import {
+  basisConflicts,
   canonicalRouteInput,
   type DocumentBasisRef,
   documentBasisSchema,
@@ -18,7 +19,6 @@ import { sha256Hex } from "../sha256.ts";
 import { SpaceRunner, SpaceStagingInbox, type SpaceRunnerError } from "../contributions.ts";
 import { HeavyReadCache, Refused } from "../services.ts";
 import {
-  basisConflicts,
   DesignSelectionResolver,
   type EvidenceGap,
   type EvidenceSet,
@@ -219,7 +219,7 @@ export const querySpace = Effect.fn("Space.query")(function* (
       return yield* refused(
         "rehearsal.scene-unavailable",
         409,
-        "Pictures of a rehearsal are not available yet; ask for sections.",
+        "A rehearsal has no picture yet. Ask op:space.query the same alternative with question kind slice for a section, census for what is there, or sweep for clearance.",
       );
     return yield* replaySet(input.question, resolution.records, label, null);
   }

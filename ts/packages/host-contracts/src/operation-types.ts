@@ -19,6 +19,16 @@ import {
   hostRuntimeAssemblyDataSchema,
   type HostOperationDefinition,
 } from "./contracts/index.ts";
+import {
+  alternativeAdoptRequestSchema,
+  alternativeAdoptResultSchema,
+  alternativeEditRequestSchema,
+  alternativeForkRequestSchema,
+  alternativeGetRequestSchema,
+  alternativeListRequestSchema,
+  alternativeListSchema,
+  alternativeViewSchema,
+} from "./design-alternatives.ts";
 import { bridgeDocumentLineageEventSchema } from "./contracts/session-contracts.ts";
 import { contractSchema, schemaJsonOf } from "./contract-schemas.ts";
 import { spaceQuestionExamples } from "./space-questions.ts";
@@ -83,14 +93,40 @@ const spaceQueryRequestSchema = Schema.Struct({
   }),
   question: spaceQuestionSchema,
 });
-const syncCompareRequestSchema = Schema.Struct({ before: Schema.String, after: Schema.String });
+
+const syncId = (which: string) =>
+  `The ${which} sync: id of a row with source "sync" in route:reads.value { read: "shell.activity", args: { fromMs, toMs } }, or target.id of a document-sync event in route:reads.value { read: "shell.timeline", args: { document } }.`;
+const syncCompareRequestSchema = Schema.Struct({
+  before: Schema.String.annotate({ description: syncId("earlier") }),
+  after: Schema.String.annotate({ description: syncId("later") }),
+});
 const syncElementSchema = Schema.Struct({ uniqueId: Schema.String, elementId: Schema.Number });
+const syncBoxSchema = Schema.NullOr(
+  Schema.Struct({
+    minX: Schema.Number,
+    minY: Schema.Number,
+    minZ: Schema.Number,
+    maxX: Schema.Number,
+    maxY: Schema.Number,
+    maxZ: Schema.Number,
+  }),
+);
+const syncMoveSchema = Schema.Struct({
+  ...syncElementSchema.fields,
+  from: syncBoxSchema.annotate({
+    description: "The box around it at the earlier sync, model coordinates in feet.",
+  }),
+  to: syncBoxSchema.annotate({
+    description:
+      "The box around it at the later sync. Equal sizes: to minus from is how far it moved.",
+  }),
+});
 const syncCompareResultSchema = Schema.Struct({
   status: Schema.Literals(["compared", "gap"]),
   afterSource: Schema.NullOr(Schema.String),
   arrived: Schema.Array(syncElementSchema),
   departed: Schema.Array(syncElementSchema),
-  moved: Schema.Array(syncElementSchema),
+  moved: Schema.Array(syncMoveSchema),
   changed: Schema.Array(syncElementSchema),
   unchanged: Schema.Number,
   gaps: Schema.Array(
@@ -216,10 +252,18 @@ const sideGapSchema = Schema.Union([
 ]);
 
 const compareSideSchema = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("point"), pointId: Schema.NonEmptyString }),
+  Schema.Struct({
+    kind: Schema.Literal("point"),
+    pointId: Schema.NonEmptyString.annotate({
+      description:
+        'A saved History point: target.id of a history-point event in route:reads.value { read: "shell.timeline", args: { document } }.',
+    }),
+  }),
   Schema.Struct({
     kind: Schema.Literal("alternative"),
-    alternativeId: uuid,
+    alternativeId: uuid.annotate({
+      description: "alternativeId from op:alternatives.list or op:alternatives.fork.",
+    }),
     revision: Schema.optional(count),
   }),
   Schema.Struct({ kind: Schema.Literal("live"), document: Schema.optional(Schema.String) }),
@@ -313,9 +357,11 @@ const decisionCompareResultSchema = Schema.Struct({
 });
 
 const syncImpactRequestSchema = Schema.Struct({
-  before: uuid,
-  after: uuid,
-  document: Schema.String,
+  before: uuid.annotate({ description: syncId("earlier") }),
+  after: uuid.annotate({ description: syncId("later") }),
+  document: Schema.String.annotate({
+    description: "Document key whose alternatives to check: document of the later sync's row.",
+  }),
   observationId: Schema.optional(Schema.String),
 });
 const sweepVerdictSchema = Schema.Literals([
@@ -893,6 +939,20 @@ const { key: _nativeKey, ...rehearsal } = hostOpCatalog.find(
 const rehearsalSchema = JSON.parse(rehearsal.responseSchemaJson);
 rehearsalSchema.properties.region = { type: "null" };
 
+const zodSide = <A>(schema: z.ZodType) =>
+  Schema.Unknown.check(
+    Schema.makeFilter((u) => {
+      const parsed = schema.safeParse(u);
+      return parsed.success || z.prettifyError(parsed.error);
+    }),
+  ) as unknown as Schema.Codec<A>;
+const zodOperation = <I extends z.ZodType, O extends z.ZodType>(request: I, response: O) => ({
+  request: zodSide<z.input<I>>(request),
+  response: zodSide<z.output<O>>(response),
+  requestSchemaJson: JSON.stringify(z.toJSONSchema(request, { io: "input" })),
+  responseSchemaJson: JSON.stringify(z.toJSONSchema(response)),
+});
+
 export const builtinLocalSchemas = {
   "placement.build.apply": {
     request: Schema.declare(
@@ -1146,7 +1206,7 @@ export const builtinLocalSchemas = {
     response: syncCompareResultSchema,
     displayName: "Compare Two Syncs",
     description:
-      "Compare the physical inventories two synchronize attempts retained, by occurrence ID (the Timeline's sync rows), with Revit open or closed. Returns elements that arrived, departed, moved or changed version by unique ID. Equal content means equal observed inventory, never the same version or a parent. A sync that retained no capture, or whose bytes are missing, is a dated gap; two captures of different scopes refuse. Never asks Revit.",
+      "Compare the physical inventories two synchronize attempts retained, by sync id, with Revit open or closed. Returns elements that arrived, departed, moved or changed version by unique ID; a moved one carries the box it left (from) and the box it is in (to), in feet. To show what moved as a picture, draw both boxes as SVG in a Page: pe_do kind page answers with its capturePath. Equal content means equal observed inventory, never the same version or a parent. A sync that retained no capture, or whose bytes are missing, is a dated gap; two captures of different scopes refuse. Never asks Revit.",
     costTier: "Bounded",
     requestTypeName: "SyncCompareRequest",
     responseTypeName: "SyncCompareResult",
@@ -1165,7 +1225,7 @@ export const builtinLocalSchemas = {
     response: syncImpactResultSchema,
     displayName: "Which Designs a Sync Reaches",
     description:
-      "Given two sync occurrence IDs (before, after: the Timeline's sync rows, possibly from two locals of one central) and the document whose alternatives to check, compare the two retained captures by element uniqueId and report which alternatives the arrived, departed, moved or changed elements reach, and why: a proposal that edits the element, a kept crossing pin whose subject or recorded obstruction it is, or a clearance sweep of the pin's path or a proposed run, replayed offline through Pe.Space over the observed Space capture at the later sync's own whole basis (or an observationId of exactly that basis; a capture of another revision or document is observationGap, a rehearsal refuses), that the element now blocks or, only on a conclusive full-clear, no longer blocks. evaluationScope observed-post-sync-path: each pin path and proposed round run is swept alone; moves, removals, replacements, boxes and rectangular runs are not applied and are listed in unknowns. Each finding names the uniqueId, elementId, change, alternative, edit or pin and the verdict and clearance. The document must be the later sync's or a local of the same central (selection.document-mismatch, 409). A sync with no retained capture is a dated gap; unreadable proposals or pins, incomplete sweeps (sampled-gap, unknown, a capped witness list) and caller-measured pins are unknowns, and no alternative is called unaffected while any remains. Never asks Revit.",
+      "Given two sync ids (possibly from two locals of one central) and the document whose alternatives to check, compare the two retained captures by element uniqueId and report which alternatives the arrived, departed, moved or changed elements reach, and why: a proposal that edits the element, a kept crossing pin whose subject or recorded obstruction it is, or a clearance sweep of the pin's path or a proposed run, replayed offline through Pe.Space over the observed Space capture at the later sync's own whole basis (or an observationId of exactly that basis; a capture of another revision or document is observationGap, a rehearsal refuses), that the element now blocks or, only on a conclusive full-clear, no longer blocks. evaluationScope observed-post-sync-path: each pin path and proposed round run is swept alone; moves, removals, replacements, boxes and rectangular runs are not applied and are listed in unknowns. Each finding names the uniqueId, elementId, change, alternative, edit or pin and the verdict and clearance. The document must be the later sync's or a local of the same central (selection.document-mismatch, 409). A sync with no retained capture is a dated gap; unreadable proposals or pins, incomplete sweeps (sampled-gap, unknown, a capped witness list) and caller-measured pins are unknowns, and no alternative is called unaffected while any remains. Never asks Revit.",
     costTier: "Bounded",
     requestTypeName: "SyncImpactRequest",
     responseTypeName: "SyncImpactResult",
@@ -1181,6 +1241,49 @@ export const builtinLocalSchemas = {
     requestTypeName: "DecisionCompareRequest",
     responseTypeName: "DecisionCompareResult",
     searchTerms: ["compare", "decision", "alternative", "history", "point", "live", "options"],
+  },
+  "alternatives.list": {
+    ...zodOperation(alternativeListRequestSchema, alternativeListSchema),
+    displayName: "List Design Alternatives",
+    description:
+      "List the design options kept for a document, with Revit open or closed: name, alternativeId, latest revision, the History point each started from, its parent option and what was adopted. An empty list means none was made yet: op:alternatives.fork starts one.",
+    requestTypeName: "AlternativeListRequest",
+    responseTypeName: "AlternativeListResult",
+  },
+  "alternatives.get": {
+    ...zodOperation(alternativeGetRequestSchema, alternativeViewSchema),
+    displayName: "Read a Design Alternative",
+    description:
+      "Read one design option with everything it holds: docs are its tool Work documents, and the space-proposals document is its proposed geometry. gaps names what can no longer be read.",
+    requestTypeName: "AlternativeGetRequest",
+    responseTypeName: "AlternativeView",
+  },
+  "alternatives.fork": {
+    ...zodOperation(alternativeForkRequestSchema, alternativeViewSchema),
+    displayName: "Start a Design Alternative",
+    description:
+      "Start a named design option from today, from a saved History point or from another option, without changing the model or the live design. Then put a proposal in it with op:alternatives.edit, ask op:space.query about it with alternative { id: alternativeId, revision }, compare it with op:decision.compare, try it in Revit with op:rehearsal.run, and keep it with op:alternatives.adopt.",
+    effect: "SessionWrite",
+    requestTypeName: "AlternativeForkRequest",
+    responseTypeName: "AlternativeView",
+  },
+  "alternatives.edit": {
+    ...zodOperation(alternativeEditRequestSchema, alternativeViewSchema),
+    displayName: "Edit a Design Alternative",
+    description:
+      "Save a new revision of a design option: geometry it proposes to add, move, remove or replace, or changed tool Work. Nothing changes in Revit or in the live design. Returns the option at its new revision.",
+    effect: "SessionWrite",
+    requestTypeName: "AlternativeEditRequest",
+    responseTypeName: "AlternativeView",
+  },
+  "alternatives.adopt": {
+    ...zodOperation(alternativeAdoptRequestSchema, alternativeAdoptResultSchema),
+    displayName: "Adopt a Design Alternative",
+    description:
+      "Adopt one design option: its tool Work goes live. Proposed geometry stays unbuilt in Revit, listed in skipped. kind conflicts wrote nothing, since live values changed too: send again with a resolution for each.",
+    effect: "SessionWrite",
+    requestTypeName: "AlternativeAdoptRequest",
+    responseTypeName: "AlternativeAdoptResult",
   },
   "rehearsal.run": {
     ...rehearsal,

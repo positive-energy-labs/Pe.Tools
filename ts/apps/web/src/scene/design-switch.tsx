@@ -3,8 +3,8 @@ import { useEffect, useState } from "react";
 import type { alternativeListSchema } from "@pe/host-contracts/agent";
 import { Chip, OutcomeLine, Switcher } from "@pe/ui/write";
 import type { z } from "zod";
-import { peClient } from "#/host/pe-client";
 import { useAddressVisit } from "#/route/url";
+import { callExplicit } from "#/work/decision";
 import {
   designParam,
   OBSERVED,
@@ -40,8 +40,7 @@ function useAlternatives(document: string | null) {
   useEffect(() => {
     if (!document) return;
     let live = true;
-    peClient
-      .call("alternatives.list", { query: { document } })
+    callExplicit("alternatives.list", { document })
       .then((read) => live && setState({ document, alternatives: read.alternatives }))
       .catch((error: unknown) => live && setState({ document, error }));
     return () => {

@@ -42,8 +42,7 @@ function useChoices(document: DocumentKey | null): Choices | null {
       historyRequest(`?document=${encodeURIComponent(document)}`)
         .then((raw) => ({ points: historyListSchema.parse(raw).points, error: null }))
         .catch((e: unknown) => ({ points: [], error: `History points unavailable: ${said(e)}` })),
-      explicitPeClient
-        .call("alternatives.list", { query: { document } })
+      callExplicit("alternatives.list", { document })
         .then((read) => ({ alternatives: read.alternatives, error: null }))
         .catch((e: unknown) => ({
           alternatives: [],

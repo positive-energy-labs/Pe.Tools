@@ -469,6 +469,9 @@ export function gatewayExecutor(
             case "host.shell.open":
             case "pointers.point":
             case "pointers.dismiss":
+            case "alternatives.fork":
+            case "alternatives.edit":
+            case "alternatives.adopt":
               break;
             default:
               return yield* productRefusal(`'${key}' has no declared external effect adapter`);

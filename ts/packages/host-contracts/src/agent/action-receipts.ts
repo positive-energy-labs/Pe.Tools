@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { callerSchema } from "./caller.ts";
-import { claimSchema, commandRefusalSchema, consumedSchema, workPathSchema } from "./command.ts";
+import { claimSchema, commandRefusalSchema, consumedSchema } from "./command.ts";
+import { workPathSchema } from "../work-key.ts";
 import { nativeProcessSchema } from "./native-process.ts";
 import {
   retainedConsumedSchema,

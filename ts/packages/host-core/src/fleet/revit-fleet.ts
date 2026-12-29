@@ -1,4 +1,5 @@
 import {
+  basisConflicts,
   sameOpenFence,
   type DocumentActTarget,
   type DocumentLineageEvent,
@@ -39,7 +40,6 @@ import {
   type Sha256,
 } from "../ports.ts";
 import { sameDocumentMark } from "../commands.ts";
-import { sameJson } from "../journal/json.ts";
 import {
   RevitFleet,
   type Attempt,
@@ -587,12 +587,16 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
               const { before, after } =
                 (touch?.kind === "wrote" && !touch.record.overlapped && touch.record) || {};
               const held = before && entry.documents.get(before.basis.fence.openId);
-              const at = (r: number) => held && { ...held.act, source: held.source, revision: r };
+              const at = (doc: FleetDocument, revision: number) => ({
+                ...doc.act,
+                source: doc.source,
+                revision,
+              });
               if (
                 held &&
                 after &&
-                sameJson(before.basis, at(held.changeRevision)) &&
-                sameJson(after.basis, at(after.basis.revision)) &&
+                basisConflicts(before.basis, at(held, held.changeRevision)).length === 0 &&
+                basisConflicts(after.basis, at(held, after.basis.revision)).length === 0 &&
                 after.basis.revision > held.changeRevision
               ) {
                 const moved: FleetDocument = {

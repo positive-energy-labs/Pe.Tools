@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "vite-plus/test";
 import { diffCell, type CellKind } from "../../src/agent/cell-kind.ts";
-import { httpRoutes } from "../../src/agent/command-catalog.ts";
 import {
   decisionKey,
   decisionKeyCode,
@@ -29,14 +28,6 @@ import {
 } from "../../src/agent/reading-handle.ts";
 import { subjects, uniqueIdSchema } from "../../src/agent/subject-code.ts";
 import { decode as decodeRuntime } from "../../src/agent/subject-ref.ts";
-
-test("Pea can omit the body when listing alternatives and must provide one to fork", () => {
-  const request = { params: {}, query: { document: "doc:central" } };
-  const list = httpRoutes["alternatives.list"].input;
-  expect(list.safeParse(request).success).toBe(true);
-  expect(list.safeParse({ ...request, body: {} }).success).toBe(false);
-  expect(httpRoutes["alternatives.fork"].input.safeParse(request).success).toBe(false);
-});
 
 const set = decisionSetIdSchema.parse("0123456789abcdef0123456789abcdef");
 const uid = (text: string) => uniqueIdSchema.parse(text);

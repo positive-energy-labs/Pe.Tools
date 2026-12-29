@@ -50,16 +50,7 @@ import {
   type CapabilitySearch,
 } from "./capability.ts";
 import { captureListSchema } from "./capture.ts";
-import {
-  adoptedSchema,
-  alternativeAdoptRequestSchema,
-  alternativeForkRequestSchema,
-  alternativeListSchema,
-  alternativeViewSchema,
-  alternativeWorkRequestSchema,
-  targetsResolveRequestSchema,
-  targetsResolveResultSchema,
-} from "./design-alternatives.ts";
+import { targetsResolveRequestSchema, targetsResolveResultSchema } from "./design-alternatives.ts";
 import { citationPlaceSchema, CITATIONS_PATH } from "./decision.ts";
 import { familiesObservationSchema, familiesObservationSummarySchema } from "./families.ts";
 import { parsedDocViewSchema } from "./grounded-doc.ts";
@@ -496,41 +487,6 @@ export const httpRoutes = {
     none,
     buildReceiptSchema,
     axes("Document", "Read", "Bounded"),
-  ),
-  "alternatives.list": history(
-    "GET",
-    "/pe/alternatives",
-    none,
-    alternativeListSchema,
-    axes("Document", "Read", "Bounded"),
-  ),
-  "alternatives.get": history(
-    "GET",
-    "/pe/alternatives/:id",
-    none,
-    alternativeViewSchema,
-    axes("Document", "Read", "Bounded"),
-  ),
-  "alternatives.fork": history(
-    "POST",
-    "/pe/alternatives",
-    alternativeForkRequestSchema,
-    alternativeViewSchema,
-    axes("Document", "SessionWrite", "Bounded"),
-  ),
-  "alternatives.work": history(
-    "POST",
-    "/pe/alternatives/:id/work",
-    alternativeWorkRequestSchema,
-    alternativeViewSchema,
-    axes("Document", "SessionWrite", "Bounded"),
-  ),
-  "alternatives.adopt": history(
-    "POST",
-    "/pe/alternatives/:id/adopt",
-    alternativeAdoptRequestSchema,
-    adoptedSchema,
-    axes("Document", "SessionWrite", "Bounded"),
   ),
   "targets.resolve": history(
     "POST",
