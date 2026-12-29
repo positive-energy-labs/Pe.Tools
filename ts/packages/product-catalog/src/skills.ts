@@ -240,7 +240,7 @@ description: Survey what is open or diagnose why something is hidden, missing, o
 
 # Survey Revit Model
 
-Writes are off. Map what is actually in the live model, in the user's words, leading with any difference between what they expect and what the model shows. For strange behavior, isolate the smallest reproduction (one element, one view) and rule out cheap causes from live state before proposing a fix.
+Map what is actually in the live model, in the user's words, leading with any difference between what they expect and what the model shows. For strange behavior, isolate the smallest reproduction (one element, one view) and rule out cheap causes from live state before proposing a fix.
 
 ## Method
 
@@ -384,7 +384,7 @@ description: Turn a repeated workflow or an add-in idea into a shareable Pod, or
 
 The user supplies intent and ideas; you handle the code. Nothing that does not connect to the workflow, nothing longer than it must be.
 
-You can write the Pod and declare scripts offline. Bootstrap supplies machine references so dotnet build checks src/**/*.cs classes. Use pe_find to confirm the exact document before executing. Report any untested entrypoints.
+You can write the Pod and declare scripts offline. Bootstrap supplies machine references so dotnet build checks src/**/*.cs classes. Resolve the exact document with pe_find before executing. Report any untested entrypoints.
 
 ## What a Pod is
 
@@ -515,9 +515,9 @@ description: Edit shared tool Work and apply it through the same semantic comman
 2a. The read's peaMay says what the user allows you there without being asked: stage (the default) or apply. It is their setting pea standing <tool> at the user tier. Plan before any apply either way.
 3. When explicitly asked to stage effective values, pass asked: true for just those named cells. Typed or accepted values stay protected. Otherwise your suggestions wait for review: one call is one group, shown with old and new values. The person accepts or rejects it on the tool's page; rejecting brings back their own staged value. A cell a person accepted needs review again once you change it. A stale revision refuses; reread and submit a new explicit edit.
 4. For Families, set scope.edit with exact loaded family names before writing its cells. Keys are the SubjectRef name:["<familyName>","<typeName>"]#field:<parameter>. The host validates those identities against Revit.
-5. After staging, stop and say what is waiting. Run the semantic apply/save/push/sync command yourself only when the user asked for it or peaMay is apply. Family apply accepts {source, include: "all"}, several sources, a prior preview plan id, or the reviewed Work drafts when no source is supplied. The host plans, checks freshness, applies, reads back and retires only unchanged consumed edits. For commands with a plan, send that plan's exact receipt id as input.previewRef on apply. Parameter writes require explicit targets. Waiting suggestions block writes.
+5. After staging, say what is waiting and carry on with whatever does not depend on it. When the user asked for the result in the model, or peaMay is apply, the semantic apply/save/push command is part of the job: run it. Family apply accepts {source, include: "all"}, several sources, a prior preview plan id, or the reviewed Work drafts when no source is supplied. The host plans, checks freshness, applies, reads back and retires only unchanged consumed edits. For commands with a plan, send that plan's exact receipt id as input.previewRef on apply. Parameter writes require explicit targets. Waiting suggestions block writes.
 6. Apply does not imply synchronization. Sync, save over or discard changes only when the user intends that action on that document. Stop blocks queued work and requests cancellation of dispatched Revit operations. Committed changes can remain. Keep the original actionId through retries. After Stop or an uncertain result, use it to recover the receipt and read back what changed. Never submit a replacement while the outcome is unknown. Sending a file outside takes effect immediately, with one notice naming the file and destination.
-7. Report completed work and exact tool/Work links. If accepted commands still run, say so. Work is shared. Undo applies to your own edits and can refuse conflicts.
+7. Report completed work and exact tool/Work links. If accepted commands still run, say so. Work is shared. Take your own last edit back with route:<tool>.history and direction undo (redo puts it back); it refuses a step Revit already applied or a conflicting later edit. Never undo by writing a blank, which is a new edit.
 `,
   },
   {

@@ -1,10 +1,10 @@
 # Agent Design
 
-This document is the steering philosophy for the agents we are building around Pe.Tools. It is philosophy-first, but it is not neutral. Treat it as an intentional overcorrection toward the agent-design posture we want humans, agents, tools, and product surfaces to internalize.
-
-The industry is still forming this philosophy. LLMs will not reliably infer it from general training, and humans will not consistently apply it without repetition. Therefore this document should use stronger language than a mature domain normally needs. Its job is to steer decisions before the defaults of "more context", "more tools", "bigger prompts", and "let the model figure it out" creep back in.
+This document is the steering philosophy for the agents we are building around Pe.Tools. It is philosophy-first, and it is not neutral. Its job is to steer decisions before the defaults of "more context", "more tools", "bigger prompts", and "let the model figure it out" creep back in.
 
 The central claim is simple: agent quality is mostly context quality. Better agents do not come from exposing a bigger world and hoping the model becomes more competent. Better agents come from making the relevant world smaller, clearer, more queryable, and easier to trust.
+
+The claim has a second half, learned the hard way: **shrink the detail, never the horizon.** A capability the agent cannot see is not a smaller world, it is a missing one. The agent always holds one line for every family of thing it can do, and loads the how on demand. [The map, and what prose cannot do](#the-map-and-what-prose-cannot-do) records why.
 
 ## Small-World Philosophy
 
@@ -23,7 +23,7 @@ This is the core context-engineering posture:
 7. Compress shape and intent before detail. The first answer should usually be a map, not the whole territory.
 8. Treat technical primitives as trust primitives. A queryable set, a typed operation, or a freshness verdict should help both the model and the user decide whether action is safe.
 
-When in doubt, shrink the world. If the agent still needs more, give it a better door into the world rather than dumping the world into the agent.
+When in doubt, shrink the detail. If the agent still needs more, give it a better door into the world rather than dumping the world into the agent. Never shrink the horizon: a door nobody told the agent about is a wall.
 
 ## Context Should Answer the Quiet Questions
 
@@ -39,9 +39,9 @@ Good context lets the model answer these questions without spending its reasonin
 
 If a tool, operation, skill, or prompt leaves these questions implicit, it is incomplete. Do not compensate by asking the model to be more careful. Fix the context surface.
 
-For **Pea**, host operations and product workflows must expose important secondary and tertiary relationships, not just flat object lists. `pe_find` over one capability catalog, automatic document context injection, workspace roots, loaded-family catalogs, schema summaries, and generated reference docs are examples of context surfaces that make the Revit world smaller and more legible.
+For **Pea**, host operations and product workflows must expose important secondary and tertiary relationships, not just flat object lists. The generated capability map, `pe_find` over one capability catalog, workspace roots, loaded-family catalogs, schema summaries, and generated reference docs are examples of context surfaces that make the Revit world smaller and more legible.
 
-For **Peco**, the priority is removing execution-loop and source-navigation friction. The agent should receive clear diagnostics, freshness verdicts, proof-lane guidance, focused repo skills, and enough source structure to avoid guessing where behavior belongs.
+For agents that develop Pe.Tools, the priority is removing execution-loop and source-navigation friction. The agent should receive clear diagnostics, freshness verdicts, proof-lane guidance, focused repo skills, and enough source structure to avoid guessing where behavior belongs.
 
 ## Control Loop and Judgment Loop
 
@@ -50,16 +50,16 @@ Agent systems run two coupled loops:
 - **Control loop**: harness-owned state, permissions, modes, tool availability, exact tool invocation rules, message delivery, task tracking, proof and freshness signals, validation, and orchestration.
 - **Judgment loop**: model-owned interpretation, prioritization, planning, action selection, tradeoff handling, synthesis, and communication.
 
-The system prompt is allowed to be specific about the control loop. It must be specific when the model needs exact registered names, argument rules, sequencing rules, or state protocols to operate safely. Mastra Code's `tool-guidance.ts` is the right shape: it names available tools, explains exact invocation constraints, and gives hard protocol rules for task tracking, file edits, shell execution, planning, subagents, and user questions.
+The system prompt is allowed to be specific about the control loop. It must be specific when the model needs exact registered names, argument rules, sequencing rules, or state protocols to operate safely, and only when no refusal can teach the rule at the moment it is broken. A protocol the host enforces belongs in the host's refusal, which names the next valid call; the prompt then needs no sentence for it.
 
-Do not confuse control-loop specificity with dumping the action universe into the prompt. The system prompt should not enumerate every domain capability or teach the model every product workflow. Put judgment and action detail in tool descriptions, operation catalogs, skills, generated artifacts, and docs that the model can discover when relevant.
+Do not confuse control-loop specificity with dumping the action universe into the prompt. The system prompt carries the map, one line per capability family in the user's words. It does not list operations or teach the model any product workflow. Put judgment and action detail in tool descriptions, operation catalogs, skills, generated artifacts, and docs that the model can discover when relevant.
 
 Examples:
 
-- `task_write`, `task_update`, `task_complete`, and `task_check` belong in system/tool guidance because they are harness state-management protocol.
-- `view`, `search_content`, `find_files`, `execute_command`, and edit tools belong there because they define the basic control surface for source work.
+- The capability map is in the prompt, generated from the catalog's families, because nothing else reaches the model before its first tool call.
 - `pe_find` is the one discovery door into the generated capability catalog (host ops, route documents, pods, skills).
-- A specific operation like `get_revit_schedules` should not live in the system prompt (nor anywhere probably). Its description belongs beside the operation or in a generated catalog, where routing can stay local and update with the capability.
+- A specific operation should not live in the system prompt. Its description belongs beside the operation, where routing stays local and updates with the capability.
+- "Send edits with the revision you read" is a refusal's text, not a prompt sentence.
 
 A prompt is not bad because it contains tool specifics. It is bad when it spends scarce always-loaded context on judgment/action detail that should be discoverable, typed, or harness-owned.
 
@@ -69,7 +69,7 @@ Most agent-design problems are placement problems. Before improving a prompt, ad
 
 | Surface                              | Steering rule                                                                                                                                                                                                                                                                                                                                           |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| System prompt                        | Keep identity, hard boundaries, mode/environment facts, exact control-loop tool protocol, and tiny routing hints here. Be specific about registered tool names and harness rules when the model must use them correctly. Do not put product capability inventories, broad workflows, domain manuals, or fragile judgment/action guidance in the prompt. |
+| System prompt                        | Keep identity, posture, hard boundaries, the generated capability map, mode/environment facts, and control-loop protocol no refusal can teach. Do not put per-operation inventories, broad workflows, domain manuals, or fragile judgment/action guidance in the prompt.                                                                             |
 | Tool or operation description        | Treat this as the primary routing surface for capabilities. A good description names the user intent, the boundary, and why to choose this capability over neighboring ones. Specific domain actions should route from here, not from the system prompt.                                                                                                |
 | Tool implementation or harness       | Put deterministic checks, validation, sequencing, safety rails, freshness checks, and expensive orchestration here. If code can know, the agent should not have to guess.                                                                                                                                                                               |
 | Skill                                | Use skills for high-value reusable workflows. A skill should behave more like a small program or method than a background-reading packet. Keep procedural skill detail in the skill, not in always-loaded prompt text.                                                                                                                                  |
@@ -82,7 +82,7 @@ This taxonomy is a pressure test, not bureaucracy. If a behavior feels unreliabl
 
 Context also has a lifetime. Put information at the smallest durable surface that can carry it safely:
 
-- **System prompt**: identity, hard boundaries, exact control-loop protocol, mode/environment facts, and tiny durable invariants.
+- **System prompt**: identity, posture, hard boundaries, the capability map, mode/environment facts, and tiny durable invariants.
 - **Tool or operation description**: routing and capability choice.
 - **Tool implementation or harness**: deterministic sequencing, validation, safety, freshness, storage, memory, and request/session wiring.
 - **Skill**: reusable judgment-heavy workflow.
@@ -109,7 +109,7 @@ Good descriptions must:
 
 Skills should be fat enough to encode a real workflow and narrow enough to trigger predictably. A thin skill that only adds generic context is probably documentation. A giant skill that wants deterministic branching, system calls, stateful orchestration, or validation is probably missing harness or command support.
 
-The system prompt may name skill routing rules at a high level, but it should not preload skill procedures. Judgment/action guidance belongs in the skill or tool surface that is selected for the task, not in the always-loaded control prompt.
+The system prompt names every bundled skill once, on the map line of its family, because a skill the model has never heard of cannot be selected. It never preloads a skill's procedure. Judgment/action guidance belongs in the skill or tool surface that is selected for the task, not in the always-loaded control prompt.
 
 The default failure mode is overlap. When routing gets unreliable, do not add more prompt explanation first. Shrink overlap, sharpen descriptions, and move deterministic behavior out of the model.
 
@@ -122,6 +122,25 @@ This is not about distrusting the judgment loop. It is about preserving the mode
 A good harness gives harsh, clear feedback. It tells the agent what failed, why that matters, and what the next valid action is. It prefers narrow proof over vague success, and it makes unsafe or stale states hard to ignore.
 
 Do not ask the model to remember a safety rule if the harness can enforce it. Do not ask the model to infer freshness if the harness can report it. Do not ask the model to sequence a brittle workflow if the harness can own the sequence.
+
+## The map, and what prose cannot do
+
+Until 2026-12-29 this document banned any capability inventory in the prompt while also warning against blind omission. The ban won in practice and the warning lost: the always-loaded prompt named about a third of the bundled skills and a tenth of the operations, the skill index stopped reaching Pea at the T3 cutover on 2026-12-15 with nobody noticing, and features that had shipped stayed unused because Pea had no reason to search for them. Each time a probe failed on an unknown capability, a paragraph was added for that one product, so the prompt grew long and stayed blind. A model cannot query for a thing it does not suspect exists.
+
+So the prompt opens with a map, and these rules keep it a map:
+
+- **One line per family**, saying what it unlocks in a designer's words. No operation keys, no procedure.
+- **Generated, not maintained.** The families and their order are the catalog's (`capability-family.ts`). The sentence for each is a typed record, so a new family does not compile until its line is written, and a skill appears on its family's line by itself. A guard holds the size.
+- **First.** Some clients cut a server's instructions short. What matters most goes above the cut.
+- **Paid for.** A line enters the prompt only when another leaves. The map was bought with protocol prose that the host already enforced.
+
+The map tells the model that a door exists. It does not make the door work, and it does not change what the model does once inside. Three things prose has failed to do here, each with its evidence:
+
+- **Prose does not drive a procedure.** Across four duct probes, three wordings of the same skill instruction ("one row per component, a blank needs a named empty search") did not change which components Pea sourced (`docs/features/ducts/LEDGER.md`, 2026-11-11). The fix was a queue in the route. When a model skips a step, the step belongs to code.
+- **Prose does not open a door.** No sentence helps when the operation refuses, the search misses plain words, or the tool does not exist. Fix in this order: the code, the tool's name and description, the error text, the map line, the skill. Add a prompt sentence last, and only for judgment code cannot hold.
+- **Prose outlives its reason.** "Do not obtain the same effect another way" protected a person's Reject. The Reject was deleted, the sentence lost its first half in a cleanup, and for a week it told Pea never to try another route. Write a rule's scope into the same sentence as the rule, and delete the sentence with the mechanism it guarded.
+
+Posture is the one thing only prose can carry: that the agent should assume it can, do the whole job, and treat a refusal as information. Keep it short and state the few real frictions exactly, because a caution with no stated boundary spreads to everything near it.
 
 ## Code Architecture Is Agent Context
 
