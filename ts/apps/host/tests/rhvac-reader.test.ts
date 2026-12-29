@@ -14,7 +14,7 @@ const REPO = resolve(import.meta.dirname, "../../../..");
 const CHECKOUT_MANIFEST = "product.payloads.json";
 const INSTALL_MANIFEST = "product.install.json";
 const checkoutReader = (root: string) =>
-  join(root, ".artifacts/build/Pe.Rhvac.Tool/Debug.R25/Pe.Rhvac.Tool.exe");
+  join(root, "dotnet/Pe.Rhvac.Tool/bin/Debug.R25/net48/Pe.Rhvac.Tool.exe");
 const folder = () => mkdtempSync(join(tmpdir(), "pe-rhvac-reader-"));
 const put = (path: string) => {
   mkdirSync(dirname(path), { recursive: true });

@@ -3,7 +3,15 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { connect } from "node:net";
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -14,9 +22,10 @@ import { setTimeout as pause } from "node:timers/promises";
 const repo = resolve(import.meta.dirname, "../../../..");
 const explicitBreakawayFlags = 0x2000 | 0x0800;
 const projects = join(repo, "dotnet/Pe.Host.Launcher");
+const makeTempDir = (prefix) => realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
 
 test("the launcher selects a free port beside an exclusive IPv4 wildcard listener", async (t) => {
-  const build = mkdtempSync(join(tmpdir(), "Pe Wildcard Fixture "));
+  const build = makeTempDir("Pe Wildcard Fixture ");
   t.after(() => rmSync(build, { recursive: true, force: true }));
   execFileSync(
     "dotnet",
@@ -68,7 +77,7 @@ test(
     timeout: 60_000,
   },
   async () => {
-    const root = mkdtempSync(join(tmpdir(), "Pe Open Fixture "));
+    const root = makeTempDir("Pe Open Fixture ");
     const hostDir = join(root, "apps/host");
     const host = join(hostDir, "Pe.Host.exe");
     const trayDir = join(hostDir, "tray");
@@ -256,7 +265,7 @@ test(
     timeout: 60_000,
   },
   async () => {
-    const root = mkdtempSync(join(tmpdir(), "Pe Pea Fixture "));
+    const root = makeTempDir("Pe Pea Fixture ");
     const peaDir = join(root, "apps/pea");
     const pea = join(peaDir, "pea.exe");
     const node = join(root, "apps/runtime/node.exe");
@@ -333,7 +342,7 @@ test(
     timeout: 60_000,
   },
   async (t) => {
-    const root = mkdtempSync(join(tmpdir(), "Pe Launcher Fixture "));
+    const root = makeTempDir("Pe Launcher Fixture ");
     let child;
     let exited;
     t.after(async () => {

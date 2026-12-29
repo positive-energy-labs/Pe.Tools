@@ -32,10 +32,11 @@ export function trayExecutable(
   if (!config.sourceRoot) throw Error("The native tray needs the Host checkout.");
   return join(
     config.sourceRoot,
-    ".artifacts",
-    "build",
+    "dotnet",
     "Pe.Host.Tray",
+    "bin",
     "Debug.R25",
+    "net48",
     "Pe.Host.Tray.exe",
   );
 }

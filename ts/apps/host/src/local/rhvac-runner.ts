@@ -82,10 +82,11 @@ export const resolveRhvacTool = Effect.fnUntraced(function* (
     );
   const executable = join(
     sourceRoot,
-    ".artifacts",
-    "build",
+    checkoutLayout.dotnet,
     TOOL_PROJECT,
+    "bin",
     TOOL_CONFIGURATION,
+    "net48",
     `${TOOL_PROJECT}.exe`,
   );
   if ((yield* statOrNull(executable, key))?.type !== "File")

@@ -39,6 +39,7 @@ async function open() {
     },
   });
   onTestFinished(() => host.close());
+  await host.waitForMachineAttachment();
   const pea = await openMcpSession(host.baseUrl, { authorization: "Bearer pea-bearer" });
   return { host, pea, pods };
 }

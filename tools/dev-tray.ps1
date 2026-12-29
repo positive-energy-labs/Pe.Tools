@@ -62,7 +62,7 @@ if (Test-Path -LiteralPath $supervisorFile) {
         if ($supervisor.sourceRoot -eq $checkoutRoot -and [Math]::Abs(($supervisorProcess.StartTime.ToUniversalTime() - [DateTime]::Parse($supervisor.processStartUtc).ToUniversalTime()).TotalMilliseconds) -le 2000) {
             if ($Stop -or $Restart) {
                 $nativeChildren = @(Get-CimInstance Win32_Process -Filter ('ParentProcessId=' + $supervisor.pid) | Where-Object {
-                    $_.ExecutablePath -eq [IO.Path]::GetFullPath((Join-Path $checkoutRoot '.artifacts/build/Pe.Host.Tray/Debug.R25/Pe.Host.Tray.exe'))
+                    $_.ExecutablePath -eq [IO.Path]::GetFullPath((Join-Path $checkoutRoot 'dotnet/Pe.Host.Tray/bin/Debug.R25/net48/Pe.Host.Tray.exe'))
                 } | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction Stop })
                 Assert-DevTrayIdle -CheckoutRoot $checkoutRoot -StateDirectory $state -Force:$Force
                 @{ instanceId = $supervisor.instanceId; nonce = [Guid]::NewGuid().ToString() } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $state 'stop.tmp') -Encoding UTF8
@@ -147,7 +147,7 @@ if ($matches.Count -eq 1) {
 }
 
 if ($Window) {
-    $binary = Join-Path $checkoutRoot '.artifacts/build/Pe.Host.Tray/Debug.R25/Pe.Host.Tray.exe'
+    $binary = Join-Path $checkoutRoot 'dotnet/Pe.Host.Tray/bin/Debug.R25/net48/Pe.Host.Tray.exe'
     $until = [DateTime]::UtcNow.AddSeconds(60)
     do {
         try {

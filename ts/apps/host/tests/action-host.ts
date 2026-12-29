@@ -7,7 +7,7 @@ import {
   type TrackedDocumentSummary,
 } from "@pe/host-contracts/pe-revit-contract";
 import { NodeHttpServer } from "@effect/platform-node";
-import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
+import { documentKeySchema, machineAttachments, type DocumentKey } from "@pe/host-contracts/agent";
 import { once } from "node:events";
 import { mkdirSync } from "node:fs";
 import {
@@ -44,6 +44,7 @@ import {
   type DesktopHostConfigValue,
 } from "../src/desktop-config.ts";
 import type { T3McpSession, T3PluginAuthResult } from "../src/local/plugin-types.ts";
+import { MachineOwner } from "../src/machine.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
 import { expect } from "vite-plus/test";
 import {
@@ -553,6 +554,21 @@ export async function bootHost(options: {
       })
       .toMatchObject([{ act: { key: DOC_KEY, fence: currentFence }, changeRevision }]);
   await waitForOpening(1);
+  const machine = Context.get(serviceContext, MachineOwner);
+  const waitForMachineAttachment = async () => {
+    machine.notify();
+    await expect
+      .poll(
+        () =>
+          machineAttachments(machine.current()).some(
+            (attachment) =>
+              attachment.session === SESSION_ID &&
+              attachment.documents?.some((doc) => doc.key === DOC_KEY),
+          ),
+        { timeout: 25_000 },
+      )
+      .toBe(true);
+  };
   if (!options.asksProjectHome) {
     try {
       await settle(
@@ -710,6 +726,7 @@ export async function bootHost(options: {
     closeDocuments,
     sendFrame,
     setSessions,
+    waitForMachineAttachment,
     close: async () => {
       await claimed.handle.release();
       server.closeAllConnections();

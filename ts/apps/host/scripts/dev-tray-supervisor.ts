@@ -15,15 +15,11 @@ const alive = (pid: number) => {
   }
 };
 
+const devTrayBinary = (sourceRoot: string) =>
+  join(sourceRoot, "dotnet", "Pe.Host.Tray", "bin", "Debug.R25", "net48", "Pe.Host.Tray.exe");
+
 async function ensureDevTray(sourceRoot: string) {
-  const binary = join(
-    sourceRoot,
-    ".artifacts",
-    "build",
-    "Pe.Host.Tray",
-    "Debug.R25",
-    "Pe.Host.Tray.exe",
-  );
+  const binary = devTrayBinary(sourceRoot);
   const sources = join(sourceRoot, "dotnet", "Pe.Host.Tray");
   const stamp = existsSync(binary) ? statSync(binary).mtimeMs : 0;
   if (
@@ -149,7 +145,7 @@ export async function createDevTraySupervisor(
       if (attempts >= 3) return;
       attempts++;
       child = spawn(
-        join(sourceRoot, ".artifacts", "build", "Pe.Host.Tray", "Debug.R25", "Pe.Host.Tray.exe"),
+        devTrayBinary(sourceRoot),
         [
           ...trayOwnerArguments({ lane: "dev", sourceRoot, installedRoot: null }),
           "--dev",
