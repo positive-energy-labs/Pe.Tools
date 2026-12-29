@@ -337,6 +337,8 @@ def sdk_argv(command: list[str], args: list[str], state_root: Path | None = None
     extra: list[str] = []
     if state_root is not None and "--state-root" not in args:
         extra.extend(["--state-root", str(state_root)])
+    if "--product-id" not in args:
+        extra.extend(["--product-id", PRODUCT_ID])
     if "--json" not in args:
         extra.append("--json")
     return [*command, *args, *extra]
