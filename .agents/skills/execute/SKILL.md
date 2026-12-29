@@ -21,12 +21,12 @@ After a write, read the result back through a different path. Call a failure old
 
 ## Revit
 
-`dotnet tool run pe-revit -- guide session` and `guide test` are the manual, and `--plan` shows what a test run will do. What they will not tell you in time:
+`dotnet tool run pe-revit -- <verb> --help` is the manual (`session`, `test`, `seat`, `docs`), and `session start --plan` shows what a start will stage. What they will not tell you in time:
 
 - **Write live checks on `tools/drive.py`.** Its docstring shows the shape. Check request fields and operation names on any machine before you spend a Revit start on them; most failed drives never reached the behavior.
 - **A failed drive leaves Revit open.** Fix it and run the same command again: it reloads your code, reopens a clean model and repeats the check, usually in under two minutes. A pass closes Revit. If that pass reused an open Revit, run it once more before landing.
-- **A dialog is never a dead end.** `session dialogs --id <name> --json` lists a Revit's open dialogs with their text and buttons; `--pid <pid>` does the same for a Revit no session owns, such as one a person started. To answer one, take a lease with `seat acquire` and pass `--press "<button>"`; `guide session` has the commands. A drive that stops at a dialog prints the first of them and starts clean on its next run, so press only in a Revit you mean to keep. A locked desktop refuses the press.
-- **Repeating Revit tests while you fix? Keep one Revit open.** Run `session start --id <name> --year 2026 --background` once. After each edit run `test --attach --id <name>`: about 20 seconds a round against a minute for a fresh run. It hot reloads your edit first, or refuses and says what to do. It cannot see that a new static field stays empty, so restart after adding one. Finish with one fresh run.
+- **A dialog is never a dead end.** `pe-revit seat dialogs` lists the open dialogs of any Revit by pid, with their text, buttons, window handle and digest: one a session owns (`session list` has its pid) or one a person started. To answer one, take a lease with `seat acquire`, press the named button with `seat press`, and give the desk back with `seat release`; each verb's `--help` names its fields. On the unsigned add-in prompt for our own add-in the button is `Always Load`. A drive that stops at a dialog prints the first of them and starts clean on its next run, so press only in a Revit you mean to keep. A locked desktop refuses the press.
+- **Repeating Revit tests while you fix? Keep one Revit open.** Run `session start --launch-id <name> --year 2026 --background` once. After each edit run `test --attach --launch <name>`: about 20 seconds a round against a minute for a fresh run. It hot reloads your edit first, or refuses and says what to do. It cannot see that a new static field stays empty, so restart after adding one. Finish with one fresh run.
 - **One `--match` pattern per run.** Choose one that covers everything you need, because each fresh run starts another Revit.
 - **Use 2026** unless the test needs 2025. `pe-revit` starts it with only our add-ins and Autodesk's, which is faster and keeps other add-ins from interfering. This is what `--quarantine` used to do; that flag is gone. Pass `--all-addins` only when another add-in is part of the check. Revit 2025 and older still load everything. A user who starts Revit, from Pe.Tools or Windows, gets all of their add-ins.
 - **Revits run side by side.** Setups from different checkouts do not wait for each other, and teardown checks only what its own run started, so another Revit on the desk is never your failure. The screen, mouse and keyboard are shared: a check that types, clicks or uses `--foreground` claims `windows-desk:screen` as well as `windows-desk:revit` when you dispatch it.
@@ -53,4 +53,4 @@ Revit, WPF, installers and signing need an interactive Windows desktop. Portable
 
 ## Moving the SDK
 
-Preview with `pe-revit sdk adopt <version> --plan`, then run it without `--plan`. It leaves out one pin: change `@pe/revit-client` in `ts/apps/host/package.json` yourself, then run `pnpm --dir ts codegen`.
+Preview with `pe-revit sdk adopt --version <version> --plan`, then run it without `--plan`. It leaves out one pin: change `@pe/revit-client` in `ts/apps/host/package.json` yourself, then run `pnpm --dir ts codegen`.
