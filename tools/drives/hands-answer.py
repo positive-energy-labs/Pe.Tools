@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 import acceptance
-from drive import Drive, Failed, own_document
+from drive import Drive, own_document
 
 PRESS = next((a for before, a in zip(sys.argv, sys.argv[1:]) if before == "--prompt"), None)
 REVIT = r"C:\Program Files\Autodesk\Revit 2026\Revit.exe"
@@ -46,13 +46,6 @@ HOST = {"kind": "host"}
 
 def titled(dialogs):
     return [row for row in dialogs or [] if row["title"] == TITLE]
-
-
-def answers(d):
-    try:
-        return census_row(d, 0) is None
-    except (Failed, KeyError, TypeError):
-        return False
 
 
 def census_row(d, pid):
@@ -155,7 +148,6 @@ def trusted():
 
 
 def unsigned_prompt(d):
-    d.until("the Host answers", lambda: answers(d), 60)
     before = trusted()
     env = dict(os.environ) | {"PE_REVIT_DISABLE_BADGE": "1", "PE_REVIT_STATE_ROOT": d.environment()["PE_REVIT_STATE_ROOT"]}
     person = subprocess.Popen([REVIT], env=env)
