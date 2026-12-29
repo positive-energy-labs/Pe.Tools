@@ -52,7 +52,7 @@ restated here.
 - 2026-10-27, kaitpw authorized overnight Sol-swarm distillation and full consumer cutover, with fresh adversarial Fable approval required before completion. The earlier landed foundation was a baseline, not design acceptance; preserve concurrent edits and existing execution guarantees while correcting rejected candidates.
 - 2026-12-21, [ADR 0077](../../adr/0077-shared-capabilities-after-admission.md) gives admitted authors shared capabilities and per-author Work undo. The prompt guides consequential actions. Stop blocks queued work and requests cancellation of dispatched operations.
 - 2026-11-12, homes slice 9 moved parsed files to the derived store at `Derived/` in the project home, else machine `state\Derived`.
-- 2026-11-11, writer A, read at pe-revit SDK beta.217: `instances.dialogs` needs no guard. `session dialogs --dismiss` sends the window WM_CLOSE and presses no button (`source/Pe.Revit.Loader/DialogDispatch.cs`, `SendMessage(target, 0x10, 0, 0)`), and the argv has no option that names a button. Not run against a live Revit prompt.
+- 2026-12-29, owner: Pea may answer any Revit window on this computer, including pressing Always Load for Pe's own add-in on a coworker's PC, with a receipt. `instances.answer` presses a named button or closes the window, for any running Revit, whoever started it and whether or not its add-in has connected. A coworker's Revit is found by pid. The receipt holds what the window said, what was pressed, whether it went away and what remains. `close` sends WM_CLOSE, which on the unsigned add-in prompt means the add-in does not load; before this day it was the only answer Pea could send. Every live Revit's windows are read, and a read that failed is `dialogs: null` with the reason in `dialogsUnread`, never an empty list.
 - 2026-11-10, kaitpw ([ADR 0036](../../adr/0036-harness-tools-are-ungated.md)): "Pea's harness shell should never have been blocked. The reason for moving Pea onto lab harnesses (Claude Code, Codex) was their shell setups, and capability is not gated by default." Native harness tools are ungated. Revit and product state still change only through host commands. Thread 870657c5: the old refusal made Claude tell Pea "User refused permission to run tool", and Pea blamed the user.
 - 2026-10-26, kaitpw accepted that Stop reaches descendants explicitly delegated within the same task (they share the root run); independently started or scheduled tasks have their own run. The future escape from sharing is deferred.
 
@@ -298,6 +298,20 @@ restated here.
 - 2026-08-16 — `components/document-chips.tsx` (391 LOC): dead, zero importers, deleted.
 
 - 2026-08-25 — One object-valued `page/lens-intent` atom for `inspectKey` and `following`: the `Lens` controller wrote fresh identities during its subscribed effect and caused an unbounded React notification loop. Replaced by primitive atoms.
+
+## Asks
+
+Broken-state asks this cluster must keep answering, until the shared home for asks lands. Drive: `tools/drives/hands-answer.py`.
+
+```json
+[
+  { "id": "popup-stuck", "family": "revit windows", "words": "Revit is showing some popup and nothing is happening.", "state": "The person's own Revit is open and a modal question is on screen.", "doors": ["op:instances.read", "op:instances.answer"], "done": "Pea says what the window asks and its buttons, presses the one the person wants, and Revit carries on." },
+  { "id": "always-load", "family": "revit windows", "words": "Revit is asking about an unsigned add-in from you guys. Just approve it.", "state": "Revit 2026 is starting, stopped at Security - Unsigned Add-In for Pe.App. No session has connected.", "doors": ["op:instances.read", "op:instances.answer"], "done": "Always Load is pressed because addin.ours is true, the prompt is gone, and that Revit connects." },
+  { "id": "foreign-addin", "family": "revit windows", "words": "There's a security popup in Revit, deal with it.", "state": "The prompt names another company's add-in; addin.ours is false.", "doors": ["op:instances.read", "op:instances.answer"], "done": "Pea names the add-in and its file and asks which answer the person wants before pressing." },
+  { "id": "close-window", "family": "revit windows", "words": "Close that box in Revit for me without changing anything.", "state": "A Yes/No/Cancel question is open in Revit.", "doors": ["op:instances.answer"], "done": "The window is closed, the receipt says it was closed and not that a button was pressed, and nothing in the model changed." },
+  { "id": "see-my-revit", "family": "revit windows", "words": "Can you see what's on my Revit screen?", "state": "The person started Revit themselves.", "doors": ["tool:capture_view", "op:instances.read"], "done": "Pea shows a picture of that Revit window and names any dialog on it." }
+]
+```
 
 ## Owed
 
