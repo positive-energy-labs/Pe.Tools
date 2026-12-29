@@ -2,22 +2,22 @@ import type { SeatDialogSnapshot } from "@pe/host-contracts/pe-revit-contract";
 import { expect, test } from "vite-plus/test";
 import { dialogFacts } from "../src/revit-dialogs.ts";
 
-const installed = "C:\\Program Files\\Positive Energy\\Pe.Tools";
-const unsigned = (location: string, name = "Pe.App"): SeatDialogSnapshot => ({
+const installed = "C:\\Users\\pat\\AppData\\Local\\Positive Energy\\Pe.Tools";
+const unsigned = (location: string, name = "Pe.Tools"): SeatDialogSnapshot => ({
   hwndHex: "0x50a2e",
   pid: 4242,
   className: "#32770",
   title: "Security - Unsigned Add-In",
-  bodyText: `The publisher of this add-in could not be verified. What do you want to do?\nName:                ${name}\nPublisher:           Unknown Publisher\nLocation:            ${location}\nIssuer:                 None\nDate:                   2026-12-21 12:52:38\n\nMake sure that this add-in comes from a trusted source.`,
+  bodyText: `The publisher of this add-in could not be verified. What do you want to do?\nName:                ${name}\nPublisher:           Unknown Publisher\nLocation:            ${location}\nIssuer:                 None\nDate:                   2026-12-28 05:19:56\n\nMake sure that this add-in comes from a trusted source.`,
   isModal: true,
   buttons: ["Always Load", "Load Once", "Do Not Load", "Close"].map((text) => ({ text })),
   observationDigest: "obs-1",
 });
 
 test("the unsigned add-in prompt names the add-in, its file and that it is ours", () => {
-  const location = `${installed}\\addins\\Pe.App\\2025\\Pe.App.dll`;
+  const location = `${installed}\\addins\\Pe.App\\2026\\Pe.App.dll`;
   expect(dialogFacts(unsigned(location), [installed]).addin).toEqual({
-    name: "Pe.App",
+    name: "Pe.Tools",
     location,
     ours: true,
   });

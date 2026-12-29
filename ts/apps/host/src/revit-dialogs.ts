@@ -1,5 +1,9 @@
 import type { NativeProcess, RevitDialog, SdkSessionSelection } from "@pe/host-contracts/agent";
-import { containsPath, formatProcessStartUtc } from "@pe/host-contracts/node/service-identity";
+import {
+  containsPath,
+  formatProcessStartUtc,
+  osUserProductRoot,
+} from "@pe/host-contracts/node/service-identity";
 import { windowsPath } from "@pe/host-contracts/node/windows-path";
 import type { SeatDialogSnapshot } from "@pe/host-contracts/pe-revit-contract";
 import { productRefusal } from "@pe/host-internal/product-command";
@@ -22,10 +26,13 @@ export function sdkStateRootFor(config: DesktopHostConfigValue): string {
   return config.revitState.kind === "isolated" ? config.revitState.stateRoot : resolveStateRoot();
 }
 
-export const ownAddinRoots = (config: DesktopHostConfigValue): readonly string[] =>
-  [config.installedRoot, config.sourceRoot, windowsPath.join(sdkStateRootFor(config), "s")].filter(
-    (root) => root !== null,
-  );
+const ownAddinRoots = (config: DesktopHostConfigValue): readonly string[] =>
+  [
+    osUserProductRoot(),
+    config.installedRoot,
+    config.sourceRoot,
+    windowsPath.join(sdkStateRootFor(config), "s"),
+  ].filter((root) => root !== null);
 
 export function dialogFacts(dialog: SeatDialogSnapshot, ownRoots: readonly string[]): RevitDialog {
   if (!/^Security - .*Add-In$/i.test(dialog.title.trim())) return dialog;

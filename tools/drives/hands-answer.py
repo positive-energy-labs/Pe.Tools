@@ -1,17 +1,22 @@
 """Answer any Revit window: a real modal dialog in a Revit this run started and in one a person started, read, pressed and closed.
 
-    python tools/drives/hands-answer.py
+    python tools/drives/hands-answer.py [--prompt "Load Once" | --prompt "Always Load"] [--only-prompt]
 
+`--prompt` adds an ordinary start, with no arguments, of the installed Pe.Tools while it is unsigned and untrusted: Revit stops at
+"Security - Unsigned Add-In" before any session exists, and the drive presses the named button by pid. It then ends that Revit
+without a clean exit, so Revit stores no trust and the prompt comes back next time. `--only-prompt` skips the other parts.
 Needs a real, unlocked screen. The person's Revit is Revit.exe started directly, outside `pe-revit session start`, with this
 checkout's add-in in its own journal folder, so the SDK lists it as user-owned. The drive ends only the process it started.
 """
-import json, shutil, subprocess, sys, time; sys.path.insert(0, "tools")
+import json, os, shutil, subprocess, sys, time; sys.path.insert(0, "tools")
 from pathlib import Path
 from urllib.parse import urlencode
 
 import acceptance
 from drive import Drive, own_document
 
+PRESS = next((a for before, a in zip(sys.argv, sys.argv[1:]) if before == "--prompt"), None)
+REVIT = r"C:\Program Files\Autodesk\Revit 2026\Revit.exe"
 TITLE = "Pe drive question"
 ASK = """using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
@@ -90,11 +95,10 @@ def person_starts_revit(d):
     (journal / "00_PeTools.addin").write_text(
         manifest.replace("<Assembly>Pe.App.dll</Assembly>", f"<Assembly>{addin / 'Pe.App.dll'}</Assembly>"), encoding="utf-8")
     env = {k: v for k, v in d.environment().items() if k != "PE_REVIT_INTENT_DIR"} | {"PE_REVIT_DISABLE_BADGE": "1"}
-    return subprocess.Popen([r"C:\Program Files\Autodesk\Revit 2026\Revit.exe", str(script)], cwd=journal, env=env)
+    return subprocess.Popen([REVIT, str(script)], cwd=journal, env=env)
 
 
-with Drive("hands-answer", needs="windows") as d:
-    d.setup()
+def our_revit(d):
     session = d.active_session_id()
     model = d.document()
     own = {"id": session}
@@ -106,6 +110,8 @@ with Drive("hands-answer", needs="windows") as d:
     d.http("a session that does not exist", "GET",
            f"/instances/readings?{urlencode({'read': 'dialogs', 'session': json.dumps({'id': 'no-such-session'})})}", status=503)
 
+
+def persons_revit(d):
     person = person_starts_revit(d)
     try:
         by_pid = {"pid": person.pid}
@@ -130,3 +136,49 @@ with Drive("hands-answer", needs="windows") as d:
     finally:
         person.kill()
         person.wait(30)
+
+
+def trusted():
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Autodesk\Revit\Autodesk Revit 2026\CodeSigning") as key:
+            return sorted(winreg.EnumValue(key, i)[0] for i in range(winreg.QueryInfoKey(key)[1]))
+    except FileNotFoundError:
+        return []
+
+
+def unsigned_prompt(d):
+    before = trusted()
+    env = dict(os.environ) | {"PE_REVIT_DISABLE_BADGE": "1", "PE_REVIT_STATE_ROOT": d.environment()["PE_REVIT_STATE_ROOT"]}
+    person = subprocess.Popen([REVIT], env=env)
+    try:
+        by_pid = {"pid": person.pid}
+        ask = lambda: d.request("GET", f"/instances/readings?{urlencode({'read': 'dialogs', 'session': json.dumps(by_pid)})}")["body"]
+        seen = d.until("the prompt is up", lambda: (r := ask()) and any((w.get("addin") or {}).get("ours") for w in r.get("dialogs") or []) and r, 120)
+        window = next(w for w in seen["dialogs"] if (w.get("addin") or {}).get("ours"))
+        d.check("the reading names our add-in and its file", window["addin"]["name"] == "Pe.Tools"
+                and window["addin"]["location"].endswith("Pe.App.dll") and PRESS in [b["text"] for b in window["buttons"]], seen)
+        d.check("no session has connected", not (census_row(d, person.pid) or {}).get("products"), census_row(d, person.pid))
+        receipt = d.act(f"press {PRESS}", "instances.answer", {
+            "session": {"selection": by_pid, "process": seen["process"]}, "hwnd": window["hwndHex"], "press": PRESS}, HOST)
+        d.check("the receipt says it was pressed and is gone", receipt["result"]["answer"] == {"pressed": PRESS}
+                and receipt["result"]["disappeared"] and receipt["result"]["window"]["addin"]["ours"], receipt["result"])
+        left = d.sdk("pe-revit after the press", "seat", "dialogs", "--pid", person.pid)["dialogs"]
+        d.check("pe-revit says it is gone", window["hwndHex"].lower() not in [w["hwndHex"].lower() for w in left], left)
+        row = d.until("that Revit connects", lambda: (r := census_row(d, person.pid)) and r["products"] and r, 180)
+        d.check("as a person's Revit", row["custody"] == "observed", row)
+    finally:
+        person.kill()
+        person.wait(30)
+    d.check("Revit stored no trust", trusted() == before, {"before": before, "after": trusted()})
+
+
+with Drive("hands-answer", needs="windows") as d:
+    if "--only-prompt" in sys.argv:
+        d.setup("--host-only")
+    else:
+        d.setup()
+        our_revit(d)
+        persons_revit(d)
+    if PRESS:
+        unsigned_prompt(d)
