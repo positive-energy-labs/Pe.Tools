@@ -845,7 +845,7 @@ def takes_build_lane(command):
     if Path(command[0]).stem.lower() != "dotnet":
         return False
     if "pe-revit" not in command:
-        return True
+        return not is_dotnet_tool_restore(command)
     verb = next((a for a in command[command.index("pe-revit") + 1:] if a != "--"), "")
     return verb == "test" and "--project" in command and not any("Revit.Tests" in a for a in command)
 

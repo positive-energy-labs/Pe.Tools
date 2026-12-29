@@ -612,7 +612,7 @@ class DevSessionStartupTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, pattern):
                     a.setup("snap-bad", bad)
 
-    def test_setup_starts_host_after_plan_and_adopts_before_census(self):
+    def test_setup_has_a_serving_host_before_it_starts_revit(self):
         events = []
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -636,14 +636,8 @@ class DevSessionStartupTests(unittest.TestCase):
                     return 0, {"session": {"launchId": "acc-parallel", "state": "Ready", "shape": "isolated"}}
                 return 0, {}
 
-            def fake_start_host(run, state):
-                events.append(("start_host", state["sessions"][:]))
-                state["host"] = {"launcher": FakeProc.pid}
-                a.save(run, state)
-                return FakeProc()
-
             def fake_adopt(run, state, launcher, alive, patience=180):
-                events.append(("adopt_host", launcher, list(state.get("sessions", [])), list(state.get("revitPids", []))))
+                events.append(("adopt_host", launcher, list(state.get("sessions", []))))
                 state["host"] = {"launcher": launcher, "pid": 888, "port": 12345, "service": "host.json"}
                 a.save(run, state)
 
@@ -658,7 +652,7 @@ class DevSessionStartupTests(unittest.TestCase):
                   patch.object(a, "revit_pids", return_value=[]),
                   patch.object(a, "owner_files", return_value={}), patch.object(a, "git", return_value="head"),
                   patch.object(a, "sdk_call", side_effect=fake_sdk_call),
-                  patch.object(a, "start_host_process", side_effect=fake_start_host),
+                  patch.object(a.subprocess, "Popen", return_value=FakeProc()),
                   patch.object(a, "adopt_host", side_effect=fake_adopt),
                   patch.object(a, "census", side_effect=fake_census)):
                 (root / "owner").mkdir()
@@ -668,10 +662,9 @@ class DevSessionStartupTests(unittest.TestCase):
         self.assertEqual(events, [
             ("addin-built",),
             ("sdk", "session-start-plan"),
-            ("start_host", []),
+            ("adopt_host", 777, []),
             ("sdk", "session-start"),
             ("sdk", "doc-open-0"),
-            ("adopt_host", 777, ["acc-parallel"], [999]),
             ("census", "setup", 888, ["acc-parallel"], [999]),
         ])
         self.assertTrue(state["snapshot"])

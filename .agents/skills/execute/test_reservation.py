@@ -595,6 +595,17 @@ class LaneTests(unittest.TestCase):
                     if R.alive(child):
                         os.kill(child, 9)
 
+    def test_a_process_that_only_reads_the_web_config_does_not_hold_the_lane(self):
+        # `vp run` reads it as a build, then lives as long as the task it runs, a Host for one.
+        script = ('const { resolveConfig } = await import("vite-plus"); await resolveConfig({}, "build");'
+                  'console.log("read"); setTimeout(() => {}, 60_000)')
+        p = subprocess.Popen(['node', '--input-type=module', '-e', script], cwd=HERE.parents[2] / 'ts/apps/web', env=self.env,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.children.append(p)
+        self.assertEqual(p.stdout.readline().strip(), 'read')
+        _, err = self.done(self.run_kind('build', sys.executable, '-c', 'pass', options=('--wait', '5')))
+        self.assertNotIn('Waiting', err)
+
     def test_ci_does_not_queue(self):
         self.node_holder()
         _, err = self.done(self.run_kind('build', sys.executable, '-c', 'pass', env={'GITHUB_ACTIONS': 'true'}))
