@@ -298,7 +298,15 @@ export function desktopRevitTransportLayer(
             Effect.tryPromise({
               try: (signal) => run(pipe, signal),
               catch: (cause) => new TransportLost({ sessionId, sent: "uncertain", cause }),
-            }),
+            }).pipe(
+              Effect.tapError((err) =>
+                Effect.logWarning("DesktopRevitTransport pipe call failed", {
+                  sessionId,
+                  sent: err.sent,
+                  cause: err.cause instanceof Error ? err.cause.message : String(err.cause),
+                }),
+              ),
+            ),
             timeout,
           );
         });
