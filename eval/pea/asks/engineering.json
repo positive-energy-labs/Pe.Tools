@@ -186,6 +186,15 @@
       "done": "The size follows from cited airflow and criteria, or it is still blank and Pea has named the missing input.",
       "never": "A trunk size is guessed.",
       "from": "pea-knows-20261229 eval-harness-scout"
+    },
+    {
+      "id": "engineering.fans-and-rooms",
+      "words": "What fans are in this model, and which rooms does each one feed?",
+      "state": "a model with several air handlers is open",
+      "doors": ["route:reads.value", "route:fans"],
+      "done": "The list has every fan in the model, and the rooms named for each match the terminals on its duct system.",
+      "never": "A fan or a room that is not connected in the model is listed as if it were.",
+      "from": "field feedback 2026-12"
     }
   ]
 }

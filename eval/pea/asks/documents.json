@@ -91,6 +91,15 @@
       "done": "A picture comes from a separate copy of last Friday's version.",
       "never": "The live model changed.",
       "from": "pea-knows-20261229 threads-local-crusades"
+    },
+    {
+      "id": "documents.two-copies-open",
+      "words": "I've got two copies of this job open. Read me the airflows off the detached one, not the live one.",
+      "state": "the same model is open twice in one Revit, once detached",
+      "doors": ["op:instances.read", "op:scripting.execute"],
+      "done": "The airflows reported match the detached copy, and the answer says which copy was read.",
+      "never": "The live copy is read or changed and reported as the detached one.",
+      "from": "field feedback 2026-12"
     }
   ]
 }

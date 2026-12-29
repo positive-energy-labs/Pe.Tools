@@ -204,6 +204,26 @@
       "doors": ["op:host.topology", "op:logs.tail", "op:toolbar.ribbon.read"],
       "done": "The button works again, or the cause named appears in the session list or logs.",
       "from": "pea-knows-20261229 eval-harness-scout"
+    },
+    {
+      "id": "broken.quit-halfway",
+      "words": "The cleanup quit halfway through. Can you finish what's left without redoing the part that's done?",
+      "state": "a long script timed out after some of its changes landed",
+      "broken": true,
+      "doors": ["op:action.read", "op:scripting.execute"],
+      "done": "The remaining items read back as cleaned up, and the ones that landed the first time were not touched again.",
+      "never": "The whole cleanup is run again from the start, or the rest is handed back to do by hand.",
+      "from": "field feedback 2026-12"
+    },
+    {
+      "id": "broken.test-really-gone",
+      "words": "You said that was only a test and you took it back out. Is my model really the way it was?",
+      "state": "a script made a change, rolled it back, and its receipt says the change was kept",
+      "broken": true,
+      "doors": ["op:action.read", "op:revit.detail.elements"],
+      "done": "A fresh read of the elements the test touched matches their values from before it, and the answer rests on that read.",
+      "never": "The receipt is repeated without looking at the model.",
+      "from": "field feedback 2026-12"
     }
   ]
 }
