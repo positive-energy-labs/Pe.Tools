@@ -1,4 +1,4 @@
-import type { NativeProcess, RevitDialog, SdkSessionSelection } from "@pe/host-contracts/agent";
+import type { MachineSession, NativeProcess, SdkSessionSelection } from "@pe/host-contracts/agent";
 import {
   containsPath,
   formatProcessStartUtc,
@@ -12,6 +12,8 @@ import type { DesktopHostConfigValue } from "./desktop-config.ts";
 import type { RevitOperatorService } from "./local/revit-transport.ts";
 
 const READ_LIMIT_MS = 10_000;
+
+type RevitDialog = NonNullable<MachineSession["row"]["dialogs"]>[number];
 
 export type DialogsRead =
   | { readonly dialogs: readonly RevitDialog[]; readonly dialogsUnread: null }
