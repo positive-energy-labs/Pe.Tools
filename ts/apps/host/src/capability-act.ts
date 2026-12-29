@@ -193,7 +193,7 @@ export type CapabilityActPorts = {
   readonly journal: ActionJournal["Service"];
   readonly runs: RunRegistry["Service"];
   readonly workspace: RouteWorkspace;
-  readonly machine?: () => Machine;
+  readonly machine?: () => Machine | null;
   readonly readInstances: (input: SdkReading) => Effect.Effect<unknown, unknown>;
   readonly pages: (scope: HostSessionScope) => Promise<readonly Capability[]>;
   readonly script: (
@@ -259,7 +259,7 @@ export async function actCapability(
       ? Effect.never
       : Effect.gen(function* () {
           for (;;) {
-            const s = (ports.machine!().revit.sessions ?? []).find((x) =>
+            const s = (ports.machine!()?.revit.sessions ?? []).find((x) =>
               target.session
                 ? x.attachment?.session === target.session
                 : target.kind === "document" &&

@@ -26,15 +26,23 @@ const fs = require("node:fs");
 const path = require("node:path");
 const readline = require("node:readline");
 const argv = process.argv.slice(2);
-const dll = argv.findIndex((arg) => path.basename(arg) === "pe-revit.dll");
-const at = dll < 0 ? argv.indexOf("--") : dll;
-if (dll < 0 && argv.slice(0, 3).join(" ") !== "tool run pe-revit") {
+let args = null;
+if (argv.slice(0, 3).join(" ") === "tool run pe-revit") {
+  const at = argv.indexOf("--");
+  args = at >= 0 ? argv.slice(at + 1) : [];
+} else if (
+  argv[0] === "--roll-forward" &&
+  typeof argv[2] === "string" &&
+  path.basename(argv[2]).toLowerCase() === "pe-revit.dll"
+) {
+  args = argv.slice(3);
+}
+if (!args) {
   const rest = (process.env.PATH || "").split(path.delimiter).filter((p) => p !== __dirname);
   const env = { ...process.env, PATH: rest.join(path.delimiter) };
   const ran = require("node:child_process").spawnSync("dotnet", argv, { stdio: "inherit", env });
   process.exit(ran.status ?? 1);
 }
-const args = argv.slice(at + 1);
 if (args[0] !== "serve" || !args.includes("--stdio")) {
   process.stderr.write("fake SDK expects: pe-revit serve --stdio, got: " + args.join(" ") + "\\n");
   process.exit(2);

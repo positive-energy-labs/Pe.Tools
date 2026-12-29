@@ -133,7 +133,8 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
   "ts/apps/host/src/local/revit-transport.ts": [
     {
       line: 'const nugetRoot = process.env.NUGET_PACKAGES?.trim() || join(homedir(), ".nuget", "packages");',
-      reason: "Reads the NuGet package cache for the pe-revit tool the checkout pins.",
+      reason:
+        "Reads the NuGet global package cache in dev mode to launch pe-revit.dll directly instead of via dotnet tool run.",
     },
   ],
   "ts/apps/host/src/session-route.ts": [

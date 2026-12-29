@@ -40,7 +40,7 @@ export class RevitOperatorClient extends Context.Service<
 >()("pe/RevitOperatorClient") {}
 
 function resolveDevPeRevitDll(sourceRoot: string | null | undefined): string | null {
-  if (!sourceRoot) return null;
+  if (process.platform !== "win32" || !sourceRoot) return null;
   try {
     const manifestPath = join(sourceRoot, ".config", "dotnet-tools.json");
     if (!existsSync(manifestPath)) return null;
