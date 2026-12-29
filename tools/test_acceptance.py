@@ -203,7 +203,7 @@ def test_restart_host(tmp: Path) -> None:
     (tmp / "run").mkdir()
     (tmp / "ts/apps/host").mkdir(parents=True)
     state = {"home": str(home), "lane": "dev", "web": False, "sessions": ["acc-t"], "docs": [], "host": None}
-    with patch.multiple(a, run_dir=lambda _: tmp / "run", CHECKOUT=tmp, pid_alive=alive, build_host=lambda *_, **_options: None,
+    with patch.multiple(a, run_dir=lambda _: tmp / "run", CHECKOUT=tmp, pid_alive=alive, build_host=lambda *_, **_options: None, build_addin=lambda *_: None,
                         host_command=lambda _: [sys.executable, str(program), str(file), str(tmp)]), \
             patch.object(a.subprocess, "Popen", side_effect=start):
         try:
@@ -652,6 +652,7 @@ class DevSessionStartupTests(unittest.TestCase):
                 events.append(("census", label, current["host"]["pid"], current["sessions"], current["revitPids"]))
 
             with (patch.object(a, "require_setup_admission"), patch.object(a, "build_host"),
+                  patch.object(a, "build_addin", side_effect=lambda *_: events.append(("addin-built",))),
                   patch.object(a, "owner_home", return_value=root / "owner"),
                   patch.object(a, "run_dir", return_value=run_root),
                   patch.object(a, "revit_pids", return_value=[]),
@@ -665,6 +666,7 @@ class DevSessionStartupTests(unittest.TestCase):
                 state = a.load("parallel")
             shutil.rmtree(Path(state["home"]).parent, ignore_errors=True)
         self.assertEqual(events, [
+            ("addin-built",),
             ("sdk", "session-start-plan"),
             ("start_host", []),
             ("sdk", "session-start"),
