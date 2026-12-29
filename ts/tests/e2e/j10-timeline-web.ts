@@ -450,7 +450,7 @@ try {
   await until("C listed", async () =>
     JSON.parse((await attr(page, "[data-forked]", "data-forked")) ?? "[]").includes("C"),
   );
-  const listed = await pea(hostOrigin, "http:alternatives.list", { query: { document: DOC } });
+  const listed = await pea(hostOrigin, "alternatives.list", { document: DOC });
   const C = listed.alternatives.find((a: any) => a.name === "C");
   assert.equal(C?.basePointId, seed.point, "C persists on the host, forked from the point");
   verdict.fork = { C: C.alternativeId };

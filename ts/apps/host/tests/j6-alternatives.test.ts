@@ -2,8 +2,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  bindWork,
-  SPACE_PROPOSALS_ROUTE,
   parameterValuesWork,
   canonicalTargetKey,
   documentKeySchema,
@@ -13,7 +11,7 @@ import { expect, test } from "vite-plus/test";
 import { mintContext } from "../src/page-identity.ts";
 import { PIPE } from "./j10-world.ts";
 import { timeline } from "./j10-door.ts";
-import { bootSpaceHost, peDbAll } from "./space-host.ts";
+import { bootSpaceHost, designed, peDbAll } from "./space-host.ts";
 import { DOC, FENCE } from "./space-snapshot-fixtures.ts";
 import {
   equipmentView,
@@ -89,12 +87,6 @@ const post = async (host: Host, path: string, body: unknown, status = 200) => {
   expect(res.status, res.text).toBe(status);
   return res.json;
 };
-const get = async (host: Host, path: string) => {
-  const res = await host.get(path, human);
-  expect(res.status).toBe(200);
-  return JSON.parse(new TextDecoder().decode(res.bytes));
-};
-
 test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt; Restore stays separate", async () => {
   const stateRoot = mkdtempSync(join(tmpdir(), "pe-j6-"));
   let host = await boot(stateRoot);
@@ -127,7 +119,7 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
     const point = await post(host, "/pe/history", { kind: "captured", document: DOC });
 
     const fork = (name: string) =>
-      post(host, "/pe/alternatives", {
+      designed(host, human, "fork", {
         document: DOC,
         point: point.id,
         name,
@@ -167,7 +159,7 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
       human,
     );
     expect(gone.status).not.toBe(200);
-    const listed = await get(host, `/pe/alternatives?document=${q(DOC)}`);
+    const listed = await designed(host, human, "list", { document: DOC });
     expect(listed.alternatives.map((x: { name: string }) => x.name).sort()).toEqual([
       "Layout A",
       "Layout B",
@@ -211,16 +203,13 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
 
     const before = liveRows(host);
     const wire = host.wire.count();
-    const adopt = (resolutions: unknown[], status: number) =>
-      post(
-        host,
-        `/pe/alternatives/${b.alternativeId}/adopt`,
-        { expectedRevision: 1, resolutions },
-        status,
-      );
-    const { error } = await adopt([], 409);
-    expect(error.code).toBe("alternative.conflicts");
-    const refused = error.details;
+    const adopt = (resolutions: unknown[]) =>
+      designed(host, human, "adopt", {
+        alternativeId: b.alternativeId,
+        expectedRevision: 1,
+        resolutions,
+      });
+    const refused = await adopt([]);
     expect(refused.kind).toBe("conflicts");
     expect(refused.conflicts).toHaveLength(1);
     const [conflict] = refused.conflicts;
@@ -236,17 +225,14 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
     );
     expect(liveRows(host)).toEqual(before);
 
-    const adopted = await adopt(
-      [
-        {
-          work: conflict.work,
-          path: conflict.path,
-          current: conflict.current,
-          take: { kind: "chosen" },
-        },
-      ],
-      200,
-    );
+    const adopted = await adopt([
+      {
+        work: conflict.work,
+        path: conflict.path,
+        current: conflict.current,
+        take: { kind: "chosen" },
+      },
+    ]);
     expect(adopted.kind).toBe("adopted");
     const values = liveDoc(host, "parameter-values").targets;
     expect(values[canonicalTargetKey(target)]?.edit.value).toBe("6.1 A");
@@ -258,12 +244,14 @@ test("J6 through the host doors: fork, evict, restart, conflict, resolve, adopt;
       value: "Mech 101",
     });
 
-    const bAfter = await get(host, `/pe/alternatives/${b.alternativeId}`);
+    const bAfter = await designed(host, human, "get", { alternativeId: b.alternativeId });
     expect(bAfter.revision).toBe(1);
     expect(bAfter.adoptions).toHaveLength(1);
     expect(bAfter.gaps).toEqual([]);
     for (const sibling of [a, c]) {
-      const again = await get(host, `/pe/alternatives/${sibling.alternativeId}`);
+      const again = await designed(host, human, "get", {
+        alternativeId: sibling.alternativeId,
+      });
       expect({ ...again, latest: 0 }).toEqual({ ...sibling, latest: 0 });
     }
   } finally {
@@ -279,7 +267,7 @@ test("J6 stage: a reading of one document never writes into another document's a
   try {
     const grid = await read(host, groupedSchedule.scheduleId);
     const point = await post(host, "/pe/history", { kind: "captured", document: other });
-    const y = await post(host, "/pe/alternatives", {
+    const y = await designed(host, human, "fork", {
       document: other,
       point: point.id,
       name: "Other Y",
@@ -299,11 +287,11 @@ test("J6 stage: a reading of one document never writes into another document's a
     expect(refused.ok).toBe(false);
     expect(refused.cells[0].reason).toContain("another document");
     expect(durableRows(host)).toEqual(before);
-    const yAfter = await get(host, `/pe/alternatives/${y.alternativeId}`);
+    const yAfter = await designed(host, human, "get", { alternativeId: y.alternativeId });
     expect(yAfter).toEqual(y);
     expect(yAfter.latest).toBe(0);
 
-    await post(host, `/pe/alternatives/${y.alternativeId}/adopt`, { expectedRevision: 0 });
+    await designed(host, human, "adopt", { alternativeId: y.alternativeId, expectedRevision: 0 });
     const otherRows = durableRows(host).subject.filter((row) => row.scope_key.includes(other));
     expect(JSON.stringify(otherRows)).not.toContain("type-svz24");
   } finally {
@@ -312,20 +300,19 @@ test("J6 stage: a reading of one document never writes into another document's a
   }
 }, 120_000);
 
-test("owner-preland-6: HTTP and Timeline report adopted-with-skips", async () => {
+test("owner-preland-6: the operation and Timeline report adopted-with-skips", async () => {
   const kind = "adopted-with-skips";
   const root = mkdtempSync(join(tmpdir(), "pe-adopt-"));
   const host = await boot(root);
   try {
     const document = documentKeySchema.parse(DOC);
     const point = await post(host, "/pe/history", { kind: "captured", document });
-    const { alternativeId } = await post(host, "/pe/alternatives", {
+    const { alternativeId } = await designed(host, human, "fork", {
       document,
       point: point.id,
       name: kind,
       pins: [],
     });
-    const path = `/pe/alternatives/${alternativeId}`;
     const key = parameterValuesWork(document);
     const target: CanonicalTarget = {
       ownerKind: "element",
@@ -343,29 +330,30 @@ test("owner-preland-6: HTTP and Timeline report adopted-with-skips", async () =>
       },
     };
     const skipped = [{ id: PIPE.id, reason: "spatial-proposal" }];
-    await post(host, path + "/work", {
+    await designed(host, human, "edit", {
+      alternativeId,
       expectedRevision: 0,
-      work: [
-        { key, doc },
-        { key: bindWork(SPACE_PROPOSALS_ROUTE, document), doc: { edits: [PIPE] } },
-      ],
+      work: [{ key, doc }],
+      edits: [PIPE],
     });
     const before = host.wire.count();
     const published = [{ key, revision: 1 }];
-    const result = await post(host, path + "/adopt", { expectedRevision: 1 });
+    const result = await designed(host, human, "adopt", { alternativeId, expectedRevision: 1 });
     expect(result).toEqual({
       kind,
       alternative: { alternativeId, revision: 1 },
       published,
       skipped,
     });
-    expect(await post(host, path + "/adopt", { expectedRevision: 1 })).toMatchObject({
+    expect(
+      await designed(host, human, "adopt", { alternativeId, expectedRevision: 1 }),
+    ).toMatchObject({
       kind: "nothing-to-adopt",
       published: [],
       skipped,
     });
     expect(liveRows(host).map((row) => JSON.parse(row.json))).toEqual([doc]);
-    expect((await get(host, path)).adoptions).toMatchObject([
+    expect((await designed(host, human, "get", { alternativeId })).adoptions).toMatchObject([
       { kind, revision: 1, published, skipped },
     ]);
     const events = (await timeline(host, document)).filter(
@@ -398,7 +386,7 @@ test("a shared alternative remains isolated, announces adoption once, and ignore
   });
   try {
     const point = await post(host, "/pe/history", { kind: "captured", document: DOC });
-    const { alternativeId } = await post(host, "/pe/alternatives", {
+    const { alternativeId } = await designed(host, human, "fork", {
       document: DOC,
       point: point.id,
       name: "Option",
@@ -422,8 +410,7 @@ test("a shared alternative remains isolated, announces adoption once, and ignore
     });
     expect(events).toEqual([]);
     expect(liveRows(host)).toEqual([]);
-    const adopt = () =>
-      post(host, `/pe/alternatives/${alternativeId}/adopt`, { expectedRevision: 1 });
+    const adopt = () => designed(host, human, "adopt", { alternativeId, expectedRevision: 1 });
     expect(await adopt()).toMatchObject({ kind: "adopted" });
     await expect.poll(() => events).toEqual([1]);
     expect(liveDoc(host, key.route).targets[canonicalTargetKey(canonical)]?.edit).toMatchObject({

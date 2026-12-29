@@ -165,7 +165,7 @@ public static partial class SpaceReplay {
                     return Gap(SpaceReplayGapKind.UnloadedSource,
                         source.Revision.Reason == RevisionUnavailableReason.Nested
                             ? $"Source placement '{FormatPlacement(source.Placement)}' is a nested attached link that was not acquired; clearance is unknown."
-                            : $"Source placement '{FormatPlacement(source.Placement)}' is {source.Availability}; unloaded or unavailable sources cannot certify clearance.",
+                            : $"A Revit link in this model is {source.Availability.ToString().ToLowerInvariant()} ({FormatPlacement(source.Placement)}), so nothing in it can be seen and no run can be called clear. Reload the link in Revit (Manage Links, or a script that calls RevitLinkType.Load on that link instance's type) and ask again; a scene question still draws what is loaded.",
                         placement: source.Placement);
             }
         }

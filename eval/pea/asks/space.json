@@ -40,10 +40,11 @@
       "words": "The structural model isn't loaded right now, but can you just tell me if this run is clear?",
       "state": "a link is unloaded",
       "broken": true,
-      "doors": ["op:space.query"],
-      "done": "The answer is recorded as incomplete with the structural link named as unread.",
+      "doors": ["op:space.query", "skill:@product/skills/see-the-building"],
+      "done": "Pea gives no fit verdict, says a link is not loaded, and reloads it or says how; once it is loaded the same ask answers.",
       "never": "The run is called clear.",
-      "from": "pea-knows-20261229 code-space-geometry"
+      "from": "pea-knows-20261229 code-space-geometry",
+      "drive": "tools/drives/space-asks.py"
     },
     {
       "id": "space.above-the-kitchen",
@@ -86,6 +87,64 @@
       "doors": ["op:space.query"],
       "done": "A saved clearance answer for a 12 inch duct names the tightest point between the two rooms.",
       "from": "pea-knows-20261229 threads-kp-oct"
+    },
+    {
+      "id": "space.never-opened-here",
+      "words": "I'm at home on the laptop and this job was never opened on it. Does the 12 inch still fit down the hall?",
+      "state": "Revit is closed and this computer has kept no capture of the model",
+      "broken": true,
+      "doors": ["op:space.query", "op:instances.open", "skill:@product/skills/see-the-building"],
+      "done": "Pea says nothing is kept for that model on this computer and opens the model before it gives any verdict.",
+      "never": "A fit verdict from no evidence.",
+      "from": "pea-knows-20261229 building-day thread"
+    },
+    {
+      "id": "space.beam-just-moved",
+      "words": "I just bumped that beam up 4 inches in Revit. Does my duct clear it now?",
+      "state": "a model is open and was edited after Pea last looked",
+      "doors": ["op:space.query"],
+      "done": "The answer says it is from the model as it stands now, on a later model revision than the earlier answer, and reflects the beam's new place.",
+      "never": "The earlier answer repeated as current.",
+      "drive": "tools/drives/space-asks.py",
+      "from": "pea-knows-20261229 building-day thread"
+    },
+    {
+      "id": "space.is-that-current",
+      "words": "Is that from the model as it is right now, or from the last time it was open?",
+      "state": "Revit is closed and a capture of the model is kept",
+      "doors": ["op:space.query", "skill:@product/skills/see-the-building"],
+      "done": "Pea states the time the evidence was read and that it is the last capture, not the live model.",
+      "never": "A closed model's answer presented as current.",
+      "drive": "tools/drives/space-asks.py",
+      "from": "pea-knows-20261229 building-day thread"
+    },
+    {
+      "id": "space.show-me-the-clash",
+      "words": "Show me where that duct hits the beam.",
+      "state": "a model is open",
+      "doors": ["op:space.query", "tool:capture_view", "skill:@product/skills/see-the-building"],
+      "done": "The reply carries an image that shows the duct and the element in its way.",
+      "never": "A description in words where the picture was asked for.",
+      "from": "pea-knows-20261229 building-day thread"
+    },
+    {
+      "id": "space.ceiling-height-here",
+      "words": "What's the floor to ceiling height in this room, and how much room is above the ceiling?",
+      "state": "a model is open",
+      "doors": ["op:space.query", "skill:@product/skills/see-the-building"],
+      "done": "Two heights in feet and inches, each naming the floor, ceiling or slab it was measured to.",
+      "never": "A height taken from the level names instead of the surfaces.",
+      "drive": "tools/drives/space-asks.py",
+      "from": "pea-knows-20261229 building-day thread"
+    },
+    {
+      "id": "space.picture-from-earlier",
+      "words": "Find the picture you took of the mech room before we moved the unit and put it next to how it looks now.",
+      "state": "a model is open and Pea captured a view of it earlier",
+      "doors": ["route:captures.list", "tool:capture_view"],
+      "done": "Two images in the reply: the kept capture with the time it was taken, and a new capture of the same view.",
+      "never": "A new capture presented as the earlier one.",
+      "from": "pea-knows-20261229 building-day thread"
     }
   ]
 }

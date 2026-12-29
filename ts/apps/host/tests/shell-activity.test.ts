@@ -32,6 +32,7 @@ import {
   writeActivityExport,
 } from "../src/receipt-export.ts";
 import { RevitObservations } from "../src/revit-observations.ts";
+import { storeObserved } from "../src/observed.ts";
 import { importSyncSpool } from "../src/sync-handoff.ts";
 import { NS_RECORD } from "../src/sync-store.ts";
 import { effectTest } from "./effect-test.ts";
@@ -126,10 +127,11 @@ test("a Page reads the activity record and named Host resources", async ({ onTes
   sample(10000, foreground, 5000);
   const slug = "activity-reader";
   const html = "<!doctype html><html><body>reader</body></html>";
+  const action = randomUUID();
   const published = await host.http(
     "/actions",
     {
-      id: randomUUID(),
+      id: action,
       key: "page.publish",
       target: { kind: "host" },
       input: { kind: "page", slug, title: slug, html },
@@ -146,6 +148,25 @@ test("a Page reads the activity record and named Host resources", async ({ onTes
     coverage: { trayCutoffMs: toMs - 5000, foregroundMs: 5000, unknownMs: 5000 },
   });
   expect(read.text).toContain(title);
+  const receipt = await host.get(`/actions?id=${action}&wait=10000`, human);
+  expect(JSON.parse(new TextDecoder().decode(receipt.bytes))).toMatchObject([
+    { id: action, key: "page.publish", state: "succeeded" },
+  ]);
+  const acts = await call(shellActivity.key, {
+    fromMs: toMs,
+    toMs: Date.now() + 1,
+    sources: ["action"],
+  });
+  expect(acts.status, acts.text).toBe(200);
+  const { rows } = shellActivity.data.parse(acts.json.value);
+  expect(new Set(rows.map((row) => row.source))).toEqual(new Set(["action"]));
+  expect(rows.at(-1)).toMatchObject({
+    id: action,
+    key: "page.publish",
+    label: null,
+    state: "succeeded",
+    run: null,
+  });
   const pointers = await call("host.resource", { kind: "thread-pointers", thread: "t" });
   expect(pointers.status, pointers.text).toBe(200);
   expect(pointers.json.value).toMatchObject({ threadId: "t", pointers: [] });
@@ -598,6 +619,50 @@ effectTest(
         recent.rows.slice(1, -1),
       );
     }),
+);
+
+effectTest("a refusal says how to go on, and following it answers the rest of the span", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(window.toMs);
+    const { db, connect, page, read } = yield* open();
+    const broken = yield* Effect.flip(read());
+    expect(broken).toMatchObject({ status: 503, message: expect.stringContaining("op:logs.tail") });
+    connect();
+    const huge = { id: "huge", at: fromMs + 20000, through: fromMs + 30000 };
+    const text = "\u8a2d".repeat(3700);
+    db.transaction("activity-test.sources", (tx) => {
+      for (let i = 0; i < 63; i++)
+        storeObserved(tx, { from: `source-${"x".repeat(50)}-${i}`, rows: [] }, fromMs);
+      const small = { kind: "note", title: "small", data: {}, through: null };
+      storeObserved(
+        tx,
+        {
+          from: "notes",
+          rows: [
+            { ...huge, kind: "note", title: "huge", data: { text } },
+            { ...small, id: "before", at: fromMs + 10000, through: fromMs + 10000 },
+            { ...small, id: "after", at: fromMs + 40000, through: fromMs + 40000 },
+          ],
+        },
+        fromMs,
+      );
+    });
+    const notes = { ...window, sources: ["observed"] };
+    const first = yield* page(notes);
+    expect(first.rows).toMatchObject([{ id: "before" }]);
+    const refused = yield* Effect.flip(read({ ...notes, after: first.next }));
+    expect(refused).toMatchObject({ status: 413 });
+    const [, toMs, next] = /toMs (\d+),.*fromMs (\d+)\./.exec(refused.message)!;
+    expect((yield* page({ ...notes, toMs: Number(toMs) })).rows).toMatchObject([{ id: "before" }]);
+    expect((yield* page({ ...notes, fromMs: Number(next) })).rows).toMatchObject([{ id: "after" }]);
+    expect((yield* page({ ...window, sources: ["attention"] })).coverage).toMatchObject({
+      trayCutoffMs: window.toMs,
+      unknownMs: 60000,
+      totalRows: 1,
+    });
+    const other = yield* Effect.flip(read({ ...window, after: first.next }));
+    expect(other).toMatchObject({ status: 409, message: expect.stringContaining("without after") });
+  }),
 );
 
 effectTest("Desk reads the latest activity first without changing the chronological export", () =>

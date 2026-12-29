@@ -14,7 +14,6 @@ export type { Proposals } from "./proposals.ts";
 export { compareDecisions, keptPins, obstructionIds } from "./compare.ts";
 export {
   DesignSelectionResolver,
-  basisConflicts,
   designSelectionResolverLayer,
   makeDesignSelectionResolver,
   type EvidenceAsk,

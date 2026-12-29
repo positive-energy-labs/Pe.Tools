@@ -169,6 +169,8 @@ const row = z.discriminatedUnion("source", [
   z.strictObject({
     source: z.literal("action"),
     ...receipt,
+    key: z.string(),
+    label: z.string().max(128).nullable(),
     run: callerRunRefSchema.nullable(),
     state: actionReceiptStateSchema,
     document: documentKeySchema.nullable(),
@@ -201,9 +203,17 @@ const row = z.discriminatedUnion("source", [
 
 export const shellActivity = {
   key: "shell.activity",
-  help: "shell.activity reads this machine's dated activity record (no Revit needed; use to draft time entries). Pass UTC ms fromMs (inclusive) and toMs (exclusive); oldest first unless newestFirst is true. Keep that order and paginate with after = next until null; events run through asOfMs. Foreground events carry Tray-read detail (e.g. browser address without query, Bluebeam/Word page, Excel sheet); missing fields mean unreadable, never infer. Capture rows are mic/camera spans (calls, dictation; app is process or Store package) and are not idle. Bluebeam rows are Studio session actions on Bluebeam's clock (by.self marks this person). Observed rows come from local sources (Pod jobs, Pea, programs: from, kind, title, data; end unknown = still going; coverage.observed lists sync status); weigh by source. Pea rows are Pea/subagent turns (at, through, end, title, parent; coverage.pea). Only attention rows partition time; after coverage.trayCutoffMs is unknown. Exclude idle/locked, leave unknown/conflict gaps. Foreground never proves work. Refresh from start on change.",
+  help: "shell.activity reads what happened on this computer and when: windows in front, documents opened, saved and synced, what Pea did, Revit exits, calls, meetings. No Revit needed. Use it to reconstruct a moment or a day, find the last save or sync, say what Pea changed, or draft time entries. Pass UTC ms fromMs (inclusive) and toMs (exclusive); sources keeps only those rows; newestFirst reverses. Page with the same arguments and after = next until null. Action rows name the command (key, label), run is set when Pea ran it, and op:action.read takes their id. A sync row's id is the occurrence id op:document.sync.compare takes. Machine rows are Pe.Tools starts and Revit exits. Foreground detail (browser address without query, Bluebeam/Word page, Excel sheet) is unreadable when missing; never infer it. Capture rows are mic/camera use, not idle. Bluebeam rows are Studio session actions on Bluebeam's clock (by.self marks this person). Observed rows come from Pod jobs and programs (end unknown = still going); weigh by source, and coverage.observed says when each last wrote. Only attention rows partition time; after coverage.trayCutoffMs is unknown. Exclude idle/locked, leave unknown/conflict gaps. Foreground never proves work.",
   input: z
-    .strictObject({ ...range, newestFirst: z.boolean().optional(), after: cursor.optional() })
+    .strictObject({
+      ...range,
+      newestFirst: z.boolean().optional(),
+      sources: z
+        .array(z.enum(row.options.map(({ shape }) => shape.source.value)))
+        .min(1)
+        .optional(),
+      after: cursor.meta({ copied: true, description: "next of the previous page" }).optional(),
+    })
     .refine(({ fromMs, toMs }) => fromMs < toMs, "fromMs must precede toMs"),
   data: z.strictObject({
     ...range,

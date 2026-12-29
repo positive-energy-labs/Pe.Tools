@@ -1,9 +1,8 @@
 import {
   documentKeySchema,
   SHELL_TIMELINE_LIMIT,
-  SHELL_TIMELINE_READ,
   shellTimelineActor,
-  shellTimelineArgsSchema,
+  shellTimeline,
   shellTimelineSchema,
   workKey,
   type ActionReceipt,
@@ -35,8 +34,8 @@ import { readPromise } from "./read-promise.ts";
 
 export const shellTimelineRead = (runtime: DesktopReadRuntime) =>
   defineRead({
-    key: SHELL_TIMELINE_READ,
-    input: shellTimelineArgsSchema,
+    key: shellTimeline.key,
+    input: shellTimeline.input,
     output: shellTimelineSchema,
     run: Effect.fn("Shell.timeline")(function* ({ document }) {
       yield* recordFeedDeps([
@@ -405,5 +404,12 @@ export function projectShellTimeline(
       });
     }
   }
-  return { events: events.sort((left, right) => left.at - right.at).slice(-SHELL_TIMELINE_LIMIT) };
+  return {
+    events: events.sort((left, right) => left.at - right.at).slice(-SHELL_TIMELINE_LIMIT),
+    syncGap: syncs.length
+      ? null
+      : events.length
+        ? "No sync history yet for this model: Pe.Tools has not seen a synchronize of it from this computer. Syncs made on other computers are not recorded here."
+        : "No history yet for this model, syncs included: Pe.Tools on this computer has recorded nothing under this documentKey. Check the key with pe_find, or look for the model in shell.activity.",
+  };
 }

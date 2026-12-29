@@ -219,7 +219,7 @@ export function projectActivityRow(row: ActivityRow): ChronicleEvent | null {
               ? "done"
               : "neutral",
         kindLabel: `Act · ${row.state}`,
-        title: `Action ${row.id.slice(0, 8)} (${row.state})`,
+        title: row.label ? `${row.key} · ${row.label}` : row.key,
         subtitle: row.document ? (docShortName(row.document) ?? row.document) : "Host action",
         detail: row.run ? `Pea turn ${row.run.turn}` : null,
         docName: docShortName(row.document),

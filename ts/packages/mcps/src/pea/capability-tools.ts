@@ -135,6 +135,7 @@ function routeWorkScope(target: DocumentRequest, catalog?: Agent.CapabilityCatal
 
 type InputSchema = {
   const?: unknown;
+  type?: string;
   properties?: Record<string, InputSchema>;
   anyOf?: InputSchema[];
   oneOf?: InputSchema[];
@@ -596,12 +597,15 @@ function keyOnlyDocument(
 
 function valueReadInput(schema: InputSchema, payload: Record<string, unknown>, target: string) {
   const read = schema.anyOf?.find((one) => one.properties?.read?.const === payload.read);
-  if (read?.properties?.args && !inputNames(read.properties.args).includes("target"))
+  const fields = read?.properties?.args;
+  const takesTarget = !fields || inputNames(fields).includes("target");
+  const name = takesTarget ? "target" : "document";
+  if (!takesTarget && fields.properties?.document?.type !== "string")
     throw Error(`${String(payload.read)} takes no document: omit documentKey and session.`);
-  const args = { target, ...(payload.args as object | undefined) };
-  if (args.target !== target)
+  const args: Record<string, unknown> = { [name]: target, ...(payload.args as object | undefined) };
+  if (args[name] !== target)
     throw Error(
-      `documentKey '${target}' and args.target '${args.target}' name different documents. Pass one.`,
+      `documentKey '${target}' and args.${name} '${String(args[name])}' name different documents. Pass one.`,
     );
   return { ...payload, args };
 }

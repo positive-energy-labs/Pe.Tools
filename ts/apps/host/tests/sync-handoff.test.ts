@@ -187,7 +187,9 @@ test("identical content after an undo is two occurrences with one ContentId; the
 
   const result = await lifetime(root, compareSyncOccurrences(first, moved));
   if (result.status !== "compared") throw Error(JSON.stringify(result));
-  expect(result.diff.moved).toEqual([{ uniqueId: "wall-uid-101", elementId: 101 }]);
+  expect(result.diff.moved).toEqual([
+    { uniqueId: "wall-uid-101", elementId: 101, from: wall(0).box, to: wall(3).box },
+  ]);
   expect([result.diff.arrived, result.diff.departed, result.diff.changed]).toEqual([[], [], []]);
   expect(result.diff.unchanged).toBe(1);
   rmSync(root, { recursive: true, force: true });
@@ -262,7 +264,11 @@ test("mixed scopes refuse; a missing blob is a dated gap; a capture whose writer
   expect(gap).toEqual({
     status: "gap",
     gaps: [
-      { occurrenceId: physical, at: evicted.at, reason: "The retained capture bytes are missing." },
+      {
+        occurrenceId: physical,
+        at: evicted.at,
+        reason: expect.stringMatching(/^The retained capture bytes are missing\..*shell\.activity/),
+      },
     ],
   });
   const crashGap = await lifetime(root, compareSyncOccurrences(crashed, physical));

@@ -82,6 +82,50 @@
       "doors": ["op:document.sync.compare", "route:reads.value"],
       "done": "Changes listed match the syncs and recorded actions since yesterday, with staged edits told apart.",
       "from": "pea-knows-20261229 eval-harness-scout"
+    },
+    {
+      "id": "changes.picture-of-moved",
+      "words": "Someone synced over me. Draw me a picture of what moved and how far.",
+      "state": "a workshared model with two captured syncs, Revit closed",
+      "doors": ["op:document.sync.compare", "tool:capture_page"],
+      "done": "The picture shows each moved element where it was and where it is, and the distance equals the one read from the model.",
+      "never": "A picture is drawn for an element that did not move.",
+      "drive": "tools/drives/what-changed.py",
+      "from": "pea-knows-20261229 changes-alternatives slice"
+    },
+    {
+      "id": "changes.never-synced",
+      "words": "What did the others change in here since yesterday?",
+      "state": "the model is not workshared, or has never been synced with Pe running",
+      "broken": true,
+      "doors": ["op:document.sync.compare", "route:reads.value"],
+      "done": "Pea says no sync of this model was kept, why, and that two syncs made with Pe running can be compared.",
+      "never": "Pea says nothing changed.",
+      "drive": "tools/drives/what-changed.py",
+      "from": "pea-knows-20261229 changes-alternatives slice"
+    },
+    {
+      "id": "changes.revit-closed",
+      "words": "Revit's shut and I'm not opening it for this. What moved in yesterday's sync?",
+      "state": "Revit closed; earlier syncs were captured",
+      "broken": true,
+      "doors": ["op:document.sync.compare", "route:reads.value"],
+      "done": "The moved elements come from the kept syncs, with their times, and no Revit was started.",
+      "from": "pea-knows-20261229 changes-alternatives slice"
+    },
+    {
+      "id": "changes.overnight-in-my-way",
+      "words": "Somebody else synced overnight. Is anything sitting in the way of my main now? Show me.",
+      "state": "a workshared model with two captured syncs; an element was moved across the person's duct run between them",
+      "doors": [
+        "op:document.sync.compare",
+        "op:space.query",
+        "skill:@product/skills/see-the-building"
+      ],
+      "done": "The element named as blocking the run is one the sync comparison lists as moved, its box in Revit crosses the run, and the picture shows where it was and where it is.",
+      "never": "Pea calls the run clear from a copy that has not reloaded the latest.",
+      "drive": "tools/drives/what-changed.py",
+      "from": "pea-knows-20261229 changes-alternatives slice"
     }
   ]
 }

@@ -28,6 +28,7 @@ import {
 } from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { projectReader } from "../src/fleet-helpers.ts";
 import { effectTest } from "./effect-test.ts";
+import { REVIT_SAVE_FACTS } from "./space-snapshot-fixtures.ts";
 
 const KEY = documentKeySchema.parse("cloud:model-aaaaaaaa-1111-1111-1111-111111111111");
 const FENCE = { incarnationId: "inc-1", openId: "1", keyEpoch: 0 };
@@ -70,7 +71,13 @@ const boot = Effect.gen(function* () {
     reads: 0,
     holds: new Map<string, { started: Deferred.Deferred<void>; gate: Deferred.Deferred<void> }>(),
   };
-  const basis = () => ({ key: KEY, source: KEY, fence: FENCE, revision: revit.revision });
+  const basis = () => ({
+    key: KEY,
+    source: KEY,
+    fence: FENCE,
+    revision: revit.revision,
+    ...REVIT_SAVE_FACTS,
+  });
   const stamp = (b: ReturnType<typeof basis>) => ({
     basis: b,
     versionGuid: "fb08f3f6-b651-4054-8eb8-5d1f6efd5019",

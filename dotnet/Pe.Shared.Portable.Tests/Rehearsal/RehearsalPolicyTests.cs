@@ -15,6 +15,11 @@ public sealed class RehearsalPolicyTests {
         Assert.That(RehearsalPolicy.Refusal(shared, readOnly, modifiable, options), Does.Contain(reason));
 
     [Test]
+    public void A_workshared_model_names_every_step_to_a_copy_that_can_be_rehearsed() =>
+        Assert.That(RehearsalPolicy.Refusal(true, false, false, 1),
+            Does.Contain("instances.open").And.Contain("worksets: strip").And.Contain("alternatives.fork"));
+
+    [Test]
     public void Admits_a_writable_standalone_document() =>
         Assert.That(RehearsalPolicy.Refusal(false, false, false, 1), Is.Null);
 

@@ -11,7 +11,7 @@ import { desktopSpaceRunnerLayer } from "../src/local/index.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { contentIdOf } from "../src/sync-digest.ts";
 import { settle } from "./effect-test.ts";
-import { bootSpaceHost } from "./space-host.ts";
+import { bootSpaceHost, designed } from "./space-host.ts";
 import { IDENTITY, RUNNER_BINARY, encodeSolidBoxChunk, type Aabb } from "./space-fixtures.ts";
 
 const DOC = documentKeySchema.parse("doc-sync-revisit");
@@ -344,12 +344,7 @@ test("syncs spooled while the host was down appear after boot; a new Space quest
 
       const point = await offline.http("/pe/history", { kind: "captured", document: DOC }, human);
       expect(point.status, point.text).toBe(200);
-      const fork = await offline.http(
-        "/pe/alternatives",
-        { document: DOC, point: point.json.id, name: "A", pins: [] },
-        human,
-      );
-      expect(fork.status, fork.text).toBe(200);
+      await designed(offline, human, "fork", { document: DOC, point: point.json.id, name: "A" });
       const kindsFor = async (caller: ReturnType<typeof mintContext>) => {
         const res = await offline.http(
           "/pe/reads/value",

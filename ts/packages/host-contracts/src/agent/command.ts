@@ -6,6 +6,7 @@ import { documentActTargetSchema, documentMarkSchema } from "./document-key.ts";
 import { nativeProcessSchema } from "./native-process.ts";
 import type { ActionReadingKey } from "./reading.ts";
 import type { GraphJsonValue } from "./route-graph.ts";
+import { workPathSchema } from "../work-key.ts";
 import {
   bindFile,
   bindWork,
@@ -39,7 +40,6 @@ export function workHandle(scope: WorkKey, revision: number): WorkHandle {
   return { key: workKeySchema.parse(key), revision };
 }
 export type WorkPath = readonly (string | number)[];
-export const workPathSchema = z.array(z.union([z.string(), z.number()]));
 const pathsSchema = z.array(workPathSchema);
 const observed = <K extends string, P extends z.ZodRawShape, E extends z.ZodType>(
   kind: K,

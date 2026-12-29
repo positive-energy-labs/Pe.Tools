@@ -192,6 +192,27 @@ test("route:reads.value reads the document Pea names", async () => {
   }
 }, 60_000);
 
+test("Pea is told of the day, a model's history and Work edits, and a model with no syncs says so", async () => {
+  const { pea } = await open();
+  const row = (await pea.callTool("pe_find", { key: READ })).text;
+  for (const read of ["shell.activity", "shell.timeline", "work.timeline"])
+    expect(row).toContain(`${read} reads`);
+  const history = async (more: object, args: object) => {
+    const input = { read: "shell.timeline", args };
+    const { parsed, text } = await pea.callTool("pe_read", { key: READ, input, ...more });
+    return { text, value: (parsed as { result?: { value?: unknown } } | null)?.result?.value };
+  };
+  const named = await history({ documentKey: DOC_KEY }, {});
+  expect(named.text).toContain("No sync history yet for this model");
+  expect((await history({}, { document: DOC_KEY })).value).toEqual(named.value);
+  expect((await history({}, { document: "doc-never-seen" })).text).toContain(
+    "recorded nothing under this documentKey",
+  );
+  expect((await history({ documentKey: DOC_KEY }, { document: "doc-other" })).text).toContain(
+    "name different documents",
+  );
+}, 60_000);
+
 test("an edited, half-written, added or removed Pod shows in the next read", async () => {
   const { host, pea, pods } = await open();
   const write = (id: string, text: string) => {

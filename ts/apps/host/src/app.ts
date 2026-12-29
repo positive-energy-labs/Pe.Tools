@@ -189,7 +189,7 @@ const transportAdmission = HttpRouter.middleware(
         caller.kind === "anonymous" &&
         (!reading ||
           historyHeaders(req.headers).point ||
-          /^\/pe\/(?:history|alternatives|builds|targets)(?:\/|$)/.test(path))
+          /^\/pe\/(?:history|builds|targets)(?:\/|$)/.test(path))
       )
         return identityRefusal("context.missing", "This request requires a caller context.", 401);
       if (

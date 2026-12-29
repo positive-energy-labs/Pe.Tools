@@ -41,6 +41,26 @@ test("An unknown capture end cannot claim a call or a measured duration", () => 
   expect(event).toMatchObject({ title: "Dictation", subtitle: "End unknown", unsettled: true });
 });
 
+test("Desk names the command an action ran", () => {
+  const action = {
+    source: "action",
+    seq: 7,
+    id: "0f8fad5b-d9cb-469f-a165-70867728950e",
+    revision: 2,
+    at: 1,
+    key: "scripting.execute",
+    label: "renumber-sheets.cs",
+    run: null,
+    state: "succeeded",
+    document: null,
+    fence: null,
+  } as const;
+  expect(projectActivityRow(action)?.title).toBe("scripting.execute · renumber-sheets.cs");
+  expect(projectActivityRow({ ...action, key: "instances.save", label: null })?.title).toBe(
+    "instances.save",
+  );
+});
+
 test("Desk time scale round trips recent and week-old events, durations carry rounded minutes", () => {
   const now = 1_800_000_000_000;
   for (const age of [0, 1, 1500, 60_000, 6 * 3_600_000, 7 * 86_400_000]) {

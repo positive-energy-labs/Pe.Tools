@@ -50,16 +50,7 @@ import {
   type CapabilitySearch,
 } from "./capability.ts";
 import { captureListSchema } from "./capture.ts";
-import {
-  adoptedSchema,
-  alternativeAdoptRequestSchema,
-  alternativeForkRequestSchema,
-  alternativeListSchema,
-  alternativeViewSchema,
-  alternativeWorkRequestSchema,
-  targetsResolveRequestSchema,
-  targetsResolveResultSchema,
-} from "./design-alternatives.ts";
+import { targetsResolveRequestSchema, targetsResolveResultSchema } from "./design-alternatives.ts";
 import { citationPlaceSchema, CITATIONS_PATH } from "./decision.ts";
 import { familiesObservationSchema, familiesObservationSummarySchema } from "./families.ts";
 import { parsedDocViewSchema } from "./grounded-doc.ts";
@@ -281,7 +272,24 @@ export const httpRoutes = {
     z.unknown(),
     routedCommandAxes("schedules.readings"),
   ),
-  "captures.list": gateway("GET", "/captures", none, captureListSchema, metadataRead),
+  "captures.list": gateway("GET", "/captures", none, captureListSchema, metadataRead, {
+    discovery: {
+      title: "List the pictures Pe has kept",
+      finds: [
+        "kept pictures",
+        "pictures",
+        "screenshots",
+        "captures",
+        "before and after",
+        "compare two pictures",
+        "the picture from earlier",
+        "what did it look like",
+      ],
+      description:
+        "Every picture Pe has kept on this computer, newest first: Revit view captures, Revit window captures and Page captures, taken by you, the person or a page. Each row says when it was taken (at), by whom (origin), the document and view, the elements it was cropped to (focus) and its url; read_image shows it. Use it to find a picture from earlier, such as the view before an edit, or what a view looked like at a time the person names.",
+      input: z.strictObject({}),
+    },
+  }),
   "notices.presence": pe(
     "POST",
     "/pe/notices/presence/:caller",
@@ -509,41 +517,6 @@ export const httpRoutes = {
     none,
     buildReceiptSchema,
     axes("Document", "Read", "Bounded"),
-  ),
-  "alternatives.list": history(
-    "GET",
-    "/pe/alternatives",
-    none,
-    alternativeListSchema,
-    axes("Document", "Read", "Bounded"),
-  ),
-  "alternatives.get": history(
-    "GET",
-    "/pe/alternatives/:id",
-    none,
-    alternativeViewSchema,
-    axes("Document", "Read", "Bounded"),
-  ),
-  "alternatives.fork": history(
-    "POST",
-    "/pe/alternatives",
-    alternativeForkRequestSchema,
-    alternativeViewSchema,
-    axes("Document", "SessionWrite", "Bounded"),
-  ),
-  "alternatives.work": history(
-    "POST",
-    "/pe/alternatives/:id/work",
-    alternativeWorkRequestSchema,
-    alternativeViewSchema,
-    axes("Document", "SessionWrite", "Bounded"),
-  ),
-  "alternatives.adopt": history(
-    "POST",
-    "/pe/alternatives/:id/adopt",
-    alternativeAdoptRequestSchema,
-    adoptedSchema,
-    axes("Document", "SessionWrite", "Bounded"),
   ),
   "targets.resolve": history(
     "POST",

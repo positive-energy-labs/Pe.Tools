@@ -18,6 +18,11 @@ import {
 export const DOC = documentKeySchema.parse("doc-space-offline");
 export const LINK = "doc-space-offline-link";
 export const FENCE = { incarnationId: "inc-sp", openId: "1", keyEpoch: 0 };
+export const REVIT_SAVE_FACTS = {
+  documentVersionGuid: "bfc65d31-4d84-4f70-abb8-b4c7d5c2acec",
+  numberOfSaves: 2,
+  fingerprint: "bfc65d31-4d84-4f70-abb8-b4c7d5c2acec:2",
+};
 const LINK_FENCE = {
   incarnationId: FENCE.incarnationId,
   openId: "2",
@@ -47,7 +52,7 @@ export const hostSource = (revision: number) => ({
     changeRevision: revision,
     version: "v1",
     opening: FENCE,
-    basis: { key: DOC, source: DOC, fence: FENCE, revision },
+    basis: { key: DOC, source: DOC, fence: FENCE, revision, ...REVIT_SAVE_FACTS },
   },
   toHost: IDENTITY,
   availability: "loaded",
@@ -62,7 +67,7 @@ export const linkSource = (linkUniqueId: string, toHost: number[], loaded = true
         changeRevision: 5,
         version: "lv1",
         opening: LINK_FENCE,
-        basis: { key: LINK, source: LINK, fence: LINK_FENCE, revision: 5 },
+        basis: { key: LINK, source: LINK, fence: LINK_FENCE, revision: 5, ...REVIT_SAVE_FACTS },
       }
     : { kind: "unavailable", reason: "source-unread" },
   toHost,
