@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { capabilityFamilyIds, findCapabilities, type Capability } from "@pe/host-contracts/agent";
@@ -89,6 +90,19 @@ function catalogRows(): Capability[] {
     scriptSourceRevision,
   );
 }
+
+const format = (...flags: string[]) =>
+  spawnSync(
+    process.execPath,
+    [
+      resolve(ROOT, "ts/node_modules/vite-plus/bin/vp"),
+      "fmt",
+      ...flags,
+      RATCHET,
+      ...readdirSync(resolve(HOME, "asks")).map((name) => resolve(HOME, "asks", name)),
+    ],
+    { cwd: resolve(ROOT, "ts"), encoding: "utf8" },
+  ).status === 0;
 
 function stop(message: string): never {
   console.error(message);
@@ -308,9 +322,18 @@ else if (flag("--doors")) {
       RATCHET,
       `${JSON.stringify({ found, unasked, strands: bankedStrands }, null, 2)}\n`,
     );
+    format();
   }
   if (flag("--check") || flag("--write")) {
-    const red = [...ratchetProblems(now), ...wallProblems(now.rows)];
+    const red = [
+      ...ratchetProblems(now),
+      ...wallProblems(now.rows),
+      ...(format("--check")
+        ? []
+        : [
+            "Files under eval/pea are not in the repo's format. The formatter cannot reach them from ts, so this command formats them: pnpm --dir ts asks --write",
+          ]),
+    ];
     if (red.length) {
       console.error(red.join("\n"));
       process.exit(1);

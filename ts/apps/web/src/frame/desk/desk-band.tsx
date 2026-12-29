@@ -259,7 +259,7 @@ export function DeskBandView({
   workspace: ReactNode;
 }) {
   const line = useShellLine();
-  const { events, loading, error, now, reload, truncated } = useDeskChronicle(
+  const { events, answered, reading, error, now, reload, truncated } = useDeskChronicle(
     line.register,
     visible,
   );
@@ -446,17 +446,17 @@ export function DeskBandView({
                 label="Refresh"
                 icon={glyph(RefreshCw)}
                 iconOnly
-                busy={loading}
+                busy={reading}
                 onPress={reload}
               />
             </div>
-            {(loading || error || truncated) && (
+            {(reading || error || truncated) && (
               <div
                 role="status"
                 className="px-3 text-ink-2"
                 data-tone={error ? "alarm" : undefined}
               >
-                {error || (loading ? "Reading activity…" : "Showing recent activity only")}
+                {error || (reading ? "Reading activity…" : "Showing recent activity only")}
               </div>
             )}
             <div className="db-columns py-1 text-ink-2" data-ground="recess">
@@ -467,7 +467,7 @@ export function DeskBandView({
               <span>Scope</span>
             </div>
           </div>
-          {!filtered.length && !loading && !error && (
+          {!filtered.length && answered && !error && (
             <div className="grid justify-items-center gap-2 p-4">
               <Empty
                 story={events.length ? "filter" : "scope"}
