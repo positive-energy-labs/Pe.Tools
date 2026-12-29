@@ -3,7 +3,9 @@ import {
   type Command,
   type Routes,
   shellActivity,
+  shellTimeline,
   workHandleSchema,
+  workTimeline,
   callPolicies,
 } from "@pe/host-contracts/agent";
 import { type CatalogAxes, type CatalogLink, nativeAxes } from "@pe/host-contracts/agent/catalog";
@@ -37,6 +39,8 @@ export function assertProductCatalogKeys(
   }
 }
 
+const builtinReads = [shellActivity, shellTimeline, workTimeline];
+
 type HttpReads = Readonly<Record<string, HttpRead>>;
 export type PeCatalog<Extra extends HttpReads = Record<never, never>> = PeApi<Routes & Extra> & {
   peRoutes: { [K in keyof (Routes & Extra)]: (Routes & Extra)[K] & { catalog: CatalogRow } };
@@ -59,10 +63,11 @@ export function createPeCatalog<const Extra extends HttpReads>(
   const transport = definePeRouteApi(routes);
   const opEntry = (op: HostOperationDefinition) =>
     nativeEntry(op, productPolicies[op.key] ?? callPolicies[op.key]);
-  if (Object.hasOwn(reads.inputs, shellActivity.key))
-    throw Error(`Product cannot declare built-in read '${shellActivity.key}'`);
+  for (const { key } of builtinReads)
+    if (Object.hasOwn(reads.inputs, key))
+      throw Error(`Product cannot declare built-in read '${key}'`);
   const valueReadInput = namedReadInput({
-    [shellActivity.key]: shellActivity.input,
+    ...Object.fromEntries(builtinReads.map(({ key, input }) => [key, input])),
     ...reads.inputs,
   });
   const routeAxes = hostRouteAxes(
@@ -74,7 +79,7 @@ export function createPeCatalog<const Extra extends HttpReads>(
     local,
   );
   const namedFinds = [
-    "shell.activity",
+    ...builtinReads.map(({ key }) => key),
     "dated activity",
     "time entries",
     ...Object.keys(reads.inputs),
@@ -97,7 +102,11 @@ export function createPeCatalog<const Extra extends HttpReads>(
                       title: key,
                       ...(discovery.namedReads ? { finds: namedFinds } : {}),
                       description: discovery.namedReads
-                        ? [discovery.description, shellActivity.help, reads.help]
+                        ? [
+                            discovery.description,
+                            ...builtinReads.map(({ help }) => help),
+                            reads.help,
+                          ]
                             .filter(Boolean)
                             .join(" ")
                         : discovery.description,
@@ -186,6 +195,14 @@ const compactNamedReads: NonNullable<Parameters<typeof z.toJSONSchema>[1]>["over
   jsonSchema,
   path,
 }) => {
+  if (jsonSchema.copied) {
+    const { type, description } = jsonSchema;
+    for (const key of Object.keys(jsonSchema)) delete jsonSchema[key];
+    Object.assign(jsonSchema, { ...(type && { type }), description });
+    return;
+  }
+  if (jsonSchema.const !== undefined) delete jsonSchema.type;
+  for (const bound of ["pattern", "minLength", "maxLength"] as const) delete jsonSchema[bound];
   if (jsonSchema.additionalProperties === false) delete jsonSchema.additionalProperties;
   if (jsonSchema.maximum === Number.MAX_SAFE_INTEGER) delete jsonSchema.maximum;
   if (jsonSchema.minimum === Number.MIN_SAFE_INTEGER) delete jsonSchema.minimum;
@@ -209,6 +226,7 @@ function namedReadInput(inputs: Readonly<Record<string, z.ZodType>>) {
         statelessReadRequest.extend({
           read: z
             .string()
+            .describe("Another registered read")
             .regex(
               new RegExp(
                 "^(?!(?:" + named.map(([key]) => key.replaceAll(".", "\\.")).join("|") + ")$)",

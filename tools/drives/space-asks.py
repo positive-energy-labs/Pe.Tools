@@ -11,12 +11,13 @@ longest level duct in the model, at its own size, with the duct itself left out 
   unloaded  with a link unloaded the ask is a gap whose reason says to reload it. The drive does what the reason says
             (RevitLinkType.Load) and the ask answers again. A model with no link prints UNPROVEN for this state.
   around    what is around the run (census), floor to ceiling there (probe) and the plan cut at its height (slice), which
-            the drive draws to plan.svg: the picture a Space answer can become.
+            the drive draws and publishes as a Page the way Pea does: the PNG that comes back is the picture of the answer.
   closed    the model is closed. The same ask answers from the newest capture kept, says asOf last-capture and the time
             it was read, and gives the verdict the last live ask gave.
 ANSWER lines carry what each state returned.
 """
-import argparse, json, sys; sys.path.insert(0, "tools")
+import argparse, json, shutil, sys; sys.path.insert(0, "tools")
+from pathlib import Path
 
 from drive import Drive, ticks_to_utc_iso
 
@@ -106,6 +107,8 @@ def plan_svg(pieces, run, box):
 
 
 with Drive("space-asks") as d:
+    d.command("build the Space runner the Host asks", "python", "tools/workstation.py", "with-sdk-source", "--", "dotnet", "build",
+              "dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "-c", "Release", "-v", "q", limit=600)
     d.setup("--year", "2026", "--model", f"{args.model}=A.rvt")
     doc = d.document()
     found = d.script("the longest level duct", FIND, doc)
@@ -166,6 +169,12 @@ with Drive("space-asks") as d:
     picture.write_text(plan_svg(pieces, [start, end], [middle[0] - half, middle[1] - half, middle[2] - half, middle[0] + half, middle[1] + half, middle[2] + half]), encoding="utf-8")
     say("the plan picture", {"path": str(picture), "elements": len(cut["answer"]["elements"]), "pieces": len(pieces), "truncated": cut["answer"].get("truncated")})
     d.check("the cut has lines to draw", len(pieces) > 0, cut["answer"].get("pieces"))
+    page = d.act("publish the plan as a Page, as Pea does", "page.publish", {"kind": "page", "slug": f"space-plan-{d.tag}".strip("-").lower(), "title": "What is in the way of the run",
+                 "html": f"<!doctype html><html><body style='margin:0'>{picture.read_text(encoding='utf-8')}</body></html>"}, {"kind": "host"})["result"]
+    png = Path(page.get("capturePath") or "missing")
+    say("the picture Pea would show", {k: page.get(k) for k in ("capturePath", "captureError", "width", "height", "openPath")} | {"bytes": png.stat().st_size if png.is_file() else 0})
+    d.check("the answer came back as an image", png.is_file() and png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n" and png.stat().st_size > 5000, page)
+    shutil.copyfile(png, d.path("plan", ".png"))
 
     d.check("the box is gone from Revit", d.script("delete the box", DELETE, doc, input={"uniqueId": box}), d.last)
     back = ask("the same ask after the box was deleted", fit)

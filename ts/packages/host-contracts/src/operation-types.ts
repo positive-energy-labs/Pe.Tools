@@ -146,6 +146,7 @@ const spaceQueryCommon = {
   asOf: Schema.Literals(["now", "last-capture", "chosen"]).annotate({
     description:
       "How fresh the evidence is. now: checked against the model open in Revit at this moment. last-capture: the model is not open, so this is the newest capture Pe kept, read at provenance.observedAt; anything changed since is not in it. chosen: the capture, model state, History point or alternative the request named.",
+    identifier: "SpaceAsOf",
   }),
   liveSession: Schema.Null,
   provenance: Schema.NullOr(
@@ -159,7 +160,7 @@ const spaceQueryCommon = {
       ruleVersion: Schema.NullOr(Schema.String),
       sources: Schema.NullOr(Schema.Array(Schema.Unknown)),
       proposalExclusions,
-    }),
+    }).annotate({ identifier: "SpaceAnswerProvenance" }),
   ),
   gap: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
   selection: Schema.Union([
@@ -191,7 +192,7 @@ const spaceQueryCommon = {
       point: Schema.Null,
       laterEvidence: Schema.Array(Schema.String),
     }),
-  ]),
+  ]).annotate({ identifier: "SpaceAnswerSelection" }),
 };
 const spaceSceneAnswer = Schema.declare(
   (
@@ -225,7 +226,7 @@ const spaceQueryResultSchema = Schema.Union([
   spaceAnswerOf("slice", "SliceAnswer"),
   spaceAnswerOf("probe", "ProbeAnswer"),
   spaceAnswerOf("sweep", "SweepAnswer"),
-]);
+]).annotate({ identifier: "SpaceQueryResult" });
 
 const workKeyShape = Schema.Union([
   Schema.Struct({
@@ -1180,7 +1181,7 @@ export const builtinLocalSchemas = {
     response: spaceQueryResultSchema,
     displayName: "Ask a Dated Space Question",
     description:
-      "See the building as geometry: will a run fit and what blocks it (sweep), find a clear path between two ports (route), every element reaching into a box, such as the access clearance in front of a unit (corridor), counts of what is in a box by category and source, links included (census), what a point sits above and below, including floor-to-ceiling height (probe), the outlines crossing a height band for drawing a plan (slice), which solid holds a point (containment), and a drawable 3D projection (scene). Coordinates are feet in the model's internal frame. The question field carries a worked example of each. Give documentKey and a question. With the model open in Revit the answer is checked against it as it stands now and reads only the region the question needs, so the first ask of a region can take a minute and later asks are instant; after the model changes, the next ask reads again. With the model closed the answer comes from the newest capture kept on this computer. asOf and provenance.observedAt say which, on every answer. status gap means nothing was answered: gap.reason says why and what to do next, and a sweep verdict other than full-clear or full-blocked is not a fit. To ask about an unbuilt design instead of the model, add alternative { id, revision }; add alternative.rehearsal (a run id from rehearsal.run) to read what Revit built inside that rehearsal. To ask about an exact earlier capture, give observationId, observationIds or basis. While a History point is held, a question asked before that point returns its saved answer and any other is answered over that point's evidence without reading Revit.",
+      "See the building as geometry: will a run fit and what blocks it (sweep), find a clear path between two ports (route), every element reaching into a box, such as the access clearance in front of a unit (corridor), counts of what is in a box by category and source, links included (census), what a point sits above and below, including floor-to-ceiling height (probe), the outlines crossing a height band for drawing a plan (slice), which solid holds a point (containment), and a drawable 3D projection (scene). Coordinates are feet in the model's internal frame. The question field carries a worked example of each. Give documentKey and a question. With the model open in Revit the answer is checked against it as it stands now and reads only the region the question needs, so the first ask of a region can take a minute and later asks are instant; after the model changes, the next ask reads again. With the model closed the answer comes from the newest capture kept on this computer. asOf and provenance.observedAt say which, on every answer. status gap means no part was answered: gap.reason gives the cause and the next step, and a sweep verdict other than full-clear or full-blocked is not a fit. To ask about an unbuilt design instead of the model, add alternative { id, revision }; add alternative.rehearsal (a run id from rehearsal.run) to read what Revit built inside that rehearsal. To ask about an exact earlier capture, give observationId, observationIds or basis. While a History point is held, a question asked before that point returns its saved answer and any other is answered over that point's evidence without reading Revit.",
     costTier: "Expensive",
     requestTypeName: "SpaceQueryRequest",
     responseTypeName: "SpaceQueryResult",

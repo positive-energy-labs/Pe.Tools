@@ -206,7 +206,7 @@ with Drive("what-changed", needs="windows") as d:
     cut = space("chain: the plan cut at the run", a, {"kind": "slice", "slice": {"region": {"kind": "box", "box": ROOM}, "z0": 9.75, "z1": 10.25, "maxPieces": 4000}})
     pieces = [piece for element in (cut.get("answer") or {}).get("elements", []) for piece in element["pieces"]]
     d.check("chain: the cut has lines to draw", pieces, cut)
-    page = d.act("draw the clash on a Page", "page.publish", {"slug": "what-moved", "title": "What moved into the run", "html": plan_page(pieces, left, now)}, {"kind": "host"})["result"]
+    page = d.act("draw the clash on a Page", "page.publish", {"kind": "page", "slug": "what-moved", "title": "What moved into the run", "html": plan_page(pieces, left, now)}, {"kind": "host"})["result"]
     png = Path(page["capturePath"]) if page.get("capturePath") else None
     d.check("chain: the Page answers with a picture", png and png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n" and png.stat().st_size > 5000, page)
     picture = d.path("what-moved", ".png")

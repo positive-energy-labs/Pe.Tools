@@ -110,30 +110,6 @@ export const routeDeclarations = {
       },
     },
   },
-  captures: {
-    fields: { before: set(blank), after: set(blank), selected },
-    path: "/captures",
-    title: "Captures",
-    manifest: {
-      kind: "read",
-      needs: "nothing",
-      label: "Captures",
-      icon: "Images",
-      category: "Inspect changes",
-      blurb: "Compare two kept pictures of the same view",
-      aliases: ["captures", "pictures", "before", "after"],
-      exposure: "Main",
-      listed: false,
-      runtimeNeed: "Host; the kept pictures the address names",
-      surfaces: noMount,
-      panes: {
-        captures: {
-          title: "Captures",
-          purpose: "Show two kept pictures of one view side by side",
-        },
-      },
-    },
-  },
   chat: {
     fields: {
       threadSearch: field(

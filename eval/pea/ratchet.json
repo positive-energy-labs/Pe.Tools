@@ -11,9 +11,14 @@
     "changes.between-two-syncs",
     "changes.month-ago",
     "changes.near-my-ductwork",
+    "changes.never-synced",
+    "changes.picture-of-moved",
     "changes.since-yesterdays-sync",
     "day.client-called-pdf",
+    "day.last-sync",
     "day.project-last-tuesday",
+    "day.tuesday-by-project",
+    "day.who-synced-never",
     "families.unit-from-submittal",
     "look.elbow-close-up",
     "look.link-still-visible",
@@ -25,6 +30,7 @@
     "scripts.feet-of-pipe",
     "scripts.model-so-slow",
     "scripts.parameter-not-in-schedule",
+    "space.corridor-14-inch",
     "values.put-airflows-back"
   ],
   "unasked": [
