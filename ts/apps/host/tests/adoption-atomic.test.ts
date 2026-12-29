@@ -57,7 +57,8 @@ test("a failed adoption record rolls back Work, then retry publishes both once",
     const effects = () => ({
       edits: db.prepare("SELECT record_json FROM work_edit").all(),
       facts: db
-        .prepare("SELECT seq FROM host_fact WHERE kind IN ('work','reading') ORDER BY seq")
+        .prepare(`SELECT payload_json FROM host_fact WHERE kind = 'work'
+             OR (kind = 'reading' AND payload_json LIKE '%"key":"document:%') ORDER BY seq`)
         .all(),
     });
     const before = live();

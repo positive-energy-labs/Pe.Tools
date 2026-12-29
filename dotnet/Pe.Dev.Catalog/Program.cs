@@ -39,7 +39,7 @@ internal static class Program {
                     : throw new InvalidOperationException($"[Op({definition.Key})] writes '{name}', which no [NativeHome] declares."))
                 .OrderBy(key => key, StringComparer.Ordinal).ToArray());
         var json = JsonConvert.SerializeObject(
-            new { operations, constants = HostOpsCatalogData.ReadConstants(), nativeHomes, operationWrites, commands },
+            new { operations, constants = HostOpsCatalogData.ReadConstants(), contracts = HostOpsCatalogData.ReadContracts(), nativeHomes, operationWrites, commands },
             Formatting.Indented,
             JsonSettings
         );

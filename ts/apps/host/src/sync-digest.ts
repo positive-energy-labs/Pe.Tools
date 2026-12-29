@@ -58,11 +58,16 @@ interface DigestElement {
   readonly uniqueId: string;
   readonly elementId: number;
 }
+type Box = z.infer<typeof boxSchema>;
+interface DigestMove extends DigestElement {
+  readonly from: Box | null;
+  readonly to: Box | null;
+}
 export interface DigestDiff {
   readonly scope: string;
   readonly arrived: ReadonlyArray<DigestElement>;
   readonly departed: ReadonlyArray<DigestElement>;
-  readonly moved: ReadonlyArray<DigestElement>;
+  readonly moved: ReadonlyArray<DigestMove>;
   readonly changed: ReadonlyArray<DigestElement>;
   readonly unchanged: number;
   readonly unlocated: number;
@@ -86,7 +91,7 @@ export function diffDigests(before: ElementVersionDigest, after: ElementVersionD
   });
   const remaining = new Map(before.rows.map((row) => [row.uniqueId, row]));
   const arrived: DigestElement[] = [];
-  const moved: DigestElement[] = [];
+  const moved: DigestMove[] = [];
   const changed: DigestElement[] = [];
   let unchanged = 0;
   let unlocated = 0;
@@ -100,7 +105,8 @@ export function diffDigests(before: ElementVersionDigest, after: ElementVersionD
     if (canonicalRow(old) === canonicalRow(row)) {
       unchanged++;
       if (!row.box) unlocated++;
-    } else if (displayAsMove(old.box, row.box)) moved.push(element(row));
+    } else if (displayAsMove(old.box, row.box))
+      moved.push({ ...element(row), from: old.box ?? null, to: row.box ?? null });
     else changed.push(element(row));
   }
   return {

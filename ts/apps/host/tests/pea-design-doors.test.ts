@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -50,8 +50,10 @@ async function peaHost(sessions: boolean, prepare: (spoolRoot: string) => void =
     },
   });
   const mcp = await host.mcp();
-  const tool = async (name: "pe_find" | "pe_read" | "pe_do", args: Record<string, unknown>) =>
-    (await mcp.callTool(name, args)).parsed;
+  const tool = async (name: "pe_find" | "pe_read" | "pe_do", args: Record<string, unknown>) => {
+    const { parsed } = await mcp.callTool(name, args);
+    return parsed.spilled ? JSON.parse(readFileSync(String(parsed.path), "utf8")) : parsed;
+  };
   return {
     host,
     find: async (key: string) => (await tool("pe_find", { key })).matches[0],
@@ -78,7 +80,10 @@ test("Pea forks today, proposes, asks, compares, rehearses and adopts with what 
   try {
     for (const verb of ["list", "get", "fork", "edit", "adopt"]) {
       const row = await pea.find(`op:alternatives.${verb}`);
-      expect(row, verb).toMatchObject({ needs: "nothing", mutates: !/list|get/.test(verb) });
+      expect(row, verb).toMatchObject({
+        needs: "nothing",
+        effect: /list|get/.test(verb) ? "query" : "command",
+      });
       expect(Object.keys(row.input.properties).length, verb).toBeGreaterThan(0);
     }
     const input = { document: DOC };

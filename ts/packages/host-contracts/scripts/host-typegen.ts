@@ -67,6 +67,7 @@ if (raw === null) {
 const catalog = JSON.parse(raw) as {
   operations: CatalogEntry[];
   constants?: CatalogConstants;
+  contracts?: Record<string, string>;
   nativeHomes?: Record<string, Record<string, string>>;
   operationWrites?: Record<string, string[]>;
   commands?: string[];
@@ -79,6 +80,7 @@ const operationWrites = catalog.operationWrites;
 if (!operationWrites) throw Error(`host-typegen: ${catalogPath} names no operation writes`);
 const operations = [...catalog.operations].sort((a, b) => a.key.localeCompare(b.key));
 const constants = catalog.constants ?? {};
+const contracts = Object.entries(catalog.contracts ?? {}).sort(([a], [b]) => a.localeCompare(b));
 if (operations.length === 0) {
   console.error(`host-typegen: catalog file ${catalogPath} contains no operations.`);
   process.exit(1);
@@ -153,6 +155,20 @@ for (const name of ["WriteReceipt"]) {
   chunks.push(`export type ${name} = ${pascalCase(owner.key)}.Res.${name};`, "");
 }
 
+for (const [name, schemaJson] of contracts) {
+  const contractTs = await compile(parseUntitled(schemaJson), name, {
+    bannerComment: "",
+    additionalProperties: false,
+  });
+  chunks.push(
+    "/** A wire contract a host-owned operation speaks, generated from its C# record. */",
+    `export namespace ${name}Contract {`,
+    indent(contractTs.trim()),
+    "}",
+    "",
+  );
+}
+
 for (const [name, fields] of Object.entries(constants).sort(([a], [b]) => a.localeCompare(b)))
   chunks.push(
     "/** Contract constants shared with C#; read these instead of re-typing the numbers. */",
@@ -209,6 +225,8 @@ const catalogOutput = [
   ");",
   "/** Native ops including the internal leaves of derived commands. */",
   `export const hostOpCatalog: readonly CatalogEntry[] = ${JSON.stringify(operations.map(catalogRow), null, 2)};`,
+  "/** JSON Schemas of the C# records host-owned operations speak, by record name. */",
+  `export const hostContractSchemas = ${JSON.stringify(Object.fromEntries(contracts), null, 2)} as const;`,
   "",
 ].join("\n");
 const outputs: [string, string][] = [

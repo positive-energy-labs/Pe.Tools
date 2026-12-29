@@ -262,7 +262,11 @@ test("mixed scopes refuse; a missing blob is a dated gap; a capture whose writer
   expect(gap).toEqual({
     status: "gap",
     gaps: [
-      { occurrenceId: physical, at: evicted.at, reason: "The retained capture bytes are missing." },
+      {
+        occurrenceId: physical,
+        at: evicted.at,
+        reason: expect.stringMatching(/^The retained capture bytes are missing\..*shell\.activity/),
+      },
     ],
   });
   const crashGap = await lifetime(root, compareSyncOccurrences(crashed, physical));

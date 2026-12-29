@@ -57,6 +57,7 @@ export const gapResult = (
 ): SpaceQueryResult => ({
   kind,
   status: "gap",
+  asOf: "chosen",
   liveSession: null,
   provenance,
   gap,
@@ -545,6 +546,7 @@ const replaySet = Effect.fn("Space.replaySet")(function* (
   return {
     kind,
     status: "answered",
+    asOf: "chosen",
     liveSession: null,
     provenance,
     gap: null,
