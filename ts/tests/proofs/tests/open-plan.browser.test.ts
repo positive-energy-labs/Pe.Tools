@@ -89,8 +89,8 @@ test(
         "Search activity",
       );
       await click("Cloud", "radio");
-      await expect.poll(ui.text).toContain("Cloud tower");
-      expect(await ui.text()).not.toContain("Riverside plant");
+      await expect.poll(ui.text).not.toContain("Riverside plant");
+      expect(await ui.text()).toContain("Cloud tower");
       await click("Recent", "radio");
       await ui.type(search, family);
       await ask("Pump.rfa");
