@@ -86,7 +86,7 @@ Phase 'installed tools and pea shim' @('installer started the host') {
 }
 
 Phase 'load report read by the installed reader' @('clean install') {
-  $report = "$work\sample.r10"; $scratch = "$root\scratch"
+  $report = "$work\sample.r10"; $scratch = "$root\cache\scratch"
   $made = Invoke-Tool "$env:WINDIR\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$PSScriptRoot\SampleReport.ps1", '-Path', $report)
   Need ($made.exitCode -eq 0) "The sample report was not written: $($made.stderr)"
   [IO.File]::WriteAllText("$work\request.json", (@{ filePath = $report } | ConvertTo-Json))
@@ -95,7 +95,7 @@ Phase 'load report read by the installed reader' @('clean install') {
   Need ($run.exitCode -eq 0) "The reader exited $($run.exitCode): $($run.stderr)"
   $read = Read-Json "$work\read.json"
   Need ($read.source.sha256 -eq (Get-FileHash $report).Hash -and $read.tables.Room -and @($read.tables.System.rows).Count -eq 1) 'The reader read another report, no rooms table or no system'
-  Need (!(Get-ChildItem "$scratch\pe-rhvac-*" -ErrorAction SilentlyContinue)) 'The reader left working folders in scratch'
+  Need (!(Get-ChildItem $scratch -Filter 'pe-rhvac-*')) 'The reader left working folders in scratch'
 }
 
 Phase 'tools start without system .NET' @('clean install') {
