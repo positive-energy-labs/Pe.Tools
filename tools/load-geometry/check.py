@@ -2,7 +2,7 @@
 
     python tools/load-geometry/check.py <alias.envelope.json> <picture-folder> [alias.inputs.json] [alias.schedule.json]
 
-The first file is what tools/drives/rooms-envelope.py writes. The person's file is a list of rooms with their walls,
+The first file is what `mise run read-houses` (ts/tests/proofs/houses.proof.ts) writes. The person's file is a list of rooms with their walls,
 glass and doors. Needs matplotlib. Rooms are matched by name only, so a room renamed since then counts as not matched.
 """
 import collections, json, math, re, sys
