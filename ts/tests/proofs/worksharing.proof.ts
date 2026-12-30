@@ -250,7 +250,7 @@ type Mapped = (path: string) => string;
 
 async function throughMappedDrive(use: (mapped: Mapped) => Promise<void>, file: string) {
   const taken = windows("(Get-PSDrive -PSProvider FileSystem).Name");
-  const letter = [..."XWVUTS"].find((name) => !taken.split(/\s+/).includes(name));
+  const letter = ["X", "W", "V", "U", "T", "S"].find((name) => !taken.split(/\s+/).includes(name));
   const share = `-LocalPath ${letter}: -RemotePath '${shareOf(file)}'`;
   windows(`New-SmbMapping ${share} -Persistent $false -ErrorAction Stop`);
   try {
