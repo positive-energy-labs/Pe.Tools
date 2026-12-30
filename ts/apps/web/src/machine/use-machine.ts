@@ -9,7 +9,7 @@ import { useBusy } from "@pe/ui/pane";
 import { useResourceReading, useResourceSlice } from "#/host/environment-state";
 import { acknowledgeUpdate } from "#/host/install";
 import { useSurfaceHost } from "#/navigation/surface-host";
-import { machineOf } from "./model";
+import { currentMachine, machineOf } from "./model";
 
 export function useMachine() {
   return useResourceReading<DiscoveryMachine>({ kind: "machine" });
@@ -20,7 +20,7 @@ export function useMachineSlice<S>(select: (reading: Reading<DiscoveryMachine>) 
 }
 
 export const staleRefusal = (reading: Reading<DiscoveryMachine>) =>
-  reading.state === "ready" ? null : "Settings are out of date. This action is unavailable.";
+  currentMachine(reading) ? null : "Settings are out of date. This action is unavailable.";
 
 export function useUpdateConsent(reading: Reading<DiscoveryMachine>) {
   const machine = machineOf(reading);
@@ -28,12 +28,11 @@ export function useUpdateConsent(reading: Reading<DiscoveryMachine>) {
   const [pending, setPending] = useState(false);
   useBusy(pending, "saving…");
   const waiting = machine ? planWaits(machine) : null;
-  const refusal =
-    reading.state !== "ready"
-      ? "Settings are out of date. Installing updates is unavailable."
-      : !waiting
-        ? "No update plan waits for consent."
-        : updatePlanRefusal(waiting);
+  const refusal = !currentMachine(reading)
+    ? "Settings are out of date. Installing updates is unavailable."
+    : !waiting
+      ? "No update plan waits for consent."
+      : updatePlanRefusal(waiting);
   return {
     plan: waiting,
     refusal,

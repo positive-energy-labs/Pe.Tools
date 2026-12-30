@@ -185,6 +185,36 @@ await run(async ({ page, errors, origin, shot, body }) => {
 
   await enter(revit.id);
   assert((await buttons()).includes("restart"), "a Revit that answers can restart");
+
+  const held: string[] = [];
+  let reload: "hold" | "fail" = "hold";
+  const failRead = (requestId: string) =>
+    page.send("Fetch.failRequest", { requestId, errorReason: "Failed" });
+  page.subscribe(({ method, params }) => {
+    if (method !== "Fetch.requestPaused") return;
+    const paused = params as { requestId: string; request: { postData?: string } };
+    if (!paused.request.postData?.includes('"kind":"machine"'))
+      void page.send("Fetch.continueRequest", { requestId: paused.requestId });
+    else if (reload === "hold") held.push(paused.requestId);
+    else void failRead(paused.requestId);
+  });
+  await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/pe/reads/value*" }] });
+  await until("a machine reload held open", async () => held.length > 0);
+  await open("stop", /save and stop/);
+  await activate("cancel");
+  reload = "fail";
+  await Promise.all(held.map(failRead));
+  await until("stop refused after a failed reload", () =>
+    page.evaluate(
+      () =>
+        !!document.querySelector(
+          '[aria-label="Revit runtime"] button[aria-label="stop"][aria-disabled=true]',
+        ),
+    ),
+  );
+  await page.send("Fetch.disable");
+  await enter(revit.id);
+
   const stop = await open("stop", /save and stop/);
   await shot("1-stop.png");
   assert.match(stop, /Tower: saved here, not synced/);
