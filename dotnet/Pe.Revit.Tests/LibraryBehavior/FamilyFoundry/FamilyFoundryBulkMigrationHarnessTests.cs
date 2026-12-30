@@ -74,7 +74,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
                     ["activeCacheMatches"] = new JArray(matches.Select(Identity))
                 });
         }
-        static string Hash(string path) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
+        static string Hash(string path) => BclCompat.ToHexString(BclCompat.ComputeSha256Hash(File.ReadAllBytes(path)));
         evidence["definitions"] = new JObject {
             ["source"] = cachePath, ["sourceSha256"] = Hash(cachePath),
             ["sourceLastWriteUtc"] = File.GetLastWriteTimeUtc(cachePath).ToString("O"),
@@ -382,7 +382,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
     public void Old_template_Mitsubishi_MSZ_GL_preserves_join_graph_or_rolls_back() {
         const string familyName = "Mitsubishi_MSZ-GL";
         var original = RevitFamilyFixtureHarness.GetProjectFixturePath("Old_Template.rvt");
-        var originalHash = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original));
+        var originalHash = BclCompat.ComputeSha256Hash(File.ReadAllBytes(original));
         var output = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(Old_template_Mitsubishi_MSZ_GL_preserves_join_graph_or_rolls_back));
         var copy = Path.Combine(output, "Old_Template.rvt");
         File.Copy(original, copy);
@@ -451,7 +451,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
             }
         } finally {
             project.Close(false);
-            Assert.That(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original)), Is.EqualTo(originalHash),
+            Assert.That(BclCompat.ComputeSha256Hash(File.ReadAllBytes(original)), Is.EqualTo(originalHash),
                 "Original template fixture was modified.");
         }
     }
@@ -463,7 +463,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
                 $"{element.UniqueId}|{element.GetType().Name}|{element.Category?.Name ?? "<none>"}";
             return new FilteredElementCollector(document).WhereElementIsNotElementType().OfType<CombinableElement>()
                 .SelectMany(element => element.Combinations.Cast<GeomCombination>())
-                .DistinctBy(combination => combination.Id)
+                .GroupBy(combination => combination.Id).Select(group => group.First())
                 .Select(combination => combination.AllMembers.Cast<CombinableElement>()
                     .Select(Describe).OrderBy(member => member, StringComparer.Ordinal).ToList())
                 .Where(members => members.Count > 1)
@@ -486,7 +486,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
         const string familyName = "AprilAire 800 801 Series Humidifier";
         const string profilePath = "CmdFFManager/profiles/SavedEquip/AprilAire 800 Series.json";
         var original = RevitFamilyFixtureHarness.GetProjectFixturePath("Old_Template.rvt");
-        var originalHash = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original));
+        var originalHash = BclCompat.ComputeSha256Hash(File.ReadAllBytes(original));
         var output = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(AprilAire_dimension_labels_preserve_all_type_values_and_current_type));
         var copy = Path.Combine(output, "Old_Template.rvt");
         File.Copy(original, copy);
@@ -533,7 +533,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
             Assert.That(repeated.LastPlan!.Changes, Is.Empty);
         } finally {
             project.Close(false);
-            Assert.That(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original)), Is.EqualTo(originalHash));
+            Assert.That(BclCompat.ComputeSha256Hash(File.ReadAllBytes(original)), Is.EqualTo(originalHash));
         }
     }
 
@@ -541,7 +541,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
     public void Old_template_all_editable_mechanical_families_migrate_company_mapping() {
         const string selectionVariable = "PE_FF_OLD_TEMPLATE_FAMILY_SELECTION";
         var original = RevitFamilyFixtureHarness.GetProjectFixturePath("Old_Template.rvt");
-        var originalHash = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original));
+        var originalHash = BclCompat.ComputeSha256Hash(File.ReadAllBytes(original));
         var output = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(Old_template_all_editable_mechanical_families_migrate_company_mapping));
         var checkpointPath = Path.Combine(output, "company-template-migration.json");
         var copy = Path.Combine(output, "Old_Template.rvt");
@@ -674,7 +674,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
             if (evidence.Value<string>("status") == "running") evidence["status"] = "interrupted";
             WriteCheckpoint(checkpointPath, evidence);
             project.Close(false);
-            Assert.That(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original)), Is.EqualTo(originalHash), "Original template fixture was modified.");
+            Assert.That(BclCompat.ComputeSha256Hash(File.ReadAllBytes(original)), Is.EqualTo(originalHash), "Original template fixture was modified.");
         }
     }
 
@@ -936,7 +936,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
             if (incompatible) {
                 Assert.That(error, Is.Not.Null, "A text destination cannot replace a length reference in multiplication.");
                 Assert.That(error!.ToString(), Does.Contain("Dependent Width").And.Contain("Width").And.Contain("Winning Width")
-                    .And.Contain("Winning Width * 2").And.Contain("Formula setting failed"));
+                    .And.Contain("Winning Width * 2").And.Contain("Failed to transfer formula on 'Dependent Width'"));
                 Assert.That(operation.LastReceipt?.Converged ?? false, Is.False);
                 AssertOriginalWidths(document);
                 Assert.That(document.FamilyManager.FindParameter("Dependent Width").Formula, Is.EqualTo("Width * 2"));

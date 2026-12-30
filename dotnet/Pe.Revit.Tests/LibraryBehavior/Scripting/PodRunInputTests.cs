@@ -26,7 +26,7 @@ public sealed class PodRunInputTests {
             var id = JObject.FromObject(request).Value<string>("pod")!;
             var folder = Path.Combine(this._home, "Pods", id);
             var bundle = new ScriptPodSourceBundle(Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
-                .Select(path => new ScriptPodSourceFile(Path.GetRelativePath(folder, path).Replace('\\', '/'),
+                .Select(path => new ScriptPodSourceFile(BclCompat.GetRelativePath(folder, path).Replace('\\', '/'),
                     Convert.ToBase64String(File.ReadAllBytes(path)))).ToList());
             return JObject.FromObject(new { id, folder = id, directory = folder, contributions = Array.Empty<object>(), memberBundle = bundle, sourceBundle = bundle });
         });
@@ -130,7 +130,7 @@ public sealed class PodRunInputTests {
     public void A_native_run_writes_under_machine_state_and_no_byte_into_the_pod(UIApplication ui) {
         var (pod, source, applySpec) = NewPod(ApplySpec);
         Dictionary<string, string> Snapshot() => Directory.EnumerateFileSystemEntries(pod, "*", SearchOption.AllDirectories)
-            .ToDictionary(path => Path.GetRelativePath(pod, path), path => File.Exists(path) ? Convert.ToHexString(File.ReadAllBytes(path)) : "<dir>");
+            .ToDictionary(path => BclCompat.GetRelativePath(pod, path), path => File.Exists(path) ? BclCompat.ToHexString(File.ReadAllBytes(path)) : "<dir>");
         var before = Snapshot();
         var runs = Path.Combine(ProductRuntimeLayout.Current.State.RunsPath, source.Root.Id!);
         Document? document = null;
@@ -280,7 +280,7 @@ public sealed class PodRunInputTests {
             var destination = Path.Combine(root, sample);
             Directory.CreateDirectory(destination);
             foreach (var path in Directory.EnumerateFiles(run, "*", SearchOption.AllDirectories))
-                File.Copy(path, Path.Combine(destination, Path.GetRelativePath(run, path).Replace(Path.DirectorySeparatorChar, '_')), true);
+                File.Copy(path, Path.Combine(destination, BclCompat.GetRelativePath(run, path).Replace(Path.DirectorySeparatorChar, '_')), true);
         }
     }
 

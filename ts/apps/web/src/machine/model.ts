@@ -28,6 +28,9 @@ export const machineOf = (reading: Reading<DiscoveryMachine>): DiscoveryMachine 
       ? null
       : (reading.previous ?? null);
 
+export const currentMachine = (reading: Reading<DiscoveryMachine>): DiscoveryMachine | null =>
+  reading.state === "ready" || reading.state === "loading" ? machineOf(reading) : null;
+
 export const disconnected = (reading: Reading<DiscoveryMachine>) =>
   reading.state === "stale" && reading.reason === "disconnected";
 
@@ -71,18 +74,17 @@ export function runtimeIdentity(reading: Reading<DiscoveryMachine>) {
     .split(/[\\/]/)
     .at(-1);
   const owner = host.payload === "installed" ? "Installed" : `Dev ${checkout ?? "unknown"}`;
-  const match =
-    reading.state !== "ready"
-      ? "stale"
-      : (host.payload === "checkout" ? !host.sourceRoot : !host.installedRoot)
-        ? "identity unverified"
-        : host.runtimeMatch === "verified"
-          ? "Revit matched"
-          : host.runtimeMatch === "refused"
-            ? "Revit connection blocked"
-            : host.runtimeMatch === "disconnected"
-              ? "no Revit link"
-              : "identity unverified";
+  const match = !currentMachine(reading)
+    ? "stale"
+    : (host.payload === "checkout" ? !host.sourceRoot : !host.installedRoot)
+      ? "identity unverified"
+      : host.runtimeMatch === "verified"
+        ? "Revit matched"
+        : host.runtimeMatch === "refused"
+          ? "Revit connection blocked"
+          : host.runtimeMatch === "disconnected"
+            ? "no Revit link"
+            : "identity unverified";
   return {
     text: `${owner} · ${host.version} · ${match}`,
     detail: [
@@ -101,11 +103,11 @@ export function runtimeIdentity(reading: Reading<DiscoveryMachine>) {
 
 export function chipText(reading: Reading<DiscoveryMachine>): string {
   const identity = runtimeIdentity(reading);
-  const waiting = reading.state === "ready" ? planWaits(reading.observation) : null;
+  const machine = currentMachine(reading);
+  const waiting = machine && planWaits(machine);
   if (waiting)
     return `${identity.text} · ${waiting.targetSemVer} ${updatePlanRefusal(waiting) ? "blocked" : "ready"}`;
-  if (reading.state === "ready" && updateFailure(reading.observation.update))
-    return `${identity.text} · Update stopped`;
+  if (machine && updateFailure(machine.update)) return `${identity.text} · Update stopped`;
   return identity.text;
 }
 
@@ -123,10 +125,9 @@ const runningRevitSessions = (sessions: readonly DiscoverySession[]) =>
   sessions.filter(({ row }) => row.state === "ready" || row.state === "stopping");
 
 export function noRunningRevit(reading: Reading<DiscoveryMachine>) {
-  if (reading.state !== "ready") return false;
-  const sessions = reading.observation.revit.sessions;
+  const sessions = currentMachine(reading)?.revit.sessions;
   return (
-    sessions !== null &&
+    !!sessions &&
     !runningRevitSessions(sessions).length &&
     !sessions.some(({ row }) => row.state === "launching")
   );

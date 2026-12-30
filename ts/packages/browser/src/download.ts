@@ -141,6 +141,7 @@ export async function saveAddress(
     if (final) answered();
   });
   let failed: string | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await page.send("Fetch.enable", {
       patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Response" }],
@@ -148,10 +149,11 @@ export async function saveAddress(
     const went = (await page.send("Page.navigate", { url })) as Protocol.Page.NavigateResponse;
     if (!judged && !went.loaderId && !went.errorText) {
       await page.send("Page.reload", { ignoreCache: true });
-      await Promise.race([answer, new Promise((done) => setTimeout(done, 15_000))]);
+      await Promise.race([answer, new Promise((done) => (timer = setTimeout(done, 15_000)))]);
     }
     if (!judged && went.errorText !== "net::ERR_ABORTED") failed = went.errorText ?? "no answer";
   } finally {
+    clearTimeout(timer);
     unsubscribe();
     await page.send("Fetch.disable").catch(() => undefined);
   }

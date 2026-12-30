@@ -1,10 +1,12 @@
 import { useEffect } from "react";
 import { planWaits } from "@pe/host-contracts/agent";
+import { currentMachine } from "./model";
 import { useMachine } from "./use-machine";
 
 export function MachineAttention() {
   const reading = useMachine();
-  const waiting = reading.state === "ready" ? !!planWaits(reading.observation) : false;
+  const machine = currentMachine(reading);
+  const waiting = !!machine && !!planWaits(machine);
   useEffect(() => {
     if (!("setAppBadge" in navigator)) return;
     try {
