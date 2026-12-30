@@ -41,6 +41,21 @@ public sealed class SessionHomeTests {
         this.IsItsOwn();
     }
 
+    [Test]
+    public void AnOwnerTakesItsHomeBackWhileTheAddInReadsIt() {
+        var done = false;
+        var reads = Task.Run(() => { while (!Volatile.Read(ref done)) SessionHome.Read(this._folder); });
+        try {
+            foreach (var _ in Enumerable.Range(0, 300)) {
+                this.Lend(Environment.ProcessId);
+                Assert.DoesNotThrow(() => File.Delete(Path.Combine(this._folder, SessionHome.FileName)));
+            }
+        } finally {
+            Volatile.Write(ref done, true);
+            reads.Wait();
+        }
+    }
+
     private void IsItsOwn() {
         var home = SessionHome.Read(this._folder);
         Assert.That(new[] { home.User, home.Shared }, Is.All.StartsWith(this._folder + Path.DirectorySeparatorChar));

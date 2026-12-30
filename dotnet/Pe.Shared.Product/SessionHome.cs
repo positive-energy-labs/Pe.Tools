@@ -15,7 +15,9 @@ public sealed record SessionHome(string User, string Shared, string? SourceRoot)
         var own = new SessionHome(Path.Combine(folder, "home"),
             Path.Combine(folder, "shared", "Software", ProductIdentity.ProductName), null);
         try {
-            var text = File.ReadAllText(Path.Combine(folder, FileName));
+            using var file = new FileStream(Path.Combine(folder, FileName), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(file);
+            var text = reader.ReadToEnd();
             string Field(string name) => Regex.Unescape(Regex.Match(text, $@"""{name}""\s*:\s*""((?:[^""\\]|\\.)*)""").Groups[1].Value);
             var lent = new SessionHome(Field("productHome"), Field("sharedRoot"), Field("sourceRoot"));
             var owner = Regex.Match(text, @"""ownerPid""\s*:\s*(\d+)").Groups[1].Value;
