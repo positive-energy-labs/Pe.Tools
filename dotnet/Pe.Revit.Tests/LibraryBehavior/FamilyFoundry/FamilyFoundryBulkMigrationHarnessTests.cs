@@ -247,6 +247,32 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
     }
 
     [Test]
+    public void A_name_revit_owns_is_refused_and_leaves_the_family_as_it_was() {
+        var header = FamilyModelJson.Parse(File.ReadAllText(RevitFamilyFixtureHarness.GetFamilyModelFixturePath("a-box.json"))).Value!.Family;
+        var document = Pe.Revit.FamilyFoundry.Apply.FamilyTemplate.NewDocument(this._application, header);
+        try {
+            using (var seed = new Transaction(document, "Seed a type")) {
+                seed.Start();
+                _ = document.FamilyManager.NewType("A");
+                Assert.That(seed.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            string State() => string.Join("\n", document.FamilyManager.Parameters.Cast<FamilyParameter>()
+                .Select(p => $"{p.Id} {p.Definition.Name} {p.Definition.GetDataType().TypeId} {p.Definition.GetGroupTypeId().TypeId} {p.IsInstance}")
+                .Concat(new FilteredElementCollector(document).WhereElementIsNotElementType().Select(e => $"{e.Id} {e.VersionGuid}")).OrderBy(line => line, StringComparer.Ordinal));
+            var before = State();
+            foreach (var (name, spec) in new[] { ("Model", """{"dataType":"Text","value":"XYZ"}"""), ("Voltage", """{"dataType":"ElectricalPotential","value":"480 V"}""") }
+                         .Where(item => document.FamilyManager.get_Parameter(item.Item1) is not null)) {
+                var patch = "{\"patch\":{\"parameters\":{\"Alpha\":{\"dataType\":\"Text\",\"value\":\"a\"},\"" + name + "\":" + spec + "}}}";
+                using var processor = new OperationProcessor(document);
+                var (contexts, _) = processor.ProcessQueue(new OperationQueue().Add(new ReconcileFamily(FamilyPatch.Parse(patch))));
+                var (_, error) = contexts.Single().OperationLogs;
+                Assert.That(error?.Message, Does.Contain($"Revit owns '{name}' in this family, so a family patch cannot set it. Give your parameter another name."));
+                Assert.That(State(), Is.EqualTo(before), name);
+            }
+        } finally { document.Close(false); }
+    }
+
+    [Test]
     public void Authored_form_view_flags_survive_build_save_and_reopen() {
         var json = JObject.Parse(File.ReadAllText(RevitFamilyFixtureHarness.GetFamilyModelFixturePath("a-box.json")));
         var flags = JObject.Parse("""{"planRcp":false,"frontBack":false,"leftRight":true,"onlyWhenCut":false,"coarse":false,"medium":true,"fine":true}""");
