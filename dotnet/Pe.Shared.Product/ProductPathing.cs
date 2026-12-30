@@ -47,7 +47,7 @@ public static class ProductPathing {
     }
 
     private static string? ToldHome(string variable, string? chosen) =>
-        SessionHome.Current is { } lent ? variable == ProductPathNames.ProductHomeVariable ? lent.User : lent.Shared :
+        LentHome.Current is { } lent ? variable == ProductPathNames.ProductHomeVariable ? lent.User : lent.Shared :
         Environment.GetEnvironmentVariable(variable) is { } told && !string.IsNullOrWhiteSpace(told) ? told : chosen;
 
     private static (string? Firm, string? User) ChosenHomes() {
