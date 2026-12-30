@@ -153,12 +153,12 @@ async function takeRevit(want: Want, scope: Scope) {
     };
   };
 
-  const copy = await client.cloneDocument(
-    { sourcePath: source.path, openCloned: true },
+  const copy = await client.cloneDocument({ sourcePath: source.path }, { signal });
+  const opened = await client.openDocument(
+    { path: copy.targetPath, windowMode: want.screen ? "windowed" : "headless" },
     { signal },
   );
-  if (!copy.openedDocument) throw Error(`Revit copied ${want.model} but did not open it.`);
-  const main = take(`the copy of ${want.model}`, copy.openedDocument, copy.targetPath, true);
+  const main = take(`the copy of ${want.model}`, opened, copy.targetPath, true);
   if (copy.sha256Hex !== source.sha256)
     throw Error(`The copy of ${want.model} is not its source: ${copy.sha256Hex}.`);
   const expectWindow = watchRevit(client, revit.pid, scope);
@@ -177,7 +177,7 @@ async function takeRevit(want: Want, scope: Scope) {
         );
       told = true;
       const opened = await client.openDocument(
-        { path, detachFromCentral: detach, writeCentral: !detach },
+        { path, openAs: detach ? "detached" : "default", writeCentral: !detach },
         { signal },
       );
       return take(path, opened, path);
