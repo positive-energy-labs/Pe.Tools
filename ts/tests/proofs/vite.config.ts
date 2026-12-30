@@ -31,7 +31,7 @@ export default defineConfig(({ mode }) => ({
     tasks: {
       host: {
         command: "pnpm --filter @pe/ui --filter @pe/host --filter @pe/web build",
-        env: ["PE_WEB_CHECKOUT_HOST", "PE_PAYLOADS"],
+        env: ["NODE_ENV", "PE_WEB_CHECKOUT_HOST", "PE_PAYLOADS"],
         untrackedEnv: ["*"],
         input: [
           ...["{apps,packages,products,scripts}/**", "*"].map(inTs),
