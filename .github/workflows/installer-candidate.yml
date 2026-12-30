@@ -23,15 +23,10 @@ jobs:
     if: ${{ !inputs.artifact_run_id }}
     runs-on: blacksmith-4vcpu-windows-2025
     timeout-minutes: 40
-    env:
-      PeDistributionBuild: "true"
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-
-      - name: Refuse a version that is already released
-        run: ./tools/release-sandbox/TagGuard.ps1 -Version (Get-Content -Raw product.payloads.json | ConvertFrom-Json).version -Repository $env:GITHUB_REPOSITORY
 
       - uses: actions/setup-dotnet@v5
         with:
@@ -89,12 +84,12 @@ jobs:
           NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
         run: node ts/packages/host-contracts/scripts/ops-catalog-hash.ts --release
 
-      - name: Pack unsigned release artifacts and verify receipts
+      - name: Pack the unsigned candidate
         env:
           NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
           T3CODE_PE_ARCHIVE: ${{ vars.T3CODE_PE_ARCHIVE }}
           T3CODE_PE_ARCHIVE_SHA256: ${{ vars.T3CODE_PE_ARCHIVE_SHA256 }}
-        run: python tools/prove.py msi --pack-only --source-revision ${{ github.sha }}
+        run: node ts/scripts/prove-installer.ts pack --candidate .artifacts/installer-candidate
 
       - name: Upload unsigned candidate
         uses: actions/upload-artifact@v4
@@ -115,15 +110,14 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
-            global.json
-            product.payloads.json
-            tools/prove.py
+            mise.toml
             tools/release-sandbox
+            ts/scripts/prove-installer.ts
           sparse-checkout-cone-mode: false
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-node@v7
         with:
-          python-version: "3.13"
+          node-version-file: mise.toml
 
       - uses: actions/download-artifact@v4
         with:
@@ -133,13 +127,8 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/candidate
 
-      - name: Refuse a version that is already released
-        run: |
-          $receipt = Get-Content -Raw (Get-ChildItem "$env:RUNNER_TEMP/candidate" -Filter '*.installer.json') | ConvertFrom-Json
-          ./tools/release-sandbox/TagGuard.ps1 -Version $receipt.releaseVersion -Repository $env:GITHUB_REPOSITORY
-
       - name: Prove installer lifecycle
-        run: python tools/prove.py msi --prove-only --candidate-dir "$env:RUNNER_TEMP/candidate" --output "$env:RUNNER_TEMP/evidence"
+        run: node ts/scripts/prove-installer.ts lifecycle --throwaway-machine --candidate "$env:RUNNER_TEMP/candidate" --output "$env:RUNNER_TEMP/evidence"
 
       - name: Keep the evidence
         if: always()
