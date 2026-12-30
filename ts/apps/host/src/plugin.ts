@@ -28,8 +28,7 @@ import { bindT3Sharing, type T3Sharing } from "./share-service.ts";
 import { makePeAppLayer, resolveWebRoot, RevitBridgeSocket } from "./app.ts";
 import { ActivityHistory } from "./activity.ts";
 import { createBrowserRelay } from "./browser-relay.ts";
-import { observeContentRoots } from "./content-roots.ts";
-import { createPodAutomations, type T3ThreadRun } from "./pod-jobs.ts";
+import { createPodJobs, type T3ThreadRun } from "./pod-jobs.ts";
 import { requireHostMount } from "./command-registry.ts";
 import { desktopHostLayer } from "./compose.ts";
 import { captureInstalledConsole } from "./console-log.ts";
@@ -152,7 +151,7 @@ export interface T3PluginHost {
   providerInstances: T3ProviderInstances;
   threads: {
     read: (span: { fromMs: number; toMs: number }) => Promise<unknown>;
-    run?: T3ThreadRun;
+    run: T3ThreadRun;
   };
   readonly mcpServers?: T3McpServers;
   readonly sharing?: T3Sharing;
@@ -184,7 +183,9 @@ function verifyT3PluginHost(
     if (typeof host?.providerInstances?.[name] !== "function")
       missing.push(`providerInstances.${name}`);
   }
-  if (typeof host?.threads?.read !== "function") missing.push("threads.read");
+  for (const name of ["read", "run"] as const) {
+    if (typeof host?.threads?.[name] !== "function") missing.push(`threads.${name}`);
+  }
   if (!missing.length) return;
 
   const root = config.sourceRoot ?? config.installedRoot;
@@ -441,9 +442,11 @@ export default async function registerPePlugin(
         : undefined;
     const runTray = yield* FiberSet.makeRuntimePromise();
     const peDb = sharedPeDb(peDbPath);
-    const automations = createPodAutomations({
+    const automations = createPodJobs({
       db: peDb,
-      runThread: host.threads.run ? (input) => host.threads.run!(input) : undefined,
+      machine: config.stateTree(),
+      origin: () => `http://127.0.0.1:${activePort()}`,
+      runThread: (input) => host.threads.run(input),
     });
     const activity = updates
       ? new ActivityHistory(peDb, undefined, (at) =>
@@ -731,12 +734,7 @@ export default async function registerPePlugin(
   });
 
   const stopJobs = runtime.automations.start();
-  const stopRootsEvent = observeContentRoots(() =>
-    runtime.automations.emitEvent({ kind: "home.changed" }),
-  );
-
   host.onShutdown(async () => {
-    stopRootsEvent();
     stopJobs();
     unbindAperture();
     unbindSharing();

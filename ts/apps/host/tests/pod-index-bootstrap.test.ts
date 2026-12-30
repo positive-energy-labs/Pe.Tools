@@ -25,7 +25,7 @@ import {
 } from "@pe/host-core";
 import { homesServiceLayer } from "@pe/host-core/homes";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { closeAllSharedPeDbs, peDbSchema, sharedPeDb } from "@pe/host-internal/sqlite";
+import { closeAllSharedPeDbs, sharedPeDb } from "@pe/host-internal/sqlite";
 import { mkdtemp, stateMachine } from "../../../tests/isolated-home/storage.ts";
 import { gatewayExecutor } from "../src/gateway-actions.ts";
 import { homeWriteLog, undoHome, type HomesServices } from "../src/home-apply.ts";
@@ -311,7 +311,7 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     expect(existsSync(join(podsRoot, "demo", "settings", "obsolete.json"))).toBe(true);
   });
 
-  test("per-home SWR cache survives a hung drive with last-good snapshot and per-(home, pod) pe.db KV enabled flag", async () => {
+  test("per-home SWR cache survives a hung drive with last-good snapshot and a Pod turned off in one home stays off when an update clears pe.db", async () => {
     const root = await mkdtemp(join(tmpdir(), "pe-pod-swr-"));
     cleanup.push(root);
     const homeA = join(root, "home-a", "Pods");
@@ -371,19 +371,23 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     expect(index.packages()).toEqual([]);
     expect(index.inventory().find((p) => p.id === "pod:alpha")?.status).toBe("disabled");
 
-    const kvRows = sharedPeDb(join(stateDir, "pe.db"))
-      .db.select({ ns: peDbSchema.kv.ns, key: peDbSchema.kv.key, value: peDbSchema.kv.value })
-      .from(peDbSchema.kv)
-      .all()
-      .filter((row) => row.ns === "pod-enabled");
-    expect(kvRows).toHaveLength(1);
-    expect(kvRows[0]!.key).toMatch(/^home_[a-f0-9]{16}\/alpha$/);
-    expect(kvRows[0]!.value).toBe("false");
-
-    await index.setEnabled("pod:alpha", true);
-    expect(index.active("alpha")).toBe(true);
-    expect(index.packages().map((p) => p.id)).toEqual(["alpha"]);
     await index.close();
+    closeAllSharedPeDbs();
+    await rm(join(stateDir, "pe.db"), { force: true });
+    sharedPeDb(join(stateDir, "pe.db"));
+    const updated = createPodIndex({
+      machine,
+      packages: () => listPackages({ podsRoots: homeA }),
+    });
+    await updated.ready;
+    expect(updated.active("alpha")).toBe(false);
+    const { podsOff } = JSON.parse(await readFile(join(machine.state, "switches.json"), "utf8"));
+    expect(podsOff).toEqual([expect.stringMatching(/^home_[a-f0-9]{16}\/alpha$/)]);
+
+    await updated.setEnabled("pod:alpha", true);
+    expect(updated.active("alpha")).toBe(true);
+    expect(updated.packages().map((p) => p.id)).toEqual(["alpha"]);
+    await updated.close();
   });
 
   test("op:pod.promote moves scratch Page directly via HomesService.apply with real home_write.seq and exact wire shape", async () => {
@@ -436,6 +440,9 @@ describe("pod-index and HomesService bootstrap/promote", () => {
         folder: "quick-calc-pod",
         directory: join(home, "Pods", "quick-calc-pod"),
         key: "page:@quick-calc-pod/pages/quick-calc",
+        keeps: expect.stringMatching(
+          /keeps nothing yet.*coworkers do not.*update may clear it.*Revit parameter/,
+        ),
       });
 
       expect(

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { contentRootsReady } from "../src/content-roots.ts";
 import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { listPackages, productPodsRoots } from "../src/pod-index.ts";
-import { createPodAutomations } from "../src/pod-jobs.ts";
+import { createPodJobs } from "../src/pod-jobs.ts";
 
 const config = resolveDesktopHostConfig();
 await contentRootsReady();
@@ -15,8 +15,16 @@ const db = openPeDb(database);
 const { kv } = peDbSchema;
 const rows = db.db.select().from(kv).where(eq(kv.ns, "pod-automations")).all();
 const asked = new Set(rows.map(({ key }) => key));
-const automations = createPodAutomations({ db, loadPackages: async () => packages });
-for (const { id } of (await automations.list()).automations)
-  if (!asked.has(`a:${id}`)) await automations.configure({ automation: { id, enabled: false } });
+const jobs = createPodJobs({
+  db,
+  machine: config.stateTree(),
+  origin: () => "http://127.0.0.1:1",
+  loadPackages: async () => packages,
+  runThread: async () => {
+    throw Error("No Pea in quiet-automations.");
+  },
+});
+for (const { job } of (await jobs.list()).jobs)
+  if (!asked.has(`a:${job}`)) await jobs.set({ job, on: false });
 db.close();
 process.stdout.write(database);

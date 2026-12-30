@@ -1,7 +1,4 @@
 import {
-  automationAtSchema,
-  automationEventSchema,
-  automationScopeSchema,
   contributionKey,
   defaultCapabilityIcon,
   message,
@@ -16,6 +13,16 @@ import { lstat, readdir, readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { dirname, extname, join, resolve } from "node:path";
 import { z } from "zod";
+
+export const automationScopeSchema = z.enum(["user", "project", "firm"]);
+
+export const automationEventSchema = z.enum(["wake", "tray.idle", "revit.sync", "webhook"]);
+
+export const automationAtSchema = z.strictObject({
+  time: z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/),
+  weekdays: z.array(z.int().min(0).max(6)).min(1).max(7).optional(),
+  catchUp: z.boolean().optional(),
+});
 
 type AutomationAt = z.infer<typeof automationAtSchema>;
 type AutomationEvent = z.infer<typeof automationEventSchema>;
@@ -36,10 +43,10 @@ import {
   contentRootsRefreshMs,
   observeContentRoots,
 } from "./content-roots.ts";
+import { setSwitches, readSwitches, switched } from "./switches.ts";
 import { resolveDesktopHostConfig } from "./desktop-config.ts";
 import { homeIdOf } from "./home-file-kind.ts";
 import { PAGE_MEDIA } from "./page-artifacts.ts";
-import { readKvJson, writeKvJson } from "./pe-db-kv.ts";
 import { podModelSchema, type PodModel } from "./pod-model.ts";
 import { podIdTaken, podProduct, type PodProduct } from "./pod-product.ts";
 import { servePodProducts } from "@pe/product-catalog/contracts";
@@ -121,7 +128,6 @@ export const packageDiscoveryTimeoutMs = 5_000;
 const backgroundHomeTimeoutMs = 45_000;
 const catchUpTimeoutMs = 2_000;
 const staleInFlightMs = 60_000;
-const POD_ENABLED_NS = "pod-enabled";
 const SKILLS_ID = "product:skills";
 const FATAL = new Set(["PackageMemberInvalid", "DuplicatePodId", "PodIdTaken"]);
 const DEBRIS = new Set(
@@ -154,12 +160,12 @@ export class PackageDiscoveryExceeded extends Error {
   }
 }
 
-const problem = (code: string, path: string, text: string): MemberIssue => ({
-  code,
-  path,
-  message: text,
-  severity: "error",
-});
+const problem = (
+  code: string,
+  path: string,
+  text: string,
+  severity: MemberIssue["severity"] = "error",
+): MemberIssue => ({ code, path, message: text, severity });
 const isIo = (e: unknown) => e instanceof Error && "code" in e && typeof e.code === "string";
 const rootKey = (r: string) =>
   process.platform === "win32" ? resolve(r).toLowerCase() : resolve(r);
@@ -369,8 +375,11 @@ function parseEntrypoints(
   const out: Entrypoint[] = [];
   for (const e of Array.isArray(raw) ? raw : []) {
     try {
-      if (Object.keys(e).some((k) => !ENTRYPOINT_KEYS.has(k)))
-        throw Error("Unknown entrypoint field; sourcePath is its identity");
+      const unknown = Object.keys(e).filter((k) => !ENTRYPOINT_KEYS.has(k));
+      if (unknown.length)
+        throw Error(
+          `Unknown entrypoint field ${unknown.join(", ")}. An entrypoint holds ${[...ENTRYPOINT_KEYS].join(", ")}.`,
+        );
       const path = packageMemberPathSchema.parse(e.sourcePath);
       if (
         !(isCompilerSource(path) || path.endsWith(".ts")) ||
@@ -408,10 +417,10 @@ function parseEntrypoints(
       });
       if (!members.some((m) => m.path === path))
         diagnostics.push(
-          problem("MissingEntrypoint", path, "Entrypoint has no admitted source file."),
+          problem("MissingEntrypoint", path, "Entrypoint has no admitted source file.", "warning"),
         );
     } catch (err) {
-      diagnostics.push(problem("InvalidEntrypoint", "pod.json", message(err)));
+      diagnostics.push(problem("InvalidEntrypoint", "pod.json", message(err), "warning"));
     }
   }
   return out;
@@ -464,7 +473,8 @@ async function readPackageDirectory(
   const taken = podIdTaken(value.id);
   if (taken) diagnostics.push(problem("PodIdTaken", "pod.json", taken));
   const declared = taken ? { problems: [] } : podProduct(value.id, name, value);
-  for (const text of declared.problems) diagnostics.push(problem("InvalidCell", "pod.json", text));
+  for (const text of declared.problems)
+    diagnostics.push(problem("InvalidCell", "pod.json", text, "warning"));
   return {
     id: value.id,
     product: declared.product,
@@ -724,10 +734,9 @@ const podKvKey = (dir: string, slug: string) => {
   const home = podHome(dir);
   return `${home ? homeIdOf(home.tier, home.path) : homeIdOf("user", dirname(dirname(resolve(dir))))}/${slug}`;
 };
-const readFlag = (root: StateRoot, key: string) =>
-  readKvJson(root, POD_ENABLED_NS, key, z.boolean()) ?? true;
+const readFlag = (root: StateRoot, key: string) => !readSwitches(root).podsOff.includes(key);
 const writeFlag = (root: StateRoot, key: string, enabled: boolean) =>
-  writeKvJson(root, POD_ENABLED_NS, key, enabled, z.boolean());
+  setSwitches(root, ({ podsOff }) => ({ podsOff: switched(podsOff, key, enabled) }));
 export const podPage = (id: string) =>
   serving
     ?.packages()

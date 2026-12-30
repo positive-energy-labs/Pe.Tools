@@ -64,10 +64,10 @@ export function SessionHealth({
           {verbs}
         </span>
       </div>
-      {custody === "controlled" && row.dialogs && row.dialogs.length > 0 && (
+      {row.dialogs && row.dialogs.length > 0 && (
         <p data-tone="caution">
-          Revit waits on {dialogWords(row.dialogs)}. Answer it in Revit before running another
-          action.
+          Revit is showing {dialogWords(row.dialogs)}. Nothing else runs in this Revit until the
+          dialog is answered.
         </p>
       )}
       {phase === "ready" && <SyncDocuments {...{ session, refusal }} />}

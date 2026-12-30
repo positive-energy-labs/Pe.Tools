@@ -9,9 +9,19 @@ import {
   RevitFleet,
 } from "@pe/host-core";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
-import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import {
   createInMemoryTestLayer,
   makeOpEnvelope,
@@ -19,6 +29,11 @@ import {
   makeTrackedDoc,
 } from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { fence, session } from "../../../packages/host-core/tests/journal-harness.ts";
+import {
+  acquireContentRoots,
+  contentRootsRefreshMs,
+  observeContentRoots,
+} from "../src/content-roots.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { desktopContentStoreLayer } from "../src/local/content-store.ts";
 import { productReads } from "../src/product-executors.generated.ts";
@@ -257,11 +272,11 @@ test("project catalogs with no settings follow the opening; host writes invalida
   expect(b.deps).toEqual(expect.arrayContaining([manifestDep, sourceDep]));
   const edit = await settle(host.clock.last);
   await settle(host.store.write(meta, new TextEncoder().encode(manifest("edited")), "any"));
-  await expect.poll(() => settle(host.clock.moved(edit, [manifestDep]))).toBe(true);
+  await expect.poll(() => settle(host.clock.moved(edit, [manifestDep]))).toEqual([manifestDep]);
   expect(Object.keys((await host.catalogs(key)).tables)).toEqual(["edited"]);
   const before = await settle(host.clock.last);
   await settle(host.store.remove(source, "any"));
-  await expect.poll(() => settle(host.clock.moved(before, [sourceDep]))).toBe(true);
+  await expect.poll(() => settle(host.clock.moved(before, [sourceDep]))).toEqual([sourceDep]);
   const removed = await host.catalogs(key);
   expect(Object.keys(removed.tables)).toEqual([]);
   expect(removed.findings).toContain("B: Source must be a file inside its catalog: lbp.pdf");
@@ -276,7 +291,7 @@ test("project catalogs with no settings follow the opening; host writes invalida
   );
   await expect
     .poll(() => settle(host.clock.moved(prev, [feedDep.settings("firm", "ducts")])))
-    .toBe(true);
+    .toEqual([feedDep.settings("firm", "ducts")]);
   expect(removed.deps).toContain(feedDep.settings("firm", "ducts"));
   const after = await host.read(designLayers.key, key);
   expect(after.value).toMatchObject({
@@ -385,3 +400,48 @@ test.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
     }
   },
 );
+
+test("looking for the homes again moves a read only when what it found changed", async ({
+  onTestFinished,
+}) => {
+  const scope = Scope.makeUnsafe();
+  const root = mkdtempSync(join(tmpdir(), "pe-homes-tick-"));
+  const [user, drive] = [join(root, "user"), join(root, "drive", "Software", "Pe.Tools")];
+  const env = {
+    home: process.env.PE_TOOLS_PRODUCT_HOME,
+    shared: process.env.PE_TOOLS_SHARED_ROOT,
+  };
+  Object.assign(process.env, { PE_TOOLS_PRODUCT_HOME: user, PE_TOOLS_SHARED_ROOT: drive });
+  for (const home of [user, drive]) mkdirSync(home, { recursive: true });
+  const host = await boot(scope, user, drive);
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const roots = acquireContentRoots();
+  onTestFinished(async () => {
+    roots.close();
+    vi.useRealTimers();
+    await settle(Scope.close(scope, Exit.void));
+    process.env.PE_TOOLS_PRODUCT_HOME = env.home;
+    if (env.shared === undefined) delete process.env.PE_TOOLS_SHARED_ROOT;
+    else process.env.PE_TOOLS_SHARED_ROOT = env.shared;
+    rmSync(root, { recursive: true, force: true });
+  });
+  await roots.ready;
+  let looked = 0;
+  onTestFinished(observeContentRoots(() => looked++));
+  const look = async () => {
+    const before = looked;
+    vi.advanceTimersByTime(contentRootsRefreshMs);
+    for (let waited = 0; looked === before && waited < 200; waited++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(looked).toBeGreaterThan(before);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  };
+  const { deps } = await host.catalogs();
+  const read = await settle(host.clock.last);
+  await look();
+  await look();
+  expect(await settle(host.clock.moved(read, deps))).toEqual([]);
+  renameSync(drive, `${drive}-away`);
+  await look();
+  expect((await settle(host.clock.moved(read, deps))).length).toBeGreaterThan(0);
+});

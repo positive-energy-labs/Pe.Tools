@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
+  existsSync,
   fsyncSync,
   openSync,
   readFileSync,
@@ -35,6 +36,13 @@ export interface FenceFs {
 
 export interface OpenPeDbOptions {
   readonly fenceFs?: FenceFs;
+  readonly version?: () => string;
+}
+
+export interface PeDbReset {
+  readonly atUtc: string;
+  readonly why: "schema" | "fence";
+  readonly version: string;
 }
 
 const defaultFenceFs: FenceFs = {
@@ -58,7 +66,7 @@ export interface PeDb {
   readonly raw: OpenedSqliteDatabase["raw"];
   admission(): PeDbAdmission;
   discardedAt(): string | null;
-  resetDiscardFence(): void;
+  reset(): PeDbReset | null;
   transaction<A>(label: string, fn: (tx: PeDbTransaction) => A): A;
   write<A>(label: string, fn: (tx: PeDbTransaction) => A): Promise<A>;
   close(): void;
@@ -70,25 +78,14 @@ export function peDbFencePath(path: string): string {
   return join(dirname(dir), `${basename(dir)}.${basename(resolved)}.epoch`);
 }
 
-type Fence =
-  | { readonly kind: "missing" }
-  | { readonly kind: "ok"; readonly epoch: string }
-  | { readonly kind: "unreadable"; readonly reason: string };
-
-const readFence = (path: string): Fence => {
+const readFenceEpoch = (path: string): string | null => {
   try {
     const row: unknown = JSON.parse(readFileSync(path, "utf8"));
-    if (row && typeof row === "object" && "version" in row && row.version === 1) {
-      if ("epoch" in row && typeof row.epoch === "string" && row.epoch.length)
-        return { kind: "ok", epoch: row.epoch };
-      if ("blocked" in row && typeof row.blocked === "string")
-        return { kind: "unreadable", reason: row.blocked };
-    }
-    return { kind: "unreadable", reason: "invalid epoch record" };
-  } catch (error) {
-    if (error && typeof error === "object" && "code" in error && error.code === "ENOENT")
-      return { kind: "missing" };
-    return { kind: "unreadable", reason: String(error) };
+    return row && typeof row === "object" && "epoch" in row && typeof row.epoch === "string"
+      ? row.epoch
+      : null;
+  } catch {
+    return null;
   }
 };
 
@@ -102,14 +99,10 @@ const fsyncParentDir = (path: string, fsOps: FenceFs): void => {
   }
 };
 
-const writeFence = (
-  path: string,
-  record: { epoch: string } | { blocked: string },
-  fsOps: FenceFs = defaultFenceFs,
-): void => {
+const writeFence = (path: string, epoch: string, fsOps: FenceFs): void => {
   const temp = `${path}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    fsOps.writeFileSync(temp, JSON.stringify({ version: 1, ...record }), {
+    fsOps.writeFileSync(temp, JSON.stringify({ version: 1, epoch }), {
       flag: "wx",
       flush: true,
     });
@@ -143,6 +136,25 @@ const deleteMeta = (db: PeDbConnection, key: string): void => {
     .run();
 };
 
+const recordReset = (
+  db: PeDbConnection,
+  why: PeDbReset["why"],
+  version: OpenPeDbOptions["version"],
+): PeDbReset => {
+  const reset = { atUtc: new Date().toISOString(), why, version: version?.() ?? "unknown" };
+  setMeta(db, "discarded_at", reset.atUtc);
+  setMeta(db, "discarded_why", reset.why);
+  setMeta(db, "discarded_by", reset.version);
+  return reset;
+};
+
+const readReset = (db: PeDbConnection): PeDbReset | null => {
+  const atUtc = getMeta(db, "discarded_at");
+  const why = getMeta(db, "discarded_why");
+  const version = getMeta(db, "discarded_by");
+  return atUtc && version && (why === "schema" || why === "fence") ? { atUtc, why, version } : null;
+};
+
 const syncTransaction = <A>(db: DrizzleDb, label: string, fn: (tx: PeDbTransaction) => A): A => {
   try {
     let result!: A;
@@ -161,62 +173,54 @@ const syncTransaction = <A>(db: DrizzleDb, label: string, fn: (tx: PeDbTransacti
 
 const admitted = { open: true } as const;
 
-function recoverFence(
-  fencePath: string,
-  db: DrizzleDb,
-  epoch: string,
-  pending: string | null,
-  fsOps: FenceFs,
-): PeDbAdmission {
-  const closed = (reason: string): PeDbAdmission => ({
-    open: false,
-    reason: `Command admission is closed: ${reason} An operator must reset the discard fence at ${fencePath}.`,
+function publishFence(peDb: {
+  readonly path: string;
+  readonly fencePath: string;
+  readonly db: DrizzleDb;
+  readonly epoch: string;
+  readonly pending: boolean;
+  readonly version: OpenPeDbOptions["version"];
+  readonly fenceFs: FenceFs;
+}): PeDbAdmission {
+  const { path, fencePath, db, epoch } = peDb;
+  const matches = readFenceEpoch(fencePath) === epoch;
+  if (matches && !peDb.pending) return admitted;
+  if (!peDb.pending || (!matches && existsSync(fencePath) && readReset(db) === null))
+    warnFenceReset(
+      path,
+      syncTransaction(db, "fence-reset", (tx) => {
+        setMeta(tx, "fence_pending", "1");
+        return recordReset(tx, "fence", peDb.version);
+      }),
+    );
+  try {
+    writeFence(fencePath, epoch, peDb.fenceFs);
+  } catch (error) {
+    console.warn(`pe.db admits no commands: ${fencePath} could not be written. ${String(error)}`);
+    return {
+      open: false,
+      reason: `Pe.Tools cannot save its safety record at ${fencePath}. The disk may be full or the folder may be read-only. Fix that, then choose Quit host in the tray and open Pe.Tools Tray again.`,
+    };
+  }
+  syncTransaction(db, "fence-pending", (tx) => {
+    deleteMeta(tx, "fence_pending");
   });
-  let fence = readFence(fencePath);
-  const fencePending = pending !== null;
-  let wroteFence = false;
-  if (fence.kind === "ok" && pending === "replace:" + fence.epoch) fence = { kind: "missing" };
-  if (fence.kind === "missing") {
-    const record: Exclude<Fence, { kind: "missing" }> = fencePending
-      ? { kind: "ok", epoch }
-      : { kind: "unreadable", reason: "The discard fence was missing." };
-    try {
-      writeFence(
-        fencePath,
-        record.kind === "ok" ? { epoch: record.epoch } : { blocked: record.reason },
-        fsOps,
-      );
-    } catch (error) {
-      return closed(String(error));
-    }
-    fence = record;
-    wroteFence = true;
-  }
-  if (fence.kind === "unreadable") return closed(fence.reason);
-  if (fence.epoch !== epoch)
-    return closed("The database its fence names was replaced. Earlier commands may have run.");
-  if (!wroteFence && fencePending) {
-    try {
-      fsyncParentDir(fencePath, fsOps);
-    } catch (error) {
-      return closed(String(error));
-    }
-  }
-  if (fencePending)
-    syncTransaction(db, "fence-pending", (tx) => {
-      deleteMeta(tx, "fence_pending");
-    });
   return admitted;
 }
 
-function discardIncompatibleSchema(path: string, fencePath: string) {
+const warnFenceReset = (path: string, reset: PeDbReset): void =>
+  console.warn(
+    `pe.db reset at ${reset.atUtc}: ${path} did not match the epoch file beside its folder, so commands first sent before then cannot be resent.`,
+  );
+
+function discardIncompatibleSchema(path: string, version: OpenPeDbOptions["version"]) {
   const raw = new DatabaseSync(toNamespacedPath(resolve(path)));
+  let reset: PeDbReset | undefined;
   try {
     raw.exec(
       "PRAGMA foreign_keys=OFF; PRAGMA synchronous=FULL; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE",
     );
     if (inspectSchemaFingerprint(raw, PE_DB_MIGRATIONS).kind === "mismatch") {
-      const fence = readFence(fencePath);
       const objects = raw
         .prepare(
           "SELECT type, name FROM sqlite_master WHERE type IN ('view','table') AND name NOT GLOB 'sqlite_*' ORDER BY type DESC",
@@ -229,14 +233,17 @@ function discardIncompatibleSchema(path: string, fencePath: string) {
       applyEmbeddedMigrations(raw, PE_DB_MIGRATIONS, { expectedTriggers: PE_DB_TRIGGERS });
       const db = drizzle({ client: raw }) as DrizzleDb;
       setMeta(db, "epoch", randomUUID());
-      setMeta(db, "discarded_at", new Date().toISOString());
-      if (fence.kind !== "unreadable")
-        setMeta(db, "fence_pending", fence.kind === "ok" ? "replace:" + fence.epoch : "1");
+      reset = recordReset(db, "schema", version);
+      setMeta(db, "fence_pending", "1");
     }
     raw.exec("COMMIT");
   } finally {
     raw.close();
   }
+  if (reset)
+    console.warn(
+      `pe.db reset at ${reset.atUtc}: Pe.Tools ${reset.version} stores its tables differently, so saved Work and history in ${path} were dropped.`,
+    );
 }
 
 export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
@@ -248,7 +255,7 @@ export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
     handle = openSqliteDatabase({ path });
     if (inspectSchemaFingerprint(handle.raw, PE_DB_MIGRATIONS).kind === "mismatch") {
       handle.close();
-      discardIncompatibleSchema(path, fencePath);
+      discardIncompatibleSchema(path, options?.version);
       handle = openSqliteDatabase({ path });
       if (inspectSchemaFingerprint(handle.raw, PE_DB_MIGRATIONS).kind !== "current")
         throw Error("pe.db changed during schema discard");
@@ -268,14 +275,21 @@ export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
         setMeta(tx, "epoch", epoch);
         setMeta(tx, "fence_pending", "1");
       }
-      const fencePending = getMeta(tx, "fence_pending");
       tx.update(opAttempt)
         .set({ state: "open" })
         .where(and(eq(opAttempt.state, "dispatched"), ne(opAttempt.incarnation, incarnation)))
         .run();
-      return { epoch, fencePending };
+      return { epoch, pending: getMeta(tx, "fence_pending") !== null };
     });
-    let admission = recoverFence(fencePath, db, boot.epoch, boot.fencePending, fenceFs);
+    const admission = publishFence({
+      path,
+      fencePath,
+      db,
+      epoch: boot.epoch,
+      pending: boot.pending,
+      version: options?.version,
+      fenceFs,
+    });
     const transaction = <A>(label: string, fn: (tx: PeDbTransaction) => A) => {
       if (opened.isClosed)
         throw new PeSqliteError({
@@ -295,14 +309,7 @@ export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
       db,
       admission: () => admission,
       discardedAt: () => getMeta(db, "discarded_at"),
-      resetDiscardFence() {
-        transaction("reset-discard-fence", (tx) => {
-          setMeta(tx, "discarded_at", new Date().toISOString());
-          deleteMeta(tx, "fence_pending");
-        });
-        writeFence(fencePath, { epoch: boot.epoch }, fenceFs);
-        admission = admitted;
-      },
+      reset: () => readReset(db),
       transaction,
       async write(label, fn) {
         try {
@@ -319,86 +326,12 @@ export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
   }
 }
 
-export interface OfflineFenceResetResult {
-  readonly epoch: string;
-  readonly discardedAt: string;
-  readonly fencePath: string;
-}
-
-export function resetPeDbDiscardFenceOffline(
-  path: string,
-  options?: OpenPeDbOptions,
-): OfflineFenceResetResult {
-  const fenceFs = options?.fenceFs ?? defaultFenceFs;
-  const resolved = resolve(path);
-  const fencePath = peDbFencePath(resolved);
-  const raw = new DatabaseSync(toNamespacedPath(resolved));
-  let inTx = false;
-  try {
-    raw.exec("PRAGMA busy_timeout = 0;");
-    raw.exec("PRAGMA synchronous = FULL;");
-    raw.exec("PRAGMA locking_mode = EXCLUSIVE;");
-    try {
-      raw.exec("BEGIN EXCLUSIVE;");
-      inTx = true;
-    } catch (error) {
-      const sqlError = toPeSqliteError("reset-fence:lock", error);
-      if (
-        sqlError.code === "SQLITE_BUSY" ||
-        sqlError.code === "ERR_SQLITE_ERROR" ||
-        /database is locked|SQLITE_BUSY/i.test(sqlError.message)
-      ) {
-        throw new PeSqliteError({
-          operation: "reset-fence:lock",
-          code: "SQLITE_BUSY",
-          constraint: null,
-          message: `Cannot reset discard fence while another process has ${resolved} open. Stop the host first.`,
-          cause: error,
-        });
-      }
-      throw sqlError;
-    }
-
-    const db = drizzle({ client: raw }) as DrizzleDb;
-    const epoch = getMeta(db, "epoch");
-    if (!epoch) {
-      throw new Error(`Database ${resolved} has no pe.db epoch metadata; cannot reset fence.`);
-    }
-    const fencePending = getMeta(db, "fence_pending") !== null;
-    const fence = readFence(fencePath);
-
-    const alreadyOpen =
-      (fence.kind === "ok" && fence.epoch === epoch) || (fence.kind === "missing" && fencePending);
-    if (alreadyOpen) {
-      throw new Error("This database already admits commands");
-    }
-
-    const discardedAt = new Date().toISOString();
-    setMeta(db, "discarded_at", discardedAt);
-    if (fencePending) deleteMeta(db, "fence_pending");
-    raw.exec("COMMIT;");
-    inTx = false;
-
-    writeFence(fencePath, { epoch }, fenceFs);
-    return { epoch, discardedAt, fencePath };
-  } catch (error) {
-    if (inTx) {
-      try {
-        raw.exec("ROLLBACK;");
-      } catch {}
-    }
-    throw error;
-  } finally {
-    raw.close();
-  }
-}
-
 const shared = new Map<string, ReturnType<typeof openPeDb>>();
-export function sharedPeDb(path: string): PeDb {
+export function sharedPeDb(path: string, options?: OpenPeDbOptions): PeDb {
   const key = resolve(path);
   let db = shared.get(key);
   if (!db) {
-    db = openPeDb(key);
+    db = openPeDb(key, options);
     shared.set(key, db);
   }
   return db;

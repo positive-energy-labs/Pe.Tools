@@ -17,6 +17,7 @@ import {
   type FoundHome,
 } from "@pe/host-internal/target-homes";
 import { isAbsolute, relative, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { patchState } from "./run-files.ts";
 
@@ -36,6 +37,7 @@ export class ContentHomeUnavailable extends Error {
   }
 }
 type Attempt = { stop: AbortController; expired: boolean; work: Promise<void> };
+type RootsListener = (moved: boolean) => void;
 type Roots = {
   homes: Map<string, Home[]>;
   firm: FirmHome;
@@ -47,7 +49,7 @@ type Roots = {
   users: number;
   projects: Map<string, Attempt>;
   unavailable: boolean;
-  listeners: Set<() => void>;
+  listeners: Set<RootsListener>;
 };
 const owners = new Map<string, Roots>();
 
@@ -61,8 +63,9 @@ function unavailable(roots: Roots, places: readonly string[], reason: unknown) {
     ].join(", ") || "C: through Z:";
   const message = `Firm home unavailable at ${where}: ${String(reason)}. Keeping the last good homes, or the user home, while resolution continues.`;
   if (!roots.unavailable) console.warn(message);
+  const moved = !roots.unavailable;
   roots.unavailable = true;
-  roots.listeners.forEach((listener) => listener());
+  roots.listeners.forEach((listener) => listener(moved));
 }
 
 async function bounded(
@@ -148,13 +151,14 @@ function owner() {
     })
       .then((homes) => {
         if (current.pending !== attempt || attempt.stop.signal.aborted) return;
+        const moved = current.unavailable || !isDeepStrictEqual(current.homes, homes);
         current.homes = homes;
         current.firm = {
           ...firm,
           root: homes.get("")?.find((home) => home.tier === "firm")?.root ?? null,
         };
         current.unavailable = false;
-        current.listeners.forEach((listener) => listener());
+        current.listeners.forEach((listener) => listener(moved));
       })
       .catch((error) => {
         if (current.pending === attempt && !attempt.stop.signal.aborted)
@@ -244,11 +248,11 @@ export async function refreshProjectContent(pointer: string) {
   roots.projects.delete(pointer);
   roots.homes.delete(pointer);
   await contentRootsReady(pointer);
-  roots.listeners.forEach((listener) => listener());
+  roots.listeners.forEach((listener) => listener(true));
 }
 
 export const contentFirmHome = (): FirmHome => owner().firm;
-export function observeContentRoots(listener: () => void): () => void {
+export function observeContentRoots(listener: RootsListener): () => void {
   const roots = owner();
   roots.listeners.add(listener);
   return () => {

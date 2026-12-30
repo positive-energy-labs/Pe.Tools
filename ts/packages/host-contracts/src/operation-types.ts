@@ -579,9 +579,19 @@ export const podListResponseSchema = Schema.Struct({
           schema: Schema.NullOr(Schema.String),
         }),
       ),
+      cells: Schema.optional(
+        Schema.Record(
+          Schema.String,
+          Schema.Struct({
+            label: Schema.String,
+            kept: Schema.Literals(["work", "record", "setting"]),
+          }),
+        ),
+      ),
       diagnostics: Schema.Array(memberIssueSchema),
     }),
   ),
+  kept: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   projectPods: Schema.optional(Schema.String),
   unreadable: Schema.Array(Schema.Struct({ folder: Schema.String, message: Schema.String })),
 });
@@ -620,11 +630,64 @@ const podPromoteResponseSchema = Schema.Struct({
   folder: Schema.String,
   directory: Schema.String,
   key: Schema.String,
+  keeps: Schema.String,
 });
 
 const podRunsRequestSchema = Schema.Struct({
   pod: Schema.String,
   path: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
+const podJobRunnerSchema = Schema.Array(Schema.Literals(["project", "firm"]));
+const podJobSchema = Schema.Struct({
+  job: Schema.String,
+  script: Schema.String,
+  pod: Schema.String,
+  name: Schema.NullOr(Schema.String),
+  when: Schema.String,
+  scope: Schema.Literals(["user", "project", "firm"]),
+  on: Schema.Boolean,
+  runsOnItsOwn: Schema.Boolean,
+  why: Schema.NullOr(Schema.String),
+  next: Schema.NullOr(Schema.String),
+  missed: Schema.NullOr(Schema.String),
+  last: Schema.NullOr(
+    Schema.Struct({
+      at: Schema.String,
+      trigger: Schema.String,
+      status: Schema.Literals(["running", "succeeded", "failed"]),
+      seconds: Schema.Number,
+      output: Schema.String,
+      error: Schema.NullOr(Schema.String),
+    }),
+  ),
+  webhook: Schema.NullOr(
+    Schema.Struct({ url: Schema.String, token: Schema.Literals(["set", "missing"]) }),
+  ),
+});
+const podJobsRequestSchema = Schema.Struct({ pod: Schema.optional(Schema.String) });
+const podJobsResponseSchema = Schema.Struct({
+  now: Schema.String,
+  runner: podJobRunnerSchema,
+  jobs: Schema.Array(podJobSchema),
+  problems: Schema.Array(Schema.Struct({ pod: Schema.String, message: Schema.String })),
+});
+const podJobsRunRequestSchema = Schema.Struct({
+  job: Schema.String,
+  input: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  waitSeconds: Schema.optional(Schema.Number),
+});
+const podJobsRunResponseSchema = Schema.Struct({ started: Schema.Boolean, job: podJobSchema });
+const podJobsSetRequestSchema = Schema.Struct({
+  job: Schema.optional(Schema.String),
+  on: Schema.optional(Schema.Boolean),
+  newWebhookToken: Schema.optional(Schema.Literal(true)),
+  runner: Schema.optional(podJobRunnerSchema),
+});
+const podJobsSetResponseSchema = Schema.Struct({
+  runner: podJobRunnerSchema,
+  job: Schema.optional(podJobSchema),
+  webhookToken: Schema.optional(Schema.String),
 });
 
 const podMemberOriginSchema = Schema.Literals(["SavedMember", "SuppliedDraft"]);
@@ -1056,7 +1119,7 @@ export const builtinLocalSchemas = {
     response: Schema.Union([podListResponseSchema, podListIdentityResponseSchema]),
     displayName: "List installed Pods",
     description:
-      "Every installed pod under Pods in the content home: manifest id, name, version, folder, entrypoints, and members with sha256 and $schema. Members only — runs under output/ answer to pod.runs. Diagnostics cover the manifest only; a bad member never hides its siblings.",
+      "Every installed pod under Pods in the content home: manifest id, name, version, folder, entrypoints, members with sha256 and $schema, and each declared cell; kept says in words where each sort of cell keeps its values, who sees them and what clears them. Members only — runs under output/ answer to pod.runs, and what runs on its own answers to pod.jobs. Diagnostics cover the manifest only; a bad member never hides its siblings.",
     responseTypeName: "PodList",
     searchTerms: [
       "my tools",
@@ -1088,7 +1151,7 @@ export const builtinLocalSchemas = {
     effect: "SessionWrite",
     displayName: "Turn a Page into a shareable Pod",
     description:
-      "Move a scratch Page (Pages/<page>/ in the content home) into a new pod <id> as pages/<page>/, byte for byte, so it can be given scripts and shared. The HTML is never rewritten; the scratch Page is removed once the pod holds it; the pod.json it writes declares no cells, so the Page remembers nothing until you add them. Returns the promoted Page's key.",
+      "Move a scratch Page (Pages/<page>/ in the content home) into a new pod <id> as pages/<page>/, byte for byte, so it can be given scripts and shared. The HTML is never rewritten; the scratch Page is removed once the pod holds it; the pod.json it writes declares no cells, so the Page remembers nothing until you add them. Returns the promoted Page's key, and where a cell would keep a value, who sees it and what clears it.",
     costTier: "Mutation",
     requestTypeName: "PodPromoteRequest",
     responseTypeName: "PodPromote",
@@ -1122,6 +1185,84 @@ export const builtinLocalSchemas = {
       "didn't run",
       "end of day summary",
       "errors every time",
+    ],
+  },
+  "pod.jobs": {
+    request: podJobsRequestSchema,
+    response: podJobsResponseSchema,
+    displayName: "Pod Jobs: what runs on its own",
+    description:
+      "Every job on this computer: a TypeScript entrypoint in a Pod's pod.json that declares everyMinutes, at {time, weekdays, catchUp} or on [wake, tray.idle, revit.sync, webhook]. Each answers when it runs in words, whether it is on, whether it runs on its own here and why not, the next clock run, a run that was missed, and the last run: when, what started it, succeeded or failed, how long, the last text it printed and its error. Jobs run with Revit closed; they need this computer on and Pe running. A run this computer slept through is made up late unless catchUp is false; a failed run is not retried, so run it with pod.jobs.run. problems lists entrypoints pod.json declares wrongly, which is why a job you wrote is not listed. Every past run is an activity row (shell.activity, kinds automation.run and automation.failed). Only Pods in your own and the firm folder run jobs; a Pod kept in a project folder does not. No Revit session is needed.",
+    requestTypeName: "PodJobsRequest",
+    responseTypeName: "PodJobs",
+    searchTerms: [
+      "job",
+      "jobs",
+      "automation",
+      "automatic",
+      "automatically",
+      "schedule",
+      "scheduled",
+      "recurring",
+      "every day",
+      "every week",
+      "every monday",
+      "nightly",
+      "timer",
+      "cron",
+      "background",
+      "webhook",
+      "after sync",
+      "did it run",
+      "last run",
+      "failed",
+      "next run",
+    ],
+  },
+  "pod.jobs.run": {
+    request: podJobsRunRequestSchema,
+    response: podJobsRunResponseSchema,
+    effect: "SessionWrite",
+    costTier: "Mutation",
+    displayName: "Start a Pod Job by Hand",
+    description:
+      "Start one job now, exactly as its schedule would: no Revit needed, input reaches it as one JSON argument with trigger 'manual' plus your input, and the result is kept as its last run and as an activity row. Waits up to waitSeconds (20 by default, at most 110) and answers the job as pod.jobs does; status 'running' means it is still going, so read pod.jobs later. A job already running is not started twice (started false). Use it to retry a failed or missed run, or to prove a new job end to end. To try a script as yourself and see everything it prints, run its script key instead.",
+    requestTypeName: "PodJobsRunRequest",
+    responseTypeName: "PodJobsRun",
+    searchTerms: [
+      "job",
+      "start the job",
+      "kick off",
+      "retry",
+      "rerun",
+      "automation",
+      "scheduled check",
+      "without waiting",
+    ],
+  },
+  "pod.jobs.set": {
+    request: podJobsSetRequestSchema,
+    response: podJobsSetResponseSchema,
+    effect: "SessionWrite",
+    costTier: "Mutation",
+    displayName: "Pause, Resume or Stop a Pod Job",
+    description:
+      "Change how jobs run on this computer. on false turns one job off here until it is turned on again, and stops a run in flight; on true resumes it. newWebhookToken makes the secret a caller must send to the job's web address (Authorization: Bearer <token>, or x-pe-signature-256: sha256=<HMAC of the body>); it is answered once and replaces the old one. runner names the scopes this computer runs for everyone: a job with scope firm or project runs only on a computer enrolled here, while scope user runs on every computer that has the Pod. To remove a job for good, delete its entrypoint from pod.json. Answers the job as pod.jobs does.",
+    requestTypeName: "PodJobsSetRequest",
+    responseTypeName: "PodJobsSet",
+    searchTerms: [
+      "job",
+      "pause",
+      "resume",
+      "stop",
+      "turn off",
+      "disable",
+      "enable",
+      "cancel",
+      "automation",
+      "schedule",
+      "webhook token",
+      "runner",
     ],
   },
   "pod.member.read": {

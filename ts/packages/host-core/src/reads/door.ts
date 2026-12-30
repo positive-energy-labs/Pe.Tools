@@ -250,7 +250,7 @@ export const ReadDoorLive: Layer.Layer<
         });
       }
 
-      let lastDeps: ReadonlyArray<FeedDep> = [];
+      const changed = new Set<FeedDep>();
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         const seq = yield* factClock.last;
         const feedSeq = yield* factClock.externalSeq;
@@ -263,7 +263,6 @@ export const ReadDoorLive: Layer.Layer<
           return yield* attemptResult.failure;
         }
         const flight = attemptResult.success;
-        lastDeps = flight.deps;
         const liveDocument = docKey
           ? yield* revitRead.documents.pipe(
               Effect.provide(FeedDepsNoopLayer),
@@ -271,8 +270,8 @@ export const ReadDoorLive: Layer.Layer<
               Effect.catch(() => Effect.succeed(undefined)),
             )
           : undefined;
-        const drifted = yield* factClock.moved(seq, flight.deps);
-        if (!drifted) {
+        const moved = yield* factClock.moved(seq, flight.deps);
+        if (moved.length === 0) {
           const evaluation = sha256Hex(
             canonicalRouteInput([request.read, normalizedCanonical, flight.deps, flight.value]),
           );
@@ -297,12 +296,13 @@ export const ReadDoorLive: Layer.Layer<
           }
           return answer;
         }
+        for (const dep of moved) changed.add(dep);
       }
 
       return yield* new Refused({
         problem: "read.refresh-needed",
         status: 409,
-        message: `Inputs (${lastDeps.join(", ") || request.read}) changed while reading '${request.read}'.`,
+        message: `${[...changed].join(", ")} changed while reading '${request.read}' (tried ${maxRetries + 1} times).`,
       });
     });
 

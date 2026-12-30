@@ -45,17 +45,14 @@ const rawInput = JSON.parse(process.argv[2] ?? "{}") as {
 };
 
 const now = new Date();
-const startOfToday = new Date(
-  now.getFullYear(),
-  now.getMonth(),
-  now.getDate(),
-  0,
-  0,
-  0,
-  0,
-).getTime();
-const fromMs = Number(rawInput.fromMs) > 0 ? Number(rawInput.fromMs) : startOfToday;
-const toMs = Number(rawInput.toMs) > 0 ? Number(rawInput.toMs) : now.getTime();
+const [year, month, date] = (rawInput.dayKey ?? "").split("-").map(Number);
+const day = year && month && date ? new Date(year, month - 1, date) : now;
+const startOfDay = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+const fromMs = Number(rawInput.fromMs) > 0 ? Number(rawInput.fromMs) : startOfDay;
+const toMs =
+  Number(rawInput.toMs) > 0
+    ? Number(rawInput.toMs)
+    : Math.min(now.getTime(), startOfDay + 86_400_000);
 
 const host = await hostClient();
 const rows: ActivityRow[] = [];

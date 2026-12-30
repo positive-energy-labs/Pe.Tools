@@ -92,7 +92,7 @@ const familyKeys = {
   rooms: ["op:rooms.", "op:takeoffs.", "op:loads.", "op:rhvac.", "route:rooms", "route:takeoffs"],
   sizing: ["op:sizing.", "route:sizing", "skill:@product/skills/size-equipment"],
   pods: ["op:pod.", "route:pods", "route:blobs.put", "skill:@product/skills/build-pod"],
-  jobs: [],
+  jobs: ["op:pod.jobs"],
   pages: [
     "op:toolbar.",
     "op:host.shell.",

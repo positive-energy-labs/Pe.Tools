@@ -40,7 +40,7 @@ interface ResolvedDesktopHome {
 export interface DesktopContentStoreOptions {
   readonly config?: Pick<DesktopHostConfigValue, "stateTree">;
   readonly resolveHomes?: () => Promise<readonly ResolvedDesktopHome[]>;
-  readonly subscribeChanges?: (listener: () => void) => () => void;
+  readonly subscribeChanges?: (listener: (moved: boolean) => void) => () => void;
   readonly stateRoot?: () => ReturnType<typeof stateTree>;
 }
 
@@ -309,7 +309,8 @@ export function desktopContentStoreLayer(
       const subscribe = options.subscribeChanges ?? observeContentRoots;
       yield* Effect.acquireRelease(
         Effect.sync(() =>
-          subscribe(() => {
+          subscribe((moved) => {
+            if (!moved) return;
             for (const record of idToRecord.values()) {
               PubSub.publishUnsafe(changesPubSub, {
                 tier: record.ref.tier,

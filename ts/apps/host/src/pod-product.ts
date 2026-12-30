@@ -74,6 +74,23 @@ const declare = (
   });
 export type PodProduct = ReturnType<typeof declare>;
 
+export const podCells = ({ cells, homes }: PodProduct) => {
+  const settings: readonly string[] = homes.settings?.settingCells ?? [];
+  return Object.fromEntries(
+    Object.entries(cells).map(([name, { label = name, recordable }]) => [
+      name,
+      {
+        label,
+        kept: settings.includes(name)
+          ? ("setting" as const)
+          : recordable
+            ? ("record" as const)
+            : ("work" as const),
+      },
+    ]),
+  );
+};
+
 export function podProduct(
   id: string,
   name: string,

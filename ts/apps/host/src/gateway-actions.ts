@@ -9,6 +9,7 @@ import {
   type NativeProcess,
   type OpenFence,
 } from "@pe/host-contracts/agent";
+import { keptSays } from "./kept.ts";
 import { isViewImage } from "@pe/host-contracts/agent/native-output-read";
 import { type HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
@@ -469,6 +470,8 @@ export function gatewayExecutor(
             case "host.shell.open":
             case "pointers.point":
             case "pointers.dismiss":
+            case "pod.jobs.run":
+            case "pod.jobs.set":
             case "alternatives.fork":
             case "alternatives.edit":
             case "alternatives.adopt":
@@ -714,6 +717,7 @@ async function executePromote(
       folder: promote.id,
       directory,
       key: `page:@${promote.id}/pages/${promote.page}`,
+      keeps: `This Pod keeps nothing yet: declare each value to keep under cells in pod.json. A "work" cell: ${keptSays.work} A "setting" cell: ${keptSays.setting}`,
     };
   });
 }

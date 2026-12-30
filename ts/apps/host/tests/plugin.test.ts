@@ -156,7 +156,18 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     return authResult;
   });
   let active = false;
-  await mod.default({ ...harness.host, hasLiveRun: () => active });
+  const woken: unknown[] = [];
+  await mod.default({
+    ...harness.host,
+    hasLiveRun: () => active,
+    threads: {
+      ...harness.host.threads,
+      run: async (input) => {
+        woken.push(input);
+        return { threadId: "woken", reused: false };
+      },
+    },
+  });
 
   expect(harness.mcpServers).toEqual([{ name: "pea", path: "/pe/mcp" }]);
   expect(harness.agents).toEqual([
@@ -476,6 +487,20 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     });
     expect(clientActions.status).toBe(403);
     await clientActions.body?.cancel();
+    const wake = (path: string, body: unknown) =>
+      fetch(base + path, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...remoteHeaders },
+        body: JSON.stringify(body),
+      });
+    const clientWake = await wake("/pe/pea/run", { prompt: "Go" });
+    expect(clientWake.status).toBe(403);
+    expect(await clientWake.text()).toContain("auth.read-only");
+    for (const key of ["pea.run", "route:pea.run"]) {
+      await (await wake("/call", { key, request: { prompt: "Go" } })).body?.cancel();
+      await (await wake("/pe/do", { key, input: { prompt: "Go" } })).body?.cancel();
+    }
+    expect(woken).toEqual([]);
     const clientShutdown = await fetch(`${base}/admin/shutdown`, {
       method: "POST",
       headers: { ...remoteHeaders, "x-pe-service-token": serviceFile!.token() },
@@ -485,6 +510,9 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     expect(harness.shutdownRequested).toBe(0);
 
     authResult = { kind: "authenticated", role: "owner", sessionKind: "tailnet" };
+    const ownerWake = await wake("/pe/pea/run", { prompt: "Go" });
+    expect(await ownerWake.json()).toEqual({ threadId: "woken", reused: false });
+    expect(woken).toEqual([{ prompt: "Go", threadMode: "new_thread" }]);
     const remoteInitRes = await fetch(`${base}/pe/mcp`, {
       method: "POST",
       headers: { ...mcpHeaders, ...remoteHeaders },

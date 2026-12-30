@@ -28,6 +28,7 @@ import {
   DOC_KEY,
   jsonReply,
   makeSessionRef,
+  openMcpSession,
   rawHttp,
   SDK_SESSION_ID,
   SESSION_ID,
@@ -43,6 +44,7 @@ const revitInfo = {
 const TITLE = "Pe drive dialog";
 const TEXT = "Nothing depends on this answer.";
 const HWND = 9001;
+const PEA_BEARER = "pea-dialog-waiting";
 
 const readyRow = openRevit(revitInfo, []);
 const waitingRow = openRevit(revitInfo, []);
@@ -96,6 +98,18 @@ async function setupDialogHost(options: {
   const host = await bootHost({
     exchange: options.exchange,
     revitState: () => isolatedRevitState(dir, sdk),
+    mcpSessions: new Map([
+      [
+        PEA_BEARER,
+        {
+          thread: "thread-1",
+          turn: "turn-1",
+          stopRequested: false,
+          ancestors: [],
+          initiatingRole: "owner" as const,
+        },
+      ],
+    ]),
   });
   onTestFinished(() => host.close());
 
@@ -147,6 +161,19 @@ async function setupDialogHost(options: {
     sdk.asked().filter((line) => line.startsWith("sessions.list")).length;
 
   return { host, sdk, say, peaCtx, humanCtx, readMachine, postDo, sessionListCount };
+}
+
+function waitingOn(outcome: CapabilityActOutcome, id: string): string {
+  expect(outcome).toMatchObject({
+    kind: "executed",
+    result: { kind: "receipt", receipt: { id, state: "running" } },
+  });
+  const waiting =
+    outcome.kind === "executed" && outcome.result.kind === "receipt"
+      ? outcome.result.waiting
+      : undefined;
+  expect(waiting).toContain(`Revit is showing "${TITLE}": "${TEXT}"`);
+  return waiting!;
 }
 
 test("dialog-waiting names title and text on the page, running action, and queued action for Pea and human, then clears and settles", async () => {
@@ -206,29 +233,24 @@ test("dialog-waiting names title and text on the page, running action, and queue
   const runningRes = await withLimit(runningPromise, 12_000, "running action");
   expect(runningRes.status, runningRes.text).toBe(200);
   const runningOutcome = JSON.parse(runningRes.text) as CapabilityActOutcome;
-  expect(runningOutcome).toMatchObject({
-    kind: "refused",
-    code: "capability.pending",
-    actionId: runningId,
-  });
-  if (runningOutcome.kind !== "refused") throw new Error("expected refused");
-  expect(runningOutcome.reason).toContain(TITLE);
-  expect(runningOutcome.reason).toContain(TEXT);
-  expect(runningOutcome.reason).toContain("Answer it in Revit");
-  expect(runningOutcome.reason.toLowerCase()).toMatch(/do not send|don't send/);
+  const runningSays = waitingOn(runningOutcome, runningId);
+  expect(runningSays).toContain(
+    `op:instances.read {"read":"dialogs","session":{"pid":${revitInfo.pid}}}`,
+  );
+  expect(runningSays).toContain(`op:action.read {"id":"${runningId}"} returns its result`);
 
   let peaError: unknown;
   try {
-    unwrapDoOutcome("op:scripting.execute", runningOutcome);
+    unwrapDoOutcome(runningOutcome);
   } catch (err) {
     peaError = err;
   }
   expect(peaError).toBeInstanceOf(ActionResultError);
   expect((peaError as ActionResultError).action).toMatchObject({
-    state: "detached",
+    state: "running",
     id: runningId,
-    acceptance: "admitted",
   });
+  expect((peaError as Error).message).toContain("do not send it again");
   expect((peaError as Error).message).toContain(TITLE);
   expect((peaError as Error).message).toContain(TEXT);
 
@@ -249,15 +271,7 @@ test("dialog-waiting names title and text on the page, running action, and queue
     "queued Pea action",
   );
   const queuedPea = JSON.parse(queuedPeaRes.text) as CapabilityActOutcome;
-  expect(queuedPea).toMatchObject({
-    kind: "refused",
-    code: "capability.pending",
-    actionId: queuedPeaId,
-  });
-  if (queuedPea.kind !== "refused") throw new Error("expected refused");
-  expect(queuedPea.reason).toContain(TITLE);
-  expect(queuedPea.reason).toContain(TEXT);
-  expect(queuedPea.reason.toLowerCase()).toMatch(/do not send|don't send/);
+  waitingOn(queuedPea, queuedPeaId);
 
   const queuedHumanId = randomUUID();
   const queuedHumanRes = await withLimit(
@@ -271,15 +285,7 @@ test("dialog-waiting names title and text on the page, running action, and queue
     "queued human action",
   );
   const queuedHuman = JSON.parse(queuedHumanRes.text) as CapabilityActOutcome;
-  expect(queuedHuman).toMatchObject({
-    kind: "refused",
-    code: "capability.pending",
-    actionId: queuedHumanId,
-  });
-  if (queuedHuman.kind !== "refused") throw new Error("expected refused");
-  expect(queuedHuman.reason).toContain(TITLE);
-  expect(queuedHuman.reason).toContain(TEXT);
-  expect(queuedHuman.reason.toLowerCase()).not.toMatch(/do not send|don't send/);
+  waitingOn(queuedHuman, queuedHumanId);
 
   const actionRead = await postDo(peaCtx, { key: "op:action.read", input: { id: runningId } });
   expect(JSON.parse(actionRead.text)).toMatchObject({
@@ -542,12 +548,12 @@ test("a failed session dialogs read still gives the title without inventing text
     "failed dialogs read",
   );
   const outcome = JSON.parse(res.text) as CapabilityActOutcome;
-  expect(outcome).toMatchObject({ kind: "refused", code: "capability.pending" });
-  if (outcome.kind !== "refused") throw new Error("expected refused");
-  expect(outcome.reason).toContain(
-    `Revit waits on "${TITLE}", whose text could not be read (window 0x2329).`,
+  if (outcome.kind !== "executed" || outcome.result.kind !== "receipt")
+    throw new Error(`expected a running receipt, got ${res.text}`);
+  expect(outcome.result.waiting).toContain(
+    `Revit is showing "${TITLE}", whose text could not be read (window 0x2329), and`,
   );
-  expect(outcome.reason).not.toContain(`"${TITLE}":`);
+  expect(outcome.result.waiting).not.toContain(`"${TITLE}":`);
   expect(attention(await readMachine()).join(" ")).toContain(`Revit 2026 waits on "${TITLE}"`);
   expect(dialogWords([])).toBe("a dialog");
   expect(
@@ -558,3 +564,61 @@ test("a failed session dialogs read still gives the title without inventing text
 
   release = true;
 }, 30_000);
+
+test("a script that outlives Pea's wait reads as running with its next calls, and the same id later reads its result", async () => {
+  let release = false;
+  const sent: string[] = [];
+  const { host } = await setupDialogHost({
+    exchange: (_sessionId, request) => {
+      const requestId = sent[0];
+      if (request.method === "POST" && request.path === "/op/run") {
+        const body = JSON.parse(request.body ?? "{}") as { requestId: string; key: string };
+        sent.push(body.requestId);
+        return jsonReply({ verdict: "started", requestId: body.requestId, key: body.key });
+      }
+      if (request.method === "GET" && requestId && request.path.endsWith(requestId))
+        return jsonReply({
+          verdict: release ? "ok" : "started",
+          requestId,
+          key: "scripting.execute",
+          ...(release && {
+            result: { status: "Succeeded", data: { walls: 12 }, diagnostics: [] },
+            touched: { kind: "none" },
+          }),
+        });
+      return jsonReply({ verdict: "failed", code: "Unavailable", detail: "unexpected" }, 409);
+    },
+  });
+  const pea = await openMcpSession(host.baseUrl, { authorization: `Bearer ${PEA_BEARER}` });
+
+  const running = await pea.callTool("pe_do", {
+    key: "op:scripting.execute",
+    documentKey: DOC_KEY,
+    input: { scriptContent: "Result(new { walls = 12 });", timeoutSeconds: 1200 },
+    timeoutSeconds: 5,
+  });
+  expect(running.isError, running.text).toBe(false);
+  expect(running.parsed).not.toHaveProperty("ok");
+  const { actionId, message, elapsedSeconds, limitSeconds, state, read, stop } = running.parsed
+    .result as Record<string, never>;
+  expect({ state, limitSeconds, read, stop }).toEqual({
+    state: "running",
+    limitSeconds: 1200,
+    read: { key: "op:action.read", input: { id: actionId }, timeoutSeconds: 300 },
+    stop: { key: "op:action.cancel", input: { id: actionId } },
+  });
+  expect(message).toContain("do not send it again");
+  expect(elapsedSeconds).toBeGreaterThanOrEqual(1);
+
+  const readNow = await pea.callTool("pe_do", { key: "op:action.read", input: { id: actionId } });
+  expect(readNow.parsed).toMatchObject({ ok: true, result: { state: "running", actionId } });
+
+  const readToTheEnd = pea.callTool("pe_do", read);
+  release = true;
+  const finished = await readToTheEnd;
+  expect(finished.parsed).toMatchObject({
+    ok: true,
+    result: { action: { id: actionId, state: "succeeded" }, response: { data: { walls: 12 } } },
+  });
+  expect(sent).toHaveLength(1);
+}, 40_000);

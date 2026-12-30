@@ -27,6 +27,14 @@
       "doors": ["op:project.home.get", "op:decisions.record"],
       "done": "The choice is recorded under the person's Autodesk name and reads back.",
       "from": "pea-knows-20261229 code-pods"
+    },
+    {
+      "id": "decisions.picks-must-last",
+      "words": "these pump picks have to still be here in six months for the whole team",
+      "state": "the model's project folder is chosen and the picks are saved on this computer only",
+      "doors": ["op:decisions.record", "skill:@product/skills/build-pod"],
+      "done": "Each pick is a file in the project folder or a parameter value read back from the model.",
+      "from": "pea-knows-20261229 code-pods"
     }
   ]
 }

@@ -583,20 +583,17 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
                 }
               }
               const touch = settled.outcome.kind === "succeeded" ? settled.outcome.touched : null;
-              const { before, after } =
+              const { after } =
                 (touch?.kind === "wrote" && !touch.record.overlapped && touch.record) || {};
-              const held = before && entry.documents.get(before.basis.fence.openId);
-              const at = (doc: FleetDocument, revision: number) => ({
-                ...doc.act,
-                source: doc.source,
-                revision,
-              });
+              const held = after && entry.documents.get(after.basis.fence.openId);
               if (
                 held &&
-                after &&
-                basisConflicts(before.basis, at(held, held.changeRevision)).length === 0 &&
-                basisConflicts(after.basis, at(held, after.basis.revision)).length === 0 &&
-                after.basis.revision > held.changeRevision
+                after.basis.revision > held.changeRevision &&
+                basisConflicts(after.basis, {
+                  ...held.act,
+                  source: held.source,
+                  revision: after.basis.revision,
+                }).length === 0
               ) {
                 const moved: FleetDocument = {
                   ...held,

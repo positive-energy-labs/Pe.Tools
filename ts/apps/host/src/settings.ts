@@ -42,6 +42,8 @@ import {
   type ContentAddress,
   type RequestIdentityValue,
 } from "@pe/host-core";
+import { keptSays } from "./kept.ts";
+import { podCells } from "./pod-product.ts";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { contentHomes, ContentHomeUnavailable, contentRootsReady } from "./content-roots.ts";
 import { resolveDesktopHostConfig } from "./desktop-config.ts";
@@ -156,9 +158,11 @@ export const listPods = Effect.fnUntraced(function* (ctx: PodContext = {}) {
         entrypoints: pod.entrypoints,
         contributions: pod.contributions,
         members: pod.members.map(({ path, sha256, schema }) => ({ path, sha256, schema })),
+        ...(pod.product && { cells: podCells(pod.product) }),
         diagnostics: pod.diagnostics,
       }),
     ),
+    kept: { work: keptSays.work, record: keptSays.record, setting: keptSays.setting },
     ...projectPodsNote(ctx),
     unreadable: found.unreadable,
   } satisfies PodList;

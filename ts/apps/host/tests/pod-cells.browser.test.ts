@@ -19,6 +19,7 @@ const shots = process.env.PE_POD_CELLS_SHOTS ?? join(tmpdir(), "pe-pod-cells");
 const POD = "snowdon-circuits";
 const mine = "aaaaaaaa-1111-2222-3333-444444444444-0000a001";
 const peas = "bbbbbbbb-1111-2222-3333-444444444444-0000b002";
+const savedHere = { ok: true, kept: [expect.stringContaining("coworkers do not")] };
 const tour = (target: string) => `/pages/${POD}--tour/?target=${encodeURIComponent(target)}`;
 
 test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the person undoes only their own, a restart keeps both and another model shows neither", async () => {
@@ -140,7 +141,7 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
     await expect
       .poll(() => cells("cells.elements('overrides')"))
       .toEqual([{ element: peas, suggestion: { value: { length: "120" }, by: "pea" } }]);
-    expect(await cells(`cells.set('overrides', { size: '10' }, '${mine}')`)).toEqual({ ok: true });
+    expect(await cells(`cells.set('overrides', { size: '10' }, '${mine}')`)).toEqual(savedHere);
     const both = [
       { element: mine, value: { size: "10" }, by: "human" },
       { element: peas, suggestion: { value: { length: "120" }, by: "pea" } },
@@ -156,10 +157,13 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
     expect(await kept()).toEqual([both[1]]);
     expect(await cells("cells.undo()")).toMatchObject({ ok: false });
     expect(await kept()).toEqual([both[1]]);
-    expect(await cells(`cells.set('overrides', { size: '10' }, '${mine}')`)).toEqual({ ok: true });
+    expect(await cells(`cells.set('overrides', { size: '10' }, '${mine}')`)).toEqual(savedHere);
 
     expect(await cells("cells.get('target')")).toEqual({ value: 3, by: "default" });
-    expect(await cells("cells.set('target', '4')")).toEqual({ ok: true });
+    expect(await cells("cells.set('target', '4')")).toEqual({
+      ok: true,
+      kept: [expect.stringContaining("until it is saved in Settings")],
+    });
     expect(await cells("cells.get('target')")).toEqual({
       value: 3,
       by: "default",
@@ -254,7 +258,7 @@ test("Chromium: a person and Pea each keep a choice in snowdon-circuits, the per
           `Promise.all([cells.set('overrides', { size: '8' }, '${mine}'), cells.set('overrides', { size: '6' }, '${mine}')])`,
         ),
       )
-      .toEqual([{ ok: true }, { ok: true }]);
+      .toEqual([savedHere, savedHere]);
     both[0]!.value = { size: "6" };
     expect.soft(await kept()).toEqual(both);
 

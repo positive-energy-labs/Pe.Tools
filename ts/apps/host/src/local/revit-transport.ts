@@ -9,6 +9,7 @@ import {
 } from "@pe/host-core";
 import {
   RevitAgentClient,
+  RevitAgentRpcError,
   RevitRequestNotSentError,
   type RevitAgentClientOptions,
   type RevitPipeClient,
@@ -18,10 +19,11 @@ import type {
   PublicSessionObservation,
 } from "@positive-energy/sdk-client/operator-protocol";
 import { parseProcessStartUtcToTicks } from "@positive-energy/sdk-client/process-identity";
-import type {
-  OpEnvelope,
-  OpRequestEnvelope,
-  SseEventEnvelope,
+import {
+  ERROR_CODES,
+  type OpEnvelope,
+  type OpRequestEnvelope,
+  type SseEventEnvelope,
 } from "@positive-energy/sdk-client/protocol";
 import { Context, type Duration, Effect, Layer, Option, PubSub, Ref, Stream } from "effect";
 import { existsSync, readFileSync } from "node:fs";
@@ -202,6 +204,48 @@ function toSessionRef(
   };
 }
 
+export const PRE_EFFECT_REFUSAL_CODES: ReadonlySet<string> = new Set([
+  ERROR_CODES.FENCE_REQUIRED,
+  ERROR_CODES.DOC_FENCE_MISMATCH,
+  ERROR_CODES.DOCUMENT_NOT_FOUND,
+  ERROR_CODES.CENTRAL_MODEL_GUARD,
+  ERROR_CODES.DOC_UNSYNCED_HELD,
+  ERROR_CODES.DOC_UPGRADE_REFUSED,
+  ERROR_CODES.DOC_MISSING_LINKS,
+  ERROR_CODES.INVALID_REQUEST,
+  ERROR_CODES.STALE_OBSERVATION,
+  ERROR_CODES.ELEVATED_WINDOW_REFUSED,
+  ERROR_CODES.USER_OWNED_SESSION,
+  ERROR_CODES.SEAT_BUSY,
+  ERROR_CODES.SEAT_LOCKED,
+  ERROR_CODES.OP_NOT_FOUND,
+  ERROR_CODES.UNAUTHORIZED,
+  ERROR_CODES.PIPE_ACCESS_DENIED,
+]);
+
+const answeredRefusal = ({ requestId, opName }: OpRequestEnvelope) =>
+  Effect.catch((lost: TransportLost): Effect.Effect<OpEnvelope, TransportLost> => {
+    const { cause } = lost;
+    if (
+      !(cause instanceof RevitAgentRpcError) ||
+      !cause.peError ||
+      !PRE_EFFECT_REFUSAL_CODES.has(cause.peError.code)
+    )
+      return Effect.fail(lost);
+    return Effect.succeed({
+      productId: PE_TOOLS_PRODUCT_ID,
+      requestId,
+      opName,
+      requestDigest: "",
+      verdict: "rejected",
+      effectKnowledge: "unchanged",
+      responseAvailability: "available",
+      effectClass: "readOnly",
+      error: cause.peError,
+      admittedAtUtc: new Date().toISOString(),
+    });
+  });
+
 export interface DesktopRevitTransportOptions {
   readonly config?: OperatorConfig;
   readonly pollInterval?: Duration.Input;
@@ -350,7 +394,9 @@ export function desktopRevitTransportLayer(
         sessionId: string,
         request: OpRequestEnvelope,
       ) {
-        return yield* withPipe(sessionId, (pipe, signal) => pipe.invokeOp(request, signal));
+        return yield* withPipe(sessionId, (pipe, signal) => pipe.invokeOp(request, signal)).pipe(
+          answeredRefusal(request),
+        );
       });
 
       const getOp = Effect.fn("DesktopRevitTransport.getOp")(function* (
