@@ -171,7 +171,7 @@ public static class RunEnvelopePolicy {
 
     public static Predicate<T?> BlockCloseOfOpenDocuments<T>(IEnumerable<T> documents) where T : class {
         var openAtStart = documents.ToArray();
-        return closing => closing is null || openAtStart.Any(doc => ReferenceEquals(doc, closing));
+        return closing => closing is null || openAtStart.Any(doc => Equals(doc, closing));
     }
 
     public static PostRollbackEvaluation EvaluatePostRollbackChecks(

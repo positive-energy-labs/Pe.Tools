@@ -134,16 +134,26 @@ public sealed class RunEnvelopePolicyTests {
         Assert.That(RunEnvelopePolicy.ShouldAttachIrreversibleGuards(allowIrreversible: true), Is.False);
     }
 
+    private sealed class NativeDocumentWrapper(int nativeHandle, string title) {
+        public int NativeHandle { get; } = nativeHandle;
+        public string Title { get; } = title;
+        public override bool Equals(object? obj) => obj is NativeDocumentWrapper other && this.NativeHandle == other.NativeHandle;
+        public override int GetHashCode() => this.NativeHandle;
+    }
+
     [Test]
-    public void Closing_protects_existing_documents_but_allows_a_new_copy_with_the_same_name() {
-        var primary = new { Title = "Project" };
-        var secondary = new { Title = "Family" };
+    public void Closing_protects_existing_documents_across_distinct_wrappers_but_allows_a_transient_copy_with_the_same_name() {
+        var primary = new NativeDocumentWrapper(1, "Project");
+        var secondary = new NativeDocumentWrapper(2, "Family");
+        var secondaryDistinctWrapper = new NativeDocumentWrapper(2, "Family");
         var open = new[] { primary, secondary }.ToList();
         var blockClose = RunEnvelopePolicy.BlockCloseOfOpenDocuments(open);
-        var scratch = new { Title = "Family" };
+        var scratch = new NativeDocumentWrapper(3, "Family");
         open.Add(scratch);
+        Assert.That(ReferenceEquals(secondary, secondaryDistinctWrapper), Is.False);
         Assert.That(blockClose(primary), Is.True);
         Assert.That(blockClose(secondary), Is.True);
+        Assert.That(blockClose(secondaryDistinctWrapper), Is.True);
         Assert.That(blockClose(scratch), Is.False);
         Assert.That(blockClose(null), Is.True);
     }
