@@ -19,7 +19,8 @@ internal static class TsHostLauncher {
 
     public static void Capture(PeProductStartupContext context) {
         var (lane, root) = Owner(context.Lane, context.InstallRoot, context.SourceRoot);
-        ProductRuntimeLayout.Configure(lane, root, context.Disposable ? context.SessionDirectory : null);
+        LentHome.Begin(context.Disposable ? context.SessionDirectory : null);
+        ProductRuntimeLayout.Configure(lane, root);
         HostEndpoint.InstalledExecutablePath = lane == ProductLane.Installed
             ? InstalledProduct.Open(root)?.ResolvePayloadPath(HostEndpoint.ServiceName)
             : null;
@@ -37,7 +38,7 @@ internal static class TsHostLauncher {
 
     public static TsHostLaunchResult EnsureRunning() {
         try {
-            if (SessionHome.Current is not null)
+            if (LentHome.Current is not null)
                 return new TsHostLaunchResult(true, true, false, $"Using the Host that lent this session its home: {ResolveHostBaseUrl()}");
             if (DevWatcherOwnsHost(Runtime)) {
                 Environment.SetEnvironmentVariable(HostEndpoint.HostBaseUrlVariable, null);
