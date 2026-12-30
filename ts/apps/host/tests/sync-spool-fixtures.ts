@@ -37,7 +37,7 @@ export const duct: Row = {
   categoryId: -2008000,
   box: { minX: 0, minY: 5, minZ: 8, maxX: 20, maxY: 6, maxZ: 9 },
 };
-export const digestOf = (rows: Row[], saves: number, key = local1, scope = "physical-v1") => ({
+export const digestOf = (rows: Row[], saves: number, key = local1, scope = "physical-v2") => ({
   documentKey: key,
   title: "Central",
   path: `C:\\models\\${key}.rvt`,

@@ -161,7 +161,7 @@ public sealed class SyncGapLedger {
 
 public static class ElementVersionDigests {
     public const int SchemaVersion = 2;
-    public const string PhysicalScope = "physical-v1";
+    public const string PhysicalScope = "physical-v2";
     public const string AllElementsScope = "all-elements";
 
     public static string ContentId(ElementVersionDigest digest) {

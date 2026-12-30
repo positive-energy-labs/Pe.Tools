@@ -291,7 +291,7 @@ test("a corrupted or mislabelled digest is recorded as a failed capture, not sto
     JSON.stringify({
       id,
       outcome: "captured",
-      scope: "physical-v1",
+      scope: "physical-v2",
       contentId: "0".repeat(64),
       sha256: sha256Hex(bytes),
       sizeBytes: bytes.byteLength,
@@ -460,7 +460,7 @@ test("the host ContentId matches the C# vector (SyncOccurrenceTests.SharedVector
     ],
   };
   expect(contentIdOf(digest)).toBe(
-    "2214013582dcdd987afaf7510d737ef940903fd8083f1a50d82191557d19d2f4",
+    "5881887f05411e83b3ca8e9721073c368168fd49460872c7a9c499a53e8e7cdd",
   );
 });
 

@@ -153,7 +153,7 @@ function spoolSync(stateDir: string, revision: number, at: string, wallX: number
         box: { minX: wallX, minY: 0, minZ: 0, maxX: wallX + 10, maxY: 0.5, maxZ: 10 },
       },
     ],
-    scope: "physical-v1",
+    scope: "physical-v2",
     source: DOC,
     schemaVersion: 2 as const,
   };
@@ -178,7 +178,7 @@ function spoolSync(stateDir: string, revision: number, at: string, wallX: number
     JSON.stringify({
       id,
       outcome: "captured",
-      scope: "physical-v1",
+      scope: "physical-v2",
       contentId: contentIdOf(digest),
       sha256: sha(bytes),
       sizeBytes: bytes.byteLength,

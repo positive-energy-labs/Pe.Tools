@@ -5,7 +5,7 @@ using System.Text;
 namespace Pe.Shared.Portable.Tests;
 
 public sealed class SyncOccurrenceTests {
-    internal const string SharedVector = "2214013582dcdd987afaf7510d737ef940903fd8083f1a50d82191557d19d2f4";
+    internal const string SharedVector = "5881887f05411e83b3ca8e9721073c368168fd49460872c7a9c499a53e8e7cdd";
 
     private static ElementVersionDigest Vector(string key = "k", int saves = 1, long idOffset = 0) => new(
         key, "t", null, Guid.Empty, saves, false, [

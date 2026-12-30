@@ -1,5 +1,4 @@
 using Pe.Revit.Extensions.ProjDocument;
-using Pe.Revit.Extensions.ProjDocument;
 namespace Pe.Revit.DocumentData.Versions;
 
 public static class ElementVersionDigestCollector {
@@ -9,6 +8,7 @@ public static class ElementVersionDigestCollector {
         var rows = collector
             .WhereElementIsNotElementType()
             .Where(e => !physicalOnly || (!e.ViewSpecific && e.Category?.CategoryType == CategoryType.Model
+                && !CenterLineCategories.All.Contains(e.Category.BuiltInCategory)
                 && e is not (SpatialElement or MEPSystem or Level or View or Grid or CurveElement or ReferencePlane)))
             .Select(ElementVersionRowReader.ReadRow)
             .OrderBy(row => row.ElementId)
