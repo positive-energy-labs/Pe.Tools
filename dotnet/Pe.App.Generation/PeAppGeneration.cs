@@ -124,15 +124,7 @@ public sealed class PeAppGeneration : IPeShellGeneration {
             ProductOpDispatcher.BindOperation(host.Catalog, op, queue, documents);
             boundKeys.Add(op.Key);
         }
-        var memberRegistry = new CsMemberRegistry();
-        _ = PeRunDispatcher.Bind(
-            host.Catalog,
-            scripting.ExecutionService,
-            memberRegistry,
-            queue,
-            documents,
-            RevitReceiptTransport.EnterRequest
-        );
+        _ = PeRunDispatcher.Bind(host.Catalog, scripting.ExecutionService, new CsMemberRegistry(), queue, documents, RevitReceiptTransport.EnterRequest);
         this._ownerToken = PeAppShell.ClaimGenerationOwnership();
         OpRegistry.BoundKeys = boundKeys.ToArray();
         Log.Information("SDK op catalog bound {Count} product operations.", boundKeys.Count);

@@ -23,12 +23,7 @@ using System.Collections.Concurrent;
 
 namespace Pe.Revit.Scripting.Execution;
 
-public sealed record ScriptEnvelopeExecutionResult(
-    ExecuteRevitScriptData Data,
-    RunEnvelopeDiagnostics? Envelope,
-    string? ViolationCode,
-    string? ViolationMessage
-);
+public sealed record ScriptEnvelopeExecutionResult(ExecuteRevitScriptData Data, RunEnvelopeDiagnostics? Envelope, string? ViolationCode, string? ViolationMessage);
 
 public sealed class RevitScriptExecutionService(
     ScriptProjectGenerator projectGenerator,
@@ -39,21 +34,9 @@ public sealed class RevitScriptExecutionService(
     Action<string>? notificationSink = null
 ) {
     private const int MaxInlineSourceBytes = 256 * 1024;
-
-    private static readonly ConcurrentDictionary<string, ResolvedScriptProject> InlineProjectCache =
-        new(StringComparer.OrdinalIgnoreCase);
-
-    private static readonly ConcurrentDictionary<string, CSharpCompilation> InlineBaseCompilationCache =
-        new(StringComparer.OrdinalIgnoreCase);
-
-    static RevitScriptExecutionService() {
-        ScriptAssemblyLoadService.RegisterUnloadCallback(ClearInlineCaches);
-    }
-
-    private static void ClearInlineCaches() {
-        InlineProjectCache.Clear();
-        InlineBaseCompilationCache.Clear();
-    }
+    private static readonly ConcurrentDictionary<string, ResolvedScriptProject> InlineProjectCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, CSharpCompilation> InlineBaseCompilationCache = new(StringComparer.OrdinalIgnoreCase);
+    static RevitScriptExecutionService() => ScriptAssemblyLoadService.RegisterUnloadCallback(() => { InlineProjectCache.Clear(); InlineBaseCompilationCache.Clear(); });
 
     private readonly ScriptEntryPointResolver _entryPointResolver = new(nameof(PeScriptContainer));
 
@@ -80,16 +63,7 @@ public sealed class RevitScriptExecutionService(
         string executionId,
         ScriptCancellationScope? cancellation = null,
         OperationScope? within = null
-    ) => this.ExecuteCore(
-        document,
-        request,
-        executionId,
-        cancellation,
-        within,
-        envelopeOptions: null,
-        optInDiagnosticIds: null,
-        useWarmCache: false
-    ).Data;
+    ) => this.ExecuteCore(document, request, executionId, cancellation, within, null, null, false).Data;
 
     public ScriptEnvelopeExecutionResult ExecuteUnderEnvelope(
         Document? document,
@@ -98,50 +72,14 @@ public sealed class RevitScriptExecutionService(
         ScriptCancellationScope? cancellation = null,
         Action<Document>? beforePreviewRollback = null
     ) {
-        if (request is null) throw new ArgumentNullException(nameof(request));
         request.ThrowIfInvalid();
-        if (!request.IsSourceRun)
-            throw BridgeOperationExceptions.BadRequest("ExecuteUnderEnvelope requires 'source' or 'workspace.sourcePath'.");
-
+        if (!request.IsSourceRun) throw BridgeOperationExceptions.BadRequest("ExecuteUnderEnvelope requires 'source' or 'workspace.sourcePath'.");
         var ws = request.Workspace;
-        var inputObj = request.Input switch {
-            null or { Type: JTokenType.Null } => null,
-            JObject obj => obj,
-            var other => new JObject { ["value"] = other }
-        };
-        var scriptRequest = new ExecuteRevitScriptRequest(
-            ScriptContent: request.Source,
-            SourcePath: ws?.SourcePath,
-            WorkspaceKey: ws?.WorkspaceKey ?? "default",
-            SourceName: ws?.SourceName,
-            TimeoutSeconds: ws?.TimeoutSeconds ?? 600,
-            SourceBundle: ws?.SourceBundle,
-            Input: inputObj,
-            SuppressDialogs: ws?.SuppressDialogs ?? true,
-            Rollback: request.Mode == RunMode.Preview,
-            PodDirectory: ws?.PodDirectory
-        );
-        var envelopeOptions = new RunEnvelopeOptions(
-            Mode: request.Mode,
-            AllowIrreversible: request.AllowIrreversible,
-            GroupName: request.Mode switch {
-                RunMode.Commit => "Pe Run Commit",
-                RunMode.Preview => "Pe Run Preview",
-                _ => "Pe Run Read Guard"
-            },
-            BeforePreviewRollback: beforePreviewRollback,
-            SuppressDialogs: scriptRequest.SuppressDialogs
-        );
-        return this.ExecuteCore(
-            document,
-            scriptRequest,
-            runId,
-            cancellation,
-            within: null,
-            envelopeOptions: envelopeOptions,
-            optInDiagnosticIds: request.OptIn,
-            useWarmCache: ws?.UseWarmCache ?? true
-        );
+        var inputObj = request.Input switch { null or { Type: JTokenType.Null } => null, JObject o => o, var v => new JObject { ["value"] = v } };
+        var scriptReq = new ExecuteRevitScriptRequest(request.Source, ws?.SourcePath, ws?.WorkspaceKey ?? "default", ws?.SourceName,
+            ws?.TimeoutSeconds ?? 600, ws?.SourceBundle, inputObj, ws?.SuppressDialogs ?? true, request.Mode == RunMode.Preview, ws?.PodDirectory);
+        var envOpts = new RunEnvelopeOptions(request.Mode, request.AllowIrreversible, $"Pe Run {request.Mode}", beforePreviewRollback, scriptReq.SuppressDialogs);
+        return this.ExecuteCore(document, scriptReq, runId, cancellation, null, envOpts, request.OptIn, ws?.UseWarmCache ?? true);
     }
 
     private ScriptEnvelopeExecutionResult ExecuteCore(
@@ -163,9 +101,8 @@ public sealed class RevitScriptExecutionService(
         string? typeName = null;
         System.Reflection.Assembly? script = null;
         RevitScriptContext? context = null;
-        RunEnvelopeDiagnostics? envelopeDiagnostics = null;
-        string? violationCode = null;
-        string? violationMessage = null;
+        RunEnvelopeDiagnostics? envelopeDiag = null;
+        string? violationCode = null, violationMsg = null;
 
         ScriptEnvelopeExecutionResult Finish(ScriptExecutionStatus status) {
             var artifacts = output.Artifacts?.Artifacts.ToList() ?? [];
@@ -185,21 +122,9 @@ public sealed class RevitScriptExecutionService(
                 }
             }
             Log.Information("Script {ExecutionId} finished {Status} at {Stage}", executionId, status, stage);
-            var data = new ExecuteRevitScriptData(
-                status,
-                output.GetBufferedOutput(),
-                diagnostics,
-                version,
-                framework,
-                typeName,
-                executionId,
-                artifacts,
-                status == ScriptExecutionStatus.RuntimeFailed ? null : context?.ResultData,
-                receipt,
-                output.Changes,
-                output.Failures
-            );
-            return new ScriptEnvelopeExecutionResult(data, envelopeDiagnostics, violationCode, violationMessage);
+            return new(new(status, output.GetBufferedOutput(), diagnostics, version, framework, typeName, executionId,
+                artifacts, status == ScriptExecutionStatus.RuntimeFailed ? null : context?.ResultData, receipt, output.Changes, output.Failures),
+                envelopeDiag, violationCode, violationMsg);
         }
 
         try {
@@ -209,27 +134,16 @@ public sealed class RevitScriptExecutionService(
             framework = RevitRuntimeTargetFramework.Resolve(version);
             RequireTargetLifetime(ui, document);
             ScriptInputBounds.Require(request.Input);
-
             if (envelopeOptions is not null) {
                 var hasDoc = document is { IsValidObject: true };
-                if (RunEnvelopePolicy.ValidateDocumentForMode(
-                        envelopeOptions.Mode,
-                        hasDoc,
-                        hasDoc && document!.IsWorkshared,
-                        hasDoc && document!.IsDetached,
-                        hasDoc && document!.IsReadOnly,
-                        hasDoc && document!.IsModifiable) is { } previewRefusal) {
-                    violationCode = previewRefusal.Code;
-                    violationMessage = previewRefusal.Message;
-                    diagnostics.Add(ScriptDiagnosticFactory.Error("envelope", previewRefusal.Message));
+                if (RunEnvelopePolicy.ValidateDocumentForMode(envelopeOptions.Mode, hasDoc, hasDoc && document!.IsWorkshared, hasDoc && document!.IsDetached, hasDoc && document!.IsReadOnly, hasDoc && document!.IsModifiable) is { } refu) {
+                    (violationCode, violationMsg) = (refu.Code, refu.Message);
+                    diagnostics.Add(ScriptDiagnosticFactory.Error("envelope", refu.Message));
                     return Finish(ScriptExecutionStatus.Rejected);
                 }
-            } else if (request.Rollback && RehearsalPolicy.ScriptPreviewRefusal(
-                    document is { IsWorkshared: true, IsDetached: false },
-                    document?.IsReadOnly ?? true,
-                    document?.IsModifiable ?? false) is { } refusal) {
+            } else if (request.Rollback && RehearsalPolicy.ScriptPreviewRefusal(document is { IsWorkshared: true, IsDetached: false },
+                    document?.IsReadOnly ?? true, document?.IsModifiable ?? false) is { } refusal)
                 throw new ArgumentException(refusal);
-            }
 
             var inline = !string.IsNullOrWhiteSpace(request.ScriptContent);
             if (inline && (!string.IsNullOrWhiteSpace(request.SourcePath) || request.SourceBundle != null || request.PodDirectory != null))
@@ -240,9 +154,10 @@ public sealed class RevitScriptExecutionService(
             ScriptSourceSet sources;
             string? directory = null;
             string? seed = null;
+            var opName = envelopeOptions is not null ? RunWireLimits.OperationKey : "scripting.execute";
             if (inline) {
                 sources = this.MaterializeInlineSnippet(request.ScriptContent!, request.SourceName, executionId);
-                output.Attribution = PodReceipt.ForOperation(null, envelopeOptions is not null ? RunWireLimits.OperationKey : "scripting.execute", null, PodRunOutcome.Failed, [], null);
+                output.Attribution = PodReceipt.ForOperation(null, opName, null, PodRunOutcome.Failed, [], null);
             } else {
                 var bundle = request.SourceBundle ?? throw new ArgumentException("A Pod execution requires the host-captured sourceBundle.");
                 if (request.PodDirectory is not { Length: >= 3 } path ||
@@ -253,8 +168,7 @@ public sealed class RevitScriptExecutionService(
                 sources = captured.SourceSet;
                 seed = captured.ProjectSeed;
                 output.Attribution = PodReceipt.ForSavedMember(captured.Manifest.Id, sources.EntryPointSourceName,
-                    ScriptPodPreparationService.Sha256(captured.EntryPointBytes),
-                    envelopeOptions is not null ? RunWireLimits.OperationKey : "scripting.execute", null, PodRunOutcome.Failed, [], null);
+                    ScriptPodPreparationService.Sha256(captured.EntryPointBytes), opName, null, PodRunOutcome.Failed, [], null);
             }
             var entry = sources.EntryPointSourceName;
             diagnostics.Add(ScriptDiagnosticFactory.Info(stage,
@@ -262,57 +176,29 @@ public sealed class RevitScriptExecutionService(
             output.Artifacts = new ScriptArtifactWriter(output.Attribution.PodId);
             output.Artifacts.WriteSource(output.Attribution, executionId, request.SourceName);
             output.Attribution = output.Attribution with { Outputs = ["input.json"] };
-
             stage = "resolve";
             var root = directory ?? ProductRuntimeLayout.Current.State.PodlessRunsPath;
             var runtime = RevitRuntimeTargetFramework.GetRuntimeAssemblyPath();
             var canCache = useWarmCache && seed is null;
-            var (threeContextKey, _) = assemblyLoadService.SnapshotThreeContexts();
-            var projectCacheKey = $"{threeContextKey}|{root}|{version}|{framework}|{runtime}";
-            ResolvedScriptProject resolved;
-            if (canCache && InlineProjectCache.TryGetValue(projectCacheKey, out var cachedProject)) {
-                resolved = cachedProject;
-            } else {
-                var project = projectGenerator.GenerateProjectContent(seed, root, version, framework, runtime);
-                resolved = referenceResolver.Resolve(project, root, version);
-                if (canCache && !resolved.HasErrors)
-                    InlineProjectCache[projectCacheKey] = resolved;
+            var projectKey = $"{assemblyLoadService.SnapshotThreeContexts()}|{root}|{version}|{framework}|{runtime}";
+            if (!canCache || !InlineProjectCache.TryGetValue(projectKey, out var resolved)) {
+                resolved = referenceResolver.Resolve(projectGenerator.GenerateProjectContent(seed, root, version, framework, runtime), root, version);
+                if (canCache && !resolved.HasErrors) InlineProjectCache[projectKey] = resolved;
             }
             diagnostics.AddRange(resolved.Diagnostics);
             if (resolved.HasErrors) return Finish(ScriptExecutionStatus.ReferenceResolutionFailed);
 
             cancellation.Token.ThrowIfCancellationRequested();
-            var refs = assemblyLoadService.CreateScope(
-                resolved.CompileReferencePaths,
-                resolved.RuntimeReferencePaths,
-                runtime,
-                diagnostics,
-                useCache: canCache
-            );
+            var refs = assemblyLoadService.CreateScope(resolved.CompileReferencePaths, resolved.RuntimeReferencePaths, runtime, diagnostics, canCache);
             using var scope = refs.ResolverScope;
             if (diagnostics.Any(d => d.Severity == ScriptDiagnosticSeverity.Error))
                 return Finish(ScriptExecutionStatus.ReferenceResolutionFailed);
 
             stage = "compile";
-            CSharpCompilation? baseCompilation = null;
-            if (canCache && refs.CacheStats is not null) {
-                var baseKey = $"{projectCacheKey}|{refs.CacheStats.Fingerprint}";
-                if (!InlineBaseCompilationCache.TryGetValue(baseKey, out baseCompilation)) {
-                    baseCompilation = compilationService.CreateBaseCompilation(
-                        refs.MetadataReferences,
-                        resolved.Usings
-                    );
-                    InlineBaseCompilationCache[baseKey] = baseCompilation;
-                }
-            }
-            var compiled = compilationService.Compile(
-                sources,
-                refs.MetadataReferences,
-                resolved.Usings,
-                cancellation.Token,
-                baseCompilation: baseCompilation,
-                optInDiagnosticIds: optInDiagnosticIds
-            );
+            CSharpCompilation? baseComp = null;
+            if (canCache && refs.Fingerprint is not null)
+                baseComp = InlineBaseCompilationCache.GetOrAdd($"{projectKey}|{refs.Fingerprint}", _ => compilationService.CreateBaseCompilation(refs.MetadataReferences, resolved.Usings));
+            var compiled = compilationService.Compile(sources, refs.MetadataReferences, resolved.Usings, cancellation.Token, baseComp, optInDiagnosticIds);
             diagnostics.AddRange(compiled.Diagnostics);
             if (!compiled.Success || compiled.AssemblyBytes == null) {
                 if (diagnostics.Any(d => d.Message.Contains("'Document' is a type", StringComparison.Ordinal)))
@@ -342,20 +228,7 @@ public sealed class RevitScriptExecutionService(
                 version, output.Artifacts, cancellation.Token, output.WriteLine, notificationSink, request.Input, directory);
             stage = "runtime";
             typeName = type.FullName;
-
-            if (envelopeOptions is not null) {
-                (envelopeDiagnostics, violationCode, violationMessage) = ExecuteContainerUnderEnvelope(
-                    type,
-                    context,
-                    envelopeOptions,
-                    cancellation,
-                    output,
-                    diagnostics
-                );
-            } else {
-                ExecuteContainer(type, context, request, cancellation, output, diagnostics, within);
-            }
-
+            (envelopeDiag, violationCode, violationMsg) = ExecuteContainer(type, context, request, cancellation, output, diagnostics, within, envelopeOptions);
             return Finish(diagnostics.Any(d => d.Severity == ScriptDiagnosticSeverity.Error)
                 ? ScriptExecutionStatus.RuntimeFailed : ScriptExecutionStatus.Succeeded);
         } catch (OperationCanceledException) when (cancellation.Token.IsCancellationRequested) {
@@ -378,62 +251,8 @@ public sealed class RevitScriptExecutionService(
         }
     }
 
-    private static (RunEnvelopeDiagnostics Diagnostics, string? ViolationCode, string? ViolationMessage) ExecuteContainerUnderEnvelope(
-        Type type,
-        RevitScriptContext context,
-        RunEnvelopeOptions options,
-        ScriptCancellationScope cancellation,
-        ScriptOutputSink output,
-        List<ScriptDiagnostic> diagnostics
-    ) {
-        using var console = output.CreateConsoleCaptureScope();
-        var application = context.App.Application;
-        var document = context.Document;
-        var modifiable = application.Documents.Cast<Document>().Where(doc => doc.IsModifiable).ToList();
-        OperationMonitor.Attach(application);
-        using var window = OperationMonitor.Watch(idsOf: document, within: options.Within);
-        var report = new ScriptReport(window, diagnostics, document);
-        context.ObserveFailure = (accessor, failure) => report.Observe(accessor, true, failure);
-        application.FailuresProcessing += report.OnFailures;
-
-        RunEnvelopeResult<bool>? envelopeResult = null;
-        var finished = false;
-        try {
-            envelopeResult = RunEnvelope.Execute(
-                application,
-                document,
-                options with { Within = options.Within, ExternalWindow = window },
-                _ => {
-                    cancellation.StartExecution();
-                    cancellation.Token.ThrowIfCancellationRequested();
-                    var script = (PeScriptContainer)Activator.CreateInstance(type)!;
-                    script.Context = context;
-                    script.Execute();
-                    return true;
-                }
-            );
-            finished = envelopeResult.Succeeded;
-            if (envelopeResult.ViolationCode is not null)
-                diagnostics.Add(new ScriptDiagnostic("envelope", ScriptDiagnosticSeverity.Error, envelopeResult.ViolationMessage ?? envelopeResult.ViolationCode, null, envelopeResult.ViolationCode));
-            return (envelopeResult.Diagnostics, envelopeResult.ViolationCode, envelopeResult.ViolationMessage);
-        } finally {
-            application.FailuresProcessing -= report.OnFailures;
-            if (envelopeResult is not null) {
-                foreach (var (_, message) in envelopeResult.Dialogs)
-                    diagnostics.Add(ScriptDiagnosticFactory.Warning("dialog", message));
-            }
-            foreach (var (error, message) in context.TransactionMessages)
-                diagnostics.Add(error ? ScriptDiagnosticFactory.Warning("transaction", message) : ScriptDiagnosticFactory.Info("transaction", message));
-            foreach (Document open in application.Documents)
-                if (open.IsModifiable && !modifiable.Any(before => before.IsValidObject && before.Equals(open)))
-                    diagnostics.Add(ScriptDiagnosticFactory.Error("transaction",
-                        $"The script ended with a transaction still open on '{open.Title}'. Use a using block for every transaction."));
-            report.Finish(output, options.Mode != RunMode.Commit, !finished || diagnostics.Any(d => d.Severity == ScriptDiagnosticSeverity.Error));
-        }
-    }
-
-    private static void ExecuteContainer(Type type, RevitScriptContext context, ExecuteRevitScriptRequest request,
-        ScriptCancellationScope cancellation, ScriptOutputSink output, List<ScriptDiagnostic> diagnostics, OperationScope? within) {
+    private static (RunEnvelopeDiagnostics?, string?, string?) ExecuteContainer(Type type, RevitScriptContext context, ExecuteRevitScriptRequest request,
+        ScriptCancellationScope cancellation, ScriptOutputSink output, List<ScriptDiagnostic> diagnostics, OperationScope? within, RunEnvelopeOptions? envelopeOptions) {
         using var console = output.CreateConsoleCaptureScope();
         var application = context.App.Application;
         var document = context.Document;
@@ -450,13 +269,23 @@ public sealed class RevitScriptExecutionService(
             script.Execute();
             return true;
         }
-        bool Work() => request.Rollback ? window.Preview(Run) : Run();
 
         context.ObserveFailure = (accessor, failure) => report.Observe(accessor, true, failure);
         application.FailuresProcessing += report.OnFailures;
         var finished = false;
+        RunEnvelopeResult<bool>? envResult = null;
         try {
-            finished = request.SuppressDialogs ? RevitDialogs.NoModal(dialogs, Work) : Work();
+            if (envelopeOptions is not null) {
+                envResult = RunEnvelope.Execute(application, document, envelopeOptions with { Within = within, ExternalWindow = window }, _ => Run());
+                finished = envResult.Succeeded;
+                if (envResult.ViolationCode is not null)
+                    diagnostics.Add(new ScriptDiagnostic("envelope", ScriptDiagnosticSeverity.Error, envResult.ViolationMessage ?? envResult.ViolationCode, null, envResult.ViolationCode));
+                dialogs.AddRange(envResult.Dialogs);
+            } else {
+                bool Work() => request.Rollback ? window.Preview(Run) : Run();
+                finished = request.SuppressDialogs ? RevitDialogs.NoModal(dialogs, Work) : Work();
+            }
+            return (envResult?.Diagnostics, envResult?.ViolationCode, envResult?.ViolationMessage);
         } finally {
             application.FailuresProcessing -= report.OnFailures;
             foreach (var (_, message) in dialogs) diagnostics.Add(ScriptDiagnosticFactory.Warning("dialog", message));
@@ -466,7 +295,8 @@ public sealed class RevitScriptExecutionService(
                 if (open.IsModifiable && !modifiable.Any(before => before.IsValidObject && before.Equals(open)))
                     diagnostics.Add(ScriptDiagnosticFactory.Error("transaction",
                         $"The script ended with a transaction still open on '{open.Title}'. Use a using block for every transaction."));
-            report.Finish(output, request.Rollback, !finished || diagnostics.Any(d => d.Severity == ScriptDiagnosticSeverity.Error));
+            report.Finish(output, envelopeOptions is not null ? envelopeOptions.Mode != RunMode.Commit : request.Rollback,
+                !finished || diagnostics.Any(d => d.Severity == ScriptDiagnosticSeverity.Error));
         }
     }
 

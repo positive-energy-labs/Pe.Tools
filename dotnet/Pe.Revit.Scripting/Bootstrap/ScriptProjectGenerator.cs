@@ -231,59 +231,19 @@ public sealed class ScriptProjectGenerator(
         string assemblyName,
         string runtimeAssemblyPath
     ) {
+        string? FindIn(IEnumerable<System.Reflection.Assembly> list) => list
+            .Where(a => !a.IsDynamic && string.Equals(a.GetName().Name, assemblyName, StringComparison.OrdinalIgnoreCase))
+            .Select(a => a.Location).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p) && File.Exists(p));
+        var sibling = Path.Combine(Path.GetDirectoryName(runtimeAssemblyPath) ?? string.Empty, $"{assemblyName}.dll");
 #if NET5_0_OR_GREATER
-        var generationContext = AssemblyLoadContext.GetLoadContext(typeof(ScriptProjectGenerator).Assembly);
-        if (generationContext is not null) {
-            var inGen = generationContext.Assemblies
-                .Where(assembly => !assembly.IsDynamic && string.Equals(assembly.GetName().Name, assemblyName, StringComparison.OrdinalIgnoreCase))
-                .Select(assembly => assembly.Location)
-                .FirstOrDefault(path => !string.IsNullOrWhiteSpace(path) && File.Exists(path));
-            if (!string.IsNullOrWhiteSpace(inGen))
-                return inGen;
-        }
-        var siblingInRuntime = Path.Combine(
-            Path.GetDirectoryName(runtimeAssemblyPath) ?? string.Empty,
-            $"{assemblyName}.dll"
-        );
-        if (File.Exists(siblingInRuntime))
-            return siblingInRuntime;
-
-        var inDefault = AssemblyLoadContext.Default.Assemblies
-            .Where(assembly => !assembly.IsDynamic && string.Equals(assembly.GetName().Name, assemblyName, StringComparison.OrdinalIgnoreCase))
-            .Select(assembly => assembly.Location)
-            .FirstOrDefault(path => !string.IsNullOrWhiteSpace(path) && File.Exists(path));
-        if (!string.IsNullOrWhiteSpace(inDefault))
-            return inDefault;
-
-        foreach (var alc in AssemblyLoadContext.All) {
-            if (alc.IsCollectible || ReferenceEquals(alc, AssemblyLoadContext.Default) || ReferenceEquals(alc, generationContext))
-                continue;
-            var inIsolated = alc.Assemblies
-                .Where(assembly => !assembly.IsDynamic && string.Equals(assembly.GetName().Name, assemblyName, StringComparison.OrdinalIgnoreCase))
-                .Select(assembly => assembly.Location)
-                .FirstOrDefault(path => !string.IsNullOrWhiteSpace(path) && File.Exists(path));
-            if (!string.IsNullOrWhiteSpace(inIsolated))
-                return inIsolated;
-        }
-        return null;
+        var gen = AssemblyLoadContext.GetLoadContext(typeof(ScriptProjectGenerator).Assembly);
+        return (gen is not null ? FindIn(gen.Assemblies) : null)
+            ?? (File.Exists(sibling) ? sibling : null)
+            ?? FindIn(AssemblyLoadContext.Default.Assemblies)
+            ?? AssemblyLoadContext.All.Where(c => !c.IsCollectible && !ReferenceEquals(c, AssemblyLoadContext.Default) && !ReferenceEquals(c, gen))
+                .Select(c => FindIn(c.Assemblies)).FirstOrDefault(p => p is not null);
 #else
-        var loadedAssemblyPath = AppDomain.CurrentDomain.GetAssemblies()
-            .Where(assembly => !assembly.IsDynamic)
-            .Where(assembly => string.Equals(
-                assembly.GetName().Name,
-                assemblyName,
-                StringComparison.OrdinalIgnoreCase
-            ))
-            .Select(assembly => assembly.Location)
-            .FirstOrDefault(path => !string.IsNullOrWhiteSpace(path) && File.Exists(path));
-        if (!string.IsNullOrWhiteSpace(loadedAssemblyPath))
-            return loadedAssemblyPath;
-
-        var siblingAssemblyPath = Path.Combine(
-            Path.GetDirectoryName(runtimeAssemblyPath) ?? string.Empty,
-            $"{assemblyName}.dll"
-        );
-        return File.Exists(siblingAssemblyPath) ? siblingAssemblyPath : null;
+        return FindIn(AppDomain.CurrentDomain.GetAssemblies()) ?? (File.Exists(sibling) ? sibling : null);
 #endif
     }
 }

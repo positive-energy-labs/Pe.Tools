@@ -14,26 +14,10 @@ using System.Runtime.Loader;
 
 namespace Pe.Revit.Scripting.Execution;
 
-internal sealed record ContextDescriptor(
-    string Role,
-    string Name,
-    bool IsCollectible,
-    int AssemblyCount
-);
-
-internal sealed record MetadataRefCacheStats(
-    int TotalRefs,
-    int CacheHits,
-    int CacheMisses,
-    string Fingerprint,
-    string ThreeContextKey,
-    IReadOnlyList<ContextDescriptor> Contexts
-);
-
 internal sealed record RuntimeReferenceScope(
     IReadOnlyList<MetadataReference> MetadataReferences,
     IScriptRuntimeScope ResolverScope,
-    MetadataRefCacheStats? CacheStats = null
+    string? Fingerprint = null
 );
 
 internal interface IScriptRuntimeScope : IDisposable {
@@ -41,56 +25,29 @@ internal interface IScriptRuntimeScope : IDisposable {
 }
 
 public sealed class ScriptAssemblyLoadService {
-    private sealed record CachedMetadataRefEntry(
-        DateTime LastWriteTimeUtc,
-        long FileLength,
-        bool MemoryMapped,
-        Guid? Mvid,
-        MetadataReference Reference
-    );
+    private sealed record CachedRef(DateTime LastWriteUtc, long Length, bool MemoryMapped, Guid? Mvid, MetadataReference Ref);
+    private sealed record CachedPlan(string ContextKey, IReadOnlyDictionary<string, string> RuntimeMap, IReadOnlyList<string> Dirs, string? RuntimeDir, IReadOnlyList<MetadataReference> Refs, IReadOnlyList<(string Path, DateTime WriteUtc, long Length)> Watched, string Fingerprint);
 
-    private sealed record CachedScopePlan(
-        string ThreeContextKey,
-        IReadOnlyList<ContextDescriptor> Contexts,
-        IReadOnlyDictionary<string, string> RuntimeMap,
-        IReadOnlyList<string> Directories,
-        string? RuntimeDirectory,
-        IReadOnlyList<MetadataReference> MetadataReferences,
-        IReadOnlyList<(string Path, DateTime LastWriteUtc, long Length)> WatchedNonFrameworkFiles,
-        string Fingerprint
-    );
-
-    private static readonly ConcurrentDictionary<string, CachedMetadataRefEntry> MetadataRefCache =
-        new(StringComparer.OrdinalIgnoreCase);
-
-    private static readonly ConcurrentDictionary<string, CachedScopePlan> ScopePlanCache =
-        new(StringComparer.OrdinalIgnoreCase);
-
+    private static readonly ConcurrentDictionary<string, CachedRef> RefCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, CachedPlan> PlanCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly object ActiveScopesGate = new();
     private static readonly List<WeakReference<ResolverSubscription>> ActiveScopes = new();
     private static readonly List<Action> UnloadCallbacks = new();
 
     internal static void RegisterUnloadCallback(Action callback) {
-        lock (ActiveScopesGate) {
-            if (!UnloadCallbacks.Contains(callback))
-                UnloadCallbacks.Add(callback);
-        }
+        lock (ActiveScopesGate) if (!UnloadCallbacks.Contains(callback)) UnloadCallbacks.Add(callback);
     }
 
     public static void ClearCaches() {
-        MetadataRefCache.Clear();
-        ScopePlanCache.Clear();
-        List<Action> callbacks;
-        lock (ActiveScopesGate)
-            callbacks = [.. UnloadCallbacks];
-        foreach (var callback in callbacks) {
-            try { callback(); } catch { }
-        }
+        RefCache.Clear();
+        PlanCache.Clear();
+        List<Action> cbs;
+        lock (ActiveScopesGate) cbs = [.. UnloadCallbacks];
+        foreach (var cb in cbs) try { cb(); } catch { }
     }
 
     public static void UnloadAll() {
         List<ResolverSubscription> live;
-        List<Action> callbacks;
         lock (ActiveScopesGate) {
             live = new List<ResolverSubscription>(ActiveScopes.Count);
             foreach (var weak in ActiveScopes) {
@@ -98,13 +55,8 @@ public sealed class ScriptAssemblyLoadService {
                     live.Add(scope);
             }
             ActiveScopes.Clear();
-            callbacks = [.. UnloadCallbacks];
         }
-        MetadataRefCache.Clear();
-        ScopePlanCache.Clear();
-        foreach (var callback in callbacks) {
-            try { callback(); } catch { }
-        }
+        ClearCaches();
         foreach (var scope in live) {
             try { scope.Dispose(); } catch { }
         }
@@ -121,27 +73,18 @@ public sealed class ScriptAssemblyLoadService {
     }
 #endif
 
-    internal (string Key, IReadOnlyList<ContextDescriptor> Contexts) SnapshotThreeContexts() {
+    internal string SnapshotThreeContexts() {
 #if NET5_0_OR_GREATER
-        var descriptors = new List<ContextDescriptor>(4);
-        var builder = new StringBuilder(256);
-
-        AppendContextKey(builder, descriptors, "default", AssemblyLoadContext.Default);
-        foreach (var isolated in this.GetPeToolsIsolatedContexts()
-                     .OrderBy(c => c.Name ?? string.Empty, StringComparer.Ordinal))
-            AppendContextKey(builder, descriptors, "isolated", isolated);
-        if (!ReferenceEquals(this._hostLoadContext, AssemblyLoadContext.Default))
-            AppendContextKey(builder, descriptors, this._hostLoadContext.IsCollectible ? "generation" : "host-payload", this._hostLoadContext);
-
-        return (ComputeSha256Hex(builder.ToString()), descriptors);
+        var sb = new StringBuilder(256);
+        foreach (var ctx in this.ThreeContexts()) {
+            var ids = ctx.Assemblies.Where(a => !a.IsDynamic).Select(a => $"{a.GetName().Name}:{a.ManifestModule.ModuleVersionId:N}").OrderBy(s => s, StringComparer.OrdinalIgnoreCase);
+            _ = sb.Append(ctx.Name).Append('|').Append(ctx.IsCollectible ? '1' : '0').Append('|').Append(RuntimeHelpers.GetHashCode(ctx)).Append('|').AppendJoin(',', ids).Append('\n');
+        }
+        return Sha256(sb.ToString());
 #else
-        var assemblies = AppDomain.CurrentDomain.GetAssemblies()
-            .Where(a => !a.IsDynamic && !(a.GetName().Name?.StartsWith("PeScript_", StringComparison.Ordinal) ?? false))
-            .Select(a => $"{a.GetName().Name}:{a.ManifestModule.ModuleVersionId:N}")
-            .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        var key = ComputeSha256Hex($"net48|{string.Join("|", assemblies)}");
-        return (key, [new ContextDescriptor("appdomain", "AppDomain.CurrentDomain", false, assemblies.Count)]);
+        var ids = AppDomain.CurrentDomain.GetAssemblies().Where(a => !a.IsDynamic && !(a.GetName().Name?.StartsWith("PeScript_", StringComparison.Ordinal) ?? false))
+            .Select(a => $"{a.GetName().Name}:{a.ManifestModule.ModuleVersionId:N}").OrderBy(s => s, StringComparer.OrdinalIgnoreCase);
+        return Sha256($"net48|{string.Join("|", ids)}");
 #endif
     }
 
@@ -152,38 +95,10 @@ public sealed class ScriptAssemblyLoadService {
         List<ScriptDiagnostic> diagnostics,
         bool useCache = false
     ) {
-        var (threeContextKey, contexts) = this.SnapshotThreeContexts();
-        string? scopePlanKey = null;
-        if (useCache) {
-            scopePlanKey = string.Join("|", [
-                threeContextKey,
-                runtimeAssemblyPath,
-                "C:", .. compileReferencePaths,
-                "R:", .. runtimeReferencePaths
-            ]);
-            if (ScopePlanCache.TryGetValue(scopePlanKey, out var cachedPlan)
-                && IsScopePlanFresh(cachedPlan, threeContextKey)) {
-                var cachedSub = new ResolverSubscription(
-                    this,
-                    cachedPlan.RuntimeMap,
-                    cachedPlan.Directories,
-                    cachedPlan.RuntimeDirectory
-                );
-                lock (ActiveScopesGate) {
-                    ActiveScopes.RemoveAll(weak => !weak.TryGetTarget(out _));
-                    ActiveScopes.Add(new WeakReference<ResolverSubscription>(cachedSub));
-                }
-                var cachedStats = new MetadataRefCacheStats(
-                    cachedPlan.MetadataReferences.Count,
-                    cachedPlan.MetadataReferences.Count,
-                    0,
-                    cachedPlan.Fingerprint,
-                    threeContextKey,
-                    contexts
-                );
-                return new RuntimeReferenceScope(cachedPlan.MetadataReferences, cachedSub, cachedStats);
-            }
-        }
+        var ctxKey = this.SnapshotThreeContexts();
+        var planKey = useCache ? string.Join("|", [ctxKey, runtimeAssemblyPath, "C:", .. compileReferencePaths, "R:", .. runtimeReferencePaths]) : null;
+        if (planKey is not null && PlanCache.TryGetValue(planKey, out var cached) && IsPlanFresh(cached, ctxKey))
+            return new(cached.Refs, this.TrackSubscription(cached.RuntimeMap, cached.Dirs, cached.RuntimeDir), cached.Fingerprint);
 
         var runtimeDirectory = ResolveDirectory(runtimeAssemblyPath);
         var staleAssemblyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -207,7 +122,7 @@ public sealed class ScriptAssemblyLoadService {
 
         foreach (var pair in runtimeMap) referencePaths[pair.Key] = pair.Value;
 
-        var nonCollectibleHostPaths = new HashSet<string>(
+        var hostLoadedPaths = new HashSet<string>(
             hostAssemblies
                 .Where(assembly =>
                     !assembly.IsDynamic
@@ -218,28 +133,22 @@ public sealed class ScriptAssemblyLoadService {
             StringComparer.OrdinalIgnoreCase
         );
         var metadataReferences = new List<MetadataReference>();
-        var cacheHits = 0;
-        var cacheMisses = 0;
-        var fingerprintParts = new List<string>();
-        var watchedNonFramework = new List<(string Path, DateTime LastWriteUtc, long Length)>();
+        var fpParts = new List<string>();
+        var watched = new List<(string, DateTime, long)>();
         foreach (var referencePath in referencePaths.Values.Distinct(StringComparer.OrdinalIgnoreCase)) {
             try {
-                var canMemoryMap = nonCollectibleHostPaths.Contains(referencePath);
+                var canMap = hostLoadedPaths.Contains(referencePath);
                 if (useCache) {
-                    var (reference, fingerprintPart, hit, lastWriteUtc, length) =
-                        GetOrCreateCachedReference(referencePath, canMemoryMap);
-                    metadataReferences.Add(reference);
-                    fingerprintParts.Add(fingerprintPart);
-                    var simpleName = Path.GetFileNameWithoutExtension(referencePath);
-                    if (!IsFrameworkAssemblyName(simpleName) && !simpleName.StartsWith("RevitAPI", StringComparison.OrdinalIgnoreCase))
-                        watchedNonFramework.Add((Path.GetFullPath(referencePath), lastWriteUtc, length));
-                    if (hit) cacheHits++;
-                    else cacheMisses++;
+                    var (mref, fp, wUtc, len) = GetCachedRef(referencePath, canMap);
+                    metadataReferences.Add(mref);
+                    fpParts.Add(fp);
+                    var simple = Path.GetFileNameWithoutExtension(referencePath);
+                    if (!IsFrameworkAssemblyName(simple) && !simple.StartsWith("RevitAPI", StringComparison.OrdinalIgnoreCase))
+                        watched.Add((Path.GetFullPath(referencePath), wUtc, len));
                 } else {
-                    metadataReferences.Add(canMemoryMap
+                    metadataReferences.Add(canMap
                         ? MetadataReference.CreateFromFile(referencePath)
                         : MetadataReference.CreateFromImage(File.ReadAllBytes(referencePath), filePath: referencePath));
-                    cacheMisses++;
                 }
             } catch (Exception ex) {
                 diagnostics.Add(ScriptDiagnosticFactory.Warning(
@@ -249,186 +158,81 @@ public sealed class ScriptAssemblyLoadService {
             }
         }
 
-        var subscription = new ResolverSubscription(this, runtimeMap, directories, runtimeDirectory);
+        var subscription = this.TrackSubscription(runtimeMap, directories, runtimeDirectory);
+        fpParts.Sort(StringComparer.OrdinalIgnoreCase);
+        var fingerprint = Sha256($"{ctxKey}|{string.Join("|", fpParts)}");
+        if (planKey is not null && !diagnostics.Any(d => d.Severity == ScriptDiagnosticSeverity.Error))
+            PlanCache[planKey] = new(ctxKey, runtimeMap, directories, runtimeDirectory, metadataReferences, watched, fingerprint);
+        return new RuntimeReferenceScope(metadataReferences, subscription, fingerprint);
+    }
+
+    private ResolverSubscription TrackSubscription(IReadOnlyDictionary<string, string> runtimeMap, IReadOnlyList<string> dirs, string? runtimeDir) {
+        var sub = new ResolverSubscription(this, runtimeMap, dirs, runtimeDir);
         lock (ActiveScopesGate) {
             ActiveScopes.RemoveAll(weak => !weak.TryGetTarget(out _));
-            ActiveScopes.Add(new WeakReference<ResolverSubscription>(subscription));
+            ActiveScopes.Add(new WeakReference<ResolverSubscription>(sub));
         }
-        fingerprintParts.Sort(StringComparer.OrdinalIgnoreCase);
-        var fingerprint = ComputeSha256Hex($"{threeContextKey}|{string.Join("|", fingerprintParts)}");
-        if (useCache && scopePlanKey is not null && !diagnostics.Any(d => d.Severity == ScriptDiagnosticSeverity.Error)) {
-            ScopePlanCache[scopePlanKey] = new CachedScopePlan(
-                threeContextKey,
-                contexts,
-                runtimeMap,
-                directories,
-                runtimeDirectory,
-                metadataReferences,
-                watchedNonFramework,
-                fingerprint
-            );
-        }
-        var stats = new MetadataRefCacheStats(
-            metadataReferences.Count,
-            cacheHits,
-            cacheMisses,
-            fingerprint,
-            threeContextKey,
-            contexts
-        );
-        return new RuntimeReferenceScope(metadataReferences, subscription, stats);
+        return sub;
     }
 
-    private static bool IsScopePlanFresh(CachedScopePlan plan, string currentThreeContextKey) {
-        if (!string.Equals(plan.ThreeContextKey, currentThreeContextKey, StringComparison.Ordinal))
-            return false;
-        foreach (var (path, lastWriteUtc, length) in plan.WatchedNonFrameworkFiles) {
-            try {
-                var info = new FileInfo(path);
-                if (!info.Exists || info.LastWriteTimeUtc != lastWriteUtc || info.Length != length)
-                    return false;
-            } catch {
-                return false;
-            }
-        }
-        return true;
+    private static bool IsPlanFresh(CachedPlan plan, string ctxKey) =>
+        string.Equals(plan.ContextKey, ctxKey, StringComparison.Ordinal)
+        && plan.Watched.All(w => { try { var i = new FileInfo(w.Path); return i.Exists && i.LastWriteTimeUtc == w.WriteUtc && i.Length == w.Length; } catch { return false; } });
+
+    private static (MetadataReference Ref, string Fp, DateTime WriteUtc, long Length) GetCachedRef(string path, bool canMap) {
+        var full = Path.GetFullPath(path);
+        var info = new FileInfo(full);
+        if (RefCache.TryGetValue(full, out var ex) && ex.LastWriteUtc == info.LastWriteTimeUtc && ex.Length == info.Length && ex.MemoryMapped == canMap)
+            return (ex.Ref, $"{full}:{ex.Mvid?.ToString("N") ?? info.LastWriteTimeUtc.Ticks.ToString()}", info.LastWriteTimeUtc, info.Length);
+        var mvid = TryReadDiskMvid(full);
+        var mref = canMap ? MetadataReference.CreateFromFile(full) : MetadataReference.CreateFromImage(File.ReadAllBytes(full), filePath: full);
+        RefCache[full] = new(info.LastWriteTimeUtc, info.Length, canMap, mvid, mref);
+        return (mref, $"{full}:{mvid?.ToString("N") ?? info.LastWriteTimeUtc.Ticks.ToString()}", info.LastWriteTimeUtc, info.Length);
     }
 
-    private static (MetadataReference Reference, string Fingerprint, bool Hit, DateTime LastWriteUtc, long Length) GetOrCreateCachedReference(
-        string referencePath,
-        bool canMemoryMap
-    ) {
-        var fullPath = Path.GetFullPath(referencePath);
-        var info = new FileInfo(fullPath);
-        var lastWriteUtc = info.LastWriteTimeUtc;
-        var length = info.Length;
-        if (MetadataRefCache.TryGetValue(fullPath, out var existing)
-            && existing.LastWriteTimeUtc == lastWriteUtc
-            && existing.FileLength == length
-            && existing.MemoryMapped == canMemoryMap) {
-            return (existing.Reference, $"{fullPath}:{existing.Mvid?.ToString("N") ?? lastWriteUtc.Ticks.ToString()}", true, lastWriteUtc, length);
-        }
-
-        var mvid = TryReadDiskMvid(fullPath);
-        var reference = canMemoryMap
-            ? MetadataReference.CreateFromFile(fullPath)
-            : MetadataReference.CreateFromImage(File.ReadAllBytes(fullPath), filePath: fullPath);
-        var created = new CachedMetadataRefEntry(lastWriteUtc, length, canMemoryMap, mvid, reference);
-        MetadataRefCache[fullPath] = created;
-        return (reference, $"{fullPath}:{mvid?.ToString("N") ?? lastWriteUtc.Ticks.ToString()}", false, lastWriteUtc, length);
-    }
-
-    private static Guid? TryReadDiskMvidCached(string assemblyPath, bool useCache) {
-        if (!useCache)
-            return TryReadDiskMvid(assemblyPath);
-        try {
-            var fullPath = Path.GetFullPath(assemblyPath);
-            var info = new FileInfo(fullPath);
-            if (MetadataRefCache.TryGetValue(fullPath, out var existing)
-                && existing.LastWriteTimeUtc == info.LastWriteTimeUtc
-                && existing.FileLength == info.Length) {
-                return existing.Mvid;
-            }
-        } catch {
-        }
-        return TryReadDiskMvid(assemblyPath);
+    private static Guid? TryReadDiskMvidCached(string path, bool useCache) {
+        if (useCache) try {
+            var full = Path.GetFullPath(path);
+            var info = new FileInfo(full);
+            if (RefCache.TryGetValue(full, out var ex) && ex.LastWriteUtc == info.LastWriteTimeUtc && ex.Length == info.Length) return ex.Mvid;
+        } catch { }
+        return TryReadDiskMvid(path);
     }
 
 #if NET5_0_OR_GREATER
-    private static void AppendContextKey(
-        StringBuilder builder,
-        List<ContextDescriptor> descriptors,
-        string role,
-        AssemblyLoadContext context
-    ) {
-        var entries = new List<string>();
-        foreach (var assembly in context.Assemblies) {
-            if (assembly.IsDynamic)
-                continue;
-            var name = assembly.GetName().Name ?? string.Empty;
-            entries.Add($"{name}:{assembly.ManifestModule.ModuleVersionId:N}");
-        }
-        entries.Sort(StringComparer.OrdinalIgnoreCase);
-        descriptors.Add(new ContextDescriptor(role, context.Name ?? "(unnamed)", context.IsCollectible, entries.Count));
-        _ = builder.Append(role)
-            .Append('|').Append(context.Name ?? string.Empty)
-            .Append('|').Append(context.IsCollectible ? '1' : '0')
-            .Append('|').Append(RuntimeHelpers.GetHashCode(context))
-            .Append('|').Append(entries.Count)
-            .Append('|').AppendJoin(',', entries)
-            .Append('\n');
-    }
-
-    private IEnumerable<AssemblyLoadContext> GetPeToolsIsolatedContexts() {
-        foreach (var context in AssemblyLoadContext.All) {
-            if (context.IsCollectible
-                || ReferenceEquals(context, AssemblyLoadContext.Default)
-                || ReferenceEquals(context, this._hostLoadContext))
-                continue;
-            if (IsPeToolsIsolatedContext(context))
-                yield return context;
-        }
-    }
-
-    private static bool IsPeToolsIsolatedContext(AssemblyLoadContext context) {
-        if (context.IsCollectible)
-            return false;
-        var name = context.Name ?? string.Empty;
-        if (name.Contains("PeTools", StringComparison.OrdinalIgnoreCase)
-            || name.Contains("Pe.Tools", StringComparison.OrdinalIgnoreCase)
-            || name.Contains("PeSdk", StringComparison.OrdinalIgnoreCase)
-            || name.Contains("pe-payload", StringComparison.OrdinalIgnoreCase))
-            return true;
-        foreach (var assembly in context.Assemblies) {
-            if (assembly.IsDynamic)
-                continue;
-            var simpleName = assembly.GetName().Name;
-            if (simpleName is null)
-                continue;
-            if (simpleName.Equals("Pe.App", StringComparison.OrdinalIgnoreCase)
-                || simpleName.StartsWith("Pe.App.", StringComparison.OrdinalIgnoreCase)
-                || simpleName.StartsWith("Pe.Shared.", StringComparison.OrdinalIgnoreCase)
-                || simpleName.StartsWith("PeSdk", StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-        return false;
-    }
-#endif
-
-    private List<Assembly> EnumerateThreeContextAssemblies() {
-#if NET5_0_OR_GREATER
-        var list = new List<Assembly>();
-        list.AddRange(this._hostLoadContext.Assemblies);
-        foreach (var isolated in this.GetPeToolsIsolatedContexts())
-            list.AddRange(isolated.Assemblies);
+    private IEnumerable<AssemblyLoadContext> ThreeContexts() {
+        yield return this._hostLoadContext;
+        foreach (var ctx in AssemblyLoadContext.All.Where(c => !c.IsCollectible && !ReferenceEquals(c, AssemblyLoadContext.Default) && !ReferenceEquals(c, this._hostLoadContext) && IsPeIsolated(c)).OrderBy(c => c.Name ?? "", StringComparer.Ordinal))
+            yield return ctx;
         if (!ReferenceEquals(this._hostLoadContext, AssemblyLoadContext.Default))
-            list.AddRange(AssemblyLoadContext.Default.Assemblies);
-        return list;
-#else
-        return [.. AppDomain.CurrentDomain.GetAssemblies()];
-#endif
+            yield return AssemblyLoadContext.Default;
     }
+
+    private static bool IsPeIsolated(AssemblyLoadContext ctx) =>
+        !ctx.IsCollectible && (
+            (ctx.Name is { } n && (n.Contains("PeTools", StringComparison.OrdinalIgnoreCase) || n.Contains("Pe.Tools", StringComparison.OrdinalIgnoreCase) || n.Contains("PeSdk", StringComparison.OrdinalIgnoreCase) || n.Contains("pe-payload", StringComparison.OrdinalIgnoreCase)))
+            || ctx.Assemblies.Any(a => !a.IsDynamic && a.GetName().Name is { } s && (s.Equals("Pe.App", StringComparison.OrdinalIgnoreCase) || s.StartsWith("Pe.App.", StringComparison.OrdinalIgnoreCase) || s.StartsWith("Pe.Shared.", StringComparison.OrdinalIgnoreCase) || s.StartsWith("PeSdk", StringComparison.OrdinalIgnoreCase))));
+#endif
+
+    private List<Assembly> EnumerateThreeContextAssemblies() =>
+#if NET5_0_OR_GREATER
+        this.ThreeContexts().SelectMany(c => c.Assemblies).ToList();
+#else
+        [.. AppDomain.CurrentDomain.GetAssemblies()];
+#endif
 
     private bool IsInNonCollectibleHostContext(Assembly assembly) {
 #if NET5_0_OR_GREATER
-        var context = AssemblyLoadContext.GetLoadContext(assembly);
-        if (context is null || context.IsCollectible)
-            return false;
-        return ReferenceEquals(context, AssemblyLoadContext.Default)
-            || ReferenceEquals(context, this._hostLoadContext)
-            || IsPeToolsIsolatedContext(context);
+        var ctx = AssemblyLoadContext.GetLoadContext(assembly);
+        return ctx is { IsCollectible: false } && (ReferenceEquals(ctx, AssemblyLoadContext.Default) || ReferenceEquals(ctx, this._hostLoadContext) || IsPeIsolated(ctx));
 #else
         return true;
 #endif
     }
 
-    private static string ComputeSha256Hex(string value) {
+    private static string Sha256(string value) {
         using var sha = SHA256.Create();
-        var bytes = sha.ComputeHash(Encoding.UTF8.GetBytes(value));
-        var sb = new StringBuilder(bytes.Length * 2);
-        foreach (var b in bytes)
-            _ = sb.Append(b.ToString("x2"));
-        return sb.ToString();
+        return string.Concat(sha.ComputeHash(Encoding.UTF8.GetBytes(value)).Select(b => b.ToString("x2")));
     }
 
     private static void TryAddFrameworkAssembly(
@@ -485,19 +289,8 @@ public sealed class ScriptAssemblyLoadService {
         bool requireExistingLocation
     ) {
 #if NET5_0_OR_GREATER
-        var inHost = this.FindMatchingLoaded(this._hostLoadContext.Assemblies, simpleName, preferredPath, requireExistingLocation);
-        if (inHost != null)
-            return inHost;
-        foreach (var isolated in this.GetPeToolsIsolatedContexts()) {
-            var inIsolated = this.FindMatchingLoaded(isolated.Assemblies, simpleName, preferredPath, requireExistingLocation);
-            if (inIsolated != null)
-                return inIsolated;
-        }
-        if (!ReferenceEquals(this._hostLoadContext, AssemblyLoadContext.Default)) {
-            var inDefault = this.FindMatchingLoaded(AssemblyLoadContext.Default.Assemblies, simpleName, preferredPath, requireExistingLocation);
-            if (inDefault != null)
-                return inDefault;
-        }
+        foreach (var ctx in this.ThreeContexts())
+            if (this.FindMatchingLoaded(ctx.Assemblies, simpleName, preferredPath, requireExistingLocation) is { } hit) return hit;
         return null;
 #else
         return this.FindMatchingLoaded(AppDomain.CurrentDomain.GetAssemblies(), simpleName, preferredPath, requireExistingLocation);
@@ -528,12 +321,8 @@ public sealed class ScriptAssemblyLoadService {
 
     private bool IsInHostLoadContext(Assembly assembly) {
 #if NET5_0_OR_GREATER
-        var context = AssemblyLoadContext.GetLoadContext(assembly);
-        if (context is null)
-            return false;
-        return ReferenceEquals(context, this._hostLoadContext)
-            || ReferenceEquals(context, AssemblyLoadContext.Default)
-            || IsPeToolsIsolatedContext(context);
+        var ctx = AssemblyLoadContext.GetLoadContext(assembly);
+        return ctx is not null && (ReferenceEquals(ctx, this._hostLoadContext) || ReferenceEquals(ctx, AssemblyLoadContext.Default) || IsPeIsolated(ctx));
 #else
         return true;
 #endif

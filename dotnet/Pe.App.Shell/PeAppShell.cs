@@ -25,11 +25,7 @@ public delegate Task<FindInvokeReply> FindInvokeHandler(
     Action? onAdmit,
     CancellationToken ct);
 
-public delegate Task<FindUiReply> FindUiPortHandler(
-    FindUiRequest request,
-    Func<bool> isCurrent,
-    Action? onAdmit,
-    CancellationToken ct);
+public delegate Task<FindUiReply> FindUiPortHandler(FindUiRequest request, Func<bool> isCurrent, Action? onAdmit, CancellationToken ct);
 
 public sealed record HostLaunchSummary(
     bool Success,

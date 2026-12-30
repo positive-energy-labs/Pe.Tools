@@ -183,89 +183,52 @@ public static class OperationMonitor {
         public bool Opened { get; set; }
         public bool? Assimilated { get; set; }
         public bool? RolledBack { get; set; }
-        public bool DocumentValidAfterWork { get; set; }
         public bool RecoveryUncertain { get; set; }
         public string? ErrorMessage { get; set; }
     }
 
-    public static T RunEnvelopeGroup<T>(
-        Document document,
-        string name,
-        bool assimilateOnSuccess,
-        Func<T> work,
-        RunGroupTelemetry telemetry,
-        Action<Document>? beforeRollback = null,
-        Func<bool>? forceRollback = null
-    ) {
+    public static T RunEnvelopeGroup<T>(Document document, string name, bool assimilateOnSuccess, Func<T> work,
+        RunGroupTelemetry telemetry, Action<Document>? beforeRollback = null, Func<bool>? forceRollback = null) {
         TransactionGroup? group = null;
-        var started = false;
-        var completed = false;
+        bool started = false, completed = false;
         var mark = Mark();
         Exception? cleanup = null;
         try {
             group = new TransactionGroup(document, name);
             var startStatus = group.Start();
-            started = startStatus == TransactionStatus.Started;
-            telemetry.Opened = started;
-            if (!started)
-                throw new InvalidOperationException($"'{name}' transaction group could not start ({startStatus}).");
+            started = telemetry.Opened = startStatus == TransactionStatus.Started;
+            if (!started) throw new InvalidOperationException($"'{name}' transaction group could not start ({startStatus}).");
             var value = work();
-            telemetry.DocumentValidAfterWork = document.IsValidObject;
             var shouldAssimilate = assimilateOnSuccess && forceRollback?.Invoke() != true;
-            if (!shouldAssimilate && beforeRollback is not null && document.IsValidObject)
-                beforeRollback(document);
+            if (!shouldAssimilate && beforeRollback is not null && document.IsValidObject) beforeRollback(document);
             if (shouldAssimilate) {
-                if (!document.IsValidObject) {
-                    telemetry.Assimilated = false;
-                    telemetry.ErrorMessage = "Document became invalid (closed) while outer TransactionGroup was open.";
+                if (!document.IsValidObject) { telemetry.Assimilated = false; telemetry.ErrorMessage = "Document closed during group."; started = false; }
+                else {
+                    var status = group.Assimilate();
+                    telemetry.Assimilated = status == TransactionStatus.Committed;
+                    if (status != TransactionStatus.Committed) throw new InvalidOperationException($"'{name}' transaction group did not commit ({status}).");
                     started = false;
-                } else {
-                    var assimilateStatus = group.Assimilate();
-                    telemetry.Assimilated = assimilateStatus == TransactionStatus.Committed;
-                    if (assimilateStatus != TransactionStatus.Committed)
-                        throw new InvalidOperationException($"'{name}' transaction group did not commit ({assimilateStatus}).");
-                    started = false;
-                    lock (Gate)
-                        foreach (var window in Open) window.Settle(document, mark, name);
+                    lock (Gate) foreach (var w in Open) w.Settle(document, mark, name);
                 }
             }
             completed = true;
             return value;
         } finally {
             if (started) {
-                if (!document.IsValidObject) {
-                    telemetry.RolledBack = false;
-                    telemetry.RecoveryUncertain = true;
-                    telemetry.ErrorMessage ??= "Document became invalid (closed) before outer TransactionGroup rollback.";
-                } else {
-                    try {
-                        var rollbackStatus = group!.RollBack();
-                        telemetry.RolledBack = rollbackStatus == TransactionStatus.RolledBack;
-                        if (rollbackStatus != TransactionStatus.RolledBack)
-                            throw new InvalidOperationException($"'{name}' rollback was not confirmed ({rollbackStatus}).");
-                        RolledBack(document, mark);
-                        started = false;
-                    } catch (Exception ex) {
-                        telemetry.RolledBack = false;
-                        telemetry.ErrorMessage ??= ex.Message;
-                        cleanup = ex;
-                    }
-                }
+                if (!document.IsValidObject) { telemetry.RolledBack = false; telemetry.RecoveryUncertain = true; telemetry.ErrorMessage ??= "Document closed before rollback."; }
+                else try {
+                    var rb = group!.RollBack();
+                    telemetry.RolledBack = rb == TransactionStatus.RolledBack;
+                    if (rb != TransactionStatus.RolledBack) throw new InvalidOperationException($"'{name}' rollback was not confirmed ({rb}).");
+                    RolledBack(document, mark);
+                } catch (Exception ex) { telemetry.RolledBack = false; telemetry.ErrorMessage ??= ex.Message; cleanup = ex; }
             }
-            try {
-                group?.Dispose();
-            } catch (Exception ex) {
-                telemetry.ErrorMessage ??= ex.Message;
-                cleanup ??= ex;
-            }
+            try { group?.Dispose(); } catch (Exception ex) { telemetry.ErrorMessage ??= ex.Message; cleanup ??= ex; }
             if (cleanup is not null) {
                 telemetry.RecoveryUncertain = true;
-                lock (Gate)
-                    foreach (var window in Open)
-                        if (!document.IsValidObject || window.Owns(document)) window.RecoveryUncertain = true;
+                lock (Gate) foreach (var w in Open) if (!document.IsValidObject || w.Owns(document)) w.RecoveryUncertain = true;
                 Serilog.Log.Error(cleanup, "Failed to settle run transaction group {Name}", name);
-                if (completed && assimilateOnSuccess)
-                    throw new InvalidOperationException($"'{name}' recovery is uncertain.", cleanup);
+                if (completed && assimilateOnSuccess) throw new InvalidOperationException($"'{name}' recovery is uncertain.", cleanup);
             }
         }
     }
