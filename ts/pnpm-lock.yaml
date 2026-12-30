@@ -52,8 +52,8 @@ catalogs:
       specifier: 2.4.0
       version: 2.4.0
     '@positive-energy/revit-client':
-      specifier: 2.0.0-raze.wfdd531e8
-      version: 2.0.0-raze.wfdd531e8
+      specifier: 2.0.0-beta.7
+      version: 2.0.0-beta.7
     '@tanstack/react-hotkeys':
       specifier: ^0.10.0
       version: 0.10.0
@@ -228,7 +228,7 @@ importers:
         version: link:../../products/sizing/host
       '@positive-energy/revit-client':
         specifier: 'catalog:'
-        version: 2.0.0-raze.wfdd531e8
+        version: 2.0.0-beta.7
       '@posthog/mcp':
         specifier: 0.22.3
         version: 0.22.3(@modelcontextprotocol/sdk@1.29.0(zod@4.6.7))(@modelcontextprotocol/server@2.4.0)(posthog-node@5.55.2)
@@ -460,7 +460,7 @@ importers:
     dependencies:
       '@positive-energy/revit-client':
         specifier: 'catalog:'
-        version: 2.0.0-raze.wfdd531e8
+        version: 2.0.0-beta.7
       effect:
         specifier: 'catalog:'
         version: 4.2.0
@@ -494,7 +494,7 @@ importers:
         version: link:../host-contracts
       '@positive-energy/revit-client':
         specifier: 'catalog:'
-        version: 2.0.0-raze.wfdd531e8
+        version: 2.0.0-beta.7
       drizzle-orm:
         specifier: 'catalog:'
         version: 1.0.0-rc.6(@opentelemetry/api@1.9.1)(effect@4.2.0)(zod@4.6.7)
@@ -1254,7 +1254,7 @@ importers:
         version: link:../../packages/web-kernel
       '@positive-energy/revit-client':
         specifier: 'catalog:'
-        version: 2.0.0-raze.wfdd531e8
+        version: 2.0.0-beta.7
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -2489,8 +2489,8 @@ packages:
   '@polka/url@1.0.0-next.29':
     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
 
-  '@positive-energy/revit-client@2.0.0-raze.wfdd531e8':
-    resolution: {integrity: sha512-1v9c6RhzIw22WnpWj99wLrZShi9GCOULwfDuKm4yBBLQOXoXBH22jHumOywASPeETRHcwIzXQuQZipoGs3TptQ==}
+  '@positive-energy/revit-client@2.0.0-beta.7':
+    resolution: {integrity: sha512-rXQSIRyrl2LwZXUjC0Xk5KtYubRF3QmNE5YhjymUyiOJaYVZT7Y/ho6DON90tU+u4nxRavTcdrznAmhUzs9vLQ==}
     engines: {node: '>=22.0.0'}
 
   '@posthog/core@1.58.0':
@@ -5900,7 +5900,7 @@ snapshots:
 
   '@polka/url@1.0.0-next.29': {}
 
-  '@positive-energy/revit-client@2.0.0-raze.wfdd531e8':
+  '@positive-energy/revit-client@2.0.0-beta.7':
     dependencies:
       zod: 4.6.7
 
