@@ -358,23 +358,24 @@ test(
     await expect
       .poll(changes)
       .toContain(`${kinds.changed} changed, ${kinds.added} added, ${kinds.removed} removed`);
-    const find = (name: string) =>
-      page.type({ role: "textbox", name: "Find a changed room" }, name);
+    const find = async (name: string, hidden: Room) => {
+      await page.type({ role: "textbox", name: "Find a changed room" }, name);
+      await expect.poll(changes).not.toContain(`${hidden.name} · needs review`);
+    };
     const [wasKept, nowKept] = [v1, v2].map(({ rooms }) => cfmOf(byName(rooms).get(kept.name)!));
-    await find(kept.name);
-    await expect.poll(changes).toContain(`${kept.name} · needs review`);
+    await find(kept.name, taken);
+    expect(await changes()).toContain(`${kept.name} · needs review`);
     expect(await changes()).toContain(`actual airflow ${wasKept} cfm ${nowKept} cfm`);
-    expect(await changes()).not.toContain(`${taken.name} · needs review`);
     await page.shot("changes.png");
     const added = v2.rooms.find(
       ({ identifier }) => told.get(partId({ identifier }))?.kind === "added",
     );
     if (added) {
-      await find(added.name!);
-      await expect.poll(changes).toMatch(new RegExp(`${added.name} added — in the report`));
+      await find(added.name!, kept);
+      expect(await changes()).toMatch(new RegExp(`${added.name} added — in the report`));
     }
     const quiet = v1.rooms.find((room) => !told.has(partId(room)))!;
-    await find(quiet.name!);
+    await find(quiet.name!, kept);
     await expect.poll(changes).toMatch(/\b0 of \d+ Clear search/);
 
     const before = rows.get(kept.name)!;
