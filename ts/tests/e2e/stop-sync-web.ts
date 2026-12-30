@@ -191,7 +191,7 @@ await run(async ({ page, errors, origin, shot, body }) => {
   let reload: "hold" | "fail" = "hold";
   const failRead = (requestId: string) =>
     page.send("Fetch.failRequest", { requestId, errorReason: "Failed" });
-  page.subscribe(({ method, params }) => {
+  const stopHolding = page.subscribe(({ method, params }) => {
     if (method !== "Fetch.requestPaused") return;
     const paused = params as { requestId: string; request: { postData?: string } };
     if (!paused.request.postData?.includes('"kind":"machine"'))
@@ -213,6 +213,7 @@ await run(async ({ page, errors, origin, shot, body }) => {
         ),
     ),
   );
+  stopHolding();
   await page.send("Fetch.disable");
   await enter(revit.id);
 
@@ -284,7 +285,7 @@ await run(async ({ page, errors, origin, shot, body }) => {
     }
   });
   await page.send("Fetch.enable", {
-    patterns: [{ urlPattern: "*/actions?*", requestStage: "Response" }],
+    patterns: [{ urlPattern: "*/actions\\?id=*", requestStage: "Response" }],
   });
   await activate("force stop, discard edits");
   await until("a receipt read while the stop still runs", async () => !!outdated && !ended);
