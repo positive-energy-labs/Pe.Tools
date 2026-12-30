@@ -14,7 +14,7 @@ const needsWindow = async (run: () => Promise<unknown>): Promise<void> => {
     await run();
   } catch (error) {
     const said = error instanceof Error ? error.message : String(error);
-    if (!/is headless \(open with no window\)/.test(said)) throw error;
+    if (!/Open it in a Revit window and try again/.test(said)) throw error;
     log(`REFUSED (expected) without a Revit window: ${said.slice(0, 200)}`);
     return;
   }
