@@ -53,8 +53,7 @@
 
     <!-- The assemblies a script compiles against in Revit: the Revit API reference package, .NET for Windows and our own libraries. -->
     <Target Name="WritePodCompilerReferences" AfterTargets="CopyFilesToOutputDirectory">
-        <Import Project="../Pe.App.Generation/GenerationAssemblies.props" />
-    <PropertyGroup>
+        <PropertyGroup>
             <_PodRuntimeProject>../Pe.Revit.Scripting/Pe.Revit.Scripting.csproj</_PodRuntimeProject>
         </PropertyGroup>
         <ItemGroup>
