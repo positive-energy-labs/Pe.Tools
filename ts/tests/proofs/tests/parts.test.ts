@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { listModels, savedYear, sourceModel } from "../src/models.ts";
+import { listModels, sourceModel } from "../src/models.ts";
 import { planFor } from "../src/prepare.ts";
 
 const words = (command: string) => planFor(command.split(" "));
@@ -32,8 +32,7 @@ function catalogue() {
   const root = mkdtempSync(join(tmpdir(), "pe-models-"));
   const model = join(root, "a.rvt");
   const file = join(root, "models", "catalog.json");
-  const header = Buffer.from("Worksharing: Not enabled\r\nFormat: 2026\r\n", "utf16le");
-  writeFileSync(model, Buffer.concat([Buffer.alloc((1 << 20) - 31), header, Buffer.alloc(64)]));
+  writeFileSync(model, "model");
   mkdirSync(join(root, "models"));
   const row = (key: string, path: string | null, median?: number) => ({
     key,
@@ -54,7 +53,6 @@ test("a model is found by alias, and a wrong one says what there is", async () =
     ["project-a", "28 s"],
     ["project-b", "unknown"],
   ]);
-  expect(await savedYear(model)).toBe(2026);
   expect((await sourceModel({ model: "project-a", year: 2026 }, scope, file)).path).toBe(model);
   expect((await sourceModel({ model, year: 2026 }, scope, file)).path).toBe(model);
   await expect(sourceModel({ model: "nosuch", year: 2026 }, scope, file)).rejects.toMatchObject({

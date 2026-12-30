@@ -50,20 +50,6 @@ const shown = (models: ReturnType<typeof listModels>) =>
         .join("\n")
     : "  none (set PE_PRIVATE_FIXTURES to the folder that holds models/catalog.json)";
 
-export async function savedYear(path: string): Promise<number | null> {
-  const field = Buffer.from("Format: ", "utf16le");
-  let tail = Buffer.alloc(0);
-  for await (const chunk of createReadStream(path, { highWaterMark: 1 << 20 })) {
-    const seen = Buffer.concat([tail, chunk as Buffer]);
-    for (let at = seen.indexOf(field); at >= 0; at = seen.indexOf(field, at + 2)) {
-      const year = seen.subarray(at + field.length, at + field.length + 8).toString("utf16le");
-      if (/^20\d\d$/.test(year)) return Number(year);
-    }
-    tail = seen.subarray(-(field.length + 8));
-  }
-  return null;
-}
-
 async function sha256(path: string) {
   const hash = createHash("sha256");
   await pipeline(createReadStream(path), hash);
@@ -77,14 +63,12 @@ export async function sourceModel(
 ) {
   const refuse = (message: string) => new ProofError("infrastructure-error", message);
   const models = listModels(file);
-  const path = /\.rvt$/i.test(model)
-    ? resolve(model)
-    : models.find(({ alias }) => alias === model)?.path;
-  if (!path || !existsSync(path))
+  const known = models.find(({ alias }) => alias === model);
+  const path = known?.path ?? resolve(model);
+  if (!existsSync(path))
     throw refuse(`No model ${model} on this machine. It has:\n${shown(models)}`);
-  const saved = await savedYear(path);
-  if (saved && saved !== year)
-    throw refuse(`${model} was saved in Revit ${saved}; this proof asks for Revit ${year}.`);
+  if (known?.year && known.year !== year)
+    throw refuse(`${model} was saved in Revit ${known.year}; this proof asks for Revit ${year}.`);
   const before = await sha256(path);
   scope.cleanup(`the source of ${model} is unchanged`, async () => {
     if (!existsSync(path)) throw Error("it is gone");

@@ -8,13 +8,9 @@
   },
   "dependencies": {
     "@pe/browser": "workspace:*",
-    "@pe/ducts-contract": "workspace:*",
     "@pe/host": "workspace:*",
     "@pe/host-contracts": "workspace:*",
-    "@pe/loads-contract": "workspace:*",
     "@pe/product-catalog": "workspace:*",
-    "@pe/rooms-contract": "workspace:*",
-    "@pe/sizing-contract": "workspace:*",
     "zod": "catalog:"
   },
   "devDependencies": {

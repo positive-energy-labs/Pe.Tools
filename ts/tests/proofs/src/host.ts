@@ -1,6 +1,3 @@
-import type { product as systems } from "@pe/ducts-contract/product/duct-systems";
-import type { product as ducts } from "@pe/ducts-contract/product";
-import type { product as fans } from "@pe/ducts-contract/product/fans";
 import type { HostInstance } from "@pe/host/scripts/host-instance.ts";
 import type { ExecutionTarget } from "@pe/host-contracts/agent/target";
 import type {
@@ -9,17 +6,15 @@ import type {
   OpResponseOf,
 } from "@pe/host-contracts/operation-types";
 import { readPeError } from "@pe/host-contracts/pe-api";
-import type { product as loads } from "@pe/loads-contract/product";
 import { commandTarget, commands } from "@pe/product-catalog/actions";
 import { createPeClient } from "@pe/product-catalog/catalog";
+import type { Product } from "@pe/product-catalog/contracts";
 import {
   isAnyOperationKey,
   type AnyOperationKey,
   type tsOnlyOperationSchemas,
 } from "@pe/product-catalog/operations";
 import { commandTable } from "@pe/host-contracts/agent/command-axes";
-import type { product as rooms } from "@pe/rooms-contract/product";
-import type { product as sizing } from "@pe/sizing-contract/product";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
@@ -27,13 +22,6 @@ import type { z } from "zod";
 import { ProofError } from "./outcome.ts";
 
 type Commands = typeof commands;
-type Product =
-  | typeof systems
-  | typeof ducts
-  | typeof fans
-  | typeof loads
-  | typeof rooms
-  | typeof sizing;
 type Handles<P> = P extends { readonly readings: infer R } ? R[keyof R] : never;
 type Handle =
   Handles<Product> extends infer R

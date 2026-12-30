@@ -1222,27 +1222,15 @@ importers:
       '@pe/browser':
         specifier: workspace:*
         version: link:../../packages/browser
-      '@pe/ducts-contract':
-        specifier: workspace:*
-        version: link:../../products/ducts/contract
       '@pe/host':
         specifier: workspace:*
         version: link:../../apps/host
       '@pe/host-contracts':
         specifier: workspace:*
         version: link:../../packages/host-contracts
-      '@pe/loads-contract':
-        specifier: workspace:*
-        version: link:../../products/loads/contract
       '@pe/product-catalog':
         specifier: workspace:*
         version: link:../../packages/product-catalog
-      '@pe/rooms-contract':
-        specifier: workspace:*
-        version: link:../../products/rooms/contract
-      '@pe/sizing-contract':
-        specifier: workspace:*
-        version: link:../../products/sizing/contract
       zod:
         specifier: 'catalog:'
         version: 4.6.7

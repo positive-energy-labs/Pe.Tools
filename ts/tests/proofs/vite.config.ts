@@ -12,8 +12,24 @@ export const proofRun = {
   reporters: ["default", `${import.meta.dirname}/src/reporter.ts`],
 } satisfies UserConfig["test"];
 
+const inTs = (pattern: string) => ({ pattern, base: "workspace" as const });
+
 export default defineConfig(({ mode }) => ({
   root: import.meta.dirname,
+  run: {
+    tasks: {
+      host: {
+        command: "pnpm --filter @pe/ui --filter @pe/host --filter @pe/web build",
+        env: ["PE_WEB_CHECKOUT_HOST", "PE_PAYLOADS"],
+        untrackedEnv: ["*"],
+        input: [
+          ...["{apps,packages,products,scripts}/**", "*"].map(inTs),
+          ...["node_modules", "dist", ".cache", ".artifacts"].map((name) => inTs(`!**/${name}/**`)),
+        ],
+        output: ["packages/ui", "apps/host", "apps/web"].map((name) => inTs(`${name}/dist/**`)),
+      },
+    },
+  },
   test:
     mode === "self"
       ? {

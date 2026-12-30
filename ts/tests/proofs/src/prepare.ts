@@ -1,19 +1,10 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 export const checkout = resolve(import.meta.dirname, "../../../..");
 const ts = join(checkout, "ts");
 const proofs = join(ts, "tests", "proofs");
-const receipt = join(checkout, ".artifacts", "proofs", "host-build.json");
-const NOT_BUILT = [":!ts/tests", ":!ts/tools", ":!*.md"];
-const BUILT = [
-  "packages/ui/dist/pe-ui.css",
-  "packages/ui/dist/pe-ui.js",
-  "apps/host/dist/pe-plugin.mjs",
-  "apps/web/dist/client/pe-web-build.json",
-].map((path) => join(ts, path));
 
 function run(cwd: string, command: readonly string[], env: NodeJS.ProcessEnv = {}) {
   const started = Date.now();
@@ -29,37 +20,14 @@ function run(cwd: string, command: readonly string[], env: NodeJS.ProcessEnv = {
   console.log(`Built in ${Math.round((Date.now() - started) / 1000)} s: ${command.join(" ")}`);
 }
 
-const git = (...args: string[]) =>
-  execFileSync("git", args, { cwd: checkout, encoding: "utf8", maxBuffer: 1 << 28 });
-const sha = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
-
-function hostState() {
-  const scope = ["--", "ts", "dotnet", "product.payloads.json", ...NOT_BUILT];
-  const added = git("ls-files", "-z", "--others", "--exclude-standard", ...scope);
-  const files = added.split("\0").filter(Boolean);
-  return JSON.stringify({
-    source: sha(
-      [
-        git("ls-files", "-s", ...scope),
-        git("diff", "HEAD", ...scope),
-        ...files.map((file) => `${file} ${sha(readFileSync(join(checkout, file)))}`),
-      ].join("\0"),
-    ),
-    built: BUILT.map((file) => (existsSync(file) ? sha(readFileSync(file)) : null)),
-  });
-}
-
 function buildHost() {
-  if (existsSync(receipt) && readFileSync(receipt, "utf8") === hostState())
-    return console.log("Host and web are already built from this source.");
   run(join(ts, "packages/host-contracts"), ["node", "scripts/ops-catalog-hash.ts"]);
-  run(ts, ["pnpm", "--filter", "@pe/ui", "build"]);
   if (process.platform === "win32" && !process.env.T3CODE_PE_DIR)
     run(join(ts, "apps/host"), ["node", "scripts/stage-t3-runtime.mjs", "--cache"]);
-  run(ts, ["pnpm", "--filter", "@pe/host", "build:plugin"]);
-  run(ts, ["pnpm", "--filter", "@pe/web", "build"], { PE_WEB_CHECKOUT_HOST: "1" });
-  mkdirSync(dirname(receipt), { recursive: true });
-  writeFileSync(receipt, hostState());
+  run(proofs, ["pnpm", "exec", "vp", "run", "host"], {
+    PE_WEB_CHECKOUT_HOST: "1",
+    PE_PAYLOADS: readFileSync(join(checkout, "product.payloads.json"), "utf8"),
+  });
 }
 
 const withSdk = (...command: string[]) =>
