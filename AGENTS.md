@@ -48,7 +48,7 @@ Agents are users of everything here. Give APIs, tools, and errors UI-level care:
 | Build C# | `mise run build <csproj> -c Debug.R25` |
 | Portable C# tests (no Revit) | `mise run test-cs` |
 | Test in Revit (run it again to repeat quickly) | `mise run test-revit --project <csproj> --year 2026 --match '*Name*'` (`execute`) |
-| Live behavior check in Revit | `node ts/tools/drive/drives/<name>.ts` on `@pe/drive` (legacy `.py` drives frozen; failed drive leaves Revit open) |
+| Live behavior check in Revit | `pnpm --dir ts/tests/proofs exec vp test run <name>.proof.ts` |
 | Delete a worktree or scratch tree | `mise run clean <path>` |
 
 Code and tools (`--help`, script docstrings) outrank docs. `docs/ARCHITECTURE.md` is one page on how the parts fit. Feature decisions, dead ends, and open work live in `docs/features/<name>/LEDGER.md`; cross-feature choices live in `docs/adr/`. Read `docs` before writing Markdown, and `house` before changing UI. Scratch goes in `.artifacts/`.

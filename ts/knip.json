@@ -20,9 +20,6 @@
     "tools/host-world": {
       "entry": ["dev.ts", "start-stepper.ts"]
     },
-    "tools/drive": {
-      "entry": ["src/cli.ts", "drives/*.ts"]
-    },
     "apps/host": {
       "entry": ["src/plugin.ts", "src/pages/pe.js", "scripts/*.{ts,mjs}"],
       "ignoreDependencies": ["@pe/ducts-contract"],

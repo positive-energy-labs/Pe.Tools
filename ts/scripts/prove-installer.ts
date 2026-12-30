@@ -343,7 +343,7 @@ if (process.platform !== "win32") {
     !values["throwaway-machine"] && !values.report,
     "--throwaway-machine and --report belong to one Windows machine, so they are never sent on. Start it there.",
   );
-  const { emitNeedsAndExit } = await import("../tools/drive/src/fleet.ts");
+  const { emitNeedsAndExit } = await import("./needs.ts");
   if (read("git", ["status", "--porcelain"]).stdout)
     console.warn("Uncommitted changes do not travel: the other machine runs HEAD.");
   emitNeedsAndExit(positionals[0] === "revit" ? "revit" : "windows");
