@@ -1,0 +1,14 @@
+#!/bin/sh
+# This repository is public: read every commit a push would publish for a client name, and stop the push at the first.
+# A branch the remote has never seen is read back to what that remote already holds.
+root=$(git rev-parse --show-toplevel) || exit 1
+python=$(command -v python3 || command -v python) || { echo 'pre-push: no python to run tools/names_scan.py' >&2; exit 1; }
+none=0000000000000000000000000000000000000000
+while read -r _ mine _ theirs; do
+    [ "$mine" = "$none" ] && continue
+    if [ "$theirs" != "$none" ] && git cat-file -e "$theirs^{commit}" 2>/dev/null; then
+        "$python" "$root/tools/names_scan.py" "$root" "$theirs..$mine" >&2 || exit 1
+    else
+        "$python" "$root/tools/names_scan.py" "$root" "$mine" --not "--remotes=$1" >&2 || exit 1
+    fi
+done
