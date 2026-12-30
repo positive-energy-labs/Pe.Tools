@@ -192,7 +192,7 @@ test("Chromium: a hint the keyboard opened stays open under the pointer once the
       const at = await middle(trigger);
       await tabTo(trigger);
       await expect.poll(hint, { message: when }).toMatchObject({ text, takesPointer: false });
-      await move(away, at, steps);
+      await move({ x: at.x - steps, y: at.y }, at, steps);
       await staysOpenInside(at, text, when);
       await leave();
     }
