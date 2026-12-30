@@ -287,8 +287,9 @@ test("a second launch of the saved profile joins it, and each stop leaves the ot
   const third = track(await launch());
   expect(third.info).toMatchObject({ custody: "owned", endpoint: second.info.endpoint });
   await second.close();
-  const left = (await third.targets()).map(({ id }) => id);
-  expect(left).not.toContain(two.targetId);
+  await vi.waitFor(async () =>
+    expect((await third.targets()).map(({ id }) => id)).not.toContain(two.targetId),
+  );
   await third.close();
   expect(await listBrowsers({ home, direct: true })).toEqual([]);
   const next = track(await launch());
