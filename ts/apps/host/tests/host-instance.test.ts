@@ -7,11 +7,12 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { PRODUCT_HOME_FILE, startHostInstance } from "../scripts/host-instance.ts";
 
@@ -163,7 +164,15 @@ test("a running Host reports and holds open only its own files", async ({ skip }
   const seen = [...(told.match(/(?<=")\/[^"]+/g) ?? []), ...sdk(), ...open.trim().split("\n")];
   expect(seen).toEqual(expect.arrayContaining([paths.home, expect.stringMatching(/pe\.db$/)]));
   const system = /^(socket|pipe|anon_inode|\/memfd):|^\/(usr|lib|etc|dev|proc|sys)\//;
-  const ours = [`${paths.root}/`, join(import.meta.dirname, "../../../.."), process.execPath];
-  const own = (at: string) => system.test(at) || ours.some((root) => at.startsWith(root));
+  const checkout = join(import.meta.dirname, "../../../..");
+  const programs = family(pid).flatMap((id) => {
+    const exe = readlinkSync(`/proc/${id}/exe`);
+    const cli = /[^\0]*\/pe\.revit\.cli\/(?=[^\0]*\/pe-revit\.dll\0)/.exec(read(id, "cmdline"));
+    return [...(exe.endsWith("/dotnet") ? [`${dirname(exe)}/`] : []), ...(cli ?? [])];
+  });
+  expect(new Set(programs).size).toBe(2);
+  const ours = [`${paths.root}/`, `${checkout}/`, process.execPath, ...programs];
+  const own = (at: string) =>
+    system.test(at) || at === checkout || ours.some((root) => at.startsWith(root));
   expect(seen.filter((at) => !own(at))).toEqual([]);
 }, 240_000);
