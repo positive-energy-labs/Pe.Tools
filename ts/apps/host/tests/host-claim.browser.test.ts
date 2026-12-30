@@ -3,7 +3,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { hostContextTokenPath } from "@pe/host-contracts/node/service-identity";
-import { discoverService, serviceFilePath } from "@positive-energy/revit-client/pe-service";
+import { discoverService, serviceFilePath } from "@positive-energy/sdk-client/pe-service";
 import { expect, test, vi } from "vite-plus/test";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import registerPePlugin from "../src/plugin.ts";

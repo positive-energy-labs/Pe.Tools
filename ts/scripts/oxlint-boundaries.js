@@ -302,8 +302,8 @@ const importBoundariesRule = {
 
     const visitors = visitModuleSpecifiers(({ node, spec, kind, typeOnly }) => {
       if (
-        spec === "@positive-energy/revit-client" ||
-        spec.startsWith("@positive-energy/revit-client/") ||
+        spec === "@positive-energy/sdk-client" ||
+        spec.startsWith("@positive-energy/sdk-client/") ||
         spec === "@pe/host-contracts/pe-revit-contract" ||
         spec.endsWith("/revit-transport.ts") ||
         spec.endsWith("/revit-transport")
@@ -602,7 +602,7 @@ const importBoundariesRule = {
         ) {
           report(
             arg,
-            `Forbidden "${arg.typeAnnotation.type === "TSNeverKeyword" ? "as never" : "as any"}" cast at @positive-energy/revit-client call "${methodName}()"; validate with the SDK Zod schema instead.`,
+            `Forbidden "${arg.typeAnnotation.type === "TSNeverKeyword" ? "as never" : "as any"}" cast at @positive-energy/sdk-client call "${methodName}()"; validate with the SDK Zod schema instead.`,
           );
         }
       }

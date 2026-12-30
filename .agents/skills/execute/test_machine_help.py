@@ -48,7 +48,7 @@ class NeedsTests(unittest.TestCase):
     def test_revit_kinds_on_a_host_without_windows_desk_emit_one_needs_line(self):
         for args in (["admit", "revit-test"], ["revit-drive", "--json"], ["admit", "--need", "windows-desk", "light"],
                      ["admit", "--need", "windows", "light"],
-                     ["run", "revit-test", "--", "pe-revit", "test"]):
+                     ["run", "revit-test", "--", "pe-sdk", "test"]):
             with self.subTest(args=args):
                 code, lines = self.main(*args)
                 self.assertEqual(code, machine.NEEDS_EXIT)

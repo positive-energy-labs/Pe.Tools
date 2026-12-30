@@ -13,8 +13,8 @@
     <ItemGroup>
         <PackageReference Include="PeSdk.Contracts" Version="$(PeSdkVersion)" />
         <PackageReference Include="PeSdk.Operator" Version="$(PeSdkVersion)" />
-        <Reference Include="Pe.Revit.Runtime.Ui">
-            <HintPath>$(PeRevitSdkPackageRoot)runtime-payloads/net10.0-windows/Pe.Revit.Runtime.Ui.dll</HintPath>
+        <Reference Include="PeSdk.Runtime.Ui">
+            <HintPath>$(PeSdkPackageRoot)runtime-payloads/net10.0-windows/PeSdk.Runtime.Ui.dll</HintPath>
         </Reference>
     </ItemGroup>
 

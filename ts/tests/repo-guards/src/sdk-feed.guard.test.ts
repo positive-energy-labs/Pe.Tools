@@ -18,9 +18,9 @@ const workspace = parse(readFileSync(resolve(REPO, "ts/pnpm-workspace.yaml"), "u
   catalog: Record<string, string>;
 };
 
-it("pins PeSdk, pesdk.cli, and @positive-energy/revit-client in lockstep", () => {
+it("pins PeSdk, pesdk.cli, and @positive-energy/sdk-client in lockstep", () => {
   expect(cliPin).toBe(sdkPin);
-  expect(workspace.catalog["@positive-energy/revit-client"]).toBe(sdkPin);
+  expect(workspace.catalog["@positive-energy/sdk-client"]).toBe(sdkPin);
 });
 
 it("configures nuget.config with nuget.org only", () => {

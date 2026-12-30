@@ -13,7 +13,7 @@ import {
   type DocumentMark,
   type OpenFence,
 } from "@pe/host-contracts/agent";
-import { interpretOpOutcome } from "@positive-energy/revit-client/outcome";
+import { interpretOpOutcome } from "@positive-energy/sdk-client/outcome";
 import {
   DocumentLineageEventSchema,
   ERROR_CODES,
@@ -24,7 +24,7 @@ import {
   type OpenFence as SdkOpenFence,
   type PeErrorCode,
   type TrackedDocumentSummary,
-} from "@positive-energy/revit-client/protocol";
+} from "@positive-energy/sdk-client/protocol";
 import { Effect, Schema } from "effect";
 import type { AttemptOutcome, NativeStepEvidence } from "../ports.ts";
 import type { Attempt, FleetDocument, ReportedOpening } from "../services.ts";

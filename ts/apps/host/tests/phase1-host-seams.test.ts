@@ -1,4 +1,4 @@
-import type { ServiceHostHandle } from "@positive-energy/revit-client/pe-service-host";
+import type { ServiceHostHandle } from "@positive-energy/sdk-client/pe-service-host";
 import {
   ERROR_CODES,
   SSE_EVENT_TYPES,
@@ -52,7 +52,7 @@ describe("Wave 2 Phase 1 desktop seams", () => {
     );
   });
 
-  test("pe-revit-operator StepContribution enforces pre-send document fence and requires verifier", async () => {
+  test("pe-sdk-operator StepContribution enforces pre-send document fence and requires verifier", async () => {
     const doc = {
       key: documentKeySchema.parse("doc-fence-test"),
       fence: { incarnationId: "inc-1", openId: "1", keyEpoch: 0 },

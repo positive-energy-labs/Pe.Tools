@@ -1,14 +1,14 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
-using Pe.Revit.Operator;
-using Pe.Revit.Public.Claims;
-using Pe.Revit.Public.Identity;
-using Pe.Revit.Public.Launch;
-using Pe.Revit.Public.Operations;
-using Pe.Revit.Public.Serialization;
-using Pe.Revit.Public.Ui;
-using Pe.Revit.Public.Wire;
+using PeSdk.Operator;
+using PeSdk.Public.Claims;
+using PeSdk.Public.Identity;
+using PeSdk.Public.Launch;
+using PeSdk.Public.Operations;
+using PeSdk.Public.Serialization;
+using PeSdk.Public.Ui;
+using PeSdk.Public.Wire;
 using Pe.Shared.HostContracts.Scripting;
 
 var cli = ParseArgs(args);

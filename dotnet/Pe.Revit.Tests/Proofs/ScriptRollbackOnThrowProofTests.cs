@@ -1,5 +1,5 @@
 using Pe.Revit.Global.Services.Host;
-using Pe.Revit.Public.Wire;
+using PeSdk.Public.Wire;
 using Pe.Shared.HostContracts.Bridge;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.RevitData.Rehearsal;

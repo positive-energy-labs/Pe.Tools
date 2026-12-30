@@ -7,7 +7,7 @@ import {
 import { windowsPath } from "@pe/host-contracts/node/windows-path";
 import type { SeatDialogSnapshot } from "@pe/host-contracts/pe-revit-contract";
 import { productRefusal } from "@pe/host-internal/product-command";
-import { resolveStateRoot } from "@positive-energy/revit-client/process-identity";
+import { resolveStateRoot } from "@positive-energy/sdk-client/process-identity";
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
 import { pinRefusal, type RevitOperatorService } from "./local/revit-transport.ts";
 

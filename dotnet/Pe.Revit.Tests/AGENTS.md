@@ -13,4 +13,4 @@ Tests that need a real Revit. How to run them is in the root `AGENTS.md` and the
 
 - **The fix seems missing.** The Revit may be running old code: look for a new log line before you doubt the logic. Restart after changing members, signatures, enums, records or nested types, or on `ENC0003` or `ENC2014`. Never shape a fix to suit hot reload.
 - **A Family Foundry test fails.** Find the layer in this order: compiler validation, authored profile, operation logic, transaction warnings, snapshot. Otherwise a profile mistake looks like an API bug. The run prints its output folder after `[PE_FF_TEST_OUTPUT_DIRECTORY]`.
-- **A test Revit outlives its run.** `pe-revit session reset --launch <session> --unsaved discard`, for sessions you started.
+- **A test Revit outlives its run.** `pe-sdk session reset --launch <session> --unsaved discard`, for sessions you started.

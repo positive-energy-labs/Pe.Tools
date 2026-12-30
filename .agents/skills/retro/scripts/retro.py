@@ -88,10 +88,10 @@ def rollup(ms):
 
 # first match wins, so TEST outranks the narrower test:* kinds
 KINDS = [
-    ("TEST", r"vp\s+test|vitest|pnpm\s+(-\S+\s+)*(run\s+)?test|dotnet\s+test|pe-revit\S*\s+test|Test Files|Duration|mutant|/mut/|related\.log|host-full|host-test|webfull"),  # a test file path alone (git diff, sed) is not a test run
+    ("TEST", r"vp\s+test|vitest|pnpm\s+(-\S+\s+)*(run\s+)?test|dotnet\s+test|pe-sdk\S*\s+test|Test Files|Duration|mutant|/mut/|related\.log|host-full|host-test|webfull"),  # a test file path alone (git diff, sed) is not a test run
     ("BROWSER", r"preview_|playwright|chrome|browser|agent-browser"),
-    ("test:pe-revit", r"pe-revit\S*\s+test"), ("test:vitest/pnpm", r"vitest|pnpm\s+(-\S+\s+)*(run\s+)?test|npm\s+test|bun\s+test"),
-    ("test:dotnet", r"dotnet\s+test"), ("guard", r"check\.py|guard|lint|oxlint|\bfmt\b"), ("session", r"pe-revit\S*\s+session"),
+    ("test:pe-sdk", r"pe-sdk\S*\s+test"), ("test:vitest/pnpm", r"vitest|pnpm\s+(-\S+\s+)*(run\s+)?test|npm\s+test|bun\s+test"),
+    ("test:dotnet", r"dotnet\s+test"), ("guard", r"check\.py|guard|lint|oxlint|\bfmt\b"), ("session", r"pe-sdk\S*\s+session"),
     ("build", r"dotnet\s+build|pnpm\s+(-\S+\s+)*(run\s+)?(build|typecheck|tsc)|tsc\b|msbuild"),
     ("git", r"^\s*(cd [^;&]+[;&]+\s*)?git\b"), ("t3", r"t3\.cmd|t3 thread"), ("sleep/wait", r"\bsleep\b|Start-Sleep|until "),
 ]
@@ -110,7 +110,7 @@ FAM = {"TEST": "test", "build": "build", "guard": "guard", "git": "git", "sleep/
 RANK = {"test": 0, "build": 1, "guard": 2}  # heaviest segment of a command: test > build > guard/lint > the rest
 LEAD = re.compile(r"^(?:[({]\s*|(?:npx|time|nohup|env|sudo|command|do|then|else)\s+|timeout\s+(?:-\S+\s+)*[\d.]+[smh]?\s+|pnpm\s+exec\s+|[A-Za-z_]\w*=\S*\s+)+")
 DROP = re.compile(r"^(?:#|(?:cd|pushd|popd|export|echo|source|set|unset|printf|true|exit|done|fi|Set-Location|Write-Host|Write-Output)(?:\s|$)|\.\s|\$?\w+=|\$\w+\s*=|[{}()]*$)", re.I)
-SUB = {"vp", "git", "pnpm", "npm", "bun", "dotnet", "pe-revit", "vitest", "gh", "python", "python3", "node", "pea", "t3", "uv"}
+SUB = {"vp", "git", "pnpm", "npm", "bun", "dotnet", "pe-sdk", "vitest", "gh", "python", "python3", "node", "pea", "t3", "uv"}
 
 
 def family(name, cmd):

@@ -23,7 +23,7 @@ import { NO_INPUTS, OBSERVED } from "../src/selection/schema.ts";
 import { FeedDeps, RevitFleet } from "../src/services.ts";
 import { SpaceObservations } from "../src/space/index.ts";
 import { effectTest } from "./effect-test.ts";
-import { SSE_EVENT_TYPES } from "@positive-energy/revit-client/protocol";
+import { SSE_EVENT_TYPES } from "@positive-energy/sdk-client/protocol";
 import {
   createInMemoryTestLayer,
   makeDurableStorage,

@@ -26,7 +26,7 @@ import {
   normalizeSourceRoot,
   sourceServiceName,
   type ServiceTokenWrapper,
-} from "@positive-energy/revit-client/pe-service";
+} from "@positive-energy/sdk-client/pe-service";
 
 export {
   discoverServiceSync,
@@ -35,8 +35,8 @@ export {
   parseProcessStartUtcToTicks,
   sourceServiceName,
   type ServiceToken,
-} from "@positive-energy/revit-client/pe-service";
-export { discoverPublicSessionsDetailed } from "@positive-energy/revit-client/session-discovery";
+} from "@positive-energy/sdk-client/pe-service";
+export { discoverPublicSessionsDetailed } from "@positive-energy/sdk-client/session-discovery";
 
 export const wrapServiceToken: ServiceTokenWrapper = (token, sourcePath) => {
   if (!token) return () => "";

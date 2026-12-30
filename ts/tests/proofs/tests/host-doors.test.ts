@@ -1,9 +1,9 @@
 import { startHostInstance } from "@pe/host/scripts/host-instance.ts";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { createPeClient } from "@pe/product-catalog/catalog";
-import { discoverService } from "@positive-energy/revit-client/pe-service";
+import { discoverService } from "@positive-energy/sdk-client/pe-service";
 import { randomUUID } from "node:crypto";
-import { isPidAlive } from "@positive-energy/revit-client/process-identity";
+import { isPidAlive } from "@positive-energy/sdk-client/process-identity";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -73,8 +73,8 @@ test("recents come from the Host's own home; an exact title wins, an unclear or 
   const revit = join(theirs, "Autodesk", "Revit", "Autodesk Revit 2026");
   mkdirSync(revit, { recursive: true });
   writeFileSync(join(revit, "Revit.ini"), "[Recent File List]\nFile1=/theirs/Private.rvt\n");
-  process.env.PE_REVIT_APPDATA = theirs;
-  onTestFinished(() => void delete process.env.PE_REVIT_APPDATA);
+  process.env.PE_SDK_APPDATA = theirs;
+  onTestFinished(() => void delete process.env.PE_SDK_APPDATA);
   const instance = await started();
   const client = createPeClient(instance.url, instance.fetch);
   const listed = async () =>

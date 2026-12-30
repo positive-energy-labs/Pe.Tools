@@ -13,7 +13,7 @@ import {
   discoverService,
   formatProcessStartUtc,
   readServiceFile,
-} from "@positive-energy/revit-client/pe-service";
+} from "@positive-energy/sdk-client/pe-service";
 import { Cause, Clock, Context, Deferred, Effect, Layer, Queue, Schedule, Schema } from "effect";
 import { readdir } from "node:fs/promises";
 import { z } from "zod";

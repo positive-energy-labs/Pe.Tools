@@ -2,11 +2,11 @@ import { NodeHttpServer } from "@effect/platform-node";
 import { gestures, openBrowser } from "@pe/browser";
 import { hostProcessIdentity, productPathNames } from "@pe/host-contracts/contracts";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
-import { serviceFilePath } from "@positive-energy/revit-client/pe-service";
+import { serviceFilePath } from "@positive-energy/sdk-client/pe-service";
 import {
   claimServiceHost,
   type ServiceHostHandle,
-} from "@positive-energy/revit-client/pe-service-host";
+} from "@positive-energy/sdk-client/pe-service-host";
 import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { Deferred, Effect, Layer, Scope } from "effect";
 import { HttpRouter } from "effect/http";

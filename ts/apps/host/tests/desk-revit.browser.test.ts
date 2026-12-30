@@ -311,7 +311,7 @@ test("Chromium: a force stop of a Revit that answers again is refused, and the D
   );
   await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["force stop"]);
   expect(await hintOf(page, "force stop")).toBe(
-    `pe-revit session stop --launch ${SDK_SESSION_ID} --unsaved discard --force`,
+    `pe-sdk session stop --launch ${SDK_SESSION_ID} --unsaved discard --force`,
   );
   const answers = sessionCensus([openRevit(process, open)]);
   sdk.say({
@@ -406,7 +406,7 @@ test("Chromium: a stop that cannot save a document names it, and Revit stays on 
   );
   await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["restart", "stop"]);
   expect(await hintOf(page, "stop")).toBe(
-    `pe-revit session stop --launch ${SDK_SESSION_ID} --unsaved keep`,
+    `pe-sdk session stop --launch ${SDK_SESSION_ID} --unsaved keep`,
   );
   expect(await clickIn(page, "[data-desk-verbs]", "stop")).toBe(true);
   await expect.poll(() => clickIn(page, ":popover-open", "save and stop")).toBe(true);
@@ -540,7 +540,7 @@ test("Chromium: a restart refused because a document has no file says so, and Re
   );
   await expect.poll(() => clickIn(page, "[data-desk-verbs]", "restart")).toBe(true);
   expect(await hintOf(page, "restart")).toBe(
-    `pe-revit session reset --launch ${SDK_SESSION_ID} --reopen-documents --unsaved keep`,
+    `pe-sdk session reset --launch ${SDK_SESSION_ID} --reopen-documents --unsaved keep`,
   );
   await expect.poll(() => clickIn(page, ":popover-open", "restart, save first")).toBe(true);
   await expect.poll(() => deskText(page)).toContain("have no file to reopen: 'Pump room'");

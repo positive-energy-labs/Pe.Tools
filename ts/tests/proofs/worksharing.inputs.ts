@@ -7,7 +7,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { createPeClient } from "@pe/product-catalog/catalog";
-import { formatProcessStartUtc } from "@positive-energy/revit-client/process-identity";
+import { formatProcessStartUtc } from "@positive-energy/sdk-client/process-identity";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, win32 } from "node:path";
@@ -86,8 +86,8 @@ export const TOOLBAR_CLOSE = `using System.Reflection;
 ${at}var commands = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("Pe.App.Generation.Commands.GenerationCommands")).Last(t => t is not null)!;
 MethodInfo Named(string name) => commands.GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic)!;
 var action = commands.GetNestedType("CloseAction", BindingFlags.NonPublic)!;
-var holdings = Pe.Revit.Public.Db.DocumentHoldingsReader.Read(at, Arg<string>("key"));
-var central = new Pe.Revit.Public.Db.FileIdentityGuard().IsCentralFile(at.PathName, holdings.CentralModelPath) == true;
+var holdings = PeSdk.Public.Db.DocumentHoldingsReader.Read(at, Arg<string>("key"));
+var central = new PeSdk.Public.Db.FileIdentityGuard().IsCentralFile(at.PathName, holdings.CentralModelPath) == true;
 var links = (System.Collections.IEnumerable)Named("BuildCloseLinks").Invoke(null, new object[] { at, holdings, false, central })!;
 var offered = links.Cast<object>().Select(link => link.GetType().GetProperty("Outcome")!.GetValue(link)!.ToString()).ToArray();
 var said = new[] { "Save", "SaveAndKeepAll", "SaveAndReleaseUnchanged" }.Select(name => {

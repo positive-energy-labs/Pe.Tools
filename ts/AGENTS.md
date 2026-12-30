@@ -33,7 +33,7 @@ Names may change, but the authority boundaries should not blur.
 
 `pea` is the user product entrypoint. It is a thin CLI over the host: T3 owns Pea conversations, execution, and inference under ADR 0040. It is not the semantic authority for Revit behavior, settings semantics, JSON schema generation, product layout, or Host operation contracts.
 
-There is no separate dev agent surface anymore (`peco` was deleted): the SDK `pe-revit` CLI/MCP owns execution-loop and test mechanics, and the `pea` MCP server owns product tools.
+There is no separate dev agent surface anymore (`peco` was deleted): the SDK `pe-sdk` CLI/MCP owns execution-loop and test mechanics, and the `pea` MCP server owns product tools.
 
 `@pe/runtime` is the thin shared runtime helper package below Pea and tooling. Keep it limited to route-workspace state, resource streams, invocation scope, runtime-owner resolution, and analytics that need Pe-owned policy. T3 owns the agent loop, models, provider settings, and conversation state. The host projects Pe-owned session views from `apps/host/src/engine/`.
 

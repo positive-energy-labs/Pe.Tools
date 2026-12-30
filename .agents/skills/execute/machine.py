@@ -19,7 +19,7 @@ kinds: light (one package tsc, touched tests, one guard); takes no lane
        build (a C# build or portable C# test project, a web bundle, all guards)
        codegen (a multi-package tsc; children may run it)
        suite (full vitest, a workspace-wide check)
-       revit-test (pe-revit test, one Revit, no host)                     needs windows-desk
+       revit-test (pe-sdk test, one Revit, no host)                     needs windows-desk
        browser (dev host + web + one Chrome, no Revit)
        revit-drive (one Revit + host + web + Chrome, all cold; a driver whose Revit is already up asks for browser)  needs windows-desk
 
@@ -32,10 +32,10 @@ capabilities: windows-desk, windows, linux. `windows` is the PC with private fil
 
 Floors come from the 2026-11-03 machine budget: measured footprint plus about 2 GiB headroom.
        revit-test 6 and revit-drive 8 are the owner ruling of 2026-11-23 ("10 GiB is enough"), down from 8 and 14.
-`stop` never touches Revit (pe-revit session owns it), the installed product host, agent hosts,
+`stop` never touches Revit (pe-sdk session owns it), the installed product host, agent hosts,
        or any process named in PE_PROTECTED_PROCS (comma-separated process names or command-line fragments).
 `admit` is diagnostic only: a snapshot cannot reserve capacity. Use `run` for a bounded command.
-admit-only: revit-test, revit-drive; pe-revit session owns SDK lifetimes.
+admit-only: revit-test, revit-drive; pe-sdk session owns SDK lifetimes.
 Pruning editors and bystander apps is explicit; admission never stops someone else's work.
 Receipts: .artifacts/machine/stops.jsonl in the root checkout, one line per stop, with the caller's T3 thread.
 """

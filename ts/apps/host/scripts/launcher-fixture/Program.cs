@@ -23,7 +23,7 @@ internal static class LauncherFixture {
                 noBreakawayJobFlags = Pe.Launcher.Launcher.JobLimitFlags(false),
                 breakawayCreationFlags = Pe.Launcher.Launcher.BreakawayCreationFlags,
                 breakawayCommandLine = Pe.Launcher.Launcher.BuildCommandLine(
-                    @"C:\Program Files\pe-revit.exe",
+                    @"C:\Program Files\pe-sdk.exe",
                     ["update", "apply", "a\"b", @"C:\dir with space\"]
                 ),
             }));

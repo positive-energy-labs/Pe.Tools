@@ -11,7 +11,7 @@ Owns ordinary non-Revit tests for shared contracts, host boundaries, product lay
 ## Validation
 
 ```powershell
-dotnet tool run pe-revit -- test --project dotnet/Pe.Shared.Tests/Pe.Shared.Tests.csproj
+dotnet tool run pe-sdk -- test --project dotnet/Pe.Shared.Tests/Pe.Shared.Tests.csproj
 ```
 
 Deterministic proof; no Revit. A passing run proves ordinary package behavior only; it does not prove loaded Revit runtime freshness.

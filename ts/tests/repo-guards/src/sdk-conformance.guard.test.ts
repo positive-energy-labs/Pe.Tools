@@ -66,7 +66,7 @@ describe("SDK v2 static conformance guards", () => {
 
     expect(productInstallLayout).toEqual(expectedLayout);
     expect(productInstallLayout["PathShim:pea"]).toBe("shims/pea.cmd");
-    expect(productInstallLayout["Cli:pe-revit"]).toBe("cli/pe-revit/pe-revit.exe");
+    expect(productInstallLayout["Cli:pe-sdk"]).toBe("cli/pe-sdk/pe-sdk.exe");
     const generatedProduct = readFileSync(
       resolve(REPO, "ts/packages/host-contracts/src/vendor/generated/product.g.ts"),
       "utf8",
@@ -76,13 +76,13 @@ describe("SDK v2 static conformance guards", () => {
     }
   });
 
-  it("Guard C: every pe-revit command and flag in tools/*.py, tools/release-sandbox/*.ps1, ts/scripts/prove-installer.ts and .github/workflows/*.yml matches real pe-revit CLI grammar", () => {
+  it("Guard C: every pe-sdk command and flag in tools/*.py, tools/release-sandbox/*.ps1, ts/scripts/prove-installer.ts and .github/workflows/*.yml matches real pe-sdk CLI grammar", () => {
     const helpCache = new Map<string, string>();
     const readHelp = (tokens: readonly string[]): string => {
       const key = tokens.join(" ");
       const cached = helpCache.get(key);
       if (cached !== undefined) return cached;
-      const out = execFileSync("dotnet", ["tool", "run", "pe-revit", "--", ...tokens, "--help"], {
+      const out = execFileSync("dotnet", ["tool", "run", "pe-sdk", "--", ...tokens, "--help"], {
         cwd: REPO,
         encoding: "utf8",
       });
@@ -150,7 +150,7 @@ describe("SDK v2 static conformance guards", () => {
       const verb = tokens[0]!;
       if (verb.startsWith("-")) return;
       if (!rootGrammar.commands.has(verb)) {
-        violations.push(`${rel}: unknown pe-revit command '${verb}' in "${raw}"`);
+        violations.push(`${rel}: unknown pe-sdk command '${verb}' in "${raw}"`);
         return;
       }
       const verbGrammar = getSubGrammar([verb]);
@@ -166,16 +166,16 @@ describe("SDK v2 static conformance guards", () => {
         const flag = tok.split("=")[0]!;
         if (!activeGrammar.options.has(flag) && !rootGrammar.options.has(flag)) {
           violations.push(
-            `${rel}: unknown pe-revit option '${flag}' for '${tokens.slice(0, idx).join(" ")}' in "${raw}"`,
+            `${rel}: unknown pe-sdk option '${flag}' for '${tokens.slice(0, idx).join(" ")}' in "${raw}"`,
           );
         }
       }
     };
 
     const shellInvokeRegex =
-      /(?:dotnet\s+tool\s+run\s+pe-revit\s+--|pe-revit\.exe)\s+([a-z][a-z0-9-]*(?:\s+[a-z][a-z0-9-]*)?(?:\s+--[a-z][a-z0-9-]*(?:\s+[^\s"'`#;&|)]+)?)*)/g;
+      /(?:dotnet\s+tool\s+run\s+pe-sdk\s+--|pe-sdk\.exe)\s+([a-z][a-z0-9-]*(?:\s+[a-z][a-z0-9-]*)?(?:\s+--[a-z][a-z0-9-]*(?:\s+[^\s"'`#;&|)]+)?)*)/g;
     const psInvokeSdkRegex = /Invoke-Sdk\s+@\(([^)]+)\)/g;
-    const pyArrayInvokeRegex = /"pe-revit"\s*,\s*"--"\s*,\s*([^\])]+)/g;
+    const pyArrayInvokeRegex = /"pe-sdk"\s*,\s*"--"\s*,\s*([^\])]+)/g;
 
     for (const file of targetFiles) {
       const content = readFileSync(file, "utf8");

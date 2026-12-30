@@ -13,7 +13,7 @@ import {
   type ResponseAvailability,
   type SseEventEnvelope,
   type TrackedDocumentSummary,
-} from "@positive-energy/revit-client/protocol";
+} from "@positive-energy/sdk-client/protocol";
 import { JournaledHomeWrite } from "../src/homes/index.ts";
 import { drizzle } from "drizzle-orm/node-sqlite";
 import { Deferred, Effect, Layer, Option, PubSub, Ref, Stream } from "effect";

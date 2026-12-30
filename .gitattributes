@@ -40,7 +40,7 @@ examples/pods/** text eol=lf
 # A committed generated file is never merged as text. When both sides changed it, Git stops with a
 # conflict and leaves our side in the tree: rebuild the file, then `git add` it. `pnpm --dir ts codegen`
 # rebuilds all of them but three. `core-skills.generated.ts` comes from `python .agents/skills/check.py --fix`,
-# `product.g.ts` from `pe-revit context product`,
+# `product.g.ts` from `pe-sdk context product`,
 # and `routeTree.gen.ts` from `pnpm --dir ts/apps/web generate-routes`.
 *.generated.ts -merge
 *.generated.cs -merge

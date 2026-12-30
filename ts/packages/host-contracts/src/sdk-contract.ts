@@ -1,7 +1,7 @@
 import { z } from "zod";
-export * from "@positive-energy/revit-client/protocol";
-export * from "@positive-energy/revit-client/operator-protocol";
-export * from "@positive-energy/revit-client/outcome";
+export * from "@positive-energy/sdk-client/protocol";
+export * from "@positive-energy/sdk-client/operator-protocol";
+export * from "@positive-energy/sdk-client/outcome";
 
 const UpdateProgressPhaseValues = [
   "checking",

@@ -8,7 +8,7 @@ packages:
 catalogMode: prefer
 
 catalog:
-  "@positive-energy/revit-client": 2.0.0-beta.7
+  "@positive-energy/sdk-client": 2.0.0-beta.7
   "@effect/atom-react": 4.2.0
   "@effect/platform-node": 4.2.0
   effect: 4.2.0
@@ -85,7 +85,7 @@ minimumReleaseAgeExclude:
   - "@tsrs/win32-arm64@7.1.0-beta.tsrs8"
   - "@tsrs/win32-x64@7.1.0-beta.tsrs8"
   - tsrs@7.1.0-beta.tsrs8
-  - "@positive-energy/revit-client"
+  - "@positive-energy/sdk-client"
 
 enableGlobalVirtualStore: true
 # A checkout installed before the shared store has the old layout. Without a terminal pnpm

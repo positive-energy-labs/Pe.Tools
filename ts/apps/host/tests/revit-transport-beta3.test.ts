@@ -12,8 +12,8 @@ import {
   RevitAgentRpcError,
   RevitRequestNotSentError,
   unwrapOpResult,
-} from "@positive-energy/revit-client/client";
-import { ERROR_CODES, type OpEnvelope } from "@positive-energy/revit-client/protocol";
+} from "@positive-energy/sdk-client/client";
+import { ERROR_CODES, type OpEnvelope } from "@positive-energy/sdk-client/protocol";
 import { Context, Effect, Layer, Stream } from "effect";
 import { describe, expect, test } from "vite-plus/test";
 import { z } from "zod";
@@ -34,7 +34,7 @@ const SESSION: RevitSessionRef = {
   selector: { lane: "dev", serviceName: "s-beta3", sourceRoot: null, installedRoot: null },
 };
 
-describe("Pe.Revit.Sdk 2.0.0-beta.3 Host transport contracts", () => {
+describe("PeSdk 2.0.0-beta.3 Host transport contracts", () => {
   test("classifies RevitRequestNotSentError as not-sent and refused pre-effect", async () => {
     const client = new RevitAgentClient({ expectedProductId: "Pe.Tools", maxFrameBytes: 64 });
     await client.close();

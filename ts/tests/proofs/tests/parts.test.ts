@@ -13,12 +13,12 @@ test("prepare knows the commands it has to build for", () => {
     words: ["rooms", "-t", "flags"],
   });
   const project = "dotnet/Pe.App/Pe.App.csproj";
-  expect(words(`dotnet tool run pe-revit -- test --project ${project} --year 2026`)).toEqual({
+  expect(words(`dotnet tool run pe-sdk -- test --project ${project} --year 2026`)).toEqual({
     kind: "project",
     project,
     configuration: "Debug.R26",
   });
-  expect(words(`pe-revit session match --project=${project} --configuration Release.R25`)).toEqual({
+  expect(words(`pe-sdk session match --project=${project} --configuration Release.R25`)).toEqual({
     kind: "project",
     project,
     configuration: "Release.R25",
@@ -31,7 +31,7 @@ test("prepare knows the commands it has to build for", () => {
 test("an SDK client other than the pinned one stops the run before it builds", () => {
   const root = mkdtempSync(join(tmpdir(), "pe-client-"));
   onTestFinished(() => rmSync(root, { recursive: true }));
-  const client = join(root, "ts/tests/proofs/node_modules/@positive-energy/revit-client");
+  const client = join(root, "ts/tests/proofs/node_modules/@positive-energy/sdk-client");
   mkdirSync(client, { recursive: true });
   const pin = { "msbuild-sdks": { PeSdk: "2.0.0" } };
   writeFileSync(join(root, "global.json"), JSON.stringify(pin));

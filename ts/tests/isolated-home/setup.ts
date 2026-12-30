@@ -7,7 +7,7 @@ const home = mkdtempSync(join(root, "file-"));
 process.env.PE_TOOLS_PRODUCT_HOME = join(home, "product");
 delete process.env.PE_TOOLS_SHARED_ROOT;
 process.env.LOCALAPPDATA = join(home, "local");
-process.env.PE_REVIT_STATE_ROOT = join(home, "sdk");
+process.env.PE_SDK_STATE_ROOT = join(home, "sdk");
 process.env.PE_SESSION_REGISTRY_ROOT = join(home, "sdk", "registry");
 process.env.PE_SESSION_FILES_ROOT = join(home, "sdk", "files");
 process.env.PE_SERVICE_STATE_ROOT = join(home, "sdk", "services");

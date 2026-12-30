@@ -1,5 +1,5 @@
 # Every command this repo defines is a task here, and `mise tasks` lists them. Words after the task name go to the
-# command; put `--` first to pass `--help`. A tool's own command line (vp, tsrs, pe-revit) is not wrapped.
+# command; put `--` first to pass `--help`. A tool's own command line (vp, tsrs, pe-sdk) is not wrapped.
 # They live outside mise.toml because that file's tool pins decide when the model checks rerun.
 
 [setup]
@@ -55,7 +55,7 @@ run = "python tools/workstation.py build-lane -- dotnet test dotnet/Pe.Shared.Po
 
 [test-revit]
 description = "C# tests inside Revit: --project <csproj> --year 2026 --match '*Name*'. --fresh before landing"
-run = "dotnet tool run pe-revit -- test"
+run = "dotnet tool run pe-sdk -- test"
 
 [read-houses]
 description = "Read room envelopes from the private houses.json list in Revit (`-- -t <alias>` runs one)"

@@ -58,7 +58,7 @@ const record = { ...session, products: [], startupDirectory, journalPath: "", st
 for (const folder of ["sessions", "startup"])
   mkdirSync(join(stateRoot, folder), { recursive: true });
 writeFileSync(join(stateRoot, "sessions", "l-1.session.json"), JSON.stringify(record));
-process.env.PE_REVIT_STATE_ROOT = stateRoot;
+process.env.PE_SDK_STATE_ROOT = stateRoot;
 process.env.APPDATA = join(root, "appdata");
 
 test("a proof starts only when its Host lists the document that Revit opened", async (context) => {

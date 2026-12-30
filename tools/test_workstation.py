@@ -71,7 +71,7 @@ class WorkstationTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0, "Python 3.13.5\n", "")
             if args[0] == "powershell.exe":
                 return subprocess.CompletedProcess(args, 0, '{"revit":[],"signing":0}\n', "")
-            if args[:4] == ("dotnet", "tool", "run", "pe-revit"):
+            if args[:4] == ("dotnet", "tool", "run", "pe-sdk"):
                 return subprocess.CompletedProcess(args, 1, "", "")
             return subprocess.CompletedProcess(args, 0, "", "")
 
@@ -409,7 +409,7 @@ class SavedPathTests(unittest.TestCase):
 
 class BuildLaneTests(unittest.TestCase):
     def test_only_builds_take_the_build_lane(self):
-        pe_revit = ["dotnet", "tool", "run", "pe-revit", "--"]
+        pe_revit = ["dotnet", "tool", "run", "pe-sdk", "--"]
         for command, laned in (
             (["dotnet", "build", "dotnet/Pe.App/Pe.App.csproj"], True),
             (["dotnet", "tool", "restore"], False),
@@ -462,7 +462,7 @@ class CleanroomSdkWorkstationTests(unittest.TestCase):
         ) as mocked:
             inv = workstation.windows_inventory()
         self.assertEqual({"revit": ["2025", "2026"], "signing": 2}, inv)
-        mocked.assert_called_once_with("dotnet", "tool", "run", "pe-revit", "--", "doctor", "--json")
+        mocked.assert_called_once_with("dotnet", "tool", "run", "pe-sdk", "--", "doctor", "--json")
 
 
 if __name__ == "__main__":

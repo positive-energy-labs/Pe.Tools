@@ -49,7 +49,7 @@ async function start(waitMs: number) {
       stateRoot: join(dir, "sdk"),
       sessionFilesRoot: join(dir, "sdk-files"),
       sdkEnv: {
-        PE_REVIT_STATE_ROOT: join(dir, "sdk"),
+        PE_SDK_STATE_ROOT: join(dir, "sdk"),
         PATH: sdk.path,
       },
     }),

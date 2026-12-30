@@ -4,8 +4,8 @@ import {
   type CapabilityRecent,
   type Machine,
 } from "@pe/host-contracts/agent";
-import type { PublicSessionObservation } from "@positive-energy/revit-client/operator-protocol";
-import type { CloudDocEntry, OpEnvelope } from "@positive-energy/revit-client/protocol";
+import type { PublicSessionObservation } from "@positive-energy/sdk-client/operator-protocol";
+import type { CloudDocEntry, OpEnvelope } from "@positive-energy/sdk-client/protocol";
 import { Effect, Option, RcMap } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { readdir, readFile } from "node:fs/promises";
@@ -111,7 +111,7 @@ function decodeRevitIni(bytes: Buffer): string {
 async function readRevitIniRecents(appDataRoot?: string): Promise<CapabilityRecent[]> {
   const base =
     appDataRoot ??
-    process.env.PE_REVIT_APPDATA?.trim() ??
+    process.env.PE_SDK_APPDATA?.trim() ??
     (process.platform === "win32" ? process.env.APPDATA : undefined);
   if (!base) return [];
   const revitDir = join(base, "Autodesk", "Revit");

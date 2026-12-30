@@ -5,10 +5,10 @@ using Pe.App.Commands.PeTools;
 using Pe.App.Host;
 using Pe.App.Shell;
 using Pe.App.Toolbar;
-using Pe.Revit.Public.Identity;
-using Pe.Revit.Public.Operations;
-using Pe.Revit.Public.Ui;
-using Pe.Revit.Public.Wire;
+using PeSdk.Public.Identity;
+using PeSdk.Public.Operations;
+using PeSdk.Public.Ui;
+using PeSdk.Public.Wire;
 using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.Product;
 using Pe.Shared.StorageRuntime;
@@ -286,7 +286,7 @@ public sealed class PeToolsProduct : IPeProduct {
 
     private static string? TryReadLaunchId(string? productSlug) {
         try {
-            var intentDir = Environment.GetEnvironmentVariable("PE_REVIT_INTENT_DIR");
+            var intentDir = Environment.GetEnvironmentVariable("PE_SDK_INTENT_DIR");
             if (string.IsNullOrWhiteSpace(intentDir) || !Directory.Exists(intentDir)) return null;
             var preferred = !string.IsNullOrWhiteSpace(productSlug)
                 ? Path.Combine(intentDir, $"{productSlug}.intent.json")

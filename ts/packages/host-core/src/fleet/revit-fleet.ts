@@ -12,7 +12,7 @@ import {
   type OpRequestEnvelope,
   type SseEventEnvelope,
   type TrackedDocumentSummary,
-} from "@positive-energy/revit-client/protocol";
+} from "@positive-energy/sdk-client/protocol";
 import {
   Clock,
   Context,

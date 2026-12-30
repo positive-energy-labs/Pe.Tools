@@ -25,7 +25,7 @@ try {
   if (external.length) throw Error(`External imports: ${external.join(", ")}`);
   const inputs = await bundle.watchFiles;
   const forbidden = inputs.filter((file) =>
-    /\/(generated|effect|@positive-energy\/revit-client|fixtures)\/|\.generated\.|[.-]fixture\.|\/agent\/(index|product|handle|command-handle)\.ts$/.test(
+    /\/(generated|effect|@positive-energy\/sdk-client|fixtures)\/|\.generated\.|[.-]fixture\.|\/agent\/(index|product|handle|command-handle)\.ts$/.test(
       file.replaceAll("\\", "/"),
     ),
   );

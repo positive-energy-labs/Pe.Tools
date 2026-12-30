@@ -560,7 +560,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
     let refusal: string | undefined;
     let said: Record<string, unknown> = {};
     const sdk: StepContribution = {
-      kind: "pe-revit-operator",
+      kind: "pe-sdk-operator",
       dispatch: ({ input }) =>
         Effect.sync(() => {
           const call = input as { rpc: string; params?: Record<string, unknown> };
@@ -759,7 +759,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
     }
   });
 
-  test("instances: pe-revit-cli steps enforce document fences, persist request IDs for recovery and honor cancellation", async () => {
+  test("instances: pe-sdk-cli steps enforce document fences, persist request IDs for recovery and honor cancellation", async () => {
     const dir = makeIsolatedTempDir(join(tmpdir(), "pe-instances-2b-"));
     cleanup.push(dir);
     const scope = Scope.makeUnsafe();
@@ -777,7 +777,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
     const startedGate = Deferred.makeUnsafe<string>();
 
     const cliStep: StepContribution = {
-      kind: "pe-revit-cli",
+      kind: "pe-sdk-cli",
       dispatch: (step) =>
         Effect.gen(function* () {
           dispatched.push(step);
@@ -854,7 +854,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
         ) =>
           step
             .contributed({
-              kind: "pe-revit-cli",
+              kind: "pe-sdk-cli",
               key: "instances.close",
               requestId: p.stepId,
               input: {
@@ -877,7 +877,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
               ),
             ),
         recover: (p: { stepId: string }, recovery: import("@pe/host-core").StepRecovery) =>
-          recovery.contributedOpState("pe-revit-cli", p.stepId).pipe(
+          recovery.contributedOpState("pe-sdk-cli", p.stepId).pipe(
             Effect.flatMap((d) =>
               d.outcome.kind === "succeeded"
                 ? Effect.succeed({ result: d.outcome.result })
@@ -1394,7 +1394,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
         stateRoot: join(dir, "sdk"),
         sessionFilesRoot: join(dir, "sdk-files"),
         sdkEnv: {
-          PE_REVIT_STATE_ROOT: join(dir, "sdk"),
+          PE_SDK_STATE_ROOT: join(dir, "sdk"),
           PATH: sdk.path,
         },
       },
@@ -1404,7 +1404,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
     const sdkStepIds: string[] = [];
     let adoptOutcome: "unknown" | "succeeded" = "unknown";
     const sdkRunner: StepContribution = {
-      kind: "pe-revit-operator",
+      kind: "pe-sdk-operator",
       dispatch: (step) => {
         sdkStepIds.push(step.requestId);
         return Effect.succeed({
@@ -1721,7 +1721,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
     }
   });
 
-  test("compose.ts localPortsLayer wires verifyDesktopDocumentFence into the pe-revit-cli StepContribution", async () => {
+  test("compose.ts localPortsLayer wires verifyDesktopDocumentFence into the pe-sdk-cli StepContribution", async () => {
     const dir = makeIsolatedTempDir(join(tmpdir(), "pe-compose-fence-2b-"));
     cleanup.push(dir);
     const scope = Scope.makeUnsafe();
@@ -1737,7 +1737,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
     const ctx = await settle(Layer.build(ports).pipe(Scope.provide(scope)));
     try {
       const contribs = Context.get(ctx, HostContributions);
-      const revitCli = contribs.steps.find((s) => s.kind === "pe-revit-operator");
+      const revitCli = contribs.steps.find((s) => s.kind === "pe-sdk-operator");
       expect(revitCli).toBeDefined();
       const outcome = await settle(
         revitCli!

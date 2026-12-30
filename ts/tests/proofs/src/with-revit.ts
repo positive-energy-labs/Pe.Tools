@@ -1,8 +1,8 @@
 import type { HostInstanceOptions } from "@pe/host/scripts/host-instance.ts";
 import { documentKeySchema } from "@pe/host-contracts/agent/target";
-import { RevitAgentClient } from "@positive-energy/revit-client/client";
-import type { TrackedDocumentSummary } from "@positive-energy/revit-client/protocol";
-import { resolveStateRoot } from "@positive-energy/revit-client/session-discovery";
+import { RevitAgentClient } from "@positive-energy/sdk-client/client";
+import type { TrackedDocumentSummary } from "@positive-energy/sdk-client/protocol";
+import { resolveStateRoot } from "@positive-energy/sdk-client/session-discovery";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
@@ -27,7 +27,7 @@ export type Proof = Awaited<ReturnType<typeof takeRevit>>;
 const revitClient = (scope: Scope, launchId?: string) => {
   const client = new RevitAgentClient({
     cliBinary: "dotnet",
-    cliPrefixArgs: ["tool", "run", "pe-revit", "--"],
+    cliPrefixArgs: ["tool", "run", "pe-sdk", "--"],
     expectedProductId: PRODUCT,
     defaultTimeoutMs: 900_000,
     ...(launchId ? { launchId, productId: PRODUCT } : {}),
@@ -171,7 +171,7 @@ async function takeRevit(want: Want, scope: Scope) {
       if (!path.startsWith(folder + sep)) throw Error(`${path} is outside ${folder}.`);
       if (!told)
         console.log(
-          `If this proof is killed, free its Revit with: pe-revit session stop --launch ${launchId} --unsaved discard`,
+          `If this proof is killed, free its Revit with: pe-sdk session stop --launch ${launchId} --unsaved discard`,
         );
       told = true;
       const opened = await client.openDocument(

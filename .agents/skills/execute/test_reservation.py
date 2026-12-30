@@ -161,7 +161,7 @@ class LaneTests(unittest.TestCase):
                 p = self.start(sys.executable, str(HERE / 'reservation.py'), kind, '--', sys.executable, '-c', 'raise SystemExit(99)')
                 _, err = self.done(p, 4)
                 self.assertIn('admit-only', err)
-                self.assertIn('pe-revit session', err)
+                self.assertIn('pe-sdk session', err)
 
     @unittest.skipIf(not R.build_cpus(), 'fewer than four cores')
     def test_only_a_build_is_limited_and_the_limit_reaches_a_grandchild(self):

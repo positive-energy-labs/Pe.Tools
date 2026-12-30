@@ -43,7 +43,7 @@ import {
   type ReadR,
 } from "../src/services.ts";
 import { sha256Hex } from "../src/sha256.ts";
-import { SSE_EVENT_TYPES } from "@positive-energy/revit-client/protocol";
+import { SSE_EVENT_TYPES } from "@positive-energy/sdk-client/protocol";
 import { effectTest } from "./effect-test.ts";
 import {
   createInMemoryTestLayer,

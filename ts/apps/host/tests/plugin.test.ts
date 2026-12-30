@@ -1,6 +1,6 @@
 import { hostContextTokenPath, wrapServiceToken } from "@pe/host-contracts/node/service-identity";
-import { readServiceFile } from "@positive-energy/revit-client/pe-service";
-import { claimServiceHost } from "@positive-energy/revit-client/pe-service-host";
+import { readServiceFile } from "@positive-energy/sdk-client/pe-service";
+import { claimServiceHost } from "@positive-energy/sdk-client/pe-service-host";
 import { peDbFencePath } from "@pe/host-internal/sqlite";
 import { peaAgentInstructions } from "@pe/mcps";
 import { peRoutes } from "@pe/product-catalog/catalog";

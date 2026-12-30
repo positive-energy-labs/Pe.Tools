@@ -5,7 +5,7 @@ native.json = {files: [{path, thread, driver, sidechain, bytes, tokens, tools, c
   claude_reqs  {requestId: [ts, model, in, cache_create, cache_read, out]}  max per requestId (Claude); Codex: codex_rows, sum of positive
                deltas of the cumulative token_count, model from the latest turn_context
   tools        rows [ts, name, class, flags]; class in read|edit|shell|test|subagent|browser|delegate|agentmsg|skill|wait|other
-               flags: T test run, B browser/preview, R pe-revit, D git/file deletion, C git commit
+               flags: T test run, B browser/preview, R pe-sdk, D git/file deletion, C git commit
   commits      rows [ts, branch, sha, subject] from `[branch sha] subject` lines in tool output (prefilter: line contains 'changed,')
 native_summary.json = tokens and dollars by model (assemble(); an unpriced model has usd null, never 0) and the tool-class mix.
 Pricing and rate resolution live in ../pricing.py, shared with retro.py.
@@ -14,9 +14,9 @@ import bisect, collections, glob, json, multiprocessing as mp, os, re, time
 from common import *
 
 COMMIT_RE = re.compile(r"\[([A-Za-z0-9_./+@-]+)(?: \(root-commit\))? ([0-9a-f]{7,12})\] ([^\\\"\n]{0,200})")
-TEST_RE = re.compile(r"\b(vitest|pnpm(?: -[\w./:=@-]+)* (?:run )?test|pnpm test|dotnet test|pe-revit test|pytest|jest|bun test|npm (?:run )?test|playwright test|tsc --noEmit|typecheck)\b")
+TEST_RE = re.compile(r"\b(vitest|pnpm(?: -[\w./:=@-]+)* (?:run )?test|pnpm test|dotnet test|pe-sdk test|pytest|jest|bun test|npm (?:run )?test|playwright test|tsc --noEmit|typecheck)\b")
 BROWSER_RE = re.compile(r"playwright|agent-browser|puppeteer|preview_|chrome-devtools|screenshot", re.I)
-PEREVIT_RE = re.compile(r"pe-revit")
+PEREVIT_RE = re.compile(r"pe-sdk")
 DELETE_RE = re.compile(r"git rm\b|Remove-Item|\brm\s+-|\brm\s+[./\w]|git clean|git worktree remove|git branch -[dD]|git reset --hard")
 COMMITCMD_RE = re.compile(r"git (?:-C \S+ )?commit\b")
 EXEC_TOOL_RE = re.compile(r"tools\.([A-Za-z_][A-Za-z_0-9]*)\s*\(")

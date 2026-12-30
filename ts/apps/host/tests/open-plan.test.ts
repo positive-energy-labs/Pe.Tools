@@ -288,7 +288,7 @@ describe("opening says what it will do, then does exactly that", () => {
     );
     await settle(Queue.offer(rosterQueue, { sessions: [], complete: true }));
     const step: StepContribution = {
-      kind: "pe-revit-operator",
+      kind: "pe-sdk-operator",
       dispatch: ({ input }) =>
         Effect.sync(() => {
           const sent = input as {

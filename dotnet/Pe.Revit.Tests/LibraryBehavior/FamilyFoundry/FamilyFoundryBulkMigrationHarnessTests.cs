@@ -636,7 +636,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
                 else if (error is null && Environment.GetEnvironmentVariable("PE_FF_OLD_TEMPLATE_SAVE_DIR") is { Length: > 0 } saveDir) {
                     var exportDiagnostics = new List<(bool IsError, string Message)>();
                     try {
-                        Pe.Revit.Public.Db.RevitFailureScope.Execute(project, accessor => FamilyFailurePolicy.Reject.Apply(accessor, exportDiagnostics), () => {
+                        PeSdk.Public.Db.RevitFailureScope.Execute(project, accessor => FamilyFailurePolicy.Reject.Apply(accessor, exportDiagnostics), () => {
                             var export = new FamilyDocument(project.EditFamily(loaded));
                             try {
                                 var fileName = string.Concat(familyName.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)) + ".rfa";

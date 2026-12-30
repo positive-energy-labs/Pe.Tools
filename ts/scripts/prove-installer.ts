@@ -98,7 +98,7 @@ function pack() {
   );
   process.env.PATH = [join(root, "ts/node_modules/.bin"), process.env.PATH].join(delimiter);
   run("dotnet", [
-    ...["tool", "run", "pe-revit", "--", "package", "--skip-signing"],
+    ...["tool", "run", "pe-sdk", "--", "package", "--skip-signing"],
     ...["--repo-root", root, "--candidate", candidate],
   ]);
   console.log(`Candidate: ${candidate}`);
@@ -187,7 +187,7 @@ function revit() {
   const before = outside();
   let alive = false;
   let passed = false;
-  const cli = join(install, "cli/pe-revit/pe-revit.exe");
+  const cli = join(install, "cli/pe-sdk/pe-sdk.exe");
 
   const sdk = (...args: string[]) => {
     const done = read(cli, [...args, "--state-root", state, "--json"]);
@@ -200,7 +200,7 @@ function revit() {
   };
   const must = (...args: string[]) => {
     const { ok, text, body } = sdk(...args);
-    need(ok, `pe-revit ${args.join(" ")} failed: ${text}`);
+    need(ok, `pe-sdk ${args.join(" ")} failed: ${text}`);
     return body;
   };
 

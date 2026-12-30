@@ -434,9 +434,9 @@ def takes_build_lane(command):
     """Only a build. Anything that may start Revit, a drive too, would block every build and stay pinned to the lane's CPUs."""
     if Path(command[0]).stem.lower() != "dotnet":
         return False
-    if "pe-revit" not in command:
+    if "pe-sdk" not in command:
         return not is_dotnet_tool_restore(command)
-    verb = next((a for a in command[command.index("pe-revit") + 1:] if a != "--"), "")
+    verb = next((a for a in command[command.index("pe-sdk") + 1:] if a != "--"), "")
     return verb == "test" and "--project" in command and not any("Revit.Tests" in a for a in command)
 
 
@@ -458,7 +458,7 @@ def build_lane(command):
 
 
 def windows_inventory():
-    sdk_doc = probe("dotnet", "tool", "run", "pe-revit", "--", "doctor", "--json")
+    sdk_doc = probe("dotnet", "tool", "run", "pe-sdk", "--", "doctor", "--json")
     if sdk_doc.returncode == 0 and sdk_doc.stdout.strip():
         try:
             data = json.loads(sdk_doc.stdout)

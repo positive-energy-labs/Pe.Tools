@@ -4,7 +4,7 @@ import { containsPath, stateTree } from "@pe/host-contracts/node/service-identit
 import type { HostLane, RuntimeOwner } from "@pe/host-contracts/runtime-owner";
 import type { StateDirectory, StatePath, StateRoot } from "@pe/host-contracts/storage-types";
 import type { HostConfig } from "@pe/host-core";
-import { STATE_ROOT_ENV_VAR } from "@positive-energy/revit-client/session-discovery";
+import { STATE_ROOT_ENV_VAR } from "@positive-energy/sdk-client/session-discovery";
 import type { PeaRuntimeCapabilities } from "@pe/runtime";
 import { resolveRuntimeOwner } from "@pe/runtime/runtime-owner";
 import { Context, Layer } from "effect";

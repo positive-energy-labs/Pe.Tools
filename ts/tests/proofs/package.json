@@ -18,7 +18,7 @@
     "@pe/product-catalog": "workspace:*",
     "@pe/rooms-contract": "workspace:*",
     "@pe/web-kernel": "workspace:*",
-    "@positive-energy/revit-client": "catalog:",
+    "@positive-energy/sdk-client": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
