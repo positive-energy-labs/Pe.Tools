@@ -1060,7 +1060,7 @@ def setup():
             failed |= run(
                 "dotnet",
                 "restore",
-                "dotnet/Pe.App/Pe.App.csproj",
+                "Pe.Tools.slnx",
                 "--configfile",
                 str(config),
                 "-p:Configuration=Debug.R24",

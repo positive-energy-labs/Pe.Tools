@@ -199,19 +199,15 @@ const stages: Stage[] = [
     summaries: 1,
   },
   { name: "SDK wire projection", cwd: TS, command: ["pnpm", "codegen:check"] },
-  ...[
-    { name: "r24", target: "dotnet/Pe.App/Pe.App.csproj" },
-    { name: "r25", target: "Pe.Tools.slnx", after: [loopback] },
-    { name: "r26", target: "Pe.Tools.slnx" },
-  ].map(
-    ({ name, target, after }): Stage => ({
+  ...["r24", "r25", "r26"].map(
+    (name): Stage => ({
       name,
       cwd: ROOT,
       command: [
         ...(noRestore ? ([] as const) : sdkSource),
         "dotnet",
         "build",
-        target,
+        "Pe.Tools.slnx",
         "-c",
         `Debug.${name.toUpperCase()}`,
         ...(noRestore ? ["--no-restore"] : []),
@@ -219,7 +215,7 @@ const stages: Stage[] = [
         "-nologo",
       ],
       cpus: 2,
-      after,
+      after: [loopback],
     }),
   ),
 ];
