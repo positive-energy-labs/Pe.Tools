@@ -47,12 +47,12 @@ public sealed class DuctPortsTests {
                     var ports = element.Ports;
                     Assert.That(ports.Select(port => port.Kind), Is.EqualTo(new[] { "end", "end" }));
                     Assert.That(ports.Select(port => port.ConnectorId).Distinct().Count(), Is.EqualTo(2));
-                    Assert.That(ports.All(port => port.OriginFt.Concat(port.BasisZ).All(double.IsFinite)), Is.True);
+                    Assert.That(ports.All(port => port.OriginFt.Concat(port.BasisZ).All(IsFinite)), Is.True);
                     Assert.That(ports.All(port => port.PhysicalPeers.Count == 0 && !port.IsConnected), Is.True);
                 }
                 foreach (var port in legacy.Elements.Single().Ports) {
                     Assert.That(port.RevitFlow.State, Is.EqualTo(DuctReadState.Value), port.RevitFlow.Error);
-                    Assert.That(port.RevitFlow.Cfm is double cfm && double.IsFinite(cfm), Is.True);
+                    Assert.That(port.RevitFlow.Cfm is double cfm && IsFinite(cfm), Is.True);
                 }
                 foreach (var port in network.Elements.Single().Ports) {
                     Assert.That(port.RevitFlow.State, Is.EqualTo(DuctReadState.Absent));
@@ -74,4 +74,6 @@ public sealed class DuctPortsTests {
             RevitFamilyFixtureHarness.CloseDocument(document);
         }
     }
+
+    private static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
 }

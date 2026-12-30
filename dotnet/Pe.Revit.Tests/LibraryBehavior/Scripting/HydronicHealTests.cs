@@ -32,7 +32,7 @@ public sealed class HydronicHealTests {
             manifest["id"] = id;
             File.WriteAllText(Path.Combine(root, "pod.json"), manifest.ToString());
             ScriptPodSourceBundle Captured() => new(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
-                .Select(path => new ScriptPodSourceFile(Path.GetRelativePath(root, path).Replace('\\', '/'), Convert.ToBase64String(File.ReadAllBytes(path)))).ToList());
+                .Select(path => new ScriptPodSourceFile(BclCompat.GetRelativePath(root, path).Replace('\\', '/'), Convert.ToBase64String(File.ReadAllBytes(path)))).ToList());
             var service = RevitScriptExecutionService.CreateDefault(() => ui);
             document = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
             Pipe[] pipes;

@@ -5,7 +5,7 @@
     "Width":   { "dataType": "Length", "value": "24in" },
     "Height":  { "dataType": "Length", "value": "36in" },
     "Depth":   { "dataType": "Length", "value": "8in" },
-    "Voltage": { "dataType": "ElectricalPotential", "value": "480 V" },
+    "Supply Voltage": { "dataType": "ElectricalPotential", "value": "480 V" },
     "Lookup Key": { "dataType": "Number", "value": 1 },
     "Lookup Result": { "dataType": "Number", "formula": "size_lookup(LookupTableName, \"Lookup Result\", 0, Lookup Key)" },
     "LookupTableName": { "dataType": "Text", "value": "FF Minimal Sizes" }
@@ -24,7 +24,7 @@
     "power": {
       "domain": "Electrical", "systemType": "PowerBalanced",
       "on": "body.top", "at": ["Center (Left/Right)", "Center (Front/Back)"],
-      "associate": { "Voltage": "param:Voltage" }
+      "associate": { "Voltage": "param:Supply Voltage" }
     }
   },
   "settings": { "alwaysVertical": false, "cutWithVoidsWhenLoaded": true },

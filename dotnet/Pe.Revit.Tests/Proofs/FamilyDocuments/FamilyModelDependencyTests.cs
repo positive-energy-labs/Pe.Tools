@@ -29,10 +29,10 @@ public sealed class FamilyModelDependencyTests {
             if (nested is not null) _ = nested.Close(false);
             _ = reopened.Close(false);
         }
-        var hash = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(output));
+        var hash = BclCompat.ComputeSha256Hash(File.ReadAllBytes(output));
         var native = FamilyModelBuild.Build(ui.Application, Model("native-parent", "parent"), modelDirectory: directory).Document;
         _ = native.Close(false);
-        Assert.That(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(output)), Is.EqualTo(hash));
+        Assert.That(BclCompat.ComputeSha256Hash(File.ReadAllBytes(output)), Is.EqualTo(hash));
         Assert.That(ui.Application.Documents.Cast<Document>(), Is.EquivalentTo(before));
         File.WriteAllText(Path.Combine(directory, "leaf.json"), $$"""{ "$schema": "{{SchemaPath}}", "family": { "name": "leaf" } }""");
         File.WriteAllText(Path.Combine(directory, "leaf.rfa"), "Must not fall back after invalid JSON.");

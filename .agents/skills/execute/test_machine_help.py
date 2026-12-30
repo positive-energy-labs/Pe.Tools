@@ -70,5 +70,27 @@ class NeedsTests(unittest.TestCase):
         self.assertIn("unknown capability gpu", str(lines[0]))
 
 
+class ClassifyAndNeedTests(unittest.TestCase):
+    def test_protected_procs_override_classification(self):
+        with patch.dict(machine.os.environ, {"PE_PROTECTED_PROCS": "browserx, \\appdock\\"}):
+            self.assertEqual(machine.classify("chrome", r'"C:\Program Files\BrowserX\chrome.exe" --type=renderer'), ("protected", False))
+            self.assertEqual(machine.classify("browserx", ""), ("protected", False))
+            self.assertEqual(machine.classify("node", r"C:\Tools\AppDock\node.exe"), ("protected", False))
+            self.assertEqual(machine.classify("chrome", r'"C:\Program Files\Google\Chrome\Application\chrome.exe"'), ("bystander", True))
+
+    def test_classify_process_kinds(self):
+        self.assertEqual(machine.classify("chrome", r'"C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=0'), ("agent-browser", True))
+        self.assertEqual(machine.classify("chrome", r'"C:\Program Files\Google\Chrome\Application\chrome.exe"'), ("bystander", True))
+        self.assertEqual(machine.classify("chatgpt", ""), ("bystander", True))
+        self.assertEqual(machine.classify("zed", ""), ("editor", True))
+        self.assertFalse(machine.classify("revit", "")[1])
+        self.assertFalse(machine.classify("claude", "")[1])
+        self.assertEqual(machine.classify("svchost", ""), ("other", False))
+
+    def test_take_need_parses_before_separator(self):
+        self.assertEqual(machine.take_need(["admit", "--need", "linux", "--json"]), ("linux", ["admit", "--json"]))
+        self.assertEqual(machine.take_need(["suite", "--need=windows-desk", "--", "x", "--need", "y"]), ("windows-desk", ["suite", "--", "x", "--need", "y"]))
+
+
 if __name__ == "__main__":
     unittest.main()

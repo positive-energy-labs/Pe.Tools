@@ -20,8 +20,6 @@
     "bundle:ducts-domain": "node products/ducts/domain/scripts/bundle-standalone.ts",
     "test:browser": "vp run --filter @pe/browser test",
     "test:browser:product": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/boot-smoke.ts",
-    "test:browser:stop-sync": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/stop-sync-web.ts",
-    "test:browser:open-plan": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/open-plan-web.ts",
     "test:browser:pod-examples": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/pod-examples.ts",
     "test:browser:hydronic": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/hydronic.ts",
     "test:browser:report-to-ducts": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/report-to-ducts.ts",
