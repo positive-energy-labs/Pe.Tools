@@ -76,7 +76,7 @@ jobs:
           dotnet tool restore
           dotnet restore dotnet/Pe.App/Pe.App.csproj -p:Configuration=Release.R25
 
-      - name: Stage @pe/revit-client tarball
+      - name: Stage @positive-energy/revit-client tarball
         env:
           GH_TOKEN: ${{ github.token }}
         run: python tools/workstation.py stage-npm-client

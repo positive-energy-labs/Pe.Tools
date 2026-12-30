@@ -4,8 +4,8 @@ import {
   type CapabilityRecent,
   type Machine,
 } from "@pe/host-contracts/agent";
-import type { PublicSessionObservation } from "@pe/revit-client/operator-protocol";
-import type { CloudDocEntry, OpEnvelope } from "@pe/revit-client/protocol";
+import type { PublicSessionObservation } from "@positive-energy/revit-client/operator-protocol";
+import type { CloudDocEntry, OpEnvelope } from "@positive-energy/revit-client/protocol";
 import { Effect, Option, RcMap } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { readdir, readFile } from "node:fs/promises";

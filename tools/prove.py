@@ -29,7 +29,7 @@ PE_GEN_CSPROJ = ROOT / "dotnet/Pe.App.Generation/Pe.App.Generation.csproj"
 PE_TESTS_CSPROJ = ROOT / "dotnet/Pe.Revit.Tests/Pe.Revit.Tests.csproj"
 
 SHARED_EDITING_SCRIPT = r"""
-import { RevitAgentClient, interpretOpOutcome } from "@pe/revit-client";
+import { RevitAgentClient, interpretOpOutcome } from "@positive-energy/revit-client";
 import { evidenceFor } from "../../packages/host-core/src/journal/cell-proof.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";

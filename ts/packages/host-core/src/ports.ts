@@ -9,7 +9,7 @@ import type {
   OpsCancelResult,
   SseEventEnvelope,
   TrackedDocumentSummary,
-} from "@pe/revit-client/protocol";
+} from "@positive-energy/revit-client/protocol";
 
 export type { HostLane };
 

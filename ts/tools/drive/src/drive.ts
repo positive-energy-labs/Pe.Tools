@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openBrowser, type BrowserSession, type OpenBrowserOptions } from "@pe/browser";
-import type { RevitAgentClient } from "@pe/revit-client/client";
+import type { RevitAgentClient } from "@positive-energy/revit-client/client";
 import {
   activeSessionIdFor,
   createSdkClient,

@@ -16,7 +16,7 @@ import {
   type OpsCancelResult,
   type SseEventEnvelope,
   type TrackedDocumentSummary,
-} from "@pe/revit-client/protocol";
+} from "@positive-energy/revit-client/protocol";
 import {
   Clock,
   Context,

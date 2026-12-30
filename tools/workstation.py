@@ -163,7 +163,7 @@ def lockfile_npm_client_spec(lockfile=None):
         return None, None
     text = path.read_text(encoding="utf-8")
     match = re.search(
-        r"^[ \t]*'@pe/revit-client@file:\.\./\.artifacts/sdk/pe-revit-client\.tgz':[ \t]*\r?\n"
+        r"^[ \t]*'@positive-energy/revit-client@file:\.\./\.artifacts/sdk/pe-revit-client\.tgz':[ \t]*\r?\n"
         r"((?:[ \t]+.*\r?\n)*)",
         text,
         re.M,
@@ -291,7 +291,7 @@ def stage_npm_client(source=None, *, lockfile=None, verify_lockfile=True):
     expected_sri, lock_version = lockfile_npm_client_spec(lockfile) if verify_lockfile else (None, None)
     if verify_lockfile and lock_version and lock_version != pin:
         print(
-            f"SDK version mismatch: global.json pins {pin} but ts/pnpm-lock.yaml locks @pe/revit-client@{lock_version}.",
+            f"SDK version mismatch: global.json pins {pin} but ts/pnpm-lock.yaml locks @positive-energy/revit-client@{lock_version}.",
             file=sys.stderr,
         )
         return 1
@@ -347,7 +347,7 @@ def stage_npm_client(source=None, *, lockfile=None, verify_lockfile=True):
             origin = detail
             if src_bytes is None:
                 print(
-                    f"Cannot stage @pe/revit-client@{pin} tarball: {detail}. "
+                    f"Cannot stage @positive-energy/revit-client@{pin} tarball: {detail}. "
                     "Set PE_SDK_FEED, mirror ~/source/feeds/pe-revit-sdk, or attach pe-revit-client-<version>.tgz to the SDK GitHub Release.",
                     file=sys.stderr,
                 )
@@ -1096,7 +1096,7 @@ def main(argv=None):
     actions.add_parser("setup")
     stage_npm = actions.add_parser(
         "stage-npm-client",
-        help="stage @pe/revit-client tarball (PE_SDK_FEED -> ~/source/feeds/pe-revit-sdk -> GitHub Release asset)",
+        help="stage @positive-energy/revit-client tarball (PE_SDK_FEED -> ~/source/feeds/pe-revit-sdk -> GitHub Release asset)",
     )
     stage_npm.add_argument(
         "--skip-lockfile-check",

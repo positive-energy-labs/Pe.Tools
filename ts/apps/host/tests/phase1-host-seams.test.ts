@@ -1,4 +1,4 @@
-import type { ServiceHostHandle } from "@pe/revit-client/pe-service-host";
+import type { ServiceHostHandle } from "@positive-energy/revit-client/pe-service-host";
 import {
   ERROR_CODES,
   SSE_EVENT_TYPES,

@@ -23,8 +23,8 @@ import {
   revitFleetLayer,
 } from "@pe/host-core/fleet";
 import { closeSharedPeDb, sharedPeDb } from "@pe/host-internal/sqlite";
-import { RevitAgentClient, RevitAgentRpcError } from "@pe/revit-client/client";
-import { ERROR_CODES, type OpEnvelope } from "@pe/revit-client/protocol";
+import { RevitAgentClient, RevitAgentRpcError } from "@positive-energy/revit-client/client";
+import { ERROR_CODES, type OpEnvelope } from "@positive-energy/revit-client/protocol";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";

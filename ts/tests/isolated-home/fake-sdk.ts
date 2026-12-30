@@ -8,7 +8,7 @@ import { join, resolve } from "node:path";
 
 const CANONICAL_JSON_PATH = resolve(
   import.meta.dirname,
-  "../../packages/host-contracts/node_modules/@pe/revit-client/dist/canonicalJson.js",
+  "../../packages/host-contracts/node_modules/@positive-energy/revit-client/dist/canonicalJson.js",
 );
 
 export type SdkReply = {

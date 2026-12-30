@@ -13,7 +13,7 @@ import {
 } from "@pe/host-core";
 import { classifyOpEnvelope } from "@pe/host-core/fleet";
 import { LocalOpError } from "@pe/host-internal/local-error";
-import { RevitAgentRpcError, RevitRequestNotSentError } from "@pe/revit-client/client";
+import { RevitAgentRpcError, RevitRequestNotSentError } from "@positive-energy/revit-client/client";
 import {
   HotReloadOutcomeSchema,
   SeatActionResultSchema,
@@ -24,7 +24,7 @@ import {
   ServeSessionStartRequestSchema,
   ServeSessionStopRequestSchema,
   SessionStopResultSchema,
-} from "@pe/revit-client/operator-protocol";
+} from "@positive-energy/revit-client/operator-protocol";
 import {
   CloudDownloadInputSchema,
   DocsCloseInputSchema,
@@ -32,7 +32,7 @@ import {
   DocsReloadInputSchema,
   DocsSaveInputSchema,
   ERROR_CODES,
-} from "@pe/revit-client/protocol";
+} from "@positive-energy/revit-client/protocol";
 import type {
   RhvacListRequest,
   RhvacPathRequest,

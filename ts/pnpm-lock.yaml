@@ -208,7 +208,7 @@ importers:
       '@pe/product-catalog':
         specifier: workspace:*
         version: link:../../packages/product-catalog
-      '@pe/revit-client':
+      '@positive-energy/revit-client':
         specifier: file:../../../.artifacts/sdk/pe-revit-client.tgz
         version: file:../.artifacts/sdk/pe-revit-client.tgz
       '@pe/rooms-contract':
@@ -455,7 +455,7 @@ importers:
 
   packages/host-contracts:
     dependencies:
-      '@pe/revit-client':
+      '@positive-energy/revit-client':
         specifier: file:../../../.artifacts/sdk/pe-revit-client.tgz
         version: file:../.artifacts/sdk/pe-revit-client.tgz
       effect:
@@ -489,7 +489,7 @@ importers:
       '@pe/host-contracts':
         specifier: workspace:*
         version: link:../host-contracts
-      '@pe/revit-client':
+      '@positive-energy/revit-client':
         specifier: file:../../../.artifacts/sdk/pe-revit-client.tgz
         version: file:../.artifacts/sdk/pe-revit-client.tgz
       drizzle-orm:
@@ -1252,7 +1252,7 @@ importers:
       '@pe/host-contracts':
         specifier: workspace:*
         version: link:../../packages/host-contracts
-      '@pe/revit-client':
+      '@positive-energy/revit-client':
         specifier: file:../../../.artifacts/sdk/pe-revit-client.tgz
         version: file:../.artifacts/sdk/pe-revit-client.tgz
     devDependencies:
@@ -2459,7 +2459,7 @@ packages:
     resolution: {integrity: sha512-titLmukUt/h8ho7Svlf0xSBjoy2ccZKrXjpXpZCj+v6V4CJccC2KyP45BLSCMx8YIpifMyiDyUptM4+5sruKbQ==}
     engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
 
-  '@pe/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':
+  '@positive-energy/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':
     resolution: {integrity: sha512-qoJysqEXpQp7MWIPNe55vbzAFbI5LFp5vXlpUK9C3lQG5SLxOVph66viZGdBkKu1v+RTXzUsbQQFVFOjgK9xUw==, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}
     version: 2.0.0-beta.3
     engines: {node: '>=22.0.0'}
@@ -5872,7 +5872,7 @@ snapshots:
 
   '@oxlint/plugins@1.68.0': {}
 
-  '@pe/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':
+  '@positive-energy/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':
     dependencies:
       zod: 4.6.7
 
