@@ -63,6 +63,29 @@ async function matchRevit({ year, fresh, screen }: Want, scope: Scope) {
   return receipt;
 }
 
+function watchRevit(client: RevitAgentClient, pid: number, scope: Scope) {
+  const expected: RegExp[] = [];
+  scope.watch(async () => {
+    try {
+      process.kill(pid, 0);
+    } catch (cause) {
+      throw new ProofError("assertion-failed", `Revit ${pid} exited during the proof.`, { cause });
+    }
+    const { dialogs } = await client.seatDialogs(pid, scope.signal).catch((cause) => {
+      throw new ProofError("infrastructure-error", "Revit's windows could not be read.", { cause });
+    });
+    const open = dialogs.find(
+      ({ isModal, title }) => isModal && !expected.some((each) => each.test(title)),
+    );
+    if (open)
+      throw new ProofError(
+        "assertion-failed",
+        `Revit opened a window nobody expected: ${open.title}\n${open.bodyText}`,
+      );
+  });
+  return (title: RegExp) => void expected.push(title);
+}
+
 async function takeRevit(want: Want, scope: Scope) {
   const { signal, evidence, cleanup } = scope;
   const source = await sourceModel(want, scope);
@@ -101,10 +124,11 @@ async function takeRevit(want: Want, scope: Scope) {
   if (copy.sha256Hex !== source.sha256)
     throw Error(`The copy of ${want.model} is not its source: ${copy.sha256Hex}.`);
   const key = documentKeySchema.parse(opened.key.id);
+  const expectWindow = watchRevit(client, revit.pid, scope);
   const host = proofHost(instance, signal, { kind: "document", key });
 
   return {
-    revit: { client, launchId, pid: revit.pid, match },
+    revit: { client, launchId, pid: revit.pid, match, expectWindow },
     doc: { key, fence: opened.fence, path: copy.targetPath },
     host,
     peer: async (): Promise<ProofHost> =>

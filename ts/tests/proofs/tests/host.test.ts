@@ -63,6 +63,7 @@ test("a page is driven as a person would, and its own errors fail the proof", as
       evidence: mkdtempSync(join(tmpdir(), "pe-page-")),
       cleanup: (_, run) => void onTestFinished(async () => void (await run())),
       check: (run) => void checks.push(run),
+      watch: () => {},
     },
   );
   await page.choose({ role: "combobox", name: "Room" }, "hall");
