@@ -12,7 +12,8 @@ namespace Pe.Revit.Operations;
 public sealed record RunEnvelopeOptions(
     RunMode Mode = RunMode.Read, bool AllowIrreversible = false, string? GroupName = null,
     Action<Document>? BeforePreviewRollback = null, bool SuppressDialogs = false,
-    OperationScope? Within = null, OperationMonitor.Window? ExternalWindow = null);
+    OperationScope? Within = null, OperationMonitor.Window? ExternalWindow = null,
+    bool SelfManagedRollback = false);
 
 public sealed class RunEnvelopeContext(Document? document, OperationMonitor.Window window) {
     public Document? Document => document;
@@ -37,10 +38,10 @@ public static class RunEnvelope {
 
         bool hasDoc = document is { IsValidObject: true }, isWorkshared = hasDoc && document!.IsWorkshared, isDetached = hasDoc && document!.IsDetached, isReadOnly = hasDoc && document!.IsReadOnly, isModifiable = hasDoc && document!.IsModifiable;
         // FOOTGUN: ExportImage and preview edits on attached workshared models borrow views/elements rollback cannot release and flip VersionGuid with zero IDs.
-        if (RunEnvelopePolicy.ValidateDocumentForMode(options.Mode, hasDoc, isWorkshared, isDetached, isReadOnly, isModifiable) is { } refusal)
+        if (RunEnvelopePolicy.ValidateDocumentForMode(options.Mode, hasDoc, isWorkshared, isDetached, isReadOnly, isModifiable, options.SelfManagedRollback) is { } refusal)
             throw BridgeOperationExceptions.Conflict(refusal.Message, [BridgeOperationExceptions.Issue("$", refusal.Code, refusal.Message, null)]);
 
-        var decision = RunEnvelopePolicy.DecideOuterTransactionGroup(options.Mode, options.AllowIrreversible, hasDoc, isReadOnly, isModifiable);
+        var decision = RunEnvelopePolicy.DecideOuterTransactionGroup(options.Mode, options.AllowIrreversible, hasDoc, isReadOnly, isModifiable, options.SelfManagedRollback);
         var attachGuards = RunEnvelopePolicy.ShouldAttachIrreversibleGuards(options.AllowIrreversible);
         var dirtyBefore = hasDoc && document!.IsModified;
 
@@ -94,7 +95,7 @@ public static class RunEnvelope {
             options.Mode, telemetry.Opened, !decision.OpenGroup, decision.SkipReason,
             telemetry.Assimilated, telemetry.RolledBack, window.RecoveryUncertain || telemetry.RecoveryUncertain,
             null, [], [], false, attachGuards, blocked), window.Changes),
-            changes => EvaluateRollback(document!, changes, telemetry, window, dirtyBefore), dialogs);
+            changes => EvaluateRollback(document!, changes, telemetry, window, dirtyBefore), dialogs, options.SelfManagedRollback);
         if (result.Diagnostics.RecoveryUncertain) window.RecoveryUncertain = true;
         return result;
     }

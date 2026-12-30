@@ -300,7 +300,7 @@ public sealed partial class ScriptRunProofTests {
                 var options = new SynchronizeWithCentralOptions();
                 options.SetRelinquishOptions(new RelinquishOptions(true));
                 doc!.SynchronizeWithCentral(new TransactWithCentralOptions(), options);
-                """, "sync");
+                """, "sync", allowIrreversible: true);
             Assert.That(sync.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded), string.Join(" | ", sync.Diagnostics.Select(d => d.Message)));
             var afterSync = Workshared.Of(document, level, info);
             var centralChangedBySync = File.GetLastWriteTimeUtc(central) != centralWritten;

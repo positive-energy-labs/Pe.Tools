@@ -354,6 +354,7 @@ export async function actCapability(
       ...(input.input !== undefined && { input: input.input }),
       ...(input.timeoutSeconds !== undefined && { timeoutSeconds: input.timeoutSeconds }),
       ...(input.rollback !== undefined && { rollback: input.rollback }),
+      ...(input.allowIrreversible !== undefined && { allowIrreversible: input.allowIrreversible }),
     };
     const explicitActionId = options?.actionId ?? request.id;
     const intentSha = doRequestIntentSha(request);

@@ -142,7 +142,9 @@ public sealed class PeRunDispatcher(
         var scope = MemberEffects.Create(member.ScopeType, doc);
         using var window = OperationMonitor.Watch(scope, doc);
         using var door = HomeDoor.Enter(member.InputType == typeof(ExecuteRevitScriptRequest) ? "scripting.execute" : member.MemberId, member.Writes ?? []);
-        var opts = new RunEnvelopeOptions(req.Mode, req.AllowIrreversible, $"Pe Run {req.Member}", SuppressDialogs: req.Workspace?.SuppressDialogs ?? false, ExternalWindow: window);
+        var opts = new RunEnvelopeOptions(req.Mode, req.AllowIrreversible, $"Pe Run {req.Member}",
+            SuppressDialogs: req.Workspace?.SuppressDialogs ?? false, ExternalWindow: window,
+            SelfManagedRollback: member.ScopeType == typeof(TransactRead));
         PeOperationOutcome outcome;
         object? value = null;
         try {
@@ -174,6 +176,7 @@ public sealed class PeRunDispatcher(
             Touched.Wrote => EffectKnowledge.Confirmed,
             Touched.Unknown or Touched.RestoreFailed => EffectKnowledge.Unknown,
             Touched.RolledBack or Touched.Restored => EffectKnowledge.Unchanged,
+            Touched.None when outcome.Verdict == OpVerdict.Rejected => EffectKnowledge.Unchanged,
             _ => outcome.EffectKnowledge
         };
         var meta = BuildMeta(after, touched, (value as IEvidenced<IObserved>)?.Evidence);

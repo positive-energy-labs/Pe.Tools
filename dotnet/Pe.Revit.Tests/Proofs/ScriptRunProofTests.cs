@@ -59,9 +59,9 @@ public sealed partial class ScriptRunProofTests {
     }
 
     private static (MemberProof Ran, ExecuteRevitScriptData Result) Run(Document document, string script, string name, int timeoutSeconds = 0,
-        bool suppressDialogs = true, bool rollback = false, CancellationToken cancellation = default) {
+        bool suppressDialogs = true, bool rollback = false, CancellationToken cancellation = default, bool allowIrreversible = false) {
         var ran = MemberProof.Run(_ui, document, _handler.Execute,
-            new ExecuteRevitScriptRequest(script, SourceName: name, TimeoutSeconds: timeoutSeconds, SuppressDialogs: suppressDialogs, Rollback: rollback),
+            new ExecuteRevitScriptRequest(script, SourceName: name, TimeoutSeconds: timeoutSeconds, SuppressDialogs: suppressDialogs, Rollback: rollback, AllowIrreversible: allowIrreversible),
             cancellation: cancellation);
         Assert.That(ran.Response, Is.InstanceOf<ExecuteRevitScriptData>(), ran.Error?.ToString());
         return (ran, (ExecuteRevitScriptData)ran.Response!);

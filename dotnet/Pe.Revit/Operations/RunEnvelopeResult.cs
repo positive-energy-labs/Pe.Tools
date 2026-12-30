@@ -26,7 +26,8 @@ public sealed record RunEnvelopeResult<T>(
     };
 
     internal static RunEnvelopeResult<T> Capture(Func<T> work, Func<(RunEnvelopeDiagnostics Diagnostics, IReadOnlyList<ObservedChange> Changes)> inspect,
-        Func<IReadOnlyList<ObservedChange>, PostRollbackEvaluation> evaluateRollback, IReadOnlyList<(bool IsError, string Message)> dialogs) {
+        Func<IReadOnlyList<ObservedChange>, PostRollbackEvaluation> evaluateRollback, IReadOnlyList<(bool IsError, string Message)> dialogs,
+        bool selfManagedRollback = false) {
         T? value = default;
         Exception? failure = null;
         try { value = work(); }
@@ -41,7 +42,7 @@ public sealed record RunEnvelopeResult<T>(
                 PostRollbackResidue = rollback.Residue, RecoveryUncertain = diagnostics.RecoveryUncertain || !rollback.Restored
             };
         }
-        if (diagnostics.Mode == RunMode.Read && changes.Any(c => c.Added > 0 || c.Modified > 0 || c.Deleted > 0))
+        if (!selfManagedRollback && diagnostics.Mode == RunMode.Read && changes.Any(c => c.Added > 0 || c.Modified > 0 || c.Deleted > 0))
             diagnostics = diagnostics with { ReadModeMutationBlocked = true };
         return new(value, diagnostics, changes, dialogs, failure);
     }

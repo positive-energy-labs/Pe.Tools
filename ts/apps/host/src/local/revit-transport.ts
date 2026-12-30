@@ -260,11 +260,17 @@ export function memberRequest(request: OpRequestEnvelope): OpRequestEnvelope | u
   if (request.opName === "pe.run") return request;
   const row = nativeMembers.get(request.opName);
   if (!row?.member) return undefined;
-  const mode =
-    row.effect === "Read" ? "read" : row.effect === "TransactRead" ? "preview" : "commit";
-  const allowIrreversible = ["document.temporary.release", "family.open", "family.build"].includes(
-    row.key,
-  );
+  const mode = row.effect === "Read" || row.effect === "TransactRead" ? "read" : "commit";
+  const scriptAllowIrreversible =
+    row.key === "scripting.execute" &&
+    !!request.input &&
+    typeof request.input === "object" &&
+    !Array.isArray(request.input) &&
+    request.input.allowIrreversible === true &&
+    request.input.rollback !== true;
+  const allowIrreversible =
+    scriptAllowIrreversible ||
+    ["document.temporary.release", "family.open", "family.build"].includes(row.key);
   return {
     ...request,
     opName: "pe.run",
