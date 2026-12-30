@@ -1,14 +1,15 @@
 import { HOST_CONTEXT_HEADER, productPathNames } from "@pe/host-contracts/contracts";
 import {
   STATE_ROOT_ENV_VAR,
+  findSession,
   resolveStateRoot,
 } from "@positive-energy/revit-client/session-discovery";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { closeSync, mkdtempSync, openSync, readFileSync } from "node:fs";
-import { mkdir, readdir, rm } from "node:fs/promises";
+import { link, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { REVIT_LAUNCH_VARIABLE } from "../src/desktop-config.ts";
 
@@ -21,7 +22,12 @@ export interface HostClaim {
 }
 
 export interface HostInstanceOptions {
-  readonly revit?: { readonly launchId: string; readonly stateRoot?: string };
+  readonly revit?: {
+    readonly launchId: string;
+    readonly stateRoot?: string;
+    readonly peer?: boolean;
+  };
+  readonly sharedRoot?: string;
   readonly web?: boolean;
   readonly startupMs?: number;
 }
@@ -30,30 +36,67 @@ const prefix = "pe-host-instance-";
 const remove = (path: string) =>
   rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
 
+const alive = (pid: number) => {
+  try {
+    return process.kill(pid, 0);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+};
+
+export interface ProductHomeFile {
+  readonly productHome: string;
+  readonly sharedRoot: string;
+  readonly sourceRoot: string;
+  readonly ownerPid: number;
+}
+export const PRODUCT_HOME_FILE = "product-home.json";
+
+async function lendHome(launchId: string, stateRoot: string, home: ProductHomeFile) {
+  const session = await findSession({ launchId }, { stateRoot, includeDead: true });
+  if (!session) throw Error(`Revit ${launchId} has no session record in ${stateRoot}.`);
+  const file = join(session.record.startupDirectory, PRODUCT_HOME_FILE);
+  const draft = `${file}.${process.pid}-${Date.now()}`;
+  await writeFile(draft, JSON.stringify(home));
+  try {
+    const owner = await readFile(file, "utf8").then(
+      (text) => (JSON.parse(text) as ProductHomeFile).ownerPid,
+      () => undefined,
+    );
+    if (owner && !alive(owner)) await rm(file, { force: true });
+    await link(draft, file).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+      throw Error(
+        `Revit ${launchId} already uses the home of the Host that process ${owner} started. Stop that Host, or start this one with revit.peer.`,
+      );
+    });
+  } finally {
+    await rm(draft, { force: true });
+  }
+  return () => rm(file, { force: true });
+}
+
 async function sweepAbandoned() {
   for (const name of await readdir(tmpdir())) {
     const owner = name.startsWith(prefix) && Number.parseInt(name.slice(prefix.length), 10);
-    if (!owner) continue;
-    try {
-      process.kill(owner, 0);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ESRCH")
-        await remove(join(tmpdir(), name)).catch(() => {});
-    }
+    if (owner && !alive(owner)) await remove(join(tmpdir(), name)).catch(() => {});
   }
 }
 
 export async function startHostInstance({
   revit,
+  sharedRoot,
   web = true,
   startupMs = 180_000,
 }: HostInstanceOptions = {}) {
   await sweepAbandoned();
   const root = mkdtempSync(join(tmpdir(), `${prefix}${process.pid}-`));
+  const shared = sharedRoot ?? join(root, "shared");
   const paths = {
     root,
     home: join(root, "home"),
-    firm: join(root, "firm"),
+    shared,
+    firm: join(shared, "Software", "Pe.Tools"),
     sdkState: revit ? resolveStateRoot(revit.stateRoot) : join(root, "sdk"),
     log: join(root, "host.log"),
   };
@@ -97,9 +140,11 @@ export async function startHostInstance({
   const failure = (what: string) =>
     Error(`${what}\n--- Host log ---\n${readFileSync(paths.log, "utf8").slice(-16_000)}`);
 
+  let takeHomeBack: (() => Promise<void>) | undefined;
   let stopped: Promise<void> | undefined;
   const stop = () =>
     (stopped ??= (async () => {
+      await takeHomeBack?.();
       if (launcher.connected) launcher.disconnect();
       const late = delay(20_000, "late", { ref: false });
       if ((await Promise.race([exited.catch(() => {}), late])) === "late") {
@@ -114,6 +159,13 @@ export async function startHostInstance({
     const url = `http://127.0.0.1:${port}`;
     while ((await fetch(`${url}/_t3/`)).status === 503) await delay(250);
     const context = readFileSync(contextFile, "utf8").trim();
+    if (revit && !revit.peer)
+      takeHomeBack = await lendHome(revit.launchId, paths.sdkState, {
+        productHome: paths.home,
+        sharedRoot: paths.firm,
+        sourceRoot: resolve(import.meta.dirname, "../../../.."),
+        ownerPid: process.pid,
+      });
     return {
       url,
       pid,

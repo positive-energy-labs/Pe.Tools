@@ -236,6 +236,24 @@ function fileInputOf(this: HTMLElement): HTMLInputElement | null {
     : this.querySelector<HTMLInputElement>('input[type="file"]');
 }
 
+type Choosing = HTMLSelectElement & { peChosen?: string };
+function stepsToOption(this: Element, value: string): number | null {
+  if (!(this instanceof HTMLSelectElement) || this.multiple) return null;
+  const list = this as Choosing;
+  const open = [...list.options].filter(
+    (option) => !option.disabled && !option.closest("optgroup")?.disabled,
+  );
+  const wanted = open.find((option) => option.value === value);
+  if (!wanted) return null;
+  const [from, to] = [list.selectedIndex, wanted.index];
+  list.peChosen = from === to ? value : undefined;
+  const note = () => (list.peChosen = list.value);
+  list.addEventListener("change", note, { capture: true, once: true });
+  return to > from
+    ? open.filter(({ index }) => index > from && index <= to).length
+    : -open.filter(({ index }) => index < from && index >= to).length;
+}
+
 const wire = (target: GestureTarget): Wire =>
   typeof target === "string"
     ? { css: target, role: null, text: null, source: null, flags: "", within: null }
@@ -479,6 +497,39 @@ export function gestures(page: GesturePage, opts: GestureOptions = {}) {
               url: after.url,
             },
       );
+    },
+    async choose(target: GestureTarget, value: string): Promise<GestureResult> {
+      const objectId = await resolveObjectId(target);
+      const found =
+        objectId &&
+        (await page.send("Runtime.callFunctionOn", {
+          objectId,
+          functionDeclaration: stepsToOption.toString(),
+          arguments: [{ value }],
+          returnByValue: true,
+        }));
+      const steps = found ? (found.result.value as number | null) : null;
+      if (steps === null)
+        return record("choose", target, { outcome: "blocked", reason: "absent", url: await url() });
+      const opened = await point("click", target);
+      if (opened.outcome !== "done") return record("choose", target, opened);
+      for (let left = Math.abs(steps); left > 0; left--)
+        await key(steps < 0 ? "ArrowUp" : "ArrowDown");
+      await key("Enter");
+      const read = await page.send("Runtime.callFunctionOn", {
+        objectId: objectId!,
+        functionDeclaration: "function () { return this.peChosen; }",
+        returnByValue: true,
+      });
+      const hit = read.result.value as string | undefined;
+      if (hit === value) return record("choose", target, opened);
+      return record("choose", target, {
+        outcome: "misplaced",
+        wanted: `${value} in ${describeTarget(target)}`,
+        hit: hit ?? "nothing",
+        next: "Look at the page before choosing again; its list may have changed while it was open.",
+        url: opened.url,
+      });
     },
     async press(
       keySpec: string,

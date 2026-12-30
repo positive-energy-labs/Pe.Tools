@@ -1,0 +1,75 @@
+import { execFileSync } from "node:child_process";
+import { appendFileSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
+import { join } from "node:path";
+import type { Reporter, TestCase, TestModule } from "vite-plus/test/node";
+import type { ProofResult } from "./outcome.ts";
+import { checkout } from "./prepare.ts";
+
+const BUSY = 75;
+const git = (...args: string[]) =>
+  execFileSync("git", args, { cwd: checkout, encoding: "utf8" }).trim();
+
+const verdictOf = (test: TestCase) => {
+  const proof = (test.meta() as { proof?: ProofResult }).proof;
+  const { state, errors } = test.result();
+  const passed = state === "passed" && proof?.outcome === "passed" && proof.cleanup === "clean";
+  return {
+    check: test.fullName,
+    verdict: passed ? "PASS" : "FAIL",
+    outcome: proof?.outcome ?? "not-run",
+    cleanup: proof?.cleanup,
+    error:
+      proof?.error ??
+      errors?.[0]?.message ??
+      (proof ? undefined : `${test.id} ended ${state} without running a proof.`),
+    cleanupError: proof?.cleanupError,
+    seconds: (test.diagnostic()?.duration ?? 0) / 1000,
+    runDir: proof?.evidence,
+    teardown: proof?.cleanup,
+  };
+};
+
+export default class ProofReporter implements Reporter {
+  private pattern: RegExp | undefined;
+
+  onInit(vitest: Parameters<NonNullable<Reporter["onInit"]>>[0]) {
+    this.pattern = vitest.config.testNamePattern;
+  }
+
+  onTestRunEnd(modules: readonly TestModule[]) {
+    const wanted = (test: TestCase) => !this.pattern || this.pattern.test(test.fullName);
+    const rows = modules.flatMap((module) => {
+      const broken = module.errors().map(({ message }) => ({
+        check: module.relativeModuleId,
+        verdict: "FAIL",
+        outcome: "probe-error",
+        error: message,
+        runDir: undefined,
+      }));
+      return [...broken, ...[...module.children.allTests()].filter(wanted).map(verdictOf)];
+    });
+    const where = {
+      commit: git("rev-parse", "HEAD"),
+      edited: git("status", "--porcelain").split("\n").filter(Boolean),
+      host: hostname(),
+      checkout,
+    };
+    for (const row of rows) {
+      const line = JSON.stringify({ ...where, ...row });
+      if (process.env.JOB_RESULT_FILE) appendFileSync(process.env.JOB_RESULT_FILE, `${line}\n`);
+      if (row.runDir) writeFileSync(join(row.runDir, "result.json"), `${line}\n`);
+      console.log(
+        `${row.verdict} ${row.outcome} ${row.check}${row.runDir ? ` ${row.runDir}` : ""}`,
+      );
+    }
+    if (!rows.length) console.error("No proof ran.");
+    const unmet = rows.filter(({ verdict }) => verdict !== "PASS");
+    if (rows.length && !unmet.length) return;
+    const code = rows.length && unmet.every(({ outcome }) => outcome === "deferred") ? BUSY : 1;
+    process.exitCode = code;
+    process.once("exit", () => {
+      process.exitCode = code;
+    });
+  }
+}
