@@ -210,7 +210,20 @@ export function revitDoors({ revit, signal }: Proof, host: ProofHost, script: Pr
     edit: async (path: string) => expect(await script(EDIT, { input: { path } })).toBe(true),
     modified: async (path: string) =>
       Boolean(await find(path)) && (await script<boolean>(MODIFIED, { input: { path } })),
-    openRaw: (path: string) => script(OPEN, { input: { path } }),
+    async openRaw(path: string, use: () => Promise<void>) {
+      await script(OPEN, { input: { path } });
+      try {
+        await use();
+      } finally {
+        const left = await find(path);
+        if (left)
+          await client.closeDocument({
+            documentKeyId: left.key.id,
+            expectedFence: left.fence,
+            saveChanges: false,
+          });
+      }
+    },
     newLocal: (central: string, path: string) => script(NEW_LOCAL, { input: { central, path } }),
   };
 }

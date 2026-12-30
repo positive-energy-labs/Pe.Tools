@@ -24,6 +24,7 @@ import {
 } from "./worksharing.inputs.ts";
 
 type Opened = Awaited<ReturnType<Parameters<Parameters<typeof withRevit>[1]>[0]["open"]>>;
+const want = { year: 2026, model: "snowdon-26" } as const;
 interface Duct {
   readonly start: number[];
   readonly min: number[];
@@ -63,7 +64,7 @@ async function healsWithoutATrace(
 
 test(
   "two people see one move the same way after a sync, and a rehearsal leaves no trace",
-  withRevit({ year: 2026 }, async (p) => {
+  withRevit(want, async (p) => {
     const { file, made } = await seedModels(p);
     const a = await p.open(file.a);
     const b = await p.open(file.b);
@@ -229,7 +230,7 @@ test(
 
 test(
   "the copy a refused rehearsal asks for, saved without worksets, takes the same rehearsal",
-  withRevit({ year: 2026 }, async (p) => {
+  withRevit(want, async (p) => {
     const { file, made } = await seedModels(p);
     const detached = await p.open(file.a, { detach: true });
     const out = join(p.folder, "proof-stripped.rvt");
@@ -262,7 +263,7 @@ async function throughMappedDrive(use: (mapped: Mapped) => Promise<void>, file: 
 
 test(
   "no door but a sync writes a central, each refusal names a way on, and ordinary files save",
-  withRevit({ year: 2026, host: { web: true } }, async (p) => {
+  withRevit({ ...want, host: { web: true } }, async (p) => {
     const { file } = await seedModels(p);
     const { central } = file;
     const plain = await p.open(file.plain);
@@ -326,8 +327,9 @@ test(
     }
     await throughMappedDrive(async (mapped) => {
       const path = mapped(file.a);
-      await doors.openRaw(path);
-      for (const how of ["save", "sync", "close"] as const) await writes(path, how, file.a);
+      await doors.openRaw(path, async () => {
+        for (const how of ["save", "sync", "close"] as const) await writes(path, how, file.a);
+      });
     }, file.a);
 
     const copy = inFolder("plain-copy");
@@ -347,12 +349,13 @@ test(
       await open();
       await expect.poll(async () => (await fresh()).length, { timeout: 300_000 }).toBe(1);
       const [{ key }] = (await fresh()) as [Awaited<ReturnType<typeof fresh>>[number]];
+      await doors.close(key.id);
       expect([key.isDetached, key.isCentral], door).toEqual([detach, false]);
       if (!detach) {
+        console.log(`${door} made this local, and this proof leaves it: ${key.modelPath}`);
         expect(samePath(key.modelPath, central)).toBe(false);
         expect(samePath(key.centralPath, central)).toBe(true);
       }
-      await doors.close(key.id);
       expect(sha(central)).toBe(untouched);
     }
     const desk = await p.page("/settings?desk=whole");
@@ -396,7 +399,7 @@ test(
     }
     await doors.close(orphan);
 
-    await doors.openRaw(central);
+    await p.open(central);
     await doors.edit(central);
     await refusesSave("save", central);
     await refusesClose("close", central);
@@ -417,12 +420,11 @@ test(
       await refuses(door, central, () => host.refuses(`instances.${door}`, keep));
     await doors.close(central);
 
-    const savesByAnotherName = async (path: string) => {
-      await doors.openRaw(path);
-      await doors.edit(path);
-      await refusesSave(`save ${path}`, path, central);
-      await doors.close(path);
-    };
+    const savesByAnotherName = (path: string) =>
+      doors.openRaw(path, async () => {
+        await doors.edit(path);
+        await refusesSave(`save ${path}`, path, central);
+      });
     await throughMappedDrive((mapped) => savesByAnotherName(mapped(central)), central);
     await savesByAnotherName(shareOf(central) + central.slice(2));
 
