@@ -9,6 +9,9 @@
   },
   "dependencies": {
     "@pe/browser": "workspace:*",
+    "@pe/ducts-contract": "workspace:*",
+    "@pe/ducts-domain": "workspace:*",
+    "@pe/ducts-host": "workspace:*",
     "@pe/host": "workspace:*",
     "@pe/host-contracts": "workspace:*",
     "@pe/loads-contract": "workspace:*",
