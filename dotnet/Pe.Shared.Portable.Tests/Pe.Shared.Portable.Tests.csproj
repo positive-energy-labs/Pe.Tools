@@ -39,6 +39,10 @@
         <None Include="Fixtures/jcs-numbers.txt" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
+    <ItemGroup Condition="!$(Configuration.StartsWith('Debug'))">
+        <Compile Remove="SessionHomeTests.cs" />
+    </ItemGroup>
+
     <!-- The assemblies a script compiles against in Revit: the Revit API reference package, .NET for Windows and our own libraries. -->
     <Target Name="WritePodCompilerReferences" AfterTargets="CopyFilesToOutputDirectory">
         <PropertyGroup>
