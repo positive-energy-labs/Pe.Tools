@@ -1227,7 +1227,7 @@ export const builtinLocalSchemas = {
     response: hostTopologyDataSchema,
     displayName: "See everything connected: Pe and every Revit",
     description:
-      "The operator's map in one snapshot: host identity/health plus every connected Revit session (custody, lane, pe-revit session id, pid, open documents). Replaces the host.status + bridge.sessions.list join; observedAtUtc stamps freshness (host clock).",
+      "The operator's map in one snapshot: host identity/health plus every connected Revit session (custody, lane, pe-sdk session id, pid, open documents). Replaces the host.status + bridge.sessions.list join; observedAtUtc stamps freshness (host clock).",
     responseTypeName: "HostTopologyData",
     searchTerms: [
       "can't see my revit",

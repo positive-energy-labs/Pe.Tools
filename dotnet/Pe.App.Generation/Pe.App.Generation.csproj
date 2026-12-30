@@ -42,7 +42,7 @@
             Condition="'$(TargetFramework)' != 'net48'">
         <ItemGroup>
             <_PeGenerationCollectible Include="@(ReferenceCopyLocalPaths)"
-                Condition="'%(Filename)' == 'Pe.Revit' Or '%(Filename)' == 'Pe.Space' Or ($([System.String]::Copy('%(Filename)').StartsWith('Pe.Revit.', System.StringComparison.OrdinalIgnoreCase)) And '%(Filename)' != 'Pe.Revit.ServiceClient' And '%(Filename)' != 'Pe.Revit.WebView')" />
+                Condition="'%(Filename)' == 'Pe.Revit' Or '%(Filename)' == 'Pe.Space' Or ($([System.String]::Copy('%(Filename)').StartsWith('Pe.Revit.', System.StringComparison.OrdinalIgnoreCase)) And '%(Filename)' != 'Pe.Revit.WebView')" />
             <_PeGenerationSharedDependencies Include="@(ReferenceCopyLocalPaths)" Exclude="@(_PeGenerationCollectible)" />
             <ReferenceCopyLocalPaths Remove="@(_PeGenerationSharedDependencies)" />
         </ItemGroup>

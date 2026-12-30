@@ -45,7 +45,7 @@ import {
   type RevitSessionRef,
   type RunLifecycle,
 } from "../src/index.ts";
-import { SSE_EVENT_TYPES, type SseEventEnvelope } from "@positive-energy/revit-client/protocol";
+import { SSE_EVENT_TYPES, type SseEventEnvelope } from "@positive-energy/sdk-client/protocol";
 import { PE_TOOLS_PRODUCT_ID } from "../src/fleet/wire.ts";
 import { effectTest } from "./effect-test.ts";
 import {

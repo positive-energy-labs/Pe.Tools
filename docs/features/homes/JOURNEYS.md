@@ -18,7 +18,7 @@ The driver starts at the kernel crusade's end gate. Until then this file is a pl
 
 | Lane | What it is | Exists today |
 |---|---|---|
-| dev session | the driver's worktree at the candidate SHA, its own host and web, a controlled `pe-revit session`, a fixture model | yes |
+| dev session | the driver's worktree at the candidate SHA, its own host and web, a controlled `pe-sdk session`, a fixture model | yes |
 | CLI | `pea --prompt` headless against the dev session, with a real provider key | yes, given a key |
 | two hosts | two hosts and two user homes on one machine, with one mapped folder standing in for the firm home; no Drive sync | yes |
 | Sandbox | Windows Sandbox with the candidate's installer and a clean profile; no Revit | partly; no per-wave candidate installer yet |

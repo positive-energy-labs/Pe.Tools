@@ -13,7 +13,7 @@ One page. It names the parts, who owns what, and the choices that are easy to ge
                                           |
               SQLite (pe.db for facts, cache.db for anything rebuildable) + files by content hash
                                           |
-              the Revit SDK's local HTTP door (pe-revit)
+              the Revit SDK's local HTTP door (pe-sdk)
                                           |
               Pe.App, a thin add-in  ->  Pe.Revit.* libraries  ->  the Revit document
 ```

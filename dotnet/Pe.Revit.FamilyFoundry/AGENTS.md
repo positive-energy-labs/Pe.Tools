@@ -34,10 +34,10 @@ reconciler lowers to; scripts and Pods may call those verbs directly, but they a
 
 ## Validation
 
-- `pe-revit test` is the ONLY Revit surface. Everything under `Pe.Revit.Tests` boots Revit, including the pure
+- `pe-sdk test` is the ONLY Revit surface. Everything under `Pe.Revit.Tests` boots Revit, including the pure
   reconciler tests; never run `dotnet test` against it. `Pe.Shared.Tests` covers the portable contracts with no Revit.
 - Compile is a proof of shape, not of behavior. Say which lane carried a claim: source compile, deterministic test,
-  attached `pe-revit test`, or a named live session.
+  attached `pe-sdk test`, or a named live session.
 - The `FamilyReceipt` is the convergence evidence. `Residue.Count == 0` is the definition of converged; `Outcomes`
   says what each planned change did, `Unmodeled` says what capture could not express, and `PlanHash` says the plan
   did not drift between plan and apply. Compare receipts before and after a change.

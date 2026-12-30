@@ -4,7 +4,7 @@ Read-only analysis. Write nothing except your own output file. Roles are inferre
 
 ## Input
 
-`<run-dir>/shards/<lane>/<nn>.md`: one epoch of one top-level lane (an agent thread the owner talked to, or the root of a tree). The header lists window (UTC), models and efforts, spend, tool-class mix, flags (test runs, browser, pe-revit, git deletions, commit commands), commits own and by exclusive descendants (+ins/-del, modules), messages in and out (which lanes), checkpoint debt, inflow from direct children, and `owner flow` (where the owner went before and after). The body is OWNER TURN blocks (the human's own words, highest signal) each preceded by the final reply it answered, then other final replies, and `relay` blocks. A relay is agent text sent up through the user role. It is not the owner; never cite it as the owner.
+`<run-dir>/shards/<lane>/<nn>.md`: one epoch of one top-level lane (an agent thread the owner talked to, or the root of a tree). The header lists window (UTC), models and efforts, spend, tool-class mix, flags (test runs, browser, pe-sdk, git deletions, commit commands), commits own and by exclusive descendants (+ins/-del, modules), messages in and out (which lanes), checkpoint debt, inflow from direct children, and `owner flow` (where the owner went before and after). The body is OWNER TURN blocks (the human's own words, highest signal) each preceded by the final reply it answered, then other final replies, and `relay` blocks. A relay is agent text sent up through the user role. It is not the owner; never cite it as the owner.
 
 ## Batching
 

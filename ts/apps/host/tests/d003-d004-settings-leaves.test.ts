@@ -11,7 +11,7 @@ import {
   podMemberFile,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
-import type { ServiceHostHandle } from "@positive-energy/revit-client/pe-service-host";
+import type { ServiceHostHandle } from "@positive-energy/sdk-client/pe-service-host";
 import { SSE_EVENT_TYPES, type SseEventEnvelope } from "@pe/host-contracts/pe-revit-contract";
 import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node";
 import { feedDep, feedFactSchema, staleUnder } from "@pe/host-contracts/agent/feed";

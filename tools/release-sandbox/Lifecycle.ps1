@@ -47,7 +47,7 @@ Phase 'watcher sees a console' @() { Confirm-WindowWatcher }
 Phase 'expected files' @('candidate identity') {
   $now.expected = Expand-Msi $now.candidate.msi "$work\image"
   $now.manifest = "$work\image\LocalApp\Positive Energy\Pe.Tools\product.install.json"
-  $required = @('apps/host/Pe.Host.exe', 'apps/host/tray/Pe.Host.Tray.exe', 'apps/pea/pea.exe', 'apps/runtime/node.exe', 'shims/pea.cmd', 'cli/pe-revit/pe-revit.exe', 'cli/pe-revit-updater/Pe.Revit.Updater.exe') +
+  $required = @('apps/host/Pe.Host.exe', 'apps/host/tray/Pe.Host.Tray.exe', 'apps/pea/pea.exe', 'apps/runtime/node.exe', 'shims/pea.cmd', 'cli/pe-sdk/pe-sdk.exe', 'cli/pe-sdk-updater/PeSdk.Updater.exe') +
     @((Read-Json $now.manifest).years | ForEach-Object { "Addins/$_/PeTools.addin"; "addins/Pe.App/$_/Pe.App.dll" })
   $absent = @($required | Where-Object { !$now.expected[$_] })
   Need (!$absent.Count) "The MSI lacks: $($absent -join ', ')"
@@ -80,7 +80,7 @@ Phase 'PATH, autostart and shortcuts' @('clean install') {
 Phase 'installed tools and pea shim' @('installer started the host') {
   foreach ($command in @('version'), @('doctor'), @('update', 'status')) {
     $run = Invoke-Sdk $command
-    Need ($run.exitCode -eq 0) "pe-revit $command failed: $($run.stdout) $($run.stderr)"
+    Need ($run.exitCode -eq 0) "pe-sdk $command failed: $($run.stdout) $($run.stderr)"
   }
   $pea = Invoke-Tool "$root\shims\pea.cmd" @('host', 'status', '--json')
   Need ($pea.exitCode -eq 0 -and !@(($pea.stdout | ConvertFrom-Json).sessions).Count) "pea host status exited $($pea.exitCode): $($pea.stdout) $($pea.stderr)"
@@ -103,7 +103,7 @@ Phase 'load report read by the installed reader' @('clean install') {
 
 Phase 'tools start without system .NET' @('clean install') {
   Invoke-WithoutDotnet {
-    foreach ($run in (Invoke-Sdk @('version')), (Invoke-Sdk @('seat', 'status')), (Invoke-Tool "$root\cli\pe-revit-updater\Pe.Revit.Updater.exe" @('--help'))) {
+    foreach ($run in (Invoke-Sdk @('version')), (Invoke-Sdk @('seat', 'status')), (Invoke-Tool "$root\cli\pe-sdk-updater\PeSdk.Updater.exe" @('--help'))) {
       Need ($run.exitCode -eq 0) "A shipped tool needs .NET: $($run.stdout) $($run.stderr)"
     }
   }

@@ -33,7 +33,7 @@ import { promisify } from "node:util";
 
 import { reveal } from "@pe/host-contracts/credential-read";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
-import { parseProcessStartUtcToTicks } from "@positive-energy/revit-client/pe-service";
+import { parseProcessStartUtcToTicks } from "@positive-energy/sdk-client/pe-service";
 import { workAuthor } from "@pe/host-core";
 import { PeaCliCommands, peDo, processToolHost, ScriptingTools } from "@pe/mcps";
 import { Deferred, Effect } from "effect";
@@ -1472,7 +1472,7 @@ const sessionRow = {
   installedRoot: null,
   buildStamp: "b1-test",
 };
-const { computeOpRequestDigest } = require(${JSON.stringify(fileURLToPath(import.meta.resolve("@positive-energy/revit-client/canonical-json")))});
+const { computeOpRequestDigest } = require(${JSON.stringify(fileURLToPath(import.meta.resolve("@positive-energy/sdk-client/canonical-json")))});
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on("line", (line) => {
   if (!line.trim()) return;
@@ -1547,7 +1547,7 @@ rl.on("line", (line) => {
         const stateRoot = join(isolatedRoot, "sdk");
         const sessionFilesRoot = join(stateRoot, "sessions");
         const sdkEnv = {
-          PE_REVIT_STATE_ROOT: stateRoot,
+          PE_SDK_STATE_ROOT: stateRoot,
           PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
         };
         return {

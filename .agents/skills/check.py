@@ -23,7 +23,7 @@ DIR_RE = re.compile(r'^[a-z][a-z0-9-]*$')
 
 # Repo-specific tokens forbidden in portable (`core` and `general` outside `## This repo`) skills.
 REPO_TOKENS = re.compile(
-    r'\bPe\.[A-Za-z]|\bpe-revit\b|\bRevit\b|\bHerd\w*|\bpnpm\b|\bdotnet\b|\btmux\b'
+    r'\bPe\.[A-Za-z]|\bpe-sdk\b|\bRevit\b|\bHerd\w*|\bpnpm\b|\bdotnet\b|\btmux\b'
     r'|(?<![\w/.-])(?:docs|packages|apps|source|tools)/|\.artifacts/|\.agents/|\.claude/'
     r'|\.ps1\b|searchParams|\bReact\b|useState|\bvitest\b'
 )

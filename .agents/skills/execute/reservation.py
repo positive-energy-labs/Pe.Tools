@@ -183,7 +183,7 @@ def hold(kind, pid, command):
 
 def run(argv):
     parser = argparse.ArgumentParser(description=__doc__, epilog="admit-only: " + ", ".join(ADMIT_ONLY)
-                                     + "; pe-revit session owns SDK lifetimes")
+                                     + "; pe-sdk session owns SDK lifetimes")
     parser.add_argument("kind", choices=["light", *BUDGETS, *ADMIT_ONLY])
     parser.add_argument("--wait", type=float, default=UNLIMITED, help="give up after this many seconds in the queue; default: wait")
     parser.add_argument("--owns-suite", action="store_true")
@@ -191,7 +191,7 @@ def run(argv):
     split = argv.index("--") if "--" in argv else len(argv)
     options = parser.parse_args(argv[:split])
     if options.kind in ADMIT_ONLY:
-        print(f"REFUSE {options.kind}: admit-only; pe-revit session owns SDK lifetimes", file=sys.stderr)
+        print(f"REFUSE {options.kind}: admit-only; pe-sdk session owns SDK lifetimes", file=sys.stderr)
         return 4
     command = argv[split + 1:]
     if not command or not 0 <= options.wait <= UNLIMITED:

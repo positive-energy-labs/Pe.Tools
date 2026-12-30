@@ -1,4 +1,4 @@
-import { readServiceFile, serviceFilePath } from "@positive-energy/revit-client/pe-service";
+import { readServiceFile, serviceFilePath } from "@positive-energy/sdk-client/pe-service";
 import { hostServiceName } from "@pe/runtime/runtime-owner";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";

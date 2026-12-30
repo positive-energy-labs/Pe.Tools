@@ -12,17 +12,17 @@ import {
   RevitRequestNotSentError,
   type RevitAgentClientOptions,
   type RevitPipeClient,
-} from "@positive-energy/revit-client/client";
+} from "@positive-energy/sdk-client/client";
 import type {
   PublicProductObservation,
   PublicSessionObservation,
-} from "@positive-energy/revit-client/operator-protocol";
-import { parseProcessStartUtcToTicks } from "@positive-energy/revit-client/process-identity";
+} from "@positive-energy/sdk-client/operator-protocol";
+import { parseProcessStartUtcToTicks } from "@positive-energy/sdk-client/process-identity";
 import type {
   OpEnvelope,
   OpRequestEnvelope,
   SseEventEnvelope,
-} from "@positive-energy/revit-client/protocol";
+} from "@positive-energy/sdk-client/protocol";
 import { Context, type Duration, Effect, Layer, Option, PubSub, Ref, Stream } from "effect";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -44,7 +44,7 @@ export class RevitOperatorClient extends Context.Service<
   RevitOperatorService
 >()("pe/RevitOperatorClient") {}
 
-function resolveDevPeRevitDll(sourceRoot: string | null | undefined): string | null {
+function resolveDevPeSdkDll(sourceRoot: string | null | undefined): string | null {
   if (process.platform !== "win32" || !sourceRoot) return null;
   try {
     const manifestPath = join(sourceRoot, ".config", "dotnet-tools.json");
@@ -57,7 +57,7 @@ function resolveDevPeRevitDll(sourceRoot: string | null | undefined): string | n
     const nugetRoot = process.env.NUGET_PACKAGES?.trim() || join(homedir(), ".nuget", "packages");
     const toolsRoot = join(nugetRoot, "pesdk.cli", version.toLowerCase(), "tools");
     for (const tfm of ["net10.0", "net8.0"]) {
-      const dll = join(toolsRoot, tfm, "any", "pe-revit.dll");
+      const dll = join(toolsRoot, tfm, "any", "pe-sdk.dll");
       if (existsSync(dll)) return dll;
     }
   } catch {}
@@ -70,25 +70,22 @@ function revitClientOptionsForConfig(config?: OperatorConfig): RevitAgentClientO
   const env = config?.revitState.kind === "isolated" ? { ...config.revitState.sdkEnv } : undefined;
   if (config?.lane === "installed") {
     return {
-      cliBinary: join(
-        config.installedRoot ?? config.rootPath,
-        productInstallLayout["Cli:pe-revit"],
-      ),
+      cliBinary: join(config.installedRoot ?? config.rootPath, productInstallLayout["Cli:pe-sdk"]),
       cliPrefixArgs: [],
       expectedProductId: PE_TOOLS_PRODUCT_ID,
       ...(stateRoot ? { stateRoot } : {}),
       ...(env ? { env } : {}),
     };
   }
-  const explicit = process.env.PE_REVIT_CLI?.trim();
-  const directDll = explicit ? null : resolveDevPeRevitDll(config?.sourceRoot);
+  const explicit = process.env.PE_SDK_CLI?.trim();
+  const directDll = explicit ? null : resolveDevPeSdkDll(config?.sourceRoot);
   return {
     cliBinary: explicit || "dotnet",
     cliPrefixArgs: explicit
       ? []
       : directDll
         ? ["--roll-forward", "Major", directDll]
-        : ["tool", "run", "pe-revit", "--"],
+        : ["tool", "run", "pe-sdk", "--"],
     expectedProductId: PE_TOOLS_PRODUCT_ID,
     ...(stateRoot ? { stateRoot } : {}),
     ...(env ? { env } : {}),
@@ -446,7 +443,7 @@ export function desktopRevitTransportLayer(
                     return yield* new TransportLost({
                       sessionId,
                       sent: "uncertain",
-                      cause: new Error("pe-revit serve child exited during watchEvents"),
+                      cause: new Error("pe-sdk serve child exited during watchEvents"),
                     });
                   }
                   const ping = yield* withTimeout(
@@ -464,7 +461,7 @@ export function desktopRevitTransportLayer(
                     return yield* new TransportLost({
                       sessionId,
                       sent: "uncertain",
-                      cause: new Error("pe-revit serve child restarted during watchEvents"),
+                      cause: new Error("pe-sdk serve child restarted during watchEvents"),
                     });
                   }
                 }

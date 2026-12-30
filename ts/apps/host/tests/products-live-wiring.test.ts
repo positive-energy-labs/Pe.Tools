@@ -1,4 +1,4 @@
-import type { ServiceHostHandle } from "@positive-energy/revit-client/pe-service-host";
+import type { ServiceHostHandle } from "@positive-energy/sdk-client/pe-service-host";
 import { NodeHttpServer } from "@effect/platform-node";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

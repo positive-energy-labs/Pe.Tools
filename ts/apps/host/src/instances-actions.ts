@@ -129,14 +129,14 @@ const runOperatorStep = <T = unknown>(
   },
   requestId?: string,
 ): Effect.Effect<T, Refused> =>
-  step.contributed({ kind: "pe-revit-operator", key, input, requestId }).pipe(
+  step.contributed({ kind: "pe-sdk-operator", key, input, requestId }).pipe(
     Effect.flatMap(stepResult),
     Effect.map((v) => v as T),
   );
 
 const recoverControlStep = (p: { readonly stepId: string }, recovery: StepRecovery) =>
   Effect.gen(function* () {
-    const finalStep = yield* recovery.contributedOpState("pe-revit-operator", p.stepId);
+    const finalStep = yield* recovery.contributedOpState("pe-sdk-operator", p.stepId);
     const result = yield* stepResult({ ...finalStep, stepId: p.stepId });
     return { result };
   });
@@ -1328,7 +1328,7 @@ export function instancesExecutors(
                 Effect.as({ result: { state: "ok", phase: "already-gone" } }),
               )
             : Effect.gen(function* () {
-                const finalStep = yield* recovery.contributedOpState("pe-revit-operator", p.stepId);
+                const finalStep = yield* recovery.contributedOpState("pe-sdk-operator", p.stepId);
                 if (finalStep.outcome.kind !== "unknown") {
                   return { result: yield* stepResult({ ...finalStep, stepId: p.stepId }) };
                 }

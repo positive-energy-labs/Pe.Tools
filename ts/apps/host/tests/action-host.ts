@@ -3,7 +3,7 @@ import { productRoot, stateTree } from "@pe/host-contracts/node/service-identity
 import {
   claimServiceHost,
   type ServiceHostHandle,
-} from "@positive-energy/revit-client/pe-service-host";
+} from "@positive-energy/sdk-client/pe-service-host";
 import {
   SSE_EVENT_TYPES,
   type SseEventEnvelope,

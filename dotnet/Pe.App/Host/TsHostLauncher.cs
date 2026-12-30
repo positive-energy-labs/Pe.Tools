@@ -1,6 +1,6 @@
 using Newtonsoft.Json;
-using Pe.Revit.Public.Ui;
-using Pe.Revit.ServiceClient;
+using PeSdk.Public.Ui;
+using PeSdk.ServiceClient;
 using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.Product;
 using System.Diagnostics;
@@ -32,7 +32,7 @@ internal static class TsHostLauncher {
             "installed" => throw new InvalidOperationException("The SDK loaded an installed payload without an install root; reinstall Pe.Tools."),
             "dev" when !string.IsNullOrWhiteSpace(sourceRoot) => (ProductLane.Dev, sourceRoot!),
             "dev" => throw new InvalidOperationException(
-                "This dev payload has no SDK source-session descriptor, so it cannot know its checkout. Start Revit with `pe-revit session start --project Pe.App`."),
+                "This dev payload has no SDK source-session descriptor, so it cannot know its checkout. Start Revit with `pe-sdk session start --project Pe.App`."),
             _ => throw new InvalidOperationException($"The SDK reported unknown lane '{lane}'.")
         };
 

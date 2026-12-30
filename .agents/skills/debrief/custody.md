@@ -40,7 +40,7 @@ Good clock anchors are user acts that both the screen and a log record: a typed 
 ## Model grounding
 
 - Saved snapshots and scene metadata (`.artifacts/accept/*/wire/metadata.json`, handles carry `bounds`) answer identity, topology and position without Revit. Note each file's date: a snapshot can predate the meeting, and elements missing from it signal drift.
-- A live read uses only `pe-revit` (see the `execute` skill), with read-only scripts. Discard on stop and confirm `session list`. A session read after the meeting is stamped "post-meeting".
+- A live read uses only `pe-sdk` (see the `execute` skill), with read-only scripts. Discard on stop and confirm `session list`. A session read after the meeting is stamped "post-meeting".
 
 ## Talk resources
 

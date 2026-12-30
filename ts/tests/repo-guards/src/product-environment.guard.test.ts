@@ -132,20 +132,10 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
     {
       line: 'const nugetRoot = process.env.NUGET_PACKAGES?.trim() || join(homedir(), ".nuget", "packages");',
       reason:
-        "Reads the NuGet global package cache in dev mode to launch pe-revit.dll directly instead of via dotnet tool run.",
+        "Reads the NuGet global package cache in dev mode to launch pe-sdk.dll directly instead of via dotnet tool run.",
     },
   ],
   "ts/apps/host/src/session-route.ts": [
-    {
-      line: 'return join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Pe.Revit.Sdk");',
-      reason:
-        "Reads Pe.Revit.Sdk's own session logs and durable op claims root when not overridden by isolated host state.",
-    },
-    {
-      line: 'return join(homedir(), ".local", "share", "Pe.Revit.Sdk");',
-      reason:
-        "Reads Pe.Revit.Sdk's own XDG session logs and durable op claims root on Linux/macOS when not overridden.",
-    },
     {
       line: '(process.platform === "win32" ? process.env.APPDATA : undefined);',
       reason:

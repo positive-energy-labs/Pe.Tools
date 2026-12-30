@@ -235,7 +235,7 @@ test(
       assert.equal(probe.breakawayCreationFlags, 0x01000000 | 0x08000000 | 0x00000200);
       assert.equal(
         probe.breakawayCommandLine,
-        '"C:\\Program Files\\pe-revit.exe" "update" "apply" "a\\"b" "C:\\dir with space\\\\"',
+        '"C:\\Program Files\\pe-sdk.exe" "update" "apply" "a\\"b" "C:\\dir with space\\\\"',
       );
       for (const args of [["--breakaway"], ["--breakaway", "--pid-file", join(root, "none.pid")]]) {
         const badBreakaway = spawn(host, args, { stdio: ["ignore", "pipe", "pipe"] });
@@ -438,7 +438,7 @@ test(
     import { createServer } from "node:http";
     import { once } from "node:events";
     import { resolve } from "node:path";
-    import { claimServiceHost, authorizeShutdownFor } from ${JSON.stringify(import.meta.resolve("@positive-energy/revit-client/pe-service-host"))};
+    import { claimServiceHost, authorizeShutdownFor } from ${JSON.stringify(import.meta.resolve("@positive-energy/sdk-client/pe-service-host"))};
     let input = "";
     for await (const chunk of process.stdin) input += chunk;
     const { desktopBootstrapSecret: secret, desktopBootstrapToken: token, ...bootstrap } = JSON.parse(input);
@@ -530,7 +530,7 @@ test(
         server.secretOk && server.legacyTokenEmpty && !server.leaked && !server.secretEnv,
         true,
       );
-      const { discoverService } = await import("@positive-energy/revit-client/pe-service");
+      const { discoverService } = await import("@positive-energy/sdk-client/pe-service");
       const receipt = await discoverService(root, "host", { verifyOwner: true });
       assert.equal(receipt?.pid, child.pid);
       assert.notEqual(receipt.pid, server.pid);

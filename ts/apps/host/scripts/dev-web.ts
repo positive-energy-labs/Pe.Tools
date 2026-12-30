@@ -8,7 +8,7 @@ import {
   productRoot,
   productScratchPath,
 } from "@pe/host-contracts/node/service-identity";
-import { serviceFilePath } from "@positive-energy/revit-client/pe-service";
+import { serviceFilePath } from "@positive-energy/sdk-client/pe-service";
 import { publishDevTraySession } from "./dev-tray-session.ts";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 

@@ -1,4 +1,4 @@
-import { interpretOpOutcome, RevitAgentRpcError } from "@positive-energy/revit-client/client";
+import { interpretOpOutcome, RevitAgentRpcError } from "@positive-energy/sdk-client/client";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -12,18 +12,18 @@ const want = { year: 2026, model: "snowdon-26" } as const;
 
 const LOADED_SDK = `using System.Reflection;
 Result(System.AppDomain.CurrentDomain.GetAssemblies()
-    .Where(a => new[] { "PeSdk.PeTools_", "Pe.Revit.Public", "Pe.Revit.Contracts", "Pe.Revit.Runtime" }.Any(a.GetName().Name!.StartsWith))
+    .Where(a => new[] { "PeSdkRuntime.PeTools_", "PeSdk.Public", "PeSdk.Contracts", "PeSdk.Runtime" }.Any(a.GetName().Name!.StartsWith))
     .Select(a => new { name = a.GetName().Name, version = a.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] }));`;
 const TERMINALS = `using Autodesk.Revit.DB;
 Result(new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_DuctTerminal).WhereElementIsNotElementType().Select(e => e.Id.Value));`;
 const PLAIN = `Result(new { shared = doc.IsWorkshared, modified = doc.IsModified });`;
 
 test(
-  "SDK version only, no project folder: pe-revit and Revit run the pinned SDK, and one read names Revit's own air terminals",
+  "SDK version only, no project folder: pe-sdk and Revit run the pinned SDK, and one read names Revit's own air terminals",
   withRevit(want, async ({ script, host }) => {
     const { tools } = JSON.parse(readFileSync(join(checkout, ".config/dotnet-tools.json"), "utf8"));
     const pinned: string = tools["pesdk.cli"].version;
-    const asked = ["tool", "run", "pe-revit", "--", "version", "--json"];
+    const asked = ["tool", "run", "pe-sdk", "--", "version", "--json"];
     const said = execFileSync("dotnet", asked, { cwd: checkout, encoding: "utf8" });
     expect(JSON.parse(said)).toMatchObject({ cliVersion: pinned });
     const loaded = await script<{ name: string; version: string | null }[]>(LOADED_SDK);

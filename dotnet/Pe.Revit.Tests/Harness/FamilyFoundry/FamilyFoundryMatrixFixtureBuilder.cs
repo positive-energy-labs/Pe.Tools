@@ -1,7 +1,7 @@
 using Autodesk.Revit.DB.Structure;
 using Pe.Revit.Extensions.FamDocument;
 using Pe.Revit.Failures;
-using Pe.Revit.Public.Db;
+using PeSdk.Public.Db;
 
 namespace Pe.Revit.Tests;
 
@@ -196,7 +196,7 @@ internal static class FamilyFoundryMatrixFixtureBuilder {
                 _ = transaction.Commit();
             }
 
-            return Pe.Revit.Public.Db.RevitFailureScope.Execute(
+            return PeSdk.Public.Db.RevitFailureScope.Execute(
                 hostFamilyDocument,
                 accessor => PeToolsFailureHandling.RejectErrors(accessor, []),
                 () => nestedDocument.LoadFamily(hostFamilyDocument, new DefaultFamilyLoadOptions()),

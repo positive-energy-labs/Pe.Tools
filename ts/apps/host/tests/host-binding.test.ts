@@ -10,15 +10,15 @@ import { promisify } from "node:util";
 import { exited, stopOwned, wait } from "../../../tests/e2e/owned-runtime.ts";
 import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { wrapServiceToken } from "@pe/host-contracts/node/service-identity";
-import { discoverService, readServiceFile } from "@positive-energy/revit-client/pe-service";
+import { discoverService, readServiceFile } from "@positive-energy/sdk-client/pe-service";
 import {
   authorizeShutdownFor,
   claimServiceHost,
-} from "@positive-energy/revit-client/pe-service-host";
+} from "@positive-energy/sdk-client/pe-service-host";
 
 import { diagnosticSecrets } from "@pe/host-contracts/credential-read";
 
-import { writeServiceFile } from "@positive-energy/revit-client/pe-service";
+import { writeServiceFile } from "@positive-energy/sdk-client/pe-service";
 import { afterEach, expect, test } from "vite-plus/test";
 
 const roots: string[] = [];

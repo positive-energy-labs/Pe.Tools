@@ -2,7 +2,7 @@ using Autodesk.Revit.DB.Events;
 using Pe.Revit.Extensions.FamDocument;
 using Pe.Revit.Failures;
 using Pe.Shared.RevitData.Families;
-using Pe.Revit.Public.Db;
+using PeSdk.Public.Db;
 using Pe.Revit.Global;
 using Pe.Revit.DocumentData.Parameters;
 using Pe.Revit.SettingsRuntime.Json;
@@ -277,7 +277,7 @@ internal static class RevitFamilyFixtureHarness {
                 throw new InvalidOperationException($"Failed to open family document '{familyPath}'.");
             inspectOpenedFamily?.Invoke(familyDocument);
 
-            return Pe.Revit.Public.Db.RevitFailureScope.Execute(
+            return PeSdk.Public.Db.RevitFailureScope.Execute(
                 projectDocument,
                 accessor => PeToolsFailureHandling.RejectErrors(accessor, []),
                 () => familyDocument.LoadFamily(projectDocument, loadOptions ?? new DefaultFamilyLoadOptions()),

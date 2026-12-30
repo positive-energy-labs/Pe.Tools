@@ -72,7 +72,7 @@ public sealed class MatrixReadNoModalProofTests {
             this._ui.DialogBoxShowing += OnDialog;
             try {
                 using var unguarded = RevitTestFailureGuard.Suspend();
-                copy = Pe.Revit.Public.Db.RevitFailureScope.Execute(project, accessor => {
+                copy = PeSdk.Public.Db.RevitFailureScope.Execute(project, accessor => {
                     var result = Pe.Revit.Failures.PeToolsFailureHandling.RejectUnsafeFamilyCopyFailures(accessor, diagnostics);
                     events.Add($"{accessor.GetDocument().Title}|{result}|{accessor.GetFailureMessages().Count}");
                     if (clear && result == FailureProcessingResult.ProceedWithRollBack)

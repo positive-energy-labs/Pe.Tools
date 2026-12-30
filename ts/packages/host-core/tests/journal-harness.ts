@@ -2,7 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { Context, Effect, Exit, Layer, Ref, Scope, Semaphore, Stream } from "effect";
 import type { Caller, DocumentKey, ExecutionTarget } from "@pe/host-contracts/agent";
-import type { JsonValue, OpEnvelope } from "@positive-energy/revit-client/protocol";
+import type { JsonValue, OpEnvelope } from "@positive-energy/sdk-client/protocol";
 import {
   classifyOpEnvelope,
   encodeOpEnvelopeBytes,

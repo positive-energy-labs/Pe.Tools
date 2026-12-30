@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { discoverService } from "@positive-energy/revit-client/pe-service";
+import { discoverService } from "@positive-energy/sdk-client/pe-service";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vite-plus/test";
 import WebSocket, { WebSocketServer } from "ws";
 import {

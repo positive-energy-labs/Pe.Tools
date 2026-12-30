@@ -1,7 +1,7 @@
 # loop-metrics: rerunnable scorecard over Claude Code + Codex session history.
 #
 # The metric for "is the execution loop getting better": error%, timeout%, and blind-retry runs per
-# command family (pe-revit, pea, vp, dotnet, ...) per source, over a date window. Run it after a
+# command family (pe-sdk, pea, vp, dotnet, ...) per source, over a date window. Run it after a
 # doctrine change (AGENTS.md, execute skill) or an SDK bump, compare windows, and the delta is
 # the evidence. First baseline: 2026-06-15..08-18 in .artifacts/runs/history-mining-20260818/.
 #
@@ -23,7 +23,7 @@
 import argparse, collections, csv, datetime, glob, json, os, re
 
 FAMILY_RULES = [
-    ("pe-revit", re.compile(r"\bpe-revit\b", re.I)),
+    ("pe-sdk", re.compile(r"\bpe-sdk\b", re.I)),
     ("pe-dev", re.compile(r"\bpe-dev\b", re.I)),
     ("peco", re.compile(r"\bpeco\b", re.I)),
     ("pea", re.compile(r"(^|[\\/;&|\s'\"])pea(\.cmd|\.exe|\.ps1)?($|[\s'\"&|;])", re.I)),

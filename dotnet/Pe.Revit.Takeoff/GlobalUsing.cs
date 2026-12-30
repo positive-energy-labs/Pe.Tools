@@ -7,8 +7,8 @@ global using System.Text;
 global using Autodesk.Revit.DB;
 global using Autodesk.Revit.DB.Mechanical;
 global using Nice3point.Revit.Extensions;
-global using Pe.Bcl.Compat;
-global using Pe.Revit.Compat;
+global using PeSdk.Compat.Bcl;
+global using PeSdk.Compat;
 global using Pe.Shared.RevitData.Takeoffs;
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Pe.Revit.Tests")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Pe.Shared.Tests")]

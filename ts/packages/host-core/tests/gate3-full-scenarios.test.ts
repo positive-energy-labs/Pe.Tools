@@ -34,7 +34,7 @@ import { z } from "zod";
 import { HEAVY_READ_KINDS, cacheKey, jsonCacheCodec } from "../src/cache/index.ts";
 import { DesignAlternatives, historyKv } from "../src/history/index.ts";
 import { homeWrite } from "../src/homes/index.ts";
-import { ERROR_CODES, SSE_EVENT_TYPES } from "@positive-energy/revit-client/protocol";
+import { ERROR_CODES, SSE_EVENT_TYPES } from "@positive-energy/sdk-client/protocol";
 import {
   ActionJournal,
   AuthorityDb,

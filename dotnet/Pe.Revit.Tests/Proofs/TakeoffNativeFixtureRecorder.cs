@@ -292,7 +292,7 @@ public sealed class TakeoffNativeFixtureRecorder {
                 RefusesWithoutMutation(() => Rooms.Draw(doc, new(viewId, [Square(90, 0, 10)], oversized)));
                 RefusesWithoutMutation(() => Rooms.Merge(doc, new(viewId, [a.UniqueId, b.UniqueId], oversized)));
                 Assert.That(() => {
-                    using var nested = Pe.Revit.Public.Db.DocumentTx.Begin(doc, "Transaction boundary control");
+                    using var nested = PeSdk.Public.Db.DocumentTx.Begin(doc, "Transaction boundary control");
                 }, Throws.Exception);
                 RefusesWithoutMutation(() => Rooms.Partition(doc, partition));
                 Assert.That(tx.RollBack(), Is.EqualTo(TransactionStatus.RolledBack));

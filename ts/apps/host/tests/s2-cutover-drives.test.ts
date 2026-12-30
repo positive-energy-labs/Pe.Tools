@@ -9,7 +9,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { homes } from "@pe/host-internal/target-homes";
 import { hostEventSchema, persistedReceiptSchema } from "../src/host-facts.ts";
-import type { ServiceHostHandle } from "@positive-energy/revit-client/pe-service-host";
+import type { ServiceHostHandle } from "@positive-energy/sdk-client/pe-service-host";
 import { SSE_EVENT_TYPES } from "@pe/host-contracts/pe-revit-contract";
 import { readFeedUntil } from "./feed-test.ts";
 import { NodeHttpServer } from "@effect/platform-node";

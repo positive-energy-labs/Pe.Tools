@@ -29,17 +29,17 @@ it("links in agent instructions resolve", () => {
   expect(dead).toEqual([]);
 });
 
-it("pe-revit options in agent instructions exist in the pinned tool", () => {
+it("pe-sdk options in agent instructions exist in the pinned tool", () => {
   const help = new Map<string, string>();
   const helpFor = (command: string) => {
     if (!help.has(command)) {
-      const args = ["tool", "run", "pe-revit", "--", ...command.split(" "), "--help"];
+      const args = ["tool", "run", "pe-sdk", "--", ...command.split(" "), "--help"];
       help.set(command, run("dotnet", args).stdout);
     }
     return help.get(command)!;
   };
   const unknown = lines.flatMap(({ text, at }) =>
-    [...text.matchAll(/pe-revit (?:-- )?((?:test|(?:session|doc|sdk) [a-z]+)\b)([^`|]*)/g)].flatMap(
+    [...text.matchAll(/pe-sdk (?:-- )?((?:test|(?:session|doc|sdk) [a-z]+)\b)([^`|]*)/g)].flatMap(
       ([, command, rest]) =>
         [...rest!.matchAll(/(?<=\s)--[a-z][a-z-]*/g)]
           .map(([option]) => option)

@@ -23,8 +23,8 @@ import {
   revitFleetLayer,
 } from "@pe/host-core/fleet";
 import { closeSharedPeDb, sharedPeDb } from "@pe/host-internal/sqlite";
-import { RevitAgentClient, RevitAgentRpcError } from "@positive-energy/revit-client/client";
-import { ERROR_CODES, type OpEnvelope } from "@positive-energy/revit-client/protocol";
+import { RevitAgentClient, RevitAgentRpcError } from "@positive-energy/sdk-client/client";
+import { ERROR_CODES, type OpEnvelope } from "@positive-energy/sdk-client/protocol";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -223,7 +223,7 @@ async function queryStopPipe(pipePath: string): Promise<string> {
   });
 }
 
-describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --stdio <-> @pe/host)", () => {
+describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-sdk serve --stdio <-> @pe/host)", () => {
   let tmpRoot = "";
   let operatorHost: LoopbackInstance;
   let userOwnedHost: LoopbackInstance;
@@ -250,7 +250,7 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
     });
     operatorClient = new RevitAgentClient({
       cliBinary: "dotnet",
-      cliPrefixArgs: ["tool", "run", "pe-revit", "--"],
+      cliPrefixArgs: ["tool", "run", "pe-sdk", "--"],
       expectedProductId: PE_TOOLS_PRODUCT_ID,
       stateRoot,
       defaultTimeoutMs: 15_000,
@@ -353,10 +353,10 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
     );
   });
 
-  test("4. SIGKILL on pe-revit serve --stdio rejects watchEvents promptly and revit-transport reconnects", async () => {
+  test("4. SIGKILL on pe-sdk serve --stdio rejects watchEvents promptly and revit-transport reconnects", async () => {
     const transportClient = new RevitAgentClient({
       cliBinary: "dotnet",
-      cliPrefixArgs: ["tool", "run", "pe-revit", "--"],
+      cliPrefixArgs: ["tool", "run", "pe-sdk", "--"],
       expectedProductId: PE_TOOLS_PRODUCT_ID,
       stateRoot: operatorHost.info.stateRoot,
       defaultTimeoutMs: 15_000,
@@ -788,10 +788,10 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
       input: { edits: [] },
     });
 
-    const prevAppData = process.env.PE_REVIT_APPDATA;
-    const prevStateRoot = process.env.PE_REVIT_STATE_ROOT;
-    process.env.PE_REVIT_APPDATA = appData;
-    process.env.PE_REVIT_STATE_ROOT = operatorHost.info.stateRoot;
+    const prevAppData = process.env.PE_SDK_APPDATA;
+    const prevStateRoot = process.env.PE_SDK_STATE_ROOT;
+    process.env.PE_SDK_APPDATA = appData;
+    process.env.PE_SDK_STATE_ROOT = operatorHost.info.stateRoot;
     try {
       const config: DesktopHostConfigValue = {
         ...resolveDesktopHostConfig(),
@@ -887,10 +887,10 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
       expect(mappedCloud.isCloud).toBe(true);
       expect(mappedCloud.title).toBe("Hospital");
     } finally {
-      if (prevAppData === undefined) delete process.env.PE_REVIT_APPDATA;
-      else process.env.PE_REVIT_APPDATA = prevAppData;
-      if (prevStateRoot === undefined) delete process.env.PE_REVIT_STATE_ROOT;
-      else process.env.PE_REVIT_STATE_ROOT = prevStateRoot;
+      if (prevAppData === undefined) delete process.env.PE_SDK_APPDATA;
+      else process.env.PE_SDK_APPDATA = prevAppData;
+      if (prevStateRoot === undefined) delete process.env.PE_SDK_STATE_ROOT;
+      else process.env.PE_SDK_STATE_ROOT = prevStateRoot;
     }
   });
 
@@ -1112,7 +1112,7 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
 
     const streamClient = new RevitAgentClient({
       cliBinary: "dotnet",
-      cliPrefixArgs: ["tool", "run", "pe-revit", "--"],
+      cliPrefixArgs: ["tool", "run", "pe-sdk", "--"],
       expectedProductId: PE_TOOLS_PRODUCT_ID,
       stateRoot: operatorHost.info.stateRoot,
       defaultTimeoutMs: 15_000,

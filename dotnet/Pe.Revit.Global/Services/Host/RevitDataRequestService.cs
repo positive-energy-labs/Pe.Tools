@@ -27,9 +27,9 @@ using Pe.Revit.Operations;
 using Pe.Revit.Parameters;
 using Pe.Revit.Rehearsal;
 using Pe.Revit.Takeoff;
-using Pe.Revit.Public.Db;
-using Pe.Revit.Public.Identity;
-using Pe.Revit.Public.Ui;
+using PeSdk.Public.Db;
+using PeSdk.Public.Identity;
+using PeSdk.Public.Ui;
 using System.Collections.Concurrent;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.HostContracts.SettingsStorage;
@@ -962,7 +962,7 @@ internal sealed class RevitDataRequestService {
         var currentRev = current?.Fence.RevisionSequence;
         var result = custody.TryRelease(record.HandleId, request.Discard, currentRev, closeIfOpen: true);
         if (!result.Released) {
-            var code = result.ErrorCode ?? Pe.Revit.Public.Wire.PeErrorCodes.TempDocRecoveryRequired;
+            var code = result.ErrorCode ?? PeSdk.Public.Wire.PeErrorCodes.TempDocRecoveryRequired;
             var message = result.ErrorMessage ?? "Temporary document release was refused.";
             throw BridgeOperationExceptions.Conflict(message,
                 [BridgeOperationExceptions.Issue("$", code, message, null)]);

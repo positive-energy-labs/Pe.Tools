@@ -243,12 +243,12 @@ function forwarded(entry: string, origin: string) {
   switch (entry) {
     case `${contracts}sdk-contract.ts`:
       return (
-        /\/node_modules\/@positive-energy\/revit-client\/dist\/(?:generated\/(?:protocol|operator-protocol)|outcome|session-discovery)\.d\.ts$/.test(
+        /\/node_modules\/@positive-energy\/sdk-client\/dist\/(?:generated\/(?:protocol|operator-protocol)|outcome|session-discovery)\.d\.ts$/.test(
           origin,
         ) || /\/node_modules\/zod\//.test(origin)
       );
     case `${contracts}node/service-identity.ts`:
-      return /\/node_modules\/@positive-energy\/revit-client\/dist\/(?:pe-service|pe-service-host|session-discovery|process-identity)\.d\.ts$/.test(
+      return /\/node_modules\/@positive-energy\/sdk-client\/dist\/(?:pe-service|pe-service-host|session-discovery|process-identity)\.d\.ts$/.test(
         origin,
       );
     case `${contracts}agent/catalog.ts`:

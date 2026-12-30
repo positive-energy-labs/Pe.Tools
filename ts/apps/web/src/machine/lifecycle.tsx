@@ -301,7 +301,7 @@ export function useLifecycle({
           open={restartOpen}
           onOpenChange={setRestartOpen}
           {...{ label: "restart", refusal: blocked, busy, target }}
-          hint={`pe-revit session reset ${selector} --reopen-documents --unsaved ${keeps ? "keep" : "discard"}`}
+          hint={`pe-sdk session reset ${selector} --reopen-documents --unsaved ${keeps ? "keep" : "discard"}`}
           commit={keeps ? "restart, save first" : "restart, discard edits"}
           says={
             <>
@@ -321,7 +321,7 @@ export function useLifecycle({
           {keeps && (
             <Button
               label="restart, discard edits"
-              hint={`pe-revit session reset ${selector} --reopen-documents --unsaved discard`}
+              hint={`pe-sdk session reset ${selector} --reopen-documents --unsaved discard`}
               {...{ refusal: blocked, busy }}
               onPress={() => run("restart", "discard")}
             />
@@ -332,7 +332,7 @@ export function useLifecycle({
         open={stopOpen}
         onOpenChange={setStopOpen}
         {...{ label: force ? "force stop" : "stop", refusal: blocked, busy, target }}
-        hint={`pe-revit session stop ${selector} --unsaved ${force ? "discard --force" : stopPolicy}`}
+        hint={`pe-sdk session stop ${selector} --unsaved ${force ? "discard --force" : stopPolicy}`}
         commit={
           force ? "force stop, discard edits" : keeps ? "save and stop" : "stop, discard edits"
         }
@@ -361,7 +361,7 @@ export function useLifecycle({
         {!force && keeps && (
           <Button
             label="stop, discard edits"
-            hint={`pe-revit session stop ${selector} --unsaved discard`}
+            hint={`pe-sdk session stop ${selector} --unsaved discard`}
             {...{ refusal: blocked, busy }}
             onPress={() => run("stop", "discard")}
           />

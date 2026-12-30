@@ -2,7 +2,7 @@ import { NodeHttpServer, NodeServices } from "@effect/platform-node";
 import { Deferred, Effect, Exit, Layer, Scope } from "effect";
 import { HttpRouter } from "effect/http";
 import { createServer } from "node:http";
-import type { ServiceHostHandle } from "@positive-energy/revit-client/pe-service-host";
+import type { ServiceHostHandle } from "@positive-energy/sdk-client/pe-service-host";
 import { serviceHeaders } from "./callers.ts";
 
 import { HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";

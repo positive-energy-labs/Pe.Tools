@@ -1,4 +1,4 @@
-import type { OpenFence as SdkOpenFence } from "@positive-energy/revit-client/protocol";
+import type { OpenFence as SdkOpenFence } from "@positive-energy/sdk-client/protocol";
 import type { TimelinePart } from "./journal/work-timeline.ts";
 import type { z } from "zod";
 import type { ProjectBinding } from "./fleet/wire.ts";

@@ -1,6 +1,6 @@
 import { hostProcessIdentity, productPathNames } from "@pe/host-contracts/contracts";
 import { runtimeOwnerRejection, wrapServiceToken } from "@pe/host-contracts/node/service-identity";
-import { readServiceFile, sweepDeadServiceFiles } from "@positive-energy/revit-client/pe-service";
+import { readServiceFile, sweepDeadServiceFiles } from "@positive-energy/sdk-client/pe-service";
 import {
   authorizeShutdownFor,
   claimServiceHost,
@@ -10,7 +10,7 @@ import {
   type HostStopServerHandle,
   type ServiceHostDescriptor,
   type ServiceHostHandle,
-} from "@positive-energy/revit-client/pe-service-host";
+} from "@positive-energy/sdk-client/pe-service-host";
 import { execHostFile, spawnHostChild } from "@pe/host-internal/host-child";
 import { Clock, Context, Deferred, Effect, Exit, Option, Schedule } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";

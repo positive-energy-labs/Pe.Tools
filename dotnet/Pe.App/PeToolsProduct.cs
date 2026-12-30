@@ -5,10 +5,10 @@ using Pe.App.Commands.PeTools;
 using Pe.App.Host;
 using Pe.App.Shell;
 using Pe.App.Toolbar;
-using Pe.Revit.Public.Identity;
-using Pe.Revit.Public.Operations;
-using Pe.Revit.Public.Ui;
-using Pe.Revit.Public.Wire;
+using PeSdk.Public.Identity;
+using PeSdk.Public.Operations;
+using PeSdk.Public.Ui;
+using PeSdk.Public.Wire;
 using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.Product;
 using Pe.Shared.StorageRuntime;
@@ -171,7 +171,7 @@ public sealed class PeToolsProduct : IPeProduct {
     private static bool IsLazyHostAssembly(string simpleName) =>
         string.Equals(simpleName, "Pe.App", StringComparison.OrdinalIgnoreCase)
         || string.Equals(simpleName, "Pe.Revit.WebView", StringComparison.OrdinalIgnoreCase)
-        || simpleName.StartsWith("PeSdk.", StringComparison.OrdinalIgnoreCase)
+        || simpleName.StartsWith("PeSdkRuntime.", StringComparison.OrdinalIgnoreCase)
         || simpleName.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase)
         || simpleName.StartsWith("System.", StringComparison.OrdinalIgnoreCase)
         || simpleName.StartsWith("RevitAPI", StringComparison.OrdinalIgnoreCase)
@@ -181,7 +181,6 @@ public sealed class PeToolsProduct : IPeProduct {
         string.Equals(simpleName, "Pe.App.Generation", StringComparison.OrdinalIgnoreCase)
         || string.Equals(simpleName, "Pe.Revit", StringComparison.OrdinalIgnoreCase)
         || (simpleName.StartsWith("Pe.Revit.", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(simpleName, "Pe.Revit.ServiceClient", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(simpleName, "Pe.Revit.WebView", StringComparison.OrdinalIgnoreCase))
         || string.Equals(simpleName, "Pe.Space", StringComparison.OrdinalIgnoreCase);
 #endif
@@ -286,7 +285,7 @@ public sealed class PeToolsProduct : IPeProduct {
 
     private static string? TryReadLaunchId(string? productSlug) {
         try {
-            var intentDir = Environment.GetEnvironmentVariable("PE_REVIT_INTENT_DIR");
+            var intentDir = Environment.GetEnvironmentVariable("PE_SDK_INTENT_DIR");
             if (string.IsNullOrWhiteSpace(intentDir) || !Directory.Exists(intentDir)) return null;
             var preferred = !string.IsNullOrWhiteSpace(productSlug)
                 ? Path.Combine(intentDir, $"{productSlug}.intent.json")

@@ -13,7 +13,7 @@ import {
 } from "@pe/host-core";
 import { classifyOpEnvelope } from "@pe/host-core/fleet";
 import { LocalOpError } from "@pe/host-internal/local-error";
-import { RevitAgentRpcError, RevitRequestNotSentError } from "@positive-energy/revit-client/client";
+import { RevitAgentRpcError, RevitRequestNotSentError } from "@positive-energy/sdk-client/client";
 import {
   SeatActionResultSchema,
   SeatDialogDismissRequestSchema,
@@ -22,7 +22,7 @@ import {
   ServeSessionStartRequestSchema,
   ServeSessionStopRequestSchema,
   SessionStopResultSchema,
-} from "@positive-energy/revit-client/operator-protocol";
+} from "@positive-energy/sdk-client/operator-protocol";
 import {
   CloudDownloadInputSchema,
   DocsCloseInputSchema,
@@ -30,7 +30,7 @@ import {
   DocsReloadInputSchema,
   DocsSaveInputSchema,
   ERROR_CODES,
-} from "@positive-energy/revit-client/protocol";
+} from "@positive-energy/sdk-client/protocol";
 import type {
   RhvacListRequest,
   RhvacPathRequest,
@@ -306,7 +306,7 @@ const reconcileTeardown = (
 export function makeRevitOperatorStep(
   operator?: RevitOperatorService,
   options?: RevitOperatorStepOptions,
-  kind = "pe-revit-operator",
+  kind = "pe-sdk-operator",
 ): StepContribution {
   const teardownTargets = new Map<string, TeardownTarget>();
 

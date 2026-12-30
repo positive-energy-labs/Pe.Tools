@@ -63,7 +63,7 @@ const readJson = (file: string) => JSON.parse(readFileSync(file, "utf8"));
 
 export function checkClient(root = checkout) {
   const pinned = readJson(join(root, "global.json"))["msbuild-sdks"]["PeSdk"];
-  const client = "ts/tests/proofs/node_modules/@positive-energy/revit-client/package.json";
+  const client = "ts/tests/proofs/node_modules/@positive-energy/sdk-client/package.json";
   const { version } = readJson(join(root, client));
   if (version !== pinned)
     throw Error(
@@ -81,7 +81,7 @@ export function prepareProofs(words: readonly string[]) {
   const text = files.map((file) => readFileSync(join(proofs, file), "utf8")).join("\n");
   for (const year of new Set([...text.matchAll(/\byear:\s*(20\d\d)\b/g)].map((found) => found[1]!)))
     run(checkout, [
-      ...["dotnet", "tool", "run", "pe-revit", "--", "session", "match", "--build-only"],
+      ...["dotnet", "tool", "run", "pe-sdk", "--", "session", "match", "--build-only"],
       ...["--project", ADDIN, "--year", year, "--configuration", configurationFor(year)],
     ]);
 }
@@ -105,7 +105,7 @@ export function planFor(command: readonly string[]): Plan {
   if (words.some((word) => /(^|\/)ts\/tests\/proofs\/?$/.test(word)) && start >= 0)
     return { kind: "proofs", words: words.slice(start + 2) };
   const project = after(words, "--project");
-  const revit = words.some((word) => /(^|\/)(pe-revit(\.exe)?|test-revit)$/.test(word));
+  const revit = words.some((word) => /(^|\/)(pe-sdk(\.exe)?|test-revit)$/.test(word));
   if (!project || !revit) return { kind: "nothing" };
   const year = after(words, "--year");
   const configuration = after(words, "--configuration") ?? (year && configurationFor(year));

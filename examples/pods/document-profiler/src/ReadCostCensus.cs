@@ -79,7 +79,7 @@ public sealed class ReadCostCensus : PeScriptContainer
         using (var p = Process.GetCurrentProcess()) {
             var version = Document.GetDocumentVersion(doc);
             return new {
-                custodyHint = "Not observable in-process. Name it from `pe-revit session list` for processId " + p.Id + ": controlled or observed.",
+                custodyHint = "Not observable in-process. Name it from `pe-sdk session list` for processId " + p.Id + ": controlled or observed.",
                 processId = p.Id, processStartUtc = p.StartTime.ToUniversalTime().ToString("o"),
                 processUptimeSeconds = (DateTime.Now - p.StartTime).TotalSeconds,
                 revitVersion = doc.Application.VersionNumber, revitBuild = doc.Application.VersionBuild,

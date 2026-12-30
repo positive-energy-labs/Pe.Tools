@@ -1,1 +1,1 @@
-global using Pe.Bcl.Compat;
+global using PeSdk.Compat.Bcl;

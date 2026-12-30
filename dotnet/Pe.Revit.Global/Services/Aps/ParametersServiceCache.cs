@@ -79,7 +79,7 @@ public static class ParametersServiceCache {
     }
 
     internal static string AcquireParameterServiceAccessToken() =>
-        Pe.Revit.Public.Ui.RevitSsoAuth.TryGetAccessToken(out var token, out var error) && !string.IsNullOrWhiteSpace(token)
+        PeSdk.Public.Ui.RevitSsoAuth.TryGetAccessToken(out var token, out var error) && !string.IsNullOrWhiteSpace(token)
             ? token!
             : throw new InvalidOperationException(error ?? "Autodesk SSO access token is unavailable.");
 

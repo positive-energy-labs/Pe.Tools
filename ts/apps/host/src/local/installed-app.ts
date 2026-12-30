@@ -1,6 +1,6 @@
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { containsPath } from "@pe/host-contracts/node/service-identity";
-import type { ServeSessionProductSpec } from "@positive-energy/revit-client/operator-protocol";
+import type { ServeSessionProductSpec } from "@positive-energy/sdk-client/operator-protocol";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";

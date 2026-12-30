@@ -2,7 +2,7 @@
 
     <PropertyGroup>
         <PeProjectKind>Explicit</PeProjectKind>
-        <PeRevitDisableFacade>false</PeRevitDisableFacade>
+        <PeSdkDisableFacade>false</PeSdkDisableFacade>
     </PropertyGroup>
     <PropertyGroup>
         <TargetFramework>net8.0-windows</TargetFramework>

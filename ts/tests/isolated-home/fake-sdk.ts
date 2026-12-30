@@ -8,7 +8,7 @@ import { join, resolve } from "node:path";
 
 const CANONICAL_JSON_PATH = resolve(
   import.meta.dirname,
-  "../../packages/host-contracts/node_modules/@positive-energy/revit-client/dist/canonicalJson.js",
+  "../../packages/host-contracts/node_modules/@positive-energy/sdk-client/dist/canonicalJson.js",
 );
 
 export type SdkReply = {
@@ -32,13 +32,13 @@ const path = require("node:path");
 const readline = require("node:readline");
 const argv = process.argv.slice(2);
 let args = null;
-if (argv.slice(0, 3).join(" ") === "tool run pe-revit") {
+if (argv.slice(0, 3).join(" ") === "tool run pe-sdk") {
   const at = argv.indexOf("--");
   args = at >= 0 ? argv.slice(at + 1) : [];
 } else if (
   argv[0] === "--roll-forward" &&
   typeof argv[2] === "string" &&
-  path.basename(argv[2]).toLowerCase() === "pe-revit.dll"
+  path.basename(argv[2]).toLowerCase() === "pe-sdk.dll"
 ) {
   args = argv.slice(3);
 }
@@ -49,7 +49,7 @@ if (!args) {
   process.exit(ran.status ?? 1);
 }
 if (args[0] !== "serve" || !args.includes("--stdio")) {
-  process.stderr.write("fake SDK expects: pe-revit serve --stdio, got: " + args.join(" ") + "\\n");
+  process.stderr.write("fake SDK expects: pe-sdk serve --stdio, got: " + args.join(" ") + "\\n");
   process.exit(2);
 }
 
@@ -237,7 +237,7 @@ export function isolatedRevitState(dir: string, sdk: ReturnType<typeof fakeSdk>)
     stateRoot: join(dir, "sdk"),
     sessionFilesRoot: join(dir, "sdk", "sessions"),
     sdkEnv: {
-      PE_REVIT_STATE_ROOT: join(dir, "sdk"),
+      PE_SDK_STATE_ROOT: join(dir, "sdk"),
       PATH: sdk.path,
     },
   };
@@ -305,7 +305,7 @@ export const openRevit = (
       ? over.pipeName
       : over.unresponsive
         ? null
-        : `pe-revit-${world.id}-${world.pid}`;
+        : `pe-sdk-${world.id}-${world.pid}`;
   return {
     launchId: world.id,
     revitMajorYear: over.revitMajorYear ?? 2026,

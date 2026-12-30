@@ -1,5 +1,5 @@
 <Project>
-    <!-- Repo-wide knobs; everything else derives from each project's PeProjectKind (Pe.Revit.Sdk).
+    <!-- Repo-wide knobs; everything else derives from each project's PeProjectKind (PeSdk).
          The taxonomy/generated-props tier this file used to import is retired by the SDK. -->
     <PropertyGroup>
         <PeRevitYears>2023;2024;2025;2026</PeRevitYears>
