@@ -128,6 +128,7 @@ const browserSuite: Stage[] = [
     env: built,
     cpus: 6,
     needs: [webBuild, hostBuild],
+    after: ["test @pe/host"],
     summaries: 1,
   },
   {

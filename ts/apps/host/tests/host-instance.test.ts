@@ -144,7 +144,8 @@ test("a Host that is not ready in time says how far it came and leaves its log",
   await expect(startHostInstance({ web: false, startupMs: 1_500, evidence })).rejects.toThrow(
     /not ready in 1.5 s[^]*launcher alive, Host process [^]*, first Host line after: /,
   );
-  expect(readdirSync(evidence)).toEqual([expect.stringMatching(/^host-\d+\.log$/)]);
+  const kept = readdirSync(evidence, { recursive: true, encoding: "utf8" });
+  expect(kept.map((file) => file.replace(/\d+/, "N"))).toContain(join("hosts", "N", "host.log"));
 }, 60_000);
 
 test("a pinned Host lends its home to one Revit, and a second needs to be a peer", async () => {

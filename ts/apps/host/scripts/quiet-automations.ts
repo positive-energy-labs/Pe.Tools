@@ -10,7 +10,8 @@ const config = resolveDesktopHostConfig();
 await contentRootsReady();
 const podsRoots = [join(config.sourceRoot!, "examples", "pods"), ...productPodsRoots()];
 const { packages } = await listPackages({ podsRoots });
-const db = openPeDb(desktopPeDbPath(config));
+const database = desktopPeDbPath(config);
+const db = openPeDb(database);
 const { kv } = peDbSchema;
 const rows = db.db.select().from(kv).where(eq(kv.ns, "pod-automations")).all();
 const asked = new Set(rows.map(({ key }) => key));
@@ -18,3 +19,4 @@ const automations = createPodAutomations({ db, loadPackages: async () => package
 for (const { id } of (await automations.list()).automations)
   if (!asked.has(`a:${id}`)) await automations.configure({ automation: { id, enabled: false } });
 db.close();
+process.stdout.write(database);
