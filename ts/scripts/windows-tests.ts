@@ -4,7 +4,7 @@ import { dirname, join, relative } from "node:path";
 
 const list = process.argv.includes("--list");
 if (!list && process.platform !== "win32") {
-  const { emitNeedsAndExit } = await import("../tools/drive/src/fleet.ts");
+  const { emitNeedsAndExit } = await import("./needs.ts");
   emitNeedsAndExit("windows");
 }
 
