@@ -147,16 +147,20 @@ test
 
 test.concurrent("a proof that did not pass keeps the log and the runs of its Host", async () => {
   const { rows } = await run(["hosts"]);
+  const at = (state: string) =>
+    `(select created_ms from host_fact where payload_json ->> '$.receipt.id' = command.id
+      and payload_json ->> '$.receipt.state' = '${state}')`;
+  const ran = `select key, state, created_ms = ${at("running")} as started,
+    ${at("succeeded")} between created_ms and updated_ms as ended from command`;
   const kept = [...rows].map(([name, { outcome, teardown, runDir }]) => {
     const files = readdirSync(runDir, { recursive: true, encoding: "utf8" });
     const database = files.find((file) => basename(file) === "pe.db");
-    const runs = database
-      ? new DatabaseSync(join(runDir, database)).prepare("select key, state from command").all()
-      : [];
+    const runs = database ? new DatabaseSync(join(runDir, database)).prepare(ran).all() : [];
     const hosts = files.filter((file) => basename(dirname(dirname(file))) === "hosts");
     return [name, outcome, teardown, hosts.map((file) => basename(file)).sort(), runs];
   });
-  const all = [["host.log", "pe.db"], [{ key: "decisions.record", state: "succeeded" }]];
+  const action = { key: "decisions.record", state: "succeeded", started: 1, ended: 1 };
+  const all = [["host.log", "pe.db"], [action]];
   expect(kept).toEqual([
     ["acts and passes", "passed", "clean", [], []],
     ["acts and fails", "assertion-failed", "clean", ...all],

@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { withReasons } from "./installer-records.ts";
 
 const USAGE = `prove-installer <pack | lifecycle | revit> [options]     On Windows; elsewhere it prints NEEDS and exits 5
 
@@ -111,23 +112,27 @@ function lifecycle() {
   need(!values.report || existsSync(values.report), "--report names no file");
   const scripts = join(root, "tools/release-sandbox");
   if (values["throwaway-machine"])
-    return run("powershell.exe", [
-      ...["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(scripts, "Lifecycle.ps1")],
-      ...["-Candidate", candidate, "-Output", output, "-ThrowawayMachine"],
-      ...(values.report ? ["-LoadReport", resolve(values.report)] : []),
-    ]);
+    return withReasons(output, () =>
+      run("powershell.exe", [
+        ...["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(scripts, "Lifecycle.ps1")],
+        ...["-Candidate", candidate, "-Output", output, "-ThrowawayMachine"],
+        ...(values.report ? ["-LoadReport", resolve(values.report)] : []),
+      ]),
+    );
   process.on("exit", () => rmSync(join(output, "input/report"), { force: true }));
-  run("python", [
-    join(candidate, "sdk-release-sandbox/sandbox.py"),
-    ...["run", "--run-dir", output, "--no-sdk-harness", "--proof-cert", "Pe.Tools Sandbox Proof"],
-    ...["--copy", `${candidate}=candidate`, "--copy", `${scripts}=proof`],
-    ...["--entry-script", "proof/Lifecycle.ps1"],
-    ...["--entry-arg=-Candidate", "--entry-arg=C:\\GateInput\\candidate"],
-    ...["--entry-arg=-Output", "--entry-arg=C:\\GateEvidence"],
-    ...(values.report ? ["--copy", `${resolve(values.report)}=report`] : []),
-    ...(values.report ? ["--entry-arg=-LoadReport", "--entry-arg=C:\\GateInput\\report"] : []),
-    ...(values["smart-app-control"] ? ["--smart-app-control"] : []),
-  ]);
+  withReasons(join(output, "evidence"), () =>
+    run("python", [
+      join(candidate, "sdk-release-sandbox/sandbox.py"),
+      ...["run", "--run-dir", output, "--no-sdk-harness", "--proof-cert", "Pe.Tools Sandbox Proof"],
+      ...["--copy", `${candidate}=candidate`, "--copy", `${scripts}=proof`],
+      ...["--entry-script", "proof/Lifecycle.ps1"],
+      ...["--entry-arg=-Candidate", "--entry-arg=C:\\GateInput\\candidate"],
+      ...["--entry-arg=-Output", "--entry-arg=C:\\GateEvidence"],
+      ...(values.report ? ["--copy", `${resolve(values.report)}=report`] : []),
+      ...(values.report ? ["--entry-arg=-LoadReport", "--entry-arg=C:\\GateInput\\report"] : []),
+      ...(values["smart-app-control"] ? ["--smart-app-control"] : []),
+    ]),
+  );
 }
 
 const processes = (name: string) =>
