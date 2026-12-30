@@ -664,7 +664,7 @@ export default async function registerPePlugin(
   const unbindAperture = bindT3ProviderInstances(
     host.providerInstances,
     host.mcpServers,
-    join(config.rootPath, "aperture"),
+    config.stateTree().directory("aperture").path,
   );
   const unbindSharing = bindT3Sharing(host.sharing);
   host.onListening(({ port }) => {

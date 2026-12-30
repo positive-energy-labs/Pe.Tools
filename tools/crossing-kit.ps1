@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 # root (InstalledProduct.AppBaseFor: LocalApplicationData\<vendor>\<product>), never this checkout.
 $installRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Positive Energy\Pe.Tools'
 $runtimeRoot = Resolve-ProductRuntimeRoot -Lane installed -Root $installRoot
-if (-not $Out) { $Out = Join-Path $runtimeRoot ('scratch/pe-crossing-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmss')) }
+if (-not $Out) { $Out = Join-Path $runtimeRoot ('cache/scratch/pe-crossing-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmss')) }
 # The installed-lane crossing (host ledger, wave F1 "native crossing"): the checks no source run can prove.
 # Run -Execute only on a clean machine or a Windows Sandbox guest. It refuses a machine that already has
 # the product, so it can never touch an owner's installed Pe.Tools.
