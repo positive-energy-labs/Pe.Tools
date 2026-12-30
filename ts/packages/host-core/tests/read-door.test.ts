@@ -319,6 +319,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
               const attempt = yield* Ref.updateAndGet(attempts2, (n) => n + 1);
               const work = yield* WorkRead;
               yield* work.get(WORK_A);
+              yield* (yield* RevitRead).documents;
               yield* clock2!.commit(feedDep.work(workKey(WORK_A)));
               return { attempt };
             }),
@@ -343,6 +344,9 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           expect(persistentResult.outcome.failure).toBeInstanceOf(Refused);
           expect(persistentResult.outcome.failure.status).toBe(409);
           expect(persistentResult.outcome.failure.problem).toBe("read.refresh-needed");
+          expect(persistentResult.outcome.failure.message).toBe(
+            `${feedDep.work(workKey(WORK_A))} changed while reading 'test.persistent-drift' (tried 3 times).`,
+          );
         }
       }),
   );
@@ -842,10 +846,10 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
         ) =>
           Effect.gen(function* () {
             for (let i = 0; i < 80; i++) {
-              if (yield* clock.moved(sinceSeq, [dep])) return true;
+              if ((yield* clock.moved(sinceSeq, [dep])).length) return true;
               yield* Effect.yieldNow;
             }
-            return yield* clock.moved(sinceSeq, [dep]);
+            return (yield* clock.moved(sinceSeq, [dep])).length > 0;
           });
 
         const mem = createInMemoryTestLayer();
@@ -883,13 +887,13 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           const beforeDup = yield* clock.last;
           yield* mem.controls.revit.pushEvent(s1.sessionId, frame(1, baseDoc));
           for (let i = 0; i < 16; i++) yield* Effect.yieldNow;
-          expect(yield* clock.moved(beforeDup, [feedDep.inventory])).toBe(false);
+          expect(yield* clock.moved(beforeDup, [feedDep.inventory])).toEqual([]);
 
           const beforeTitle = yield* clock.last;
           const afterTitleDoc = { ...baseDoc, title: "Hospital-Renamed.rvt" };
           yield* mem.controls.revit.pushEvent(s1.sessionId, frame(2, afterTitleDoc));
           expect(yield* waitUntilMoved(clock, beforeTitle, feedDep.inventory)).toBe(true);
-          expect(yield* clock.moved(beforeTitle, [feedDep.document(DOC_A)])).toBe(false);
+          expect(yield* clock.moved(beforeTitle, [feedDep.document(DOC_A)])).toEqual([]);
           const ansTitle = yield* withCaller(
             HUMAN_LOCAL,
             "fl2-title",
@@ -901,7 +905,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           const afterActiveDoc = { ...afterTitleDoc, isActive: false };
           yield* mem.controls.revit.pushEvent(s1.sessionId, frame(3, afterActiveDoc));
           expect(yield* waitUntilMoved(clock, beforeActive, feedDep.inventory)).toBe(true);
-          expect(yield* clock.moved(beforeActive, [feedDep.document(DOC_A)])).toBe(false);
+          expect(yield* clock.moved(beforeActive, [feedDep.document(DOC_A)])).toEqual([]);
 
           const beforeHome = yield* clock.last;
           const homeHold = yield* mem.controls.revit.holdOp("fl-home-bind");
@@ -923,7 +927,9 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           });
           yield* Fiber.join(homeFiber);
           expect(yield* waitUntilMoved(clock, beforeHome, feedDep.inventory)).toBe(true);
-          expect(yield* clock.moved(beforeHome, [feedDep.document(DOC_A)])).toBe(true);
+          expect(yield* clock.moved(beforeHome, [feedDep.document(DOC_A)])).toEqual([
+            feedDep.document(DOC_A),
+          ]);
 
           const beforeChange = yield* clock.last;
           const afterChangeDoc = { ...afterActiveDoc, changeRevision: 2 };
@@ -1026,7 +1032,7 @@ describe("@pe/host-core/reads ReadDoor (Gate 3)", () => {
           ),
         );
         for (let i = 0; i < 80; i++) {
-          if (yield* clock.moved(seqBefore, [feedDep.inventory])) break;
+          if ((yield* clock.moved(seqBefore, [feedDep.inventory])).length) break;
           yield* Effect.yieldNow;
         }
 

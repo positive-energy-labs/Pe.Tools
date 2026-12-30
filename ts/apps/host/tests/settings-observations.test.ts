@@ -103,7 +103,7 @@ test("settings discovery reads each available tier once, and first save stamps o
       by,
     ),
   );
-  expect(await settle(clock.moved(seq, [dep]))).toBe(true);
+  expect(await settle(clock.moved(seq, [dep]))).toEqual([dep]);
   const facts = () =>
     settle(
       Context.get(ctx, AuthorityDb).read((db) =>

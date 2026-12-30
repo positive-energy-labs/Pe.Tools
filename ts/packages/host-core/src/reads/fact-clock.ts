@@ -9,7 +9,10 @@ const DEFAULT_MAX_CLOCK_DEPS = 4096;
 export interface FactClockService {
   readonly last: Effect.Effect<number>;
   readonly externalSeq: Effect.Effect<number>;
-  readonly moved: (sinceSeq: number, deps: ReadonlyArray<FeedDep>) => Effect.Effect<boolean>;
+  readonly moved: (
+    sinceSeq: number,
+    deps: ReadonlyArray<FeedDep>,
+  ) => Effect.Effect<ReadonlyArray<FeedDep>>;
   readonly commit: (dep: FeedDep, seq?: number) => Effect.Effect<number>;
   readonly commitSync: (dep: FeedDep, seq?: number) => number;
 }
@@ -70,13 +73,7 @@ export function makeFactClock(
     last: Effect.sync(() => currentSeq),
     externalSeq: readExternalSeq ?? Effect.sync(() => currentSeq),
     moved: (sinceSeq, deps) =>
-      Effect.sync(() => {
-        if (sinceSeq < evictedFloor) return true;
-        for (const dep of deps) {
-          if ((movedAt.get(dep) ?? 0) > sinceSeq) return true;
-        }
-        return false;
-      }),
+      Effect.sync(() => deps.filter((dep) => (movedAt.get(dep) ?? evictedFloor) > sinceSeq)),
     commit: (dep, seq) => Effect.sync(() => commitSync(dep, seq)),
     commitSync,
   });

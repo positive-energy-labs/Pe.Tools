@@ -1585,9 +1585,9 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       expect(f1cSettled?.state, `f1cSettled=${JSON.stringify(f1cSettled)}`).toBe("succeeded");
       let f1cClockMoved = false;
       for (let i = 0; i < 20; i++) {
-        f1cClockMoved = await settle(
-          factClock.moved(clockBeforeF1c, [feedDep.settings("firm", "ducts")]),
-        );
+        f1cClockMoved =
+          (await settle(factClock.moved(clockBeforeF1c, [feedDep.settings("firm", "ducts")])))
+            .length > 0;
         if (f1cClockMoved) break;
         await new Promise((r) => setTimeout(r, 10));
       }
@@ -1648,7 +1648,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
             await Promise.resolve();
             await Promise.resolve();
             expect(committedSyncCount).toBe(1);
-            expect(await settle(f1dClock.moved(0, [f1dDep]))).toBe(true);
+            expect(await settle(f1dClock.moved(0, [f1dDep]))).toEqual([f1dDep]);
             await appendPromise;
             const elapsedMs = performance.now() - t0;
             expect(elapsedMs).toBeLessThan(150);

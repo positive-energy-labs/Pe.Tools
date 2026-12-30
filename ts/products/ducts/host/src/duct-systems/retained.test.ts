@@ -809,7 +809,7 @@ effectTest(
       const clock = Context.get(ctx, FactClock);
       const movedSince = (seq: number, deps: Parameters<typeof clock.moved>[1]) =>
         Effect.repeat(Effect.andThen(Effect.yieldNow, clock.moved(seq, deps)), {
-          until: Boolean,
+          until: (moved) => moved.length > 0,
           times: 80,
         });
       const catalogs = Context.get(ctx, ReadDoor)
@@ -825,12 +825,14 @@ effectTest(
       expect(held.deps).not.toContain(feedDep.inventory);
 
       yield* readProjectHome;
-      expect(yield* movedSince(beforeAnswer, [feedDep.document(key)])).toBe(true);
+      expect(yield* movedSince(beforeAnswer, [feedDep.document(key)])).toEqual([
+        feedDep.document(key),
+      ]);
 
       const beforeBound = yield* clock.last;
       model.projectHome = "Projects/Fans";
       yield* readProjectHome;
-      expect(yield* movedSince(beforeBound, held.deps)).toBe(true);
+      expect(yield* movedSince(beforeBound, held.deps)).toContain(feedDep.document(key));
       const { value, deps } = yield* catalogs;
       expect(tables(value)["price-lbp-15a"]?.home.tier).toBe("project");
 
@@ -838,8 +840,8 @@ effectTest(
       yield* readProjectHome;
       model.title = "Ducts renamed";
       yield* catchUp;
-      expect(yield* movedSince(beforeRepeat, [feedDep.inventory])).toBe(true);
-      expect(yield* clock.moved(beforeRepeat, deps)).toBe(false);
+      expect(yield* movedSince(beforeRepeat, [feedDep.inventory])).toEqual([feedDep.inventory]);
+      expect(yield* clock.moved(beforeRepeat, deps)).toEqual([]);
     }),
 );
 
