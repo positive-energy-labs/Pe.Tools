@@ -15,11 +15,9 @@ import { classifyOpEnvelope } from "@pe/host-core/fleet";
 import { LocalOpError } from "@pe/host-internal/local-error";
 import { RevitAgentRpcError, RevitRequestNotSentError } from "@positive-energy/revit-client/client";
 import {
-  HotReloadOutcomeSchema,
   SeatActionResultSchema,
   SeatDialogDismissRequestSchema,
   SeatDialogPressRequestSchema,
-  ServeSessionHotReloadRequestSchema,
   ServeSessionResetRequestSchema,
   ServeSessionStartRequestSchema,
   ServeSessionStopRequestSchema,
@@ -144,11 +142,6 @@ const operatorStepInput = z.discriminatedUnion("rpc", [
   z.object({
     rpc: z.literal("session.reset"),
     params: ServeSessionResetRequestSchema,
-    ...stepCommonFields,
-  }),
-  z.object({
-    rpc: z.literal("session.hr"),
-    params: ServeSessionHotReloadRequestSchema,
     ...stepCommonFields,
   }),
   z.object({
@@ -358,8 +351,6 @@ export function makeRevitOperatorStep(
             return operator.stopSession(input.params, signal);
           case "session.reset":
             return operator.resetSession(input.params, signal);
-          case "session.hr":
-            return operator.hotReloadSession(input.params, signal);
           case "docs.open":
             return operator
               .forPipe(input.pipeName, PE_TOOLS_PRODUCT_ID)
@@ -401,21 +392,6 @@ export function makeRevitOperatorStep(
         return yield* reconcileTeardown(operator, teardownTarget, msg);
       }
       return classified;
-    }
-    if (input.rpc === "session.hr") {
-      const hrParsed = HotReloadOutcomeSchema.safeParse(call.success);
-      if (!hrParsed.success || !hrParsed.data.applied) {
-        const detail = hrParsed.success
-          ? hrParsed.data.reasons?.filter(Boolean).join("; ") ||
-            "Revit hot reload did not apply changes."
-          : "Revit hot reload returned an invalid outcome.";
-        return {
-          kind: "failed",
-          status: 409,
-          message: detail,
-          payload: call.success,
-        };
-      }
     }
     if (input.rpc === "session.stop") {
       const stopParsed = SessionStopResultSchema.safeParse(call.success);

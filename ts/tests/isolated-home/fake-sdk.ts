@@ -95,7 +95,6 @@ function resolveReply(world, method, params) {
     "session.start": "session start",
     "session.stop": "session stop",
     "session.reset": "session reset",
-    "session.hr": "session hr",
     "docs.list": "doc list",
     "seat.dialogs": "session dialogs",
     "seat.acquire": "seat acquire",

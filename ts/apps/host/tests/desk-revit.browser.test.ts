@@ -411,5 +411,134 @@ test("Chromium: a stop that cannot save a document names it, and Revit stays on 
     expect.stringContaining('"unsavedPolicy":"keep"'),
   ]);
   await expect.poll(() => blockedVerbs(page)).toEqual([]);
-  expect(await verbsAt(page, SESSION_ID)).toEqual(["restart", "stop"]);
+  expect(await verbsAt(page, SESSION_ID)).toEqual(["restart", "stop", "dismiss"]);
+}, 60_000);
+
+const RESTARTED = "sdk-restarted";
+const resetReply = (
+  reopened: readonly string[],
+  lost: readonly { title: string; reason: string; path: string | null }[],
+): SdkReply => ({
+  result: {
+    session: {
+      ...session,
+      launchId: RESTARTED,
+      state: "ready",
+      startupDirectory: "/tmp/start",
+      journalPath: "/tmp/j",
+      stateRoot: "/tmp/state",
+      products: [],
+    },
+    readyReceipts: [],
+    statuses: [],
+    stopped: {
+      launchId: SDK_SESSION_ID,
+      processStop: { wasAlive: true, exitedCleanly: true, killed: false, confirmedDead: true },
+      shutdownRequestedProducts: ["Pe.Tools"],
+      reconciledClaimCount: 0,
+      startupDirectoryRetired: true,
+      journalPath: "/tmp/j",
+      unsavedPolicy: "keep",
+      seatReleased: true,
+    },
+    reopenedDocuments: reopened.map((title) => ({ title, path: `/models/${title}.rvt` })),
+    documentsNotReopened: lost,
+  },
+});
+const annex = { title: "Annex", reason: "The file is in use.", path: "/models/Annex.rvt" };
+const long = ["North", "South"].map((side) => ({
+  title: `${side} wing of the teaching hospital`,
+  reason: "The file is gone.",
+  path: null,
+}));
+
+test.each([
+  { reopened: ["Tower"], lost: [], says: "Revit restarted and reopened Tower.", why: [] },
+  {
+    reopened: ["Tower"],
+    lost: [annex],
+    says: "Not reopened: Annex (The file is in use.)",
+    why: ["/models/Annex.rvt", "Reopened: Tower"],
+  },
+  {
+    reopened: [],
+    lost: [annex, ...long],
+    says: "3 documents were not reopened",
+    why: ["Annex: The file is in use.", ...long.map(({ title }) => `${title}: The file is gone.`)],
+  },
+])(
+  "Chromium: after a restart the new Revit's row says '$says' until it is dismissed",
+  async ({ reopened, lost, says, why }) => {
+    const { page, host, sdk } = await openPage(
+      {},
+      `/settings?section=revit&session=${SDK_SESSION_ID}`,
+    );
+    const group = () =>
+      page.evaluate(
+        () => document.querySelector<HTMLElement>('[aria-label="Revit runtime"]')?.innerText ?? "",
+      );
+    const press = (label: string) => clickIn(page, '[aria-label="Revit runtime"]', label);
+    await expect.poll(() => press("restart")).toBe(true);
+    const next = { id: revit.id + 1, startUtcUnixMs: revit.startUtcUnixMs + 60_000 };
+    sdk.say({
+      replies: {
+        ...working,
+        "session reset": resetReply(reopened, lost),
+      },
+    });
+    await expect.poll(() => clickIn(page, ":popover-open", "restart, save first")).toBe(true);
+    await expect
+      .poll(() => sdk.asked().filter((line) => line.startsWith("session.reset")))
+      .toEqual([expect.stringMatching(/"unsavedPolicy":"keep".*"reopenDocuments":true/)]);
+    sdk.say({
+      replies: {
+        ...working,
+        "session list": sessionCensus([
+          openRevit(
+            {
+              id: RESTARTED,
+              pid: next.id,
+              processStartUtc: new Date(next.startUtcUnixMs).toISOString(),
+            },
+            [],
+          ),
+        ]),
+      },
+    });
+    await host.setSessions([
+      {
+        ...makeSessionRef(),
+        sessionId: "revit-restarted",
+        sdkSessionId: RESTARTED,
+        process: { ...next, instanceId: "restarted" },
+      },
+    ]);
+    await expect.poll(group).toContain(RESTARTED);
+    await expect.poll(group).toContain(says);
+    if (!lost.length) expect(await group()).not.toContain("ot reopened");
+    const details = await page.evaluate(
+      () => document.querySelector('[aria-label="Revit runtime"] details')?.textContent ?? "",
+    );
+    for (const line of why) expect(details).toContain(line);
+    expect(await press("dismiss")).toBe(true);
+    await expect.poll(group).not.toContain(says);
+    expect(await group()).toContain(RESTARTED);
+  },
+  60_000,
+);
+
+test("Chromium: a restart refused because a document has no file says so, and Revit stays", async () => {
+  const said =
+    "Session 'sdk-1' was not reset, and nothing was closed. These documents have no file to reopen: 'Pump room'. Save or close them, or reset with --unsaved discard to lose them.";
+  const { page } = await openPage(
+    { "session reset": { error: { code: 409, peCode: "INVALID_REQUEST", message: said } } },
+    "/settings?desk=whole",
+  );
+  await expect.poll(() => clickIn(page, "[data-desk-verbs]", "restart")).toBe(true);
+  expect(await hintOf(page, "restart")).toBe(
+    `pe-revit session reset --launch ${SDK_SESSION_ID} --reopen-documents --unsaved keep`,
+  );
+  await expect.poll(() => clickIn(page, ":popover-open", "restart, save first")).toBe(true);
+  await expect.poll(() => deskText(page)).toContain("have no file to reopen: 'Pump room'");
+  expect(await verbsAt(page, SESSION_ID)).toEqual(["restart", "stop", "dismiss"]);
 }, 60_000);

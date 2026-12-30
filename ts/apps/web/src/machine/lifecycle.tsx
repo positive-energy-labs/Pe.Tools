@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { z } from "zod";
 import {
   instancesActions,
   nativeProcessSchema,
@@ -157,6 +158,55 @@ function lifecycleRequest(command: Command, session: DiscoverySession, policy: P
       };
 }
 
+const told = ({ kind, label }: OpenOutcome) => ({
+  kind,
+  text:
+    kind === "refused"
+      ? label
+      : kind === "ok"
+        ? "The request ended."
+        : "Check the Revit window to confirm the change.",
+  detail: label,
+});
+
+const resetSchema = z.object({
+  session: z.object({ launchId: z.string() }),
+  reopenedDocuments: z.array(z.object({ title: z.string() })),
+  documentsNotReopened: z.array(
+    z.object({ title: z.string(), reason: z.string(), path: z.string().nullish() }),
+  ),
+});
+
+function restarted({ label, result }: OpenOutcome) {
+  const { session, reopenedDocuments, documentsNotReopened } = resetSchema.parse(result);
+  const { launchId } = session;
+  const back = reopenedDocuments.map(({ title }) => title).join(", ");
+  if (!documentsNotReopened.length)
+    return {
+      launchId,
+      kind: "ok" as const,
+      text: back ? `Revit restarted and reopened ${back}.` : "Revit restarted.",
+      detail: label,
+    };
+  const [first, ...others] = documentsNotReopened;
+  const titles = documentsNotReopened.map(({ title }) => title).join(", ");
+  return {
+    launchId,
+    kind: "advisory" as const,
+    text: !others.length
+      ? `Not reopened: ${first!.title} (${first!.reason})`
+      : titles.length <= 80
+        ? `Not reopened: ${titles}`
+        : `${documentsNotReopened.length} documents were not reopened`,
+    detail: [
+      ...documentsNotReopened.map(({ title, reason, path }) =>
+        [`${title}: ${reason}`, path].filter(Boolean).join("\n"),
+      ),
+      ...(back ? [`Reopened: ${back}`] : []),
+    ].join("\n"),
+  };
+}
+
 export function useLifecycle({
   session,
   refusal,
@@ -166,10 +216,6 @@ export function useLifecycle({
 }): { verbs: ReactNode; strip: ReactNode } {
   const [stopOpen, setStopOpen] = useState(false);
   const [restartOpen, setRestartOpen] = useState(false);
-  const [outcome, setOutcome] = useState<{
-    kind: OpenOutcome["kind"] | "error";
-    detail: string;
-  } | null>(null);
   const row = session.row;
   const custody = custodyOf(row);
   const phase = phaseOf(row);
@@ -178,10 +224,17 @@ export function useLifecycle({
   const busy = owner.busy;
   const run = async (command: Command, policy: Policy) => {
     try {
-      const result = await owner.run(lifecycleRequest(command, session, policy), blocked);
-      setOutcome({ kind: result.kind, detail: result.label });
+      const outcome = await owner.run(lifecycleRequest(command, session, policy), blocked);
+      if (command === "restart" && outcome.kind === "ok") {
+        const { launchId, ...notice } = restarted(outcome);
+        owner.tell(row.launchId, notice, launchId);
+      } else owner.tell(row.launchId, told(outcome));
     } catch (caught) {
-      setOutcome({ kind: "error", detail: String(caught) });
+      owner.tell(row.launchId, {
+        kind: "error",
+        text: "Tools couldn’t complete the request for this Revit window.",
+        detail: String(caught),
+      });
     } finally {
       if (command === "stop") setStopOpen(false);
       else setRestartOpen(false);
@@ -206,7 +259,7 @@ export function useLifecycle({
           open={restartOpen}
           onOpenChange={setRestartOpen}
           {...{ label: "restart", refusal: blocked, busy, target }}
-          hint={`pe-revit session hr ${selector} --restart --unsaved ${keeps ? "keep" : "discard"}`}
+          hint={`pe-revit session reset ${selector} --reopen-documents --unsaved ${keeps ? "keep" : "discard"}`}
           commit={keeps ? "restart, save first" : "restart, discard edits"}
           says={
             <>
@@ -226,7 +279,7 @@ export function useLifecycle({
           {keeps && (
             <Button
               label="restart, discard edits"
-              hint={`pe-revit session hr ${selector} --restart --unsaved discard`}
+              hint={`pe-revit session reset ${selector} --reopen-documents --unsaved discard`}
               {...{ refusal: blocked, busy }}
               onPress={() => run("restart", "discard")}
             />
@@ -273,20 +326,12 @@ export function useLifecycle({
       </Arm>
     </>
   );
-  const strip = outcome && (
-    <OutcomeLine
-      kind={outcome.kind}
-      text={
-        outcome.kind === "refused"
-          ? outcome.detail
-          : outcome.kind === "error"
-            ? "Tools couldn’t complete the request for this Revit window."
-            : outcome.kind === "ok"
-              ? "The request ended."
-              : "Check the Revit window to confirm the change."
-      }
-      detail={outcome.detail}
-    />
+  const notice = owner.revits[row.launchId]?.notice;
+  const strip = notice && (
+    <div className="flex gap-2">
+      <OutcomeLine {...notice} />
+      <Button kind="quiet" label="dismiss" onPress={() => owner.tell(row.launchId, null)} />
+    </div>
   );
   return { verbs, strip };
 }

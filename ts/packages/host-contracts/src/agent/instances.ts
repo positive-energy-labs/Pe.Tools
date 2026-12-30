@@ -166,7 +166,7 @@ export const instancesActions = {
       "eating memory",
       "without losing work",
     ],
-    says: "Restart the explicitly supplied session incarnation, keeping (saving first and refusing unsaveable documents) or discarding unsaved changes as the caller chose, then reopening saved sources.",
+    says: "Restart the explicitly supplied session incarnation, keeping (saving first and refusing unsaveable documents) or discarding unsaved changes as the caller chose, then reopening saved sources. The restarted Revit has a new session id, and the answer names every document that did not reopen, with the reason.",
     dirties: ["sdk"],
     needs: "session",
     effect: "command",
