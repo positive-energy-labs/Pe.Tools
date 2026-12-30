@@ -19,7 +19,9 @@ import {
   RevitFleet,
   RevitRead,
   WorkRead,
+  type AdmissionDoorKind,
   type Command as CoreCommand,
+  type RouteAdmissionEntry,
   type Sha256,
   type Writer,
 } from "@pe/host-core";
@@ -80,6 +82,27 @@ const routeKinds: Readonly<Partial<Record<keyof typeof peRoutes, HostDoorKind>>>
   "page.publish": "Command",
 };
 
+const peRouteAdmissions: Readonly<Partial<Record<keyof typeof peRoutes, AdmissionDoorKind>>> = {
+  "builds.list": "read",
+  "builds.get": "read",
+  "targets.resolve": "read",
+  "operation.call": "read",
+  "capabilities.act": "read",
+  "reads.value": "public",
+  "turn.element-names": "public",
+  "pages.capture": "public",
+};
+
+function peRouteAdmission(id: keyof typeof peRoutes): AdmissionDoorKind {
+  const explicit = peRouteAdmissions[id];
+  if (explicit) return explicit;
+  const route = peRoutes[id];
+  if ("admission" in route && typeof route.admission === "string") {
+    return route.admission as AdmissionDoorKind;
+  }
+  return route.method === "GET" ? "public" : "writer";
+}
+
 const readEffect = (route: (typeof peRoutes)[keyof typeof peRoutes]) =>
   route.catalog.effect === "Read" || route.catalog.effect === "TransactRead";
 
@@ -98,7 +121,7 @@ function sealPeDoor(id: keyof typeof peRoutes, expected?: HostDoorKind) {
   }
   if (kind !== expected)
     throw Error(`Host route '${id}' declares a ${kind}, expected a ${expected}`);
-  return { id, ...route, kind };
+  return { id, ...route, kind, admission: peRouteAdmission(id) };
 }
 
 export function hostDoor(id: string, kind: HostDoorKind) {
@@ -106,43 +129,84 @@ export function hostDoor(id: string, kind: HostDoorKind) {
   return sealPeDoor(id, kind);
 }
 
-function localMounts() {
+type LocalMount = {
+  readonly method: Parameters<HttpRouter.HttpRouter["add"]>[0];
+  readonly path: HttpRouter.PathInput;
+  readonly kind: HostDoorKind;
+  readonly admission: AdmissionDoorKind;
+  readonly surface?: "recorded-spa";
+};
+
+function localMounts(): readonly LocalMount[] {
   return [
-    { method: "GET", path: FEED_PATH, kind: "Reading" },
-    { method: "GET", path: "/pe/history", kind: "Reading" },
-    { method: "POST", path: "/pe/history", kind: "Act" },
-    { method: "GET", path: "/families/readings", kind: "Reading" },
-    { method: "*", path: "/family/readings", kind: "Reading" },
-    { method: "POST", path: "/schedules/readings", kind: "Reading" },
-    { method: "*", path: "/pages/*", kind: "File" },
-    { method: "GET", path: "/captures/*", kind: "File" },
-    { method: "GET", path: "/captures/:asset", kind: "File" },
-    { method: "POST", path: "/captures/revit-window", kind: "Reading" },
-    { method: "GET", path: "/pe/pod-icons/*", kind: "File" },
-    { method: "GET", path: "/pe/revit-command-icons/:asset", kind: "File" },
-    { method: "GET", path: "/instances/readings", kind: "Reading" },
-    { method: "GET", path: "/schemas/settings/*", kind: "Reading" },
-    { method: "GET", path: hostProcessIdentity.healthPath, kind: "Reading" },
-    { method: "GET", path: "/host/install", kind: "Reading" },
-    { method: "GET", path: "/*", kind: "Reading" },
-    { method: "*", path: "/*", kind: "Reading" },
-    { method: "*", path: "/*", kind: "File", surface: "recorded-spa" },
-    { method: "*", path: "/schemas/settings/*", kind: "Reading" },
-    { method: "*", path: "/host/install", kind: "Reading" },
-    { method: "GET", path: "/host/update", kind: "Reading" },
-    { method: "POST", path: "/host/update/automatic", kind: "Act" },
-    { method: "POST", path: "/host/update", kind: "Command" },
-    { method: "POST", path: hostProcessIdentity.shutdownPath, kind: "Act" },
-    { method: "POST", path: "/admin/window", kind: "Act" },
-    { method: "POST", path: "/api/revit/receipts", kind: "Act" },
-    { method: "POST", path: "/api/revit/observations", kind: "Act" },
-    { method: "GET", path: "/ops", kind: "Reading" },
-    { method: "GET", path: "/find", kind: "Reading" },
-    { method: "GET", path: "/.well-known/oauth-protected-resource/pe/mcp", kind: "Reading" },
-    { method: "*", path: "/pe/mcp", kind: "Command" },
-    { method: "GET", path: "/pe/bridge", kind: "Reading" },
-    { method: "*", path: "/demo/instances/*", kind: "Act" },
+    { method: "GET", path: FEED_PATH, kind: "Reading", admission: "public" },
+    { method: "GET", path: "/pe/history", kind: "Reading", admission: "read" },
+    { method: "POST", path: "/pe/history", kind: "Act", admission: "writer" },
+    { method: "GET", path: "/families/readings", kind: "Reading", admission: "public" },
+    { method: "*", path: "/family/readings", kind: "Reading", admission: "public" },
+    { method: "POST", path: "/schedules/readings", kind: "Reading", admission: "public" },
+    { method: "*", path: "/pages/*", kind: "File", admission: "public" },
+    { method: "GET", path: "/captures/*", kind: "File", admission: "public" },
+    { method: "GET", path: "/captures/:asset", kind: "File", admission: "public" },
+    { method: "POST", path: "/captures/revit-window", kind: "Reading", admission: "public" },
+    { method: "GET", path: "/pe/pod-icons/*", kind: "File", admission: "public" },
+    { method: "GET", path: "/pe/revit-command-icons/:asset", kind: "File", admission: "public" },
+    { method: "GET", path: "/instances/readings", kind: "Reading", admission: "public" },
+    { method: "GET", path: "/schemas/settings/*", kind: "Reading", admission: "public" },
+    { method: "GET", path: hostProcessIdentity.healthPath, kind: "Reading", admission: "public" },
+    { method: "GET", path: "/host/install", kind: "Reading", admission: "public" },
+    { method: "GET", path: "/*", kind: "Reading", admission: "public" },
+    { method: "*", path: "/*", kind: "Reading", admission: "writer" },
+    { method: "*", path: "/*", kind: "File", surface: "recorded-spa", admission: "writer" },
+    { method: "*", path: "/schemas/settings/*", kind: "Reading", admission: "writer" },
+    { method: "*", path: "/host/install", kind: "Reading", admission: "writer" },
+    { method: "GET", path: "/host/update", kind: "Reading", admission: "public" },
+    { method: "POST", path: "/host/update/automatic", kind: "Act", admission: "owner-local" },
+    { method: "POST", path: "/host/update", kind: "Command", admission: "owner-local" },
+    { method: "POST", path: hostProcessIdentity.shutdownPath, kind: "Act", admission: "service" },
+    { method: "POST", path: "/admin/window", kind: "Act", admission: "service" },
+    { method: "POST", path: "/api/revit/receipts", kind: "Act", admission: "public" },
+    { method: "POST", path: "/api/revit/observations", kind: "Act", admission: "writer" },
+    { method: "GET", path: "/ops", kind: "Reading", admission: "public" },
+    { method: "GET", path: "/find", kind: "Reading", admission: "public" },
+    {
+      method: "GET",
+      path: "/.well-known/oauth-protected-resource/pe/mcp",
+      kind: "Reading",
+      admission: "public",
+    },
+    { method: "*", path: "/pe/mcp", kind: "Command", admission: "writer" },
+    { method: "GET", path: "/pe/bridge", kind: "Reading", admission: "public" },
+    { method: "*", path: "/demo/instances/*", kind: "Act", admission: "writer" },
   ] as const;
+}
+
+export function declaredDoorAdmissions(): readonly RouteAdmissionEntry[] {
+  const entries: RouteAdmissionEntry[] = [];
+  for (const mount of localMounts()) {
+    if (mount.surface) continue;
+    if (mount.method === "*" && mount.path === "/pages/*") {
+      entries.push({ method: "GET", path: mount.path, admission: "public" });
+      entries.push({ method: "*", path: mount.path, admission: "writer" });
+      continue;
+    }
+    if (mount.method === "*" && mount.path === "/demo/instances/*") {
+      entries.push({ method: "GET", path: mount.path, admission: "public" });
+      entries.push({ method: "*", path: mount.path, admission: "writer" });
+      continue;
+    }
+    entries.push({ method: mount.method, path: mount.path, admission: mount.admission });
+  }
+  for (const id of Object.keys(peRoutes) as (keyof typeof peRoutes)[]) {
+    const route = peRoutes[id];
+    if (typeof route?.method !== "string" || typeof route?.path !== "string") continue;
+    entries.push({
+      method: route.method,
+      path: route.path,
+      admission: peRouteAdmission(id),
+    });
+  }
+  return entries;
 }
 
 function peMountId(method: string, path: string) {
@@ -163,10 +227,7 @@ export function requireHostMount(
 ) {
   if (!expected) throw Error(`Host route ${method} ${path} needs a mount kind`);
   const local = localMounts().find(
-    (route) =>
-      route.method === method &&
-      route.path === path &&
-      ("surface" in route ? route.surface : undefined) === surface,
+    (route) => route.method === method && route.path === path && route.surface === surface,
   );
   if (!local) {
     if (surface) throw Error(`Undeclared host route: ${surface} ${method} ${path}`);
@@ -178,7 +239,13 @@ export function requireHostMount(
       `Host route ${method} ${path} declares ${article} ${local.kind}, expected ${expected}`,
     );
   }
-  return { method, path, kind: local.kind, address: [method, path] as const };
+  return {
+    method,
+    path,
+    kind: local.kind,
+    admission: local.admission,
+    address: [method, path] as const,
+  };
 }
 
 export { nativeDispatchDeclaration } from "@pe/host-internal/native-declaration";

@@ -24,6 +24,7 @@ const config = {
       "packages/product-catalog/src/product-contracts.generated.ts",
       "packages/product-catalog/src/product-operations.generated.ts",
       "**/product.g.ts",
+      "**/SKILL.md",
     ],
   },
   lint: {

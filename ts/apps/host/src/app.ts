@@ -1,7 +1,7 @@
 import { parameterReader } from "./cell-edit.ts";
 import { podProducts } from "./pod-index.ts";
 import { NodeHttpClient, NodeHttpServerRequest, NodeServices } from "@effect/platform-node";
-import { FamiliesReader, type FamiliesReaderPorts } from "@pe/families/host";
+import { FamiliesReader } from "@pe/families/host";
 import { catalogWorkSpecs } from "./catalog-work-actions.ts";
 
 import {
@@ -13,14 +13,13 @@ import {
   PE_SIGN_IN_PATH,
 } from "@pe/host-contracts/contracts";
 import { LastPerson, pageKeyOf, pageSlugOf, routeKeys } from "@pe/host-contracts/agent";
-import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 
 import {
+  admitRequest,
   AuthorityDb,
-  CacheDb,
   CheckpointHistory,
+  DoorRegistry,
   identify,
-  writer,
   makeSharedInProcDoor,
   PrincipalVerifier,
   Refused,
@@ -31,17 +30,14 @@ import {
   WorkRead,
   WorkRoutes,
   WorkWrite,
-  type CoreDb,
   type InProcDoor,
   type RequestIdentityValue,
 } from "@pe/host-core";
 import { DesignAlternatives } from "@pe/host-core/history";
-import { cacheKv } from "@pe/host-core/cache";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { createRouteRegistrations } from "./catalog/routes.ts";
 import { RouteWorkspace, type PeaRuntimeCapabilities } from "@pe/runtime";
 import { observedNodeWebSocket } from "@pe/runtime/node-websocket";
-import { and, eq } from "drizzle-orm";
 import { Deferred, Effect, FiberSet, Layer, Option, Stream } from "effect";
 import {
   Headers,
@@ -52,23 +48,19 @@ import {
 } from "effect/http";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
-import { freemem } from "node:os";
 import { join } from "node:path";
-import { adaptiveWork } from "./adaptive-work.ts";
 import { makeCallRoute } from "./call-route.ts";
 import { capturesRoute } from "./captures-route.ts";
-import { requireHostMount } from "./command-registry.ts";
+import { declaredDoorAdmissions, requireHostMount } from "./command-registry.ts";
 import type { DesktopHostServices } from "./compose.ts";
 import { contentHomesFound } from "./content-roots.ts";
 import { demoRoutes } from "./demo-owner.ts";
 import { DesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
+import { familiesReaderLayer } from "./families-reader-layer.ts";
 import { normalizePePath } from "./pe-path.ts";
 import { historyHeaders } from "@pe/host-core/selection";
 import { feedRoute, openHostFacts } from "./feed.ts";
-import { fleetResolveSession, fleetRosterRow, readFleet } from "./fleet-helpers.ts";
-import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import {
   adminShutdownRoute,
   adminWindowRoute,
@@ -78,9 +70,7 @@ import {
 } from "./host-lifecycle.ts";
 import { identityRefusal, refusalJson, refusalOf } from "./http-problems.ts";
 import { getHostStatus } from "./local-ops.ts";
-import { resolveSessionLaunchSpec } from "./local/installed-app.ts";
-import { findPeProduct, RevitOperatorClient } from "./local/index.ts";
-import { PE_TOOLS_PRODUCT_ID } from "./local/revit-transport.ts";
+import { RevitOperatorClient } from "./local/index.ts";
 import { isDirectLoopback } from "./local/plugin-types.ts";
 import { MachineOwner } from "./machine.ts";
 import { mcpRoute, PE_MCP_PROTECTED_RESOURCE_PATH, requestPublicOrigin } from "./mcp-route.ts";
@@ -152,56 +142,24 @@ const readCookieValue = (cookieHeader: string | undefined, name: string): string
 const serviceControl = (path: string | undefined) =>
   path === hostProcessIdentity.shutdownPath || path === "/admin/window";
 
+const IDENTITY_REFUSALS = new Set(["grant.context-cannot-hold", "context.missing", "human.only"]);
+
 const transportAdmission = HttpRouter.middleware(
   (handler) =>
     Effect.gen(function* () {
       const req = yield* HttpServerRequest.HttpServerRequest;
       const identity = yield* RequestIdentity;
-      const { caller } = identity;
       const path = normalizePePath(req.url);
       if (!path) return identityRefusal("route.invalid", "Invalid request path.", 400);
-      const post = req.method === "POST";
-      if (caller.kind === "service" || serviceControl(path)) {
-        if (caller.kind !== "service" || !post || !serviceControl(path))
-          return identityRefusal(
-            "grant.context-cannot-hold",
-            "This control requires the host service credential.",
-            403,
-          );
-        return yield* handler;
+      if (req.method === "OPTIONS" && identity.caller.kind !== "service") return yield* handler;
+      const door = (yield* DoorRegistry).resolve(req.method, path);
+      const admitted = yield* Effect.result(
+        admitRequest(door, identity, historyHeaders(req.headers).point !== null),
+      );
+      if (admitted._tag === "Failure") {
+        const kind = IDENTITY_REFUSALS.has(admitted.failure.problem) ? "identity" : "permission";
+        return Response.jsonUnsafe(...refusalJson(kind, admitted.failure));
       }
-      if (post && (path === "/api/revit/receipts" || path === "/captures/revit-window"))
-        return yield* handler;
-      const reading =
-        req.method === "GET" ||
-        req.method === "HEAD" ||
-        req.method === "OPTIONS" ||
-        (post &&
-          [
-            "/pe/reads/value",
-            "/pe/targets/resolve",
-            "/pe/turn-element-names",
-            "/pe/pages/capture",
-            "/family/readings",
-            "/schedules/readings",
-          ].includes(path));
-      if (
-        caller.kind === "anonymous" &&
-        (!reading ||
-          historyHeaders(req.headers).point ||
-          /^\/pe\/(?:history|builds|targets)(?:\/|$)/.test(path))
-      )
-        return identityRefusal("context.missing", "This request requires a caller context.", 401);
-      if (
-        post &&
-        (path === "/host/update" || path === "/host/update/automatic") &&
-        caller.kind !== "human"
-      )
-        return identityRefusal("human.only", "Updating this host requires its owner.", 403);
-      if (reading || (post && (path === "/call" || path === "/pe/do"))) return yield* handler;
-      const admission = yield* Effect.result(writer(identity));
-      if (admission._tag === "Failure")
-        return Response.jsonUnsafe(...refusalJson("permission", admission.failure));
       return yield* handler;
     }).pipe(
       Effect.tap((response) =>
@@ -957,6 +915,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
   const core = options.coreLayer;
   const baseServices = Layer.mergeAll(
     core,
+    DoorRegistry.layer(declaredDoorAdmissions()),
     NodeHttpClient.layerUndici,
     Layer.succeed(HostLifecycle, options.lifecycle),
     UpdateLive.pipe(Layer.provide(core)),
@@ -970,176 +929,3 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
   ).pipe(Layer.provideMerge(baseServices));
   return { routes, services, inProc: inProcProxy };
 }
-
-const familiesReaderLayer = FamiliesReader.layer(
-  Effect.gen(function* () {
-    const config = yield* DesktopHostConfig;
-    const cacheDb = yield* CacheDb;
-    const operator = yield* RevitOperatorClient;
-    const scratch = productScratchPath(config.rootPath);
-    const timingKey = { ns: "families", key: "read-costs" };
-    const readCosts = (db: CoreDb) =>
-      db
-        .select({ value: cacheKv.value })
-        .from(cacheKv)
-        .where(and(eq(cacheKv.ns, timingKey.ns), eq(cacheKv.key, timingKey.key)))
-        .get()?.value;
-    const workerPipes = new Map<string, string>();
-    const workerProcesses = new Map<
-      string,
-      {
-        readonly pid: number;
-        readonly startTimeUtcTicks: string;
-        readonly executablePath?: string | null;
-      }
-    >();
-
-    return {
-      store: makeFamiliesHeavyStore,
-      documentRow: fleetRosterRow,
-      readNative: readFleet,
-      workerDocument: (fleet, sdkSession, openId) =>
-        fleetResolveSession(fleet, { session: { id: sdkSession } }).pipe(
-          Effect.map((attached) => {
-            const matches = attached.documents.filter((doc) => doc.act.fence.openId === openId);
-            const match = matches.length === 1 ? matches[0] : undefined;
-            return match
-              ? { session: attached.sessionId, key: match.act.key, fence: match.act.fence }
-              : undefined;
-          }),
-          Effect.orElseSucceed(() => undefined),
-        ),
-      worker: {
-        start: ({ id, year }) =>
-          Effect.tryPromise({
-            try: async (signal) => {
-              const launchSpec = resolveSessionLaunchSpec(config, year);
-              const startReq = {
-                revitMajorYear: year,
-                launchId: id,
-                background: true,
-                snapshot: config.lane === "dev",
-                ...(launchSpec.projectPaths?.length
-                  ? { projectPaths: [...launchSpec.projectPaths] }
-                  : {}),
-                ...(launchSpec.products?.length ? { products: [...launchSpec.products] } : {}),
-              };
-              await operator.planSession(startReq, signal);
-              const started = await operator.startSession(startReq, signal);
-              const pipeName =
-                findPeProduct(started.session)?.pipeName ??
-                started.readyReceipts[0]?.pipeName ??
-                started.session.products[0]?.pipeName ??
-                null;
-              if (pipeName) workerPipes.set(id, pipeName);
-              if (started.session.process) {
-                workerProcesses.set(id, {
-                  pid: started.session.process.pid,
-                  startTimeUtcTicks: started.session.process.startTimeUtcTicks,
-                  executablePath: started.session.process.executablePath,
-                });
-              }
-              return { ready: Boolean(pipeName) };
-            },
-            catch: (error) => (error instanceof Error ? error : Error(String(error))),
-          }),
-        open: ({ id, path }) =>
-          Effect.tryPromise({
-            try: async (signal) => {
-              let pipeName = workerPipes.get(id) ?? null;
-              if (!pipeName) {
-                const status = await operator.getSessionStatus(id, undefined, signal);
-                pipeName = findPeProduct(status)?.pipeName ?? null;
-              }
-              if (!pipeName) throw new Error(`Worker '${id}' has no ready pipe.`);
-              const opened = await operator.forPipe(pipeName, PE_TOOLS_PRODUCT_ID).openDocument(
-                {
-                  path,
-                  detachFromCentral: true,
-                  windowMode: "headless",
-                  linksPolicy: "allow",
-                },
-                { requestId: crypto.randomUUID(), signal },
-              );
-              return { openId: String(opened.fence.openSequence) };
-            },
-            catch: (error) => (error instanceof Error ? error : Error(String(error))),
-          }),
-        stop: ({ id }) =>
-          Effect.tryPromise({
-            try: async (signal) => {
-              let result;
-              try {
-                result = await operator.stopSession(
-                  { launchId: id, unsavedPolicy: "discard", force: true },
-                  signal,
-                );
-              } catch (stopError) {
-                let proc = workerProcesses.get(id);
-                if (!proc) {
-                  const status = await operator
-                    .getSessionStatus(id, undefined, signal)
-                    .catch(() => null);
-                  if (status?.process) {
-                    proc = {
-                      pid: status.process.pid,
-                      startTimeUtcTicks: status.process.startTimeUtcTicks,
-                      executablePath: status.process.executablePath,
-                    };
-                  }
-                }
-                if (proc) {
-                  const verified = await operator.verifyProcess(
-                    {
-                      pid: proc.pid,
-                      expectedStartTimeUtcTicks: proc.startTimeUtcTicks,
-                      expectedExecutablePath: proc.executablePath ?? null,
-                    },
-                    signal,
-                  );
-                  if (!verified.alive || !verified.matched) {
-                    workerPipes.delete(id);
-                    workerProcesses.delete(id);
-                    return;
-                  }
-                }
-                throw stopError;
-              }
-              if (result.processStop.confirmedDead !== true) {
-                throw new Error(`Worker '${id}' teardown did not confirm process exit.`);
-              }
-              workerPipes.delete(id);
-              workerProcesses.delete(id);
-            },
-            catch: (error) => (error instanceof Error ? error : Error(String(error))),
-          }),
-      },
-      scratch: async () => {
-        await mkdir(scratch, { recursive: true });
-        const folder = await mkdtemp(join(scratch, "families-"));
-        return {
-          copy: async (source, workerId) => {
-            const file = join(folder, `${workerId}.rvt`);
-            await copyFile(source, file);
-            return file;
-          },
-          remove: () => rm(folder, { recursive: true, force: true }),
-        };
-      },
-      canStartWorker: () => freemem() > 5 * 1024 ** 3,
-      schedule: adaptiveWork,
-      costs: {
-        read: cacheDb.read(readCosts),
-        update: (change) =>
-          cacheDb.tx("families.read-costs", (tx) => {
-            const value = change(readCosts(tx));
-            tx.insert(cacheKv)
-              .values({ ...timingKey, value })
-              .onConflictDoUpdate({ target: [cacheKv.ns, cacheKv.key], set: { value } })
-              .returning({ key: cacheKv.key })
-              .get();
-          }),
-      },
-    } satisfies FamiliesReaderPorts;
-  }),
-);

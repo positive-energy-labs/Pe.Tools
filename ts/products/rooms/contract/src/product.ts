@@ -514,6 +514,7 @@ export const product = define({
     [observations.key]: {
       ...route("GET", "/takeoffs/observations", z.undefined(), observations.data, "gateway"),
       axes: observations.axes,
+      admission: "public",
     },
   },
   files: {

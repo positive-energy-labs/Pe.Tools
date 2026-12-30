@@ -41,9 +41,11 @@ import {
   CacheDb,
   CheckpointHistory,
   ContentStore,
+  DoorRegistry,
   HeavyReadCache,
   HomeRead,
   HomesService,
+  mountDoorRoute,
   Refused,
   RequestIdentity,
   RevitFleet,
@@ -76,6 +78,7 @@ import { syncImpact } from "./sync-impact.ts";
 import { compareSyncOccurrences } from "./sync-store.ts";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { jsonFiles, readSettingTiers } from "@pe/host-internal/settings-files";
+import { ProductHostPort } from "@pe/host-internal/product";
 import { productTry } from "@pe/host-internal/product-command";
 import { checkDocumentKind } from "./gateway-catalog.ts";
 import { targetHomes } from "@pe/host-internal/target-homes";
@@ -116,8 +119,8 @@ import { capturePackage } from "./pod-index.ts";
 import {
   productEmitters,
   productFiles,
-  productHttp,
   productLocal,
+  productRoutes,
 } from "./product-executors.generated.ts";
 import { readRibbon } from "./ribbon-settings.ts";
 import { readSchedule } from "./schedule-actions.ts";
@@ -1028,32 +1031,51 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     ),
   );
 
-  const declaredHttp = productHttp.map(({ route: r, run }) => {
-    const door = requireHostMount(r.method, r.path, "Reading");
-    return HttpRouter.add(
-      door.method,
-      door.path,
-      answered((req) =>
-        Effect.gen(function* () {
-          const url = new URL(req.url, "http://host");
-          const body = req.method === "GET" || req.method === "HEAD" ? undefined : yield* req.json;
-          const { bridgeSessionId, documentKey } = yield* Effect.try({
-            try: () => readSessionScope(req.headers),
-            catch: (error) => invalid(r.path, said(error)),
-          });
-          const value = yield* run(
-            {
-              body,
-              query: url.searchParams,
-              session: bridgeSessionId,
-              documentKey: (documentKey && documentKeySchema.parse(documentKey)) || undefined,
-            },
-            offer,
-          );
-          return Response.isHttpServerResponse(value) ? value : Response.jsonUnsafe(value ?? null);
-        }),
-      ),
-    );
+  const doorRegistry = yield* Effect.serviceOption(DoorRegistry);
+  const productHostPortLayer = Layer.succeed(ProductHostPort, {
+    offer,
+    mount: (admission, method, path, handler) =>
+      Effect.flatMap(HttpRouter.HttpRouter, (router) => {
+        if (doorRegistry._tag === "Some") doorRegistry.value.register({ method, path, admission });
+        return router.add(method, path, handler);
+      }),
+    mountHttp: (r, run) =>
+      Effect.flatMap(HttpRouter.HttpRouter, (router) => {
+        const door = requireHostMount(r.method, r.path, "Reading");
+        return mountDoorRoute(
+          router,
+          r.admission,
+          door.method,
+          door.path,
+          answered((req) =>
+            Effect.gen(function* () {
+              const url = new URL(req.url, "http://host");
+              const body =
+                req.method === "GET" || req.method === "HEAD" ? undefined : yield* req.json;
+              const { bridgeSessionId, documentKey } = yield* Effect.try({
+                try: () => readSessionScope(req.headers),
+                catch: (error) => invalid(r.path, said(error)),
+              });
+              const value = yield* run(
+                {
+                  body,
+                  query: url.searchParams,
+                  session: bridgeSessionId,
+                  documentKey: (documentKey && documentKeySchema.parse(documentKey)) || undefined,
+                },
+                offer,
+              );
+              return Response.isHttpServerResponse(value)
+                ? value
+                : Response.jsonUnsafe(value ?? null);
+            }),
+          ),
+        ).pipe(
+          doorRegistry._tag === "Some"
+            ? Effect.provideService(DoorRegistry, doorRegistry.value)
+            : (effect) => effect,
+        );
+      }),
   });
 
   const executeRead = runReadOperation(
@@ -1164,11 +1186,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     readSchedule: readScheduleDirect,
   };
 
-  const declaredHttpLayer = declaredHttp.reduce<Layer.Layer<never, never, HttpRouter.HttpRouter>>(
-    (acc, layer) => Layer.merge(acc, layer),
-    Layer.empty as Layer.Layer<never, never, HttpRouter.HttpRouter>,
-  );
-
   return {
     owners,
     routes: Layer.mergeAll(
@@ -1180,7 +1197,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       familiesReadings,
       familyReadings,
       scheduleReadings,
-      declaredHttpLayer,
+      productRoutes.pipe(Layer.provide(productHostPortLayer)),
     ),
   };
 });

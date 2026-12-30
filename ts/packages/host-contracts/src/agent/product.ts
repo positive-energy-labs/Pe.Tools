@@ -292,7 +292,12 @@ export type ProductDeclaration = Shared & {
   readonly local: LocalOperations;
   readonly callPolicies: Readonly<Record<string, CallPolicy>>;
 };
-type HttpRoutes = Readonly<Record<string, HttpRead & { readonly path: `/${string}` }>>;
+export const ADMISSION_DOOR_KINDS = ["public", "read", "writer", "owner-local", "service"] as const;
+export type AdmissionDoorKind = (typeof ADMISSION_DOOR_KINDS)[number];
+
+type HttpRoutes = Readonly<
+  Record<string, HttpRead & { readonly path: `/${string}`; readonly admission: AdmissionDoorKind }>
+>;
 type SheetNative = {
   readonly native?: Readonly<Partial<Record<"plan" | "apply", readonly HostOperationKey[]>>>;
 };

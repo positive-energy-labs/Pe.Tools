@@ -17,7 +17,6 @@ import {
 } from "@pe/host-contracts/agent/product";
 import { settingLayer, type Domain } from "@pe/host-contracts/agent/slots/sheet";
 import { ductCatalogReadingSchema } from "./duct-catalog.ts";
-import { peaGuide } from "./pea-guide.ts";
 import { DUCTS_REFRESH_HEADER, snapshotReading, tablesReading } from "./reading.ts";
 import {
   DUCT_PARAMETER_KEYS,
@@ -139,7 +138,6 @@ export const product = define({
     },
   },
   commands: {},
-  guide: peaGuide,
   preflights: [],
 });
 

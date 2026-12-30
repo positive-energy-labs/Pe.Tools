@@ -22,7 +22,6 @@ import { documentKeySchema } from "@pe/host-contracts/agent/target";
 import type { SettingTierRead } from "@pe/host-contracts/agent/tiered-setting";
 import { LOADS_CALCULATED } from "@pe/loads/contract/calculated-loads";
 import { LOADS_SYSTEMS } from "@pe/loads/contract/imported-report";
-import { peaGuide } from "./pea-guide.ts";
 
 export const LOADS = ["sensible", "latent", "heating"] as const;
 export const LINES = ["sensible", "latent", "heating", "totalCooling"] as const;
@@ -332,7 +331,11 @@ export const product = define({
       core: "units",
     },
   },
-  guide: peaGuide,
+  guide: {
+    instructions:
+      "To size or choose HVAC equipment, or for Manual S, use /sizing and skill:@product/skills/size-equipment. Never state an equipment capacity without its cut sheet.",
+    skills: [],
+  },
   preflights: [],
 });
 export const sizingWork = product.tools.sizing.work;

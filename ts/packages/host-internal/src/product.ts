@@ -6,12 +6,14 @@ import type {
   SettingTierRead,
 } from "@pe/host-contracts/agent";
 import type {
+  AdmissionDoorKind,
   FileBody,
   HostBodies,
   HttpRequest,
   ProductDeclaration,
 } from "@pe/host-contracts/agent/product";
-import { Effect, Schema } from "effect";
+import { Context, Effect, Layer, Schema } from "effect";
+import { HttpRouter, type HttpServerRequest, type HttpServerResponse } from "effect/http";
 import type { z } from "zod";
 
 import {
@@ -68,6 +70,51 @@ export type HostOffers = HostOffer & {
 };
 type Dependencies = Pick<HostOffers, "cache" | "rhvac">;
 
+export type ProductHttpRunner = (
+  request: Omit<HttpRequest, "input"> & { body: unknown; params?: unknown },
+  deps: HostOffers,
+) => Effect.Effect<unknown, Refused>;
+
+export interface ProductHostPortValue {
+  readonly offer: HostOffers;
+  readonly mount: <E = never, R = never>(
+    admission: AdmissionDoorKind,
+    method: Parameters<HttpRouter.HttpRouter["add"]>[0],
+    path: HttpRouter.PathInput,
+    handler:
+      | HttpServerResponse.HttpServerResponse
+      | Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>
+      | ((
+          request: HttpServerRequest.HttpServerRequest,
+        ) => Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>),
+  ) => Effect.Effect<
+    void,
+    never,
+    | HttpRouter.HttpRouter
+    | HttpRouter.Request.From<"Requires", Exclude<R, HttpRouter.Provided>>
+    | HttpRouter.Request.From<"Error", E>
+  >;
+  readonly mountHttp: (
+    route: ProductDeclaration["http"][string],
+    run: ProductHttpRunner,
+  ) => Effect.Effect<void, never, HttpRouter.HttpRouter>;
+}
+
+export class ProductHostPort extends Context.Service<ProductHostPort, ProductHostPortValue>()(
+  "pe/ProductHostPort",
+) {}
+
+export type ProductRoutesLayer = Layer.Layer<never, never, HttpRouter.HttpRouter | ProductHostPort>;
+
+export function composeProductRoutes(
+  hosts: readonly { readonly routes: ProductRoutesLayer }[],
+): ProductRoutesLayer {
+  return hosts.reduce<ProductRoutesLayer>(
+    (acc, host) => Layer.merge(acc, host.routes),
+    Layer.empty,
+  );
+}
+
 export type CommandBody<D = Dependencies> = (deps: D) => CoreCommand<any, any>;
 export type LocalRun = Effect.Effect<unknown, unknown, RhvacRunner>;
 export type EmitCall = {
@@ -117,19 +164,14 @@ type ProductBodies<P extends ProductDeclaration, D> = Omit<
       : NonNullable<ContractBodies<P, D>["local"]>[K];
   };
   readonly emits?: { [K in keyof EventBodies<P, D>]: BindEmitter<EventBodies<P, D>[K]> };
+  readonly routes?: ProductRoutesLayer;
 };
 
 type ProductMount<P extends ProductDeclaration, D> = {
   product: P;
   reads: ReadonlyArray<RegisteredRead<any, any>>;
   executors: (...args: Parameters<CommandBody<D>>) => Record<string, CoreCommand<any, any>>;
-  http: ReadonlyArray<{
-    readonly route: ProductDeclaration["http"][string];
-    readonly run: (
-      request: Omit<HttpRequest, "input"> & { body: unknown; params?: unknown },
-      deps: D,
-    ) => Effect.Effect<unknown, Refused>;
-  }>;
+  routes: ProductRoutesLayer;
 
   local: Record<
     string,
@@ -168,6 +210,38 @@ export function implement<P extends ProductDeclaration, D = Dependencies>(
   const local: Readonly<
     Record<string, LocalStep | ((input: unknown, deps: D) => LocalRun) | undefined>
   > = bodies.local ?? {};
+  const httpEntries = Object.entries(product.http).map(([key, route]) => {
+    const handler = bodies.http?.[key];
+    if (!handler) throw Error(`No host body for the HTTP route ${key}`);
+    const run: ProductHttpRunner = (request, deps) =>
+      productDecode(route.input, {
+        params: request.params ?? {},
+        query: Object.fromEntries(request.query),
+        body: request.body,
+      }).pipe(
+        Effect.flatMap(({ body }) =>
+          productIO("product.http", () =>
+            handler({ ...request, input: body }, deps as unknown as D),
+          ),
+        ),
+      );
+    return { route, run };
+  });
+  const declaredHttpLayer: ProductRoutesLayer =
+    httpEntries.length === 0
+      ? Layer.empty
+      : HttpRouter.use((router) =>
+          Effect.gen(function* () {
+            const host = yield* ProductHostPort;
+            for (const { route, run } of httpEntries)
+              yield* host
+                .mountHttp(route, run)
+                .pipe(Effect.provideService(HttpRouter.HttpRouter, router));
+          }),
+        );
+  const routes: ProductRoutesLayer = bodies.routes
+    ? Layer.merge(declaredHttpLayer, bodies.routes)
+    : declaredHttpLayer;
   return {
     product,
     reads,
@@ -175,23 +249,7 @@ export function implement<P extends ProductDeclaration, D = Dependencies>(
       Object.fromEntries(
         Object.entries(bodies.commands).map(([key, make]) => [key, make(...args)]),
       ),
-    http: Object.entries(product.http).map(([key, route]) => {
-      const handler = bodies.http?.[key];
-      if (!handler) throw Error(`No host body for the HTTP route ${key}`);
-      return {
-        route,
-        run: (request: Omit<HttpRequest, "input"> & { body: unknown; params?: unknown }, deps: D) =>
-          productDecode(route.input, {
-            params: request.params ?? {},
-            query: Object.fromEntries(request.query),
-            body: request.body,
-          }).pipe(
-            Effect.flatMap(({ body }) =>
-              productIO("product.http", () => handler({ ...request, input: body }, deps)),
-            ),
-          ),
-      };
-    }),
+    routes,
     local: Object.fromEntries(
       Object.entries(product.local).map(
         ([key, entry]): readonly [string, ProductMount<P, D>["local"][string]] => {

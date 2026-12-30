@@ -6,6 +6,7 @@ export * from "./commands.ts";
 export { parameterVerdicts } from "./journal/cell-proof.ts";
 export * from "./identity.ts";
 export * from "./door.ts";
+export * from "./door-admission.ts";
 export * from "./compose.ts";
 export { FactClock, makeFactClock, type FactClockService } from "./reads/fact-clock.ts";
 export { documentFreshnessVersion, sessionFreshnessVersion } from "./fleet/revit-read.ts";

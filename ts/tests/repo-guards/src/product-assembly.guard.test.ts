@@ -139,13 +139,27 @@ const fixtureFiles = {
   ].join("\n"),
   "host/src/product.ts": [
     'import { Effect } from "effect";',
+    'import { HttpRouter, HttpServerResponse } from "effect/http";',
     'import { defineRead } from "@pe/host-core/reads";',
-    'import { implement } from "@pe/host-internal/product";',
+    'import { implement, ProductHostPort } from "@pe/host-internal/product";',
     'import { product } from "@pe/proof/product";',
     "export const host = implement(product, {",
     "  readings: { echo: defineRead(product.readings.echo.handle, ({text}) => Effect.succeed(text)) },",
     `  commands: { "${freshCommand}": () => ({ definition: "fixture executor" }) },`,
+    "  routes: HttpRouter.use((router) =>",
+    "    Effect.gen(function* () {",
+    "      const host = yield* ProductHostPort;",
+    '      yield* host.mount("public", "GET", "/pe/proof/health", HttpServerResponse.jsonUnsafe({ ok: true })).pipe(Effect.provideService(HttpRouter.HttpRouter, router));',
+    "    }),",
+    "  ),",
     "});",
+  ].join("\n"),
+  "SKILL.md": [
+    "---",
+    "name: proof-skill",
+    "description: Co-located fixture skill",
+    "---",
+    "# Proof Skill",
   ].join("\n"),
   "web/route.ts": 'export const module = { data: { key: "proof", address: "/proof" } };',
 };
@@ -236,13 +250,15 @@ test("an authored product folder feeds Host, web and Pea without editing their s
     const contracts = await load<typeof import("@pe/product-catalog/contracts")>(
       productAssemblyPaths.contracts,
     );
-    const guides = await load<{ productGuides: readonly { instructions: string }[] }>(
-      productAssemblyPaths.guides,
-    );
+    const guides = await load<{
+      productGuides: readonly { instructions: string }[];
+      discoveredSkills: readonly { name: string; content: string }[];
+    }>(productAssemblyPaths.guides);
     const hostExecutors = await load<
       typeof import("../../../apps/host/src/product-executors.generated.ts")
     >(productAssemblyPaths.executors);
     expect(hostExecutors.productReads.map((read) => read.key)).toEqual(["proof.echo"]);
+    expect(hostExecutors.productRoutes).toBeDefined();
     expect(actions.tools).toHaveProperty("proof");
     expect(actions.commands).toHaveProperty([freshCommand]);
     expect(catalog.linkedCatalog().entries.get(`command:${freshCommand}`)).toMatchObject({
@@ -250,6 +266,12 @@ test("an authored product folder feeds Host, web and Pea without editing their s
       discovery: { title: freshCommand },
     });
     expect(guides.productGuides).toEqual([{ instructions: "Fixture guide.", skills: [] }]);
+    expect(guides.discoveredSkills).toEqual([
+      expect.objectContaining({
+        name: "proof-skill",
+        content: expect.stringContaining("# Proof Skill"),
+      }),
+    ]);
     expect(
       hostExecutors.productExecutors({
         decisions,
