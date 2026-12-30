@@ -417,3 +417,27 @@ test("a download whose click went nowhere or elsewhere fails at once with the cl
     await rm(downloadDir, { recursive: true, force: true });
   }
 });
+
+test("choosing an option sends one real change, whatever lies between", async () => {
+  await page.evaluate(() => {
+    const list = document.createElement("select");
+    list.setAttribute("aria-label", "Room");
+    list.innerHTML =
+      '<option value="" disabled selected>Pick</option><option value="a">Kiosk</option><option value="x" disabled>Taken</option><optgroup label="Upstairs"><option value="b">Kitchen</option></optgroup><option value="c">Hall</option>';
+    const changes: string[] = [];
+    list.addEventListener("change", (event) => {
+      changes.push(`${list.value}:${event.isTrusted}`);
+      list.title = changes.join();
+    });
+    document.querySelector("main")!.prepend(list);
+    return true;
+  });
+  const g = gestures(page);
+  const room = { role: "combobox", name: "Room" };
+  const changes = () => page.evaluate(() => document.querySelector("select")!.title);
+  expect(await g.choose(room, "x")).toMatchObject({ outcome: "blocked", reason: "absent" });
+  expect(await changes()).toBe("");
+  for (const value of ["b", "c", "a"])
+    expect(await g.choose(room, value)).toMatchObject({ outcome: "done" });
+  expect(await changes()).toBe("b:true,c:true,a:true");
+});

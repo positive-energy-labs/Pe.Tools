@@ -1,0 +1,24 @@
+{
+  "name": "@pe/proofs",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vp test run --mode self"
+  },
+  "dependencies": {
+    "@pe/browser": "workspace:*",
+    "@pe/ducts-contract": "workspace:*",
+    "@pe/host": "workspace:*",
+    "@pe/host-contracts": "workspace:*",
+    "@pe/loads-contract": "workspace:*",
+    "@pe/product-catalog": "workspace:*",
+    "@pe/rooms-contract": "workspace:*",
+    "@pe/sizing-contract": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "^25.6.2",
+    "vite-plus": "catalog:"
+  }
+}

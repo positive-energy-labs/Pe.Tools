@@ -1,0 +1,125 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { text } from "node:stream/consumers";
+import { expect, test } from "vite-plus/test";
+
+const vp = join(import.meta.dirname, "../node_modules/vite-plus/bin/vp");
+const config = join(import.meta.dirname, "sample/vite.config.ts");
+
+async function run(words: string[], env: NodeJS.ProcessEnv = {}) {
+  const file = join(mkdtempSync(join(tmpdir(), "pe-proof-")), "result.jsonl");
+  const child = spawn(process.execPath, [vp, "test", "run", "--config", config, ...words], {
+    env: { ...process.env, JOB_ENDS: undefined, JOB_RESULT_FILE: file, ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const [out, err, [code]] = await Promise.all([
+    text(child.stdout),
+    text(child.stderr),
+    once(child, "exit"),
+  ]);
+  const lines = existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : [];
+  const rows = new Map(lines.map((line) => JSON.parse(line)).map((row) => [row.check, row]));
+  return { code, out, err, rows };
+}
+
+test.concurrent("a passing proof exits 0 and leaves one PASS line", async () => {
+  const { code, rows } = await run(["passes"]);
+  expect(code).toBe(0);
+  expect([...rows.values()]).toEqual([
+    expect.objectContaining({
+      verdict: "PASS",
+      outcome: "passed",
+      teardown: "clean",
+      commit: expect.stringMatching(/^[0-9a-f]{40}$/),
+      host: expect.any(String),
+      checkout: expect.any(String),
+    }),
+  ]);
+  const { runDir } = [...rows.values()][0];
+  expect(JSON.parse(readFileSync(join(runDir, "result.json"), "utf8")).verdict).toBe("PASS");
+});
+
+test.concurrent("each way to end has its own name, and keeps both errors", async () => {
+  const { code, out, rows } = await run(["endings"]);
+  expect(code).toBe(1);
+  const told = Object.fromEntries(
+    [...rows].map(([name, { verdict, outcome, teardown }]) => [name, [verdict, outcome, teardown]]),
+  );
+  expect(told).toEqual({
+    "wrong product": ["FAIL", "assertion-failed", "clean"],
+    "late product": ["FAIL", "assertion-failed", "clean"],
+    "wrong probe": ["FAIL", "probe-error", "clean"],
+    "says nothing": ["FAIL", "probe-error", "clean"],
+    "no machine": ["FAIL", "infrastructure-error", "clean"],
+    "good but dirty": ["FAIL", "passed", "failed"],
+    "bad and dirty": ["FAIL", "assertion-failed", "failed"],
+    hangs: ["FAIL", "cancelled", "failed"],
+    "page threw": ["FAIL", "assertion-failed", "clean"],
+  });
+  expect(rows.get("wrong probe").error).toBe("no such thing\nthe reason under it");
+  expect(rows.get("bad and dirty")).toMatchObject({
+    error: expect.stringContaining("expected 1 to be 2"),
+    cleanupError: "the second thing closes: it would not close",
+  });
+  expect(out.match(/closed first thing/g)).toHaveLength(3);
+});
+
+test.concurrent("busy exits 75 through the test runner", async () => {
+  const { code, rows } = await run(["busy"]);
+  expect(code).toBe(75);
+  expect(rows.get("waits")).toMatchObject({ verdict: "FAIL", outcome: "deferred" });
+});
+
+test.concurrent("busy next to a real failure is a failure", async () => {
+  expect((await run(["busy", "endings", "-t", "waits$|wrong product"])).code).toBe(1);
+});
+
+test.concurrent("a skip, an expected failure and a bare test never pass", async () => {
+  const { code, rows } = await run(["dodges"]);
+  expect(code).toBe(1);
+  expect(rows.get("runs").verdict).toBe("PASS");
+  for (const name of ["skipped", "known fault", "not a proof"])
+    expect(rows.get(name).verdict, name).toBe("FAIL");
+});
+
+test.concurrent("a filter picks one proof, and one that matches nothing fails", async () => {
+  const [one, none, file] = await Promise.all([
+    run(["dodges", "-t", "runs"]),
+    run(["dodges", "-t", "nosuch"]),
+    run(["nosuch"]),
+  ]);
+  expect([one.code, [...one.rows.keys()]]).toEqual([0, ["runs"]]);
+  expect([none.code, none.rows.size]).toEqual([1, 0]);
+  expect(file.code).toBe(1);
+});
+
+test.concurrent("a job about to end stops the proof and still cleans up", async () => {
+  const { code, rows } = await run(["endings", "-t", "hangs", "--testTimeout", "60000"], {
+    JOB_ENDS: String(Date.now() / 1000 + 121),
+  });
+  expect(code).toBe(1);
+  expect(rows.get("hangs")).toMatchObject({
+    outcome: "cancelled",
+    error: "The job reached its time limit.",
+    teardown: "failed",
+  });
+});
+
+test
+  .runIf(process.platform !== "win32")
+  .concurrent(
+    "away from Windows it prints one line to replay, exits 5 and runs nothing",
+    async () => {
+      const { code, out, rows } = await run(["passes", "-t", "adds"], { SAMPLE_SETUP: "1" });
+      expect([code, rows.size]).toEqual([5, 0]);
+      const needs = out.split("\n").filter((line) => line.startsWith("NEEDS "));
+      expect(needs).toHaveLength(1);
+      const { capability, ref, argv } = JSON.parse(needs[0]!.slice(6));
+      expect([capability, ref]).toEqual(["revit", expect.stringMatching(/^[0-9a-f]{40}$/)]);
+      expect(argv.slice(0, 7).join(" ")).toBe("pnpm --dir ts/tests/proofs exec vp test run");
+      expect(argv.slice(-3)).toEqual(["passes", "-t", "adds"]);
+    },
+  );
