@@ -3,7 +3,7 @@
   "isRoot": true,
   "tools": {
     "pe.revit.cli": {
-      "version": "2.0.0-raze.w4370f7f4",
+      "version": "2.0.0-raze.w0ab1e0b3",
       "commands": [
         "pe-revit"
       ],

@@ -4,7 +4,7 @@ import { gestures } from "@pe/browser";
 import {
   ERROR_CODES,
   DocsSaveInputSchema,
-  type SessionStartResult,
+  type SessionResetResult,
   type SessionStopResult,
   type DocumentHoldings,
   type TrackedDocumentSummary,
@@ -49,6 +49,21 @@ const say = (
           ...changes,
         }
       : null;
+  const stopped: SessionStopResult = {
+    launchId: session.id,
+    processStop: {
+      wasAlive: true,
+      exitedCleanly: false,
+      killed: true,
+      confirmedDead: true,
+    },
+    shutdownRequestedProducts: [],
+    reconciledClaimCount: 0,
+    startupDirectoryRetired: true,
+    journalPath: "/tmp/j",
+    unsavedPolicy: "discard",
+    seatReleased: true,
+  };
   sdk.say({
     replies: {
       "sessions.list": sessionCensus([openRevit(session, [], { unresponsive: !model })]),
@@ -78,21 +93,7 @@ const say = (
             },
           }
         : {
-            result: {
-              launchId: session.id,
-              processStop: {
-                wasAlive: true,
-                exitedCleanly: false,
-                killed: true,
-                confirmedDead: true,
-              },
-              shutdownRequestedProducts: [],
-              reconciledClaimCount: 0,
-              startupDirectoryRetired: true,
-              journalPath: "/tmp/j",
-              unsavedPolicy: "discard",
-              seatReleased: true,
-            } satisfies SessionStopResult,
+            result: stopped,
           },
       "session.reset": {
         result: {
@@ -106,8 +107,10 @@ const say = (
           },
           readyReceipts: [],
           statuses: [],
-          reusedExisting: false,
-        } satisfies SessionStartResult,
+          stopped,
+          reopenedDocuments: [],
+          documentsNotReopened: [],
+        } satisfies SessionResetResult,
       },
     },
   });

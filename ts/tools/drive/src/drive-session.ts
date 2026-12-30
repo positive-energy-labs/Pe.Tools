@@ -236,11 +236,10 @@ async function tryReuse(d: Drive, args: readonly string[]): Promise<string | nul
         saveRun(d.run, cur, d.checkout);
       };
       const req = { launchId: session, projectPath: resolve(d.checkout, ADDIN_GENERATION) };
-      const res = await d.sdk().hotReloadSession({ ...req, restart: snapshot });
-      if (res.restartedSession?.session.launchId) adopt(res.restartedSession.session.launchId);
-      else if (res.restartRequired || (edited && !snapshot && !res.applied))
+      const res = await d.sdk().hotReloadSession(req);
+      if (res.restartRequired || (edited && !res.applied))
         adopt(
-          (await d.sdk().hotReloadSession({ ...req, restart: true })).restartedSession?.session
+          (await d.sdk().resetSession({ launchId: session, unsavedPolicy: "discard" })).session
             .launchId,
         );
       writeFileSync(loadedFile, edits, "utf8");

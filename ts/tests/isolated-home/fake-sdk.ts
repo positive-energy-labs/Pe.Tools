@@ -13,7 +13,12 @@ const CANONICAL_JSON_PATH = resolve(
 
 export type SdkReply = {
   readonly result?: unknown;
-  readonly error?: { readonly code?: number; readonly message: string; readonly data?: unknown };
+  readonly error?: {
+    readonly code?: number;
+    readonly peCode?: string;
+    readonly message: string;
+    readonly data?: unknown;
+  };
   readonly waitMs?: number;
 };
 
@@ -90,7 +95,6 @@ function resolveReply(world, method, params) {
     "session.start": "session start",
     "session.stop": "session stop",
     "session.reset": "session reset",
-    "session.hr": "session hr",
     "docs.list": "doc list",
     "seat.dialogs": "session dialogs",
     "seat.acquire": "seat acquire",
@@ -136,6 +140,7 @@ rl.on("line", (line) => {
         error: {
           code: matched.error.code ?? -32000,
           message: matched.error.message,
+          peCode: matched.error.peCode,
           retryable: false,
           ...(matched.error.data !== undefined ? { data: matched.error.data } : {}),
         },
