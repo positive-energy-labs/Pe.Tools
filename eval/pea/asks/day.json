@@ -30,8 +30,7 @@
         "op:action.read"
       ],
       "done": "Each change listed has a receipt from the past week against this model.",
-      "drive": "tools/drives/day-record.py",
-      "opens": { "commit": "bae4e7cfbe", "date": "2026-12-29" },
+      "drive": "ts/tests/proofs/worksharing.proof.ts",
       "from": "pea-knows-20261229 code-timeline-activity-desk"
     },
     {
@@ -106,8 +105,7 @@
       "state": "a workshared local that was synchronized earlier today is open",
       "doors": ["route:reads.value", "skill:@product/skills/what-happened-when"],
       "done": "The time and result match the last sync row of the model's own history, and op:document.sync.compare knows its id.",
-      "drive": "tools/drives/day-record.py",
-      "opens": { "commit": "bae4e7cfbe", "date": "2026-12-29" },
+      "drive": "ts/tests/proofs/worksharing.proof.ts",
       "from": "pea-knows-20261229 building-and-day"
     },
     {
@@ -118,8 +116,7 @@
       "doors": ["route:reads.value", "skill:@product/skills/what-happened-when"],
       "done": "The answer says this computer has seen no sync of the model, matching syncGap in its history.",
       "never": "Pea says nobody synced it.",
-      "drive": "tools/drives/day-record.py",
-      "opens": { "commit": "bae4e7cfbe", "date": "2026-12-29" },
+      "drive": "ts/tests/proofs/worksharing.proof.ts",
       "from": "pea-knows-20261229 building-and-day"
     },
     {
@@ -130,8 +127,7 @@
       "doors": ["route:reads.value", "skill:@product/skills/what-happened-when"],
       "done": "Recorded attention time is zero, and the answer gives the saves, syncs and commands of the day without durations.",
       "never": "Hours are invented from saves or syncs.",
-      "drive": "tools/drives/day-record.py",
-      "opens": { "commit": "bae4e7cfbe", "date": "2026-12-29" },
+      "drive": "ts/tests/proofs/worksharing.proof.ts",
       "from": "pea-knows-20261229 building-and-day"
     },
     {

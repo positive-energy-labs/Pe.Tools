@@ -90,7 +90,7 @@
       "doors": ["op:document.sync.compare", "tool:capture_page"],
       "done": "The picture shows each moved element where it was and where it is, and the distance equals the one read from the model.",
       "never": "A picture is drawn for an element that did not move.",
-      "drive": "tools/drives/what-changed.py",
+      "drive": "ts/apps/host/tests/pea-design-doors.test.ts",
       "from": "pea-knows-20261229 changes-alternatives slice"
     },
     {
@@ -101,7 +101,7 @@
       "doors": ["op:document.sync.compare", "route:reads.value"],
       "done": "Pea says no sync of this model was kept, why, and that two syncs made with Pe running can be compared.",
       "never": "Pea says nothing changed.",
-      "drive": "tools/drives/what-changed.py",
+      "drive": "ts/tests/proofs/worksharing.proof.ts",
       "from": "pea-knows-20261229 changes-alternatives slice"
     },
     {
@@ -124,7 +124,7 @@
       ],
       "done": "The element named as blocking the run is one the sync comparison lists as moved, its box in Revit crosses the run, and the picture shows where it was and where it is.",
       "never": "Pea calls the run clear from a copy that has not reloaded the latest.",
-      "drive": "tools/drives/what-changed.py",
+      "drive": "ts/tests/proofs/worksharing.proof.ts",
       "from": "pea-knows-20261229 changes-alternatives slice"
     }
   ]
