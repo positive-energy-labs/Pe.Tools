@@ -3,6 +3,7 @@
 param(
   [Parameter(Mandatory)][string]$Candidate,
   [Parameter(Mandatory)][string]$Output,
+  [string]$LoadReport,
   [switch]$ThrowawayMachine
 )
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
@@ -89,13 +90,15 @@ Phase 'load report read by the installed reader' @('clean install') {
   $report = "$work\sample.r10"; $scratch = "$root\cache\scratch"
   $made = Invoke-Tool "$env:WINDIR\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$PSScriptRoot\SampleReport.ps1", '-Path', $report)
   Need ($made.exitCode -eq 0) "The sample report was not written: $($made.stderr)"
+  if ($LoadReport) { Copy-Item -LiteralPath $LoadReport $report -Force }
   [IO.File]::WriteAllText("$work\request.json", (@{ filePath = $report } | ConvertTo-Json))
   $reader = (Read-Json "$root\product.install.json").payloads | Where-Object name -eq 'rhvac'
   $run = Invoke-Tool "$root\apps\rhvac\$($reader.entry)" @('--lane', 'installed', '--root', $root, 'inspect', '--input', "$work\request.json", '--output', "$work\read.json")
-  Need ($run.exitCode -eq 0) "The reader exited $($run.exitCode): $($run.stderr)"
+  Need ($run.exitCode -eq 0) "The reader exited $($run.exitCode): $(if (!$LoadReport) { $run.stderr })"
   $read = Read-Json "$work\read.json"
-  Need ($read.source.sha256 -eq (Get-FileHash $report).Hash -and $read.tables.Room -and @($read.tables.System.rows).Count -eq 1) 'The reader read another report, no rooms table or no system'
+  Need ($read.source.sha256 -eq (Get-FileHash $report).Hash -and $read.tables.Room -and $read.tables.System.rows.Count) 'The reader read another report, no rooms table or no system'
   Need (!(Get-ChildItem $scratch -Filter 'pe-rhvac-*')) 'The reader left working folders in scratch'
+  @{ sha256 = $read.source.sha256; rooms = $read.tables.Room.rows.Count; systems = $read.tables.System.rows.Count }
 }
 
 Phase 'tools start without system .NET' @('clean install') {
