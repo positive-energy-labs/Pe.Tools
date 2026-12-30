@@ -4,6 +4,7 @@ export function createReadFetch(fetcher: typeof fetch) {
     {
       controller: AbortController;
       response: Promise<Response>;
+      forget: () => void;
       readers: number;
     }
   >();
@@ -27,12 +28,11 @@ export function createReadFetch(fetcher: typeof fetch) {
     if (!flight) {
       const controller = new AbortController();
       const response = fetcher(url, { ...init, signal: controller.signal });
-      flight = { controller, response, readers: 0 };
-      flights.set(key, flight);
-      const current = flight;
       const forget = () => {
-        if (flights.get(key) === current) flights.delete(key);
+        if (flights.get(key)?.controller === controller) flights.delete(key);
       };
+      flight = { controller, response, forget, readers: 0 };
+      flights.set(key, flight);
       void response.then(forget, forget);
     }
     const current = flight;
@@ -44,16 +44,13 @@ export function createReadFetch(fetcher: typeof fetch) {
         finished = true;
         signal?.removeEventListener("abort", abort);
         current.readers--;
-        queueMicrotask(() => {
-          if (!current.readers && flights.get(key) === current) {
-            flights.delete(key);
-            current.controller.abort();
-          }
-        });
         return true;
       };
       const abort = () => {
-        if (finish()) reject(signal?.reason);
+        if (!finish()) return;
+        current.forget();
+        if (!current.readers) current.controller.abort();
+        reject(signal?.reason);
       };
       signal?.addEventListener("abort", abort, { once: true });
       current.response.then(

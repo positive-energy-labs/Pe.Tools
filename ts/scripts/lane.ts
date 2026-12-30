@@ -5,7 +5,8 @@ import { resolve } from "node:path";
 const reservation = resolve(import.meta.dirname, "../../.agents/skills/execute/reservation.py");
 
 export async function takeLane(lane: "suite" | "build") {
-  if (process.env.PE_MACHINE_LANE || process.env.GITHUB_ACTIONS) return;
+  if (process.platform === "win32" || process.env.PE_MACHINE_LANE || process.env.GITHUB_ACTIONS)
+    return;
   const holder = spawn(
     "python",
     [reservation, "hold", lane, String(process.pid), ...process.argv.slice(1)],

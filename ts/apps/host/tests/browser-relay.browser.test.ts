@@ -29,12 +29,7 @@ beforeAll(async () => {
   await registerPePlugin(harness.host);
   ({ port } = await harness.listen());
   harness.fireListening(port);
-  const { rootPath, serviceName } = resolveDesktopHostConfig();
-  token = await vi.waitFor(async () => {
-    const receipt = await discoverService(rootPath, serviceName);
-    if (receipt?.port !== port) throw Error("The Host has not published its receipt");
-    return receipt.token();
-  }, 10_000);
+  token = await waitForRelayReady(port);
 }, 60_000);
 
 afterEach(async () => {
@@ -55,9 +50,10 @@ const call = (
   headers: Record<string, string>,
   body?: unknown,
   finish = true,
+  on = port,
 ) =>
   new Promise<Reply>((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port, method, path, headers }, async (res) => {
+    const req = request({ host: "127.0.0.1", port: on, method, path, headers }, async (res) => {
       let text = "";
       for await (const chunk of res) text += chunk;
       resolve({ status: res.statusCode!, headers: res.headers, body: text });
@@ -68,6 +64,25 @@ const call = (
     if (finish) req.end();
     else req.flushHeaders();
   });
+
+const waitForRelayReady = (targetPort: number) => {
+  const { rootPath, serviceName } = resolveDesktopHostConfig();
+  return vi.waitFor(async () => {
+    const receipt = await discoverService(rootPath, serviceName);
+    if (receipt?.port !== targetPort) throw Error("The Host has not published its receipt");
+    const serviceToken = receipt.token();
+    const { status } = await call(
+      "GET",
+      "/pe/browser/sessions",
+      { "x-pe-service-token": serviceToken },
+      undefined,
+      true,
+      targetPort,
+    );
+    if (status !== 200) throw Error(`Browser relay not ready yet (HTTP ${status})`);
+    return serviceToken;
+  }, 10_000);
+};
 
 const upgradeStatus = (path: string, headers: Record<string, string>) =>
   new Promise<number>((resolve, reject) => {
@@ -411,11 +426,7 @@ test("Pe.Host persists and replays Chrome 144+ X-DevTools-Auth-Token across host
     await registerPePlugin(nextHarness.host);
     const { port: nextPort } = await nextHarness.listen();
     nextHarness.fireListening(nextPort);
-    const { rootPath, serviceName } = resolveDesktopHostConfig();
-    await vi.waitFor(async () => {
-      const receipt = await discoverService(rootPath, serviceName);
-      if (receipt?.port !== nextPort) throw Error("Host receipt not updated yet");
-    }, 10_000);
+    await waitForRelayReady(nextPort);
     return nextHarness;
   };
 

@@ -206,7 +206,7 @@ public sealed class DuctApplyPlanReviewProofTests {
     private static void Identity(DuctWrite row, Element element, string parameter, string scope) {
         Assert.Multiple(() => {
             Assert.That(row.Id, Is.EqualTo(element.Id.Value()));
-            Assert.That(row.UniqueId, Is.EqualTo(element.UniqueId));
+            Assert.That(row.UniqueId, Is.EqualTo(element.UniqueId), row.Reason);
             Assert.That(row.ElementLabel, Is.Not.Null.And.Not.Empty);
             Assert.That(row.Parameter, Is.EqualTo(parameter));
             Assert.That(row.Scope, Is.EqualTo(scope));
@@ -214,7 +214,6 @@ public sealed class DuctApplyPlanReviewProofTests {
     }
 
     private static DuctApplyResult Read(UIApplication ui, Document doc, string name, DuctApplyRequest request, Func<string> state) {
-        var observed = ObservedDuctWrites.Observed(doc, request);
         var method = typeof(RevitDataRequestService).GetMethod("PreviewDuctsCore", BindingFlags.Static | BindingFlags.NonPublic)!;
         DuctApplyResult? result = null;
         Exception? failure = null;
@@ -228,6 +227,7 @@ public sealed class DuctApplyPlanReviewProofTests {
             try {
                 readOnly = args.GetDocument().IsReadOnly && !args.GetDocument().IsModifiable;
                 before = state();
+                var observed = ObservedDuctWrites.Observed(doc, request);
                 var wrapper = Activator.CreateInstance(method.GetParameters()[1].ParameterType,
                     BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, [doc], null);
                 result = (DuctApplyResult)method.Invoke(null, [observed, wrapper])!;

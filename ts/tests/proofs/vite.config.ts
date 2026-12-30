@@ -12,6 +12,13 @@ export const proofRun = {
   reporters: ["default", `${import.meta.dirname}/src/reporter.ts`],
 } satisfies UserConfig["test"];
 
+const hostTests = {
+  testTimeout: 240_000,
+  hookTimeout: 240_000,
+  setupFiles: ["../isolated-home/setup.ts"],
+} satisfies UserConfig["test"];
+const hostSetup = ["../isolated-home/global-setup.ts"];
+
 const inTs = (pattern: string) => ({ pattern, base: "workspace" as const });
 
 export default defineConfig(({ mode }) => ({
@@ -33,11 +40,17 @@ export default defineConfig(({ mode }) => ({
   test:
     mode === "self"
       ? {
+          ...hostTests,
           include: ["tests/*.test.ts"],
-          testTimeout: 240_000,
-          hookTimeout: 240_000,
-          globalSetup: ["../isolated-home/global-setup.ts", "../test-lane.ts"],
-          setupFiles: ["../isolated-home/setup.ts"],
+          exclude: ["tests/**/*.browser.test.ts"],
+          globalSetup: [...hostSetup, "../test-lane.ts"],
         }
-      : { ...proofRun, include: ["*.proof.ts"], globalSetup: ["./src/setup.ts"] },
+      : mode === "browser"
+        ? {
+            ...hostTests,
+            include: ["tests/**/*.browser.test.ts"],
+            expect: { poll: { timeout: 60_000 } },
+            globalSetup: [...hostSetup, "../../apps/host/tests/builds.global-setup.ts"],
+          }
+        : { ...proofRun, include: ["*.proof.ts"], globalSetup: ["./src/setup.ts"] },
 }));

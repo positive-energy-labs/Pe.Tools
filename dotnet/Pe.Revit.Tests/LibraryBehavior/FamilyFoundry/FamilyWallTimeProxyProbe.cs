@@ -29,7 +29,7 @@ public sealed class FamilyWallTimeProxyProbe {
     [Test]
     public void Old_template_mechanical_families_expose_timed_wall_time_proxy_features() {
         var original = RevitFamilyFixtureHarness.GetProjectFixturePath("Old_Template.rvt");
-        var originalHash = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original));
+        var originalHash = BclCompat.ComputeSha256Hash(File.ReadAllBytes(original));
         var output = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(Old_template_mechanical_families_expose_timed_wall_time_proxy_features));
         var checkpointPath = Path.Combine(output, "wall-time-proxy-features.json");
         var saveDirectory = Path.Combine(output, "rfa");
@@ -251,7 +251,7 @@ public sealed class FamilyWallTimeProxyProbe {
             if (evidence.Value<string>("status") is "starting" or "running") evidence["status"] = "interrupted";
             WriteCheckpoint(checkpointPath, evidence);
             project.Close(false);
-            Assert.That(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original)), Is.EqualTo(originalHash), "Original template fixture was modified.");
+            Assert.That(BclCompat.ComputeSha256Hash(File.ReadAllBytes(original)), Is.EqualTo(originalHash), "Original template fixture was modified.");
         }
     }
 

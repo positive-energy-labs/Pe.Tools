@@ -86,7 +86,7 @@ public sealed class OwnerBlobRoundTripTests {
             using (var tx = new Transaction(document, "Draw a room on each of two plans")) {
                 Assert.That(tx.Start(), Is.EqualTo(TransactionStatus.Started));
                 views = [CreateRoomsView(document).UniqueId, CreateRoomsView(document).UniqueId];
-                foreach (var (view, name) in views.Zip(new[] { "Kitchen", "Bedroom" }))
+                foreach (var (view, name) in views.Zip(new[] { "Kitchen", "Bedroom" }, (view, name) => (view, name)))
                     _ = Rooms.Draw(document, new(view, [[[0, 0], [10, 0], [10, 10], [0, 10]]], name));
                 Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
@@ -585,7 +585,7 @@ public sealed class OwnerBlobRoundTripTests {
 
 internal sealed class OwnerBlobRecoveryFixture : IDisposable {
     private readonly string? _previous = OwnerBlobStore.RecoveryStateOverride.Value;
-    public string Root { get; } = Directory.CreateTempSubdirectory("pe-revit-owner-recovery-").FullName;
+    public string Root { get; } = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("pe-revit-owner-recovery");
 
     public OwnerBlobRecoveryFixture() => OwnerBlobStore.RecoveryStateOverride.Value = this.Root;
 

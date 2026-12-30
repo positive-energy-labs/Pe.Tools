@@ -21,6 +21,15 @@ export interface HostClaim {
   readonly contextFile: string;
 }
 
+export interface HostInstancePaths {
+  readonly root: string;
+  readonly home: string;
+  readonly shared: string;
+  readonly firm: string;
+  readonly sdkState: string;
+  readonly log: string;
+}
+
 export interface HostInstanceOptions {
   readonly revit?: {
     readonly launchId: string;
@@ -28,7 +37,9 @@ export interface HostInstanceOptions {
     readonly peer?: boolean;
   };
   readonly sharedRoot?: string;
-  readonly web?: boolean;
+  readonly root?: string;
+  readonly seed?: (paths: HostInstancePaths, env: NodeJS.ProcessEnv) => unknown;
+  readonly web?: boolean | "source";
   readonly startupMs?: number;
   readonly evidence?: string;
 }
@@ -87,14 +98,16 @@ async function sweepAbandoned() {
 export async function startHostInstance({
   revit,
   sharedRoot,
+  root: keptRoot,
+  seed,
   web = true,
   startupMs = 180_000,
   evidence,
 }: HostInstanceOptions = {}) {
   await sweepAbandoned();
-  const root = mkdtempSync(join(tmpdir(), `${prefix}${process.pid}-`));
+  const root = keptRoot ?? mkdtempSync(join(tmpdir(), `${prefix}${process.pid}-`));
   const shared = sharedRoot ?? join(root, "shared");
-  const paths = {
+  const paths: HostInstancePaths = {
     root,
     home: join(root, "home"),
     shared,
@@ -102,7 +115,20 @@ export async function startHostInstance({
     sdkState: revit ? resolveStateRoot(revit.stateRoot) : join(root, "sdk"),
     log: join(root, "host.log"),
   };
-  await mkdir(paths.home);
+  await mkdir(paths.home, { recursive: true });
+  const env: NodeJS.ProcessEnv = {
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([name]) => !/^(PE_(?!REVIT_)|T3CODE_(?!PE_DIR$))/i.test(name),
+      ),
+    ),
+    PE_LANE: "dev",
+    [productPathNames.productHomeVariable]: paths.home,
+    [productPathNames.sharedRootVariable]: paths.firm,
+    [STATE_ROOT_ENV_VAR]: paths.sdkState,
+    [REVIT_LAUNCH_VARIABLE]: revit?.launchId,
+  };
+  await seed?.(paths, env);
   const log = openSync(paths.log, "a");
   const spawned = performance.now();
   const since = () => `${((performance.now() - spawned) / 1000).toFixed(1)} s`;
@@ -113,22 +139,11 @@ export async function startHostInstance({
       "--no-tray",
       "--base-dir",
       join(root, "t3"),
-      ...(web ? [] : ["--no-web"]),
+      ...(web === "source" ? ["--frontend"] : web ? [] : ["--no-web"]),
     ],
     {
       cwd: join(import.meta.dirname, ".."),
-      env: {
-        ...Object.fromEntries(
-          Object.entries(process.env).filter(
-            ([name]) => !/^(PE_(?!REVIT_)|T3CODE_(?!PE_DIR$))/i.test(name),
-          ),
-        ),
-        PE_LANE: "dev",
-        [productPathNames.productHomeVariable]: paths.home,
-        [productPathNames.sharedRootVariable]: paths.firm,
-        [STATE_ROOT_ENV_VAR]: paths.sdkState,
-        [REVIT_LAUNCH_VARIABLE]: revit?.launchId,
-      },
+      env,
       stdio: ["ignore", log, log, "ipc"],
       windowsHide: true,
     },
@@ -170,13 +185,17 @@ export async function startHostInstance({
         launcher.kill("SIGKILL");
         throw failure(`The Host instance did not stop in 20 s. Its files stay in ${root}.`);
       }
-      await remove(root);
+      if (!keptRoot) await remove(root);
     })());
 
   const ready = async () => {
     const { claimed: instanceId, pid, port, state, contextFile } = await claim;
     const url = `http://127.0.0.1:${port}`;
     while ((await fetch(`${url}/_t3/`)).status === 503) await delay(250);
+    const frontend = new RegExp(`Browser: (\\S+)\\nBackend: ${url} \\(pid ${pid}\\)`);
+    let webUrl = web === "source" ? undefined : url;
+    while (!(webUrl ??= frontend.exec(readFileSync(paths.log, "utf8"))?.[1]))
+      await delay(250, undefined, { ref: false });
     const context = readFileSync(contextFile, "utf8").trim();
     if (revit && !revit.peer)
       takeHomeBack = await lendHome(revit.launchId, paths.sdkState, {
@@ -188,6 +207,7 @@ export async function startHostInstance({
     console.log(`Host ${pid}: first line after ${firstLine}, ready after ${since()}.`);
     return {
       url,
+      webUrl,
       pid,
       instanceId,
       paths: { ...paths, state },
