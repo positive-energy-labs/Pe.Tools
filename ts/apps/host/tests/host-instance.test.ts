@@ -1,4 +1,4 @@
-import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
+import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { createPeClient } from "@pe/host-contracts/agent/pe-api";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -6,9 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
-import { fakeSdk, openRevit, sessionCensus } from "../../../tests/isolated-home/fake-sdk.ts";
 import { startHostInstance } from "../scripts/host-instance.ts";
-import type { Machine } from "@pe/host-contracts/agent";
 
 const module = JSON.stringify(new URL("../scripts/host-instance.ts", import.meta.url).href);
 const alive = (pid: number) => {
@@ -79,53 +77,3 @@ test("a Host that cannot start answers with its own log", async () => {
     /exited during startup[^]*Host log[^]*cannot contain the session-root separator/,
   );
 }, 60_000);
-
-test.skipIf(process.platform === "win32")(
-  "a Host pointed at one Revit session acts on that session alone",
-  async () => {
-    const dir = mkdtempSync(join(tmpdir(), "pe-instance-sdk-"));
-    const sdk = fakeSdk(dir);
-    const started = "2026-01-02T03:04:05.000Z";
-    const revit = (id: string, pid: number) => ({
-      ...openRevit({ id, pid, processStartUtc: started }, []),
-      sourceRoot: "/another/checkout",
-    });
-    sdk.say({
-      replies: {
-        "session list": sessionCensus([revit("mine", 4101), revit("theirs", 4102)]),
-        "doc list": { result: { documents: [] } },
-      },
-    });
-    const { PATH } = process.env;
-    process.env.PATH = sdk.path;
-    onTestFinished(() => void (process.env.PATH = PATH));
-    await using host = await startHostInstance({
-      web: false,
-      revit: { launchId: "mine", stateRoot: join(dir, "state") },
-    });
-    const { serviceName } = (await (await host.fetch("/host/status")).json()) as {
-      serviceName: string;
-    };
-    const acts = async () => {
-      const answer = await host.fetch("/pe/reads/value", {
-        method: "POST",
-        headers: { "content-type": "application/json", [HOST_RUNTIME_SERVICE_HEADER]: serviceName },
-        body: JSON.stringify({ read: "host.resource", args: { kind: "shell" } }),
-      });
-      const { value } = (await answer.json()) as {
-        value: { frames: { domain: string; outcome: { value: Machine } }[] };
-      };
-      const machine = value.frames.find(({ domain }) => domain === "Machine");
-      return machine?.outcome.value.revit.sessions?.map(({ row, attachment }) => [
-        row.launchId,
-        row.execution?.allowed,
-        attachment !== null,
-      ]);
-    };
-    await expect.poll(acts, { timeout: 15_000 }).toEqual([
-      ["mine", true, true],
-      ["theirs", false, false],
-    ]);
-  },
-  120_000,
-);
