@@ -3,7 +3,8 @@ import {
   type HostInstance,
   type HostInstanceOptions,
 } from "@pe/host/scripts/host-instance.ts";
-import type { ExecutionTarget } from "@pe/host-contracts/agent/target";
+import type { DocumentActTarget } from "@pe/host-contracts/agent";
+import { sameOpenFence, type ExecutionTarget } from "@pe/host-contracts/agent/target";
 import type {
   HostOperationKey,
   OpRequestOf,
@@ -212,3 +213,40 @@ export function proofHost(
 }
 
 export type ProofHost = ReturnType<typeof proofHost>;
+
+export async function untilListed(
+  instance: Parameters<typeof proofHost>[0],
+  opened: DocumentActTarget,
+  path: string,
+  signal: AbortSignal,
+  limitMs = 60_000,
+) {
+  const started = performance.now();
+  const late = AbortSignal.timeout(limitMs);
+  const either = AbortSignal.any([signal, late]);
+  const host = proofHost(instance, either);
+  let listed: unknown[] = [];
+  try {
+    for (;;) {
+      const { sessions } = await host.run("bridge.sessions.list", {});
+      const open = sessions.flatMap(({ openDocuments }) => openDocuments ?? []);
+      if (
+        open.some(
+          ({ key, fence }) => key === opened.key && fence && sameOpenFence(fence, opened.fence),
+        )
+      )
+        break;
+      listed = open.map(({ key, fence, path }) => ({ key, fence, path }));
+      await delay(50, undefined, { signal: either });
+    }
+  } catch (cause) {
+    if (!late.aborted || signal.aborted) throw cause;
+    throw new ProofError(
+      "infrastructure-error",
+      `The Host did not list ${path} in ${limitMs / 1000} s.\nOpened: ${JSON.stringify(opened)}\nThe Host lists: ${JSON.stringify(listed)}`,
+      { cause },
+    );
+  }
+  const seconds = ((performance.now() - started) / 1000).toFixed(2);
+  console.log(`The Host listed ${path} ${seconds} s after Revit had opened it.`);
+}

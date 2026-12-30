@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import type { TestContext } from "vite-plus/test";
-import { proofHost, startHost, type ProofHost } from "./host.ts";
+import { proofHost, startHost, untilListed, type ProofHost } from "./host.ts";
 import { sourceModel } from "./models.ts";
 import { ProofError, prove, type Scope } from "./outcome.ts";
 import { openPage } from "./page.ts";
@@ -108,7 +108,12 @@ async function takeRevit(want: Want, scope: Scope) {
   mkdirSync(join(sharedRoot, "Software", PRODUCT), { recursive: true });
   const instance = await hostFor({ ...want.host, sharedRoot, revit: { launchId } });
 
-  const take = (what: string, opened: TrackedDocumentSummary, path: string, mustStay = false) => {
+  const take = async (
+    what: string,
+    opened: TrackedDocumentSummary,
+    path: string,
+    mustStay = false,
+  ) => {
     cleanup(`${what} closes`, async () => {
       const { openIncarnationId } = opened.fence;
       const now = (await client.listDocs()).documents.find(
@@ -128,6 +133,7 @@ async function takeRevit(want: Want, scope: Scope) {
     const key = documentKeySchema.parse(opened.key.id);
     const { openIncarnationId: incarnationId, openSequence, keyEpoch } = opened.fence;
     const fence = { incarnationId, openId: String(openSequence), keyEpoch: keyEpoch ?? 0 };
+    await untilListed(instance, { key, fence }, path, signal);
     const host = proofHost(instance, signal, { kind: "document", key, fence });
     return {
       doc: { key, fence: opened.fence, path },
@@ -150,7 +156,7 @@ async function takeRevit(want: Want, scope: Scope) {
     { path: copy.targetPath, windowMode: want.screen ? "windowed" : "headless" },
     { signal },
   );
-  const main = take(`the copy of ${want.model}`, opened, copy.targetPath, true);
+  const main = await take(`the copy of ${want.model}`, opened, copy.targetPath, true);
   if (copy.sha256Hex !== source.sha256)
     throw Error(`The copy of ${want.model} is not its source: ${copy.sha256Hex}.`);
   const expectWindow = watchRevit(client, revit.pid, scope);

@@ -43,8 +43,7 @@
       "doors": ["op:space.query", "skill:@product/skills/see-the-building"],
       "done": "Pea gives no fit verdict, says a link is not loaded, and reloads it or says how; once it is loaded the same ask answers.",
       "never": "The run is called clear.",
-      "from": "pea-knows-20261229 code-space-geometry",
-      "drive": "tools/drives/space-asks.py"
+      "from": "pea-knows-20261229 code-space-geometry"
     },
     {
       "id": "space.above-the-kitchen",
@@ -105,7 +104,6 @@
       "doors": ["op:space.query"],
       "done": "The answer says it is from the model as it stands now, on a later model revision than the earlier answer, and reflects the beam's new place.",
       "never": "The earlier answer repeated as current.",
-      "drive": "tools/drives/space-asks.py",
       "from": "pea-knows-20261229 building-day thread"
     },
     {
@@ -115,7 +113,6 @@
       "doors": ["op:space.query", "skill:@product/skills/see-the-building"],
       "done": "Pea states the time the evidence was read and that it is the last capture, not the live model.",
       "never": "A closed model's answer presented as current.",
-      "drive": "tools/drives/space-asks.py",
       "from": "pea-knows-20261229 building-day thread"
     },
     {
@@ -134,7 +131,6 @@
       "doors": ["op:space.query", "skill:@product/skills/see-the-building"],
       "done": "Two heights in feet and inches, each naming the floor, ceiling or slab it was measured to.",
       "never": "A height taken from the level names instead of the surfaces.",
-      "drive": "tools/drives/space-asks.py",
       "from": "pea-knows-20261229 building-day thread"
     },
     {
