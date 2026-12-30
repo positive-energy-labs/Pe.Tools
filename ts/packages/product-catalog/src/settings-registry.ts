@@ -1,5 +1,5 @@
 import { assertUniqueProductKeys } from "./assembly-checks.ts";
-import { pageKeySchema, settingOwner } from "@pe/host-contracts/agent";
+import { isManualJEnabled, pageKeySchema, settingOwner } from "@pe/host-contracts/agent";
 import { kindOf } from "@pe/host-contracts/agent/cell-kind";
 import { sheetCells, type ProductDeclaration } from "@pe/host-contracts/agent/product";
 import type { SettingOwner } from "@pe/host-contracts/agent/setting-owners";
@@ -117,11 +117,14 @@ export function assembleProducts(builtIn: readonly Declared[]) {
       held = { pods, all: assemble([...builtIn, ...pods.map(qualified)]) };
     return held.all;
   };
+  const isVisibleOwner = (name: string) => name !== "loads" || isManualJEnabled();
   return {
     builtInSettingOwners: Object.freeze(Object.keys(compiled.owners)),
     settingOwner: (name: string): SettingOwner | undefined =>
-      Object.hasOwn(today().owners, name) ? today().owners[name] : undefined,
-    settingOwnerNames: (): readonly string[] => Object.keys(today().owners),
+      isVisibleOwner(name) && Object.hasOwn(today().owners, name)
+        ? today().owners[name]
+        : undefined,
+    settingOwnerNames: (): readonly string[] => Object.keys(today().owners).filter(isVisibleOwner),
     productCells: (product: string) => today().cells.get(product),
     peaStanding: (product: string) => today().acting.find((b) => b.home.path[1] === product),
   };

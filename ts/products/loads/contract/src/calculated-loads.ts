@@ -2,6 +2,8 @@ import type { ReadingName } from "@pe/host-contracts/agent";
 import { Schema } from "effect";
 import { loadSourceSchema, sourceChoice, stated } from "./imported-report.ts";
 
+export { isManualJEnabled, MANUAL_J_DISABLED } from "@pe/host-contracts/agent";
+export const MANUAL_J_OPT_IN_ENV = "PE_EXPERIMENTAL_MANUAL_J";
 export const LOADS_CALCULATED = "loads.calculated" satisfies ReadingName;
 export const CALCULATED_MARK = "Calculated (Manual J — not ACCA approved)";
 export const NOT_APPROVED = "Not ACCA approved";

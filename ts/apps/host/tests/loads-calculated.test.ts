@@ -6,6 +6,7 @@ import {
   CALCULATED_MARK,
   houseChoice,
   LOADS_CALCULATED,
+  MANUAL_J_OPT_IN_ENV,
   NO_TABLES,
 } from "@pe/loads/contract/calculated-loads";
 import { IMPORTED_MARK, loadsSystemsReading } from "@pe/loads/contract/imported-report";
@@ -33,6 +34,8 @@ const system = decisionSubject({ keyKind: "name", key: ["31"] });
 let world: Awaited<ReturnType<typeof bootRooms>>;
 let firm: string;
 const inWorld = (run: () => Promise<void>) => async () => {
+  const prev = process.env[MANUAL_J_OPT_IN_ENV];
+  process.env[MANUAL_J_OPT_IN_ENV] = "1";
   world = await bootRooms({
     plans: [{ view: "view-1", level: "Level 1", name: "Level 1", rooms: ["Kitchen"] }],
   });
@@ -43,6 +46,8 @@ const inWorld = (run: () => Promise<void>) => async () => {
     );
     await run();
   } finally {
+    if (prev === undefined) delete process.env[MANUAL_J_OPT_IN_ENV];
+    else process.env[MANUAL_J_OPT_IN_ENV] = prev;
     await world.close();
   }
 };

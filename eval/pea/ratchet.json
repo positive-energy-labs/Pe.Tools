@@ -1,5 +1,6 @@
 {
   "found": [
+    "air.900-vs-150",
     "air.bump-bedroom-150",
     "air.fans-and-rooms",
     "air.inputs-for-pdrop",
@@ -239,7 +240,6 @@
     "op:host.ops.catalog",
     "op:host.shell.open",
     "op:instances.plan-open",
-    "op:loads.calculated",
     "op:mep.segment.sizes",
     "op:ops.read",
     "op:parameter-links.apply",

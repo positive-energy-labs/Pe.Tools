@@ -13,6 +13,7 @@ import { readRhvacCopy } from "@pe/host-internal/rhvac-file";
 import {
   CALCULATED_MARK,
   chosenHouse,
+  isManualJEnabled,
   LOADS_CALCULATED,
 } from "@pe/loads/contract/calculated-loads";
 import {
@@ -157,11 +158,13 @@ export const loadsRead = defineRead(loadsHandle, ({ target }) =>
         chosenReport(decisions).source,
         yield* readings.consume(LOADS_SYSTEMS, target),
       ),
-      calculated: sideOf(
-        CALCULATED_MARK,
-        chosenHouse(decisions).source,
-        yield* readings.consume(LOADS_CALCULATED, target),
-      ),
+      calculated: isManualJEnabled()
+        ? sideOf(
+            CALCULATED_MARK,
+            chosenHouse(decisions).source,
+            yield* readings.consume(LOADS_CALCULATED, target),
+          )
+        : null,
     };
   }),
 );

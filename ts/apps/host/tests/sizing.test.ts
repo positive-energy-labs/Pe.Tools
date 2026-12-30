@@ -1,6 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { houseChoice } from "@pe/loads/contract/calculated-loads";
+import { houseChoice, MANUAL_J_OPT_IN_ENV } from "@pe/loads/contract/calculated-loads";
 import { sizingDecision, type Finding, type Sizing, type SizingUnit } from "@pe/sizing/product";
 import { afterEach, expect, it } from "vite-plus/test";
 import { tables } from "../../../products/loads/domain/src/made-up-tables.fixture.ts";
@@ -39,67 +39,84 @@ const CAPACITY = {
 };
 
 it("reads units, systems, limits and both kinds of load, and says what each unit needs next", async () => {
-  await boot({
-    systems: [
-      reportSystem(31, 1, {
-        ...LOADS,
-        CalculatedCoolingLatentLoadAverage: 1_700,
-        MiscellaneousReturnLatentGain: -500,
+  const prevManualJ = process.env[MANUAL_J_OPT_IN_ENV];
+  process.env[MANUAL_J_OPT_IN_ENV] = "1";
+  try {
+    await boot({
+      systems: [
+        reportSystem(31, 1, {
+          ...LOADS,
+          CalculatedCoolingLatentLoadAverage: 1_700,
+          MiscellaneousReturnLatentGain: -500,
+        }),
+        reportSystem(32, 2, LOADS),
+      ],
+    });
+    const path = world.file(
+      "made-up-house.json",
+      JSON.stringify({
+        ...twoRooms,
+        systems: twoRooms.systems.map((system) => ({ ...system, id: "31", name: "AHU-1" })),
+        zones: twoRooms.zones.map((zone) => ({ ...zone, systemId: "31" })),
+        ventilation: [],
       }),
-      reportSystem(32, 2, LOADS),
-    ],
-  });
-  const path = world.file(
-    "made-up-house.json",
-    JSON.stringify({
-      ...twoRooms,
-      systems: twoRooms.systems.map((system) => ({ ...system, id: "31", name: "AHU-1" })),
-      zones: twoRooms.zones.map((zone) => ({ ...zone, systemId: "31" })),
-      ventilation: [],
-    }),
-  );
-  setFirm("loads", JSON.stringify({ manualJTables: world.file("t.json", JSON.stringify(tables)) }));
-  const { source } = JSON.parse((await world.call("loads.calculated", { path })).text);
-  await world.act("decisions.record", { decision: houseChoice(source, path), saw: [] });
+    );
+    setFirm(
+      "loads",
+      JSON.stringify({ manualJTables: world.file("t.json", JSON.stringify(tables)) }),
+    );
+    const { source } = JSON.parse((await world.call("loads.calculated", { path })).text);
+    await world.act("decisions.record", { decision: houseChoice(source, path), saw: [] });
 
-  let sizing = await world.read();
-  expect(sizing.report).toMatchObject({ origin: "imported", mark: "Imported (RHVAC)" });
-  expect(sizing.units.map(({ name, state }) => [name, state])).toEqual([
-    ["AHU-1", "No system matched"],
-    ["HEAD-7", "No system matched"],
-  ]);
-  expect(sizing.units[0]!.proposed).toEqual({
-    role: "indoor",
-    systems: [{ id: id(31), label: "1 AHU-1" }],
-  });
-  expect(sizing.systems.map(({ state }) => state)).toEqual(["No unit matched", "No unit matched"]);
+    let sizing = await world.read();
+    expect(sizing.report).toMatchObject({ origin: "imported", mark: "Imported (RHVAC)" });
+    expect(sizing.units.map(({ name, state }) => [name, state])).toEqual([
+      ["AHU-1", "No system matched"],
+      ["HEAD-7", "No system matched"],
+    ]);
+    expect(sizing.units[0]!.proposed).toEqual({
+      role: "indoor",
+      systems: [{ id: id(31), label: "1 AHU-1" }],
+    });
+    expect(sizing.systems.map(({ state }) => state)).toEqual([
+      "No unit matched",
+      "No unit matched",
+    ]);
 
-  await world.match("HEAD-7", [id(32)]);
-  await world.match("AHU-1", [id(31), id(32)], "outdoor");
-  const outdoor = await world.unit("AHU-1");
-  expect(line(outdoor, "sensible")).toMatchObject({ load: 36_000, capacity: null, percent: null });
-  expect(text(outdoor)).toContain("1 of 2 connected systems has no unit matched.");
+    await world.match("HEAD-7", [id(32)]);
+    await world.match("AHU-1", [id(31), id(32)], "outdoor");
+    const outdoor = await world.unit("AHU-1");
+    expect(line(outdoor, "sensible")).toMatchObject({
+      load: 36_000,
+      capacity: null,
+      percent: null,
+    });
+    expect(text(outdoor)).toContain("1 of 2 connected systems has no unit matched.");
 
-  await world.match("AHU-1", [id(31)]);
-  await world.stage("AHU-1", CAPACITY);
-  setFirm(
-    "sizing",
-    JSON.stringify({ limits: { sensible: { low: 95, high: 120 }, heating: { low: 90 } } }),
-  );
-  await world.documentChanged(2);
-  await expect
-    .poll(async () => (await world.read()).settings.limits.sensible.low, { timeout: 10_000 })
-    .toBe(95);
-  sizing = await world.read();
-  const unit = sizing.units[0]!;
-  expect(sizing.systems.map(({ state }) => state)).toEqual([null, null]);
-  expect(unit.lines.map(({ limit }) => limit)).toEqual(["within", null, null, null]);
-  expect(line(unit, "latent").load).toBe(1_700);
-  expect(text(unit)).toContain("a 500 Btu/h return-air latent credit someone typed");
-  expect(unit.calculated).toMatchObject({ label: "Calculated (Manual J — not ACCA approved)" });
-  expect(unit).toMatchObject({ state: "Latent short by 200", recorded: null });
-  expect((await world.select("AHU-1")).error).toContain(unit.refusal);
-  expect(unit.refusal).toContain("Missing: Cut sheet file.");
+    await world.match("AHU-1", [id(31)]);
+    await world.stage("AHU-1", CAPACITY);
+    setFirm(
+      "sizing",
+      JSON.stringify({ limits: { sensible: { low: 95, high: 120 }, heating: { low: 90 } } }),
+    );
+    await world.documentChanged(2);
+    await expect
+      .poll(async () => (await world.read()).settings.limits.sensible.low, { timeout: 10_000 })
+      .toBe(95);
+    sizing = await world.read();
+    const unit = sizing.units[0]!;
+    expect(sizing.systems.map(({ state }) => state)).toEqual([null, null]);
+    expect(unit.lines.map(({ limit }) => limit)).toEqual(["within", null, null, null]);
+    expect(line(unit, "latent").load).toBe(1_700);
+    expect(text(unit)).toContain("a 500 Btu/h return-air latent credit someone typed");
+    expect(unit.calculated).toMatchObject({ label: "Calculated (Manual J — not ACCA approved)" });
+    expect(unit).toMatchObject({ state: "Latent short by 200", recorded: null });
+    expect((await world.select("AHU-1")).error).toContain(unit.refusal);
+    expect(unit.refusal).toContain("Missing: Cut sheet file.");
+  } finally {
+    if (prevManualJ === undefined) delete process.env[MANUAL_J_OPT_IN_ENV];
+    else process.env[MANUAL_J_OPT_IN_ENV] = prevManualJ;
+  }
 }, 90_000);
 
 it("records a choice, keeps it, and names what changed until someone keeps or withdraws it", async () => {

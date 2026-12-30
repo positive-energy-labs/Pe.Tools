@@ -9,15 +9,14 @@ import { contentIdOf, decodeDigest, type ElementVersionDigest } from "./sync-dig
 import {
   docHead,
   gapSchema,
-  NS_DOCUMENT,
-  NS_RECORD,
   outcomeSchema,
   recordOf,
   refused,
+  SYNC_SOURCE,
   type SyncOccurrence,
 } from "./sync-store.ts";
 
-const { kv, hostFact } = peDbSchema;
+const { activity, hostFact } = peDbSchema;
 const REJECTED_DIR = "rejected";
 
 const spoolOccurrenceSchema = z.strictObject({
@@ -352,26 +351,26 @@ const commitOccurrence = Effect.fn("SyncHandoff.commit")(function* (
   hooks.beforeCommit?.(id);
   yield* authority
     .tx("sync.occurrence.import", (tx) => {
+      const atMs = Date.parse(record.at);
       const landed = tx
-        .insert(kv)
-        .values({ ns: NS_RECORD, key: id, value: JSON.stringify(record) })
+        .insert(activity)
+        .values({
+          source: SYNC_SOURCE,
+          entryKey: id,
+          documentKey: docHead(record.document),
+          atMs,
+          throughMs: atMs,
+          payloadJson: JSON.stringify(record),
+        })
         .onConflictDoNothing()
-        .returning({ key: kv.key })
+        .returning({ key: activity.entryKey })
         .all();
       if (landed.length === 0) return false;
-      tx.insert(kv)
-        .values({
-          ns: NS_DOCUMENT,
-          key: `${docHead(record.document)}|${record.at}|${id}`,
-          value: id,
-        })
-        .returning({ key: kv.key })
-        .all();
       tx.insert(hostFact)
         .values({
           kind: "document-sync",
           payloadJson: JSON.stringify({ kind: "document-sync", id, document: record.document }),
-          createdMs: Date.parse(record.at),
+          createdMs: atMs,
         })
         .returning({ seq: hostFact.seq })
         .all();

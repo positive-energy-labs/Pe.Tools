@@ -5,7 +5,12 @@ import {
   LOADS_SYSTEMS,
   type ImportedLoadReport,
 } from "@pe/loads/contract/imported-report";
-import { chosenHouse, LOADS_CALCULATED } from "@pe/loads/contract/calculated-loads";
+import {
+  chosenHouse,
+  isManualJEnabled,
+  LOADS_CALCULATED,
+  MANUAL_J_DISABLED,
+} from "@pe/loads/contract/calculated-loads";
 import { product } from "@pe/loads/product";
 import {
   importedLoadReport,
@@ -63,8 +68,12 @@ const imported =
       return publish(yield* readReport(file, fileName));
     });
 
+const manualJRefused = () =>
+  new Refused({ problem: "loads.no-tables", status: 403, message: MANUAL_J_DISABLED });
+
 const calculated = (deps: Deps): ReadingPublisher =>
   Effect.fn("Loads.calculated")(function* (subject) {
+    if (!isManualJEnabled()) return yield* manualJRefused();
     const target = subject as DocumentKey;
     const tiers = yield* (yield* HomeRead).tiers("loads", target);
     const tables = yield* manualJTables(
@@ -90,6 +99,7 @@ export const host = implement<typeof product, Deps>(product, {
       Effect.flatMap(readRhvacFile(path, cache), (file) => readReport(file, rhvacFileName(path))),
     [LOADS_CALCULATED]: ({ path }, { jsonFiles }) =>
       Effect.suspend(() => {
+        if (!isManualJEnabled()) return Effect.fail(manualJRefused());
         const { json, error } = jsonFiles.firmSettings("loads");
         return Effect.flatMap(
           manualJTables(jsonFiles.at, { value: json, problem: error }),

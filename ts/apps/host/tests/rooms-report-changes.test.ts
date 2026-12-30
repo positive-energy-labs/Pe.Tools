@@ -1,7 +1,12 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sha256Hex } from "@pe/host-core";
-import { CALCULATED_MARK, houseChoice, NO_TABLES } from "@pe/loads/contract/calculated-loads";
+import {
+  CALCULATED_MARK,
+  houseChoice,
+  MANUAL_J_OPT_IN_ENV,
+  NO_TABLES,
+} from "@pe/loads/contract/calculated-loads";
 import { IMPORTED_MARK } from "@pe/loads/contract/imported-report";
 import { expect, test } from "vite-plus/test";
 import { tables } from "../../../products/loads/domain/src/made-up-tables.fixture.ts";
@@ -137,6 +142,8 @@ test("An earlier report that cannot be read is said to be unknown, never unchang
 });
 
 test("Calculated loads stand beside the imported ones under their own mark, and say plainly when the firm has no tables", async () => {
+  const prevManualJ = process.env[MANUAL_J_OPT_IN_ENV];
+  process.env[MANUAL_J_OPT_IN_ENV] = "1";
   const host = await boot();
   const file = (name: string, content: string) => {
     const path = join(host.isolatedRoot, name);
@@ -176,6 +183,8 @@ test("Calculated loads stand beside the imported ones under their own mark, and 
       calculated: { mark: CALCULATED_MARK, error: null, systems: [{ label: "System" }] },
     });
   } finally {
+    if (prevManualJ === undefined) delete process.env[MANUAL_J_OPT_IN_ENV];
+    else process.env[MANUAL_J_OPT_IN_ENV] = prevManualJ;
     await host.close();
   }
 });

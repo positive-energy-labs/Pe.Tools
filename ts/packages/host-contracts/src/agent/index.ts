@@ -127,4 +127,4 @@ export {
   retainedRefusalSchema,
 } from "./receipt-evidence.ts";
 export { machineReadingLegSchema, nativeProducerBodies, receiptLabelSchema } from "./receipts.ts";
-export { settingOwner } from "./setting-owners.ts";
+export { isManualJEnabled, MANUAL_J_DISABLED, settingOwner } from "./setting-owners.ts";

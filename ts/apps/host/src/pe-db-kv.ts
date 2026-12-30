@@ -1,5 +1,5 @@
 import { isAbsolute, relative } from "node:path";
-import { and, desc, eq, gte, lt } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { StateUnavailable } from "@pe/host-contracts/node/kinds";
 import type { StateDirectory, StateRoot } from "@pe/host-contracts/storage-types";
 import type { CoreDb } from "@pe/host-core/ports";
@@ -7,178 +7,128 @@ import { peDbSchema } from "@pe/host-internal/sqlite";
 import type { z } from "zod";
 import { authorityForState } from "./local/authority-db.ts";
 
-const { kv } = peDbSchema;
+const { activity, machine } = peDbSchema;
 const warned = new Set<string>();
-
 type Root = StateRoot | StateDirectory;
-
-const unavailable = (root: Root, error: unknown) =>
-  new StateUnavailable("machine" in root ? root.machine.state : root.state, error);
-
-function read<A>(root: Root, absent: A, query: (db: CoreDb) => A): A {
+const wrap = <A>(root: Root, fn: () => A): A => {
   try {
-    const db = authorityForState(root, false);
-    return db ? db.readSync(query) : absent;
+    return fn();
   } catch (error) {
-    throw unavailable(root, error);
+    if (error instanceof StateUnavailable) throw error;
+    throw new StateUnavailable("machine" in root ? root.machine.state : root.state, error);
   }
-}
-class EditRefused extends Error {}
-function fromCaller<A>(run: () => A): A {
-  try {
-    return run();
-  } catch (cause) {
-    throw new EditRefused("KV edit refused", { cause });
-  }
-}
-function write<A>(root: Root, ns: string, change: (db: CoreDb) => A): A {
-  try {
-    return authorityForState(root, true).txSync(`kv.${ns}`, change);
-  } catch (error) {
-    if (error instanceof EditRefused) throw error.cause;
-    throw unavailable(root, error);
-  }
-}
-
-const warnInvalid = (ns: string, key: string, error: unknown) => {
-  const id = `${ns}/${key}`;
-  if (warned.has(id)) return;
-  warned.add(id);
-  const reason = error instanceof Error ? error.message : String(error);
-  console.warn(`Ignored saved state pe.db#${id}: ${reason.replace(/\s+/g, " ").slice(0, 500)}`);
 };
+export const readPeDb = <A>(root: Root, absent: A, query: (db: CoreDb) => A): A =>
+  wrap(root, () => authorityForState(root, false)?.readSync(query) ?? absent);
+export const writePeDb = <A>(root: Root, label: string, change: (db: CoreDb) => A): A =>
+  wrap(root, () => authorityForState(root, true).txSync(label, change));
 
-const decodeJson = <T>(
-  ns: string,
-  key: string,
-  raw: string,
-  schema: z.ZodType<T>,
-): T | undefined => {
+export function decodeJson<T>(ns: string, key: string, raw: string, schema: z.ZodType<T>) {
   try {
     return schema.parse(JSON.parse(raw));
   } catch (error) {
-    warnInvalid(ns, key, error);
+    const id = `${ns}/${key}`;
+    if (!warned.has(id) && warned.add(id))
+      console.warn(
+        `Ignored saved state pe.db#${id}: ${String(error).replace(/\s+/g, " ").slice(0, 500)}`,
+      );
     return undefined;
   }
-};
+}
 
-const readRow = (db: CoreDb, ns: string, key: string): string | undefined =>
+const getRow = (db: CoreDb, kind: string, key: string) =>
   db
-    .select({ value: kv.value })
-    .from(kv)
-    .where(and(eq(kv.ns, ns), eq(kv.key, key)))
-    .limit(1)
-    .get()?.value;
-
-const upsertRow = (db: CoreDb, ns: string, key: string, value: string): void => {
-  db.insert(kv)
-    .values({ ns, key, value })
-    .onConflictDoUpdate({ target: [kv.ns, kv.key], set: { value } })
+    .select({ v: machine.valueJson })
+    .from(machine)
+    .where(and(eq(machine.kind, kind), eq(machine.key, key)))
+    .get()?.v;
+const setRow = (db: CoreDb, kind: string, key: string, valueJson: string, updatedMs = Date.now()) =>
+  db
+    .insert(machine)
+    .values({ kind, key, valueJson, updatedMs })
+    .onConflictDoUpdate({ target: [machine.kind, machine.key], set: { valueJson, updatedMs } })
     .run();
-};
 
-export function stateScopeKey(root: StateRoot | StateDirectory): string {
+export function stateScopeKey(root: Root): string {
   if (!("path" in root)) return "root";
   const rel = relative(root.machine.state, root.path).replaceAll("\\", "/");
   return rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel : "root";
 }
 
-export function readKvJson<T>(
-  root: StateRoot | StateDirectory,
-  ns: string,
-  key: string,
-  schema: z.ZodType<T>,
-): T | undefined {
-  const raw = read(root, undefined, (db) => readRow(db, ns, key));
+export const readKvJson = <T>(root: Root, ns: string, key: string, schema: z.ZodType<T>) => {
+  const raw = readPeDb(root, undefined, (db) => getRow(db, ns, key));
   return raw === undefined ? undefined : decodeJson(ns, key, raw, schema);
-}
+};
 
-export function writeKvJson<T>(
-  root: StateRoot | StateDirectory,
+export const writeKvJson = <T>(
+  root: Root,
   ns: string,
   key: string,
   value: T,
   schema?: z.ZodType<T>,
-): T {
+): T => {
   const valid = schema ? schema.parse(value) : value;
-  const serialized = JSON.stringify(valid);
-  write(root, ns, (db) => upsertRow(db, ns, key, serialized));
+  writePeDb(root, `machine.${ns}`, (db) => setRow(db, ns, key, JSON.stringify(valid)));
   return valid;
-}
+};
 
 export function updateKvJson<T>(
-  root: StateRoot | StateDirectory,
+  root: Root,
   ns: string,
   key: string,
   schema: z.ZodType<T>,
   edit: (current: T | undefined) => T | undefined,
 ): T | undefined {
-  return write(root, ns, (tx) => {
-    const raw = readRow(tx, ns, key);
+  let caught: [unknown] | undefined;
+  const out = writePeDb(root, `machine.${ns}`, (tx) => {
+    const raw = getRow(tx, ns, key);
     const current = raw === undefined ? undefined : decodeJson(ns, key, raw, schema);
-    const next = fromCaller(() => edit(current));
-    if (next === undefined || next === current) return current;
-    const valid = schema.parse(next);
-    upsertRow(tx, ns, key, JSON.stringify(valid));
-    return valid;
+    try {
+      const next = edit(current);
+      if (next === undefined || next === current) return current;
+      const valid = schema.parse(next);
+      setRow(tx, ns, key, JSON.stringify(valid));
+      return valid;
+    } catch (error) {
+      caught = [error];
+      return current;
+    }
   });
+  if (caught) throw caught[0];
+  return out;
 }
 
-const logRange = (scope: string) => {
-  const encoded = scope.replaceAll("#", "%23");
-  return { prefix: `${encoded}#`, upper: `${encoded}$` };
-};
-const logKey = (prefix: string, seq: number) => `${prefix}${String(seq).padStart(12, "0")}`;
-const lastLogSeq = (db: CoreDb, ns: string, prefix: string, upper: string): number => {
-  const last = db
-    .select({ key: kv.key })
-    .from(kv)
-    .where(and(eq(kv.ns, ns), gte(kv.key, prefix), lt(kv.key, upper)))
-    .orderBy(desc(kv.key))
-    .limit(1)
-    .get()?.key;
-  if (!last) return 0;
-  const parsed = Number.parseInt(last.slice(prefix.length), 10);
-  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
-};
-
-export function readKvLog<T>(
-  root: StateRoot | StateDirectory,
-  ns: string,
-  scope: string,
-  schema: z.ZodType<T>,
-): T[] {
-  const { prefix, upper } = logRange(scope);
-  const rows = read(root, [], (db) =>
+export const readKvLog = <T>(root: Root, ns: string, scope: string, schema: z.ZodType<T>): T[] =>
+  readPeDb(root, [], (db) =>
     db
-      .select({ key: kv.key, value: kv.value })
-      .from(kv)
-      .where(and(eq(kv.ns, ns), gte(kv.key, prefix), lt(kv.key, upper)))
-      .orderBy(kv.key)
-      .all(),
+      .select({ k: activity.entryKey, v: activity.payloadJson })
+      .from(activity)
+      .where(eq(activity.source, `${ns}:${scope}`))
+      .orderBy(activity.seq)
+      .all()
+      .flatMap(({ k, v }) => {
+        const p = decodeJson(ns, k, v, schema);
+        return p === undefined ? [] : [p];
+      }),
   );
-  const values: T[] = [];
-  for (const row of rows) {
-    const decoded = decodeJson(ns, row.key, row.value, schema);
-    if (decoded !== undefined) values.push(decoded);
-  }
-  return values;
-}
 
-export function appendKvLog<T>(
-  root: StateRoot | StateDirectory,
+export const appendKvLog = <T>(
+  root: Root,
   ns: string,
   scope: string,
   schema: z.ZodType<T>,
   build: (lastSeq: number) => { readonly seq?: number; readonly value: T },
-): T {
-  const { prefix, upper } = logRange(scope);
-  return write(root, ns, (tx) => {
-    const last = lastLogSeq(tx, ns, prefix, upper);
-    const built = fromCaller(() => build(last));
-    const seq = built.seq ?? last + 1;
-    const valid = schema.parse(built.value);
-    upsertRow(tx, ns, logKey(prefix, seq), JSON.stringify(valid));
+): T =>
+  writePeDb(root, `activity.${ns}`, (tx) => {
+    const valid = schema.parse(build(0).value);
+    const now = Date.now();
+    const row = {
+      source: `${ns}:${scope}`,
+      entryKey: `${now}:${Math.random().toString(36).slice(2, 10)}`,
+      atMs: now,
+      throughMs: now,
+      payloadJson: JSON.stringify(valid),
+    };
+    tx.insert(activity).values(row).run();
     return valid;
   });
-}

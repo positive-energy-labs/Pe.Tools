@@ -19,7 +19,9 @@ import { toSettingTierReads } from "@pe/host-internal/product-command";
 import {
   CALCULATED_MARK,
   chosenHouse,
+  isManualJEnabled,
   LOADS_CALCULATED,
+  MANUAL_J_DISABLED,
 } from "@pe/loads/contract/calculated-loads";
 import { chosenReport, IMPORTED_MARK, LOADS_SYSTEMS } from "@pe/loads/contract/imported-report";
 import {
@@ -139,9 +141,12 @@ export const readUnits = Effect.fn("Sizing.readUnits")(function* (deps: Deps, ta
     const absent: ConsumedReading = { ok: false, reason: `this host does not read ${name}` };
     return deps.readings ? yield* deps.readings.consume(name, target) : absent;
   });
+  const manualJ = isManualJEnabled();
   const [imported, calculated, rooms] = yield* Effect.all([
     consume(LOADS_SYSTEMS),
-    consume(LOADS_CALCULATED),
+    manualJ
+      ? consume(LOADS_CALCULATED)
+      : Effect.succeed<ConsumedReading>({ ok: false, reason: MANUAL_J_DISABLED }),
     consume(ROOMS),
   ]);
   const current = new Map<ReadingName, ConsumedReading>([
@@ -150,7 +155,10 @@ export const readUnits = Effect.fn("Sizing.readUnits")(function* (deps: Deps, ta
     [LOADS_CALCULATED, calculated],
   ]);
 
-  const [report, house] = [chosenReport(decisions).source, chosenHouse(decisions).source];
+  const [report, house] = [
+    chosenReport(decisions).source,
+    manualJ ? chosenHouse(decisions).source : null,
+  ];
   const origin = report ? "imported" : house ? "calculated" : null;
   const source = report ?? house;
   const [reading, used] =
@@ -361,7 +369,7 @@ export const readUnits = Effect.fn("Sizing.readUnits")(function* (deps: Deps, ta
       ? null
       : proposedSystem(entry?.mark, systems.filter(({ id }) => !hasIndoorUnit(id)));
     const beside =
-      origin === "imported" && calculated.ok && ready
+      origin === "imported" && manualJ && calculated.ok && ready
         ? chosen.flatMap(({ id }) => calculated.rows.get(id) ?? [])
         : [];
     return {

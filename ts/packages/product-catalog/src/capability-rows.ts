@@ -2,6 +2,7 @@ import {
   capabilityFamilyOf,
   capabilitySchema,
   defaultCapabilityIcon,
+  isManualJEnabled,
   type Capability,
   type CapabilityIcon,
   type RouteStateSpec,
@@ -37,11 +38,13 @@ export function buildCapabilities(
 ): Capability[] {
   const generated = new Map<string, OpsCatalogEntry>(hostOpCatalog.map((op) => [op.key, op]));
   for (const op of tsOnlyOperationCatalog) generated.set(op.key, op);
-  const hidden = new Set(
-    Object.values(commands).flatMap((command) =>
+  const manualJHidden = !isManualJEnabled();
+  const hidden = new Set<string>([
+    ...Object.values(commands).flatMap((command) =>
       "native" in command ? (command.native ?? []) : [],
     ),
-  );
+    ...(manualJHidden ? ["loads.calculated"] : []),
+  ]);
   const rows: Capability[] = [
     ...[...generated.values()]
       .filter((op) => !op.internal && !hidden.has(op.key) && !Object.hasOwn(commands, op.key))
@@ -58,7 +61,7 @@ export function buildCapabilities(
       })),
     ...[...linkedCatalog().entries.values()].flatMap((entry): Capability[] => {
       const row = entry.discovery;
-      if (!row) return [];
+      if (!row || (manualJHidden && row.key === "op:loads.calculated")) return [];
       const kind = row.key.startsWith("route:") ? "route-command" : "op";
       return [
         {

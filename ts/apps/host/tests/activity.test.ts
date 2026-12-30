@@ -608,11 +608,18 @@ effectTest(
         ]);
         const privateRows = db.db
           .select()
-          .from(peDbSchema.kv)
+          .from(peDbSchema.activity)
           .all()
-          .filter((r) => r.value.includes("Private planning"));
+          .filter((r) => r.payloadJson.includes("Private planning"));
         expect(privateRows).toHaveLength(1);
-        expect(JSON.parse(privateRows[0].value).event.title).toBe(privateTitle);
+        expect(JSON.parse(privateRows[0].payloadJson).event.title).toBe(privateTitle);
+        expect(
+          db.db
+            .select()
+            .from(peDbSchema.kv)
+            .all()
+            .some((r) => r.value.includes("Private planning")),
+        ).toBe(false);
         const events = facts.read(0).entries;
         expect(events.map((e) => Date.parse(e.at) - start)).toEqual([5030, 5060, 5820]);
         expect(events.map((e) => e.event)).toMatchObject([

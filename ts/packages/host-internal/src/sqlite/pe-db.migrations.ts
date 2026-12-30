@@ -1,6 +1,7 @@
 import type { SqliteMigration } from "./migrate.ts";
 import { kv, peDbSchema } from "./pe-db.schema.ts";
 import { schemaDdl } from "./schema-ddl.ts";
+import { documentLineageV1 } from "./schema-revit.ts";
 
 export const PE_DB_TRIGGERS = [
   "op_attempt_dispatch_sticky",
@@ -59,7 +60,14 @@ BEGIN
 END;
 `;
 
-const { run, runStep, evidence, ...initial } = peDbSchema;
+const { run, runStep, evidence, place, pointer, notice, activity, machine, ...base } = peDbSchema;
+const initial = { ...base, documentLineage: documentLineageV1 };
+
+const sevenNounsAlter =
+  'ALTER TABLE "document_lineage" ADD COLUMN "kind" text;\n' +
+  'ALTER TABLE "document_lineage" ADD COLUMN "document_key" text;\n' +
+  'ALTER TABLE "document_lineage" ADD COLUMN "payload_json" text;\n' +
+  'CREATE INDEX "document_lineage_kind" ON "document_lineage" ("kind");';
 
 export const PE_DB_MIGRATIONS: readonly SqliteMigration[] = [
   {
@@ -68,4 +76,8 @@ export const PE_DB_MIGRATIONS: readonly SqliteMigration[] = [
   },
   { id: "0002_runs", sql: schemaDdl({ run, runStep }, { strict: true }) },
   { id: "0003_evidence", sql: schemaDdl({ evidence }, { strict: true }) },
+  {
+    id: "0004_seven_nouns",
+    sql: `${schemaDdl({ place, pointer, notice, activity, machine }, { strict: true })}\n${sevenNounsAlter}`,
+  },
 ];
