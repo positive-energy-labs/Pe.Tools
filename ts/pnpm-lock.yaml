@@ -1228,9 +1228,15 @@ importers:
       '@pe/host-contracts':
         specifier: workspace:*
         version: link:../../packages/host-contracts
+      '@pe/loads-contract':
+        specifier: workspace:*
+        version: link:../../products/loads/contract
       '@pe/product-catalog':
         specifier: workspace:*
         version: link:../../packages/product-catalog
+      '@pe/rooms-contract':
+        specifier: workspace:*
+        version: link:../../products/rooms/contract
       '@pe/web-kernel':
         specifier: workspace:*
         version: link:../../packages/web-kernel
