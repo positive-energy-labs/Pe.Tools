@@ -21,23 +21,21 @@ After a write, read the result back through a different path. Call a failure old
 
 ## Revit
 
-`dotnet tool run pe-revit -- <verb> --help` is the manual (`session`, `test`, `seat`, `docs`), and `session start --plan` shows what a start will stage. What they will not tell you in time:
+`dotnet tool run pe-revit -- <verb> --help` is the manual, exit codes included (`session`, `test`, `ops`, `docs`, `seat`). What it will not tell you in time:
 
-- **Write live checks on `@pe/drive` (`ts/tools/drive/`).** Run `node ts/tools/drive/drives/<name>.ts`; legacy `.py` drives are frozen. Check request fields and operation names on any machine before you spend a Revit start on them; most failed drives never reached the behavior.
-- **A failed drive leaves Revit open.** Fix it and run the same command again: it reloads your code, reopens a clean model and repeats the check, usually in under two minutes. A pass closes Revit. If that pass reused an open Revit, run it once more before landing.
-- **A dialog is never a dead end.** `pe-revit seat dialogs` lists the open dialogs of any Revit by pid, with their text, buttons, window handle and digest: one a session owns (`session list` has its pid) or one a person started. To answer one, take a lease with `seat acquire`, press the named button with `seat press`, and give the desk back with `seat release`; each verb's `--help` names its fields. On the unsigned add-in prompt for our own add-in the button is `Always Load`. A drive that stops at a dialog prints the first of them and starts clean on its next run, so press only in a Revit you mean to keep. A locked desktop refuses the press.
-- **Repeating Revit tests while you fix? Keep one Revit open.** Run `session start --launch-id <name> --year 2026 --background` once. After each edit run `test --attach --launch <name>`: about 20 seconds a round against a minute for a fresh run. It hot reloads your edit first, or refuses and says what to do. It cannot see that a new static field stays empty, so restart after adding one. Finish with one fresh run.
-- **One `--match` pattern per run.** Choose one that covers everything you need, because each fresh run starts another Revit.
-- **Use 2026** unless the test needs 2025. `pe-revit` starts it with only our add-ins and Autodesk's, which is faster and keeps other add-ins from interfering. This is what `--quarantine` used to do; that flag is gone. Pass `--all-addins` only when another add-in is part of the check. Revit 2025 and older still load everything. A user who starts Revit, from Pe.Tools or Windows, gets all of their add-ins.
-- **Revits run side by side.** Setups from different checkouts do not wait for each other, and teardown checks only what its own run started, so another Revit on the desk is never your failure. The screen, mouse and keyboard are shared: a check that types, clicks or uses `--foreground` claims `windows-desk:screen` as well as `windows-desk:revit` when you dispatch it.
-- **Queue every drive you have at once.** The desk queue builds a drive's checkout before it takes a Revit (`tools/prepare_job.py`), and a build whose sources did not change is reused. A drive that does not parse or build fails there, with the build's own output. `tools/drives/box-load.py` measures how many a machine runs at once.
-- Drive disposable copies, never a user's open model. Do not open a `.rvt` by double-click or file association: it lands in whichever Revit is already running.
-- Raw `dotnet test` on a Revit project bypasses all of this.
+- **Start with `session match`, and run it again after each edit.** It builds, then reuses, reloads, restarts or starts a Revit, whichever is the cheapest that runs your code. The project is `dotnet/Pe.App/Pe.App.csproj`. Ask for `--background` unless you need the window; the two are not swapped for each other. It never takes a Revit a person started.
+- **Explore with ordinary calls** (`ops invoke`, `docs`, `test`) on the session it names. Your hold ends two minutes after your last command and another agent may then take that Revit, so for longer work give match `--holder-pid`, a process that lives as long as you need it. When you are done, close any document that is not a disposable copy and leave the Revit open: it closes itself. TBD-2b: how to open a disposable copy of a model, and how to run a Host on that Revit, without a proof.
+- **Repeating tests while you fix?** `test` finds its Revit the way match does. `--attach` only uses one that is already open, and refuses when a reload cannot load your code. Before landing, run once with `--fresh`: a warm Revit can hide what startup breaks.
+- **Keep an answer worth having as a proof**, `ts/tests/proofs/<name>.proof.ts`: an ordinary test around `withRevit` (TBD-2b: its final options). It builds before it takes a Revit, works on a copy of the model, and prints its outcome and evidence folder. `deferred` (exit 75) means every Revit was busy: run it again later. `node ts/tests/proofs/src/models.ts` lists this machine's models. Type-check the package before you spend a Revit on it. TBD-2b: how a landing run asks for a fresh Revit.
+- **A dialog is never a dead end.** `pe-revit seat dialogs` lists the open dialogs of any Revit by pid, with their text, buttons, window handle and digest; `seat revits` finds the pid. To answer one, take a lease with `seat acquire`, press the named button with `seat press`, and give the desk back with `seat release`. On the unsigned add-in prompt for our own add-in the button is `Always Load`. A locked desktop refuses the press.
+- **Use 2026** unless the year is the question. Revit 2024 cannot reload, so every edit there costs a restart.
+- **Revits run side by side**, so another one on the desk is never your failure. The screen, mouse and keyboard are shared: say so when you dispatch a check that types, clicks or needs a visible window (TBD-2b: whether a `screen` proof says it in its `NEEDS` line).
+- Work on disposable copies, never a user's open model. Do not open a `.rvt` by double-click or file association: it lands in whichever Revit is already running.
 
 ## Browser and host
 
 - `pnpm --dir ts --filter @pe/pea pea browser guide` is the manual for driving a real browser headlessly. Preview tools are for showing the user a page.
-- Extend a journey that exists: `ts/products/<product>/web/journeys/` or `ts/tests/e2e/`.
+- Extend a journey that exists: `ts/products/<product>/web/journeys/` or `ts/tests/e2e/`. A new check of a page and its Host without Revit goes in `ts/tests/proofs/tests/`.
 - `pnpm --dir ts dev` serves the checkout and prints its URLs. The host's receipt, with its port, is under the checkout's `.artifacts/pe-tools/state/service/`.
 - Let the test configs choose worker counts, and let heavy commands queue. A "Waiting" message names the holder; run a long wait in the background instead of retrying. `python .agents/skills/execute/machine.py --help` lists what queues.
 - Do not move `main` in the owner's checkout while their dev session runs there.
@@ -47,7 +45,7 @@ After a write, read the result back through a different path. Call a failure old
 Revit, WPF, installers and signing need an interactive Windows desktop. Portable work belongs on Linux.
 
 - Another machine runs your commit, not your edits. Send a script's path, not its text.
-- `claude` and `codex` CLIs are unavailable on headless cloud boxes, so Pea live drives (`tools/drives/pea-fans.py`) must route to a Windows machine that has those CLIs installed.
+- A proof that talks to Pea needs a machine with the `claude` or `codex` CLI. Headless cloud machines have neither.
 - CI builds and test-installs every installer (the prove job of `.github/workflows/installer-candidate.yml` runs `mise run prove-installer lifecycle`); read that result first. Dispatch it with `artifact_run_id` to prove an earlier candidate without packing. Local time goes only to what CI cannot reach: Revit, Windows 11 trust prompts, a standard user, the live GitHub download of an update. `mise run prove-installer -- --help` lists the three proofs: `pack`, `lifecycle` in Windows Sandbox (a release needs one `--smart-app-control` pass), and `revit`, which starts Revit on the candidate without installing it.
 - Put JSON and patterns in files, never inline in PowerShell. In Git Bash, set `MSYS_NO_PATHCONV=1` before passing an argument that starts with `/`. Never write source with PowerShell redirection.
 - If only a person can do a step, give them every such step at once.

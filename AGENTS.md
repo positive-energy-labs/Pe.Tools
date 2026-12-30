@@ -27,7 +27,7 @@ Agents are users of everything here. Give APIs, tools, and errors UI-level care:
 - **This repo is public.** Client names, models, and captures stay in gitignored `.private/`; committed files use aliases (`project-a`).
 - **New worktree:** always run `mise trust && mise run setup` first.
 - **Never `git stash`.** Every worktree shares one stash—commit WIP on your branch instead.
-- **Never start or kill Revit yourself.** Only `pe-revit` owns Revit sessions; raw `dotnet test` on Revit projects bypasses custody. Revit starts cost minutes—a failed check is a reason to fix the check, not restart Revit.
+- **Never start or kill Revit yourself.** Only `pe-revit` owns Revit sessions; raw `dotnet test` on Revit projects bypasses custody. A failed check is a reason to fix the check, not restart Revit.
 - **Delete worktrees/scratch with `mise run clean <path>`** (avoids Windows approval stalls and junction loss).
 - **Exit 5 + `NEEDS {json}`** needs another machine (usually Windows with Revit): commit first, then pass that line to your dispatcher.
 - **Dev installs are disposable**—the checkout is what you are testing. Web UI targets current Chromium only (no polyfills or other browsers). Source comments are banned; the lint error lists the few exceptions.
@@ -47,8 +47,8 @@ Agents are users of everything here. Give APIs, tools, and errors UI-level care:
 | See what Pea can be asked and what its search finds (`-- --help` is the contract) | `mise run asks` |
 | Build C# | `mise run build <csproj> -c Debug.R25` |
 | Portable C# tests (no Revit) | `mise run test-cs` |
-| Test in Revit (repeat quickly: `--attach`) | `mise run test-revit --project <csproj> --year 2026 --match '*Name*'` (`execute`) |
-| Live behavior check in Revit | `node ts/tools/drive/drives/<name>.ts` on `@pe/drive` (legacy `.py` drives frozen; failed drive leaves Revit open) |
-| Delete a worktree or scratch tree | `mise run clean <path>` |
+| Explore in a Revit that runs this checkout | `dotnet tool run pe-revit -- session match`, then `ops` (`execute`) |
+| Test in Revit | `mise run test-revit --project <csproj> --year 2026 --match '*Name*'` |
+| Prove behavior in Revit | `pnpm --dir ts/tests/proofs exec vp test run <name>` |
 
 Code and tools (`--help`, script docstrings) outrank docs. `docs/ARCHITECTURE.md` is one page on how the parts fit. Feature decisions, dead ends, and open work live in `docs/features/<name>/LEDGER.md`; cross-feature choices live in `docs/adr/`. Read `docs` before writing Markdown, and `house` before changing UI. Scratch goes in `.artifacts/`.
