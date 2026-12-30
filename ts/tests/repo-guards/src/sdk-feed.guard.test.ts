@@ -8,17 +8,17 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const json = (rel: string): unknown =>
   JSON.parse(readFileSync(resolve(REPO, rel), "utf8").replace(/^﻿/, ""));
 
-const sdkPin = (json("global.json") as { "msbuild-sdks": { "Pe.Revit.Sdk": string } })[
-  "msbuild-sdks"
-]["Pe.Revit.Sdk"];
+const sdkPin = (json("global.json") as { "msbuild-sdks": { PeSdk: string } })["msbuild-sdks"][
+  "PeSdk"
+];
 const cliPin = (
-  json(".config/dotnet-tools.json") as { tools: { "pe.revit.cli": { version: string } } }
-).tools["pe.revit.cli"].version;
+  json(".config/dotnet-tools.json") as { tools: { "pesdk.cli": { version: string } } }
+).tools["pesdk.cli"].version;
 const workspace = parse(readFileSync(resolve(REPO, "ts/pnpm-workspace.yaml"), "utf8")) as {
   catalog: Record<string, string>;
 };
 
-it("pins Pe.Revit.Sdk, pe.revit.cli, and @positive-energy/revit-client in lockstep", () => {
+it("pins PeSdk, pesdk.cli, and @positive-energy/revit-client in lockstep", () => {
   expect(cliPin).toBe(sdkPin);
   expect(workspace.catalog["@positive-energy/revit-client"]).toBe(sdkPin);
 });

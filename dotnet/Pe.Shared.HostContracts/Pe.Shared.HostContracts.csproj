@@ -1,4 +1,4 @@
-<Project Sdk="Pe.Revit.Sdk">
+<Project Sdk="PeSdk">
 
     <PropertyGroup>
         <PeProjectKind>Shared</PeProjectKind>
@@ -14,7 +14,7 @@
         <Reference Include="System.Net.Http" Condition="'$(TargetFramework)' == 'net48'" />
         <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
         <PackageReference Include="NJsonSchema.NewtonsoftJson" Version="11.5.2" />
-        <PackageReference Include="Pe.Revit.ServiceClient" Version="$(PeSdkVersion)" />
+        <PackageReference Include="PeSdk.ServiceClient" Version="$(PeSdkVersion)" />
     </ItemGroup>
 
     <ItemGroup>

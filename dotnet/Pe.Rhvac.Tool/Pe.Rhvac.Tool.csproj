@@ -1,4 +1,4 @@
-<Project Sdk="Pe.Revit.Sdk">
+<Project Sdk="PeSdk">
   <PropertyGroup>
     <PeProjectKind>Tool</PeProjectKind>
     <TargetFramework>net48</TargetFramework>

@@ -2,7 +2,7 @@
   "version": 1,
   "isRoot": true,
   "tools": {
-    "pe.revit.cli": {
+    "pesdk.cli": {
       "version": "2.0.0-raze.w28e60820",
       "commands": [
         "pe-revit"

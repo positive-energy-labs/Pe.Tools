@@ -76,7 +76,7 @@ class WorkstationTests(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, "", "")
 
         with tempfile.TemporaryDirectory() as temp:
-            model = Path(temp) / "pe.revit.sdk/0.1.0-beta.232/models/DocFenceContract.tla"
+            model = Path(temp) / "pesdk/0.1.0-beta.232/models/DocFenceContract.tla"
             model.parent.mkdir(parents=True)
             model.write_text("MODULE DocFenceContract", encoding="utf-8")
             buf = io.StringIO()
@@ -138,7 +138,7 @@ class WorkstationTests(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, "", "")
 
         with tempfile.TemporaryDirectory() as temp:
-            model = Path(temp) / "pe.revit.sdk/0.1.0-beta.232/models/DocFenceContract.tla"
+            model = Path(temp) / "pesdk/0.1.0-beta.232/models/DocFenceContract.tla"
             model.parent.mkdir(parents=True)
             model.write_text("MODULE DocFenceContract", encoding="utf-8")
             buf = io.StringIO()

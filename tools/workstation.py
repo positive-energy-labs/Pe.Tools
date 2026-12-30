@@ -112,7 +112,7 @@ def global_json():
 
 
 def sdk_pin():
-    return global_json()["msbuild-sdks"]["Pe.Revit.Sdk"]
+    return global_json()["msbuild-sdks"]["PeSdk"]
 
 
 def dotnet_sdk_major_minor():
@@ -126,7 +126,7 @@ def nuget_cache():
 
 
 def sdk_model():
-    return nuget_cache() / "pe.revit.sdk" / sdk_pin().lower() / "models/DocFenceContract.tla"
+    return nuget_cache() / "pesdk" / sdk_pin().lower() / "models/DocFenceContract.tla"
 
 
 def parse_versions(text):

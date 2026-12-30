@@ -22,7 +22,7 @@ test(
   "SDK version only, no project folder: pe-revit and Revit run the pinned SDK, and one read names Revit's own air terminals",
   withRevit(want, async ({ script, host }) => {
     const { tools } = JSON.parse(readFileSync(join(checkout, ".config/dotnet-tools.json"), "utf8"));
-    const pinned: string = tools["pe.revit.cli"].version;
+    const pinned: string = tools["pesdk.cli"].version;
     const asked = ["tool", "run", "pe-revit", "--", "version", "--json"];
     const said = execFileSync("dotnet", asked, { cwd: checkout, encoding: "utf8" });
     expect(JSON.parse(said)).toMatchObject({ cliVersion: pinned });

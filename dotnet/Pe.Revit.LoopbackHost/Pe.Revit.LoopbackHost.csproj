@@ -1,4 +1,4 @@
-<Project Sdk="Pe.Revit.Sdk">
+<Project Sdk="PeSdk">
 
     <PropertyGroup>
         <PeProjectKind>Tool</PeProjectKind>
@@ -11,8 +11,8 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="Pe.Revit.Contracts" Version="$(PeSdkVersion)" />
-        <PackageReference Include="Pe.Revit.Operator" Version="$(PeSdkVersion)" />
+        <PackageReference Include="PeSdk.Contracts" Version="$(PeSdkVersion)" />
+        <PackageReference Include="PeSdk.Operator" Version="$(PeSdkVersion)" />
         <Reference Include="Pe.Revit.Runtime.Ui">
             <HintPath>$(PeRevitSdkPackageRoot)runtime-payloads/net10.0-windows/Pe.Revit.Runtime.Ui.dll</HintPath>
         </Reference>

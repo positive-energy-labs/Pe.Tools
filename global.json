@@ -5,6 +5,6 @@
     "allowPrerelease": true
   },
   "msbuild-sdks": {
-    "Pe.Revit.Sdk": "2.0.0-raze.w28e60820"
+    "PeSdk": "2.0.0-raze.w28e60820"
   }
 }

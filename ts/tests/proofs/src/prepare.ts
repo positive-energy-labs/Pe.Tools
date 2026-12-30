@@ -62,7 +62,7 @@ function proofFiles(words: readonly string[]) {
 const readJson = (file: string) => JSON.parse(readFileSync(file, "utf8"));
 
 export function checkClient(root = checkout) {
-  const pinned = readJson(join(root, "global.json"))["msbuild-sdks"]["Pe.Revit.Sdk"];
+  const pinned = readJson(join(root, "global.json"))["msbuild-sdks"]["PeSdk"];
   const client = "ts/tests/proofs/node_modules/@positive-energy/revit-client/package.json";
   const { version } = readJson(join(root, client));
   if (version !== pinned)
