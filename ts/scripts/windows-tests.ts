@@ -1,5 +1,5 @@
 import { execFileSync, execSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
 const list = process.argv.includes("--list");
@@ -30,9 +30,14 @@ const suites: [cwd: string, label: string, command: string][] = [
   [repoRoot, "tools/test_workstation.py", "python tools/test_workstation.py -v"],
 ];
 for (const [pkg, tests] of byPackage) {
+  const testScript =
+    (JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")) as { scripts?: { test?: string } })
+      .scripts?.test ?? "";
+  const mode = testScript.match(/(?:^|\s)--mode(?:=|\s+)(\S+)/)?.[1];
+  const vpRunner = mode ? `pnpm exec vp test run --mode ${mode}` : "pnpm exec vp test run";
   const paths = tests.map((file) => relative(pkg, file).replaceAll("\\", "/"));
   for (const [runner, suffix] of [
-    ["pnpm exec vp test run", ".ts"],
+    [vpRunner, ".ts"],
     ["node --test", ".mjs"],
   ]) {
     const selected = paths.filter((path) => path.endsWith(suffix));
