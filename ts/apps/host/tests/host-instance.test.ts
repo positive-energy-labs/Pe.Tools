@@ -1,6 +1,6 @@
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { createPeClient } from "@pe/host-contracts/agent/pe-api";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   existsSync,
@@ -142,4 +142,28 @@ test("a pinned Host lends its home to one Revit, and a second needs to be a peer
   expect(lent().productHome).toBe(owner.paths.home);
   await owner.stop();
   expect(existsSync(file)).toBe(false);
+}, 240_000);
+
+test("a running Host reports and holds open only its own files", async ({ skip }) => {
+  if (process.platform !== "linux") skip("only Linux lists the open files of a process in /proc");
+  const { paths, pid, url, fetch, stop } = await startHostInstance({ web: false });
+  onTestFinished(stop);
+  const pe = createPeClient(url, fetch);
+  await pe.call("homes.put", { body: { user: join(paths.root, "chosen") } });
+  await pe.call("reads.value", { body: { read: "pods.roster", args: {} } });
+  const told = await (await fetch("/host/status")).text();
+  const read = (id: number, name: string) => readFileSync(`/proc/${id}/${name}`, "utf8");
+  const children = (id: number) => read(id, `task/${id}/children`).match(/\d+/g) ?? [];
+  const family = (id: number): number[] => [id, ...children(id).flatMap((at) => family(+at))];
+  const roots = (id: number) => read(id, "cmdline").split("--state-root\0")[1] ?? [];
+  const sdk = () => family(pid).flatMap(roots);
+  await expect.poll(() => sdk().join(), { timeout: 30_000 }).toContain(paths.sdkState);
+  const fds = family(pid).map((id) => `/proc/${id}/fd`);
+  const open = String(spawnSync("find", [...fds, "-type", "l", "-printf", "%l\\n"]).stdout);
+  const seen = [...(told.match(/(?<=")\/[^"]+/g) ?? []), ...sdk(), ...open.trim().split("\n")];
+  expect(seen).toEqual(expect.arrayContaining([paths.home, expect.stringMatching(/pe\.db$/)]));
+  const system = /^(socket|pipe|anon_inode|\/memfd):|^\/(usr|lib|etc|dev|proc|sys)\//;
+  const ours = [`${paths.root}/`, join(import.meta.dirname, "../../../.."), process.execPath];
+  const own = (at: string) => system.test(at) || ours.some((root) => at.startsWith(root));
+  expect(seen.filter((at) => !own(at))).toEqual([]);
 }, 240_000);
