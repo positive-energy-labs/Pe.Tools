@@ -206,7 +206,7 @@ public sealed class DuctApplyPlanReviewProofTests {
     private static void Identity(DuctWrite row, Element element, string parameter, string scope) {
         Assert.Multiple(() => {
             Assert.That(row.Id, Is.EqualTo(element.Id.Value()));
-            Assert.That(row.UniqueId, Is.EqualTo(element.UniqueId));
+            Assert.That(row.UniqueId, Is.EqualTo(element.UniqueId), row.Reason);
             Assert.That(row.ElementLabel, Is.Not.Null.And.Not.Empty);
             Assert.That(row.Parameter, Is.EqualTo(parameter));
             Assert.That(row.Scope, Is.EqualTo(scope));
