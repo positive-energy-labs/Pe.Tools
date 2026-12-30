@@ -23,7 +23,6 @@ const planSchema = z.object({
     }),
   ),
 });
-
 const gitCommon = () =>
   execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
     cwd: checkout,
@@ -36,7 +35,6 @@ if (!existsSync(planFile))
   throw Error(`No houses list at ${planFile}; create it or set PE_PRIVATE_FIXTURES.`);
 const plan = planSchema.parse(JSON.parse(readFileSync(planFile, "utf8")));
 const cs = (name: string) => readFileSync(join(checkout, "tools/load-geometry", name), "utf8");
-
 for (const [alias, house] of Object.entries(plan.houses)) {
   test(
     alias,
@@ -104,7 +102,11 @@ for (const [alias, house] of Object.entries(plan.houses)) {
       } finally {
         const open = await findDoc();
         if (open)
-          await p.revit.client.closeDocument({ documentKeyId: open.key.id, saveChanges: false });
+          await p.revit.client.closeDocument({
+            documentKeyId: open.key.id,
+            expectedFence: open.fence,
+            saveChanges: false,
+          });
         await Promise.all(copies.map((file) => rm(file, { force: true })));
       }
     }),
