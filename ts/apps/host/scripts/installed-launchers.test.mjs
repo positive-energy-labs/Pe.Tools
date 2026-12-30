@@ -473,7 +473,7 @@ test(
       child = spawn(host, args, {
         windowsHide: true,
         stdio: ["ignore", "pipe", "inherit"],
-        env: { ...process.env, PE_TOOLS_SHOW_TRAY: "1" },
+        env: { ...process.env, PE_TOOLS_SHOW_TRAY: "1", T3CODE_TAILSCALE_SERVE: undefined },
       });
       exited = once(child, "exit");
       const lines = createInterface({ input: child.stdout });
