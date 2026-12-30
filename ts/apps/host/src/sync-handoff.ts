@@ -390,13 +390,9 @@ export function syncImporter(
   services: Context.Context<AuthorityDb | BlobStore>,
 ) {
   let scan: Promise<void> | null = null;
-  let again = false;
-  const trigger = () => {
-    if (scan) {
-      again = true;
-      return;
-    }
-    scan = run(importSyncSpool(root).pipe(Effect.provide(services)))
+  let next: Promise<void> | null = null;
+  const runScan = (): Promise<void> =>
+    run(importSyncSpool(root).pipe(Effect.provide(services)))
       .then(({ rejected, unreadable }) => {
         for (const { file, reason } of rejected)
           console.warn(`Sync spool file ${file} was not imported: ${reason}`);
@@ -408,12 +404,16 @@ export function syncImporter(
       .catch((error) => console.warn("Sync spool import failed", error))
       .finally(() => {
         scan = null;
-        if (again) {
-          again = false;
-          trigger();
-        }
       });
+  const trigger = (): Promise<void> => {
+    if (!scan) return (scan = runScan());
+    if (!next)
+      next = scan.then(() => {
+        next = null;
+        return trigger();
+      });
+    return next;
   };
-  trigger();
+  void trigger();
   return trigger;
 }
