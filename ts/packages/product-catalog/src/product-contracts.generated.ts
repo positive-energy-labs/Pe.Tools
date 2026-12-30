@@ -12,7 +12,7 @@ import { product as product4 } from "@pe/rooms-contract/product";
 import { product as product5 } from "@pe/sizing-contract/product";
 const products = [product0, product1, product2, product3, product4, product5] as const;
 assertOneHomeOwner(products);
-export type Product = (typeof products)[number];
+export type Product = typeof product0 | typeof product1 | typeof product2 | typeof product3 | typeof product4 | typeof product5;
 export const timelineReads: Readonly<Record<string, string>> = Object.assign({}, ...products.map(product => product.timelineReads));
 export const resourceReadingSchema = z.union([readingRequestSchema, ...products.flatMap(product => [...product.resourceInputs])]);
 type Declared = z.infer<(typeof product0)["resourceInputs"][number]> | z.infer<(typeof product1)["resourceInputs"][number]> | z.infer<(typeof product2)["resourceInputs"][number]> | z.infer<(typeof product3)["resourceInputs"][number]> | z.infer<(typeof product4)["resourceInputs"][number]> | z.infer<(typeof product5)["resourceInputs"][number]>;
