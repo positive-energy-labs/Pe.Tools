@@ -83,7 +83,18 @@ async function takeRevit(want: Want, scope: Scope) {
   const opened = copy.openedDocument;
   if (!opened) throw Error(`Revit copied ${want.model} but did not open it.`);
   cleanup(`the copy of ${want.model} closes`, async () => {
-    const closed = await client.closeDocument({ documentKeyId: opened.key.id, saveChanges: false });
+    const now = (await client.listDocs()).documents.find(({ key }) => key.id === opened.key.id);
+    const kept = !now
+      ? "is no longer open under its key"
+      : now.fence.openIncarnationId !== opened.fence.openIncarnationId
+        ? "was closed and opened again"
+        : !now.isDisposableCopy && "is no longer the SDK's disposable copy";
+    if (!now || kept) throw Error(`${copy.targetPath} ${kept}, so the fixture closed nothing.`);
+    const closed = await client.closeDocument({
+      documentKeyId: now.key.id,
+      expectedFence: now.fence,
+      saveChanges: false,
+    });
     if (!closed.closed || closed.copyNotDeleted)
       throw Error(closed.copyNotDeleted ?? `Revit kept ${copy.targetPath} open.`);
   });
@@ -109,6 +120,7 @@ async function takeRevit(want: Want, scope: Scope) {
       });
       return data as T;
     },
+    home: instance.paths.home,
     shared: instance.paths.shared,
     evidence,
     signal,

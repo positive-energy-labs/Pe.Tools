@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
 import { withRevit } from "./src/with-revit.ts";
 
@@ -28,9 +29,9 @@ let first: Seen & { launchId: string };
 
 test(
   "a proof changes its own copy and its own settings, and Revit sees both",
-  withRevit(want, async ({ host, script, revit, doc }) => {
+  withRevit(want, async ({ host, script, revit, doc, home }) => {
     const before = await script<Seen>(LOOK);
-    expect(before).toMatchObject({ path: doc.path, open: [doc.path], settings: null });
+    expect(before).toMatchObject({ path: doc.path, open: [doc.path], settings: null, user: home });
     await script(`
 using var change = new Transaction(doc, "Rename");
 change.Start();
@@ -52,6 +53,7 @@ test(
     const seen = await script<Seen>(LOOK);
     expect(seen).toMatchObject({ path: doc.path, open: [doc.path], settings: null });
     expect(seen.path).not.toBe(first.path);
+    expect(existsSync(first.path), first.path).toBe(false);
     expect(seen.name).not.toBe(first.name);
     expect(seen.user).not.toBe(first.user);
     expect(seen.firm).not.toBe(first.firm);
