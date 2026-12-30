@@ -161,7 +161,7 @@ export function useRevitLaunch(refusal: string | null) {
   ) => {
     say({ kind: "busy", label });
     void owner
-      .run(command, refusal)
+      .run("launch", command, refusal)
       .then((result) => {
         say(result);
         if (result.kind === "refused") refused?.(result.label);
@@ -169,7 +169,8 @@ export function useRevitLaunch(refusal: string | null) {
       .catch((error: unknown) => say({ kind: "error", label: String(error) }));
   };
   return {
-    refusal: refusal ?? (owner.busy ? "Another Revit command is still running" : null),
+    refusal:
+      refusal ?? (owner.busy.has("launch") ? "Another Revit command is still running" : null),
     start: (year: number) =>
       run({ key: "instances.start", input: newRevit(year) }, `Starting Revit ${year}…`),
     ask,
