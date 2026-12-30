@@ -30,6 +30,9 @@ function buildHost() {
   });
 }
 
+export const ADDIN = join(checkout, "dotnet", "Pe.App", "Pe.App.csproj");
+export const configurationFor = (year: number | string) => `Debug.R${String(year).slice(-2)}`;
+
 const withSdk = (...command: string[]) =>
   run(checkout, ["python", "tools/workstation.py", "with-sdk-source", "--", "dotnet", ...command]);
 const buildProject = (project: string, configuration?: string) =>
@@ -47,14 +50,31 @@ function proofFiles(words: readonly string[]) {
   return files;
 }
 
+const readJson = (file: string) => JSON.parse(readFileSync(file, "utf8"));
+
+export function checkClient(root = checkout) {
+  const pinned = readJson(join(root, "global.json"))["msbuild-sdks"]["Pe.Revit.Sdk"];
+  const client = "ts/tests/proofs/node_modules/@positive-energy/revit-client/package.json";
+  const { version } = readJson(join(root, client));
+  if (version !== pinned)
+    throw Error(
+      `The installed SDK client is ${version}, but this repo pins ${pinned}. Run \`mise run setup\`.`,
+    );
+}
+
 export function prepareProofs(words: readonly string[]) {
+  checkClient();
   const files = proofFiles(words);
   run(proofs, ["pnpm", "exec", "vp", "test", "list", ...files]);
   buildHost();
   buildProject("dotnet/Pe.Rhvac.Tool/Pe.Rhvac.Tool.csproj", "Debug.R25");
+  buildProject("dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "Release");
   const text = files.map((file) => readFileSync(join(proofs, file), "utf8")).join("\n");
-  for (const year of new Set([...text.matchAll(/\byear:\s*20(\d\d)\b/g)].map((found) => found[1])))
-    buildProject("dotnet/Pe.App/Pe.App.csproj", `Debug.R${year}`);
+  for (const year of new Set([...text.matchAll(/\byear:\s*(20\d\d)\b/g)].map((found) => found[1]!)))
+    withSdk(
+      ...["tool", "run", "pe-revit", "--", "session", "match", "--build-only"],
+      ...["--project", ADDIN, "--year", year, "--configuration", configurationFor(year)],
+    );
 }
 
 const after = (words: readonly string[], name: string) => {
@@ -79,7 +99,7 @@ export function planFor(command: readonly string[]): Plan {
   const revit = words.some((word) => /(^|\/)(pe-revit(\.exe)?|test-revit)$/.test(word));
   if (!project || !revit) return { kind: "nothing" };
   const year = after(words, "--year");
-  const configuration = after(words, "--configuration") ?? (year && `Debug.R${year.slice(-2)}`);
+  const configuration = after(words, "--configuration") ?? (year && configurationFor(year));
   return { kind: "project", project, ...(configuration ? { configuration } : {}) };
 }
 

@@ -53,7 +53,7 @@ export async function saveFile<D>(p: {
   if (!key || revision === undefined) return { kind: "refused" as const, text: "Reading Work…" };
   const over = doc?.basis?.sha256 ?? null;
   const outcome = await p.work.save(
-    () => p.run({ work: { key, revision } }),
+    (rev) => p.run({ work: { key, revision: rev ?? revision } }),
     ({ basis }) => p.read.refresh((data) => (basis ? p.put(data, basis, over) : data)),
   );
   return said(outcome);

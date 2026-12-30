@@ -1,16 +1,22 @@
-import type { HostInstance } from "@pe/host/scripts/host-instance.ts";
+import {
+  startHostInstance,
+  type HostInstance,
+  type HostInstanceOptions,
+} from "@pe/host/scripts/host-instance.ts";
 import type { ExecutionTarget } from "@pe/host-contracts/agent/target";
 import type {
   HostOperationKey,
   OpRequestOf,
   OpResponseOf,
 } from "@pe/host-contracts/operation-types";
+import { isReadEffect } from "@pe/host-contracts/contracts";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { commandTarget, commands } from "@pe/product-catalog/actions";
 import { createPeClient } from "@pe/product-catalog/catalog";
 import type { Product } from "@pe/product-catalog/contracts";
 import {
   isAnyOperationKey,
+  isTsOnlyOperationKey,
   type AnyOperationKey,
   type tsOnlyOperationSchemas,
 } from "@pe/product-catalog/operations";
@@ -19,7 +25,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import type { z } from "zod";
-import { ProofError } from "./outcome.ts";
+import { ProofError, type Scope } from "./outcome.ts";
 
 type Commands = typeof commands;
 type Handles<P> = P extends { readonly readings: infer R } ? R[keyof R] : never;
@@ -69,6 +75,23 @@ type Answer =
 
 const REFRESH = "read.refresh-needed";
 
+export function routeOf(key: string): "actions.admit" | "operation.call" | "reads.value" {
+  const effect = (commandTable as Readonly<Record<string, { effect: string }>>)[key]?.effect;
+  if (Object.hasOwn(commands, key) || (effect && !isReadEffect(effect))) return "actions.admit";
+  return isAnyOperationKey(key) ? "operation.call" : "reads.value";
+}
+
+const hostOwned = (key: string, document?: DocumentTarget) =>
+  isTsOnlyOperationKey(key) &&
+  !Object.hasOwn(commands, key) &&
+  !(document && key === "settings.tiers.write");
+
+export async function startHost(options: HostInstanceOptions, { evidence, cleanup }: Scope) {
+  const instance = await startHostInstance({ ...options, evidence });
+  cleanup(`the Host at ${instance.url} stops`, instance.stop);
+  return instance;
+}
+
 export function proofHost(
   instance: Pick<HostInstance, "url" | "pid" | "fetch" | "paths">,
   signal: AbortSignal,
@@ -100,7 +123,7 @@ export function proofHost(
   };
 
   async function read(key: string, input: object): Promise<Answer> {
-    if (isAnyOperationKey(key))
+    if (routeOf(key) === "operation.call")
       return answer(
         await client.response("operation.call", { body: { key, request: input } }, scoped),
       );
@@ -119,7 +142,9 @@ export function proofHost(
       id,
       key,
       input: { ...input },
-      target: commandTarget(key, { ...input }, document && { target: document }),
+      target: hostOwned(key, document)
+        ? ({ kind: "host" } as const)
+        : commandTarget(key, { ...input }, document && { target: document }),
     };
     const admitted = await answer(await client.response("actions.admit", { body }));
     if (!admitted.ok) return admitted;
@@ -139,13 +164,8 @@ export function proofHost(
       : { ok: false, code: row.state, message: row.error ?? JSON.stringify(row, null, 2) };
   }
 
-  const ask = (key: string, input: object) => {
-    const row = Object.hasOwn(commandTable, key)
-      ? commandTable[key as keyof typeof commandTable]
-      : undefined;
-    const reads = !Object.hasOwn(commands, key) && (!row || row.effect === "Read");
-    return reads ? read(key, input) : act(key, input);
-  };
+  const ask = (key: string, input: object) =>
+    routeOf(key) === "actions.admit" ? act(key, input) : read(key, input);
 
   async function accepted(key: string, input: object) {
     const got = await ask(key, input);

@@ -3,12 +3,13 @@ import { writePreviewSchema, type ExecutionTarget, type WorkKey } from "@pe/host
 import type { z } from "zod";
 import { targetOutcome } from "@pe/ui/parameters";
 import { Button, type CommandName, type Outcome } from "@pe/ui/write";
+import { staleText } from "./use-work";
 import { useCommand, type CommandOutcome, type CommandRef } from "./use-command";
 
 export function said(o: CommandOutcome): Outcome {
   if (o.kind === "detached")
     return { kind: "advisory", text: "Outcome unknown. Check the receipt before writing again." };
-  return targetOutcome(o.targets, o.kind === "failed" ? o.error : undefined);
+  return targetOutcome(o.targets, o.kind === "failed" ? staleText(o.code, o.error) : undefined);
 }
 
 interface PlannedWork {

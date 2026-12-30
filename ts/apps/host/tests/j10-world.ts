@@ -1,7 +1,7 @@
 import type { DocumentKey } from "@pe/host-contracts/agent";
 import { basis, duct, wall } from "./sync-spool-fixtures.ts";
 import { IDENTITY, encodeSolidBoxChunk, type Aabb } from "./space-fixtures.ts";
-import { sha, stage } from "./space-snapshot-fixtures.ts";
+import { REVIT_SAVE_FACTS, sha, stage } from "./space-snapshot-fixtures.ts";
 
 export const FENCE = basis(0).fence;
 type Row = typeof duct;
@@ -46,7 +46,7 @@ export const capture = (
       changeRevision: revision,
       version: "v1",
       opening: FENCE,
-      basis: basis(revision, doc),
+      basis: { ...basis(revision, doc), ...REVIT_SAVE_FACTS },
     },
     toHost: IDENTITY,
     availability: "loaded",
