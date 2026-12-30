@@ -466,7 +466,7 @@ async function waitForDevToolsActivePort(
   }
 }
 
-async function ensureWindowViewport(
+export async function ensureWindowViewport(
   client: CdpClient,
   targetId: string,
   viewport: Viewport,
@@ -490,8 +490,15 @@ async function ensureWindowViewport(
       flatten: true,
     });
     try {
+      if (bounds.windowState !== "normal")
+        await client.send("Browser.setWindowBounds", {
+          windowId,
+          bounds: { windowState: "normal" },
+        });
+      const deadline = Date.now() + (required ? 5_000 : 200);
       let lastInner: [number, number] = [0, 0];
-      for (let attempt = 0; attempt < 4; attempt++) {
+      while (Date.now() < deadline) {
+        await client.send("Browser.setContentsSize", { windowId, ...viewport });
         const evalRes = (await client.sendRaw(
           "Runtime.evaluate",
           {
@@ -500,22 +507,8 @@ async function ensureWindowViewport(
           },
           { sessionId, timeoutMs: 2_500 },
         )) as { result?: { value?: string } };
-        const [innerW, innerH] = JSON.parse(evalRes.result?.value ?? "[0,0]") as [number, number];
-        lastInner = [innerW, innerH];
-        if (innerW === viewport.width && innerH === viewport.height) return;
-        const current =
-          attempt === 0
-            ? bounds
-            : (await client.send("Browser.getWindowForTarget", { targetId })).bounds;
-        const nextW = Math.max(200, (current.width ?? viewport.width) + (viewport.width - innerW));
-        const nextH = Math.max(
-          200,
-          (current.height ?? viewport.height) + (viewport.height - innerH),
-        );
-        await client.send("Browser.setWindowBounds", {
-          windowId,
-          bounds: { width: nextW, height: nextH, windowState: "normal" },
-        });
+        lastInner = JSON.parse(evalRes.result?.value ?? "[0,0]") as [number, number];
+        if (lastInner[0] === viewport.width && lastInner[1] === viewport.height) return;
         await sleep(40);
       }
       if (required) {
