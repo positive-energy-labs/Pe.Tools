@@ -56,10 +56,10 @@ public sealed class ScriptAssemblyLoadService {
         List<ScriptDiagnostic> diagnostics
     ) {
         var runtimeDirectory = ResolveDirectory(runtimeAssemblyPath);
-        var alreadyLoadedAssemblyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var staleAssemblyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var runtimeMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var path in runtimeReferencePaths) {
-            if (File.Exists(path)) this.AddAssemblyPath(runtimeMap, path, diagnostics, alreadyLoadedAssemblyNames);
+            if (File.Exists(path)) this.AddAssemblyPath(runtimeMap, path, diagnostics, staleAssemblyNames);
             else diagnostics.Add(ScriptDiagnosticFactory.Error("resolve", $"Assembly path does not exist: {path}"));
         }
         var directories = runtimeReferencePaths.Append(runtimeAssemblyPath).Select(ResolveDirectory)
@@ -69,10 +69,10 @@ public sealed class ScriptAssemblyLoadService {
         foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
             TryAddFrameworkAssembly(referencePaths, assembly);
 
-        this.AddAssemblyPath(referencePaths, runtimeAssemblyPath, diagnostics, alreadyLoadedAssemblyNames);
+        this.AddAssemblyPath(referencePaths, runtimeAssemblyPath, diagnostics, staleAssemblyNames);
 
         foreach (var assemblyPath in compileReferencePaths)
-            this.AddAssemblyPath(referencePaths, assemblyPath, diagnostics, alreadyLoadedAssemblyNames);
+            this.AddAssemblyPath(referencePaths, assemblyPath, diagnostics, staleAssemblyNames);
 
         foreach (var pair in runtimeMap) referencePaths[pair.Key] = pair.Value;
 
@@ -129,7 +129,7 @@ public sealed class ScriptAssemblyLoadService {
         IDictionary<string, string> assemblyMap,
         string assemblyPath,
         List<ScriptDiagnostic> diagnostics,
-        ISet<string> alreadyLoadedAssemblyNames
+        ISet<string> staleAssemblyNames
     ) {
         if (!File.Exists(assemblyPath))
             return;
@@ -141,30 +141,16 @@ public sealed class ScriptAssemblyLoadService {
         var alreadyLoaded = this.FindHostLoadedAssembly(simpleName, assemblyPath, requireExistingLocation: true);
         if (alreadyLoaded != null && ShouldUseLoadedCopy(alreadyLoaded, assemblyPath)) {
             assemblyMap[simpleName] = alreadyLoaded.Location;
-            if (alreadyLoadedAssemblyNames.Add(simpleName)) {
-                diagnostics.Add(IsLoadedCopyStaleVsDisk(alreadyLoaded, assemblyPath)
-                    ? ScriptDiagnosticFactory.Warning(
-                        "resolve",
-                        $"Using already-loaded assembly '{simpleName}' from '{alreadyLoaded.Location}' — "
-                        + $"STALE vs disk: '{assemblyPath}' is a different build. This assembly is host-pinned "
-                        + "(type identity crosses the script<->host boundary), so the loaded copy runs; "
-                        + "restart the Revit session to execute the new build.",
-                        simpleName
-                    )
-                    : ScriptDiagnosticFactory.Info(
-                        "resolve",
-                        $"Using already-loaded assembly '{simpleName}' from '{alreadyLoaded.Location}'.",
-                        simpleName
-                    ));
-            }
-        } else {
-            if (alreadyLoaded != null && alreadyLoadedAssemblyNames.Add(simpleName)) {
-                diagnostics.Add(ScriptDiagnosticFactory.Info(
+            if (IsLoadedCopyStaleVsDisk(alreadyLoaded, assemblyPath) && staleAssemblyNames.Add(simpleName))
+                diagnostics.Add(ScriptDiagnosticFactory.Warning(
                     "resolve",
-                    $"Host-loaded '{simpleName}' is a different build than '{assemblyPath}'; the script will use the disk copy (hot reload).",
+                    $"Using already-loaded assembly '{simpleName}' from '{alreadyLoaded.Location}' — "
+                    + $"STALE vs disk: '{assemblyPath}' is a different build. This assembly is host-pinned "
+                    + "(type identity crosses the script<->host boundary), so the loaded copy runs; "
+                    + "to run the new build, the person must save their work and restart Revit.",
                     simpleName
                 ));
-            }
+        } else {
             assemblyMap[simpleName] = assemblyPath;
         }
     }

@@ -181,5 +181,7 @@ public record ScriptDiagnostic(
     string Stage,
     ScriptDiagnosticSeverity Severity,
     string Message,
-    string? Source = null
+    string? Source = null,
+    [property: Description("The compiler's id for a compile diagnostic, such as CS0104.")]
+    string? Code = null
 );

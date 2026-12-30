@@ -26,30 +26,24 @@ public sealed class ScriptEntryPointResolver(
         IsStatementBody(CSharpSyntaxTree.ParseText(sourceContent).GetCompilationUnitRoot());
 
     private static bool IsStatementBody(CompilationUnitSyntax root) =>
-        root.Members.Count > 0 && root.Members.All(member => member is GlobalStatementSyntax);
+        root.Members.Any(member => member is GlobalStatementSyntax);
 
     public string WrapStatementBody(string sourceContent) {
         var root = CSharpSyntaxTree.ParseText(sourceContent).GetCompilationUnitRoot();
         if (!IsStatementBody(root))
             return sourceContent;
 
-        var leadingUsings = root.Usings.Count == 0
-            ? string.Empty
-            : string.Join(Environment.NewLine, root.Usings.Select(item => item.ToFullString().TrimEnd())) +
-              Environment.NewLine + Environment.NewLine;
-        var bodyStart = root.Usings.Count == 0 ? 0 : root.Usings.Last().Span.End;
-        var body = string.Join(Environment.NewLine, sourceContent.Substring(bodyStart).TrimStart('\r', '\n')
-            .Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').Select(line => "        " + line));
+        var lines = root.SyntaxTree.GetText().Lines;
+        string At(int position) => $"\n#line {lines.GetLinePosition(position).Line + 1}\n";
+        string Written(SyntaxNodeOrToken part) =>
+            At(part.FullSpan.Start) + new string(' ', lines.GetLinePosition(part.FullSpan.Start).Character) + part.ToFullString();
 
-        return $$"""
-               {{leadingUsings}}public sealed class InlineScript : {{this._baseContainerTypeName}}
-               {
-                   public override void Execute()
-                   {
-               {{body}}
-                   }
-               }
-               """;
+        return sourceContent.Substring(0, root.Members[0].FullSpan.Start)
+            + $"\npublic sealed class InlineScript : {this._baseContainerTypeName} {{ public override void Execute() {{"
+            + string.Concat(root.Members.Where(member => member is GlobalStatementSyntax).Select(member => Written(member)))
+            + At(root.Members.Last(member => member is GlobalStatementSyntax).Span.End) + "}}"
+            + string.Concat(root.Members.Where(member => member is not GlobalStatementSyntax).Select(member => Written(member)))
+            + Written(root.EndOfFileToken);
     }
 
     private IEnumerable<ClassDeclarationSyntax> ResolveContainerDeclarations(CompilationUnitSyntax root) => root.DescendantNodes()

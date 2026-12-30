@@ -127,7 +127,9 @@ public sealed class ScriptProjectGenerator(
         _ = builder.AppendLine();
         _ = builder.AppendLine("  <ItemGroup>");
         foreach (var @using in usings)
-            _ = builder.AppendLine($"    <Using Include=\"{EscapeXml(@using)}\" />");
+            _ = builder.AppendLine(@using.Split('=') is [var alias, var name]
+                ? $"    <Using Include=\"{EscapeXml(name.Trim())}\" Alias=\"{EscapeXml(alias.Trim())}\" />"
+                : $"    <Using Include=\"{EscapeXml(@using)}\" />");
         _ = builder.AppendLine("  </ItemGroup>");
         _ = builder.AppendLine("</Project>");
 

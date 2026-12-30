@@ -1,4 +1,3 @@
-using Microsoft.CodeAnalysis;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.Scripting.Execution;
 using System.Text;
@@ -22,11 +21,7 @@ public sealed class PodManifestTests {
     });
 
     [TestCaseSource(typeof(ShippedPods), nameof(ShippedPods.All))]
-    public void Every_script_of_a_shipped_pod_compiles_against_the_Revit_API(string pod) => ShippedPods.AssertCompiles(pod,
-        [.. File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "pod-compiler-references.txt"))
-            .Where(path => path.Length > 0)
-            .Append(Path.Combine(AppContext.BaseDirectory, "Pe.Space.dll"))
-            .Select(path => MetadataReference.CreateFromFile(path))]);
+    public void Every_script_of_a_shipped_pod_compiles_against_the_Revit_API(string pod) => ShippedPods.AssertCompiles(pod, StatementScriptTests.RevitReferences);
 
     [Test]
     public void Fields_Revit_does_not_read_never_stop_a_script() => Assert.That(() => Id("""

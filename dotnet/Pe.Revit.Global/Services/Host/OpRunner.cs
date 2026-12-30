@@ -64,7 +64,8 @@ internal static class OpRunner {
             && !(change.Transactions.Count != 0 && change.Transactions.All(scope.Own.Contains))).ToList();
         if (stray.Count != 0)
             return window!.Overlapped ? new Touched.Unknown(TouchedUnknownReason.Overlapped)
-                : new Touched.Wrote(window.Receipt(stray, true, counts => $"Committed: {counts}."));
+                : new Touched.Wrote(window.Receipt(stray,
+                    stray.Any(change => change.Ids != null) || !changes.Any(change => change.RolledBack), counts => $"Committed: {counts}."));
         if (scope.Undiscarded) return new Touched.Unknown(TouchedUnknownReason.CancelledMidEffect);
         switch (effect) {
             case OpEffect.ModelWrite when changes.Any(change => change.RolledBack):

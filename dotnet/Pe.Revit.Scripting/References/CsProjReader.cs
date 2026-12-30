@@ -75,8 +75,9 @@ public sealed class CsProjReader {
         document
             .Descendants()
             .Where(node => node.Name.LocalName == "Using")
-            .Select(node => node.Attribute("Include")?.Value?.Trim() ?? string.Empty)
-            .Where(@using => !string.IsNullOrWhiteSpace(@using))
+            .Select(node => (Name: node.Attribute("Include")?.Value.Trim(), Alias: node.Attribute("Alias")?.Value.Trim()))
+            .Where(@using => !string.IsNullOrWhiteSpace(@using.Name))
+            .Select(@using => string.IsNullOrWhiteSpace(@using.Alias) ? @using.Name! : $"{@using.Alias} = {@using.Name}")
             .Distinct(StringComparer.Ordinal)
             .ToList();
 }

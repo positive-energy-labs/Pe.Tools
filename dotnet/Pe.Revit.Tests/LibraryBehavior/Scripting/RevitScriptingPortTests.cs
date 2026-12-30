@@ -352,7 +352,7 @@ public sealed class RevitScriptingPortTests {
     }
 
     [Test]
-    public void Assembly_loader_does_not_duplicate_already_loaded_assembly_diagnostics() {
+    public void Assembly_loader_says_nothing_about_an_assembly_it_reuses() {
         var primaryPath = typeof(PeScriptContainer).Assembly.Location;
         var diagnostics = new List<ScriptDiagnostic>();
         var loader = new ScriptAssemblyLoadService();
@@ -364,13 +364,7 @@ public sealed class RevitScriptingPortTests {
         );
 
         try {
-            var alreadyLoadedMessages = diagnostics
-                .Where(diagnostic =>
-                    diagnostic.Message.Contains("Using already-loaded assembly 'Pe.Revit.Scripting'",
-                        StringComparison.OrdinalIgnoreCase))
-                .ToList();
-
-            Assert.That(alreadyLoadedMessages.Count, Is.EqualTo(1));
+            Assert.That(diagnostics, Is.Empty);
         } finally {
             scope.ResolverScope.Dispose();
         }

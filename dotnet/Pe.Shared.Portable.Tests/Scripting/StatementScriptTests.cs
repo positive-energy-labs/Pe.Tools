@@ -1,0 +1,102 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Pe.Revit.Scripting.Bootstrap;
+using Pe.Revit.Scripting.References;
+using Pe.Shared.HostContracts.Scripting;
+using Pe.Shared.Scripting.Analysis;
+using Pe.Shared.Scripting.Execution;
+
+namespace Pe.Shared.Portable.Tests.Scripting;
+
+[TestFixture]
+public sealed class StatementScriptTests {
+    public static IReadOnlyList<MetadataReference> RevitReferences { get; } =
+        [.. File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "pod-compiler-references.txt"))
+            .Where(path => path.Length > 0)
+            .Append(Path.Combine(AppContext.BaseDirectory, "Pe.Space.dll"))
+            .Select(path => MetadataReference.CreateFromFile(path))];
+
+    private static readonly TestCaseData[] Ordinary = [
+        Snippet("a helper record", """
+            var rows = selection.Select(id => new Row(id.ToString(), 1)).ToList();
+            Result(rows);
+            record Row(string Name, int Count);
+            """),
+        Snippet("a helper class with an extension method", """
+            WriteLine("a".Twice());
+            static class Words { public static string Twice(this string word) => word + word; }
+            """),
+        Snippet("a helper type before the statements", """
+            class Tally { public int Count; }
+            var tally = new Tally();
+            tally.Count++;
+            WriteLine(tally.Count);
+            """),
+        Snippet("Revit groups", "Result(new FilteredElementCollector(doc).OfClass(typeof(Group)).Cast<Group>().Select(group => group.Name).ToList());"),
+        Snippet("regular expressions", "foreach (Match match in Regex.Matches(\"a1\", \"[0-9]\", RegexOptions.None)) WriteLine(match.Groups[0].Value);"),
+        Snippet("the script's own Group type", "Result(new Group(\"a\", 1)); record Group(string Name, int Count);"),
+        Snippet("an alias that already settled Group", "using Group = Autodesk.Revit.DB.Group;\nResult(typeof(Group).Name);"),
+        Snippet("Json.NET", "WriteLine(JsonConvert.SerializeObject(new JObject { [\"a\"] = Input[\"a\"] }, Formatting.Indented));"),
+        Snippet("System.Text.Json", "using System.Text.Json;\nWriteLine(JsonSerializer.Serialize(new { a = 1 }));"),
+        Snippet("writing a number", "WriteLine(selection.Count);"),
+        Snippet("writing an element id, nothing and a blank line", "WriteLine(selection.FirstOrDefault()); WriteLine(null); WriteLine();"),
+        Snippet("writing with a format", "WriteLine(\"{0} of {1}\", 1, 2); WriteLine(\"{braces}\");"),
+        Snippet("passing WriteLine on", "new List<string> { \"a\" }.ForEach(WriteLine);")
+    ];
+
+    [TestCaseSource(nameof(Ordinary))]
+    public void An_ordinary_statement_script_compiles(string script) {
+        var compiled = Compile(script);
+        Assert.That(compiled.Success, Is.True, ShippedPods.Diagnostics(compiled.Diagnostics));
+    }
+
+    [TestCase("WriteLine(\"one\");\nWriteLine(\"two\");\nWriteLine(Missing);", 3, 11)]
+    [TestCase("using System.Net;\n\nWriteLine(Missing);", 3, 11)]
+    [TestCase("WriteLine(1);\n\nrecord Row(Missing Value);", 3, 12)]
+    [TestCase("record Row(int Value);\n// note\nWriteLine(Missing);", 3, 11)]
+    [TestCase("WriteLine(1);\nif (true) {\nWriteLine(2);", 3, 3)]
+    public void A_compile_error_names_the_line_and_column_that_were_written(string script, int line, int column) {
+        var errors = Compile(script).Diagnostics.Where(diagnostic => diagnostic.Severity == ScriptDiagnosticSeverity.Error).ToList();
+        Assert.That(errors, Is.Not.Empty);
+        Assert.That(errors.Select(error => error.Message), Has.All.StartsWith($"Snippet.cs({line},{column}): error CS"));
+    }
+
+    [Test]
+    public void A_multi_line_string_keeps_the_text_that_was_written() {
+        var wrapped = new ScriptEntryPointResolver("PeScriptContainer").WrapStatementBody("var text = @\"a\nb\";\nWriteLine(text);");
+        Assert.That(CSharpSyntaxTree.ParseText(wrapped).GetRoot().DescendantTokens().Single(token => token.IsKind(SyntaxKind.StringLiteralToken)).ValueText,
+            Is.EqualTo("a\nb"));
+    }
+
+    [Test]
+    public void The_generated_project_carries_the_same_usings_as_a_run() {
+        var project = new ScriptProjectGenerator(new CsProjReader()).GenerateMachineProps("net8.0-windows", "/nowhere/Pe.Revit.Scripting.dll");
+        var usings = new CsProjReader().Read(project, Path.GetTempPath()).Usings;
+        Assert.That(usings, Is.EquivalentTo(ScriptFileTemplates.DefaultUsings));
+        var compiled = new ScriptCompilationService([]).Compile(Wrap("WriteLine(typeof(Group).Name);"), RevitReferences, usings);
+        Assert.That(compiled.Success, Is.True, ShippedPods.Diagnostics(compiled.Diagnostics));
+    }
+
+    [Test]
+    public void The_default_usings_leave_no_public_type_name_ambiguous() {
+        var compilation = CSharpCompilation.Create("names", references: RevitReferences);
+        var aliases = ScriptFileTemplates.DefaultUsings.Where(name => name.Contains('=')).Select(name => name.Split('=')[0].Trim()).ToList();
+        var clashes = ScriptFileTemplates.DefaultUsings.Where(name => !name.Contains('='))
+            .Select(name => name.Split('.').Aggregate((INamespaceSymbol?)compilation.GlobalNamespace,
+                (parent, part) => parent?.GetNamespaceMembers().FirstOrDefault(child => child.Name == part)))
+            .SelectMany(found => found?.GetTypeMembers().Where(type => type.DeclaredAccessibility == Accessibility.Public) ?? [])
+            .GroupBy(type => (type.Name, type.Arity))
+            .Where(group => group.Select(type => type.ContainingNamespace.ToDisplayString()).Distinct().Count() > 1)
+            .Select(group => $"{group.Key.Name}: {string.Join(", ", group.Select(type => type.ContainingNamespace.ToDisplayString()).Distinct())}")
+            .Where(clash => !aliases.Contains(clash.Split(':')[0])).ToList();
+        Assert.That(clashes, Is.Empty);
+    }
+
+    private static TestCaseData Snippet(string name, string script) => new TestCaseData(script).SetArgDisplayNames(name);
+
+    private static ScriptSourceSet Wrap(string script) =>
+        new([new ScriptSourceFile("Snippet.cs", new ScriptEntryPointResolver("PeScriptContainer").WrapStatementBody(script))], "Snippet.cs");
+
+    private static ScriptCompilationResult Compile(string script) =>
+        new ScriptCompilationService(ScriptFileTemplates.DefaultUsings).Compile(Wrap(script), RevitReferences, []);
+}
