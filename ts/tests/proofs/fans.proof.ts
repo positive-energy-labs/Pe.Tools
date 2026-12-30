@@ -1,0 +1,456 @@
+import {
+  JOIN_KEY,
+  LOSS_RULES,
+  buildCalc,
+  encounterRulings,
+  resolveCriteria,
+  resolveInputs,
+  rosterInputs,
+  suggestRoster,
+  toCapture,
+  toGrids,
+  type Calc,
+  type DuctSnapshot,
+  type WorkLayer,
+} from "@pe/ducts-domain";
+import { followAcceptedJoins } from "@pe/ducts-domain/calc/joins";
+import type { DuctsCalcOverview } from "@pe/ducts-contract/fans/calc-read";
+import { writtenFanValuesSchema, type WrittenFanValue } from "@pe/ducts-contract/fans/put-back";
+import { ductSlotRequest } from "@pe/ducts-contract/system-work";
+import { firmLayer, terminalFlowSlot } from "@pe/ducts-host/ducts-inputs";
+import { routeAddress, subjectRefCodeSchema } from "@pe/host-contracts/agent";
+import type { DuctsApplyPlan } from "@pe/host-contracts/generated";
+import { createPeClient } from "@pe/product-catalog/catalog";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { expect, test } from "vite-plus/test";
+import type { ProofHost } from "./src/host.ts";
+import { withRevit, type Proof } from "./src/with-revit.ts";
+
+type Port = { unitId: number; portIndex: number; uniqueId: string; mark?: string | null };
+type Page = Awaited<ReturnType<Proof["page"]>>;
+type At = { uniqueId: string; parameterId: number };
+
+const LONG = { timeout: 1_500_000 };
+const FIRM = {
+  fanFlow: "Flow",
+  terminalFlow: "Grille CFM",
+  terminalDrop: "Pressure Drop",
+  label: "Mark",
+  requiredEsp: "Fan ESP",
+};
+const SETTING: Record<keyof typeof FIRM, string> = {
+  fanFlow: "fanFlow slot",
+  terminalFlow: "terminalFlow slot",
+  terminalDrop: "terminalDrop slot",
+  label: "Equipment label",
+  requiredEsp: "requiredEsp slot (empty writes nowhere)",
+};
+const STAGED_CFM = 150;
+const CFM_INSIDE_REVIT = 1 / 60;
+
+const STATE = `using Autodesk.Revit.DB;
+Result(new {
+    detached = doc.IsDetached, workshared = doc.IsWorkshared, modified = doc.IsModified,
+    links = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkType)).Cast<RevitLinkType>()
+        .Select(link => new { id = link.Id.Value, status = link.GetLinkedFileStatus().ToString(), loaded = RevitLinkType.IsLoaded(doc, link.Id) })
+});`;
+const FIND = `using Autodesk.Revit.DB;
+var found = Arg<string>("at").Split(',').Select(at => at.Split(':')).Select(at => doc.GetElement(at[0])
+    .Parameters.Cast<Parameter>().Single(parameter => parameter.Id.Value == long.Parse(at[1]))).ToList();
+`;
+const READ = `${FIND}Result(found.Select(parameter => parameter.AsDouble()).ToList());`;
+const CHANGE_BY_HAND = `${FIND}using var edit = new Transaction(doc, "Hand edit");
+edit.Start();
+foreach (var parameter in found) parameter.Set(parameter.AsDouble() * 1.25);
+edit.Commit();
+Result(found.Select(parameter => parameter.AsDouble()).ToList());`;
+
+const stateOf = (p: Proof) =>
+  p.script<{ detached: boolean; workshared: boolean; modified: boolean; links: object[] }>(STATE);
+const at = (where: readonly At[]) => ({
+  input: { at: where.map((one) => `${one.uniqueId}:${one.parameterId}`).join(",") },
+});
+const inRevit = (p: Proof, where: readonly At[]) => p.script<number[]>(READ, at(where));
+
+const noPeNames = (what: string, said: unknown) =>
+  expect(typeof said === "string" ? said : JSON.stringify(said), what).not.toContain("PE_");
+
+async function calcOf(host: ProofHost, { unitId, portIndex }: Port): Promise<DuctsCalcOverview> {
+  const asked = { mode: "fan" as const, unitId, portIndex };
+  const calc = await host.run("fans.calc-detail", asked);
+  if (calc.kind !== "overview") throw Error(`Fan ${unitId} answered ${calc.kind}.`);
+  return calc;
+}
+
+async function census(host: ProofHost) {
+  const { rows } = await host.run("fans.roster", {});
+  expect(rows.length, "the model has fan ports").toBeGreaterThan(0);
+  const read = [];
+  for (const port of rows as readonly Port[]) read.push({ port, calc: await calcOf(host, port) });
+  return read;
+}
+
+const complete = ({ calc }: { calc: DuctsCalcOverview }) =>
+  calc.claim?.kind === "complete" && !calc.blockers.length;
+
+async function stage(p: Proof, route: string, patches: readonly [string[], unknown][]) {
+  const client = createPeClient(p.host.url, p.host.fetch);
+  const where = { params: { route }, query: { target: p.doc.key } };
+  const revision = async () =>
+    ((await client.call("work.get", where)) as unknown as { revision: number }).revision;
+  const body = {
+    expectedRevision: await revision(),
+    press: randomUUID(),
+    label: "fans proof",
+    patches: patches.map(([path, value]) => ({ path: [...path, "edit"], value: { value } })),
+  };
+  await client.call("work.apply", { ...where, body } as never);
+  const key = { binding: "document" as const, route, target: p.doc.key };
+  return { work: { key, revision: await revision() } };
+}
+
+const writeScope = ({ unitId, portIndex }: Port): [string[], unknown] => [
+  ["writeIntent"],
+  { walk: { unitId, portIndex } },
+];
+
+async function plan(p: Proof, patches: readonly [string[], unknown][]) {
+  const planned = await p.host.run("sheet.plan", await stage(p, "fans", patches));
+  const { value } = planned as unknown as { value: DuctsApplyPlan.Res.Response };
+  noPeNames("the plan", value.writes);
+  return value.writes;
+}
+
+async function planComplete(p: Proof, fans: Awaited<ReturnType<typeof census>>) {
+  const before = await stateOf(p);
+  const writable = [];
+  for (const fan of fans.filter(complete)) {
+    const writes = await plan(p, [writeScope(fan.port)]);
+    if (writes.some((w) => w.kind === "equipment" && /^(planned|unchanged)$/.test(w.outcome)))
+      writable.push(fan);
+  }
+  expect(await stateOf(p), "planning leaves the document as it was").toEqual(before);
+  return writable;
+}
+
+const fansAddress = (p: Proof, { uniqueId, portIndex }: Port) =>
+  routeAddress("fans").link(
+    {
+      fan: {
+        kind: "ids",
+        ids: [subjectRefCodeSchema.parse(`UniqueId:${uniqueId}#port:${portIndex}`)],
+      },
+    },
+    { target: p.doc.key },
+  );
+
+async function settled(page: Page, shows: RegExp) {
+  let last = "";
+  const still = async () => {
+    const now = await page.text();
+    const same = now === last;
+    last = now;
+    return same && shows.test(now) && !/\bLoading [^.…]{1,40}…/.test(now);
+  };
+  await expect
+    .poll(still, { timeout: 180_000, message: `the page settles and shows ${shows}` })
+    .toBe(true);
+  return last;
+}
+
+async function offlineCalc(host: ProofHost) {
+  const firm = firmLayer({ refused: "no-shared-root" }, []);
+  const tables = await host.run("ducts.tables", {
+    ids: [
+      ...new Set(LOSS_RULES.flatMap((r) => [r.table, ...r.options, r.fallback ?? []]).flat()),
+    ].sort(),
+  });
+  const grids = toGrids(tables);
+  const roster = await host.run("ducts.snapshot.roster", {
+    slots: ductSlotRequest([]),
+    selector: { kind: "roster" },
+  });
+  const flow = terminalFlowSlot([], toCapture(roster as DuctSnapshot));
+  const walks = new Map<number, Promise<DuctSnapshot>>();
+  const candidateBoxIn = resolveCriteria({}, firm).healBoxIn.value;
+  const walk = (unitId: number) => {
+    const kept =
+      walks.get(unitId) ??
+      host
+        .run("ducts.snapshot.walk", {
+          slots: flow.slots,
+          selector: { kind: "from", unitId, candidateBoxIn },
+        })
+        .then((snapshot) => toCapture(snapshot as DuctSnapshot));
+    walks.set(unitId, kept);
+    return kept;
+  };
+  return async ({ unitId, portIndex }: Port, joins: readonly string[] = []) => {
+    const work: WorkLayer = {
+      assumptions: Object.fromEntries(
+        joins.map((key) => [
+          key,
+          { value: { kind: "verdict", verdict: "connect" }, by: "human" as const, ref: "proof" },
+        ]),
+      ),
+    };
+    const inputsOf = (snapshot: ReturnType<typeof toCapture>) =>
+      resolveInputs({ terminalFlow: flow.terminalFlow, snapshot, work, firm });
+    const snapshot = await followAcceptedJoins(
+      await walk(unitId),
+      (seen) => inputsOf(seen).rulings.joins,
+      walk,
+    );
+    const inputs = inputsOf(snapshot);
+    const ports = suggestRoster(snapshot, [], rosterInputs(inputs));
+    const calc = buildCalc({
+      terminalFlowNote: flow.terminalFlowNote,
+      snapshot,
+      grids,
+      inputs,
+      roster: [...ports.fans, ...ports.suggestions],
+      fan: { unitId, portIndex },
+      encounterRulings: encounterRulings({ work }),
+    });
+    const elements = new Map([...snapshot.nodes, ...snapshot.segments].map((e) => [e.id, e]));
+    const joinKeys = calc.blockers.flatMap(({ kind, proposal, closer }) => {
+      const pair = proposal?.pair ?? closer.candidate?.pair;
+      const known = pair?.every((end) => elements.has(Number(end.split(":")[0])));
+      return kind === "inferred-join" && pair && known ? [JOIN_KEY(elements, pair)] : [];
+    });
+    return { calc, joinKeys };
+  };
+}
+
+const verdictOf = ({ claim, totals, blockers }: DuctsCalcOverview | Calc) => ({
+  claim: claim?.kind,
+  requiredEspInWg: totals?.requiredEspInWg,
+  blockers: blockers.map(({ kind, elementId }) => `${kind} ${elementId}`).sort(),
+});
+
+test(
+  "every fan of a hard model answers, says what blocks it, and agrees with the offline calculation across a join",
+  LONG,
+  withRevit({ year: 2026, model: "project-g-26", host: { web: true } }, async (p) => {
+    const { host } = p;
+    const opened = await stateOf(p);
+    expect(opened.detached || !opened.workshared, "the copy is apart from its central").toBe(true);
+
+    const fans = await census(host);
+    await planComplete(p, fans);
+
+    const offline = await offlineCalc(host);
+    const measured = [];
+    for (const { port, calc } of fans) {
+      const ours = await offline(port);
+      expect(verdictOf(calc), `fan ${port.unitId}:${port.portIndex} today`).toEqual(
+        verdictOf(ours.calc),
+      );
+      measured.push({ port, joinKeys: ours.joinKeys });
+    }
+
+    const [blocked] = fans.flatMap(({ port, calc }) =>
+      calc.blockers
+        .filter(({ kind, causedBy }) => /^(write-target|no-flow)$/.test(kind) && !causedBy)
+        .map(({ id }) => ({ port, id, basis: calc.basis })),
+    );
+    expect(blocked, "a fan is blocked by its flow or its write target").toBeDefined();
+    const asked = {
+      mode: "fan" as const,
+      unitId: blocked!.port.unitId,
+      portIndex: blocked!.port.portIndex,
+      basis: blocked!.basis,
+      detail: { kind: "inputs" as const },
+    };
+    const inputs = await host.run("fans.calc-detail", asked);
+    if (inputs.kind !== "inputs") throw Error(`The inputs detail answered ${inputs.kind}.`);
+    const blocker = inputs.blockers.find(({ id }) => id === blocked!.id)!;
+    const page = await p.page(fansAddress(p, blocked!.port));
+    const shown = await settled(page, /Velocity limit/);
+    await page.shot("blocked-fan.png");
+    expect(shown).toMatch(/required ESP/i);
+    expect(shown).toContain("in-wg");
+    expect(blocker.closer.note, "the blocker names its remedy").toMatch(/\S/);
+    expect(shown).toContain(`${blocker.detail}. ${blocker.closer.note}`.replace(/\s+/g, " "));
+    await page.click(`[data-blocker=${JSON.stringify(blocker.id)}]`);
+
+    let joined: { port: Port; key: string } | undefined;
+    for (const { port, joinKeys } of measured)
+      for (const key of joined ? [] : joinKeys)
+        if (!joined && !(await offline(port, [key])).joinKeys.includes(key)) joined = { port, key };
+    expect(joined, "the model has a join a person can accept").toBeDefined();
+    const { key } = joined!;
+    await stage(p, "duct-systems", [
+      [["assumptions", key], { kind: "verdict", verdict: "connect" }],
+    ]);
+    for (const { port } of measured.filter(({ joinKeys }) => joinKeys.includes(key))) {
+      const now = verdictOf(await calcOf(host, port));
+      const name = `fan ${port.unitId}:${port.portIndex}`;
+      expect(now, `${name} with the join`).toEqual(verdictOf((await offline(port, [key])).calc));
+      const was = fans.find((fan) => fan.port === port)!;
+      expect(now, `the join changes ${name}`).not.toEqual(verdictOf(was.calc));
+    }
+    expect(await stateOf(p), "nothing in the model changed").toEqual(opened);
+  }),
+);
+
+async function typeSetting(page: Page, label: string, words: string) {
+  const value = '[role="gridcell"][aria-colindex="2"]';
+  await page.click(`[data-sheet-cell] ${value}`);
+  await page.press("Ctrl+Home");
+  await delay(250);
+  for (let turned = 0; !(await page.text()).includes(label); turned += 1) {
+    expect(turned, `the Settings grid shows ${label}`).toBeLessThan(40);
+    await page.press("PageDown");
+    await delay(250);
+  }
+  await page.click(`[data-sheet-cell="${label}"] ${value}`);
+  for (const key of words) await page.press(key);
+  await page.press("Enter");
+}
+
+async function saveFirmNames(p: Proof) {
+  const settings = join(p.shared, "Software", "Pe.Tools", "Settings");
+  mkdirSync(settings, { recursive: true });
+  const page = await p.page(`/settings?target=${encodeURIComponent(p.doc.key)}`);
+  await page.choose({ role: "combobox", name: "Setting owner" }, "ducts");
+  await page.click({ role: "radio", name: "firm" });
+  for (const [slot, words] of Object.entries(FIRM))
+    await typeSetting(page, SETTING[slot as keyof typeof FIRM], words);
+  await page.click({ role: "button", name: "Save ducts settings at firm" });
+  const saved = () => {
+    try {
+      return JSON.parse(readFileSync(join(settings, "ducts.json"), "utf8")) as unknown;
+    } catch {
+      return null;
+    }
+  };
+  await expect.poll(saved, { message: "the typed names are saved" }).toMatchObject({
+    parameters: FIRM,
+  });
+  noPeNames("the saved settings", saved());
+  noPeNames("the Settings page", await settled(page, /Setting|settings/));
+  await page.shot("firm-names.png");
+}
+
+test(
+  "a firm's own parameter names carry a fan from Settings to Revit and back, and a hand edit is kept",
+  LONG,
+  withRevit({ year: 2026, model: "snowdon-26", host: { web: true } }, async (p) => {
+    const { host } = p;
+    const seeded = await p.script<{
+      builtIn: string[];
+      flows: number;
+      pressures: number;
+      restored: boolean;
+    }>(readFileSync(join(import.meta.dirname, "fans.seed.cs"), "utf8"), {
+      input: { flow: FIRM.terminalFlow, pressure: FIRM.requiredEsp },
+    });
+    expect(seeded).toMatchObject({ builtIn: [], restored: true });
+    expect(Math.min(seeded.flows, seeded.pressures)).toBeGreaterThan(0);
+    await p.revit.client.saveDocument(
+      { documentKeyId: p.doc.key, mode: "in-place" },
+      { signal: p.signal },
+    );
+    expect((await stateOf(p)).modified, "the prepared copy is saved").toBe(false);
+
+    await saveFirmNames(p);
+    noPeNames("the roster", await host.run("fans.roster", {}));
+    const fans = await census(host);
+    noPeNames("the calculations", fans);
+    const writable = await planComplete(p, fans);
+    expect((await stateOf(p)).modified, "planning writes nothing").toBe(false);
+
+    const served = writable.flatMap(({ port, calc }) =>
+      [...calc.paths.supply.paths, ...calc.paths.return.paths]
+        .filter(({ end }) => end.kind === "terminal" && end.subject)
+        .map(({ end }) => ({ port, terminal: end.subject! })),
+    )[0];
+    expect(served, "a fan that can be written serves a terminal").toBeDefined();
+    const { port, terminal } = served!;
+    noPeNames(
+      "the walk",
+      await host.run("ducts.snapshot.walk", {
+        slots: FIRM,
+        selector: { kind: "from", unitId: port.unitId, candidateBoxIn: 36 },
+      }),
+    );
+
+    const planned = await plan(p, [writeScope(port), [["flows", terminal], STAGED_CFM]]);
+    const targets = planned
+      .flatMap(({ changes }) => changes ?? [])
+      .flatMap(({ was }) => (was?.hasValue ? [was] : []));
+    const flowAt = targets.find(
+      ({ uniqueId, parameterName }) =>
+        `UniqueId:${uniqueId}` === terminal && parameterName === FIRM.terminalFlow,
+    );
+    const pressureAt = targets.find(
+      ({ uniqueId, parameterName }) =>
+        uniqueId === port.uniqueId && parameterName === FIRM.requiredEsp,
+    );
+    expect([flowAt, pressureAt], "the plan names both values").not.toContain(undefined);
+    const both = [pressureAt!, flowAt!];
+    const before = await inRevit(p, both);
+
+    const page = await p.page(fansAddress(p, port));
+    const shown = await settled(page, /Velocity limit/);
+    expect(shown).toMatch(/required ESP [\d.]+ in-wg/i);
+    await page.click({ role: "button", name: "Write to Revit" });
+    await expect
+      .poll(page.text)
+      .toMatch(/You can put back ([2-9]|\d{2,}) parameter values later\./);
+    expect(await inRevit(p, both), "the page's plan writes nothing").toEqual(before);
+    await page.click({ role: "button", name: "apply" });
+
+    const written = async () =>
+      writtenFanValuesSchema.parse(await host.run("fans.written", {})).values;
+    const rowsOf = async () => {
+      const rows = await written();
+      return both.flatMap((one) =>
+        rows.filter(
+          ({ value: { wrote } }) =>
+            wrote.uniqueId === one.uniqueId && wrote.parameterId === one.parameterId,
+        ),
+      );
+    };
+    await expect.poll(rowsOf, { timeout: 180_000 }).toHaveLength(2);
+    const [pressure, flow] = (await rowsOf()) as [WrittenFanValue, WrittenFanValue];
+    noPeNames("the written values", await written());
+    const receipts = createPeClient(host.url, host.fetch);
+    const receipt = await receipts.response("actions.read", { query: { id: flow.receipt } });
+    noPeNames("the write's receipt", await receipt.text());
+
+    const after = await inRevit(p, both);
+    expect(after[0], "Revit holds the pressure").toBeCloseTo(Number(pressure.value.wrote.rawValue));
+    expect(after[0], "the pressure changed").not.toBe(before[0]);
+    expect(after[1], "Revit holds the airflow").toBeCloseTo(STAGED_CFM * CFM_INSIDE_REVIT);
+
+    const [byHand] = await p.script<number[]>(CHANGE_BY_HAND, at([flowAt!]));
+    expect(byHand).not.toBe(after[1]);
+    const putBack = ({ value: { wrote } }: WrittenFanValue) =>
+      page.click({
+        role: "button",
+        name: `Put back ${wrote.elementLabel} · #${wrote.elementId} ${wrote.parameterName}`,
+      });
+    await page.press("Escape");
+    await page.click({ role: "button", name: "Put back" });
+    await putBack(pressure);
+    await expect.poll(page.text).toContain(`Put back to ${pressure.value.was.displayValue}`);
+    expect(await inRevit(p, both), "one value went back exactly").toEqual([before[0], byHand]);
+
+    await putBack(flow);
+    await expect
+      .poll(page.text)
+      .toMatch(/Pe wrote .{1,80}; Revit now has .{1,80} Nothing was written\./);
+    await page.shot("hand-edit-kept.png");
+    expect(await inRevit(p, both), "the hand edit stays").toEqual([before[0], byHand]);
+
+    noPeNames("the Fans page", await page.text());
+    const ducts = await p.page(routeAddress("duct-systems").link({}, { target: p.doc.key }));
+    noPeNames("the Ducts page", await settled(ducts, /in-wg|cfm/i));
+    await ducts.shot("ducts.png");
+  }),
+);
