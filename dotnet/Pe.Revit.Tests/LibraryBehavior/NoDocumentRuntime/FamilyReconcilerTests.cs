@@ -245,7 +245,48 @@ public sealed class FamilyReconcilerTests {
     }
 
     [Test]
-    public void Mapping_units_resolve_to_units_revit_accepts_for_every_spec_of_their_leaf() {
+    public void A_built_in_name_is_refused_as_a_parameter_and_free_in_a_formula() {
+        var current = Parse($$"""{ {{Header}}, "builtIns": ["Length"] }""");
+        List<string> Refused(string parameters, FamilyModel from) => FamilyReconciler.Reconcile(
+            Parse($$"""{ {{Header}}, "builtIns": ["Length"], "parameters": {{parameters}} }"""), from, UnitResolvers.Portable).Refusals.Select(r => r.Path).ToList();
+        Assert.Multiple(() => {
+            Assert.That(Refused("""{ "Length": { "dataType": "Length" } }""", current), Is.EqualTo(new[] { "$.parameters.Length" }));
+            Assert.That(Refused("""{ "Double": { "dataType": "Length", "formula": "Length * 2" } }""", current), Is.Empty);
+            Assert.That(Refused("""{ "Length": { "dataType": "Length" } }""",
+                Parse($$"""{ {{Header}}, "builtIns": ["Length"], "parameters": { "Length": { "dataType": "Length" } } }""")), Is.Empty);
+        });
+    }
+
+    [Test]
+    public void Shared_data_type_ids_differ_by_name_never_by_version_alone() {
+        FamilyModel WithSpec(string spec) => Parse($$"""{ {{Header}}, "parameters": { "P": { "shared": true, "sharedGuid": "753cb921-3f32-43f3-b9c4-a23c8e3fa639", "sharedSpecId": "{{spec}}" } } }""");
+        int Differences(string want, string have) => FamilyReconciler.Diff(WithSpec(want), WithSpec(have), UnitResolvers.Portable).Count;
+        Assert.Multiple(() => {
+            Assert.That(Differences("autodesk.spec.aec:length-2.0.1", "autodesk.spec.aec:length-2.0.0"), Is.Zero);
+            Assert.That(Differences("autodesk.spec.aec.hvac:power-2.0.0", "autodesk.spec.aec.hvac:power-2.0.1"), Is.Zero);
+            Assert.That(Differences("autodesk.spec.aec.hvac:power-2.0.0", "autodesk.spec.aec.electrical:power-2.0.0"), Is.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public void Mapping_units_convert_by_their_physical_factor_for_every_spec_of_their_leaf() {
+        const double btuh = 1055.05585262 / 3600, inch = 0.0254, foot = 0.3048, exact = 1e-12, revitRoundsGpm = 1e-7;
+        var si = new Dictionary<string, double> {
+            ["in"] = inch, ["ft"] = foot, ["mm"] = 0.001, ["cm"] = 0.01, ["m"] = 1, ["in²"] = inch * inch, ["ft²"] = foot * foot, ["m²"] = 1,
+            ["ft³"] = foot * foot * foot, ["m³"] = 1, ["L"] = 0.001, ["gal"] = 231 * inch * inch * inch, ["°"] = Math.PI / 180, ["rad"] = 1,
+            ["Btu/h"] = btuh, ["MBH"] = 1000 * btuh, ["ton"] = 12000 * btuh, ["W"] = 1, ["kW"] = 1000, ["V"] = 1, ["kV"] = 1000, ["mV"] = 0.001,
+            ["A"] = 1, ["mA"] = 0.001, ["kA"] = 1000, ["VA"] = 1, ["kVA"] = 1000, ["Hz"] = 1, ["CFM"] = foot * foot * foot / 60, ["L/s"] = 0.001,
+            ["m³/h"] = 1.0 / 3600, ["GPM"] = 231 * inch * inch * inch / 60, ["in-wg"] = 248.84, ["Pa"] = 1, ["kPa"] = 1000,
+            ["psi"] = 4.4482216152605 / (inch * inch), ["FPM"] = foot / 60, ["m/s"] = 1
+        };
+        var metres = new Dictionary<string, int> {
+            ["length"] = 1, ["pipeSize"] = 1, ["ductSize"] = 1, ["area"] = 2, ["volume"] = 3, ["angle"] = 0, ["power"] = 2, ["heatingLoad"] = 2,
+            ["coolingLoad"] = 2, ["heatGain"] = 2, ["wattage"] = 2, ["potential"] = 2, ["current"] = 0, ["apparentPower"] = 2, ["frequency"] = 0,
+            ["airFlow"] = 3, ["flow"] = 3, ["pressure"] = -1, ["velocity"] = 1
+        };
+        var kelvin = new Dictionary<string, (double At, double Kelvin)[]> {
+            ["°F"] = [(32, 273.15), (212, 373.15)], ["°C"] = [(0, 273.15), (100, 373.15)], ["K"] = [(273.15, 273.15), (373.15, 373.15)]
+        };
         var specs = typeof(SpecTypeId).GetNestedTypes().Prepend(typeof(SpecTypeId))
             .SelectMany(type => type.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))
             .Where(property => property.PropertyType == typeof(ForgeTypeId)).Select(property => (ForgeTypeId)property.GetValue(null)!).ToList();
@@ -255,7 +296,13 @@ public sealed class FamilyReconcilerTests {
             if (ofLeaf.Count == 0) failures.Add($"{leaf}: no SpecTypeId");
             foreach (var spec in ofLeaf)
                 foreach (var unit in units)
-                    try { _ = Pe.Revit.Extensions.FamDocument.SetValue.MappingUnit.Resolve(spec, unit.Symbol); }
+                    try {
+                        var resolved = Pe.Revit.Extensions.FamDocument.SetValue.MappingUnit.Resolve(spec, unit.Symbol);
+                        var points = leaf == "temperature" ? kelvin[unit.Symbol] : [(7.5, 7.5 * si[unit.Symbol] * Math.Pow(foot, -metres[leaf]))];
+                        foreach (var (value, expected) in points)
+                            if (UnitUtils.ConvertToInternalUnits(value, resolved) is var actual && Math.Abs(actual / expected - 1) > (unit.Symbol == "GPM" ? revitRoundsGpm : exact))
+                                failures.Add($"{spec.TypeId} {unit.Symbol}: {value} converts to {actual:R}, expected {expected:R}");
+                    }
                     catch (Exception exception) { failures.Add($"{spec.TypeId} {unit.Symbol}: {exception.Message}"); }
         }
         foreach (var dataType in Enum.GetValues(typeof(DataType)).Cast<DataType>()) {
@@ -265,6 +312,8 @@ public sealed class FamilyReconcilerTests {
                 failures.Add($"{dataType}: leaf {MappingUnits.Leaf(dataType)} but spec {spec.TypeId}");
         }
         Assert.That(failures, Is.Empty, string.Join(Environment.NewLine, failures));
+        Assert.That(() => Pe.Revit.Extensions.FamDocument.SetValue.MappingUnit.Resolve(SpecTypeId.Length, "W"),
+            Throws.ArgumentException.With.Message.Contains("'W' is not a unit of length"));
     }
 
     [Test]
@@ -479,7 +528,7 @@ public sealed class FamilyReconcilerTests {
         var current = Load("a-box");
         var patch = FamilyPatch.Parse("""
             { "select": {},
-              "patch": { "parameters": { "Voltage": null, "Amps": { "dataType": "Current", "value": 10 }, "Width": {} },
+              "patch": { "parameters": { "Supply Voltage": null, "Amps": { "dataType": "Current", "value": 10 }, "Width": {} },
                          "connectors": { "power": null },
                          "roomCalculationPoint": { "enabled": false } },
               "run": { "blanksBecome": [ { "specs": ["Number"], "value": -1 } ], "sort": true } }
@@ -489,7 +538,7 @@ public sealed class FamilyReconcilerTests {
         var plan = FamilyReconciler.Reconcile(desired.Value!, current, UnitResolvers.Portable, patch.Run);
         var keyed = plan.Changes.ToDictionary(c => $"{c.Section}:{c.Key}", c => c.Kind);
         Assert.Multiple(() => {
-            Assert.That(keyed, Does.ContainKey("parameters:Voltage").WithValue(ChangeKind.Delete));
+            Assert.That(keyed, Does.ContainKey("parameters:Supply Voltage").WithValue(ChangeKind.Delete));
             Assert.That(keyed, Does.ContainKey("parameters:Amps").WithValue(ChangeKind.Add));
             Assert.That(keyed, Does.Not.ContainKey("parameters:Width"), "{} ensures an existing entry and changes nothing");
             Assert.That(keyed, Does.ContainKey("connectors:power").WithValue(ChangeKind.Delete));
