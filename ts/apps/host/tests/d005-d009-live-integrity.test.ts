@@ -218,15 +218,13 @@ describe("Desktop actions and reads", () => {
         target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
         input: { scriptContent: "// STOP_SHOULD_NOT_LAND" },
       };
-      for (const blocked of [
-        await post("/actions", { ...script, id: randomUUID() }),
-        await post("/pe/do", { ...script, key: "op:scripting.execute" }),
-      ]) {
-        expect(blocked.status).toBe(409);
-        expect(blocked.text).toContain("history.read-only");
-      }
-
-      for (const mode of ["live", "history", "history-do"]) {
+      const blocked = await post("/actions", { ...script, id: randomUUID() });
+      expect(blocked.status).toBe(409);
+      expect(blocked.text).toContain("history.read-only");
+      const run = await post("/runs", { source: "export default ()=>42", language: "ts" });
+      expect(run.status).toBe(403);
+      expect(run.text).toContain("live context");
+      for (const mode of ["live", "history"]) {
         const id = randomUUID();
         expect((await post("/actions", { ...script, id }, apiHeaders)).status).toBe(202);
         const requestId = await settle(Queue.take(dispatched));
@@ -254,16 +252,7 @@ describe("Desktop actions and reads", () => {
         expect(denied.status).toBe(403);
         expect(cancelledRequestIds).toEqual([]);
 
-        if (mode === "history-do") {
-          for (const key of ["op:action.read", "op:action.cancel"]) {
-            const response = await post("/pe/do", { key, input: { id } });
-            expect(response.status).toBe(200);
-            expect(JSON.parse(response.text).result.receipt).toMatchObject({
-              id,
-              state: "running",
-            });
-          }
-        } else {
+        {
           const headers = mode === "live" ? apiHeaders : held;
           const rows = await rawHttp(host.baseUrl + "/actions?id=" + id, { headers });
           expect(JSON.parse(rows.text)).toMatchObject([{ id, state: "running" }]);

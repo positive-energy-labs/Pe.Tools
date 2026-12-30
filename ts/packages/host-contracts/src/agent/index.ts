@@ -1,7 +1,7 @@
 export * from "./action-receipts.ts";
 export { callPolicies } from "./call-policy.ts";
 export * from "./caller.ts";
-export * from "./capability-act.ts";
+export * from "./page-launch.ts";
 export * from "./capability-family.ts";
 export * from "./capability.ts";
 export * from "./capture.ts";
@@ -53,7 +53,7 @@ export * from "./documents.ts";
 export * from "./target.ts";
 export * from "./thread-work.ts";
 export * from "./turn-element-names.ts";
-export * from "./walls.ts";
+export * from "./refusal.ts";
 export * from "./write-intent.ts";
 
 export * from "./value.ts";
@@ -102,8 +102,6 @@ export * from "./pod-automations.ts";
 export { receiptStates, retainedAttempt } from "./action-receipts.ts";
 export { type CallPolicy } from "./call-policy.ts";
 export { native } from "./catalog-work.ts";
-
-export { type Routes } from "./command-catalog.ts";
 
 export {
   CALLER_META,

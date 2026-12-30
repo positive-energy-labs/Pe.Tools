@@ -31,12 +31,13 @@ const load = (db: CoreDb, id: string) => {
 const byRevision = ({ id, revision }: Alternative) => JSON.stringify([id, revision]);
 const unavailable = () =>
   new Refused({
+    next: { kind: "again" },
     problem: "build.unavailable",
     status: 503,
     message: "Build receipt storage is unavailable.",
   });
 const invalid = (message: string) =>
-  new Refused({ problem: "build.invalid", status: 409, message });
+  new Refused({ next: { kind: "again" }, problem: "build.invalid", status: 409, message });
 
 export const buildReceiptsLayer = Layer.effect(
   BuildReceipts,
@@ -45,7 +46,12 @@ export const buildReceiptsLayer = Layer.effect(
     const record = Effect.fn("BuildReceipts.record")(function* (attempt: BuildAttempt) {
       const fence = yield* db.fence.pipe(Effect.mapError(unavailable));
       if (!fence.open)
-        return yield* new Refused({ problem: "build.fenced", status: 409, message: fence.reason });
+        return yield* new Refused({
+          next: { kind: "again" },
+          problem: "build.fenced",
+          status: 409,
+          message: fence.reason,
+        });
       const parsed = buildReceiptSchema.safeParse({
         ...judgeBuild(attempt),
         seq: 1,
@@ -90,6 +96,7 @@ export const buildReceiptsLayer = Layer.effect(
         .pipe(Effect.mapError(unavailable));
       if (!stored)
         return yield* new Refused({
+          next: { kind: "again" },
           problem: "build.conflict",
           status: 409,
           message: "This build receipt already records another outcome.",

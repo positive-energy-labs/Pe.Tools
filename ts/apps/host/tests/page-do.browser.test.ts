@@ -558,7 +558,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
             clickCount: 1,
           });
       };
-      const countDoor = (suffix: "/pe/do" | "/call" | "/pe/reads/value") =>
+      const countDoor = (suffix: "/actions" | "/call" | "/pe/reads/value") =>
         wireRequests.filter(
           (r) => r.method === "POST" && r.path === suffix && r.page === "page-do-witness",
         ).length;
@@ -572,7 +572,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
               ?.detail.state ?? null,
         )
         .toBe("succeeded");
-      expect(countDoor("/pe/do")).toBe(1);
+      expect(countDoor("/actions")).toBe(1);
       expect(countDoor("/call")).toBe(0);
       const firstEvent = (await askPage<PageSnapshot>("snapshot")).events.find(
         (e) => e.id === "do-mutate",
@@ -600,7 +600,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       }>("probeScriptRollback");
       expect(preview.data, JSON.stringify(preview)).toEqual({ edited: 2, rollback: true });
       expect(preview.lastRun?.changes?.kept).toBe(false);
-      expect(countDoor("/pe/do")).toBe(1);
+      expect(countDoor("/actions")).toBe(1);
       const previewScriptCalls = dispatchedOps.filter((d) => d.key === "scripting.execute");
       expect(previewScriptCalls).toHaveLength(2);
       expect(previewScriptCalls[1]!.body.rollback).toBe(true);
@@ -617,7 +617,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
         unread: number;
         truncated: boolean;
       }>("probeDiffSingleRun");
-      expect(countDoor("/pe/do")).toBe(1);
+      expect(countDoor("/actions")).toBe(1);
       expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(3);
       expect(diff.data).toEqual({ edited: 2, rollback: false });
       expect(diff.changes.kept).toBe(true);
@@ -673,7 +673,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       expect(rejectedProbes.badModePress).toBeNull();
       expect(rejectedProbes.badPermPress).toBeNull();
       expect(rejectedProbes.badRollbackPress).toBeNull();
-      expect(countDoor("/pe/do")).toBe(0);
+      expect(countDoor("/actions")).toBe(0);
       expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(
         scriptsBeforeRejects,
       );
@@ -692,7 +692,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
           state: "succeeded",
           result: { documentTitle: "Hospital.rvt", activeViewName: "Level 1" },
         });
-      expect(countDoor("/pe/do")).toBe(1);
+      expect(countDoor("/pe/reads/value")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
       wireRequests.length = 0;
@@ -704,7 +704,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
               ?.detail.state ?? null,
         )
         .toBe("succeeded");
-      expect(countDoor("/pe/do")).toBe(1);
+      expect(countDoor("/pe/reads/value")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
       wireRequests.length = 0;
@@ -725,7 +725,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
           state: "refused",
           error: expect.stringMatching(/Missing key/),
         });
-      expect(countDoor("/pe/do")).toBe(1);
+      expect(countDoor("/pe/reads/value")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
       wireRequests.length = 0;
@@ -736,7 +736,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       }>("probeDeniedAct");
       expect(deniedAct.ok).toBe(false);
       expect(deniedAct.message).toMatch(/Missing key/);
-      expect(countDoor("/pe/do")).toBe(1);
+      expect(countDoor("/pe/reads/value")).toBe(1);
       expect(countDoor("/call")).toBe(0);
 
       wireRequests.length = 0;
@@ -749,7 +749,7 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       expect(deniedCall.status).toBe(409);
       expect(countDoor("/pe/reads/value")).toBe(1);
       expect(countDoor("/call")).toBe(0);
-      expect(countDoor("/pe/do")).toBe(0);
+      expect(countDoor("/actions")).toBe(0);
       expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(3);
 
       await askPage("focus");
@@ -909,7 +909,8 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       await host.reopenDocument("open-page-do-2", 2, 2);
 
       const hydronicActsBefore = wireRequests.filter(
-        (r) => r.method === "POST" && r.path === "/pe/do" && r.page === "hydronic--sizing",
+        (r) =>
+          r.method === "POST" && r.path === "/pe/pages/launch" && r.page === "hydronic--sizing",
       ).length;
       const scriptsBeforeHydronicApply = dispatchedOps.filter(
         (d) => d.key === "scripting.execute",
@@ -918,7 +919,8 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
       await expect.poll(hydronicText).toContain("Nothing was applied. The model changed");
       expect(
         wireRequests.filter(
-          (r) => r.method === "POST" && r.path === "/pe/do" && r.page === "hydronic--sizing",
+          (r) =>
+            r.method === "POST" && r.path === "/pe/pages/launch" && r.page === "hydronic--sizing",
         ),
       ).toHaveLength(hydronicActsBefore);
       expect(dispatchedOps.filter((d) => d.key === "scripting.execute")).toHaveLength(

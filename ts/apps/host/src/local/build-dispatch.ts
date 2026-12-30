@@ -30,7 +30,7 @@ import { z } from "zod";
 import { fleetLifetimeEffect } from "../fleet-helpers.ts";
 
 const refuse = (problem: RefusalCode, message: string, status = 409) =>
-  new Refused({ problem, message, status });
+  new Refused({ next: { kind: "again" }, problem, message, status });
 
 type Input = Omit<
   z.infer<typeof placementBuildInputSchema>,

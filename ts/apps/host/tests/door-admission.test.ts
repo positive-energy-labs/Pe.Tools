@@ -62,7 +62,7 @@ describe("door-kind admission", () => {
     expect(matchAdmissionDoor(entries, "POST", "/host/update/automatic")).toBe("owner-local");
     expect(matchAdmissionDoor(entries, "GET", "/pe/history")).toBe("read");
     expect(matchAdmissionDoor(entries, "POST", "/call")).toBe("read");
-    expect(matchAdmissionDoor(entries, "POST", "/pe/do")).toBe("read");
+    expect(matchAdmissionDoor(entries, "POST", "/pe/pages/launch")).toBe("writer");
     expect(matchAdmissionDoor(entries, "GET", "/host/status")).toBe("public");
     expect(matchAdmissionDoor(entries, "GET", "/takeoffs/observations")).toBe("public");
     expect(matchAdmissionDoor(entries, "POST", "/actions")).toBe("writer");

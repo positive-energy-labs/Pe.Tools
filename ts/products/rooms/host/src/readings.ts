@@ -61,6 +61,7 @@ export const readings = {
       const document = (yield* revit.documents).find((d) => d.act.key === target);
       if (!document)
         return yield* new Refused({
+          next: { kind: "again" },
           problem: "stale-fence",
           status: 409,
           message: "The snapshot document is no longer open.",
@@ -125,6 +126,7 @@ export const readings = {
       if (candidates.length) {
         if (version !== documentFreshnessVersion(document))
           return yield* new Refused({
+            next: { kind: "again" },
             problem: "read.refresh-needed",
             status: 409,
             message: "The plan roster changed before the snapshot was read.",

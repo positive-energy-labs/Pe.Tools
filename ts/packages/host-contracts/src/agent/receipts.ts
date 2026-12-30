@@ -6,7 +6,7 @@ import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
 import { callerRunRefSchema, identityRefusalCodes, refusalCodes } from "./caller.ts";
 import { routeKeys } from "./route-address.ts";
 import { shellRefusalCodes } from "./shell-state.ts";
-import { everyRefusalCode } from "./walls.ts";
+import { everyRefusalCode } from "./refusal.ts";
 
 const uuid = z.uuid();
 export const receiptLabelSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$/);

@@ -49,7 +49,14 @@ const stoppableRuns = () => {
         }),
       assertRunAdmission: (caller) =>
         caller.kind === "pea" && stopped.has(caller.thread)
-          ? Effect.fail(new Refused({ problem: "run.stopped", status: 409, message: "Stopped." }))
+          ? Effect.fail(
+              new Refused({
+                next: { kind: "person" },
+                problem: "run.stopped",
+                status: 409,
+                message: "Stopped.",
+              }),
+            )
           : Effect.void,
     }),
   );
@@ -264,6 +271,7 @@ describe("Gate 3: homes, settings and logical paths", () => {
         const firm = at(h.home("firm"), "Settings/aperture.json");
         yield* h.write(human)((by) => h.homes.apply([put(user, "old-user", null)], by));
         const t3Failed = new Refused({
+          next: { kind: "again" },
           problem: "t3.unavailable",
           status: 503,
           message: "T3 settings are unavailable.",

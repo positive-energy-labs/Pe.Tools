@@ -1,8 +1,9 @@
 import * as Agent from "@pe/host-contracts/agent";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { historyHeaders, historyReadOnly } from "@pe/host-core/selection";
-import { resolveOperationIntent } from "./capability-act.ts";
-import { linkedCatalog } from "@pe/product-catalog/catalog";
+import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { tsOnlyOperationCatalog } from "@pe/product-catalog/operations";
+import { commands } from "@pe/product-catalog/actions";
 import { requireHostMount, requirePeMount } from "./command-registry.ts";
 import { servedWebStamp } from "./build-stamp.ts";
 import { logPage, pageSeenCodes } from "./page-publication.ts";
@@ -121,11 +122,19 @@ const servedPe = (config: PageLibraryConfig = resolveDesktopHostConfig()) => {
         service: config.serviceName,
         build: config.lane === "installed" ? servedWebStamp?.build : undefined,
         operations: Object.fromEntries(
-          [...linkedCatalog().entries.keys()].flatMap((key) => {
-            const intent = resolveOperationIntent(key);
-            return intent ? [[key, intent.needs]] : [];
-          }),
+          [...hostOpCatalog, ...tsOnlyOperationCatalog]
+            .filter((row) => !row.internal || row.effect === "Read")
+            .map((row) => [row.key, row.needs]),
         ),
+        commands: Object.fromEntries(
+          Object.entries(commands).map(([key, row]) => [
+            key,
+            "takesDocument" in row && row.takesDocument ? "optional-document" : row.needs,
+          ]),
+        ),
+        reads: [...hostOpCatalog, ...tsOnlyOperationCatalog]
+          .filter((row) => row.effect === "Read" || row.effect === "TransactRead")
+          .map((row) => row.key),
       }),
     );
   const unfilled = rendered.match(/"__PE_[A-Z_]+_SLOT__"/);

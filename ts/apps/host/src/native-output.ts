@@ -64,7 +64,13 @@ export const projectNativeOutput = (
       );
       return out.parse({ ...body, capture, imageUrl: capture.url });
     },
-    catch: (error) => new Refused({ message: String(error), status: 502, problem: "native.asset" }),
+    catch: (error) =>
+      new Refused({
+        next: { kind: "again" },
+        message: String(error),
+        status: 502,
+        problem: "native.asset",
+      }),
   });
 
 export const nativeOutputLayer = (pictures: EvidenceStoreValue) =>

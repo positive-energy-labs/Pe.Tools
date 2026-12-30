@@ -38,12 +38,14 @@ const captureRefusal = (documents: readonly FleetDocument[], opening: ObservedOp
   const doc = rows[0];
   if (!doc || rows.length !== 1 || !sameOpenFence(doc.act.fence, opening.fence))
     return new Refused({
+      next: { kind: "again" },
       problem: "stale-fence",
       status: 409,
       message: "The snapshot document opening changed before the capture could be kept.",
     });
   if (documentFreshnessVersion(doc) !== opening.version)
     return new Refused({
+      next: { kind: "again" },
       problem: "read.refresh-needed",
       status: 409,
       message: "The document changed after this capture was read.",

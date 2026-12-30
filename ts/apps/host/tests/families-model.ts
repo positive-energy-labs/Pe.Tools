@@ -1,3 +1,4 @@
+import { runAction, runPatch, runWork, runCells } from "./run-helpers.ts";
 import { sha256Hex } from "@pe/host-core";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -5,7 +6,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, onTestFinished } from "vite-plus/test";
 import { runsDirectory } from "../src/settings.ts";
-import { DOC_KEY, SESSION_ID } from "./action-host.ts";
+import { DOC_KEY } from "./action-host.ts";
 import { isOpen } from "./families-unread-world.ts";
 import { bootRooms } from "./rooms-house-world.ts";
 
@@ -551,16 +552,13 @@ export async function familiesHost(
   if (!options.transport) onTestFinished(() => host.close());
   pods.root = join(host.userHome, "Pods");
   const pea = await host.pea();
-  const at = { documentKey: DOC_KEY, session: SESSION_ID };
   const peaStages = async (patches: { path: string[]; value?: unknown }[], asked = true) => {
     const { revision: expectedRevision } = await host.work("families");
-    const said = await pea.callTool("pe_do", {
-      key: "route:families.edit",
-      ...at,
-      expectedRevision,
-      input: { patches, ...(asked && { asked: true }) },
+    const said = await runPatch(pea, "families", expectedRevision, {
+      patches,
+      ...(asked && { asked }),
     });
-    expect(said.parsed, said.text).toMatchObject({ ok: true });
+    expect(said.parsed, said.text).toMatchObject({ status: "succeeded", result: { ok: true } });
   };
   if (!options.isolatedRoot)
     await peaStages([
@@ -577,7 +575,7 @@ export async function familiesHost(
     peaStages,
     async peaDoes(key: string, input: object = {}) {
       const asked = { work: await host.work("families"), ...input };
-      return (await pea.callTool("pe_do", { key: `op:${key}`, ...at, input: asked })).text;
+      return (await runAction(pea, key, asked)).text;
     },
     run: async (key: string, input: object = {}, id = randomUUID()) =>
       host.act(key, { work: await host.work("families"), ...input }, id),
@@ -605,22 +603,20 @@ export async function familiesHost(
       expect(changes).toBe(1);
     },
     async doc() {
-      const read = await pea.callTool("pe_read", { key: "route:families", ...at });
+      const read = await runWork(pea, "families");
       return (read.parsed.result as { doc: any }).doc;
     },
     async paramWork() {
-      const read = await pea.callTool("pe_read", { key: "route:parameter-values", ...at });
+      const read = await runWork(pea, "parameter-values");
       return read.parsed.result as { doc: any; revision: number; handle: any };
     },
     async peaEditsParams(edits: object[], asked = false) {
       const { revision: expectedRevision } = await this.paramWork();
-      const said = await pea.callTool("pe_do", {
-        key: "route:parameter-values.edit",
-        ...at,
-        expectedRevision,
-        input: { edits, ...(asked && { asked }) },
+      const said = await runCells(pea, "parameter-values", expectedRevision, {
+        edits,
+        ...(asked && { asked }),
       });
-      expect(said.parsed, said.text).toMatchObject({ ok: true });
+      expect(said.parsed, said.text).toMatchObject({ status: "succeeded", result: { ok: true } });
       return said.parsed.result;
     },
   };

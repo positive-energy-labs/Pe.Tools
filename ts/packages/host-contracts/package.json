@@ -69,13 +69,12 @@
       "default": "./src/agent/index.ts"
     },
     "./agent/pe-api": {
-      "types": "./src/agent/command-catalog.ts",
-      "import": "./src/agent/command-catalog.ts",
-      "default": "./src/agent/command-catalog.ts"
+      "types": "./src/agent/http-routes.ts",
+      "import": "./src/agent/http-routes.ts",
+      "default": "./src/agent/http-routes.ts"
     },
     "./agent/diagnostic-redaction": "./src/agent/diagnostic-redaction.ts",
     "./agent/canonical-target": "./src/agent/canonical-target.ts",
-    "./agent/walls": "./src/agent/walls.ts",
     "./agent/edit-meta": "./src/agent/edit-meta.ts",
     "./agent/author": "./src/agent/author.ts",
     "./agent/route-doc": "./src/agent/route-doc.ts",

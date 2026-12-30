@@ -1,3 +1,4 @@
+import { runAction, runHost } from "./run-helpers.ts";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -102,48 +103,41 @@ async function boot() {
   return { host, pea, post, events, sent, turn };
 }
 
-test("one refusal leaves one refusal_count, with its code, its next door and who was refused", async () => {
+test("one refusal leaves one refusal_count with its code and caller, and the next move in the receipt", async () => {
   const { host, pea, post, events, sent, turn } = await boot();
   const before = (await events("refusal_count")).length;
-
-  const refused = await pea.callTool("pe_do", { ...script, documentKey: CLOSED_KEY });
-  expect(refused.parsed.refusal).toMatchObject({ code: "target.closed" });
+  const refused = await runHost(pea, "operation.call", {
+    body: { key: "scripting.execute", request: script.input },
+  });
+  expect(refused.parsed, refused.text).toMatchObject({
+    status: "failed",
+    refusals: [{ code: "operation.mutation", next: { kind: expect.any(String) } }],
+  });
   const [first, ...rest] = (await events("refusal_count")).slice(before);
   expect(rest).toEqual([]);
   expect(first).toMatchObject({
-    reason_code: "target.closed",
-    next: "op:instances.open",
+    reason_code: "operation.mutation",
     origin_class: "pea",
     turn_id: turn,
     count: 1,
   });
   expect(Object.keys(first!).sort()).toEqual(
-    [...stampFields, "count", "next", "origin_class", "reason_code", "turn_id"].sort(),
+    [...stampFields, "count", "origin_class", "reason_code", "turn_id"].sort(),
   );
-
-  const stranded = await pea.callTool("pe_do", { key: "revit:ID_VIEW_DEFAULT_3DVIEW" });
-  expect(stranded.parsed.refusal).toMatchObject({ code: "revit.command.refused" });
-  const [, second, ...more] = (await events("refusal_count")).slice(before);
-  expect(more).toEqual([]);
-  expect(second).toMatchObject({ reason_code: "revit.command.refused", origin_class: "pea" });
-  expect(second).not.toHaveProperty("next");
-
   const context = mintContext({ kind: "human", via: "local" });
   onTestFinished(() => retireContext(context));
   const human = reveal(context);
-  await post("/pe/do", { ...script, target: { kind: "document", key: CLOSED_KEY } }, human);
   await post("/call", { key: "scripting.execute", request: script.input }, human);
   await post("/actions", { id: randomUUID() }, human);
   await post("/call", { key: "scripting.execute", request: script.input }, "never-minted");
   expect(
     (await events("refusal_count"))
-      .slice(before + 2)
+      .slice(before + 1)
       .map((row) => [row.reason_code, row.origin_class, row.turn_id])
       .sort(),
   ).toEqual([
     ["context.unknown", "system", undefined],
     ["operation.mutation", "human", undefined],
-    ["target.closed", "human", undefined],
   ]);
 
   expect(JSON.stringify(sent)).not.toContain(PRIVATE);
@@ -155,7 +149,7 @@ test("one refusal leaves one refusal_count, with its code, its next door and who
         "SELECT count(*) AS rows FROM host_fact WHERE json_extract(payload_json, '$.body.event') = 'refusal_count'",
       )
       .get() as { rows: number };
-    expect(rows).toBe(before + 5);
+    expect(rows).toBe(before + 3);
   } finally {
     db.close();
   }
@@ -163,40 +157,26 @@ test("one refusal leaves one refusal_count, with its code, its next door and who
 
 test("a TypeScript-only action is a host_op", async () => {
   const { pea, events } = await boot();
-  const said = await pea.callTool("pe_do", {
-    key: "op:findings.say",
-    documentKey: DOC_KEY,
-    input: { subject: "UniqueId:elem-42", kind: "claim", text: PRIVATE },
+  const said = await runAction(pea, "findings.say", {
+    subject: "UniqueId:elem-42",
+    kind: "claim",
+    text: PRIVATE,
   });
   expect(await events("host_op"), said.text).toMatchObject([
     { op: "findings.say", ts_only: true, origin_class: "pea", outcome: "succeeded" },
   ]);
 });
 
-test("Pea's pe_do and pe_read name our capability keys, and only the kind of any other", async () => {
+test("MCP analytics names runs and omits source, queries and private card names", async () => {
   const { pea, events, sent } = await boot();
-  const called = [
-    ["pe_do", "route:sizing.set", "route:sizing.set"],
-    ["pe_read", "route:settings", "route:settings"],
-    ["pe_read", "route:parameter-links", "route:parameter-links"],
-    ["pe_read", "skill:@product/skills/make-page", "skill:@product/skills/make-page"],
-    ["pe_read", "op:action.read", "op:action.read"],
-    ["pe_do", "op:scripting.execute", "op:scripting.execute"],
-    ["pe_do", "op:client-tower", "op:"],
-    ["pe_read", "route:client-tower", "route:"],
-    ["pe_read", "route:settings.client-tower", "route:"],
-    ["pe_read", "skill:@client-tower/skills/duct", "skill:"],
-    ["pe_read", "pod:client-tower", "pod:"],
-    ["pe_do", "revit:ID_CLIENT_TOWER", "revit:"],
-    ["pe_do", "client-tower", undefined],
-    ["pe_do", "scripting.execute", undefined],
-    ["pe_do", "command:work.start", undefined],
-  ] as const;
-  for (const [tool, key] of called) await pea.callTool(tool, { key });
-  await pea.callTool("pe_find", { query: "client-tower", key: "route:settings" });
+  await pea.callTool("run", { source: "export default 'client-tower'" });
+  await pea.callTool("find", { query: "client-tower" });
+  await pea.callTool("find", { card: "skill:@client-tower/skills/duct" });
   const calls = await events("$mcp_tool_call");
-  expect(calls.map((row) => `${row.$mcp_tool_name} ${row.capability_key}`).sort()).toEqual(
-    [...called.map(([tool, , exported]) => `${tool} ${exported}`), "pe_find undefined"].sort(),
-  );
+  expect(calls.map((row) => `${row.$mcp_tool_name} ${row.capability_key}`).sort()).toEqual([
+    "find undefined",
+    "find undefined",
+    "run run:ts",
+  ]);
   expect(JSON.stringify(sent).toLowerCase()).not.toMatch(/client.tower/);
 });

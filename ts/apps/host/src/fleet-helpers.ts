@@ -17,18 +17,16 @@ import {
   type RevitSessionRef,
 } from "@pe/host-core";
 import { productRefusal, productTry } from "@pe/host-internal/product-command";
-import { linkedCatalog } from "@pe/product-catalog/catalog";
+import { nativeDispatchDeclaration } from "@pe/host-internal/native-declaration";
 import { Clock, Effect } from "effect";
 
 export type DocumentSelection = DocumentKey | (DocumentActTarget & { session?: string });
 
-export type LeafRoute = "capabilities.act";
+export type LeafRoute = "revit.post";
 
 export function commandLeafRefusal(operationKey: string, route?: LeafRoute): string | null {
-  const { entries } = linkedCatalog();
-  if (!entries.get(operationKey)?.internal) return null;
-  const owner = route && entries.get(`route:${route}`);
-  return owner?.uses.some((use) => (typeof use === "string" ? use : use.key) === operationKey)
+  if (!nativeDispatchDeclaration(operationKey)?.internal) return null;
+  return route === "revit.post" && operationKey === "revit.apply.command.execute"
     ? null
     : `Command '${route ?? "(none)"}' does not declare Internal leaf '${operationKey}'`;
 }

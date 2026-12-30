@@ -350,8 +350,6 @@ function parseOrigin(value: unknown): string | null {
   return parsed.success ? parsed.data.replace(/\/$/, "") : null;
 }
 
-export const apertureGatewayOrigin = () => savedGateway().gateway;
-
 function savedGateway(): {
   gateway: string | null;
   from: "user" | "firm" | null;
@@ -527,6 +525,7 @@ export async function saveApertureGateway(
     return { refused: true, status: 503, message: "Pe is running outside T3: no T3 settings." };
   const t3Refused = (error: unknown) =>
     new Refused({
+      next: { kind: "again" },
       problem: "t3.unavailable",
       status: 503,
       message: `T3 settings are unavailable: ${error instanceof Error ? error.message : String(error)}`,

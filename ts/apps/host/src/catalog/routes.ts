@@ -10,7 +10,7 @@ import {
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { defineRead } from "@pe/host-core/reads";
 import { tools } from "@pe/product-catalog/actions";
-import { linkedCatalog } from "@pe/product-catalog/catalog";
+import { hostActions } from "@pe/product-catalog/actions";
 import { Effect } from "effect";
 import { z } from "zod";
 import { settingsWorkRefusal } from "../settings-file-work.ts";
@@ -88,10 +88,18 @@ export const routeGraphReads = [...routes].map((key) => {
         ),
         verbs: Object.fromEntries(
           entries.map((entry) => {
-            const verb = linkedCatalog().entries.get(`command:${entry}`)?.discovery;
+            const verb = hostActions[entry as keyof typeof hostActions];
             if (!verb) throw Error(`Route ${key}: missing command schema for ${entry}`);
-            const { title: _title, input, ...rest } = verb;
-            return [entry, { ...rest, input: compactSchema(input) }];
+            return [
+              entry,
+              {
+                key: "op:" + entry,
+                description: verb.says,
+                needs: verb.needs,
+                effect: verb.effect,
+                input: compactSchema(z.toJSONSchema(verb.input)),
+              },
+            ];
           }),
         ),
       })),

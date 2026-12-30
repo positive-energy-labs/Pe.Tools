@@ -5,7 +5,6 @@ import {
   runReceiptBodySchema,
   everyRefusalCode,
   safeMcpMetadataSchema,
-  walls,
   type Caller,
   type ActionReceipt,
   type RefusalCode,
@@ -315,7 +314,7 @@ function projectReceipt({ at, body, join, stamp }: Receipt): ExportEvent | null 
         body.event,
         body.event === "$exception"
           ? exception(c.faultCode ?? "host.failed", stamp.component, true)
-          : { ...snakeKeys(c), next: (c.reasonCode && walls[c.reasonCode]) ?? undefined },
+          : snakeKeys(c),
         ts,
         stamp,
         join,

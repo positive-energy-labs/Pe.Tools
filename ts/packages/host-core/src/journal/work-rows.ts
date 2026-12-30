@@ -40,7 +40,7 @@ export interface Stored {
 }
 
 const refuse = (problem: RefusalCode, message: string, status = 409) =>
-  new Refused({ problem, message, status });
+  new Refused({ next: { kind: "again" }, problem, message, status });
 
 export const authorOf = (caller: Caller): string => {
   const actor = caller.kind === "page" ? caller.initiator : caller;

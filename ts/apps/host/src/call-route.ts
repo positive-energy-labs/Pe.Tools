@@ -94,13 +94,12 @@ import { z } from "zod";
 import { EvidenceStore } from "./evidence/routes.ts";
 import {
   bindCommandRuntime,
-  hostDoor,
   nativeDispatchDeclaration,
   operationDeclaration,
-  requireHostMount,
   type CommandRuntime,
   type Offer,
-} from "./command-registry.ts";
+} from "./action-runtime.ts";
+import { hostDoor, requireHostMount } from "./command-registry.ts";
 import { citedFile, documentDecisions } from "./decisions-verbs.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { notifyCaptureChanged } from "./feed.ts";
@@ -143,7 +142,7 @@ import { pointerThread, type ThreadPointers } from "./thread-pointers.ts";
 import { settingsGatewayLocal } from "./tiered-settings.ts";
 
 const refuse = (problem: RefusalCode, status: number, message: string) =>
-  new Refused({ problem, status, message });
+  new Refused({ next: { kind: "again" }, problem, status, message });
 
 const said = (error: unknown): string =>
   error !== null && typeof error === "object" && "message" in error
@@ -502,7 +501,6 @@ const runReadOperation = (
     named,
     identity,
   }: ReadCallInput) {
-    const { caller } = identity;
     if (key.startsWith("pod.") && !isAnyOperationKey(key))
       return yield* refuse("permission.undeclared", 403, `Pod query has no admitted route: ${key}`);
     if (Object.hasOwn(productLocal, key)) {
@@ -761,6 +759,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       const file = productFiles[name];
       if (!file)
         return yield* new Refused({
+          next: { kind: "again" },
           problem: "read.file-unknown",
           status: 404,
           message: `Unknown product file ${name}`,
@@ -776,11 +775,18 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
               address: roster.documents.find((d) => d.act.key === key)?.address ?? null,
             }),
           }),
-        catch: (error) => new Refused({ problem: "read.file", status: 409, message: said(error) }),
+        catch: (error) =>
+          new Refused({
+            next: { kind: "again" },
+            problem: "read.file",
+            status: 409,
+            message: said(error),
+          }),
       });
       if (!file.emits) return yield* read;
       if (!opening)
         return yield* new Refused({
+          next: { kind: "again" },
           problem: "stale-fence",
           status: 409,
           message: "The snapshot document opening changed before the capture could be kept.",
@@ -792,7 +798,12 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
           Effect.mapError((error) =>
             error instanceof Refused
               ? error
-              : new Refused({ problem: "read.file", status: 409, message: said(error) }),
+              : new Refused({
+                  next: { kind: "again" },
+                  problem: "read.file",
+                  status: 409,
+                  message: said(error),
+                }),
           ),
         );
       notifyCaptureChanged({ kind: "kept" });
@@ -1175,19 +1186,6 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
         Effect.provide(FeedDepsNoopLayer),
         Effect.provideContext(serviceContext),
       ),
-    callRead,
-    cancelNativeOp: (requestId: string, identity: RequestIdentityValue) =>
-      writer(identity).pipe(
-        Effect.andThen(fleet.cancel(requestId)),
-        Effect.as({
-          cancelled: true,
-          requestId,
-          message: `Signalled cancellation for '${requestId}'.`,
-        }),
-        Effect.provideContext(serviceContext),
-      ),
-    readFamily: readFamilyDirect,
-    readSchedule: readScheduleDirect,
   };
 
   return {

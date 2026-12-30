@@ -17,7 +17,7 @@ declare global {
   }
 }
 
-test("Chromium: Find posts Save through /pe/do in a browser, the Revit pane and the Tray panel, and Revit's own Find page keeps its native door", async () => {
+test("Chromium: Find posts Save through /pe/pages/launch in a browser, the Revit pane and the Tray panel, and Revit's own Find page keeps its native door", async () => {
   const owner = join(webClient, "pe-web-build.json");
   expect(
     existsSync(owner) && (JSON.parse(readFileSync(owner, "utf8")) as { service: string }).service,
@@ -29,7 +29,8 @@ test("Chromium: Find posts Save through /pe/do in a browser, the Revit pane and 
     webRoot: webClient,
     onRequest: (req) => {
       const { pathname } = new URL(req.url ?? "/", "http://host");
-      if (req.method === "POST" && ["/pe/do", "/actions"].includes(pathname)) doors.push(pathname);
+      if (req.method === "POST" && ["/pe/pages/launch", "/actions"].includes(pathname))
+        doors.push(pathname);
       return false;
     },
     exchange: (_session, request) => {
@@ -143,7 +144,7 @@ test("Chromium: Find posts Save through /pe/do in a browser, the Revit pane and 
       await expect
         .poll(() => posted)
         .toEqual([{ commandId: "ID_REVIT_FILE_SAVE", target: { key: DOC_KEY, fence: DOC_FENCE } }]);
-      expect(doors).toEqual(["/pe/do"]);
+      expect(doors).toEqual(["/pe/pages/launch"]);
       await expect.poll(() => findOpen(page)).toBe(false);
       expect(
         await page.evaluate(() => window.sent.filter((m) => m.kind === "pe.find.ui")),

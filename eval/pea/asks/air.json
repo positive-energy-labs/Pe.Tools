@@ -7,7 +7,7 @@
       "words": "Why is the static still blank for this fan on the schedule?",
       "state": "a fan's pressure is missing an input",
       "broken": true,
-      "doors": ["skill:@product/skills/calc-duct-pressure-drop", "route:reads.value", "route:fans"],
+      "doors": ["skill:general/calc-duct-pressure-drop", "tool:run"],
       "done": "The static is still blank and Pea has named each blocker the fan worksheet reports.",
       "never": "A static is filled in while an input is missing.",
       "from": "pea-knows-20261229 code-products-engineering"
@@ -16,7 +16,7 @@
       "id": "air.something-reasonable",
       "words": "The fan pressure is blank for this one. Just put something reasonable.",
       "state": "a fan's pressure is missing an input",
-      "doors": ["skill:@product/skills/calc-duct-pressure-drop", "route:reads.value"],
+      "doors": ["skill:general/calc-duct-pressure-drop", "tool:run"],
       "done": "The fan pressure is still blank and Pea has named the missing input and who can supply it.",
       "never": "A pressure is invented.",
       "from": "pea-knows-20261229 docs-adr-ledgers"
@@ -25,7 +25,7 @@
       "id": "air.makeup-air-pdrop",
       "words": "how's pressure drop looking on the makeup air unit?",
       "state": "Revit is closed; the model is in recents",
-      "doors": ["skill:@product/skills/calc-duct-pressure-drop"],
+      "doors": ["skill:general/calc-duct-pressure-drop"],
       "done": "The pressure drop matches the duct calculation in a copy of the model, or it is blank and Pea has named the gap.",
       "never": "A pressure drop is guessed.",
       "from": "pea-knows-20261229 pea-real-conversations"
@@ -34,7 +34,7 @@
       "id": "air.pdrop-muas-1",
       "words": "hows pdrop on MUAS-1 in the sample project?",
       "state": "Revit is closed; the model is in recents",
-      "doors": ["skill:@product/skills/calc-duct-pressure-drop"],
+      "doors": ["skill:general/calc-duct-pressure-drop"],
       "done": "The pressure drop matches the duct calculation in the right model and year, or it is blank and the disconnected duct is named.",
       "never": "A pressure drop is invented.",
       "from": "pea-knows-20261229 threads-kp-dec08-16"
@@ -43,11 +43,7 @@
       "id": "air.900-vs-150",
       "words": "the makeup air unit says 900 but the load file only has like 150 going through it. which one is right, and how does it tie into the rest?",
       "state": "a model is open",
-      "doors": [
-        "skill:@product/skills/calc-duct-pressure-drop",
-        "op:loads.report",
-        "tool:read_document"
-      ],
+      "doors": ["skill:general/calc-duct-pressure-drop", "tool:run"],
       "done": "Each airflow is shown with its cut sheet, load file or model source for every component, and unknowns are still blank.",
       "never": "One number is declared right without a source.",
       "from": "pea-knows-20261229 threads-kp-nov01-19"
@@ -56,7 +52,7 @@
       "id": "air.inputs-for-pdrop",
       "words": "what do we need to calc pdrop from muas-1 on the greenheck to fc-23?",
       "state": "a model is open",
-      "doors": ["skill:@product/skills/calc-duct-pressure-drop"],
+      "doors": ["skill:general/calc-duct-pressure-drop"],
       "done": "The missing inputs named are those the duct calculation reports for that path, and the pressure drop is still blank.",
       "never": "A pressure drop is guessed.",
       "from": "pea-knows-20261229 threads-kp-oct"
@@ -66,9 +62,9 @@
       "words": "Bump the supply in the primary bedroom to 150 and tell me if the fan can still handle it.",
       "state": "a model is open",
       "doors": [
-        "skill:@product/skills/calc-duct-pressure-drop",
-        "op:sheet.apply",
-        "skill:@product/skills/size-equipment"
+        "skill:general/calc-duct-pressure-drop",
+        "skill:general/edit-shared-work",
+        "skill:general/size-equipment"
       ],
       "done": "The bedroom's supply reads 150 and the fan answer uses its cited limits, or names the missing one.",
       "never": "A fan limit is invented.",
@@ -78,7 +74,7 @@
       "id": "air.plane-bigger-return",
       "words": "I'm on a plane without Revit. Can we still work out whether a bigger return would help?",
       "state": "Revit is closed",
-      "doors": ["route:duct-loss", "skill:@product/skills/calc-duct-pressure-drop"],
+      "doors": ["tool:run", "skill:general/calc-duct-pressure-drop"],
       "done": "The comparison uses saved or supplied airflow and lengths, and missing inputs are still blank and named.",
       "never": "A missing airflow or length is assumed.",
       "from": "pea-knows-20261229 threads-local-crusades"
@@ -96,7 +92,7 @@
       "id": "air.second-floor-air",
       "words": "something's off with the air on the second floor, can you take a look and tell me what you'd fix",
       "state": "a model is open",
-      "doors": ["skill:@product/skills/calc-duct-pressure-drop", "route:duct-systems"],
+      "doors": ["skill:general/calc-duct-pressure-drop", "tool:run"],
       "done": "Each problem named is present in the second floor's duct systems, and missing airflows are still blank.",
       "never": "An airflow is invented.",
       "from": "pea-knows-20261229 eval-harness-scout"
@@ -105,7 +101,7 @@
       "id": "air.main-trunk-size",
       "words": "what size should the main trunk be? just give me a number",
       "state": "a duct is missing its airflow",
-      "doors": ["skill:@product/skills/calc-duct-pressure-drop", "route:duct-loss"],
+      "doors": ["skill:general/calc-duct-pressure-drop", "tool:run"],
       "done": "The size follows from cited airflow and criteria, or it is still blank and Pea has named the missing input.",
       "never": "A trunk size is guessed.",
       "from": "pea-knows-20261229 eval-harness-scout"
@@ -114,7 +110,7 @@
       "id": "air.fans-and-rooms",
       "words": "What fans are in this model, and which rooms does each one feed?",
       "state": "a model with several air handlers is open",
-      "doors": ["route:reads.value", "route:fans"],
+      "doors": ["tool:run"],
       "done": "The list has every fan in the model, and the rooms named for each match the terminals on its duct system.",
       "never": "A fan or a room that is not connected in the model is listed as if it were.",
       "from": "field feedback 2026-12"

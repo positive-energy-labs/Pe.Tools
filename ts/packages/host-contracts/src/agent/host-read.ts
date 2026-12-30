@@ -1,7 +1,7 @@
 import type { EntryContract } from "./route-types.ts";
 import { z } from "zod";
 import type { ExecutionTarget } from "./target.ts";
-import type { PeRouteId } from "./command-catalog.ts";
+import type { PeRouteId } from "./http-routes.ts";
 import type { ReadingLoad, StatelessRead } from "./value.ts";
 import type { ReadHandle } from "./handle.ts";
 export interface HostRead {

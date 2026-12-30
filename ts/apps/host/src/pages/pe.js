@@ -205,7 +205,7 @@
     if (!r.ok) return fail(r);
     const opened = openingOf(r);
     if (!opened) throw new Error(`The host named no exact opening of ${target}.`);
-    return { key: opened.key, fence: opened.fence };
+    return { key: opened.key, session: opened.session, fence: opened.fence };
   };
 
   pe.sameDocumentAct = (first, second) =>
@@ -250,6 +250,18 @@
     );
     const answer = await json(response);
     const opened = openingOf(response);
+    if (query.key?.startsWith("op:")) {
+      const key = query.key.slice(3);
+      if (Object.hasOwn(RUNTIME.commands, key) || Object.hasOwn(RUNTIME.operations, key))
+        answer.capabilities.push({
+          key: query.key,
+          kind: "op",
+          title: key,
+          description: key,
+          icon: { glyph: "Zap" },
+          needs: RUNTIME.commands[key] ?? RUNTIME.operations[key],
+        });
+    }
     for (const row of answer.capabilities) answers.set(row, opened);
     return answer;
   };
@@ -344,12 +356,19 @@
         opening = { requestId, hostStart, ticket };
       }
       const doKey = key.includes(":") ? key : `op:${key}`;
-      const needs = RUNTIME.operations[doKey.slice(3)];
+      const name = doKey.slice(3);
+      const needs = RUNTIME.commands[name] ?? RUNTIME.operations[name];
+      if (
+        doKey.startsWith("op:") &&
+        !Object.hasOwn(RUNTIME.commands, name) &&
+        RUNTIME.reads.includes(name)
+      )
+        return { state: "succeeded", result: await pe.read(name, input, expectedDocument) };
       const destination = target
         ? {
             kind: "document",
             key: target,
-            session,
+            session: expectedDocument?.session ?? session,
             fence: expectedDocument?.fence,
           }
         : session && (opens || needs === "session")
@@ -365,9 +384,31 @@
         target: destination,
         surface: nativeSurface || "web",
       };
-      const outcome = await json(
-        await sendAct(() => client.response("capabilities.act", { body })),
-      );
+      const outcome = doKey.startsWith("op:")
+        ? {
+            kind: "executed",
+            result: {
+              kind: "receipt",
+              receipt: await json(
+                await sendAct(() =>
+                  client.response("actions.admit", {
+                    body: {
+                      id: requestId,
+                      key: name,
+                      input,
+                      target:
+                        needs === "nothing"
+                          ? { kind: "host" }
+                          : needs === "session"
+                            ? { kind: "session", session }
+                            : destination,
+                    },
+                  }),
+                ),
+              ),
+            },
+          }
+        : await json(await sendAct(() => client.response("pages.launch", { body })));
       if (outcome.kind === "refused") {
         banner(outcome.reason, outcome);
         throw Object.assign(new Error(outcome.reason), {
@@ -1070,7 +1111,11 @@
             let expectedDocument;
             if (row.needs !== "nothing") {
               if (target?.kind === "document" && target.fence)
-                expectedDocument = { key: target.key, fence: target.fence };
+                expectedDocument = {
+                  key: target.key,
+                  session: target.session,
+                  fence: target.fence,
+                };
               else if (row.needs !== "session")
                 throw Error("This Page has no open document to act on.");
             }

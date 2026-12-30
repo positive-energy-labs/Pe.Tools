@@ -34,9 +34,7 @@ release builds would still count.
 Reading eval/pea/field.json
   calls      one per request. A family counts every door its asks name, so an operation named by two
              families is in both and families do not add up. A tool and the operation it runs are two.
-             An operation counts from its settled action, or from pe_read. One that pe_do refused before
-             it became an action is in refusals; a read run through pe_do is only its tool. A key a
-             person named (a Pod, a Revit command) is its kind alone, such as "revit:".
+             Operations count on settlement. A run counts by indexed member or language.
   ownCalls   the part that came through doors no other family names. A family with calls and no ownCalls
              was reached only through a shared door such as scripting.execute, which proves nothing about it.
   failed     did not succeed and was not cancelled (failed.sql). Builds to 0.7.33 logged a successful
@@ -49,7 +47,7 @@ Reading eval/pea/field.json
   refusals   by closed code, from any caller. fromPea is the part Pea was refused, and next is the next
              door the newest build named. Builds to 0.7.36 did not say who was refused.
   uncoded    failed Pea operations that carried no refusal code.
-  finds      turns with a pe_find: withoutDo had no pe_do or pe_read after the first one, and
+  finds      turns with a find: withoutDo had no run or look after the first one, and
              withoutAnything had no other Pea tool or operation either. Shell work is not seen.
   gaveUp     turns with a failed operation (failed), and those with no success after it (turns).
   coverage   per signal, the installs that sent it and when it was last seen.

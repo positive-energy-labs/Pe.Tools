@@ -215,6 +215,7 @@ export const ReadDoorLive: Layer.Layer<
           normalizedArgs = parsed.data;
         } else if (!request.selection) {
           return yield* new Refused({
+            next: { kind: "again" },
             problem: "read.input",
             status: 400,
             message: parsed.error.issues.map((i) => i.message).join("; ") || "Invalid read args.",
@@ -227,6 +228,7 @@ export const ReadDoorLive: Layer.Layer<
       const { selection } = request;
       if (selection && docKey && docKey !== selection.document)
         return yield* new Refused({
+          next: { kind: "again" },
           problem: "selection.document-mismatch",
           status: 409,
           message: `'${request.read}' reads another document than its selection.`,
@@ -244,6 +246,7 @@ export const ReadDoorLive: Layer.Layer<
 
       if (!definition) {
         return yield* new Refused({
+          next: { kind: "again" },
           problem: "read.input",
           status: 400,
           message: `Host read is not registered: ${request.read}`,
@@ -300,6 +303,7 @@ export const ReadDoorLive: Layer.Layer<
       }
 
       return yield* new Refused({
+        next: { kind: "again" },
         problem: "read.refresh-needed",
         status: 409,
         message: `${[...changed].join(", ")} changed while reading '${request.read}' (tried ${maxRetries + 1} times).`,
@@ -311,6 +315,7 @@ export const ReadDoorLive: Layer.Layer<
         const definition = registry.get(source.key);
         if (!definition || (!("data" in source) && source !== definition))
           return yield* new Refused({
+            next: { kind: "again" },
             problem: "read.input",
             status: 400,
             message: `Host read is not registered: ${source.key}`,
@@ -318,6 +323,7 @@ export const ReadDoorLive: Layer.Layer<
         const normalized = definition.input?.safeParse(input);
         if (normalized && !normalized.success)
           return yield* new Refused({
+            next: { kind: "again" },
             problem: "read.input",
             status: 400,
             message: normalized.error.message,
@@ -332,6 +338,7 @@ export const ReadDoorLive: Layer.Layer<
         const output = source.data.safeParse(flight.value);
         if (!output.success)
           return yield* new Refused({
+            next: { kind: "internal" },
             problem: "read.output",
             status: 500,
             message: `Read '${source.key}' output failed schema validation: ${z.prettifyError(output.error).slice(0, 500)}`,

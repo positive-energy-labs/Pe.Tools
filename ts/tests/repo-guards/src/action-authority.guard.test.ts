@@ -32,7 +32,7 @@ test("raw Work reads stay inside route-workspace internals", () => {
   expect(offenders).toEqual([]);
 });
 
-test("Host Do owns capability admission with no product-catalog admission or private-origin binder", () => {
+test("The Host owns Run admission with no product-catalog admission or private-origin binder", () => {
   const root = resolve(import.meta.dirname, "../../..");
   expect(existsSync(resolve(packages, "product-catalog/src/node/admission.ts"))).toBe(false);
   const catalogPkg = JSON.parse(
@@ -54,9 +54,9 @@ test("Host Do owns capability admission with no product-catalog admission or pri
   );
   expect(clientOwners).toEqual([]);
 
-  const hostCapabilityAct = readFileSync(resolve(root, "apps/host/src/capability-act.ts"), "utf8");
-  expect(hostCapabilityAct).toMatch(/export\s+async\s+function\s+actCapability\b/);
-
+  const runs = readFileSync(resolve(root, "apps/host/src/runs/routes.ts"), "utf8");
+  expect(runs).toContain('mountDoorRoute(router, "read", "POST", "/runs"');
+  expect(runs).toContain("writer(identity)");
   const hostSrcFiles = readdirSync(resolve(root, "apps/host/src"), { recursive: true })
     .map((file) => `apps/host/src/${String(file).replaceAll("\\", "/")}`)
     .filter((path) => /\.tsx?$/.test(path));

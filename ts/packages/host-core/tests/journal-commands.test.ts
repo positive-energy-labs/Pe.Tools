@@ -65,7 +65,7 @@ interface Options {
   readonly interruptAfter?: boolean;
 }
 const refuse = (problem: RefusalCode, message: string) =>
-  new Refused({ problem, message, status: 422 });
+  new Refused({ next: { kind: "again" }, problem, message, status: 422 });
 
 const makeCommand = (key: string, options: Options = {}) => {
   const calls = { bind: 0, run: 0, recover: 0 };

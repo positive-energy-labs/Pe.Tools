@@ -1,3 +1,4 @@
+import { action as performAction } from "./space-host.ts";
 import { wrote } from "./write-record.ts";
 import {
   actionReceiptSchema,
@@ -169,16 +170,9 @@ async function proveIncident({
     };
     const alternative = await fork("Try placement");
     const request = { kind: "placement-commit", placement: { level: "Level 9" }, alternative };
-    const confirmed = await host.http(
-      "/pe/do",
-      { key: "op:rehearsal.run", target, input: request },
-      human,
-    );
-    expect(confirmed.json, confirmed.text).toMatchObject({
-      kind: "executed",
-      result: { data: { state: "confirmed" } },
-    });
-    const first = confirmed.json.result.data.run;
+    const confirmed = await call("rehearsal.run", request);
+    expect(confirmed.json, confirmed.text).toMatchObject({ state: "confirmed" });
+    const first = confirmed.json.run;
     const through = () => settle(Context.get(host.context, SpaceObservations).committedThrough);
     const before = await through();
     staged = stage(host.stateDir, { ...trialRegion(created), scene: scenePsc1 });
@@ -319,18 +313,11 @@ async function proveIncident({
     );
     expect(host.wire.rehearsals).toHaveLength(0);
     const count = host.wire.count();
-    const build = await host.http(
-      "/pe/do",
-      {
-        id: crypto.randomUUID(),
-        key: "op:placement.build.apply",
-        target,
-        input: { action: "convert", rehearsalRunId: run },
-      },
-      human,
-    );
-    expect(build.status, build.text).toBe(200);
-    expect(build.json).toMatchObject({ kind: "refused", code: "rehearsal.not-confirmed" });
+    const build = await performAction(host, human, "placement.build.apply", target, {
+      action: "convert",
+      rehearsalRunId: run,
+    });
+    expect(build.text).toContain("rehearsal.not-confirmed");
     expect(host.wire.count()).toBe(count);
     const stored = peDbGet<{ receipt_json: string }>(
       host,

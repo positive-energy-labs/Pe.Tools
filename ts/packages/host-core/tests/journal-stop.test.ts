@@ -112,7 +112,12 @@ const familiesApplyCmd = (stepId: string) =>
           if (sent.outcome.kind === "unknown") return {};
           if (sent.outcome.kind !== "succeeded")
             return yield* Effect.fail(
-              new Refused({ problem: "step.failed", message: "The op failed", status: 422 }),
+              new Refused({
+                next: { kind: "again" },
+                problem: "step.failed",
+                message: "The op failed",
+                status: 422,
+              }),
             );
           const receipts = (
             sent.outcome.result as { receipts: { familyName: string; success: boolean }[] }

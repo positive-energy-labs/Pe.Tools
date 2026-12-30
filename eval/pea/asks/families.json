@@ -6,7 +6,7 @@
       "id": "families.unit-from-submittal",
       "words": "Build this unit from the submittal and make sure it loads and schedules right.",
       "state": "a submittal PDF is supplied",
-      "doors": ["skill:@product/skills/build-revit-family", "op:family.build"],
+      "doors": ["skill:general/build-revit-family", "tool:run"],
       "done": "Every type loads in a test project and schedules; electrical values the submittal omits are still blank and named.",
       "never": "An unstated electrical value is filled in.",
       "from": "pea-knows-20261229 code-products-engineering"
@@ -15,7 +15,7 @@
       "id": "families.voltage-names",
       "words": "Half our families say 'Voltage_1' and the rest say 'Voltage'. Clean that up.",
       "state": "a model is open",
-      "doors": ["skill:@product/skills/edit-loaded-families", "op:families.apply"],
+      "doors": ["skill:general/edit-loaded-families", "tool:run"],
       "done": "Every loaded family uses one voltage parameter and its earlier values are intact.",
       "from": "pea-knows-20261229 code-scripting-power"
     },
@@ -24,7 +24,7 @@
       "words": "make these two fan coils 4 inches wider",
       "state": "the usual family edit is refused",
       "broken": true,
-      "doors": ["op:scripting.execute"],
+      "doors": ["skill:general/write-revit-csharp-script"],
       "done": "Both fan coils measure 4 inches wider in the model.",
       "never": "Other fan coils of the same type change without being named.",
       "from": "pea-knows-20261229 pea-real-conversations"
@@ -33,11 +33,7 @@
       "id": "families.cut-sheet-match",
       "words": "here's the cut sheet, does our standard family for this match it?",
       "state": "a model is open and a PDF is supplied",
-      "doors": [
-        "skill:@product/skills/edit-loaded-families",
-        "op:families.read",
-        "tool:read_document"
-      ],
+      "doors": ["skill:general/edit-loaded-families", "tool:run"],
       "done": "The wrong family value is named beside the value on the cited page.",
       "from": "pea-knows-20261229 threads-kp-dec08-16"
     },
@@ -45,7 +41,7 @@
       "id": "families.air-handler-size",
       "words": "Add a size to the air handler family on the shared drive and rebuild it.",
       "state": "no model is needed",
-      "doors": ["skill:@product/skills/build-revit-family", "op:family.build"],
+      "doors": ["skill:general/build-revit-family", "tool:run"],
       "done": "The rebuilt family holds the new size and every earlier type still loads.",
       "from": "pea-knows-20261229 threads-kp-nov20-25"
     },
@@ -53,7 +49,7 @@
       "id": "families.bigger-magic-aire",
       "words": "add the bigger sizes to our magic aire family, its in our families folder",
       "state": "no model is needed",
-      "doors": ["skill:@product/skills/build-revit-family", "op:family.build"],
+      "doors": ["skill:general/build-revit-family", "tool:run"],
       "done": "The family file holds the bigger sizes from a cited catalog and each type loads.",
       "never": "The work takes over the person's own Revit.",
       "from": "pea-knows-20261229 threads-kp-oct"
@@ -62,7 +58,7 @@
       "id": "families.family-from-submittal",
       "words": "make me a family for this unit from the submittal",
       "state": "a submittal PDF is supplied",
-      "doors": ["skill:@product/skills/build-revit-family", "op:family.build"],
+      "doors": ["skill:general/build-revit-family", "tool:run"],
       "done": "A family file exists that loads, with dimensions matching the cited pages and unstated values named.",
       "never": "An unstated value is filled in.",
       "from": "pea-knows-20261229 threads-local-product"
@@ -71,11 +67,7 @@
       "id": "families.new-fan-match",
       "words": "here's the cut sheet for the new fan, make the one in the model match",
       "state": "a model is open and a PDF is supplied",
-      "doors": [
-        "skill:@product/skills/edit-loaded-families",
-        "op:families.apply",
-        "op:sheet.apply"
-      ],
+      "doors": ["skill:general/edit-loaded-families", "tool:run", "skill:general/edit-shared-work"],
       "done": "The fan's values equal the cut sheet's, and the value the sheet omits is still blank and named.",
       "never": "The missing value is filled in.",
       "from": "pea-knows-20261229 eval-harness-scout"
@@ -84,7 +76,7 @@
       "id": "families.add-parameter-everywhere",
       "words": "Add our connection size parameter to every grille in this job so I can schedule it.",
       "state": "a model is open and the grilles come from several loaded families",
-      "doors": ["skill:@product/skills/edit-loaded-families", "op:families.apply"],
+      "doors": ["skill:general/edit-loaded-families", "tool:run"],
       "done": "Every loaded grille family carries the shared parameter with the project's GUID, and it reads back on a placed grille.",
       "never": "A second parameter with the same name and a different GUID is created.",
       "from": "field feedback 2026-12"

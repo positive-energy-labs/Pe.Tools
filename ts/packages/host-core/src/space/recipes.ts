@@ -53,7 +53,7 @@ const recipeKey = (recipe: z.infer<typeof recipeSchema>) =>
   `${recipe.digest}|${sha256Hex(canonicalRouteInput(recipe))}`;
 
 const unavailable = (message: string) => () =>
-  new Refused({ problem: "space.unavailable", status: 503, message });
+  new Refused({ next: { kind: "again" }, problem: "space.unavailable", status: 503, message });
 
 export const withRecipe = Effect.fn("Space.withRecipe")(function* (
   question: Question,
@@ -75,6 +75,7 @@ export const withRecipe = Effect.fn("Space.withRecipe")(function* (
   });
   if (!parsed.success)
     return yield* new Refused({
+      next: { kind: "internal" },
       problem: "space.runner-invalid",
       status: 502,
       message: `Projected picture has no keepable recipe: ${parsed.error.message}`,

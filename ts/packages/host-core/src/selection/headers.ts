@@ -40,6 +40,7 @@ export const pointSelection = (
 
 export const historyReadOnly = () =>
   new Refused({
+    next: { kind: "person" },
     problem: "history.read-only",
     status: 409,
     message: "History checkpoints are read-only; return to live Revit before writing",

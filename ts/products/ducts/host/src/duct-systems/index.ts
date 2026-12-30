@@ -38,6 +38,7 @@ const rosterRead = defineRead(rosterHandle, ({ target }) =>
     const { version } = acquired;
     if (!version) {
       return yield* new Refused({
+        next: { kind: "again" },
         problem: "ducts.missing-version",
         status: 409,
         message: "Duct roster has no observation version",
@@ -66,6 +67,7 @@ const network = defineRead(networkHandle, (args) =>
       );
     if (fan && !port)
       return yield* new Refused({
+        next: { kind: "again" },
         problem: "ducts.unknown-port",
         status: 400,
         message: "Fan port is not in this document",
@@ -93,6 +95,7 @@ const network = defineRead(networkHandle, (args) =>
     const unknown = names.filter((name) => !roster.systems.some((s) => s.name === name));
     if (unknown.length) {
       return yield* new Refused({
+        next: { kind: "again" },
         problem: "ducts.unknown-system",
         status: 400,
         message: `System is not in this document: ${unknown.join(", ")}`,
@@ -105,6 +108,7 @@ const network = defineRead(networkHandle, (args) =>
     ];
     if (wanted.length > DUCTS_DETAIL_LIMIT)
       return yield* new Refused({
+        next: { kind: "again" },
         problem: "ducts.detail-limit",
         status: 400,
         message: ductDetailLimitMessage,
@@ -118,6 +122,7 @@ const network = defineRead(networkHandle, (args) =>
       });
       if (!response.version) {
         return yield* new Refused({
+          next: { kind: "again" },
           problem: "ducts.missing-version",
           status: 409,
           message: "Duct network has no observation version",
@@ -217,6 +222,7 @@ export const ductSystemsCoreReads = {
         net.systemReads.missing.length
       )
         return yield* new Refused({
+          next: { kind: "internal" },
           problem: "read.failed",
           status: 500,
           message: "Pricing requires every requested system batch; read the network coverage",

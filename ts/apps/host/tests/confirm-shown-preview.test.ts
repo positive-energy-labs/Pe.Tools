@@ -1,3 +1,4 @@
+import { actionSource, runAction } from "./run-helpers.ts";
 import { bindWork } from "@pe/host-contracts/agent";
 import {
   HOST_CONTEXT_HEADER,
@@ -21,15 +22,7 @@ type Sender = (key: string, input: object) => Promise<string>;
 
 const byPea = async (host: Host): Promise<Sender> => {
   const pea = await host.pea();
-  return async (key, input) =>
-    (
-      await pea.callTool("pe_do", {
-        key: `op:${key}`,
-        documentKey: DOC_KEY,
-        session: SESSION_ID,
-        input,
-      })
-    ).text;
+  return async (key, input) => (await runAction(pea, key, input)).text;
 };
 const byCommandLine = async (host: Host): Promise<Sender> => {
   const cli = new PeaCliCommands({ hostBaseUrl: host.baseUrl });
@@ -43,8 +36,18 @@ const byCommandLine = async (host: Host): Promise<Sender> => {
       said.push(args.map(String).join(" "));
     };
     try {
-      await cli.hostCommand().subCommands!.call!.run!({
-        values: { host: host.baseUrl, key, documentKey: DOC_KEY, request: JSON.stringify(input) },
+      await cli.commands().run.run!({
+        positionals: [],
+        values: {
+          mode: "commit",
+          source: actionSource,
+          input: JSON.stringify({
+            id: randomUUID(),
+            key,
+            target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+            input,
+          }),
+        },
       } as never);
     } catch (error) {
       said.push(error instanceof Error ? error.message : String(error));
@@ -213,7 +216,7 @@ test("a second preview between the two steps of Put back does not change what go
 test("Pea gets the refused and committed room targets on the same receipt", async () => {
   const { applied } = await planThenApply(byPea, "with-id");
   expect(JSON.parse(applied)).toMatchObject({
-    ok: false,
+    status: "succeeded",
     result: {
       targets: expect.arrayContaining([
         { path: ["name", regionCode(KITCHEN), "edit"], state: "committed" },

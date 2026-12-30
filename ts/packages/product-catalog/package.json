@@ -6,7 +6,7 @@
   "exports": {
     "./settings-sheet": "./src/settings-sheet.ts",
     "./actions": "./src/product-actions.generated.ts",
-    "./capability-rows": "./src/capability-rows.ts",
+    "./page-entries": "./src/capability-projections.ts",
     "./catalog": "./src/product-catalog.generated.ts",
     "./client/actions": "./src/client/action-client.ts",
     "./client/cli-values": "./src/client/cli-values.ts",

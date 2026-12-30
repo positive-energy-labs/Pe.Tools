@@ -72,6 +72,7 @@ const osCode = ({ cause }: ContentError) =>
 
 const unreachable = (place: ReadPlace) => (cause: ContentError) =>
   new Refused({
+    next: { kind: "again" },
     problem: "decision.folder-unreachable",
     status: 503,
     message: `The project folder ${place.label} cannot be reached from this computer right now (${cause.code}${osCode(cause)}). Pe cannot say what has been decided there; that is not the same as nothing decided.`,
@@ -79,6 +80,7 @@ const unreachable = (place: ReadPlace) => (cause: ContentError) =>
 
 const writeFailed = (place: ReadPlace) => (cause: ContentError) =>
   new Refused({
+    next: { kind: "again" },
     problem: "decision.folder-unreachable",
     status: 503,
     message: `Pe could not save to ${place.label} (${cause.code}${osCode(cause)}).`,
@@ -89,6 +91,7 @@ const fits = (place: DecisionPlace) =>
     ? Effect.void
     : Effect.fail(
         new Refused({
+          next: { kind: "person" },
           problem: "decision.path-too-long",
           status: 409,
           message: `The project folder ${place.label} sits ${place.rootChars} characters deep, counted as a Windows path. A decision file adds ${STORE_CHARS}, and Windows and Google Drive fail near ${DECISION_PATH_LIMIT}. Nothing was written. Move the project folder to a shorter path.`,
@@ -228,6 +231,7 @@ export const recordDecision = Effect.fn("decisions.record")(function* (
     return { recorded: false as const, standing: before, unusable: seen.unusable };
   if (draft.kind === "withdrawal" && before.open.length === 0)
     return yield* new Refused({
+      next: { kind: "again" },
       problem: "decision.nothing-to-withdraw",
       status: 409,
       message: "Nothing is recorded for this subject and cell, so there is nothing to withdraw.",
@@ -272,11 +276,13 @@ export const citedDocument = Effect.fn("decisions.cited")(function* (
   if (bytes) return bytes;
   return yield* stores.folders.some(({ names }) => names.includes(sha256))
     ? new Refused({
+        next: { kind: "again" },
         problem: "decision.citation-damaged",
         status: 409,
         message: `The cited document ${sha256} in ${place.label} does not match its hash, so it was not opened. It may still be arriving; otherwise cite the original document again.`,
       })
     : new Refused({
+        next: { kind: "again" },
         problem: "decision.citation-missing",
         status: 404,
         message: `The cited document ${sha256} is not in ${place.label}. It may still be arriving.`,

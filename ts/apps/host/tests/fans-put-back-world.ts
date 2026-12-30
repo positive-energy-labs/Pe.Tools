@@ -23,7 +23,7 @@ import {
   executionTargetSchema,
   subjectCode,
   uniqueIdSchema,
-  WORK_TIMELINE_READ,
+  workTimeline,
   type CellWrite,
   type Place,
 } from "@pe/host-contracts/agent";
@@ -463,13 +463,8 @@ export async function bootFans(
   }
   const timeline = async (by: By) =>
     JSON.parse(
-      (
-        await post(
-          "/pe/reads/value",
-          { read: WORK_TIMELINE_READ, args: { works: [key] } },
-          asked[by],
-        )
-      ).text,
+      (await post("/pe/reads/value", { read: workTimeline.key, args: { works: [key] } }, asked[by]))
+        .text,
     ).value;
   const undo = async (by: By, expected: unknown) =>
     JSON.parse(

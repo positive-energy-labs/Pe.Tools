@@ -13,7 +13,6 @@ import {
   actionAdmissionSchema,
   ADMISSION_RESEND_HEADER,
   actionReceiptSchema,
-  scriptLimitSeconds,
   type ActionAdmission,
   type ActionReceipt,
   type DetachedAction,
@@ -330,3 +329,5 @@ export function actionResult(row: ActionReceipt | DetachedAction): unknown {
 }
 
 export const inspectRetainedActions = () => structuredClone([...retained.values()]);
+const scriptLimitSeconds = ({ timeoutSeconds }: Record<string, unknown> = {}) =>
+  typeof timeoutSeconds === "number" && timeoutSeconds > 0 ? Math.min(timeoutSeconds, 3600) : 600;

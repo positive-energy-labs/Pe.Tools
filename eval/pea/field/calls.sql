@@ -19,11 +19,7 @@ FROM (
         [concat('op:', toString(properties.op))],
         arrayFilter(key -> notEmpty(key), [
           concat('tool:', toString(properties.$mcp_tool_name)),
-          if(
-            startsWith(coalesce(toString(properties.capability_key), ''), 'op:') AND properties.$mcp_tool_name = 'pe_do',
-            '',
-            coalesce(toString(properties.capability_key), '')
-          )
+          coalesce(toString(properties.capability_key), '')
         ])
       )) AS door,
       coalesce(toString(properties.request_id), toString(uuid)) AS request,

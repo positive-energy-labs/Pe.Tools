@@ -23,7 +23,7 @@ import { querySpace, redraw } from "./replay.ts";
 
 const ns = "space_pin";
 const refuse = (message: string, status = 409) =>
-  new Refused({ problem: "space.pin", status, message });
+  new Refused({ next: { kind: "again" }, problem: "space.pin", status, message });
 const unavailable = () => refuse("Pin storage unavailable", 503);
 const placed = z.array(
   z.looseObject({
@@ -82,6 +82,7 @@ const deriveVerdict = Effect.fn("Space.pinVerdict")(function* (
 export const saveSpacePin = Effect.fn("Space.pin")(function* (input: Input) {
   if ("alternative" in input.selection)
     return yield* new Refused({
+      next: { kind: "again" },
       problem: "space.pin-alternative",
       status: 409,
       message: "An alternative picture cannot be saved as an observed pin.",

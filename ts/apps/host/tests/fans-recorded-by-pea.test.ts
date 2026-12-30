@@ -1,3 +1,4 @@
+import { runAction } from "./run-helpers.ts";
 import { calc } from "@pe/ducts/product/fans";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
@@ -59,9 +60,11 @@ async function world() {
         saw,
       };
       if (by === "person") return act("decisions.record", input);
-      const on = { documentKey: DOC_KEY, session: SESSION_ID };
-      const said = await pea.callTool("pe_do", { key: "op:decisions.record", ...on, input });
-      expect(said.parsed, said.text).toMatchObject({ ok: true });
+      const said = await runAction(pea, "decisions.record", input);
+      expect(said.parsed, said.text).toMatchObject({
+        status: "succeeded",
+        result: { state: "succeeded" },
+      });
       return said.parsed;
     },
     async standing(key: { cell: string }) {

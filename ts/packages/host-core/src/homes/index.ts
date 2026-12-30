@@ -62,7 +62,7 @@ export const isLogicalRelPath = (relPath: string): boolean =>
 
 const describe = (at: ContentAddress) => `${at.relPath} (${at.tier})`;
 const refused = (problem: RefusalCode, status: number, message: string) =>
-  new Refused({ problem, status, message });
+  new Refused({ next: { kind: "again" }, problem, status, message });
 
 const fromContent =
   (at: ContentAddress | null) =>

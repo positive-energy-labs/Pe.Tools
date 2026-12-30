@@ -1,3 +1,4 @@
+import { runHost } from "./run-helpers.ts";
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
@@ -411,7 +412,9 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         expect(sha(readFileSync(cachedPath))).toBe(projected.answer.artifact.id);
         const mcp = await offline.mcp();
         const viaMcp = async (input: unknown) => {
-          const res = await mcp.callTool("pe_read", { key: "op:space.query", input });
+          const res = await runHost(mcp, "operation.call", {
+            body: { key: "space.query", request: input },
+          });
           expect(res.isError, res.text).toBe(false);
           return (res.parsed.value ?? res.parsed.result ?? res.parsed) as Record<string, any>;
         };
@@ -432,10 +435,10 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           human,
         );
         expect([200, 202], published.text).toContain(published.status);
-        const kept = await mcp.callTool("pe_read", { key: "route:captures.list", input: {} });
+        const kept = await runHost(mcp, "captures.list", {});
         expect(kept.isError, kept.text).toBe(false);
         expect(
-          Array.isArray((kept.parsed.value ?? kept.parsed.result ?? kept.parsed).captures),
+          Array.isArray((kept.parsed.result as { captures: unknown[] }).captures),
           kept.text,
         ).toBe(true);
         const podCall = (key: string, request: unknown, extra: Record<string, string> = {}) =>
@@ -537,7 +540,7 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
           status: "gap",
           gap: { kind: "missing-observation" },
         });
-        expect(neverCaptured.json.gap.reason).toContain("op:instances.open");
+        expect(neverCaptured.json.gap.reason).toContain("openDocument");
         for (const chosen of [insideGot, emptyAnswer]) expect(chosen.asOf).toBe("chosen");
 
         const crossing = await viaHttp({

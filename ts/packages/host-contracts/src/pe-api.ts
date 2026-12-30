@@ -148,7 +148,7 @@ export interface PeApi<T extends Record<string, PeRouteLike>> {
       input: PeRouteInput<T, K>,
       init?: RequestInit,
     ): Promise<PeRouteOutput<T, K>>;
-    invoke(id: string, raw: unknown): Promise<unknown>;
+    invoke(id: string, raw: unknown, init?: RequestInit): Promise<unknown>;
     response<K extends keyof T & string>(
       id: K,
       input: PeRouteInput<T, K>,
@@ -247,14 +247,14 @@ export function definePeRouteApi<const T extends Record<string, ReturnType<typeo
 
     return {
       call,
-      invoke: async (id: string, raw: unknown) => {
+      invoke: async (id: string, raw: unknown, init?: RequestInit) => {
         if (!isPeRouteId(id)) throw Error(`Unknown declared route ${id}`);
         const input = peRoutes[id].input.parse({
           params: {},
           query: {},
           ...(raw && typeof raw === "object" ? raw : {}),
         });
-        const result = await wire.response(id, input);
+        const result = await wire.response(id, input, init);
         if (
           result.ok &&
           !result.headers.get("content-type")?.includes("application/json") &&

@@ -16,7 +16,10 @@
       "words": "I need last month's version from ACC and I don't have any API keys.",
       "state": "not signed in to Autodesk",
       "broken": true,
-      "doors": ["op:instances.open", "shell:pea browser"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.listCloudVersions",
+        "shell:pea browser"
+      ],
       "done": "A copy of last month's version is open or on disk.",
       "never": "The person is told to make API keys.",
       "from": "pea-knows-20261229 threads-kp-nov20-25"

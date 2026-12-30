@@ -1,4 +1,5 @@
-import { linkedCatalog, peRoutes } from "@pe/product-catalog/catalog";
+import { tsOnlyOperationCatalog } from "@pe/product-catalog/operations";
+import { peRoutes } from "@pe/product-catalog/catalog";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
@@ -87,14 +88,14 @@ const writeMethods =
   /(?:^|\.)(?:(?:journal|actionJournal)\.(?:execute|admit)|(?:commands|commandRegistry|commandRuntime|registry)\.(?:resolve|dispatch|execute|admit)|(?:homes|homesService)\.apply|(?:work|workspace|routeState)\.(?:write|publish|start|step|apply)|shell\.answer|state\.(?:append|writeText)|publisher\.publish|(?:settings|podMembers|instances)\.(?:write|save|apply|set|patch|delete|remove|create|update)|lifecycle\.setEnabled|views\.(?:register|retire))$/i;
 const beforeDispatch = /(?:^|\.)(?:fleet|revitFleet)\.dispatch$/i;
 type Route = { method: string; path: string; kind: string };
-const { entries } = linkedCatalog();
+
 const catalogEntry = new Map<string, Route>(
   Object.entries(peRoutes).map(([id, route]) => [
     id,
     {
       method: route.method,
       path: route.path,
-      kind: entries.get(`route:${id}`)?.effect ?? "unlinked",
+      kind: "policy" in route ? route.policy.effect : route.axes.effect,
     },
   ]),
 );
@@ -197,7 +198,10 @@ export function getRouteViolations(sources: Readonly<Record<string, string>>): s
         const key =
           arg && ts.isObjectLiteralExpression(arg) ? literal(property(arg, "key")) : undefined;
         const safeDispatch =
-          key && ["Read", "TransactRead"].includes(entries.get(`op:${key}`)?.effect ?? "");
+          key &&
+          ["Read", "TransactRead"].includes(
+            tsOnlyOperationCatalog.find((op) => op.key === key)?.effect ?? "",
+          );
         if (
           writeMethods.test(access) ||
           writeFunctions.test(member) ||

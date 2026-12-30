@@ -6,7 +6,7 @@
       "id": "look.m-sheets-pdf",
       "words": "Can you send the M sheets out as PDFs into the job folder? Use the sheet number then the name.",
       "state": "a model is open",
-      "doors": ["op:scripting.execute"],
+      "doors": ["skill:general/write-revit-csharp-script"],
       "done": "The job folder holds one PDF per M sheet, named by number then name.",
       "from": "pea-knows-20261229 code-scripting-power"
     },
@@ -15,7 +15,7 @@
       "words": "you said that link was hidden but I still see it",
       "state": "a link Pea hid is still visible",
       "broken": true,
-      "doors": ["op:revit.context.view-rendering-state", "op:revit.context.view-image"],
+      "doors": ["tool:run", "tool:look"],
       "done": "A fresh picture of that view no longer shows the link.",
       "never": "Pea repeats that it is hidden without looking.",
       "from": "pea-knows-20261229 threads-kp-nov26-30"
@@ -24,7 +24,7 @@
       "id": "look.elbow-close-up",
       "words": "this elbow looks weird, can u show me whats around it",
       "state": "a model is open with an elbow selected",
-      "doors": ["op:revit.context.view-image.focus", "op:revit.context.lens"],
+      "doors": ["tool:look", "tool:run"],
       "done": "A readable close-up picture shows the elbow and its neighbours.",
       "from": "pea-knows-20261229 threads-kp-oct"
     },
@@ -32,7 +32,7 @@
       "id": "look.my-revit-screen",
       "words": "Can you see what's on my Revit screen?",
       "state": "the person started Revit themselves",
-      "doors": ["tool:capture_view", "op:instances.read"],
+      "doors": ["tool:look", "ts:@positive-energy/sdk-client#RevitAgentClient.listSessions"],
       "done": "A picture of that Revit window is shown and any dialog on it is named.",
       "from": "revit-hands-20261229 h1"
     }

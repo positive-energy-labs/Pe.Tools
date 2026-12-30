@@ -1,3 +1,8 @@
+import {
+  HOST_RPC_BRIDGE_SESSION_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
+} from "@pe/host-contracts/operation-types";
+import { readDocument } from "@pe/mcps/documents";
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import type { InProcDoor, RequestIdentityValue } from "@pe/host-core";
 import {
@@ -12,7 +17,7 @@ import {
   type OpenFence,
 } from "@positive-energy/sdk-client/protocol";
 import { z } from "zod";
-import { reads, writes } from "../../sdk/revit.ts";
+import { reads, writes, operatorReads, operatorWrites, eventMethods } from "../../sdk/revit.ts";
 import { nouns } from "../../sdk/sdk.ts";
 import type { DesktopHostConfigValue } from "../desktop-config.ts";
 import {
@@ -55,14 +60,20 @@ export type RunRequest = z.infer<typeof requestSchema>;
 
 export function typescript(request: RunRequest) {
   if (request.source) return request.source;
-  const direct = /^ts:@(?:positive-energy\/sdk-client|pe\/revit)#([a-zA-Z]+)$/.exec(
-    request.member!,
-  )?.[1];
+  const direct =
+    /^ts:@(?:positive-energy\/sdk-client|pe\/revit)#(?:RevitAgentClient\.)?([a-zA-Z]+)$/.exec(
+      request.member!,
+    )?.[1];
   if (
     direct &&
     [
       ...reads,
       ...writes,
+      ...operatorReads,
+      ...operatorWrites,
+      ...eventMethods,
+      "invokeOp",
+      "getOp",
       "servePing",
       "listSessions",
       "seatRevits",
@@ -175,14 +186,66 @@ export function runBridge(
   };
   const dispatch = async (id: string, method: string, input: unknown) => {
     signal.throwIfAborted();
+    if (method === "documents.read") {
+      if (!parent.source) throw Error("Document extraction requires a source run");
+      return readDocument(input as Parameters<typeof readDocument>[0], async (documentKey) => {
+        if (!bridge.door) throw Error("Host unavailable");
+        const answer = await bridge.door
+          .client(identity)
+          .invoke(
+            "operation.call",
+            { body: { key: "settings.tiers.read", request: { owner: "read-document" } } },
+            { signal, headers: { [HOST_RPC_DOCUMENT_KEY_HEADER]: documentKey } },
+          );
+        const { tiers } = z
+          .object({ tiers: z.array(z.object({ tier: z.string(), home: z.string().nullish() })) })
+          .parse(answer);
+        return tiers.find((t) => t.tier === "project")?.home ?? null;
+      });
+    }
     if (method.startsWith("host.")) {
+      if (!parent.source) throw Error("Host calls require a source run");
       const key = z.enum(nouns).parse(method.slice(5));
-      if (httpRoutes[key].policy.effect !== "Read" && parent.mode !== "commit")
+      if (
+        key !== "operation.call" &&
+        httpRoutes[key].policy.effect !== "Read" &&
+        parent.mode !== "commit"
+      )
         throw Error("Host writes require commit");
       if (!bridge.door) throw Error("Host unavailable");
-      return bridge.door.client({ ...identity, requestId: id }).invoke(key, input);
+      return bridge.door
+        .client({ ...identity, requestId: crypto.randomUUID() })
+        .invoke(key, input, {
+          signal,
+          headers: {
+            ...(parent.documentKey && { [HOST_RPC_DOCUMENT_KEY_HEADER]: parent.documentKey }),
+            ...(parent.sessionId && { [HOST_RPC_BRIDGE_SESSION_HEADER]: parent.sessionId }),
+          },
+        });
     }
     const { operator } = bridge;
+    const operatorMethod = z.enum([...operatorReads, ...operatorWrites]).safeParse(method).data;
+    if (operatorMethod) {
+      if (z.enum(operatorWrites).safeParse(method).success && parent.mode !== "commit")
+        throw Error("Operator writes require commit");
+      if ((method === "stopSession" || method === "resetSession") && !parent.allowIrreversible)
+        throw Error("Set allowIrreversible on the parent commit");
+      if (operatorMethod === "getSessionStatus")
+        return operator.getSessionStatus(z.string().parse(input), undefined, signal);
+      if (operatorMethod === "getClaim" || operatorMethod === "reconcileClaim") {
+        const { productId, requestId } = z
+          .object({ productId: z.string(), requestId: z.string() })
+          .parse(input);
+        return operator[operatorMethod](productId, requestId, undefined, signal);
+      }
+      if (operatorMethod === "releaseSession") {
+        const { launchId, holdId } = z
+          .object({ launchId: z.string(), holdId: z.string() })
+          .parse(input);
+        return operator.releaseSession(launchId, holdId, undefined, signal);
+      }
+      return Reflect.apply(operator[operatorMethod], operator, [input, signal]);
+    }
     switch (method) {
       case "servePing":
         return operator.servePing(signal);
@@ -221,6 +284,9 @@ export function runBridge(
         if (previewed && !cs.independent) throw Error("Second preview requires independent: true");
         previewed = true;
       }
+    } else if (z.enum(eventMethods).safeParse(method).success) {
+      if ((method === "cancelOp" || method === "ackEvents") && parent.mode !== "commit")
+        throw Error("Operator writes require commit");
     } else if (method !== "getOp") {
       isWrite = z.enum(writes).safeParse(method).success;
       if (!isWrite) z.enum(reads).parse(method);
@@ -246,6 +312,21 @@ export function runBridge(
           timeoutMs: parent.timeoutMs,
         }),
       );
+    }
+    if (method === "cancelOp") return pipe.cancelOp(z.string().parse(input));
+    if (method === "ackEvents") return pipe.ackEvents(z.int().parse(input), signal);
+    if (method === "subscribeEvents" || method === "watchEvents") {
+      const options = z
+        .object({ afterCursor: z.int().optional(), maxInFlight: z.int().optional() })
+        .parse(input ?? {});
+      if (method === "subscribeEvents")
+        return pipe.subscribeEvents(options.afterCursor, options.maxInFlight, signal);
+      const stream = pipe.watchEvents({ ...options, signal });
+      try {
+        return await stream.next();
+      } finally {
+        await stream.return();
+      }
     }
     if (method === "getOp") return await pipe.getOp(z.string().parse(input), { signal });
     if (cs) {

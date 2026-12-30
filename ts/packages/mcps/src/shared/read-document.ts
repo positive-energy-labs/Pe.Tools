@@ -1,12 +1,10 @@
 import { documentKeySchema, type DocumentKey } from "@pe/host-contracts/agent";
 import { reveal } from "@pe/host-contracts/credential-read";
-import { installedNodeApp, productScratchPath } from "@pe/host-contracts/node/service-identity";
-import { runtimeRoot } from "@pe/runtime/runtime-owner";
-import { createHash } from "node:crypto";
+import { installedNodeApp } from "@pe/host-contracts/node/service-identity";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
-import { PNG } from "pngjs";
+
 import z from "zod";
 import { derivedKey } from "./derived-store.ts";
 
@@ -20,7 +18,6 @@ import {
 import { noteLlamaSend, requireLlamaCloudKey, runtimeMachine } from "./llama-key.ts";
 import { LLAMA_TIER, parseWithLlamaCloud } from "./llama-parse.ts";
 import { officeExtensions, readOfficeText } from "./read-office.ts";
-import { createTool, type PeaToolHost } from "./tool.ts";
 
 const cropSchema = z
   .object({
@@ -42,12 +39,6 @@ const inputSchema = z.object({
     .string()
     .default("1-5")
     .describe('Pages to read, 1-based: "3", "1-5", "2,7-9". Defaults to the first five.'),
-  image: z
-    .boolean()
-    .default(false)
-    .describe(
-      "Also render these pages as PNG and show them to you (at most 4). A text layer drops red strike-throughs, revision clouds, symbols, and chart lines; render to read those.",
-    ),
   crop: cropSchema
     .optional()
     .describe(
@@ -56,7 +47,7 @@ const inputSchema = z.object({
   documentKey: documentKeySchema
     .optional()
     .describe(
-      "The open model (key from pe_find) this file belongs to. When the file sits inside that model's project folder, the parse is kept in the project home so everyone on the project reuses it; otherwise, or when omitted, it is kept on this machine only.",
+      "The open model (key from find) this file belongs to. When the file sits inside that model's project folder, the parse is kept in the project home so everyone on the project reuses it; otherwise, or when omitted, it is kept on this machine only.",
     ),
   parser: z
     .enum(["liteparse", "llamaparse"])
@@ -70,12 +61,11 @@ export type ReadDocumentInput = z.input<typeof inputSchema>;
 
 export interface ReadDocumentResult {
   text: string;
-  images: Array<{ page: number; path: string; mediaType: "image/png"; data: string }>;
   warnings?: Array<{ code: "no-text-layer"; page: number }>;
 }
 
 const LITE_PARSER = "liteparse/text/1";
-const MAX_RENDERED_PAGES = 4;
+
 const MAX_TEXT_CHARS = 60_000;
 
 async function loadLiteParse(): Promise<typeof import("@llamaindex/liteparse")> {
@@ -89,34 +79,9 @@ async function loadLiteParse(): Promise<typeof import("@llamaindex/liteparse")> 
       ? "Repair the installed host payload."
       : "Reinstall the workspace dependencies (vp i) so @llamaindex/liteparse and its platform package are present.";
     throw new Error(
-      `read_document: the LiteParse native binary did not load on ${process.platform}-${process.arch} (${error instanceof Error ? error.message : String(error)}). ${fix}`,
+      `readDocument: the LiteParse native binary did not load on ${process.platform}-${process.arch} (${error instanceof Error ? error.message : String(error)}). ${fix}`,
     );
   }
-}
-
-async function scratchDir(file: string, mtimeMs: number): Promise<string> {
-  const id = createHash("sha256").update(`${file}|${mtimeMs}`).digest("hex").slice(0, 8);
-  const dir = path.join(
-    productScratchPath(runtimeRoot()),
-    "read-document",
-    `${path.parse(file).name}-${id}`,
-  );
-  await fs.mkdir(dir, { recursive: true });
-  return dir;
-}
-
-function cropPng(
-  png: Buffer,
-  crop: { top: number; right: number; bottom: number; left: number },
-): Buffer {
-  const source = PNG.sync.read(png);
-  const x = Math.round(source.width * crop.left);
-  const y = Math.round(source.height * crop.top);
-  const width = Math.max(1, Math.round(source.width * (1 - crop.left - crop.right)));
-  const height = Math.max(1, Math.round(source.height * (1 - crop.top - crop.bottom)));
-  const out = new PNG({ width, height });
-  PNG.bitblt(source, out, x, y, width, height, 0, 0);
-  return PNG.sync.write(out);
 }
 
 export type ProjectHomeOf = (documentKey: DocumentKey) => Promise<string | null>;
@@ -131,16 +96,16 @@ async function inside(file: string, folder: string): Promise<boolean> {
 }
 
 const noHost: ProjectHomeOf = () =>
-  Promise.reject(Error("read_document: no host is bound to resolve the document's project home."));
+  Promise.reject(Error("readDocument: no host is bound to resolve the document's project home."));
 
-async function runReadDocument(
+export async function readDocument(
   raw: ReadDocumentInput,
   projectHomeOf: ProjectHomeOf = noHost,
 ): Promise<ReadDocumentResult> {
   const input = inputSchema.parse(raw);
   const file = path.resolve(input.path);
   const stats = await fs.stat(file).catch(() => undefined);
-  if (!stats?.isFile()) throw new Error(`read_document: not a file: ${file}`);
+  if (!stats?.isFile()) throw new Error(`readDocument: not a file: ${file}`);
 
   const extension = path.extname(file).toLowerCase();
   if (officeExtensions.includes(extension)) {
@@ -153,7 +118,6 @@ async function runReadDocument(
       text: `${file}: ${extension.slice(1)} read from its XML.${cut}
 
 ${full.slice(0, MAX_TEXT_CHARS)}`,
-      images: [],
     };
   }
 
@@ -172,7 +136,7 @@ ${full.slice(0, MAX_TEXT_CHARS)}`,
   const bytes = await fs.readFile(file);
   const hosted = input.parser === "llamaparse";
   if (hosted && input.crop)
-    throw new Error("read_document: crop is not available with parser: llamaparse.");
+    throw new Error("readDocument: crop is not available with parser: llamaparse.");
   const home = input.documentKey ? await projectHomeOf(input.documentKey) : null;
   const store = parseStore(home && (await inside(file, path.dirname(home))) ? home : null);
   const key = derivedKey(
@@ -201,7 +165,7 @@ ${full.slice(0, MAX_TEXT_CHARS)}`,
       };
     } else {
       const parsed = await (await makeParser()).parse(file).catch((error: unknown) => {
-        throw new Error(`read_document: ${error instanceof Error ? error.message : String(error)}`);
+        throw new Error(`readDocument: ${error instanceof Error ? error.message : String(error)}`);
       });
       kept = {
         totalPages: parsed.totalPages,
@@ -221,7 +185,7 @@ ${full.slice(0, MAX_TEXT_CHARS)}`,
       if (page.text.trim()) continue;
       warnings.push({ code: "no-text-layer", page: page.pageNum });
       page.text =
-        "No text layer was extracted from this page or selected crop. Local OCR is disabled to prevent network downloads. Use image: true to view it, or parser: llamaparse to send it to the hosted reader.";
+        "No text layer was extracted from this page or selected crop. Local OCR is disabled to prevent network downloads. Use look to view it, or parser: llamaparse to send it to the hosted reader.";
     }
   }
   const pages = pageTexts.map((page) => page.pageNum);
@@ -235,40 +199,5 @@ ${full.slice(0, MAX_TEXT_CHARS)}`,
   }
   const header = `${file}: ${counted} ${pages.join(", ") || "none"}${input.crop ? ` cropped ${JSON.stringify(input.crop)}` : ""}.${truncated}`;
 
-  const images: ReadDocumentResult["images"] = [];
-  if (input.image) {
-    const dir = await scratchDir(file, stats.mtimeMs);
-    const renders = await (await makeParser()).screenshot(file, pages.slice(0, MAX_RENDERED_PAGES));
-    for (const render of renders) {
-      const png = input.crop ? cropPng(render.imageBuffer, input.crop) : render.imageBuffer;
-      const cropId = input.crop
-        ? `-crop-${createHash("sha256").update(JSON.stringify(input.crop)).digest("hex").slice(0, 6)}`
-        : "";
-      const out = path.join(dir, `page-${render.pageNum}${cropId}.png`);
-      await fs.writeFile(out, png);
-      images.push({
-        page: render.pageNum,
-        path: out,
-        mediaType: "image/png",
-        data: png.toString("base64"),
-      });
-    }
-  }
-  const note = images.length
-    ? `\nRendered pages (also on disk): ${images.map((i) => i.path).join(", ")}${pages.length > images.length ? ` Only the first ${MAX_RENDERED_PAGES} pages were rendered.` : ""}`
-    : "";
-  return { text: `${header}\n\n${text}${note}`, images, ...(warnings.length ? { warnings } : {}) };
+  return { text: header + "\n\n" + text, ...(warnings.length ? { warnings } : {}) };
 }
-
-export const createReadDocumentTool = (projectHomeOf: (host: PeaToolHost) => ProjectHomeOf) =>
-  createTool({
-    id: "read_document",
-    description: [
-      "Read a project document on disk (PDF spec sheet, schedule, submittal, drawing set; .xlsx and .docx directly, including docx review comments). Local text extraction makes no network requests and does not run OCR. Pages without extracted text are reported; use image: true to view scans. Read-only; the file is never modified and renders go to a product scratch folder named in the result.",
-      "Method: take the text first to LOCATE the value (spatial text keeps table columns aligned), then pass image: true with the same pages, and crop when you only need one schedule or chart, to READ it. The text layer loses red strike-throughs, revision clouds, symbols and chart lines, so a number read from text alone is not verified until you have seen the page.",
-      "parser: llamaparse is LlamaCloud's read of the same pages. The call sends the file without asking, posts a notice, and keeps the result. Use it for a page the local text garbled, not by default.",
-      "Not for Revit model facts; use pe_find for those.",
-    ].join("\n"),
-    inputSchema,
-    execute: (input: ReadDocumentInput, { host }) => runReadDocument(input, projectHomeOf(host)),
-  });

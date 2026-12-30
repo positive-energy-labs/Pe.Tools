@@ -120,6 +120,7 @@ export const admitRequest: (
   if (caller.kind === "service" || tier === "service") {
     if (caller.kind !== "service" || tier !== "service") {
       return yield* new Refused({
+        next: { kind: "person" },
         problem: "grant.context-cannot-hold",
         status: 403,
         message: "This control requires the host service credential.",
@@ -130,6 +131,7 @@ export const admitRequest: (
   if (tier === "public") {
     if (caller.kind === "anonymous" && hasHistoryPoint) {
       return yield* new Refused({
+        next: { kind: "person" },
         problem: "context.missing",
         status: 401,
         message: "This request requires a caller context.",
@@ -139,6 +141,7 @@ export const admitRequest: (
   }
   if (caller.kind === "anonymous") {
     return yield* new Refused({
+      next: { kind: "person" },
       problem: "context.missing",
       status: 401,
       message: "This request requires a caller context.",
@@ -147,6 +150,7 @@ export const admitRequest: (
   if (tier === "read") return;
   if (tier === "owner-local" && (caller.kind !== "human" || caller.via === "tailnet")) {
     return yield* new Refused({
+      next: { kind: "person" },
       problem: "human.only",
       status: 403,
       message: "Updating this host requires its owner.",

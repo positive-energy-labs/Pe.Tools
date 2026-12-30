@@ -17,7 +17,7 @@ export const isNavigation = (req: HttpServerRequest.HttpServerRequest) =>
   (req.headers.accept ?? "").includes("text/html");
 
 const refused = (message: string, problem: RefusalCode = "domain.refused", status = 409) =>
-  new Refused({ problem, status, message });
+  new Refused({ next: { kind: "again" }, problem, status, message });
 
 export const operationRows = (native: ReturnType<typeof boundOperations>["operations"]) => [
   ...native.filter((op) => !op.internal && !isTsOnlyOperationKey(op.key)),

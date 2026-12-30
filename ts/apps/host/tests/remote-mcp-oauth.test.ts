@@ -165,7 +165,7 @@ test("remote Mode 2 /pe/mcp OAuth discovery, connect-agent redirect, R/W vs read
         jsonrpc: "2.0",
         id: 2,
         method: "tools/call",
-        params: { name: "pe_read", arguments: { key: "op:host.status" } },
+        params: { name: "find", arguments: {} },
       }),
     });
     expect(rwRead.status).toBe(200);
@@ -183,15 +183,8 @@ test("remote Mode 2 /pe/mcp OAuth discovery, connect-agent redirect, R/W vs read
         id: 3,
         method: "tools/call",
         params: {
-          name: "pe_do",
-          arguments: {
-            key: "op:agent.feedback",
-            input: {
-              kind: "note",
-              summary: "remote mode 2 write proof",
-              detail: "paired external mcp client writes without extra holds",
-            },
-          },
+          name: "run",
+          arguments: { source: "export default 42" },
         },
       }),
     });
@@ -221,15 +214,8 @@ test("remote Mode 2 /pe/mcp OAuth discovery, connect-agent redirect, R/W vs read
         id: 4,
         method: "tools/call",
         params: {
-          name: "pe_do",
-          arguments: {
-            key: "op:agent.feedback",
-            input: {
-              kind: "note",
-              summary: "should be refused",
-              detail: "explicit read-only pairing stays read-only",
-            },
-          },
+          name: "run",
+          arguments: { source: "export default 42" },
         },
       }),
     });
@@ -270,15 +256,8 @@ test("remote Mode 2 /pe/mcp OAuth discovery, connect-agent redirect, R/W vs read
         id: 6,
         method: "tools/call",
         params: {
-          name: "pe_do",
-          arguments: {
-            key: "op:agent.feedback",
-            input: {
-              kind: "note",
-              summary: "unpaired localhost write proof",
-              detail: "localhost external mcp writes without pairing",
-            },
-          },
+          name: "run",
+          arguments: { source: "export default 42" },
         },
       }),
     });

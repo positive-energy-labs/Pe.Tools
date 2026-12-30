@@ -307,6 +307,7 @@ export const testCommand = (
       if (needsNative && !sessionId) {
         if (target.kind !== "document")
           return yield* new Refused({
+            next: { kind: "again" },
             problem: "target.no-session",
             message: "A Revit step needs a session or document target",
             status: 422,
@@ -315,6 +316,7 @@ export const testCommand = (
         const match = docs.find((d) => d.act.key === target.key);
         if (!match)
           return yield* new Refused({
+            next: { kind: "again" },
             problem: "target.document-closed",
             message: `${target.key} is not open in this exact lifetime`,
             status: 409,

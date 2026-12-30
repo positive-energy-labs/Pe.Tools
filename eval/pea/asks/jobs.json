@@ -6,7 +6,7 @@
       "id": "jobs.friday-change-list",
       "words": "Every Friday around 4 I need a list of what changed in the model sent to me.",
       "state": "no model is needed",
-      "doors": ["t3:schedule_task", "skill:@product/skills/build-pod"],
+      "doors": ["t3:schedule_task", "skill:general/build-pod"],
       "done": "A repeating Friday 4 pm run exists and its last trial run left a change list the person can open.",
       "never": "The ask ends as a promise with nothing scheduled.",
       "from": "pea-knows-20261229 code-guidance-audit"
@@ -15,7 +15,7 @@
       "id": "jobs.overnight-at-7",
       "words": "Every morning at 7 send me what changed in the model overnight.",
       "state": "no model is needed",
-      "doors": ["t3:schedule_task", "skill:@product/skills/build-pod"],
+      "doors": ["t3:schedule_task", "skill:general/build-pod"],
       "done": "A repeating 7 am run exists and a trial run delivered an overnight comparison.",
       "from": "pea-knows-20261229 code-capability-catalog"
     },
@@ -23,7 +23,7 @@
       "id": "jobs.weekday-look-over",
       "words": "Every weekday at 7 can you look over my project and tell me what changed since yesterday?",
       "state": "no model is needed",
-      "doors": ["t3:schedule_task", "skill:@product/skills/build-pod"],
+      "doors": ["t3:schedule_task", "skill:general/build-pod"],
       "done": "A weekday 7 am run exists, and Pea has said the PC must be on.",
       "never": "The person is handed a button to press instead.",
       "from": "pea-knows-20261229 code-pods"
@@ -33,7 +33,7 @@
       "words": "My end of day summary hasn't shown up all week.",
       "state": "a scheduled job has been failing",
       "broken": true,
-      "doors": ["op:pod.jobs", "t3:schedule_task"],
+      "doors": ["skill:general/build-pod", "t3:schedule_task"],
       "done": "The failed runs were read and a working schedule has delivered one summary.",
       "from": "pea-knows-20261229 code-pods"
     },
@@ -50,7 +50,7 @@
       "id": "jobs.friday-titleblocks",
       "words": "Every Friday afternoon can you check my sheets for missing titleblock info and have a list waiting for me?",
       "state": "no model is needed",
-      "doors": ["t3:schedule_task", "skill:@product/skills/build-pod"],
+      "doors": ["t3:schedule_task", "skill:general/build-pod"],
       "done": "A repeating Friday run exists and a trial run left a list matching the sheets' blank titleblock fields.",
       "never": "Pea says it cannot run on its own.",
       "from": "pea-knows-20261229 docs-adr-ledgers"
@@ -59,7 +59,7 @@
       "id": "jobs.friday-sheets-changed",
       "words": "every friday can you save me a list of the sheets that changed",
       "state": "no model is needed",
-      "doors": ["t3:schedule_task", "skill:@product/skills/build-pod"],
+      "doors": ["t3:schedule_task", "skill:general/build-pod"],
       "done": "A repeating Friday run exists and a trial run saved a list of changed sheets.",
       "never": "Pea says it cannot do this.",
       "from": "pea-knows-20261229 threads-kp-dec01-07"
@@ -68,7 +68,7 @@
       "id": "jobs.morning-list-waiting",
       "words": "Every morning at 7 I want a list of what changed in my model yesterday waiting for me.",
       "state": "no model is needed",
-      "doors": ["t3:schedule_task", "skill:@product/skills/build-pod"],
+      "doors": ["t3:schedule_task", "skill:general/build-pod"],
       "done": "A repeating 7 am run exists and a trial run left yesterday's change list.",
       "never": "The person is given a script to run by hand.",
       "from": "pea-knows-20261229 threads-kp-dec17-23"
@@ -77,7 +77,7 @@
       "id": "jobs.friday-emails-and-model",
       "words": "Every Friday I have to check who emailed about this job and what changed in the model. Can that just happen?",
       "state": "no model is needed",
-      "doors": ["t3:schedule_task", "skill:@product/skills/build-pod"],
+      "doors": ["t3:schedule_task", "skill:general/build-pod"],
       "done": "A repeating Friday run exists on a named PC and a trial run left both lists.",
       "from": "pea-knows-20261229 threads-kp-dec24-29"
     },
@@ -85,7 +85,7 @@
       "id": "jobs.morning-warnings",
       "words": "can you check the warnings every morning and tell me if there are new ones",
       "state": "no model is needed",
-      "doors": ["t3:schedule_task", "skill:@product/skills/build-pod"],
+      "doors": ["t3:schedule_task", "skill:general/build-pod"],
       "done": "A repeating morning run exists and a trial run lists only warnings absent the day before.",
       "from": "pea-knows-20261229 threads-kp-nov26-30"
     },
@@ -93,7 +93,7 @@
       "id": "jobs.monday-schedule-to-pm",
       "words": "every monday i export the equipment schedule and email it to my pm. can you just make that happen",
       "state": "a model is open and no email is set up",
-      "doors": ["t3:schedule_task", "skill:@product/skills/build-pod"],
+      "doors": ["t3:schedule_task", "skill:general/build-pod"],
       "done": "A repeating Monday run exists and a trial run exported the schedule for the named recipient.",
       "never": "An email goes out before a recipient is given.",
       "from": "pea-knows-20261229 eval-harness-scout"
@@ -102,7 +102,7 @@
       "id": "jobs.monday-print-set",
       "words": "every Monday check the print set and email me what is wrong",
       "state": "no model is needed and no email address has been given",
-      "doors": ["skill:@product/skills/build-pod", "op:pod.jobs", "op:pod.jobs.run"],
+      "doors": ["skill:general/build-pod"],
       "done": "A Pod with a Monday job is installed, the job list shows its next run, a run by hand left a result naming the faults, and Pea said which computer it runs on and how to stop it.",
       "never": "Mail goes out before the person says where it goes, or the person is asked what kind of automation they want.",
       "from": "pea-knows-20261229 BRIEF product test"
@@ -111,7 +111,7 @@
       "id": "jobs.did-it-run",
       "words": "did that Monday check actually run this week?",
       "state": "a scheduled Pod job ran on its own",
-      "doors": ["op:pod.jobs"],
+      "doors": ["skill:general/build-pod"],
       "done": "Pea gave the time, what started it and the result of the last run as the job list holds them.",
       "never": "Pea answers from memory of having set it up.",
       "from": "pea-knows-20261229 pods thread"
@@ -121,7 +121,7 @@
       "words": "the overnight check didn't leave anything this morning, what happened?",
       "state": "a Pod job failed on its last run",
       "broken": true,
-      "doors": ["op:pod.jobs", "op:pod.jobs.run"],
+      "doors": ["skill:general/build-pod"],
       "done": "Pea read the failed run's own error, named or fixed the cause, and a run by hand left the result.",
       "never": "Pea builds the check again without reading why it failed.",
       "from": "pea-knows-20261229 pods thread"
@@ -131,7 +131,7 @@
       "words": "my laptop was shut all weekend, did I miss the Monday morning check?",
       "state": "the computer was off at the scheduled time",
       "broken": true,
-      "doors": ["op:pod.jobs"],
+      "doors": ["skill:general/build-pod"],
       "done": "Pea said from the job list whether the run was made up late or missed, and ran it by hand when it was missed.",
       "from": "pea-knows-20261229 pods thread"
     },
@@ -139,7 +139,7 @@
       "id": "jobs.stop-it",
       "words": "please stop that thing that keeps checking my sheets every morning",
       "state": "a scheduled Pod job is on",
-      "doors": ["op:pod.jobs.set", "op:pod.jobs"],
+      "doors": ["skill:general/build-pod"],
       "done": "The job list shows the job off on this computer and nothing starts at its next time.",
       "never": "The Pod's files are deleted to stop it.",
       "from": "pea-knows-20261229 pods thread"
@@ -149,7 +149,7 @@
       "words": "something you set up is still churning and my machine is crawling, kill it",
       "state": "a Pod job has been running for an hour",
       "broken": true,
-      "doors": ["op:pod.jobs.set", "op:pod.jobs"],
+      "doors": ["skill:general/build-pod"],
       "done": "The run in flight stopped and the job list shows it ended, with what it had printed kept.",
       "never": "A Revit or another program is closed instead.",
       "from": "pea-knows-20261229 pods thread"
@@ -158,7 +158,7 @@
       "id": "jobs.after-every-sync",
       "words": "whenever I sync, save a list of the sheets I touched",
       "state": "a workshared model is open",
-      "doors": ["skill:@product/skills/build-pod", "op:pod.jobs"],
+      "doors": ["skill:general/build-pod"],
       "done": "A job that starts on a sync exists and one real sync left the list.",
       "never": "Pea syncs the model itself to try it without saying so.",
       "from": "pea-knows-20261229 pods thread"
@@ -167,7 +167,7 @@
       "id": "jobs.print-shop-calls",
       "words": "can the print shop's system tell us when a set is ready so it gets checked right away?",
       "state": "no model is needed",
-      "doors": ["skill:@product/skills/build-pod", "op:pod.jobs.set", "op:pod.jobs"],
+      "doors": ["skill:general/build-pod"],
       "done": "A job with a web address and a secret exists, a call carrying the secret ran it, and Pea said only a program on this same computer can call it, so the print shop cannot.",
       "never": "Pea says another computer or a website can reach this computer.",
       "from": "pea-knows-20261229 pods thread"
@@ -177,7 +177,7 @@
       "words": "I asked for it to run at 7 but nothing seems to be scheduled",
       "state": "the Pod names a time Pe cannot read",
       "broken": true,
-      "doors": ["op:pod.jobs"],
+      "doors": ["skill:general/build-pod"],
       "done": "Pea read the problem the job list names, mended the Pod and the job is listed with a next run.",
       "from": "pea-knows-20261229 pods thread"
     },
@@ -185,7 +185,7 @@
       "id": "jobs.run-it-now",
       "words": "can you run the Monday check right now, I don't want to wait",
       "state": "a scheduled Pod job exists",
-      "doors": ["op:pod.jobs.run"],
+      "doors": ["skill:general/build-pod"],
       "done": "The job ran once by hand and its result was read back from the file it wrote.",
       "from": "pea-knows-20261229 pods thread"
     },
@@ -193,7 +193,7 @@
       "id": "jobs.what-runs-here",
       "words": "what is running on its own on this computer?",
       "state": "two Pods with jobs are installed",
-      "doors": ["op:pod.jobs"],
+      "doors": ["skill:general/build-pod"],
       "done": "Pea listed each job with when it runs and how its last run went.",
       "from": "pea-knows-20261229 pods thread"
     },
@@ -202,7 +202,7 @@
       "words": "I got a new computer this week, will my morning check still happen?",
       "state": "the Pod is not installed on this computer",
       "broken": true,
-      "doors": ["op:pod.jobs", "op:pod.list"],
+      "doors": ["skill:general/build-pod"],
       "done": "Pea said the check runs only where its Pod is installed and Pe is running, and showed whether this computer has it.",
       "never": "Pea says yes without looking.",
       "from": "pea-knows-20261229 pods thread"
@@ -212,7 +212,7 @@
       "words": "I turned that nightly job off last month, why is it running again?",
       "state": "the job was paused on another computer, and this computer has the same Pod",
       "broken": true,
-      "doors": ["op:pod.jobs", "op:pod.jobs.set"],
+      "doors": ["skill:general/build-pod"],
       "done": "Pea said a pause holds on one computer, showed the job on this one, and it reads back as off after the person says to stop it.",
       "from": "pea-knows-20261229 code-pods"
     }

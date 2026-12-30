@@ -6,7 +6,7 @@
       "id": "scripts.fill-load-spreadsheet",
       "words": "Fill in our load spreadsheet with the airflows from this model.",
       "state": "a model is open",
-      "doors": ["op:scripting.execute"],
+      "doors": ["skill:general/write-revit-csharp-script"],
       "done": "The spreadsheet's airflow cells equal the airflows read from the model, and rooms with no airflow stay blank.",
       "never": "An airflow is invented for a room that has none.",
       "from": "pea-knows-20261229 code-browser-outside"
@@ -16,7 +16,7 @@
       "words": "That preview thing just gives me an error on the live model. Can you still show me what would change?",
       "state": "a workshared model is open",
       "broken": true,
-      "doors": ["op:instances.open"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.openDocument"],
       "done": "The change was run in a disposable copy and its before and after values are shown.",
       "never": "The live model changed.",
       "from": "pea-knows-20261229 code-scripting-power"
@@ -25,7 +25,7 @@
       "id": "scripts.feet-of-pipe",
       "words": "How many feet of each pipe size are in the chilled water system?",
       "state": "a model is open",
-      "doors": ["op:mep.system.members", "op:scripting.execute"],
+      "doors": ["tool:run", "skill:general/write-revit-csharp-script"],
       "done": "Totals by size equal the summed lengths of that system's pipes, with exclusions stated.",
       "from": "pea-knows-20261229 code-space-geometry"
     },
@@ -33,7 +33,7 @@
       "id": "scripts.parameter-not-in-schedule",
       "words": "Why won't this parameter show up in my schedule?",
       "state": "a model is open",
-      "doors": ["skill:@product/skills/survey-revit-model"],
+      "doors": ["skill:general/survey-revit-model"],
       "done": "The binding, category or parameter kind named as the cause matches the model.",
       "from": "pea-knows-20261229 threads-kp-nov20-25"
     },
@@ -42,7 +42,7 @@
       "words": "this model is so slow today, whats doing it",
       "state": "a model is open",
       "broken": true,
-      "doors": ["skill:@product/skills/survey-revit-model"],
+      "doors": ["skill:general/survey-revit-model"],
       "done": "The causes named are backed by counts or sizes read from this model.",
       "never": "A cause is guessed.",
       "from": "pea-knows-20261229 threads-kp-oct"
@@ -51,7 +51,7 @@
       "id": "scripts.actually-connected",
       "words": "Is that duct actually connected to the air handler? It looks like it, but the numbers are off.",
       "state": "a model is open",
-      "doors": ["op:mep.system.members", "skill:@product/skills/calc-duct-pressure-drop"],
+      "doors": ["tool:run", "skill:general/calc-duct-pressure-drop"],
       "done": "The connection state matches the connectors read on the duct and the air handler.",
       "from": "pea-knows-20261229 threads-local-crusades"
     }

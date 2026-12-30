@@ -111,6 +111,7 @@ function makeBatchPair(options: BatchOptions = {}) {
           Effect.gen(function* () {
             if (ctx.target?.kind !== "document")
               return yield* new Refused({
+                next: { kind: "again" },
                 problem: "target.missing",
                 status: 422,
                 message: "Exact document target is required",
@@ -119,6 +120,7 @@ function makeBatchPair(options: BatchOptions = {}) {
             const stored = yield* (yield* WorkRead).get(work.key);
             if (stored.revision !== work.revision)
               return yield* new Refused({
+                next: { kind: "again" },
                 problem: "work.stale",
                 status: 409,
                 message: `Work revision moved (${work.revision} vs ${stored.revision})`,
@@ -168,6 +170,7 @@ function makeBatchPair(options: BatchOptions = {}) {
             const changed = previewOnly ? [] : sealDiff(chosen?.seal, seal);
             if (changed.length > 0)
               return yield* new Refused({
+                next: { kind: "again" },
                 problem: "preview.stale",
                 status: 409,
                 message: `Plan changed; plan again (${changed.join(", ")})`,
@@ -196,6 +199,7 @@ function makeBatchPair(options: BatchOptions = {}) {
             if (prepared.envelope.previewOnly) {
               if (options.review === "failed")
                 return yield* new Refused({
+                  next: { kind: "again" },
                   problem: "domain.refused",
                   message: "Failed review",
                   status: 409,
@@ -236,6 +240,7 @@ function makeBatchPair(options: BatchOptions = {}) {
                 yield* Deferred.await(options.pause.resume);
               } else {
                 return yield* new Refused({
+                  next: { kind: "again" },
                   problem: `step.${sent.outcome.kind}`,
                   status: 409,
                   message: `Leaf ${leaf.name} did not succeed`,

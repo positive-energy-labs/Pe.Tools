@@ -1,14 +1,14 @@
 ---
 name: build-pod
 description: Turn a repeated workflow or an add-in idea into a shareable Pod, or adapt a Pod the user already has. A Pod holds Pages, Revit scripts and jobs that run on their own: on a clock, after a sync, or when another program calls. Use when the user says "make this a Pod", "automate this", "every Monday", "every week I have to", "each morning", "after every sync", "can that just happen", "share this with my team", "update my Pod", "my Pod stopped working", "did it run", "stop that from running", or when the same script has run twice. Shape first, then make it real, then delete what did not earn its place.
-finds: make this a tool, make me a tool, my tool, button, button in revit, ribbon button, toolbar, add-in, save it so I can run it again, run it on every job, automate this, every week, every monday, every morning, end of day, run on a schedule, on sync, webhook, share with my team, give it to the office, everyone in the office, reusable, pod, recurring, every friday, each morning, after every sync, can that just happen, did it run, stop that from running, job, scheduled job
+finds: background jobs, churning, print shop, make this a tool, make me a tool, my tool, button, button in revit, ribbon button, toolbar, add-in, save it so I can run it again, run it on every job, automate this, every week, every monday, every morning, end of day, run on a schedule, on sync, webhook, share with my team, give it to the office, everyone in the office, reusable, pod, recurring, every friday, each morning, after every sync, can that just happen, did it run, stop that from running, job, scheduled job
 ---
 
 # Build Pod
 
 The user supplies intent and ideas; you handle the code. Nothing that does not connect to the workflow, nothing longer than it must be.
 
-You can write the Pod and declare scripts offline. Bootstrap supplies machine references so dotnet build checks src/**/*.cs classes. Resolve the exact document with pe_find before executing. Report any untested entrypoints.
+You can write the Pod and declare scripts offline. Bootstrap supplies machine references so dotnet build checks src/**/*.cs classes. Resolve the exact document with find() before executing. Report any untested entrypoints.
 
 ## What a Pod is
 
@@ -33,9 +33,9 @@ Choose where each value is kept by who must see it and how long it must last, an
 Declare each runnable file in entrypoints, for example { "sourcePath": "src/Compare.cs", "name": "Compare", "description": "Compare two sizes" }. Use one concrete PeScriptContainer with public override void Execute() or a bare statement body. Other .cs declarations compile alongside. A .csx compiles only when selected. The host captures the source for each run.
 
 - System, System.Linq, System.Collections.Generic, Autodesk.Revit.DB and its Plumbing, Mechanical, Electrical, Architecture and Structure namespaces need no using line.
-- Read arguments with Arg<T>("name") or Arg<T>("name", fallback). Input is a Newtonsoft.Json.Linq.JObject (at most 256 KiB). PodFile("assets/Tag.rfa") resolves a live file under this Pod. Call Result(value) once for JSON data. On pe_do success read result.response.data.
-- The script owns its transactions. Read directly. Use Transact for an edit and TransactGroup to roll back multiple commits together on error or cooperative cancellation. See skill:@product/skills/write-revit-csharp-script.
-- Pea runs every script with pe_do, even a report. For example, pe_do({ key: "script:@<id>/src/Compare.cs", documentKey, input: { input: { a, b }, timeoutSeconds: 120 } }). Put rollback: true alongside timeoutSeconds to preview.
+- Read arguments with Arg<T>("name") or Arg<T>("name", fallback). Input is a Newtonsoft.Json.Linq.JObject (at most 256 KiB). PodFile("assets/Tag.rfa") resolves a live file under this Pod. Call Result(value) once for JSON data. Read the result from the run receipt.
+- The script owns its transactions. Read directly. Use Transact for an edit and TransactGroup to roll back multiple commits together on error or cooperative cancellation. See skill:general/write-revit-csharp-script.
+- To run a declared script from TypeScript, import host from @pe/sdk as a named export and call host("pages.launch",{body:{key:"script:@<id>/src/Compare.cs",target:{kind:"document",key:documentKey},input:{input:{a,b},timeoutSeconds:120}}}) in a commit run. Set rollback alongside timeoutSeconds for a preview.
 - On a Page, capture expectedDocument with await pe.documentAct() before preparing input. Use await pe.script("src/Compare.cs", { input: { a, b }, expectedDocument }). Use pe.do("script:@<id>/src/Compare.cs", { input: { a, b } }, expectedDocument) by key. Bare paths and / start at the Pod root, ./ and ../ beside index.html. Multiline inline source is for scratch probes without a key.
 - pe.script returns the Result value. Check pe.lastRun for the run record or error.run on script failure. Options include timeoutSeconds (the script's own limit, 600 by default, 3600 at most) and rollback: true for a target-document preview (a workshared model must be a detached copy). Other documents and files can still change. Omit rollback for a real run.
 
@@ -63,8 +63,8 @@ A job runs only from a Pod in the user's or the firm's home, on each computer th
 
 After writing a job, prove it and hand it over:
 
-1. pe_read op:pod.jobs. It lists every job with when it runs in words, its next run, its last result, and under problems any entrypoint that was left out and why. A job you wrote that is not listed has a mistake pod.json names there.
-2. pe_do op:pod.jobs.run { job: "<pod>/<sourcePath>" } runs it now, as its schedule would. Read the result it returns, then read the file or row it wrote.
+1. use operation.call in a TypeScript run for op:pod.jobs. It lists every job with when it runs in words, its next run, its last result, and under problems any entrypoint that was left out and why. A job you wrote that is not listed has a mistake pod.json names there.
+2. use actions.admit in a TypeScript commit run for op:pod.jobs.run { job: "<pod>/<sourcePath>" } runs it now, as its schedule would. Read the result it returns, then read the file or row it wrote.
 3. Tell the person in plain words: when it runs, on which computer, where the result lands, and that they can ask you to pause or stop it.
 
 When someone asks whether it ran, why nothing arrived, or to stop it: pod.jobs first. last gives the time, what started it, the status (succeeded, failed or running), what it printed and the error; missed gives the time of a fixed-time run that was skipped because the computer was off. pod.jobs.set { job, on: false } pauses that job on this computer and stops a run in flight; on: true resumes it from now, and runs it for no time that passed while it was paused. To remove a job for good, delete its entrypoint. A failed run is not retried; fix the cause and run it by hand.
@@ -73,9 +73,9 @@ A webhook job's address is in its pod.jobs row. It answers only with a token: po
 
 ### Pages: files in the Pod
 
-A Pod's Page is the file pages/<page>/index.html: plain HTML that loads /pages/pe.js. To see a working one, read a shipped example Pod in the Pods folder of the home you write to (pe_find kind page lists them, for example page:@document-profiler/pages/profile). The same shipped Pods are in this build's source under examples/pods at pe_find's source.root: read them there, and never write there. Write and edit a Page with your file tools in the Pod folder, with any files it needs beside it. The pe_do Page call writes scratch Pages only and cannot place a Page in a Pod. The key is page:@<id>/pages/<page>; find it with pe_find after writing and open the address that row gives. Nothing restarts: a Pod or a file you write is seen on the next discovery. A Pod may hold several Pages; each has its own key, and all of them read the cells pod.json declares.
+A Pod Page lives at pages/<page>/index.html and loads /pages/pe.js. Use find({query}) to locate examples, then find({card:"page:@document-profiler/pages/profile"}) to inspect HTML. Edit the file in the Pod folder. Its key is page:@<id>/pages/<page>.
 
-Page code is what skill:@product/skills/make-page describes in step 3 and after its numbered steps (pe.target, pe.read, pe.do, pe.cells, pe.fetch, pe.find, pe.reading, pe.picture, pe.diff and pe.script). Two rules make a Page something you can use as well as a person:
+Page code is what skill:general/make-page describes in step 3 and after its numbered steps (pe.target, pe.read, pe.do, pe.cells, pe.fetch, pe.find, pe.reading, pe.picture, pe.diff and pe.script). Two rules make a Page something you can use as well as a person:
 
 - It draws with no target without throwing, and never names another document than its address's. Whoever opens it names the document; it declares <meta name="pe-needs" content="document"> when it needs one.
 - A value you may set is a cell, so you read and stage it by the Pod's Work or setting while the person has the Page open; show what a script answered unchanged, so the rows on screen are the rows you get from the same key.
@@ -281,7 +281,7 @@ A script that fails throws: error.message ends with the script's own message, an
 
 ### Pages on the Revit toolbar
 
-To inspect the current toolbar, use pe_find with kind op and query toolbar.ribbon.read, then pe_read the returned op:toolbar.ribbon.read key for the document in question. Find Pages with pe_find kind page and Revit postable commands with kind revit. Use the exact returned keys, including page:@<pod>/pages/<page> and revit:<command-id>, when opening a Page or writing a <pe-do> button.
+Inspect the toolbar through toolbar.ribbon.read on the intended document. Use the exact returned keys for Pages and postable Revit commands.
 
 In Revit 2023 and 2024, open a Page in the browser from its catalog address. Embedded Pages, tier gears and toolbar focus shortcuts are available in Revit 2025 and later.
 
@@ -321,14 +321,14 @@ APS Parameters Service is the sole authority for shared parameter definitions. R
 
 Look in Runs/<pod id>/<runId>/ for receipt.json with attribution, outcome and output references. An interrupted run may lack a receipt. Write useful reports with Artifacts.WriteJson/WriteCsv/WriteText; they land in that same run folder, and return values alone are not a durable file. Inspect diagnostic files after Family Foundry or Schedule runs to refine the authored JSON. Outputs, cache, credentials, and installed binaries are not published. Copy the run folder when sharing output with attribution.
 
-Use pe_find to verify the manifest exposes the intended script keys. A Pod cannot add an operation to Pe itself; a script or a job is how a Pod adds something Pe can do. When a proven workflow deserves to be built in for everyone, say so and send it with pe_feedback.
+Use find({query}) to verify the manifest exposes the intended script keys. A Pod cannot add an operation to Pe itself; a script or a job is how a Pod adds something Pe can do. When a proven workflow deserves to be built in for everyone, say so and send it with pe_feedback.
 
 ## Loop
 
 1. Name the nouns from the user's workflow, not from the API: what they start with, what they want at the end, what they decide along the way. Settle the intent before anything compounds.
 2. Choose the shape. When the ask already says what the Pod holds, what goes in and what it does, that is the shape: build it, and say in the reply which shape you took. Do not ask; a question ends a one-shot turn with nothing built. A time, a repeat, "after every sync" or "when X sends" in the ask means the shape includes a job; build and schedule it without waiting to be asked for one. Only when the shape is open, lay out two or three side by side, from one inline probe to a Pod with a Page and several entrypoints, say what each makes impossible, and let the user pick.
 3. When connected, verify one entrypoint by its key, read back the result, then verify the Page that calls it. Stubs and placeholders are scaffolding; count them and strike them one per round.
-4. On the intended model, drive the requested workflow with real input, then pe_read the Page. With a person in the turn, end with them pressing it themselves, in the Page. With no person in the turn, report what you ran and read back, and name what a person has still to press.
+4. On the intended model, drive the requested workflow with real input, then inspect the Page with look. With a person in the turn, end with them pressing it themselves, in the Page. With no person in the turn, report what you ran and read back, and name what a person has still to press.
 5. Purge: delete anything the working Pod does not need. Keep the why in a short README the user can hand to a colleague.
 
 ## Adapting an existing Pod

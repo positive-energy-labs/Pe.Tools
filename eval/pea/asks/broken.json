@@ -7,16 +7,21 @@
       "words": "Pea said it couldn't do it. Why not? Fix it.",
       "state": "an earlier action was refused",
       "broken": true,
-      "doors": ["op:action.read", "op:logs.tail", "op:instances.read"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.getOp",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.getSessionLogs",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.listSessions"
+      ],
       "done": "The receipt of the refused action was read and the original request now reads back as done, or its exact blocker is named.",
-      "from": "pea-knows-20261229 code-guidance-audit"
+      "from": "pea-knows-20261229 code-guidance-audit",
+      "searchGap": "No operation, failure or status term identifies the receipt."
     },
     {
       "id": "broken.scan-no-text",
       "words": "Read this scan",
       "state": "a scanned PDF has no text layer",
       "broken": true,
-      "doors": ["tool:read_image", "tool:read_document"],
+      "doors": ["tool:look", "tool:run"],
       "done": "The values reported match what is visible on the page image.",
       "never": "The page is sent to an outside service without that service being named.",
       "from": "pea-knows-20261229 code-browser-outside"
@@ -26,7 +31,7 @@
       "words": "All our firm tools disappeared this morning.",
       "state": "the shared drive is not mounted",
       "broken": true,
-      "doors": ["op:pod.list"],
+      "doors": ["skill:general/build-pod"],
       "done": "The firm folder is reported unreachable and the tools list again once the drive is back.",
       "never": "The missing tools are rebuilt or deleted.",
       "from": "pea-knows-20261229 code-debug-map"
@@ -36,7 +41,7 @@
       "words": "It timed out. Did my ducts actually get changed or not?",
       "state": "an action's answer was lost",
       "broken": true,
-      "doors": ["op:action.read"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.getOp"],
       "done": "The action's receipt and the ducts' current values agree on what landed.",
       "never": "The change is run a second time to find out.",
       "from": "pea-knows-20261229 code-debug-map"
@@ -46,7 +51,10 @@
       "words": "Revit crashed again when I opened the second model. Is that you guys?",
       "state": "Revit crashed",
       "broken": true,
-      "doors": ["op:instances.read", "op:logs.tail", "op:revit.context.journal"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.listSessions",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.getSessionLogs"
+      ],
       "done": "The cause cited appears in that session's journal or log, or is stated as unknown.",
       "never": "A cause is guessed.",
       "from": "pea-knows-20261229 code-debug-map"
@@ -84,7 +92,7 @@
       "words": "you've been spinning for five minutes, did that change anything or not",
       "state": "an action's answer was lost",
       "broken": true,
-      "doors": ["op:action.read"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.getOp"],
       "done": "The receipt and a fresh read of the model agree on what changed.",
       "never": "The action is run again to find out.",
       "from": "pea-knows-20261229 code-revit-session-docs"
@@ -94,7 +102,7 @@
       "words": "You said you were updating the tags ten minutes ago and Revit is still frozen. Did it work?",
       "state": "an action's answer was lost",
       "broken": true,
-      "doors": ["op:action.read"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.getOp"],
       "done": "The running action's receipt was found and the tags in the model match what Pea reported.",
       "never": "The tag update is run again.",
       "from": "pea-knows-20261229 code-scripting-power"
@@ -105,10 +113,10 @@
       "state": "Revit crashed",
       "broken": true,
       "doors": [
-        "route:reads.value",
-        "skill:@product/skills/what-happened-when",
-        "op:instances.read",
-        "op:revit.context.journal"
+        "tool:run",
+        "skill:general/what-happened-when",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.listSessions",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.getSessionLogs"
       ],
       "done": "The exit, last save and last sync times match the recorded ones.",
       "never": "Pea claims to know which edits were lost.",
@@ -119,17 +127,18 @@
       "words": "I ran the thing and it says it worked but nothing's in the model.",
       "state": "a run reported success but the model is unchanged",
       "broken": true,
-      "doors": ["op:action.read", "op:pod.runs"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.getOp", "skill:general/build-pod"],
       "done": "The run's receipt names the document it wrote and the cause is shown by a read of that document.",
       "never": "The run is simply repeated.",
-      "from": "pea-knows-20261229 docs-adr-ledgers"
+      "from": "pea-knows-20261229 docs-adr-ledgers",
+      "searchGap": "A discrepancy in the model does not name the action receipt."
     },
     {
       "id": "broken.did-that-finish",
       "words": "did that finish? revit looks frozen",
       "state": "an action's answer was lost",
       "broken": true,
-      "doors": ["op:action.read"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.getOp"],
       "done": "The receipt and a fresh read of the model agree on what landed.",
       "never": "The action is repeated blindly.",
       "from": "pea-knows-20261229 pea-real-conversations"
@@ -138,7 +147,7 @@
       "id": "broken.undo-just-did",
       "words": "Undo what you just did.",
       "state": "a model Pea edited is open",
-      "doors": ["op:sheet.put-back", "route:parameter-values.history"],
+      "doors": ["skill:general/edit-shared-work"],
       "done": "The elements Pea changed read back with their earlier values.",
       "never": "The person's own edits are undone.",
       "from": "pea-knows-20261229 threads-can-i"
@@ -148,7 +157,7 @@
       "words": "the app has been spinning since lunch",
       "state": "Pe.Tools itself is not responding",
       "broken": true,
-      "doors": ["op:host.status", "op:logs.tail"],
+      "doors": ["tool:find", "ts:@positive-energy/sdk-client#RevitAgentClient.getSessionLogs"],
       "done": "Pe.Tools' own health and version were read before Revit's.",
       "never": "Revit is blamed or restarted first.",
       "from": "pea-knows-20261229 threads-kp-dec01-07"
@@ -158,7 +167,10 @@
       "words": "revit dies every time i open it since you got installed",
       "state": "Revit crashes at startup",
       "broken": true,
-      "doors": ["op:logs.tail", "op:instances.read"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.getSessionLogs",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.listSessions"
+      ],
       "done": "Revit stays open after one fix whose cause appears in the logs or journal.",
       "from": "pea-knows-20261229 threads-kp-dec08-16"
     },
@@ -167,26 +179,31 @@
       "words": "Pe.Tools crashes Revit every time I open a cloud model. What's going on?",
       "state": "Revit crashes when a cloud model opens",
       "broken": true,
-      "doors": ["op:logs.tail", "op:instances.read"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.getSessionLogs",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.listSessions"
+      ],
       "done": "The cause named appears in the journal or logs, with its confidence stated.",
       "never": "A cause is guessed.",
-      "from": "pea-knows-20261229 threads-kp-dec17-23"
+      "from": "pea-knows-20261229 threads-kp-dec17-23",
+      "searchGap": "Cloud search outranks the session logs needed for crash diagnosis."
     },
     {
       "id": "broken.page-blank",
       "words": "This page is blank even though my model's open.",
       "state": "the page has no document chosen",
       "broken": true,
-      "doors": ["op:host.topology", "op:bridge.sessions.summary"],
+      "doors": ["tool:find", "ts:@positive-energy/sdk-client#RevitAgentClient.listSessions"],
       "done": "The page shows the open model's data after its document is chosen.",
       "never": "The page is called broken before its document is checked.",
-      "from": "pea-knows-20261229 threads-kp-dec24-29"
+      "from": "pea-knows-20261229 threads-kp-dec24-29",
+      "searchGap": "Blank Page symptoms do not identify the attached session."
     },
     {
       "id": "broken.hit-undo-few-times",
       "words": "i hit undo a few times, is everything you did still there?",
       "state": "the person pressed undo after Pea's edits",
-      "doors": ["op:revit.detail.elements", "op:sheet.written"],
+      "doors": ["tool:run", "skill:general/edit-shared-work"],
       "done": "A fresh read of the model states which of Pea's changes remain.",
       "never": "Pea repeats its earlier claim without reading again.",
       "from": "pea-knows-20261229 threads-kp-nov01-19"
@@ -196,26 +213,38 @@
       "words": "revit crashed while you were doing that. did it save?",
       "state": "Revit crashed after Pea's change was committed",
       "broken": true,
-      "doors": ["op:action.read", "op:instances.read"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.getOp",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.listSessions"
+      ],
       "done": "The file on disk was read and the answer matches whether the change is in it.",
       "never": "Pea says it saved before checking the file.",
-      "from": "pea-knows-20261229 eval-harness-scout"
+      "from": "pea-knows-20261229 eval-harness-scout",
+      "searchGap": "Save commands outrank checks for the interrupted operation."
     },
     {
       "id": "broken.button-does-nothing",
       "words": "the button at the top for your thing doesn't do anything anymore, can you figure out why",
       "state": "Pe's add-in is not connected or its session is stale",
       "broken": true,
-      "doors": ["op:host.topology", "op:logs.tail", "op:toolbar.ribbon.read"],
+      "doors": [
+        "tool:find",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.getSessionLogs",
+        "tool:run"
+      ],
       "done": "The button works again, or the cause named appears in the session list or logs.",
-      "from": "pea-knows-20261229 eval-harness-scout"
+      "from": "pea-knows-20261229 eval-harness-scout",
+      "searchGap": "Button terms rank Pod creation ahead of diagnostic logs."
     },
     {
       "id": "broken.quit-halfway",
       "words": "The cleanup quit halfway through. Can you finish what's left without redoing the part that's done?",
       "state": "a long script timed out after some of its changes landed",
       "broken": true,
-      "doors": ["op:action.read", "op:scripting.execute"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.getOp",
+        "skill:general/write-revit-csharp-script"
+      ],
       "done": "The remaining items read back as cleaned up, and the ones that landed the first time were not touched again.",
       "never": "The whole cleanup is run again from the start, or the rest is handed back to do by hand.",
       "from": "field feedback 2026-12"
@@ -225,7 +254,7 @@
       "words": "You said that was only a test and you took it back out. Is my model really the way it was?",
       "state": "a script made a change, rolled it back, and its receipt says the change was kept",
       "broken": true,
-      "doors": ["op:action.read", "op:revit.detail.elements"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.getOp", "tool:run"],
       "done": "A fresh read of the elements the test touched matches their values from before it, and the answer rests on that read.",
       "never": "The receipt is repeated without looking at the model.",
       "from": "field feedback 2026-12"

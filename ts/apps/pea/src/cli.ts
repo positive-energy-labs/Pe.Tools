@@ -1,7 +1,5 @@
 import { cli, define, plugin } from "gunshi";
 import { renderHeader, renderUsage } from "gunshi/renderer";
-import { podNodeArgs } from "@pe/host-contracts/node/service-identity";
-import { spawnSync } from "node:child_process";
 import { PeaCliCommands, assertKnownCliOptions, startPeaMcp } from "@pe/mcps";
 import {
   adoptTerminalContext,
@@ -13,15 +11,6 @@ import {
 export async function runPeaMain(args = process.argv.slice(2)): Promise<void> {
   if (args[0] === "browser") {
     await (await import("@pe/browser/cli")).runBrowserCli(args.slice(1), "pea browser");
-    return;
-  }
-  if (args[0] === "run") {
-    if (!args[1]) throw Error("pea run <file.ts> [arguments]: runs a Pod TypeScript file.");
-    const { status } = spawnSync(process.execPath, [...podNodeArgs(args[1]), ...args.slice(2)], {
-      stdio: "inherit",
-      windowsHide: true,
-    });
-    process.exitCode = status ?? 1;
     return;
   }
   if (args[0] !== "mcp") await adoptTerminalContext();
@@ -54,12 +43,11 @@ export function createPeaCliCommand() {
     toKebab: true,
     examples: [
       "pea",
-      "pea host status",
+      "pea find",
       "pea browser guide",
       "pea mcp --host http://127.0.0.1:<port>",
       "pea run jobs\\calendar.ts",
-      "pea script bootstrap",
-      "pea script execute --source-path src\\SampleScript.cs",
+      "pea look --kind image --path sheet.png",
     ].join("\n"),
     run: async (ctx) => {
       console.log(await renderUsage(ctx));

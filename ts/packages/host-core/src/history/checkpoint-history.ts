@@ -491,6 +491,7 @@ export const makeCheckpointHistory: Effect.Effect<
       Effect.mapError(
         () =>
           new Refused({
+            next: { kind: "again" },
             problem: "history.unavailable",
             message: "Authority database fence could not be read",
             status: 503,
@@ -499,6 +500,7 @@ export const makeCheckpointHistory: Effect.Effect<
     );
     if (!fence.open) {
       return yield* new Refused({
+        next: { kind: "again" },
         problem: "history.unavailable",
         message: `Authority database is fenced: ${fence.reason}`,
         status: 409,
@@ -511,6 +513,7 @@ export const makeCheckpointHistory: Effect.Effect<
         Effect.mapError(
           () =>
             new Refused({
+              next: { kind: "again" },
               problem: "history.unavailable",
               message: "Failed to read the answers kept for checkpoint",
               status: 503,
@@ -532,6 +535,7 @@ export const makeCheckpointHistory: Effect.Effect<
       Effect.mapError(
         () =>
           new Refused({
+            next: { kind: "again" },
             problem: "history.unavailable",
             message: "Failed to read the Space evidence watermark for checkpoint",
             status: 503,
@@ -547,6 +551,7 @@ export const makeCheckpointHistory: Effect.Effect<
             Effect.mapError(
               () =>
                 new Refused({
+                  next: { kind: "again" },
                   problem: "history.unavailable",
                   message: "Failed to read the Space evidence of the open document for checkpoint",
                   status: 503,
@@ -567,6 +572,7 @@ export const makeCheckpointHistory: Effect.Effect<
         Effect.mapError(
           () =>
             new Refused({
+              next: { kind: "again" },
               problem: "history.unavailable",
               message: "Failed to read document Work for checkpoint",
               status: 503,
@@ -597,6 +603,7 @@ export const makeCheckpointHistory: Effect.Effect<
 
     const storageFull = (neededBytes: number) =>
       new Refused({
+        next: { kind: "again" },
         problem: "history.storage-full",
         message: `Checkpoint history byte cap exceeded (${neededBytes} > ${maxBytes} bytes)`,
         status: 507,
@@ -614,6 +621,7 @@ export const makeCheckpointHistory: Effect.Effect<
         Effect.mapError(
           () =>
             new Refused({
+              next: { kind: "again" },
               problem: "history.unavailable",
               message: "Failed to persist checkpoint Work blob",
               status: 503,
@@ -725,6 +733,7 @@ export const makeCheckpointHistory: Effect.Effect<
         Effect.mapError(
           () =>
             new Refused({
+              next: { kind: "again" },
               problem: "history.unavailable",
               message: "Failed to commit checkpoint point",
               status: 503,
@@ -785,6 +794,7 @@ export const makeCheckpointHistory: Effect.Effect<
         yield* Deferred.fail(
           cmd.reply,
           new Refused({
+            next: { kind: "again" },
             problem: "history.unavailable",
             message: "CheckpointHistory closed before sealing checkpoint",
             status: 503,
@@ -858,6 +868,7 @@ export const makeCheckpointHistory: Effect.Effect<
   ): Effect.fn.Return<HistoryPoint, Refused> {
     if (closed) {
       return yield* new Refused({
+        next: { kind: "again" },
         problem: "history.unavailable",
         message: "CheckpointHistory is closed",
         status: 503,

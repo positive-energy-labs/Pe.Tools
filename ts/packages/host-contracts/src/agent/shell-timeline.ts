@@ -6,7 +6,7 @@ import { workKeySchema } from "./route-state.ts";
 
 export type { ShellTimelineActor } from "./caller.ts";
 
-export const SHELL_TIMELINE_READ = "shell.timeline";
+const SHELL_TIMELINE_READ = "shell.timeline";
 export const SHELL_TIMELINE_LIMIT = 500;
 
 export const shellTimelineArgsSchema = z.strictObject({ document: documentKeySchema });
@@ -93,6 +93,6 @@ export type ShellTimeline = z.infer<typeof shellTimelineSchema>;
 
 export const shellTimeline = {
   key: SHELL_TIMELINE_READ,
-  help: "shell.timeline reads one document's own history, Revit open or closed: its latest 500 events, oldest first. Pass document, a documentKey from pe_find or a shell.activity row. Rows are opens, closes, syncs (label says who synchronized), commands run on it (label is the command; op:action.read takes target.id), Work edits, History points and alternatives. A document-sync row's target.id is the occurrence id op:document.sync.compare and op:document.sync.impact take. syncGap gives the reason when there are no sync rows. Saves are in shell.activity.",
+  help: "shell.timeline reads one document's own history, Revit open or closed: its latest 500 events, oldest first. Pass document, a documentKey from find() or a shell.activity row. Rows are opens, closes, syncs (label says who synchronized), commands run on it (label is the command; op:action.read takes target.id), Work edits, History points and alternatives. A document-sync row's target.id is the occurrence id op:document.sync.compare and op:document.sync.impact take. syncGap gives the reason when there are no sync rows. Saves are in shell.activity.",
   input: shellTimelineArgsSchema,
 } as const;

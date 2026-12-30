@@ -78,6 +78,7 @@ export function podReadings(
             const published = rows.get(document);
             if (!published || published === "withdrawn")
               return yield* new Refused({
+                next: { kind: "again" },
                 problem: "reading.not-published",
                 status: 409,
                 message:

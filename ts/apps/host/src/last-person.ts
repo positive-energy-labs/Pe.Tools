@@ -47,6 +47,7 @@ export const recordingPerson = Effect.gen(function* () {
   const seen = yield* (yield* LastPerson).read;
   if (Option.isSome(seen)) return seen.value;
   return yield* new Refused({
+    next: { kind: "person" },
     problem: "decision.person-unknown",
     status: 409,
     message:

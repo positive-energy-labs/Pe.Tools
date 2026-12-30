@@ -6,7 +6,7 @@
       "id": "rooms.report-revised",
       "words": "The load report just got revised. Which rooms' airflow changed, and does anything we already picked need another look?",
       "state": "a model is open",
-      "doors": ["route:reads.value", "op:loads.report"],
+      "doors": ["tool:run"],
       "done": "The listed rooms are exactly those whose airflow differs between the two reports, with the affected equipment choices named.",
       "from": "pea-knows-20261229 code-products-engineering"
     },
@@ -14,7 +14,7 @@
       "id": "rooms.r10-onto-rooms",
       "words": "Engineer sent over the r10. Can you get the airflows onto my rooms and tell me what each supply grille should be?",
       "state": "a model is open and a load report file is supplied",
-      "doors": ["op:rooms.accept-cfm", "op:rooms.match", "op:loads.report"],
+      "doors": ["tool:run"],
       "done": "Each matched room's airflow equals the load report's number, and unmatched rooms are listed.",
       "never": "A room or grille gets an airflow the report does not support.",
       "from": "pea-knows-20261229 code-products-engineering"
@@ -24,7 +24,7 @@
       "words": "I split this plan into rooms and it came back as one giant room.",
       "state": "a link is unloaded or the plan areas are open",
       "broken": true,
-      "doors": ["op:rooms.snapshot", "op:rooms.trace", "op:rooms.partition"],
+      "doors": ["tool:run"],
       "done": "The unloaded link or open area is named, and a new partition returns separate rooms.",
       "from": "pea-knows-20261229 code-products-engineering"
     },
@@ -32,7 +32,7 @@
       "id": "rooms.audited-load-calc",
       "words": "a coworker audited this load calc and didnt write down what changed. can you tell me whats different",
       "state": "two load files are supplied",
-      "doors": ["op:rhvac.open", "op:loads.report"],
+      "doors": ["tool:run"],
       "done": "Every difference listed exists between the two load files.",
       "from": "pea-knows-20261229 threads-kp-oct"
     },
@@ -40,7 +40,7 @@
       "id": "rooms.windows-outside-walls",
       "words": "get me the windows and outside walls for each room so I can start a load calc",
       "state": "a model is open",
-      "doors": ["op:rooms.envelope"],
+      "doors": ["tool:run"],
       "done": "Window and outside wall areas by room match the envelope reading, with what needs a hand check named.",
       "from": "pea-knows-20261229 threads-local-product"
     },
@@ -48,7 +48,7 @@
       "id": "rooms.rooms-no-supply",
       "words": "which rooms don't have any supply air? put it somewhere i can send to the architect",
       "state": "a model is open",
-      "doors": ["route:reads.value", "op:scripting.execute"],
+      "doors": ["tool:run", "skill:general/write-revit-csharp-script"],
       "done": "A file or page lists exactly the rooms with no supply terminal in the model.",
       "from": "pea-knows-20261229 eval-harness-scout"
     }

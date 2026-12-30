@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { pageKeySchema } from "./contribution.ts";
 import { personKeySchema } from "./decision-key.ts";
-import type { RefusalCode } from "./walls.ts";
+import type { RefusalCode } from "./refusal.ts";
 
 export const humanViaSchema = z.enum(["local", "tailnet", "lan", "ssh", "cli"]);
 export const pairingIdSchema = z.string().regex(/^[0-9a-f]{64}$/);

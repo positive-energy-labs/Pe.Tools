@@ -21,7 +21,7 @@ import { Effect, Schema, SchemaIssue } from "effect";
 type ReadFile = HostOffers["jsonFiles"]["at"];
 
 const refusal = (problem: Extract<RefusalCode, `loads.${string}`>, message: string) =>
-  new Refused({ problem, status: 422, message });
+  new Refused({ next: { kind: "again" }, problem, status: 422, message });
 const placeOf = SchemaIssue.makeFormatterStandardSchemaV1();
 
 const readJson = Effect.fn("Loads.readJson")(function* <S extends Schema.Top>(

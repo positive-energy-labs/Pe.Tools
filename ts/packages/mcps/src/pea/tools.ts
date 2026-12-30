@@ -1,0 +1,212 @@
+import {
+  capabilityCatalogSchema,
+  message,
+  documentRows,
+  inventoryKnown,
+  machineAttachments,
+  recentKey,
+  parseContributionKey,
+} from "@pe/host-contracts/agent";
+import { createPeClient, peRoutes } from "@pe/product-catalog/catalog";
+import { contextFetch as fetch } from "@pe/runtime/context";
+import { z } from "zod";
+import { createTool, type PeaToolHost } from "../shared/tool.ts";
+import { revitDocsSchema, revitDocs } from "../shared/revit-docs.ts";
+import { index, readCard, searchIndex } from "./search.ts";
+
+const str = z.string().trim().min(1);
+export async function request(host: PeaToolHost, path: string, input?: unknown) {
+  const response = await fetch(host.baseUrl + path, {
+    signal: host.signal,
+    ...(input !== undefined && {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    }),
+  });
+  const body: unknown = await response.json();
+  if (!response.ok) return { isError: true, content: JSON.stringify(body) } as const;
+  return { isError: false, body } as const;
+}
+
+export const find = createTool({
+  id: "find",
+  description:
+    "No arguments shows this machine, Revit sessions, open documents and the family map. Query coworker words for built-ins and Pods. Read a card by name or symbol ID, source by file:line, or revitDocs by query or URL.",
+  inputSchema: z
+    .strictObject({
+      query: str.optional(),
+      card: str.optional(),
+      source: str.optional(),
+      revitDocs: revitDocsSchema.optional(),
+    })
+    .refine((v) => Object.keys(v).length <= 1, "Choose one zoom level"),
+  execute: async ({ query, card, source, revitDocs: docs }, { host }) => {
+    if (docs) return revitDocs(docs);
+    if (card && parseContributionKey(card)) {
+      const answer = await request(host, "/pe/contributions?key=" + encodeURIComponent(card));
+      if (answer.isError) return answer;
+      const { bytesBase64, ...value } = z
+        .looseObject({ content: z.unknown(), bytesBase64: z.string().optional() })
+        .parse(answer.body);
+      return typeof value.content === "string" &&
+        (!bytesBase64 || Buffer.from(value.content).toString("base64") === bytesBase64)
+        ? value
+        : answer.body;
+    }
+    if (card) return readCard(card);
+    if (source) {
+      const result = await request(host, "/runs/source?ref=" + encodeURIComponent(source));
+      if (result.isError) return result;
+      const slice = z
+        .object({ commit: z.string(), source: z.string(), path: z.string(), start: z.number() })
+        .parse(result.body);
+      if (slice.commit !== index.commit)
+        throw Error("Host source and API index commits differ. Update Pea and Host together.");
+      return slice;
+    }
+    const result = await request(host, "/pe/capabilities");
+    if (result.isError)
+      return query ? { ...searchIndex(query), podsUnavailable: result.content } : result;
+    const { machine, capabilities, sources, recents } = capabilityCatalogSchema.parse(result.body);
+    if (!query)
+      return {
+        machine: {
+          host: machine.host,
+          years: machine.revit.years,
+          sessions: machine.revit.sessions?.map(({ row }) => row) ?? null,
+          inventoryKnown: inventoryKnown(machine),
+          attachments: machineAttachments(machine).map(
+            ({ documents: _documents, ...rest }) => rest,
+          ),
+          documents: documentRows({ machine }).map(({ key, title, description }) => ({
+            key,
+            title,
+            description,
+          })),
+          recent: recents?.slice(0, 5).map((r) => ({ key: recentKey(r), title: r.title })),
+        },
+        map: index.mapText,
+        commit: index.commit,
+      };
+    const pods = capabilities
+      .filter((r) => (r.package && r.package.id !== "product") || r.home)
+      .map((r) => ({
+        id: r.key,
+        name: r.title,
+        summary: r.description,
+        finds: r.finds,
+        source: r.source,
+      }));
+    return { ...searchIndex(query, pods), sources };
+  },
+});
+
+export const run = createTool({
+  id: "run",
+  description:
+    "Execute TS (export default input => ...) or Revit C# source, or call an indexed member with input. Defaults to read. Preview rolls back. Commit writes. Returns the Host run receipt.",
+  inputSchema: z
+    .strictObject({
+      source: z.string().min(1).optional(),
+      member: str.optional(),
+      language: z.enum(["ts", "cs"]).optional(),
+      input: z.unknown().optional(),
+      mode: z.enum(["read", "preview", "commit"]).optional(),
+      allowIrreversible: z.boolean().optional(),
+      optIn: z.array(str).optional(),
+      documentKey: str.optional(),
+      sessionId: str.optional(),
+      timeoutMs: z.int().positive().max(600000).optional(),
+      expectedFence: z.record(z.string(), z.unknown()).optional(),
+    })
+    .refine((v) => !!v.source !== !!v.member, "Supply source or member"),
+  execute: async (input, { host }) => {
+    const result = await request(host, "/runs", {
+      ...input,
+      language: input.language ?? (input.member?.startsWith("cs:") ? "cs" : "ts"),
+    });
+    if (result.isError) return result;
+    const receipt = z.looseObject({ runId: str, status: str }).parse(result.body);
+    return ["succeeded", "running"].includes(receipt.status)
+      ? receipt
+      : { isError: true, content: JSON.stringify(receipt) };
+  },
+});
+
+const opt = str.optional(),
+  size = z.int().positive().optional();
+export const look = createTool({
+  id: "look",
+  description:
+    "See a revit-view by documentKey, page by URL, image or PDF by path and page number, or window by pid, hwndHex, title or processName. Returns Evidence and pixels.",
+  inputSchema: z.strictObject({
+    kind: z.enum(["revit-view", "page", "image", "pdf", "window"]),
+    runId: opt,
+    documentKey: opt,
+    viewName: opt,
+    pngBase64: opt,
+    modelBounds: z
+      .object({
+        minX: z.number(),
+        minY: z.number(),
+        maxX: z.number(),
+        maxY: z.number(),
+        units: z.literal("ft"),
+      })
+      .optional(),
+    revision: opt,
+    url: opt,
+    width: size,
+    height: size,
+    fullPage: z.boolean().optional(),
+    title: opt,
+    path: opt,
+    sourceLabel: opt,
+    page: size,
+    dpi: size,
+    pid: size,
+    hwndHex: opt,
+    processName: opt,
+    preferWgc: z.boolean().optional(),
+  }),
+  execute: async (input, { host }) => {
+    const result = await request(host, "/evidence/look", input);
+    if (result.isError) return result;
+    const evidence = z
+      .looseObject({ id: str, mimeType: z.string().startsWith("image/") })
+      .parse(result.body);
+    const image = await fetch(host.baseUrl + "/evidence/" + encodeURIComponent(evidence.id), {
+      signal: host.signal,
+    });
+    if (!image.ok) return { isError: true, content: await image.text() };
+    return {
+      text: JSON.stringify(evidence),
+      mediaType: evidence.mimeType,
+      data: Buffer.from(await image.arrayBuffer()).toString("base64"),
+    };
+  },
+});
+export const peFeedback = createTool({
+  id: "pe_feedback",
+  description:
+    "Report a Pea defect even when run fails. Include expected and actual behavior. Omit personal and project data.",
+  inputSchema: peRoutes["agent-feedback.submit"].body,
+  execute: async (input, { host }) => {
+    const fail = (why: unknown) => ({
+      isError: true,
+      content: `Feedback delivery unconfirmed (${why}). Keep working.`,
+    });
+    try {
+      const res = await createPeClient(host.baseUrl, fetch).response("agent-feedback.submit", {
+        body: input,
+      });
+      const ans = (await res.json()) as { feedbackId?: unknown };
+      return res.ok && typeof ans.feedbackId === "string"
+        ? { feedbackId: ans.feedbackId }
+        : fail(res.status);
+    } catch (error) {
+      return fail(message(error));
+    }
+  },
+});

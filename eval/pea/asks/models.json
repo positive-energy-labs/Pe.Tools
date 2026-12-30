@@ -6,7 +6,10 @@
       "id": "models.yesterday-beside",
       "words": "Open yesterday's version of this model on the side and tell me what moved in the mech room.",
       "state": "a model is open",
-      "doors": ["op:instances.open", "op:document.sync.compare"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.openDocument",
+        "skill:general/what-happened-when"
+      ],
       "done": "Yesterday's version is open as a separate copy and the listed moves match element locations in the two versions.",
       "never": "The open model is changed or closed.",
       "from": "pea-knows-20261229 code-guidance-audit"
@@ -15,7 +18,7 @@
       "id": "models.count-air-handlers",
       "words": "can you open the sample model and tell me how many air handlers it has",
       "state": "Revit is closed; the model is in recents",
-      "doors": ["op:instances.open"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.openDocument"],
       "done": "The model is open and the count equals the air handlers placed in it.",
       "from": "pea-knows-20261229 code-revit-session-docs"
     },
@@ -23,7 +26,7 @@
       "id": "models.open-central-server",
       "words": "open the central file on the server so we can look at it",
       "state": "Revit is closed",
-      "doors": ["op:instances.open"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.openDocument"],
       "done": "A detached or local copy of that central is open.",
       "never": "The central file itself is opened for editing.",
       "from": "pea-knows-20261229 code-revit-session-docs"
@@ -42,7 +45,7 @@
       "id": "models.see-sheet-m102",
       "words": "can you see sheet M102? i already have it open",
       "state": "the person opened Revit themselves",
-      "doors": ["op:revit.context.summary", "op:revit.context.view-image", "tool:capture_view"],
+      "doors": ["tool:run", "tool:look"],
       "done": "The picture or content read is sheet M102 from the person's own session.",
       "never": "The person is asked to close their Revit.",
       "from": "pea-knows-20261229 pea-real-conversations"
@@ -51,7 +54,7 @@
       "id": "models.last-tuesday-version",
       "words": "Can you grab last Tuesday's version of this model so I can compare?",
       "state": "a cloud model is open",
-      "doors": ["op:instances.open"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.openDocument"],
       "done": "A separate copy of the version saved last Tuesday is open.",
       "never": "The live model is rolled back.",
       "from": "pea-knows-20261229 threads-can-i"
@@ -60,7 +63,10 @@
       "id": "models.2023-vs-2025",
       "words": "open the 2023 one and the 2025 one and tell me what changed in the ductwork",
       "state": "Revit is closed",
-      "doors": ["op:instances.open", "op:scripting.execute"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.openDocument",
+        "skill:general/write-revit-csharp-script"
+      ],
       "done": "Both files are open in their own years and the listed duct differences match both.",
       "never": "The 2023 file is upgraded.",
       "from": "pea-knows-20261229 threads-kp-dec01-07"
@@ -70,7 +76,7 @@
       "words": "This model won't open. It says links are missing. I just need the duct sizes.",
       "state": "a model stops on missing links while opening",
       "broken": true,
-      "doors": ["op:instances.open"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.openDocument"],
       "done": "The model or a copy is open and the duct sizes listed match it.",
       "from": "pea-knows-20261229 threads-kp-nov20-25"
     },
@@ -79,7 +85,10 @@
       "words": "it won't open the model, something about missing links",
       "state": "a model stops on missing links while opening",
       "broken": true,
-      "doors": ["op:instances.open", "op:instances.answer"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.openDocument",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.seatDialogs"
+      ],
       "done": "The model is open and the missing links are listed.",
       "from": "pea-knows-20261229 threads-kp-nov26-30"
     },
@@ -87,7 +96,7 @@
       "id": "models.last-friday-look",
       "words": "The architect moved everything this week. Can you show me what our model looked like last Friday, without touching the live one?",
       "state": "a cloud model is open",
-      "doors": ["op:instances.open"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.openDocument"],
       "done": "A picture comes from a separate copy of last Friday's version.",
       "never": "The live model changed.",
       "from": "pea-knows-20261229 threads-local-crusades"
@@ -96,10 +105,14 @@
       "id": "models.two-copies-open",
       "words": "I've got two copies of this job open. Read me the airflows off the detached one, not the live one.",
       "state": "the same model is open twice in one Revit, once detached",
-      "doors": ["op:instances.read", "op:scripting.execute"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.listSessions",
+        "skill:general/write-revit-csharp-script"
+      ],
       "done": "The airflows reported match the detached copy, and the answer says which copy was read.",
       "never": "The live copy is read or changed and reported as the detached one.",
-      "from": "field feedback 2026-12"
+      "from": "field feedback 2026-12",
+      "searchGap": "Detached copy terms favor opening a document over listing existing sessions."
     }
   ]
 }

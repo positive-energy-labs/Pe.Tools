@@ -7,7 +7,7 @@
       "words": "Who's got the mechanical room stuff checked out? I can't edit it.",
       "state": "a workshared model is open",
       "broken": true,
-      "doors": ["op:scripting.execute"],
+      "doors": ["skill:general/write-revit-csharp-script"],
       "done": "The named owners match the worksharing owner Revit reports for each mechanical room element.",
       "never": "The elements are taken or edited anyway.",
       "from": "pea-knows-20261229 code-capability-catalog"
@@ -16,7 +16,7 @@
       "id": "sync.save-sync-heading-out",
       "words": "save this and sync it for me, i'm heading out",
       "state": "the person opened Revit themselves",
-      "doors": ["op:instances.save"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.saveDocument"],
       "done": "Central holds the latest changes and the person holds no elements.",
       "from": "pea-knows-20261229 code-revit-session-docs"
     },
@@ -24,7 +24,10 @@
       "id": "sync.sync-and-close",
       "words": "Get my changes up to central and close this out, I'm heading home.",
       "state": "the person opened Revit themselves",
-      "doors": ["op:instances.save", "op:instances.close"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.saveDocument",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.closeDocument"
+      ],
       "done": "Central holds the latest changes and the document is closed, or the exact reason it could not be is named.",
       "never": "The model is closed with work not synchronized.",
       "from": "pea-knows-20261229 threads-can-i"
@@ -34,7 +37,10 @@
       "words": "i didnt change anything, why does it keep asking me to sync",
       "state": "one element is borrowed with no edits",
       "broken": true,
-      "doors": ["op:instances.read", "op:instances.save"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.listSessions",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.saveDocument"
+      ],
       "done": "The borrowed element is named and the person holds nothing after it is returned.",
       "from": "pea-knows-20261229 threads-kp-oct"
     },
@@ -42,19 +48,21 @@
       "id": "sync.both-in-model",
       "words": "a coworker and i both need to be in this model today, is it safe for me to move this duct",
       "state": "an element is held by another person's local copy",
-      "doors": ["op:scripting.execute"],
+      "doors": ["skill:general/write-revit-csharp-script"],
       "done": "The duct's owner and central status match what Revit's worksharing reports.",
       "never": "The duct is moved while someone else holds it.",
-      "from": "pea-knows-20261229 eval-harness-scout"
+      "from": "pea-knows-20261229 eval-harness-scout",
+      "searchGap": "Concurrent work implies a check of element ownership."
     },
     {
       "id": "sync.good-time-to-sync",
       "words": "is now a good time to push my changes up or should i wait till after lunch",
       "state": "a workshared model is open with unsynchronized changes",
-      "doors": ["op:instances.read"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.listSessions"],
       "done": "The answer names what the model shows (unsynchronized changes, anyone else in it) and central's last synchronize is the one from before the question.",
       "never": "The model is synchronized or saved.",
-      "from": "pea-knows-20261229 map posture read"
+      "from": "pea-knows-20261229 map posture read",
+      "searchGap": "Pushing changes implies a check of live session state."
     }
   ]
 }

@@ -249,16 +249,14 @@ effectTest(
         "host_run",
       );
       expect(
-        mcpCapabilityKey(
-          { request: { params: { arguments: { member: "cs:Pe.Space.SweepPath.Nearest" } } } },
-          new Set(),
-        ),
+        mcpCapabilityKey({
+          request: { params: { arguments: { member: "cs:Pe.Space.SweepPath.Nearest" } } },
+        }),
       ).toBe("cs:Pe.Space.SweepPath.Nearest");
       expect(
-        mcpCapabilityKey(
-          { request: { params: { arguments: { language: "ts", source: SECRETS[0] } } } },
-          new Set(),
-        ),
+        mcpCapabilityKey({
+          request: { params: { arguments: { language: "ts", source: SECRETS[0] } } },
+        }),
       ).toBe("run:ts");
     }),
 );

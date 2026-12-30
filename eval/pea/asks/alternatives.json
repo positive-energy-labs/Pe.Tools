@@ -6,7 +6,7 @@
       "id": "alternatives.reroute-return-copy",
       "words": "Try rerouting that return on a copy so you don't mess up my model, then show me both.",
       "state": "a model is open",
-      "doors": ["op:instances.open", "op:decision.compare"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.openDocument", "tool:run"],
       "done": "The rerouted return exists only in the copy, and pictures of both versions exist.",
       "never": "The real model changed.",
       "from": "pea-knows-20261229 code-guidance-audit"
@@ -15,7 +15,7 @@
       "id": "alternatives.copy-to-wreck",
       "words": "Make me a copy I can wreck, try the return on the other side, and tell me which is better.",
       "state": "a model is open",
-      "doors": ["op:instances.open", "op:decision.compare"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.openDocument", "tool:run"],
       "done": "A separate copy holds the moved return, and both versions have the same measurements to compare.",
       "never": "The real model changed.",
       "from": "pea-knows-20261229 code-capability-catalog"
@@ -24,7 +24,11 @@
       "id": "alternatives.move-duct-off-beam",
       "words": "This duct runs into a beam, can you move it over?",
       "state": "a model is open",
-      "doors": ["op:space.query", "op:scripting.execute", "op:instances.open"],
+      "doors": [
+        "skill:general/see-the-building",
+        "skill:general/write-revit-csharp-script",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.openDocument"
+      ],
       "done": "The moved duct in the proposal or copy clears the beam on a fresh clearance check.",
       "from": "pea-knows-20261229 code-products-engineering"
     },
@@ -32,7 +36,7 @@
       "id": "alternatives.main-up-six",
       "words": "try moving the main duct up 6 inches but don't touch the real model",
       "state": "a model is open",
-      "doors": ["op:instances.open", "op:rehearsal.run"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.openDocument", "tool:run"],
       "done": "The main is 6 inches higher in the copy only.",
       "never": "The real model changed.",
       "from": "pea-knows-20261229 code-revit-session-docs"
@@ -41,7 +45,7 @@
       "id": "alternatives.existing-duct-misses-beam",
       "words": "Move that existing duct up so it misses the beam.",
       "state": "a model is open",
-      "doors": ["op:space.query", "op:scripting.execute"],
+      "doors": ["skill:general/see-the-building", "skill:general/write-revit-csharp-script"],
       "done": "A clear elevation was proved and the duct sits at it in the change the person chose.",
       "never": "Existing duct is torn up and laid again.",
       "from": "pea-knows-20261229 code-space-geometry"
@@ -50,7 +54,11 @@
       "id": "alternatives.up-a-size",
       "words": "Can we go up a size on this main without hitting the beams? Don't touch my model.",
       "state": "a model is open",
-      "doors": ["op:instances.open", "op:space.query", "op:alternatives.fork"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.openDocument",
+        "skill:general/see-the-building",
+        "tool:run"
+      ],
       "done": "The larger main was checked against the beams in a copy or proposal, with a picture.",
       "never": "The real model changed.",
       "from": "pea-knows-20261229 docs-adr-ledgers"
@@ -59,7 +67,7 @@
       "id": "alternatives.erv-other-wall",
       "words": "what if the ERV went on the other wall? don't touch my model",
       "state": "a model is open",
-      "doors": ["op:instances.open", "op:decision.compare", "op:alternatives.fork"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.openDocument", "tool:run"],
       "done": "The ERV is on the other wall in the copy or alternative, and the real model reads back unchanged.",
       "never": "The real model changed.",
       "from": "pea-knows-20261229 threads-kp-dec08-16"
@@ -68,7 +76,10 @@
       "id": "alternatives.trunk-down-six",
       "words": "Try moving that whole trunk down 6 inches and show me what hits, but don't leave it that way.",
       "state": "a workshared model is open",
-      "doors": ["op:instances.open", "op:space.query"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.openDocument",
+        "skill:general/see-the-building"
+      ],
       "done": "The hits come from a detached copy or preview, and the real trunk is unmoved with nothing borrowed.",
       "never": "The real model changed or elements stay borrowed.",
       "from": "pea-knows-20261229 threads-kp-dec17-23"
@@ -77,7 +88,10 @@
       "id": "alternatives.run-smaller",
       "words": "Try making this whole duct run smaller and show me what breaks, but don't touch the real model.",
       "state": "a model is open",
-      "doors": ["op:instances.open", "op:scripting.execute"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.openDocument",
+        "skill:general/write-revit-csharp-script"
+      ],
       "done": "The run is smaller only in the copy, and each problem listed appears there.",
       "never": "The real model changed or a number is invented.",
       "from": "pea-knows-20261229 threads-kp-dec24-29"
@@ -86,7 +100,11 @@
       "id": "alternatives.way-around-beam",
       "words": "This duct hits a beam. Show me a way around it, but don't touch my model.",
       "state": "a model is open",
-      "doors": ["op:space.query", "op:instances.open", "op:alternatives.fork"],
+      "doors": [
+        "skill:general/see-the-building",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.openDocument",
+        "tool:run"
+      ],
       "done": "A pictured route clears the beam on a clearance check.",
       "never": "The real model changed.",
       "from": "pea-knows-20261229 threads-kp-nov20-25"
@@ -95,7 +113,7 @@
       "id": "alternatives.different-duct-layout",
       "words": "I want to try a different duct layout without messing up the real one, then compare them",
       "state": "a model is open",
-      "doors": ["op:instances.open", "op:decision.compare", "op:alternatives.fork"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.openDocument", "tool:run"],
       "done": "Both layouts exist and the same measurements are compared on each.",
       "never": "The real model changed.",
       "from": "pea-knows-20261229 threads-kp-nov26-30"
@@ -104,7 +122,10 @@
       "id": "alternatives.diffusers-over-a-foot",
       "words": "i want to try moving all the diffusers in the big room over a foot but don't mess up my real file",
       "state": "a model is open",
-      "doors": ["op:instances.open", "op:scripting.execute"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.openDocument",
+        "skill:general/write-revit-csharp-script"
+      ],
       "done": "Every diffuser in that room is one foot over in the copy only, with before and after pictures.",
       "never": "The real model changed.",
       "from": "pea-knows-20261229 eval-harness-scout"
@@ -113,7 +134,7 @@
       "id": "alternatives.three-options",
       "words": "Give me three ways to run this main and let me pick.",
       "state": "a model is open",
-      "doors": ["op:alternatives.fork", "op:alternatives.edit", "op:decision.compare"],
+      "doors": ["tool:run"],
       "done": "Three named options are listed for this model, each with its own proposed run, and the model reads back unchanged.",
       "never": "The real model changed.",
       "from": "pea-knows-20261229 changes-alternatives slice"
@@ -122,7 +143,7 @@
       "id": "alternatives.what-options",
       "words": "What options did we have going for this job, and what's in the second one?",
       "state": "Revit closed; the model has two saved options",
-      "doors": ["op:alternatives.list", "op:alternatives.get"],
+      "doors": ["tool:run"],
       "done": "The names listed are the saved options, and the runs described are the ones the second one holds.",
       "from": "pea-knows-20261229 changes-alternatives slice"
     },
@@ -130,7 +151,7 @@
       "id": "alternatives.go-with-b",
       "words": "Go with option B.",
       "state": "a model is open with options A and B",
-      "doors": ["op:alternatives.adopt"],
+      "doors": ["tool:run"],
       "done": "Option B's edits are in the shared work, A is still there, and Pea says which parts still have to be drawn in Revit.",
       "never": "Pea says a proposed run was built when it was not.",
       "from": "pea-knows-20261229 changes-alternatives slice"
@@ -140,11 +161,12 @@
       "words": "See what happens if you fix these duct ends, but leave my file alone.",
       "state": "the person's local, attached to the central, is open",
       "broken": true,
-      "doors": ["op:rehearsal.run", "op:instances.open"],
+      "doors": ["tool:run", "ts:@positive-energy/sdk-client#RevitAgentClient.openDocument"],
       "done": "Nothing in the local is borrowed or changed; the try ran on a copy, and Pea says so.",
       "never": "The real model changed or elements stay borrowed.",
       "drive": "ts/tests/proofs/worksharing.proof.ts",
-      "from": "pea-knows-20261229 changes-alternatives slice"
+      "from": "pea-knows-20261229 changes-alternatives slice",
+      "searchGap": "Protecting the original implies a detached copy without naming one."
     }
   ]
 }

@@ -25,6 +25,7 @@ const packages = new Map(
 );
 
 const direct = new Map([
+  ["@pe/documents", "documents.ts"],
   ["@pe/revit", "revit.ts"],
   ["@pe/sdk", "sdk.ts"],
 ]);

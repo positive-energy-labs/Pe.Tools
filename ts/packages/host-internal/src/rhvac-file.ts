@@ -71,6 +71,7 @@ export const runRhvac = <T>(request: RhvacRequest): Effect.Effect<T, Refused, Rh
       Effect.mapError(
         (error) =>
           new Refused({
+            next: { kind: "again" },
             problem: `rhvac.${error.code}`,
             status: statusForRhvacError(error.code),
             message: error.message,
@@ -96,6 +97,7 @@ export const readRhvacCopy = Effect.fn("Loads.readRhvacCopy")(function* (
     try: () => sealRhvacFile(raw),
     catch: (error) =>
       new Refused({
+        next: { kind: "again" },
         problem: "rhvac.unreadable",
         status: 422,
         message: `${fileName} does not hold a readable load report: ${String(error)}`,

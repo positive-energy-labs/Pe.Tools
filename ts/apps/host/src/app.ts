@@ -12,7 +12,7 @@ import {
   PE_MCP_PATH,
   PE_SIGN_IN_PATH,
 } from "@pe/host-contracts/contracts";
-import { LastPerson, pageKeyOf, pageSlugOf, routeKeys } from "@pe/host-contracts/agent";
+import { LastPerson, pageKeyOf, pageSlugOf } from "@pe/host-contracts/agent";
 
 import {
   admitRequest,
@@ -22,7 +22,6 @@ import {
   identify,
   makeSharedInProcDoor,
   PrincipalVerifier,
-  Refused,
   RequestIdentity,
   RevitFleet,
   RevitRead,
@@ -844,16 +843,6 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         families: revit ? yield* FamiliesReader : undefined,
       });
       const sdkReadings = yield* makeSdkReadings((yield* MachineOwner).current);
-      const instancesRead = revit
-        ? sdkReadings
-        : () =>
-            Effect.fail(
-              new Refused({
-                problem: "revit.unavailable",
-                status: 503,
-                message: "Revit unavailable.",
-              }),
-            );
       const revitRoutes = revit
         ? Layer.mergeAll(
             settingsSchemaRoute,
@@ -879,7 +868,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
           hostWork,
           readRuntime,
           callOwners,
-          instancesRead,
+
           baseUrl,
           options.automations,
         ),
@@ -898,11 +887,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
       const { door: inProc, httpApp } = yield* makeSharedInProcDoor(innerRoutes);
       liveInProc = inProc;
       return Layer.mergeAll(
-        mcpRoute(
-          inProc,
-          new Set([...routeKeys, ...registrations.map(({ spec }) => spec.route)]),
-          port,
-        ),
+        mcpRoute(inProc, port),
         HttpRouter.add("*", "/", httpApp),
         HttpRouter.add("*", "/*", httpApp),
       );

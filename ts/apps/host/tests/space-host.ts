@@ -58,7 +58,6 @@ import { RUNNER_BINARY } from "./space-fixtures.ts";
 import { DOC, FENCE, REVIT_SAVE_FACTS } from "./space-snapshot-fixtures.ts";
 
 const SESSION = "revit-space-session";
-const encoder = new TextEncoder();
 type Context_ = ReturnType<typeof mintContext>;
 
 interface RosterLink {
@@ -580,20 +579,31 @@ export const peDbGet = <Row>(
 ) => readPeDb(host, (db) => db.prepare(sql).get(...params) as Row | undefined);
 
 type DesignVerb = "list" | "get" | "fork" | "edit" | "adopt";
-export const design = async (
-  host: Pick<Awaited<ReturnType<typeof bootSpaceHost>>, "http">,
+type Surface = Pick<Awaited<ReturnType<typeof bootSpaceHost>>, "http" | "get">;
+export async function action(
+  host: Surface,
   who: Context_,
-  verb: DesignVerb,
+  key: string,
+  target: object,
   input: object,
-) => {
-  const { status, text, json } = await host.http(
-    "/pe/do",
-    { id: randomUUID(), key: `op:alternatives.${verb}`, target: { kind: "host" }, input },
-    who,
-  );
-  const result = json?.result;
-  const value = result?.kind === "immediate" ? result.data : result?.receipt?.result;
-  return { ok: status === 200 && json?.kind === "executed" && value !== undefined, text, value };
+) {
+  const id = randomUUID();
+  const reply = await host.http("/actions", { id, key, target, input }, who);
+  while (reply.json?.state === "running") {
+    const { bytes } = await host.get("/actions?id=" + id + "&wait=30000", who);
+    reply.text = new TextDecoder().decode(bytes);
+    [reply.json] = JSON.parse(reply.text);
+  }
+  return reply;
+}
+export const design = async (host: Surface, who: Context_, verb: DesignVerb, input: object) => {
+  const key = "alternatives." + verb;
+  if (verb === "get" || verb === "list") {
+    const { status, text, json } = await host.http("/call", { key, request: input }, who);
+    return { ok: status === 200, text, value: json };
+  }
+  const { text, json } = await action(host, who, key, { kind: "host" }, input);
+  return { ok: json?.state === "succeeded", text, value: json?.result };
 };
 export const designed = async (...args: Parameters<typeof design>) => {
   const { ok, text, value } = await design(...args);

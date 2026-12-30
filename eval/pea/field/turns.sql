@@ -13,10 +13,10 @@ FROM (
     toString(properties.turn_id) AS turn,
     any(toString(properties.install_id)) AS install,
     min(timestamp) AS started,
-    countIf(properties.$mcp_tool_name = 'pe_find') AS finds,
-    minIf(timestamp, properties.$mcp_tool_name = 'pe_find') AS first_find,
-    maxIf(timestamp, properties.$mcp_tool_name IN ('pe_do', 'pe_read')) AS last_do,
-    maxIf(timestamp, event = 'host_op' OR properties.$mcp_tool_name NOT IN ('pe_find', 'pe_do', 'pe_read')) AS last_other,
+    countIf(properties.$mcp_tool_name = 'find') AS finds,
+    minIf(timestamp, properties.$mcp_tool_name = 'find') AS first_find,
+    maxIf(timestamp, properties.$mcp_tool_name IN ('run', 'look')) AS last_do,
+    maxIf(timestamp, event = 'host_op' OR properties.$mcp_tool_name NOT IN ('find', 'run', 'look')) AS last_other,
     maxIf(timestamp, event = 'host_op' AND {failed}) AS last_bad,
     maxIf(timestamp, event = 'host_op' AND properties.outcome = 'succeeded') AS last_good
   FROM events

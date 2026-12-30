@@ -169,6 +169,7 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
       const { outcome } = shell.read().Machine;
       if (outcome.kind === "success") return outcome.value;
       return yield* new Refused({
+        next: { kind: "again" },
         problem: shell.machineArrives() ? "read.unfinished" : "read.resource",
         status: 502,
         message: outcome.error,
@@ -182,6 +183,7 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
           Effect.mapError(
             (error) =>
               new Refused({
+                next: { kind: "again" },
                 problem: "sdk.recents",
                 status: 502,
                 message: error instanceof Error ? error.message : String(error),
@@ -189,6 +191,7 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
           ),
         );
       return yield* new Refused({
+        next: { kind: "again" },
         problem: "read.unserved",
         status: 400,
         message: `The page cannot read SDK '${request.read}' here`,
@@ -301,6 +304,7 @@ export const readResource = Effect.fn("Desktop.resource")(function* (
       const event = yield* Stream.runHead(fleet.events);
       if (Option.isNone(event))
         return yield* new Refused({
+          next: { kind: "again" },
           problem: "read.resource",
           status: 502,
           message: "Fleet event stream closed",
@@ -320,6 +324,7 @@ export function makeDesktopReadDefinitions(
       yield* recordFeedDeps(resourceDeps(args));
       if (!runtime.resource)
         return yield* new Refused({
+          next: { kind: "again" },
           problem: "read.unavailable",
           status: 503,
           message: "Host resource is unavailable",
@@ -330,6 +335,7 @@ export function makeDesktopReadDefinitions(
           orElse: () =>
             Effect.fail(
               new Refused({
+                next: { kind: "again" },
                 problem: "read.timeout",
                 status: 504,
                 message: `Timed out reading '${args.kind}'`,
@@ -346,6 +352,7 @@ export function makeDesktopReadDefinitions(
       if (args.document) yield* recordFeedDep(feedDep.document(args.document));
       if (!runtime.operation)
         return yield* new Refused({
+          next: { kind: "again" },
           problem: "read.unavailable",
           status: 503,
           message: "Operations are not served yet",
@@ -363,6 +370,7 @@ export function makeDesktopReadDefinitions(
       Effect.mapError(
         (error) =>
           new Refused({
+            next: { kind: "again" },
             problem: "pods.read",
             status: localOpHttpStatus(error),
             message:

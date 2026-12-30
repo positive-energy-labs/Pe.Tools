@@ -9,16 +9,15 @@ import {
 import { workAuthor } from "@pe/host-core/identity";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { SSE_EVENT_TYPES, type SseEventEnvelope } from "@pe/host-contracts/pe-revit-contract";
-import { linkedCatalog } from "@pe/product-catalog/catalog";
-import { buildCapabilities } from "@pe/product-catalog/capability-rows";
+import { commands } from "@pe/product-catalog/actions";
+
 import { commandLeafRefusal } from "../src/fleet-helpers.ts";
 import { operationRows } from "../src/ops-catalog.ts";
-import { scriptSourceRevision } from "../src/script-revision.ts";
+
 import { hostTimeline } from "../src/reads/work-timeline.ts";
 import { NodeFileSystem } from "@effect/platform-node";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  chmodSync,
   linkSync,
   mkdirSync,
   readdirSync,
@@ -73,7 +72,7 @@ import { Context, Deferred, Effect, Exit, Layer, Queue, Scope, Stream } from "ef
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
-import { bindCommandRuntime } from "../src/command-registry.ts";
+import { bindCommandRuntime } from "../src/action-runtime.ts";
 import { desktopHostLayer, localPortsLayer } from "../src/compose.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { readFleet } from "../src/fleet-helpers.ts";
@@ -305,15 +304,9 @@ test("the session copy read belongs to instances.open and stays out of operation
     effect: "Read",
   });
   expect(commandLeafRefusal(key)).toContain(key);
-  expect(commandLeafRefusal(key, "capabilities.act")).toContain(key);
-  expect(linkedCatalog().entries.get("command:instances.open")?.uses).toContain(key);
+  expect(commandLeafRefusal(key, "revit.post")).toContain(key);
+  expect(commands["instances.open"].native).toContain(key);
   expect(operationRows(hostOpCatalog).some((op) => op.key === key)).toBe(false);
-  const keys = buildCapabilities(
-    { ops: hostOpCatalog, routes: [], packages: [], skills: [] },
-    scriptSourceRevision,
-  ).map((row) => row.key);
-  expect(keys).toContain("op:instances.open");
-  expect(keys).not.toContain(`op:${key}`);
 });
 
 test("a disposable opening is explicit, exclusive, and recovered by action ID after SQLite reopen", async () => {
@@ -869,6 +862,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
                   ? Effect.succeed({ result: d.outcome.result })
                   : Effect.fail(
                       new Refused({
+                        next: { kind: "again" },
                         problem: `step.${d.outcome.kind}`,
                         status: 409,
                         message: "not ok",
@@ -883,6 +877,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
                 ? Effect.succeed({ result: d.outcome.result })
                 : Effect.fail(
                     new Refused({
+                      next: { kind: "again" },
                       problem: `step.${d.outcome.kind}`,
                       status: 503,
                       message: "still unknown",
@@ -1649,7 +1644,14 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
         } as never,
         { config } as never,
         () =>
-          Effect.fail(new Refused({ problem: "revit.unavailable", message: "n/a", status: 409 })),
+          Effect.fail(
+            new Refused({
+              next: { kind: "again" },
+              problem: "revit.unavailable",
+              message: "n/a",
+              status: 409,
+            }),
+          ),
         () => "http://127.0.0.1:0",
       );
       const unknownExit = await settle(
@@ -1678,7 +1680,14 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
         "pod.member.compose",
         fleet,
         () =>
-          Effect.fail(new Refused({ problem: "revit.unavailable", message: "n/a", status: 409 })),
+          Effect.fail(
+            new Refused({
+              next: { kind: "again" },
+              problem: "revit.unavailable",
+              message: "n/a",
+              status: 409,
+            }),
+          ),
         undefined as never,
       );
       const composeExit = await settle(

@@ -8,7 +8,7 @@ finds: lay out ductwork, run a duct, route ducts, draw ducts, connect diffusers,
 
 You do not hand-draw ducts. You DECLARE intent as JSON; the Pe.Revit.Placement library routes each path with Pe.Space (clearance against every element and loaded link in the corridor) and DRAFTS native placeholder ducts (visible; the user can drag them); you read the report and a plan image, refine the intent, re-SOLVE and read the DIFF; when it is clean you COMMIT real connected ducts and fittings. Use these five words with the user and repeat them when reporting.
 
-Run Pe.Revit.Placement with pe_do({ key: "op:scripting.execute", documentKey, input: { scriptContent } }). Scout reads directly. ExportPlan writes an image. Wrap Solve, Commit, SolveAndCommitIfClean, Keep, Cleanup and Verbs().Commit in Transact. Use WriteLine for text reports.
+Run Pe.Revit.Placement with run({ language:"cs", documentKey, source:scriptContent, mode:"commit" }). Scout reads directly. ExportPlan writes an image. Wrap Solve, Commit, SolveAndCommitIfClean, Keep, Cleanup and Verbs().Commit in Transact. Use WriteLine for text reports.
 
     using Pe.Revit.Placement;
     var place = new DuctPlacer(doc, "L3");   // level name or id; plan and 3D views auto-resolve
@@ -45,7 +45,7 @@ Tool calls are your scarcest resource: each one costs a full round trip, and a p
     Transact("Place ducts", () => WriteLine(place.SolveAndCommitIfClean(intent)));
     // A clean draft converts and is kept. Check the report for the plan path or export failure.
 
-3. ITERATE or VERIFY. Refused or dirty: edit ONE lever in the intent (elevation first) and re-run script 2 as-is. Committed: read_image the exported plan once to confirm, then report. That is the whole loop.
+3. ITERATE or VERIFY. Refused or dirty: edit ONE lever in the intent (elevation first) and re-run script 2 as-is. Committed: use look({kind:"image",path}) on the exported plan once to confirm, then report. That is the whole loop.
 
 Placement uses subtransactions. SolveAndCommitIfClean can return NOT COMMITTED and retain the draft when conversion fails. A PlacementRefusedException escaping Transact rolls back that transaction. Earlier commits can survive. For one undo entry and rollback on an escaping exception, wrap the transactions in TransactGroup. Check changes.kept and read back the model. Commit converts the placeholders that are IN THE MODEL (user hand-drags honored) into real ducts, elbows, takeoffs, and terminal connects. It then verifies from the connectors that every branch is one physical chain from its end through its elbows and takeoff to the trunk, and that each terminal joint holds, and rechecks clearance. A refused conversion rolls back to the draft. Resizing a placeholder or changing its System Type makes the draft stale: re-solve. A converted draft stays replaceable by the next Solve until Keep(); a second Commit refuses. Keep() retags the committed increment's recorded members PEA-TK-DONE and releases them so the next Solve does not replace them; it refuses a draft that is not committed yet. Cleanup deletes the current draft's recorded members (kept ones stay). Use Transact("Clear draft", () => place.Cleanup());
 
@@ -99,5 +99,5 @@ For interactive nudging or diagnosing a single leg, use the fluent session (Star
 ## Hard rules
 
 - Only your draft's recorded members (shown as Comments = PEA-TK-PLACE) are yours; Placement never touches an unrecorded element, whatever its Comments say. Never modify or delete anything else.
-- read_image the exported plan ONCE after a commit to confirm before reporting success. Never read images during recon or between solve iterations - the report is the truth; images are the final visual check.
+- use look({kind:"image",path}) on the exported plan ONCE after a commit to confirm before reporting success. Never read images during recon or between solve iterations - the report is the truth; images are the final visual check.
 - On a Revit-busy error: wait, retry a few times, never stack concurrent runs.

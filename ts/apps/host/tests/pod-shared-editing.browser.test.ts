@@ -1,3 +1,4 @@
+import { runAction, runCells } from "./run-helpers.ts";
 import homes from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
 import { gestures, openBrowser } from "@pe/browser";
 import { canonicalTargetKey, decisionKey, parameterValuesWork } from "@pe/host-contracts/agent";
@@ -982,12 +983,8 @@ test("replaceable-view proof: removing both /schedules and /sheet still lets equ
         { path: manual, page: 2, supports: "Pump sizing" },
       ],
     };
-    const recorded = await pea.callTool("pe_do", {
-      key: "op:decisions.record",
-      documentKey: DOC_KEY,
-      input: { decision, saw: [] },
-    });
-    expect(recorded.parsed, recorded.text).toMatchObject({ ok: true });
+    const recorded = await runAction(pea, "decisions.record", { decision, saw: [] });
+    expect(recorded.parsed, recorded.text).toMatchObject({ status: "succeeded" });
     const [proposal] = (await act("decisions.read", { key: decision.key })).result.decisions;
     expect(proposal.waiting.decision.value).toBe("52 ft");
     expect(await act("decisions.record", { decision, saw: proposal.replaces })).toMatchObject({
@@ -1215,28 +1212,18 @@ test("build-pod recipe binds a vertical inspection table and reports each target
     authorization: "Bearer pea-bearer",
     "content-type": "application/json",
   });
-  const hidden = await pea.callTool("pe_do", {
-    key: "route:parameter-values.edit",
-    documentKey: DOC_KEY,
-    expectedRevision: 3,
-    input: {
-      asked: true,
-      edits: [{ target: { at: "parameter", canonical: TARGET_CHW_HEAD }, text: "51" }],
-    },
+  const hidden = await runCells(pea, "parameter-values", 3, {
+    asked: true,
+    edits: [{ target: { at: "parameter", canonical: TARGET_CHW_HEAD }, text: "51" }],
   });
-  expect(hidden.parsed, hidden.text).toMatchObject({ ok: true });
-  const proposal = await pea.callTool("pe_do", {
-    key: "route:parameter-values.edit",
-    documentKey: DOC_KEY,
-    expectedRevision: 4,
-    input: {
-      edits: [...owners.slice(0, 2), TARGET_CHW_HEAD].map((canonical, i) => ({
-        target: { at: "parameter", canonical },
-        text: ["Alternative", "P-2C", "52"][i],
-      })),
-    },
+  expect(hidden.parsed, hidden.text).toMatchObject({ status: "succeeded" });
+  const proposal = await runCells(pea, "parameter-values", 4, {
+    edits: [...owners.slice(0, 2), TARGET_CHW_HEAD].map((canonical, i) => ({
+      target: { at: "parameter", canonical },
+      text: ["Alternative", "P-2C", "52"][i],
+    })),
   });
-  expect(proposal.parsed, proposal.text).toMatchObject({ ok: true });
+  expect(proposal.parsed, proposal.text).toMatchObject({ status: "succeeded" });
   await expect.poll(body).toContain("Pea proposes 2 values");
   expect(await body()).toContain("Inspection note");
   expect(await body()).toContain("Alternative");

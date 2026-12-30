@@ -78,7 +78,7 @@ const workTimelineArgsSchema = z.strictObject({
   works: z
     .array(workKeySchema)
     .readonly()
-    .meta({ copied: true, description: "handle.key values pe_read route:<tool> answers" }),
+    .meta({ copied: true, description: "handle.key values work.get answers" }),
   document: workKeySchema
     .refine((key) => key.binding === "document", "Timeline needs a document binding")
     .meta({ copied: true, description: "One document-bound key; covers every tool, works []" })
@@ -94,10 +94,10 @@ export const workStepRequestSchema = z.strictObject({
 
 export type WorkStepRequest = z.infer<typeof workStepRequestSchema>;
 
-export const WORK_TIMELINE_READ = "work.timeline";
+const WORK_TIMELINE_READ = "work.timeline";
 
 export const workTimeline = {
   key: WORK_TIMELINE_READ,
-  help: "work.timeline reads who edited shared tool Work and when: pass works, the handle.key values that pe_read route:<tool> answers. Or pass works [] and document, one such key, for every tool's Work on that document. Rows are edits, restores, receipts and file writes with their author and state; undo and redo name the caller's own next step.",
+  help: "work.timeline reads who edited shared tool Work and when: pass works, the handle.key values that work.get answers. Or pass works [] and document, one such key, for every tool's Work on that document. Rows are edits, restores, receipts and file writes with their author and state; undo and redo name the caller's own next step.",
   input: workTimelineArgsSchema,
 } as const;

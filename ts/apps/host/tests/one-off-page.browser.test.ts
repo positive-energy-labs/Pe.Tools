@@ -1,3 +1,4 @@
+import { runAction, runHost } from "./run-helpers.ts";
 import { gestures, openBrowser } from "@pe/browser";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -107,11 +108,8 @@ shape.onchange = async () => {
 test("Chromium: a scratch Page that wants to remember is told both steps, and after promote plus cells its choice survives a reload", async () => {
   const { host, tab, pea, text, choice, input, open, stop } = await start();
   try {
-    const made = await pea.callTool("pe_do", {
-      kind: "page",
-      slug: "duct-shape",
-      title: "Duct shape",
-      html: chooser(REMEMBERS),
+    const made = await runHost(pea, "page.publish", {
+      body: { kind: "page", slug: "duct-shape", title: "Duct shape", html: chooser(REMEMBERS) },
     });
     expect(made.isError, made.text).toBe(false);
     await open("duct-shape");
@@ -121,10 +119,12 @@ test("Chromium: a scratch Page that wants to remember is told both steps, and af
     expect(refusal).toMatch(/cells in that Pod's pod\.json, then call pe\.cells/);
     await input.shot(join(shots, "1-scratch-refusal.png"));
 
-    const promoted = await pea.callTool("pe_do", {
-      key: "op:pod.promote",
-      input: { page: "duct-shape", id: "duct-shape-tool" },
-    });
+    const promoted = await runAction(
+      pea,
+      "pod.promote",
+      { page: "duct-shape", id: "duct-shape-tool" },
+      { kind: "host" },
+    );
     expect(promoted.isError, promoted.text).toBe(false);
     const { directory } = (promoted.parsed as { result: { result: { directory: string } } }).result
       .result;
@@ -155,8 +155,8 @@ test("Chromium: a scratch Page that wants to remember is told both steps, and af
         { timeout: 45_000, interval: 500 },
       )
       .toBe(200);
-    const moved = await pea.callTool("pe_read", { key: "page:@duct-shape-tool/pages/duct-shape" });
-    expect(moved.parsed.result, moved.text).toBe(chooser(REMEMBERS));
+    const moved = await pea.callTool("find", { card: "page:@duct-shape-tool/pages/duct-shape" });
+    expect(moved.parsed.content, moved.text).toBe(chooser(REMEMBERS));
     await open("duct-shape-tool--duct-shape");
     await expect.poll(() => text("said")).toBe("ready");
     await tab.evaluate(() => {
@@ -192,18 +192,15 @@ test("Chromium: a throwaway explainer keeps its toggle while open, reads the liv
   const { host, tab, pea, text, input, open, stop } = await start();
   try {
     const publish = async (html: string) => {
-      const made = await pea.callTool("pe_do", {
-        kind: "page",
-        slug: "fan-curves",
-        title: "Fan curves",
-        html,
+      const made = await runHost(pea, "page.publish", {
+        body: { kind: "page", slug: "fan-curves", title: "Fan curves", html },
       });
       expect(made.isError, made.text).toBe(false);
     };
     const source = async () => {
-      const read = await pea.callTool("pe_read", { key: "page:@pages/fan-curves" });
+      const read = await pea.callTool("find", { card: "page:@pages/fan-curves" });
       expect(read.isError, read.text).toBe(false);
-      return read.parsed.result;
+      return read.parsed.content;
     };
     const toggle = async () => {
       await tab.evaluate(() => {

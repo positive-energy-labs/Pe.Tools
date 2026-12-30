@@ -72,13 +72,12 @@ test(
           script,
           `
         import assert from "node:assert/strict";
-        import { createReadDocumentTool } from ${source("mcps/src/shared/read-document.ts")};
-        const tool = createReadDocumentTool(() => async () => null);
-        const read = tool.execute({path: process.argv[2], pages: "1", image: true}, {});
+        import { readDocument } from ${source("mcps/src/shared/read-document.ts")};
+        const read = readDocument({path: process.argv[2], pages: "1"});
         if (process.platform === "win32") {
           const result = await read;
           assert.match(result.text, /Linear Bar Grille/);
-          assert.equal(result.images[0].data.slice(0, 8), "iVBORw0K");
+
         } else await assert.rejects(read, e => e.message.includes("/apps/host/liteparse.mjs") && e.message.includes("Repair the installed host payload"));
       `,
           join(repo, "ts/products/ducts/domain/src/fixtures/catalogs/price-lbp/lbp.pdf"),

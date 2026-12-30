@@ -20,7 +20,7 @@ export function makeRunBook() {
   const runs = new Map<string, Run>();
   const stopped = new Set<string>();
   const refuse = (problem: RefusalCode, message: string, status = 409) =>
-    new Refused({ problem, message, status });
+    new Refused({ next: { kind: "again" }, problem, message, status });
 
   return {
     open(run: AgentRunRef, ancestors: ReadonlyArray<AgentRunRef>, stopRequested: boolean) {

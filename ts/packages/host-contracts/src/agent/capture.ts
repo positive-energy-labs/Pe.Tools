@@ -23,7 +23,7 @@ const revitWindowFrameSchema = z.object({
   height: z.int().positive(),
 });
 
-export const revitWindowObservationSchema = revitWindowFrameSchema.extend({
+const revitWindowObservationSchema = revitWindowFrameSchema.extend({
   sdkSession: sdkSessionReferenceSchema,
 });
 

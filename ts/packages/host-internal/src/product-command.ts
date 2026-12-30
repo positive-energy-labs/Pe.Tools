@@ -50,7 +50,7 @@ export const productRefusal = (
   message: string,
   problem: RefusalCode = "domain.refused",
   status = 409,
-) => new Refused({ problem, message, status });
+) => new Refused({ next: { kind: "again" }, problem, message, status });
 
 const productFailure = (problem: RefusalCode) => (error: unknown) =>
   error instanceof Refused

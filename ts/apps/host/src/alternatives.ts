@@ -30,7 +30,12 @@ const decode = <T>(schema: z.ZodType<T>, raw: unknown): Effect.Effect<T, Refused
   return parsed.success
     ? Effect.succeed(parsed.data)
     : Effect.fail(
-        new Refused({ problem: "read.input", status: 400, message: z.prettifyError(parsed.error) }),
+        new Refused({
+          next: { kind: "again" },
+          problem: "read.input",
+          status: 400,
+          message: z.prettifyError(parsed.error),
+        }),
       );
 };
 
@@ -79,6 +84,7 @@ const fork = Effect.fn("Alternatives.forkOperation")(function* (raw: unknown) {
     const reading = yield* readingOf(id, []);
     if (!reading || reading.document !== input.document)
       return yield* new Refused({
+        next: { kind: "again" },
         message: `Reading ${id} is not a retained reading of ${input.document}. Read the schedule again and pass its new id, or omit readings.`,
         status: 409,
         problem: "alternative.evidence",
@@ -161,7 +167,13 @@ export const targetsResolveRoute = HttpRouter.use((router) =>
       Effect.gen(function* () {
         const raw = yield* request.json.pipe(
           Effect.mapError(
-            () => new Refused({ message: "Invalid JSON body", status: 400, problem: "read.input" }),
+            () =>
+              new Refused({
+                next: { kind: "again" },
+                message: "Invalid JSON body",
+                status: 400,
+                problem: "read.input",
+              }),
           ),
         );
         const input = yield* decode(targetsResolveRequestSchema, raw);

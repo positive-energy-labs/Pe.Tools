@@ -146,6 +146,7 @@ export const guardLiveCapture = (fleet: RevitFleet["Service"], state: LiveModelS
 
 const staleCapture = () =>
   new Refused({
+    next: { kind: "again" },
     problem: "space.stale",
     status: 409,
     message:
@@ -230,6 +231,7 @@ export const lastCaptured = Effect.fn("Space.lastCaptured")(function* (document:
       Effect.mapError(
         () =>
           new Refused({
+            next: { kind: "again" },
             problem: "space.unavailable",
             status: 503,
             message: "Space evidence could not be read",

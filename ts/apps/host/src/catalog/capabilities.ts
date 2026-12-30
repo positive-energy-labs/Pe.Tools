@@ -28,7 +28,7 @@ import {
 } from "./capability-scope.ts";
 import type { HostWorkRegistration } from "@pe/host-contracts/agent";
 
-import { buildCapabilities, type CapabilitySources } from "@pe/product-catalog/capability-rows";
+import { pageEntries, type PageSources } from "@pe/product-catalog/page-entries";
 import { recentsSource } from "./capability-readings.ts";
 const CATALOG_SCOPES = 8;
 const HELD_REFRESH_MS = 5_000;
@@ -48,7 +48,7 @@ export interface CapabilityCatalogSource {
 }
 
 export type CapabilityContent = Pick<
-  CapabilitySources,
+  PageSources,
   "packages" | "skills" | "pages" | "scriptIcons"
 > & {
   diagnostics: CapabilityCatalog["diagnostics"];
@@ -65,7 +65,7 @@ type CatalogChange =
   | { kind: "connected" | "disconnected"; sessionId: string }
   | { kind: "documents" | "edits"; sessionId: string; documentKeys?: readonly DocumentKey[] };
 export type NativeRows = {
-  operations?: CapabilitySources["ops"];
+  operations?: readonly { key: string }[];
   bridgeSessionId?: string;
   bridgeCatalogError?: string;
 };
@@ -301,15 +301,12 @@ export function createCapabilityCatalogSource(options: {
         pages: pageRows,
         checkingPages,
         availabilityKnown,
-        rows: buildCapabilities(
+        rows: pageEntries(
           {
             ...content,
             pages: checkingPages
               ? pageRows?.map((page) => ({ ...page, availability: checkingStatus }))
               : pageRows,
-            ops: availabilityKnown ? (native.operations ?? []) : [],
-            availabilityKnown,
-            routes: options.routes(),
           },
           scriptSourceRevision,
         ),

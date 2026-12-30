@@ -42,10 +42,6 @@ type LinkPage<R extends RouteKey> = R extends RouteKey
 type AddressWithLease = {
   [R in RouteKey]: Routes[R] extends { agent: object } ? R : never;
 }[RouteKey];
-export type RouteViewRoute = {
-  [R in AddressWithLease]: Routes[R] extends { manifest: object } ? R : never;
-}[AddressWithLease];
-
 type LinkedPage<R extends RouteKey> = R extends RouteKey
   ? LinkPage<R> & Omit<Carry, keyof FieldsOf<R>>
   : never;
@@ -226,8 +222,3 @@ export const routeKeys = Object.keys(routeDeclarations) as [RouteKey, ...RouteKe
 
 export const routeOf = (key: string): RouteKey | null =>
   routeKeys.find((route) => route === key) ?? null;
-
-export const routeViewRoutes = routeKeys.filter((key): key is RouteViewRoute => {
-  const route = routeDeclarations[key];
-  return "manifest" in route && "agent" in route;
-});

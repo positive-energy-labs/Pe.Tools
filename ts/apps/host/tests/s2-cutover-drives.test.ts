@@ -541,11 +541,13 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       });
       expect(roAction.status).toBe(403);
 
-      const clientPageAct = await fetch(`${booted.baseUrl}/pe/do`, {
+      const clientPageAct = await fetch(`${booted.baseUrl}/actions`, {
         method: "POST",
         headers: { ...clientHeaders, "x-pe-page": "sec-test" },
         body: JSON.stringify({
-          key: "op:settings.tiers.write",
+          id: crypto.randomUUID(),
+          target: { kind: "host" },
+          key: "settings.tiers.write",
           input: {
             owner: "toolbar",
             tier: "user",
@@ -555,7 +557,8 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           },
         }),
       });
-      expect(await clientPageAct.json()).toMatchObject({ kind: "refused", code: "auth.read-only" });
+      expect(clientPageAct.status).toBe(403);
+      expect(await clientPageAct.text()).toContain("auth.read-only");
 
       const ownerNav = await fetch(`${booted.baseUrl}/runs`, {
         headers: {
@@ -1737,7 +1740,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         run: peaRun,
         root: peaRun,
       });
-      const stoppedPeaPageAct = await fetch(`${booted.baseUrl}/pe/do`, {
+      const stoppedPeaPageAct = await fetch(`${booted.baseUrl}/actions`, {
         method: "POST",
         headers: {
           "x-pe-page": "p079-page",
@@ -1746,7 +1749,8 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
         },
         body: JSON.stringify({
-          key: "op:duct.size",
+          id: crypto.randomUUID(),
+          key: "duct.size",
           target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE },
           input: { n: 1 },
         }),
@@ -1764,7 +1768,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         context: "t3:t-p079:no-run",
         thread: peaRun.thread,
       });
-      const noRunPeaPageAct = await fetch(`${booted.baseUrl}/pe/do`, {
+      const noRunPeaPageAct = await fetch(`${booted.baseUrl}/actions`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -1773,7 +1777,8 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           [HOST_RUNTIME_SERVICE_HEADER]: booted.serviceName,
         },
         body: JSON.stringify({
-          key: "op:duct.size",
+          id: crypto.randomUUID(),
+          key: "duct.size",
           target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE },
           input: { n: 1 },
         }),
