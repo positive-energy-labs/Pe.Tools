@@ -8,7 +8,6 @@ import {
 import { execSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { composerTurn } from "./composer-turn.ts";
 
 export type Page = Awaited<ReturnType<typeof connect>>;
 
@@ -340,6 +339,17 @@ const T3_FRAME = "document.querySelector('[data-t3-embed] iframe')?.contentDocum
 const T3_EDITOR = `${T3_FRAME}?.querySelector('form[data-chat-composer-form] [data-testid="composer-editor"]')`;
 const CREDIT =
   /insufficient_quota|exceeded your (?:current )?quota|quota exceeded|credit balance|out of credits|billing|rate.?limit|too many requests|not logged in|unauthori[sz]ed|invalid (?:api|x-api) key|authentication (?:failed|error)|(?:model|account|plan)\b[^.\n]{0,60}\bnot supported|not supported (?:for|by|with|on) (?:this|your|the) (?:account|plan|model)/i;
+
+function composerTurn(): { state: "absent" | "working" | "settled" | "failed"; detail: string } {
+  const doc = document.querySelector<HTMLIFrameElement>("[data-t3-embed] iframe")?.contentDocument;
+  const form = doc?.querySelector<HTMLFormElement>("form[data-chat-composer-form]");
+  if (!doc || !form) return { state: "absent", detail: "" };
+  if (form.querySelector('button[aria-label="Stop generation"], button[aria-label="Stopping"]'))
+    return { state: "working", detail: "" };
+  const alert = doc.querySelector('[role="alert"]');
+  if (alert?.textContent?.trim()) return { state: "failed", detail: alert.textContent.trim() };
+  return { state: form.querySelector('button[type="submit"]') ? "settled" : "absent", detail: "" };
+}
 
 export async function sendChat(page: Page, text: string, ms = 300_000) {
   const observed = () =>
