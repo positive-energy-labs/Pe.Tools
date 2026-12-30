@@ -145,8 +145,6 @@ function given(folder: string, reports: string) {
   }) as [string, string];
 }
 
-export const madeUp = { first, revised };
-
 export function loadFiles() {
   const folder = mkdtempSync(join(tmpdir(), "pe-proof-reports-"));
   const json = (name: string, value: object) => {
