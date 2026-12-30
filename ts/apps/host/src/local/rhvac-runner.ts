@@ -180,6 +180,8 @@ export const rhvacSyncDesktop = Effect.fnUntraced(function* (
         [
           "-Target",
           input.targetPath,
+          "-Scratch",
+          productScratchPath(roots.rootPath),
           "-SyncJson",
           syncPath,
           "-ResultJson",
