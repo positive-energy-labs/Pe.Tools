@@ -23,18 +23,26 @@ Result(new {
   firm = homes.Firm,
   settings = System.IO.File.Exists(settings) ? System.IO.File.ReadAllText(settings) : null,
 });`;
-const same = (one: string, other: string) =>
-  expect(realpathSync.native(one)).toBe(realpathSync.native(other));
+const real = (path: string) => realpathSync.native(path);
+const homesOf = (seen: Seen, home: string, shared: string) => {
+  const homes = { user: real(seen.user), firm: real(seen.firm) };
+  expect(homes).toEqual({ user: real(home), firm: real(join(shared, "Software", "Pe.Tools")) });
+  return homes;
+};
 
-let first: { launchId: string; copy: string; name: string };
+let first: {
+  launchId: string;
+  copy: string;
+  name: string;
+  homes: ReturnType<typeof homesOf>;
+};
 
 test(
   "a proof changes its own copy and its own settings, and Revit sees both",
   withRevit(want, async ({ host, script, revit, doc, home, shared }) => {
     const before = await script<Seen>(LOOK);
     expect(before).toMatchObject({ open: 1, settings: null });
-    same(before.user, home);
-    same(before.firm, join(shared, "Software", "Pe.Tools"));
+    const homes = homesOf(before, home, shared);
     expect(existsSync(doc.path), doc.path).toBe(true);
     await script(`
 using var change = new Transaction(doc, "Rename");
@@ -45,7 +53,7 @@ change.Commit();`);
     const after = await script<Seen>(LOOK);
     expect(after.name).toBe("Left by the first proof");
     expect(JSON.parse(after.settings!)).toMatchObject({ designFriction: 0.14 });
-    first = { launchId: revit.launchId, copy: doc.path, name: after.name };
+    first = { launchId: revit.launchId, copy: doc.path, name: after.name, homes };
   }),
 );
 
@@ -60,8 +68,10 @@ test(
     const seen = await script<Seen>(LOOK);
     expect(seen).toMatchObject({ open: 1, settings: null });
     expect(seen.name).not.toBe(first.name);
-    same(seen.user, home);
-    same(seen.firm, join(shared, "Software", "Pe.Tools"));
+    const homes = homesOf(seen, home, shared);
+    console.log("Homes Revit used:", { first: first.homes, second: homes });
+    expect(homes.user).not.toBe(first.homes.user);
+    expect(homes.firm).not.toBe(first.homes.firm);
     const { tiers } = await host.run("settings.tiers.read", { owner: setting.owner });
     expect(tiers.find(({ tier }) => tier === "firm")).toMatchObject({ sha256: null });
   }),
