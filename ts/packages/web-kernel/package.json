@@ -9,6 +9,7 @@
     "./declutter": "./src/declutter.ts",
     "./element-index": "./src/element-index.ts",
     "./host/build-stamp": "./src/host/build-stamp.ts",
+    "./host/read-fetch": "./src/host/read-fetch.ts",
     "./host/runtime": "./src/host/runtime.ts",
     "./knobs/knobs": "./src/knobs/knobs.ts",
     "./lib/affine-frame": "./src/lib/affine-frame.ts",

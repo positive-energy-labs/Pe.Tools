@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "vp test run --mode self"
+    "test": "vp test run --mode self",
+    "test:browser": "vp test run --mode browser"
   },
   "dependencies": {
     "@pe/browser": "workspace:*",
