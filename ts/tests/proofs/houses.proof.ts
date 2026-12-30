@@ -44,10 +44,15 @@ for (const [alias, house] of Object.entries(plan.houses)) {
     { timeout: 3_600_000 },
     withRevit({ year: 2026, model: plan.standIn }, async (p) => {
       await mkdir(plan.folder, { recursive: true });
-      const model = join(p.folder, `${alias}.rvt`);
-      const findDoc = async (signal?: AbortSignal) =>
-        (await p.revit.client.listDocs(signal)).documents.find(
-          (d) => d.key.id !== p.doc.key && samePath(d.key.modelPath, model),
+      const before = new Set(
+        (await p.revit.client.listDocs(p.signal)).documents.map((d) => d.fence.openIncarnationId),
+      );
+      const links: Record<string, string> = {};
+      const newDocs = async (signal?: AbortSignal) =>
+        (await p.revit.client.listDocs(signal)).documents.filter(
+          (d) =>
+            !before.has(d.fence.openIncarnationId) &&
+            !Object.values(links).some((link) => samePath(d.key.modelPath, link)),
         );
       try {
         const quiet = async (source: string, name: string) => {
@@ -64,21 +69,21 @@ for (const [alias, house] of Object.entries(plan.houses)) {
           ).toBeTruthy();
           return copy;
         };
-        const links: Record<string, string> = {};
         for (const [i, [part, source]] of Object.entries(house.links ?? {}).entries())
           links[part] = await quiet(source, `${alias}-link${i}.rvt`);
-        await quiet(house.source, `${alias}.rvt`);
-        const opened = await p.script<{
-          title: string;
-          placed: { document: string | null; off: number }[];
-        }>(cs("open-copy.cs"), { input: { copy: model, links } });
-        expect(opened.placed.length).toBeGreaterThanOrEqual(Object.keys(links).length);
+        const model = await quiet(house.source, `${alias}.rvt`);
+        const opened = await p.script<{ placed: { document: string | null; off: number }[] }>(
+          cs("open-copy.cs"),
+          { input: { copy: model, links } },
+        );
         expect(
-          opened.placed.every((r) => r.document && r.off < 1e-6),
+          opened.placed.length >= Object.keys(links).length &&
+            opened.placed.every((r) => r.document && r.off < 1e-6),
           JSON.stringify(opened),
         ).toBe(true);
-        const doc = await findDoc(p.signal);
-        if (!doc) throw Error(`Opened ${alias} (${opened.title}) not found in Revit.`);
+        const [doc, ...extra] = await newDocs(p.signal);
+        if (!doc || extra.length)
+          throw Error(`Expected 1 opened house in Revit, found ${doc ? extra.length + 1 : 0}.`);
         if (house.rooms)
           await p.script(cs("draw-rooms.cs"), { input: { copy: model, rooms: house.rooms } });
         const pe = createPeClient(p.host.url, p.host.fetch);
@@ -101,8 +106,7 @@ for (const [alias, house] of Object.entries(plan.houses)) {
           );
         }
       } finally {
-        const open = await findDoc();
-        if (open)
+        for (const open of await newDocs())
           await p.revit.client.closeDocument({
             documentKeyId: open.key.id,
             expectedFence: open.fence,
