@@ -479,7 +479,7 @@ public sealed class FamilyReconcilerTests {
         var current = Load("a-box");
         var patch = FamilyPatch.Parse("""
             { "select": {},
-              "patch": { "parameters": { "Voltage": null, "Amps": { "dataType": "Current", "value": 10 }, "Width": {} },
+              "patch": { "parameters": { "Supply Voltage": null, "Amps": { "dataType": "Current", "value": 10 }, "Width": {} },
                          "connectors": { "power": null },
                          "roomCalculationPoint": { "enabled": false } },
               "run": { "blanksBecome": [ { "specs": ["Number"], "value": -1 } ], "sort": true } }
@@ -489,7 +489,7 @@ public sealed class FamilyReconcilerTests {
         var plan = FamilyReconciler.Reconcile(desired.Value!, current, UnitResolvers.Portable, patch.Run);
         var keyed = plan.Changes.ToDictionary(c => $"{c.Section}:{c.Key}", c => c.Kind);
         Assert.Multiple(() => {
-            Assert.That(keyed, Does.ContainKey("parameters:Voltage").WithValue(ChangeKind.Delete));
+            Assert.That(keyed, Does.ContainKey("parameters:Supply Voltage").WithValue(ChangeKind.Delete));
             Assert.That(keyed, Does.ContainKey("parameters:Amps").WithValue(ChangeKind.Add));
             Assert.That(keyed, Does.Not.ContainKey("parameters:Width"), "{} ensures an existing entry and changes nothing");
             Assert.That(keyed, Does.ContainKey("connectors:power").WithValue(ChangeKind.Delete));
