@@ -37,7 +37,7 @@ import {
   fleetLifetime,
   type LeafRoute,
 } from "./fleet-helpers.ts";
-import type { PictureCaptureStore } from "./captures-route.ts";
+import type { EvidenceStore } from "./evidence/routes.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { gatewayExecutor, type GatewayLocal } from "./gateway-actions.ts";
@@ -81,7 +81,7 @@ type CommandDependencies = PodDependencies &
   } & InstancesActionDependencies & {
     machine: MachineOwner["Service"];
     families?: FamiliesReader["Service"];
-    pictures: PictureCaptureStore["Service"];
+    pictures: EvidenceStore["Service"];
     workspace: RouteWorkspace;
     placementBuild: Effect.Success<
       typeof import("./local/build-dispatch.ts").dispatchPlacementBuild

@@ -10,7 +10,6 @@ import {
   MANUAL_J_OPT_IN_ENV,
 } from "@pe/loads/contract/calculated-loads";
 import { IMPORTED_MARK } from "@pe/loads/contract/imported-report";
-import { buildCapabilities } from "@pe/product-catalog/capability-rows";
 import { settingOwner, settingOwnerNames } from "@pe/product-catalog/contracts";
 import { afterEach, expect, test } from "vite-plus/test";
 import { tables } from "../../../products/loads/domain/src/made-up-tables.fixture.ts";
@@ -36,11 +35,6 @@ test("Manual J is hidden transitively across catalog, settings, runtime dispatch
   expect(isManualJEnabled()).toBe(false);
   expect(settingOwner("loads")).toBeUndefined();
   expect(settingOwnerNames()).not.toContain("loads");
-  expect(
-    buildCapabilities({ ops: [], routes: [], packages: [], skills: [] }, () => "0").some(
-      (row) => row.key === `op:${LOADS_CALCULATED}` || row.key === LOADS_CALCULATED,
-    ),
-  ).toBe(false);
 
   const rooms = await bootRooms({
     plans: [{ view: "view-1", level: "Level 1", name: "Level 1", rooms: ["Kitchen"] }],

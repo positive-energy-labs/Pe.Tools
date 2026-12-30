@@ -121,12 +121,8 @@ test("all workspace imports enter host-contracts through package exports", () =>
 const insulation = [
   {
     side: "host",
-    reason:
-      "The legacy window endpoint and Pod job launcher retain their imports until their respective migrations.",
+    reason: "The Pod job launcher retains its imports until its migration.",
     declarations: [
-      ["agent/capture.ts", "RevitWindowCaptureRequest"],
-      ["agent/capture.ts", "revitWindowCapturePath"],
-      ["agent/capture.ts", "revitWindowCaptureRequestSchema"],
       ["node/service-identity.ts", "podNodeArgs"],
       ["node/service-identity.ts", "podSdkDirectory"],
     ],
@@ -240,8 +236,6 @@ const awaitingConsumers = {
   reason:
     "Crusade foundations-20261224 settled these contracts before the slices that consume them. Crusade engineering-20261225 moved putBackWords here before Sizing's write uses it, and WAS_BLANK before Schedules' put-back does. An entry is stale once every export under it has two sides.",
   prefixes: [
-    "agent/capture.ts#RevitWindowCapture",
-    "agent/capture.ts#revitWindowCapture",
     "agent/cell-kind.ts#",
     "agent/decision-key.ts#",
     "agent/decision.ts#",

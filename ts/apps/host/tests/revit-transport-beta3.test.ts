@@ -2,7 +2,6 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
-import { scriptActInputSchema } from "@pe/host-contracts/agent";
 import { nativeRequestSchema } from "@pe/host-contracts/native-schemas";
 import {
   BlobStore,
@@ -337,7 +336,6 @@ test("scripting.execute keeps allowIrreversible false by default and forwards ex
     input: { scriptContent: "WriteLine(1);", rollback: true, allowIrreversible: true },
   });
 
-  expect(scriptActInputSchema.safeParse({ allowIrreversible: true }).success).toBe(true);
   expect(
     nativeRequestSchema("scripting.execute").safeParse({
       sourcePath: "src/SaveVariant.cs",

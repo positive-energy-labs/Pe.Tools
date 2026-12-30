@@ -10,8 +10,6 @@ export type ViewImageKey = typeof VIEW_IMAGE_KEY | typeof FOCUSED_VIEW_IMAGE_KEY
 
 const shaSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
-export const revitWindowCapturePath = "/captures/revit-window";
-
 const revitWindowFrameSchema = z.object({
   evidenceKind: z.literal("untouched"),
   observationId: z.string().min(1),
@@ -26,14 +24,6 @@ const revitWindowFrameSchema = z.object({
 const revitWindowObservationSchema = revitWindowFrameSchema.extend({
   sdkSession: sdkSessionReferenceSchema,
 });
-
-export const revitWindowCaptureRequestSchema = z.strictObject({
-  session: z.string().trim().min(1).describe("Exact SDK session ID."),
-  previous: revitWindowObservationSchema
-    .optional()
-    .describe("The earlier window observation. Omit to capture the session's main window."),
-});
-export type RevitWindowCaptureRequest = z.infer<typeof revitWindowCaptureRequestSchema>;
 
 export const captureReceiptSchema = z.object({
   id: z.string().min(1),
