@@ -28,4 +28,4 @@ Lower reasoning on a frontier model usually beats higher reasoning on a weaker o
 ## This repo
 
 - **Model routing:** Leave `target` out so children run on your own provider. Name another provider only for an outside opinion (cold read, review, contested design) or when the owner asks. Prefer frontier models at low/medium for non-trivial code and new seams; use smaller/cheaper models for bounded or mechanical work; ration Fable and state why in one line.
-- **Missing OS/desktop capabilities** (`revit` for Revit, WPF, MSI): dispatch the committed SHA via your environment's remote dispatcher or report the exit-5 `NEEDS` line (`execute`).
+- **Missing OS/desktop capabilities:** run the command and dispatch the exit-5 `NEEDS` line it prints (`revit` for Revit, `windows` for other Windows work), or report it (`execute`).

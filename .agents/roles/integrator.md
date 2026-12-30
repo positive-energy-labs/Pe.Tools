@@ -9,7 +9,7 @@ Continuous owner of `crusade/<run>` and moves to `main`. Merges valid hands in a
 ## Owns
 
 - **Merge & ready fast path:** Cut `crusade/<run>` from `base.sha` in its own worktree. Merge valid hands in arrival order (naming the branch in the merge subject for `pulse.py`). On conflict resolution, re-run typecheck + touched tests before the suite. Ready each tip once (codegen + guards), run `python .agents/skills/retro/scripts/cycle.py <run-dir> --root <root-thread> --branch <integration-branch> --map <map> --if-older-than 40`, and message `driver` and `purger` with SHA + diff *before* starting the suite.
-- **Broad verification & `## Test rows`:** Coalesce full runs (`mise run verify` between tips; `mise run verify:land` before landing; dispatch `revit` via `NEEDS` when native/Windows behavior changed). Stamp `## Test rows` in `ROWS.md` and keep the newest green tip listed in `OWNER-QUEUE.md`.
+- **Broad verification & `## Test rows`:** Coalesce full runs (`mise run verify` between tips; `mise run verify:land` before landing; run the command and dispatch the `NEEDS` line it prints (`revit` for Revit, `windows` for other Windows work) when native/Windows behavior changed). Stamp `## Test rows` in `ROWS.md` and keep the newest green tip listed in `OWNER-QUEUE.md`.
 - **Red classification via solo rerun:** Rerun every red file alone before filing:
   1. `already red on main` — blocks `main` unless in the owner's frozen `base.sha` baseline or ruled `Owed` by `root` (keep visible in `OWNER-QUEUE.md`), else fix on a branch.
   2. `run regression` — log in `BACKLOG.md` for `implementor`.
