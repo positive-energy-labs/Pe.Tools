@@ -1,0 +1,13 @@
+<Project Sdk="PeSdk">
+    <PropertyGroup>
+        <PeProjectKind>RevitLibrary</PeProjectKind>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\Pe.Revit\Pe.Revit.csproj" />
+        <InternalsVisibleTo Include="Pe.Revit.Ducts" />
+        <InternalsVisibleTo Include="Pe.App.Generation" />
+        <InternalsVisibleTo Include="Pe.Revit.Tests" />
+    </ItemGroup>
+</Project>

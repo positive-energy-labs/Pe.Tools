@@ -7,7 +7,7 @@ const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const source = (path: string) => readFileSync(resolve(root, path), "utf8");
 
 it("native loss server only consumes host-priced results, with no table or parameter fallback", () => {
-  const server = source("dotnet/Pe.Revit.Global/Lib/Mep/PeLossServer.cs");
+  const server = source("dotnet/Pe.Revit.Ducts/PeLossServer.cs");
   expect(server).toContain("DuctLossResult");
   expect(server).toContain("matches.Count != 1");
   expect(server).not.toMatch(

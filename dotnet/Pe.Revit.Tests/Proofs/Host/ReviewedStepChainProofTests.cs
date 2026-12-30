@@ -2,7 +2,6 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using Pe.Revit.Extensions.ProjDocument;
-using Pe.Revit.Global.Services.Host;
 using Pe.Revit.Operations;
 using PeSdk.Public.Identity;
 using PeSdk.Public.Operations;

@@ -28,20 +28,20 @@ public sealed class SpaceScopedVerbProofTests {
             Assert.That(whole.Partitions[0].Prims.Length, Is.EqualTo(3));
 
             var at = new XYZ(0.5, 0.5, 5);
-            var probe = Verbs.Probe(doc, at);
-            Assert.That(Json(new[] { probe.Floor, probe.Ceiling }), Is.EqualTo(Json(new[] { Verbs.Probe(whole, at).Floor, Verbs.Probe(whole, at).Ceiling })));
+            var probe = SpaceVerbs.Probe(doc, at);
+            Assert.That(Json(new[] { probe.Floor, probe.Ceiling }), Is.EqualTo(Json(new[] { SpaceVerbs.Probe(whole, at).Floor, SpaceVerbs.Probe(whole, at).Ceiling })));
             Assert.That((probe.Floor!.Handle.ElementId, probe.Ceiling!.Handle.ElementId), Is.EqualTo((under, over)));
             Assert.That(probe.Evidence.Acquisition.Count, Is.EqualTo(2), "The far block is never loaded.");
 
             var clip = new Aabb(-5, -5, 0, 5, 5, 0);
-            var slice = Verbs.Slice(doc, 0.25, 0.75, xyClip: clip);
-            Assert.That(Json(slice.Elements), Is.EqualTo(Json(Verbs.Slice(whole, 0.25, 0.75, xyClip: clip).Elements)));
+            var slice = SpaceVerbs.Slice(doc, 0.25, 0.75, xyClip: clip);
+            Assert.That(Json(slice.Elements), Is.EqualTo(Json(SpaceVerbs.Slice(whole, 0.25, 0.75, xyClip: clip).Elements)));
             Assert.That(slice.Elements.Select(e => e.Handle.ElementId), Is.EqualTo(new[] { under }));
 
-            var scoped = SpaceWorld.Prepare(doc, Verbs.ProbeScope(clip, 5));
-            Assert.Throws<ArgumentException>(() => Verbs.Probe(scoped, new XYZ(500.5, 500.5, 5)),
+            var scoped = SpaceWorld.Prepare(doc, SpaceVerbs.ProbeScope(clip, 5));
+            Assert.Throws<ArgumentException>(() => SpaceVerbs.Probe(scoped, new XYZ(500.5, 500.5, 5)),
                 "A question outside the read scope must refuse, never answer from geometry it never loaded.");
-            Assert.Throws<ArgumentException>(() => Verbs.Slice(scoped, 0.25, 0.75, new Filter(Kinds: [PrimKind.Curve2D]), clip),
+            Assert.Throws<ArgumentException>(() => SpaceVerbs.Slice(scoped, 0.25, 0.75, new Filter(Kinds: [PrimKind.Curve2D]), clip),
                 "A world read without CAD ribbons must refuse a Curve2D question.");
         } finally { doc.Close(false); }
     }
@@ -219,15 +219,15 @@ public sealed class SpaceScopedVerbProofTests {
             Assert.That(subset.Partitions.Single().Prims, Is.Empty);
             Assert.That(subset.BuiltUtc, Is.EqualTo(route1.Evidence.ObservedAt));
 
-            var slice = Verbs.Slice(doc, 6, 8, xyClip: new Aabb(1015, 1010, 0, 1025, 1020, 0));
+            var slice = SpaceVerbs.Slice(doc, 6, 8, xyClip: new Aabb(1015, 1010, 0, 1025, 1020, 0));
             Assert.That(slice.Evidence.Reused, Is.True);
             Assert.That(slice.Elements.Select(e => e.Handle.ElementId), Does.Contain(obstacle.Id.Value()));
 
-            var inReachProbe = Verbs.Probe(doc, new XYZ(1020, 1015, 11), maxDistanceFt: 3);
+            var inReachProbe = SpaceVerbs.Probe(doc, new XYZ(1020, 1015, 11), maxDistanceFt: 3);
             Assert.That(inReachProbe.Evidence.Reused, Is.True);
             Assert.That(inReachProbe.Floor!.Handle.ElementId, Is.EqualTo(obstacle.Id.Value()));
 
-            var outOfReachProbe = Verbs.Probe(doc, new XYZ(1020, 1015, 12), maxDistanceFt: 10);
+            var outOfReachProbe = SpaceVerbs.Probe(doc, new XYZ(1020, 1015, 12), maxDistanceFt: 10);
             Assert.That(outOfReachProbe.Evidence.Reused, Is.False);
             Assert.That(outOfReachProbe.Floor!.Handle.ElementId, Is.EqualTo(obstacle.Id.Value()));
 
@@ -245,7 +245,7 @@ public sealed class SpaceScopedVerbProofTests {
             Assert.That(routeAfter.Certified, Has.Count.EqualTo(1));
             Assert.That(routeAfter.Certified.Single().Polyline, Is.EqualTo(new[] { corridorRequest.From.Point, corridorRequest.To.Point }));
 
-            var sliceAfter = Verbs.Slice(doc, 6, 8, xyClip: new Aabb(1015, 1010, 0, 1025, 1020, 0));
+            var sliceAfter = SpaceVerbs.Slice(doc, 6, 8, xyClip: new Aabb(1015, 1010, 0, 1025, 1020, 0));
             Assert.That(sliceAfter.Evidence.Reused, Is.True, "A verb on the new revision reuses the newly acquired corridor.");
         } finally { doc.Close(false); }
     }

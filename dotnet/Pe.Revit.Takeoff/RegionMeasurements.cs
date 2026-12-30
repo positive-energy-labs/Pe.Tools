@@ -57,14 +57,14 @@ internal static class RegionMeasurements
         var levelZ = view.GenLevel.ProjectElevation;
         if (regions.Count == 0) return;
         var points = regions.SelectMany(r => r.Loops).SelectMany(loop => loop).ToList();
-        world ??= SpaceWorld.Prepare(doc, Pe.Revit.Space.Verbs.ProbeScope(new Aabb(points.Min(p => p[0]), points.Min(p => p[1]), 0,
+        world ??= SpaceWorld.Prepare(doc, Pe.Revit.Space.SpaceVerbs.ProbeScope(new Aabb(points.Min(p => p[0]), points.Min(p => p[1]), 0,
             points.Max(p => p[0]), points.Max(p => p[1]), 0), levelZ + 3.5));
         foreach (var region in regions)
         {
             var shape = new ZoneScope { Loops = region.Loops }.ExactGeometry();
             var label = shape.InteriorPoint.Coordinate;
-            // TODO: 2026-12-21 Sample multiple interior points before reporting variable room heights.
-            var probe = Pe.Revit.Space.Verbs.Probe(world, new XYZ(label.X, label.Y, levelZ + 3.5), purpose: ProbePurpose.RoomHeights);
+            // FOOTGUN: One interior sample cannot establish variable room heights.
+            var probe = Pe.Revit.Space.SpaceVerbs.Probe(world, new XYZ(label.X, label.Y, levelZ + 3.5), purpose: ProbePurpose.RoomHeights);
             var basis = doc.CaptureBasis();
             probe.Evidence.RequireBasis(basis.DocumentKeyId, basis.Revision, basis.Fence.ToWireFence());
             var floor = probe.Floor?.Z;

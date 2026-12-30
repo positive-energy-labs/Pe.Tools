@@ -1,4 +1,4 @@
-namespace Pe.Revit.Global;
+namespace Pe.Revit;
 
 public readonly struct Result<TValue> {
     private readonly TValue? _value;

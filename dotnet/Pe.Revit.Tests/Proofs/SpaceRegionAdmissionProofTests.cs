@@ -18,7 +18,7 @@ public sealed class SpaceRegionAdmissionProofTests {
             var region = new Region("box", Box: [-5, -5, 2, 5, 5, 8]).Resolve(doc);
             var at = new XYZ(0.5, 0.5, 5);
             region.AdmitProbe(at);
-            var probe = Verbs.Probe(doc, at);
+            var probe = SpaceVerbs.Probe(doc, at);
             Assert.That((probe.Floor!.Handle.ElementId, probe.Ceiling!.Handle.ElementId), Is.EqualTo((floor, ceiling)));
             Assert.Throws<ArgumentException>(() => region.AdmitProbe(new XYZ(0.5, 0.5, 9)), "A probe point outside the region is refused.");
         } finally { doc.Close(false); }

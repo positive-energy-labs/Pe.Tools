@@ -1,4 +1,3 @@
-using Pe.Revit.Global.Services.Host;
 using PeSdk.Public.Wire;
 using Pe.Shared.HostContracts.Bridge;
 using Pe.Shared.HostContracts.Scripting;

@@ -54,6 +54,6 @@ public sealed class FamilyFoundryParameterEventsArtifactTests {
 
     private static void SetOperationLogs(FamilyProcessingContext context, List<OperationLog> logs) {
         var property = typeof(FamilyProcessingContext).GetProperty(nameof(FamilyProcessingContext.OperationLogs));
-        property!.SetValue(context, (Pe.Revit.Global.Result<List<OperationLog>>)logs);
+        property!.SetValue(context, (Pe.Revit.Result<List<OperationLog>>)logs);
     }
 }

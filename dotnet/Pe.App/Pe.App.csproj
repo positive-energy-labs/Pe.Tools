@@ -80,7 +80,7 @@
     </ItemGroup>
 
     <ItemGroup Condition="'$(RevitVersion)' != '2023' And '$(RevitVersion)' != '2024'">
-        <ProjectReference Include="..\Pe.Revit.WebView\Pe.Revit.WebView.csproj" />
+        <ProjectReference Include="..\Pe.App.WebView\Pe.App.WebView.csproj" />
         <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2045.28" IncludeAssets="compile" PrivateAssets="all" Condition="'$(RevitVersion)' == '2025'" />
         <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2478.35" IncludeAssets="compile" PrivateAssets="all" Condition="'$(RevitVersion)' != '2025'" />
     </ItemGroup>

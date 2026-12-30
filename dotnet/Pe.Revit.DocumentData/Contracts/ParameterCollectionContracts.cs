@@ -1,0 +1,15 @@
+namespace Pe.Shared.RevitData;
+
+public record ParameterCollectionArtifact(
+    string RunId,
+    string Engine,
+    string Region,
+    string ProjectGuid,
+    string ModelGuid,
+    string? DocumentTitle,
+    string? DocumentPath,
+    string? CloudModelUrn,
+    string CollectedAtUtc,
+    ProjectParameterBindingsData ProjectParameterBindings,
+    LoadedFamiliesMatrixData LoadedFamiliesMatrix
+);

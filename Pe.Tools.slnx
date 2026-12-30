@@ -37,7 +37,9 @@
     <Project Path="dotnet/Pe.Host.Tray/Pe.Host.Tray.csproj" />
     <Project Path="dotnet/Pe.Revit/Pe.Revit.csproj" />
     <Project Path="dotnet/Pe.Revit.FamilyFoundry/Pe.Revit.FamilyFoundry.csproj" />
-    <Project Path="dotnet/Pe.Revit.Global/Pe.Revit.Global.csproj" />
+    <Project Path="dotnet/Pe.Revit.Ducts/Pe.Revit.Ducts.csproj" />
+    <Project Path="dotnet/Pe.Revit.Mep/Pe.Revit.Mep.csproj" />
+    <Project Path="dotnet/Pe.Revit.Rooms/Pe.Revit.Rooms.csproj" />
     <Project Path="dotnet/Pe.Revit.LoopbackHost/Pe.Revit.LoopbackHost.csproj" />
     <Project Path="dotnet/Pe.Revit.Placement/Pe.Revit.Placement.csproj" />
     <Project Path="dotnet/Pe.Revit.Scripting/Pe.Revit.Scripting.csproj" />
@@ -53,8 +55,9 @@
         <Build Solution="Release.R23.Tests|*" Project="false" />
     </Project>
     <Project Path="dotnet/Pe.Revit.Takeoff/Pe.Revit.Takeoff.csproj" />
-    <Project Path="dotnet/Pe.Revit.WebView/Pe.Revit.WebView.csproj" />
+    <Project Path="dotnet/Pe.App.WebView/Pe.App.WebView.csproj" />
     <Project Path="dotnet/Pe.Shared.HostContracts/Pe.Shared.HostContracts.csproj" />
+    <Project Path="dotnet/Pe.ContractSchemas/Pe.ContractSchemas.csproj" />
     <Project Path="dotnet/Pe.Shared.Portable.Tests/Pe.Shared.Portable.Tests.csproj" />
     <Project Path="dotnet/Pe.Shared.Product/Pe.Shared.Product.csproj" />
     <Project Path="dotnet/Pe.Shared.Tests/Pe.Shared.Tests.csproj" />

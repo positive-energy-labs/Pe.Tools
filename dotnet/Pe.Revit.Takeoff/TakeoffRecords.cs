@@ -181,7 +181,7 @@ public sealed class RoomsRegionRecord
         {
             var json = TakeoffJson.Serialize(row.Provenance.Partition!);
             originals.Add(json);
-            var hash = row.Provenance.GeometryHash ?? Rooms.GeometryHash(TakeoffAtlas.Boundaries((FilledRegion)document.GetElement(id)));
+            var hash = row.Provenance.GeometryHash ?? RegionProvenance.HashGeometry(TakeoffAtlas.Boundaries((FilledRegion)document.GetElement(id)));
             this.Regions[id] = Archive(row, RoomsRunTraces.Hash(json), hash);
         }
         this.BeforeMutation(() => true);

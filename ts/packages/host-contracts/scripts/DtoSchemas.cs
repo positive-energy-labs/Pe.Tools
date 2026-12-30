@@ -1,4 +1,5 @@
 #:project ../../../../dotnet/Pe.Shared.HostContracts/Pe.Shared.HostContracts.csproj
+#:project ../../../../dotnet/Pe.ContractSchemas/Pe.ContractSchemas.csproj
 #:property PublishAot=false
 
 using Newtonsoft.Json;
@@ -12,10 +13,11 @@ using Pe.Shared.HostContracts;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Ducts;
+using Pe.Shared.RevitData.Space;
 using Pe.Shared.StorageRuntime.Capabilities;
 using System.Reflection;
 
-var types = new[] { typeof(NoRequest).Assembly, typeof(DuctPeer).Assembly, typeof(Cancellation).Assembly }
+var types = new[] { typeof(NoRequest).Assembly, typeof(DuctPeer).Assembly, typeof(ParameterValueApplyBounds).Assembly, typeof(SpaceReplayQuestion).Assembly, typeof(Cancellation).Assembly }
     .SelectMany(a => a.GetExportedTypes()).ToLookup(t => t.Name);
 var requests = Console.ReadLine()!.Split(' ').ToHashSet();
 var responses = Console.ReadLine()!.Split(' ').ToHashSet();

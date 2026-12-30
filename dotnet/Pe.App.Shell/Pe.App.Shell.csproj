@@ -2,6 +2,7 @@
 
     <PropertyGroup>
         <PeProjectKind>RevitLibrary</PeProjectKind>
+        <UseWPF>true</UseWPF>
         <LangVersion>latest</LangVersion>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
@@ -9,6 +10,7 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <PackageReference Include="Nice3point.Revit.Api.AdWindows" Version="$(RevitVersion).*" />
         <PackageReference Include="Serilog" Version="4.3.0" />
     </ItemGroup>
 

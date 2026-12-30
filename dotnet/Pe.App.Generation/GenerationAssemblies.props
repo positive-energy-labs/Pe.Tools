@@ -1,0 +1,5 @@
+<Project>
+    <PropertyGroup>
+        <PeGenerationAssemblyPattern>(?i)^Pe[.](?!Shared[.]|App(?![.]Generation$))</PeGenerationAssemblyPattern>
+    </PropertyGroup>
+</Project>

@@ -1,7 +1,8 @@
+using Pe.Revit.Rooms;
 using Pe.Revit.Extensions.ProjDocument;
 using Newtonsoft.Json.Linq;
-using Pe.Revit.Global.Lib.Mep;
-using Pe.Revit.Global.Services.ParameterLinks;
+using Pe.Revit.Ducts;
+using Pe.App.Generation.ParameterLinks;
 using Pe.Revit.Partition;
 using Pe.Revit.Takeoff;
 using Pe.Shared.Product;
@@ -44,7 +45,7 @@ public sealed class OwnerBlobRoundTripTests {
                 Assert.That(tx.Start(), Is.EqualTo(TransactionStatus.Started));
                 var view = CreateRoomsView(document);
                 viewId = view.UniqueId;
-                room = Rooms.Draw(document, new(viewId, [[[0, 0], [10, 0], [10, 10], [0, 10]]], "Office"));
+                room = RoomRegions.Draw(document, new(viewId, [[[0, 0], [10, 0], [10, 10], [0, 10]]], "Office"));
                 Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
             var raw = Raw(document, RoomsRegionRecord.Owner);
@@ -54,7 +55,7 @@ public sealed class OwnerBlobRoundTripTests {
 
             Assert.That(Raw(document, RoomsRegionRecord.Owner), Is.EqualTo(raw).And.Not.Empty);
             Assert.That(RoomsRegionRecord.Read(document).OrThrow()!.TraceId, Is.EqualTo(traceId));
-            var actual = Rooms.Snapshot(document, viewId).Regions.Single();
+            var actual = RoomRegions.Snapshot(document, viewId).Regions.Single();
             Assert.That(actual.UniqueId, Is.EqualTo(room.UniqueId));
             Assert.That(actual.Name, Is.EqualTo("Office"));
             var region = (FilledRegion)document.GetElement(actual.UniqueId);
@@ -66,11 +67,11 @@ public sealed class OwnerBlobRoundTripTests {
             }
             using (var tx = new Transaction(document, "Draw after native deletion")) {
                 Assert.That(tx.Start(), Is.EqualTo(TransactionStatus.Started));
-                _ = Rooms.Draw(document, new(viewId, [[[0, 0], [10, 0], [10, 10], [0, 10]]], "Replacement"));
+                _ = RoomRegions.Draw(document, new(viewId, [[[0, 0], [10, 0], [10, 10], [0, 10]]], "Replacement"));
                 Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
             Assert.That(RoomsRegionRecord.Read(document).OrThrow()!.Regions.ContainsKey(room.UniqueId), Is.False);
-            Assert.That(Rooms.Snapshot(document, viewId).Regions.Single().Name, Is.EqualTo("Replacement"));
+            Assert.That(RoomRegions.Snapshot(document, viewId).Regions.Single().Name, Is.EqualTo("Replacement"));
         } finally {
             RevitFamilyFixtureHarness.CloseDocument(document);
             if (path != null) File.Delete(path);
@@ -87,18 +88,18 @@ public sealed class OwnerBlobRoundTripTests {
                 Assert.That(tx.Start(), Is.EqualTo(TransactionStatus.Started));
                 views = [CreateRoomsView(document).UniqueId, CreateRoomsView(document).UniqueId];
                 foreach (var (view, name) in views.Zip(new[] { "Kitchen", "Bedroom" }, (view, name) => (view, name)))
-                    _ = Rooms.Draw(document, new(view, [[[0, 0], [10, 0], [10, 10], [0, 10]]], name));
+                    _ = RoomRegions.Draw(document, new(view, [[[0, 0], [10, 0], [10, 10], [0, 10]]], name));
                 Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
 
-            var house = Rooms.Snapshot(document);
+            var house = RoomRegions.Snapshot(document);
 
             Assert.That(house.Regions.Select(region => (region.View, region.Name)),
                 Is.EquivalentTo(new[] { (views[0], "Kitchen"), (views[1], "Bedroom") }));
             Assert.That(house.Unreadable, Is.Empty);
             Assert.That(house.Levels.SelectMany(level => level.Views).Select(view => view.UniqueId), Is.SupersetOf(views));
             string Json(IEnumerable<RoomsRegion> regions) => JArray.FromObject(regions.OrderBy(region => region.ElementId)).ToString();
-            Assert.That(Json(house.Regions), Is.EqualTo(Json(views.SelectMany(view => Rooms.Snapshot(document, view).Regions))));
+            Assert.That(Json(house.Regions), Is.EqualTo(Json(views.SelectMany(view => RoomRegions.Snapshot(document, view).Regions))));
         } finally {
             RevitFamilyFixtureHarness.CloseDocument(document);
         }
@@ -133,7 +134,7 @@ public sealed class OwnerBlobRoundTripTests {
 
             (document, path) = SaveCloseReopen(ui.Application, document);
 
-            var snapshot = Rooms.Snapshot(document, viewId);
+            var snapshot = RoomRegions.Snapshot(document, viewId);
             Assert.That(snapshot.Regions, Is.Empty);
             Assert.That(snapshot.Unreadable!.Single().Reason, Does.Contain(newerEnvelope ? "version" : "regions map"));
             Assert.That(Raw(document, owner), Is.EqualTo(planted));
@@ -146,12 +147,12 @@ public sealed class OwnerBlobRoundTripTests {
                 Assert.That(reported, Does.Contain("a newer Pe wrote").And.Contain("update Pe").And.Not.Contain("rooms.draw"));
                 void AssertRefused(TestDelegate action) =>
                     Assert.That(action, Throws.InvalidOperationException.With.Message.EqualTo(reported));
-                AssertRefused(() => Rooms.Trace(document, new(viewId)));
-                AssertRefused(() => Rooms.Partition(document, new(viewId)));
-                AssertRefused(() => Rooms.Write(document, new([new("unavailable", Name: "Office")])));
+                AssertRefused(() => RoomRegions.Trace(document, new(viewId)));
+                AssertRefused(() => RoomRegions.Partition(document, new(viewId)));
+                AssertRefused(() => RoomRegions.Write(document, new([new("unavailable", Name: "Office")])));
                 using (var tx = new Transaction(document, "Try to replace newer Rooms record")) {
                     Assert.That(tx.Start(), Is.EqualTo(TransactionStatus.Started));
-                    AssertRefused(() => Rooms.Draw(document, draw));
+                    AssertRefused(() => RoomRegions.Draw(document, draw));
                     Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
                 }
                 Assert.That(Raw(document, owner), Is.EqualTo(planted));
@@ -162,24 +163,24 @@ public sealed class OwnerBlobRoundTripTests {
             Assert.That(replacement, Is.Not.Null);
             var evidence = replacement!;
             Assert.That(reported, Does.StartWith(evidence.Reason).And.Contain("rooms.draw"));
-            Assert.That(() => Rooms.Trace(document, new(viewId)), Throws.InvalidOperationException.With.Message.EqualTo(reported));
+            Assert.That(() => RoomRegions.Trace(document, new(viewId)), Throws.InvalidOperationException.With.Message.EqualTo(reported));
             Assert.That(Directory.GetFileSystemEntries(isolated.Root), Is.Empty);
-            Assert.That(() => Rooms.Partition(document, new(viewId)),
+            Assert.That(() => RoomRegions.Partition(document, new(viewId)),
                 Throws.InvalidOperationException.With.Message.Contains(evidence.Reason));
-            Assert.That(() => Rooms.Write(document, new([new("unavailable", Name: "Office")], evidence)),
+            Assert.That(() => RoomRegions.Write(document, new([new("unavailable", Name: "Office")], evidence)),
                 Throws.InvalidOperationException.With.Message.Contains(evidence.Reason).And.Message.Contains("rooms.draw"));
 
             using (var tx = new Transaction(document, "Apply the Rooms replacement preview")) {
                 Assert.That(tx.Start(), Is.EqualTo(TransactionStatus.Started));
-                Assert.That(() => Rooms.Draw(document, draw),
+                Assert.That(() => RoomRegions.Draw(document, draw),
                     Throws.InvalidOperationException.With.Message.Contains("Preview before"));
                 Assert.That(Raw(document, owner), Is.EqualTo(planted));
-                _ = Rooms.Draw(document, draw with { Replacing = evidence });
+                _ = RoomRegions.Draw(document, draw with { Replacing = evidence });
                 Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
 
             Assert.That(TakeoffRecords.Replacements(document).Regions, Is.Null);
-            Assert.That(Rooms.Snapshot(document, viewId).Regions.Single().Name, Is.EqualTo("Recovered"));
+            Assert.That(RoomRegions.Snapshot(document, viewId).Regions.Single().Name, Is.EqualTo("Recovered"));
             var backup = Path.Combine(isolated.Root, "model-recovery", "owner-rooms-regions", evidence.RawUtf8Sha256 + ".txt");
             Assert.That(File.ReadAllBytes(backup), Is.EqualTo(Encoding.UTF8.GetBytes(planted)));
         } finally {
@@ -200,7 +201,7 @@ public sealed class OwnerBlobRoundTripTests {
             using (var tx = new Transaction(document, "Create a zone and plant an unreadable registry")) {
                 Assert.That(tx.Start(), Is.EqualTo(TransactionStatus.Started));
                 var view = CreateRoomsView(document);
-                var zone = Rooms.Draw(document, new(view.UniqueId, [[[0, 0], [10, 0], [10, 10], [0, 10]]], Role: "zone"));
+                var zone = RoomRegions.Draw(document, new(view.UniqueId, [[[0, 0], [10, 0], [10, 10], [0, 10]]], Role: "zone"));
                 _ = SharedParameterBinder.EnsureProjectBinding(document, OwnerBlobStore.Spec(owner), [BuiltInCategory.OST_ProjectInformation]);
                 Assert.That(document.ProjectInformation.get_Parameter(owner.Guid).Set(raw), Is.True);
                 request = new(view.UniqueId, [new(zone.ElementId, zone.UniqueId, "North", "FC-8")]);
@@ -229,7 +230,7 @@ public sealed class OwnerBlobRoundTripTests {
 
     private static Guid AdoptRegistry(Document document) {
         var view = CreateRoomsView(document);
-        var zone = Rooms.Draw(document, new(view.UniqueId, [[[0, 0], [10, 0], [10, 10], [0, 10]]], Role: "zone"));
+        var zone = RoomRegions.Draw(document, new(view.UniqueId, [[[0, 0], [10, 0], [10, 10], [0, 10]]], Role: "zone"));
         _ = TakeoffAtlas.AdoptZones(document, new(view.UniqueId, [new(zone.ElementId, zone.UniqueId, "North", "FC-8")]));
         return TakeoffRecords.ReadRegistry(document).Systems.Single().Guid;
     }

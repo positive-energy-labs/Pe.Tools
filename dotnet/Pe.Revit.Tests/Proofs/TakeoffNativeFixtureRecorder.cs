@@ -1,3 +1,4 @@
+using Pe.Revit.Rooms;
 using System.IO;
 using System.Reflection;
 using System.Threading;
@@ -146,19 +147,19 @@ public sealed class TakeoffNativeFixtureRecorder {
                 var planType = new FilteredElementCollector(doc).OfClass(typeof(ViewFamilyType))
                     .Cast<ViewFamilyType>().First(type => type.ViewFamily == ViewFamily.FloorPlan);
                 viewId = ViewPlan.Create(doc, planType.Id, level.Id).UniqueId;
-                zone = Rooms.Draw(doc, new(viewId, [Square(0, 0, 30)], Role: "zone"));
+                zone = RoomRegions.Draw(doc, new(viewId, [Square(0, 0, 30)], Role: "zone"));
                 Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
             var before = RevitFamilyFixtureHarness.SaveDocumentCopy(doc, root.FullName, "before");
-            var partition = Rooms.Partition(doc, new(viewId));
+            var partition = RoomRegions.Partition(doc, new(viewId));
             var request = new RoomsTraceRequest(viewId, partition.RunId);
-            Assert.That(Rooms.Trace(doc, request).Zones.Single().ZoneUniqueId, Is.EqualTo(zone.UniqueId));
+            Assert.That(RoomRegions.Trace(doc, request).Zones.Single().ZoneUniqueId, Is.EqualTo(zone.UniqueId));
 
             using (var tx = new Transaction(doc, "Remove and prune the first zone"))
             {
                 _ = tx.Start();
                 _ = doc.Delete(zone.ElementId.ToElementId());
-                var room = Rooms.Draw(doc, new(viewId, [Square(50, 0, 10)], "New room"));
+                var room = RoomRegions.Draw(doc, new(viewId, [Square(50, 0, 10)], "New room"));
                 var record = RoomsRegionRecord.Stage(doc);
                 var row = record[room.UniqueId]!;
                 record.Regions[room.UniqueId] = row with { Provenance = row.Provenance with
@@ -172,7 +173,7 @@ public sealed class TakeoffNativeFixtureRecorder {
             RevitFamilyFixtureHarness.CloseDocument(doc);
             doc = ui.Application.OpenDocumentFile(after);
 
-            var trace = Rooms.Trace(doc, request);
+            var trace = RoomRegions.Trace(doc, request);
             Assert.That(trace.Zones.Single().ZoneUniqueId, Is.EqualTo(zone.UniqueId));
             Assert.That(trace.OriginalIssue, Is.EqualTo("original not on this machine"));
             Assert.That(trace.MissingOriginals, Has.Count.EqualTo(1));
@@ -184,7 +185,7 @@ public sealed class TakeoffNativeFixtureRecorder {
                 var viewUniqueId = viewId;
                 record.Runs[viewUniqueId] = record.Runs[viewUniqueId] with { Zones = 0 };
                 record.Save(doc);
-                Assert.That(() => Rooms.Trace(doc, request),
+                Assert.That(() => RoomRegions.Trace(doc, request),
                     Throws.TypeOf<RoomsTraceUnavailableException>().With.Message.Contains("No zone solved"));
 
                 var ids = new FilteredElementCollector(doc).OfClass(typeof(FilledRegion))
@@ -217,7 +218,7 @@ public sealed class TakeoffNativeFixtureRecorder {
             int Bytes(string text) => System.Text.Encoding.UTF8.GetByteCount(text);
             string State() => string.Join("|", new FilteredElementCollector(doc).OfClass(typeof(FilledRegion))
                 .Cast<FilledRegion>().OrderBy(fr => fr.Id.Value())
-                .Select(fr => $"{fr.UniqueId}:{fr.GetTypeId().Value()}:{Rooms.GeometryHash(TakeoffAtlas.Boundaries(fr))}"));
+                .Select(fr => $"{fr.UniqueId}:{fr.GetTypeId().Value()}:{RegionProvenance.HashGeometry(TakeoffAtlas.Boundaries(fr))}"));
             string viewId;
             RoomsDrawResult filler, a, b;
             using (var tx = new Transaction(doc, "Seed cap test zones and rooms"))
@@ -227,11 +228,11 @@ public sealed class TakeoffNativeFixtureRecorder {
                 var type = new FilteredElementCollector(doc).OfClass(typeof(ViewFamilyType))
                     .Cast<ViewFamilyType>().First(candidate => candidate.ViewFamily == ViewFamily.FloorPlan);
                 viewId = ViewPlan.Create(doc, type.Id, level.Id).UniqueId;
-                var zone = Rooms.Draw(doc, new(viewId, [Square(-5, -5, 30)], "Zone", "zone"));
-                a = Rooms.Draw(doc, new(viewId, [Square(0, 0, 10)], "A"));
-                b = Rooms.Draw(doc, new(viewId, [Square(10, 0, 10)], "B"));
-                filler = Rooms.Draw(doc, new(viewId, [Square(50, 0, 10)], "F"));
-                var orphan = Rooms.Draw(doc, new(viewId, [Square(70, 0, 2)], "O"));
+                var zone = RoomRegions.Draw(doc, new(viewId, [Square(-5, -5, 30)], "Zone", "zone"));
+                a = RoomRegions.Draw(doc, new(viewId, [Square(0, 0, 10)], "A"));
+                b = RoomRegions.Draw(doc, new(viewId, [Square(10, 0, 10)], "B"));
+                filler = RoomRegions.Draw(doc, new(viewId, [Square(50, 0, 10)], "F"));
+                var orphan = RoomRegions.Draw(doc, new(viewId, [Square(70, 0, 2)], "O"));
                 var record = RoomsRegionRecord.Stage(doc);
                 foreach (var room in new[] { a, b, orphan })
                 {
@@ -253,7 +254,7 @@ public sealed class TakeoffNativeFixtureRecorder {
             using (var control = new TransactionGroup(doc, "Measure the successful plan"))
             {
                 Assert.That(control.Start(), Is.EqualTo(TransactionStatus.Started));
-                var result = Rooms.Partition(doc, partition);
+                var result = RoomRegions.Partition(doc, partition);
                 Assert.That(result.Deleted, Is.GreaterThan(0), "The pass must schedule a real deletion");
                 Assert.That(result.Created + result.Held, Is.GreaterThan(0), "The pass must add rows");
                 var after = Bytes(Raw());
@@ -289,15 +290,15 @@ public sealed class TakeoffNativeFixtureRecorder {
             {
                 _ = tx.Start();
                 var oversized = new string('x', OwnerBlob.MaxBytes);
-                RefusesWithoutMutation(() => Rooms.Draw(doc, new(viewId, [Square(90, 0, 10)], oversized)));
-                RefusesWithoutMutation(() => Rooms.Merge(doc, new(viewId, [a.UniqueId, b.UniqueId], oversized)));
+                RefusesWithoutMutation(() => RoomRegions.Draw(doc, new(viewId, [Square(90, 0, 10)], oversized)));
+                RefusesWithoutMutation(() => RoomRegions.Merge(doc, new(viewId, [a.UniqueId, b.UniqueId], oversized)));
                 Assert.That(() => {
                     using var nested = PeSdk.Public.Db.DocumentTx.Begin(doc, "Transaction boundary control");
                 }, Throws.Exception);
-                RefusesWithoutMutation(() => Rooms.Partition(doc, partition));
+                RefusesWithoutMutation(() => RoomRegions.Partition(doc, partition));
                 Assert.That(tx.RollBack(), Is.EqualTo(TransactionStatus.RolledBack));
             }
-            RefusesWithoutMutation(() => Rooms.Partition(doc, partition));
+            RefusesWithoutMutation(() => RoomRegions.Partition(doc, partition));
         }
         finally
         {
@@ -324,7 +325,7 @@ public sealed class TakeoffNativeFixtureRecorder {
                 var planType = new FilteredElementCollector(doc).OfClass(typeof(ViewFamilyType))
                     .Cast<ViewFamilyType>().First(type => type.ViewFamily == ViewFamily.FloorPlan);
                 viewId = ViewPlan.Create(doc, planType.Id, level.Id).UniqueId;
-                room = Rooms.Draw(doc, new(viewId, [Square(0, 0, 10)], "Office"));
+                room = RoomRegions.Draw(doc, new(viewId, [Square(0, 0, 10)], "Office"));
                 Assert.That(transaction.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
             using (var transaction = new Transaction(doc, "Archive proof solver original"))
@@ -344,7 +345,7 @@ public sealed class TakeoffNativeFixtureRecorder {
                 Assert.That(transaction.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
 
-            var receipt = Rooms.Write(doc, new([new(room.UniqueId, Name: "Office", People: 3)]));
+            var receipt = RoomRegions.Write(doc, new([new(room.UniqueId, Name: "Office", People: 3)]));
             var raw = OwnerBlobStore.Read(doc, RoomsRegionRecord.Owner);
             var row = raw.Data!["regions"]![room.UniqueId]!;
             Assert.That(raw.Status, Is.EqualTo(OwnerBlobStatus.Ok));
@@ -357,18 +358,18 @@ public sealed class TakeoffNativeFixtureRecorder {
             Assert.That(row["provenance"]!["partition"], Is.Null);
             Assert.That(row["provenance"]!["geometryHash"]!.Value<string>(), Is.Not.Empty);
             Assert.That(row["provenance"]!["originalTrace"]!.Value<string>(), Is.Not.Empty);
-            var readback = Rooms.Snapshot(doc, viewId, traces.FullName).Regions.Single();
+            var readback = RoomRegions.Snapshot(doc, viewId, traces.FullName).Regions.Single();
             Assert.That(readback.People, Is.EqualTo(3));
             Assert.That(readback.Reason, Is.EqualTo("proof-original"));
-            var missing = Rooms.Snapshot(doc, viewId, Path.Combine(traces.FullName, "other-machine")).Regions.Single();
+            var missing = RoomRegions.Snapshot(doc, viewId, Path.Combine(traces.FullName, "other-machine")).Regions.Single();
             Assert.That((missing.Role, missing.Reason), Is.EqualTo(("room", "original not on this machine")));
 
-            var role = Rooms.Write(doc, new([new(room.UniqueId, Role: "zone")]));
+            var role = RoomRegions.Write(doc, new([new(room.UniqueId, Role: "zone")]));
             Assert.That(role.Cells, Is.EqualTo(new[] { new RoomsWriteCell(room.UniqueId, RoomField.role, "zone") }));
-            Assert.That(Rooms.Snapshot(doc, viewId, traces.FullName).Regions.Single().Role, Is.EqualTo("zone"));
+            Assert.That(RoomRegions.Snapshot(doc, viewId, traces.FullName).Regions.Single().Role, Is.EqualTo("zone"));
             var beforeRollback = OwnerBlobStore.Read(doc, RoomsRegionRecord.Owner).Raw;
 
-            Assert.Throws<InvalidOperationException>(() => Rooms.Write(doc, new([
+            Assert.Throws<InvalidOperationException>(() => RoomRegions.Write(doc, new([
                 new(room.UniqueId, People: 8), new(Guid.NewGuid().ToString("D") + "-00000042", Name: "Missing"),
             ])));
             Assert.That(OwnerBlobStore.Read(doc, RoomsRegionRecord.Owner).Raw, Is.EqualTo(beforeRollback));
@@ -376,7 +377,7 @@ public sealed class TakeoffNativeFixtureRecorder {
             var saved = RevitFamilyFixtureHarness.SaveDocumentCopy(doc, traces.FullName, "room-proof");
             RevitFamilyFixtureHarness.CloseDocument(doc);
             doc = ui.Application.OpenDocumentFile(saved);
-            Assert.That(Rooms.Snapshot(doc, viewId, traces.FullName).Regions.Single().Reason, Is.EqualTo("proof-original"));
+            Assert.That(RoomRegions.Snapshot(doc, viewId, traces.FullName).Regions.Single().Reason, Is.EqualTo("proof-original"));
         }
         finally
         {

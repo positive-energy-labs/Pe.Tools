@@ -1,3 +1,5 @@
+global using System.IO;
+global using Pe.Revit;
 global using Autodesk.Revit.DB;
 global using Autodesk.Revit.UI;
 global using Nice3point.Revit.Extensions;
@@ -10,3 +12,6 @@ global using Pe.Revit.FamilyFoundry.OperationSettings;
 global using Pe.Revit.FamilyFoundry.Snapshots;
 global using Pe.Revit.Parameters;
 global using Pe.Shared.RevitData.Families;
+global using System.Diagnostics;
+global using System.Text;
+global using View = Autodesk.Revit.DB.View;

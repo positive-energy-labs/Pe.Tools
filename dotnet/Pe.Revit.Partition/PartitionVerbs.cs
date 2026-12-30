@@ -1,0 +1,291 @@
+using Pe.Revit.Space;
+using Pe.Shared.RevitData.Space;
+using PeSdk.Compat;
+using Pe.Revit.Extensions.ProjDocument;
+using ArchitecturalRoom = Autodesk.Revit.DB.Architecture.Room;
+
+namespace Pe.Revit.Partition;
+
+public static class PartitionVerbs {
+    private const double KneeLoFt = 3.5;
+    private const double KneeHiFt = 4.5;
+    private const double HeaderLoFt = 8.0;
+    private const double HeaderHiFt = 9.0;
+
+    private const double ClipMarginFt = 2.0;
+
+    private const double LoopTolFt = 1e-9;
+
+    internal const double JoinTolFt = 0.0005233;
+
+    public static PartitionAnswer Partition(Document document, PartitionRequest request, World? world = null) {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        world ??= PrepareSpace(document, request);
+        var result = Run(document, Capture(document, request, world), world);
+        return result with { Ms = Math.Round(sw.Elapsed.TotalMilliseconds, 3) };
+    }
+
+    public static PartitionAnswer Run(Document document, PartitionInput input, World world, Action<double>? heightProbeTiming = null,
+        Solve.BufferedBands? bufferedBands = null) {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        ProbeAnswer Probe(double x, double y) {
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            try {
+                var answer = SpaceVerbs.Probe(world, new XYZ(x, y, input.LevelZ + KneeLoFt), purpose: ProbePurpose.RoomHeights);
+                RequireStamp(answer.Evidence, input.Knee.Evidence, document.DocumentKeyId(), "probe");
+                return answer;
+            } finally {
+                heightProbeTiming?.Invoke((System.Diagnostics.Stopwatch.GetTimestamp() - started)
+                    * (1000.0 / System.Diagnostics.Stopwatch.Frequency));
+            }
+        }
+
+        var result = Solve.RunRails(input, Probe, bufferedBands);
+        RequireCurrent(document, input.Knee.Evidence);
+        sw.Stop();
+        return result with { Ms = Math.Round(sw.Elapsed.TotalMilliseconds, 3) };
+    }
+
+    public static World PrepareSpace(Document document, PartitionRequest request) {
+        var (_, _, level, clip) = Scope(document, request);
+        return SpaceWorld.Prepare(document, SpaceVerbs.ProbeScope(clip, level.ProjectElevation + KneeLoFt), curves: true);
+    }
+
+    public static PartitionInput Capture(Document document, PartitionRequest request, World? world = null) {
+        var knobs = request.Knobs ?? Knobs.Default;
+        if (new[] { knobs.InkHalfWidthFt, knobs.CloseFt, knobs.FloorTolFt, knobs.MinHeadroomFt,
+                knobs.MinRoomSqft, knobs.MinFeatureWidthFt, knobs.InkBackedAcceptMin }
+            .Any(v => !Finite(v) || v < 0)
+            || knobs.InkHalfWidthFt == 0 || knobs.InkBackedAcceptMin > 1)
+            throw new PartitionException("malformed capture: invalid partition knobs");
+
+        var (loops, view, level, clip) = Scope(document, request);
+        var levelZ = level.ProjectElevation;
+        world ??= SpaceWorld.Prepare(document, SpaceVerbs.ProbeScope(clip, levelZ + KneeLoFt), curves: true);
+        var phaseId = PhaseId(view, BuiltInParameter.VIEW_PHASE);
+
+        var (declared, source) = request.Enclosure is null
+            ? EnclosureDeclaration.Read(document)
+            : (request.Enclosure, "request: caller supplied the enclosure");
+
+        var knee = Band(world, levelZ + KneeLoFt, levelZ + KneeHiFt, declared, clip);
+        var header = Band(world, levelZ + HeaderLoFt, levelZ + HeaderHiFt, declared, clip);
+        RequireStamp(header.Solids.Evidence, knee.Solids.Evidence, document.DocumentKeyId(), "header");
+        var gates = new[] { knee.Solids.Evidence.Resolved, knee.Ribbons.Evidence.Resolved,
+            header.Solids.Evidence.Resolved, header.Ribbons.Evidence.Resolved };
+        var originalKnee = SpaceVerbs.OriginalCurves(world, levelZ + KneeLoFt, levelZ + KneeHiFt, clip, declared.Ribbons);
+        var originalHeader = SpaceVerbs.OriginalCurves(world, levelZ + HeaderLoFt, levelZ + HeaderHiFt, clip, declared.Ribbons);
+        RequireStamp(originalKnee.Evidence, knee.Solids.Evidence, document.DocumentKeyId(), "original knee curves");
+        RequireStamp(originalHeader.Evidence, knee.Solids.Evidence, document.DocumentKeyId(), "original header curves");
+        var (proposals, dropped) = Proposals(document, level, phaseId, knee.Solids.Evidence, clip);
+        RequireCurrent(document, knee.Solids.Evidence);
+        return new PartitionInput(knee.Merged, header.Merged, loops, levelZ, knobs, gates, source, proposals,
+            new OriginalCurveEvidence(originalKnee, originalHeader), Dropped: dropped);
+    }
+
+
+    public static (IReadOnlyList<RoomProposal> Rooms, IReadOnlyList<string> Dropped) ArchitectRooms(Document document, ViewPlan view) {
+        const double anywhere = 1e6;
+        var levelZ = view.GenLevel.ProjectElevation;
+        var stamp = SpaceVerbs.Slice(document, levelZ, levelZ + 0.1, xyClip: new Aabb(0, 0, 0, 0.1, 0.1, 0)).Evidence;
+        return Proposals(document, view.GenLevel, PhaseId(view, BuiltInParameter.VIEW_PHASE), stamp, new(-anywhere, -anywhere, 0, anywhere, anywhere, 0));
+    }
+
+    private static (double[][] Loops, View View, Level Level, Aabb Clip) Scope(Document document, PartitionRequest request) {
+        double[][] loops;
+        View view;
+        Level level;
+        if (request.Loops is { } given) {
+            if (request.View is not { } viewId || document.GetElement(viewId.ToElementId()) is not ViewPlan plan
+                || plan.IsTemplate || plan.GenLevel is null)
+                throw new PartitionException($"view {request.View} is not a non-template ViewPlan with a level");
+            if (given.Length == 0 || given.Any(l => l is null || l.Length < 6 || l.Length % 2 != 0 || l.Any(v => !Finite(v))))
+                throw new PartitionException("malformed capture: domain loops must be finite x,y rings of three or more points");
+            loops = given;
+            view = plan;
+            level = plan.GenLevel;
+        } else {
+            if (document.GetElement(request.ZoneRegion.ToElementId()) is not FilledRegion region)
+                throw new PartitionException($"element {request.ZoneRegion} is not a FilledRegion");
+
+            loops = region.GetBoundaries().Select(cl => Loop(cl, Transform.Identity) switch {
+                ({ } ring, _) => ring,
+                (_, var fault) => throw new PartitionException($"malformed capture: {fault} boundary for zone {region.Id}")
+            }).ToArray();
+            if (loops.Length == 0) throw new PartitionException($"malformed capture: zone {region.Id} has no boundaries");
+            view = document.GetElement(region.OwnerViewId) as View
+                ?? throw new PartitionException($"malformed capture: zone {region.Id} has no owner view");
+            level = view.GenLevel ?? document.GetElement(region.LevelId) as Level
+                ?? throw new PartitionException($"malformed capture: zone {region.Id} resolves to no level");
+        }
+        var levelZ = level.ProjectElevation;
+        if (!Finite(levelZ)) throw new PartitionException("malformed capture: nonfinite level elevation");
+
+        double minx = double.MaxValue, miny = double.MaxValue, maxx = double.MinValue, maxy = double.MinValue;
+        foreach (var loop in loops)
+            for (var i = 0; i < loop.Length; i += 2) {
+                minx = Math.Min(minx, loop[i]); maxx = Math.Max(maxx, loop[i]);
+                miny = Math.Min(miny, loop[i + 1]); maxy = Math.Max(maxy, loop[i + 1]);
+            }
+
+        return (loops, view, level, new Aabb(minx - ClipMarginFt, miny - ClipMarginFt, 0, maxx + ClipMarginFt, maxy + ClipMarginFt, 0));
+    }
+
+    private static (double[]? Ring, string? Fault) Loop(IEnumerable<Curve> curves, Transform transform) =>
+        Ring(curves.Select(c => c.Tessellate().Select(transform.OfPoint).Select(p => (p.X, p.Y, p.Z)).ToList()));
+
+    internal static (double[]? Ring, string? Fault) Ring(IEnumerable<IReadOnlyList<(double X, double Y, double Z)>> segments) {
+        var points = new List<double>();
+        (double X, double Y, double Z)? first = null, last = null;
+        foreach (var vertices in segments) {
+            if (vertices.Count < 2 || (last is { } l && Distance(l, vertices[0]) > JoinTolFt)) return (null, "disconnected");
+            foreach (var p in vertices) {
+                if (!Finite(p.X) || !Finite(p.Y) || !Finite(p.Z)) return (null, "nonfinite");
+                first ??= p;
+                last = p;
+                if (points.Count >= 2 && Math.Abs(points[^2] - p.X) < JoinTolFt
+                    && Math.Abs(points[^1] - p.Y) < JoinTolFt) continue;
+                points.Add(p.X);
+                points.Add(p.Y);
+            }
+        }
+        if (first is null || last is null || Distance(first.Value, last.Value) > JoinTolFt || points.Count < 8)
+            return (null, "open or empty");
+        points.RemoveRange(points.Count - 2, 2);
+        return (points.ToArray(), null);
+    }
+
+    private static double Distance((double X, double Y, double Z) a, (double X, double Y, double Z) b) =>
+        Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y) + (a.Z - b.Z) * (a.Z - b.Z));
+
+    private static ElementId PhaseId(Element element, BuiltInParameter parameter) {
+        var p = element.get_Parameter(parameter);
+        if (p is null || p.StorageType != StorageType.ElementId
+            || element.Document.GetElement(p.AsElementId()) is not Phase phase)
+            throw new PartitionException($"malformed capture: {element.Id} has no valid {parameter}");
+        return phase.Id;
+    }
+
+    private static (IReadOnlyList<RoomProposal>, IReadOnlyList<string>) Proposals(Document host, Level level, ElementId phase, SpatialEvidence stamp, Aabb clip) {
+        var result = new List<RoomProposal>();
+        var dropped = new List<string>();
+        Collect(host, null, Transform.Identity);
+        var sources = 1;
+        foreach (var link in new FilteredElementCollector(host).OfClass(typeof(RevitLinkInstance))
+                     .Cast<RevitLinkInstance>().OrderBy(l => l.UniqueId, StringComparer.Ordinal)) {
+            var doc = link.GetLinkDocument();
+            if (doc is null) continue;
+            sources++;
+            Collect(doc, link, link.GetTotalTransform());
+        }
+        if (stamp.Sources.Count(s => s.Availability == SceneSourceState.Loaded) != sources)
+            throw new PartitionException("stale capture: loaded source inventory differs from Space build");
+        return (result, dropped);
+
+        void Collect(Document doc, RevitLinkInstance? link, Transform transform) {
+            var documentKey = doc.DocumentKeyId();
+            var linkId = link?.Id.Value();
+            if (!stamp.Sources.Any(s => s.DocumentKey == documentKey && s.Placement.LinkUniqueId == link?.UniqueId && s.Availability == SceneSourceState.Loaded))
+                throw new PartitionException($"stale capture: source {documentKey}, link {linkId} is absent or dirty");
+            var rooms = new FilteredElementCollector(doc).WherePasses(new Autodesk.Revit.DB.Architecture.RoomFilter())
+                .Cast<ArchitecturalRoom>().Where(r => r.Location is not null && InScope(r, transform))
+                .OrderBy(r => r.UniqueId, StringComparer.Ordinal).ToList();
+            if (rooms.Count == 0) return;
+            var sourcePhase = phase;
+            if (link is not null) {
+                if (host.GetElement(link.GetTypeId()) is not RevitLinkType type)
+                    throw new PartitionException($"malformed capture: link {link.Id} has no RevitLinkType");
+                var map = type.GetPhaseMap();
+                if (!map.TryGetValue(phase, out sourcePhase) || doc.GetElement(sourcePhase) is not Phase)
+                    throw new PartitionException($"ineligible capture: link {link.Id} has no mapping for host phase {phase}");
+            }
+            if (Math.Abs(transform.BasisX.Z) > LoopTolFt || Math.Abs(transform.BasisY.Z) > LoopTolFt)
+                throw new PartitionException($"ineligible capture: link {linkId} does not preserve horizontal level planes");
+            using var options = new SpatialElementBoundaryOptions {
+                SpatialElementBoundaryLocation = SpatialElementBoundaryLocation.Center
+            };
+            foreach (var room in rooms) {
+                if (PhaseId(room, BuiltInParameter.ROOM_PHASE_ID) != sourcePhase) continue;
+                if (room.Level is not { } roomLevel)
+                    throw new PartitionException($"malformed capture: Room {room.UniqueId} has no level");
+                var hostZ = transform.OfPoint(new XYZ(0, 0, roomLevel.ProjectElevation)).Z;
+                if (!Finite(hostZ))
+                    throw new PartitionException($"malformed capture: Room {room.UniqueId} has nonfinite transformed level");
+                if (link is null ? roomLevel.Id != level.Id : Math.Abs(hostZ - level.ProjectElevation) > LoopTolFt)
+                    continue;
+                var key = $"{Uri.EscapeDataString(stamp.DocumentKey)}|{Uri.EscapeDataString(link?.UniqueId ?? "host")}|{Uri.EscapeDataString(room.UniqueId)}";
+                var boundaries = room.GetBoundarySegments(options);
+                var loops = boundaries?.Select(b => Loop(b.Select(s => s.GetCurve()), transform)).ToArray() ?? [];
+                if (loops.FirstOrDefault(l => l.Ring is null).Fault is { } fault) {
+                    dropped.Add($"{key}: {fault} boundary");
+                    continue;
+                }
+                var rings = loops.Select(l => l.Ring!).ToArray();
+                try { Solve.GeometryOf(rings); }
+                catch (PartitionException ex) {
+                    dropped.Add($"{key}: {ex.Message}");
+                    continue;
+                }
+                result.Add(new RoomProposal(key, room.Name, room.Number, rings));
+            }
+        }
+
+        bool InScope(ArchitecturalRoom room, Transform transform) {
+            if (room.get_BoundingBox(null) is not { } box) return true;
+            var corners = (from x in new[] { box.Min.X, box.Max.X }
+                           from y in new[] { box.Min.Y, box.Max.Y }
+                           from z in new[] { box.Min.Z, box.Max.Z }
+                           select transform.OfPoint(box.Transform.OfPoint(new XYZ(x, y, z)))).ToArray();
+            return corners.Min(p => p.X) <= clip.MaxX && corners.Max(p => p.X) >= clip.MinX
+                && corners.Min(p => p.Y) <= clip.MaxY && corners.Max(p => p.Y) >= clip.MinY;
+        }
+    }
+
+    private static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+
+    private static void RequireStamp(SpatialEvidence stamp, SpatialEvidence expected, string hostKey, string stage) {
+        try {
+            var opening = expected.Sources.SingleOrDefault(s => s.Placement.LinkUniqueId is null)?.Revision.Opening;
+            stamp.RequireBasis(hostKey, expected.Revision ?? throw new InvalidOperationException("Missing revision"),
+                opening ?? throw new InvalidOperationException("Missing opening"));
+        }
+        catch (InvalidOperationException) {
+            throw new PartitionException($"stale capture: {stage} Space evidence is unbuilt or dirty");
+        }
+        if (stamp.DocumentKey != hostKey || stamp.Frame != SpatialEvidence.HostInternalFt)
+            throw new PartitionException($"malformed capture: {stage} document or coordinate frame mismatch");
+        if (stamp.Revision != expected.Revision || stamp.ObservedAt != expected.ObservedAt
+            || !SourceObservations.SameSources(stamp.Sources, expected.Sources))
+            throw new PartitionException($"stale capture: {stage} Space evidence changed during capture");
+    }
+
+    private static void RequireCurrent(Document document, SpatialEvidence stamp) {
+        var basis = document.CaptureBasis();
+        try { stamp.RequireBasis(basis.DocumentKeyId, basis.Revision, basis.Fence.ToWireFence()); }
+        catch (InvalidOperationException) {
+            throw new PartitionException("stale capture: Space changed during capture or solve");
+        }
+    }
+
+
+    private sealed record BandSlices(SliceAnswer Solids, SliceAnswer Ribbons, SliceAnswer Merged);
+
+    private static BandSlices Band(World world, double z0, double z1, Enclosure e, Aabb clip) {
+        var s = SpaceVerbs.Slice(world, z0, z1, e.Solids, clip);
+        var r = SpaceVerbs.Slice(world, z0, z1, e.Ribbons, clip);
+        RequireStamp(s.Evidence, s.Evidence, world.HostDocumentKey, "solids");
+        RequireStamp(r.Evidence, s.Evidence, world.HostDocumentKey, "ribbons");
+        var merged = new SliceAnswer(
+            s.Evidence,
+            new Searched(
+                Math.Max(s.Searched.Docs, r.Searched.Docs),
+                s.Searched.Categories + r.Searched.Categories,
+                s.Searched.Candidates + r.Searched.Candidates,
+                s.Searched.Examined + r.Searched.Examined,
+                s.Searched.Skipped + r.Searched.Skipped),
+            [.. s.Elements, .. r.Elements],
+            s.Pieces + r.Pieces,
+            Math.Round(s.Ms + r.Ms, 3));
+        return new BandSlices(s, r, merged);
+    }
+}

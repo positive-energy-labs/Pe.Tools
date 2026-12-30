@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Newtonsoft.Json.Linq;
 using Pe.Revit.Json;
 #if NET8_0_OR_GREATER
@@ -60,7 +61,24 @@ public sealed record RegionProvenance(string? Zone, string RunId, string SourceR
     }
 
     public string ToJson() => TakeoffJson.Serialize(this);
-    public static RegionProvenance Default => new(null, Rooms.RunDrawn, "", 0);
+    public const string RunDrawn = "drawn";
+    public const string FlagPerson = "person";
+    public static string HashGeometry(IEnumerable<IEnumerable<double[]>> loops) =>
+        Sha256(string.Join("|", loops.Select(Ring)));
+
+    internal static string Ring(IEnumerable<double[]> loop) =>
+        string.Join(";", loop.Select(p => $"{Round(p[0])},{Round(p[1])}"));
+
+    internal static string Round(double v) => (Math.Round(v, 6) + 0.0).ToString("F6", CultureInfo.InvariantCulture);
+
+    internal static string Sha256(string text)
+    {
+        using var sha = SHA256.Create();
+        return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text))).Replace("-", "").ToLowerInvariant();
+    }
+
+
+    public static RegionProvenance Default => new(null, RunDrawn, "", 0);
     internal bool OriginalUnavailable => this.OriginalTrace != null && this.Partition == null;
 
     public static RegionProvenance FromJson(string json)

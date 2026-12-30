@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <Import Project="../build/PeSdk.Version.props" Sdk="PeSdk" />
 
+    <Import Project="../Pe.App.Generation/GenerationAssemblies.props" />
     <PropertyGroup>
         <TargetFramework>net8.0</TargetFramework>
         <LangVersion>latest</LangVersion>
@@ -24,11 +25,13 @@
         <ProjectReference Include="../Pe.Shared.RevitData/Pe.Shared.RevitData.csproj" />
         <ProjectReference Include="../Pe.Shared.Scripting/Pe.Shared.Scripting.csproj" />
         <ProjectReference Include="../Pe.Shared.StorageRuntime/Pe.Shared.StorageRuntime.csproj" />
-        <ProjectReference Include="../Pe.Space/Pe.Space.csproj" />
+        <ProjectReference Include="../Pe.ContractSchemas/Pe.ContractSchemas.csproj" />
     </ItemGroup>
 
     <ItemGroup>
         <Compile Include="../Pe.Shared.HostContracts/Transport/NativeHostRequest.cs" Link="Host/NativeHostRequest.cs" />
+        <AssemblyMetadata Include="GenerationAssemblyPattern" Value="$(PeGenerationAssemblyPattern)" />
+        <Compile Include="../Pe.App/GenerationAssemblies.cs" Link="GenerationAssemblies.cs" />
         <Compile Include="../Pe.Host.Tray/RendererMessage.cs" Link="Tray/RendererMessage.cs" />
         <Compile Include="../Pe.Host.Tray/ActivityDetailRules.cs" Link="Tray/ActivityDetailRules.cs" />
         <Compile Include="../../eng/PrivateFixtures.cs" Link="PrivateFixtures.cs" />
@@ -50,11 +53,12 @@
 
     <!-- The assemblies a script compiles against in Revit: the Revit API reference package, .NET for Windows and our own libraries. -->
     <Target Name="WritePodCompilerReferences" AfterTargets="CopyFilesToOutputDirectory">
-        <PropertyGroup>
+        <Import Project="../Pe.App.Generation/GenerationAssemblies.props" />
+    <PropertyGroup>
             <_PodRuntimeProject>../Pe.Revit.Scripting/Pe.Revit.Scripting.csproj</_PodRuntimeProject>
         </PropertyGroup>
         <ItemGroup>
-            <_PodDomain Include="DocumentData;FamilyFoundry;Partition;Placement;Space;Takeoff" />
+            <_PodDomain Include="DocumentData;Ducts;FamilyFoundry;Mep;Partition;Placement;Rooms;Space;Takeoff" />
         </ItemGroup>
         <MSBuild Projects="$(_PodRuntimeProject);@(_PodDomain->'../Pe.Revit.%(Identity)/Pe.Revit.%(Identity).csproj')" Targets="Restore" Properties="Configuration=Debug.R25;PodCompilerRestore=true" RemoveProperties="CurrentSolutionConfigurationContents;TargetFramework;RevitVersion;PeRevitYear;PeRevitClr" />
         <MSBuild Projects="$(_PodRuntimeProject)" Targets="Build;PodCompilerReferences" Properties="Configuration=Debug.R25" RemoveProperties="CurrentSolutionConfigurationContents;TargetFramework;RevitVersion;PeRevitYear;PeRevitClr">

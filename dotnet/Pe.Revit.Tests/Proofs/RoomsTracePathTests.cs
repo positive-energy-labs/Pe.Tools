@@ -1,3 +1,4 @@
+using Pe.Revit.Rooms;
 using System.IO;
 using Pe.Revit.Takeoff;
 using Pe.Shared.Product;
@@ -32,12 +33,12 @@ public sealed class RoomsTracePathTests
                 var planType = new FilteredElementCollector(doc).OfClass(typeof(ViewFamilyType))
                     .Cast<ViewFamilyType>().First(type => type.ViewFamily == ViewFamily.FloorPlan);
                 viewId = ViewPlan.Create(doc, planType.Id, level.Id).UniqueId;
-                zone = Rooms.Draw(doc, new(viewId, [[[0, 0], [30, 0], [30, 30], [0, 30]]], Role: "zone"));
+                zone = RoomRegions.Draw(doc, new(viewId, [[[0, 0], [30, 0], [30, 30], [0, 30]]], Role: "zone"));
                 Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
 
-            var partition = Rooms.Partition(doc, new(viewId));
-            var trace = Rooms.Trace(doc, new(viewId, partition.RunId));
+            var partition = RoomRegions.Partition(doc, new(viewId));
+            var trace = RoomRegions.Trace(doc, new(viewId, partition.RunId));
             Assert.That(trace.Zones.Single().ZoneUniqueId, Is.EqualTo(zone.UniqueId));
             Assert.That(trace.MissingOriginals, Is.Empty);
 
