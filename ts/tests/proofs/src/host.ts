@@ -1,4 +1,8 @@
-import type { HostInstance } from "@pe/host/scripts/host-instance.ts";
+import {
+  startHostInstance,
+  type HostInstance,
+  type HostInstanceOptions,
+} from "@pe/host/scripts/host-instance.ts";
 import type { ExecutionTarget } from "@pe/host-contracts/agent/target";
 import type {
   HostOperationKey,
@@ -21,7 +25,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import type { z } from "zod";
-import { ProofError } from "./outcome.ts";
+import { ProofError, type Scope } from "./outcome.ts";
 
 type Commands = typeof commands;
 type Handles<P> = P extends { readonly readings: infer R } ? R[keyof R] : never;
@@ -81,6 +85,12 @@ const hostOwned = (key: string, document?: DocumentTarget) =>
   isTsOnlyOperationKey(key) &&
   !Object.hasOwn(commands, key) &&
   !(document && key === "settings.tiers.write");
+
+export async function startHost(options: HostInstanceOptions, { evidence, cleanup }: Scope) {
+  const instance = await startHostInstance({ ...options, evidence });
+  cleanup(`the Host at ${instance.url} stops`, instance.stop);
+  return instance;
+}
 
 export function proofHost(
   instance: Pick<HostInstance, "url" | "pid" | "fetch" | "paths">,

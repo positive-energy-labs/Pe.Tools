@@ -25,7 +25,7 @@ public sealed class SessionHomeTests {
     public void ALentHomeIsUsedWhileItsOwnerLivesAndTheHomeExists() {
         var home = this.Lend(Environment.ProcessId);
         Assert.That(SessionHome.Read(this._folder), Is.EqualTo(
-            new SessionHome(home, Path.Combine(this._folder, "drive"), Path.Combine(this._folder, "checkout"))));
+            new LentHome(home, Path.Combine(this._folder, "drive"), Path.Combine(this._folder, "checkout"))));
         Directory.Delete(home);
         this.IsItsOwn();
     }

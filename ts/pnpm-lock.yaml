@@ -1237,6 +1237,9 @@ importers:
       '@pe/rooms-contract':
         specifier: workspace:*
         version: link:../../products/rooms/contract
+      '@pe/web-kernel':
+        specifier: workspace:*
+        version: link:../../packages/web-kernel
       '@positive-energy/revit-client':
         specifier: file:../../../.artifacts/sdk/pe-revit-client.tgz
         version: file:../.artifacts/sdk/pe-revit-client.tgz
