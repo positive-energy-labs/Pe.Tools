@@ -12,6 +12,7 @@
     "@pe/host": "workspace:*",
     "@pe/host-contracts": "workspace:*",
     "@pe/product-catalog": "workspace:*",
+    "@pe/web-kernel": "workspace:*",
     "zod": "catalog:"
   },
   "devDependencies": {

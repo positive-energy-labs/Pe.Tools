@@ -39,7 +39,7 @@ export interface HostInstanceOptions {
   readonly sharedRoot?: string;
   readonly root?: string;
   readonly seed?: (paths: HostInstancePaths, env: NodeJS.ProcessEnv) => unknown;
-  readonly web?: boolean;
+  readonly web?: boolean | "source";
   readonly startupMs?: number;
 }
 
@@ -135,7 +135,7 @@ export async function startHostInstance({
       "--no-tray",
       "--base-dir",
       join(root, "t3"),
-      ...(web ? [] : ["--no-web"]),
+      ...(web === "source" ? ["--frontend"] : web ? [] : ["--no-web"]),
     ],
     {
       cwd: join(import.meta.dirname, ".."),
@@ -173,6 +173,10 @@ export async function startHostInstance({
     const { claimed: instanceId, pid, port, state, contextFile } = await claim;
     const url = `http://127.0.0.1:${port}`;
     while ((await fetch(`${url}/_t3/`)).status === 503) await delay(250);
+    const frontend = new RegExp(`Browser: (\\S+)\\nBackend: ${url} \\(pid ${pid}\\)`);
+    let webUrl = web === "source" ? undefined : url;
+    while (!(webUrl ??= frontend.exec(readFileSync(paths.log, "utf8"))?.[1]))
+      await delay(250, undefined, { ref: false });
     const context = readFileSync(contextFile, "utf8").trim();
     if (revit && !revit.peer)
       takeHomeBack = await lendHome(revit.launchId, paths.sdkState, {
@@ -183,6 +187,7 @@ export async function startHostInstance({
       });
     return {
       url,
+      webUrl,
       pid,
       instanceId,
       paths: { ...paths, state },

@@ -1231,6 +1231,9 @@ importers:
       '@pe/product-catalog':
         specifier: workspace:*
         version: link:../../packages/product-catalog
+      '@pe/web-kernel':
+        specifier: workspace:*
+        version: link:../../packages/web-kernel
       zod:
         specifier: 'catalog:'
         version: 4.6.7

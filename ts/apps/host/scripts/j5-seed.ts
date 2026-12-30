@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { RevitTransport } from "@pe/host-core";
 import { ingestSpaceStaging } from "@pe/host-core/space";
@@ -9,98 +9,12 @@ import { Effect, Layer, Stream } from "effect";
 import { desktopHostLayer } from "../src/compose.ts";
 import { desktopPeDbPath, resolveDesktopHostConfig } from "../src/desktop-config.ts";
 
-const [arg] = process.argv.slice(2);
-if (!arg || !process.env.PE_HOST_RUNTIME_ROOT)
-  throw Error("usage: PE_HOST_RUNTIME_ROOT=<state> j5-seed.ts <scene.psc1> | --world");
+if (!process.env.PE_HOST_RUNTIME_ROOT)
+  throw Error("usage: PE_HOST_RUNTIME_ROOT=<state> j5-seed.ts");
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 const FENCE = { incarnationId: "inc-j5", openId: "open-j5", keyEpoch: 1 };
 const basisOf = (key: string, revision: number) => ({ key, source: key, fence: FENCE, revision });
-type Seed = {
-  doc: string;
-  revision: number;
-  snapshot: object;
-  chunks: Uint8Array[];
-  scene: Uint8Array | null;
-  subject: string;
-  boxes?: Record<string, Aabb>;
-};
-
-function chaddsSeed(scenePath: string): Seed {
-  const scene = new Uint8Array(readFileSync(scenePath));
-  const metaLength = new DataView(scene.buffer, scene.byteOffset).getUint32(4, true);
-  const meta = JSON.parse(new TextDecoder().decode(scene.subarray(8, 8 + metaLength)));
-
-  const DOC: string = meta.evidence.documentKey;
-  const REVISION = meta.evidence.revision ?? 1;
-  const RV7 = meta.elements.find((e: any) => e.handle.elementId === 6953852);
-  if (!RV7) throw Error("The scene does not hold RV-7 (6953852)");
-
-  const sources = meta.evidence.sources.map((s: any) => ({
-    placement: s.placement,
-    documentKey: s.documentKey || `unloaded:${s.placement.linkUniqueId}`,
-    revision:
-      s.availability === "loaded"
-        ? {
-            kind: "observed",
-            changeRevision: s.placement.linkUniqueId ? 0 : REVISION,
-            version: s.revision.version,
-            opening: FENCE,
-            basis: basisOf(s.documentKey, s.placement.linkUniqueId ? 0 : REVISION),
-          }
-        : { kind: "unavailable", reason: "source-unread" },
-    toHost: s.toHost,
-    availability: s.availability,
-    openWorksets: "",
-  }));
-  const bounds = meta.bounds;
-  const reach = { ...bounds };
-  const placed = (index: number) =>
-    meta.elements
-      .filter(
-        (e: any) =>
-          (e.handle.linkInstanceUniqueId ?? null) === sources[index].placement.linkUniqueId,
-      )
-      .map((e: any) => ({
-        elementId: e.handle.elementId,
-        subjectUniqueId: e.handle.uniqueId,
-        chunkSha256: null,
-        outcome: "deferred",
-        reason: "none",
-      }));
-  const snapshot = {
-    schemaVersion: 1,
-    observationId: "producer",
-    observedAt: "2026-12-17T09:00:00Z",
-    ruleVersion: "space-replay/1",
-    frame: "host-internal-ft",
-    basis: {
-      hostDocumentKey: DOC,
-      fence: FENCE,
-      revision: REVISION,
-      sources,
-    },
-    searches: [],
-    coverage: meta.evidence.coverage,
-    sources: sources.map((s: any, i: number) => ({
-      sourceIndex: i,
-      kind: i === 0 ? "Host" : "RevitLink",
-      placement: s.placement,
-      documentKey: s.documentKey,
-      elements: placed(i),
-    })),
-    chunks: [],
-  };
-  return {
-    doc: DOC,
-    revision: REVISION,
-    snapshot,
-    chunks: [],
-    scene,
-    subject: `UniqueId:${RV7.handle.uniqueId}`,
-  };
-}
-
-function worldSeed(): Seed {
+function worldSeed() {
   const DOC = "doc-j5-world";
   const REVISION = 3;
   const boxes: Record<string, Aabb> = {
@@ -119,7 +33,7 @@ function worldSeed(): Seed {
       box,
     }),
   }));
-  const reach: Aabb = { minX: -10, minY: -10, minZ: -5, maxX: 25, maxY: 20, maxZ: 10 };
+  const reach: Aabb = { minX: -15, minY: -15, minZ: -15, maxX: 30, maxY: 20, maxZ: 15 };
   const source = {
     placement: { hostDocumentKey: DOC },
     documentKey: DOC,
@@ -184,13 +98,11 @@ function worldSeed(): Seed {
     revision: REVISION,
     snapshot,
     chunks: encoded.map((e) => e.chunk.bytes),
-    scene: null,
     subject: "UniqueId:duct-a",
-    boxes,
   };
 }
 
-const seed = arg === "--world" ? worldSeed() : chaddsSeed(arg);
+const seed = worldSeed();
 const config = resolveDesktopHostConfig();
 const noRevit = Layer.succeed(
   RevitTransport,
@@ -213,18 +125,13 @@ const file = (name: string, bytes: Uint8Array) => {
 const snapshotBytes = new TextEncoder().encode(
   JSON.stringify({ ...seed.snapshot, observationId: token }),
 );
-const id = seed.scene && sha(seed.scene);
 const answer = {
   evidence: {
     documentKey: seed.doc,
-    ...(seed.scene && {
-      artifact: { id, url: `/pe/space/scenes/${id}/artifact`, bytes: seed.scene.byteLength },
-    }),
     staging: {
       token,
       snapshot: file("snapshot.json", snapshotBytes),
       chunks: seed.chunks.map((c) => file(join("chunks", `${sha(c)}.pesg`), c)),
-      ...(seed.scene && { scene: file("scene.psc1", seed.scene) }),
     },
   },
 };
@@ -242,10 +149,8 @@ try {
   process.stdout.write(
     `${JSON.stringify({
       observationId,
-      scene: id,
       basis: basisOf(seed.doc, seed.revision),
       subject: seed.subject,
-      ...(seed.boxes && { document: seed.doc, boxes: seed.boxes }),
     })}\n`,
   );
 } finally {
