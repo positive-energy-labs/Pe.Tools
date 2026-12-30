@@ -8,7 +8,7 @@ packages:
 catalogMode: prefer
 
 catalog:
-  "@positive-energy/sdk-client": 2.0.0-beta.7
+  "@positive-energy/sdk-client": 2.0.0-beta.8
   "@effect/atom-react": 4.2.0
   "@effect/platform-node": 4.2.0
   effect: 4.2.0
