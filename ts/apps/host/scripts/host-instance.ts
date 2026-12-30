@@ -136,10 +136,12 @@ export async function startHostInstance({
     [REVIT_LAUNCH_VARIABLE]: revit?.launchId,
   };
   await seed?.(paths, env);
+  const quieting = performance.now();
   await promisify(execFile)(process.execPath, [join(import.meta.dirname, "quiet-automations.ts")], {
     env,
     windowsHide: true,
   });
+  const quieted = ((performance.now() - quieting) / 1000).toFixed(1);
   const log = openSync(paths.log, "a");
   const spawned = performance.now();
   const since = () => `${((performance.now() - spawned) / 1000).toFixed(1)} s`;
@@ -215,7 +217,9 @@ export async function startHostInstance({
         sourceRoot: resolve(import.meta.dirname, "../../../.."),
         ownerPid: process.pid,
       });
-    console.log(`Host ${pid}: first line after ${firstLine}, ready after ${since()}.`);
+    console.log(
+      `Host ${pid}: automations off in ${quieted} s, then first line after ${firstLine}, ready after ${since()}.`,
+    );
     return {
       url,
       webUrl,
