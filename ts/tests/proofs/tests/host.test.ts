@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, onTestFinished, test } from "vite-plus/test";
-import { proofHost } from "../src/host.ts";
+import { hostReadOpKeys } from "@pe/host-contracts/generated";
+import { commandTable } from "@pe/host-contracts/agent/command-axes";
+import { commands } from "@pe/product-catalog/actions";
+import { isAnyOperationKey, tsOnlyOperationSchemas } from "@pe/product-catalog/operations";
+import { proofHost, routeOf } from "../src/host.ts";
 import { openPage } from "../src/page.ts";
 
 const started = async (sharedRoot?: string) => {
@@ -33,6 +37,21 @@ test("two Hosts share a project folder; a decision made on one is read on the ot
   );
   await expect(one.refuses("decisions.read", place)).rejects.toThrow("accepted, not refused");
   expect((await one.refuses("rooms.house", {})).message).toMatch(/\S/);
+});
+
+test("every catalogued key goes to the one route on which the Host takes it", () => {
+  const sent = (route: string) => Object.keys(commandTable).filter((key) => routeOf(key) === route);
+  const native = (key: string) =>
+    !Object.hasOwn(tsOnlyOperationSchemas, key) &&
+    !Object.hasOwn(commands, key) &&
+    Object.hasOwn(commandTable, key);
+  expect(sent("actions.admit")).toEqual(expect.arrayContaining(Object.keys(commands)));
+  expect(sent("operation.call").filter(native).toSorted()).toEqual(
+    hostReadOpKeys.filter(native).toSorted(),
+  );
+  expect(sent("reads.value").filter(isAnyOperationKey)).toEqual([]);
+  expect(routeOf("rehearsal.run")).toBe("operation.call");
+  expect(routeOf("project.home.set")).toBe("actions.admit");
 });
 
 test("a Host that dies during a proof is the product's failure, with its log", async () => {
