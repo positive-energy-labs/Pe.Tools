@@ -54,7 +54,7 @@ import {
   ticksToUnixMs,
   type RevitOperatorService,
 } from "../src/local/revit-transport.ts";
-import { machineSources, MachineOwner } from "../src/machine.ts";
+import { machineSources, MachineOwner, sessionMayBeLive } from "../src/machine.ts";
 import { nativeReceiptsRoute } from "../src/native-receipts-route.ts";
 import { createReceiptExport, ReceiptExport } from "../src/receipt-export.ts";
 import { RevitObservations } from "../src/revit-observations.ts";
@@ -461,6 +461,21 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
         (err.peError?.code === ERROR_CODES.USER_OWNED_SESSION ||
           err.message.includes(ERROR_CODES.USER_OWNED_SESSION)),
     );
+  });
+
+  test("15. a session whose process died without a stop is not one the Host may still act on", async () => {
+    const launchId = "l-seam-dies";
+    const host = await startLoopback({
+      stateRoot: join(tmpRoot, "sdk-state"),
+      launchId,
+      pipeName: `pe_seam_dies_${randomUUID().replace(/-/g, "").slice(0, 12)}`,
+    });
+    const observe = async () =>
+      (await operatorClient.listSessions()).find((row) => row.launchId === launchId)!;
+    expect(sessionMayBeLive(await observe())).toBe(true);
+    process.kill(host.info.pid, "SIGKILL");
+    await expect.poll(async () => (await observe()).state).toBe("gone");
+    expect(sessionMayBeLive(await observe())).toBe(false);
   });
 
   test("6 & 8. saved_as lineage preserves keyEpoch + LinkedSources/VersionKnown, and native-receipts-route resolves by launchId + doc openIncarnationId", async () => {
