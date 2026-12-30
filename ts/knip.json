@@ -61,6 +61,9 @@
     "products/rooms/web": {
       "entry": ["journeys/j-shell-rooms-stage.ts"]
     },
+    "tests/proofs": {
+      "entry": ["*.proof.ts", "src/models.ts", "tests/*.typecheck.ts", "tests/sample/*.ts"]
+    },
     "tests/repo-guards": {
       "entry": ["src/product-removed.ts"]
     }
