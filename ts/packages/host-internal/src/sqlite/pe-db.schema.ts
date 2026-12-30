@@ -1,6 +1,7 @@
 import { hostFact } from "./schema-facts.ts";
 import { subject, workEdit } from "./schema-work.ts";
 import { command, opAttempt, run, runStep } from "./schema-journal.ts";
+import { evidence } from "./schema-evidence.ts";
 import { documentLineage } from "./schema-revit.ts";
 import { homeWrite } from "./schema-homes.ts";
 import { kv } from "./schema-meta.ts";
@@ -18,6 +19,13 @@ export {
   opAttemptStates,
   type OpAttemptState,
 } from "./schema-journal.ts";
+export {
+  evidence,
+  evidenceKinds,
+  evidenceAccesses,
+  type EvidenceKind,
+  type EvidenceAccess,
+} from "./schema-evidence.ts";
 export { documentLineage } from "./schema-revit.ts";
 export { homeWrite } from "./schema-homes.ts";
 export { kv } from "./schema-meta.ts";
@@ -32,6 +40,7 @@ export const peDbSchema = {
   opAttempt,
   run,
   runStep,
+  evidence,
   documentLineage,
   homeWrite,
   kv,

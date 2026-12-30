@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",
+    "@llamaindex/liteparse": "catalog:",
     "@lucide/icons": "catalog:",
     "@pe/browser": "workspace:*",
     "@pe/ducts": "workspace:*",
@@ -44,11 +45,13 @@
     "effect": "catalog:",
     "jiti": "^2.7.0",
     "parse5": "^8.0.1",
+    "pngjs": "catalog:",
     "posthog-node": "5.55.2",
     "zod": "catalog:"
   },
   "devDependencies": {
     "@types/node": "^25.6.2",
+    "@types/pngjs": "catalog:",
     "@types/ws": "catalog:",
     "tsx": "catalog:",
     "typescript": "^6.0.3",
