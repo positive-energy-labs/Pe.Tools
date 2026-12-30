@@ -67,6 +67,7 @@ const boot = Effect.gen(function* () {
   const base = Context.get(ports, RevitTransport);
   const revit = {
     revision: 1,
+    changesPerWrite: 1,
     writes: 0,
     reads: 0,
     holds: new Map<string, { started: Deferred.Deferred<void>; gate: Deferred.Deferred<void> }>(),
@@ -119,7 +120,7 @@ const boot = Effect.gen(function* () {
           });
         }
         const before = basis();
-        revit.revision += 1;
+        revit.revision += revit.changesPerWrite;
         revit.writes += 1;
         const after = basis();
         return makeOpEnvelope({
@@ -263,23 +264,51 @@ describe("A finished write moves the open document before its stream frame arriv
     }),
   );
 
-  effectTest("b. somebody else's change before our write: the counter does not move early", () =>
-    Effect.gen(function* () {
-      const { revit, mark, write, doc, push } = yield* boot;
-      revit.revision = 2;
-      const fenced = yield* write("sealed-before", yield* mark);
-      expect(fenced.outcome).toMatchObject({ kind: "refused" });
-      const unfenced = yield* write("unfenced");
-      expect(unfenced.outcome).toMatchObject({ kind: "succeeded", touched: { kind: "wrote" } });
-      expect(revit.revision).toBe(3);
-      expect((yield* doc())?.changeRevision).toBe(1);
-      const next = yield* write("sealed-after", yield* mark);
-      expect(next.outcome).toMatchObject({ kind: "refused" });
-      expect(revit.writes).toBe(1);
-      yield* push(frame(1, 2, { event: "DocumentChanged" }));
-      yield* push(frame(2, 3, { event: "DocumentChanged" }));
-      expect((yield* doc())?.changeRevision).toBe(3);
-    }),
+  effectTest(
+    "b. somebody else's change before our write: a review from before it stays refused",
+    () =>
+      Effect.gen(function* () {
+        const { revit, mark, write, doc, push, changed } = yield* boot;
+        const reviewedBefore = yield* mark;
+        revit.revision = 2;
+        const fenced = yield* write("sealed-before", reviewedBefore);
+        expect(fenced.outcome).toMatchObject({ kind: "refused" });
+        const unfenced = yield* write("unfenced");
+        expect(unfenced.outcome).toMatchObject({ kind: "succeeded", touched: { kind: "wrote" } });
+        expect(revit.revision).toBe(3);
+        expect((yield* doc())?.changeRevision).toBe(3);
+        const stale = yield* write("sealed-with-the-old-review", reviewedBefore);
+        expect(stale.outcome).toMatchObject({ kind: "refused" });
+        expect(revit.writes).toBe(1);
+        yield* push(frame(1, 2, { event: "DocumentChanged" }));
+        yield* push(frame(2, 3, { event: "DocumentChanged" }));
+        expect((yield* doc())?.changeRevision).toBe(3);
+        expect(changed()).toEqual([3, 3, 3]);
+      }),
+  );
+
+  effectTest(
+    "b2. one write of several changes whose first frames arrive while it runs: the next write goes through",
+    () =>
+      Effect.gen(function* () {
+        const { revit, mark, write, doc, push, hold } = yield* boot;
+        revit.changesPerWrite = 5;
+        const held = yield* hold("rooms.draw");
+        const script = yield* Effect.forkChild(write("load-six-links", yield* mark));
+        yield* Deferred.await(held.started);
+        yield* push(frame(1, 2, { event: "DocumentChanged" }));
+        yield* push(frame(2, 3, { event: "DocumentChanged" }));
+        expect((yield* doc())?.changeRevision).toBe(3);
+        yield* held.release;
+        expect((yield* Fiber.join(script)).outcome.kind).toBe("succeeded");
+        expect((yield* doc())?.changeRevision).toBe(6);
+        revit.changesPerWrite = 1;
+        const next = yield* write("next", yield* mark);
+        expect(next.outcome.kind === "refused" ? next.outcome.message : next.outcome.kind).toBe(
+          "succeeded",
+        );
+        expect(revit.writes).toBe(2);
+      }),
   );
 
   effectTest(
