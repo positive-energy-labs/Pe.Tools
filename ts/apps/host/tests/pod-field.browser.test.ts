@@ -10,6 +10,7 @@ import { webClient } from "../../../scripts/web-paths.ts";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
+import { keptSays } from "../src/kept.ts";
 import { bootHost, DOC_KEY, jsonReply, rawHttp } from "./action-host.ts";
 
 const examples = resolve(import.meta.dirname, "../../../../examples/pods");
@@ -419,6 +420,7 @@ test.each(["limit", "friction", "size", "length"])(
       if (id === "length")
         expect(await inPage(`win.cells.set("run", { length: "2", amps: "30" }, "${P1}")`)).toEqual({
           ok: true,
+          kept: [keptSays.work],
         });
       await type(id, "8");
       hold(SAVES);
@@ -545,7 +547,8 @@ test.each(["cells.set", "a field", "a field refused once"])(
       await open();
       const size = cell("size");
       const set = (value: number) => `win.cells.set("size", ${value}, "${P1}")`;
-      for (const value of [1, 2]) expect(await inPage(set(value))).toEqual({ ok: true });
+      for (const value of [1, 2])
+        expect(await inPage(set(value))).toEqual({ ok: true, kept: [keptSays.work] });
       hold(SAVES);
       if (through === "cells.set") await inPage(`{ win.third = ${set(3)}; }`);
       else {

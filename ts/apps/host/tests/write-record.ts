@@ -9,7 +9,7 @@ const elements = (ids: readonly number[]) => ({
   total: ids.length,
   unknown: 0,
 });
-const state = (revision: number) => ({
+export const writeState = (revision: number) => ({
   basis: { key: DOC_KEY, source: DOC_KEY, fence: DOC_FENCE, revision },
   versionGuid: "7d0e6d0a-3c56-4f0e-9d6b-0b1f1f7b2a10",
   saveNumber: 12,
@@ -27,8 +27,8 @@ export const writeRecord = (
   kept: true,
   summary: "Committed.",
   gap: false,
-  before: state(7),
-  after: state(8),
+  before: writeState(7),
+  after: writeState(8),
   failures: [],
   overlapped: false,
   ...more,

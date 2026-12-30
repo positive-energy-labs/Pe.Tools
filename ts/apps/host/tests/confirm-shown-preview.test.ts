@@ -196,7 +196,7 @@ test("a second preview between the two steps of Put back does not change what go
     const values = await host.written();
     const back = await host.putBack([values[1]!], async () => {
       world.live.equipment = 0.4;
-      await host.documentChanged(2);
+      await host.documentChanged(3);
       const second = await host.peaActs("fans.plan-put-back", await host.workInput());
       expect(second.state, second.error).toBe("succeeded");
     });

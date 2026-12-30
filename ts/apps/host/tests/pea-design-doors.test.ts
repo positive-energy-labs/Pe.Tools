@@ -198,7 +198,7 @@ test("Pea finds sync ids where the row says, compares them with Revit closed, an
     spool(root, {
       at: at(7),
       after: after(10),
-      digest: digestOf([wall(3)], 3, DOC, "physical-v2"),
+      digest: digestOf([wall(3)], 3, DOC, "physical-v1"),
     });
   });
   try {
