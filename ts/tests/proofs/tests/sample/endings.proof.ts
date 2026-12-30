@@ -59,3 +59,19 @@ test(
     async () => void expect(1).toBe(1),
   ),
 );
+
+const gone = async ({ watch }: { watch(look: () => Promise<void>): void }) =>
+  watch(async () => {
+    throw new ProofError("assertion-failed", "Revit exited.");
+  });
+test(
+  "Revit went while the proof waited",
+  prove(gone, () => new Promise(() => {})),
+  20_000,
+);
+test(
+  "Revit went and broke the proof",
+  prove(gone, async () => {
+    throw Error("pipe closed");
+  }),
+);
