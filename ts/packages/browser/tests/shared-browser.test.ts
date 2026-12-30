@@ -238,14 +238,19 @@ test("the CLI opens, reads, types from a file and uploads, and each refusal says
   expect((await run(...upload, join(root, "missing.pdf"))).json.message).toContain("No file at");
   expect((await run("cli", "text", "--target", "nope")).json.message).toContain("Run targets");
   expect((await run("cli", "open", "example.com")).json.message).toContain("full address");
-  const tabs = (await run("targets", "cli")).json.length;
+  const tabs = async () =>
+    ((await run("targets", "cli")).json as { id: string; type: string }[])
+      .filter(({ type }) => type === "page")
+      .map(({ id }) => id)
+      .sort();
+  const before = await tabs();
   expect((await run("cli", "open", "http://127.0.0.1:1/")).json).toMatchObject({
     error: "NavigationFailed",
   });
   expect((await run("cli", "open", `${portal.url}/file?name=a.pdf`)).json.message).toContain(
     "download --url",
   );
-  expect((await run("targets", "cli")).json).toHaveLength(tabs);
+  expect(await tabs()).toEqual(before);
   const save = (path: string) =>
     run("cli", "download", ...at, "--url", `${portal.url}${path}`, "--dir", join(root, "saved"));
   expect((await save("/sheet")).json).toMatchObject({ filename: "sheet.pdf", bytes: 9 });
@@ -282,8 +287,9 @@ test("a second launch of the saved profile joins it, and each stop leaves the ot
   const third = track(await launch());
   expect(third.info).toMatchObject({ custody: "owned", endpoint: second.info.endpoint });
   await second.close();
-  const left = (await third.targets()).map(({ id }) => id);
-  expect(left).not.toContain(two.targetId);
+  await vi.waitFor(async () =>
+    expect((await third.targets()).map(({ id }) => id)).not.toContain(two.targetId),
+  );
   await third.close();
   expect(await listBrowsers({ home, direct: true })).toEqual([]);
   const next = track(await launch());

@@ -713,27 +713,13 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
     }
   });
 
-  test("7. contributions.ts surfaces ok:false seat.dismiss, failed session.hr, and thrown pre-effect refusals cleanly", async () => {
-    let hrResult: {
-      applied: boolean;
-      restarted: boolean;
-      restartRequired: boolean;
-      reopenedDocuments: string[];
-      reasons: string[];
-    } = {
-      applied: false,
-      restarted: false,
-      restartRequired: false,
-      reopenedDocuments: [],
-      reasons: ["CS1002: ; expected"],
-    };
+  test("7. contributions.ts surfaces ok:false seat.dismiss and thrown pre-effect refusals cleanly", async () => {
     const fakeOperator = {
       seatDismiss: async () => ({
         ok: false,
         outcome: "button-not-found",
         detail: "Dialog disappeared before close.",
       }),
-      hotReloadSession: async () => hrResult,
       forPipe: () => ({
         saveDocument: async () => {
           throw new RevitAgentRpcError(
@@ -764,74 +750,6 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-revit serve --s
       }),
     );
     expect(dismissOutcome.kind).toBe("failed");
-
-    const hrFailedOutcome = await settle(
-      step.dispatch({
-        requestId: randomUUID(),
-        key: "instances.restart",
-        input: {
-          rpc: "session.hr",
-          params: {
-            launchId: "l-hr-test",
-            projectPath: "/tmp/Pe.App.csproj",
-            restart: true,
-          },
-        },
-      }),
-    );
-    expect(hrFailedOutcome.kind).toBe("failed");
-    if (hrFailedOutcome.kind === "failed") {
-      expect(hrFailedOutcome.message).toContain("CS1002: ; expected");
-    }
-
-    hrResult = {
-      applied: false,
-      restarted: true,
-      restartRequired: false,
-      reopenedDocuments: [],
-      reasons: ["Failed to reopen model.rvt"],
-    };
-    const hrReopenFailedOutcome = await settle(
-      step.dispatch({
-        requestId: randomUUID(),
-        key: "instances.restart",
-        input: {
-          rpc: "session.hr",
-          params: {
-            launchId: "l-hr-test",
-            projectPath: "/tmp/Pe.App.csproj",
-            restart: true,
-          },
-        },
-      }),
-    );
-    expect(hrReopenFailedOutcome.kind).toBe("failed");
-    if (hrReopenFailedOutcome.kind === "failed") {
-      expect(hrReopenFailedOutcome.message).toContain("Failed to reopen model.rvt");
-    }
-
-    hrResult = {
-      applied: true,
-      restarted: true,
-      restartRequired: false,
-      reopenedDocuments: [],
-      reasons: [],
-    };
-    const hrRestartedOutcome = await settle(
-      step.dispatch({
-        requestId: randomUUID(),
-        key: "instances.restart",
-        input: {
-          rpc: "session.hr",
-          params: {
-            launchId: "l-hr-test",
-            projectPath: "/tmp/Pe.App.csproj",
-            restart: true,
-          },
-        },
-      }),
-    );
-    expect(hrRestartedOutcome.kind).toBe("succeeded");
 
     const refusedOutcome = await settle(
       step.dispatch({

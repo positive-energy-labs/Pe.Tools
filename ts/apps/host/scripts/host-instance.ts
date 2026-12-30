@@ -21,6 +21,15 @@ export interface HostClaim {
   readonly contextFile: string;
 }
 
+export interface HostInstancePaths {
+  readonly root: string;
+  readonly home: string;
+  readonly shared: string;
+  readonly firm: string;
+  readonly sdkState: string;
+  readonly log: string;
+}
+
 export interface HostInstanceOptions {
   readonly revit?: {
     readonly launchId: string;
@@ -28,6 +37,8 @@ export interface HostInstanceOptions {
     readonly peer?: boolean;
   };
   readonly sharedRoot?: string;
+  readonly root?: string;
+  readonly seed?: (paths: HostInstancePaths, env: NodeJS.ProcessEnv) => unknown;
   readonly web?: boolean;
   readonly startupMs?: number;
 }
@@ -86,13 +97,15 @@ async function sweepAbandoned() {
 export async function startHostInstance({
   revit,
   sharedRoot,
+  root: keptRoot,
+  seed,
   web = true,
   startupMs = 180_000,
 }: HostInstanceOptions = {}) {
   await sweepAbandoned();
-  const root = mkdtempSync(join(tmpdir(), `${prefix}${process.pid}-`));
+  const root = keptRoot ?? mkdtempSync(join(tmpdir(), `${prefix}${process.pid}-`));
   const shared = sharedRoot ?? join(root, "shared");
-  const paths = {
+  const paths: HostInstancePaths = {
     root,
     home: join(root, "home"),
     shared,
@@ -100,7 +113,20 @@ export async function startHostInstance({
     sdkState: revit ? resolveStateRoot(revit.stateRoot) : join(root, "sdk"),
     log: join(root, "host.log"),
   };
-  await mkdir(paths.home);
+  await mkdir(paths.home, { recursive: true });
+  const env: NodeJS.ProcessEnv = {
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([name]) => !/^(PE_(?!REVIT_)|T3CODE_(?!PE_DIR$))/i.test(name),
+      ),
+    ),
+    PE_LANE: "dev",
+    [productPathNames.productHomeVariable]: paths.home,
+    [productPathNames.sharedRootVariable]: paths.firm,
+    [STATE_ROOT_ENV_VAR]: paths.sdkState,
+    [REVIT_LAUNCH_VARIABLE]: revit?.launchId,
+  };
+  await seed?.(paths, env);
   const log = openSync(paths.log, "a");
   const launcher = spawn(
     process.execPath,
@@ -113,18 +139,7 @@ export async function startHostInstance({
     ],
     {
       cwd: join(import.meta.dirname, ".."),
-      env: {
-        ...Object.fromEntries(
-          Object.entries(process.env).filter(
-            ([name]) => !/^(PE_(?!REVIT_)|T3CODE_(?!PE_DIR$))/i.test(name),
-          ),
-        ),
-        PE_LANE: "dev",
-        [productPathNames.productHomeVariable]: paths.home,
-        [productPathNames.sharedRootVariable]: paths.firm,
-        [STATE_ROOT_ENV_VAR]: paths.sdkState,
-        [REVIT_LAUNCH_VARIABLE]: revit?.launchId,
-      },
+      env,
       stdio: ["ignore", log, log, "ipc"],
       windowsHide: true,
     },
@@ -151,7 +166,7 @@ export async function startHostInstance({
         launcher.kill("SIGKILL");
         throw failure(`The Host instance did not stop in 20 s. Its files stay in ${root}.`);
       }
-      await remove(root);
+      if (!keptRoot) await remove(root);
     })());
 
   const ready = async () => {

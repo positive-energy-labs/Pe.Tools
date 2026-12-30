@@ -130,6 +130,15 @@ const browserSuite: Stage[] = [
     needs: [webBuild, hostBuild],
     summaries: 1,
   },
+  {
+    name: "@pe/proofs browser suite",
+    cwd: resolve(TS, "tests/proofs"),
+    command: ["pnpm", "test:browser"],
+    env: built,
+    cpus: 4,
+    needs: [webBuild, hostBuild],
+    summaries: 1,
+  },
 ];
 const stages: Stage[] = [
   {
@@ -146,6 +155,7 @@ const stages: Stage[] = [
       "-v:q",
       "-nologo",
     ],
+    cpus: 2,
   },
   {
     name: hostBuild,
@@ -189,21 +199,29 @@ const stages: Stage[] = [
     summaries: 1,
   },
   { name: "SDK wire projection", cwd: TS, command: ["pnpm", "codegen:check"] },
-  {
-    name: "r24",
-    cwd: ROOT,
-    command: [
-      ...(noRestore ? ([] as const) : sdkSource),
-      "dotnet",
-      "build",
-      "dotnet/Pe.App/Pe.App.csproj",
-      "-c",
-      "Debug.R24",
-      ...(noRestore ? ["--no-restore"] : []),
-      "-v:q",
-      "-nologo",
-    ],
-  },
+  ...[
+    { name: "r24", target: "dotnet/Pe.App/Pe.App.csproj" },
+    { name: "r25", target: "Pe.Tools.slnx", after: [loopback] },
+    { name: "r26", target: "Pe.Tools.slnx" },
+  ].map(
+    ({ name, target, after }): Stage => ({
+      name,
+      cwd: ROOT,
+      command: [
+        ...(noRestore ? ([] as const) : sdkSource),
+        "dotnet",
+        "build",
+        target,
+        "-c",
+        `Debug.${name.toUpperCase()}`,
+        ...(noRestore ? ["--no-restore"] : []),
+        "-v:q",
+        "-nologo",
+      ],
+      cpus: 2,
+      after,
+    }),
+  ),
 ];
 const csharpTests = ["Pe.Shared.Portable.Tests", "Pe.Shared.Tests"];
 stages.push(
@@ -226,7 +244,7 @@ stages.push(
       ],
       cpus: 2,
       summaries: 1,
-      after: csharpTests.slice(0, at).map((earlier) => `test ${earlier}`),
+      after: ["r25", ...csharpTests.slice(0, at).map((earlier) => `test ${earlier}`)],
     }),
   ),
 );

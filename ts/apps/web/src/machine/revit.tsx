@@ -4,6 +4,7 @@ import {
   type DiscoverySession,
 } from "@pe/host-contracts/agent";
 import { Button, OutcomeLine } from "@pe/ui/write";
+import { useOpenOwner } from "./context";
 import { PidChip, useLifecycle } from "./lifecycle";
 import { SyncDocuments } from "./sync";
 import { useDeskDoor } from "#/frame/desk";
@@ -87,7 +88,11 @@ export function RevitGroup({
 }) {
   const desk = useDeskDoor();
   const sessions = machine.revit.sessions;
-  const selected = session ? sessions?.filter((entry) => keyOf(entry) === session) : sessions;
+  const { revits } = useOpenOwner();
+  const shown =
+    session &&
+    (Object.keys(revits).find((launchId) => revits[launchId]!.was.includes(session)) ?? session);
+  const selected = shown ? sessions?.filter((entry) => keyOf(entry) === shown) : sessions;
   const bridgeId = session && selected?.[0] && sessionRow(selected[0]);
   return (
     <div className="flex flex-col gap-2" aria-label="Revit runtime">
