@@ -3,6 +3,16 @@ import { type SettingTier } from "./tiered-setting.ts";
 
 export { settingLayer } from "./slots/sheet.ts";
 
+export const MANUAL_J_DISABLED =
+  "Manual J calculations are hidden (unstable) on this build. Set PE_EXPERIMENTAL_MANUAL_J=1 to opt in.";
+export const isManualJEnabled = (): boolean =>
+  /^(?:1|true)$/i.test(
+    (
+      (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+        ?.PE_EXPERIMENTAL_MANUAL_J ?? ""
+    ).trim(),
+  );
+
 export const NO_SHARED_ROOT =
   "No firm home, so the firm files (Settings/<owner>.json) are not read. Set your firm home in Settings";
 type SettingDeclaration = {

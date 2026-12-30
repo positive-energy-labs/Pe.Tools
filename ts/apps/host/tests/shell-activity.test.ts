@@ -34,7 +34,7 @@ import {
 import { RevitObservations } from "../src/revit-observations.ts";
 import { storeObserved } from "../src/observed.ts";
 import { importSyncSpool } from "../src/sync-handoff.ts";
-import { NS_RECORD } from "../src/sync-store.ts";
+import { SYNC_SOURCE } from "../src/sync-store.ts";
 import { effectTest } from "./effect-test.ts";
 import { settle } from "./settle.ts";
 import { bootSpaceHost } from "./space-host.ts";
@@ -313,20 +313,41 @@ effectTest(
       yield* TestClock.setTime(window.toMs);
       const persisted = db.db
         .select()
-        .from(peDbSchema.kv)
+        .from(peDbSchema.activity)
         .all()
-        .find((r) => r.ns === NS_RECORD && r.key === first)!;
+        .find((r) => r.source === SYNC_SOURCE && r.entryKey === first)!;
       const undated = randomUUID();
       db.transaction("activity-test.damage", (tx) =>
         tx
-          .insert(peDbSchema.kv)
+          .insert(peDbSchema.activity)
           .values([
-            { ...persisted, key: randomUUID(), value: "{" },
-            { ...persisted, key: randomUUID() },
             {
-              ...persisted,
-              key: undated,
-              value: JSON.stringify({ ...JSON.parse(persisted.value), id: undated, at: "2026" }),
+              source: SYNC_SOURCE,
+              entryKey: randomUUID(),
+              documentKey: persisted.documentKey,
+              atMs: persisted.atMs,
+              throughMs: persisted.throughMs,
+              payloadJson: "{}",
+            },
+            {
+              source: SYNC_SOURCE,
+              entryKey: randomUUID(),
+              documentKey: persisted.documentKey,
+              atMs: persisted.atMs,
+              throughMs: persisted.throughMs,
+              payloadJson: persisted.payloadJson,
+            },
+            {
+              source: SYNC_SOURCE,
+              entryKey: undated,
+              documentKey: persisted.documentKey,
+              atMs: persisted.atMs,
+              throughMs: persisted.throughMs,
+              payloadJson: JSON.stringify({
+                ...JSON.parse(persisted.payloadJson),
+                id: undated,
+                at: "2026",
+              }),
             },
           ])
           .run(),
@@ -334,9 +355,9 @@ effectTest(
       expect(
         db.db
           .select()
-          .from(peDbSchema.kv)
+          .from(peDbSchema.activity)
           .all()
-          .some((r) => r.value.includes(title)),
+          .some((r) => r.payloadJson.includes(title)),
       ).toBe(true);
       connect(history);
       const { rows, coverage } = yield* page();

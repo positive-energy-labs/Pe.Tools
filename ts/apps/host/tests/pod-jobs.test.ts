@@ -440,3 +440,106 @@ test("a job that wakes Pea with a key reuses the same chat", async () => {
   expect(await wake("Tuesday")).toEqual({ threadId: "t-1", reused: true });
   expect(asked[1]).toMatchObject({ threadId: "t-1", threadMode: "fresh_session" });
 });
+
+test("reopening pe.db after a simulated crash recovers stale running jobs, clears locks, and marks interrupted runs", async () => {
+  const root = scratch("pe-jobs-crash-");
+  const state = stateTree(scratch("pe-jobs-crash-state-"));
+  const dbFile = join(scratch("pe-jobs-crash-db-"), "pe.db");
+  const jobId = "crash-pod/jobs/slow.ts";
+  writePod(root, "crash-pod", [{ sourcePath: "jobs/slow.ts", everyMinutes: 5 }], {
+    "jobs/slow.ts": 'console.log("recovered-ok");\n',
+  });
+
+  const crashedDb = openPeDb(dbFile);
+  const runId = `pod-job:${jobId}:1000`;
+  crashedDb.transaction("simulate-crash", () => {
+    crashedDb.raw
+      .prepare("INSERT INTO machine (kind, key, value_json, updated_ms) VALUES (?, ?, ?, ?)")
+      .run(
+        "pod-job",
+        jobId,
+        JSON.stringify({
+          since: 500,
+          slot: null,
+          last: {
+            at: 1000,
+            trigger: "interval",
+            status: "running",
+            ms: 0,
+            output: "",
+            error: null,
+          },
+        }),
+        1000,
+      );
+    crashedDb.raw
+      .prepare("INSERT INTO machine (kind, key, value_json, updated_ms) VALUES (?, ?, ?, ?)")
+      .run(
+        "pod-job-lock",
+        jobId,
+        JSON.stringify({ incarnation: crashedDb.incarnation, runId, startedMs: 1000 }),
+        1000,
+      );
+    crashedDb.raw
+      .prepare("INSERT INTO run (id, created_ms, status, receipt_json) VALUES (?, ?, ?, ?)")
+      .run(
+        runId,
+        1000,
+        "running",
+        JSON.stringify({
+          kind: "pod-job",
+          job: jobId,
+          trigger: "interval",
+          incarnation: crashedDb.incarnation,
+          status: "running",
+        }),
+      );
+  });
+
+  const peer = createPodJobs({
+    db: crashedDb,
+    machine: state,
+    loadPackages: async () => (await listPackages({ podsRoots: root })).packages,
+    runThread: async () => {
+      throw Error("unused");
+    },
+  });
+  expect((await peer.run(jobId, {}, 1)).started).toBe(false);
+  crashedDb.close();
+
+  const recoveredDb = openPeDb(dbFile);
+  cleanups.push(() => recoveredDb.close());
+  expect(
+    recoveredDb.raw
+      .prepare("SELECT key FROM machine WHERE kind = 'pod-job-lock' AND key = ?")
+      .get(jobId),
+  ).toBeUndefined();
+  const recoveredJobRow = recoveredDb.raw
+    .prepare("SELECT value_json FROM machine WHERE kind = 'pod-job' AND key = ?")
+    .get(jobId) as { value_json: string };
+  expect(JSON.parse(recoveredJobRow.value_json).last).toMatchObject({
+    status: "failed",
+    error: "Pe stopped before this run finished.",
+  });
+  expect(recoveredDb.raw.prepare("SELECT status FROM run WHERE id = ?").get(runId)).toEqual({
+    status: "interrupted",
+  });
+
+  const recoveredJobs = createPodJobs({
+    db: recoveredDb,
+    machine: state,
+    loadPackages: async () => (await listPackages({ podsRoots: root })).packages,
+    runThread: async () => {
+      throw Error("unused");
+    },
+  });
+  expect((await recoveredJobs.list()).jobs[0]?.last).toMatchObject({
+    status: "failed",
+    error: "Pe stopped before this run finished.",
+  });
+  const rerun = await recoveredJobs.run(jobId);
+  expect(rerun).toMatchObject({
+    started: true,
+    job: { last: { status: "succeeded", output: "recovered-ok", error: null } },
+  });
+}, 60_000);

@@ -4,7 +4,8 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
-import { updateKvJson } from "../src/pe-db-kv.ts";
+import { peDbSchema } from "@pe/host-internal/sqlite";
+import { writePeDb } from "../src/pe-db-kv.ts";
 import { z } from "zod";
 import { AFTER, BEFORE, CROSSING, FENCE, PIPE, beam, capture } from "../tests/j10-world.ts";
 import { bootSpaceHost, designed } from "../tests/space-host.ts";
@@ -174,18 +175,12 @@ try {
   const obs10 = await observe(host, 10, AFTER, beam.elementId);
   await host.close();
   const place = randomUUID();
-  updateKvJson(
-    resolveDesktopHostConfig().stateTree(),
-    "shell",
-    "places",
-    z.looseObject({ places: z.array(z.unknown()) }),
-    (stored = { format: 2, places: [], lineage: {}, lineageThrough: {}, saveAs: [] }) => ({
-      ...stored,
-      places: [
-        ...stored.places,
-        { id: place, route: "fans", document: DOC, work: null, fields: {}, at: at(0) },
-      ],
-    }),
+  const row = { id: place, route: "fans", document: DOC, work: null, fields: {}, at: at(0) };
+  writePeDb(resolveDesktopHostConfig().stateTree(), "place.seed", (tx) =>
+    tx
+      .insert(peDbSchema.place)
+      .values({ id: place, ord: 0, documentKey: DOC, payloadJson: JSON.stringify(row) })
+      .run(),
   );
   process.stdout.write(
     `${JSON.stringify({

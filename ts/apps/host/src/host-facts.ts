@@ -347,20 +347,10 @@ export class HostFacts {
   }
 
   lastDocumentKey(lifetime: string) {
-    const row = this.handle.db
-      .select()
-      .from(hostFact)
-      .where(
-        and(
-          eq(hostFact.kind, "document-lifecycle"),
-          sql`json_extract(${hostFact.payloadJson}, '$.lifetime') = ${lifetime}`,
-        ),
-      )
-      .orderBy(desc(hostFact.seq))
-      .limit(1)
-      .get();
-    const event = row && decode(row)?.event;
-    return event?.kind === "document-lifecycle" ? event.next : undefined;
+    const row = this.handle.raw
+      .prepare("SELECT document_key FROM document_lineage WHERE lineage_id = ? LIMIT 1")
+      .get(`lifetime:${lifetime}`) as { document_key: Agent.DocumentKey | null } | undefined;
+    return row ? row.document_key : undefined;
   }
 
   get floor(): number {
@@ -398,6 +388,19 @@ export class HostFacts {
             })
             .returning({ seq: hostFact.seq })
             .get();
+          if (event.kind === "document-lifecycle") {
+            const sqlUpsert =
+              "INSERT INTO document_lineage (lineage_id, landed_ms, settled_ms, kind, document_key, payload_json) VALUES (?, ?, ?, 'lifetime', ?, ?) ON CONFLICT(lineage_id) DO UPDATE SET landed_ms=excluded.landed_ms, settled_ms=excluded.settled_ms, kind=excluded.kind, document_key=excluded.document_key, payload_json=excluded.payload_json";
+            this.handle.raw
+              .prepare(sqlUpsert)
+              .run(
+                `lifetime:${event.lifetime}`,
+                observedMs,
+                observedMs,
+                event.next,
+                JSON.stringify(event),
+              );
+          }
           if (inserted && event.kind === "reading") {
             landed.push({ dep: event.dep, seq: inserted.seq });
           }

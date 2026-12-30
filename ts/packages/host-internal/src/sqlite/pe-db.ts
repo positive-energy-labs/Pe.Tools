@@ -287,6 +287,22 @@ export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
         .set({ state: "open" })
         .where(and(eq(opAttempt.state, "dispatched"), ne(opAttempt.incarnation, incarnation)))
         .run();
+      const crash = "Pe stopped before this run finished.";
+      raw
+        .prepare(
+          "DELETE FROM machine WHERE kind = 'pod-job-lock' AND coalesce(json_extract(value_json, '$.incarnation'), '') <> ?",
+        )
+        .run(incarnation);
+      raw
+        .prepare(
+          "UPDATE machine SET value_json = json_set(value_json, '$.last.status', 'failed', '$.last.error', ?), updated_ms = ? WHERE kind = 'pod-job' AND json_extract(value_json, '$.last.status') = 'running'",
+        )
+        .run(crash, Date.now());
+      raw
+        .prepare(
+          "UPDATE run SET status = 'interrupted', receipt_json = json_set(receipt_json, '$.status', 'interrupted', '$.error', ?) WHERE status = 'running' AND id LIKE 'pod-job:%' AND coalesce(json_extract(receipt_json, '$.incarnation'), '') <> ?",
+        )
+        .run(crash, incarnation);
       return { epoch, pending: getMeta(tx, "fence_pending") !== null };
     });
     const admission = publishFence({

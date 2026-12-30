@@ -1,16 +1,25 @@
 import { randomUUID } from "node:crypto";
+import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { StateRoot, StateDirectory } from "@pe/host-contracts/storage-types";
 import type { Caller } from "@pe/host-contracts/agent";
-import { readKvJson, updateKvJson } from "./pe-db-kv.ts";
+import type { CoreDb } from "@pe/host-core/ports";
+import { peDbSchema } from "@pe/host-internal/sqlite";
+import { decodeJson, readPeDb, writePeDb } from "./pe-db-kv.ts";
 
-type Pointer = z.output<typeof pointerListSchema>[number];
-
+const { pointer } = peDbSchema;
+const pointerSchema = z.object({
+  id: z.string(),
+  route: z.string(),
+  target: z.union([z.string(), z.record(z.string(), z.string())]),
+  label: z.string(),
+  at: z.string(),
+});
+type Pointer = z.output<typeof pointerSchema>;
 interface Pointers {
   threadId: string;
   pointers: readonly Pointer[];
 }
-
 export interface ThreadPointers {
   read(threadId: string): Pointers;
   point(threadId: string, input: Omit<Pointer, "id" | "at">): Pointers;
@@ -38,60 +47,60 @@ export function pointerThread(caller: Caller, named: string | undefined): string
   throw Error("Pointers belong to a thread: name it, or call from Pea's thread.");
 }
 
-const POINTERS_NS = "thread-pointers";
-const pointerListSchema = z.array(
-  z.object({
-    id: z.string(),
-    route: z.string(),
-    target: z.union([z.string(), z.record(z.string(), z.string())]),
-    label: z.string(),
-    at: z.string(),
-  }),
-);
+const readRows = (db: CoreDb, threadId: string): Pointer[] =>
+  db
+    .select()
+    .from(pointer)
+    .where(eq(pointer.threadId, threadId))
+    .orderBy(asc(pointer.ord))
+    .all()
+    .flatMap((r) => {
+      const p = decodeJson("pointer", r.id, r.payloadJson, pointerSchema);
+      return p ? [p] : [];
+    });
 
 export function openThreadPointers(
   root: StateRoot | StateDirectory,
   knownSession: (id: string) => boolean,
 ) {
+  const change = (threadId: string, label: string, fn: (tx: CoreDb) => Pointer[]): Pointers => {
+    if (!knownSession(threadId)) throw Error("Unknown session");
+    return { threadId, pointers: writePeDb(root, label, fn) };
+  };
   const current = (threadId: string): Pointers => {
     if (!knownSession(threadId)) throw Error("Unknown session");
-    return {
-      threadId,
-      pointers: readKvJson(root, POINTERS_NS, threadId, pointerListSchema) ?? [],
-    };
-  };
-  const change = (threadId: string, edit: (rows: Pointer[]) => Pointer[]) => {
-    if (!knownSession(threadId)) throw Error("Unknown session");
-    const pointers =
-      updateKvJson(root, POINTERS_NS, threadId, pointerListSchema, (stored) => {
-        const prior = stored ?? [];
-        const next = edit(prior);
-        return next !== prior ? next : stored;
-      }) ?? [];
-    return { threadId, pointers };
+    return { threadId, pointers: readPeDb(root, [], (db) => readRows(db, threadId)) };
   };
   return {
     read: current,
     snapshot: (threadId: string) =>
       knownSession(threadId) ? current(threadId) : { threadId, pointers: [] },
-    point(id: string, input: Omit<Pointer, "id" | "at">) {
-      return change(id, (pointers) =>
-        pointers.some(
-          ({ route, target, label }) =>
-            route === input.route &&
-            JSON.stringify(target) === JSON.stringify(input.target) &&
-            label === input.label,
-        )
-          ? pointers
-          : [...pointers, { ...input, id: randomUUID(), at: new Date().toISOString() }],
-      );
-    },
-    dismiss(id: string, pointerId: string) {
-      return change(id, (pointers) =>
-        pointers.some((pointer) => pointer.id === pointerId)
-          ? pointers.filter((pointer) => pointer.id !== pointerId)
-          : pointers,
-      );
-    },
+    point: (threadId: string, input: Omit<Pointer, "id" | "at">) =>
+      change(threadId, "pointer.point", (tx) => {
+        const rows = readRows(tx, threadId);
+        const dup = rows.some(
+          (r) =>
+            r.route === input.route &&
+            JSON.stringify(r.target) === JSON.stringify(input.target) &&
+            r.label === input.label,
+        );
+        if (dup) return rows;
+        const added: Pointer = { ...input, id: randomUUID(), at: new Date().toISOString() };
+        const row = {
+          id: added.id,
+          threadId,
+          ord: rows.length,
+          payloadJson: JSON.stringify(added),
+        };
+        tx.insert(pointer).values(row).run();
+        return [...rows, added];
+      }),
+    dismiss: (threadId: string, id: string) =>
+      change(threadId, "pointer.dismiss", (tx) => {
+        tx.delete(pointer)
+          .where(and(eq(pointer.threadId, threadId), eq(pointer.id, id)))
+          .run();
+        return readRows(tx, threadId);
+      }),
   };
 }

@@ -107,7 +107,7 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
   test("P-119: pe.db pins the schema fingerprint including pending and retained geometry", () => {
     const db = open(tempDb());
     expect(db.raw.prepare("SELECT fingerprint FROM _pe_schema WHERE id = 1").get()).toEqual({
-      fingerprint: "a9c71dcb976eac6194e555f2eaa8a86e5654783e76dc28b4f3d6281750c5583e",
+      fingerprint: "97ad3a4e8e462ec4c293ded525cd4991207446528745925a3e1c2296b90f4994",
     });
   });
 
@@ -759,5 +759,86 @@ describe("pe.db Work rows (Gate 4)", () => {
         )
         .run(),
     ).toThrow(/CHECK constraint failed: evidence_sha256/);
+  });
+
+  test("0003_evidence upgrades non-destructively to 0004_seven_nouns and document_lineage survives >50k host_fact pruning", () => {
+    const path = tempDb();
+    mkdirSync(dirname(path), { recursive: true });
+    const seed = new DatabaseSync(path);
+    applyEmbeddedMigrations(seed, PE_DB_MIGRATIONS.slice(0, 3), {
+      expectedTriggers: PE_DB_TRIGGERS,
+    });
+    seed
+      .prepare(
+        "INSERT INTO document_lineage (lineage_id, landed_ms, settled_ms) VALUES ('work-lineage-1', 1000, NULL)",
+      )
+      .run();
+    seed
+      .prepare(
+        "INSERT INTO evidence (id, sha256, kind, access, mime_type, bytes, source_label, created_at) VALUES ('ev-keep', ?, 'pixels', 'shared', 'image/png', 42, 'kept', '2026-12-30T00:00:00.000Z')",
+      )
+      .run("c".repeat(64));
+    seed.close();
+
+    const upgraded = open(path);
+    expect(upgraded.reset()).toBeNull();
+    expect(upgraded.raw.prepare("SELECT id FROM evidence").all()).toEqual([{ id: "ev-keep" }]);
+    expect(
+      upgraded.raw
+        .prepare("SELECT lineage_id FROM document_lineage WHERE settled_ms IS NULL")
+        .all(),
+    ).toEqual([{ lineage_id: "work-lineage-1" }]);
+
+    upgraded.db
+      .insert(peDbSchema.documentLineage)
+      .values({
+        lineageId: 'lifetime:["inc-1","1"]',
+        landedMs: 2000,
+        settledMs: 2000,
+        kind: "lifetime",
+        documentKey: "doc:survives-prune",
+        payloadJson: JSON.stringify({ kind: "document-lifecycle", next: "doc:survives-prune" }),
+      })
+      .run();
+
+    upgraded.transaction("bulk-host-fact-prune", () => {
+      const insertFact = upgraded.raw.prepare(
+        "INSERT INTO host_fact (kind, payload_json, created_ms) VALUES ('reading', '{}', ?)",
+      );
+      for (let i = 0; i < 50_050; i++) insertFact.run(i);
+      upgraded.raw
+        .prepare("DELETE FROM host_fact WHERE seq <= (SELECT MAX(seq) - 50000 FROM host_fact)")
+        .run();
+    });
+
+    expect(upgraded.raw.prepare("SELECT COUNT(*) AS n FROM host_fact").get()).toEqual({
+      n: 50_000,
+    });
+    expect(
+      upgraded.db
+        .select({ documentKey: peDbSchema.documentLineage.documentKey })
+        .from(peDbSchema.documentLineage)
+        .where(eq(peDbSchema.documentLineage.lineageId, 'lifetime:["inc-1","1"]'))
+        .get(),
+    ).toEqual({ documentKey: "doc:survives-prune" });
+
+    for (const [table, sqlText] of [
+      ["place", "INSERT INTO place (id, ord, payload_json) VALUES ('p1', 0, '{')"],
+      [
+        "pointer",
+        "INSERT INTO pointer (id, thread_id, ord, payload_json) VALUES ('pt1', 't1', 0, '{')",
+      ],
+      ["notice", "INSERT INTO notice (id, revision) VALUES ('n1', -1)"],
+      [
+        "activity",
+        "INSERT INTO activity (source, entry_key, at_ms, payload_json) VALUES ('tray', 'k1', 1, '{')",
+      ],
+      [
+        "machine",
+        "INSERT INTO machine (kind, key, value_json, updated_ms) VALUES ('k', 'v', '{', 1)",
+      ],
+    ] as const) {
+      expect(() => upgraded.raw.prepare(sqlText).run(), table).toThrow(/CHECK constraint failed/);
+    }
   });
 });

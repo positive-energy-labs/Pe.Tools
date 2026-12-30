@@ -31,32 +31,21 @@ const started = performance.now();
 const docAPlaceId = randomUUID();
 const hostDir = new URL("../../apps/host/", import.meta.url);
 const seedPlace = `import { createJiti } from "jiti";
-import { z } from "zod";
 const jiti = createJiti(process.cwd() + "/package.json");
 const { resolveDesktopHostConfig } = await jiti.import("./src/desktop-config.ts");
-const { writeKvJson } = await jiti.import("./src/pe-db-kv.ts");
+const { writePeDb } = await jiti.import("./src/pe-db-kv.ts");
+const { peDbSchema } = await jiti.import("@pe/host-internal/sqlite");
 const cfg = resolveDesktopHostConfig();
-writeKvJson(
-  cfg.stateTree(),
-  "shell",
-  "places",
-  {
-    format: 2,
-    places: [
-      {
-        id: process.env.PE_E2E_DOC_A_PLACE_ID,
-        route: "takeoffs",
-        document: "doc:e2e-history-doc-a",
-        work: null,
-        fields: {},
-        at: new Date().toISOString(),
-      },
-    ],
-    lineage: {},
-    lineageThrough: {},
-    saveAs: [],
-  },
-  z.unknown(),
+const row = {
+  id: process.env.PE_E2E_DOC_A_PLACE_ID,
+  route: "takeoffs",
+  document: "doc:e2e-history-doc-a",
+  work: null,
+  fields: {},
+  at: new Date().toISOString(),
+};
+writePeDb(cfg.stateTree(), "place.seed", (tx) =>
+  tx.insert(peDbSchema.place).values({ id: row.id, ord: 0, documentKey: row.document, payloadJson: JSON.stringify(row) }).run(),
 );`;
 const host = await startHostInstance({
   web: built || "source",

@@ -1,71 +1,78 @@
 import type { activityObserveSchema, shellActivity } from "@pe/host-contracts/agent";
 import type { CoreDb } from "@pe/host-core";
 import { peDbSchema } from "@pe/host-internal/sqlite";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, like, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 
-const { kv } = peDbSchema;
-const ns = "private_observed";
-const inNs = eq(kv.ns, ns);
+const { activity } = peDbSchema;
+const SOURCE_META = "observed-source";
+const PREFIX = "observed:";
 const cap = 20_000;
 const maxSources = 64;
-const synced = z.strictObject({
-  at: z.int(),
-  fromMs: z.int().nullable(),
-  nextWithinMs: z.int(),
-});
+const synced = z.strictObject({ at: z.int(), fromMs: z.int().nullable(), nextWithinMs: z.int() });
 type Observe = z.infer<typeof activityObserveSchema>;
-type Page = z.infer<typeof shellActivity.data>;
-type Row = Extract<Page["rows"][number], { source: "observed" }>;
+type Row = Extract<z.infer<typeof shellActivity.data>["rows"][number], { source: "observed" }>;
 
-function sources(db: CoreDb) {
-  return db
-    .select({ key: kv.key, value: kv.value })
-    .from(kv)
-    .where(and(inNs, sql`${kv.key} like 's:%'`))
+const put = (
+  tx: CoreDb,
+  source: string,
+  entryKey: string,
+  atMs: number,
+  throughMs: number | null,
+  value: unknown,
+) => {
+  const payloadJson = JSON.stringify(value);
+  tx.insert(activity)
+    .values({ source, entryKey, atMs, throughMs, payloadJson })
+    .onConflictDoUpdate({
+      target: [activity.source, activity.entryKey],
+      set: { atMs, throughMs, payloadJson },
+    })
+    .run();
+};
+
+const sources = (db: CoreDb) =>
+  db
+    .select({ key: activity.entryKey, value: activity.payloadJson })
+    .from(activity)
+    .where(eq(activity.source, SOURCE_META))
+    .orderBy(activity.entryKey)
     .all()
     .flatMap(({ key, value }) => {
       try {
-        return [{ from: key.slice(2), ...synced.parse(JSON.parse(value)) }];
+        return [{ from: key, ...synced.parse(JSON.parse(value)) }];
       } catch {
         return [];
       }
     });
-}
 
 export function storeObserved(
   tx: CoreDb,
   { from, rows, covered, nextWithinMs }: Observe,
   now: number,
 ) {
-  const put = (key: string, row: unknown) => {
-    const value = JSON.stringify(row);
-    tx.insert(kv)
-      .values({ ns, key, value })
-      .onConflictDoUpdate({ target: [kv.ns, kv.key], set: { value } })
-      .run();
-  };
   const known = sources(tx);
   const last = known.find((each) => each.from === from);
   if (!last && known.length >= maxSources) return null;
-  const mine = and(inNs, sql`${kv.key} >= ${`r:${from}/`} and ${kv.key} < ${`r:${from}0`}`);
+  const src = `${PREFIX}${from}`;
+  const mine = eq(activity.source, src);
   if (last && now > last.at + last.nextWithinMs)
-    tx.update(kv)
+    tx.update(activity)
       .set({
-        value: sql`json_set(${kv.value}, '$.through', max(json_extract(${kv.value}, '$.at'), ${last.at}))`,
+        throughMs: sql<number>`max(${activity.atMs}, ${last.at})`,
+        payloadJson: sql`json_set(${activity.payloadJson}, '$.through', max(${activity.atMs}, ${last.at}))`,
       })
-      .where(and(mine, sql`json_extract(${kv.value}, '$.through') is null`))
+      .where(and(mine, isNull(activity.throughMs)))
       .run();
-  for (const { id, ...row } of rows) put(`r:${from}/${id}`, row);
+  for (const { id, ...row } of rows) put(tx, src, id, row.at, row.through ?? null, row);
   const earlier = last?.fromMs ?? null;
   const fromMs = covered ? Math.min(covered.fromMs, earlier ?? covered.fromMs) : earlier;
-  put(`s:${from}`, { at: now, fromMs, nextWithinMs: nextWithinMs ?? 0 });
-  tx.delete(kv)
+  put(tx, SOURCE_META, from, now, fromMs, { at: now, fromMs, nextWithinMs: nextWithinMs ?? 0 });
+  tx.delete(activity)
     .where(
       and(
         mine,
-        sql`${kv.key} in (select ${kv.key} from ${kv} where ${mine}
-        order by json_extract(${kv.value}, '$.at') desc limit -1 offset ${cap})`,
+        sql`${activity.seq} in (select ${activity.seq} from ${activity} where ${mine} order by ${activity.atMs} desc, ${activity.seq} desc limit -1 offset ${cap})`,
       ),
     )
     .run();
@@ -74,36 +81,34 @@ export function storeObserved(
 
 export function readObserved(db: CoreDb, fromMs: number, toMs: number, asOfMs: number) {
   const alive = sources(db);
+  const byFrom = new Map(alive.map((s) => [s.from, s]));
   const rows = db
-    .select({ key: kv.key, value: kv.value })
-    .from(kv)
+    .select({ source: activity.source, key: activity.entryKey, value: activity.payloadJson })
+    .from(activity)
     .where(
       and(
-        inNs,
-        sql`${kv.key} like 'r:%' and json_valid(${kv.value}) and
-        json_extract(${kv.value}, '$.at') < ${toMs} and
-        coalesce(json_extract(${kv.value}, '$.through'), ${asOfMs}) >= ${fromMs}`,
+        like(activity.source, `${PREFIX}%`),
+        lt(activity.atMs, Math.min(toMs, Number.MAX_SAFE_INTEGER)),
+        sql`coalesce(${activity.throughMs}, ${asOfMs}) >= ${Math.max(fromMs, Number.MIN_SAFE_INTEGER)}`,
       ),
     )
+    .orderBy(activity.source, activity.entryKey)
     .all()
-    .map(({ key, value }): Row => {
-      const slash = key.indexOf("/");
-      const from = key.slice(2, slash);
+    .map(({ source: src, key, value }): Row => {
+      const from = src.slice(PREFIX.length);
       const stored = JSON.parse(value) as Omit<
         Row,
         "source" | "from" | "id" | "end" | "through"
-      > & {
-        through: number | null;
-      };
-      const source = alive.find((each) => each.from === from);
-      const lastMs = source ? source.at + source.nextWithinMs : 0;
+      > & { through: number | null };
+      const s = byFrom.get(from);
       const through =
-        stored.through ?? (asOfMs <= lastMs ? asOfMs : Math.max(stored.at, source?.at ?? 0));
+        stored.through ??
+        (s && asOfMs <= s.at + s.nextWithinMs ? asOfMs : Math.max(stored.at, s?.at ?? 0));
       return {
         source: "observed",
         from,
         ...stored,
-        id: key.slice(slash + 1),
+        id: key,
         through: Math.max(stored.at, Math.min(through, asOfMs)),
         end: stored.through === null || stored.through > asOfMs ? "unknown" : "ended",
       };

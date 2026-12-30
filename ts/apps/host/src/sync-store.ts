@@ -13,7 +13,7 @@ import {
   type Sha256,
 } from "@pe/host-core";
 import { peDbSchema } from "@pe/host-internal/sqlite";
-import { and, eq, gt, lt } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Effect, Option } from "effect";
 import { z } from "zod";
 import {
@@ -24,9 +24,8 @@ import {
   type ElementVersionDigest,
 } from "./sync-digest.ts";
 
-const { kv } = peDbSchema;
-export const NS_RECORD = "sync_occ";
-export const NS_DOCUMENT = "sync_occ_doc";
+const { activity } = peDbSchema;
+export const SYNC_SOURCE = "sync";
 
 export const gapSchema = z.strictObject({
   fromRevision: z.int().nullable().default(null),
@@ -61,22 +60,21 @@ export type SyncOccurrence = z.infer<typeof syncOccurrenceSchema>;
 export const refused = (problem: RefusalCode, status: number, message: string) =>
   new Refused({ problem, status, message });
 export const docHead = (document: DocumentKey) => JSON.stringify(document);
-const prefixRange = (head: string) => and(gt(kv.key, `${head}|`), lt(kv.key, `${head}}`));
 export const recordOf = (db: CoreDb, id: string) => {
   const row = db
-    .select({ value: kv.value })
-    .from(kv)
-    .where(and(eq(kv.ns, NS_RECORD), eq(kv.key, id)))
+    .select({ value: activity.payloadJson })
+    .from(activity)
+    .where(and(eq(activity.source, SYNC_SOURCE), eq(activity.entryKey, id)))
     .get();
   return row ? syncOccurrenceSchema.parse(JSON.parse(row.value)) : undefined;
 };
 
 export function datedSyncs(db: CoreDb, fromMs: number, toMs: number) {
   const rows = db
-    .select({ id: kv.key, value: kv.value })
-    .from(kv)
-    .where(eq(kv.ns, NS_RECORD))
-    .orderBy(kv.key)
+    .select({ id: activity.entryKey, value: activity.payloadJson })
+    .from(activity)
+    .where(eq(activity.source, SYNC_SOURCE))
+    .orderBy(activity.entryKey)
     .all();
   const occurrences: { record: SyncOccurrence; at: number }[] = [];
   let skippedSyncs = 0;
@@ -99,15 +97,12 @@ export const listSyncOccurrences = Effect.fn("SyncHandoff.list")(function* (docu
   return yield* authority
     .read((db) =>
       db
-        .select({ value: kv.value })
-        .from(kv)
-        .where(and(eq(kv.ns, NS_DOCUMENT), prefixRange(docHead(document))))
-        .orderBy(kv.key)
+        .select({ value: activity.payloadJson })
+        .from(activity)
+        .where(and(eq(activity.source, SYNC_SOURCE), eq(activity.documentKey, docHead(document))))
+        .orderBy(activity.atMs, activity.entryKey)
         .all()
-        .flatMap(({ value }) => {
-          const record = recordOf(db, value);
-          return record ? [record] : [];
-        }),
+        .map(({ value }) => syncOccurrenceSchema.parse(JSON.parse(value))),
     )
     .pipe(
       Effect.mapError(() => refused("sync.unavailable", 503, "Sync occurrences could not be read")),

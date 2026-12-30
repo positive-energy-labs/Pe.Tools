@@ -1,11 +1,11 @@
 import type { CoreDb } from "@pe/host-core";
-import { peDbSchema, type PeDb, type PeDbConnection } from "@pe/host-internal/sqlite";
-import { and, desc, eq, lte, sql } from "drizzle-orm";
+import { peDbSchema, type PeDb } from "@pe/host-internal/sqlite";
+import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 import { revitFocusSchema } from "./revit-observations.ts";
 
-const { kv } = peDbSchema;
-const ns = "private_activity";
+const { activity } = peDbSchema;
+const SOURCE = "tray";
 const ACTIVITY_CAP = 50_000;
 const maxGapMs = 12_000;
 const stamp = z.int().positive().max(8_640_000_000_000_000);
@@ -53,36 +53,29 @@ export type ActivityRecord = { id: string } & z.infer<typeof visible>;
 type Observation = z.infer<typeof sample> | RevitFocus;
 
 const keyOf = (seq: number) => String(seq).padStart(16, "0");
-const privateRows = eq(kv.ns, ns);
+const privateRows = eq(activity.source, SOURCE);
 
-function append(tx: PeDbConnection, value: Span | RevitFocus | Captured, limit: number) {
-  const last = tx
-    .select({ key: kv.key })
-    .from(kv)
-    .where(privateRows)
-    .orderBy(desc(kv.key))
-    .limit(1)
-    .get();
-  const seq = Number(last?.key ?? 0) + 1;
+const SQL_LAST = "SELECT entry_key FROM activity WHERE source = ? ORDER BY entry_key DESC LIMIT 1";
+const SQL_INS =
+  "INSERT INTO activity (source, entry_key, document_key, at_ms, through_ms, payload_json) VALUES (?, ?, ?, ?, ?, ?)";
+const SQL_DEL = "DELETE FROM activity WHERE source = ? AND entry_key <= ?";
+const SQL_UPD =
+  "UPDATE activity SET at_ms = ?, through_ms = ?, payload_json = ? WHERE source = ? AND entry_key = ?";
+
+function append(db: PeDb, value: Span | RevitFocus | Captured, limit: number) {
+  const last = db.raw.prepare(SQL_LAST).get(SOURCE) as { entry_key?: string } | undefined;
+  const seq = Number(last?.entry_key ?? 0) + 1;
   const key = keyOf(seq);
-  tx.insert(kv)
-    .values({ ns, key, value: JSON.stringify(value) })
-    .run();
-  if (seq > limit)
-    tx.delete(kv)
-      .where(and(privateRows, lte(kv.key, keyOf(seq - limit))))
-      .run();
+  const throughMs = "through" in value ? value.through : value.at;
+  const docKey = value.source === "revit" ? value.target.key : null;
+  db.raw.prepare(SQL_INS).run(SOURCE, key, docKey, value.at, throughMs, JSON.stringify(value));
+  if (seq > limit) db.raw.prepare(SQL_DEL).run(SOURCE, keyOf(seq - limit));
   return key;
 }
 
-function update(tx: PeDbConnection, key: string, value: Span | Captured) {
-  return tx
-    .update(kv)
-    .set({ value: JSON.stringify(value) })
-    .where(and(privateRows, eq(kv.key, key)))
-    .returning({ key: kv.key })
-    .get();
-}
+const update = (db: PeDb, key: string, value: Span | Captured) =>
+  db.raw.prepare(SQL_UPD).run(value.at, value.through, JSON.stringify(value), SOURCE, key).changes >
+  0;
 
 const same = (left: Span["event"], right: Span["event"]) =>
   left.kind === "foreground" && right.kind === "foreground"
@@ -126,7 +119,7 @@ export class ActivityHistory {
 
   #devices(at: number, uses: readonly z.infer<typeof use>[]) {
     if (!uses.length && !this.#capture.size) return;
-    this.db.transaction("activity.capture", (tx) => {
+    this.db.transaction("activity.capture", () => {
       const held = new Map<string, { key: string; row: Captured }>();
       for (const { device, app } of uses) {
         const id = JSON.stringify([device, app]);
@@ -139,11 +132,11 @@ export class ActivityHistory {
           through: at,
           end: "unknown",
         };
-        const kept = open && update(tx, open.key, row);
-        held.set(id, { key: kept ? open.key : append(tx, row, this.limit), row });
+        const kept = open && update(this.db, open.key, row);
+        held.set(id, { key: kept ? open.key : append(this.db, row, this.limit), row });
       }
       for (const [id, open] of this.#capture)
-        if (!held.has(id)) update(tx, open.key, { ...open.row, end: "ended" });
+        if (!held.has(id)) update(this.db, open.key, { ...open.row, end: "ended" });
       this.#capture = held;
     });
   }
@@ -175,7 +168,7 @@ export class ActivityHistory {
         at > previous.sampledAt + maxGapMs
       )
         return;
-      this.db.transaction("activity.focus", (tx) => append(tx, input, this.limit));
+      this.db.transaction("activity.focus", () => append(this.db, input, this.limit));
       return;
     }
     const { event: observed, sequence, session, source } = input;
@@ -192,8 +185,8 @@ export class ActivityHistory {
       this.disconnect();
       const last = prior?.stored;
       if (last)
-        this.db.transaction("activity.stop", (tx) =>
-          update(tx, last.key, { ...last.row, end: "ended" }),
+        this.db.transaction("activity.stop", () =>
+          update(this.db, last.key, { ...last.row, end: "ended" }),
         );
       return;
     }
@@ -216,12 +209,12 @@ export class ActivityHistory {
     if (continuing && last && through <= last.row.through) {
       current.stored = last;
     } else if (last || through >= since) {
-      current.stored = this.db.transaction("activity.sample", (tx) => {
-        if (!continuing && last) update(tx, last.key, { ...last.row, end: "ended" });
+      current.stored = this.db.transaction("activity.sample", () => {
+        if (!continuing && last) update(this.db, last.key, { ...last.row, end: "ended" });
         if (through < since) return;
         const row: Span = { source, session, at: since, event, through, end: "unknown" };
-        if (continuing && last && update(tx, last.key, row)) return { key: last.key, row };
-        return { key: append(tx, row, this.limit), row };
+        if (continuing && last && update(this.db, last.key, row)) return { key: last.key, row };
+        return { key: append(this.db, row, this.limit), row };
       });
     }
     this.#current = current;
@@ -231,29 +224,29 @@ export class ActivityHistory {
 
 export function activityEvicted(db: CoreDb) {
   const first = db
-    .select({ key: kv.key })
-    .from(kv)
+    .select({ key: activity.entryKey })
+    .from(activity)
     .where(privateRows)
-    .orderBy(kv.key)
+    .orderBy(activity.entryKey)
     .limit(1)
     .get();
   return first !== undefined && first.key > keyOf(1);
 }
 
 export function readActivity(db: CoreDb, fromMs: number, toMs: number) {
+  const upper = Math.min(toMs, Number.MAX_SAFE_INTEGER);
+  const lower = Math.max(fromMs, Number.MIN_SAFE_INTEGER);
   const rows = db
-    .select({ key: kv.key, value: kv.value })
-    .from(kv)
+    .select({ key: activity.entryKey, value: activity.payloadJson })
+    .from(activity)
     .where(
       and(
         privateRows,
-        sql`case when json_valid(${kv.value}) then
-      json_extract(${kv.value}, '$.at') < ${toMs} and
-      coalesce(json_extract(${kv.value}, '$.through'), json_extract(${kv.value}, '$.at')) >= ${fromMs}
-      end`,
+        lt(activity.atMs, upper),
+        gte(sql<number>`coalesce(${activity.throughMs}, ${activity.atMs})`, lower),
       ),
     )
-    .orderBy(kv.key)
+    .orderBy(activity.entryKey)
     .all();
   return rows.flatMap<ActivityRecord>(({ key, value }) => {
     try {

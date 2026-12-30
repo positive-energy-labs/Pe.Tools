@@ -20,6 +20,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { patchState } from "./run-files.ts";
+import { writeKvJson } from "./pe-db-kv.ts";
 
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
 
@@ -351,8 +352,12 @@ export async function writeHomesConfig(
         `The ${tier} home '${path}' holds this machine's state '${state}'; choose a folder outside it.`,
       );
   }
-  const file = homesConfigKind.in(config.stateTree());
+  const stateTree = config.stateTree();
+  const file = homesConfigKind.in(stateTree);
   patchState(file, next);
+  try {
+    writeKvJson(stateTree, "homes", "config", next);
+  } catch {}
   await reresolveContentRoots();
   return homesStatus();
 }

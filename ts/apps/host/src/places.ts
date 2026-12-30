@@ -4,84 +4,94 @@ import {
   placesFileSchema,
   type Place,
 } from "@pe/host-contracts/agent";
-import { z } from "zod";
-
 import { StateUnavailable } from "@pe/host-contracts/node/kinds";
 import type { StateRoot } from "@pe/host-contracts/storage-types";
+import type { CoreDb } from "@pe/host-core/ports";
+import { peDbSchema } from "@pe/host-internal/sqlite";
+import { asc, eq } from "drizzle-orm";
 import { isDeepStrictEqual } from "node:util";
-
-import { readKvJson, updateKvJson, writeKvJson } from "./pe-db-kv.ts";
+import { z } from "zod";
+import { decodeJson, readPeDb, updateKvJson, writePeDb } from "./pe-db-kv.ts";
 import { canonicalPlace, sameFields } from "./place-acts.ts";
 import { createShellState } from "./shell-state.ts";
 
 export type PlacesFile = z.infer<typeof placesFileSchema>;
 
-function matchesPlaceDeclaration(place: Place) {
-  const checked = canonicalPlace(place.route, place, new Set(Object.keys(place.fields)));
-  return checked.ok && sameFields(place.fields, checked.fields);
-}
-
-const PLACES_FORMAT = 2 as const;
-const SHELL_NS = "shell";
-const storedSchema = z.object({
-  ...placesFileSchema.shape,
-  format: z.literal(PLACES_FORMAT),
+const { documentLineage, notice, place } = peDbSchema;
+const WATERMARK_ID = "shell:watermark";
+const placeItem = placesFileSchema.shape.places.element;
+const markSchema = z.object({
   lineage: z.record(z.string(), z.int().nonnegative()),
   lineageThrough: z.record(z.string(), z.int().nonnegative()),
   saveAs: z.array(documentLineageEventSchema),
 });
-const emptyPlaces = (): z.infer<typeof storedSchema> => ({
-  format: PLACES_FORMAT,
-  places: [],
-  lineage: {},
-  lineageThrough: {},
-  saveAs: [],
-});
-const noticesSchema = z.object({
-  seen: z.record(z.string(), z.int().nonnegative()),
-});
-type Notices = z.infer<typeof noticesSchema>;
-const incarnationSchema = z.int().nonnegative();
+const emptyMark = () =>
+  ({ lineage: {}, lineageThrough: {}, saveAs: [] }) as z.infer<typeof markSchema>;
 
-function prunePlaces(places: readonly Place[]) {
-  const valid = places.filter(matchesPlaceDeclaration);
+const prunePlaces = (places: readonly Place[]) => {
+  const valid = places.filter((r) => {
+    const c = canonicalPlace(r.route, r, new Set(Object.keys(r.fields)));
+    return c.ok && sameFields(r.fields, c.fields);
+  });
   return valid.filter(
-    (place, index) =>
-      placePolicy(place.route) !== "singleton" ||
-      valid.findLastIndex((row) => row.route === place.route) === index,
+    (r, i) =>
+      placePolicy(r.route) !== "singleton" || valid.findLastIndex((x) => x.route === r.route) === i,
   );
-}
+};
+
+const readPlaces = (db: CoreDb) => {
+  const parsed = db
+    .select()
+    .from(place)
+    .orderBy(asc(place.ord))
+    .all()
+    .flatMap((r) => {
+      const p = decodeJson("place", r.id, r.payloadJson, placeItem);
+      return p ? [p] : [];
+    });
+  const mark = db
+    .select({ p: documentLineage.payloadJson })
+    .from(documentLineage)
+    .where(eq(documentLineage.lineageId, WATERMARK_ID))
+    .get()?.p;
+  return {
+    places: prunePlaces(parsed),
+    ...((mark && decodeJson("lineage", WATERMARK_ID, mark, markSchema)) || emptyMark()),
+  };
+};
 
 export function openShellState(root: StateRoot) {
   let incarnation = Date.now();
   try {
     updateKvJson(
       root,
-      SHELL_NS,
+      "shell",
       "incarnation",
-      incarnationSchema,
-      (previous) => (incarnation = Math.max(incarnation, (previous ?? 0) + 1)),
+      z.int().nonnegative(),
+      (p) => (incarnation = Math.max(incarnation, (p ?? 0) + 1)),
     );
   } catch {}
-
-  const normalized = (stored: z.infer<typeof storedSchema>) => {
-    const places = prunePlaces(stored.places);
-    return places.length === stored.places.length ? stored : { ...stored, places };
-  };
-
+  let seen: Record<string, number> = {};
   try {
-    updateKvJson(root, SHELL_NS, "places", storedSchema, (stored) => {
-      if (!stored?.places.length) return undefined;
-      return normalized(stored);
-    });
+    seen = readPeDb(root, {}, (db) =>
+      Object.fromEntries(
+        db
+          .select()
+          .from(notice)
+          .all()
+          .map((r) => [r.id, r.revision]),
+      ),
+    );
   } catch {}
-
-  let held: Notices = readKvJson(root, SHELL_NS, "notices", noticesSchema) ?? { seen: {} };
   let unsaved = false;
   let warned = false;
-  const save = () => {
+  const saveNotices = () => {
     try {
-      writeKvJson(root, SHELL_NS, "notices", held, noticesSchema);
+      writePeDb(root, "notice.save", (tx) => {
+        tx.delete(notice).run();
+        const rows = Object.entries(seen).map(([id, revision]) => ({ id, revision }));
+        if (rows.length) tx.insert(notice).values(rows).run();
+      });
       unsaved = warned = false;
     } catch (error) {
       unsaved = true;
@@ -89,39 +99,56 @@ export function openShellState(root: StateRoot) {
       warned = true;
     }
   };
-  const unpack = (stored = emptyPlaces()) => {
-    const { places, format: _format, ...state } = normalized(stored);
-    return { ...state, places: { places }, ...held };
-  };
+  const unpack = ({ places, ...mark }: ReturnType<typeof readPlaces>) => ({
+    places: { places },
+    ...mark,
+    seen,
+  });
   type Shared = Parameters<typeof createShellState>[0]["initial"];
   const placesOf = ({ seen: _seen, ...state }: Shared) => state;
-  const noticesOf = ({ seen }: Shared): Notices => ({ seen });
   return createShellState({
     incarnation,
-    initial: unpack(),
+    initial: unpack({ places: [], ...emptyMark() }),
     load: () => {
-      if (unsaved) save();
-      return unpack(readKvJson(root, SHELL_NS, "places", storedSchema));
+      if (unsaved) saveNotices();
+      return unpack(readPeDb(root, { places: [], ...emptyMark() }, readPlaces));
     },
     persist: (state, previous) => {
       if (!isDeepStrictEqual(placesOf(state), placesOf(previous)))
-        updateKvJson(root, SHELL_NS, "places", storedSchema, (stored) => {
-          if (!isDeepStrictEqual(placesOf(unpack(stored)), placesOf(previous)))
+        writePeDb(root, "place.save", (tx) => {
+          if (!isDeepStrictEqual(placesOf(unpack(readPlaces(tx))), placesOf(previous)))
             throw new StateUnavailable(
               root.state,
               Error("Saved tabs changed since the last reading"),
             );
-          return {
-            format: PLACES_FORMAT,
-            ...state.places,
+          const now = Date.now();
+          tx.delete(place).run();
+          const rows = state.places.places.map((r, ord) => ({
+            id: r.id,
+            ord,
+            documentKey: r.document,
+            payloadJson: JSON.stringify(r),
+          }));
+          if (rows.length) tx.insert(place).values(rows).run();
+          const mark = {
             lineage: { ...state.lineage },
             lineageThrough: { ...(state.lineageThrough ?? {}) },
             saveAs: [...(state.saveAs ?? [])],
           };
+          const set = {
+            landedMs: now,
+            settledMs: now,
+            kind: "watermark",
+            payloadJson: JSON.stringify(mark),
+          };
+          tx.insert(documentLineage)
+            .values({ lineageId: WATERMARK_ID, documentKey: null, ...set })
+            .onConflictDoUpdate({ target: documentLineage.lineageId, set })
+            .run();
         });
-      if (!isDeepStrictEqual(noticesOf(state), held)) {
-        held = noticesOf(state);
-        save();
+      if (!isDeepStrictEqual(state.seen, seen)) {
+        seen = state.seen;
+        saveNotices();
       }
     },
   });

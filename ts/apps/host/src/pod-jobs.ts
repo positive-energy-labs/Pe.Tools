@@ -8,8 +8,7 @@ import {
 import type { StateRoot } from "@pe/host-contracts/storage-types";
 import type { TsOnlyOperationSchemas } from "@pe/host-contracts/operation-types";
 import { spawnHostChild, type ChildProcess } from "@pe/host-internal/host-child";
-import { peDbSchema, type PeDb } from "@pe/host-internal/sqlite";
-import { and, eq } from "drizzle-orm";
+import type { PeDb } from "@pe/host-internal/sqlite";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -39,9 +38,10 @@ type JobsSet = { runner: Switches["runnerFor"]; job?: PodJob; webhookToken?: str
 
 const podTsconfigPath = "C:/ProgramData/Positive Energy/Pe.Tools/tsconfig.pod.json";
 
-const { kv } = peDbSchema;
-const NS = "pod-jobs";
-const THREAD_NS = "pod-job-threads";
+const JOB_KIND = "pod-job";
+const LOCK_KIND = "pod-job-lock";
+const THREAD_KIND = "pod-job-thread";
+const CRASH_MESSAGE = "Pe stopped before this run finished.";
 const LATE_MS = 10 * 60_000;
 const SLEEP_JUMP_MS = 120_000;
 const MAX_WEBHOOK_BYTES = 16 * 1024;
@@ -229,29 +229,23 @@ function pointEditorsAtSdk() {
   );
 }
 
-function readDbJson<T>(db: PeDb, ns: string, key: string, schema: z.ZodType<T>, fallback: T): T {
-  const row = db.db
-    .select({ value: kv.value })
-    .from(kv)
-    .where(and(eq(kv.ns, ns), eq(kv.key, key)))
-    .limit(1)
-    .get();
-  if (!row) return fallback;
+const M_UPSERT =
+  "INSERT INTO machine (kind, key, value_json, updated_ms) VALUES (?, ?, ?, ?) ON CONFLICT(kind, key) DO UPDATE SET value_json = excluded.value_json, updated_ms = excluded.updated_ms";
+const M_LOCK =
+  "INSERT OR IGNORE INTO machine (kind, key, value_json, updated_ms) VALUES (?, ?, ?, ?)";
+const R_INS =
+  "INSERT OR IGNORE INTO run (id, created_ms, status, receipt_json) VALUES (?, ?, 'running', ?)";
+const R_UPD = "UPDATE run SET status = ?, receipt_json = ? WHERE id = ?";
+
+function readMachine<T>(db: PeDb, kind: string, key: string, schema: z.ZodType<T>, fallback: T): T {
+  const row = db.raw
+    .prepare("SELECT value_json FROM machine WHERE kind = ? AND key = ? LIMIT 1")
+    .get(kind, key) as { value_json?: string } | undefined;
   try {
-    return schema.parse(JSON.parse(row.value));
+    return row?.value_json ? schema.parse(JSON.parse(row.value_json)) : fallback;
   } catch {
     return fallback;
   }
-}
-
-function writeDbJson(db: PeDb, ns: string, key: string, value: unknown): void {
-  const serialized = JSON.stringify(value);
-  db.transaction(`pod-jobs.${key}`, (tx) => {
-    tx.insert(kv)
-      .values({ ns, key, value: serialized })
-      .onConflictDoUpdate({ target: [kv.ns, kv.key], set: { value: serialized } })
-      .run();
-  });
 }
 
 function readBody(req: IncomingMessage): Promise<Buffer | "too_large" | "timeout"> {
@@ -379,7 +373,7 @@ export function createPodJobs(options: PodJobsOptions): PodJobs {
       const listing = await listPackages({ podsRoots: productPodsRoots(), wait: "background" });
       return activePackages(listing.packages);
     });
-  const running = new Map<
+  const children = new Map<
     string,
     { child: ChildProcess; done: Promise<void>; printed: () => string }
   >();
@@ -387,33 +381,75 @@ export function createPodJobs(options: PodJobsOptions): PodJobs {
   let ticking = false;
   let lastTickMs = Date.now();
 
-  const save = (id: string, next: JobState) => writeDbJson(db, NS, `job:${id}`, next);
+  const exec = (q: string, ...args: (string | number | null)[]) => db.raw.prepare(q).run(...args);
+  const putM = (kind: string, key: string, value: unknown, at = Date.now()) =>
+    exec(M_UPSERT, kind, key, JSON.stringify(value), at);
+  const save = (id: string, next: JobState) =>
+    db.transaction(`pod-jobs.${id}`, () => putM(JOB_KIND, id, next));
   const stateOf = (id: string): JobState => {
     const fresh: JobState = { since: Date.now(), slot: null, last: null };
-    const state = readDbJson(db, NS, `job:${id}`, stateSchema, fresh);
+    const state = readMachine(db, JOB_KIND, id, stateSchema, fresh);
     if (state === fresh) save(id, fresh);
     return state;
   };
+  const isLocked = (id: string) =>
+    Boolean(db.raw.prepare("SELECT 1 FROM machine WHERE kind = ? AND key = ?").get(LOCK_KIND, id));
   const isOff = (job: Job, decided: Switches) => decided.jobsOff.includes(job.id);
   const runsHere = (job: Job, decided: Switches) =>
     job.scope === "user" || decided.runnerFor.includes(job.scope);
 
   const launch = (job: Job, payload: Record<string, unknown>, daySlot?: string): boolean => {
-    if (running.has(job.id)) return false;
     const at = Date.now();
     const trigger = String(payload.trigger);
-    const { child, result, printed } = startPodScript(job.file, {
-      input: payload,
-      tail: OUTPUT_TAIL,
+    const runId = `pod-job:${job.id}:${at}`;
+    const unlock = () => exec("DELETE FROM machine WHERE kind = ? AND key = ?", LOCK_KIND, job.id);
+    const patchJob = (patch: Partial<JobState>, when: number) =>
+      putM(
+        JOB_KIND,
+        job.id,
+        {
+          ...readMachine(db, JOB_KIND, job.id, stateSchema, {
+            since: at,
+            slot: daySlot ?? null,
+            last: null,
+          }),
+          ...patch,
+        },
+        when,
+      );
+    const receipt = (status: string, extra?: Record<string, unknown>) =>
+      JSON.stringify({
+        kind: "pod-job",
+        job: job.id,
+        trigger,
+        incarnation: db.incarnation,
+        status,
+        ...extra,
+      });
+    const acquired = db.transaction("pod-jobs.acquire", () => {
+      const lock = JSON.stringify({ incarnation: db.incarnation, runId, startedMs: at, trigger });
+      if (!exec(M_LOCK, LOCK_KIND, job.id, lock, at).changes) return false;
+      patchJob(
+        {
+          ...(daySlot ? { slot: daySlot } : {}),
+          last: { at, trigger, status: "running", ms: 0, output: "", error: null },
+        },
+        at,
+      );
+      exec(R_INS, runId, at, receipt("running"));
+      return true;
     });
-    const before = stateOf(job.id);
-    save(job.id, {
-      ...before,
-      slot: daySlot ?? before.slot,
-      last: { at, trigger, status: "running", ms: 0, output: "", error: null },
-    });
+    if (!acquired) return false;
+    let spawned: ReturnType<typeof startPodScript>;
+    try {
+      spawned = startPodScript(job.file, { input: payload, tail: OUTPUT_TAIL });
+    } catch (error) {
+      db.transaction("pod-jobs.release", unlock);
+      throw error;
+    }
+    const { child, result, printed } = spawned;
     const done = result.then(({ exitCode, out, problems }) => {
-      running.delete(job.id);
+      children.delete(job.id);
       const through = Date.now();
       const error =
         exitCode === 0
@@ -424,40 +460,33 @@ export function createPodJobs(options: PodJobsOptions): PodJobs {
             );
       if (error) console.warn(`pe-plugin: Pod job ${job.id} ${error.slice(0, 600)}`);
       const status = error ? ("failed" as const) : ("succeeded" as const);
-      save(job.id, {
-        ...stateOf(job.id),
-        last: { at, trigger, status, ms: through - at, output: out.trim(), error },
-      });
+      const ms = through - at;
       try {
-        db.transaction("pod-jobs.observe", (tx) =>
-          storeObserved(
-            tx,
-            {
-              from: "pod-automations",
-              rows: [
-                {
-                  id: `${job.id}:${at}`,
-                  at,
-                  through,
-                  kind: error ? "automation.failed" : "automation.run",
-                  title: `${job.name ?? job.sourcePath} (${trigger})`,
-                  data: {
-                    automationId: job.id,
-                    podId: job.podId,
-                    scope: job.scope,
-                    trigger,
-                    status,
-                    ...(error ? { error: error.slice(0, 600) } : {}),
-                  },
-                },
-              ],
-            },
+        db.transaction("pod-jobs.finish", (tx) => {
+          unlock();
+          patchJob({ last: { at, trigger, status, ms, output: out.trim(), error } }, through);
+          exec(R_UPD, status, receipt(status, { ms, error }), runId);
+          const data = {
+            automationId: job.id,
+            podId: job.podId,
+            scope: job.scope,
+            trigger,
+            status,
+            ...(error ? { error: error.slice(0, 600) } : {}),
+          };
+          const row = {
+            id: `${job.id}:${at}`,
+            at,
             through,
-          ),
-        );
+            kind: error ? "automation.failed" : "automation.run",
+            title: `${job.name ?? job.sourcePath} (${trigger})`,
+            data,
+          };
+          storeObserved(tx, { from: "pod-automations", rows: [row] }, through);
+        });
       } catch {}
     });
-    running.set(job.id, { child, done, printed });
+    children.set(job.id, { child, done, printed });
     return true;
   };
 
@@ -467,11 +496,11 @@ export function createPodJobs(options: PodJobsOptions): PodJobs {
     const jobs = await clockJobs();
     if (stopped) return;
     const wanted = new Set(jobs.map((d) => d.id));
-    for (const [id, entry] of running) if (!wanted.has(id)) entry.child.kill();
+    for (const [id, entry] of children) if (!wanted.has(id)) entry.child.kill();
     const decided = readSwitches(machine);
     for (const job of jobs) {
       const state = stateOf(job.id);
-      if (isOff(job, decided) || !runsHere(job, decided) || running.has(job.id)) continue;
+      if (isOff(job, decided) || !runsHere(job, decided) || isLocked(job.id)) continue;
       if (
         job.everyMinutes !== undefined &&
         now.getTime() - (state.last?.at ?? 0) >= job.everyMinutes * 60_000
@@ -512,7 +541,7 @@ export function createPodJobs(options: PodJobsOptions): PodJobs {
     const state = stateOf(job.id);
     const off = isOff(job, decided);
     const token = decided.webhookTokens[job.id];
-    const live = running.get(job.id);
+    const live = children.get(job.id);
     const own = !off && runsHere(job, decided);
     const check = job.at && atDue(job.at, now, state);
     const clock = [
@@ -546,10 +575,7 @@ export function createPodJobs(options: PodJobsOptions): PodJobs {
         status: live ? "running" : state.last.status === "running" ? "failed" : state.last.status,
         seconds: Math.round((live ? now.getTime() - state.last.at : state.last.ms) / 100) / 10,
         output: live ? live.printed() : state.last.output,
-        error:
-          !live && state.last.status === "running"
-            ? "Pe stopped before this run finished."
-            : state.last.error,
+        error: !live && state.last.status === "running" ? CRASH_MESSAGE : state.last.error,
       },
       webhook: job.hookPath
         ? {
@@ -591,7 +617,7 @@ export function createPodJobs(options: PodJobsOptions): PodJobs {
     const wait = Math.min(Math.max(waitSeconds, 0), 110) * 1000;
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
-      running.get(id)?.done,
+      children.get(id)?.done,
       new Promise((resolve) => (timer = setTimeout(resolve, wait))),
     ]);
     clearTimeout(timer);
@@ -620,7 +646,7 @@ export function createPodJobs(options: PodJobsOptions): PodJobs {
       ...(webhookToken ? { webhookTokens: { ...now.webhookTokens, [job.id]: webhookToken } } : {}),
     }));
     if (on === false) {
-      const live = running.get(job.id);
+      const live = children.get(job.id);
       live?.child.kill();
       await live?.done;
     }
@@ -713,7 +739,7 @@ export function createPodJobs(options: PodJobsOptions): PodJobs {
     const mode = input.threadMode ?? (input.threadKey ? "fresh_session" : "new_thread");
     const savedThreadId =
       input.threadKey && mode !== "new_thread"
-        ? readDbJson(db, THREAD_NS, input.threadKey, z.string(), "") || undefined
+        ? readMachine(db, THREAD_KIND, input.threadKey, z.string(), "") || undefined
         : undefined;
     const result = await options.runThread({
       prompt: input.prompt,
@@ -723,7 +749,9 @@ export function createPodJobs(options: PodJobsOptions): PodJobs {
       ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
     });
     if (input.threadKey && mode !== "new_thread")
-      writeDbJson(db, THREAD_NS, input.threadKey, result.threadId);
+      db.transaction(`pod-jobs.thread.${input.threadKey}`, () =>
+        putM(THREAD_KIND, input.threadKey!, result.threadId),
+      );
     return result;
   };
 
@@ -753,7 +781,7 @@ export function createPodJobs(options: PodJobsOptions): PodJobs {
       stopped = true;
       clearTimeout(first);
       clearInterval(timer);
-      for (const { child } of running.values()) child.kill();
+      for (const { child } of children.values()) child.kill();
     };
   };
 
