@@ -59,9 +59,12 @@ BEGIN
 END;
 `;
 
+const { run, runStep, ...initial } = peDbSchema;
+
 export const PE_DB_MIGRATIONS: readonly SqliteMigration[] = [
   {
     id: "0001_pe_db",
-    sql: schemaDdl(peDbSchema, { strict: true, withoutRowId: [kv] }) + peDbTriggers,
+    sql: schemaDdl(initial, { strict: true, withoutRowId: [kv] }) + peDbTriggers,
   },
+  { id: "0002_runs", sql: schemaDdl({ run, runStep }, { strict: true }) },
 ];

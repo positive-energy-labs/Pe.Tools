@@ -24,7 +24,13 @@ const packages = new Map(
   }),
 );
 
+const direct = new Map([
+  ["@pe/revit", "revit.ts"],
+  ["@pe/sdk", "sdk.ts"],
+]);
 function source(specifier: string) {
+  const entry = direct.get(specifier);
+  if (entry) return join(host, "sdk", entry);
   const [, name, sub] = /^(@pe\/[^/]+)(?:\/(.+))?$/.exec(specifier) ?? [];
   const found = name ? packages.get(name) : undefined;
   if (!found) throw Error(`SDK types: no workspace package for ${specifier}`);
@@ -35,7 +41,7 @@ function source(specifier: string) {
   return join(found.dir, target);
 }
 
-const entries = ["@pe/browser", "@pe/mcps/host-client", "@pe/ducts"];
+const entries = ["@pe/browser", "@pe/mcps/host-client", "@pe/ducts", ...direct.keys()];
 const paths = new Map<string, string>();
 const outside = new Set<string>();
 for (let known = -1; known !== paths.size; ) {
@@ -98,6 +104,8 @@ for (const name of [...outside, "@types/node", "undici-types"]) {
   });
 }
 
+cpSync(join(host, "sdk"), join(sdk, "runner/sdk"), { recursive: true });
+cpSync(join(host, "src/runs/worker.ts"), join(sdk, "runner/src/runs/worker.ts"));
 writeFileSync(
   join(sdk, "tsconfig.json"),
   `${JSON.stringify(
