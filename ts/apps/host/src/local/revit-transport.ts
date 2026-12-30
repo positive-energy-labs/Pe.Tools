@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { mapSdkCustody } from "@pe/host-contracts/agent";
 import { productInstallLayout } from "@pe/host-contracts/contracts";
 import { normalizeSourceRoot } from "@pe/host-contracts/node/service-identity";
@@ -21,6 +24,7 @@ import type {
 import { parseProcessStartUtcToTicks } from "@positive-energy/sdk-client/process-identity";
 import {
   ERROR_CODES,
+  type JsonValue,
   type OpEnvelope,
   type OpRequestEnvelope,
   type SseEventEnvelope,
@@ -232,19 +236,87 @@ const answeredRefusal = ({ requestId, opName }: OpRequestEnvelope) =>
       !PRE_EFFECT_REFUSAL_CODES.has(cause.peError.code)
     )
       return Effect.fail(lost);
-    return Effect.succeed({
-      productId: PE_TOOLS_PRODUCT_ID,
-      requestId,
-      opName,
-      requestDigest: "",
-      verdict: "rejected",
-      effectKnowledge: "unchanged",
-      responseAvailability: "available",
-      effectClass: "readOnly",
-      error: cause.peError,
-      admittedAtUtc: new Date().toISOString(),
-    });
+    return Effect.succeed(refusal(requestId, opName, cause.peError));
   });
+
+const refusal = (requestId: string, opName: string, error: OpEnvelope["error"]): OpEnvelope => ({
+  productId: PE_TOOLS_PRODUCT_ID,
+  requestId,
+  opName,
+  requestDigest: "",
+  verdict: "rejected",
+  effectKnowledge: "unchanged",
+  responseAvailability: "available",
+  effectClass: "readOnly",
+  error,
+  admittedAtUtc: new Date().toISOString(),
+});
+
+const nativeMembers = new Map<string, (typeof hostOpCatalog)[number]>(
+  hostOpCatalog.map((row) => [row.key, row]),
+);
+const keyByMember = new Map(hostOpCatalog.map((row) => [row.member, row.key]));
+export function memberRequest(request: OpRequestEnvelope): OpRequestEnvelope | undefined {
+  if (request.opName === "pe.run") return request;
+  const row = nativeMembers.get(request.opName);
+  if (!row?.member) return undefined;
+  const mode =
+    row.effect === "Read" ? "read" : row.effect === "TransactRead" ? "preview" : "commit";
+  const allowIrreversible = ["document.temporary.release", "family.open", "family.build"].includes(
+    row.key,
+  );
+  return {
+    ...request,
+    opName: "pe.run",
+    input: {
+      member: row.member,
+      input: request.input ?? {},
+      mode,
+      ...(allowIrreversible ? { allowIrreversible } : {}),
+    },
+  };
+}
+
+export async function memberReply(envelope: OpEnvelope, key?: string): Promise<OpEnvelope> {
+  if (envelope.opName !== "pe.run" || key === "pe.run") return envelope;
+  const reply = { ...envelope, opName: key ?? envelope.opName };
+  const run = envelope.result;
+  if (!run || typeof run !== "object" || Array.isArray(run)) {
+    if (envelope.verdict === "committed" && envelope.responseAvailability === "available")
+      throw Error("Missing Run response.");
+    return reply;
+  }
+  if (run.runId !== envelope.requestId) throw Error("Run response identity mismatch.");
+  let result: JsonValue = run.result ?? null;
+  const handle = run.resultArtifact;
+  if (
+    handle &&
+    typeof handle === "object" &&
+    !Array.isArray(handle) &&
+    typeof handle.artifactPath === "string"
+  ) {
+    const bytes = await readFile(handle.artifactPath);
+    if (
+      bytes.length !== handle.bytes ||
+      createHash("sha256").update(bytes).digest("hex") !== handle.sha256
+    )
+      throw Error("Run artifact size or SHA-256 mismatch.");
+    result = JSON.parse(bytes.toString("utf8"));
+  }
+  if (
+    key === "host.ops.catalog" &&
+    result &&
+    typeof result === "object" &&
+    !Array.isArray(result) &&
+    Array.isArray(result.keys)
+  ) {
+    result = {
+      ...result,
+      keys: result.keys.map((id) => (typeof id === "string" ? (keyByMember.get(id) ?? id) : id)),
+    };
+  }
+  return { ...reply, result };
+}
 
 export interface DesktopRevitTransportOptions {
   readonly config?: OperatorConfig;
@@ -394,12 +466,19 @@ export function desktopRevitTransportLayer(
         sessionId: string,
         request: OpRequestEnvelope,
       ) {
-        return yield* withPipe(sessionId, (pipe, signal) => pipe.invokeOp(request, signal)).pipe(
-          answeredRefusal(request),
-        );
+        const wire = memberRequest(request);
+        if (!wire)
+          return refusal(request.requestId, request.opName, {
+            code: ERROR_CODES.OP_NOT_FOUND,
+            message: `Unknown Revit member for '${request.opName}'.`,
+            retryable: false,
+          });
+        return yield* withPipe(sessionId, async (pipe, signal) =>
+          memberReply(await pipe.invokeOp(wire, signal), request.opName),
+        ).pipe(answeredRefusal(request));
       });
 
-      const getOp = Effect.fn("DesktopRevitTransport.getOp")(function* (
+      const claim = Effect.fn("DesktopRevitTransport.claim")(function* (
         sessionId: string,
         requestId: string,
       ) {
@@ -411,6 +490,18 @@ export function desktopRevitTransportLayer(
           return yield* reconcileClaimOverStdio(sessionId, requestId, "uncertain");
         }
         return yield* reconcileClaimOverStdio(sessionId, requestId, "not-sent");
+      });
+
+      const getOp = Effect.fn("DesktopRevitTransport.getOp")(function* (
+        sessionId: string,
+        requestId: string,
+        key?: string,
+      ) {
+        const envelope = yield* claim(sessionId, requestId);
+        return yield* Effect.tryPromise({
+          try: () => memberReply(envelope, key),
+          catch: (cause) => transportLostForError(sessionId, cause),
+        });
       });
 
       const cancelOp = Effect.fn("DesktopRevitTransport.cancelOp")(function* (

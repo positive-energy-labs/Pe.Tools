@@ -179,6 +179,7 @@ export class RevitTransport extends Context.Service<
     readonly getOp: (
       sessionId: string,
       requestId: string,
+      memberKey?: string,
     ) => Effect.Effect<OpEnvelope, TransportLost>;
     readonly cancelOp: (
       sessionId: string,

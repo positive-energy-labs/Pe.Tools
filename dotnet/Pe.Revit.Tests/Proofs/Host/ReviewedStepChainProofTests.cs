@@ -16,13 +16,6 @@ namespace Pe.Revit.Tests.Proofs;
 
 [TestFixture]
 public sealed class ReviewedStepChainProofTests {
-    private static IReadOnlyDictionary<string, Op> _ops = null!;
-
-    [OneTimeSetUp]
-    public void RegisterOps() {
-        _ops = OpRegistry.Read([typeof(Pe.App.Host.ParameterBridgeOps).Assembly]);
-    }
-
     [Test]
     public void A_second_write_chains_on_the_basis_the_first_returned(UIApplication ui) {
         using var scoped = new ScopedTestTracker(ui);
@@ -31,13 +24,14 @@ public sealed class ReviewedStepChainProofTests {
         try {
             tracker.SyncWithUiApplication(ui);
             var info = document.ProjectInformation.Id.Value();
-            var detail = _ops["revit.detail.parameter-values"];
-            var apply = _ops["revit.apply.parameter-values"];
+            var members = new Pe.Shared.HostContracts.Run.CsMemberRegistry();
+            var apply = members.Add(Pe.App.Host.ParameterBridgeOps.Apply, requiresVia: true).Descriptor.MemberId;
+            var detail = members.Add(Pe.App.Host.ParameterBridgeOps.Plan, requiresVia: true).Descriptor.MemberId;
             using var queue = new InlineRevitTaskQueue(ui);
             var serializer = JsonSerializer.Create(RevitDataJson.Wire);
 
             (ParameterTarget? Current, DocumentBasisRef? After) Run(
-                Op op, DocumentBasisRef reviewed, ParameterValueApplyRequest request, string? expectedRefusalCode = null) {
+                string op, DocumentBasisRef reviewed, ParameterValueApplyRequest request, string? expectedRefusalCode = null) {
                 var metadataJson = new JObject {
                     ["via"] = "test-reviewed-chain",
                     ["key"] = reviewed.Key,
@@ -48,23 +42,23 @@ public sealed class ReviewedStepChainProofTests {
                 var expectedFence = tracked?.Fence;
                 var context = new PeBasicOperationContext(
                     Guid.NewGuid().ToString("D"),
-                    op.Key,
-                    JsonConvert.SerializeObject(request, RevitDataJson.Wire),
+                    "pe.run",
+                    JsonConvert.SerializeObject(new { member = op, input = request, mode = op == apply ? "commit" : "read" }, RevitDataJson.Wire),
                     expectedFence,
                     CancellationToken.None,
                     metadataJson);
-                var reply = ProductOpDispatcher.ExecuteSdkAsync(op, context, queue, tracker);
+                var reply = new Pe.Revit.Scripting.Run.PeRunDispatcher(new Pe.Revit.Scripting.Transport.ScriptingBridgeMessageHandler(() => ui).ExecutionService, members, queue, tracker).ExecuteAsync(context);
                 Assert.That(reply.IsCompleted, Is.True);
                 var outcome = reply.GetAwaiter().GetResult();
-                var diagnostic = $"{op.Key} returned verdict={outcome.Verdict}, code={outcome.Error?.Code}, message={outcome.Error?.Message}";
+                var diagnostic = $"{op} returned verdict={outcome.Verdict}, code={outcome.Error?.Code}, message={outcome.Error?.Message}";
                 if (outcome.Verdict != OpVerdict.Committed) TestContext.WriteLine(diagnostic);
                 var expectedVerdict = expectedRefusalCode is null ? OpVerdict.Committed : OpVerdict.Rejected;
                 Assert.That((outcome.Verdict, outcome.Error?.Code), Is.EqualTo((expectedVerdict, expectedRefusalCode)), diagnostic);
                 if (expectedRefusalCode is not null) return default;
 
-                var data = JsonConvert.DeserializeObject<ParameterValueApplyData>(outcome.ResultJson!, RevitDataJson.Wire)!;
+                var data = JObject.Parse(outcome.ResultJson!)["result"]!.ToObject<ParameterValueApplyData>(serializer)!;
                 var edit = data.Results.Single();
-                Assert.That(edit.Ok, Is.True, $"{op.Key} edit failed ({edit.Code}): {edit.Error}");
+                Assert.That(edit.Ok, Is.True, $"{op} edit failed ({edit.Code}): {edit.Error}");
                 var after = outcome.MetadataJson is null
                     ? null
                     : JObject.Parse(outcome.MetadataJson)["nativeEvidence"]?["after"]?.ToObject<DocumentBasisRef>(serializer);

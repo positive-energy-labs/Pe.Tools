@@ -7,24 +7,6 @@ using System.Runtime.CompilerServices;
 
 namespace Pe.App.Shell;
 
-public sealed record FindLookupResult(bool Found, bool CloseOnAdmit);
-
-public sealed record FindInvokeReply(
-    bool Forward,
-    string Verdict,
-    string? Code,
-    string? Detail,
-    string? ResultJson);
-
-public delegate Task<FindInvokeReply> FindInvokeHandler(
-    string opKey,
-    Guid requestId,
-    string bodyJson,
-    string? expectedOpenId,
-    Func<bool> isCurrent,
-    Action? onAdmit,
-    CancellationToken ct);
-
 public delegate Task<FindUiReply> FindUiPortHandler(FindUiRequest request, Func<bool> isCurrent, Action? onAdmit, CancellationToken ct);
 
 public sealed record HostLaunchSummary(
@@ -54,8 +36,6 @@ public static class PeAppShell {
     public static PeShellForwarderSlot<Action<LogEvent>> ReceiptExceptionSlot { get; } = new();
     public static PeShellForwarderSlot<Func<string?>> CurrentRequestIdSlot { get; } = new();
     public static PeShellForwarderSlot<Action<string>> SeedShortcutSlot { get; } = new();
-    public static PeShellForwarderSlot<Func<string, FindLookupResult>> FindLookupSlot { get; } = new();
-    public static PeShellForwarderSlot<FindInvokeHandler> FindInvokeSlot { get; } = new();
     public static PeShellForwarderSlot<FindUiPortHandler> FindUiPortSlot { get; } = new();
     public static PeShellForwarderSlot<Action> ClearToolbarFocusSlot { get; } = new();
     public static PeShellForwarderSlot<Func<HostLaunchSummary>> EnsureHostRunningSlot { get; } = new();
@@ -81,8 +61,6 @@ public static class PeAppShell {
         ParameterLinksUpdater?.Clear();
         CurrentRequestIdSlot.Clear();
         SeedShortcutSlot.Clear();
-        FindLookupSlot.Clear();
-        FindInvokeSlot.Clear();
         FindUiPortSlot.Clear();
         ApsAuthCommand.Clear();
         CacheParametersServiceCommand.Clear();

@@ -1,3 +1,5 @@
+using Pe.Shared.HostContracts.Run;
+using Newtonsoft.Json.Linq;
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
@@ -61,67 +63,51 @@ var claimStore = new FileOpClaimStore(stateRoot);
 var catalog = new PeOperationCatalog();
 
 catalog.Register(new LambdaHandler(
-    new PeOperationDescriptor("revit.context.summary", EffectClass.ReadOnly, "Loopback context summary", RequiresFence: false),
+    new PeOperationDescriptor(RunWireLimits.OperationKey, EffectClass.DocumentMutating, "Loopback Run", RequiresFence: false),
     ctx => {
+        var run = JsonConvert.DeserializeObject<RunRequest>(ctx.InputJson ?? "{}", RevitDataJson.Wire)!;
+        run.ThrowIfInvalid();
+        string Serialize(object result) => JsonConvert.SerializeObject(
+            RunResponse.Ok(ctx.RequestId, run.Mode, JToken.FromObject(result, Newtonsoft.Json.JsonSerializer.Create(RevitDataJson.Wire))), RevitDataJson.Wire);
+        PeOperationOutcome Ok(object result, EffectKnowledge knowledge = EffectKnowledge.Confirmed) =>
+            PeOperationOutcome.Committed(Serialize(result), knowledge);
+        const string apply = "cs:Pe.App.Host.ParameterBridgeOps.Apply";
+        const string script = "cs:Pe.Revit.Scripting.Transport.ScriptingBridgeMessageHandler.Execute";
+        const string acquire = "cs:Pe.Revit.Global.Services.Host.RevitDataRequestService.AcquireTemporaryFamily";
+        const string release = "cs:Pe.Revit.Global.Services.Host.RevitDataRequestService.ReleaseTemporaryDocument";
         TrackedDocumentSummary snap;
-        lock (stateLock) snap = activeDoc;
-        return PeOperationOutcome.Committed(
-            JsonSerializer.Serialize(new { activeDocument = snap.Key.Id, revision = snap.Fence.RevisionSequence }),
-            EffectKnowledge.None);
-    }));
-
-catalog.Register(new LambdaHandler(
-    new PeOperationDescriptor("revit.apply.parameter-values", EffectClass.DocumentMutating, "Loopback mutating apply", RequiresFence: true),
-    ctx => {
-        if (ctx.ExpectedFence is null) {
-            return PeOperationOutcome.Rejected(new PeError(PeErrorCodes.FenceRequired, "Mutating op requires expectedFence.", false));
-        }
-        TrackedDocumentSummary updated;
         lock (stateLock) {
-            if (!ctx.ExpectedFence.Matches(activeDoc.Fence)) {
+            snap = activeDoc;
+            if (run.Member == "cs:Pe.Revit.Global.Services.Host.RevitDataRequestService.GetRevitAgentContextSummaryCore")
+                return Ok(new { activeDocument = snap.Key.Id, revision = snap.Fence.RevisionSequence }, EffectKnowledge.None);
+            if (run.Member is not (apply or script or acquire or release))
+                return PeOperationOutcome.Rejected(new PeError("MEMBER_NOT_FOUND", $"C# member '{run.Member}' is not registered.", false));
+            if (ctx.ExpectedFence is null)
+                return PeOperationOutcome.Rejected(new PeError(PeErrorCodes.FenceRequired, "Mutating member requires expectedFence.", false));
+            if (!ctx.ExpectedFence.Matches(snap.Fence))
                 return PeOperationOutcome.Rejected(new PeError(PeErrorCodes.DocFenceMismatch, "Fence mismatch.", false));
-            }
-            activeDoc = BuildDoc(
-                activeDoc.Key.Id,
-                activeDoc.Fence.OpenIncarnationId,
-                activeDoc.Fence.OpenSequence,
-                activeDoc.Fence.RevisionSequence + 1,
-                activeDoc.Key.ModelPath ?? "/models/Hospital.rvt",
-                activeDoc.Key.Title ?? "Hospital.rvt",
-                activeDoc.Basis?.SavedRevision,
-                activeDoc.Basis?.NumberOfSaves,
-                linkObs,
-                activeDoc.Fence.KeyEpoch);
-            updated = activeDoc;
+            if (run.Member == apply)
+                activeDoc = snap = BuildDoc(snap.Key.Id, snap.Fence.OpenIncarnationId, snap.Fence.OpenSequence,
+                    snap.Fence.RevisionSequence + 1, snap.Key.ModelPath ?? "/models/Hospital.rvt", snap.Key.Title ?? "Hospital.rvt",
+                    snap.Basis?.SavedRevision, snap.Basis?.NumberOfSaves, linkObs, snap.Fence.KeyEpoch);
         }
-        events.Publish(SseEventTypes.DocChanged, productId.Id, agentId, PeWireJson.Serialize(updated));
-        var payload = JsonSerializer.Serialize(new {
-            applied = true,
-            documentKeyId = updated.Key.Id,
-            revision = updated.Fence.RevisionSequence,
-            constraints = ctx.Constraints is null ? null : new {
-                ctx.Constraints.AllowCentralWrite,
-                ctx.Constraints.LinksPolicy,
-                ctx.Constraints.UnsyncedPolicy,
-                ctx.Constraints.ExtraJson
-            }
-        });
-        return PeOperationOutcome.Committed(payload, EffectKnowledge.Confirmed);
-    }));
-
-catalog.Register(new LambdaHandler(
-    new PeOperationDescriptor("scripting.execute", EffectClass.DocumentMutating, "Loopback script runner", RequiresFence: true),
-    ctx => {
-        if (ctx.ExpectedFence is null) {
-            return PeOperationOutcome.Rejected(new PeError(PeErrorCodes.FenceRequired, "scripting.execute requires expectedFence.", false));
+        if (run.Member == apply) {
+            events.Publish(SseEventTypes.DocChanged, productId.Id, agentId, PeWireJson.Serialize(snap));
+            return Ok(new { applied = true, documentKeyId = snap.Key.Id, revision = snap.Fence.RevisionSequence, constraints = ctx.Constraints });
         }
-        var mode = "succeeded";
-        if (!string.IsNullOrWhiteSpace(ctx.InputJson)) {
-            using var doc = JsonDocument.Parse(ctx.InputJson);
-            if (doc.RootElement.TryGetProperty("mode", out var modeEl) && modeEl.ValueKind == JsonValueKind.String) {
-                mode = modeEl.GetString() ?? "succeeded";
-            }
+        var acquisitionId = (string?)run.Input?["acquisitionId"] ?? "acq-1";
+        var openId = snap.Fence.OpenSequence.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (run.Member == acquire)
+            return Ok(new { acquisitionId, status = "held", recoveryId = "handle-1", recordedStatus = "held",
+                document = new { key = snap.Key.Id, fence = new { incarnationId = snap.Fence.OpenIncarnationId, openId, keyEpoch = snap.Fence.KeyEpoch } } });
+        if (run.Member == release) {
+            var expected = run.Input?["expectedFence"];
+            if ((string?)expected?["key"] != snap.Key.Id || (string?)expected?["fence"]?["incarnationId"] != snap.Fence.OpenIncarnationId
+                || (string?)expected?["fence"]?["openId"] != openId || (long?)expected?["fence"]?["keyEpoch"] != snap.Fence.KeyEpoch)
+                return PeOperationOutcome.Rejected(new PeError(PeErrorCodes.DocFenceMismatch, "Temporary release body fence does not match active document.", false));
+            return Ok(new { acquisitionId, status = "released", recoveryId = "handle-1", outcome = "released" });
         }
+        var mode = (string?)run.Input?["mode"] ?? "succeeded";
         var status = mode switch {
             "compile_error" => ScriptExecutionStatus.CompilationFailed,
             "timed_out" => ScriptExecutionStatus.TimedOut,
@@ -140,7 +126,7 @@ catalog.Register(new LambdaHandler(
             "net10.0",
             null,
             ctx.RequestId);
-        var resultJson = JsonConvert.SerializeObject(scriptData, RevitDataJson.Wire);
+        var resultJson = Serialize(scriptData);
         if (status == ScriptExecutionStatus.Succeeded) {
             return PeOperationOutcome.Committed(resultJson, EffectKnowledge.Confirmed);
         }
@@ -211,91 +197,6 @@ catalog.Register(new LambdaHandler(
         }
         var saveResult = new DocsSaveResult(after.Key.Id, mode, true, false, after, targetPath);
         return PeOperationOutcome.Committed(PeWireJson.Serialize(saveResult), EffectKnowledge.Confirmed);
-    }));
-
-catalog.Register(new LambdaHandler(
-    new PeOperationDescriptor("family.temporary.acquire", EffectClass.SessionMutating, "Loopback temporary family acquire", RequiresFence: true),
-    ctx => {
-        if (ctx.ExpectedFence is null) {
-            return PeOperationOutcome.Rejected(new PeError(PeErrorCodes.FenceRequired, "family.temporary.acquire requires expectedFence.", false));
-        }
-        TrackedDocumentSummary snap;
-        lock (stateLock) {
-            snap = activeDoc;
-            if (!ctx.ExpectedFence.Matches(snap.Fence)) {
-                return PeOperationOutcome.Rejected(new PeError(PeErrorCodes.DocFenceMismatch, "Temporary acquire fence mismatch.", false));
-            }
-        }
-        string? acqId = null;
-        if (!string.IsNullOrWhiteSpace(ctx.InputJson)) {
-            using var doc = JsonDocument.Parse(ctx.InputJson);
-            if (doc.RootElement.TryGetProperty("acquisitionId", out var a) && a.ValueKind == JsonValueKind.String)
-                acqId = a.GetString();
-        }
-        var payload = JsonSerializer.Serialize(new {
-            acquisitionId = acqId ?? "acq-1",
-            status = "held",
-            document = new {
-                key = snap.Key.Id,
-                fence = new {
-                    incarnationId = snap.Fence.OpenIncarnationId,
-                    openId = snap.Fence.OpenSequence.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    keyEpoch = snap.Fence.KeyEpoch
-                }
-            },
-            recoveryId = "handle-1",
-            detail = (string?)null,
-            recordedStatus = "held"
-        });
-        return PeOperationOutcome.Committed(payload, EffectKnowledge.Confirmed);
-    }));
-
-catalog.Register(new LambdaHandler(
-    new PeOperationDescriptor("document.temporary.release", EffectClass.SessionMutating, "Loopback temporary release", RequiresFence: true),
-    ctx => {
-        if (ctx.ExpectedFence is null) {
-            return PeOperationOutcome.Rejected(new PeError(PeErrorCodes.FenceRequired, "document.temporary.release requires expectedFence.", false));
-        }
-        TrackedDocumentSummary snap;
-        lock (stateLock) {
-            snap = activeDoc;
-            if (!ctx.ExpectedFence.Matches(snap.Fence)) {
-                return PeOperationOutcome.Rejected(new PeError(PeErrorCodes.DocFenceMismatch, "Temporary release fence mismatch.", false));
-            }
-        }
-        string? acqId = null;
-        string? bodyKey = null;
-        string? bodyInc = null;
-        string? bodyOpen = null;
-        if (!string.IsNullOrWhiteSpace(ctx.InputJson)) {
-            using var doc = JsonDocument.Parse(ctx.InputJson);
-            if (doc.RootElement.TryGetProperty("acquisitionId", out var a) && a.ValueKind == JsonValueKind.String)
-                acqId = a.GetString();
-            if (doc.RootElement.TryGetProperty("expectedFence", out var ef) && ef.ValueKind == JsonValueKind.Object) {
-                if (ef.TryGetProperty("key", out var k) && k.ValueKind == JsonValueKind.String)
-                    bodyKey = k.GetString();
-                if (ef.TryGetProperty("fence", out var f) && f.ValueKind == JsonValueKind.Object) {
-                    if (f.TryGetProperty("incarnationId", out var inc) && inc.ValueKind == JsonValueKind.String)
-                        bodyInc = inc.GetString();
-                    if (f.TryGetProperty("openId", out var op) && op.ValueKind == JsonValueKind.String)
-                        bodyOpen = op.GetString();
-                }
-            }
-        }
-        if (bodyKey != snap.Key.Id
-            || bodyInc != snap.Fence.OpenIncarnationId
-            || bodyOpen != snap.Fence.OpenSequence.ToString(System.Globalization.CultureInfo.InvariantCulture)) {
-            return PeOperationOutcome.Rejected(new PeError(PeErrorCodes.DocFenceMismatch, "Temporary release body fence does not match active document.", false));
-        }
-        var payload = JsonSerializer.Serialize(new {
-            acquisitionId = acqId ?? "acq-1",
-            status = "released",
-            document = (object?)null,
-            recoveryId = "handle-1",
-            reason = (string?)null,
-            outcome = "released"
-        });
-        return PeOperationOutcome.Committed(payload, EffectKnowledge.Confirmed);
     }));
 
 catalog.Register(new LambdaHandler(

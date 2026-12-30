@@ -28,20 +28,17 @@ namespace Pe.Revit.Tests.Rehearsal;
 
 [TestFixture]
 public sealed class RehearsalOwnerProofTests {
-    private static IReadOnlyDictionary<string, Op> _ops = null!;
+
+    private static UIApplication _ui = null!;
 
     [OneTimeSetUp]
     public void Register(UIApplication ui) {
+        _ui = ui;
         OperationMonitor.Attach(ui.Application);
-        _ops = OpRegistry.Read([typeof(RehearsalOwnerProofTests).Assembly, typeof(RehearsalBridgeOps).Assembly],
-            new RevitDataRequestService());
     }
 
-    private static OpRun Run(Document doc, string key, object request, string? via = null) {
-        Assert.That(_ops.TryGetValue(key, out var op), Is.True, key);
-        return OpRunner.RunAsync(op!, JsonConvert.SerializeObject(request, Pe.Shared.RevitData.Serialization.RevitDataJson.Wire),
-            new ProjectDocument(doc), CancellationToken.None, via).GetAwaiter().GetResult();
-    }
+    private static MemberProof Run(Document doc, Delegate method, object request, string? via = null) =>
+        MemberProof.Run(_ui, doc, method, request, via);
 
     private static Document? _isolated;
     private static RehearsalOutcome? _incident;
@@ -90,13 +87,9 @@ public sealed class RehearsalOwnerProofTests {
         }
     }
 
-    [Op("test.rehearsal.incident", OpSubject.None, OpTouches.Geometry, Does = "Leave a transaction open on a disposable project.",
-        IsPublic = false, Thread = OpThread.Revit)]
     private static RehearsalOutcome Incident(IncidentRequest request, ProjectDocument doc, TransactRead scope) =>
         LeaveTransactionOpen(doc.Value, scope, request.ThrowAfterCommit).Outcome;
 
-    [Op("test.rehearsal.preview", OpSubject.None, OpTouches.Geometry, Does = "Unwrap a duct preview with modifiable residue.",
-        IsPublic = false, Thread = OpThread.Revit)]
     private static DuctHealResult PreviewIncident(NoRequest _, ProjectDocument doc, TransactRead scope) =>
         RevitDataRequestService.UnwrapRehearsalPreview(doc.Value, LeaveTransactionOpen(doc.Value, scope), [], CancellationToken.None);
 
@@ -116,11 +109,10 @@ public sealed class RehearsalOwnerProofTests {
             Assert.That(ui.ActiveUIDocument?.Document.Equals(doc), Is.Not.True);
             Assert.That(doc.PathName, Is.Empty);
             _isolated = doc;
-            var key = preview ? "test.rehearsal.preview" : "test.rehearsal.incident";
             var run = preview
-                ? Run(doc, key, new NoRequest())
-                : Run(doc, key, new IncidentRequest(throwAfterCommit));
-            var reply = ProductOpDispatcher.OutcomeFromRun(_ops[key], run, after: null);
+                ? Run(doc, PreviewIncident, new NoRequest())
+                : Run(doc, Incident, new IncidentRequest(throwAfterCommit));
+            var reply = run.Reply;
             Assert.That(_incident, Is.Not.Null, run.Error?.ToString());
             var outcome = _incident!;
             var residue = new RehearsalResidue(0, null, "modifiable", "A transaction remained open.");
@@ -139,7 +131,7 @@ public sealed class RehearsalOwnerProofTests {
             Assert.That((int?)touched["record"]!["added"]!["total"], Is.EqualTo(1));
             Assert.That(touched["record"]!["transactions"]!.Values<string>(), Is.EqualTo(effects.Record.Transactions));
             if (preview) {
-                Assert.That(run.Error, Is.TypeOf<BridgeOperationException>());
+                Assert.That(run.Error, Is.Not.Null);
                 Assert.That(reply.Verdict, Is.EqualTo(OpVerdict.Failed));
                 Assert.That(reply.ResultJson, Is.Null);
                 Assert.That(reply.Error?.Code, Is.EqualTo("RehearsalRestorationIncident"));
@@ -147,7 +139,7 @@ public sealed class RehearsalOwnerProofTests {
                 return;
             }
             Assert.That(run.Error, Is.Null);
-            Assert.That(run.Response, Is.SameAs(outcome));
+            Assert.That(((RehearsalOutcome)run.Response!).Reason, Is.EqualTo(outcome.Reason));
             Assert.That(reply.Verdict, Is.EqualTo(OpVerdict.Committed));
             var wire = JObject.Parse(reply.ResultJson!);
             Assert.That((string?)wire["state"], Is.EqualTo("incident"));
@@ -168,8 +160,6 @@ public sealed class RehearsalOwnerProofTests {
         }
     }
 
-    [Op("test.rehearsal.survivor", OpSubject.None, OpTouches.Geometry, Does = "Hold a pending edit after a disposable project commit.",
-        IsPublic = false, Thread = OpThread.Revit)]
     private static RehearsalOutcome PendingEdit(NoRequest _, ProjectDocument project, TransactRead scope) {
         var doc = project.Value;
         if (_isolated is null || !ReferenceEquals(_isolated, doc))
@@ -209,9 +199,9 @@ public sealed class RehearsalOwnerProofTests {
             Assert.That(doc.PathName, Is.Empty);
             Assert.That(doc.IsModified, Is.False);
             _isolated = doc;
-            var run = Run(doc, "test.rehearsal.survivor", new NoRequest());
+            var run = Run(doc, PendingEdit, new NoRequest());
             Assert.That(run.Error, Is.Null, run.Error?.ToString());
-            var reply = ProductOpDispatcher.OutcomeFromRun(_ops["test.rehearsal.survivor"], run, after: null);
+            var reply = run.Reply;
             var outcome = (RehearsalOutcome)run.Response!;
             var id = outcome.CreatedElementIds.Single();
             var uid = outcome.CreatedUniqueIds.Single();
@@ -252,7 +242,7 @@ public sealed class RehearsalOwnerProofTests {
     }
 
     private static RehearsalOutcome RehearseRecipe(Document doc, RehearsalRunRequest request) {
-        var call = Run(doc, "rehearsal.native-run", request, "rehearsal.run");
+        var call = Run(doc, RehearsalBridgeOps.Run, request, "rehearsal.run");
         Assert.That(call.Error, Is.Null);
         Assert.That(call.Touched, Is.TypeOf<Touched.RolledBack>());
         var outcome = (RehearsalOutcome)call.Response!;
@@ -670,13 +660,11 @@ public sealed class RehearsalOwnerProofTests {
                 _ => { executed = true; return true; }).Outcome;
 
             Assert.That(doc.IsWorkshared, Is.True);
-            void CheckPreview(string key, object request, params ElementId[] targets) {
-                var call = Run(doc, key, request);
-                Assert.That(call.Error, Is.InstanceOf<BridgeOperationException>(), key);
-                var error = (BridgeOperationException)call.Error!;
-                Assert.That(error.Issues.Any(i => i.Code == "DuctsRehearsalWouldBorrow"), Is.True, error.Message);
+            void CheckPreview(Delegate method, object request, params ElementId[] targets) {
+                var call = Run(doc, method, request);
+                Assert.That(call.Error?.Code, Is.EqualTo("DuctsRehearsalWouldBorrow"), call.Error?.Message);
                 foreach (var id in targets) {
-                    Assert.That(error.Message, Does.Contain($"{id.Value()} {doc.GetElement(id).Name} (borrows)"));
+                    Assert.That(call.Error?.Message, Does.Contain($"{id.Value()} {doc.GetElement(id).Name} (borrows)"));
                     Assert.That(WorksharingUtils.GetCheckoutStatus(doc, id), Is.EqualTo(CheckoutStatus.NotOwned));
                 }
             }
@@ -685,10 +673,10 @@ public sealed class RehearsalOwnerProofTests {
                 DuctHealPinnedProofTests.Key(DuctHealPinnedProofTests.End(doc.GetElement(id), new XYZ(x, 0, 10)));
             var heal = new DuctHealRequest([new("ring", [new("gap", DuctHealKind.Join,
                 Key(existingDuctId, 10), Key(otherId, 10 + 2.0 / 12))])], Expect: Expect(existingDuctId, otherId));
-            CheckPreview("ducts.heal.preview", heal, existingDuctId, otherId);
+            CheckPreview(RevitDataRequestService.PreviewHealDuctsCore, heal, existingDuctId, otherId);
             var system = ((Duct)doc.GetElement(supplyId)).MEPSystem!.Id;
             var fan = new DuctAssignFanRequest(system.Value(), unitId.Value(), Expect: Expect(system, unitId));
-            CheckPreview("ducts.assign-fan.preview", fan, system, unitId);
+            CheckPreview(RevitDataRequestService.PreviewAssignDuctFanCore, fan, system, unitId);
             var after = Rehearse.Census(doc);
             Assert.Multiple(() => {
                 Assert.That(executed, Is.False);

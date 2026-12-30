@@ -14,14 +14,11 @@ namespace Pe.Revit.Tests;
 [TestFixture]
 public sealed class OpScopeProofTests {
     private UIApplication _ui = null!;
-    private static IReadOnlyDictionary<string, Op> _ops = null!;
 
     [OneTimeSetUp]
     public void SetUp(UIApplication ui) {
         this._ui = ui;
         OperationMonitor.Attach(ui.Application);
-        _ops = OpRegistry.Read([typeof(OpScopeProofTests).Assembly, typeof(Pe.App.Host.FamilyVerifyBridgeOps).Assembly],
-            new RevitDataRequestService());
     }
 
     public sealed record Committed(long LevelId);
@@ -34,20 +31,16 @@ public sealed class OpScopeProofTests {
         return new Committed(level.Id.Value());
     }
 
-    [Op("test.scope.mutant-read", OpSubject.None, OpTouches.Metadata, Does = "Commit a level with no scope.", IsPublic = false, Thread = OpThread.Revit)]
     private static Committed MutantRead(NoRequest _, ProjectDocument document) => CommitLevel(document.Value);
 
-    [Op("test.scope.control-write", OpSubject.None, OpTouches.Metadata, Does = "Commit a level under a ModelWrite scope.", IsPublic = false, Thread = OpThread.Revit)]
     private static Committed ControlWrite(NoRequest _, ProjectDocument document, ModelWrite scope) => CommitLevel(document.Value);
 
-    [Op("test.scope.failed-discard", OpSubject.None, OpTouches.Metadata, Does = "Leave a committed level after failed discard.", IsPublic = false, Thread = OpThread.Revit)]
     private static Committed FailedDiscard(NoRequest _, ProjectDocument document, TransactRead scope) {
         var result = scope.DiscardingInternal(document.Value, () => CommitLevel(document.Value));
         scope.MarkRollbackFailed();
         return result;
     }
 
-    [Op("test.scope.throw-after-write", OpSubject.None, OpTouches.Metadata, Does = "Throw after a commit.", IsPublic = false, Thread = OpThread.Revit)]
     private static Committed ThrowAfterWrite(NoRequest request, ProjectDocument document, TransactRead scope) {
         FailedDiscard(request, document, scope);
         throw BridgeOperationExceptions.Unexpected("TestDiscard", new InvalidOperationException("after the level"), "Inspect the document.");
@@ -55,7 +48,6 @@ public sealed class OpScopeProofTests {
 
     public sealed record DiscardReport(bool Undiscarded);
 
-    [Op("test.scope.empty-discard", OpSubject.None, OpTouches.Metadata, Does = "Report an unconfirmed discard without commits.", IsPublic = false, Thread = OpThread.Revit)]
     private static DiscardReport EmptyDiscard(NoRequest request, ProjectDocument document, TransactRead scope) {
         scope.MarkRollbackFailed();
         return new(scope.Facts().Undiscarded);
@@ -65,15 +57,14 @@ public sealed class OpScopeProofTests {
     public void Failed_discard_without_commits_and_overlapping_writes_never_claim_a_clean_read() {
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(this._ui.Application);
         try {
-            var emptyOp = _ops["test.scope.empty-discard"];
-            var empty = ProductOpDispatcher.OutcomeFromRun(emptyOp, Run("test.scope.empty-discard", new NoRequest(), doc), after: null);
+            var empty = this.Run(EmptyDiscard, new NoRequest(), doc).Reply;
             Assert.That(empty.Verdict, Is.EqualTo(OpVerdict.Committed));
             Assert.That(JsonConvert.DeserializeObject<DiscardReport>(empty.ResultJson!, RevitDataJson.Wire)?.Undiscarded, Is.True);
             var emptyTouchedJson = JObject.Parse(empty.MetadataJson!)["touched"]!.ToString(Formatting.None);
             Assert.That(JsonConvert.DeserializeObject<Touched>(emptyTouchedJson, RevitDataJson.Wire),
                 Is.EqualTo(new Touched.Unknown(TouchedUnknownReason.CancelledMidEffect)));
             using var observer = OperationMonitor.Watch();
-            var overlap = Run("test.scope.failed-discard", new NoRequest(), doc);
+            var overlap = this.Run(FailedDiscard, new NoRequest(), doc);
             Assert.That(observer.Changes.Sum(change => change.Added), Is.Positive);
             Assert.That(overlap.Response, Is.InstanceOf<Committed>());
             Assert.That(overlap.Touched, Is.EqualTo(new Touched.Unknown(TouchedUnknownReason.Overlapped)));
@@ -91,7 +82,7 @@ public sealed class OpScopeProofTests {
             Assert.Catch(() => scope.Run("Blocked", () => opened = true));
             Assert.That(opened, Is.False);
             Assert.That(scope.Facts().Undiscarded, Is.True);
-            Assert.That(OpRunner.Touch(OpEffect.TransactRead, scope.Facts(), null), Is.InstanceOf<Touched.Unknown>());
+            Assert.That(MemberEffects.Touch(typeof(TransactRead), scope.Facts(), null), Is.InstanceOf<Touched.Unknown>());
             Assert.That(transaction.RollBack(), Is.EqualTo(TransactionStatus.RolledBack));
         } finally { _ = doc.Close(false); }
     }
@@ -113,7 +104,7 @@ public sealed class OpScopeProofTests {
             Assert.That(Levels(), Is.EqualTo(before));
             Assert.That(watch.Changes.Any(change => change.RolledBack && change.Added > 0), Is.True);
             scope.MarkRollbackFailed();
-            Assert.That(OpRunner.Touch(OpEffect.TransactRead, scope.Facts(), watch),
+            Assert.That(MemberEffects.Touch(typeof(TransactRead), scope.Facts(), watch),
                 Is.InstanceOf<Touched.Wrote>(), "A later failed restoration check must retain observed commits.");
         } finally { doc.Close(false); }
     }
@@ -122,8 +113,8 @@ public sealed class OpScopeProofTests {
     public void Failed_discard_preserves_the_typed_answer_and_commit_through_the_SDK() {
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(this._ui.Application);
         try {
-            var ran = Run("test.scope.failed-discard", new NoRequest(), doc);
-            var reply = ProductOpDispatcher.OutcomeFromRun(_ops["test.scope.failed-discard"], ran, after: null);
+            var ran = this.Run(FailedDiscard, new NoRequest(), doc);
+            var reply = ran.Reply;
             Assert.That(ran.Error, Is.Null);
             Assert.That(reply.Verdict, Is.EqualTo(OpVerdict.Committed));
             var committed = JsonConvert.DeserializeObject<Committed>(reply.ResultJson!, RevitDataJson.Wire)!;
@@ -133,8 +124,8 @@ public sealed class OpScopeProofTests {
             Assert.That(write?.Record.Added.Total, Is.Positive);
             Assert.That(write?.Record.Transactions, Does.Contain("Mutant commits a level"));
 
-            var thrown = Run("test.scope.throw-after-write", new NoRequest(), doc);
-            var error = ProductOpDispatcher.OutcomeFromRun(_ops["test.scope.throw-after-write"], thrown, after: null);
+            var thrown = this.Run(ThrowAfterWrite, new NoRequest(), doc);
+            var error = thrown.Reply;
             Assert.That(error.Verdict, Is.EqualTo(OpVerdict.Failed));
             Assert.That(error.Error?.Code, Is.EqualTo("TestDiscard"));
             Assert.That(error.ResultJson, Is.Null);
@@ -143,19 +134,14 @@ public sealed class OpScopeProofTests {
         } finally { doc.Close(false); }
     }
 
-    private static OpRun Run(string key, object request, Document document) {
-        Assert.That(_ops.TryGetValue(key, out var op), Is.True, $"{key} is registered");
-        var ran = OpRunner.RunAsync(op!, JsonConvert.SerializeObject(request, RevitDataJson.Wire),
-            ProductOpDispatcher.Wrap(op!.Definition.Needs, document), CancellationToken.None).GetAwaiter().GetResult();
-        Console.WriteLine($"[PE_OP_SCOPE] {key} effect={op.Definition.Effect} touched={JsonConvert.SerializeObject(ran.Touched)} error={ran.Error?.Message}");
-        return ran;
-    }
+    private MemberProof Run(Delegate method, object request, Document document) =>
+        MemberProof.Run(this._ui, document, method, request);
 
     [Test]
     public void An_observed_commit_is_reported_with_or_without_a_write_scope() {
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(this._ui.Application);
         try {
-            var mutant = Run("test.scope.mutant-read", new NoRequest(), doc);
+            var mutant = this.Run(MutantRead, new NoRequest(), doc);
             Assert.Multiple(() => {
                 Assert.That(mutant.Touched, Is.InstanceOf<Touched.Wrote>());
                 Assert.That(mutant.Error, Is.Null);
@@ -164,7 +150,7 @@ public sealed class OpScopeProofTests {
                 Assert.That((mutant.Touched as Touched.Wrote)?.Record.Added.Total, Is.GreaterThan(0));
             });
 
-            var control = Run("test.scope.control-write", new NoRequest(), doc);
+            var control = this.Run(ControlWrite, new NoRequest(), doc);
             Assert.Multiple(() => {
                 Assert.That(control.Error, Is.Null);
                 Assert.That(control.Touched, Is.InstanceOf<Touched.Wrote>());
@@ -186,12 +172,12 @@ public sealed class OpScopeProofTests {
                 Assert.That(transaction.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
 
-            var runs = new (string Key, OpRun Ran)[] {
-                ("family.look", Run("family.look", new { outDir = Path.Combine(output, "look") }, family)),
-                ("family.loadTest", Run("family.loadTest", new { outDir = Path.Combine(output, "load") }, family)),
-                ("ducts.heal.preview", Run("ducts.heal.preview", new { groups = Array.Empty<object>() }, project)),
-                ("ducts.assign-fan.preview", Run("ducts.assign-fan.preview", new { systemId = 1, unitId = 2 }, project)),
-                ("revit.matrix.loaded-families", Run("revit.matrix.loaded-families", new { budget = new { maxEntries = 2 } }, project))
+            var runs = new (string Key, MemberProof Ran)[] {
+                ("family.look", this.Run(Pe.App.Host.FamilyVerifyBridgeOps.Look, new { outDir = Path.Combine(output, "look") }, family)),
+                ("family.loadTest", this.Run(Pe.App.Host.FamilyVerifyBridgeOps.LoadTest, new { outDir = Path.Combine(output, "load") }, family)),
+                ("ducts.heal.preview", this.Run(RevitDataRequestService.PreviewHealDuctsCore, new { groups = Array.Empty<object>() }, project)),
+                ("ducts.assign-fan.preview", this.Run(RevitDataRequestService.PreviewAssignDuctFanCore, new { systemId = 1, unitId = 2 }, project)),
+                ("revit.matrix.loaded-families", this.Run(RevitDataRequestService.GetLoadedFamiliesMatrixCore, new { budget = new { maxEntries = 2 } }, project))
             };
             Assert.Multiple(() => {
                 foreach (var (key, ran) in runs)
@@ -242,7 +228,7 @@ public sealed class OpScopeProofTests {
             try { image = RevitViewImageExporter.ExportFocused(doc, view, box, 8, 600, scope); }
             finally { app.FailuresProcessing -= Fail; }
 
-            var touched = OpRunner.Touch(OpEffect.SessionWrite, scope.Facts(), window);
+            var touched = MemberEffects.Touch(typeof(SessionWrite), scope.Facts(), window);
             Console.WriteLine($"[PE_OP_SCOPE] restore-failure forced={forced} restore={JsonConvert.SerializeObject(image.Restore)} touched={JsonConvert.SerializeObject(touched)} changes={JsonConvert.SerializeObject(window.Changes)}");
             Assert.Multiple(() => {
                 Assert.That(forced, Is.GreaterThan(0), "the handler reached 'PE restore crop'");

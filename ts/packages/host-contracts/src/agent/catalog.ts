@@ -34,9 +34,7 @@ function axis<T extends string>(values: Record<string, T>, value: string): T {
   if (found === undefined) throw Error(`Unknown native axis: ${value}`);
   return found;
 }
-export function nativeAxes(
-  op: Omit<HostOperationDefinition, "intent" | "rollsBack" | "usesTransactions">,
-): CatalogAxes {
+export function nativeAxes(op: HostOperationDefinition): CatalogAxes {
   return {
     subject: axis(opSubject, op.subject),
     touches: op.touches.split(", ").map((touch) => axis(opTouches, touch)),

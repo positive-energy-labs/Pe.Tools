@@ -275,15 +275,19 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-sdk serve --std
     try {
       const env = await pipe.invokeOp({
         requestId: reqId,
-        opName: "revit.apply.parameter-values",
-        input: { edits: [] },
+        opName: "pe.run",
+        input: {
+          member: "cs:Pe.App.Host.ParameterBridgeOps.Apply",
+          mode: "commit",
+          input: { edits: [] },
+        },
         expectedFence: null,
       });
       expect(env.verdict).toBe("rejected");
       expect(env.error?.code).toBe(ERROR_CODES.FENCE_REQUIRED);
       const classified = classifyOpEnvelope(env, {
         requestId: env.requestId,
-        opName: "revit.apply.parameter-values",
+        opName: "pe.run",
       });
       expect(classified.outcome.kind).toBe("refused");
       return;
@@ -306,8 +310,12 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-sdk serve --std
     ] as const) {
       const env = await invokeRawEnvelope(operatorClient, operatorHost.info.pipeName, {
         requestId: randomUUID(),
-        opName: "scripting.execute",
-        input: { mode },
+        opName: "pe.run",
+        input: {
+          member: "cs:Pe.Revit.Scripting.Transport.ScriptingBridgeMessageHandler.Execute",
+          mode: "commit",
+          input: { mode },
+        },
         expectedFence: doc.fence,
       });
       expect(env.verdict).toBe(expectedVerdict);
@@ -322,8 +330,12 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-sdk serve --std
     const requestId = randomUUID();
     const first = await pipe.invokeOp({
       requestId,
-      opName: "revit.apply.parameter-values",
-      input: { edits: [{ id: 1 }] },
+      opName: "pe.run",
+      input: {
+        member: "cs:Pe.App.Host.ParameterBridgeOps.Apply",
+        mode: "commit",
+        input: { edits: [{ id: 1 }] },
+      },
       expectedFence: doc.fence,
       constraints: { allowCentralWrite: false, linksPolicy: "allow" },
     });
@@ -331,8 +343,12 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-sdk serve --std
 
     const replay = await pipe.invokeOp({
       requestId,
-      opName: "revit.apply.parameter-values",
-      input: { edits: [{ id: 1 }] },
+      opName: "pe.run",
+      input: {
+        member: "cs:Pe.App.Host.ParameterBridgeOps.Apply",
+        mode: "commit",
+        input: { edits: [{ id: 1 }] },
+      },
       expectedFence: doc.fence,
       constraints: { allowCentralWrite: false, linksPolicy: "allow" },
     });
@@ -342,8 +358,12 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-sdk serve --std
     await expect(
       pipe.invokeOp({
         requestId,
-        opName: "revit.apply.parameter-values",
-        input: { edits: [{ id: 1 }] },
+        opName: "pe.run",
+        input: {
+          member: "cs:Pe.App.Host.ParameterBridgeOps.Apply",
+          mode: "commit",
+          input: { edits: [{ id: 1 }] },
+        },
         expectedFence: doc.fence,
         constraints: { allowCentralWrite: true, linksPolicy: "refuse" },
       }),
@@ -783,9 +803,13 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-sdk serve --std
     const userDoc = (await userPipe.listDocs()).documents[0]!;
     await userPipe.invokeOp({
       requestId: userOpRequestId,
-      opName: "revit.apply.parameter-values",
+      opName: "pe.run",
       expectedFence: userDoc.fence,
-      input: { edits: [] },
+      input: {
+        member: "cs:Pe.App.Host.ParameterBridgeOps.Apply",
+        mode: "commit",
+        input: { edits: [] },
+      },
     });
 
     const prevAppData = process.env.PE_SDK_APPDATA;
@@ -1215,7 +1239,7 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-sdk serve --std
         fleet.dispatch({
           requestId: randomUUID(),
           sessionId: operatorHost.info.launchId,
-          key: "seam.not-registered",
+          key: "revit.detail.elements",
           body: {},
           target: null,
           via: "mcp",
@@ -1224,7 +1248,7 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-sdk serve --std
       );
       expect(refused.outcome).toEqual({
         kind: "refused",
-        message: `Operation 'seam.not-registered' is not registered in product '${PE_TOOLS_PRODUCT_ID}'.`,
+        message: `C# member 'cs:Pe.Revit.Global.Services.Host.RevitDataRequestService.GetElementContextQueryCore' is not registered.`,
       });
 
       const acquireCmd = gatewayExecutor(

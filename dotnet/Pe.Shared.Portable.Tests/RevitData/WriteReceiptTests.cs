@@ -109,7 +109,7 @@ public sealed class WriteReceiptTests {
             gap, State, State with { Basis = Opened with { Revision = 8 } },
             [new(Guid.Parse("11111111-2222-4333-8444-555555555555"), "Warning", "Elements were unjoined.",
                 [new(5, "u-5"), new(4102, null)], WriteFailureFate.Dismissed, null)]);
-        var json = JObject.Parse(OpReceiptResponse.Ok(null, new Touched.Wrote(record)).ToJson());
+        var json = JObject.Parse(JsonConvert.SerializeObject(new { touched = new Touched.Wrote(record) }, Pe.Shared.RevitData.Serialization.RevitDataJson.Wire));
         var read = (Touched.Wrote)json["touched"]!.ToObject<Touched>()!;
         Assert.Multiple(() => {
             Assert.That((string?)json["touched"]!["record"]!["deleted"]!["elements"]![0]!["uniqueId"], Is.Null);

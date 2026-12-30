@@ -49,7 +49,7 @@
       "id": "space.above-the-kitchen",
       "words": "What's actually in the architect's model above the kitchen?",
       "state": "a model is open",
-      "doors": ["op:revit.detail.space-rows", "op:space.query"],
+      "doors": ["op:space.query"],
       "done": "The counts by category match the linked model's elements inside the space above the kitchen.",
       "from": "pea-knows-20261229 code-space-geometry"
     },

@@ -31,7 +31,7 @@ import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { RevitOperatorClient, type RevitOperatorService } from "../src/local/revit-transport.ts";
 import { settle, settleSync } from "./effect-test.ts";
 
-const OP_KEY = "test.stop.integrity";
+const OP_KEY = "revit.context.summary";
 const HUMAN_ID: RequestIdentityValue = {
   requestId: "req-stop-human",
   caller: { kind: "human", via: "cli" },
@@ -144,7 +144,7 @@ describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-
           opName: req.opName,
           verdict: "committed",
           effectKnowledge: "confirmed",
-          result: { count: opRunCount },
+          result: { runId: req.requestId, verdict: "ok", result: { count: opRunCount } },
         });
       },
     });
@@ -231,7 +231,7 @@ describe("P-024 / P-029 desktop Stop integrity witnesses on @pe/host-core (zero-
           opName: req.opName,
           verdict: "committed",
           effectKnowledge: "confirmed",
-          result: {},
+          result: { runId: req.requestId, verdict: "ok", result: {} },
         });
       },
     });

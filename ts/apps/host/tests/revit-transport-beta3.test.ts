@@ -1,3 +1,7 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
 import {
   BlobStore,
   RevitFleet,
@@ -22,7 +26,7 @@ import {
   makeOpEnvelope,
 } from "../../../packages/host-core/tests/in-memory-layer.ts";
 import { classifyOperatorRpcFailure } from "../src/local/contributions.ts";
-import { transportLostForError } from "../src/local/revit-transport.ts";
+import { memberRequest, memberReply, transportLostForError } from "../src/local/revit-transport.ts";
 import { effectTest } from "./effect-test.ts";
 
 const SESSION: RevitSessionRef = {
@@ -214,4 +218,60 @@ describe("PeSdk 2.0.0-beta.3 Host transport contracts", () => {
         }
       }),
   );
+});
+
+test("pe.run preserves request identity, the reviewed fence, metadata and the reply receipt", async () => {
+  const request = {
+    expectedProductId: "Pe.Tools",
+    requestId: "reviewed-1",
+    opName: "revit.apply.parameter-values",
+    input: { edits: [] },
+    metadata: { changeRevision: 3, via: "edit" },
+    expectedFence: {
+      documentKeyId: "doc",
+      openSequence: 1,
+      openIncarnationId: "inc",
+      revisionSequence: 4,
+      keyEpoch: 2,
+    },
+  };
+  expect(memberRequest(request)).toEqual({
+    ...request,
+    opName: "pe.run",
+    input: {
+      mode: "commit",
+      member: "cs:Pe.App.Host.ParameterBridgeOps.Apply",
+      input: request.input,
+    },
+  });
+  expect(memberRequest({ ...request, opName: "missing" })).toBeUndefined();
+  const folder = await mkdtemp(join(tmpdir(), "run-wire-"));
+  try {
+    const artifactPath = join(folder, "result.json"),
+      bytes = Buffer.from('{"applied":true}');
+    await writeFile(artifactPath, bytes);
+    const resultArtifact = {
+      artifactPath,
+      bytes: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    };
+    const envelope = makeOpEnvelope({
+      requestId: request.requestId,
+      opName: "pe.run",
+      verdict: "committed",
+      effectKnowledge: "confirmed",
+      result: { runId: request.requestId, verdict: "ok", resultArtifact },
+      metadata: { nativeEvidence: { revision: 4 }, touched: { kind: "wrote" } },
+    });
+    expect(await memberReply(envelope, request.opName)).toEqual({
+      ...envelope,
+      opName: request.opName,
+      result: { applied: true },
+    });
+    await expect(memberReply({ ...envelope, requestId: "another" })).rejects.toThrow("identity");
+    await writeFile(artifactPath, Buffer.alloc(bytes.length));
+    await expect(memberReply(envelope)).rejects.toThrow("SHA-256");
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 });

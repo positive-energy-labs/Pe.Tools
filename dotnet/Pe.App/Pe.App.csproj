@@ -30,17 +30,6 @@
         <Reference Include="System.Net.Http" />
     </ItemGroup>
 
-    <Target Name="GetCatalogMetadataInputs" DependsOnTargets="Build" Returns="@(_CatalogMetadataInput)">
-        <MSBuild Projects="..\Pe.App.Generation\Pe.App.Generation.csproj"
-                 Targets="GetCatalogMetadataInputs"
-                 Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework);PeRevitClr=$(PeRevitClr)">
-            <Output TaskParameter="TargetOutputs" ItemName="_GenerationCatalogMetadataInput" />
-        </MSBuild>
-        <ItemGroup>
-            <_CatalogMetadataInput Include="$(TargetPath);@(ReferencePath->'%(FullPath)');@(_GenerationCatalogMetadataInput)" />
-        </ItemGroup>
-    </Target>
-
     <Target Name="CopyPeAppGenerationOutput"
             AfterTargets="CopyFilesToOutputDirectory"
             Condition="'$(TargetFramework)' != 'net48'">

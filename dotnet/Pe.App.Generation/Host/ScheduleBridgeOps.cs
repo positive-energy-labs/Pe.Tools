@@ -24,16 +24,14 @@ using SharedScheduleProfile = Pe.Shared.RevitData.Schedules.ScheduleProfile;
 namespace Pe.App.Host;
 
 internal static class ScheduleBridgeOps {
-    [Op("schedule.capture", OpSubject.View, OpTouches.Metadata, Does = "Capture one schedule's definition (fields, sort/group, filters, header groups, view template) as a schedule spec. Never captures cell values.", Title = "Capture Schedule", Finds = ["schedule", "capture", "spec", "definition"], Cost = OpCost.Bounded)]
-    private static ScheduleSpecCaptureData Capture(ScheduleSpecCaptureRequest request, ProjectDocument document, CancellationToken cancellationToken) {
+    internal static ScheduleSpecCaptureData Capture(ScheduleSpecCaptureRequest request, ProjectDocument document, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         if (!document.Value.TryGetUserSchedule(request.ScheduleId.ToElementId(), out var schedule))
             throw BridgeOperationExceptions.BadRequest($"Element id {request.ScheduleId} is not a schedule.");
         return new ScheduleSpecCaptureData(schedule.Name, CaptureSpec(schedule));
     }
 
-    [Op("schedule.cells.apply", OpSubject.Elements, OpTouches.Metadata, Internal = true, Does = "Write reviewed schedule cells by their exact reviewed bindings (target element id, parameter id, storage, read-only, hasValue, raw value) in one transaction. Stale, missing, blocked, or conflicting evidence refuses per cell; results keep the request cell index and each cell's own target index. CurrentBinding targets carry native element label, UniqueId, parameter name, instance/type scope and formatted before value for write review.", Title = "Apply Schedule Cells", Finds = ["schedule", "cells", "apply", "binding", "reviewed", "write"], Cost = OpCost.Mutation)]
-    private static ScheduleCellApplyData ApplyCells(ScheduleCellApplyRequest request, ProjectDocument document, ModelWrite scope, CancellationToken cancellationToken) {
+    internal static ScheduleCellApplyData ApplyCells(ScheduleCellApplyRequest request, ProjectDocument document, ModelWrite scope, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         var target = document.Value;
         if (!request.DryRun && target.IsReadOnly)
@@ -43,8 +41,7 @@ internal static class ScheduleBridgeOps {
         catch (ArgumentException exception) { throw BridgeOperationExceptions.BadRequest(exception.Message); }
     }
 
-    [Op("schedule.apply", OpSubject.Document, OpTouches.Metadata, Internal = true, Does = "Create new schedules from saved specs and write a run receipt per member into its source pod. A batch runs in one Revit turn with a separate transaction per member.", Title = "Apply Schedule", Finds = ["schedule", "apply", "spec", "create", "receipt"], Cost = OpCost.Mutation)]
-    private static ScheduleSpecApplyData Apply(ScheduleSpecApplyRequest request, ProjectDocument document, ModelWrite scope, CancellationToken cancellationToken) {
+    internal static ScheduleSpecApplyData Apply(ScheduleSpecApplyRequest request, ProjectDocument document, ModelWrite scope, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         if (request.Items is { } items) {
             if (request.SpecJson is not null || request.Source is not null || items.Count == 0 || items.Any(item => item is null))

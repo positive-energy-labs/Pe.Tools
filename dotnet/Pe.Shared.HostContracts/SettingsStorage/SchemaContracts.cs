@@ -57,11 +57,6 @@ public record FieldOptionsData(
     FieldOptionsResult Result
 );
 
-public record ValidationData(
-    bool IsValid,
-    List<ValidationIssue> Issues
-);
-
 public record SettingsValidateData(
     bool IsConfigured,
     List<ValidationIssue> Issues

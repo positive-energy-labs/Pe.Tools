@@ -44,11 +44,3 @@ public record RevitWarningRow(
     [property: Description("Ids of elements Revit lists alongside, such as the other side of a join or overlap.")]
     List<long> AdditionalElementIds
 );
-
-[Description("What revit.catalog.warnings read.")]
-public record RevitWarningsListData(
-    [property: Description("How many warnings the document holds.")]
-    int Count,
-    [property: Description("Every warning, in the order Revit reports them.")]
-    List<RevitWarningRow> Rows
-);

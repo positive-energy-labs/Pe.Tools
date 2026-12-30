@@ -92,9 +92,11 @@ public sealed class DuctSlotChainTests {
             Assert.That(DuctApplier.ReadStore(document).Store, Is.Null);
             using var group = new TransactionGroup(document, "CL protocol apply and revert");
             group.Start();
-            var settings = (JsonSerializerSettings)typeof(Op)
-                .GetField("JsonSettings", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
-            DuctParameterSlotOverrides Decode(string json) => JsonConvert.DeserializeObject<DuctParameterSlotOverrides>(json, settings)!;
+            var members = new Pe.Shared.HostContracts.Run.CsMemberRegistry();
+            var binding = members.Register<DuctParameterSlotOverrides, DuctParameterSlotOverrides>("cs:Proof.Slots.Decode", value => value);
+            var dispatcher = new Pe.Shared.HostContracts.Run.CsMemberDispatcher(members);
+            DuctParameterSlotOverrides Decode(string json) => (DuctParameterSlotOverrides)dispatcher.InvokeAsync(
+                binding.Descriptor.MemberId, Newtonsoft.Json.Linq.JToken.Parse(json), null, Pe.Revit.Operations.RevitDocumentBinder.Instance).GetAwaiter().GetResult()!;
             var slots = Decode("""{"fanFlow":"PE_M_Fan_AirFlow","terminalFlow":"revit:Flow"}""");
             var initial = new DuctApplyRequest(slots, [], [], [], [], [], [],
                 new DuctLossStore { Version = DuctLossStore.CurrentVersion });

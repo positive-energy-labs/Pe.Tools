@@ -12,15 +12,15 @@ namespace Pe.Revit.Tests;
 public sealed partial class ScriptRunProofTests {
     private const string FamilyName = "PeProofFam";
     private const string OpenTransactionKey = "pe-proof-open-transaction";
+    private static ScriptingBridgeMessageHandler _handler = null!;
     private static UIApplication _ui = null!;
-    private static IReadOnlyDictionary<string, Op> _ops = null!;
     private static string _familyPath = null!;
 
     [OneTimeSetUp]
     public void SetUp(UIApplication ui) {
         _ui = ui;
+        _handler = new(() => _ui);
         OperationMonitor.Attach(ui.Application);
-        _ops = OpRegistry.Read([], new ScriptingBridgeMessageHandler(() => _ui));
         var output = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(ScriptRunProofTests));
         _familyPath = Path.Combine(output, FamilyName + ".rfa");
         var family = RevitFamilyFixtureHarness.CreateFamilyDocument(ui.Application, BuiltInCategory.OST_GenericModel, FamilyName);
@@ -35,9 +35,9 @@ public sealed partial class ScriptRunProofTests {
 
     [Test]
     public void Bootstrap_and_execution_use_the_Revit_queue() {
-        foreach (var key in new[] { "scripting.execute", "scripting.workspace.bootstrap" }) {
-            Assert.That(_ops[key].Thread, Is.EqualTo(OpThread.Revit));
-        }
+        var members = new Pe.Shared.HostContracts.Run.CsMemberRegistry();
+        Assert.That(members.Add(_handler.Execute).Descriptor.RequiresRevitThread, Is.True);
+        Assert.That(members.Add(_handler.BootstrapWorkspace, revitThread: true).Descriptor.RequiresRevitThread, Is.True);
     }
 
     [Test]
@@ -58,12 +58,11 @@ public sealed partial class ScriptRunProofTests {
         } finally { RevitFamilyFixtureHarness.CloseDocument(document); }
     }
 
-    private static (OpRun Ran, ExecuteRevitScriptData Result) Run(Document document, string script, string name, int timeoutSeconds = 0,
+    private static (MemberProof Ran, ExecuteRevitScriptData Result) Run(Document document, string script, string name, int timeoutSeconds = 0,
         bool suppressDialogs = true, bool rollback = false, CancellationToken cancellation = default) {
-        var op = _ops["scripting.execute"];
-        var ran = OpRunner.RunAsync(op,
-            JsonConvert.SerializeObject(new ExecuteRevitScriptRequest(script, SourceName: name, TimeoutSeconds: timeoutSeconds, SuppressDialogs: suppressDialogs, Rollback: rollback), Pe.Shared.RevitData.Serialization.RevitDataJson.Wire),
-            ProductOpDispatcher.Wrap(op.Definition.Needs, document), cancellation).GetAwaiter().GetResult();
+        var ran = MemberProof.Run(_ui, document, _handler.Execute,
+            new ExecuteRevitScriptRequest(script, SourceName: name, TimeoutSeconds: timeoutSeconds, SuppressDialogs: suppressDialogs, Rollback: rollback),
+            cancellation: cancellation);
         Assert.That(ran.Response, Is.InstanceOf<ExecuteRevitScriptData>(), ran.Error?.ToString());
         return (ran, (ExecuteRevitScriptData)ran.Response!);
     }

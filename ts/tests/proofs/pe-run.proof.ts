@@ -1,3 +1,4 @@
+import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { RevitAgentRpcError } from "@positive-energy/sdk-client/client";
 import type {
   GenerationReloadResult,
@@ -212,7 +213,7 @@ Result(new {
     targetName = elem?.Name
 });`;
 
-async function probeViaLegacyScript(p: Proof, targetId = 0): Promise<DocProbe> {
+async function probeViaHost(p: Proof, targetId = 0): Promise<DocProbe> {
   return p.script<DocProbe>(INDEPENDENT_PROBE, { input: { targetId } });
 }
 
@@ -241,7 +242,7 @@ Result(true);`;
 
 async function runCorePeRunSuite(p: Proof, label: string) {
   const mainFence = p.doc.fence;
-  const baseline = await probeViaLegacyScript(p);
+  const baseline = await probeViaHost(p);
 
   const missingCommitFence = await peRun(p, null, {
     source: `Result("should-refuse");`,
@@ -287,6 +288,22 @@ async function runCorePeRunSuite(p: Proof, label: string) {
   expect(badIrreversiblePreview.response?.verdict).toBe("refused");
   expect(badIrreversiblePreview.response?.error?.code).toBe("ALLOW_IRREVERSIBLE_REQUIRES_COMMIT");
 
+  const bound = await peRun<{ keys: string[] }>(p, null, {
+    member: "cs:Pe.Shared.HostContracts.Run.CsMemberRegistry.Describe",
+    mode: "read",
+    input: {},
+  });
+  expect(bound.response.result?.keys.toSorted()).toEqual(
+    hostOpCatalog.flatMap((row) => (row.member ? [row.member] : [])).toSorted(),
+  );
+  const summary = await peRun<{ document: { documentKey: string } }>(p, mainFence, {
+    member:
+      "cs:Pe.Revit.Global.Services.Host.RevitDataRequestService.GetRevitAgentContextSummaryCore",
+    mode: "read",
+    input: {},
+  });
+  expect(summary.response.result?.document.documentKey).toBe(mainFence.documentKeyId);
+
   const unknownMember = await peRun(p, mainFence, {
     member: "cs:Pe.Nonexistent.Fake.Method",
     mode: "read",
@@ -331,7 +348,7 @@ Result(new { createdId });`,
   expect(readWriteAttempt.response.envelope?.rolledBack).toBe(true);
   expect(readWriteAttempt.response.changes?.kept).toBe(false);
 
-  const afterReadLeakAttempt = await probeViaLegacyScript(p);
+  const afterReadLeakAttempt = await probeViaHost(p);
   expect(afterReadLeakAttempt.name).toBe(baseline.name);
   expect(afterReadLeakAttempt.materialCount).toBe(baseline.materialCount);
   expect(afterReadLeakAttempt.isModifiable).toBe(false);
@@ -369,7 +386,7 @@ Result(new { duringName, createdId });`,
   expect(previewRun.response.envelope?.postRollbackResidue).toEqual([]);
   expect(previewRun.response.changes?.kept).toBe(false);
 
-  const afterPreview = await probeViaLegacyScript(p, previewRun.response.result!.createdId);
+  const afterPreview = await probeViaHost(p, previewRun.response.result!.createdId);
   expect(afterPreview.name).toBe(baseline.name);
   expect(afterPreview.materialCount).toBe(baseline.materialCount);
   expect(afterPreview.targetExists).toBe(false);
@@ -400,7 +417,7 @@ Result(new { createdId, name = doc.ProjectInformation.Name });`,
   expect(commitRun.response.changes?.kept).toBe(true);
 
   const committedId = commitRun.response.result!.createdId;
-  const afterCommit = await probeViaLegacyScript(p, committedId);
+  const afterCommit = await probeViaHost(p, committedId);
   expect(afterCommit.name).toBe(committedName);
   expect(afterCommit.targetExists).toBe(true);
   expect(afterCommit.targetName).toBe(committedMatName);
@@ -424,7 +441,7 @@ Result(new { deletedCount });`,
   expect(previewDelete.response.result?.deletedCount).toBeGreaterThan(0);
   expect(previewDelete.response.envelope?.postRollbackRestored).toBe(true);
   expect(previewDelete.response.envelope?.postRollbackResidue).toEqual([]);
-  const afterPreviewDelete = await probeViaLegacyScript(p, committedId);
+  const afterPreviewDelete = await probeViaHost(p, committedId);
   expect(afterPreviewDelete.targetExists).toBe(true);
   expect(afterPreviewDelete.targetName).toBe(committedMatName);
 
@@ -445,7 +462,13 @@ Result(new { deletedCount });`,
   const plainPath = join(p.folder, `guard-plain-${label}.rvt`);
   const centralPath = join(p.folder, `ws-central-${label}.rvt`);
   const localPath = join(p.folder, `ws-local-${label}.rvt`);
-  await p.script(SEED_EXTRA_MODELS, { input: { plainPath, centralPath, localPath } });
+  const seeded = await peRun<boolean>(p, mainFence, {
+    source: SEED_EXTRA_MODELS,
+    mode: "commit",
+    allowIrreversible: true,
+    input: { plainPath, centralPath, localPath },
+  });
+  expect(seeded.response.result).toBe(true);
 
   const otherDoc = await p.open(plainPath);
   const wsLocalDoc = await p.open(localPath);
@@ -491,7 +514,7 @@ try {
     input: { otherPath: plainPath },
   });
   const otherShaAfterSave = sha256File(plainPath);
-  const afterSecondarySave = await probeViaLegacyScript(p, committedId);
+  const afterSecondarySave = await probeViaHost(p, committedId);
 
   const secondaryCloseGuard = await peRun(p, mainFence, {
     source: `using System.Linq;

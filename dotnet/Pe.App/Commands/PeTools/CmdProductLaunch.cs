@@ -33,40 +33,40 @@ public abstract class ProductLaunchCommand : IExternalCommand {
 
 [Transaction(TransactionMode.Manual)]
 public sealed class CmdPeToolsHome : ProductLaunchCommand {
-    protected override string Route => PeRoutes.Home.Path;
+    protected override string Route => "/";
 }
 
 [Transaction(TransactionMode.Manual)]
 public sealed class CmdPea : ProductLaunchCommand {
-    protected override string Route => PeRoutes.Pea.Path;
+    protected override string Route => "/pea";
 }
 
 [Transaction(TransactionMode.Manual)]
 public sealed class CmdFamilyAudit : ProductLaunchCommand {
-    protected override string Route => PeRoutes.Families.Path;
+    protected override string Route => "/families";
 }
 
 [Transaction(TransactionMode.Manual)]
 public sealed class CmdTakeoffsWeb : ProductLaunchCommand {
-    protected override string Route => PeRoutes.Takeoffs.Path;
+    protected override string Route => "/takeoffs";
 }
 
 [Transaction(TransactionMode.Manual)]
 public sealed class CmdPodsWeb : ProductLaunchCommand {
-    protected override string Route => PeRoutes.Pods.Path;
+    protected override string Route => "/pods";
 }
 
 [Transaction(TransactionMode.Manual)]
 public sealed class CmdPodsScheduleCreator : ProductLaunchCommand {
-    protected override string Route => $"{PeRoutes.Pods.Path}?{PeRoutes.Pods.Keys.View}=schedules";
+    protected override string Route => "/pods?view=schedules";
 }
 
 [Transaction(TransactionMode.Manual)]
 public sealed class CmdPodsScheduleCapture : ProductLaunchCommand {
-    protected override string Route => $"{PeRoutes.Pods.Path}?{PeRoutes.Pods.Keys.View}=schedule-capture";
+    protected override string Route => "/pods?view=schedule-capture";
 }
 
 [Transaction(TransactionMode.Manual)]
 public sealed class CmdPodsFamilies : ProductLaunchCommand {
-    protected override string Route => $"{PeRoutes.Pods.Path}?{PeRoutes.Pods.Keys.View}=families";
+    protected override string Route => "/pods?view=families";
 }

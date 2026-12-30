@@ -13,7 +13,11 @@ public enum CsMemberDocumentKind { None, Document, ProjectDocument, FamilyDocume
 
 public sealed record CsMemberDescriptor(
     string MemberId, CsMemberDocumentKind DocumentKind, bool PureRead, bool RequiresRevitThread,
-    bool RequiresFence, Type? InputType, Type ReturnType, string? ExperimentalDiagnosticId = null);
+    bool RequiresFence, Type? InputType, Type ReturnType, string? ExperimentalDiagnosticId = null,
+    Type? ScopeType = null, bool RequiresVia = false, IReadOnlyList<string>? Writes = null);
+
+public sealed record MemberList(int HostContractVersion, IReadOnlyCollection<string> Keys);
+
 
 public interface ICsDocumentBinder {
     object? BindDocument(CsMemberDocumentKind kind, Type parameterType, object? rawDocument);
@@ -39,7 +43,7 @@ public static class CsMemberDocumentGate {
 public sealed class CsMemberBinding(CsMemberDescriptor descriptor, MethodInfo method, object? target, ParameterInfo? inputParam, ParameterInfo? docParam, bool hasCt) {
     public CsMemberDescriptor Descriptor { get; } = descriptor;
 
-    internal async Task<object?> InvokeAsync(JToken? input, object? rawDocument, ICsDocumentBinder binder, JsonSerializerSettings json, CancellationToken ct) {
+    internal async Task<object?> InvokeAsync(JToken? input, object? rawDocument, ICsDocumentBinder binder, JsonSerializerSettings json, CancellationToken ct, object? scope) {
         if (!method.IsStatic && target is null)
             throw new InvalidOperationException($"Member '{this.Descriptor.MemberId}' has no bound target instance.");
         var parameters = method.GetParameters();
@@ -48,6 +52,7 @@ public sealed class CsMemberBinding(CsMemberDescriptor descriptor, MethodInfo me
             var p = parameters[i];
             args[i] = inputParam is not null && p.Position == inputParam.Position ? DeserializeInput(this.Descriptor.MemberId, p, input, json)
                 : docParam is not null && p.Position == docParam.Position ? binder.BindDocument(this.Descriptor.DocumentKind, p.ParameterType, rawDocument)
+                : p.ParameterType == this.Descriptor.ScopeType ? scope ?? throw new InvalidOperationException("Missing member scope.")
                 : hasCt && p.ParameterType == typeof(CancellationToken) ? ct
                 : p.HasDefaultValue ? p.DefaultValue
                 : throw new InvalidOperationException($"Member '{this.Descriptor.MemberId}' has unsupported parameter '{p.Name}'.");
@@ -82,7 +87,13 @@ public sealed class CsMemberRegistry {
     public IReadOnlyCollection<string> RegisteredMemberIds => this._bindings.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray();
     public bool TryGet(string memberId, out CsMemberBinding binding) => this._bindings.TryGetValue(memberId, out binding!);
 
-    public CsMemberBinding RegisterMethod(MethodInfo method, object? target = null, string? memberId = null, bool pureRead = false, bool? requiresRevitThread = null, bool? requiresFence = null, string? experimentalDiagnosticId = null) {
+    public MemberList Describe() => new(Protocol.HostProtocol.ContractVersion, this.RegisteredMemberIds);
+
+    public CsMemberBinding Add(Delegate handler, bool requiresVia = false, bool? revitThread = null, bool? requiresFence = null, string[]? writes = null) =>
+        this.RegisterMethod(handler.Method, handler.Target, requiresRevitThread: revitThread, requiresFence: requiresFence,
+            pureRead: true, requiresVia: requiresVia, writes: writes);
+
+    public CsMemberBinding RegisterMethod(MethodInfo method, object? target = null, string? memberId = null, bool pureRead = false, bool? requiresRevitThread = null, bool? requiresFence = null, string? experimentalDiagnosticId = null, bool requiresVia = false, string[]? writes = null) {
         if (method is null) throw new ArgumentNullException(nameof(method));
         if (!method.IsStatic && target is null) throw new ArgumentException($"Instance method '{method.Name}' requires a target.", nameof(target));
         var id = memberId ?? CsMemberId.FromMethod(method);
@@ -90,8 +101,14 @@ public sealed class CsMemberRegistry {
         ParameterInfo? input = null, doc = null;
         var docKind = CsMemberDocumentKind.None;
         var hasCt = false;
+        Type? scope = null;
         foreach (var p in method.GetParameters()) {
             if (p.ParameterType == typeof(CancellationToken)) { hasCt = !hasCt ? true : throw new InvalidOperationException("Duplicate CancellationToken."); continue; }
+            if (p.ParameterType.BaseType?.FullName == "Pe.Revit.Operations.OperationScope") {
+                scope = scope is null ? p.ParameterType : throw new InvalidOperationException("Duplicate scope parameter.");
+                pureRead = false;
+                continue;
+            }
             var dk = p.ParameterType.FullName switch {
                 "Autodesk.Revit.DB.Document" or "Pe.Revit.Operations.RevitDocument" => CsMemberDocumentKind.Document,
                 "Pe.Revit.Operations.ProjectDocument" => CsMemberDocumentKind.ProjectDocument,
@@ -104,7 +121,7 @@ public sealed class CsMemberRegistry {
         var ret = method.ReturnType.IsGenericType && method.ReturnType.GetGenericTypeDefinition() == typeof(Task<>) ? method.ReturnType.GetGenericArguments()[0]
             : method.ReturnType == typeof(Task) ? typeof(void) : method.ReturnType;
         var exp = experimentalDiagnosticId ?? ReadExperimental(method) ?? ReadExperimental(method.DeclaringType);
-        var binding = new CsMemberBinding(new(id, docKind, pureRead, requiresRevitThread ?? docKind != CsMemberDocumentKind.None, requiresFence ?? (docKind != CsMemberDocumentKind.None && !pureRead), input?.ParameterType, ret, exp), method, target, input, doc, hasCt);
+        var binding = new CsMemberBinding(new(id, docKind, pureRead, requiresRevitThread ?? docKind != CsMemberDocumentKind.None, requiresFence ?? (docKind != CsMemberDocumentKind.None && !pureRead && scope?.Name != "TransactRead"), input?.ParameterType, ret, exp, scope, requiresVia, writes), method, target, input, doc, hasCt);
         return this._bindings.TryAdd(id, binding) ? binding : throw new InvalidOperationException($"Member '{id}' is already registered.");
     }
 
@@ -134,15 +151,17 @@ public sealed class CsMemberDispatcher(CsMemberRegistry registry) {
     public CsMemberRegistry Registry => registry;
     public bool TryResolve(string memberId, out CsMemberBinding binding) => registry.TryGet(memberId, out binding);
 
-    public Task<object?> InvokeAsync(string memberId, JToken? input, object? rawDocument, ICsDocumentBinder binder, IReadOnlyList<string>? optIn = null, CancellationToken cancellationToken = default) {
+    public Task<object?> InvokeAsync(string memberId, JToken? input, object? rawDocument, ICsDocumentBinder binder, IReadOnlyList<string>? optIn = null, CancellationToken cancellationToken = default, object? scope = null, string? via = null) {
         if (!CsMemberId.IsValid(memberId))
             throw BridgeOperationExceptions.BadRequest($"Invalid canonical C# member ID '{memberId}'.", [BridgeOperationExceptions.Issue("$.member", "INVALID_MEMBER_ID", $"Invalid member ID '{memberId}'.", null)]);
         if (!registry.TryGet(memberId, out var binding))
             throw BridgeOperationExceptions.BadRequest($"C# member '{memberId}' is not registered.", [BridgeOperationExceptions.Issue("$.member", "MEMBER_NOT_FOUND", $"C# member '{memberId}' is not registered.", null)]);
         if (binding.Descriptor.ExperimentalDiagnosticId is { } expId && (optIn is null || !optIn.Contains(expId, StringComparer.Ordinal)))
             throw BridgeOperationExceptions.Conflict($"C# member '{memberId}' requires experimental opt-in '{expId}'.", [BridgeOperationExceptions.Issue("$.optIn", "EXPERIMENTAL_OPT_IN_REQUIRED", $"Pass optIn: [\"{expId}\"] to invoke '{memberId}'.", null)]);
+        if (binding.Descriptor.RequiresVia && string.IsNullOrWhiteSpace(via))
+            throw BridgeOperationExceptions.BadRequest($"'{memberId}' is internal; invoke its derived command.");
         cancellationToken.ThrowIfCancellationRequested();
-        return binding.InvokeAsync(input, rawDocument, binder, InputJson, cancellationToken);
+        return binding.InvokeAsync(input, rawDocument, binder, InputJson, cancellationToken, scope);
     }
 
     private sealed class DefaultValueResolver : DefaultContractResolver {

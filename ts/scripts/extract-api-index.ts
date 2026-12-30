@@ -640,7 +640,9 @@ export function extractSdkClient(repoRoot: string) {
 }
 
 export function extractSkills(repoRoot: string, rootsOverride?: string[]) {
-  const def = ["ts/packages", "ts/products", "ts/apps", "dotnet"].map((r) => join(repoRoot, r));
+  const def = ["ts/packages", "ts/products", "ts/apps", "dotnet", ".agents/skills"].map((r) =>
+    join(repoRoot, r),
+  );
   const files = (rootsOverride ?? def).flatMap((r) => walk(r, (p) => basename(p) === "SKILL.md"));
   const out: SymbolEntry[] = [];
   let excludedHiddenCount = 0;
@@ -652,6 +654,7 @@ export function extractSkills(repoRoot: string, rootsOverride?: string[]) {
       const i = l.indexOf(":");
       if (i > 0) f[l.slice(0, i).trim()] = l.slice(i + 1).trim();
     }
+    if (file.startsWith(join(repoRoot, ".agents/skills")) && f.scope !== "core") continue;
     const spec: Spec = f.stability ? parseSpec(f.stability, f.diagnosticId) : STABLE;
     if (spec[0] === "hidden") {
       excludedHiddenCount++;
@@ -788,6 +791,7 @@ export function runExtractor(repoRoot: string) {
 }
 
 if (import.meta.main) {
+  await import("../packages/host-contracts/scripts/member-contracts.ts");
   const repoRoot = resolve(import.meta.dirname, "../..");
   const outDir = join(repoRoot, "ts/.generated/api-index");
   const res = runExtractor(repoRoot);

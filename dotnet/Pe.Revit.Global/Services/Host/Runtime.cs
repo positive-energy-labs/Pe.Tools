@@ -1,5 +1,4 @@
 using PeSdk.Public.Ui;
-using Pe.Shared.StorageRuntime.Modules;
 using Serilog;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -23,62 +22,22 @@ public record RuntimeStatus(
 );
 
 public static class HostRuntime {
-    private static readonly object Sync = new();
-    private static readonly Lazy<string?> ProcessSessionId = new(ComputeProcessSessionId);
-    private static SettingsRuntimeRegistry? _moduleRegistry;
-    private static string? _connectedSessionId;
-    private static int _generation;
+    private sealed record Session(int ModuleCount, string? Id);
+    private static volatile Session? _session;
+    public static string? ConnectedSessionId => _session?.Id;
 
-    public static string? ConnectedSessionId => _moduleRegistry is null ? null : _connectedSessionId ?? ProcessSessionId.Value;
+    internal static void Initialize(int moduleCount, string? sessionId) =>
+        _session = new(moduleCount, string.IsNullOrWhiteSpace(sessionId) ? ComputeProcessSessionId() : sessionId!.Trim());
 
-    public static int ConnectionGeneration => Volatile.Read(ref _generation);
-
-    internal static SettingsRuntimeRegistry RequireModuleRegistry() => RequireModuleRegistry(_moduleRegistry);
-
-    internal static SettingsRuntimeRegistry RequireModuleRegistry(SettingsRuntimeRegistry? registry) => registry
-        ?? throw new InvalidOperationException("HostRuntime.Initialize must run before binding product operations.");
-
-    public static void Initialize(
-        RevitTaskQueue revitTaskQueue,
-        Action<SettingsRuntimeRegistry>? configureModules = null,
-        string? sessionId = null
-    ) {
-        _ = revitTaskQueue ?? throw new ArgumentNullException(nameof(revitTaskQueue));
-        lock (Sync) {
-            Log.Information("Host runtime initializing.");
-            var registry = new SettingsRuntimeRegistry();
-            configureModules?.Invoke(registry);
-            _moduleRegistry = registry;
-            _connectedSessionId = string.IsNullOrWhiteSpace(sessionId) ? null : sessionId!.Trim();
-            Interlocked.Increment(ref _generation);
-            Log.Information(
-                "Host runtime initialized: Modules={ModuleCount}",
-                registry.GetModules().Count()
-            );
-        }
-    }
-
-    public static void Shutdown() {
-        lock (Sync) {
-            Log.Information("Host runtime shutdown.");
-            _moduleRegistry = null;
-            _connectedSessionId = null;
-        }
-    }
+    internal static void Shutdown() => _session = null;
 
     public static RuntimeStatus GetStatus() {
-        lock (Sync) {
-            var activeDocument = RevitUiSession.CurrentUIApplication.GetActiveDocument();
-            return new RuntimeStatus(
-                _moduleRegistry != null,
-                Process.GetCurrentProcess().Id,
-                activeDocument != null,
-                activeDocument?.Title,
-                _moduleRegistry?.GetModules().Count() ?? 0,
-                RevitUiSession.CurrentUIApplication.Application.VersionNumber,
-                RuntimeInformation.FrameworkDescription
-            );
-        }
+        var session = _session;
+        var ui = RevitUiSession.CurrentUIApplication;
+        var active = ui.GetActiveDocument();
+        using var process = Process.GetCurrentProcess();
+        return new(session is not null, process.Id, active is not null, active?.Title, session?.ModuleCount ?? 0,
+            ui.Application.VersionNumber, RuntimeInformation.FrameworkDescription);
     }
 
     internal static string ComputeSessionId(int processId, long processStartUtcUnixMs) {

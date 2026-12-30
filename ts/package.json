@@ -21,7 +21,7 @@
     "test:browser": "vp run --filter @pe/browser test",
     "test:browser:product": "tsc --project tests/e2e/tsconfig.json && node --import jiti/register tests/e2e/boot-smoke.ts",
     "codegen": "pnpm --fail-if-no-match --filter @pe/host-contracts codegen && node packages/product-catalog/scripts/codegen.ts && node scripts/refresh-command-table.ts",
-    "codegen:check": "node packages/host-contracts/scripts/ops-catalog-hash.ts && pnpm --fail-if-no-match --filter @pe/host-contracts codegen:check && node packages/product-catalog/scripts/codegen.ts --check && node scripts/refresh-command-table.ts --check",
+    "codegen:check": "pnpm --fail-if-no-match --filter @pe/host-contracts codegen:check && node packages/product-catalog/scripts/codegen.ts --check && node scripts/refresh-command-table.ts --check",
     "test": "vp run -r test",
     "dev": "vp run --filter @pe/host dev",
     "dev:no-revit": "vp run --filter @pe/host dev:no-revit"

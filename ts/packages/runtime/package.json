@@ -37,7 +37,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "node ../../packages/host-contracts/scripts/ops-catalog-hash.ts && vp pack",
+    "build": "vp pack",
     "dev": "vp pack --watch",
     "check": "vp check",
     "prepublishOnly": "vp run build"

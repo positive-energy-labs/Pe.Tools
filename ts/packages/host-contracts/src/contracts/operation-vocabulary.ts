@@ -3,8 +3,6 @@ import { Schema } from "effect";
 export const isReadEffect = (effect: string): boolean =>
   effect === "Read" || effect === "TransactRead";
 
-const hostOperationIntentSchema = Schema.Literals(["Read", "Mutate"]);
-
 const hostOperationCostTierSchema = Schema.Literals(["Cheap", "Bounded", "Expensive", "Mutation"]);
 
 const hostOperationVisibilitySchema = Schema.Literals([
@@ -33,15 +31,11 @@ export const hostOperationDefinitionSchema = Schema.Struct({
   effect: Schema.String,
   cardinality: Schema.String,
   internal: Schema.optional(Schema.Boolean),
-  rollsBack: Schema.optional(Schema.Boolean),
-  allowsFind: Schema.optional(Schema.Boolean),
   requestTypeName: Schema.optional(Schema.String),
   responseTypeName: Schema.optional(Schema.String),
   displayName: Schema.optional(Schema.String),
   description: Schema.optional(Schema.String),
   searchTerms: Schema.optional(Schema.Array(Schema.String)),
-  intent: Schema.optional(hostOperationIntentSchema),
-  usesTransactions: Schema.optional(Schema.Boolean),
   needs: hostOperationNeedsSchema,
   costTier: hostOperationCostTierSchema,
   visibility: Schema.optional(hostOperationVisibilitySchema),

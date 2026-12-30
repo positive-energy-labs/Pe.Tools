@@ -614,7 +614,8 @@ def setup():
     failed |= run("dotnet", "restore", "dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "-p:Configuration=Release")
 
     if not failed:
-        # Projects the native catalog every TypeScript check resolves, and packs the plugin bundle host tests load.
+        failed |= run("node", "ts/scripts/extract-api-index.ts")
+    if not failed:
         failed |= run("pnpm", "--filter", "@pe/host", "build", cwd=ROOT / "ts")
 
     model = sdk_model()

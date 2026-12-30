@@ -337,7 +337,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
 
         const recoverFinalClaim = Effect.fnUntraced(function* (fallbackMessage: string) {
           const recovered = yield* Effect.result(
-            transport.getOp(attempt.sessionId, attempt.requestId),
+            transport.getOp(attempt.sessionId, attempt.requestId, attempt.key),
           );
           if (recovered._tag !== "Success") return unknownDispatched(true, fallbackMessage);
           const envelope = recovered.success;
@@ -394,7 +394,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
           const rpcResult = yield* Effect.result(
             isInvoke
               ? transport.invokeOp(attempt.sessionId, request)
-              : transport.getOp(attempt.sessionId, attempt.requestId),
+              : transport.getOp(attempt.sessionId, attempt.requestId, attempt.key),
           );
           invoking = false;
 

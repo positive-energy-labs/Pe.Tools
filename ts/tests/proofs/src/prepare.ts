@@ -21,7 +21,7 @@ function run(cwd: string, command: readonly string[], env: NodeJS.ProcessEnv = {
 }
 
 function buildHost() {
-  run(join(ts, "packages/host-contracts"), ["node", "scripts/ops-catalog-hash.ts"]);
+  run(ts, ["node", "scripts/extract-api-index.ts"]);
   if (process.platform === "win32" && !process.env.T3CODE_PE_DIR)
     run(join(ts, "apps/host"), ["node", "scripts/stage-t3-runtime.mjs", "--cache"]);
   run(proofs, ["pnpm", "exec", "vp", "run", "host"], {

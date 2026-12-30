@@ -13,10 +13,13 @@ public class BridgeProjectHomeTests {
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         var folder = Directory.CreateDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"pe-stamp-{Guid.NewGuid():N}")).FullName;
         try {
-            var ops = OpRegistry.Read([typeof(ProjectHomeOps).Assembly]);
             (ProjectHomeGetData? Data, object? Error) Run(string key, JObject request) {
-                var run = OpRunner.RunAsync(ops[key], request.ToString(), new ProjectDocument(document), CancellationToken.None)
-                    .GetAwaiter().GetResult();
+                Delegate method = key switch {
+                    "project.home.set" => ProjectHomeOps.Set,
+                    "project.home.answer" => ProjectHomeOps.Answer,
+                    _ => ProjectHomeOps.Get
+                };
+                var run = MemberProof.Run(uiApplication, document, method, request, writes: ["projectHome"]);
                 return (run.Response as ProjectHomeGetData, run.Error);
             }
             ProjectHomeGetData Ok(string key, JObject request) {

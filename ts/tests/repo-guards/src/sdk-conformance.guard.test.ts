@@ -1,3 +1,4 @@
+import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { productInstallLayout } from "@pe/host-contracts/contracts";
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
@@ -14,37 +15,34 @@ interface ManifestPayload {
 }
 
 describe("SDK v2 static conformance guards", () => {
-  it("Guard A: ProductOpDispatcher sets RequiresFence: true on mutating ops and never falls back to ActiveUIDocument", () => {
-    const dispatcherPath = resolve(
-      REPO,
-      "dotnet/Pe.Revit.Global/Services/Host/ProductOpDispatcher.cs",
+  it("document-wide geometry requires a narrower subject or a rollback scope", () => {
+    const broad = hostOpCatalog.filter(
+      (row) =>
+        row.subject === "Document" &&
+        row.touches.includes("Geometry") &&
+        row.needs !== "family-document",
     );
-    const source = readFileSync(dispatcherPath, "utf8");
-    expect(source).not.toMatch(/RequiresFence\s*:\s*false/);
-    expect(source).toMatch(/RequiresFence\s*:\s*RequiresFenceFor\(op\)/);
-    expect(source).toMatch(/PeErrorCodes\.FenceRequired/);
-    expect(source).toMatch(/OutcomeFromScriptNonSuccess/);
+    expect(broad.some((row) => row.effect === "TransactRead")).toBe(true);
+    expect(broad.filter((row) => row.effect === "Read")).toEqual([]);
+  });
 
-    const catalogPath = resolve(REPO, "ts/packages/host-contracts/.cache/ops-catalog.json");
-    const catalog = JSON.parse(readFileSync(catalogPath, "utf8")) as {
-      readonly operations: ReadonlyArray<{
-        readonly key: string;
-        readonly effect: string;
-        readonly needs: string;
-      }>;
-    };
-    const docMutatingOps = catalog.operations.filter(
-      (op) =>
-        op.key === "scripting.execute" ||
-        op.key === "document.temporary.release" ||
-        (op.needs !== "nothing" &&
-          (op.effect === "ModelWrite" ||
-            op.effect === "SessionWrite" ||
-            op.effect === "Navigate" ||
-            op.effect === "Handoff")),
+  it("Guard A: pe.run checks document writes and reviewed revisions before invoking members", () => {
+    const source = readFileSync(
+      resolve(REPO, "dotnet/Pe.Revit.Scripting/Run/PeRunDispatcher.cs"),
+      "utf8",
     );
-    expect(docMutatingOps.length).toBeGreaterThan(5);
-    expect(docMutatingOps.some((op) => op.key === "scripting.execute")).toBe(true);
+    expect(source).toContain("descriptor?.RequiresFence == true");
+    expect(source).toContain("requiresFence && context.ExpectedFence is null");
+    expect(source).toContain("PeErrorCodes.FenceRequired");
+    expect(source).toContain("basis.Revision != r");
+    expect(source).toContain("MapScriptFailure");
+    expect(source).toContain("documents.ResolveActTarget");
+    expect(source).not.toMatch(/resolved \?\? uiApp.ActiveUIDocument/);
+    const registry = readFileSync(
+      resolve(REPO, "dotnet/Pe.Shared.HostContracts/Run/CsMemberDispatcher.cs"),
+      "utf8",
+    );
+    expect(registry).toContain("docKind != CsMemberDocumentKind.None && !pureRead");
   });
 
   it("Guard B: product.g.ts install layout matches product.payloads.json and SDK WiX conventions", () => {

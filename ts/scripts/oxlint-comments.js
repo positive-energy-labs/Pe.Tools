@@ -5,7 +5,6 @@ import { isEffectEdge } from "./oxlint-effect-edge.js";
 const repo = resolve(import.meta.dirname, "../..");
 
 export const generatedSources = new Set([
-  "dotnet/Pe.App/Host/PeRoutes.generated.cs",
   "ts/apps/host/src/product-executors.generated.ts",
   "ts/apps/web/src/routeTree.gen.ts",
   "ts/packages/host-contracts/src/agent/generated/command-axes.generated.ts",

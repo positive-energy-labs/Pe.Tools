@@ -8,7 +8,7 @@ import { scriptSourceRevision } from "../../../apps/host/src/script-revision.ts"
 const WHERE = `
 Pea finds a door by the words a coworker types, so every door needs a plain title and search terms.
 Write them where the door is declared:
-  C# operation        Title = "Restart Revit", Finds = ["restart", "crashed", ...] in its [Op(...)]
+  library member       summary and finds beside its public declaration
   host-local operation displayName and searchTerms beside its schema
   command              title and finds on the Command
   skill                a "finds: word, phrase, ..." line under description in SKILL.md

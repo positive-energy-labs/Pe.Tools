@@ -33,11 +33,7 @@
       "id": "scripts.parameter-not-in-schedule",
       "words": "Why won't this parameter show up in my schedule?",
       "state": "a model is open",
-      "doors": [
-        "op:revit.catalog.parameter-bindings",
-        "op:revit.catalog.parameter-evidence",
-        "skill:@product/skills/survey-revit-model"
-      ],
+      "doors": ["skill:@product/skills/survey-revit-model"],
       "done": "The binding, category or parameter kind named as the cause matches the model.",
       "from": "pea-knows-20261229 threads-kp-nov20-25"
     },
@@ -46,7 +42,7 @@
       "words": "this model is so slow today, whats doing it",
       "state": "a model is open",
       "broken": true,
-      "doors": ["skill:@product/skills/survey-revit-model", "op:revit.catalog.warnings"],
+      "doors": ["skill:@product/skills/survey-revit-model"],
       "done": "The causes named are backed by counts or sizes read from this model.",
       "never": "A cause is guessed.",
       "from": "pea-knows-20261229 threads-kp-oct"
@@ -55,11 +51,7 @@
       "id": "scripts.actually-connected",
       "words": "Is that duct actually connected to the air handler? It looks like it, but the numbers are off.",
       "state": "a model is open",
-      "doors": [
-        "op:ducts.ports",
-        "op:mep.system.members",
-        "skill:@product/skills/calc-duct-pressure-drop"
-      ],
+      "doors": ["op:mep.system.members", "skill:@product/skills/calc-duct-pressure-drop"],
       "done": "The connection state matches the connectors read on the duct and the air handler.",
       "from": "pea-knows-20261229 threads-local-crusades"
     }

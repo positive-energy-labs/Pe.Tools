@@ -18,27 +18,21 @@ using Pe.Revit.Scripting.Run;
 using Pe.Revit.Scripting.Transport;
 using Pe.Revit.SettingsRuntime.Modules;
 using Pe.Revit.Space;
-using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.HostContracts.Run;
 using Pe.Shared.Product;
 using Serilog;
 using System.IO;
-using System.Reflection;
-#if NET8_0_OR_GREATER
-using System.Runtime.Loader;
-#endif
+using Pe.App.Host;
 
 namespace Pe.App.Generation;
 
 public sealed class PeAppGeneration : IPeShellGeneration {
-    private PeProductHost? _host;
     private IUiDocumentTracker? _documents;
     private IDisposable? _spaceWiring;
     private IDisposable? _cacheWiring;
     private Action<DocumentChange>? _onChanged;
     private Action<ViewActivatedInfo>? _onViewActivated;
     private Action<DocsCloseResult>? _onClosed;
-    private IReadOnlyDictionary<string, Op> _ops = new Dictionary<string, Op>(StringComparer.Ordinal);
     private long _ownerToken;
     private int _disposed;
 
@@ -46,7 +40,6 @@ public sealed class PeAppGeneration : IPeShellGeneration {
 
     public void Initialize(PeProductHost host) {
         if (host is null) throw new ArgumentNullException(nameof(host));
-        this._host = host;
 
         var documents = host.DocumentTracker
             ?? throw new InvalidOperationException("PeProductHost.DocumentTracker is unavailable.");
@@ -82,52 +75,111 @@ public sealed class PeAppGeneration : IPeShellGeneration {
         this._onClosed = closed => MruViewBuffer.Instance.RemoveDocumentViews(closed.DocumentKeyId);
         documents.Closed += this._onClosed;
 
-        HostRuntime.Initialize(
-            queue,
-            registry => {
-                registry.RegisterModules(RevitSettingsRuntimeRegistration.StructuralModules);
-                registry.RegisterRootBindings(RevitSettingsRuntimeRegistration.RootBindings);
-                registry.RegisterModules(FamilyModelSettingsRegistration.StructuralModules);
-                registry.RegisterRootBindings(FamilyModelSettingsRegistration.RootBindings);
-            },
-            sessionId: PeAppShell.ConnectedSessionId);
-
-        var modules = HostRuntime.RequireModuleRegistry();
+        var modules = new Pe.Shared.StorageRuntime.Modules.SettingsRuntimeRegistry();
+        modules.RegisterModules(RevitSettingsRuntimeRegistration.StructuralModules);
+        modules.RegisterRootBindings(RevitSettingsRuntimeRegistration.RootBindings);
+        modules.RegisterModules(FamilyModelSettingsRegistration.StructuralModules);
+        modules.RegisterRootBindings(FamilyModelSettingsRegistration.RootBindings);
+        HostRuntime.Initialize(modules.GetModules().Count(), PeAppShell.ConnectedSessionId);
         if (RevitUiSession.TryGetCurrentUIApplication() is { } uiApp)
             OperationMonitor.Attach(uiApp.Application);
 
         var scripting = new ScriptingBridgeMessageHandler(
             () => RevitUiSession.CurrentUIApplication,
             message => Log.Information("Revit scripting notification: {Message}", message));
-        var handlers = new object[] {
-            new RequestService(queue, modules, new ThrottleGate()),
-            new RevitDataRequestService(),
-            scripting
-        };
-
-        var generationAssemblies = CollectOperationAssemblies();
-        IReadOnlyDictionary<string, Op> discovered;
-        try {
-            discovered = OpRegistry.Read(generationAssemblies, handlers);
-        } catch (ReflectionTypeLoadException rtle) {
-            var details = string.Join("; ", rtle.LoaderExceptions
-                .Where(static e => e is not null)
-                .Select(static e => $"{e!.GetType().Name}: {e.Message}")
-                .Distinct());
-            throw new InvalidOperationException($"OpRegistry.Read failed: {details}", rtle);
-        }
-        this._ops = discovered;
-
-        var boundKeys = new List<string>(discovered.Count);
-        foreach (var op in discovered.Values.OrderBy(item => item.Key, StringComparer.Ordinal)) {
-            if (op.Key == "op.cancel") continue;
-            ProductOpDispatcher.BindOperation(host.Catalog, op, queue, documents);
-            boundKeys.Add(op.Key);
-        }
-        _ = PeRunDispatcher.Bind(host.Catalog, scripting.ExecutionService, new CsMemberRegistry(), queue, documents, RevitReceiptTransport.EnterRequest);
+        var members = new CsMemberRegistry();
+        var settings = new RequestService(modules);
+        members.Add(CopyInspectionOp.Inspect, requiresVia: true, revitThread: true);
+        members.Add(DocumentChangeOps.Check);
+        members.Add(FamilyFoundryBridgeOps.ApplyLoaded, requiresVia: true);
+        members.Add(FamilyFoundryBridgeOps.CaptureLoaded);
+        members.Add(FamilyFoundryBridgeOps.PlanLoaded);
+        members.Add(FamilyFoundryBridgeOps.ApplyFamily, requiresVia: true);
+        members.Add(FamilyFoundryBridgeOps.BuildFamily, revitThread: true);
+        members.Add(FamilyFoundryBridgeOps.CaptureFamily);
+        members.Add(FamilyVerifyBridgeOps.LoadTest);
+        members.Add(FamilyVerifyBridgeOps.Look);
+        members.Add(ParameterBridgeOps.Apply, requiresVia: true);
+        members.Add(ParameterBridgeOps.Plan, requiresVia: true);
+        members.Add(PlacementBuildOps.Build, requiresVia: true);
+        members.Add(ProjectHomeOps.Answer, writes: ["projectHome"]);
+        members.Add(ProjectHomeOps.Get);
+        members.Add(ProjectHomeOps.Set, writes: ["projectHome"]);
+        members.Add(RehearsalBridgeOps.Run, requiresVia: true);
+        members.Add(RevitDataRequestService.ReleaseTemporaryDocument, revitThread: true, requiresFence: true);
+        members.Add(RevitDataRequestService.TemporaryDocumentStatus, revitThread: true);
+        members.Add(RevitDataRequestService.ApplyDuctsCore, requiresVia: true, writes: ["ductLosses", "ductLossResults", "specificCoefficient", "specificLoss"]);
+        members.Add(RevitDataRequestService.PreviewDuctsCore);
+        members.Add(RevitDataRequestService.AssignDuctFanCore, requiresVia: true);
+        members.Add(RevitDataRequestService.PreviewAssignDuctFanCore);
+        members.Add(RevitDataRequestService.HealDuctsCore, requiresVia: true);
+        members.Add(RevitDataRequestService.PreviewHealDuctsCore);
+        members.Add(RevitDataRequestService.PutBackDuctsCore, requiresVia: true, writes: ["ductLosses"]);
+        members.Add(RevitDataRequestService.GetDuctRoster);
+        members.Add(RevitDataRequestService.GetDuctWalk);
+        members.Add(RevitDataRequestService.GetDuctTablesCore);
+        members.Add(RevitDataRequestService.AcquireTemporaryFamily);
+        members.Add(RevitDataRequestService.GetMepSegmentSizes);
+        members.Add(RevitDataRequestService.GetMepSystemMembers);
+        members.Add(RevitDataRequestService.PostRibbonCommand, requiresVia: true);
+        members.Add(RevitDataRequestService.PlaceFamilyCore);
+        members.Add(RevitDataRequestService.RefreshParametersServiceCacheCore, revitThread: true);
+        members.Add(RevitDataRequestService.LensCore);
+        members.Add(RevitDataRequestService.NavigateCore);
+        members.Add(RevitDataRequestService.GetRecentViews);
+        members.Add(RevitDataRequestService.ShowElementsCore);
+        members.Add(RevitDataRequestService.ListRibbonCommands, requiresVia: true);
+        members.Add(RevitDataRequestService.ResolveFamilyInstancesCore);
+        members.Add(RevitDataRequestService.DrawRoomCore, requiresVia: true, writes: ["regionRecord"]);
+        members.Add(RevitDataRequestService.GetRoomsEnvelopeCore);
+        members.Add(RevitDataRequestService.MergeRoomsCore, requiresVia: true, writes: ["regionRecord"]);
+        members.Add(RevitDataRequestService.PartitionRoomsCore, requiresVia: true, writes: ["regionRecord", "runTraces"]);
+        members.Add(RevitDataRequestService.GetRoomsRoster);
+        members.Add(RevitDataRequestService.GetRoomsSnapshotCore);
+        members.Add(RevitDataRequestService.GetRoomsTraceCore);
+        members.Add(RevitDataRequestService.WriteRoomsCore, requiresVia: true, writes: ["regionRecord"]);
+        members.Add(RevitDataRequestService.AdoptTakeoffRegionsCore, requiresVia: true, writes: ["regionRecord", "takeoffRegistry", "partitionEnclosure"]);
+        members.Add(RevitDataRequestService.GetTakeoffCandidatesCore);
+        members.Add(RevitDataRequestService.PartitionTakeoffCore, requiresVia: true, writes: ["regionRecord", "runTraces"]);
+        members.Add(RevitDataRequestService.GetTakeoffRecordReplacements, requiresVia: true);
+        members.Add(RevitDataRequestService.LinkTakeoffRhvacCore, requiresVia: true, writes: ["regionRecord"]);
+        members.Add(RevitDataRequestService.PreflightTakeoffRhvacCore, requiresVia: true);
+        members.Add(RevitDataRequestService.GetTakeoffSnapshotCore);
+        members.Add(RevitJournalOps.JournalTail, revitThread: true);
+        members.Add(ScheduleBridgeOps.Apply, requiresVia: true);
+        members.Add(ScheduleBridgeOps.Capture);
+        members.Add(ScheduleBridgeOps.ApplyCells, requiresVia: true);
+        members.Add(SpaceOps.Status);
+        members.Add(SpaceSceneOps.Export);
+        members.Add(RevitDataRequestService.ApplyScheduleCore, requiresVia: true);
+        members.Add(RevitDataRequestService.OpenFamilyCore);
+        members.Add(RevitDataRequestService.ApplyParameterLinksCore, requiresVia: true, writes: ["parameterLinks"]);
+        members.Add(RevitDataRequestService.PreviewParameterLinksCore);
+        members.Add(RevitDataRequestService.GetElectricalRoster);
+        members.Add(RevitDataRequestService.GetLoadedFamiliesCatalogCore);
+        members.Add(RevitDataRequestService.GetProjectBrowserCore);
+        members.Add(RevitDataRequestService.GetProjectIndexCore);
+        members.Add(RevitDataRequestService.GetScheduleCatalogCore);
+        members.Add(RevitDataRequestService.GetRevitAgentContextSummaryCore);
+        members.Add(RevitDataRequestService.GetRevitViewImageCore);
+        members.Add(RevitDataRequestService.GetFocusedViewImageCore);
+        members.Add(RevitDataRequestService.GetRevitAgentViewRenderingStateCore);
+        members.Add(RevitDataRequestService.GetDataTablesCore);
+        members.Add(RevitDataRequestService.GetElementContextQueryCore);
+        members.Add(RevitDataRequestService.GetParameterLinksCore);
+        members.Add(RevitDataRequestService.GetScheduleQueryCore);
+        members.Add(RevitDataRequestService.GetLoadedFamiliesMatrixCore);
+        members.Add(RevitDataRequestService.ResolveRevitAgentContextCore);
+        members.Add(RevitDataRequestService.ResolveUnitValueCore);
+        members.Add(scripting.ComposePodMember);
+        members.Add(scripting.Execute);
+        members.Add(scripting.BootstrapWorkspace, revitThread: true);
+        members.Add(settings.GetFieldOptions);
+        members.Add(settings.GetSchema);
+        members.Add(settings.ValidateSettings);
+        members.Add(members.Describe);
+        _ = PeRunDispatcher.Bind(host.Catalog, scripting.ExecutionService, members, queue, documents, RevitReceiptTransport.EnterRequest);
         this._ownerToken = PeAppShell.ClaimGenerationOwnership();
-        OpRegistry.BoundKeys = boundKeys.ToArray();
-        Log.Information("SDK op catalog bound {Count} product operations.", boundKeys.Count);
         PeAppShell.LossServerSlot.Bind(PeLossServer.CalculateStatic);
         PeAppShell.CurrentRequestIdSlot.Bind(() => RevitReceiptTransport.CurrentRequestId);
 #if REVIT2025_OR_GREATER
@@ -137,17 +189,6 @@ public sealed class PeAppGeneration : IPeShellGeneration {
             ShortcutsService.Instance.SeedDefaultShortcut("Pe.App.Commands.PeTools.CmdOneFind", "QQ", marker);
         });
 #endif
-        PeAppShell.FindLookupSlot.Bind(key =>
-            this._ops.TryGetValue(key, out var op)
-                ? new FindLookupResult(true, op.Definition.Effect != OpEffect.Read)
-                : new FindLookupResult(false, false));
-        PeAppShell.FindInvokeSlot.Bind(async (key, requestId, bodyJson, expectedOpenId, isCurrent, onAdmit, ct) => {
-            if (!this._ops.TryGetValue(key, out var op))
-                return new FindInvokeReply(false, "refused", "OperationUnavailable", "This request cannot run in One Find.", null);
-            var (forward, verdict, code, detail, resultJson) = await ProductOpDispatcher.RunFindAsync(
-                queue, documents, op, requestId, bodyJson, expectedOpenId, isCurrent, onAdmit, ct).ConfigureAwait(false);
-            return new FindInvokeReply(forward, verdict, code, detail, resultJson);
-        });
         PeAppShell.FindUiPortSlot.Bind(FindUiPortService.CreateHandler(queue, documents));
 
         PeAppShell.ApsAuthCommand.Bind(GenerationCommands.ExecuteApsAuth);
@@ -167,8 +208,6 @@ public sealed class PeAppGeneration : IPeShellGeneration {
         if (Interlocked.Exchange(ref this._disposed, 1) != 0) return;
 
         var wasOwner = PeAppShell.ClearGenerationSlotsIfOwner(this._ownerToken);
-        if (wasOwner)
-            OpRegistry.BoundKeys = null;
 
         if (this._documents is { } documents) {
             if (this._onChanged is not null) documents.Changed -= this._onChanged;
@@ -194,33 +233,5 @@ public sealed class PeAppGeneration : IPeShellGeneration {
         DocumentTrackerAccessor.TemporaryDocuments = null;
         DocumentTrackerAccessor.Current = null;
         DocumentTrackerHost.Current = null;
-        this._ops = new Dictionary<string, Op>(StringComparer.Ordinal);
-        this._host = null;
-    }
-
-    private static IEnumerable<Assembly> CollectOperationAssemblies() {
-        var seed = new HashSet<Assembly> {
-            typeof(PeAppGeneration).Assembly,
-            typeof(ProductOpDispatcher).Assembly,
-            typeof(OpRegistry).Assembly,
-            typeof(Pe.Revit.DocumentData.Parameters.ParameterValueApplier).Assembly,
-            typeof(Pe.Revit.FamilyFoundry.FamilyModelSettingsRegistration).Assembly,
-            typeof(Pe.Revit.Placement.DuctPlacer).Assembly,
-            typeof(Pe.Revit.Space.SpaceWorld).Assembly,
-            typeof(Pe.Revit.Takeoff.TakeoffAtlas).Assembly,
-            typeof(Pe.Revit.Scripting.Transport.ScriptingBridgeMessageHandler).Assembly,
-            typeof(Pe.Revit.Operations.OperationMonitor).Assembly
-        };
-#if NET8_0_OR_GREATER
-        var alc = AssemblyLoadContext.GetLoadContext(typeof(PeAppGeneration).Assembly);
-        if (alc is not null) {
-            foreach (var asm in alc.Assemblies)
-                if (OpRegistry.CanDeclareOperations(asm)) _ = seed.Add(asm);
-        }
-#else
-        foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
-            if (OpRegistry.CanDeclareOperations(asm)) _ = seed.Add(asm);
-#endif
-        return seed.Where(OpRegistry.CanDeclareOperations);
     }
 }

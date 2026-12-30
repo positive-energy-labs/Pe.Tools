@@ -32,7 +32,7 @@ public enum FanBlockerKind {
     [EnumMember(Value = "write-target")] WriteTarget
 }
 
-[Description("Native words published in the snapshot catalog, projected by host-typegen.")]
+[Description("Native fan vocabulary published in the snapshot catalog.")]
 public sealed record DuctFanVocabulary(IReadOnlyList<DuctUnitKind> UnitKinds, IReadOnlyList<FanBlockerKind> BlockerKinds) {
     public static DuctFanVocabulary All { get; } = new(
         (DuctUnitKind[])Enum.GetValues(typeof(DuctUnitKind)),

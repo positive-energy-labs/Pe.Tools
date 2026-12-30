@@ -14,7 +14,6 @@ public sealed class DocumentChangesProofTests {
     [Test]
     public void OnlyAnUnchangedDocumentWithCompleteHistoryCanReuseItsBasis(UIApplication uiApplication) {
         using var scope = new Pe.Revit.Tests.Proofs.ScopedTestTracker(uiApplication);
-        var op = OpRegistry.Read([typeof(DocumentChangeOps).Assembly])["revit.context.document-changes"];
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
             scope.Tracker.SyncWithUiApplication(uiApplication);
@@ -50,11 +49,7 @@ public sealed class DocumentChangesProofTests {
             Assert.That(Check(other, DocumentChangeDomain.Ducts).Verdict, Is.EqualTo(DocumentChangeVerdict.Unknown));
 
             DocumentChangesData Check(DocumentBasis since, DocumentChangeDomain? domain = null) {
-                var body = JsonConvert.SerializeObject(new DocumentChangesRequest(since.ToWire(), domain), RevitDataJson.Wire);
-                var ran = OpRunner.RunAsync(op, body, ProductOpDispatcher.Wrap(op.Definition.Needs, doc),
-                    CancellationToken.None).GetAwaiter().GetResult();
-                Assert.That(ran.Response, Is.InstanceOf<DocumentChangesData>(), ran.Error?.ToString());
-                return (DocumentChangesData)ran.Response!;
+                return DocumentChangeOps.Check(new DocumentChangesRequest(since.ToWire(), domain), new Pe.Revit.Operations.RevitDocument(doc));
             }
 
             bool Unchanged(DocumentBasis since) => Check(since).Unchanged;
