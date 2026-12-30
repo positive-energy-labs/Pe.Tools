@@ -167,6 +167,26 @@ public sealed class SameNameSharedReplacementTests {
         } finally { RevitFamilyFixtureHarness.CloseDocument(document); }
     }
 
+    [TestCase("2.0.0")]
+    [TestCase("2.0.1")]
+    public void Spec_version_alone_is_no_difference(string version) {
+        Document? document = null;
+        try {
+            document = this.Build(array: false);
+            var depth = Shared(SpecTypeId.Length);
+            depth["sharedSpecId"] = $"{SpecTypeId.Length.TypeId.Split('-')[0]}-{version}";
+            var patch = new FamilyPatch { Patch = new JObject { ["parameters"] = new JObject { ["Depth"] = depth } } };
+            Func<Document, FamilySharedParameterSource> source = d => new(d, []);
+            var apply = new ReconcileFamily(patch, expectedPlanHash: document.PreviewFamily(patch, sharedSource: source).PlanHash, sharedSource: source);
+            using var processor = new OperationProcessor(document);
+            var (_, error) = processor.ProcessQueue(new OperationQueue().Add(apply)).contexts.Single().OperationLogs;
+            Assert.That(error, Is.Null, error?.ToString());
+            Assert.That(apply.LastReceipt?.Converged, Is.True);
+            Assert.That(document.FamilyManager.FindParameter("Depth")!.GUID.ToString(), Is.EqualTo((string?)depth["sharedGuid"]));
+            Assert.That(document.PreviewFamily(patch, sharedSource: source).Changes, Is.Empty, "the same patch plans nothing more");
+        } finally { RevitFamilyFixtureHarness.CloseDocument(document); }
+    }
+
     private static void Hops(Document document, JObject original, int finalHop) {
         using var processor = new OperationProcessor(document);
         Func<Document, FamilySharedParameterSource> source = d => new(d, []);

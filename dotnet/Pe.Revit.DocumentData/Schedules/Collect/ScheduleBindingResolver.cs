@@ -5,6 +5,8 @@ using Pe.Shared.RevitData.Schedules;
 namespace Pe.Revit.DocumentData.Schedules.Collect;
 
 internal static class ScheduleBindingResolver {
+    private const string MissingParameter =
+        "An element in this row does not have this parameter. Add it to the family or the project first.";
 
     public sealed record BindingColumn(
         int ColumnNumber,
@@ -30,9 +32,17 @@ internal static class ScheduleBindingResolver {
     ) {
         var blocker = ClassifyBlocker(column.Field);
         if (blocker != ScheduleCellBindingBlocker.None)
-            return Blocked(column.ColumnNumber, blocker, blocker == ScheduleCellBindingBlocker.RelatedElementField
-                ? $"The {column.Field.FieldType} field does not belong to the scheduled element."
-                : null);
+            return Blocked(column.ColumnNumber, blocker, blocker switch {
+                ScheduleCellBindingBlocker.CalculatedField =>
+                    "Revit calculates this column. Edit the parameters in its formula instead.",
+                ScheduleCellBindingBlocker.CombinedParameterField =>
+                    "This column joins several parameters. Edit each parameter on the element instead.",
+                ScheduleCellBindingBlocker.RelatedElementField =>
+                    $"The {column.Field.FieldType} field does not belong to the scheduled element.",
+                ScheduleCellBindingBlocker.NonStandardDisplay =>
+                    "This column shows a total, minimum or maximum. Edit the parameter on each element instead.",
+                _ => MissingParameter
+            });
         if (boundElements.Count == 0)
             return Blocked(column.ColumnNumber, ScheduleCellBindingBlocker.AmbiguousMembership,
                 "This row does not uniquely identify its owners. Add a distinguishing column.");
@@ -52,7 +62,7 @@ internal static class ScheduleBindingResolver {
         }
 
         if (resolved.Count != boundElements.Count)
-            return Blocked(column.ColumnNumber, ScheduleCellBindingBlocker.ParameterNotFound);
+            return Blocked(column.ColumnNumber, ScheduleCellBindingBlocker.ParameterNotFound, MissingParameter);
 
         var targets = resolved.Select(item => ParameterTargets.Read(item.Source, item.Parameter, column.FieldName))
             .Distinct().OrderBy(item => item.ElementId).ThenBy(item => item.ParameterId).ToList();
@@ -96,7 +106,7 @@ internal static class ScheduleBindingResolver {
         return ScheduleCellBindingBlocker.None;
     }
 
-    private static ScheduleCellBinding Blocked(int columnNumber, ScheduleCellBindingBlocker blocker, string? reason = null) =>
+    private static ScheduleCellBinding Blocked(int columnNumber, ScheduleCellBindingBlocker blocker, string reason) =>
         new(
             columnNumber,
             [],

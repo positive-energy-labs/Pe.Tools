@@ -25,7 +25,8 @@ public record DataTableColumnSpec(string Heading) {
 public record DataTableRowSpec(string Key) {
     [Description(
         "Cell values aligned to the table's column order. Numbers are invariant-culture strings.\n" +
-        "Null clears the cell; a shorter list leaves trailing cells untouched.\n            ")]
+        "Null clears a text cell and leaves an empty number cell empty; Revit cannot blank a number it already holds.\n" +
+        "A shorter list leaves trailing cells untouched.\n            ")]
     public List<string?> Values { get; init; } = [];
 }
 

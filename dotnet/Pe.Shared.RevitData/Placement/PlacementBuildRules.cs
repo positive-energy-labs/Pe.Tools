@@ -1,6 +1,17 @@
 namespace Pe.Shared.RevitData.Placement;
 
 public static class PlacementBuildRules {
+    public const string RouteLevers = "Cheapest first: trunk.elevationFt, then a keepOut, then endpoints, then clearanceIn.";
+
+    public static string? UnloadedLinks(IEnumerable<string> names) {
+        var links = names.Distinct(StringComparer.Ordinal).Select(name => $"'{name}'").ToList();
+        if (links.Count == 0) return null;
+        var (noun, them) = links.Count == 1 ? ("link", "it") : ("links", "them");
+        return $"Revit has not loaded the {noun} {string.Join(", ", links)}, so Pe cannot see what is inside {them} and confirms no route in this model. "
+            + $"Load {them} in Revit (Manage Links), or remove {them} if the project no longer needs {them}, then try again. "
+            + "Moving or resizing the route does not help.";
+    }
+
     public static string? ValidateRequestShape(PlacementBuildRequest request) {
         if (request is null)
             return "Placement build request is required.";

@@ -1,5 +1,9 @@
 import { expect, test } from "vite-plus/test";
-import { fromRevit, size } from "../../../../examples/pods/hydronic/pages/sizing/size.mjs";
+import {
+  fromRevit,
+  size,
+  unsetLimits,
+} from "../../../../examples/pods/hydronic/pages/sizing/size.mjs";
 
 const INCHES = {
   "3/8": 9.525,
@@ -55,4 +59,26 @@ test("a pipe whose stored feet differ from the catalog in the last digits still 
   expect(pipes.map(({ diameter }) => diameter)).toEqual(Object.values(INCHES));
   const { rows } = size(pipes, catalogs, { maxVelocity: 10, maxFriction: 100_000 }, {});
   expect(rows.map(({ status }) => status)).not.toContain("undersized");
+});
+
+test("no pipe gets a diameter until both limits are set", () => {
+  const { pipes, catalogs } = read((feet) => feet);
+  const chosen = { [pipes[0]!.uniqueId]: 101.6 };
+  for (const [limits, unset] of [
+    [{ maxVelocity: null, maxFriction: null }, ["maxVelocity", "maxFriction"]],
+    [{ maxVelocity: 10, maxFriction: null }, ["maxFriction"]],
+    [{ maxVelocity: null, maxFriction: 100_000 }, ["maxVelocity"]],
+  ] as const) {
+    expect(unsetLimits(limits)).toEqual(unset);
+    expect(size(pipes, catalogs, limits, chosen)).toEqual({
+      rows: [],
+      unresolved: [],
+      pumpHead: { pa: null, greyed: true },
+    });
+  }
+  const both = { maxVelocity: 10, maxFriction: 100_000 };
+  expect(unsetLimits(both)).toEqual([]);
+  const { rows } = size(pipes, catalogs, both, chosen);
+  expect(rows).toHaveLength(pipes.length);
+  expect(rows.every(({ candidate }) => candidate !== null)).toBe(true);
 });

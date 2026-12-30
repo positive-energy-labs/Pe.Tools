@@ -38,7 +38,11 @@ const reader = {
   readings: { consumes: [SIZING] },
 };
 
-async function hydronic(options: { pipes: number; members?: number }) {
+async function hydronic(options: {
+  pipes: number;
+  members?: number;
+  firm?: { maxVelocity?: number; maxFriction?: number };
+}) {
   const owner = join(webClient, "pe-web-build.json");
   expect(
     existsSync(owner) && (JSON.parse(readFileSync(owner, "utf8")) as { service: string }).service,
@@ -57,7 +61,10 @@ async function hydronic(options: { pipes: number; members?: number }) {
   mkdirSync(join(isolatedRoot, "shared-drive", PROJECT.folder), { recursive: true });
   const firm = join(isolatedRoot, "shared-drive", "Software", "Pe.Tools", "Settings");
   mkdirSync(firm, { recursive: true });
-  writeFileSync(join(firm, "hydronic.json"), JSON.stringify({ maxFriction: 500 }));
+  writeFileSync(
+    join(firm, "hydronic.json"),
+    JSON.stringify(options.firm ?? { maxVelocity: 1.5, maxFriction: 500 }),
+  );
   const world = hydronicWorld(options);
   const boot = async () => {
     const host = await bootHost({
@@ -415,6 +422,60 @@ test("Chromium: Hydronic keeps limits and diameters, records one, shares its res
     await pod.close();
   }
 }, 180_000);
+
+test("Chromium: Hydronic sizes nothing and names the missing limit until both are set", async () => {
+  const pod = await hydronic({ pipes: 2, firm: {} });
+  const { input, inPage, text, type } = pod;
+  const NO_VELOCITY = "Max velocity is not set. An engineer sets it in Settings.";
+  const NO_FRICTION = "Max friction is not set. An engineer sets it in Settings.";
+  const NOTHING = "No pipe is sized until both limits are set.";
+  const shared = () =>
+    inPage<{ ok: boolean }[]>(
+      `Promise.all([win.pe.consume("${SIZING}"), win.pe.consume("${DEMAND}")])`,
+    );
+  const sizesNothing = async () => {
+    await expect.poll(text).toContain(NOTHING);
+    expect(await text()).not.toContain("Pump head");
+    expect(await inPage(`doc.querySelectorAll("table").length`)).toBe(0);
+    await expect.poll(async () => (await shared()).map(({ ok }) => ok)).toEqual([false, false]);
+  };
+  const clear = async (selector: string) => {
+    await pod.focus(selector);
+    await input.press("Backspace");
+    await input.press("Enter");
+  };
+  try {
+    await pod.go("hydronic--sizing", DOC_KEY);
+    await expect.poll(text, { timeout: 20_000 }).toContain("Hydronic Supply 1 was read");
+    await sizesNothing();
+    expect(await text()).toContain(NO_VELOCITY);
+    expect(await text()).toContain(NO_FRICTION);
+    expect(await pod.valueOf(pod.LIMIT(1))).toBe("");
+    expect(await pod.valueOf(pod.LIMIT(2))).toBe("");
+    await input.shot(join(shots, "8-no-limits-1600.png"));
+
+    await type(pod.LIMIT(2), "500");
+    await input.press("Enter");
+    await expect.poll(text).not.toContain(NO_FRICTION);
+    expect(await text()).toContain(NO_VELOCITY);
+    await sizesNothing();
+
+    await type(pod.LIMIT(1), "1.5");
+    await input.press("Enter");
+    await expect.poll(text).toContain("Pump head");
+    expect(await text()).not.toContain(NOTHING);
+    await expect.poll(async () => (await shared()).map(({ ok }) => ok)).toEqual([true, true]);
+    expect(await inPage(`doc.querySelector("tbody tr").cells[2].textContent`)).toBe("40");
+
+    await clear(pod.LIMIT(2));
+    await expect.poll(text).toContain(NO_FRICTION);
+    expect(await text()).not.toContain(NO_VELOCITY);
+    await sizesNothing();
+    await input.shot(join(shots, "9-one-limit-1600.png"));
+  } finally {
+    await pod.close();
+  }
+}, 60_000);
 
 test("Chromium: a recorded value keeps the rows it was based on and asks for review when they change, without a reload", async () => {
   const pod = await hydronic({ pipes: 2 });

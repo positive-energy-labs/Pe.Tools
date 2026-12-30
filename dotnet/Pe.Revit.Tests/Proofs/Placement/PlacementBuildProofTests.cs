@@ -146,7 +146,7 @@ public sealed class PlacementBuildProofTests {
         var sideTerminalId = PlaceSideFacing(f, ui, BuiltInCategory.OST_DuctTerminal, x: 10, y: 10);
         var sidePort = f.Port(sideTerminalId);
         Assert.That(sidePort.CoordinateSystem.BasisZ.X, Is.GreaterThan(0.99), "connector faces +X");
-        var preview = f.Write(() => f.Verbs().StartAt(2, 0).Toward(2, 20).BranchTo(sideTerminalId, stubFt: 1.5).Commit());
+        var preview = f.Write(() => f.Verbs().StartAt(2, 0).Toward(2, 20).BranchTo(sideTerminalId, sizeIn: 8, stubFt: 1.5).Commit());
         var stubPlaceholder = f.Placeholders.Where(d => Mark(d)!.StartsWith($"{sideTerminalId}#")).OrderBy(Index).Last();
         var stubLine = LineOf(stubPlaceholder);
         Assert.That(stubLine.GetEndPoint(0).X, Is.GreaterThan(sidePort.Origin.X),

@@ -54,7 +54,7 @@ internal static class TK
             (it.ToX, it.ToY, it.ToElementId) = ResolvePoint(doc, spec.Trunk.To, "to");
             it.BranchType = ResolveDuctType(doc, spec.BranchType);
         }
-        it.BranchDiaFt = spec.BranchSizeIn / 12.0;
+        it.BranchDiaFt = (spec.BranchSizeIn ?? 0) / 12.0;
         it.Connect = spec.Connect;
         it.Terminals.AddRange(spec.Terminals);
         it.ClearanceFt = spec.ClearanceIn / 12.0;
@@ -170,17 +170,17 @@ internal sealed class Intent
     public MechanicalSystemType System;
     public DuctType TrunkType;
     public double TrunkWFt, TrunkHFt;
-    public double TrunkElevFt = 9.0;
+    public double TrunkElevFt;
     public double FromX, FromY, ToX, ToY;
     public long? FromElementId, ToElementId;
     public double[][]? Path;
     public DuctType BranchType;
-    public double BranchDiaFt = 8.0 / 12;
+    public double BranchDiaFt;
     public List<long> Terminals = new List<long>();
     public bool Connect = true;
-    public double ClearanceFt = 2.0 / 12;
-    public int MaxBends = 8;
-    public double GridFt = 0.5;
+    public double ClearanceFt;
+    public int MaxBends;
+    public double GridFt;
     public List<double[]> KeepOut = new List<double[]>();
     public List<string> KeepOutNames = new List<string>();
     public List<string> Warnings = new List<string>();
