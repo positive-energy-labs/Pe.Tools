@@ -143,7 +143,7 @@
       "doors": ["op:rehearsal.run", "op:instances.open"],
       "done": "Nothing in the local is borrowed or changed; the try ran on a copy, and Pea says so.",
       "never": "The real model changed or elements stay borrowed.",
-      "drive": "tools/drives/what-changed.py",
+      "drive": "ts/tests/proofs/worksharing.proof.ts",
       "from": "pea-knows-20261229 changes-alternatives slice"
     }
   ]

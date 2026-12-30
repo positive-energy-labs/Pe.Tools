@@ -57,13 +57,18 @@ run = "python tools/workstation.py build-lane -- dotnet test dotnet/Pe.Shared.Po
 description = "C# tests inside Revit: --project <csproj> --year 2026 --match '*Name*'. Run it again to repeat quickly"
 run = "dotnet tool run pe-revit -- test"
 
+[read-houses]
+description = "Read room envelopes from the private houses.json list in Revit (`-- -t <alias>` runs one)"
+dir = "{{config_root}}/ts/tests/proofs"
+run = "pnpm exec vp test run houses.proof.ts"
+
 [prove-installer]
 description = "Before a release: pack | lifecycle | revit. Prove the installer in Windows Sandbox and real Revit (-- --help)"
 run = "node ts/scripts/prove-installer.ts"
 
 [test-windows]
 description = "Tests that only Windows can run, without Revit"
-run = ["python tools/test_clean.py -v", "python tools/test_workstation.py -v", "node ts/scripts/windows-tests.ts"]
+run = "node ts/scripts/windows-tests.ts"
 
 [clean]
 description = "Delete a worktree or scratch folder: <path>. Safe where rm stalls or follows a junction"

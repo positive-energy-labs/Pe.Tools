@@ -48,18 +48,6 @@ jobs:
           key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '.config/dotnet-tools.json', 'nuget.config', '**/*.csproj', '**/*.props', '**/*.targets') }}
           restore-keys: nuget-${{ runner.os }}-${{ runner.arch }}-
 
-      # Includes the junction tests: deleting a worktree must never empty the shared pnpm store.
-      - name: Test worktree cleanup on this runner's Git
-        working-directory: tools
-        run: |
-          git --version
-          python test_clean.py -v
-
-      # Includes the skills-link junction and the saved-PATH decision; the registry reader stays untested here.
-      - name: Test workstation setup and doctor
-        working-directory: tools
-        run: python test_workstation.py -v
-
       - name: Restore SDK and solution packages
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -95,7 +83,7 @@ jobs:
             New-Item -Path $uninstallKey -Force | Out-Null
           }
 
-      - name: Run the TypeScript tests only Windows can run
+      - name: Run the tests only Windows can run
         run: node ts/scripts/windows-tests.ts
 
   verify:

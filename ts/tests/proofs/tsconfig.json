@@ -2,7 +2,7 @@
   "compilerOptions": {
     "erasableSyntaxOnly": true,
     "target": "esnext",
-    "lib": ["es2023", "dom"],
+    "lib": ["esnext", "dom"],
     "moduleDetection": "force",
     "module": "nodenext",
     "moduleResolution": "nodenext",
