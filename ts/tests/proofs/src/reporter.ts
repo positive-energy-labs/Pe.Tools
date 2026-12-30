@@ -46,6 +46,7 @@ export default class ProofReporter implements Reporter {
         outcome: "probe-error",
         error: message,
         runDir: undefined,
+        teardown: undefined,
       }));
       return [...broken, ...[...module.children.allTests()].filter(wanted).map(verdictOf)];
     });
@@ -55,18 +56,22 @@ export default class ProofReporter implements Reporter {
       host: hostname(),
       checkout,
     };
+    const unmet = rows.filter(({ verdict }) => verdict !== "PASS");
+    const retry =
+      unmet.length > 0 &&
+      unmet.every(({ outcome, teardown }) => outcome === "deferred" && teardown === "clean");
     for (const row of rows) {
       const line = JSON.stringify({ ...where, ...row });
-      if (process.env.JOB_RESULT_FILE) appendFileSync(process.env.JOB_RESULT_FILE, `${line}\n`);
+      if (process.env.JOB_RESULT_FILE && !retry)
+        appendFileSync(process.env.JOB_RESULT_FILE, `${line}\n`);
       if (row.runDir) writeFileSync(join(row.runDir, "result.json"), `${line}\n`);
       console.log(
         `${row.verdict} ${row.outcome} ${row.check}${row.runDir ? ` ${row.runDir}` : ""}`,
       );
     }
     if (!rows.length) console.error("No proof ran.");
-    const unmet = rows.filter(({ verdict }) => verdict !== "PASS");
     if (rows.length && !unmet.length) return;
-    const code = rows.length && unmet.every(({ outcome }) => outcome === "deferred") ? BUSY : 1;
+    const code = retry ? BUSY : 1;
     process.exitCode = code;
     process.once("exit", () => {
       process.exitCode = code;

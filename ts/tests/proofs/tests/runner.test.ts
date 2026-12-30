@@ -68,9 +68,27 @@ test.concurrent("each way to end has its own name, and keeps both errors", async
 });
 
 test.concurrent("busy exits 75 through the test runner", async () => {
-  const { code, rows } = await run(["busy"]);
-  expect(code).toBe(75);
-  expect(rows.get("waits")).toMatchObject({ verdict: "FAIL", outcome: "deferred" });
+  const { code, out, rows } = await run(["busy"]);
+  expect([code, rows.size]).toEqual([75, 0]);
+  const { runDir } = /^FAIL deferred waits (?<runDir>.+)$/m.exec(out)!.groups!;
+  expect(JSON.parse(readFileSync(join(runDir!.trim(), "result.json"), "utf8"))).toMatchObject({
+    outcome: "deferred",
+    teardown: "clean",
+  });
+});
+
+test.concurrent("busy with a failed cleanup is a failure, alone or beside a clean one", async () => {
+  const [alone, beside] = await Promise.all([
+    run(["dirty-deferred"]),
+    run(["dirty-deferred", "busy"]),
+  ]);
+  expect([alone.code, alone.rows.size]).toEqual([1, 1]);
+  expect([beside.code, beside.rows.size]).toEqual([1, 3]);
+  expect(beside.rows.get("busy with a failed cleanup")).toMatchObject({
+    outcome: "deferred",
+    teardown: "failed",
+    cleanupError: expect.stringContaining("private folder removed"),
+  });
 });
 
 test.concurrent("busy next to a real failure is a failure", async () => {
