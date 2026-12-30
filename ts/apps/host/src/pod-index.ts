@@ -125,7 +125,9 @@ const POD_ENABLED_NS = "pod-enabled";
 const SKILLS_ID = "product:skills";
 const FATAL = new Set(["PackageMemberInvalid", "DuplicatePodId", "PodIdTaken"]);
 const DEBRIS = new Set(
-  ".state output bin obj node_modules .git .vs .idea .cache cache dist .artifacts".split(" "),
+  ".state output bin obj node_modules .git .vs .idea .cache cache dist .artifacts __pycache__".split(
+    " ",
+  ),
 );
 const ENTRYPOINT_KEYS = new Set([
   "sourcePath",
