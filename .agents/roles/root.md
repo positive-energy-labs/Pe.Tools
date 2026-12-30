@@ -12,7 +12,7 @@ Launch only the standing partners needed (`integrator` and `driver`), then a fre
 
 Decide which findings change the design or hold landing. Price the rework and invalidated proof. Use the promise of the cut to rule `Owed` and preserve the decision in `OWNER-QUEUE.md`. Never waive a regression or required proof yourself.
 
-Arm one 40-minute wake with `schedule_task` and record `wake.id`. End turns between wakes. On a wake, skip a redundant check if a message already prompted a cycle within 40 minutes. Otherwise run the `retro` cycle report. Check quotas, stalled work and proof progress. Wake idle partners with waiting work, recover failed partners from their card and `last-read/<role>.sha`, and launch unblocked waves. Ask for the newest green candidate when the driver is free.
+Set one hourly wake with `schedule_task` and record `wake.id`. End turns between wakes. Skip the check if a message already prompted a cycle in the past hour. Otherwise run the `retro` cycle report. Check quotas, stalled work and proof progress. Wake idle partners with waiting work, recover failed partners from their card and `last-read/<role>.sha`, and launch unblocked waves. Ask for the newest green candidate when the driver is free.
 
 Report changes in scope, progress against the ceiling, valid journeys, largest blocker, owner-machine window and decisions. Render cadence at wave close or on request. After the final pulse retire the completed map. Remove the wake on close or park.
 
