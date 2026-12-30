@@ -5,2401 +5,804 @@ import { performance } from "node:perf_hooks";
 import ts from "typescript";
 
 export type StabilityTier = "hidden" | "experimental" | "stable";
-export type IndexedStabilityTier = Exclude<StabilityTier, "hidden">;
 export type ExperimentalFlavor = "alpha" | "beta";
-export type SymbolLanguage = "csharp" | "ts" | "sdk-client" | "skill";
-export type SymbolKind = "type" | "method" | "function" | "const" | "property" | "skill";
-
-export interface StabilitySpec {
-  stability: StabilityTier;
-  experimentalFlavor?: ExperimentalFlavor;
-  diagnosticId?: string;
-}
-
-export interface SymbolEntry {
-  id: string;
-  family: string;
-  card: string;
-  lang: SymbolLanguage;
-  kind: SymbolKind;
-  name: string;
-  signature: string;
-  signatures?: string[];
-  summary: string;
-  finds: string[];
-  example?: string;
-  stability: IndexedStabilityTier;
-  experimentalFlavor?: ExperimentalFlavor;
-  diagnosticId?: string;
-  namespace?: string;
-  packageName?: string;
-  referencedTypes?: string[];
-  source: string;
-}
-
-export interface StabilityViolation {
-  from: string;
-  fromStability: StabilityTier;
-  fromFlavor?: ExperimentalFlavor;
-  to: string;
-  toStability: StabilityTier;
-  toFlavor?: ExperimentalFlavor;
-  reason: string;
-  source: string;
-}
-
-export interface CardSummary {
-  id: string;
-  title: string;
-  file: string;
-  lang: SymbolLanguage;
-  bytes: number;
-  estTokens: number;
-  symbolCount: number;
-  symbolIds: string[];
-}
-
-export interface ApiIndexOutput {
-  schemaVersion: 1;
-  commit: string;
-  generatedAt: string;
-  canonicalIdSpec: {
-    csharp: string;
-    ts: string;
-    sdkClient: string;
-    skill: string;
-    page: string;
-    pod: string;
+type Spec = [StabilityTier, ExperimentalFlavor?, string?];
+type Lang = "csharp" | "ts" | "sdk-client" | "skill";
+type Kind = "type" | "method" | "function" | "const" | "property" | "skill";
+export type SymbolEntry = Record<
+  "id" | "family" | "card" | "name" | "signature" | "summary" | "source",
+  string
+> &
+  Partial<Record<"example" | "namespace" | "packageName" | "diagnosticId", string>> & {
+    lang: Lang;
+    kind: Kind;
+    stability: "experimental" | "stable";
+    experimentalFlavor?: ExperimentalFlavor;
+    finds: string[];
+    signatures?: string[];
+    referencedTypes?: string[];
   };
-  symbols: SymbolEntry[];
-  cards: CardSummary[];
-  excludedHiddenCount: {
-    csharp: number;
-    ts: number;
-    sdkClient: number;
-    skills: number;
-    total: number;
-  };
-  violations: StabilityViolation[];
-  timingsMs: {
-    csharp: number;
-    ts: number;
-    sdkClient: number;
-    skills: number;
-    stabilityGraph: number;
-    render: number;
-    total: number;
-  };
+
+const SKIP = /^(?:bin|obj|node_modules|dist|dist-installed|\.git|\.generated|\.artifacts)$/;
+const ENT: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"' };
+const STABLE: Spec = ["stable"];
+const K = ts.SyntaxKind;
+const NO_TRUNC = ts.TypeFormatFlags.NoTruncation;
+export const estimateTokens = (s: string) => Math.ceil(s.length / 4);
+const rank = ([s, f]: Spec) => (s === "hidden" ? 0 : s === "stable" ? 3 : f === "beta" ? 2 : 1);
+const norm = (p: string) => p.replaceAll("\\", "/");
+const flat = (s: string) => s.replace(/\s+/g, " ").trim();
+const csv = (s = "") =>
+  s
+    .trim()
+    .split(/\s*,\s*/)
+    .filter(Boolean);
+const uniq = <T>(xs: Iterable<T>) => [...new Set(xs)];
+const push = <K, V>(m: Map<K, V[]>, k: K, v: V) => m.get(k)?.push(v) ?? m.set(k, [v]);
+const loc = (r: string, sf: ts.SourceFile, n: ts.Node) =>
+  `${norm(relative(r, sf.fileName))}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`;
+const lsDirs = (d: string) => {
+  const es = existsSync(d) ? readdirSync(d, { withFileTypes: true }) : [];
+  return es.filter((e) => e.isDirectory()).map((e) => join(d, e.name));
+};
+const badge = (s: SymbolEntry) =>
+  s.stability !== "experimental"
+    ? "[stable]"
+    : `[experimental:${s.experimentalFlavor ?? "beta"}${s.diagnosticId ? `:${s.diagnosticId}` : ""}]`;
+const xml = (b: string, tag: string) => {
+  const m = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "i").exec(b);
+  return m ? flat(m[1].replace(/&(lt|gt|amp|quot);/g, (_, k: string) => ENT[k] ?? "")) : undefined;
+};
+
+function parseSpec(raw?: string, diag?: string): Spec {
+  const d = diag?.trim();
+  const fl = (c: boolean): ExperimentalFlavor => (c ? "alpha" : "beta");
+  if (d && /^PE_(ALPHA|BETA)_[A-Z0-9_]+$/.test(d)) return ["experimental", fl(d[3] === "A"), d];
+  const n = (raw ?? "").trim().toLowerCase();
+  if (n === "stable") return STABLE;
+  if (/^(alpha|beta|experimental)$/.test(n)) return ["experimental", fl(n === "alpha"), d];
+  return ["hidden"];
 }
 
-export interface ExtractResult {
-  output: ApiIndexOutput;
-  mapText: string;
-  cards: Record<string, string>;
-  capabilityIdsDts: string;
+type SymMeta = [string, string, Lang, Kind];
+type SymBody = [string, string, string, string[], string];
+function sym(id: string, m: SymMeta, b: SymBody, [st, fl, dg]: Spec, opt?: Partial<SymbolEntry>) {
+  const [family, card, lang, kind] = m;
+  const [name, signature, summary, finds, source] = b;
+  const stability = st as "experimental" | "stable";
+  const c = { id, family, card, lang, kind, name, signature, summary, finds, stability, source };
+  const s: SymbolEntry = { ...c, ...opt };
+  if (fl) s.experimentalFlavor = fl;
+  if (dg) s.diagnosticId = dg;
+  if (!s.example) delete s.example;
+  return s;
 }
 
-export const CANONICAL_ID_SPEC = {
-  csharp: "cs:<Namespace>.<Type>[.<Member>] (no arity; overloads share one ID)",
-  ts: "ts:<packageName>#<exportName> (package root only)",
-  sdkClient: "ts:@positive-energy/sdk-client#RevitAgentClient.<method>",
-  skill: "skill:<family>/<name>",
-  page: "page:<family>/<name>",
-  pod: "pod:<path>",
-} as const;
-
-export function stabilityRank(stability: StabilityTier, flavor?: ExperimentalFlavor): number {
-  if (stability === "hidden") return 0;
-  if (stability === "experimental") return flavor === "beta" ? 2 : 1;
-  return 3;
+function mkViol(from: string, fs: Spec, to: string, tsS: Spec, reason: string, source: string) {
+  const v = { from, fromStability: fs[0], to, toStability: tsS[0], reason, source };
+  const fl = fs[1] ? { fromFlavor: fs[1] } : {};
+  const tl = tsS[1] ? { toFlavor: tsS[1] } : {};
+  return { ...v, ...fl, ...tl };
 }
+export type StabilityViolation = ReturnType<typeof mkViol>;
 
-export function parseStabilityTag(rawStability?: string, rawDiagnosticId?: string): StabilitySpec {
-  if (rawDiagnosticId) {
-    const trimmedId = rawDiagnosticId.trim();
-    if (/^PE_ALPHA_[A-Z0-9_]+$/.test(trimmedId)) {
-      return {
-        stability: "experimental",
-        experimentalFlavor: "alpha",
-        diagnosticId: trimmedId,
-      };
-    }
-    if (/^PE_BETA_[A-Z0-9_]+$/.test(trimmedId)) {
-      return {
-        stability: "experimental",
-        experimentalFlavor: "beta",
-        diagnosticId: trimmedId,
-      };
-    }
-  }
-  const normalized = (rawStability ?? "").trim().toLowerCase();
-  if (normalized === "stable") return { stability: "stable" };
-  if (normalized === "beta") {
-    return {
-      stability: "experimental",
-      experimentalFlavor: "beta",
-      ...(rawDiagnosticId ? { diagnosticId: rawDiagnosticId.trim() } : {}),
-    };
-  }
-  if (normalized === "alpha") {
-    return {
-      stability: "experimental",
-      experimentalFlavor: "alpha",
-      ...(rawDiagnosticId ? { diagnosticId: rawDiagnosticId.trim() } : {}),
-    };
-  }
-  if (normalized === "experimental") {
-    return {
-      stability: "experimental",
-      experimentalFlavor: "beta",
-      ...(rawDiagnosticId ? { diagnosticId: rawDiagnosticId.trim() } : {}),
-    };
-  }
-  return { stability: "hidden" };
-}
-
-export function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 4);
-}
-
-function walkFiles(
-  dir: string,
-  predicate: (fullPath: string) => boolean,
-  skipDirs: ReadonlySet<string> = DEFAULT_SKIP_DIRS,
-): string[] {
+function walk(dir: string, pred: (p: string) => boolean): string[] {
   if (!existsSync(dir)) return [];
   const out: string[] = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (skipDirs.has(entry.name)) continue;
-      out.push(...walkFiles(full, predicate, skipDirs));
-    } else if (entry.isFile() && predicate(full)) {
-      out.push(full);
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const f = join(dir, e.name);
+    if (e.isDirectory() && !SKIP.test(e.name)) out.push(...walk(f, pred));
+    else if (e.isFile() && pred(f)) out.push(f);
+  }
+  return out;
+}
+
+function bfs<T>(seeds: Iterable<T>, next: (x: T) => Iterable<T>, maxD: number, skip?: Set<T>) {
+  const out = new Map<T, number>();
+  const q: [T, number][] = [];
+  const add = (x: T, d: number) => !skip?.has(x) && !out.has(x) && (out.set(x, d), q.push([x, d]));
+  for (const s of seeds) add(s, 1);
+  for (let i = 0; i < q.length; i++)
+    if (q[i][1] < maxD) for (const n of next(q[i][0])) add(n, q[i][1] + 1);
+  return out;
+}
+
+type CsDecl = { fqn: string; ns: string; shape: string; spec: Spec; refs: string[]; us: string[] };
+type CsCheck = [string, Spec, string, string[], string[], string];
+type CsIdx = [Map<string, CsDecl>, Map<string, CsDecl[]>];
+const RE_TYPE =
+  /^(public|internal|private|protected)?\s*(?:static\s+|sealed\s+|readonly\s+|partial\s+|abstract\s+|ref\s+)*(record\s+struct|record\s+class|class|record|struct|interface|enum)\s+(\w+)(<[^>]+>)?/;
+const RE_METH =
+  /^public\s+(?:static\s+|virtual\s+|override\s+|async\s+|new\s+|unsafe\s+)*([\w<>?,\s()[\].]+?)\s+(\w+)(<[^>]+>)?\s*\(/;
+const RE_PROP =
+  /^public\s+(?:static\s+|readonly\s+|required\s+|virtual\s+|override\s+)*([\w<>?,\s()[\].]+?)\s+(\w+)\s*(?:\{|=>)/;
+const RE_EXP = /\[(?:System\.Diagnostics\.CodeAnalysis\.)?Experimental\(\s*"([^"]+)"\s*\)/;
+const deltaBrace = (s: string) => {
+  const c = s.replace(/\/\/.*$|\/\*.*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, "");
+  return (c.match(/\{/g)?.length ?? 0) - (c.match(/\}/g)?.length ?? 0);
+};
+const csIds = (s: string, gp: Set<string>) => {
+  const m = s.replace(/\[[^\]]*\]|"[^"]*"/g, " ").match(/\b[A-Z]\w+\b/g) ?? [];
+  return uniq(m.filter((n) => !gp.has(n)));
+};
+
+function readBal(ls: string[], i0: number, ch: string, max = 24, from = 0) {
+  const raw = flat(ls.slice(i0, i0 + max).join(" "));
+  for (let o = raw.indexOf(ch[0], from), k = o, d = 0; o >= 0 && k < raw.length; k++) {
+    d += raw[k] === ch[0] ? 1 : raw[k] === ch[1] ? -1 : 0;
+    if (d !== 0) continue;
+    const s = flat(raw.slice(o, k + 1).replace(/\[(?:property:\s*)?[^\]]+\]\s*/g, ""));
+    const tail = raw.slice(k + 1).replace(/=>[\s\S]*$|\{[\s\S]*$|;\s*$/g, "");
+    return [s.replace(/\(\s+/g, "(").replace(/\s+\)/g, ")"), tail.trim()] as const;
+  }
+  return [ch, ""] as const;
+}
+
+function csMeta(ls: string[], idx: number) {
+  const docs: string[] = [];
+  let diag: string | undefined;
+  for (let k = idx - 1, attr = false; k >= 0; k--) {
+    const t = ls[k].trim();
+    if (!t) continue;
+    if (t.startsWith("///")) docs.unshift(t.slice(3).trim());
+    else if (RE_EXP.test(t)) diag = RE_EXP.exec(t)![1];
+    else if (t.startsWith("[") || t.endsWith("]") || t.endsWith(")]") || attr)
+      attr = !t.startsWith("[");
+    else break;
+  }
+  const b = docs.join("\n");
+  const spec = parseSpec(xml(b, "stability"), diag);
+  return { sum: xml(b, "summary"), finds: csv(xml(b, "finds")), ex: xml(b, "example"), spec };
+}
+type CsMeta = ReturnType<typeof csMeta>;
+
+function csShape(ls: string[], i0: number, k: string, nm: string, tp: string, gp: Set<string>) {
+  const decl = ls[i0].trim();
+  if (k === "enum") {
+    const vals = csv(readBal(ls, i0, "{}", 20)[0].slice(1, -1)).join(", ");
+    return { shape: `enum ${nm} { ${vals} }`, refs: [] as string[] };
+  }
+  if (k.includes("record") && decl.includes("(")) {
+    const [p, t] = readBal(ls, i0, "()", 24);
+    return { shape: `${k} ${nm}${tp}${p}${t ? ` ${t}` : ""}`, refs: csIds(`${p} ${t}`, gp) };
+  }
+  const head = decl.replace(/\{.*$|;\s*$/g, "").trim();
+  const ms: string[] = [];
+  const ctor = new RegExp(`^public\\s+${nm}\\s*\\(`);
+  for (let i = i0, d = 0, ent = false; i < Math.min(ls.length, i0 + 90); i++) {
+    const l = ls[i].trim();
+    if (i > i0 && d === 1) {
+      const pm = k !== "interface" && !l.includes("(") && ms.length < 10 ? RE_PROP.exec(l) : null;
+      if (k === "interface" && l && !/^\/\/\/|^\[|^}$/.test(l)) ms.push(l.replace(/;\s*$/, ""));
+      else if (pm) ms.push(`${pm[1].trim()} ${pm[2]}`);
+      else if (ctor.test(l)) ms.push(`${nm}${readBal(ls, i, "()", 6)[0]}`);
+    }
+    d += deltaBrace(l);
+    if (d > 0) ent = true;
+    if (ent && d <= 0) break;
+  }
+  const h = head.replace(/^public\s+/, "");
+  const hr = head.slice(Math.max(head.indexOf(":"), head.indexOf(" where ")) + 1);
+  const shape = ms.length ? `${h} { ${ms.join("; ")}; }` : h;
+  return { shape, refs: csIds(`${hr} ${ms.join(" ")}`, gp) };
+}
+
+function resolveCs(ref: string, ns: string, us: string[], [byFqn, byS]: CsIdx) {
+  for (const c of [ns, ...us]) if (c && byFqn.has(`${c}.${ref}`)) return byFqn.get(`${c}.${ref}`);
+  const arr = byS.get(ref);
+  return arr?.length === 1 ? arr[0] : undefined;
+}
+
+export function extractCSharpProjects(repoRoot: string, dotnetDir?: string) {
+  const dir = dotnetDir ?? join(repoRoot, "dotnet");
+  const typesByFqn = new Map<string, CsDecl>();
+  const typesBySimpleName = new Map<string, CsDecl[]>();
+  const memberChecks: CsCheck[] = [];
+  const symMap = new Map<string, SymbolEntry>();
+  if (!existsSync(dir))
+    return { symbols: [], excludedHiddenCount: 0, typesByFqn, typesBySimpleName, memberChecks };
+  const csUs = (p: string) =>
+    !existsSync(p)
+      ? []
+      : [...readFileSync(p, "utf8").matchAll(/<Using\s+Include="([^"]+)"\s*\/>/g)].map((m) => m[1]);
+  const projs: [string, string[]][] = [];
+  for (const d of lsDirs(dir)) {
+    const b = basename(d);
+    const cp = join(d, `${b}.csproj`);
+    if (/^Pe\./.test(b) && !/\.Tests?$/i.test(b) && existsSync(cp)) projs.push([d, csUs(cp)]);
+  }
+  if (!projs.length) {
+    const us = readdirSync(dir).flatMap((f) => (f.endsWith(".csproj") ? csUs(join(dir, f)) : []));
+    projs.push([dir, us]);
+  }
+  let totalPublic = 0;
+  for (const [pDir, pUs] of projs) {
+    for (const file of walk(pDir, (p) => p.endsWith(".cs") && !/\.(?:g|generated)\.cs$/.test(p))) {
+      const text = readFileSync(file, "utf8");
+      const rel = norm(relative(repoRoot, file));
+      const ls = text.split(/\r?\n/);
+      const fUs = [...text.matchAll(/^(?:global\s+)?using\s+([\w.]+)\s*;/gm)].map((m) => m[1]);
+      const us = [...pUs, ...fUs];
+      let ns = "";
+      let depth = 0;
+      const st: { name: string; pub: boolean; at: number; gp: Set<string> }[] = [];
+      const put = (
+        id: string,
+        k: Kind,
+        [nm, sig, m, refs, ln]: [string, string, CsMeta, string[], number],
+      ) => {
+        const src = `${rel}:${ln}`;
+        const prev = symMap.get(id);
+        if (prev && k === "method") {
+          prev.signatures = uniq([...(prev.signatures ?? [prev.signature]), sig]);
+          prev.referencedTypes = uniq([...(prev.referencedTypes ?? []), ...refs]);
+          prev.finds = uniq([...prev.finds, ...m.finds]);
+        } else {
+          const fm = /^Pe\.(?:(Shared\.RevitData|Revit)\.)?([^.]+)/.exec(ns);
+          const fam = fm
+            ? fm[2].toLowerCase()
+            : ns.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "csharp";
+          const card = fm ? `${fm[1] === "Revit" ? "pe-revit-" : "pe-"}${fam}` : `cs-${fam}`;
+          const opt = { example: m.ex, namespace: ns, referencedTypes: refs };
+          const s = sym(id, [fam, card, "csharp", k], [nm, sig, m.sum!, m.finds, src], m.spec, opt);
+          symMap.set(id, s);
+        }
+        memberChecks.push([id, m.spec, ns, us, refs, src]);
+      };
+      for (let i = 0; i < ls.length; i++) {
+        const t = ls[i].trim();
+        const d = deltaBrace(ls[i]);
+        const nsM = /^namespace\s+([\w.]+)\s*(?:;|\{|$)/.exec(t);
+        const tm = nsM || t.startsWith("//") ? null : RE_TYPE.exec(t);
+        if (nsM) ns = nsM[1];
+        else if (tm) {
+          const [, acc, rk, name, tp = ""] = tm;
+          const pub = acc === "public" && st.every((x) => x.pub);
+          const tpIds = tp.match(/\b[A-Z]\w*\b/g) ?? [];
+          const gp = new Set([...st.flatMap((x) => [...x.gp]), ...tpIds]);
+          const path = [...st.map((x) => x.name), name].join(".");
+          const fqn = ns ? `${ns}.${path}` : path;
+          if (pub) {
+            totalPublic++;
+            const m = csMeta(ls, i);
+            const { shape, refs } = csShape(ls, i, flat(rk), name, tp, gp);
+            const ok = Boolean(m.sum && m.spec[0] !== "hidden");
+            const decl: CsDecl = { fqn, ns, shape, spec: m.spec, refs, us };
+            if (!typesByFqn.has(fqn) || ok) typesByFqn.set(fqn, decl);
+            const curS = typesBySimpleName.get(name);
+            if (!curS?.some((x) => x.fqn === fqn)) push(typesBySimpleName, name, decl);
+            if (ok) put(`cs:${fqn}`, "type", [path, shape, m, refs, i + 1]);
+          }
+          if (t.includes("{") || ls[i + 1]?.trim().startsWith("{"))
+            st.push({ name, pub, at: depth, gp });
+        } else {
+          const cur = st[st.length - 1];
+          const mm =
+            cur?.pub && depth === cur.at + 1 && !t.startsWith("//") ? RE_METH.exec(t) : null;
+          if (mm && mm[2] !== cur!.name && !mm[1].trim().startsWith("operator")) {
+            totalPublic++;
+            const m = csMeta(ls, i);
+            if (m.sum && m.spec[0] !== "hidden") {
+              const [, rr, mn, mtp = ""] = mm;
+              const ret = rr.trim();
+              const [p, tail] = readBal(ls, i, "()", 14, Math.max(0, t.indexOf(`${mn}${mtp}(`)));
+              const wh = tail.startsWith("where ") ? ` ${tail}` : "";
+              const owner = st.map((x) => x.name).join(".");
+              const gp = new Set([...cur!.gp, ...(mtp.match(/\b[A-Z]\w*\b/g) ?? [])]);
+              const sig = `${owner}.${mn}${mtp}${p} -> ${ret}${wh}`;
+              const id = `cs:${ns ? `${ns}.` : ""}${owner}.${mn}`;
+              put(id, "method", [`${owner}.${mn}`, sig, m, csIds(`${ret} ${p} ${wh}`, gp), i + 1]);
+            }
+          }
+        }
+        depth += d;
+        while (st.length && depth <= st[st.length - 1].at) st.pop();
+      }
+    }
+  }
+  const symbols = [...symMap.values()].sort((a, b) => a.id.localeCompare(b.id));
+  const excludedHiddenCount = Math.max(0, totalPublic - symbols.length);
+  return { symbols, excludedHiddenCount, typesByFqn, typesBySimpleName, memberChecks };
+}
+
+export function checkCSharpMonotonicStability(byFqn: CsIdx[0], byS: CsIdx[1], checks: CsCheck[]) {
+  const out: StabilityViolation[] = [];
+  const seen = new Set<string>();
+  const idx: CsIdx = [byFqn, byS];
+  for (const [id, spec, ns, us, refs, src] of checks) {
+    if (spec[0] === "hidden") continue;
+    for (const ref of refs) {
+      const t = resolveCs(ref, ns, us, idx);
+      const k = t ? `${id}->cs:${t.fqn}` : "";
+      if (!t || `cs:${t.fqn}` === id || seen.has(k) || rank(spec) <= rank(t.spec)) continue;
+      seen.add(k);
+      const rsn = `signature references ${t.fqn} (${t.spec[0]})`;
+      out.push(mkViol(id, spec, `cs:${t.fqn}`, t.spec, rsn, src));
     }
   }
   return out;
 }
 
-const DEFAULT_SKIP_DIRS = new Set([
-  "bin",
-  "obj",
-  "node_modules",
-  "dist",
-  "dist-installed",
-  ".git",
-  ".generated",
-  ".artifacts",
-]);
-
-function normalizePath(p: string): string {
-  return p.replaceAll("\\", "/");
-}
-
-function decodeXml(value: string): string {
-  return value
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&amp;", "&")
-    .replaceAll("&quot;", '"')
-    .replace(/\s+/g, " ")
+const TS_OPTS: ts.CompilerOptions = {
+  target: ts.ScriptTarget.ESNext,
+  module: ts.ModuleKind.ESNext,
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+  allowImportingTsExtensions: true,
+  noEmit: true,
+  skipLibCheck: true,
+  strict: true,
+};
+const jTag = (s: ts.Symbol, k: string) => {
+  const txt = s.getJsDocTags().find((x) => x.name === k)?.text;
+  return txt
+    ?.map((p) => p.text)
+    .join("")
     .trim();
-}
+};
+const unalias = (ch: ts.TypeChecker, s: ts.Symbol) =>
+  s.flags & ts.SymbolFlags.Alias ? ch.getAliasedSymbol(s) : s;
 
-function xmlTag(block: string, tag: string): string | undefined {
-  const match = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "i").exec(block);
-  return match ? decodeXml(match[1]) : undefined;
-}
-
-const CSHARP_BUILTIN_IDENTIFIERS = new Set([
-  "Action",
-  "Array",
-  "Boolean",
-  "Byte",
-  "CancellationToken",
-  "Char",
-  "DateTime",
-  "DateTimeOffset",
-  "Decimal",
-  "Dictionary",
-  "Double",
-  "Enum",
-  "Exception",
-  "Func",
-  "Guid",
-  "HashSet",
-  "ICollection",
-  "IDictionary",
-  "IDisposable",
-  "IEnumerable",
-  "IEquatable",
-  "IList",
-  "IReadOnlyCollection",
-  "IReadOnlyDictionary",
-  "IReadOnlyList",
-  "IReadOnlySet",
-  "Int16",
-  "Int32",
-  "Int64",
-  "KeyValuePair",
-  "List",
-  "Memory",
-  "Nullable",
-  "Object",
-  "ReadOnlyMemory",
-  "ReadOnlySpan",
-  "SByte",
-  "Single",
-  "Span",
-  "Stream",
-  "String",
-  "Task",
-  "TimeSpan",
-  "Type",
-  "UInt16",
-  "UInt32",
-  "UInt64",
-  "Uri",
-  "ValueTask",
-  "Vector2",
-  "Vector3",
-  "Vector4",
-]);
-
-interface CsTypeDecl {
-  fqn: string;
-  simpleName: string;
-  namespace: string;
-  typeKind: string;
-  typeParams: string;
-  header: string;
-  shape: string;
-  stability: StabilitySpec;
-  referencedTypes: string[];
-  usings: string[];
-  source: string;
-  indexed: boolean;
-}
-
-interface CsMemberRefCheck {
-  symbolId: string;
-  stability: StabilitySpec;
-  namespace: string;
-  usings: string[];
-  referencedTypes: string[];
-  source: string;
-}
-
-function stripCsStringsAndCommentsForBraces(line: string): string {
-  let out = "";
-  let i = 0;
-  let inString = false;
-  let inChar = false;
-  while (i < line.length) {
-    const ch = line[i];
-    const next = line[i + 1];
-    if (!inString && !inChar && ch === "/" && next === "/") break;
-    if (!inString && !inChar && ch === "/" && next === "*") {
-      const end = line.indexOf("*/", i + 2);
-      if (end < 0) break;
-      i = end + 2;
-      continue;
-    }
-    if (!inChar && ch === '"') {
-      inString = !inString;
-      i++;
-      continue;
-    }
-    if (!inString && ch === "'") {
-      inChar = !inChar;
-      i++;
-      continue;
-    }
-    if ((inString || inChar) && ch === "\\") {
-      i += 2;
-      continue;
-    }
-    if (!inString && !inChar) out += ch;
-    i++;
+function fmtTsDecl(d: ts.Declaration, sf: ts.SourceFile, ch: ts.TypeChecker) {
+  if (ts.isTypeAliasDeclaration(d)) {
+    const rhs = flat(d.type.getText(sf));
+    const isIdx = /^\(typeof \w+\)\[(?:number|keyof typeof \w+)\]$/.test(rhs);
+    const t = isIdx ? flat(ch.typeToString(ch.getTypeAtLocation(d), d, NO_TRUNC)) : rhs;
+    return `type ${d.name.text} = ${t}`;
   }
-  return out;
-}
-
-function countBraceDelta(line: string): number {
-  const clean = stripCsStringsAndCommentsForBraces(line);
-  let delta = 0;
-  for (const ch of clean) {
-    if (ch === "{") delta++;
-    else if (ch === "}") delta--;
+  if (ts.isInterfaceDeclaration(d)) {
+    const fs = d.members.map((m) => flat(m.getText(sf).replace(/\breadonly\s+|;\s*$/g, "")));
+    const ext = d.heritageClauses?.map((h) => h.getText(sf)).join(" ") ?? "";
+    return `interface ${d.name.text}${ext ? ` ${ext}` : ""} { ${fs.filter(Boolean).join("; ")} }`;
   }
-  return delta;
+  if (ts.isEnumDeclaration(d))
+    return `enum ${d.name.text} { ${d.members.map((m) => flat(m.getText(sf))).join(", ")} }`;
+  return flat(d.getText(sf));
 }
 
-function extractLeadingCsMetadata(
-  lines: string[],
-  declLineIdx: number,
-): {
-  summary?: string;
-  finds: string[];
-  example?: string;
-  stability: StabilitySpec;
-} {
-  const docLines: string[] = [];
-  let diagnosticId: string | undefined;
-  let insideAttributeBlock = false;
-  let attrParenDepth = 0;
-
-  for (let k = declLineIdx - 1; k >= 0; k--) {
-    const t = lines[k].trim();
-    if (t === "") continue;
-    if (t.startsWith("///")) {
-      docLines.unshift(t.slice(3).trim());
-      continue;
-    }
-    const expMatch =
-      /\[(?:System\.Diagnostics\.CodeAnalysis\.)?Experimental\(\s*"([^"]+)"\s*\)/.exec(t);
-    if (expMatch) {
-      diagnosticId = expMatch[1];
-      continue;
-    }
-    if (t.startsWith("[")) {
-      insideAttributeBlock = false;
-      continue;
-    }
-    if (t.endsWith("]") || t.endsWith(")]") || insideAttributeBlock) {
-      insideAttributeBlock = true;
-      for (const ch of t) {
-        if (ch === "(") attrParenDepth--;
-        else if (ch === ")") attrParenDepth++;
-      }
-      if (t.startsWith("[") && attrParenDepth <= 0) insideAttributeBlock = false;
-      continue;
-    }
-    break;
-  }
-
-  const docBlock = docLines.join("\n");
-  const summary = xmlTag(docBlock, "summary");
-  const findsRaw = xmlTag(docBlock, "finds") ?? "";
-  const finds = findsRaw
-    ? findsRaw
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : [];
-  const example = xmlTag(docBlock, "example");
-  const stabilityTag = xmlTag(docBlock, "stability");
-  const stability = parseStabilityTag(stabilityTag, diagnosticId);
-  return { summary, finds, example, stability };
-}
-
-function collectParenStatement(lines: string[], startIdx: number, maxLines = 18): string {
-  let acc = lines[startIdx].trim();
-  let depth = 0;
-  let sawOpen = false;
-  for (let offset = 0; offset < maxLines && startIdx + offset < lines.length; offset++) {
-    const chunk = offset === 0 ? acc : lines[startIdx + offset].trim();
-    if (offset > 0) acc += " " + chunk;
-    for (const ch of stripCsStringsAndCommentsForBraces(chunk)) {
-      if (ch === "(") {
-        depth++;
-        sawOpen = true;
-      } else if (ch === ")") {
-        depth--;
-      }
-    }
-    if (sawOpen && depth <= 0) {
-      if (
-        startIdx + offset + 1 < lines.length &&
-        /^\s*where\s+\w+\s*:/.test(lines[startIdx + offset + 1])
-      ) {
-        acc += " " + lines[startIdx + offset + 1].trim();
-      }
-      break;
-    }
-  }
-  return acc;
-}
-
-function extractTypeIdentifiers(fragment: string, genericParams: ReadonlySet<string>): string[] {
-  const cleaned = fragment.replace(/\[[^\]]*\]/g, " ").replace(/"[^"]*"/g, " ");
+function tsRefs(node: ts.Node, sf: ts.SourceFile) {
   const out = new Set<string>();
-  for (const match of cleaned.matchAll(/\b([A-Z][A-Za-z0-9_]*)\b/g)) {
-    const name = match[1];
-    if (genericParams.has(name) || CSHARP_BUILTIN_IDENTIFIERS.has(name)) continue;
-    out.add(name);
-  }
+  const w = (n: ts.Node) => {
+    const r = ts.isTypeReferenceNode(n) ? n.typeName.getText(sf) : "";
+    if (/^[A-Z]/.test(r)) out.add(r);
+    ts.forEachChild(n, w);
+  };
+  w(node);
   return [...out];
 }
 
-function parseGenericParamNames(typeParamsRaw?: string): Set<string> {
-  const set = new Set<string>();
-  if (!typeParamsRaw) return set;
-  for (const part of typeParamsRaw.replace(/^<|>$/g, "").split(",")) {
-    const trimmed = part.trim().replace(/^(?:in|out)\s+/, "");
-    if (trimmed) set.add(trimmed);
-  }
-  return set;
-}
-
-function cleanAttributeAnnotations(sig: string): string {
-  return sig
-    .replace(/\[(?:property:\s*)?[^\]]+\]\s*/g, "")
-    .replace(/\s+/g, " ")
-    .replace(/\(\s+/g, "(")
-    .replace(/\s+\)/g, ")")
-    .trim();
-}
-
-function extractCsTypeShape(
-  lines: string[],
-  startIdx: number,
-  typeKind: string,
-  typeName: string,
-  typeParams: string,
-  genericParams: Set<string>,
-): { shape: string; referencedTypes: string[] } {
-  const declLine = lines[startIdx].trim();
-  const isEnum = typeKind === "enum";
-  const isRecord = typeKind.includes("record");
-
-  if (isEnum) {
-    let body = "";
-    let depth = 0;
-    for (let i = startIdx; i < lines.length && i < startIdx + 30; i++) {
-      const l = lines[i].trim();
-      body += " " + l;
-      depth += countBraceDelta(l);
-      if (body.includes("{") && depth <= 0) break;
-    }
-    const inner = /\{([\s\S]*?)\}/.exec(body)?.[1] ?? "";
-    const members = cleanAttributeAnnotations(inner)
-      .split(",")
-      .map((m) => m.trim())
-      .filter(Boolean);
-    return {
-      shape: `enum ${typeName} { ${members.join(", ")} }`,
-      referencedTypes: [],
-    };
-  }
-
-  if (isRecord && declLine.includes("(")) {
-    const full = collectParenStatement(lines, startIdx, 24);
-    const openIdx = full.indexOf("(");
-    let depth = 0;
-    let closeIdx = -1;
-    for (let k = openIdx; k < full.length; k++) {
-      if (full[k] === "(") depth++;
-      else if (full[k] === ")") {
-        depth--;
-        if (depth === 0) {
-          closeIdx = k;
-          break;
-        }
-      }
-    }
-    const params =
-      closeIdx > openIdx ? cleanAttributeAnnotations(full.slice(openIdx, closeIdx + 1)) : "()";
-    const basePart =
-      closeIdx > 0
-        ? full
-            .slice(closeIdx + 1)
-            .replace(/\{[\s\S]*$/, "")
-            .replace(/;\s*$/, "")
-            .trim()
-        : "";
-    const suffix = basePart ? ` ${basePart}` : "";
-    const header = `${typeKind} ${typeName}${typeParams}${params}${suffix}`;
-    return {
-      shape: header,
-      referencedTypes: extractTypeIdentifiers(`${params} ${basePart}`, genericParams),
-    };
-  }
-
-  let braceDepth = 0;
-  let entered = false;
-  const members: string[] = [];
-  const refs = new Set<string>();
-  const headerPart = declLine.replace(/\{.*$/, "").replace(/;\s*$/, "").trim();
-  const colonIdx = headerPart.indexOf(":");
-  if (colonIdx >= 0) {
-    for (const r of extractTypeIdentifiers(headerPart.slice(colonIdx + 1), genericParams))
-      refs.add(r);
-  }
-  const whereIdx = headerPart.indexOf(" where ");
-  if (whereIdx >= 0) {
-    for (const r of extractTypeIdentifiers(headerPart.slice(whereIdx + 7), genericParams))
-      refs.add(r);
-  }
-
-  for (let i = startIdx; i < lines.length && i < startIdx + 120; i++) {
-    const l = lines[i].trim();
-    const delta = countBraceDelta(l);
-    if (i > startIdx && braceDepth === 1) {
-      if (typeKind === "interface") {
-        const ifaceSig = l.replace(/;\s*$/, "").trim();
-        if (
-          ifaceSig &&
-          !ifaceSig.startsWith("///") &&
-          !ifaceSig.startsWith("[") &&
-          ifaceSig !== "}"
-        ) {
-          members.push(ifaceSig);
-          for (const r of extractTypeIdentifiers(ifaceSig, genericParams)) refs.add(r);
-        }
-      } else {
-        const propMatch =
-          /^public\s+(?:static\s+|readonly\s+|required\s+|virtual\s+|override\s+)*([\w<>?,\s()[\].]+?)\s+(\w+)\s*(?:\{|=>)/.exec(
-            l,
-          );
-        if (propMatch && !l.includes("(")) {
-          const propType = propMatch[1].trim();
-          const propName = propMatch[2];
-          if (members.length < 10) members.push(`${propType} ${propName}`);
-          for (const r of extractTypeIdentifiers(propType, genericParams)) refs.add(r);
-        }
-        const ctorMatch = new RegExp(`^public\\s+${typeName}\\s*\\(`).exec(l);
-        if (ctorMatch) {
-          const fullCtor = collectParenStatement(lines, i, 6);
-          const open = fullCtor.indexOf("(");
-          const close = fullCtor.indexOf(")", open);
-          if (open >= 0 && close > open) {
-            const ctorParams = cleanAttributeAnnotations(fullCtor.slice(open, close + 1));
-            members.push(`${typeName}${ctorParams}`);
-            for (const r of extractTypeIdentifiers(ctorParams, genericParams)) refs.add(r);
-          }
-        }
-      }
-    }
-    braceDepth += delta;
-    if (braceDepth > 0) entered = true;
-    if (entered && braceDepth <= 0) break;
-  }
-
-  const compactHeader = headerPart.replace(/^public\s+/, "");
-  const shape = members.length > 0 ? `${compactHeader} { ${members.join("; ")}; }` : compactHeader;
-  return { shape, referencedTypes: [...refs] };
-}
-
-function csFamilyAndCard(namespaceName: string): { family: string; card: string } {
-  if (namespaceName === "Pe.Space" || namespaceName.startsWith("Pe.Space.")) {
-    return { family: "space", card: "pe-space" };
-  }
-  if (namespaceName.startsWith("Pe.Shared.RevitData.")) {
-    const area = namespaceName.slice("Pe.Shared.RevitData.".length).split(".")[0].toLowerCase();
-    return { family: area, card: area === "space" ? "pe-space" : `pe-${area}` };
-  }
-  if (namespaceName.startsWith("Pe.Revit.")) {
-    const area = namespaceName.slice("Pe.Revit.".length).split(".")[0].toLowerCase();
-    return { family: area, card: `pe-revit-${area}` };
-  }
-  if (namespaceName.startsWith("Pe.")) {
-    const area = namespaceName.slice("Pe.".length).split(".")[0].toLowerCase();
-    return { family: area, card: `pe-${area}` };
-  }
-  const slug = namespaceName.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-  return { family: slug || "csharp", card: `cs-${slug || "core"}` };
-}
-
-function readCsprojImplicitUsings(csprojPath: string): string[] {
-  if (!existsSync(csprojPath)) return [];
-  const text = readFileSync(csprojPath, "utf8");
-  const usings: string[] = [];
-  for (const m of text.matchAll(/<Using\s+Include="([^"]+)"\s*\/>/g)) {
-    usings.push(m[1].trim());
-  }
-  return usings;
-}
-
-export function extractCSharpProjects(
-  repoRoot: string,
-  dotnetDirOverride?: string,
-): {
-  symbols: SymbolEntry[];
-  excludedHiddenCount: number;
-  typesByFqn: Map<string, CsTypeDecl>;
-  typesBySimpleName: Map<string, CsTypeDecl[]>;
-  memberChecks: CsMemberRefCheck[];
-} {
-  const dotnetDir = dotnetDirOverride ?? join(repoRoot, "dotnet");
-  if (!existsSync(dotnetDir)) {
-    return {
-      symbols: [],
-      excludedHiddenCount: 0,
-      typesByFqn: new Map(),
-      typesBySimpleName: new Map(),
-      memberChecks: [],
-    };
-  }
-
-  const projectDirs: { dir: string; implicitUsings: string[] }[] = [];
-  const entries = readdirSync(dotnetDir, { withFileTypes: true });
-  const hasSubProjects = entries.some(
-    (e) => e.isDirectory() && e.name.startsWith("Pe.") && !/\.Tests?$/i.test(e.name),
-  );
-
-  if (hasSubProjects) {
-    for (const entry of entries) {
-      if (!entry.isDirectory() || !entry.name.startsWith("Pe.")) continue;
-      if (/\.Tests?$/i.test(entry.name)) continue;
-      const dir = join(dotnetDir, entry.name);
-      const csproj = join(dir, `${entry.name}.csproj`);
-      if (!existsSync(csproj)) continue;
-      projectDirs.push({ dir, implicitUsings: readCsprojImplicitUsings(csproj) });
-    }
-  } else {
-    const csprojs = entries.filter((e) => e.isFile() && e.name.endsWith(".csproj"));
-    const implicitUsings = csprojs.flatMap((c) =>
-      readCsprojImplicitUsings(join(dotnetDir, c.name)),
-    );
-    projectDirs.push({ dir: dotnetDir, implicitUsings });
-  }
-
-  const typesByFqn = new Map<string, CsTypeDecl>();
-  const typesBySimpleName = new Map<string, CsTypeDecl[]>();
-  const memberChecks: CsMemberRefCheck[] = [];
-  const symbolMap = new Map<string, SymbolEntry>();
-  let totalPublicCount = 0;
-
-  const registerType = (decl: CsTypeDecl) => {
-    const existing = typesByFqn.get(decl.fqn);
-    if (!existing || (decl.indexed && !existing.indexed)) {
-      typesByFqn.set(decl.fqn, decl);
-    }
-    const list = typesBySimpleName.get(decl.simpleName) ?? [];
-    if (!list.some((x) => x.fqn === decl.fqn)) {
-      list.push(decl);
-      typesBySimpleName.set(decl.simpleName, list);
-    }
-  };
-
-  for (const { dir, implicitUsings } of projectDirs) {
-    const csFiles = walkFiles(
-      dir,
-      (p) => p.endsWith(".cs") && !p.endsWith(".g.cs") && !p.endsWith(".generated.cs"),
-    );
-
-    for (const file of csFiles) {
-      const text = readFileSync(file, "utf8");
-      const rel = normalizePath(relative(repoRoot, file));
-      const lines = text.split(/\r?\n/);
-
-      const fileUsings = [...implicitUsings];
-      for (const m of text.matchAll(/^(?:global\s+)?using\s+([\w.]+)\s*;/gm)) {
-        fileUsings.push(m[1]);
-      }
-
-      let currentNamespace = "";
-      let braceDepth = 0;
-      const typeStack: {
-        name: string;
-        isPublic: boolean;
-        isInterface: boolean;
-        braceDepthAtDecl: number;
-        genericParams: Set<string>;
-      }[] = [];
-
-      for (let i = 0; i < lines.length; i++) {
-        const trimmed = lines[i].trim();
-        const delta = countBraceDelta(lines[i]);
-
-        const fileNsMatch = /^namespace\s+([\w.]+)\s*;/.exec(trimmed);
-        if (fileNsMatch) {
-          currentNamespace = fileNsMatch[1];
-          braceDepth += delta;
-          continue;
-        }
-        const blockNsMatch = /^namespace\s+([\w.]+)\s*(?:\{|$)/.exec(trimmed);
-        if (blockNsMatch) {
-          currentNamespace = blockNsMatch[1];
-          braceDepth += delta;
-          continue;
-        }
-
-        const typeMatch =
-          /^(public|internal|private|protected)?\s*(?:static\s+|sealed\s+|readonly\s+|partial\s+|abstract\s+|ref\s+)*(record\s+struct|record\s+class|class|record|struct|interface|enum)\s+(\w+)(<[^>]+>)?/.exec(
-            trimmed,
-          );
-        if (typeMatch && !trimmed.startsWith("///") && !trimmed.startsWith("//")) {
-          const access = typeMatch[1] ?? "internal";
-          const typeKind = typeMatch[2].replace(/\s+/g, " ");
-          const typeName = typeMatch[3];
-          const typeParams = typeMatch[4] ?? "";
-          const ancestorsPublic = typeStack.every((t) => t.isPublic);
-          const isPublic = access === "public" && ancestorsPublic;
-          const genericParams = parseGenericParamNames(typeParams);
-          for (const ancestor of typeStack) {
-            for (const gp of ancestor.genericParams) genericParams.add(gp);
-          }
-
-          const enclosingPath = [...typeStack.map((t) => t.name), typeName].join(".");
-          const fqn = currentNamespace ? `${currentNamespace}.${enclosingPath}` : enclosingPath;
-          const opensBlock =
-            trimmed.includes("{") || (i + 1 < lines.length && lines[i + 1].trim().startsWith("{"));
-
-          if (isPublic) {
-            totalPublicCount++;
-            const meta = extractLeadingCsMetadata(lines, i);
-            const { shape, referencedTypes } = extractCsTypeShape(
-              lines,
-              i,
-              typeKind,
-              typeName,
-              typeParams,
-              genericParams,
-            );
-            const indexed = Boolean(meta.summary && meta.stability.stability !== "hidden");
-            const typeDecl: CsTypeDecl = {
-              fqn,
-              simpleName: typeName,
-              namespace: currentNamespace,
-              typeKind,
-              typeParams,
-              header: `${typeKind} ${typeName}${typeParams}`,
-              shape,
-              stability: meta.stability,
-              referencedTypes,
-              usings: fileUsings,
-              source: `${rel}:${i + 1}`,
-              indexed,
-            };
-            registerType(typeDecl);
-
-            if (indexed && meta.summary) {
-              const id = `cs:${fqn}`;
-              const { family, card } = csFamilyAndCard(currentNamespace);
-              symbolMap.set(id, {
-                id,
-                family,
-                card,
-                lang: "csharp",
-                kind: "type",
-                name: enclosingPath,
-                signature: shape,
-                summary: meta.summary,
-                finds: meta.finds,
-                ...(meta.example ? { example: meta.example } : {}),
-                stability: meta.stability.stability as IndexedStabilityTier,
-                ...(meta.stability.experimentalFlavor
-                  ? { experimentalFlavor: meta.stability.experimentalFlavor }
-                  : {}),
-                ...(meta.stability.diagnosticId
-                  ? { diagnosticId: meta.stability.diagnosticId }
-                  : {}),
-                namespace: currentNamespace,
-                referencedTypes,
-                source: `${rel}:${i + 1}`,
-              });
-              memberChecks.push({
-                symbolId: id,
-                stability: meta.stability,
-                namespace: currentNamespace,
-                usings: fileUsings,
-                referencedTypes,
-                source: `${rel}:${i + 1}`,
-              });
-            }
-          }
-
-          if (opensBlock) {
-            typeStack.push({
-              name: typeName,
-              isPublic,
-              isInterface: typeKind === "interface",
-              braceDepthAtDecl: braceDepth,
-              genericParams,
-            });
-          }
-          braceDepth += delta;
-          while (
-            typeStack.length > 0 &&
-            braceDepth <= typeStack[typeStack.length - 1].braceDepthAtDecl
-          ) {
-            typeStack.pop();
-          }
-          continue;
-        }
-
-        const currentType = typeStack[typeStack.length - 1];
-        const inPublicTypeBody =
-          currentType !== undefined &&
-          currentType.isPublic &&
-          braceDepth === currentType.braceDepthAtDecl + 1;
-
-        if (inPublicTypeBody && !trimmed.startsWith("///") && !trimmed.startsWith("//")) {
-          const methodMatch =
-            /^public\s+(?:static\s+|virtual\s+|override\s+|async\s+|new\s+|unsafe\s+)*([\w<>?,\s()[\].]+?)\s+(\w+)(<[^>]+>)?\s*\(/.exec(
-              trimmed,
-            );
-          if (methodMatch) {
-            const retType = methodMatch[1].trim();
-            const methodName = methodMatch[2];
-            const methodTypeParams = methodMatch[3] ?? "";
-            if (methodName !== currentType.name && !retType.startsWith("operator")) {
-              totalPublicCount++;
-              const meta = extractLeadingCsMetadata(lines, i);
-              if (meta.summary && meta.stability.stability !== "hidden") {
-                const fullStmt = collectParenStatement(lines, i, 14);
-                const openIdx = fullStmt.indexOf(`${methodName}${methodTypeParams}(`);
-                const parenStart =
-                  openIdx >= 0
-                    ? openIdx + methodName.length + methodTypeParams.length
-                    : fullStmt.indexOf("(");
-                let depth = 0;
-                let closeIdx = -1;
-                for (let k = parenStart; k < fullStmt.length; k++) {
-                  if (fullStmt[k] === "(") depth++;
-                  else if (fullStmt[k] === ")") {
-                    depth--;
-                    if (depth === 0) {
-                      closeIdx = k;
-                      break;
-                    }
-                  }
-                }
-                const paramsRaw =
-                  closeIdx >= 0
-                    ? cleanAttributeAnnotations(fullStmt.slice(parenStart, closeIdx + 1))
-                    : "()";
-                const afterClose =
-                  closeIdx >= 0
-                    ? fullStmt
-                        .slice(closeIdx + 1)
-                        .replace(/=>[\s\S]*$/, "")
-                        .replace(/\{[\s\S]*$/, "")
-                        .trim()
-                    : "";
-                const wherePart = afterClose.startsWith("where ") ? ` ${afterClose}` : "";
-                const enclosingPath = typeStack.map((t) => t.name).join(".");
-                const fqnMember = currentNamespace
-                  ? `${currentNamespace}.${enclosingPath}.${methodName}`
-                  : `${enclosingPath}.${methodName}`;
-                const id = `cs:${fqnMember}`;
-                const sig = `${enclosingPath}.${methodName}${methodTypeParams}${paramsRaw} -> ${retType}${wherePart}`;
-
-                const gp = new Set<string>(currentType.genericParams);
-                for (const p of parseGenericParamNames(methodTypeParams)) gp.add(p);
-                const refTypes = extractTypeIdentifiers(`${retType} ${paramsRaw} ${wherePart}`, gp);
-
-                const { family, card } = csFamilyAndCard(currentNamespace);
-                const existing = symbolMap.get(id);
-                if (existing) {
-                  const sigs = existing.signatures ?? [existing.signature];
-                  if (!sigs.includes(sig)) sigs.push(sig);
-                  existing.signatures = sigs;
-                  existing.referencedTypes = [
-                    ...new Set([...(existing.referencedTypes ?? []), ...refTypes]),
-                  ];
-                  existing.finds = [...new Set([...existing.finds, ...meta.finds])];
-                } else {
-                  symbolMap.set(id, {
-                    id,
-                    family,
-                    card,
-                    lang: "csharp",
-                    kind: "method",
-                    name: `${enclosingPath}.${methodName}`,
-                    signature: sig,
-                    summary: meta.summary,
-                    finds: meta.finds,
-                    ...(meta.example ? { example: meta.example } : {}),
-                    stability: meta.stability.stability as IndexedStabilityTier,
-                    ...(meta.stability.experimentalFlavor
-                      ? { experimentalFlavor: meta.stability.experimentalFlavor }
-                      : {}),
-                    ...(meta.stability.diagnosticId
-                      ? { diagnosticId: meta.stability.diagnosticId }
-                      : {}),
-                    namespace: currentNamespace,
-                    referencedTypes: refTypes,
-                    source: `${rel}:${i + 1}`,
-                  });
-                }
-
-                memberChecks.push({
-                  symbolId: id,
-                  stability: meta.stability,
-                  namespace: currentNamespace,
-                  usings: fileUsings,
-                  referencedTypes: refTypes,
-                  source: `${rel}:${i + 1}`,
-                });
-              }
-            }
-          }
-        }
-
-        braceDepth += delta;
-        while (
-          typeStack.length > 0 &&
-          braceDepth <= typeStack[typeStack.length - 1].braceDepthAtDecl
-        ) {
-          typeStack.pop();
-        }
-      }
-    }
-  }
-
-  const symbols = [...symbolMap.values()].sort((a, b) => a.id.localeCompare(b.id));
-  const indexedCount = symbols.length;
-  return {
-    symbols,
-    excludedHiddenCount: Math.max(0, totalPublicCount - indexedCount),
-    typesByFqn,
-    typesBySimpleName,
-    memberChecks,
-  };
-}
-
-function resolveCsType(
-  refName: string,
-  fromNamespace: string,
-  usings: string[],
-  typesByFqn: Map<string, CsTypeDecl>,
-  typesBySimpleName: Map<string, CsTypeDecl[]>,
-): CsTypeDecl | undefined {
-  if (fromNamespace) {
-    const sameNs = typesByFqn.get(`${fromNamespace}.${refName}`);
-    if (sameNs) return sameNs;
-  }
-  for (const u of usings) {
-    const match = typesByFqn.get(`${u}.${refName}`);
-    if (match) return match;
-  }
-  const candidates = typesBySimpleName.get(refName);
-  if (candidates && candidates.length === 1) return candidates[0];
-  return undefined;
-}
-
-export function checkCSharpMonotonicStability(
-  typesByFqn: Map<string, CsTypeDecl>,
-  typesBySimpleName: Map<string, CsTypeDecl[]>,
-  memberChecks: CsMemberRefCheck[],
-): StabilityViolation[] {
-  const violations: StabilityViolation[] = [];
-  const seen = new Set<string>();
-
-  for (const check of memberChecks) {
-    if (check.stability.stability === "hidden") continue;
-    const fromRank = stabilityRank(check.stability.stability, check.stability.experimentalFlavor);
-    for (const refName of check.referencedTypes) {
-      const target = resolveCsType(
-        refName,
-        check.namespace,
-        check.usings,
-        typesByFqn,
-        typesBySimpleName,
-      );
-      if (!target) continue;
-      if (`cs:${target.fqn}` === check.symbolId) continue;
-      const toRank = stabilityRank(target.stability.stability, target.stability.experimentalFlavor);
-      if (fromRank > toRank) {
-        const key = `${check.symbolId}->cs:${target.fqn}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        violations.push({
-          from: check.symbolId,
-          fromStability: check.stability.stability,
-          ...(check.stability.experimentalFlavor
-            ? { fromFlavor: check.stability.experimentalFlavor }
-            : {}),
-          to: `cs:${target.fqn}`,
-          toStability: target.stability.stability,
-          ...(target.stability.experimentalFlavor
-            ? { toFlavor: target.stability.experimentalFlavor }
-            : {}),
-          reason: `signature references ${target.fqn} (${target.stability.stability})`,
-          source: check.source,
-        });
-      }
-    }
-  }
-  return violations;
-}
-
-function jsDocTag(symbol: ts.Symbol, tagName: string): string | undefined {
-  for (const tag of symbol.getJsDocTags()) {
-    if (tag.name === tagName) {
-      const text = tag.text
-        ?.map((t) => t.text)
-        .join("")
-        .trim();
-      if (text) return text;
-    }
-  }
-  return undefined;
-}
-
-function jsDocSummary(checker: ts.TypeChecker, symbol: ts.Symbol): string | undefined {
-  const explicit = jsDocTag(symbol, "summary");
-  if (explicit) return explicit;
-  const doc = ts.displayPartsToString(symbol.getDocumentationComment(checker)).trim();
-  return doc || undefined;
-}
-
-function countExportedDeclsInTsFile(filePath: string): {
-  exportCount: number;
-  hasStabilityTag: boolean;
-} {
-  const text = readFileSync(filePath, "utf8");
-  const hasStabilityTag = /@stability\b/.test(text);
-  const sf = ts.createSourceFile(filePath, text, ts.ScriptTarget.ESNext, false);
-  let exportCount = 0;
-  sf.forEachChild((node) => {
-    const mods = ts.canHaveModifiers(node) ? ts.getModifiers(node) : undefined;
-    if (!mods?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) return;
-    if (ts.isVariableStatement(node)) {
-      exportCount += node.declarationList.declarations.length;
-    } else if (
-      ts.isFunctionDeclaration(node) ||
-      ts.isClassDeclaration(node) ||
-      ts.isInterfaceDeclaration(node) ||
-      ts.isTypeAliasDeclaration(node) ||
-      ts.isEnumDeclaration(node)
-    ) {
-      exportCount++;
-    }
-  });
-  return { exportCount, hasStabilityTag };
-}
-
-interface DiscoveredTsPackage {
-  dir: string;
-  name: string;
-  family: string;
-  card: string;
-  srcFiles: string[];
-  rootEntry?: string;
-  tsconfigPath?: string;
-}
-
-function discoverTsPackages(repoRoot: string): DiscoveredTsPackage[] {
-  const tsDir = join(repoRoot, "ts");
-  const candidateDirs: string[] = [];
-
-  for (const group of ["packages", "products"]) {
-    const groupDir = join(tsDir, group);
-    if (!existsSync(groupDir)) continue;
-    for (const entry of readdirSync(groupDir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const first = join(groupDir, entry.name);
-      if (existsSync(join(first, "package.json")) && existsSync(join(first, "src"))) {
-        candidateDirs.push(first);
-      } else if (group === "products") {
-        for (const sub of readdirSync(first, { withFileTypes: true })) {
-          if (!sub.isDirectory()) continue;
-          const nested = join(first, sub.name);
-          if (existsSync(join(nested, "package.json")) && existsSync(join(nested, "src"))) {
-            candidateDirs.push(nested);
-          }
-        }
-      }
-    }
-  }
-
-  const out: DiscoveredTsPackage[] = [];
-  for (const dir of candidateDirs) {
-    const pkgJson = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
-      name?: string;
-      exports?: Record<string, string | { types?: string; import?: string; default?: string }>;
-    };
-    const name = pkgJson.name ?? basename(dir);
-    const short = name.replace(/^@pe\//, "");
-    const family = short.replace(/-(?:domain|contract|host|web)$/, "");
-    const card = short;
-    const srcFiles = walkFiles(
-      join(dir, "src"),
-      (p) =>
-        /\.(?:ts|tsx)$/.test(p) && !/\.(?:test|spec|typecheck|d|generated)\.(?:ts|tsx)$/.test(p),
-    );
-    let rootEntry: string | undefined;
-    const dotExport = pkgJson.exports?.["."];
-    const dotTarget =
-      typeof dotExport === "string"
-        ? dotExport
-        : (dotExport?.types ?? dotExport?.import ?? dotExport?.default);
-    if (dotTarget && existsSync(join(dir, dotTarget))) {
-      rootEntry = resolve(dir, dotTarget);
-    } else if (existsSync(join(dir, "src/index.ts"))) {
-      rootEntry = join(dir, "src/index.ts");
-    } else if (existsSync(join(dir, "src/standalone.ts"))) {
-      rootEntry = join(dir, "src/standalone.ts");
-    }
-    const tsconfigPath = existsSync(join(dir, "tsconfig.json"))
-      ? join(dir, "tsconfig.json")
-      : undefined;
-    out.push({ dir, name, family, card, srcFiles, rootEntry, tsconfigPath });
-  }
-  return out;
-}
-
 export function extractTsModule(
-  repoRoot: string,
-  entryFiles: string | string[],
-  packageName: string,
-  family: string,
+  root: string,
+  entry: string | string[],
+  pkg: string,
+  fam: string,
   card: string,
-  tsconfigPath?: string,
-): {
-  symbols: SymbolEntry[];
-  dtoShapes: Map<string, string>;
-  excludedHiddenCount: number;
-  violations: StabilityViolation[];
-} {
-  const files = Array.isArray(entryFiles) ? entryFiles : [entryFiles];
-  let compilerOptions: ts.CompilerOptions = {
-    target: ts.ScriptTarget.ESNext,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    allowImportingTsExtensions: true,
-    noEmit: true,
-    skipLibCheck: true,
-    strict: true,
-  };
-  if (tsconfigPath && statSync(tsconfigPath, { throwIfNoEntry: false })?.isFile()) {
-    const cfg = ts.readConfigFile(tsconfigPath, ts.sys.readFile);
-    const parsed = ts.parseJsonConfigFileContent(cfg.config, ts.sys, dirname(tsconfigPath));
-    compilerOptions = { ...parsed.options, noEmit: true, skipLibCheck: true };
+  tsconfig?: string,
+) {
+  const files = Array.isArray(entry) ? entry : [entry];
+  let opts = TS_OPTS;
+  if (tsconfig && statSync(tsconfig, { throwIfNoEntry: false })?.isFile()) {
+    const cfg = ts.readConfigFile(tsconfig, ts.sys.readFile).config;
+    const parsed = ts.parseJsonConfigFileContent(cfg, ts.sys, dirname(tsconfig));
+    opts = { ...parsed.options, noEmit: true, skipLibCheck: true };
   }
-
-  const program = ts.createProgram(files, compilerOptions);
-  const checker = program.getTypeChecker();
-
-  const exportedPairs: { exp: ts.Symbol; resolved: ts.Symbol }[] = [];
-  const seenResolved = new Set<ts.Symbol>();
-  for (const file of files) {
-    const sf = program.getSourceFile(file);
-    if (!sf) continue;
-    const modSym = checker.getSymbolAtLocation(sf);
-    if (!modSym) continue;
-    for (const exp of checker.getExportsOfModule(modSym)) {
-      const resolved = exp.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exp) : exp;
-      if (seenResolved.has(resolved)) continue;
-      seenResolved.add(resolved);
-      exportedPairs.push({ exp, resolved });
+  const prog = ts.createProgram(files, opts);
+  const ch = prog.getTypeChecker();
+  const seen = new Set<ts.Symbol>();
+  const pairs: [ts.Symbol, ts.Symbol][] = [];
+  for (const f of files) {
+    const sf = prog.getSourceFile(f);
+    const mod = sf ? ch.getSymbolAtLocation(sf) : undefined;
+    for (const exp of mod ? ch.getExportsOfModule(mod) : []) {
+      const res = unalias(ch, exp);
+      if (!seen.has(res)) {
+        seen.add(res);
+        pairs.push([exp, res]);
+      }
     }
   }
-
   const symbols: SymbolEntry[] = [];
   const dtoShapes = new Map<string, string>();
-  const symbolStability = new Map<
-    ts.Symbol,
-    { id: string; spec: StabilitySpec; source: string; name: string }
-  >();
+  const stab = new Map<ts.Symbol, [string, Spec, string]>();
   let excludedHiddenCount = 0;
-
-  for (const { exp, resolved } of exportedPairs) {
-    const decl = resolved.valueDeclaration ?? resolved.declarations?.[0];
+  for (const [exp, res] of pairs) {
+    const decl = res.valueDeclaration ?? res.declarations?.[0];
     if (!decl) continue;
     const sf = decl.getSourceFile();
-    const rel = normalizePath(relative(repoRoot, sf.fileName));
-    const line = sf.getLineAndCharacterOfPosition(decl.getStart(sf)).line + 1;
-    const source = `${rel}:${line}`;
-
-    const summary = jsDocSummary(checker, resolved) ?? jsDocSummary(checker, exp);
-    const stabilityRaw = jsDocTag(resolved, "stability") ?? jsDocTag(exp, "stability");
-    const diagnosticIdRaw = jsDocTag(resolved, "diagnosticId") ?? jsDocTag(exp, "diagnosticId");
-    const spec = summary
-      ? parseStabilityTag(stabilityRaw, diagnosticIdRaw)
-      : { stability: "hidden" as const };
-
-    const exportName = exp.getName();
-    const id = `ts:${packageName}#${exportName}`;
-    symbolStability.set(resolved, { id, spec, source, name: exportName });
-    symbolStability.set(exp, { id, spec, source, name: exportName });
-
-    if (
-      ts.isInterfaceDeclaration(decl) ||
-      ts.isTypeAliasDeclaration(decl) ||
-      ts.isEnumDeclaration(decl)
-    ) {
-      dtoShapes.set(exportName, formatTsDeclSingleLine(decl, sf, checker));
-    }
-
-    if (spec.stability === "hidden" || !summary) {
+    const src = loc(root, sf, decl);
+    const tag = (k: string) => jTag(res, k) ?? jTag(exp, k);
+    const doc = (s: ts.Symbol) => ts.displayPartsToString(s.getDocumentationComment(ch)).trim();
+    const sum = tag("summary") ?? (doc(res) || doc(exp) || undefined);
+    const spec: Spec = sum ? parseSpec(tag("stability"), tag("diagnosticId")) : ["hidden"];
+    const name = exp.getName();
+    const id = `ts:${pkg}#${name}`;
+    stab.set(res, [id, spec, src]);
+    const dk = decl.kind;
+    const isDto = [K.InterfaceDeclaration, K.TypeAliasDeclaration, K.EnumDeclaration].includes(dk);
+    if (isDto) dtoShapes.set(name, fmtTsDecl(decl, sf, ch));
+    if (spec[0] === "hidden" || !sum) {
       excludedHiddenCount++;
       continue;
     }
-
-    const findsRaw = jsDocTag(resolved, "finds") ?? jsDocTag(exp, "finds") ?? "";
-    const finds = findsRaw
-      ? findsRaw
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean)
-      : [];
-    const example = jsDocTag(resolved, "example") ?? jsDocTag(exp, "example");
-    const type = checker.getTypeOfSymbolAtLocation(resolved, decl);
+    const type = ch.getTypeOfSymbolAtLocation(res, decl);
     const sigs = type.getCallSignatures();
-    let signature = `${exportName}: ${checker.typeToString(type, decl, ts.TypeFormatFlags.NoTruncation)}`;
-    let kind: SymbolKind = "const";
-    if (sigs.length > 0) {
-      kind = "function";
-      signature = `${exportName}${checker.signatureToString(sigs[0], decl, ts.TypeFormatFlags.NoTruncation)}`;
-    } else if (
-      ts.isInterfaceDeclaration(decl) ||
-      ts.isTypeAliasDeclaration(decl) ||
-      ts.isClassDeclaration(decl) ||
-      ts.isEnumDeclaration(decl)
-    ) {
-      kind = "type";
-      signature = dtoShapes.get(exportName) ?? signature;
-    }
-
-    const refTypes = new Set<string>();
-    const visitRefs = (node: ts.Node) => {
-      if (ts.isTypeReferenceNode(node)) {
-        refTypes.add(node.typeName.getText(sf));
-      }
-      ts.forEachChild(node, visitRefs);
-    };
-    visitRefs(decl);
-
-    symbols.push({
-      id,
-      family,
-      card,
-      lang: "ts",
-      kind,
-      name: exportName,
-      signature,
-      summary,
-      finds,
-      ...(example ? { example } : {}),
-      stability: spec.stability,
-      ...(spec.experimentalFlavor ? { experimentalFlavor: spec.experimentalFlavor } : {}),
-      ...(spec.diagnosticId ? { diagnosticId: spec.diagnosticId } : {}),
-      packageName,
-      referencedTypes: [...refTypes],
-      source,
-    });
+    const isT = isDto || dk === K.ClassDeclaration;
+    const k: Kind = sigs.length ? "function" : isT ? "type" : "const";
+    const defSig = isDto
+      ? dtoShapes.get(name)!
+      : `${name}: ${ch.typeToString(type, decl, NO_TRUNC)}`;
+    const sig = sigs.length ? `${name}${ch.signatureToString(sigs[0], decl, NO_TRUNC)}` : defSig;
+    const finds = csv(tag("finds"));
+    const opt = { example: tag("example"), packageName: pkg, referencedTypes: tsRefs(decl, sf) };
+    symbols.push(sym(id, [fam, card, "ts", k], [name, sig, sum, finds, src], spec, opt));
   }
-
   const violations: StabilityViolation[] = [];
-  for (const { resolved } of exportedPairs) {
-    const fromInfo = symbolStability.get(resolved);
-    if (!fromInfo || fromInfo.spec.stability === "hidden") continue;
-    const decl = resolved.valueDeclaration ?? resolved.declarations?.[0];
-    if (!decl) continue;
-    const fromRank = stabilityRank(fromInfo.spec.stability, fromInfo.spec.experimentalFlavor);
-
-    const checkedPairs = new Set<string>();
-    const checkTarget = (targetSym: ts.Symbol | undefined, reason: string) => {
-      if (!targetSym) return;
-      const aliased =
-        targetSym.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(targetSym) : targetSym;
-      if (aliased === resolved) return;
-      const toInfo = symbolStability.get(aliased);
-      if (!toInfo) return;
-      const toRank = stabilityRank(toInfo.spec.stability, toInfo.spec.experimentalFlavor);
-      if (fromRank > toRank) {
-        const pairKey = `${fromInfo.id}->${toInfo.id}`;
-        if (checkedPairs.has(pairKey)) return;
-        checkedPairs.add(pairKey);
-        violations.push({
-          from: fromInfo.id,
-          fromStability: fromInfo.spec.stability,
-          ...(fromInfo.spec.experimentalFlavor
-            ? { fromFlavor: fromInfo.spec.experimentalFlavor }
-            : {}),
-          to: toInfo.id,
-          toStability: toInfo.spec.stability,
-          ...(toInfo.spec.experimentalFlavor ? { toFlavor: toInfo.spec.experimentalFlavor } : {}),
-          reason,
-          source: fromInfo.source,
-        });
-      }
+  for (const [, res] of pairs) {
+    const from = stab.get(res);
+    const decl = res.valueDeclaration ?? res.declarations?.[0];
+    if (!from || from[1][0] === "hidden" || !decl) continue;
+    const hit = new Set<string>();
+    const sf = decl.getSourceFile();
+    const chk = (s: ts.Symbol | undefined, rsn: string) => {
+      const t = s ? unalias(ch, s) : undefined;
+      const to = t && t !== res ? stab.get(t) : undefined;
+      if (!to || hit.has(to[0]) || rank(from[1]) <= rank(to[1])) return;
+      hit.add(to[0]);
+      violations.push(mkViol(from[0], from[1], to[0], to[1], rsn, from[2]));
     };
-
-    const visit = (node: ts.Node) => {
-      if (ts.isTypeReferenceNode(node)) {
-        const sym = checker.getSymbolAtLocation(node.typeName);
-        if (sym) checkTarget(sym, `signature references type ${sym.getName()}`);
-      } else if (ts.isIdentifier(node)) {
-        const sym = checker.getSymbolAtLocation(node);
-        if (sym) checkTarget(sym, `references ${sym.getName()}`);
-      }
-      ts.forEachChild(node, visit);
+    const w = (n: ts.Node) => {
+      if (ts.isTypeReferenceNode(n))
+        chk(ch.getSymbolAtLocation(n.typeName), `type ${n.typeName.getText(sf)}`);
+      else if (ts.isIdentifier(n)) chk(ch.getSymbolAtLocation(n), `references ${n.text}`);
+      ts.forEachChild(n, w);
     };
-    visit(decl);
+    w(decl);
   }
-
   return { symbols, dtoShapes, excludedHiddenCount, violations };
 }
 
-function extractAllTsPackages(repoRoot: string): {
-  symbols: SymbolEntry[];
-  dtoShapesByCard: Map<string, Map<string, string>>;
-  excludedHiddenCount: number;
-  violations: StabilityViolation[];
-} {
-  const packages = discoverTsPackages(repoRoot);
+function extractAllTsPackages(repoRoot: string) {
+  const sub = (p: string) => (existsSync(join(p, "package.json")) ? [p] : lsDirs(p));
+  const tsDir = join(repoRoot, "ts");
+  const dirs = [
+    ...lsDirs(join(tsDir, "packages")),
+    ...lsDirs(join(tsDir, "products")).flatMap(sub),
+  ];
   const symbols: SymbolEntry[] = [];
   const dtoShapesByCard = new Map<string, Map<string, string>>();
   const violations: StabilityViolation[] = [];
   let excludedHiddenCount = 0;
-
-  for (const pkg of packages) {
-    let pkgExportCount = 0;
-    let hasOptIn = false;
-    for (const file of pkg.srcFiles) {
-      const scan = countExportedDeclsInTsFile(file);
-      pkgExportCount += scan.exportCount;
-      if (scan.hasStabilityTag) hasOptIn = true;
-    }
-    if (!hasOptIn) {
-      excludedHiddenCount += pkgExportCount;
+  const srcP = (p: string) =>
+    /\.(?:ts|tsx)$/.test(p) && !/\.(?:test|spec|typecheck|d|generated)\.(?:ts|tsx)$/.test(p);
+  const expRe =
+    /^export\s+(?:declare\s+)?(?:async\s+)?(?:function|const|let|class|interface|type|enum)\b/gm;
+  for (const dir of dirs) {
+    if (!existsSync(join(dir, "package.json")) || !existsSync(join(dir, "src"))) continue;
+    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+    const name: string = pkg.name ?? basename(dir);
+    const short = name.replace(/^@pe\//, "");
+    const files = walk(join(dir, "src"), srcP);
+    const texts = files.map((f) => readFileSync(f, "utf8"));
+    if (!texts.some((t) => /@stability\b/.test(t))) {
+      excludedHiddenCount += texts.reduce((n, t) => n + (t.match(expRe)?.length ?? 0), 0);
       continue;
     }
-    const entries = pkg.rootEntry ? [pkg.rootEntry, ...pkg.srcFiles] : pkg.srcFiles;
-    const extracted = extractTsModule(
-      repoRoot,
-      entries,
-      pkg.name,
-      pkg.family,
-      pkg.card,
-      pkg.tsconfigPath,
-    );
-    symbols.push(...extracted.symbols);
-    excludedHiddenCount += extracted.excludedHiddenCount;
-    violations.push(...extracted.violations);
-    const existingShapes = dtoShapesByCard.get(pkg.card) ?? new Map<string, string>();
-    for (const [k, v] of extracted.dtoShapes) existingShapes.set(k, v);
-    dtoShapesByCard.set(pkg.card, existingShapes);
+    const dot = pkg.exports?.["."];
+    const dotP = typeof dot === "string" ? dot : (dot?.types ?? dot?.import ?? dot?.default);
+    const cands = [
+      dotP ? resolve(dir, dotP) : "",
+      join(dir, "src/index.ts"),
+      join(dir, "src/standalone.ts"),
+    ];
+    const root = cands.find((p) => p && existsSync(p));
+    const cfg = existsSync(join(dir, "tsconfig.json")) ? join(dir, "tsconfig.json") : undefined;
+    const fam = short.replace(/-(?:domain|contract|host|web)$/, "");
+    const res = extractTsModule(repoRoot, root ? [root, ...files] : files, name, fam, short, cfg);
+    symbols.push(...res.symbols);
+    excludedHiddenCount += res.excludedHiddenCount;
+    violations.push(...res.violations);
+    dtoShapesByCard.set(short, res.dtoShapes);
   }
-
   return { symbols, dtoShapesByCard, excludedHiddenCount, violations };
 }
 
-interface SdkRoleConfig {
-  id: string;
-  title: string;
-  summary: string;
-  methods: readonly string[];
-  finds: readonly string[];
-}
+export const SDK_CLIENT_ROLES = [
+  "revit.sessions|Discover, match, start, stop, reset, and inspect Revit sessions.|listSessions getSessionStatus getSessionLogs startSession stopSession resetSession matchSession releaseSession listRevitInstalls getStatus ping|revit sessions, start revit, stop revit, match session, revit status",
+  "revit.docs.open|List, open, reopen, clone, and reload Revit documents.|listDocs openDocument reopenDocument cloneDocument reloadDocument|open revit model, list open documents, clone model, reopen document, reload",
+  "revit.docs.save|Save, fork, close documents and inspect holdings, changes, and unsynced work.|saveDocument saveFork closeDocument getDocumentHoldings getDocumentChanges listUnsyncedHeld|save revit model, save fork, close document, document changes, unsynced",
+  "revit.seat|Acquire seat leases, inspect/dismiss Revit dialogs, focus, capture, and drive gestures.|seatStatus seatAcquire seatRelease seatDialogs seatRevits seatPress seatDismiss seatCapture seatFocus seatGesture|seat lease, revit dialog, dismiss dialog, focus window, seat capture",
+  "revit.cloud|Search Autodesk Cloud (ACC/BIM 360) models, list recent/versions, probe SSO, download.|searchCloud listCloudRecent probeCloudSso listCloudVersions downloadCloudVersion|autodesk cloud, acc model, bim 360, cloud versions, download cloud",
+  "revit.ops|Invoke, poll, cancel, reconcile Revit operations and watch document events.|invokeOp getOp cancelOp getClaim reconcileClaim subscribeEvents ackEvents watchEvents|invoke op, cancel op, reconcile claim, revit events, watch events",
+].map((row) => {
+  const [id, summary, m, f] = row.split("|");
+  const [title, methods, finds] = [`${id} (@positive-energy/sdk-client)`, m.split(" "), csv(f)];
+  return { id, title, summary, methods, finds };
+});
 
-export const SDK_CLIENT_ROLES: readonly SdkRoleConfig[] = [
-  {
-    id: "revit.sessions",
-    title: "revit.sessions (@positive-energy/sdk-client)",
-    summary: "Discover, match, start, stop, reset, and inspect Revit sessions and installs.",
-    methods: [
-      "listSessions",
-      "getSessionStatus",
-      "getSessionLogs",
-      "startSession",
-      "stopSession",
-      "resetSession",
-      "matchSession",
-      "releaseSession",
-      "listRevitInstalls",
-      "getStatus",
-      "ping",
-    ],
-    finds: ["revit sessions", "start revit", "stop revit", "match session", "revit status"],
-  },
-  {
-    id: "revit.docs.open",
-    title: "revit.docs.open (@positive-energy/sdk-client)",
-    summary: "List, open, reopen, clone, and reload Revit documents.",
-    methods: ["listDocs", "openDocument", "reopenDocument", "cloneDocument", "reloadDocument"],
-    finds: ["open revit model", "list open documents", "clone model", "reopen document", "reload"],
-  },
-  {
-    id: "revit.docs.save",
-    title: "revit.docs.save (@positive-energy/sdk-client)",
-    summary: "Save, fork, close documents and inspect holdings, changes, and unsynced work.",
-    methods: [
-      "saveDocument",
-      "saveFork",
-      "closeDocument",
-      "getDocumentHoldings",
-      "getDocumentChanges",
-      "listUnsyncedHeld",
-    ],
-    finds: ["save revit model", "save fork", "close document", "document changes", "unsynced"],
-  },
-  {
-    id: "revit.seat",
-    title: "revit.seat (@positive-energy/sdk-client)",
-    summary:
-      "Acquire desktop seat leases, inspect/dismiss Revit dialogs, focus windows, capture, and drive gestures.",
-    methods: [
-      "seatStatus",
-      "seatAcquire",
-      "seatRelease",
-      "seatDialogs",
-      "seatRevits",
-      "seatPress",
-      "seatDismiss",
-      "seatCapture",
-      "seatFocus",
-      "seatGesture",
-    ],
-    finds: ["seat lease", "revit dialog", "dismiss dialog", "focus window", "seat capture"],
-  },
-  {
-    id: "revit.cloud",
-    title: "revit.cloud (@positive-energy/sdk-client)",
-    summary:
-      "Search Autodesk Cloud (ACC/BIM 360) models, list recent/versions, probe SSO, and download versions.",
-    methods: [
-      "searchCloud",
-      "listCloudRecent",
-      "probeCloudSso",
-      "listCloudVersions",
-      "downloadCloudVersion",
-    ],
-    finds: ["autodesk cloud", "acc model", "bim 360", "cloud versions", "download cloud"],
-  },
-  {
-    id: "revit.ops",
-    title: "revit.ops (@positive-energy/sdk-client)",
-    summary:
-      "Invoke, poll, cancel, and reconcile Revit operations and subscribe to document event streams.",
-    methods: [
-      "invokeOp",
-      "getOp",
-      "cancelOp",
-      "getClaim",
-      "reconcileClaim",
-      "subscribeEvents",
-      "ackEvents",
-      "watchEvents",
-    ],
-    finds: ["invoke op", "cancel op", "reconcile claim", "revit events", "watch events"],
-  },
-];
-
-const SDK_CLIENT_HIDDEN_METHODS = new Set([
-  "lastObservedCursor",
-  "lastResyncRequired",
-  "fromPipe",
-  "fromLaunch",
-  "validateCompatibility",
-  "tryParseResyncPayload",
-  "childPid",
-  "sendRpc",
-  "sendRawRpc",
-  "servePing",
-  "planSession",
-  "hotReloadSession",
-  "checkUpdate",
-  "applyUpdate",
-  "getUpdateStatus",
-  "verifyProcess",
-  "forPipe",
-  "getGenerationStatus",
-  "reloadGeneration",
-  "shutdown",
-  "rehearseRun",
-  "rehearseApply",
-  "runTests",
-  "close",
-]);
-
-function formatTsDeclSingleLine(
-  decl: ts.Declaration,
-  sf: ts.SourceFile,
-  checker: ts.TypeChecker,
-): string {
-  if (ts.isTypeAliasDeclaration(decl)) {
-    const rhsText = decl.type.getText(sf).replace(/\s+/g, " ").trim();
-    if (
-      /^\(typeof \w+\)\[number\]$/.test(rhsText) ||
-      /^\(typeof \w+\)\[keyof typeof \w+\]$/.test(rhsText)
-    ) {
-      const resolved = checker.typeToString(
-        checker.getTypeAtLocation(decl),
-        decl,
-        ts.TypeFormatFlags.NoTruncation,
-      );
-      return `type ${decl.name.text} = ${resolved.replace(/\s+/g, " ")}`;
-    }
-    return `type ${decl.name.text} = ${rhsText}`;
-  }
-  if (ts.isInterfaceDeclaration(decl)) {
-    const fields = decl.members
-      .map((m) =>
-        m
-          .getText(sf)
-          .replace(/\breadonly\s+/g, "")
-          .replace(/;\s*$/, "")
-          .replace(/\s+/g, " ")
-          .trim(),
-      )
-      .filter(Boolean);
-    const heritage = decl.heritageClauses?.map((h) => h.getText(sf)).join(" ");
-    const ext = heritage ? ` ${heritage}` : "";
-    return `interface ${decl.name.text}${ext} { ${fields.join("; ")} }`;
-  }
-  if (ts.isEnumDeclaration(decl)) {
-    const members = decl.members.map((m) => m.getText(sf).replace(/\s+/g, " ")).join(", ");
-    return `enum ${decl.name.text} { ${members} }`;
-  }
-  return decl.getText(sf).replace(/\s+/g, " ").trim();
-}
-
-function collectTypeRefNames(node: ts.Node, sf: ts.SourceFile): string[] {
-  const names = new Set<string>();
-  const skip = new Set([
-    "Promise",
-    "AsyncGenerator",
-    "Omit",
-    "Pick",
-    "Partial",
-    "Required",
-    "Record",
-    "Readonly",
-    "ReadonlyArray",
-    "Array",
-    "AbortSignal",
-    "Schema",
-    "JsonValue",
-    "JsonObject",
-    "JsonArray",
-    "JsonPrimitive",
-    "NodeJS",
-  ]);
-  const visit = (n: ts.Node) => {
-    if (ts.isTypeReferenceNode(n)) {
-      const raw = n.typeName.getText(sf);
-      if (!skip.has(raw) && /^[A-Z]/.test(raw)) names.add(raw);
-    }
-    ts.forEachChild(n, visit);
+type SdkRole = (typeof SDK_CLIENT_ROLES)[number];
+type SdkEntry = [string, string, string[], string[]];
+function renderSdkCard(role: SdkRole, entries: SdkEntry[], all: Map<string, [string, string[]]>) {
+  const prune = (s: string, max: number) => {
+    const o = s.indexOf("{");
+    const c = s.lastIndexOf("}");
+    if (o < 0 || c <= o) return s;
+    const body = s.slice(o + 1, c);
+    const fs = body.split(/\s*;\s*/).filter(Boolean);
+    if (fs.length <= max) return s;
+    return `${s.slice(0, o + 1)} ${fs.slice(0, max).join("; ")}; ... (+${fs.length - max} more) }`;
   };
-  visit(node);
-  return [...names];
-}
-
-function resolveSdkClientDts(repoRoot: string): string | undefined {
-  const candidates = [
-    join(repoRoot, "ts/apps/host/node_modules/@positive-energy/sdk-client/dist/client.d.ts"),
-    join(
-      repoRoot,
-      "ts/packages/host-contracts/node_modules/@positive-energy/sdk-client/dist/client.d.ts",
-    ),
-    join(
-      repoRoot,
-      "ts/packages/host-core/node_modules/@positive-energy/sdk-client/dist/client.d.ts",
-    ),
-    join(repoRoot, "ts/node_modules/@positive-energy/sdk-client/dist/client.d.ts"),
-  ];
-  return candidates.find((p) => existsSync(p));
-}
-
-interface SdkTypeInfo {
-  name: string;
-  shape: string;
-  refs: string[];
-  fieldCount: number;
-  isUnion: boolean;
-}
-
-function collectSdkNamedTypes(
-  program: ts.Program,
-  checker: ts.TypeChecker,
-): Map<string, SdkTypeInfo> {
-  const map = new Map<string, SdkTypeInfo>();
-  for (const sf of program.getSourceFiles()) {
-    if (!sf.fileName.includes("@positive-energy/sdk-client")) continue;
-    sf.forEachChild((node) => {
-      if (ts.isInterfaceDeclaration(node)) {
-        const name = node.name.text;
-        const shape = formatTsDeclSingleLine(node, sf, checker);
-        map.set(name, {
-          name,
-          shape,
-          refs: collectTypeRefNames(node, sf).filter((r) => r !== name),
-          fieldCount: node.members.length,
-          isUnion: false,
-        });
-      } else if (ts.isTypeAliasDeclaration(node)) {
-        const name = node.name.text;
-        const shape = formatTsDeclSingleLine(node, sf, checker);
-        const isUnion = !shape.includes("{");
-        map.set(name, {
-          name,
-          shape,
-          refs: isUnion ? [] : collectTypeRefNames(node.type, sf).filter((r) => r !== name),
-          fieldCount: 1,
-          isUnion,
-        });
-      }
-    });
-  }
-  return map;
-}
-
-function compactSdkSignature(rawMemberText: string): string {
-  return rawMemberText
-    .replace(/;\s*$/, "")
-    .replace(/\s+/g, " ")
-    .replace(/:\s*\(/, "(")
-    .replace(/\)\s*=>\s*/, "): ")
-    .replace(/\bsignal\?:\s*AbortSignal,\s*/g, "")
-    .replace(/,\s*signal\?:\s*AbortSignal/g, "")
-    .replace(/\(signal\?:\s*AbortSignal\)/g, "()")
-    .replace(/,\s*pipeName\?:\s*string/g, "")
-    .replace(/\(pipeName\?:\s*string\)/g, "()")
-    .replace(/,\s*stateRoot\?:\s*string/g, "")
-    .trim();
-}
-
-function splitMethodParamAndReturnTypes(
-  member: ts.ClassElement,
-  sf: ts.SourceFile,
-): { paramTypes: string[]; returnTypes: string[] } {
-  const paramTypes = new Set<string>();
-  const returnTypes = new Set<string>();
-
-  if (ts.isMethodDeclaration(member)) {
-    for (const p of member.parameters) {
-      if (p.type) {
-        for (const t of collectTypeRefNames(p.type, sf)) paramTypes.add(t);
-      }
+  const next = (n: string) => (all.get(n)?.[1] ?? []).filter((r) => all.has(r));
+  const pick = (i: 2 | 3) => entries.flatMap((e) => e[i]).filter((t) => all.has(t));
+  const pSet = new Set(bfs(pick(2), next, 3).keys());
+  const rMap = bfs(pick(3), next, 2, pSet);
+  const ord: [string, boolean, number][] = [];
+  for (const n of pSet) ord.push([n, false, 1]);
+  for (const [n, d] of rMap) ord.push([n, true, d]);
+  const mLines = entries.map(([sig, doc]) => {
+    const s = doc.split(/(?<=\.)\s+/)[0] ?? "";
+    return `- ${sig}${s ? ` — ${s.length <= 110 ? s : `${s.slice(0, 109)}…`}` : ""}`;
+  });
+  const imp = 'import { RevitAgentClient } from "@positive-energy/sdk-client";';
+  const head = `# ${role.title}\n${role.summary}\n${imp}\nfinds: ${role.finds.join(", ")}\n\n## Methods\n${mLines.join("\n")}`;
+  const render = (maxD: number, p2: boolean, p1?: number) => {
+    const tLines: string[] = [];
+    for (const [n, ret, d] of ord) {
+      if (ret && d > maxD) continue;
+      const sh = all.get(n)![0];
+      tLines.push(`- ${ret && d >= 2 && p2 ? prune(sh, 6) : ret && p1 ? prune(sh, p1) : sh}`);
     }
-    if (member.type) {
-      for (const t of collectTypeRefNames(member.type, sf)) returnTypes.add(t);
-    }
-  } else if (
-    ts.isPropertyDeclaration(member) &&
-    member.type &&
-    ts.isFunctionTypeNode(member.type)
-  ) {
-    for (const p of member.type.parameters) {
-      if (p.type) {
-        for (const t of collectTypeRefNames(p.type, sf)) paramTypes.add(t);
-      }
-    }
-    if (member.type.type) {
-      for (const t of collectTypeRefNames(member.type.type, sf)) returnTypes.add(t);
-    }
-  }
-
-  return { paramTypes: [...paramTypes], returnTypes: [...returnTypes] };
-}
-
-function pruneCompactTypeShape(info: SdkTypeInfo, maxFields = 8): string {
-  if (info.isUnion || info.fieldCount <= maxFields) return info.shape;
-  const open = info.shape.indexOf("{");
-  const close = info.shape.lastIndexOf("}");
-  if (open < 0 || close <= open) return info.shape;
-  const fields = info.shape
-    .slice(open + 1, close)
-    .split(";")
-    .map((f) => f.trim())
-    .filter(Boolean);
-  if (fields.length <= maxFields) return info.shape;
-  const kept = fields.slice(0, maxFields);
-  return `${info.shape.slice(0, open + 1)} ${kept.join("; ")}; ... (+${fields.length - maxFields} more) }`;
-}
-
-function summarizeOneLine(doc: string, maxLen = 110): string {
-  const firstSentence = doc.split(/(?<=\.)\s+/)[0] ?? doc;
-  return firstSentence.length <= maxLen ? firstSentence : firstSentence.slice(0, maxLen - 1) + "…";
-}
-
-function renderSdkRoleCard(
-  role: SdkRoleConfig,
-  entries: {
-    name: string;
-    compactSig: string;
-    doc: string;
-    paramTypes: string[];
-    returnTypes: string[];
-  }[],
-  allTypes: Map<string, SdkTypeInfo>,
-): string {
-  const paramSet = new Set<string>();
-  const paramQueue: { name: string; depth: number }[] = [];
-  for (const e of entries) {
-    for (const t of e.paramTypes) {
-      if (!paramSet.has(t) && allTypes.has(t)) {
-        paramSet.add(t);
-        paramQueue.push({ name: t, depth: 1 });
-      }
-    }
-  }
-  while (paramQueue.length > 0) {
-    const cur = paramQueue.shift()!;
-    if (cur.depth >= 3) continue;
-    const info = allTypes.get(cur.name);
-    if (!info) continue;
-    for (const ref of info.refs) {
-      if (!paramSet.has(ref) && allTypes.has(ref)) {
-        paramSet.add(ref);
-        paramQueue.push({ name: ref, depth: cur.depth + 1 });
-      }
-    }
-  }
-
-  const returnDepth = new Map<string, number>();
-  const retQueue: { name: string; depth: number }[] = [];
-  for (const e of entries) {
-    for (const t of e.returnTypes) {
-      if (!paramSet.has(t) && !returnDepth.has(t) && allTypes.has(t)) {
-        returnDepth.set(t, 1);
-        retQueue.push({ name: t, depth: 1 });
-      }
-    }
-  }
-  while (retQueue.length > 0) {
-    const cur = retQueue.shift()!;
-    if (cur.depth >= 2) continue;
-    const info = allTypes.get(cur.name);
-    if (!info) continue;
-    for (const ref of info.refs) {
-      if (!paramSet.has(ref) && !returnDepth.has(ref) && allTypes.has(ref)) {
-        returnDepth.set(ref, cur.depth + 1);
-        retQueue.push({ name: ref, depth: cur.depth + 1 });
-      }
-    }
-  }
-
-  const lines: string[] = [
-    `# ${role.title}`,
-    role.summary,
-    'import { RevitAgentClient } from "@positive-energy/sdk-client";',
-    `finds: ${role.finds.join(", ")}`,
-    "",
-    "## Methods",
-  ];
-  for (const e of entries) {
-    const note = e.doc ? ` — ${summarizeOneLine(e.doc)}` : "";
-    lines.push(`- ${e.compactSig}${note}`);
-  }
-
-  const orderedTypes: { name: string; isReturnOnly: boolean; depth: number }[] = [];
-  for (const name of paramSet) orderedTypes.push({ name, isReturnOnly: false, depth: 1 });
-  for (const [name, depth] of returnDepth) orderedTypes.push({ name, isReturnOnly: true, depth });
-
-  const renderWithBudget = (
-    maxReturnDepth: number,
-    pruneDepth2: boolean,
-    pruneDepth1Fields?: number,
-  ): string => {
-    const typeLines: string[] = ["", "## Types"];
-    const emitted = new Set<string>();
-    for (const item of orderedTypes) {
-      if (item.isReturnOnly && item.depth > maxReturnDepth) continue;
-      if (emitted.has(item.name)) continue;
-      const info = allTypes.get(item.name);
-      if (!info) continue;
-      emitted.add(item.name);
-      let shape = info.shape;
-      if (item.isReturnOnly && item.depth >= 2 && pruneDepth2) {
-        shape = pruneCompactTypeShape(info, 6);
-      } else if (item.isReturnOnly && pruneDepth1Fields !== undefined) {
-        shape = pruneCompactTypeShape(info, pruneDepth1Fields);
-      }
-      typeLines.push(`- ${shape}`);
-    }
-    return [...lines, ...typeLines].join("\n") + "\n";
+    return `${head}\n\n## Types\n${tLines.join("\n")}\n`;
   };
-
-  let card = renderWithBudget(2, false);
-  if (estimateTokens(card) > 1200) {
-    card = renderWithBudget(2, true);
+  let card = render(2, false);
+  for (const s of ["2,1", "1,1", "1,1,6", "1,1,4"]) {
+    const [d, p2, p1] = s.split(",").map(Number);
+    if (estimateTokens(card) > 1200) card = render(d, Boolean(p2), p1);
   }
-  if (estimateTokens(card) > 1200) {
-    card = renderWithBudget(1, true);
-  }
-  if (estimateTokens(card) > 1200) {
-    card = renderWithBudget(1, true, 6);
-  }
-  if (estimateTokens(card) > 1200) {
-    card = renderWithBudget(1, true, 4);
-  }
-
-  if (estimateTokens(card) < 700) {
-    const extraLines: string[] = [];
-    const emitted = new Set(orderedTypes.map((t) => t.name));
-    const depth2Refs: string[] = [];
-    for (const item of orderedTypes) {
-      const info = allTypes.get(item.name);
-      if (!info) continue;
-      for (const ref of info.refs) {
-        if (!emitted.has(ref) && allTypes.has(ref)) {
-          emitted.add(ref);
-          depth2Refs.push(ref);
-        }
-      }
-    }
-    for (const ref of depth2Refs) {
-      const info = allTypes.get(ref);
-      if (!info) continue;
-      extraLines.push(`- ${info.shape}`);
-      if (estimateTokens(card + extraLines.join("\n") + "\n") >= 800) break;
-    }
-    if (extraLines.length > 0) {
-      card = card.trimEnd() + "\n" + extraLines.join("\n") + "\n";
-    }
-  }
-
-  if (estimateTokens(card) < 700) {
-    const usageLines = [
-      "",
-      "## Usage",
-      "const client = new RevitAgentClient();",
-      ...entries.map((e) => `// ${role.id}: await client.${e.name}(...)`),
-    ];
-    const candidate = card.trimEnd() + "\n" + usageLines.join("\n") + "\n";
-    if (estimateTokens(candidate) <= 1200) card = candidate;
-  }
-
   return card;
 }
 
-export function extractSdkClient(repoRoot: string): {
-  symbols: SymbolEntry[];
-  cards: Record<string, string>;
-  excludedHiddenCount: number;
-} {
-  const dtsPath = resolveSdkClientDts(repoRoot);
-  if (!dtsPath) {
-    return { symbols: [], cards: {}, excludedHiddenCount: 0 };
-  }
-
-  const program = ts.createProgram([dtsPath], {
-    target: ts.ScriptTarget.ESNext,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    noEmit: true,
-    skipLibCheck: true,
-  });
-  const checker = program.getTypeChecker();
-  const sf = program.getSourceFile(dtsPath);
-  if (!sf) throw new Error(`Could not load SDK client .d.ts: ${dtsPath}`);
-
-  const rel = normalizePath(relative(repoRoot, dtsPath));
-  const allTypes = collectSdkNamedTypes(program, checker);
-
-  const methodToRole = new Map<string, SdkRoleConfig>();
-  for (const role of SDK_CLIENT_ROLES) {
-    for (const m of role.methods) methodToRole.set(m, role);
-  }
-
-  const getDoc = (node: ts.Node): string => {
-    const jsDocs = (node as { jsDoc?: ts.JSDoc[] }).jsDoc;
-    if (!jsDocs?.length) return "";
-    return jsDocs
-      .map((d) => (typeof d.comment === "string" ? d.comment : ""))
-      .join(" ")
-      .replace(/\s+/g, " ")
-      .trim();
-  };
-
+export function extractSdkClient(repoRoot: string) {
+  const suf = "node_modules/@positive-energy/sdk-client/dist/client.d.ts";
+  const roots = ["ts/apps/host", "ts/packages/host-contracts", "ts/packages/host-core", "ts"];
+  const dts = roots.map((r) => join(repoRoot, r, suf)).find(existsSync);
   const symbols: SymbolEntry[] = [];
-  const roleEntries = new Map<
-    string,
-    {
-      name: string;
-      compactSig: string;
-      doc: string;
-      paramTypes: string[];
-      returnTypes: string[];
-    }[]
-  >();
+  if (!dts) return { symbols, cards: {} as Record<string, string>, excludedHiddenCount: 0 };
+  const prog = ts.createProgram([dts], TS_OPTS);
+  const ch = prog.getTypeChecker();
+  const sf = prog.getSourceFile(dts)!;
+  const all = new Map<string, [string, string[]]>();
+  for (const f of prog.getSourceFiles()) {
+    if (!f.fileName.includes("@positive-energy/sdk-client")) continue;
+    f.forEachChild((n) => {
+      if (!ts.isInterfaceDeclaration(n) && !ts.isTypeAliasDeclaration(n)) return;
+      const shape = fmtTsDecl(n, f, ch);
+      const isIf = ts.isInterfaceDeclaration(n);
+      const refs = !isIf && !shape.includes("{") ? [] : tsRefs(isIf ? n : n.type, f);
+      all.set(n.name.text, [shape, refs.filter((r) => r !== n.name.text)]);
+    });
+  }
+  const byMethod = new Map(SDK_CLIENT_ROLES.flatMap((r) => r.methods.map((m) => [m, r] as const)));
+  const roleEntries = new Map<string, SdkEntry[]>();
   let excludedHiddenCount = 0;
-
+  const stripOpt =
+    /\bsignal\?:\s*AbortSignal,\s*|,\s*signal\?:\s*AbortSignal|,\s*pipeName\?:\s*string|,\s*stateRoot\?:\s*string/g;
   sf.forEachChild((node) => {
     if (!ts.isClassDeclaration(node) || node.name?.text !== "RevitAgentClient") return;
-    for (const member of node.members) {
-      const mods = ts.canHaveModifiers(member) ? ts.getModifiers(member) : undefined;
+    for (const m of node.members) {
+      const mods = ts.canHaveModifiers(m) ? ts.getModifiers(m) : undefined;
+      if (mods?.some((x) => x.kind === K.PrivateKeyword || x.kind === K.ProtectedKeyword)) continue;
       if (
-        mods?.some(
-          (m) =>
-            m.kind === ts.SyntaxKind.PrivateKeyword || m.kind === ts.SyntaxKind.ProtectedKeyword,
-        )
-      ) {
+        m.kind !== K.MethodDeclaration &&
+        m.kind !== K.PropertyDeclaration &&
+        m.kind !== K.GetAccessor
+      )
         continue;
-      }
-      if (ts.isConstructorDeclaration(member)) continue;
-      if (
-        !ts.isMethodDeclaration(member) &&
-        !ts.isPropertyDeclaration(member) &&
-        !ts.isGetAccessorDeclaration(member)
-      ) {
-        continue;
-      }
-      const name = member.name?.getText(sf);
+      const name = m.name?.getText(sf);
       if (!name) continue;
-      const role = methodToRole.get(name);
-      if (!role || SDK_CLIENT_HIDDEN_METHODS.has(name)) {
+      const role = byMethod.get(name);
+      if (!role) {
         excludedHiddenCount++;
         continue;
       }
-
-      const line = sf.getLineAndCharacterOfPosition(member.getStart(sf)).line + 1;
-      const rawText = member.getText(sf);
-      const compactSig = compactSdkSignature(rawText);
-      const doc = getDoc(member);
-      const { paramTypes, returnTypes } = splitMethodParamAndReturnTypes(member, sf);
-
-      const list = roleEntries.get(role.id) ?? [];
-      list.push({ name, compactSig, doc, paramTypes, returnTypes });
-      roleEntries.set(role.id, list);
-
-      symbols.push({
-        id: `ts:@positive-energy/sdk-client#RevitAgentClient.${name}`,
-        family: role.id,
-        card: role.id,
-        lang: "sdk-client",
-        kind: "method",
-        name: `RevitAgentClient.${name}`,
-        signature: compactSig,
-        summary: doc || `${role.id}: ${name}`,
-        finds: [
-          name
-            .replace(/([A-Z])/g, " $1")
-            .toLowerCase()
-            .trim(),
-          ...role.finds.slice(0, 2),
-        ],
-        stability: "stable",
+      const r0 = flat(m.getText(sf).replace(/;\s*$/, "")).replace(/:\s*\(/, "(");
+      const r1 = r0.replace(/\)\s*=>\s*/, "): ").replace(stripOpt, "");
+      const sig = r1.replace(/\((?:signal\?:\s*AbortSignal|pipeName\?:\s*string)\)/g, "()");
+      const docs = (m as { jsDoc?: ts.JSDoc[] }).jsDoc ?? [];
+      const doc = flat(docs.map((d) => (typeof d.comment === "string" ? d.comment : "")).join(" "));
+      const pFn =
+        ts.isPropertyDeclaration(m) && m.type && ts.isFunctionTypeNode(m.type) ? m.type : undefined;
+      const fn = ts.isMethodDeclaration(m) ? m : pFn;
+      const pT = uniq(fn ? fn.parameters.flatMap((p) => (p.type ? tsRefs(p.type, sf) : [])) : []);
+      const rT = fn?.type ? tsRefs(fn.type, sf) : [];
+      const rid = role.id;
+      push(roleEntries, rid, [sig, doc, pT, rT]);
+      const nm = `RevitAgentClient.${name}`;
+      const words = name.replace(/([A-Z])/g, " $1").toLowerCase();
+      const finds = [words.trim(), ...role.finds.slice(0, 2)];
+      const id = `ts:@positive-energy/sdk-client#${nm}`;
+      const opt = {
         packageName: "@positive-energy/sdk-client",
-        referencedTypes: [...new Set([...paramTypes, ...returnTypes])],
-        source: `${rel}:${line}`,
-      });
+        referencedTypes: uniq([...pT, ...rT]),
+      };
+      const sum = doc || `${rid}: ${name}`;
+      const src = loc(repoRoot, sf, m);
+      const s = sym(
+        id,
+        [rid, rid, "sdk-client", "method"],
+        [nm, sig, sum, finds, src],
+        STABLE,
+        opt,
+      );
+      symbols.push(s);
     }
   });
-
-  const cards: Record<string, string> = {};
-  for (const role of SDK_CLIENT_ROLES) {
-    const entries = roleEntries.get(role.id) ?? [];
-    cards[role.id] = renderSdkRoleCard(role, entries, allTypes);
-  }
-
-  return { symbols, cards, excludedHiddenCount };
+  const rc = (r: SdkRole) => [r.id, renderSdkCard(r, roleEntries.get(r.id) ?? [], all)] as const;
+  return { symbols, cards: Object.fromEntries(SDK_CLIENT_ROLES.map(rc)), excludedHiddenCount };
 }
 
-export function extractSkills(
-  repoRoot: string,
-  rootsOverride?: string[],
-): { symbols: SymbolEntry[]; excludedHiddenCount: number } {
-  const roots = rootsOverride ?? [
-    join(repoRoot, "ts/packages"),
-    join(repoRoot, "ts/products"),
-    join(repoRoot, "ts/apps"),
-    join(repoRoot, "dotnet"),
-  ];
-  const files: string[] = [];
-  for (const r of roots) {
-    files.push(...walkFiles(r, (p) => basename(p) === "SKILL.md"));
-  }
-  const entries: SymbolEntry[] = [];
+export function extractSkills(repoRoot: string, rootsOverride?: string[]) {
+  const def = ["ts/packages", "ts/products", "ts/apps", "dotnet"].map((r) => join(repoRoot, r));
+  const files = (rootsOverride ?? def).flatMap((r) => walk(r, (p) => basename(p) === "SKILL.md"));
+  const out: SymbolEntry[] = [];
   let excludedHiddenCount = 0;
-
   for (const file of files) {
-    const text = readFileSync(file, "utf8");
-    const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+    const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(file, "utf8"));
     if (!fm) continue;
-    const fields: Record<string, string> = {};
-    for (const line of fm[1].split(/\r?\n/)) {
-      const idx = line.indexOf(":");
-      if (idx > 0) fields[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
+    const f: Record<string, string> = {};
+    for (const l of fm[1].split(/\r?\n/)) {
+      const i = l.indexOf(":");
+      if (i > 0) f[l.slice(0, i).trim()] = l.slice(i + 1).trim();
     }
-    const stabilitySpec = fields.stability
-      ? parseStabilityTag(fields.stability, fields.diagnosticId)
-      : { stability: "stable" as const };
-    if (stabilitySpec.stability === "hidden") {
+    const spec: Spec = f.stability ? parseSpec(f.stability, f.diagnosticId) : STABLE;
+    if (spec[0] === "hidden") {
       excludedHiddenCount++;
       continue;
     }
-    const rawName = fields.name ?? basename(dirname(file));
-    const family = fields.family ?? (rawName.includes("/") ? rawName.split("/")[0] : "general");
-    const skillName = rawName.includes("/") ? rawName.split("/").slice(1).join("/") : rawName;
-    const canonicalName = `${family}/${skillName}`;
-    entries.push({
-      id: `skill:${canonicalName}`,
-      family,
-      card: `skill-${family}`,
-      lang: "skill",
-      kind: "skill",
-      name: canonicalName,
-      signature: `skill:${canonicalName}`,
-      summary: fields.description ?? fields.summary ?? "",
-      finds: (fields.finds ?? "")
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean),
-      stability: stabilitySpec.stability,
-      ...(stabilitySpec.experimentalFlavor
-        ? { experimentalFlavor: stabilitySpec.experimentalFlavor }
-        : {}),
-      ...(stabilitySpec.diagnosticId ? { diagnosticId: stabilitySpec.diagnosticId } : {}),
-      source: `${normalizePath(relative(repoRoot, file))}:1`,
-    });
+    const raw = f.name ?? basename(dirname(file));
+    const fam = f.family ?? (raw.includes("/") ? raw.split("/")[0] : "general");
+    const canon = `${fam}/${raw.includes("/") ? raw.split("/").slice(1).join("/") : raw}`;
+    const id = `skill:${canon}`;
+    const sum = f.description ?? f.summary ?? "";
+    const src = `${norm(relative(repoRoot, file))}:1`;
+    const finds = csv(f.finds);
+    out.push(sym(id, [fam, `skill-${fam}`, "skill", "skill"], [canon, id, sum, finds, src], spec));
   }
-
-  return { symbols: entries, excludedHiddenCount };
+  return { symbols: out, excludedHiddenCount };
 }
 
-function renderCSharpDomainCard(
-  cardId: string,
-  symbols: SymbolEntry[],
-  typesByFqn: Map<string, CsTypeDecl>,
-  typesBySimpleName: Map<string, CsTypeDecl[]>,
-): string {
-  const namespaces = new Set<string>();
-  const dtoFqns = new Set<string>();
-  const cardTypeIds = new Set(symbols.filter((s) => s.kind === "type").map((s) => s.id));
-
-  for (const s of symbols) {
-    if (s.namespace) namespaces.add(s.namespace);
-  }
-
-  const queue: { fqn: string; depth: number }[] = [];
-  for (const s of symbols) {
-    if (s.kind === "type") {
-      const fqn = s.id.slice("cs:".length);
-      dtoFqns.add(fqn);
-      queue.push({ fqn, depth: 1 });
-    }
-    for (const ref of s.referencedTypes ?? []) {
-      const target = resolveCsType(
-        ref,
-        s.namespace ?? "",
-        [...namespaces],
-        typesByFqn,
-        typesBySimpleName,
-      );
-      if (target) {
-        namespaces.add(target.namespace);
-        if (!dtoFqns.has(target.fqn)) {
-          dtoFqns.add(target.fqn);
-          queue.push({ fqn: target.fqn, depth: 1 });
-        }
-      }
-    }
-  }
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    if (cur.depth >= 2) continue;
-    const decl = typesByFqn.get(cur.fqn);
-    if (!decl) continue;
-    for (const ref of decl.referencedTypes) {
-      const target = resolveCsType(ref, decl.namespace, decl.usings, typesByFqn, typesBySimpleName);
-      if (target) {
-        namespaces.add(target.namespace);
-        if (!dtoFqns.has(target.fqn)) {
-          dtoFqns.add(target.fqn);
-          queue.push({ fqn: target.fqn, depth: cur.depth + 1 });
-        }
-      }
-    }
-  }
-
-  const primaryTitle = [...namespaces].find((n) => !n.startsWith("Pe.Shared.")) ?? cardId;
-  const sortedUsings = [...namespaces].filter(Boolean).sort((a, b) => a.localeCompare(b));
-  const lines: string[] = [
-    `# Symbol Card: ${primaryTitle} (C#)`,
-    ...sortedUsings.map((u) => `using ${u};`),
-    "",
-    "## Members",
-  ];
-
-  const memberSymbols = symbols.filter((s) => s.kind !== "type");
-  const typeSymbols = symbols.filter((s) => s.kind === "type");
-
-  for (const s of memberSymbols) {
-    const badge =
-      s.stability === "experimental"
-        ? `[${s.stability}:${s.experimentalFlavor ?? "beta"}${s.diagnosticId ? `:${s.diagnosticId}` : ""}]`
-        : `[${s.stability}]`;
-    const sigs = s.signatures && s.signatures.length > 1 ? s.signatures : [s.signature];
-    lines.push(`- **${s.name}** ${badge} (\`${s.id}\` · \`${s.source}\`)`);
-    for (const sig of sigs) lines.push(`  sig: \`${sig}\``);
-    const metaParts = [s.summary];
-    if (s.example) metaParts.push(`ex: \`${s.example}\``);
-    if (s.finds.length) metaParts.push(`finds: ${s.finds.join(", ")}`);
-    lines.push(`  ${metaParts.join(" | ")}`);
-  }
-
-  lines.push("", "## Inlined DTOs");
-  const orderedDtos = [...dtoFqns]
-    .map((fqn) => typesByFqn.get(fqn))
-    .filter((d): d is CsTypeDecl => Boolean(d))
-    .sort((a, b) => a.simpleName.localeCompare(b.simpleName));
-  for (const dto of orderedDtos) {
-    const matchedSym = typeSymbols.find((s) => s.id === `cs:${dto.fqn}`);
-    const nsTag = dto.namespace !== primaryTitle ? ` (${dto.namespace})` : "";
-    const note = matchedSym ? ` — ${matchedSym.summary}` : "";
-    const idPrefix = cardTypeIds.has(`cs:${dto.fqn}`) ? "" : "";
-    lines.push(`${idPrefix}- \`${dto.shape}\`${nsTag}${note}`);
-  }
-
-  return lines.join("\n") + "\n";
-}
-
-function renderTsDomainCard(
-  cardId: string,
-  symbols: SymbolEntry[],
-  dtoShapes: Map<string, string>,
-): string {
-  const pkgName = symbols[0]?.packageName ?? `@pe/${cardId}`;
-  const lines: string[] = [
-    `# Symbol Card: ${pkgName} (TypeScript)`,
-    `import { ${symbols.map((s) => s.name).join(", ")} } from "${pkgName}";`,
-    "",
-    "## Exports",
-  ];
-  const referencedDtos = new Set<string>();
-  for (const s of symbols) {
-    const badge =
-      s.stability === "experimental"
-        ? `[${s.stability}:${s.experimentalFlavor ?? "beta"}]`
-        : `[${s.stability}]`;
-    lines.push(`- ${s.signature} ${badge} — ${s.summary}`);
-    for (const r of s.referencedTypes ?? []) {
-      if (dtoShapes.has(r)) referencedDtos.add(r);
-    }
-    if (s.kind === "type" && dtoShapes.has(s.name)) referencedDtos.add(s.name);
-  }
-  if (referencedDtos.size > 0) {
-    lines.push("", "## Inlined DTOs");
-    for (const name of [...referencedDtos].sort((a, b) => a.localeCompare(b))) {
-      lines.push(`- ${dtoShapes.get(name)}`);
-    }
-  }
-  return lines.join("\n") + "\n";
-}
-
-export function renderTopLevelMap(symbols: SymbolEntry[], cardSummaries: CardSummary[]): string {
-  const byFamily = new Map<
-    string,
-    { skills: string[]; counts: Record<string, number>; cards: Set<string> }
-  >();
-  for (const s of symbols) {
-    const cur = byFamily.get(s.family) ?? {
-      skills: [],
-      counts: { csharp: 0, ts: 0, "sdk-client": 0 },
-      cards: new Set<string>(),
-    };
-    if (s.lang === "skill") cur.skills.push(s.name);
-    else cur.counts[s.lang] = (cur.counts[s.lang] ?? 0) + 1;
-    cur.cards.add(s.card);
-    byFamily.set(s.family, cur);
-  }
-  const tokensByCard = new Map(cardSummaries.map((c) => [c.id, c.estTokens]));
-  const lines = [
-    "# Capability Map (Compiler-Derived)",
-    "One line per family. Load a card for DTO-inlined signatures, examples, and source anchors.",
-  ];
-  for (const [family, info] of [...byFamily.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    const parts: string[] = [];
-    if (info.counts.csharp) parts.push(`${info.counts.csharp} C#`);
-    if (info.counts.ts) parts.push(`${info.counts.ts} TS`);
-    if (info.counts["sdk-client"]) parts.push(`${info.counts["sdk-client"]} SDK`);
-    const cardsPart = [...info.cards]
-      .sort()
-      .map((c) => `${c} (~${tokensByCard.get(c) ?? 0} tok)`)
-      .join(", ");
-    const skillsPart = info.skills.length ? ` [skills: ${info.skills.join(", ")}]` : "";
-    lines.push(
-      `- ${family}: ${parts.join(", ") || "skills only"} · cards: ${cardsPart}${skillsPart}`,
-    );
-  }
-  return lines.join("\n") + "\n";
-}
-
-export function renderCapabilityIdsDts(symbols: SymbolEntry[], cardIds: string[]): string {
-  const uniqueIds = [...new Set(symbols.map((s) => s.id))].sort((a, b) => a.localeCompare(b));
-  const uniqueCards = [...new Set(cardIds)].sort((a, b) => a.localeCompare(b));
-
-  const idUnion =
-    uniqueIds.length > 0
-      ? uniqueIds.map((id) => `  | ${JSON.stringify(id)}`).join("\n")
-      : "  never";
-  const cardUnion =
-    uniqueCards.length > 0
-      ? uniqueCards.map((id) => `  | ${JSON.stringify(id)}`).join("\n")
-      : "  never";
-
-  return [
-    "export type IndexedCapabilityId =",
-    `${idUnion};`,
-    "",
-    "export type IndexedCardId =",
-    `${cardUnion};`,
-    "",
-  ].join("\n");
-}
-
-function readGitCommit(repoRoot: string): string {
-  try {
-    return execFileSync("git", ["-C", repoRoot, "rev-parse", "HEAD"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-  } catch {
-    return "unknown";
-  }
-}
-
-export function runExtractor(repoRoot: string): ExtractResult {
-  const t0 = performance.now();
-
-  const tCs0 = performance.now();
-  const cs = extractCSharpProjects(repoRoot);
-  const tCs = performance.now() - tCs0;
-
-  const tTs0 = performance.now();
-  const tsRes = extractAllTsPackages(repoRoot);
-  const tTs = performance.now() - tTs0;
-
-  const tSdk0 = performance.now();
-  const sdkRes = extractSdkClient(repoRoot);
-  const tSdk = performance.now() - tSdk0;
-
-  const tSk0 = performance.now();
-  const skillRes = extractSkills(repoRoot);
-  const tSk = performance.now() - tSk0;
-
-  const tGraph0 = performance.now();
-  const csViolations = checkCSharpMonotonicStability(
-    cs.typesByFqn,
-    cs.typesBySimpleName,
-    cs.memberChecks,
-  );
-  const violations: StabilityViolation[] = [...csViolations, ...tsRes.violations];
-  const tGraph = performance.now() - tGraph0;
-
-  const tRender0 = performance.now();
-  const allSymbols = [...cs.symbols, ...tsRes.symbols, ...sdkRes.symbols, ...skillRes.symbols].sort(
-    (a, b) => a.id.localeCompare(b.id),
-  );
-
-  const cards: Record<string, string> = { ...sdkRes.cards };
-  const csByCard = new Map<string, SymbolEntry[]>();
-  for (const s of cs.symbols) {
-    const list = csByCard.get(s.card) ?? [];
-    list.push(s);
-    csByCard.set(s.card, list);
-  }
-  for (const [cardId, syms] of csByCard) {
-    cards[cardId] = renderCSharpDomainCard(cardId, syms, cs.typesByFqn, cs.typesBySimpleName);
-  }
-
-  const tsByCard = new Map<string, SymbolEntry[]>();
-  for (const s of tsRes.symbols) {
-    const list = tsByCard.get(s.card) ?? [];
-    list.push(s);
-    tsByCard.set(s.card, list);
-  }
-  for (const [cardId, syms] of tsByCard) {
-    cards[cardId] = renderTsDomainCard(
-      cardId,
-      syms,
-      tsRes.dtoShapesByCard.get(cardId) ?? new Map(),
-    );
-  }
-
-  const cardSummaries: CardSummary[] = Object.entries(cards)
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([id, content]) => {
-      const syms = allSymbols.filter((s) => s.card === id);
-      const firstLine = content.split("\n")[0]?.replace(/^#\s*/, "") ?? id;
-      const lang: SymbolLanguage =
-        syms[0]?.lang ?? (id.startsWith("revit.") ? "sdk-client" : "csharp");
-      return {
-        id,
-        title: firstLine,
-        file: `cards/${id}.md`,
-        lang,
-        bytes: Buffer.byteLength(content, "utf8"),
-        estTokens: estimateTokens(content),
-        symbolCount: syms.length,
-        symbolIds: syms.map((s) => s.id),
-      };
-    });
-
-  const mapText = renderTopLevelMap(allSymbols, cardSummaries);
-  const capabilityIdsDts = renderCapabilityIdsDts(
-    allSymbols,
-    cardSummaries.map((c) => c.id),
-  );
-  const tRender = performance.now() - tRender0;
-  const total = performance.now() - t0;
-
-  const excludedTotal =
-    cs.excludedHiddenCount +
-    tsRes.excludedHiddenCount +
-    sdkRes.excludedHiddenCount +
-    skillRes.excludedHiddenCount;
-
-  return {
-    output: {
-      schemaVersion: 1,
-      commit: readGitCommit(repoRoot),
-      generatedAt: new Date().toISOString(),
-      canonicalIdSpec: { ...CANONICAL_ID_SPEC },
-      symbols: allSymbols,
-      cards: cardSummaries,
-      excludedHiddenCount: {
-        csharp: cs.excludedHiddenCount,
-        ts: tsRes.excludedHiddenCount,
-        sdkClient: sdkRes.excludedHiddenCount,
-        skills: skillRes.excludedHiddenCount,
-        total: excludedTotal,
-      },
-      violations,
-      timingsMs: {
-        csharp: Number(tCs.toFixed(2)),
-        ts: Number(tTs.toFixed(2)),
-        sdkClient: Number(tSdk.toFixed(2)),
-        skills: Number(tSk.toFixed(2)),
-        stabilityGraph: Number(tGraph.toFixed(2)),
-        render: Number(tRender.toFixed(2)),
-        total: Number(total.toFixed(2)),
-      },
-    },
-    mapText,
-    cards,
-    capabilityIdsDts,
+function renderCsCard(cid: string, syms: SymbolEntry[], idx: CsIdx) {
+  const [byFqn] = idx;
+  const nsSet = new Set(syms.map((s) => s.namespace).filter((n): n is string => Boolean(n)));
+  const res = (rs: string[], ns: string, us: string[]) =>
+    rs.map((r) => resolveCs(r, ns, us, idx)?.fqn).filter((x): x is string => Boolean(x));
+  const seeds = syms.flatMap((s) => {
+    const base = res(s.referencedTypes ?? [], s.namespace ?? "", [...nsSet]);
+    return s.kind === "type" ? [s.id.slice(3), ...base] : base;
+  });
+  const next = (f: string) => {
+    const d = byFqn.get(f);
+    return d ? res(d.refs, d.ns, d.us) : [];
   };
+  const dtos = [...bfs(seeds, next, 2).keys()].map((f) => byFqn.get(f)!).filter(Boolean);
+  dtos.forEach((d) => nsSet.add(d.ns));
+  dtos.sort((a, b) => a.fqn.split(".").pop()!.localeCompare(b.fqn.split(".").pop()!));
+  const primary = [...nsSet].find((n) => !n.startsWith("Pe.Shared.")) ?? cid;
+  const usLines = [...nsSet].sort().map((u) => `using ${u};`);
+  const lines = [`# Symbol Card: ${primary} (C#)`, ...usLines, "", "## Members"];
+  for (const s of syms) {
+    if (s.kind === "type") continue;
+    const meta = [s.summary];
+    if (s.example) meta.push(`ex: \`${s.example}\``);
+    if (s.finds.length) meta.push(`finds: ${s.finds.join(", ")}`);
+    const sigs = (s.signatures ?? [s.signature]).map((x) => `  sig: \`${x}\``);
+    const hdr = `- **${s.name}** ${badge(s)} (\`${s.id}\` · \`${s.source}\`)`;
+    lines.push(hdr, ...sigs, `  ${meta.join(" | ")}`);
+  }
+  lines.push("", "## Inlined DTOs");
+  for (const d of dtos) {
+    const note = syms.find((x) => x.id === `cs:${d.fqn}`)?.summary;
+    const nsTag = d.ns !== primary ? ` (${d.ns})` : "";
+    lines.push(`- \`${d.shape}\`${nsTag}${note ? ` — ${note}` : ""}`);
+  }
+  return `${lines.join("\n")}\n`;
 }
 
-export function writeExtractOutputs(outDir: string, result: ExtractResult): void {
-  mkdirSync(join(outDir, "cards"), { recursive: true });
-  writeFileSync(join(outDir, "api.json"), JSON.stringify(result.output, null, 2) + "\n");
-  writeFileSync(join(outDir, "capability-map.md"), result.mapText);
-  writeFileSync(join(outDir, "indexed-capability-ids.d.ts"), result.capabilityIdsDts);
-  for (const [name, content] of Object.entries(result.cards)) {
-    writeFileSync(join(outDir, "cards", `${name}.md`), content);
+function renderTsCard(cid: string, syms: SymbolEntry[], dtos: Map<string, string>) {
+  const pkg = syms[0]?.packageName ?? `@pe/${cid}`;
+  const refs = syms.flatMap((s) => [...(s.referencedTypes ?? []), s.name]);
+  const used = uniq(refs.filter((n) => dtos.has(n))).sort();
+  const rows = syms.map((s) => `- ${s.signature} ${badge(s)} — ${s.summary}`);
+  const imp = `import { ${syms.map((s) => s.name).join(", ")} } from "${pkg}";`;
+  const lines = [`# Symbol Card: ${pkg} (TypeScript)`, imp, "", "## Exports", ...rows];
+  if (used.length) lines.push("", "## Inlined DTOs", ...used.map((n) => `- ${dtos.get(n)}`));
+  return `${lines.join("\n")}\n`;
+}
+
+export function runExtractor(repoRoot: string) {
+  const t0 = performance.now();
+  const cs = extractCSharpProjects(repoRoot);
+  const tsRes = extractAllTsPackages(repoRoot);
+  const sdkRes = extractSdkClient(repoRoot);
+  const skillRes = extractSkills(repoRoot);
+  const csIdx: CsIdx = [cs.typesByFqn, cs.typesBySimpleName];
+  const csV = checkCSharpMonotonicStability(cs.typesByFqn, cs.typesBySimpleName, cs.memberChecks);
+  const violations = [...csV, ...tsRes.violations];
+  const allSyms = [...cs.symbols, ...tsRes.symbols, ...sdkRes.symbols, ...skillRes.symbols];
+  const symbols = allSyms.sort((a, b) => a.id.localeCompare(b.id));
+  const cards: Record<string, string> = { ...sdkRes.cards };
+  const byCard = new Map<string, SymbolEntry[]>();
+  for (const s of [...cs.symbols, ...tsRes.symbols]) push(byCard, s.card, s);
+  for (const [id, syms] of byCard) {
+    cards[id] =
+      syms[0].lang === "csharp"
+        ? renderCsCard(id, syms, csIdx)
+        : renderTsCard(id, syms, tsRes.dtoShapesByCard.get(id) ?? new Map());
   }
+  const cardEntries = Object.entries(cards).sort((a, b) => a[0].localeCompare(b[0]));
+  const cardSummaries = cardEntries.map(([id, text]) => {
+    const syms = symbols.filter((s) => s.card === id);
+    const title = text.split("\n")[0]?.replace(/^#\s*/, "") ?? id;
+    const [file, lang] = [`cards/${id}.md`, syms[0]?.lang ?? "sdk-client"];
+    const [bytes, estTokens] = [Buffer.byteLength(text, "utf8"), estimateTokens(text)];
+    const [symbolCount, symbolIds] = [syms.length, syms.map((s) => s.id)];
+    return { id, title, file, lang, bytes, estTokens, symbolCount, symbolIds };
+  });
+  const tok = new Map(cardSummaries.map((c) => [c.id, c.estTokens]));
+  const byFam = new Map<string, SymbolEntry[]>();
+  for (const s of symbols) push(byFam, s.family, s);
+  const mapRows: string[] = [];
+  for (const [fam, list] of [...byFam].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const cnt: string[] = [];
+    for (const p of ["csharp:C#", "ts:TS", "sdk-client:SDK"]) {
+      const [l, lbl] = p.split(":");
+      const n = list.filter((s) => s.lang === l).length;
+      if (n) cnt.push(`${n} ${lbl}`);
+    }
+    const cs0 = uniq(list.map((s) => s.card)).sort();
+    const cList = cs0.map((c) => `${c} (~${tok.get(c) ?? 0} tok)`).join(", ");
+    const sk = list.filter((s) => s.lang === "skill").map((s) => s.name);
+    const skTxt = sk.length ? ` [skills: ${sk.join(", ")}]` : "";
+    mapRows.push(`- ${fam}: ${cnt.join(", ") || "skills only"} · cards: ${cList}${skTxt}`);
+  }
+  const hdr =
+    "# Capability Map (Compiler-Derived)\nOne line per family. Load a card for DTO-inlined signatures, examples, and source anchors.";
+  const mapText = `${hdr}\n${mapRows.join("\n")}\n`;
+  const union = (xs: string[]) => {
+    const ys = uniq(xs).sort();
+    return ys.length ? ys.map((i) => `  | ${JSON.stringify(i)}`).join("\n") : "  never";
+  };
+  const capT = `export type IndexedCapabilityId =\n${union(symbols.map((s) => s.id))};`;
+  const cardT = `export type IndexedCardId =\n${union(cardSummaries.map((c) => c.id))};`;
+  const capabilityIdsDts = `${capT}\n\n${cardT}\n`;
+  let commit = "unknown";
+  try {
+    const opts = { encoding: "utf8" as const, stdio: ["ignore", "pipe", "ignore"] as const };
+    commit = execFileSync("git", ["-C", repoRoot, "rev-parse", "HEAD"], opts).trim();
+  } catch {}
+  const [c, t, s, k] = [cs, tsRes, sdkRes, skillRes].map((x) => x.excludedHiddenCount);
+  const excludedHiddenCount = { csharp: c, ts: t, sdkClient: s, skills: k, total: c + t + s + k };
+  const timingsMs = { total: Number((performance.now() - t0).toFixed(2)) };
+  const headMeta = { schemaVersion: 1 as const, commit, generatedAt: new Date().toISOString() };
+  const restMeta = { cards: cardSummaries, excludedHiddenCount, violations, timingsMs };
+  const output = { ...headMeta, symbols, ...restMeta };
+  return { output, mapText, cards, capabilityIdsDts };
 }
 
 if (import.meta.main) {
   const repoRoot = resolve(import.meta.dirname, "../..");
   const outDir = join(repoRoot, "ts/.generated/api-index");
-  const result = runExtractor(repoRoot);
-  writeExtractOutputs(outDir, result);
-
-  const summary = {
-    outDir: normalizePath(relative(repoRoot, outDir)),
-    commit: result.output.commit,
-    symbolCount: result.output.symbols.length,
-    excludedHiddenCount: result.output.excludedHiddenCount,
-    cards: result.output.cards.map((c) => ({
-      id: c.id,
-      symbolCount: c.symbolCount,
-      estTokens: c.estTokens,
-      bytes: c.bytes,
-    })),
-    violationCount: result.output.violations.length,
-    timingsMs: result.output.timingsMs,
-  };
-  console.log(JSON.stringify(summary, null, 2));
-
-  if (result.output.violations.length > 0) {
-    for (const v of result.output.violations) {
-      console.error(
-        `MONOTONIC STABILITY VIOLATION: ${v.from} (${v.fromStability}${v.fromFlavor ? `:${v.fromFlavor}` : ""}) -> ${v.to} (${v.toStability}${v.toFlavor ? `:${v.toFlavor}` : ""}) [${v.reason}] at ${v.source}`,
-      );
-    }
-    process.exitCode = 1;
-  }
+  const res = runExtractor(repoRoot);
+  mkdirSync(join(outDir, "cards"), { recursive: true });
+  writeFileSync(join(outDir, "api.json"), `${JSON.stringify(res.output, null, 2)}\n`);
+  writeFileSync(join(outDir, "capability-map.md"), res.mapText);
+  writeFileSync(join(outDir, "indexed-capability-ids.d.ts"), res.capabilityIdsDts);
+  for (const [k, v] of Object.entries(res.cards))
+    writeFileSync(join(outDir, "cards", `${k}.md`), v);
+  const { commit, symbols, excludedHiddenCount, cards, violations, timingsMs } = res.output;
+  const cs = cards.map((c) => `${c.id}(${c.symbolCount}s,${c.estTokens}t)`);
+  const a = { outDir: norm(relative(repoRoot, outDir)), commit, symbols: symbols.length };
+  const b = { excludedHiddenCount, violations: violations.length, timingsMs, cards: cs };
+  console.log(JSON.stringify({ ...a, ...b }, null, 2));
+  for (const v of violations)
+    console.error(`VIOLATION ${v.from} -> ${v.to} [${v.reason}] ${v.source}`);
+  if (violations.length) process.exitCode = 1;
 }
