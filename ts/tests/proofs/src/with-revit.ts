@@ -7,7 +7,7 @@ import { documentKeySchema } from "@pe/host-contracts/agent/target";
 import { RevitAgentClient } from "@positive-energy/revit-client/client";
 import type { TrackedDocumentSummary } from "@positive-energy/revit-client/protocol";
 import { resolveStateRoot } from "@positive-energy/revit-client/session-discovery";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import type { TestContext } from "vite-plus/test";
@@ -107,7 +107,7 @@ async function takeRevit(want: Want, scope: Scope) {
     return instance;
   };
   const folderFor = (use: string) => {
-    const made = mkdtempSync(join(tmpdir(), `pe-proof-${use}-`));
+    const made = mkdtempSync(join(realpathSync.native(tmpdir()), `pe-proof-${use}-`));
     cleanup(`${made} goes`, () => rmSync(made, { recursive: true, maxRetries: 10 }));
     return made;
   };
@@ -177,7 +177,12 @@ async function takeRevit(want: Want, scope: Scope) {
         );
       told = true;
       const opened = await client.openDocument(
-        { path, openAs: detach ? "detached" : "default", writeCentral: !detach },
+        {
+          path,
+          openAs: detach ? "detached" : "default",
+          writeCentral: !detach,
+          windowMode: "headless",
+        },
         { signal },
       );
       return take(path, opened, path);
