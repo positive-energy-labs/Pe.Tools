@@ -1,9 +1,16 @@
 namespace Pe.Space;
 
+/// <summary>Closest surface contact or near-miss along a swept duct/pipe corridor, in Revit feet.</summary>
+/// <finds>clash hit, clearance gap, near miss, obstruction point</finds>
+/// <stability>stable</stability>
 public readonly record struct SurfaceHit(int Prim, double Gap, Vec3 Point) {
     public string Verdict => this.Gap < 0 ? "HIT" : "NEAR";
 }
 
+/// <summary>Oriented bounding-box corridor along a centerline polyline for duct/pipe clearance sweeps.</summary>
+/// <finds>sweep path, corridor clearance, duct clash, pipe sweep, obb</finds>
+/// <example>new SweepPath(points, widthFt: 2.0, heightFt: 1.0, clearanceFt: 0.25)</example>
+/// <stability>stable</stability>
 public sealed class SweepPath {
     public IReadOnlyList<Obb> Segments { get; }
     public IReadOnlyList<Vec3[]> Reach { get; }
@@ -18,6 +25,10 @@ public sealed class SweepPath {
         this.Scope = this.Reach.SelectMany(corners => corners).Aggregate(Aabb.Empty, (box, p) => box.Include(p));
     }
 
+    /// <summary>Finds the closest obstructing triangle to segment i within ClearanceFt in the BVH.</summary>
+    /// <finds>nearest obstruction, clash check, closest triangle, segment clearance</finds>
+    /// <example>sweep.Nearest(0, bvh, filter, out var examined)</example>
+    /// <stability>stable</stability>
     public SurfaceHit? Nearest<T>(int segment, Bvh<T> tree, Func<int, bool>? wants, out int examined)
         where T : struct, ITriangle {
         var hit = tree.ClosestToBox(this.Segments[segment], this.ClearanceFt, wants, out var gap, out var at, out examined);

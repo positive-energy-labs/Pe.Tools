@@ -2,6 +2,9 @@ using System.Numerics;
 
 namespace Pe.Space;
 
+/// <summary>3D point or vector in Revit internal feet.</summary>
+/// <finds>vec3, 3d point, vector, coordinates</finds>
+/// <stability>stable</stability>
 public readonly record struct Vec3(double X, double Y, double Z) {
     public static readonly Vec3 UnitX = new(1, 0, 0);
     public static readonly Vec3 UnitY = new(0, 1, 0);
@@ -24,10 +27,16 @@ public readonly record struct Vec3(double X, double Y, double Z) {
     internal static Vec3 Max(Vec3 a, Vec3 b) => new(Math.Max(a.X, b.X), Math.Max(a.Y, b.Y), Math.Max(a.Z, b.Z));
 }
 
+/// <summary>Triangle primitive interface implemented by packed and double-precision triangles in a BVH.</summary>
+/// <finds>triangle interface, bvh primitive</finds>
+/// <stability>stable</stability>
 public interface ITriangle {
     Triangle3 AsTriangle();
 }
 
+/// <summary>Double-precision 3D triangle with primitive index for spatial queries.</summary>
+/// <finds>triangle, mesh face, geometry primitive</finds>
+/// <stability>stable</stability>
 public readonly record struct Triangle3(Vec3 A, Vec3 B, Vec3 C, int Prim = 0) : ITriangle {
     Triangle3 ITriangle.AsTriangle() => this;
 

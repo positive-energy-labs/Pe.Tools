@@ -1,6 +1,10 @@
 namespace Pe.Space;
 
 public static class SpatialBounds {
+    /// <summary>Tests whether a 3D point lies inside or on the boundary of an axis-aligned bounding box.</summary>
+    /// <finds>aabb contains, point in box, bounding box test</finds>
+    /// <example>box.Contains(new Vec3(10, 20, 9))</example>
+    /// <stability>stable</stability>
     public static bool Contains(this Aabb box, Vec3 p) =>
         p.X >= box.MinX && p.X <= box.MaxX && p.Y >= box.MinY && p.Y <= box.MaxY && p.Z >= box.MinZ && p.Z <= box.MaxZ;
 
@@ -23,9 +27,17 @@ public static class SpatialBounds {
         return x * x + y * y + z * z;
     }
 
+    /// <summary>Tests whether an axis-aligned bounding box fully encloses another bounding box.</summary>
+    /// <finds>aabb contains box, box inside box, encloses bounds</finds>
+    /// <example>outer.Contains(inner)</example>
+    /// <stability>stable</stability>
     public static bool Contains(this Aabb box, Aabb o) =>
         box.MinX <= o.MinX && box.MaxX >= o.MaxX && box.MinY <= o.MinY && box.MaxY >= o.MaxY && box.MinZ <= o.MinZ && box.MaxZ >= o.MaxZ;
 
+    /// <summary>Returns the smallest axis-aligned bounding box enclosing both inputs.</summary>
+    /// <finds>aabb union, combine bounds, merge bounding box</finds>
+    /// <example>boxA.Union(boxB)</example>
+    /// <stability>stable</stability>
     public static Aabb Union(this Aabb a, Aabb b) =>
         a == Aabb.Empty ? b
         : b == Aabb.Empty ? a

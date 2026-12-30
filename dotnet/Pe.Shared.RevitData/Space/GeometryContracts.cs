@@ -3,6 +3,9 @@ using System.Numerics;
 
 namespace Pe.Shared.RevitData.Space;
 
+/// <summary>Geometry primitive origin classification for spatial meshes and 2D curves.</summary>
+/// <finds>prim kind, solid, mesh, curve2d</finds>
+/// <stability>stable</stability>
 [Description(
     "What a triangle came from. Curve2D is a DWG 2D layer raised into a vertical\n" +
     "ribbon; it is never an obstructor unless a filter names it.\n            ")]
@@ -14,6 +17,9 @@ public enum PrimKind {
 [Description("Which document a partition reads. One partition per source.")]
 public enum SourceKind { Host, RevitLink, IfcLink }
 
+/// <summary>Flags identifying whether a primitive acts as a floor or overhead boundary for height probes.</summary>
+/// <finds>height role, floor, overhead, ceiling</finds>
+/// <stability>stable</stability>
 [Description(
     "Architectural height authority, independent of collision geometry. None means never a height.\n" +
     "ByGeometry is an element with no category role (an IFC proxy slab or roof is a nameless Generic\n" +
@@ -21,6 +27,9 @@ public enum SourceKind { Host, RevitLink, IfcLink }
 [Flags]
 public enum HeightRole { None = 0, Floor = 1, Overhead = 2, ByGeometry = 4 }
 
+/// <summary>Selects whether a vertical probe checks arbitrary obstructions or architectural room heights.</summary>
+/// <finds>probe purpose, obstructions, room heights</finds>
+/// <stability>stable</stability>
 public enum ProbePurpose { Obstructions, RoomHeights }
 
 [Description(
@@ -48,6 +57,9 @@ public sealed record PrimRow(
     [Newtonsoft.Json.JsonIgnore] public string? Proposal { get; init; }
 }
 
+/// <summary>Axis-aligned bounding box in host internal feet (MinX..MaxZ).</summary>
+/// <finds>aabb, bounding box, bounds, extents</finds>
+/// <stability>stable</stability>
 [Description(
     "Axis-aligned bounds in host internal feet. Every coordinate is required on the wire: a missing one would\n" +
     "            read as zero, so {} would arrive as a point box at the origin and prove absence there.")]

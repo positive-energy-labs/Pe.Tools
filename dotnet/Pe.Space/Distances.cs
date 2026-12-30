@@ -1,5 +1,8 @@
 namespace Pe.Space;
 
+/// <summary>Oriented bounding box defined by centre, orthonormal axes, and half-extents in feet.</summary>
+/// <finds>obb, oriented bounding box, duct segment box</finds>
+/// <stability>stable</stability>
 public readonly struct Obb {
     private Obb(Vec3 centre, Vec3 along, Vec3 across, Vec3 up, double hu, double hv, double hw) {
         this.Centre = centre;
