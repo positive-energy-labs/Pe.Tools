@@ -189,21 +189,24 @@ const stages: Stage[] = [
     summaries: 1,
   },
   { name: "SDK wire projection", cwd: TS, command: ["pnpm", "codegen:check"] },
-  {
-    name: "r24",
-    cwd: ROOT,
-    command: [
-      ...(noRestore ? ([] as const) : sdkSource),
-      "dotnet",
-      "build",
-      "dotnet/Pe.App/Pe.App.csproj",
-      "-c",
-      "Debug.R24",
-      ...(noRestore ? ["--no-restore"] : []),
-      "-v:q",
-      "-nologo",
-    ],
-  },
+  ...["r24", "r26"].map(
+    (name, at, all): Stage => ({
+      name,
+      cwd: ROOT,
+      command: [
+        ...(noRestore ? ([] as const) : sdkSource),
+        "dotnet",
+        "build",
+        "dotnet/Pe.App/Pe.App.csproj",
+        "-c",
+        `Debug.${name.toUpperCase()}`,
+        ...(noRestore ? ["--no-restore"] : []),
+        "-v:q",
+        "-nologo",
+      ],
+      after: all.slice(0, at),
+    }),
+  ),
 ];
 const csharpTests = ["Pe.Shared.Portable.Tests", "Pe.Shared.Tests"];
 stages.push(

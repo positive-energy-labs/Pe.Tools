@@ -14,18 +14,18 @@ import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-const USAGE = `prove-installer <pack | lifecycle | revit> [options]     Windows only
+const USAGE = `prove-installer <pack | lifecycle | revit> [options]     On Windows; elsewhere it prints NEEDS and exits 5
 
   pack       Build the unsigned installer and collect it, its receipts and the SDK's proof scripts in a new folder.
   lifecycle  Install, fail to update, update and uninstall that candidate in Windows Sandbox.
              A release also needs one pass with --smart-app-control.
   revit      Start real Revit on the candidate's files without installing them. Needs a trusted development
-             certificate, and starts each of --years twice.
+             certificate, and starts each year twice.
 
   --candidate DIR       lifecycle, revit: the folder that pack printed
                         pack: a new or empty folder (default .artifacts/installer-candidate/<time>)
   --output DIR          lifecycle: a new folder for the evidence
-  --years 2025,2026     revit: which Revits to prove
+  --years 2025,2026     revit: which Revits to prove (default: every one installed here that the candidate supports)
   --smart-app-control   lifecycle: leave Smart App Control on in the Sandbox
   --throwaway-machine   lifecycle: install on THIS machine. Only for one that is deleted afterwards`;
 
@@ -165,8 +165,8 @@ const nonces = (value: unknown): unknown[] =>
     : [];
 
 function revit() {
-  const years = values.years?.split(",").map(Number) ?? [];
-  need(years.length && years.every(Number.isInteger), "Say which: --years 2025,2026");
+  const asked = values.years?.split(",").map(Number);
+  need(asked?.every(Number.isInteger) ?? true, "--years takes years, like 2025,2026");
   const candidate = readCandidate();
   const work = mkdtempSync(join(realpathSync.native(tmpdir()), "pe-ip-"));
   const install = join(work, "Local/Positive Energy/Pe.Tools");
@@ -238,15 +238,21 @@ function revit() {
     };
     run("msiexec.exe", ["/a", candidate.msi, "/qn", `TARGETDIR=${work}`]);
     renameSync(join(work, "LocalApp"), join(work, "Local"));
-    const { version } = json(join(install, "product.install.json"));
+    const { version, years: supported } = json(join(install, "product.install.json"));
+    const shipped: number[] = supported.map(Number);
     need(version === candidate.version, `The MSI installs ${version}, not ${candidate.version}`);
     const installs: { majorYear: number; targetFrameworkMoniker: string }[] = must("installs");
+    const years = new Set(
+      asked ?? installs.map((found) => found.majorYear).filter((year) => shipped.includes(year)),
+    );
+    need(years.size, `No Revit here is one that ${version} supports: ${shipped.join(", ")}`);
 
     for (const year of years) {
       const runtime = installs
         .find((found) => found.majorYear === year)
         ?.targetFrameworkMoniker.replace(/-windows$/, "");
       need(runtime, `Revit ${year} is not installed here`);
+      need(shipped.includes(year), `${version} does not support Revit ${year}`);
       const signing = ["--create-cert", "false", "--ensure-trust", "false"];
       const assembly = join(install, "addins/Pe.App", String(year), "Pe.App.dll");
       must("dev-sign", ...signing, "--path", assembly);
@@ -308,5 +314,8 @@ if (values.help || !command) {
   console.log(USAGE);
   process.exit(values.help ? 0 : 2);
 }
-need(process.platform === "win32", "Windows only");
+if (process.platform !== "win32") {
+  const { emitNeedsAndExit } = await import("../tools/drive/src/fleet.ts");
+  emitNeedsAndExit("windows-desk");
+}
 command();
