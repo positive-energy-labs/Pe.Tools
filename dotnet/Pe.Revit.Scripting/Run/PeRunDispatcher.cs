@@ -74,9 +74,12 @@ public sealed class PeRunDispatcher(
 
             if (!needsSta && binding is not null) {
                 using var _ = enterRequestScope?.Invoke(runId);
-                var val = await this._members.InvokeAsync(req.Member!, req.Input, null, RevitDocumentBinder.Instance, req.OptIn, context.CancellationToken).ConfigureAwait(false);
-                var env = new RunEnvelopeDiagnostics(req.Mode, false, true, "no-document", null, null, false, null, [], [], false, false, []);
-                return MemberOk(runId, req.Mode, val, env, null);
+                var env = RunEnvelopeDiagnostics.Skipped(req.Mode, "no-document");
+                var telemetry = RunTelemetry.ForMember(binding.Descriptor);
+                try {
+                    var val = await this._members.InvokeAsync(req.Member!, req.Input, null, RevitDocumentBinder.Instance, req.OptIn, context.CancellationToken).ConfigureAwait(false);
+                    return MemberOk(runId, req.Mode, val, env, null, telemetry);
+                } catch (Exception ex) { return OutcomeFromException(runId, req.Mode, ex, env, telemetry); }
             }
 
             return await queue.InvokeAsync<PeOperationOutcome>((uiApp, staToken) => {
@@ -92,7 +95,7 @@ public sealed class PeRunDispatcher(
 
                 using var _ = enterRequestScope?.Invoke(runId);
                 return req.IsSourceRun ? this.RunSource(runId, req, doc, changeRev, linked.Token)
-                    : this.RunMember(runId, req, uiApp, doc, changeRev, linked.Token);
+                    : this.RunMember(runId, req, uiApp, doc, changeRev, linked.Token, RunTelemetry.ForMember(binding!.Descriptor));
             }, timeout: null, cancellationToken: context.CancellationToken).ConfigureAwait(false);
         } catch (RevitTaskCancelledException ex) { return Fail(runId, req.Mode, RunOutcome.Cancelled, OpVerdict.Cancelled, PeErrorCodes.Cancelled, ex.Message, ex.CancelledBeforeDispatch ? EffectKnowledge.Unchanged : EffectKnowledge.Unknown); }
         catch (RevitTaskTimeoutException ex) { return Fail(runId, req.Mode, RunOutcome.TimedOut, OpVerdict.Failed, PeErrorCodes.Timeout, ex.Message, ex.CancelledBeforeDispatch ? EffectKnowledge.Unchanged : EffectKnowledge.Unknown, ex.CancelledBeforeDispatch); }
@@ -111,25 +114,27 @@ public sealed class PeRunDispatcher(
 
         if (s.Status == ScriptExecutionStatus.Succeeded && res.ViolationCode is null) {
             var (inline, artifact) = Spill(runId, s.Data);
-            var resp = RunResponse.Ok(runId, req.Mode, inline, artifact, s.Output, res.Envelope, s.Changes, s.Diagnostics, s.Failures, s.Artifacts);
+            var resp = RunResponse.Ok(runId, req.Mode, inline, artifact, s.Output, res.Envelope, s.Changes, s.Diagnostics, s.Failures, s.Artifacts).WithTelemetry(res.Telemetry);
             return PeOperationOutcome.Committed(SerializeWire(resp), req.Mode == RunMode.Commit ? EffectKnowledge.Confirmed : EffectKnowledge.Unchanged, metaJson);
         }
 
         var (outcome, verdict, code, msg) = MapScriptFailure(s, res.ViolationCode, res.ViolationMessage);
-        var failResp = RunResponse.Failure(runId, outcome, req.Mode, new(code, msg), s.Output, res.Envelope, s.Changes, s.Diagnostics, s.Failures, s.Artifacts);
-        var knowledge = res.Envelope?.RecoveryUncertain == true || req.Mode == RunMode.Commit ? EffectKnowledge.Unknown : EffectKnowledge.Unchanged;
+        var failResp = RunResponse.Failure(runId, outcome, req.Mode, new(code, msg), s.Output, res.Envelope, s.Changes, s.Diagnostics, s.Failures, s.Artifacts).WithTelemetry(res.Telemetry);
+        var knowledge = failResp.Envelope.Knowledge();
         return new(verdict, knowledge, SerializeWire(failResp), new(code, msg, Retryable: false), metaJson);
     }
 
-    private PeOperationOutcome RunMember(string runId, RunRequest req, UIApplication uiApp, DbDocument? doc, long? changeRev, CancellationToken ct) {
+    private PeOperationOutcome RunMember(string runId, RunRequest req, UIApplication uiApp, DbDocument? doc, long? changeRev, CancellationToken ct, RunTelemetry telemetry) {
         var envOpts = new RunEnvelopeOptions(req.Mode, req.AllowIrreversible, $"Pe Run {req.Member}", SuppressDialogs: req.Workspace?.SuppressDialogs ?? false);
         var env = RunEnvelope.Execute(uiApp.Application, doc, envOpts, _ => this._members.InvokeAsync(req.Member!, req.Input, doc, RevitDocumentBinder.Instance, req.OptIn, ct).GetAwaiter().GetResult());
         var after = changeRev is not null && doc is { IsValidObject: true } ? documents.CaptureBasis(doc) : null;
-        if (env.Succeeded) return MemberOk(runId, req.Mode, env.Value, env.Diagnostics, after);
+        if (env.Succeeded) return MemberOk(runId, req.Mode, env.Value, env.Diagnostics, after, telemetry);
+        if (env is { Failure: { } error, ViolationCode: null })
+            return OutcomeFromException(runId, req.Mode, error, env.Diagnostics, telemetry, BuildMeta(after));
         var code = env.ViolationCode ?? PeErrorCodes.InternalError;
         var msg = env.ViolationMessage ?? "Run failed under envelope enforcement.";
-        var resp = RunResponse.Failure(runId, RunOutcome.Failed, req.Mode, new(code, msg), envelope: env.Diagnostics);
-        return new(OpVerdict.Failed, env.Diagnostics.RecoveryUncertain ? EffectKnowledge.Unknown : EffectKnowledge.Unchanged, SerializeWire(resp), new(code, msg, Retryable: false), BuildMeta(after));
+        var resp = RunResponse.Failure(runId, RunOutcome.Failed, req.Mode, new(code, msg), envelope: env.Diagnostics).WithTelemetry(telemetry);
+        return new(OpVerdict.Failed, env.Diagnostics.Knowledge(), SerializeWire(resp), new(code, msg, Retryable: false), BuildMeta(after));
     }
 
     private (DbDocument? Doc, PeOperationOutcome? Refusal) ResolveDoc(UIApplication uiApp, string? metaKey, long? changeRev, string? source, OpenFence? fence, bool requiresFence, string runId, RunMode mode) {
@@ -149,9 +154,9 @@ public sealed class PeRunDispatcher(
         return (res.Document, null);
     }
 
-    private static PeOperationOutcome MemberOk(string runId, RunMode mode, object? val, RunEnvelopeDiagnostics env, DocumentBasis? after) {
+    private static PeOperationOutcome MemberOk(string runId, RunMode mode, object? val, RunEnvelopeDiagnostics env, DocumentBasis? after, RunTelemetry telemetry) {
         var (inline, artifact) = Spill(runId, val);
-        var resp = RunResponse.Ok(runId, mode, inline, artifact, envelope: env);
+        var resp = RunResponse.Ok(runId, mode, inline, artifact, envelope: env).WithTelemetry(telemetry);
         var knowledge = mode == RunMode.Commit ? EffectKnowledge.Confirmed : mode == RunMode.Preview ? EffectKnowledge.Unchanged : EffectKnowledge.None;
         return PeOperationOutcome.Committed(SerializeWire(resp), knowledge, BuildMeta(after));
     }
@@ -183,15 +188,19 @@ public sealed class PeRunDispatcher(
     private static PeOperationOutcome Fail(string runId, RunMode mode, RunOutcome outcome, OpVerdict verdict, string code, string msg, EffectKnowledge knowledge, bool retryable = false) =>
         new(verdict, knowledge, SerializeWire(RunResponse.Failure(runId, outcome, mode, new(code, msg, retryable))), new(code, msg, Retryable: retryable));
 
-    private static PeOperationOutcome OutcomeFromException(string runId, RunMode mode, Exception err) {
-        if (err is OperationCanceledException or BridgeOperationException { StatusCode: BridgeOperationExceptions.CancelledStatusCode })
-            return Fail(runId, mode, RunOutcome.Cancelled, OpVerdict.Cancelled, PeErrorCodes.Cancelled, err.Message, EffectKnowledge.Unchanged);
-        if (err is BridgeOperationException b) {
-            var client = b.StatusCode is >= 400 and < 500;
-            var code = b.Issues.FirstOrDefault()?.Code ?? (client ? PeErrorCodes.InvalidRequest : PeErrorCodes.InternalError);
-            return Fail(runId, mode, client ? RunOutcome.Refused : RunOutcome.Failed, client ? OpVerdict.Rejected : OpVerdict.Failed, code, b.Message, EffectKnowledge.Unchanged);
-        }
-        return Fail(runId, mode, RunOutcome.Failed, OpVerdict.Failed, PeErrorCodes.InternalError, err.Message, EffectKnowledge.Unknown);
+    private static PeOperationOutcome OutcomeFromException(string runId, RunMode mode, Exception err, RunEnvelopeDiagnostics? envelope = null,
+        RunTelemetry? telemetry = null, string? meta = null) {
+        var client = err is BridgeOperationException { StatusCode: >= 400 and < 500 };
+        var (outcome, verdict, code) = err switch {
+            OperationCanceledException or BridgeOperationException { StatusCode: BridgeOperationExceptions.CancelledStatusCode }
+                => (RunOutcome.Cancelled, OpVerdict.Cancelled, PeErrorCodes.Cancelled),
+            BridgeOperationException b => (client ? RunOutcome.Refused : RunOutcome.Failed, client ? OpVerdict.Rejected : OpVerdict.Failed,
+                b.Issues.FirstOrDefault()?.Code ?? (client ? PeErrorCodes.InvalidRequest : PeErrorCodes.InternalError)),
+            _ => (RunOutcome.Failed, OpVerdict.Failed, PeErrorCodes.InternalError)
+        };
+        var response = RunResponse.Failure(runId, outcome, mode, new(code, err.Message), envelope: envelope).WithTelemetry(telemetry ?? RunTelemetry.Empty);
+        var knowledge = envelope is null && verdict == OpVerdict.Failed ? EffectKnowledge.Unknown : response.Envelope.Knowledge();
+        return new(verdict, knowledge, SerializeWire(response), new(code, err.Message, Retryable: false), meta);
     }
 
     private static string? BuildMeta(DocumentBasis? after) =>

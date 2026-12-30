@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="../build/PeSdk.Version.props" Sdk="PeSdk" />
 
     <PropertyGroup>
         <TargetFramework>net8.0</TargetFramework>
@@ -11,6 +12,7 @@
 
     <ItemGroup>
         <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+        <PackageReference Include="PeSdk.Contracts" Version="$(PeSdkVersion)" />
         <PackageReference Include="NUnit" Version="3.13.3" />
         <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />
         <Using Include="NUnit.Framework" />
@@ -30,6 +32,9 @@
         <Compile Include="../Pe.Host.Tray/RendererMessage.cs" Link="Tray/RendererMessage.cs" />
         <Compile Include="../Pe.Host.Tray/ActivityDetailRules.cs" Link="Tray/ActivityDetailRules.cs" />
         <Compile Include="../../eng/PrivateFixtures.cs" Link="PrivateFixtures.cs" />
+        <Compile Include="../Pe.Revit/Json/CollectibleJson.cs" Link="Scripting/Linked/CollectibleJson.cs" />
+        <Compile Include="../Pe.Revit.Scripting/Context/ScriptResult.cs" Link="Scripting/Linked/ScriptResult.cs" />
+        <Compile Include="../Pe.Revit/Operations/RunEnvelopeResult.cs" Link="Run/Linked/RunEnvelopeResult.cs" />
         <Compile Include="../Pe.Revit.Scripting/Bootstrap/ScriptProjectGenerator.cs" Link="Scripting/Linked/ScriptProjectGenerator.cs" />
         <Compile Include="../Pe.Revit.Scripting/Bootstrap/ScriptFileTemplates.cs" Link="Scripting/Linked/ScriptFileTemplates.cs" />
         <Compile Include="../Pe.Revit.Scripting/Execution/ScriptAssemblyLoadService.cs" Link="Scripting/Linked/ScriptAssemblyLoadService.cs" />
@@ -48,8 +53,14 @@
         <PropertyGroup>
             <_PodRuntimeProject>../Pe.Revit.Scripting/Pe.Revit.Scripting.csproj</_PodRuntimeProject>
         </PropertyGroup>
-        <MSBuild Projects="$(_PodRuntimeProject)" Targets="Restore" Properties="Configuration=Debug.R25;PodCompilerRestore=true" RemoveProperties="CurrentSolutionConfigurationContents;TargetFramework;RevitVersion;PeRevitYear;PeRevitClr" />
+        <ItemGroup>
+            <_PodDomain Include="DocumentData;FamilyFoundry;Partition;Placement;Space;Takeoff" />
+        </ItemGroup>
+        <MSBuild Projects="$(_PodRuntimeProject);@(_PodDomain->'../Pe.Revit.%(Identity)/Pe.Revit.%(Identity).csproj')" Targets="Restore" Properties="Configuration=Debug.R25;PodCompilerRestore=true" RemoveProperties="CurrentSolutionConfigurationContents;TargetFramework;RevitVersion;PeRevitYear;PeRevitClr" />
         <MSBuild Projects="$(_PodRuntimeProject)" Targets="Build;PodCompilerReferences" Properties="Configuration=Debug.R25" RemoveProperties="CurrentSolutionConfigurationContents;TargetFramework;RevitVersion;PeRevitYear;PeRevitClr">
+            <Output TaskParameter="TargetOutputs" ItemName="_PodCompilerReference" />
+        </MSBuild>
+        <MSBuild Projects="@(_PodDomain->'../Pe.Revit.%(Identity)/Pe.Revit.%(Identity).csproj')" Targets="Build" Properties="Configuration=Debug.R25" RemoveProperties="CurrentSolutionConfigurationContents;TargetFramework;RevitVersion;PeRevitYear;PeRevitClr">
             <Output TaskParameter="TargetOutputs" ItemName="_PodCompilerReference" />
         </MSBuild>
         <WriteLinesToFile File="$(TargetDir)pod-compiler-references.txt" Lines="@(_PodCompilerReference->'%(FullPath)'->Distinct())" Overwrite="true" />

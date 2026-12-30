@@ -1,3 +1,4 @@
+using Pe.Shared.HostContracts.Run;
 using Pe.Shared.HostContracts.Scripting;
 
 namespace Pe.Shared.Scripting.Execution;
@@ -25,5 +26,6 @@ public static class ScriptInputBounds {
 public sealed record ScriptCompilationResult(
     bool Success,
     byte[]? AssemblyBytes,
-    IReadOnlyList<ScriptDiagnostic> Diagnostics
+    IReadOnlyList<ScriptDiagnostic> Diagnostics,
+    RunTelemetry Telemetry
 );

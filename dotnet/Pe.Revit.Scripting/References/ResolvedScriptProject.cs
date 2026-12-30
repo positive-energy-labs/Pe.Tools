@@ -30,6 +30,7 @@ public sealed record ResolvedScriptProject(
     IReadOnlyList<string> Usings,
     IReadOnlyList<ScriptDiagnostic> Diagnostics
 ) {
+    internal ISet<string> GeneratedReferences { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     public bool HasErrors =>
         this.Diagnostics.Any(diagnostic => diagnostic.Severity == ScriptDiagnosticSeverity.Error);
 }

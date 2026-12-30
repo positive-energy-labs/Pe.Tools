@@ -1,9 +1,58 @@
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Pe.Revit.Operations;
 using Pe.Shared.HostContracts.Run;
+using Pe.Shared.RevitData.Serialization;
+using PeSdk.Public.Operations;
+using PeSdk.Public.Wire;
 
 namespace Pe.Shared.Portable.Tests.Run;
 
 [TestFixture]
 public sealed class RunEnvelopePolicyTests {
+    [TestCase(RunMode.Read)]
+    [TestCase(RunMode.Preview)]
+    [TestCase(RunMode.Commit)]
+    public void Uncaught_failure_preserves_rollback_evidence_and_effects(RunMode mode) {
+        var failure = new InvalidOperationException("work failed");
+        var settled = false;
+        int Work() {
+            try { throw failure; }
+            finally { settled = true; }
+        }
+        var result = RunEnvelopeResult<int>.Capture(Work,
+            () => (new RunEnvelopeDiagnostics(mode, true, false, null, null, settled, false, null, [], [], false, true, []), []),
+            _ => RunEnvelopePolicy.EvaluatePostRollbackChecks(settled, false, false, false, [], []), []);
+        Assert.That(result.Succeeded, Is.False);
+        Assert.That(result.Failure, Is.SameAs(failure));
+        Assert.That(result.Diagnostics.Knowledge(), Is.EqualTo(EffectKnowledge.Unchanged));
+        var response = RunResponse.Failure("throw", RunOutcome.Failed, mode, new("SCRIPT_RUNTIME_FAILED", result.Failure!.Message), envelope: result.Diagnostics);
+        var wire = JObject.Parse(JsonConvert.SerializeObject(response, RevitDataJson.Wire));
+        Assert.That(wire["envelope"]!["rolledBack"]!.Value<bool>(), Is.True);
+        Assert.That(wire["envelope"]!["postRollbackRestored"]!.Value<bool>(), Is.True);
+        Assert.That(wire["envelope"]!["postRollbackChecks"]!.Count(), Is.EqualTo(5));
+        Assert.That(wire["envelope"]!["blockedIrreversibleEvents"], Is.TypeOf<JArray>());
+        Assert.That(wire.Value<string>("failureClass"), Is.EqualTo("SCRIPT_RUNTIME_FAILED"));
+        Assert.That((result.Diagnostics with { RecoveryUncertain = true }).Knowledge(), Is.EqualTo(EffectKnowledge.Unknown));
+        Assert.That((result.Diagnostics with { PostRollbackRestored = false }).Knowledge(), Is.EqualTo(EffectKnowledge.Unknown));
+        Assert.That((result.Diagnostics with { RolledBack = false }).Knowledge(), Is.EqualTo(EffectKnowledge.Unknown));
+        Assert.That(RunEnvelopeDiagnostics.Skipped(mode, "allow-irreversible").Knowledge(), Is.EqualTo(EffectKnowledge.Unknown));
+    }
+
+    [Test]
+    public void Failed_inspection_retains_the_original_exception_and_guard_events() {
+        var failure = new OperationCanceledException();
+        var result = RunEnvelopeResult<int>.Capture(() => throw failure,
+            () => (new RunEnvelopeDiagnostics(RunMode.Commit, true, false, null, null, true, false, null, [], [], false, true,
+                [new("DocumentSaving", null, true, true)]), []), _ => throw new InvalidOperationException("closed"), []);
+        Assert.That(result.Failure, Is.SameAs(failure));
+        Assert.That(result.Diagnostics.PostRollbackRestored, Is.False);
+        Assert.That(result.Diagnostics.PostRollbackResidue.Single().Kind, Is.EqualTo("inspection-failed"));
+        Assert.That(result.Diagnostics.RecoveryUncertain, Is.True);
+        Assert.That(result.Diagnostics.Knowledge(), Is.EqualTo(EffectKnowledge.Unknown));
+        Assert.That(result.ViolationCode, Is.EqualTo(RunEnvelopePolicy.IrreversibleEventBlockedCode));
+    }
+
     [Test]
     public void Preview_refuses_attached_workshared_model_with_detached_guidance() {
         var refusal = RunEnvelopePolicy.ValidateDocumentForMode(

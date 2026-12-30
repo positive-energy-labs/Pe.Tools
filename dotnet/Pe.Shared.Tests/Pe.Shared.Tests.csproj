@@ -28,6 +28,7 @@
         <ProjectReference Include="..\Pe.Revit.WebView\Pe.Revit.WebView.csproj" />
         <ProjectReference Include="..\Pe.Revit.Global\Pe.Revit.Global.csproj" />
         <ProjectReference Include="..\Pe.Revit.FamilyFoundry\Pe.Revit.FamilyFoundry.csproj" />
+        <ProjectReference Include="..\Pe.Revit.Placement\Pe.Revit.Placement.csproj" />
         <ProjectReference Include="..\Pe.Revit.Partition\Pe.Revit.Partition.csproj" />
         <ProjectReference Include="..\Pe.Revit.Space\Pe.Revit.Space.csproj" />
         <ProjectReference Include="..\Pe.Revit.Takeoff\Pe.Revit.Takeoff.csproj" />

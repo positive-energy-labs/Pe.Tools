@@ -1,5 +1,6 @@
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Pe.Revit.Scripting.Context;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.HostContracts.Run;
 using Pe.Shared.RevitData.Serialization;
@@ -88,7 +89,10 @@ public sealed class RunContractsTests {
             Assert.That(Directory.Exists(dir), Is.False);
 
             var payload = new string('A', RunWireLimits.InlineResultMaxBytes + 128);
-            var largeJson = JsonConvert.SerializeObject(new { blob = payload });
+            var result = new ScriptResult();
+            result.Set(new { blob = payload });
+            Assert.Throws<InvalidOperationException>(() => result.Set("again"));
+            var largeJson = JsonConvert.SerializeObject(result.Data, RevitDataJson.Wire);
             var (largeInline, largeArtifact) = RunResultSpill.Materialize(
                 largeJson,
                 () => Path.Combine(dir, "result.json")
@@ -97,9 +101,10 @@ public sealed class RunContractsTests {
             Assert.That(largeArtifact, Is.Not.Null);
             Assert.That(File.Exists(largeArtifact!.ArtifactPath), Is.True);
             var diskBytes = File.ReadAllBytes(largeArtifact.ArtifactPath);
+            Assert.That(JObject.Parse(Encoding.UTF8.GetString(diskBytes)).Value<string>("blob"), Is.EqualTo(payload));
             Assert.That(largeArtifact.Bytes, Is.EqualTo(diskBytes.Length));
             Assert.That(largeArtifact.Bytes, Is.GreaterThan(RunWireLimits.InlineResultMaxBytes));
-            Assert.That(largeArtifact.Sha256, Is.EqualTo(RunResultSpill.ComputeSha256Hex(Encoding.UTF8.GetBytes(largeJson))));
+            Assert.That(largeArtifact.Sha256, Is.EqualTo(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(diskBytes)).ToLowerInvariant()));
         } finally {
             if (Directory.Exists(dir))
                 Directory.Delete(dir, recursive: true);

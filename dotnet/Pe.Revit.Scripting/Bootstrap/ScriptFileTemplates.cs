@@ -20,11 +20,38 @@ internal static class ScriptFileTemplates {
         "Autodesk.Revit.DB.Structure",
         "Autodesk.Revit.UI",
         "Newtonsoft.Json.Linq",
+        "Pe.Revit",
+        "PeSdk.Compat",
+        "Pe.Revit.Operations",
+        "Pe.Revit.Parameters",
+        "Pe.Revit.Failures",
+        "Pe.Revit.Json",
+        "Pe.Revit.Extensions.ProjDocument",
+        "Pe.Revit.Extensions.FamDocument",
+        "Pe.Revit.Extensions.FamManager",
+        "Pe.Revit.Extensions.FamParameter",
+        "Pe.Revit.Extensions.Id",
+        "Pe.Revit.FamilyFoundry",
+        "Pe.Revit.Placement",
+        "Pe.Revit.Partition",
+        "Pe.Revit.Space",
+        "Pe.Revit.Takeoff",
+        "Pe.Revit.DocumentData.Glance",
+        "Pe.Revit.DocumentData.Schedules",
+        "Pe.Revit.DocumentData.Parameters",
+        "Pe.Revit.DocumentData.Families.Loaded",
+        "Pe.Revit.DocumentData.Sheets",
+        "Pe.Revit.DocumentData.Selection",
         "Pe.Revit.Scripting",
         "Pe.Revit.Scripting.Context",
         "Pe.Shared.RevitData",
         "Pe.Shared.RevitData.Schedules",
         "Pe.Space",
+        "FamilyDocument = Pe.Revit.Operations.FamilyDocument",
+        "Opening = Autodesk.Revit.DB.Opening",
+        "Room = Autodesk.Revit.DB.Architecture.Room",
+        "Trace = System.Diagnostics.Trace",
+        "Verbs = Pe.Revit.Space.Verbs",
         "Formatting = Newtonsoft.Json.Formatting",
         "Group = Autodesk.Revit.DB.Group",
         "JsonConvert = Newtonsoft.Json.JsonConvert"
@@ -43,11 +70,11 @@ internal static class ScriptFileTemplates {
         """;
 
     private const string ScriptExecution = """
-        Read `doc` directly, including on read-only documents. Scripts run synchronously inside Revit and own their transactions.
-        - Use `Transact("Rename", () => view.Name = name);` for one edit. Group edits into one undo entry with `TransactGroup("Update", () => { Transact("Rename", rename); Transact("Tag", tag); });` where `rename` and `tag` are actions. An exception escaping the group rolls its work back. Earlier commits outside it can survive failure, Stop or timeout.
-        - Stop and timeout are cooperative. Call `ThrowIfCancelled()` in loops and pass `ct` to cancellable APIs. Close every native transaction you open.
-        - Runs are real by default. Preview with `pe.script(key, { expectedDocument, rollback: true })` or add `--rollback` to `pea script execute`. Only the target document's transaction group rolls back. A workshared model must be a detached copy to preview. Writes to other documents and files can persist.
-        - Inspect `changes.summary`, `changes.kept`, `changes.otherDocuments`, `failures` and diagnostics even on failure. Missing or null retention is unknown. Read back before claiming a change or retrying.
+        Use `find` to look up C# library members and their examples. Read `doc` directly. For a first check, try `Result(new { count = selection.Count });`.
+        - Choose a `run` mode. The default `read` rejects model edits. Use `preview` to roll back edits on a writable target, then `commit` to keep them. Preview a workshared model on a detached copy.
+        - Use `Transact("Rename", () => view.Name = name);` for one edit. Use `using` for every native transaction or transaction group. Keep it local and check `ThrowIfCancelled()` in loops.
+        - The outer transaction group protects only the target document. Writes to other documents and files can persist. Save, sync and close require `commit` with `allowIrreversible`, which skips the outer group.
+        - Inspect `envelope`, `changes.kept`, `changes.otherDocuments`, failures and diagnostics. Verify uncertain changes before retrying. Results over 1 MiB return a `resultArtifact` with its path, byte count and SHA-256.
         """;
 
     public static string CreateAgentGuide() =>
@@ -62,8 +89,8 @@ internal static class ScriptFileTemplates {
 
         A pod is one folder under `{{ProductPathNames.PodsDirectoryName}}/<folder>/` holding `{{ProductPathNames.PodManifestFileName}}`, and any of:
 
-        - C# scripts, `.cs` or `.csx`, at any path. `{{ScriptingWorkspaceLayout.SourceDirectoryName}}/` is the usual home; a script may also sit beside the Page that runs it. One that `{{ProductPathNames.PodManifestFileName}}` declares as an entrypoint runs by the key `script:@<id>/<path>`.
-        - `pages/<page>/index.html` - plain HTML that loads `/pages/pe.js`. The Page runs on the app origin. Read its document key from `pe.doc` and capture the opening with `await pe.documentAct()` before preparing a model edit.
+        - C# scripts, `.cs` or `.csx`, at any path. `{{ScriptingWorkspaceLayout.SourceDirectoryName}}/` is the usual home; a script may also sit beside the Page that runs it. One that `{{ProductPathNames.PodManifestFileName}}` declares as an entrypoint can run by its Pod id and relative path.
+        - `pages/<page>/index.html` - plain HTML that loads `/pages/pe.js`. The Page runs on the app origin. Use the shipped `pe.d.ts` for the Page API and capture the target document before preparing a model edit.
         - `skills/<name>/SKILL.md` - the guidance an agent gets about this pod.
         - `{{ProductPathNames.SettingsDirectoryName}}/` - JSON members and fragments.
         - `{{ProductPathNames.AssetsDirectoryName}}/` - files a member or a script reads.
@@ -97,7 +124,7 @@ internal static class ScriptFileTemplates {
 
         ## Entrypoints
 
-        Declare scripts offline in `{{ProductPathNames.PodManifestFileName}}` with `sourcePath` and optional `name` and `description`. For execution, use `pe_find` to identify the document and run the script key with `pe_do`, even for a census.
+        Declare scripts offline in `{{ProductPathNames.PodManifestFileName}}` with `sourcePath` and optional `name` and `description`. For execution, use `find` to identify the document and entrypoint. Pass the selected target and script to `run`.
 
         {{ScriptExecution}}
 
@@ -119,9 +146,9 @@ internal static class ScriptFileTemplates {
         | capture, edit, and apply one family | the `/family` route |
         | the same across loaded families | the `/families` route |
         | capture and apply a schedule, push cell values | the `/schedules` route |
-        | run an entrypoint from a terminal or a non-Pea agent | `pea script execute --workspace <folder> --source-path src/YourScript.cs --document-key <key>` |
-        | run an entrypoint from a Page | `pe.script(key, { expectedDocument })` |
-        | follow a workflow Pea already knows | `pe_find` with kind `skill`, then `pe_read` its key |
+        | run an entrypoint from a terminal or a non-Pea agent | `pea run --help` for the current Pod and document options |
+        | run an entrypoint from a Page | the Page SDK in `pe.js` and its `pe.d.ts` declarations |
+        | follow a workflow Pea already knows | `find` the skill and open its card |
 
         `/pods` runs no entrypoint. It browses and edits members, runs and captures schedules, and hands a Family Foundry member to the `/families` route.
 
@@ -157,7 +184,7 @@ internal static class ScriptFileTemplates {
         # Pe Revit Scripting
 
         Author scripts offline in `{{ScriptingWorkspaceLayout.SourceDirectoryName}}/`. Declare each runnable file in `{{ProductPathNames.PodManifestFileName}}` under `entrypoints`, for example `{ "sourcePath": "src/Audit.cs", "name": "Audit", "description": "List missing sizes" }`.
-        Run `script:@<id>/src/Audit.cs` with `pe_do` and the document key, or call `await pe.script("src/Audit.cs", { expectedDocument })` from this Pod's Page. Capture `expectedDocument` with `await pe.documentAct()` before preparing inputs.
+        Use `find` to locate the Pod and target document, then `run` the entrypoint. From a Pod Page, use the shipped Page SDK and capture the target document before preparing inputs.
 
         {{ScriptExecution}}
 

@@ -6,7 +6,6 @@ using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.HostContracts.Run;
 using Pe.Shared.RevitData;
 using PeSdk.Public.Db;
-using System.Runtime.ExceptionServices;
 
 namespace Pe.Revit.Operations;
 
@@ -30,10 +29,6 @@ public sealed class RunEnvelopeContext(Document? document, OperationMonitor.Wind
 
     public void CommitPreviewStep(string name, Action<Document> work) => _ = this.CommitPreviewStep(name, doc => { work(doc); return true; });
 }
-
-public sealed record RunEnvelopeResult<T>(
-    T? Value, RunEnvelopeDiagnostics Diagnostics, IReadOnlyList<ObservedChange> Changes,
-    IReadOnlyList<(bool IsError, string Message)> Dialogs, bool Succeeded, string? ViolationCode, string? ViolationMessage);
 
 public static class RunEnvelope {
     public static RunEnvelopeResult<T> Execute<T>(Application application, Document? document, RunEnvelopeOptions options, Func<RunEnvelopeContext, T> work) {
@@ -74,47 +69,33 @@ public static class RunEnvelope {
             application.DocumentClosing += OnClose;
         }
 
-        T? value = default;
-        Exception? workEx = null;
-        try {
-            T Invoke() => decision.OpenGroup && document is not null
-                ? OperationMonitor.RunEnvelopeGroup(document, options.GroupName ?? $"Pe Run {options.Mode}", decision.AssimilateOnSuccess,
-                    () => work(context), telemetry, options.Mode == RunMode.Preview ? options.BeforePreviewRollback : null, () => blocked.Count > 0)
-                : work(context);
-            value = options.SuppressDialogs ? RevitDialogs.NoModal(dialogs, Invoke) : Invoke();
-        } catch (Exception ex) { workEx = ex; } finally {
-            if (attachGuards) {
-                application.DocumentSaving -= OnSave;
-                application.DocumentSavingAs -= OnSaveAs;
-                application.DocumentSynchronizingWithCentral -= OnSync;
-                application.DocumentClosing -= OnClose;
+        T Invoke() => decision.OpenGroup && document is not null
+            ? OperationMonitor.RunEnvelopeGroup(document, options.GroupName ?? $"Pe Run {options.Mode}", decision.AssimilateOnSuccess,
+                () => work(context), telemetry, options.Mode == RunMode.Preview ? options.BeforePreviewRollback : null, () => blocked.Count > 0)
+            : work(context);
+
+        T Guarded() {
+            try { return options.SuppressDialogs ? RevitDialogs.NoModal(dialogs, Invoke) : Invoke(); }
+            finally {
+                if (attachGuards) {
+                    application.DocumentSaving -= OnSave;
+                    application.DocumentSavingAs -= OnSaveAs;
+                    application.DocumentSynchronizingWithCentral -= OnSync;
+                    application.DocumentClosing -= OnClose;
+                }
             }
         }
 
-        var changes = window.Changes;
-        PostRollbackEvaluation? postRollback = options.Mode == RunMode.Preview && decision.OpenGroup && document is not null
-            ? EvaluatePreviewRollback(document, changes, telemetry, window, dirtyBefore) : null;
-        if (postRollback is { Restored: false }) window.RecoveryUncertain = true;
-
-        var readBlocked = options.Mode == RunMode.Read && changes.Any(c => c.Added > 0 || c.Modified > 0 || c.Deleted > 0);
-        var (vCode, vMsg) = blocked.Count > 0
-            ? (RunEnvelopePolicy.IrreversibleEventBlockedCode, $"Blocked irreversible Revit operation(s) while allowIrreversible is false: {string.Join(", ", blocked.Select(e => string.IsNullOrWhiteSpace(e.DocumentTitle) ? e.EventName : $"{e.EventName}({e.DocumentTitle})"))}.")
-            : readBlocked ? (RunEnvelopePolicy.ReadModeMutationBlockedCode, "Mode 'read' does not permit model mutations; observed changes were rolled back.")
-            : postRollback is { Restored: false } ? (RunEnvelopePolicy.PreviewRollbackUncertainCode, string.Join(" ", postRollback.Residue.Select(r => r.Detail)))
-            : ((string?)null, (string?)null);
-
-        var diag = new RunEnvelopeDiagnostics(
-            options.Mode, decision.OpenGroup && telemetry.Opened, !decision.OpenGroup, decision.SkipReason,
+        var result = RunEnvelopeResult<T>.Capture(Guarded, () => (new RunEnvelopeDiagnostics(
+            options.Mode, telemetry.Opened, !decision.OpenGroup, decision.SkipReason,
             telemetry.Assimilated, telemetry.RolledBack, window.RecoveryUncertain || telemetry.RecoveryUncertain,
-            postRollback?.Restored, postRollback?.Checks ?? [], postRollback?.Residue ?? [],
-            readBlocked, attachGuards, blocked);
-
-        if (workEx is not null && vCode is null) ExceptionDispatchInfo.Capture(workEx).Throw();
-        var ok = workEx is null && vCode is null;
-        return new(ok ? value : default, diag, changes, dialogs, ok, vCode, vMsg);
+            null, [], [], false, attachGuards, blocked), window.Changes),
+            changes => EvaluateRollback(document!, changes, telemetry, window, dirtyBefore), dialogs);
+        if (result.Diagnostics.RecoveryUncertain) window.RecoveryUncertain = true;
+        return result;
     }
 
-    private static PostRollbackEvaluation EvaluatePreviewRollback(
+    private static PostRollbackEvaluation EvaluateRollback(
         Document doc, IReadOnlyList<ObservedChange> changes, OperationMonitor.RunGroupTelemetry telemetry, OperationMonitor.Window window, bool dirtyBefore) {
         if (!doc.IsValidObject) return RunEnvelopePolicy.EvaluatePostRollbackChecks(false, false, dirtyBefore, dirtyBefore, [], []);
         var ids = changes.Select(c => c.Ids).OfType<ObservedIds>().ToList();
