@@ -238,14 +238,19 @@ test("the CLI opens, reads, types from a file and uploads, and each refusal says
   expect((await run(...upload, join(root, "missing.pdf"))).json.message).toContain("No file at");
   expect((await run("cli", "text", "--target", "nope")).json.message).toContain("Run targets");
   expect((await run("cli", "open", "example.com")).json.message).toContain("full address");
-  const tabs = (await run("targets", "cli")).json.length;
+  const tabs = async () =>
+    ((await run("targets", "cli")).json as { id: string; type: string }[])
+      .filter(({ type }) => type === "page")
+      .map(({ id }) => id)
+      .sort();
+  const before = await tabs();
   expect((await run("cli", "open", "http://127.0.0.1:1/")).json).toMatchObject({
     error: "NavigationFailed",
   });
   expect((await run("cli", "open", `${portal.url}/file?name=a.pdf`)).json.message).toContain(
     "download --url",
   );
-  expect((await run("targets", "cli")).json).toHaveLength(tabs);
+  expect(await tabs()).toEqual(before);
   const save = (path: string) =>
     run("cli", "download", ...at, "--url", `${portal.url}${path}`, "--dir", join(root, "saved"));
   expect((await save("/sheet")).json).toMatchObject({ filename: "sheet.pdf", bytes: 9 });
