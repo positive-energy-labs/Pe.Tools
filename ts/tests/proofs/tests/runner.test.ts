@@ -1,11 +1,11 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { text } from "node:stream/consumers";
-import { expect, test } from "vite-plus/test";
+import { expect, onTestFinished, test } from "vite-plus/test";
 
 const vp = join(import.meta.dirname, "../node_modules/vite-plus/bin/vp");
 const config = join(import.meta.dirname, "sample/vite.config.ts");
@@ -129,21 +129,89 @@ test.concurrent("a job about to end stops the proof and still cleans up", async 
   });
 });
 
-test
-  .runIf(process.platform !== "win32")
-  .concurrent(
-    "away from Windows it prints one line to replay, exits 5 and runs nothing",
-    async () => {
-      const { code, out, rows } = await run(["passes", "-t", "adds"], { SAMPLE_SETUP: "1" });
-      expect([code, rows.size]).toEqual([5, 0]);
-      const needs = out.split("\n").filter((line) => line.startsWith("NEEDS "));
-      expect(needs).toHaveLength(1);
-      const { capability, ref, argv } = JSON.parse(needs[0]!.slice(6));
-      expect([capability, ref]).toEqual(["revit", expect.stringMatching(/^[0-9a-f]{40}$/)]);
-      expect(argv.slice(0, 7).join(" ")).toBe("pnpm --dir ts/tests/proofs exec vp test run");
-      expect(argv.slice(-3)).toEqual(["passes", "-t", "adds"]);
-    },
-  );
+test.runIf(process.platform !== "win32")(
+  "dispatch pins a clean commit and claims the selected proof's resources",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "pe-dispatch-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    git("init", "-q");
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.com");
+    git("commit", "--no-gpg-sign", "-qm", "base", "--allow-empty");
+    const ref = git("rev-parse", "HEAD");
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, args, {
+        cwd: join(import.meta.dirname, ".."),
+        env: { ...process.env, GIT_DIR: join(root, ".git"), GIT_WORK_TREE: root },
+        encoding: "utf8",
+      });
+    const request = (...args: string[]) => {
+      const { status, stdout, stderr } = run(...args);
+      expect(status, stderr + stdout).toBe(5);
+      const lines = stdout.split("\n").filter((line) => line.startsWith("NEEDS "));
+      expect(lines).toHaveLength(1);
+      const payload = JSON.parse(lines[0]!.slice(6));
+      expect(payload.ref).toBe(ref);
+      return payload;
+    };
+    const proof = (...words: string[]) => request(vp, "test", "run", ...words);
+    const seat = "windows-desk:revit";
+    const foreground = [seat, "windows-desk:screen"];
+    expect(proof("pods", "-t", "windowless")).toEqual({
+      capability: "revit",
+      ref,
+      resources: [seat],
+      argv: [
+        "pnpm",
+        "--dir",
+        "ts/tests/proofs",
+        "exec",
+        "vp",
+        "test",
+        "run",
+        "pods",
+        "-t",
+        "windowless",
+      ],
+    });
+    expect(proof("pods", "-t", "on screen").resources).toEqual(foreground);
+    expect(proof("fixture", "windows", "--reporter=default").resources).toEqual(foreground);
+    expect(proof("rooms").resources).toEqual([seat]);
+    expect(proof().resources).toEqual(foreground);
+    expect(request(vp, "test", "screen.proof.ts", "--run").argv.slice(-2)).toEqual([
+      "run",
+      "screen.proof.ts",
+    ]);
+    expect(proof("houses.proof.ts", "-t", "private-alias").resources).toEqual([seat]);
+    expect(request("../../scripts/windows-tests.ts")).toEqual({
+      capability: "windows",
+      ref,
+      resources: ["none"],
+      argv: ["node", "ts/scripts/windows-tests.ts"],
+    });
+    const installer = "../../scripts/prove-installer.ts";
+    expect(request(installer, "lifecycle").resources).toEqual(["windows-desk:installed-msi"]);
+    expect(request(installer, "pack").resources).toEqual(["none"]);
+    expect(request(installer, "revit")).toMatchObject({ capability: "windows", resources: [seat] });
+    const edit = join(root, "edit");
+    writeFileSync(edit, "new");
+    const refused = (...args: string[]) => {
+      const { status, stdout, stderr } = run(...args);
+      expect(status).toBe(1);
+      expect(stdout).not.toContain("NEEDS ");
+      expect(stderr).toContain("Commit your changes");
+    };
+    refused(vp, "test", "run", "screen");
+    git("add", "edit");
+    refused(installer, "pack");
+    git("commit", "--no-gpg-sign", "-qm", "next");
+    writeFileSync(edit, "changed");
+    refused("../../scripts/windows-tests.ts");
+  },
+  90_000,
+);
 
 test.concurrent("a proof that did not pass keeps the log and the runs of its Host", async () => {
   const { rows } = await run(["hosts"]);

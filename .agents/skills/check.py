@@ -58,7 +58,7 @@ def personal_leaks():
 
 # Retired skill names that must not appear as backticked routes.
 RETIRED = re.compile(
-    r'`(index|reflect|prove|purge|diagnose|teach|tune|relay|mine|control'
+    r'`(index|reflect|prove|purge|purger|diagnose|teach|tune|relay|mine|control'
     r'|triangulate|demiurge|goal|research|write|ground|realy)`'
 )
 # Retired kind-prefixed directory paths that must not linger in scripts or satellites.

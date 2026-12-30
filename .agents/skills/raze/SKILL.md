@@ -37,9 +37,9 @@ Widen diagnosis to find every owner of scattered rules, then **freeze one cut-li
 
 Lock proofs for every **Retain** obligation at the cut-line before deleting code (write characterization tests first if none exist); approved changes or retirements update tests only against their ledger row. Before deleting any mocked/seam-coupled test, lift every unique domain invariant to the boundary and note where coverage moved (or "none—internal wiring only"). Cut over with zero surviving coexistence bridges or legacy flags; settle newly discovered behavior in the ledger before cutting.
 
-Close with **two-way accounting** (every old obligation mapped to a surviving home + proof or approved retirement; every surviving module mapped to a retained obligation) and a **cold whole-subsystem review** by an independent reader (not just the diff) hunting dropped behavior and remaining redundant mechanisms, unnecessary hops, or split sources of truth. Fix what it finds in one round. Lock recurring failure modes with enforcement the repo already has (boundary/import/owner checks—never permanent repo-wide LOC caps).
+Before deletion merges, give a fresh reader the whole subsystem. Trace retained behavior to its replacement proof and approved retirements to the owner's ruling. Challenge redundant mechanisms and split ownership while a redraw is cheap. Writers remove superseded paths and move coverage. Measure the final delta with diff tooling. Enforce recurring invariants at their owner.
 
 ## This repo
 
-- On `crusade` handoff, the ledger and blueprint become the effort map: each `Retain` obligation becomes a `ROWS.md` row, each unruled `Retire` an `OWNER-QUEUE.md` item defaulting to preserve, excluded work stays named, and signed `Estimate:` lines measure net production delta from the landing baseline to the verified floor under one owner-fixed `Ceiling:`. `purger` owns the cold whole-subsystem read, structural ratchets, and test-witness verification.
-- Outside a `crusade`, run the cold read via a separate subagent (`delegate`) and record durable verdicts in the feature ledger (`docs`).
+- In a `crusade`, `root` commissions the read and decides what belongs in the cut. Each `Retain` becomes a `ROWS.md` row. Unruled retirements go to `OWNER-QUEUE.md` and default to preserve. Keep exclusions visible. Use signed `Estimate:` lines against one owner-fixed `Ceiling:`.
+- Outside a `crusade`, use `delegate` for the independent read and `docs` for durable decisions.

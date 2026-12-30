@@ -28,13 +28,16 @@ test("prepare knows the commands it has to build for", () => {
   expect(words(`other --project ${project}`).kind).toBe("nothing");
 });
 
-test("an SDK client other than the pinned one stops the run before it builds", () => {
+test("missing and mismatched SDK clients explain how to restore the pin before building", () => {
   const root = mkdtempSync(join(tmpdir(), "pe-client-"));
   onTestFinished(() => rmSync(root, { recursive: true }));
   const client = join(root, "ts/tests/proofs/node_modules/@positive-energy/sdk-client");
-  mkdirSync(client, { recursive: true });
   const pin = { "msbuild-sdks": { PeSdk: "2.0.0" } };
   writeFileSync(join(root, "global.json"), JSON.stringify(pin));
+  expect(() => checkClient(root)).toThrow(
+    "The SDK client @positive-energy/sdk-client is missing. Run `mise run setup`.",
+  );
+  mkdirSync(client, { recursive: true });
   const install = (version: string) =>
     writeFileSync(join(client, "package.json"), JSON.stringify({ version }));
   install("2.0.0-beta.3");

@@ -5,7 +5,7 @@ import { dirname, join, relative } from "node:path";
 const list = process.argv.includes("--list");
 if (!list && process.platform !== "win32") {
   const { emitNeedsAndExit } = await import("./needs.ts");
-  emitNeedsAndExit("windows");
+  emitNeedsAndExit("windows", ["none"]);
 }
 
 const root = join(import.meta.dirname, "..");

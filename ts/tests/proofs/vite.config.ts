@@ -1,4 +1,7 @@
 import { defineConfig, type UserConfig } from "vite-plus";
+import type { Vitest } from "vite-plus/test/node";
+import Dispatch from "./src/dispatch.ts";
+import ProofReporter from "./src/reporter.ts";
 
 export const proofRun = {
   pool: "threads",
@@ -9,7 +12,6 @@ export const proofRun = {
   hookTimeout: 300_000,
   teardownTimeout: 60_000,
   expect: { poll: { timeout: 60_000, interval: 250 } },
-  reporters: ["default", `${import.meta.dirname}/src/reporter.ts`],
 } satisfies UserConfig["test"];
 
 const hostTests = {
@@ -27,6 +29,16 @@ const onlyHouses =
 
 export default defineConfig(({ mode }) => ({
   root: import.meta.dirname,
+  plugins: [
+    {
+      name: "proof-verdict",
+      configureVitest({ vitest }: { vitest: Vitest }) {
+        if (mode === "self" || mode === "browser" || args[0] === "list") return;
+        if (process.platform === "win32") vitest.config.reporters.push(new ProofReporter());
+        else vitest.config.reporters = [new Dispatch()];
+      },
+    },
+  ],
   run: {
     tasks: {
       host: {
@@ -58,6 +70,7 @@ export default defineConfig(({ mode }) => ({
           }
         : {
             ...proofRun,
+            env: { PE_PROOF_DISPATCH: process.platform === "win32" ? "0" : "1" },
             include: ["*.proof.ts"],
             exclude: onlyHouses ? [] : ["houses.proof.ts"],
             globalSetup: ["./src/setup.ts"],

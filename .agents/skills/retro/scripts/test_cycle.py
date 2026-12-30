@@ -13,9 +13,9 @@ import unittest
 
 from cadence import parse_cycle
 import cycle
-from cycle import (backlog_counts, branch_rows, cycles_without_new_valid, evaluate_journey_rows,
+from cycle import (backlog_counts, branch_rows, cycles_without_new_valid, evaluate_rows, evidence_tips,
                    format_run_so_far, invented_messages, merged_name, next_n, own_start, parse_ceiling,
-                   parse_journey_rows, parse_route_folders, pending_requests, read_tip, resolve,
+                   parse_rows, parse_route_folders, pending_requests, read_tip, resolve,
                    row_counts, run_so_far_text, three_counts, wave_rows)
 from pulse import ESTIMATE, is_prod, is_test, line_verdict
 
@@ -68,8 +68,10 @@ class TempGitRepo:
         })
         return self.git('rev-parse', 'HEAD')
 
-    def run_cycle(self, run_dir, branch, map_path=None, base=None, now=None):
+    def run_cycle(self, run_dir, branch, map_path=None, base=None, now=None, if_older_than=None):
         argv = [str(run_dir), '--root', 'root-thread', '--branch', branch]
+        if if_older_than is not None:
+            argv += ['--if-older-than', str(if_older_than)]
         if map_path is not None:
             argv += ['--map', str(map_path)]
         if base is not None:
@@ -108,14 +110,14 @@ class CycleTests(unittest.TestCase):
                         ('pp/empty', False, False, False))]
         partners = [dict(role=role, behind=behind, running=running)
                     for role, behind, running in (
-                        ('driver', 2, False), ('purger', 2, True),
+                        ('driver', 2, False), ('integrator', 2, True),
                         ('integrator', 0, False), ('implementor', None, False))]
         self.assertEqual(three_counts(['pp/new', 'pp/writing', 'pp/new'], ['pp/writing'], branches, partners),
                          (['pp/new'], ['pp/checked', 'pp/unknown (thread unknown)'], ['driver']))
         self.assertEqual(three_counts([], [], [], []), ([], [], []))
 
     def test_run_directory_counts(self):
-        backlog = '- [open] 1 driver abc x:1: seen\n- [fixing] 2 purger abc y:2: seen | cv/fix\n- [owed?] 3 integrator abc z: old\n- [OPEN] 4 driver abc w: seen\nprose [open]\n'
+        backlog = '- [open] 1 driver abc x:1: seen\n- [fixing] 2 driver abc y:2: seen | cv/fix\n- [owed?] 3 integrator abc z: old\n- [OPEN] 4 driver abc w: seen\nprose [open]\n'
         self.assertEqual(backlog_counts(backlog), {'open': 2, 'fixing': 1, 'fixed': 0, 'owed?': 1, 'owed': 0})
         rows = '| row | stamp |\n|---|---|\n| a | PROVEN at abc |\n| b | UNPROVEN, was PROVEN |\nPROVEN in prose\n'
         self.assertEqual(row_counts(rows), {'PROVEN': 1, 'FALSIFIED': 0, 'UNPROVEN': 1})
@@ -259,6 +261,7 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(parse_ceiling('Ceiling: +2600L\n'), 2600)
         self.assertEqual(parse_ceiling('- Ceiling: 0L (no net growth)\n'), 0)
         self.assertEqual(parse_ceiling('Ceiling: -2000L\n'), -2000)
+        self.assertEqual(parse_ceiling('---\nceiling_net_prod_loc: -3500\n---\n'), -3500)
         self.assertIsNone(parse_ceiling('Estimate: cv/a 1h 400L -\n'))
         self.assertTrue(is_prod('ts/packages/foo/src/a.ts'))
         self.assertFalse(is_test('ts/packages/foo/src/a.ts'))
@@ -289,11 +292,60 @@ class CycleTests(unittest.TestCase):
             '|---|---|---|',
             '| J-old | PROVEN at `1234567890ab` | Pe `ts/apps/host/src/{plugin.ts,mcp-route.ts}` |',
         ])
-        parsed = parse_journey_rows(table)
+        parsed = parse_rows(table, 'journey')
         self.assertEqual(len(parsed), 1)
         self.assertEqual(parsed[0]['id'], 'J-old')
         self.assertEqual(parsed[0]['sha'], '1234567890ab')
         self.assertEqual(parsed[0]['folders'], ['ts/apps/host/src/plugin.ts', 'ts/apps/host/src/mcp-route.ts'])
+
+    def test_candidate_and_proof_use_the_stamped_repository(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = TempGitRepo(Path(tmp) / 'repo')
+            sdk = TempGitRepo(Path(tmp) / 'other checkout')
+            local = app.commit({'src/app.ts': 'app'}, 'local', '2026-12-25T06:00:00+00:00')
+            stamp = sdk.commit({'src/thing.cs': 'one'}, 'sdk')
+            candidate = sdk.commit({'tests/witness.cs': 'one'}, 'witness')
+            sdk.git('branch', 'candidate')
+            changed = sdk.commit({'src/thing.cs': 'two'}, 'later')
+            run = app.root / '.artifacts' / 'runs' / 'demo'
+            with in_dir(app.root):
+                cycle.init_run_dir(run)
+            (run / 'ROWS.md').write_text('\n'.join([
+                f'Repo: SDK {sdk.root} candidate',
+                f'Repo: Broken {app.root / "src"} main',
+                '## Test rows',
+                '| Row | Status | SHA |',
+                '|---|---|---|',
+                f'| suite | PROVEN | SDK {candidate} |',
+                f'| previous | PROVEN | SDK {stamp} |',
+                '## Journey rows',
+                '| Row | Status | SHA | Route folders |',
+                '|---|---|---|---|',
+                f'| app | PROVEN | Pe.Tools {local} | src/ |',
+                f'| sdk | PROVEN | SDK `{stamp[:10]}` | src/ |',
+                f'| wrong repo | PROVEN | SDK {local} | src/ |',
+                f'| unknown alias | PROVEN | Missing {local} | src/ |',
+                f'| wrong checkout | PROVEN | Broken {local} | src/ |',
+                f'| wrong path | PROVEN | SDK {stamp} | src/app.ts |',
+                f'| mixed | PROVEN | SDK {stamp}; Pe.Tools {local} | src/ |',
+            ]), encoding='utf-8')
+            report = app.run_cycle(run, 'main', if_older_than=40)
+            self.assertIn(f'- SDK candidate: `{candidate}`', report)
+            self.assertIn('test rows: PROVEN 2, FALSIFIED 0, UNPROVEN 0 (valid 1, voided 0, off-tip 1)', report)
+            self.assertIn('journey rows: PROVEN 7, FALSIFIED 0, UNPROVEN 0 (valid 2, voided 1, unscoped 4)', report)
+            self.assertIn(f'(`SDK {stamp[:8]}`, sdk), 1 commit since', report)
+            self.assertEqual(cycle.parse_cycle_journey_state(report), (2, 'SDK ' + stamp[:8]))
+            self.assertIn('voided wrong repo', report)
+            self.assertIn('declare Repo: Missing', report)
+            self.assertIn('unscoped wrong checkout', report)
+            self.assertIn('route missing in SDK', report)
+            self.assertIn('unscoped mixed', report)
+            sdk.git('branch', '-f', 'candidate', changed)
+            report = app.run_cycle(run, 'main', if_older_than=40)
+            self.assertIn(f'- SDK candidate: `{changed}`', report)
+            self.assertIn('test rows: PROVEN 2, FALSIFIED 0, UNPROVEN 0 (valid 0, voided 0, off-tip 2)', report)
+            self.assertIn(f'voided sdk (`SDK {stamp[:8]}`): 1 file changed since {stamp[:8]}: src/thing.cs', report)
+            self.assertIn(f'(`{local[:8]}`, app), 0 commits since', report)
 
     def test_journey_valid_vs_folder_voided_in_real_repo(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -340,7 +392,7 @@ class CycleTests(unittest.TestCase):
             (run_dir / 'ROWS.md').write_text(rows_md + '\n', encoding='utf-8')
 
             with in_dir(repo.root):
-                evaluated = {r['id']: r for r in evaluate_journey_rows(rows_md, tip)}
+                evaluated = {r['id']: r for r in evaluate_rows(rows_md, 'journey', evidence_tips(rows_md, tip))}
             self.assertEqual(evaluated['J-sched']['validity'], 'voided')
             self.assertEqual(evaluated['J-sched']['changed_files'], ['ts/products/schedules/src/grid.ts'])
             self.assertEqual(evaluated['J-fam']['validity'], 'valid')

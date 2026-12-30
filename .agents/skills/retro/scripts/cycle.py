@@ -14,16 +14,18 @@ import sys
 from retro import ts
 
 DB = Path(os.environ.get('PE_T3_STATE_DB', Path.home() / '.t3/userdata/statev2.sqlite')).expanduser()
-ROLES = re.compile(r'\b(implementor|driver|purger|integrator)\b', re.I)
+ROLES = re.compile(r'\b(implementor|driver|integrator)\b', re.I)
 STATES = ('open', 'fixing', 'fixed', 'owed?', 'owed')
 STAMPS = ('PROVEN', 'FALSIFIED', 'UNPROVEN')
-CEILING = re.compile(r'^\W*Ceiling:\s*([+-]?\d+)L\b', re.M)
+CEILING = re.compile(r'^(?:\W*Ceiling:[ \t]*([+-]?\d+)L\b|ceiling_net_prod_loc:[ \t]*([+-]?\d+)[ \t]*$)', re.M)
 NON_VOIDING_PATH = re.compile(
     r'\.(?:md|mdx|txt)$|(?:^|/)docs/|\.(?:test|spec|guard|journey|gen|generated)\.|'
     r'(?:^|/)(?:tests?|__tests__|fixtures?|generated)/|Tests?/|'
     r'(?:^|/)(?:test_[^/]+\.py|[^/]+_test\.py)$'
 )
-SHA_TOKEN = re.compile(r'(?<![0-9a-fA-F])([0-9a-f]{7,64})(?![0-9a-fA-F])')
+LOCAL_REPO = 'Pe.Tools'
+STAMP_COMMIT = re.compile(r'(?:(?P<repo>[\w.-]+)\s+)?(?P<sha>[0-9a-f]{7,64})(?:\s+\(merged at [0-9a-f]{7,64}\))?')
+REPO = re.compile(r'^Repo:[ \t]+([\w.-]+)[ \t]+(.+)[ \t]+(\S+)[ \t]*$', re.M)
 
 INIT_TEMPLATES = {
     'MAP.md': '\n'.join([
@@ -50,6 +52,10 @@ INIT_TEMPLATES = {
         '# Rows',
         '',
         'Stamps: `PROVEN`, `FALSIFIED`, `UNPROVEN`.',
+        '',
+        'One repo per row. Bare SHA means Pe.Tools. For another repo, add a line like',
+        '`Repo: SDK /absolute/path/to/checkout <candidate-ref>` above the tables and stamp',
+        '`SDK <sha>` in the SHA column. Route folders are relative to that checkout.',
         '',
         '## Test rows',
         '',
@@ -122,7 +128,7 @@ def check_driver_branch(branch, base=None):
 def parse_ceiling(text):
     """Map net-production ceiling (`Ceiling: +2600L`, `Ceiling: 0L`, `Ceiling: -2000L`), or None."""
     match = CEILING.search(text or '')
-    return int(match[1]) if match else None
+    return int(match[1] or match[2]) if match else None
 
 
 def base_map_text(base_sha, map_path):
@@ -253,8 +259,8 @@ def row_counts(text):
     return {s: found[s] for s in STAMPS}
 
 
-def row_kinds(text):
-    """Counts per kind, from the `## Test rows` and `## Journey rows` headings `delegate` names; {} without them."""
+def row_sections(text):
+    """Collect test and journey tables from ROWS.md."""
     sections, kind = collections.defaultdict(list), None
     for line in text.splitlines():
         heading = re.match(r'#+\s*(test|journey) rows\b', line, re.I)
@@ -262,9 +268,13 @@ def row_kinds(text):
             kind = heading[1].lower()
         elif line.startswith('#'):
             kind = None
-        elif kind:
+        elif kind and line.lstrip().startswith('|'):
             sections[kind].append(line)
-    return {k: row_counts('\n'.join(v)) for k, v in sections.items()}
+    return sections
+
+
+def row_kinds(text):
+    return {k: row_counts('\n'.join(v)) for k, v in row_sections(text).items()}
 
 
 def expand_braces(path):
@@ -288,11 +298,11 @@ def parse_route_folders(cell):
     folders = []
     for chunk in chunks:
         for tok in re.split(r'[,;](?![^{]*\})', chunk):
-            tok = tok.strip().strip('`"\'').lstrip('./')
+            tok = tok.strip().strip('`"\'').removeprefix('./')
             if not tok or ('/' not in tok and '.' not in tok) or re.search(r'\s', tok):
                 continue
             for expanded in expand_braces(tok):
-                clean = expanded.strip().lstrip('./')
+                clean = expanded.strip().removeprefix('./')
                 if clean and clean not in folders:
                     folders.append(clean)
     return folders
@@ -300,7 +310,7 @@ def parse_route_folders(cell):
 
 def path_in_folders(path, folders):
     """True when `path` is inside any folder prefix or equals an exact file listed in `folders`."""
-    clean = path.lstrip('./')
+    clean = path.removeprefix('./')
     for folder in folders:
         if folder.endswith('/'):
             if clean.startswith(folder):
@@ -323,21 +333,12 @@ def _is_separator_row(cells):
     return bool(cells) and all(re.fullmatch(r':?-{2,}:?', c) for c in cells if c) and any('-' in c for c in cells)
 
 
-def parse_journey_rows(text):
-    """Parse table rows under `## Journey rows` into `{id, stamp, sha, folders}` dicts."""
-    section, in_journey = [], False
-    for line in text.splitlines():
-        heading = re.match(r'#+\s*(test|journey) rows\b', line, re.I)
-        if heading:
-            in_journey = heading[1].lower() == 'journey'
-        elif line.startswith('#'):
-            in_journey = False
-        elif in_journey:
-            section.append(line)
-    table_lines = [l for l in section if l.lstrip().startswith('|')]
+def parse_rows(text, kind):
+    """Read the recorded commit from the SHA column or a legacy inline stamp."""
+    table_lines = row_sections(text)[kind]
     if not table_lines:
         return []
-    id_col, stamp_col, sha_col, folders_col, start = 0, None, None, None, 0
+    stamp_col, sha_col, folders_col, start = None, None, None, 0
     if len(table_lines) >= 2 and _is_separator_row(_split_table_row(table_lines[1])):
         headers = [h.lower() for h in _split_table_row(table_lines[0])]
         for i, h in enumerate(headers):
@@ -354,94 +355,118 @@ def parse_journey_rows(text):
         if _is_separator_row(cells):
             continue
         stamp_src = cells[stamp_col] if stamp_col is not None and stamp_col < len(cells) else line
-        match = re.search(r'\b(%s)\b' % '|'.join(STAMPS), stamp_src) or re.search(r'\b(%s)\b' % '|'.join(STAMPS), line)
+        match = re.search(r'\b(%s)\b' % '|'.join(STAMPS), stamp_src)
         if not match:
             continue
-        row_id = cells[id_col] if id_col < len(cells) else '?'
-        sha = None
-        if sha_col is not None and sha_col < len(cells):
-            sm = SHA_TOKEN.search(cells[sha_col])
-            sha = sm[1] if sm else None
-        if sha is None and stamp_col is not None and stamp_col < len(cells):
-            sm = SHA_TOKEN.search(cells[stamp_col])
-            sha = sm[1] if sm else None
-        if sha is None and stamp_col is None:
-            sm = re.search(r'\bat\s+`?([0-9a-f]{7,64})`?', line)
-            sha = sm[1] if sm else None
+        if sha_col is not None:
+            commit = cells[sha_col] if sha_col < len(cells) else ''
+        else:
+            commit = re.sub(r'^\s*(?:at\s+)?', '', stamp_src[match.end():])
+        commit = commit.replace('`', '').strip()
+        token = STAMP_COMMIT.fullmatch(commit)
+        repo = token['repo'] if token else None
+        sha = token['sha'] if token else None
         folders = parse_route_folders(cells[folders_col]) if folders_col is not None and folders_col < len(cells) else []
-        rows.append(dict(id=row_id, stamp=match[1], sha=sha, folders=folders))
+        rows.append(dict(id=cells[0], stamp=match[1], repo=repo or LOCAL_REPO, sha=sha, folders=folders))
     return rows
 
 
-def evaluate_journey_rows(text, tip):
-    """Check each PROVEN journey row against `tip` via `git diff --name-only <row-sha>..<tip>`."""
-    import pulse as pulse_module
-    rows = parse_journey_rows(text)
-    if not rows:
-        return []
-    tip_sha = git('rev-parse', '--verify', tip + '^{commit}') if tip and not tip.startswith('unknown:') else None
+def evidence_tips(text, tip):
+    """Freeze each candidate once. Never infer a repository from a SHA."""
+    tips = {LOCAL_REPO: ((), tip)}
+    for name, path, ref in REPO.findall(text):
+        if name in tips:
+            tips[name] = ((), 'unknown: duplicate repository ' + name)
+            continue
+        path = path.rstrip()
+        here = ('-C', path)
+        if not Path(path).is_absolute() or not (Path(path) / '.git').exists():
+            sha = 'unknown: expected an absolute checkout root at ' + path
+        else:
+            sha = optional(lambda: git(*here, 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}'))
+        tips[name] = (here, sha)
+    return tips
+
+
+def candidate_lines(tips):
+    return [f'- {name} candidate: `{ref}`' for name, (_, ref) in tips.items() if name != LOCAL_REPO]
+
+
+def evaluate_rows(text, kind, tips):
+    """Tests apply only to their candidate. Journey proofs carry across unrelated changes."""
     diff_cache = {}
     results = []
-    for row in rows:
+    for row in parse_rows(text, kind):
         entry = dict(row, validity=None, resolved_sha=None, commit_time=None, changed_files=[], reason=None)
+        results.append(entry)
         if row['stamp'] != 'PROVEN':
-            results.append(entry)
             continue
-        if not tip_sha:
-            entry['validity'] = 'unscoped'
-            entry['reason'] = 'tip unknown'
-            results.append(entry)
+        repo = row['repo']
+        entry['validity'] = 'unscoped'
+        if repo not in tips:
+            entry['reason'] = 'declare Repo: %s <checkout> <candidate-ref> in ROWS.md' % repo
+            continue
+        here, tip_sha = tips[repo]
+        if not tip_sha or tip_sha.startswith('unknown:'):
+            entry['reason'] = tip_sha or 'tip unknown'
             continue
         if not row['sha']:
-            entry['validity'] = 'unscoped'
-            entry['reason'] = 'no sha declared'
-            results.append(entry)
+            entry['reason'] = 'expected one [repo] sha per row'
             continue
         try:
-            row_sha = git('rev-parse', '--verify', row['sha'] + '^{commit}')
+            row_sha = git(*here, 'rev-parse', '--verify', row['sha'] + '^{commit}')
         except ValueError:
             entry['validity'] = 'voided'
             entry['reason'] = 'unresolvable sha ' + row['sha']
-            results.append(entry)
             continue
         entry['resolved_sha'] = row_sha
-        entry['commit_time'] = pulse_module.when(row_sha)
-        if row_sha == tip_sha:
-            entry['validity'] = 'valid'
-            results.append(entry)
+        if kind == 'test':
+            entry['validity'] = 'valid' if row_sha == tip_sha else 'off-tip'
             continue
-        if not row['folders']:
-            entry['validity'] = 'unscoped'
-            entry['reason'] = 'no route folders declared'
-            results.append(entry)
-            continue
-        if row_sha not in diff_cache:
-            diff_cache[row_sha] = [f for f in git('diff', '--name-only', row_sha + '..' + tip_sha).splitlines() if f]
-        touched = [f for f in diff_cache[row_sha]
-                   if not NON_VOIDING_PATH.search(f) and path_in_folders(f, row['folders'])]
-        if touched:
-            entry['validity'] = 'voided'
-            entry['changed_files'] = touched
-            entry['reason'] = '%d file%s changed since %s' % (len(touched), '' if len(touched) == 1 else 's', row_sha[:8])
-        else:
-            entry['validity'] = 'valid'
-        results.append(entry)
+        if row_sha != tip_sha:
+            if not row['folders']:
+                entry['reason'] = 'no route folders declared'
+                continue
+            key = (repo, row_sha)
+            if key not in diff_cache:
+                diff_cache[key] = git(*here, 'diff', '--no-renames', '--name-only', row_sha + '..' + tip_sha).splitlines()
+            touched = [f for f in diff_cache[key]
+                       if not NON_VOIDING_PATH.search(f) and path_in_folders(f, row['folders'])]
+            if touched:
+                entry['validity'] = 'voided'
+                entry['changed_files'] = touched
+                entry['reason'] = '%d file%s changed since %s' % (len(touched), '' if len(touched) == 1 else 's', row_sha[:8])
+                continue
+            try:
+                for folder in row['folders']:
+                    git(*here, 'cat-file', '-e', row_sha + ':' + folder.rstrip('/'))
+            except ValueError:
+                entry['reason'] = 'route missing in %s at stamped commit: %s' % (repo, folder)
+                continue
+        entry['validity'] = 'valid'
+        entry['commit_time'] = dt.datetime.fromisoformat(git(*here, 'log', '-1', '--format=%cI', row_sha))
     return results
 
 
-def journey_staleness(evaluated, whole, tip, now):
+def sha_label(row, key='sha'):
+    prefix = row['repo'] + ' ' if row['repo'] != LOCAL_REPO else ''
+    return prefix + (row[key][:8] if row[key] else 'no sha')
+
+
+def journey_staleness(evaluated, whole, tips, now):
     """Measure age of and commits since the newest valid journey proof (or run start when 0 valid)."""
     import pulse as pulse_module
     valid_rows = [r for r in evaluated if r['validity'] == 'valid' and r['resolved_sha']]
-    tip_sha = git('rev-parse', '--verify', tip + '^{commit}') if tip and not tip.startswith('unknown:') else None
     if valid_rows:
         newest = max(valid_rows, key=lambda r: r['commit_time'])
         hours = max((now - newest['commit_time']).total_seconds() / 3600, 0.0)
-        commits = int(git('rev-list', '--count', newest['resolved_sha'] + '..' + tip_sha)) if tip_sha else 0
-        return dict(valid_count=len(valid_rows), newest_sha=newest['resolved_sha'][:8],
+        here, tip_sha = tips[newest['repo']]
+        commits = int(git(*here, 'rev-list', '--count', newest['resolved_sha'] + '..' + tip_sha))
+        return dict(valid_count=len(valid_rows), newest_sha=sha_label(newest, 'resolved_sha'),
                     newest_id=newest['id'], hours_since_valid=hours, commits_since_valid=commits)
+    _, tip_sha = tips[LOCAL_REPO]
     whole_sha = git('rev-parse', '--verify', whole + '^{commit}') if whole and not whole.startswith('unknown:') else None
-    if whole_sha and tip_sha:
+    if whole_sha and tip_sha and not tip_sha.startswith('unknown:'):
         commits = int(git('rev-list', '--count', whole_sha + '..' + tip_sha))
         if commits > 0:
             first_iso = git('log', '--reverse', '--format=%cI', whole_sha + '..' + tip_sha).splitlines()[0]
@@ -467,7 +492,7 @@ def parse_cycle_journey_state(text):
     else:
         pm = re.search(r'\bPROVEN (\d+)\b', jm[1])
         valid = int(pm[1]) if pm else 0
-    nm = re.search(r'newest valid journey:.*?\(`([0-9a-f]{7,64})`', rows_sec)
+    nm = re.search(r'newest valid journey:.*?\(`((?:[\w.-]+ )?[0-9a-f]{7,64})`', rows_sec)
     newest = nm[1] if nm and valid > 0 else None
     return (valid, newest)
 
@@ -496,33 +521,31 @@ def format_rows_section(rows_path, whole, tip, now, prior_cycle_texts=()):
     fmt = lambda found: ', '.join('%s %d' % (k, found[k]) for k in STAMPS)
     kinds = row_kinds(text)
     out = [fmt(row_counts(text))]
+    tips = evidence_tips(text, tip)
+    out.extend(candidate_lines(tips))
     evaluated = []
     for k, v in sorted(kinds.items()):
+        rows = evaluate_rows(text, k, tips)
         if k == 'journey':
-            evaluated = evaluate_journey_rows(text, tip)
-            valid_n = sum(1 for r in evaluated if r['validity'] == 'valid')
-            voided_rows = [r for r in evaluated if r['validity'] == 'voided']
-            unscoped_rows = [r for r in evaluated if r['validity'] == 'unscoped']
-            breakdown = 'valid %d, voided %d' % (valid_n, len(voided_rows))
-            if unscoped_rows:
-                breakdown += ', unscoped %d' % len(unscoped_rows)
-            out.append('- journey rows: %s (%s)' % (fmt(v), breakdown))
-            for r in voided_rows:
-                sample = ''
-                if r['changed_files']:
-                    shown = ', '.join(r['changed_files'][:3])
-                    extra = ' (+%d more)' % (len(r['changed_files']) - 3) if len(r['changed_files']) > 3 else ''
-                    sample = ': ' + shown + extra
-                sha_label = '`%s`' % r['sha'][:8] if r['sha'] else 'no sha'
-                out.append('  - voided %s (%s): %s%s' % (r['id'], sha_label, r['reason'], sample))
-            for r in unscoped_rows:
-                sha_label = '`%s`' % r['sha'][:8] if r['sha'] else 'no sha'
-                out.append('  - unscoped %s (%s): %s' % (r['id'], sha_label, r['reason']))
-        else:
-            out.append('- %s rows: %s' % (k, fmt(v)))
+            evaluated = rows
+        counts = collections.Counter(r['validity'] for r in rows)
+        breakdown = 'valid %d, voided %d' % (counts['valid'], counts['voided'])
+        for state in ('off-tip', 'unscoped'):
+            if counts[state]:
+                breakdown += ', %s %d' % (state, counts[state])
+        out.append('- %s rows: %s (%s)' % (k, fmt(v), breakdown))
+        for r in rows:
+            if not r['reason']:
+                continue
+            sample = ''
+            if r['changed_files']:
+                shown = ', '.join(r['changed_files'][:3])
+                extra = ' (+%d more)' % (len(r['changed_files']) - 3) if len(r['changed_files']) > 3 else ''
+                sample = ': ' + shown + extra
+            out.append('  - %s %s (`%s`): %s%s' % (r['validity'], r['id'], sha_label(r), r['reason'], sample))
     rows_age_h = max((now.timestamp() - rows_path.stat().st_mtime) / 3600, 0.0)
     if evaluated:
-        stale_info = journey_staleness(evaluated, whole, tip, now)
+        stale_info = journey_staleness(evaluated, whole, tips, now)
         if stale_info['newest_sha']:
             out.append('- ROWS.md age: %.1f h | newest valid journey: %.1f h ago (`%s`, %s), %d commit%s since' % (
                 rows_age_h, stale_info['hours_since_valid'], stale_info['newest_sha'], stale_info['newest_id'],
@@ -739,7 +762,12 @@ def main(argv=None, now=None):
     if files and args.if_older_than is not None:
         age = (now.timestamp() - files[-1].stat().st_mtime) / 60
         if age < args.if_older_than and not tip.startswith('unknown:') and tip == previous:
-            return 0
+            rows = args.run_dir / 'ROWS.md'
+            if rows.is_file() and rows.stat().st_mtime <= files[-1].stat().st_mtime:
+                tips = evidence_tips(rows.read_text(encoding='utf-8'), tip)
+                previous_report = files[-1].read_text(encoding='utf-8')
+                if all(line in previous_report for line in candidate_lines(tips)):
+                    return 0
     n = next_n(directory)
     subject = optional(lambda: git('log', '-1', '--format=%s', tip))
     since = re.search(r'^UTC: (\S+) (\S+)', files[-1].read_text(encoding='utf-8'), re.M) if files else None

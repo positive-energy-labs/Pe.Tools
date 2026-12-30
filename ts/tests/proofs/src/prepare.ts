@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 export const checkout = resolve(import.meta.dirname, "../../../..");
@@ -63,8 +63,13 @@ const readJson = (file: string) => JSON.parse(readFileSync(file, "utf8"));
 
 export function checkClient(root = checkout) {
   const pinned = readJson(join(root, "global.json"))["msbuild-sdks"]["PeSdk"];
-  const client = "ts/tests/proofs/node_modules/@positive-energy/sdk-client/package.json";
-  const { version } = readJson(join(root, client));
+  const client = join(
+    root,
+    "ts/tests/proofs/node_modules/@positive-energy/sdk-client/package.json",
+  );
+  if (!statSync(client, { throwIfNoEntry: false }))
+    throw Error("The SDK client @positive-energy/sdk-client is missing. Run `mise run setup`.");
+  const { version } = readJson(client);
   if (version !== pinned)
     throw Error(
       `The installed SDK client is ${version}, but this repo pins ${pinned}. Run \`mise run setup\`.`,

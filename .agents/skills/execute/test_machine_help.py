@@ -1,5 +1,8 @@
 """Help must never inspect, admit or stop work; run arguments stay literal; a missing capability is one NEEDS line."""
 import json
+import os
+import subprocess
+import tempfile
 import sys
 import types
 import unittest
@@ -54,6 +57,32 @@ class NeedsTests(unittest.TestCase):
                 self.assertEqual(code, machine.NEEDS_EXIT)
                 self.assertEqual(self.request(lines), {"capability": "windows" if "windows" in args else "windows-desk", "ref": "abc123",
                                                        "argv": ["python", ".agents/skills/execute/machine.py", *args]})
+
+    @unittest.skipIf(os.name == "nt", "Windows can run the request locally")
+    def test_dispatch_requires_a_clean_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=tmp, text=True).strip()
+
+            def request():
+                return subprocess.run([sys.executable, machine.__file__, "admit", "revit-test"],
+                                      env={**os.environ, "GIT_WORK_TREE": tmp, "GIT_DIR": str(Path(tmp) / ".git")},
+                                      capture_output=True, text=True)
+
+            git("init", "-q")
+            self.assertEqual(request().returncode, 4)
+            git("-c", "user.name=Test", "-c", "user.email=test@example.com",
+                "commit", "--allow-empty", "--no-gpg-sign", "-qm", "base")
+            result = request()
+            self.assertEqual(result.returncode, 5)
+            self.assertEqual(self.request(result.stdout.splitlines())["ref"], git("rev-parse", "HEAD"))
+            (Path(tmp) / "new").write_text("local")
+            for staged in (False, True):
+                if staged:
+                    git("add", "new")
+                result = request()
+                self.assertEqual((result.returncode, result.stdout), (4, ""))
+                self.assertIn("Commit your changes", result.stderr)
 
     def test_appliance_sends_suite_and_codegen_out_unless_here(self):
         code, lines = self.main("run", "suite", "--", "pnpm", "verify", env={"PE_HOST_ROLE": "appliance"}, capable=True)

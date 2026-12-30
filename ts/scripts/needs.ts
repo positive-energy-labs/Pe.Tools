@@ -1,24 +1,42 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
+import { writeSync } from "node:fs";
 import { relative, resolve } from "node:path";
 
-const CHECKOUT = resolve(import.meta.dirname, "../..");
+const checkout = resolve(import.meta.dirname, "../..");
 
-function gitRevParseHead(cwd: string): string {
-  const res = spawnSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8" });
-  if (res.status !== 0) throw new Error(`git rev-parse HEAD failed (${res.status}): ${res.stderr}`);
-  return (res.stdout ?? "").replace(/[\r\n]+$/, "");
+function dispatchRef() {
+  const status = execFileSync(
+    "git",
+    [
+      "status",
+      "--porcelain=v2",
+      "--branch",
+      "--no-ahead-behind",
+      "--untracked-files=normal",
+      "--ignore-submodules=none",
+    ],
+    { cwd: checkout, encoding: "utf8" },
+  )
+    .trimEnd()
+    .split("\n");
+  const ref = status.find((line) => line.startsWith("# branch.oid "))?.split(" ")[2];
+  if (!ref || ref === "(initial)")
+    throw Error("Dispatch needs a Git commit. Commit the checkout first.");
+  if (status.some((row) => !row.startsWith("# ")))
+    throw Error("Uncommitted changes cannot travel. Commit your changes and run again.");
+  return ref;
 }
 
 export function emitNeedsAndExit(
-  capability: string,
-  scriptPath = process.argv[1] || "",
-  extraArgs = process.argv.slice(2),
+  capability: "windows" | "revit",
+  resources: readonly string[],
+  argv = [
+    "node",
+    relative(checkout, process.argv[1]!).replaceAll("\\", "/"),
+    ...process.argv.slice(2),
+  ],
 ): never {
-  const payload = {
-    capability,
-    ref: gitRevParseHead(CHECKOUT),
-    argv: ["node", relative(CHECKOUT, resolve(scriptPath)).replaceAll("\\", "/"), ...extraArgs],
-  };
-  process.stdout.write(`NEEDS ${JSON.stringify(payload)}\n`);
+  const request = { capability, ref: dispatchRef(), argv, resources };
+  writeSync(1, `NEEDS ${JSON.stringify(request)}\n`);
   process.exit(5);
 }

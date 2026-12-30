@@ -344,8 +344,7 @@ if (process.platform !== "win32") {
     "--throwaway-machine and --report belong to one Windows machine, so they are never sent on. Start it there.",
   );
   const { emitNeedsAndExit } = await import("./needs.ts");
-  if (read("git", ["status", "--porcelain"]).stdout)
-    console.warn("Uncommitted changes do not travel: the other machine runs HEAD.");
-  emitNeedsAndExit(positionals[0] === "revit" ? "revit" : "windows");
+  if (command === revit) emitNeedsAndExit("windows", ["windows-desk:revit"]);
+  emitNeedsAndExit("windows", command === lifecycle ? ["windows-desk:installed-msi"] : ["none"]);
 }
 command();

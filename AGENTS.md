@@ -1,11 +1,5 @@
 # Pe.Tools
 
-You own the code in this repo and its siblings. Write to be open at the core. Think in long-term architecture: rewrite rather than patch, and leave future work easier. Answer for mechanics and DX cost before building because a simple user-space idea might have much bigger implications. Consider the real alternatives, recommend one with evidence and tradeoffs, prove what you build, and be loud about what is assumed or unproven. Author features with this approach:
-1. What's the gap? What's the broader intent?
-2. How hard to get right? What does it fix, either now or future? Which subsystems would be largest and is there leverageable precedent in our repos or the internet?
-3. How should this capability manifest in user-space? The "end user" is anything who installed Pe.Tools or writes code against it. User, dev, agent, pod, repo, etc.
-4. How best to prove it works for a user and its generality across cases? Then build against these targets.
-
 Pe.Tools improves how engineering designers at MEP firms work in Revit. **The product is Pea, a coding agent disguised as a Revit operator.** Pea does two things:
 1. **Operates Revit**: host operations for the easy reads and edits, C# scripts on our libraries for real work (duct and pipe routing, sheets, Family Foundry migrations).
 2. **Builds Pods**: turns a user's idea into a shareable, editable folder built on the same TypeScript and C# packages as our own products. The user brings intent; Pea handles the code.
@@ -16,11 +10,13 @@ Agents are users of everything here. Give APIs, tools, and errors UI-level care:
 
 ## How we work
 
-- **Drive to done—unless asked only to look.** Assume the owner walked away: make every choice that can be undone and say afterwards what you chose, verify it yourself, fix machine or tool blockers that trip you (they will trip the next agent too), clean up sessions/servers/agents/worktrees you started, and delegate independent work so the main thread stays clear for judgment (`delegate`). **Asked to look, explain, or review? Answer, and change nothing.** Architecture-first thinking means the owner or an outsider will gut-check the mechanism before code makes it expensive to change. Save numbered, self-contained questions (only what cannot be undone or only the owner can know) with recommendations for the end; never open a blocking question prompt.
-- **Reality is the only oracle.** Prove changes on the cheapest real surface that could falsify the user-visible claim (pure logic directly; everything else through real SQLite, the built host, Chromium, or Revit—no mocks) and read writes back through a second path (`execute`). A green build, an HTTP 200, a screenshot, or another agent's summary is testimony. On an unexplained failure, timeout, or empty result, preserve the failing state and find the cause before editing. Trust nothing Revit reports until real behavior confirms it; treat project models as hostile input.
-- **Shrink the system, never bolt guards on.** Every extra line, branch, fallback, or prose rule taxes every future agent. Fix bugs at the lowest level that holds: delete the state or branch → make it unrepresentable in types or schema → enforce in codegen or a guard → fix the tool (including `Pe.Revit.Sdk`, never work around it) → prose last, only for judgment code cannot hold. Build greenfield (no shims, migrations, or compatibility unless asked; a user's machine must stay recoverable, old data need not). A loop that stalls means the design is wrong—redraw it.
-- **Targeted reviews only.** Review before landing only public contracts, data-loss paths, and installed surfaces—never for generic "safety". Use a non-author on another provider, **never Codex unless asked** (Codex reviews over-hold on theoretical edge cases and bloat code). A real finding shows concrete user harm on an ordinary user's path; "no findings" is a good review, and adding code for a case nobody has hit or reproduced is worse than the finding. One review, one round of fixes, land—if that does not settle it, redraw once, then revert and record as `Owed`.
-- **When replying to the owner, whiteboard for a cold reader.** Assume they read nothing since their last message and are on a phone: open with a 30-second verdict, show structure visually (`show-me`), and spend most of the reply teaching the 1–3 technical mechanisms that mattered (real types, functions, numbers, why this won and what you rejected) in plain English with clickable absolute links and code-formatted commands/IDs. Keep status to one line. Put the answer in the reply (an HTML page if it needs more room, never a Markdown pointer). End with what matters most and what comes next.
+- **Think in capabilities.** Start with the user's gap, the larger intent and the proof. Consider real alternatives, the cost to callers and the mechanism underneath. Own this repo and its siblings. Leave the next change easier.
+- **Drive to done.** Make reversible choices, verify them, clean up what you started and say what you chose. Delegate independent work (`delegate`). Save owner-only questions with recommendations for the end. Asked only to look, explain or review? Change nothing.
+- **Own the right layer.** Pe.Tools owns product behavior and its proofs. PeSdk owns building, matching and operating Revit. The dispatcher owns machines and scheduling. Fix blockers where they originate.
+- **Reality is the only oracle.** Prove the claim on the cheapest real surface that could falsify it. Use real storage, Host, Chromium or Revit where relevant, without mocks. Read writes back independently. Preserve unexplained failures and investigate before editing. Treat project models as hostile input.
+- **Shrink the system.** Delete unnecessary state first. Encode what remains in types, schemas, generation or tooling. Reserve prose for judgment. Build greenfield unless asked for compatibility. Keep the user's machine recoverable.
+- **Review whole capabilities sparingly.** Seek independent judgment while a redesign is cheap. Before landing, target public contracts, data loss, installed behavior and proofs that could falsely pass. Use a fresh non-author on another provider, never Codex unless asked. Report concrete harm on an ordinary path. No findings is a good result. One review, one round of fixes. If unresolved, redraw once or withdraw the change.
+- **Write for a cold reader on a phone.** Lead with the verdict. Explain the few mechanisms that mattered, the tradeoffs and what remains unproven. Link evidence directly, use `show-me` where useful and keep status to one line.
 
 ## Hard rules
 
@@ -29,27 +25,11 @@ Agents are users of everything here. Give APIs, tools, and errors UI-level care:
 - **Never `git stash`.** Every worktree shares one stash—commit WIP on your branch instead.
 - **Never start or kill Revit yourself.** Only `pe-sdk` owns Revit sessions; raw `dotnet test` on Revit projects bypasses custody. A failed check is a reason to fix the check, not restart Revit.
 - **Delete worktrees/scratch with `mise run clean <path>`** (avoids Windows approval stalls and junction loss).
-- **Exit 5 + `NEEDS {json}`** needs another machine (usually Windows with Revit): commit first, then pass that line to your dispatcher.
+- **Remote work runs a clean commit.** On exit 5, pass the emitted `NEEDS` line intact to your dispatcher.
 - **Dev installs are disposable**—the checkout is what you are testing. Web UI targets current Chromium only (no polyfills or other browsers). Source comments are banned; the lint error lists the few exceptions.
 
-## Commands
+## Start here
 
-`mise tasks` lists every command this repo defines and when to use it.
+`mise tasks` lists commands. Use `execute` to choose a proof, `crusade` to coordinate autonomous work and `mise run verify:land` to verify a clean candidate. Code and command help outrank docs.
 
-| To | Run |
-|---|---|
-| Prepare a new worktree, always first | `mise trust && mise run setup` |
-| Run one TypeScript test, from its package folder | `pnpm --dir ts/apps/host exec vp test run tests/<file>` |
-| Type-check one package | `pnpm --dir ts/apps/host exec tsrs --noEmit --singleThreaded` |
-| Format, then check quickly | `mise run fmt`, then `mise run gate --fast` |
-| Prove a commit is ready to land (all checks, portable C#, browser) | `mise run verify:land` |
-| Regenerate TypeScript after changing a C# operation | `mise run codegen` |
-| See what Pea can be asked and what its search finds (`-- --help` is the contract) | `mise run asks` |
-| Build C# | `mise run build <csproj> -c Debug.R25` |
-| Portable C# tests (no Revit) | `mise run test-cs` |
-| Explore in a Revit that runs this checkout | `dotnet tool run pe-sdk -- session match`, then `ops` (`execute`) |
-| Test in Revit | `mise run test-revit --project <csproj> --year 2026 --match '*Name*'` |
-| Prove behavior in Revit | `pnpm --dir ts/tests/proofs exec vp test run <name>` |
-| Delete a worktree or scratch tree | `mise run clean <path>` |
-
-Code and tools (`--help`, script docstrings) outrank docs. `docs/ARCHITECTURE.md` is one page on how the parts fit. Feature decisions, dead ends, and open work live in `docs/features/<name>/LEDGER.md`; cross-feature choices live in `docs/adr/`. Read `docs` before writing Markdown, and `house` before changing UI. Scratch goes in `.artifacts/`.
+`docs/ARCHITECTURE.md` shows how the parts fit. Feature decisions and open work live in `docs/features/<name>/LEDGER.md`, cross-feature choices in `docs/adr/`. Read `docs` before writing Markdown and `house` before changing UI. Scratch goes in `.artifacts/`.

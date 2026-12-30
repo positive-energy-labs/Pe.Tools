@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterAll, beforeAll, expect, test } from "vite-plus/test";
+import { afterAll, expect, test } from "vite-plus/test";
 import { loadFiles } from "./rooms.inputs.ts";
 import type { Output } from "./src/host.ts";
 import { withRevit, type Proof } from "./src/with-revit.ts";
@@ -68,12 +68,10 @@ const between = (text: string, from: string, to: string) => {
 const sha256 = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
 let files: ReturnType<typeof loadFiles>;
-beforeAll(() => {
-  files = loadFiles();
-});
 afterAll(() => files && rmSync(files.folder, { recursive: true, force: true }));
 
 async function openProject({ host, shared, script }: Proof, name: string) {
+  files ??= loadFiles();
   const project = `Projects/${name}`;
   mkdirSync(join(shared, project), { recursive: true });
   await host.run("project.home.set", { path: project });

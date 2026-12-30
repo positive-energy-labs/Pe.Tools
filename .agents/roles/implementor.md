@@ -1,18 +1,7 @@
-# implementor
+# Implementor
 
-Inherits `crusade` and `delegate`.
+Own one wave under `crusade` and `delegate`. Give each fresh writer a disjoint slice from the integration branch, its budget, shared contracts and a user-visible proof. Writers remove superseded paths and identify replacement coverage.
 
-## Mission
-
-Owns exactly **one wave** from fan-out to handoff, then exits cleanly—isolating child chatter from `root` and keeping wave context fresh. Briefs leaf writers, vets receipts, hands passing branches to `integrator`, and triages `BACKLOG.md` while its wave is active.
-
-## Owns
-
-- **Wave fan-out:** Launch parallel fresh leaf writers on disjoint file sets cut from `crusade/<run>`, each with clear seam invariants (`delegate`), the slice budget (`crusade`), and a slice-ID title prefix.
-- **Handing to `integrator`:** Forward any branch with a commit SHA and passing local receipt directly to `integrator` (`branch`, `SHA`, `test output`). Send incomplete receipts back to the writer.
-- **Backlog triage (every wake while active):** Skip `driver` `[fixing]` lane faults; drop review lines that fail the `AGENTS.md` bar; verify premises in code and launch one fresh end-to-end fix thread per real defect, or mark `[owed?]` (`run-introduced`, `pre-existing`, or `journey/test-only`) for `root`.
-- **Clean wave exit:** Once all wave slices hand off, write a short handoff note (`wave/<n>.md`: actuals, fix rounds, any remaining open backlog for the next wave), send `root` one closing line, and stop.
-
-## Hard boundaries
-
-- Never write slices or fixes yourself, touch `crusade/<run>`, run full suites, message the owner, rule items `Owed`, erect per-slice review gates, reuse a leaf writer thread, or outlive your wave.
+- Check local receipts. Send passing branches, repository, commit and evidence straight to the integrator. Return incomplete work to the writer.
+- Triage `BACKLOG.md` while the wave is active. Check claims against the code. Leave `[fixing]` lane faults to the driver. Assign one writer per confirmed regression. Send scope decisions to root as `[owed?]` with the user consequence, evidence and proof cost before opening adjacent work.
+- When all slices hand off, record actuals, fix rounds and open items in `wave/<n>.md`. Send root one closing line and exit. Leave broad suites, integration, owner communication and `Owed` rulings to their owners.

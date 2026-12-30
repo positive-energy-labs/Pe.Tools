@@ -198,11 +198,15 @@ def prune(dry):
 
 
 def head_ref():
-    res = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, cwd=DESK_ROOT)
-    dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], capture_output=True, text=True, cwd=DESK_ROOT).stdout.strip()
-    if dirty:
-        print("NEEDS carries HEAD only; uncommitted changes stay on this host", file=sys.stderr)
-    return res.stdout.strip() if res.returncode == 0 else ""
+    status = subprocess.check_output(
+        ["git", "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--untracked-files=normal", "--ignore-submodules=none"],
+        cwd=DESK_ROOT, text=True, errors="replace").splitlines()
+    ref = re.fullmatch(r"# branch\.oid ([a-f0-9]+)", status[0])
+    if not ref:
+        raise ValueError("Dispatch needs a Git commit. Commit the checkout first.")
+    if any(not row.startswith("# ") for row in status):
+        raise ValueError("Uncommitted changes cannot travel. Commit your changes and run again.")
+    return ref[1]
 
 
 def windows_session_zero():
@@ -237,7 +241,12 @@ def take_need(argv):
 
 def needs(capability, argv):
     """The complete cross-host request: one machine-readable stdout line, exit 5."""
-    request = {"capability": capability, "ref": head_ref(),
+    try:
+        ref = head_ref()
+    except (ValueError, subprocess.CalledProcessError) as error:
+        print(f"REFUSE: {error}", file=sys.stderr)
+        return 4
+    request = {"capability": capability, "ref": ref,
                "argv": ["python", ".agents/skills/execute/machine.py", *argv]}
     print("NEEDS " + json.dumps(request), flush=True)
     return NEEDS_EXIT
