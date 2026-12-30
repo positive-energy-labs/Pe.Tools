@@ -266,7 +266,11 @@ describe("multi-Work binding and combined seen submission", () => {
       [{ target: { at: "parameter", canonical: FAN_TYPE_TARGET }, text: "450 CFM" }],
       "Mixed edit",
     );
-    expect(first).toMatchObject({ ok: false, stale: true, error: "Draft moved" });
+    expect(first).toMatchObject({
+      ok: false,
+      stale: true,
+      error: "This changed while you were working. Review the updated values, then try again.",
+    });
     await flush();
 
     const retry = await set.edit(

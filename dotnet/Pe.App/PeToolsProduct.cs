@@ -188,7 +188,7 @@ public sealed class PeToolsProduct : IPeProduct {
 
     private void StartHostReadiness() {
         var runtime = ProductRuntimeLayout.Current;
-        if (runtime.Lane == ProductLane.Installed || SessionHome.Current is not null) {
+        if (runtime.Lane == ProductLane.Installed || LentHome.Current is not null) {
             _ = Task.Run(() => {
                 RevitReceipts.ReportHostVersion();
                 RevitReceipts.FlushPending();

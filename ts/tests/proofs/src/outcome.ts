@@ -1,4 +1,5 @@
-import { mkdirSync } from "node:fs";
+import { KEPT_HOSTS } from "@pe/host/scripts/host-instance.ts";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, type TestContext } from "vite-plus/test";
@@ -94,7 +95,15 @@ export const prove =
         } catch (error) {
           failed.push(`${what}: ${told(error)}`);
         }
-      if (!failed.length) return;
+      if (!failed.length) {
+        if (result.outcome === "passed" && task.result?.state !== "fail")
+          rmSync(join(result.evidence, KEPT_HOSTS), {
+            recursive: true,
+            force: true,
+            maxRetries: 10,
+          });
+        return;
+      }
       result.cleanup = "failed";
       result.cleanupError = failed.join("\n");
       throw Error(`Cleanup failed. ${result.cleanupError}`);

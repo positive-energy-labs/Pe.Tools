@@ -127,6 +127,13 @@ function Stakes({ session }: { session: DiscoverySession }) {
   );
 }
 
+const Throwaway = ({ titles }: { titles: readonly string[] }) => (
+  <p>
+    Any edits in {titles.join(", ")} will not be kept, even if saved: throwaway copies are deleted
+    with this Revit. To keep the edits, cancel and use Save As.
+  </p>
+);
+
 const CloudEdited = ({ titles, verb }: { titles: readonly string[]; verb: string }) => (
   <p>
     {verb} can’t save an edited cloud model. To keep the edits in {titles.join(", ")}, cancel and
@@ -207,6 +214,29 @@ function restarted({ label, result }: OpenOutcome) {
   };
 }
 
+export function LastNotice({ launchId }: { launchId: string }) {
+  const { revits, tell } = useOpenOwner();
+  const notice = revits[launchId]?.notice;
+  return (
+    notice && (
+      <div className="flex gap-2">
+        <OutcomeLine {...notice} />
+        <Button kind="quiet" label="dismiss" onPress={() => tell(launchId, null)} />
+      </div>
+    )
+  );
+}
+
+export function LostRevitNotices({ sessions }: { sessions: readonly DiscoverySession[] }) {
+  const { revits } = useOpenOwner();
+  return Object.entries(revits)
+    .filter(
+      ([id, { notice }]) =>
+        notice && notice.kind !== "ok" && !sessions.some(({ row }) => row.launchId === id),
+    )
+    .map(([id]) => <LastNotice key={id} launchId={id} />);
+}
+
 export function useLifecycle({
   session,
   refusal,
@@ -221,10 +251,14 @@ export function useLifecycle({
   const phase = phaseOf(row);
   const blocked = refusal ?? controlRefusal(row);
   const owner = useOpenOwner();
-  const busy = owner.busy;
+  const busy = owner.busy.has(row.launchId);
   const run = async (command: Command, policy: Policy) => {
     try {
-      const outcome = await owner.run(lifecycleRequest(command, session, policy), blocked);
+      const outcome = await owner.run(
+        row.launchId,
+        lifecycleRequest(command, session, policy),
+        blocked,
+      );
       if (command === "restart" && outcome.kind === "ok") {
         const { launchId, ...notice } = restarted(outcome);
         owner.tell(row.launchId, notice, launchId);
@@ -241,9 +275,17 @@ export function useLifecycle({
     }
   };
   const selector = `--launch ${row.launchId}`;
-  const force = phase === "unresponsive";
+  const force = phase === "unresponsive" || phase === "booting";
   const pid = pidOf(row);
-  const stakes = <Stakes session={session} />;
+  const throwaway = (session.documents ?? [])
+    .filter((document) => document.isDisposableCopy)
+    .map(documentName);
+  const stakes = (
+    <>
+      <Stakes session={session} />
+      {!!throwaway.length && <Throwaway titles={throwaway} />}
+    </>
+  );
   const cloudEdited = (session.documents ?? [])
     .filter(
       (document) => Boolean(document.key.cloudModelGuid) && stakeOf(session, document).unsaved,
@@ -299,8 +341,9 @@ export function useLifecycle({
             {stakes}
             {force ? (
               <p>
-                Revit is not answering, so nothing can be saved. Force stop ends it and loses
-                unsaved edits.
+                {phase === "booting"
+                  ? "Revit is still starting, so nothing can be saved. Force stop ends it and loses anything already opened in it."
+                  : "Revit is not answering, so nothing can be saved. Force stop ends it and loses unsaved edits."}
               </p>
             ) : keeps ? (
               <p>
@@ -326,12 +369,5 @@ export function useLifecycle({
       </Arm>
     </>
   );
-  const notice = owner.revits[row.launchId]?.notice;
-  const strip = notice && (
-    <div className="flex gap-2">
-      <OutcomeLine {...notice} />
-      <Button kind="quiet" label="dismiss" onPress={() => owner.tell(row.launchId, null)} />
-    </div>
-  );
-  return { verbs, strip };
+  return { verbs, strip: <LastNotice launchId={row.launchId} /> };
 }

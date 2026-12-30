@@ -259,6 +259,7 @@ export const openModel = (
     readonly openIncarnationId?: string;
     readonly openSequence?: number;
     readonly revisionSequence?: number;
+    readonly isDisposableCopy?: boolean;
   } = {},
 ): TrackedDocumentSummary => {
   const key = over.key ?? "doc-tower";
@@ -287,6 +288,7 @@ export const openModel = (
     isActive: over.isActive ?? true,
     openedAtUtc: "2026-12-24T10:00:00.000Z",
     basis: null,
+    ...(over.isDisposableCopy ? { isDisposableCopy: true } : {}),
   };
 };
 

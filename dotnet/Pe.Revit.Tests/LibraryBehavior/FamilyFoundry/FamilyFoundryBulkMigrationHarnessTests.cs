@@ -74,7 +74,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
                     ["activeCacheMatches"] = new JArray(matches.Select(Identity))
                 });
         }
-        static string Hash(string path) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
+        static string Hash(string path) => BclCompat.ToHexString(BclCompat.ComputeSha256Hash(File.ReadAllBytes(path)));
         evidence["definitions"] = new JObject {
             ["source"] = cachePath, ["sourceSha256"] = Hash(cachePath),
             ["sourceLastWriteUtc"] = File.GetLastWriteTimeUtc(cachePath).ToString("O"),
@@ -247,6 +247,32 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
     }
 
     [Test]
+    public void A_name_revit_owns_is_refused_and_leaves_the_family_as_it_was() {
+        var header = FamilyModelJson.Parse(File.ReadAllText(RevitFamilyFixtureHarness.GetFamilyModelFixturePath("a-box.json"))).Value!.Family;
+        var document = Pe.Revit.FamilyFoundry.Apply.FamilyTemplate.NewDocument(this._application, header);
+        try {
+            using (var seed = new Transaction(document, "Seed a type")) {
+                seed.Start();
+                _ = document.FamilyManager.NewType("A");
+                Assert.That(seed.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            string State() => string.Join("\n", document.FamilyManager.Parameters.Cast<FamilyParameter>()
+                .Select(p => $"{p.Id} {p.Definition.Name} {p.Definition.GetDataType().TypeId} {p.Definition.GetGroupTypeId().TypeId} {p.IsInstance}")
+                .Concat(new FilteredElementCollector(document).WhereElementIsNotElementType().Select(e => $"{e.Id} {e.VersionGuid}")).OrderBy(line => line, StringComparer.Ordinal));
+            var before = State();
+            foreach (var (name, spec) in new[] { ("Model", """{"dataType":"Text","value":"XYZ"}"""), ("Voltage", """{"dataType":"ElectricalPotential","value":"480 V"}""") }
+                         .Where(item => document.FamilyManager.get_Parameter(item.Item1) is not null)) {
+                var patch = "{\"patch\":{\"parameters\":{\"Alpha\":{\"dataType\":\"Text\",\"value\":\"a\"},\"" + name + "\":" + spec + "}}}";
+                using var processor = new OperationProcessor(document);
+                var (contexts, _) = processor.ProcessQueue(new OperationQueue().Add(new ReconcileFamily(FamilyPatch.Parse(patch))));
+                var (_, error) = contexts.Single().OperationLogs;
+                Assert.That(error?.Message, Does.Contain($"Revit owns '{name}' in this family, so a family patch cannot set it. Give your parameter another name."));
+                Assert.That(State(), Is.EqualTo(before), name);
+            }
+        } finally { document.Close(false); }
+    }
+
+    [Test]
     public void Authored_form_view_flags_survive_build_save_and_reopen() {
         var json = JObject.Parse(File.ReadAllText(RevitFamilyFixtureHarness.GetFamilyModelFixturePath("a-box.json")));
         var flags = JObject.Parse("""{"planRcp":false,"frontBack":false,"leftRight":true,"onlyWhenCut":false,"coarse":false,"medium":true,"fine":true}""");
@@ -382,7 +408,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
     public void Old_template_Mitsubishi_MSZ_GL_preserves_join_graph_or_rolls_back() {
         const string familyName = "Mitsubishi_MSZ-GL";
         var original = RevitFamilyFixtureHarness.GetProjectFixturePath("Old_Template.rvt");
-        var originalHash = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original));
+        var originalHash = BclCompat.ComputeSha256Hash(File.ReadAllBytes(original));
         var output = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(Old_template_Mitsubishi_MSZ_GL_preserves_join_graph_or_rolls_back));
         var copy = Path.Combine(output, "Old_Template.rvt");
         File.Copy(original, copy);
@@ -451,7 +477,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
             }
         } finally {
             project.Close(false);
-            Assert.That(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original)), Is.EqualTo(originalHash),
+            Assert.That(BclCompat.ComputeSha256Hash(File.ReadAllBytes(original)), Is.EqualTo(originalHash),
                 "Original template fixture was modified.");
         }
     }
@@ -463,7 +489,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
                 $"{element.UniqueId}|{element.GetType().Name}|{element.Category?.Name ?? "<none>"}";
             return new FilteredElementCollector(document).WhereElementIsNotElementType().OfType<CombinableElement>()
                 .SelectMany(element => element.Combinations.Cast<GeomCombination>())
-                .DistinctBy(combination => combination.Id)
+                .GroupBy(combination => combination.Id).Select(group => group.First())
                 .Select(combination => combination.AllMembers.Cast<CombinableElement>()
                     .Select(Describe).OrderBy(member => member, StringComparer.Ordinal).ToList())
                 .Where(members => members.Count > 1)
@@ -486,7 +512,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
         const string familyName = "AprilAire 800 801 Series Humidifier";
         const string profilePath = "CmdFFManager/profiles/SavedEquip/AprilAire 800 Series.json";
         var original = RevitFamilyFixtureHarness.GetProjectFixturePath("Old_Template.rvt");
-        var originalHash = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original));
+        var originalHash = BclCompat.ComputeSha256Hash(File.ReadAllBytes(original));
         var output = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(AprilAire_dimension_labels_preserve_all_type_values_and_current_type));
         var copy = Path.Combine(output, "Old_Template.rvt");
         File.Copy(original, copy);
@@ -533,7 +559,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
             Assert.That(repeated.LastPlan!.Changes, Is.Empty);
         } finally {
             project.Close(false);
-            Assert.That(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original)), Is.EqualTo(originalHash));
+            Assert.That(BclCompat.ComputeSha256Hash(File.ReadAllBytes(original)), Is.EqualTo(originalHash));
         }
     }
 
@@ -541,7 +567,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
     public void Old_template_all_editable_mechanical_families_migrate_company_mapping() {
         const string selectionVariable = "PE_FF_OLD_TEMPLATE_FAMILY_SELECTION";
         var original = RevitFamilyFixtureHarness.GetProjectFixturePath("Old_Template.rvt");
-        var originalHash = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original));
+        var originalHash = BclCompat.ComputeSha256Hash(File.ReadAllBytes(original));
         var output = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(Old_template_all_editable_mechanical_families_migrate_company_mapping));
         var checkpointPath = Path.Combine(output, "company-template-migration.json");
         var copy = Path.Combine(output, "Old_Template.rvt");
@@ -674,7 +700,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
             if (evidence.Value<string>("status") == "running") evidence["status"] = "interrupted";
             WriteCheckpoint(checkpointPath, evidence);
             project.Close(false);
-            Assert.That(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original)), Is.EqualTo(originalHash), "Original template fixture was modified.");
+            Assert.That(BclCompat.ComputeSha256Hash(File.ReadAllBytes(original)), Is.EqualTo(originalHash), "Original template fixture was modified.");
         }
     }
 
@@ -936,7 +962,7 @@ public sealed class FamilyFoundryBulkMigrationHarnessTests {
             if (incompatible) {
                 Assert.That(error, Is.Not.Null, "A text destination cannot replace a length reference in multiplication.");
                 Assert.That(error!.ToString(), Does.Contain("Dependent Width").And.Contain("Width").And.Contain("Winning Width")
-                    .And.Contain("Winning Width * 2").And.Contain("Formula setting failed"));
+                    .And.Contain("Winning Width * 2").And.Contain("Failed to transfer formula on 'Dependent Width'"));
                 Assert.That(operation.LastReceipt?.Converged ?? false, Is.False);
                 AssertOriginalWidths(document);
                 Assert.That(document.FamilyManager.FindParameter("Dependent Width").Formula, Is.EqualTo("Width * 2"));

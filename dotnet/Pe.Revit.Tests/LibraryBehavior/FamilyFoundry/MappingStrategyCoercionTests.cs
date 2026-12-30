@@ -53,13 +53,15 @@ public sealed class MappingStrategyCoercionTests {
             .And.Contain("names no unit").And.Contain("declare mappingUnit on 'Target' (a unit of length, e.g. \"in\")"));
     }
 
-    [Test]
-    public void A_bare_number_into_hvac_power_converts_exactly_through_its_declared_mapping_unit() {
-        var (error, _, receipt, btuh, source) = this.MigrateBoilerOutput("Btu/h").Single();
+    [TestCase("Btu/h", 1)]
+    [TestCase("MBH", 1000)]
+    [TestCase("ton", 12000)]
+    public void A_bare_number_into_hvac_power_converts_exactly_through_its_declared_mapping_unit(string unit, double btuhPerUnit) {
+        var (error, _, receipt, btuh, source) = this.MigrateBoilerOutput(unit).Single();
         Assert.That(error, Is.Null, error?.ToString());
         Assert.That(receipt?.Converged, Is.True);
         Assert.That(source, Is.Null, "a carried source is removed");
-        Assert.That(btuh, Is.EqualTo(new double?[] { 12000d, 24000d }).Within(1e-6));
+        Assert.That(btuh, Is.EqualTo(new double?[] { 12000d * btuhPerUnit, 24000d * btuhPerUnit }).Within(1e-6));
     }
 
     [Test]
@@ -169,7 +171,7 @@ public sealed class MappingStrategyCoercionTests {
     }
 
     private static List<string> Uncarried(IEnumerable<string> effects) =>
-        effects.Where(effect => effect.Contains("did not carry", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToList();
+        effects.Where(effect => effect.Contains("did not carry", StringComparison.Ordinal)).OrderBy(effect => effect, StringComparer.Ordinal).ToList();
 
     private (Exception? Error, FamilyPreview Preview, FamilyReceipt? Receipt, List<string> Kept) PreviewAndReconcile(
         (string Name, ForgeTypeId Spec, double? A, double? B)[] parameters, JObject mapping, bool shared) {
