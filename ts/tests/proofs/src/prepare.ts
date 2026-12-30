@@ -30,6 +30,9 @@ function buildHost() {
   });
 }
 
+export const ADDIN = join(checkout, "dotnet", "Pe.App", "Pe.App.csproj");
+export const configurationFor = (year: number | string) => `Debug.R${String(year).slice(-2)}`;
+
 const withSdk = (...command: string[]) =>
   run(checkout, ["python", "tools/workstation.py", "with-sdk-source", "--", "dotnet", ...command]);
 const buildProject = (project: string, configuration?: string) =>
@@ -53,8 +56,11 @@ export function prepareProofs(words: readonly string[]) {
   buildHost();
   buildProject("dotnet/Pe.Rhvac.Tool/Pe.Rhvac.Tool.csproj", "Debug.R25");
   const text = files.map((file) => readFileSync(join(proofs, file), "utf8")).join("\n");
-  for (const year of new Set([...text.matchAll(/\byear:\s*20(\d\d)\b/g)].map((found) => found[1])))
-    buildProject("dotnet/Pe.App/Pe.App.csproj", `Debug.R${year}`);
+  for (const year of new Set([...text.matchAll(/\byear:\s*(20\d\d)\b/g)].map((found) => found[1]!)))
+    withSdk(
+      ...["tool", "run", "pe-revit", "--", "session", "match", "--build-only"],
+      ...["--project", ADDIN, "--year", year, "--configuration", configurationFor(year)],
+    );
 }
 
 const after = (words: readonly string[], name: string) => {
@@ -79,7 +85,7 @@ export function planFor(command: readonly string[]): Plan {
   const revit = words.some((word) => /(^|\/)(pe-revit(\.exe)?|test-revit)$/.test(word));
   if (!project || !revit) return { kind: "nothing" };
   const year = after(words, "--year");
-  const configuration = after(words, "--configuration") ?? (year && `Debug.R${year.slice(-2)}`);
+  const configuration = after(words, "--configuration") ?? (year && configurationFor(year));
   return { kind: "project", project, ...(configuration ? { configuration } : {}) };
 }
 
