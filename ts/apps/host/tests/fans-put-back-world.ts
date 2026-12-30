@@ -2,6 +2,7 @@ import revitAnswers from "../../../packages/host-core/tests/project-home-answers
 import { calc } from "@pe/ducts-contract/product/fans";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import type {
   DuctsApply,
   DuctsPutBack,
@@ -29,7 +30,7 @@ import {
 import { snapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
 import { storeOf } from "../../../products/ducts/domain/src/snapshot.fixture.ts";
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
-import { wrote } from "./write-record.ts";
+import { writeState, wrote } from "./write-record.ts";
 import {
   bootHost,
   DOC_FENCE,
@@ -176,11 +177,16 @@ function walkOf({ target, terminals }: FanModel) {
   };
 }
 
+const modelWriteOps = new Set<string>(
+  hostOpCatalog.filter((entry) => entry.effect === "ModelWrite").map((entry) => entry.key),
+);
+
 export function fanWorld(
   set: string | null = null,
   model: FanModel = {},
   native: Readonly<Record<string, (body: any) => unknown>> = {},
 ) {
+  let revision = 1;
   const walk = (model.walk ?? walkOf(model)) as ReturnType<typeof walkOf>;
   const units = { equipment: "in-wg", "equipment-flow": "CFM" } as const;
   type Kind = keyof typeof units;
@@ -333,15 +339,25 @@ export function fanWorld(
         { requestId, key, verdict: "failed", code: "Unavailable", detail: key },
         409,
       );
+    const writes = modelWriteOps.has(key);
+    const result = answer();
+    const before = writes
+      ? Math.max(revision, typeof target?.changeRevision === "number" ? target.changeRevision : 1)
+      : revision;
+    if (writes) revision = before + 1;
     return jsonReply({
       requestId,
       key,
       verdict: "ok",
       ranOn: target,
-      ...(["ducts.apply", "ducts.put-back", ...Object.keys(native)].includes(key) && {
-        touched: wrote(["Edit"], { modified: [1] }),
+      ...(writes && {
+        touched: wrote(
+          ["Edit"],
+          { modified: [1] },
+          { before: writeState(before), after: writeState(revision) },
+        ),
       }),
-      result: answer(),
+      result,
     });
   };
   return {
