@@ -11,6 +11,7 @@ import { regionCode, SUPPLY, supplyDecision } from "@pe/rooms-contract/product";
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { loadFiles } from "./rooms.inputs.ts";
 import type { Output } from "./src/host.ts";
@@ -141,6 +142,29 @@ async function matchAndAccept({ host }: Proof, rooms: readonly ReportRoom[]) {
   return held;
 }
 
+function hostSays({ host }: Proof, name: string) {
+  const ask = async (what: string, answer: () => Promise<unknown>) => {
+    const from = Date.now();
+    const said = await Promise.race([
+      answer().then((value) => JSON.stringify(value), String),
+      delay(20_000, "no answer in 20 s"),
+    ]);
+    return `${what}, asked ${new Date(from).toISOString()}, ${Date.now() - from} ms: ${said}`;
+  };
+  const receipts = async () => {
+    type Row = { key: string; id: string; state: string; startedAt: string; error?: string };
+    const rows = (await (await host.fetch("/actions")).json()) as Row[];
+    return rows
+      .filter(({ key }) => key === "decisions.record")
+      .map(({ id, state, startedAt, error }) => ({ id, state, startedAt, error }));
+  };
+  const house = async () => {
+    const { accepted, review, keep } = byName((await host.run("rooms.house", {})).rooms).get(name)!;
+    return { keep: keep !== null, review: review?.state, written: accepted.map(({ at }) => at) };
+  };
+  return [ask("decisions.record", receipts), ask("rooms.house", house)];
+}
+
 async function peerAgrees(proof: Proof, project: string, report: ImportedLoadReport) {
   const { host, shared } = proof;
   const place = { folder: project, set: (await host.run("project.home.get", {})).set! };
@@ -261,7 +285,14 @@ test(
       role: "button",
       name: `Keep ${was} cfm for ${name} against ${basename(files.v2)}`,
     });
-    await expect.poll(page.text).not.toContain(`Keep ${was} against the new report`);
+    await expect
+      .poll(page.text)
+      .not.toContain(`Keep ${was} against the new report`)
+      .catch(async (error: Error) => {
+        const shot = page.shot("keep-stayed.png").then(() => "keep-stayed.png saved", String);
+        error.message += `\n${(await Promise.all([...hostSays(p, name), shot])).join("\n")}`;
+        throw error;
+      });
     expect(await page.text()).toContain(`Withdraw ${was}`);
     await page.click({ role: "button", name: `Withdraw ${was} cfm for ${name}` });
     await expect.poll(page.text).not.toContain(`Withdraw ${was}`);
