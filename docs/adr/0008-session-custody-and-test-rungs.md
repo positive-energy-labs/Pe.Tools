@@ -18,8 +18,8 @@ exists.
 
 ## Decision
 
-Pe.Tools adopts the SDK vocabulary verbatim. Terms are defined once, in the SDK — `pe-revit guide
-session`, `SPEC.md`, and the SDK's own ADR 0002 — and this repo never re-defines them.
+Pe.Tools adopts the SDK vocabulary verbatim. Terms are defined once, in the SDK's `--help`, and this
+repo never re-defines them.
 
 **Custody replaces contact.** A session is `controlled` (pe-revit holds its registry receipt: full
 lifecycle and document operations) or `observed` (no receipt: status and document reads only). The
@@ -44,7 +44,7 @@ tokens have been the plain words since beta.117. There is no mapping table left 
 ## Consequences
 
 - `AGENTS.md` Proof Lanes and `docs/BUILD.md` speak this vocabulary and point at
-  `pe-revit guide <topic>` for mechanics instead of restating them. A repo doc that explains an SDK
+  `pe-revit <verb> --help` for mechanics instead of restating them. A repo doc that explains an SDK
   flag has become a cache that rots.
 - Evidence claims name lane plus custody ("fresh rung", "attached in a controlled dev-lane
   session"), never "live-proven" and never a contact value.
