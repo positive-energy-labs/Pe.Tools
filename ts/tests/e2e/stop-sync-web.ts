@@ -94,6 +94,7 @@ const say = (
           }
         : {
             result: stopped,
+            waitMs: 1000,
           },
       "session.reset": {
         result: {
@@ -188,6 +189,37 @@ await run(async ({ page, errors, origin, shot, body }) => {
 
   await enter(revit.id);
   assert((await buttons()).includes("restart"), "a Revit that answers can restart");
+
+  const held: string[] = [];
+  let reload: "hold" | "fail" = "hold";
+  const failRead = (requestId: string) =>
+    page.send("Fetch.failRequest", { requestId, errorReason: "Failed" });
+  const stopHolding = page.subscribe(({ method, params }) => {
+    if (method !== "Fetch.requestPaused") return;
+    const paused = params as { requestId: string; request: { postData?: string } };
+    if (!paused.request.postData?.includes('"kind":"machine"'))
+      void page.send("Fetch.continueRequest", { requestId: paused.requestId });
+    else if (reload === "hold") held.push(paused.requestId);
+    else void failRead(paused.requestId);
+  });
+  await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/pe/reads/value*" }] });
+  await until("a machine reload held open", async () => held.length > 0);
+  await open("stop", /save and stop/);
+  await activate("cancel");
+  reload = "fail";
+  await Promise.all(held.map(failRead));
+  await until("stop refused after a failed reload", () =>
+    page.evaluate(
+      () =>
+        !!document.querySelector(
+          '[aria-label="Revit runtime"] button[aria-label="stop"][aria-disabled=true]',
+        ),
+    ),
+  );
+  stopHolding();
+  await page.send("Fetch.disable");
+  await enter(revit.id);
+
   const stop = await open("stop", /save and stop/);
   await shot("1-stop.png");
   assert.match(stop, /Tower: saved here, not synced/);
@@ -244,8 +276,26 @@ await run(async ({ page, errors, origin, shot, body }) => {
   assert.match(force, /open documents are unknown until it answers/);
   assert.match(force, /nothing can be saved/);
   assert.doesNotMatch(force, /keep work|save and stop|sync cloud/);
+  let outdated = "";
+  let ended = false;
+  page.subscribe(({ method, params }) => {
+    const { requestId, data } = params as { requestId: string; data?: string };
+    if (method === "Network.eventSourceMessageReceived") {
+      ended ||= !!data?.includes('"key":"instances.stop","state":"succeeded"');
+    } else if (method === "Fetch.requestPaused") {
+      if (outdated) void page.send("Fetch.continueRequest", { requestId });
+      else outdated = requestId;
+    }
+  });
+  await page.send("Fetch.enable", {
+    patterns: [{ urlPattern: "*/actions\\?id=*", requestStage: "Response" }],
+  });
   await activate("force stop, discard edits");
+  await until("a receipt read while the stop still runs", async () => !!outdated && !ended);
+  await until("the page to hear that the stop ended", async () => ended);
+  await page.send("Fetch.continueRequest", { requestId: outdated }).catch(() => {});
   await until("the force stop to end", async () => /The request ended\./.test(await body()));
+  await page.send("Fetch.disable");
   await shot("8-force-stopped.png");
   assert.deepEqual(calls("session.stop").slice(1), [
     { launchId: frozenRevit.id, unsavedPolicy: "discard", force: true },

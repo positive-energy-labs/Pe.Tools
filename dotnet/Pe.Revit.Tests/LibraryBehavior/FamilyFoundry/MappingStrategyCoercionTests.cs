@@ -169,7 +169,7 @@ public sealed class MappingStrategyCoercionTests {
     }
 
     private static List<string> Uncarried(IEnumerable<string> effects) =>
-        effects.Where(effect => effect.Contains("did not carry", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToList();
+        effects.Where(effect => effect.Contains("did not carry", StringComparison.Ordinal)).OrderBy(effect => effect, StringComparer.Ordinal).ToList();
 
     private (Exception? Error, FamilyPreview Preview, FamilyReceipt? Receipt, List<string> Kept) PreviewAndReconcile(
         (string Name, ForgeTypeId Spec, double? A, double? B)[] parameters, JObject mapping, bool shared) {

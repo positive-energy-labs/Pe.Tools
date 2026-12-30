@@ -14,7 +14,7 @@ public sealed class TakeoffNativeRefreshProofTests
     {
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
-        var scratch = Directory.CreateTempSubdirectory("pe-takeoff-refresh-");
+        var scratch = new DirectoryInfo(RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("pe-takeoff-refresh"));
         try
         {
             _ = RevitFamilyFixtureHarness.SaveDocumentCopy(doc, scratch.FullName, "refresh-proof");
