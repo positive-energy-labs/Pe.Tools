@@ -5,6 +5,7 @@ import {
 } from "@pe/host/scripts/host-instance.ts";
 import { documentKeySchema } from "@pe/host-contracts/agent/target";
 import { RevitAgentClient } from "@positive-energy/revit-client/client";
+import { resolveStateRoot } from "@positive-energy/revit-client/session-discovery";
 import type { TestContext } from "vite-plus/test";
 import { proofHost, type ProofHost } from "./host.ts";
 import { sourceModel } from "./models.ts";
@@ -57,7 +58,11 @@ async function matchRevit({ year, fresh, screen }: Want, scope: Scope) {
     );
   const { launchId } = receipt.session;
   scope.cleanup(`Revit ${launchId} is released`, async () => {
-    const { released, message } = await sdk.releaseSession(launchId, receipt.hold.id);
+    const { released, message } = await sdk.releaseSession(
+      launchId,
+      receipt.hold.id,
+      resolveStateRoot(),
+    );
     if (!released) throw Error(message);
   });
   return receipt;
@@ -125,7 +130,15 @@ async function takeRevit(want: Want, scope: Scope) {
     throw Error(`The copy of ${want.model} is not its source: ${copy.sha256Hex}.`);
   const key = documentKeySchema.parse(opened.key.id);
   const expectWindow = watchRevit(client, revit.pid, scope);
-  const host = proofHost(instance, signal, { kind: "document", key });
+  const host = proofHost(instance, signal, {
+    kind: "document",
+    key,
+    fence: {
+      incarnationId: opened.fence.openIncarnationId,
+      openId: String(opened.fence.openSequence),
+      keyEpoch: opened.fence.keyEpoch ?? 0,
+    },
+  });
 
   return {
     revit: { client, launchId, pid: revit.pid, match, expectWindow },
