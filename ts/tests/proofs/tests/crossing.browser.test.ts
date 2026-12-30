@@ -93,7 +93,9 @@ test(
       });
       expect(timeless(told.answer), "the page shows Pea's own answer").toEqual(swept);
       expect(named(swept)).toContain("beam-b");
-      const { measurement } = await page.read();
+      const { measurement, obstructions } = await page.read();
+      for (const name of named(told.answer))
+        expect(obstructions, "the page names what blocks Pea's own answer").toContain(name);
       await page.button("Hide obstruction");
       const hidden = await page.shows("it hidden", (s) => s.body.includes("Show obstruction"));
       expect(hidden.measurement, "hiding changes no answer").toEqual(measurement);
