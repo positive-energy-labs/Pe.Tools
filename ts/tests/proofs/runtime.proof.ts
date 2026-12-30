@@ -14,12 +14,12 @@ const LOADED_SDK = `using System.Reflection;
 Result(System.AppDomain.CurrentDomain.GetAssemblies()
     .Where(a => new[] { "PeSdk.PeTools_", "Pe.Revit.Public", "Pe.Revit.Contracts", "Pe.Revit.Runtime" }.Any(a.GetName().Name!.StartsWith))
     .Select(a => new { name = a.GetName().Name, version = a.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] }));`;
-const DUCTS = `using Autodesk.Revit.DB;
-Result(new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_DuctCurves).WhereElementIsNotElementType().Select(e => e.Id.Value));`;
+const TERMINALS = `using Autodesk.Revit.DB;
+Result(new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_DuctTerminal).WhereElementIsNotElementType().Select(e => e.Id.Value));`;
 const PLAIN = `Result(new { shared = doc.IsWorkshared, modified = doc.IsModified });`;
 
 test(
-  "SDK version only, no project folder: pe-revit and Revit run the pinned SDK, and one read names Revit's own ducts",
+  "SDK version only, no project folder: pe-revit and Revit run the pinned SDK, and one read names Revit's own air terminals",
   withRevit(want, async ({ script, host }) => {
     const { tools } = JSON.parse(readFileSync(join(checkout, ".config/dotnet-tools.json"), "utf8"));
     const pinned: string = tools["pe.revit.cli"].version;
@@ -30,12 +30,10 @@ test(
     expect(loaded).not.toEqual([]);
     expect(loaded.filter(({ version }) => version !== pinned)).toEqual([]);
 
-    const { segments } = await host.run("ducts.snapshot.roster", {});
-    expect(segments).not.toEqual([]);
-    const ducts = await script<number[]>(DUCTS);
-    expect(ducts).toEqual(
-      expect.arrayContaining([segments.find(({ curveKind }) => curveKind === "line")!.id]),
-    );
+    const { nodes } = await host.run("ducts.snapshot.roster", {});
+    const read = nodes.filter(({ kind }) => kind === "terminal").map(({ id }) => id);
+    expect(read).not.toEqual([]);
+    expect(read.toSorted()).toEqual((await script<number[]>(TERMINALS)).toSorted());
   }),
 );
 
@@ -86,7 +84,7 @@ test(
     const { title } = (await client.listDocs(signal)).documents[0]!.key;
     for (const words of [title!, "Proof Tower", "Clinic", "Old Mill"])
       await expect.poll(settings.text).toContain(words);
-    const find = { role: "searchbox", name: "Find a Revit model" };
+    const find = 'input[aria-label="Find a Revit model"]';
     for (const year of ["25", "2025"]) {
       await settings.type(find, year);
       await expect.poll(settings.text).not.toContain("Clinic");
