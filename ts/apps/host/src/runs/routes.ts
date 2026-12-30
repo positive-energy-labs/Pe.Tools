@@ -4,6 +4,7 @@ import {
   RequestIdentity,
   writer,
   type InProcDoor,
+  type RequestIdentityValue,
 } from "@pe/host-core";
 import { historyHeaders } from "@pe/host-core/selection";
 import { sharedPeDb } from "@pe/host-internal/sqlite";
@@ -18,10 +19,19 @@ import { isNavigation, type SpaFallback } from "../ops-catalog.ts";
 import { pageLibrary } from "../pages-route.ts";
 import { ReceiptExport } from "../receipt-export.ts";
 import { desktopPipe, requestSchema } from "./bridge.ts";
-import { makeRunner } from "./runner.ts";
+import { makeRunner, runPrincipal, type RunReceipt } from "./runner.ts";
 import { sourceSlice } from "./source.ts";
 
 const missing = Response.jsonUnsafe({ error: "Run or source unavailable" }, { status: 404 });
+const presentRun = ({ callerKey, ...clean }: RunReceipt, identity: RequestIdentityValue) => {
+  if (!identity.readOnly || (callerKey && callerKey === runPrincipal(identity))) return clean;
+  const {
+    result: _r,
+    error: _e,
+    ...safe
+  } = clean as RunReceipt & { resultArtifact?: unknown; output?: unknown };
+  return (delete safe.resultArtifact, delete safe.output, safe);
+};
 export const runRoutes = (door: InProcDoor, spa?: SpaFallback) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
@@ -76,13 +86,15 @@ export const runRoutes = (door: InProcDoor, spa?: SpaFallback) =>
           );
           if (admitted._tag === "Failure")
             return Response.jsonUnsafe(...refusalJson("identity", admitted.failure));
-          return Response.jsonUnsafe(runner.list());
+          return Response.jsonUnsafe(runner.list().map((row) => presentRun(row, identity)));
         }),
       );
       yield* mountDoorRoute(router, "read", "GET", "/runs/:id", () =>
-        Effect.map(HttpRouter.params, ({ id }) => {
-          const row = runner.get(id!);
-          return row ? Response.jsonUnsafe(row) : missing;
+        Effect.gen(function* () {
+          const { id } = yield* HttpRouter.params;
+          const identity = yield* RequestIdentity;
+          const row = yield* Effect.promise(() => runner.reconcile(id!));
+          return row ? Response.jsonUnsafe(presentRun(row, identity)) : missing;
         }),
       );
       yield* mountDoorRoute(router, "writer", "POST", "/runs/:id/cancel", () =>
@@ -107,8 +119,16 @@ export const runRoutes = (door: InProcDoor, spa?: SpaFallback) =>
           }
           return yield* Effect.tryPromise({
             try: () => runner.start(parsed.data, identity).result,
-            catch: () => Response.jsonUnsafe({ error: "Run unavailable" }, { status: 503 }),
-          }).pipe(Effect.match({ onFailure: (r) => r, onSuccess: (r) => Response.jsonUnsafe(r) }));
+            catch: (err) =>
+              err && typeof err === "object" && "status" in err && err.status === 409
+                ? Response.jsonUnsafe({ error: "Run id conflict" }, { status: 409 })
+                : Response.jsonUnsafe({ error: "Run unavailable" }, { status: 503 }),
+          }).pipe(
+            Effect.match({
+              onFailure: (r) => r,
+              onSuccess: (r) => Response.jsonUnsafe(presentRun(r, identity)),
+            }),
+          );
         }),
       );
     }),

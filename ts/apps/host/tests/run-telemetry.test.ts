@@ -1,12 +1,22 @@
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { AuthorityDb, hostCoreLayer } from "@pe/host-core";
+import { openPeDb } from "@pe/host-internal/sqlite";
+import { computeOpRequestDigest } from "@positive-energy/sdk-client/canonical-json";
+import { RevitAgentClient } from "@positive-energy/sdk-client/client";
 import { Context, Effect, FiberSet, Layer } from "effect";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { rmSync } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as createPipeServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { PostHog } from "posthog-node";
 import { afterEach, expect, test } from "vite-plus/test";
 import { createInMemoryTestLayer } from "../../../packages/host-core/tests/in-memory-layer.ts";
+import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { readRunTelemetryFromDb, summarizeRunTelemetry } from "../scripts/field.ts";
 import { mcpCapabilityKey } from "../src/mcp-analytics.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
@@ -17,7 +27,8 @@ import {
   projectRunReceipt,
   sanitizeRunReceipt,
 } from "../src/receipt-export.ts";
-import type { RunReceipt } from "../src/runs/runner.ts";
+import { requestSchema } from "../src/runs/bridge.ts";
+import { makeRunner, type RunReceipt } from "../src/runs/runner.ts";
 import { bootHost, DOC_KEY, jsonReply } from "./action-host.ts";
 import { effectTest } from "./effect-test.ts";
 
@@ -345,4 +356,210 @@ test("field.ts deduplicates repeated and multi-child runs by (install_id, root_r
       target: { kind: "run", id: root1 },
     }),
   ]);
+});
+
+test("F7: C# rawRevitCalls and failed C# telemetry (compile error, stale fence, tx leak) are preserved", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "pe-f7-"));
+  const db = openPeDb(join(folder, "pe.db"));
+  const operator = new RevitAgentClient({
+    cliBinary: "dotnet",
+    cliPrefixArgs: ["tool", "run", "pe-sdk", "--"],
+  });
+  const pipeName = "pe-sdk-f7-" + randomUUID();
+  const sockets = new Set<Socket>();
+  let nextEnvelope: (
+    requestId: string,
+    params?: Record<string, unknown>,
+  ) => Record<string, unknown> = () => ({});
+  const server = createPipeServer((socket) => {
+    sockets.add(socket);
+    createInterface({ input: socket }).on("line", (line) => {
+      const frame = JSON.parse(line) as {
+        id: string;
+        method: string;
+        params?: Record<string, unknown>;
+      };
+      if (frame.method === "ops.invoke") {
+        const requestId = String(frame.params?.requestId);
+        socket.write(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: frame.id,
+            result: nextEnvelope(requestId, frame.params),
+          }) + "\n",
+        );
+      }
+    });
+  });
+  const pipePath =
+    process.platform === "win32"
+      ? "\\\\.\\pipe\\" + pipeName
+      : join(tmpdir(), "CoreFxPipe_" + pipeName);
+  server.listen(pipePath);
+  await once(server, "listening");
+  const sdk = resolve(import.meta.dirname, "../dist/sdk");
+  const runner = makeRunner(db, sdk, {
+    operator,
+    pipe: async () => operator.forPipe(pipeName, "Pe.Tools"),
+  });
+  cleanup.push(async () => {
+    await runner.close();
+    await operator.close(20);
+    for (const s of sockets) s.destroy();
+    server.close();
+    db.close();
+    rmSync(folder, { recursive: true, force: true });
+  });
+  const id = {
+    requestId: randomUUID(),
+    caller: { kind: "human", via: "local" },
+    readOnly: false,
+  } as const;
+  const baseEnv = (
+    requestId: string,
+    params: Record<string, unknown> | undefined,
+    over: Record<string, unknown>,
+  ) => ({
+    productId: "Pe.Tools",
+    requestId,
+    opName: "pe.run",
+    requestDigest: computeOpRequestDigest(
+      "pe.run",
+      (params?.input as never) ?? null,
+      (params?.expectedFence as never) ?? null,
+      (params?.constraints as never) ?? null,
+    ),
+    verdict: "committed",
+    effectKnowledge: "unchanged",
+    responseAvailability: "available",
+    effectClass: "documentMutating",
+    admittedAtUtc: new Date().toISOString(),
+    settledAtUtc: new Date().toISOString(),
+    ...over,
+  });
+
+  nextEnvelope = (requestId, params) =>
+    baseEnv(requestId, params, {
+      result: {
+        runId: requestId,
+        verdict: "ok",
+        mode: "read",
+        referencedSymbols: ["cs:Pe.Space.SweepPath.Nearest"],
+        rawRevitCalls: ["revit-api:Wall.Create"],
+        experimentalDiagnostics: ["PE_BETA_ROOMS"],
+        effectiveTier: "experimental",
+        result: { ok: true },
+      },
+    });
+  const okRun = await runner.start(
+    requestSchema.parse({ language: "cs", mode: "read", source: "Wall.Create();" }),
+    id,
+  ).result;
+  expect(okRun.rawRevit).toEqual(["revit-api:Wall.Create"]);
+  expect(okRun.referencedSymbols).toEqual(["cs:Pe.Space.SweepPath.Nearest"]);
+  expect(okRun.effectiveTier).toBe("experimental");
+  const okSanitized = sanitizeRunReceipt(okRun, id.caller)!;
+  expect(okSanitized.rawRevit).toEqual(["revit-api:Wall.Create"]);
+  const fieldSummary = summarizeRunTelemetry(
+    [{ installId: "inst-1", at: new Date(okRun.startedAt).toISOString(), run: okSanitized }],
+    [],
+    new Date(okRun.startedAt).toISOString().slice(0, 10),
+  );
+  expect(fieldSummary.days30.rawRevit["revit-api:Wall.Create"]).toEqual({ runs: 1, installs: 1 });
+
+  nextEnvelope = (requestId, params) =>
+    baseEnv(requestId, params, {
+      verdict: "failed",
+      effectKnowledge: "unchanged",
+      result: {
+        runId: requestId,
+        verdict: "failed",
+        mode: "read",
+        referencedSymbols: ["cs:Pe.Ducts.Size"],
+        rawRevitCalls: ["revit-api:Wall.Create"],
+        experimentalDiagnostics: ["PE_BETA_ROOMS"],
+        effectiveTier: "experimental",
+        failureClass: "SCRIPT_COMPILATION_FAILED",
+        error: { code: "SCRIPT_COMPILATION_FAILED", message: "CS1002" },
+      },
+      error: { code: "SCRIPT_COMPILATION_FAILED", message: "CS1002", retryable: false },
+    });
+  const compileFail = await runner.start(
+    requestSchema.parse({ language: "cs", mode: "read", source: "bad code" }),
+    id,
+  ).result;
+  expect(compileFail).toMatchObject({
+    status: "failed",
+    verdict: "failed",
+    effect: "unchanged",
+    failureClass: "SCRIPT_COMPILATION_FAILED",
+    referencedSymbols: ["cs:Pe.Ducts.Size"],
+    rawRevit: ["revit-api:Wall.Create"],
+    experimentalDiagnostics: ["PE_BETA_ROOMS"],
+    effectiveTier: "experimental",
+  });
+  expect(sanitizeRunReceipt(compileFail, id.caller)).toMatchObject({
+    verdict: "failed",
+    failureClass: "compile",
+    rawRevit: ["revit-api:Wall.Create"],
+    referencedSymbols: ["cs:Pe.Ducts.Size"],
+    effectiveTier: "experimental",
+  });
+
+  nextEnvelope = (requestId, params) =>
+    baseEnv(requestId, params, {
+      verdict: "rejected",
+      effectKnowledge: "unchanged",
+      result: null,
+      error: {
+        code: "DOC_FENCE_MISMATCH",
+        message: "Expected rev=1, actual rev=2",
+        retryable: false,
+      },
+    });
+  const fenceFail = await runner.start(
+    requestSchema.parse({ language: "cs", mode: "read", source: "Result(1);" }),
+    id,
+  ).result;
+  expect(fenceFail).toMatchObject({
+    status: "failed",
+    verdict: "refused",
+    effect: "unchanged",
+    failureClass: "DOC_FENCE_MISMATCH",
+  });
+  expect(sanitizeRunReceipt(fenceFail, id.caller)).toMatchObject({
+    verdict: "refused",
+    failureClass: "refused",
+  });
+
+  nextEnvelope = (requestId, params) =>
+    baseEnv(requestId, params, {
+      verdict: "failed",
+      effectKnowledge: "unknown",
+      result: {
+        runId: requestId,
+        verdict: "failed",
+        mode: "read",
+        rawRevitCalls: ["revit-api:Transaction.Start"],
+        failureClass: "READ_MODE_MUTATION_BLOCKED",
+        error: { code: "READ_MODE_MUTATION_BLOCKED", message: "Mutation blocked" },
+      },
+      error: { code: "READ_MODE_MUTATION_BLOCKED", message: "Mutation blocked", retryable: false },
+    });
+  const txFail = await runner.start(
+    requestSchema.parse({ language: "cs", mode: "read", source: "tx.Start();" }),
+    id,
+  ).result;
+  expect(txFail).toMatchObject({
+    status: "failed",
+    verdict: "failed",
+    effect: "unknown",
+    failureClass: "READ_MODE_MUTATION_BLOCKED",
+    rawRevit: ["revit-api:Transaction.Start"],
+  });
+  expect(sanitizeRunReceipt(txFail, id.caller)).toMatchObject({
+    verdict: "failed",
+    failureClass: "tx_leak",
+    rawRevit: ["revit-api:Transaction.Start"],
+  });
 });

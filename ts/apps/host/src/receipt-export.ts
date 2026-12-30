@@ -155,6 +155,20 @@ const originClass = ({ kind }: Caller) =>
 
 const runShape = runReceiptBodySchema.shape;
 type RunReceiptBody = z.infer<typeof runReceiptBodySchema>;
+const csFail: [string, RegExp][] = [
+  ["compile", /COMPILATION|REFERENCE_RESOLUTION/],
+  ["tx_leak", /MUTATION_BLOCKED|ROLLBACK_UNCERTAIN/],
+  ["irreversible_blocked", /IRREVERSIBLE/],
+  ["preview_refused", /PREVIEW_/],
+  [
+    "refused",
+    /FENCE|DOCUMENT_NOT_FOUND|MEMBER_NOT_FOUND|OPT_IN|REJECTED|INVALID_REQUEST|CENTRAL_MODEL/,
+  ],
+  ["cancelled", /^CANCELLED$/],
+  ["timed_out", /^TIMEOUT$/],
+  ["script", /^SCRIPT_RUNTIME_FAILED$/],
+  ["revit", /^INTERNAL_ERROR$/],
+];
 const allow = (values: unknown, schema: z.ZodType<string>) =>
   Array.isArray(values)
     ? [...new Set(values.flatMap((v) => schema.safeParse(v).data ?? []))].slice(0, 64)
@@ -165,13 +179,20 @@ export function sanitizeRunReceipt(receipt: RunReceipt, caller: Caller): RunRece
   if (!runId) return null;
   const verdict =
     runShape.verdict.safeParse(
-      receipt.verdict ?? (receipt.status === "succeeded" ? "ok" : receipt.status),
+      receipt.status === "succeeded"
+        ? (receipt.verdict ?? "ok")
+        : receipt.verdict === "refused" && receipt.status === "failed"
+          ? "refused"
+          : receipt.status,
     ).data ?? "unknown";
   const experimentalDiagnostics = allow(
     receipt.experimentalDiagnostics,
     runShape.experimentalDiagnostics.element,
   );
   const tier = runShape.effectiveTier.safeParse(receipt.effectiveTier).data ?? "stable";
+  const rawCalls = (receipt as { rawRevitCalls?: unknown }).rawRevitCalls;
+  const mappedFailure =
+    csFail.find(([, re]) => re.test(receipt.failureClass ?? ""))?.[0] ?? receipt.failureClass;
   return (
     runReceiptBodySchema.safeParse({
       kind: "run",
@@ -184,13 +205,15 @@ export function sanitizeRunReceipt(receipt: RunReceipt, caller: Caller): RunRece
       referencedSymbols: allow(receipt.referencedSymbols, canonicalSymbolSchema),
       invokedCalls: allow(receipt.invokedCalls, runShape.invokedCalls.element),
       imports: allow(receipt.imports, runShape.imports.element),
-      rawRevit: allow(receipt.rawRevit, runShape.rawRevit.element),
+      rawRevit: allow(
+        [...(receipt.rawRevit ?? []), ...(Array.isArray(rawCalls) ? rawCalls : [])],
+        runShape.rawRevit.element,
+      ),
       experimentalDiagnostics,
       ...(verdict === "ok"
         ? {}
         : {
-            failureClass:
-              runShape.failureClass.unwrap().safeParse(receipt.failureClass).data ?? "unknown",
+            failureClass: runShape.failureClass.unwrap().safeParse(mappedFailure).data ?? "unknown",
           }),
       durationMs: Number.isFinite(receipt.durationMs) ? Math.max(0, receipt.durationMs!) : 0,
       ...(canonicalSymbolSchema.safeParse(receipt.member).data ? { member: receipt.member } : {}),
