@@ -68,7 +68,7 @@ public sealed class ShippedPodCompilationTests {
             Path.Combine(testDirectory, "revit-refs", "RevitAPI.dll"),
             Path.Combine(testDirectory, "revit-refs", "RevitAPIUI.dll")
         };
-        return runtimePaths.Concat(AppDomain.CurrentDomain.GetAssemblies()
+        return runtimePaths.Concat(Directory.GetFiles(testDirectory, "Pe.Revit*.dll")).Concat(AppDomain.CurrentDomain.GetAssemblies()
             .Where(assembly => !assembly.IsDynamic && !string.IsNullOrWhiteSpace(assembly.Location))
             .Select(assembly => assembly.Location))
             .Distinct(StringComparer.OrdinalIgnoreCase)

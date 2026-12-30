@@ -19,11 +19,9 @@ public sealed class RevitScriptContext(
     JObject? input = null,
     string? podFolder = null
 ) {
-    private const int MaxResultCharacters = 1024 * 1024;
-
     private readonly Action<string>? _notificationSink = notificationSink;
     private readonly Action<string>? _outputWriter = outputWriter;
-    private bool _resultSet;
+    private readonly ScriptResult _result = new();
     internal List<(bool IsError, string Message)> TransactionMessages { get; } = [];
     internal Action<FailuresAccessor, FailureMessageAccessor>? ObserveFailure { get; set; }
 
@@ -62,35 +60,9 @@ public sealed class RevitScriptContext(
         ? throw new InvalidOperationException("this script runs outside a Pod; PodFile names a file of the Pod a declared entrypoint runs from.")
         : Pods.ScriptPodPreparationService.MemberFile(this.PodFolder, relativePath);
 
-    public JToken? ResultData { get; private set; }
+    public JToken? ResultData => this._result.Data;
 
-    public void SetResult(object? value) {
-        if (this._resultSet)
-            throw new InvalidOperationException("Result(...) may only be called once per execution.");
-
-        try {
-            JToken result;
-            if (value is null) {
-                result = JValue.CreateNull();
-            } else if (value is JToken jt) {
-                result = jt.DeepClone();
-            } else {
-                result = JToken.Parse(CollectibleJson.Serialize(value, value.GetType()));
-            }
-            if (result.ToString(Newtonsoft.Json.Formatting.None).Length > MaxResultCharacters)
-                throw new InvalidOperationException(
-                    "Result(...) exceeds the 1 MiB limit. Write large data with Artifacts instead."
-                );
-            this.ResultData = result;
-        } catch (Exception ex) {
-            throw new InvalidOperationException(
-                $"Result(...) could not serialize the value to JSON: {ex.Message}. Pass a plain data object (anonymous type, dictionary, or DTO) without Revit API objects.",
-                ex
-            );
-        }
-
-        this._resultSet = true;
-    }
+    public void SetResult(object? value) => this._result.Set(value);
 
     public void Notify(string message) {
         if (!string.IsNullOrWhiteSpace(message))

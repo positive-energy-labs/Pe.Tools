@@ -31,7 +31,10 @@ public sealed record RunEnvelopeDiagnostics(
     RunMode Mode, bool OuterTransactionGroupOpened, bool OuterTransactionGroupSkipped, string? SkipReason,
     bool? Assimilated, bool? RolledBack, bool RecoveryUncertain, bool? PostRollbackRestored,
     IReadOnlyList<string> PostRollbackChecks, IReadOnlyList<RunRollbackResidue> PostRollbackResidue,
-    bool ReadModeMutationBlocked, bool IrreversibleGuardAttached, IReadOnlyList<RunIrreversibleGuardEvent> BlockedIrreversibleEvents);
+    bool ReadModeMutationBlocked, bool IrreversibleGuardAttached, IReadOnlyList<RunIrreversibleGuardEvent> BlockedIrreversibleEvents) {
+    public static RunEnvelopeDiagnostics Skipped(RunMode mode, string reason = "not-started") =>
+        new(mode, false, true, reason, null, null, false, null, [], [], false, false, []);
+}
 
 public sealed record RunRequest(
     string? Source = null, string? Member = null, JToken? Input = null, RunMode Mode = RunMode.Read,
@@ -66,16 +69,33 @@ public sealed record RunRequest(
     }
 }
 
+public sealed record RunTelemetry(IReadOnlyList<string> ReferencedSymbols, IReadOnlyList<string> RawRevitCalls, IReadOnlyList<string> ExperimentalDiagnostics) {
+    public static readonly RunTelemetry Empty = new([], [], []);
+    public static RunTelemetry ForMember(CsMemberDescriptor member) =>
+        new([member.MemberId], [], member.ExperimentalDiagnosticId is { } id ? [id] : []);
+}
+
 public sealed record RunResponse(
-    string RunId, RunOutcome Verdict, RunMode Mode, JToken? Result = null, RunArtifactHandle? ResultArtifact = null,
-    string? Output = null, RunEnvelopeDiagnostics? Envelope = null, WriteReceipt? Changes = null,
+    string RunId, RunOutcome Verdict, RunMode Mode, RunEnvelopeDiagnostics Envelope, JToken? Result = null, RunArtifactHandle? ResultArtifact = null,
+    string? Output = null, WriteReceipt? Changes = null,
     IReadOnlyList<ScriptDiagnostic>? Diagnostics = null, IReadOnlyList<ScriptFailure>? Failures = null,
     IReadOnlyList<ScriptArtifactData>? Artifacts = null, RunError? Error = null) {
+    public IReadOnlyList<string> ReferencedSymbols { get; init; } = [];
+    public IReadOnlyList<string> RawRevitCalls { get; init; } = [];
+    public IReadOnlyList<string> ExperimentalDiagnostics { get; init; } = [];
+    public string EffectiveTier => this.ExperimentalDiagnostics.Count > 0 ? "experimental" : "stable";
+    public string? FailureClass => this.Error?.Code;
+
+    public RunResponse WithTelemetry(RunTelemetry telemetry) => this with {
+        ReferencedSymbols = telemetry.ReferencedSymbols, RawRevitCalls = telemetry.RawRevitCalls,
+        ExperimentalDiagnostics = telemetry.ExperimentalDiagnostics
+    };
+
     public static RunResponse Ok(string runId, RunMode mode, JToken? result = null, RunArtifactHandle? resultArtifact = null, string? output = null, RunEnvelopeDiagnostics? envelope = null, WriteReceipt? changes = null, IReadOnlyList<ScriptDiagnostic>? diagnostics = null, IReadOnlyList<ScriptFailure>? failures = null, IReadOnlyList<ScriptArtifactData>? artifacts = null) =>
-        new(runId, RunOutcome.Ok, mode, result, resultArtifact, output, envelope, changes, diagnostics, failures, artifacts, null);
+        new(runId, RunOutcome.Ok, mode, envelope ?? RunEnvelopeDiagnostics.Skipped(mode), result, resultArtifact, output, changes, diagnostics, failures, artifacts, null);
 
     public static RunResponse Failure(string runId, RunOutcome verdict, RunMode mode, RunError error, string? output = null, RunEnvelopeDiagnostics? envelope = null, WriteReceipt? changes = null, IReadOnlyList<ScriptDiagnostic>? diagnostics = null, IReadOnlyList<ScriptFailure>? failures = null, IReadOnlyList<ScriptArtifactData>? artifacts = null) =>
-        new(runId, verdict, mode, null, null, output, envelope, changes, diagnostics, failures, artifacts, error);
+        new(runId, verdict, mode, envelope ?? RunEnvelopeDiagnostics.Skipped(mode), null, null, output, changes, diagnostics, failures, artifacts, error);
 }
 
 public static class RunWireLimits {
@@ -147,6 +167,11 @@ public static class RunEnvelopePolicy {
         : new(true, false, null);
 
     public static bool ShouldAttachIrreversibleGuards(bool allowIrreversible) => !allowIrreversible;
+
+    public static Predicate<T?> BlockCloseOfOpenDocuments<T>(IEnumerable<T> documents) where T : class {
+        var openAtStart = documents.ToArray();
+        return closing => closing is null || openAtStart.Any(doc => ReferenceEquals(doc, closing));
+    }
 
     public static PostRollbackEvaluation EvaluatePostRollbackChecks(
         bool rolledBack, bool isModifiable, bool dirtyBefore, bool dirtyAfter,

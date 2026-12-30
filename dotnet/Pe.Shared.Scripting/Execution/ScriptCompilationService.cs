@@ -2,6 +2,8 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Emit;
+using Pe.Shared.HostContracts.Scripting;
+using Pe.Shared.Scripting.Analysis;
 using Pe.Shared.Scripting.Diagnostics;
 using System.Text;
 
@@ -24,7 +26,8 @@ public sealed class ScriptCompilationService(
         IReadOnlyList<string> projectUsings,
         CancellationToken cancellationToken = default,
         CSharpCompilation? baseCompilation = null,
-        IReadOnlyList<string>? optInDiagnosticIds = null
+        IReadOnlyList<string>? optInDiagnosticIds = null,
+        ISet<string>? telemetryReferences = null
     ) {
         static SyntaxTree Parse(string content, string name) =>
             CSharpSyntaxTree.ParseText(content, ParseOptions, name, Encoding.UTF8);
@@ -40,37 +43,37 @@ public sealed class ScriptCompilationService(
             compilation = baseCompilation.WithAssemblyName($"PeScript_{Guid.NewGuid():N}").AddSyntaxTrees(syntaxTrees);
             if (optInDiagnosticIds is { Count: > 0 }) compilation = compilation.WithOptions(CreateCompilationOptions(optInDiagnosticIds));
         } else {
-            syntaxTrees.Insert(0, Parse(CreateGlobalUsingsSource(this._defaultUsings.Where(IsFree).ToList(), projectUsings.Where(IsFree).ToList()), "__PeScriptUsings.g.cs"));
-            compilation = CSharpCompilation.Create($"PeScript_{Guid.NewGuid():N}", syntaxTrees, metadataReferences, CreateCompilationOptions(optInDiagnosticIds));
+            var usings = Parse(CreateGlobalUsingsSource(this._defaultUsings.Where(IsFree).ToList(), projectUsings.Where(IsFree).ToList()), "__PeScriptUsings.g.cs");
+            compilation = CSharpCompilation.Create($"PeScript_{Guid.NewGuid():N}", [usings, .. syntaxTrees], metadataReferences, CreateCompilationOptions(optInDiagnosticIds));
+        }
+
+        var diagnostics = new List<ScriptDiagnostic>();
+        var telemetry = new ScriptTelemetryExtractor(telemetryReferences);
+        foreach (var tree in syntaxTrees) {
+            var model = compilation.GetSemanticModel(tree);
+            var root = tree.GetRoot(cancellationToken);
+            TransactionDisposalAnalyzer.Analyze(model, root, diagnostics, cancellationToken);
+            telemetry.Visit(model, root, cancellationToken);
         }
 
         using var assemblyStream = new MemoryStream();
-        var emitResult = compilation.Emit(assemblyStream,
-            options: new EmitOptions(debugInformationFormat: DebugInformationFormat.Embedded), cancellationToken: cancellationToken);
-        if (!emitResult.Success) {
-            return new ScriptCompilationResult(
-                false,
-                null,
-                emitResult.Diagnostics
-                    .Where(diagnostic => diagnostic.Severity is DiagnosticSeverity.Warning or DiagnosticSeverity.Error)
-                    .Select(ScriptDiagnosticFactory.FromRoslynDiagnostic)
-                    .ToList()
-            );
-        }
-
-        return new ScriptCompilationResult(
-            true,
-            assemblyStream.ToArray(),
-            emitResult.Diagnostics
-                .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Warning)
-                .Select(ScriptDiagnosticFactory.FromRoslynDiagnostic)
-                .ToList()
-        );
+        var emit = diagnostics.Count == 0 ? compilation.Emit(assemblyStream,
+            options: new EmitOptions(debugInformationFormat: DebugInformationFormat.Embedded), cancellationToken: cancellationToken) : null;
+        diagnostics.AddRange((emit?.Diagnostics ?? compilation.GetDiagnostics(cancellationToken))
+            .Where(d => d.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning ||
+                d.Severity == DiagnosticSeverity.Info && d.Id.StartsWith("PE_", StringComparison.Ordinal))
+            .Select(ScriptDiagnosticFactory.FromRoslynDiagnostic));
+        var result = telemetry.Result();
+        foreach (var id in result.ExperimentalDiagnostics)
+            if (optInDiagnosticIds?.Contains(id) != true && !diagnostics.Any(d => d.Code == id))
+                diagnostics.Add(new("compile", ScriptDiagnosticSeverity.Error, $"Experimental API requires optIn: {id}.", null, id));
+        var success = emit?.Success == true && !diagnostics.Any(d => d.Severity == ScriptDiagnosticSeverity.Error);
+        return new(success, success ? assemblyStream.ToArray() : null, diagnostics, result);
     }
 
     private static CSharpCompilationOptions CreateCompilationOptions(IReadOnlyList<string>? optIn) {
         var opts = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary);
-        var map = optIn?.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToDictionary(id => id, _ => ReportDiagnostic.Info, StringComparer.Ordinal);
+        var map = optIn?.Where(id => id?.StartsWith("PE_", StringComparison.Ordinal) == true).Distinct(StringComparer.Ordinal).ToDictionary(id => id, _ => ReportDiagnostic.Info, StringComparer.Ordinal);
         return map is { Count: > 0 } ? opts.WithSpecificDiagnosticOptions(map) : opts;
     }
 

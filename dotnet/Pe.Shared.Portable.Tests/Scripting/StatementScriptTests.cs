@@ -33,6 +33,8 @@ public sealed class StatementScriptTests {
             WriteLine(tally.Count);
             """),
         Snippet("Revit groups", "Result(new FilteredElementCollector(doc).OfClass(typeof(Group)).Cast<Group>().Select(group => group.Name).ToList());"),
+        Snippet("unambiguous domain defaults", "Result(new[] { typeof(Room), typeof(Opening), typeof(Trace), typeof(FamilyDocument), typeof(Verbs) });"),
+        Snippet("a local type and alias override domain defaults", "using Room = Pe.Revit.Partition.Room;\nResult(new[] { typeof(Room), typeof(Verbs) }); class Verbs {}"),
         Snippet("regular expressions", "foreach (Match match in Regex.Matches(\"a1\", \"[0-9]\", RegexOptions.None)) WriteLine(match.Groups[0].Value);"),
         Snippet("the script's own Group type", "Result(new Group(\"a\", 1)); record Group(string Name, int Count);"),
         Snippet("an alias that already settled Group", "using Group = Autodesk.Revit.DB.Group;\nResult(typeof(Group).Name);"),

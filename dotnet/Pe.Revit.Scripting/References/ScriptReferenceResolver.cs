@@ -10,6 +10,7 @@ namespace Pe.Revit.Scripting.References;
 public sealed class ScriptReferenceResolver(CsProjReader csProjReader) {
     public ResolvedScriptProject Resolve(string projectContent, string workspaceRoot, string? revitVersion = null) {
         var diagnostics = new List<ScriptDiagnostic>();
+        var generated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var compile = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var runtime = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string Expand(string value) => string.IsNullOrWhiteSpace(revitVersion) ? value :
@@ -23,6 +24,7 @@ public sealed class ScriptReferenceResolver(CsProjReader csProjReader) {
                     diagnostics.Add(ScriptDiagnosticFactory.Error("resolve", $"Reference hint path not found: {path}", reference.Include));
                     continue;
                 }
+                if (reference.IsGenerated) generated.Add(path);
                 compile.Add(path);
                 runtime.Add(path);
             }
@@ -49,7 +51,7 @@ public sealed class ScriptReferenceResolver(CsProjReader csProjReader) {
                     diagnostics.Add(ScriptDiagnosticFactory.Error("resolve", $"Failed to resolve package '{package.Include}': {ex.Message}", package.Include));
                 }
             }
-            return new(project.ProjectContent, project.TargetFramework, [.. compile], [.. runtime], project.Usings, diagnostics);
+            return new(project.ProjectContent, project.TargetFramework, [.. compile], [.. runtime], project.Usings, diagnostics) { GeneratedReferences = generated };
         } catch (Exception ex) {
             diagnostics.Add(ScriptDiagnosticFactory.Error("resolve", $"Project resolution failed: {ex.Message}"));
             return new(projectContent, string.Empty, [], [], [], diagnostics);
