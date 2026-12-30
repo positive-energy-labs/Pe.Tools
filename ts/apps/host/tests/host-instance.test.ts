@@ -2,11 +2,18 @@ import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { createPeClient } from "@pe/host-contracts/agent/pe-api";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
-import { startHostInstance } from "../scripts/host-instance.ts";
+import { PRODUCT_HOME_FILE, startHostInstance } from "../scripts/host-instance.ts";
 
 const module = JSON.stringify(new URL("../scripts/host-instance.ts", import.meta.url).href);
 const alive = (pid: number) => {
@@ -78,3 +85,61 @@ test("a Host that cannot start answers with its own log", async () => {
     /exited during startup[^]*Host log[^]*cannot contain the session-root separator/,
   );
 }, 60_000);
+
+test("a pinned Host lends its home to one Revit, and a second needs to be a peer", async () => {
+  const stateRoot = mkdtempSync(join(tmpdir(), "pe-instance-state-"));
+  const startupDirectory = join(stateRoot, "startup");
+  mkdirSync(join(stateRoot, "sessions"));
+  mkdirSync(startupDirectory);
+  const session = {
+    launchId: "lent",
+    revitMajorYear: 2026,
+    revitProductVersion: "2026.0",
+    runtimeTfm: "net8.0-windows",
+    shape: "isolated",
+    state: "stopped",
+    custody: "operator",
+    products: [],
+    startupDirectory,
+    journalPath: join(startupDirectory, "journal.txt"),
+    stateRoot,
+    createdAtUtc: "2026-01-01T00:00:00Z",
+  };
+  writeFileSync(join(stateRoot, "sessions", "lent.session.json"), JSON.stringify(session));
+  const file = join(startupDirectory, PRODUCT_HOME_FILE);
+  const lent = () => JSON.parse(readFileSync(file, "utf8"));
+  const start = async (options: Parameters<typeof startHostInstance>[0]) => {
+    const instance = await startHostInstance({ web: false, ...options });
+    onTestFinished(instance.stop);
+    return instance;
+  };
+  const revit = { launchId: "lent", stateRoot };
+  const gone = spawn(process.execPath, ["-e", ""]);
+  await once(gone, "exit");
+  writeFileSync(file, JSON.stringify({ ownerPid: gone.pid }));
+
+  const sharedRoot = join(stateRoot, "shared");
+  const owner = await start({ revit, sharedRoot });
+  expect(lent()).toEqual({
+    productHome: owner.paths.home,
+    sharedRoot: join(sharedRoot, "Software", "Pe.Tools"),
+    sourceRoot: join(import.meta.dirname, "../../../.."),
+    ownerPid: process.pid,
+  });
+  const [second, peer, stranger] = await Promise.allSettled([
+    start({ revit }),
+    start({ revit: { ...revit, peer: true } }),
+    start({ revit: { launchId: "unknown", stateRoot } }),
+  ]);
+  expect(second).toMatchObject({
+    reason: { message: expect.stringContaining(`process ${process.pid} started`) },
+  });
+  expect(stranger).toMatchObject({
+    reason: { message: expect.stringContaining("Revit unknown has no session record") },
+  });
+  expect(peer.status).toBe("fulfilled");
+  if (peer.status === "fulfilled") await peer.value.stop();
+  expect(lent().productHome).toBe(owner.paths.home);
+  await owner.stop();
+  expect(existsSync(file)).toBe(false);
+}, 240_000);

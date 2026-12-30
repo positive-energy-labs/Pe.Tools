@@ -20,11 +20,11 @@ test("after a crash at rehearsal commit the cited build uses only the admitted p
   let host: Awaited<ReturnType<typeof bootSpaceHost>> | undefined;
   try {
     const writer = fileURLToPath(new URL("./rehearsal-crash-writer.ts", import.meta.url));
-    const child = spawnSync(
-      process.execPath,
-      ["--import", "jiti/register", writer, stateRoot, rehearsalRunId],
-      { encoding: "utf8", timeout: 30000, stdio: ["ignore", "pipe", "pipe"] },
-    );
+    const child = spawnSync(process.execPath, [writer, stateRoot, rehearsalRunId], {
+      encoding: "utf8",
+      timeout: 30000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     expect(process.platform === "win32" ? child.status : child.signal, child.stderr).toBe(
       process.platform === "win32" ? 1 : "SIGKILL",
     );

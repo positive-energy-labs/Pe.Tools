@@ -193,6 +193,7 @@ export function renderProductAssembly(checkout: string) {
         ...contractImports,
         `const products = [${products.join(", ")}] as const;`,
         "assertOneHomeOwner(products);",
+        `export type Product = ${products.map((product) => `typeof ${product}`).join(" | ")};`,
         "export const timelineReads: Readonly<Record<string, string>> = Object.assign({}, ...products.map(product => product.timelineReads));",
         "export const resourceReadingSchema = z.union([readingRequestSchema, ...products.flatMap(product => [...product.resourceInputs])]);",
         `type Declared = ${products.map((product) => `z.infer<(typeof ${product})["resourceInputs"][number]>`).join(" | ")};`,

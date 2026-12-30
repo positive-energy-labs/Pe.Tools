@@ -172,7 +172,8 @@ export function osUserProductRoot(): string {
   );
 }
 
-export const productScratchPath = (root: string): string => productPath(root).join(root, "scratch");
+export const productScratchPath = (root: string): string =>
+  productPath(root).join(root, productPathNames.cacheDirectoryName, "scratch");
 
 export const hostContextTokenPath = (root: string, serviceName: string): string =>
   productPath(root).join(root, "state", "service", `${serviceName}.context`);
