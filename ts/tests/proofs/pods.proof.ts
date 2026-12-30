@@ -5,8 +5,8 @@ type Pod = "document-profiler" | "snowdon-ducts" | "snowdon-circuits";
 
 const host = { web: true };
 const windows = [
-  { screen: false, how: "without a Revit window, Show says why not" },
-  { screen: true, how: "with a Revit window, Show selects it there" },
+  { screen: false, how: "windowless, Show says why not" },
+  { screen: true, how: "on screen, Show selects it in Revit" },
 ];
 const NO_WINDOW = "is headless (open with no window)";
 const REMEDY = "Name explicit element, view, or sheet ids in the request";
@@ -84,7 +84,7 @@ function pods(proof: Proof) {
 }
 
 test(
-  "document profiler: reads the model with the limit a person typed, keeps it, and undoes it once",
+  "document profiler, windowless: reads the model with the limit a person typed, keeps it, and undoes it once",
   withRevit({ year: 2026, model: "snowdon-26", host }, async (proof) => {
     const { open, saved } = pods(proof);
     const limit = '[data-cell="maxElements"]';
