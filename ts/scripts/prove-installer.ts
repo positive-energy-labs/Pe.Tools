@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 const USAGE = `prove-installer <pack | lifecycle | revit> [options]     Windows only
@@ -138,19 +138,23 @@ const manifests = () =>
     .filter((path) => path.toLowerCase().endsWith(".addin"))
     .map((path) => ({ path, text: readFileSync(path, "utf8") }));
 
-function needOnlyOurs(modules: string[], year: number, ours: string) {
+function needOnlyOurs(year: number, journals: string) {
+  const file = (assembly: string) => basename(assembly.trim().replaceAll('"', "")).toLowerCase();
   const named = manifests()
     .filter(({ path }) => path.split(/[\\/]/).includes(String(year)))
     .flatMap(({ text }) => [...text.matchAll(/<Assembly>([^<]+)<\/Assembly>/gi)])
-    .map(([, assembly]) => basename(assembly!.trim().replaceAll('"', "")).toLowerCase());
-  const loaded = modules.map((module) => module.toLowerCase());
-  need(loaded.includes(ours.toLowerCase()), `${ours} is not among the files Revit ${year} loaded`);
-  const foreign = loaded.filter(
-    (module) =>
-      module !== ours.toLowerCase() &&
-      (module.includes("\\autodesk\\revit\\addins\\") || named.includes(basename(module))),
-  );
-  need(!foreign.length, `Revit ${year} loaded other add-ins: ${foreign.join(", ")}`);
+    .map(([, assembly]) => file(assembly!));
+  const started = readdirSync(journals)
+    .filter((name) => /^journal\.\d+\.txt$/.test(name))
+    .map((name) => readFileSync(join(journals, name), "latin1"))
+    .flatMap((text) => [
+      ...text.matchAll(/Starting External (?:DB )?Application: .*, Assembly: ([^,]+),/g),
+    ])
+    .map(([, assembly]) => file(assembly!));
+  const ours = started.filter((name) => name === "pe.app.dll");
+  need(ours.length === 1, `Revit ${year} says it started Pe.App.dll ${ours.length} times`);
+  const foreign = started.filter((name) => name !== "pe.app.dll" && named.includes(name));
+  need(!foreign.length, `Revit ${year} started other add-ins: ${foreign.join(", ")}`);
 }
 
 const nonces = (value: unknown): unknown[] =>
@@ -187,7 +191,11 @@ function revit() {
     return body;
   };
 
-  const inRevit = (year: number, custody: "operator" | "user", check: (id: string) => void) => {
+  const inRevit = (
+    year: number,
+    custody: "operator" | "user",
+    check: (id: string, journal: string) => void,
+  ) => {
     const id = `prove-installer-${year}-${custody}-${process.pid}`;
     const addin = join(work, `AppData/Autodesk/Revit/Addins/${year}/PeTools.addin`);
     running.add(id);
@@ -204,7 +212,7 @@ function revit() {
       ...["--background", "--timeout-sec", "180"],
     );
     need(start.ok, `Revit ${year} did not start: ${start.text}`);
-    check(id);
+    check(id, start.body.session.journalPath);
   };
 
   {
@@ -218,7 +226,14 @@ function revit() {
           !stops.length,
           `Revit may still run. ${work} is kept, because only its records can stop it:\n${stops.join("\n")}`,
         );
-        rmSync(work, { recursive: true, force: true, maxRetries: 10 });
+        const gone = { recursive: true, force: true, maxRetries: 10 };
+        for (const name of readdirSync(work).filter((name) => name !== "s"))
+          rmSync(join(work, name), gone);
+        try {
+          rmSync(work, gone);
+        } catch (error) {
+          console.warn(`Delete ${work} later. Revit's database service may still use it: ${error}`);
+        }
       },
     };
     run("msiexec.exe", ["/a", candidate.msi, "/qn", `TARGETDIR=${work}`]);
@@ -242,7 +257,7 @@ function revit() {
 
       const request = `${process.pid}-${year}`;
       const product = ["--product-id", "Pe.Tools"];
-      inRevit(year, "operator", (id) => {
+      inRevit(year, "operator", (id, journal) => {
         const at = ["--launch", id, ...product];
         const status = must("agent", "status", ...at);
         const seen = [status.isApiReady, status.productId, status.productVersion, status.lane];
@@ -256,11 +271,7 @@ function revit() {
         need(must("docs", "list", ...at).documents.length === 0, "A document is open");
         const leaked = nonces([must("session", "status", "--launch", id), must("session", "list")]);
         need(!leaked.length, "A session's nonce is readable in status or list");
-        needOnlyOurs(
-          powershell(`(Get-Process -Id ${status.process.pid}).Modules.FileName`),
-          year,
-          assembly,
-        );
+        needOnlyOurs(year, dirname(journal));
         const invoked = must(
           ...["ops", "invoke", ...at, "--request-id", request],
           ...["--op", "revit.context.journal", "--input-json", "{}"],
