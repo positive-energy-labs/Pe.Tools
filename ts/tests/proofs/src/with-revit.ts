@@ -5,10 +5,11 @@ import {
 } from "@pe/host/scripts/host-instance.ts";
 import { documentKeySchema } from "@pe/host-contracts/agent/target";
 import { RevitAgentClient } from "@positive-energy/revit-client/client";
+import type { TrackedDocumentSummary } from "@positive-energy/revit-client/protocol";
 import { resolveStateRoot } from "@positive-energy/revit-client/session-discovery";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import type { TestContext } from "vite-plus/test";
 import { proofHost, type ProofHost } from "./host.ts";
 import { sourceModel } from "./models.ts";
@@ -101,68 +102,94 @@ async function takeRevit(want: Want, scope: Scope) {
   const { launchId, process: revit } = match.session;
   const client = revitClient(scope, launchId);
   const hostFor = async (options: HostInstanceOptions): Promise<HostInstance> => {
-    const instance = await startHostInstance(options);
+    const instance = await startHostInstance({ ...options, evidence });
     cleanup(`the Host at ${instance.url} stops`, instance.stop);
     return instance;
   };
-  const sharedRoot = mkdtempSync(join(tmpdir(), "pe-proof-shared-"));
-  cleanup("the shared folder goes", () => rmSync(sharedRoot, { recursive: true, maxRetries: 10 }));
+  const folderFor = (use: string) => {
+    const made = mkdtempSync(join(realpathSync.native(tmpdir()), `pe-proof-${use}-`));
+    cleanup(`${made} goes`, () => rmSync(made, { recursive: true, maxRetries: 10 }));
+    return made;
+  };
+  const folder = folderFor("files");
+  const sharedRoot = folderFor("shared");
   mkdirSync(join(sharedRoot, "Software", PRODUCT), { recursive: true });
-  const instance = await hostFor({ web: false, ...want.host, sharedRoot, revit: { launchId } });
+  const instance = await hostFor({ ...want.host, sharedRoot, revit: { launchId } });
 
-  const copy = await client.cloneDocument(
-    { sourcePath: source.path, openCloned: true },
+  const take = (what: string, opened: TrackedDocumentSummary, path: string, mustStay = false) => {
+    cleanup(`${what} closes`, async () => {
+      const { openIncarnationId } = opened.fence;
+      const now = (await client.listDocs()).documents.find(
+        ({ fence }) => fence.openIncarnationId === openIncarnationId,
+      );
+      if (mustStay && !now?.isDisposableCopy)
+        throw Error(`${path} is ${now ? "no longer a disposable copy" : "gone"}; nothing closed.`);
+      if (!now) return;
+      const closed = await client.closeDocument({
+        documentKeyId: now.key.id,
+        expectedFence: now.fence,
+        saveChanges: false,
+      });
+      if (!closed.closed || closed.copyNotDeleted)
+        throw Error(closed.copyNotDeleted ?? `Revit kept ${path} open.`);
+    });
+    const key = documentKeySchema.parse(opened.key.id);
+    const { openIncarnationId: incarnationId, openSequence, keyEpoch } = opened.fence;
+    const fence = { incarnationId, openId: String(openSequence), keyEpoch: keyEpoch ?? 0 };
+    const host = proofHost(instance, signal, { kind: "document", key, fence });
+    return {
+      doc: { key, fence: opened.fence, path },
+      host,
+      async script<T>(code: string, options: { input?: object; rollback?: boolean } = {}) {
+        const { data } = await host.run("scripting.execute", {
+          workspaceKey: "default",
+          sourceName: "proof.cs",
+          scriptContent: code,
+          rollback: false,
+          ...options,
+        });
+        return data as T;
+      },
+    };
+  };
+
+  const copy = await client.cloneDocument({ sourcePath: source.path }, { signal });
+  const opened = await client.openDocument(
+    { path: copy.targetPath, windowMode: want.screen ? "windowed" : "headless" },
     { signal },
   );
-  const opened = copy.openedDocument;
-  if (!opened) throw Error(`Revit copied ${want.model} but did not open it.`);
-  cleanup(`the copy of ${want.model} closes`, async () => {
-    const now = (await client.listDocs()).documents.find(({ key }) => key.id === opened.key.id);
-    const kept = !now
-      ? "is no longer open under its key"
-      : now.fence.openIncarnationId !== opened.fence.openIncarnationId
-        ? "was closed and opened again"
-        : !now.isDisposableCopy && "is no longer the SDK's disposable copy";
-    if (!now || kept) throw Error(`${copy.targetPath} ${kept}, so the fixture closed nothing.`);
-    const closed = await client.closeDocument({
-      documentKeyId: now.key.id,
-      expectedFence: now.fence,
-      saveChanges: false,
-    });
-    if (!closed.closed || closed.copyNotDeleted)
-      throw Error(closed.copyNotDeleted ?? `Revit kept ${copy.targetPath} open.`);
-  });
+  const main = take(`the copy of ${want.model}`, opened, copy.targetPath, true);
   if (copy.sha256Hex !== source.sha256)
     throw Error(`The copy of ${want.model} is not its source: ${copy.sha256Hex}.`);
-  const key = documentKeySchema.parse(opened.key.id);
   const expectWindow = watchRevit(client, revit.pid, scope);
-  const host = proofHost(instance, signal, {
-    kind: "document",
-    key,
-    fence: {
-      incarnationId: opened.fence.openIncarnationId,
-      openId: String(opened.fence.openSequence),
-      keyEpoch: opened.fence.keyEpoch ?? 0,
-    },
-  });
+  let told = false;
 
   return {
     revit: { client, launchId, pid: revit.pid, match, expectWindow },
-    doc: { key, fence: opened.fence, path: copy.targetPath },
-    host,
-    peer: async (): Promise<ProofHost> =>
-      proofHost(await hostFor({ web: false, sharedRoot: instance.paths.shared }), signal),
-    page: (address: string) => openPage(new URL(address, instance.url).href, scope),
-    async script<T>(code: string, options: { input?: object; rollback?: boolean } = {}) {
-      const { data } = await host.run("scripting.execute", {
-        workspaceKey: "default",
-        sourceName: "proof.cs",
-        scriptContent: code,
-        rollback: false,
-        ...options,
-      });
-      return data as T;
+    ...main,
+    folder,
+    async open(file: string, { detach = false } = {}) {
+      const path = resolve(folder, file);
+      if (!path.startsWith(folder + sep)) throw Error(`${path} is outside ${folder}.`);
+      if (!told)
+        console.log(
+          `If this proof is killed, free its Revit with: pe-revit session stop --launch ${launchId} --unsaved discard`,
+        );
+      told = true;
+      const opened = await client.openDocument(
+        {
+          path,
+          openAs: detach ? "detached" : "default",
+          writeCentral: !detach,
+          windowMode: "headless",
+        },
+        { signal },
+      );
+      return take(path, opened, path);
     },
+    peer: async (): Promise<ProofHost> =>
+      proofHost(await hostFor({ sharedRoot: instance.paths.shared }), signal),
+    page: (address: string) => openPage(new URL(address, instance.url).href, scope),
     home: instance.paths.home,
     shared: instance.paths.shared,
     evidence,

@@ -4,13 +4,14 @@ import {
   findSession,
   resolveStateRoot,
 } from "@positive-energy/revit-client/session-discovery";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { closeSync, mkdtempSync, openSync, readFileSync } from "node:fs";
-import { link, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, link, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import { REVIT_LAUNCH_VARIABLE } from "../src/desktop-config.ts";
 
 export interface HostClaim {
@@ -39,8 +40,9 @@ export interface HostInstanceOptions {
   readonly sharedRoot?: string;
   readonly root?: string;
   readonly seed?: (paths: HostInstancePaths, env: NodeJS.ProcessEnv) => unknown;
-  readonly web?: boolean;
+  readonly web?: boolean | "source";
   readonly startupMs?: number;
+  readonly evidence?: string;
 }
 
 const prefix = "pe-host-instance-";
@@ -101,6 +103,7 @@ export async function startHostInstance({
   seed,
   web = true,
   startupMs = 180_000,
+  evidence,
 }: HostInstanceOptions = {}) {
   await sweepAbandoned();
   const root = keptRoot ?? mkdtempSync(join(tmpdir(), `${prefix}${process.pid}-`));
@@ -113,7 +116,13 @@ export async function startHostInstance({
     sdkState: revit ? resolveStateRoot(revit.stateRoot) : join(root, "sdk"),
     log: join(root, "host.log"),
   };
-  await mkdir(paths.home, { recursive: true });
+  const settings = join(paths.home, productPathNames.homeSettingsDirectoryName);
+  await mkdir(settings, { recursive: true });
+  await writeFile(join(settings, "aperture.json"), '{ "gateway": false }', { flag: "wx" }).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    },
+  );
   const env: NodeJS.ProcessEnv = {
     ...Object.fromEntries(
       Object.entries(process.env).filter(
@@ -127,7 +136,13 @@ export async function startHostInstance({
     [REVIT_LAUNCH_VARIABLE]: revit?.launchId,
   };
   await seed?.(paths, env);
+  await promisify(execFile)(process.execPath, [join(import.meta.dirname, "quiet-automations.ts")], {
+    env,
+    windowsHide: true,
+  });
   const log = openSync(paths.log, "a");
+  const spawned = performance.now();
+  const since = () => `${((performance.now() - spawned) / 1000).toFixed(1)} s`;
   const launcher = spawn(
     process.execPath,
     [
@@ -135,7 +150,7 @@ export async function startHostInstance({
       "--no-tray",
       "--base-dir",
       join(root, "t3"),
-      ...(web ? [] : ["--no-web"]),
+      ...(web === "source" ? ["--frontend"] : web ? [] : ["--no-web"]),
     ],
     {
       cwd: join(import.meta.dirname, ".."),
@@ -152,13 +167,28 @@ export async function startHostInstance({
         done(message as HostClaim);
     });
   });
-  const failure = (what: string) =>
-    Error(`${what}\n--- Host log ---\n${readFileSync(paths.log, "utf8").slice(-16_000)}`);
+  const logged = () => readFileSync(paths.log, "utf8");
+  let firstLine = "never";
+  const listening = setInterval(() => {
+    if (!/Plugin host pid=\d+\s+\S/.test(logged())) return;
+    firstLine = since();
+    clearInterval(listening);
+  }, 250).unref();
+  const failure = (what: string) => {
+    const child = Number(/Plugin host pid=(\d+)/.exec(logged())?.[1]);
+    const states = [
+      `launcher ${launcher.exitCode ?? launcher.signalCode ?? "alive"}`,
+      `Host process ${child ? `${child} ${alive(child) ? "alive" : "gone"}` : "not started"}`,
+      `first Host line after: ${firstLine}`,
+    ];
+    return Error(`${what} (${states.join(", ")})\n--- Host log ---\n${logged().slice(-16_000)}`);
+  };
 
   let takeHomeBack: (() => Promise<void>) | undefined;
   let stopped: Promise<void> | undefined;
   const stop = () =>
     (stopped ??= (async () => {
+      clearInterval(listening);
       await takeHomeBack?.();
       if (launcher.connected) launcher.disconnect();
       const late = delay(20_000, "late", { ref: false });
@@ -173,6 +203,10 @@ export async function startHostInstance({
     const { claimed: instanceId, pid, port, state, contextFile } = await claim;
     const url = `http://127.0.0.1:${port}`;
     while ((await fetch(`${url}/_t3/`)).status === 503) await delay(250);
+    const frontend = new RegExp(`Browser: (\\S+)\\nBackend: ${url} \\(pid ${pid}\\)`);
+    let webUrl = web === "source" ? undefined : url;
+    while (!(webUrl ??= frontend.exec(readFileSync(paths.log, "utf8"))?.[1]))
+      await delay(250, undefined, { ref: false });
     const context = readFileSync(contextFile, "utf8").trim();
     if (revit && !revit.peer)
       takeHomeBack = await lendHome(revit.launchId, paths.sdkState, {
@@ -181,8 +215,10 @@ export async function startHostInstance({
         sourceRoot: resolve(import.meta.dirname, "../../../.."),
         ownerPid: process.pid,
       });
+    console.log(`Host ${pid}: first line after ${firstLine}, ready after ${since()}.`);
     return {
       url,
+      webUrl,
       pid,
       instanceId,
       paths: { ...paths, state },
@@ -209,6 +245,7 @@ export async function startHostInstance({
     ]);
   } catch (error) {
     const told = failure(error instanceof Error ? error.message : String(error));
+    if (evidence) await copyFile(paths.log, join(evidence, `host-${launcher.pid}.log`));
     await stop();
     throw told;
   }

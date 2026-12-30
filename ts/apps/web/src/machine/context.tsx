@@ -16,12 +16,12 @@ export type RevitCommand<K extends keyof Actions = keyof Actions> = {
   [A in K]: { key: A; input: z.output<Actions[A]["input"]> };
 }[K];
 export interface OpenOwner {
-  busy: boolean;
+  busy: ReadonlySet<string>;
   revits: Readonly<
     Record<string, { readonly was: readonly string[]; readonly notice: RevitNotice | null }>
   >;
   tell(launchId: string, notice: RevitNotice | null, now?: string): void;
-  run(command: RevitCommand, refusal?: string | null): Promise<OpenOutcome>;
+  run(slot: string, command: RevitCommand, refusal?: string | null): Promise<OpenOutcome>;
 }
 export const OpenOwnerContext = createContext<OpenOwner | null>(null);
 export function useOpenOwner() {
