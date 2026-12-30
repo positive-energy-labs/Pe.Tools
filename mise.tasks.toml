@@ -54,7 +54,7 @@ description = "C# tests that need no Revit"
 run = "python tools/workstation.py with-sdk-source -- dotnet test dotnet/Pe.Shared.Portable.Tests/Pe.Shared.Portable.Tests.csproj"
 
 [test-revit]
-description = "C# tests inside Revit: --project <csproj> --year 2026 --match '*Name*'. Run it again to repeat quickly"
+description = "C# tests inside Revit: --project <csproj> --year 2026 --match '*Name*'. --fresh before landing"
 run = "dotnet tool run pe-revit -- test"
 
 [read-houses]

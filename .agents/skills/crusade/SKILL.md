@@ -52,6 +52,6 @@ For signature-driven defect-list loops without multi-role staffing, see `sensor-
 ## This repo
 
 - Role mission cards live in `.agents/roles/` (`root`, `implementor`, `integrator`, `driver`, `purger`). Default `root` to Gemini Neon; prefer Claude Opus when the plan is heavy on live Revit proof (confirm live model IDs via `orchestrator_capabilities`).
-- Root the run on a Linux checkout on `ext4` (`execute` → "Windows and installers"): writer worktrees live there, and only `windows-desk` work (Revit, WPF, MSI) leaves via exit-5 `NEEDS`. Re-root to Linux before creating the run dir if started on Windows unless told to stay.
+- Root the run on a Linux checkout on `ext4` (`execute` → "Windows and installers"): writer worktrees live there, and only `revit` work (Revit, WPF, MSI) leaves via exit-5 `NEEDS`. Re-root to Linux before creating the run dir if started on Windows unless told to stay.
 - Run directories live under `.artifacts/runs/<run>-<yyyymmdd>/` (seed with `python .agents/skills/retro/scripts/cycle.py --init <run-dir>`); delete worktrees/scratch with `python tools/clean.py <path>`.
 - Execution mechanics live in `execute`; run scripts and invocations (`cycle.py`, `pulse.py`, `cadence.py`) live in `retro`; delegation framing lives in `delegate`.
