@@ -48,7 +48,7 @@ Revit, WPF, installers and signing need an interactive Windows desktop. Portable
 
 - Another machine runs your commit, not your edits. Send a script's path, not its text.
 - `claude` and `codex` CLIs are unavailable on headless cloud boxes, so Pea live drives (`tools/drives/pea-fans.py`) must route to a Windows machine that has those CLIs installed.
-- CI builds and test-installs every installer (the prove job of `.github/workflows/installer-candidate.yml` runs `tools/release-sandbox/Lifecycle.ps1`); read that result first. Dispatch it with `artifact_run_id` to prove an earlier candidate without packing. Local time goes only to what CI cannot reach: Revit, Windows 11 trust prompts, a standard user, the live GitHub download of an update. Use `python tools/release-sandbox/sandbox.py`; a release needs one `run --smart-app-control` pass.
+- CI builds and test-installs every installer (the prove job of `.github/workflows/installer-candidate.yml` runs `mise run prove-installer lifecycle`); read that result first. Dispatch it with `artifact_run_id` to prove an earlier candidate without packing. Local time goes only to what CI cannot reach: Revit, Windows 11 trust prompts, a standard user, the live GitHub download of an update. `mise run prove-installer -- --help` lists the three proofs: `pack`, `lifecycle` in Windows Sandbox (a release needs one `--smart-app-control` pass), and `revit`, which starts Revit on the candidate without installing it.
 - Put JSON and patterns in files, never inline in PowerShell. In Git Bash, set `MSYS_NO_PATHCONV=1` before passing an argument that starts with `/`. Never write source with PowerShell redirection.
 - If only a person can do a step, give them every such step at once.
 

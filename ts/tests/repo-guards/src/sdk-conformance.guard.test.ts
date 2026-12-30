@@ -76,7 +76,7 @@ describe("SDK v2 static conformance guards", () => {
     }
   });
 
-  it("Guard C: every pe-revit command and flag in tools/*.py, tools/release-sandbox/*.ps1, and .github/workflows/*.yml matches real pe-revit CLI grammar", () => {
+  it("Guard C: every pe-revit command and flag in tools/*.py, tools/release-sandbox/*.ps1, ts/scripts/prove-installer.ts and .github/workflows/*.yml matches real pe-revit CLI grammar", () => {
     const helpCache = new Map<string, string>();
     const readHelp = (tokens: readonly string[]): string => {
       const key = tokens.join(" ");
@@ -141,6 +141,7 @@ describe("SDK v2 static conformance guards", () => {
       ...readdirSync(resolve(REPO, "tools/release-sandbox"))
         .filter((f) => f.endsWith(".ps1"))
         .map((f) => resolve(REPO, "tools/release-sandbox", f)),
+      resolve(REPO, "ts/scripts/prove-installer.ts"),
       ...readdirSync(resolve(REPO, ".github/workflows"))
         .filter((f) => f.endsWith(".yml") || f.endsWith(".yaml"))
         .map((f) => resolve(REPO, ".github/workflows", f)),
@@ -179,7 +180,6 @@ describe("SDK v2 static conformance guards", () => {
     const psInvokeSdkRegex = /Invoke-Sdk\s+@\(([^)]+)\)/g;
     const pyArrayInvokeRegex = /"pe-revit"\s*,\s*"--"\s*,\s*([^\])]+)/g;
     const pyDriveSdkRegex = /\bd\.sdk\(\s*['"][^'"]+['"]\s*,\s*([^)]+)\)/g;
-    const pyProvePeRevitRegex = /\b_pe_revit\(\s*([^)]+)\)/g;
 
     for (const file of targetFiles) {
       const content = readFileSync(file, "utf8");
@@ -202,12 +202,6 @@ describe("SDK v2 static conformance guards", () => {
       }
       for (const match of content.matchAll(pyDriveSdkRegex)) {
         const tokens = [...match[1]!.matchAll(/['"]([^'"]+)['"]/g)].map((m) => m[1]!);
-        validateTokens(rel, match[0].replace(/\s+/g, " ").slice(0, 120), tokens);
-      }
-      for (const match of content.matchAll(pyProvePeRevitRegex)) {
-        const rawArgs = match[1]!;
-        if (rawArgs.trimStart().startsWith("*")) continue;
-        const tokens = [...rawArgs.matchAll(/['"]([^'"]+)['"]/g)].map((m) => m[1]!);
         validateTokens(rel, match[0].replace(/\s+/g, " ").slice(0, 120), tokens);
       }
     }

@@ -109,8 +109,8 @@ jobs:
             New-Item -Path $uninstallKey -Force | Out-Null
           }
 
-      - name: Run Windows OS proof
-        run: python tools/prove.py win-os
+      - name: Run the TypeScript tests only Windows can run
+        run: node ts/scripts/windows-tests.ts
 
   verify:
     runs-on: blacksmith-8vcpu-ubuntu-2404

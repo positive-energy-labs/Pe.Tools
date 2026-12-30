@@ -57,6 +57,14 @@ run = "python tools/workstation.py with-sdk-source -- dotnet test dotnet/Pe.Shar
 description = "C# tests inside Revit: --project <csproj> --year 2026 --match '*Name*'. --attach repeats quickly"
 run = "dotnet tool run pe-revit -- test"
 
+[prove-installer]
+description = "Before a release: pack | lifecycle | revit. Prove the installer in Windows Sandbox and real Revit (-- --help)"
+run = "python tools/workstation.py with-sdk-source -- node ts/scripts/prove-installer.ts"
+
+[test-windows]
+description = "Tests that only Windows can run, without Revit"
+run = ["python tools/test_clean.py -v", "python tools/test_workstation.py -v", "node ts/scripts/windows-tests.ts"]
+
 [clean]
 description = "Delete a worktree or scratch folder: <path>. Safe where rm stalls or follows a junction"
 run = "python tools/clean.py"

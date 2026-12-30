@@ -6,9 +6,6 @@ import { expect, test } from "vite-plus/test";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const testScripts = new Set([
-  "tools/release-sandbox/Check.ps1",
-  "tools/release-sandbox/Lifecycle.ps1",
-  "tools/release-sandbox/LoadReport.ps1",
   "ts/apps/host/scripts/host-instance.ts",
   "ts/apps/host/scripts/time-cold-start.ts",
 ]);
