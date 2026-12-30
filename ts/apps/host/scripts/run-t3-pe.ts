@@ -9,7 +9,7 @@ import {
   serviceFilePath,
   sweepDeadServiceFiles,
   type ServiceFile,
-} from "@pe/revit-client/pe-service";
+} from "@positive-energy/revit-client/pe-service";
 import { createJiti } from "jiti";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -114,9 +114,9 @@ const jiti = createJiti(import.meta.url);
 const { resolveDesktopHostConfig } = await jiti.import<typeof import("../src/desktop-config.ts")>(
   "../src/desktop-config.ts",
 );
-const { chooseServicePort } = await jiti.import<typeof import("@pe/revit-client/pe-service-host")>(
-  "@pe/revit-client/pe-service-host",
-);
+const { chooseServicePort } = await jiti.import<
+  typeof import("@positive-energy/revit-client/pe-service-host")
+>("@positive-energy/revit-client/pe-service-host");
 const { hostProcessIdentity } = await jiti.import<typeof import("@pe/host-contracts/contracts")>(
   "@pe/host-contracts/contracts",
 );

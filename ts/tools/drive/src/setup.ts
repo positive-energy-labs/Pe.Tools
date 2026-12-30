@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { RevitAgentClient } from "@pe/revit-client/client";
+import { RevitAgentClient } from "@positive-energy/revit-client/client";
 import {
   adoptHost,
   createSdkClient,

@@ -90,7 +90,7 @@ jobs:
       - name: Compile Release.R25
         run: dotnet build Pe.Tools.slnx -c Release.R25 --no-restore -v:q -nologo
 
-      - name: Stage @pe/revit-client tarball
+      - name: Stage @positive-energy/revit-client tarball
         env:
           GH_TOKEN: ${{ github.token }}
         run: python tools/workstation.py stage-npm-client
@@ -176,7 +176,7 @@ jobs:
           git update-index --assume-unchanged nuget.config
           mise exec -- python tools/ci_setup.py restore
 
-      - name: Stage @pe/revit-client tarball
+      - name: Stage @positive-energy/revit-client tarball
         env:
           GH_TOKEN: ${{ github.token }}
         run: mise exec -- python tools/workstation.py stage-npm-client

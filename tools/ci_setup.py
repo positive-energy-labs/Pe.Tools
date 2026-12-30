@@ -53,7 +53,7 @@ def restore(root):
 def setup(root):
     restore(root)
     if workstation.stage_npm_client() != 0:
-        raise SystemExit("Failed to stage @pe/revit-client tarball")
+        raise SystemExit("Failed to stage @positive-energy/revit-client tarball")
     # Every TypeScript command resolves the ignored native catalog projections, build output of C#.
     subprocess.run(["node", "ts/packages/host-contracts/scripts/ops-catalog-hash.ts"], check=True, cwd=root)
 

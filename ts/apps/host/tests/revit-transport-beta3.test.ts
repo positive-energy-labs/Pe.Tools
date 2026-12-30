@@ -12,8 +12,8 @@ import {
   RevitAgentRpcError,
   RevitRequestNotSentError,
   unwrapOpResult,
-} from "@pe/revit-client/client";
-import { ERROR_CODES, type OpEnvelope } from "@pe/revit-client/protocol";
+} from "@positive-energy/revit-client/client";
+import { ERROR_CODES, type OpEnvelope } from "@positive-energy/revit-client/protocol";
 import { Context, Effect, Layer, Stream } from "effect";
 import { describe, expect, test } from "vite-plus/test";
 import { z } from "zod";

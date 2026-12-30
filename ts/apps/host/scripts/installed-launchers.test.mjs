@@ -438,7 +438,7 @@ test(
     import { createServer } from "node:http";
     import { once } from "node:events";
     import { resolve } from "node:path";
-    import { claimServiceHost, authorizeShutdownFor } from ${JSON.stringify(import.meta.resolve("@pe/revit-client/pe-service-host"))};
+    import { claimServiceHost, authorizeShutdownFor } from ${JSON.stringify(import.meta.resolve("@positive-energy/revit-client/pe-service-host"))};
     let input = "";
     for await (const chunk of process.stdin) input += chunk;
     const { desktopBootstrapSecret: secret, desktopBootstrapToken: token, ...bootstrap } = JSON.parse(input);
@@ -530,7 +530,7 @@ test(
         server.secretOk && server.legacyTokenEmpty && !server.leaked && !server.secretEnv,
         true,
       );
-      const { discoverService } = await import("@pe/revit-client/pe-service");
+      const { discoverService } = await import("@positive-energy/revit-client/pe-service");
       const receipt = await discoverService(root, "host", { verifyOwner: true });
       assert.equal(receipt?.pid, child.pid);
       assert.notEqual(receipt.pid, server.pid);

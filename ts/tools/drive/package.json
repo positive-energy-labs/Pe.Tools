@@ -19,7 +19,7 @@
   "dependencies": {
     "@pe/browser": "workspace:*",
     "@pe/host-contracts": "workspace:*",
-    "@pe/revit-client": "file:../../../.artifacts/sdk/pe-revit-client.tgz"
+    "@positive-energy/revit-client": "file:../../../.artifacts/sdk/pe-revit-client.tgz"
   },
   "devDependencies": {
     "@types/node": "catalog:",

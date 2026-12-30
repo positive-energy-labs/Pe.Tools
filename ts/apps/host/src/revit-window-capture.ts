@@ -11,6 +11,7 @@ import { PictureCaptureStore } from "./captures-route.ts";
 import { requireHostMount } from "./command-registry.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { pinRefusal, RevitOperatorClient, ticksToUnixMs } from "./local/revit-transport.ts";
+import { sessionMayBeLive } from "./machine.ts";
 
 class WindowCaptureProblem extends Schema.TaggedError<WindowCaptureProblem>()(
   "WindowCaptureProblem",
@@ -71,9 +72,7 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
     try: (signal) => operator.listSessions(undefined, signal),
     catch: sdkUnavailable,
   });
-  const rows = all.filter(
-    (row) => row.launchId === session && row.state !== "stopped" && row.state !== "failed",
-  );
+  const rows = all.filter((row) => row.launchId === session && sessionMayBeLive(row));
   if (rows.length > 1)
     return yield* new WindowCaptureProblem({
       status: 409,

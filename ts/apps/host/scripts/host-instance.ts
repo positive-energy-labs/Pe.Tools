@@ -3,7 +3,7 @@ import {
   STATE_ROOT_ENV_VAR,
   findSession,
   resolveStateRoot,
-} from "@pe/revit-client/session-discovery";
+} from "@positive-energy/revit-client/session-discovery";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { closeSync, mkdtempSync, openSync, readFileSync } from "node:fs";

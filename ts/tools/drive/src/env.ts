@@ -24,7 +24,7 @@ import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveStateRoot } from "@pe/revit-client/session-discovery";
+import { resolveStateRoot } from "@positive-energy/revit-client/session-discovery";
 
 export const CHECKOUT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 export const ADDIN = "dotnet/Pe.App/Pe.App.csproj";

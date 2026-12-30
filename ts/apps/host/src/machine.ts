@@ -13,7 +13,7 @@ import {
   discoverService,
   formatProcessStartUtc,
   readServiceFile,
-} from "@pe/revit-client/pe-service";
+} from "@positive-energy/revit-client/pe-service";
 import { Cause, Clock, Context, Deferred, Effect, Layer, Queue, Schedule, Schema } from "effect";
 import { readdir } from "node:fs/promises";
 import { z } from "zod";
@@ -660,7 +660,7 @@ export function processCustody(
 }
 
 export const sessionMayBeLive = (row: Pick<SessionObservation, "state">) =>
-  row.state !== "stopped" && row.state !== "failed";
+  row.state !== "stopped" && row.state !== "failed" && row.state !== "gone";
 
 export function processOf(row: Pick<SessionObservation, "process">): MachineProcessRef | null {
   if (!row.process) return null;

@@ -98,6 +98,7 @@ const say = (
         result: {
           session: {
             ...openRevit(frozenRevit),
+            state: "ready",
             startupDirectory: "/tmp/start",
             journalPath: "/tmp/j",
             stateRoot: "/tmp/state",

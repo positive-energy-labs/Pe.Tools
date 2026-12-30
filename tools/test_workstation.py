@@ -646,7 +646,7 @@ class CleanroomSdkWorkstationTests(unittest.TestCase):
             lockfile = root / "pnpm-lock.yaml"
             lockfile.write_text(
                 "packages:\n"
-                "  '@pe/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
+                "  '@positive-energy/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
                 f"    resolution: {{integrity: {sri}, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}}\n"
                 f"    version: {pin}\n",
                 encoding="utf-8",
@@ -722,7 +722,7 @@ class CleanroomSdkWorkstationTests(unittest.TestCase):
             lockfile = root / "pnpm-lock.yaml"
             lockfile.write_text(
                 "packages:\n"
-                "  '@pe/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
+                "  '@positive-energy/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
                 f"    resolution: {{integrity: {sri}, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}}\n"
                 f"    version: {pin}\n",
                 encoding="utf-8",
@@ -762,7 +762,7 @@ class CleanroomSdkWorkstationTests(unittest.TestCase):
             lockfile = root / "pnpm-lock.yaml"
             lockfile.write_text(
                 "packages:\n"
-                "  '@pe/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
+                "  '@positive-energy/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
                 f"    resolution: {{integrity: {sri}, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}}\n"
                 f"    version: {pin}\n",
                 encoding="utf-8",
@@ -803,7 +803,7 @@ class CleanroomSdkWorkstationTests(unittest.TestCase):
             lockfile = root / "pnpm-lock.yaml"
             lockfile.write_text(
                 "packages:\n"
-                "  '@pe/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
+                "  '@positive-energy/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
                 f"    resolution: {{integrity: {sri}, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}}\n"
                 f"    version: {pin}\n",
                 encoding="utf-8",
