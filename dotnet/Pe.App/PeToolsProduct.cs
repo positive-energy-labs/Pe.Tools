@@ -171,7 +171,7 @@ public sealed class PeToolsProduct : IPeProduct {
     private static bool IsLazyHostAssembly(string simpleName) =>
         string.Equals(simpleName, "Pe.App", StringComparison.OrdinalIgnoreCase)
         || string.Equals(simpleName, "Pe.Revit.WebView", StringComparison.OrdinalIgnoreCase)
-        || simpleName.StartsWith("PeSdk.", StringComparison.OrdinalIgnoreCase)
+        || simpleName.StartsWith("PeSdkRuntime.", StringComparison.OrdinalIgnoreCase)
         || simpleName.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase)
         || simpleName.StartsWith("System.", StringComparison.OrdinalIgnoreCase)
         || simpleName.StartsWith("RevitAPI", StringComparison.OrdinalIgnoreCase)
@@ -181,7 +181,6 @@ public sealed class PeToolsProduct : IPeProduct {
         string.Equals(simpleName, "Pe.App.Generation", StringComparison.OrdinalIgnoreCase)
         || string.Equals(simpleName, "Pe.Revit", StringComparison.OrdinalIgnoreCase)
         || (simpleName.StartsWith("Pe.Revit.", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(simpleName, "Pe.Revit.ServiceClient", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(simpleName, "Pe.Revit.WebView", StringComparison.OrdinalIgnoreCase))
         || string.Equals(simpleName, "Pe.Space", StringComparison.OrdinalIgnoreCase);
 #endif
