@@ -13,6 +13,9 @@ export const proofRun = {
 } satisfies UserConfig["test"];
 
 const inTs = (pattern: string) => ({ pattern, base: "workspace" as const });
+const onlyHouses =
+  process.argv.some((word) => word.includes("houses")) &&
+  !process.argv.some((word) => word.endsWith(".proof.ts") && !word.includes("houses"));
 
 export default defineConfig(({ mode }) => ({
   root: import.meta.dirname,
@@ -39,5 +42,10 @@ export default defineConfig(({ mode }) => ({
           globalSetup: ["../isolated-home/global-setup.ts", "../test-lane.ts"],
           setupFiles: ["../isolated-home/setup.ts"],
         }
-      : { ...proofRun, include: ["*.proof.ts"], globalSetup: ["./src/setup.ts"] },
+      : {
+          ...proofRun,
+          include: ["*.proof.ts"],
+          exclude: onlyHouses ? [] : ["houses.proof.ts"],
+          globalSetup: ["./src/setup.ts"],
+        },
 }));

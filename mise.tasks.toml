@@ -57,6 +57,11 @@ run = "python tools/workstation.py with-sdk-source -- dotnet test dotnet/Pe.Shar
 description = "C# tests inside Revit: --project <csproj> --year 2026 --match '*Name*'. --attach repeats quickly"
 run = "dotnet tool run pe-revit -- test"
 
+[read-houses]
+description = "Read room envelopes from the private houses.json list in Revit (`-- -t <alias>` runs one)"
+dir = "{{config_root}}/ts/tests/proofs"
+run = "pnpm exec vp test run houses.proof.ts"
+
 [prove-installer]
 description = "Before a release: pack | lifecycle | revit. Prove the installer in Windows Sandbox and real Revit (-- --help)"
 run = "python tools/workstation.py with-sdk-source -- node ts/scripts/prove-installer.ts"

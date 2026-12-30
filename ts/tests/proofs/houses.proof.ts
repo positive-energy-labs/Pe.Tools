@@ -1,0 +1,112 @@
+import { createPeClient } from "@pe/product-catalog/catalog";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { expect, test } from "vite-plus/test";
+import { z } from "zod";
+import { checkout } from "./src/prepare.ts";
+import { withRevit } from "./src/with-revit.ts";
+
+const str = z.string();
+const planSchema = z.object({
+  standIn: str,
+  year: z.number(),
+  folder: str,
+  houses: z.record(
+    str,
+    z.object({
+      source: str,
+      links: z.record(str, str).optional(),
+      linkless: z.boolean().optional(),
+      rooms: z.record(str, z.record(str, z.array(z.tuple([z.number(), z.number()])))).optional(),
+      reads: z.record(str, z.array(str)),
+    }),
+  ),
+});
+
+const gitCommon = () =>
+  execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+    cwd: checkout,
+    encoding: "utf8",
+  }).trim();
+const fixtures =
+  process.env.PE_PRIVATE_FIXTURES ?? join(dirname(gitCommon()), ".private", "fixtures");
+const planFile = join(fixtures, "houses.json");
+if (!existsSync(planFile))
+  throw Error(`No houses list at ${planFile}; create it or set PE_PRIVATE_FIXTURES.`);
+const plan = planSchema.parse(JSON.parse(readFileSync(planFile, "utf8")));
+const cs = (name: string) => readFileSync(join(checkout, "tools/load-geometry", name), "utf8");
+
+for (const [alias, house] of Object.entries(plan.houses)) {
+  test(
+    alias,
+    withRevit({ year: plan.year, model: plan.standIn }, async (p) => {
+      await mkdir(plan.folder, { recursive: true });
+      const copies: string[] = [];
+      const model = join(plan.folder, `${alias}.rvt`);
+      const findDoc = async (signal?: AbortSignal) =>
+        (await p.revit.client.listDocs(signal)).documents.find(
+          (d) =>
+            d.key.id !== p.doc.key && (d.key.title?.startsWith(alias) || d.key.modelPath === model),
+        );
+      try {
+        const quiet = async (source: string, name: string) => {
+          const copy = join(plan.folder, name);
+          copies.push(copy);
+          await copyFile(source, copy);
+          const found = await p.script<{ workshared: boolean; references: unknown[] }>(
+            cs("quiet-copy.cs"),
+            { input: { copy, links: {} } },
+          );
+          expect(
+            found.workshared || found.references.length > 0 || house.linkless,
+            name,
+          ).toBeTruthy();
+          return copy;
+        };
+        const links: Record<string, string> = {};
+        for (const [i, [part, source]] of Object.entries(house.links ?? {}).entries())
+          links[part] = await quiet(source, `${alias}-link${i}.rvt`);
+        await quiet(house.source, `${alias}.rvt`);
+        const opened = await p.script<{
+          title: string;
+          placed: { document: string | null; off: number }[];
+        }>(cs("open-copy.cs"), { input: { copy: model, links } });
+        expect(opened.placed.length).toBeGreaterThanOrEqual(Object.keys(links).length);
+        expect(
+          opened.placed.every((r) => r.document && r.off < 1e-6),
+          JSON.stringify(opened),
+        ).toBe(true);
+        const doc = await findDoc(p.signal);
+        if (!doc) throw Error(`Opened ${alias} (${opened.title}) not found in Revit.`);
+        if (house.rooms)
+          await p.script(cs("draw-rooms.cs"), { input: { copy: model, rooms: house.rooms } });
+        const pe = createPeClient(p.host.url, p.host.fetch);
+        const headers = { "x-pe-document-key": encodeURIComponent(doc.key.id) };
+        for (const [name, views] of Object.entries(house.reads)) {
+          const seconds: number[] = [];
+          let answer: unknown;
+          for (let i = 0; i < 2; i++) {
+            const started = performance.now();
+            answer = await pe.call(
+              "operation.call",
+              { body: { key: "rooms.envelope", request: { views } } },
+              { headers },
+            );
+            seconds.push(Math.round((performance.now() - started) / 100) / 10);
+          }
+          await writeFile(
+            join(plan.folder, `${name}.envelope.json`),
+            JSON.stringify({ seconds, opened, answer }, null, 1),
+          );
+        }
+      } finally {
+        const open = await findDoc();
+        if (open)
+          await p.revit.client.closeDocument({ documentKeyId: open.key.id, saveChanges: false });
+        await Promise.all(copies.map((file) => rm(file, { force: true })));
+      }
+    }),
+  );
+}
