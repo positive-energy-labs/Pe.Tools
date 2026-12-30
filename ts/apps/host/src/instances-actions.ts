@@ -510,12 +510,13 @@ type InstancesAnswer = z.output<(typeof commands)["instances.answer"]["input"]>;
 
 const bindAnswer = Effect.fn("Instances.bindAnswer")(function* (
   operator: RevitOperatorService,
+  config: DesktopHostConfigValue,
   ctx: BindContext,
   input: InstancesAnswer,
 ) {
   const { selection, process: expected } = input.session;
   const { process, launchId } = yield* productIO("session.gone", () =>
-    findRevit(operator, selection, AbortSignal.timeout(15_000)),
+    findRevit(operator, config, selection, AbortSignal.timeout(15_000)),
   );
   if (
     process.pid !== expected.pid ||
@@ -1489,7 +1490,9 @@ export function instancesExecutors(
       { key: "instances.answer", input: commands["instances.answer"].input },
       {
         bind: (input, ctx) =>
-          Effect.flatMap(requireOperator(deps), (operator) => bindAnswer(operator, ctx, input)),
+          Effect.flatMap(requireOperator(deps), (operator) =>
+            bindAnswer(operator, getConfig(), ctx, input),
+          ),
         run: (input, step) =>
           Effect.flatMap(requireOperator(deps), (operator) =>
             answerDialog(operator, getConfig(), input, step),

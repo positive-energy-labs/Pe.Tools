@@ -9,7 +9,8 @@ import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { readFile } from "node:fs/promises";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { requireHostMount } from "./command-registry.ts";
-import { RevitOperatorClient, ticksToUnixMs } from "./local/revit-transport.ts";
+import { DesktopHostConfig } from "./desktop-config.ts";
+import { pinRefusal, RevitOperatorClient, ticksToUnixMs } from "./local/revit-transport.ts";
 
 class WindowCaptureProblem extends Schema.TaggedError<WindowCaptureProblem>()(
   "WindowCaptureProblem",
@@ -57,6 +58,13 @@ const captureWindow = Effect.fn("RevitWindowCapture.take")(function* (
     const match = sessions.filter((item) => item.sessionId === session && item.sdkSessionId);
     if (match.length === 1 && match[0]?.sdkSessionId) session = match[0].sdkSessionId;
   }
+  const pinned = pinRefusal(yield* DesktopHostConfig, session);
+  if (pinned)
+    return yield* new WindowCaptureProblem({
+      status: 409,
+      problem: "runtime.owner-mismatch",
+      message: pinned,
+    });
   if (previous && previous.sdkSession.session !== session) return yield* stale();
 
   const all = yield* Effect.tryPromise({

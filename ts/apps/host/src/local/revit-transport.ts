@@ -120,13 +120,24 @@ export function findPeProduct(
   );
 }
 
+export function pinRefusal(
+  { revitState }: Pick<OperatorConfig, "revitState">,
+  launchId: string | null | undefined,
+  wanted = `session '${launchId}'`,
+): string | null {
+  const only = revitState.kind === "isolated" ? revitState.launchId : undefined;
+  return !only || launchId?.toLowerCase() === only.toLowerCase()
+    ? null
+    : `This Host works only with Revit session '${only}', so it did not touch ${wanted}.`;
+}
+
 export function sessionOwnedByConfig(
   observation: PublicSessionObservation,
   config: OperatorConfig | undefined,
 ): boolean {
   if (!config) return true;
-  const only = config.revitState.kind === "isolated" ? config.revitState.launchId : undefined;
-  if (only) return observation.launchId.toLowerCase() === only.toLowerCase();
+  if (config.revitState.kind === "isolated" && config.revitState.launchId)
+    return pinRefusal(config, observation.launchId, "") === null;
   if (observation.lane && observation.lane.toLowerCase() !== config.lane.toLowerCase()) {
     return false;
   }

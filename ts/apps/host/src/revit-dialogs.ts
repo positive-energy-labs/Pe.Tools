@@ -9,7 +9,7 @@ import type { SeatDialogSnapshot } from "@pe/host-contracts/pe-revit-contract";
 import { productRefusal } from "@pe/host-internal/product-command";
 import { resolveStateRoot } from "@pe/revit-client/process-identity";
 import type { DesktopHostConfigValue } from "./desktop-config.ts";
-import type { RevitOperatorService } from "./local/revit-transport.ts";
+import { pinRefusal, type RevitOperatorService } from "./local/revit-transport.ts";
 
 const READ_LIMIT_MS = 10_000;
 
@@ -75,6 +75,7 @@ export async function readDialogs(
 
 export async function findRevit(
   operator: RevitOperatorService,
+  config: DesktopHostConfigValue,
   selection: SdkSessionSelection,
   signal: AbortSignal,
 ): Promise<{ readonly process: NativeProcess; readonly launchId: string | null }> {
@@ -84,6 +85,8 @@ export async function findRevit(
   );
   const pid = "pid" in selection ? selection.pid : row?.process?.pid;
   const wanted = "id" in selection ? `session '${selection.id}'` : `process ${selection.pid}`;
+  const pinned = pinRefusal(config, "id" in selection ? selection.id : row?.launchId, wanted);
+  if (pinned) throw productRefusal(pinned, "runtime.owner-mismatch");
   const found =
     pid === undefined
       ? null

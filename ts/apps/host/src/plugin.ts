@@ -66,6 +66,7 @@ export type {
   T3RunLifecycleEvent,
   T3RunRef,
 } from "./local/plugin-types.ts";
+import { pinRefusal } from "./local/revit-transport.ts";
 
 export const peaDroppedT3Tools = [
   "t3_project_list",
@@ -574,6 +575,7 @@ export default async function registerPePlugin(
     (headers) =>
       // effect-edge: process-main
       Effect.runSync(claimedServiceAuthority(runtime.lifecycle))?.(headers) ?? false,
+    (launchId) => pinRefusal(config, launchId),
   );
 
   host.registerHttpHandler((req, res) => {
