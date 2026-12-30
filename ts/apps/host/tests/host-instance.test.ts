@@ -229,7 +229,7 @@ test("a running Host reports and holds open only its own files", async ({ skip }
   const checkout = join(import.meta.dirname, "../../../..");
   const programs = family(pid).flatMap((id) => {
     const exe = readlinkSync(`/proc/${id}/exe`);
-    const cli = /[^\0]*\/pe\.revit\.cli\/(?=[^\0]*\/pe-revit\.dll\0)/.exec(read(id, "cmdline"));
+    const cli = /[^\0]*\/pesdk\.cli\/(?=[^\0]*\/pe-revit\.dll\0)/.exec(read(id, "cmdline"));
     return [...(exe.endsWith("/dotnet") ? [`${dirname(exe)}/`] : []), ...(cli ?? [])];
   });
   expect(new Set(programs).size).toBe(2);
