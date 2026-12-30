@@ -47,6 +47,11 @@ const spaceBasisSchema = Schema.Struct({
     keyEpoch: Schema.Number,
   }),
   revision: Schema.Number,
+  savedRevision: Schema.optional(Schema.NullOr(Schema.Number)),
+  documentVersionGuid: Schema.optional(Schema.NullOr(Schema.String)),
+  numberOfSaves: Schema.optional(Schema.NullOr(Schema.Number)),
+  fingerprint: Schema.optional(Schema.NullOr(Schema.String)),
+  linkedSources: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
 });
 
 const uuid = Schema.String.check(Schema.isUUID());
