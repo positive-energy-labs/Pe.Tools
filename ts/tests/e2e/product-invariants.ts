@@ -523,14 +523,14 @@ export async function verifySettingsFirmAndConflictSave(options: {
   readonly page: BrowserPage;
   readonly browserInput: ReturnType<typeof gestures>;
   readonly exceptions: unknown[];
-  readonly root: string;
+  readonly firm: string;
   readonly networkUrls: readonly string[];
   readonly readResponses: readonly ReadResponseRecord[];
   readonly actionResponses: readonly ActionResponseRecord[];
 }): Promise<void> {
-  const { page, browserInput, exceptions, root, networkUrls, readResponses, actionResponses } =
+  const { page, browserInput, exceptions, firm, networkUrls, readResponses, actionResponses } =
     options;
-  const ductsPath = join(root, "firm", "Settings", "ducts.json");
+  const ductsPath = join(firm, "Settings", "ducts.json");
 
   await page.evaluate(() => {
     const select = document.querySelector<HTMLSelectElement>('select[aria-label="Setting owner"]');

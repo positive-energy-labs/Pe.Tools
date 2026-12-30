@@ -503,3 +503,144 @@ test.each(screens)(
   },
   120_000,
 );
+
+test("Chromium: Save at once after Enter keeps one or several edits, stops on a refused edit, and refuses foreign changes in plain words", async () => {
+  let firm = "";
+  const host = await bootHost({
+    webRoot: webClient,
+    setupHomes: ({ firmHome }) => void (firm = firmHome),
+    exchange: () => jsonReply({}, 409),
+  });
+  const browser = await openBrowser({ mode: "headless" });
+  try {
+    const page = await browser.page();
+    await page.send("Page.enable");
+    await page.send("Emulation.setDeviceMetricsOverride", {
+      width: 1400,
+      height: 1000,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await page.send("Page.navigate", { url: `${host.baseUrl}/settings` });
+    const input = gestures(page);
+    const cell = (label: string) => `[data-sheet-cell="${label}"] ${VALUE}`;
+    const text = () => page.evaluate(() => document.body.innerText);
+    const saved = () => {
+      const p = join(firm, "Settings", "ducts.json");
+      return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : null;
+    };
+    const saveSel = 'button[aria-label="Save ducts settings at firm"]';
+    const held: string[] = [];
+    page.subscribe(({ method, params }) => {
+      if (method === "Fetch.requestPaused") held.push((params as { requestId: string }).requestId);
+    });
+    await expect.poll(text).toContain("Design friction");
+    await input.click('select[aria-label="Setting owner"]');
+    await input.press("d");
+    await input.press("Enter");
+    const firmChoice = 'fieldset[aria-label="Setting tier"] label:nth-of-type(3) input';
+    await expect
+      .poll(async () => {
+        await input.click(firmChoice);
+        return page.evaluate(
+          (s) => !!document.querySelector<HTMLInputElement>(s)?.checked,
+          firmChoice,
+        );
+      })
+      .toBe(true);
+    const typeAndEnter = async (label: string, words: string) => {
+      await wheelToSetting(page, label);
+      await expect.poll(() => input.click(cell(label))).toMatchObject({ outcome: "done" });
+      await input.press(words[0]!);
+      await expect
+        .poll(() => input.type(`${cell(label)} input`, words.slice(1)))
+        .toMatchObject({ outcome: "done" });
+      await input.press("Enter");
+    };
+    const hold = (urlPattern: string) => page.send("Fetch.enable", { patterns: [{ urlPattern }] });
+    const releaseOne = async () => {
+      await expect.poll(() => held.length).toBeGreaterThan(0);
+      await page.send("Fetch.continueRequest", { requestId: held.shift()! });
+    };
+    const saveReady = () =>
+      expect
+        .poll(() =>
+          page.evaluate(
+            (s) => document.querySelector(s)?.getAttribute("aria-disabled") ?? null,
+            saveSel,
+          ),
+        )
+        .toBeNull();
+    const clickSave = async () =>
+      expect(await input.click(saveSel)).toMatchObject({ outcome: "done" });
+
+    await typeAndEnter("Design friction", "0.12");
+    await clickSave();
+    await expect.poll(saved).toMatchObject({ designFriction: 0.12 });
+
+    await typeAndEnter("Design friction", "0.11");
+    await saveReady();
+    await hold("*/pe/cells/edit*");
+    await typeAndEnter("Velocity limit supply", "950");
+    await clickSave();
+    await releaseOne();
+    await expect
+      .poll(saved)
+      .toMatchObject({ designFriction: 0.11, criteria: { velocityLimitFpm: { supply: 950 } } });
+    await page.send("Fetch.disable");
+
+    await typeAndEnter("Design friction", "0.13");
+    await saveReady();
+    await typeAndEnter("Design friction", "0.1 in");
+    await expect.poll(text).toContain("A value with a unit is read by Revit");
+    await input.press("Escape");
+    await clickSave();
+    await expect.poll(saved).toMatchObject({ designFriction: 0.13 });
+
+    await typeAndEnter("Design friction", "0.14");
+    await saveReady();
+    await hold("*/pe/cells/edit*");
+    await typeAndEnter("Design friction", "0.1 in");
+    await clickSave();
+    await releaseOne();
+    await expect.poll(text).toContain("A value with a unit is read by Revit");
+    expect(saved().designFriction).toBe(0.13);
+    await input.press("Escape");
+
+    const hdrs = { "content-type": "application/json", "x-pe-runtime-service": host.serviceName };
+    const { revision } = (await page.evaluate(
+      (h) =>
+        fetch("/pe/route-state/settings?file=firm/Settings/ducts.json", { headers: h }).then((r) =>
+          r.json(),
+        ),
+      hdrs,
+    )) as { revision: number };
+    await hold("*/pe/route-state/settings*");
+    const target = { at: "setting", tier: "firm", owner: "ducts", path: ["designFriction"] };
+    const key = {
+      binding: "file",
+      route: "settings",
+      file: { home: "firm", path: "Settings/ducts.json" },
+    };
+    const body = JSON.stringify({
+      edits: [{ target, value: 0.15 }],
+      seen: [{ key, revision }],
+      meta: { surface: { kind: "route", id: "settings" }, gestureId: randomUUID() },
+    });
+    expect(
+      await page.evaluate(
+        (p) => fetch("/pe/cells/edit", { method: "POST", ...p }).then((r) => r.json()),
+        { headers: hdrs, body },
+      ),
+    ).toMatchObject({ ok: true });
+    await clickSave();
+    await expect
+      .poll(text)
+      .toContain("This changed while you were working. Review the updated values, then try again.");
+    expect(await text()).not.toMatch(/route:|input\.work|revision/i);
+    expect(saved().designFriction).toBe(0.13);
+  } finally {
+    await browser.close();
+    await host.close();
+  }
+}, 90_000);

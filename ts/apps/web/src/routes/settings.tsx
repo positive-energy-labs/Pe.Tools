@@ -114,7 +114,7 @@ function useSettingsScreen(s: Surface, pick: Pick, setPick: (pick: Pick) => void
           unread ??
           stage.error ??
           stage.blocked ??
-          (stage.staged.length ? null : "Nothing staged")
+          (stage.staged.length || (s.work.doc && s.work.loading) ? null : "Nothing staged")
         }
         act={() =>
           saveFile({

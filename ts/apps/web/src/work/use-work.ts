@@ -95,6 +95,9 @@ type WorkState<T> = {
   readonly error: string | null;
   readonly loading: boolean;
 };
+const STALE = "This changed while you were working. Review the updated values, then try again.";
+export const staleText = (code: unknown, text: string) =>
+  code === "stale_revision" || code === "action.stale_revision" ? STALE : text;
 type WorkPorts = { readonly feed: FeedClient; readonly client: Pick<typeof peClient, "response"> };
 type DraftUpdate = { readonly revision?: number; readonly reload?: boolean };
 type EditParticipant = {
@@ -132,9 +135,10 @@ export async function submitStep(client: WorkPorts["client"], key: WorkKey, body
     return { result: wire?.ok === false ? String(wire.error) : null };
   }
   const answer = await writeResult(response);
+  const stale = !answer.ok && "code" in answer && answer.code === "stale_revision";
   return answer.ok
     ? { result: null, answer }
-    : { result: refusalText(answer), reload: "code" in answer && answer.code === "stale_revision" };
+    : { result: stale ? STALE : refusalText(answer), reload: stale };
 }
 
 async function editWorks(
@@ -189,8 +193,8 @@ async function editWorks(
     return {
       ok: false,
       stale,
-      error: wire?.error ?? `The edit was refused (${response.status})`,
-      cells: wire?.cells ?? [],
+      error: staleText(wire?.code, wire?.error ?? `The edit was refused (${response.status})`),
+      cells: stale ? [] : (wire?.cells ?? []),
     };
   };
   const runInside = (index: number): Promise<WorkOutcome> => {
@@ -211,7 +215,7 @@ const outcomeOf = (result: RouteStateWriteResult): WorkOutcome =>
     : {
         ok: false,
         stale: "code" in result && result.code === "stale_revision",
-        error: refusalText(result),
+        error: staleText("code" in result && result.code, refusalText(result)),
       };
 
 export function openWork<TSchema extends z.ZodType>(
@@ -230,6 +234,8 @@ export function openWork<TSchema extends z.ZodType>(
   };
   let written: Promise<unknown> = Promise.resolve();
   let latestHeld: Held<Doc> | undefined;
+  let queued = 0;
+  let failedEdit = "";
   const engine = createLiveRead<WorkState<Doc>>({
     initial: { value: undefined, error: null, loading: true },
     source,
@@ -257,12 +263,17 @@ export function openWork<TSchema extends z.ZodType>(
     send: (
       held: Held<Doc> | undefined,
     ) => Promise<{ readonly result: R; readonly value?: Held<Doc>; readonly reload?: boolean }>,
+    eager = false,
   ): Promise<R> => {
+    queued += 1;
     const release = engine.hold();
+    if (eager) engine.invalidate();
     const sent = written.then(() => send(latestHeld));
     written = sent
       .then(
         (answer) => {
+          const res = answer.result as WorkOutcome | undefined;
+          if (res?.ok === false) failedEdit = res.cells?.[0]?.reason ?? res.error;
           if (answer.value !== undefined) {
             latestHeld = answer.value;
             engine.commit({ value: answer.value, error: null, loading: false });
@@ -270,7 +281,11 @@ export function openWork<TSchema extends z.ZodType>(
         },
         () => undefined,
       )
-      .finally(release);
+      .finally(() => {
+        queued -= 1;
+        if (queued === 0) failedEdit = "";
+        release();
+      });
     return written.then(() => sent).then((answer) => answer.result);
   };
   const adopt = (held: Held<Doc>, result: RouteStateWriteResult) => {
@@ -296,7 +311,7 @@ export function openWork<TSchema extends z.ZodType>(
         if (answer.revision !== undefined && held)
           latestHeld = { ...held, revision: answer.revision };
         return { result: answer.result, reload: answer.reload };
-      }),
+      }, true),
   };
   const sendApply = (
     patches: readonly RouteStatePatch[],
@@ -369,9 +384,10 @@ export function openWork<TSchema extends z.ZodType>(
         if (!answer || workKey(answer.handle.key) !== workKey(key)) return response;
         return held ? { ...adopt(held, answer), result: null } : { result: null, reload: true };
       }),
-    save: (send: () => Promise<CommandOutcome>, landed: (doc: Doc) => void) =>
-      write<CommandOutcome>(async () => {
-        const result = await send();
+    save: (send: (revision?: number) => Promise<CommandOutcome>, landed: (doc: Doc) => void) =>
+      write<CommandOutcome>(async (held) => {
+        if (failedEdit) return { result: { kind: "failed", id: "", error: failedEdit } };
+        const result = await send(held?.revision);
         const value = result.kind === "done" && (await read().catch(() => null));
         if (!value) return { result, reload: true };
         landed(value.doc);
@@ -457,7 +473,7 @@ export interface BoundWorkHandle<TDoc = unknown> extends WorkDoor {
   readonly problems: readonly WorkProblem[];
   readonly seq: number | undefined;
   readonly save: (
-    send: () => Promise<CommandOutcome>,
+    send: (revision?: number) => Promise<CommandOutcome>,
     landed: (doc: TDoc) => void,
   ) => Promise<CommandOutcome>;
 }
