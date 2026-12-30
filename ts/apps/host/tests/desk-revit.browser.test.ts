@@ -253,6 +253,14 @@ const clickIn = (page: Page, scope: string, label: string) =>
     scope,
     label,
   );
+const hintOf = (page: Page, label: string) =>
+  page.evaluate((name) => {
+    const button = [...document.querySelectorAll("[data-desk-verbs] button")].find(
+      (each) => each.ariaLabel === name,
+    );
+    const hint = button?.getAttribute("interestfor");
+    return (hint && document.getElementById(hint)?.textContent?.trim()) || null;
+  }, label);
 const blockedVerbs = (page: Page) =>
   page.evaluate(() =>
     [...document.querySelectorAll("[data-desk-verbs] > button, [data-desk-verbs] [aria-pressed]")]
@@ -298,6 +306,9 @@ test("Chromium: a force stop of a Revit that answers again is refused, and the D
     "/settings?desk=whole",
   );
   await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["force stop"]);
+  expect(await hintOf(page, "force stop")).toBe(
+    `pe-revit session stop --launch ${SDK_SESSION_ID} --unsaved discard --force`,
+  );
   const answers = sessionCensus([openRevit(process, open)]);
   sdk.say({
     replies: {
@@ -380,4 +391,25 @@ test("Chromium: a force stop refused because the Revit check failed can be press
   await press();
   await expect.poll(stops).toEqual([expect.stringContaining('"force":true')]);
   await expect.poll(() => deskText(page)).toContain("The request ended.");
+}, 60_000);
+
+test("Chromium: a stop that cannot save a document names it, and Revit stays on the Desk", async () => {
+  const said =
+    "Session 'sdk-1' was not stopped. These documents have unsaved changes: 'Pump room'. 'Pump room' has no file to save to. Save them, with 'docs save' or by stopping with --unsaved keep, or stop with --unsaved discard to lose them.";
+  const { page, sdk } = await openPage(
+    { "session stop": { error: { code: 409, peCode: "INVALID_REQUEST", message: said } } },
+    "/settings?desk=whole",
+  );
+  await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["restart", "stop"]);
+  expect(await hintOf(page, "stop")).toBe(
+    `pe-revit session stop --launch ${SDK_SESSION_ID} --unsaved keep`,
+  );
+  expect(await clickIn(page, "[data-desk-verbs]", "stop")).toBe(true);
+  await expect.poll(() => clickIn(page, ":popover-open", "save and stop")).toBe(true);
+  await expect.poll(() => deskText(page)).toContain("'Pump room' has no file to save to.");
+  expect(sdk.asked().filter((line) => line.startsWith("session.stop"))).toEqual([
+    expect.stringContaining('"unsavedPolicy":"keep"'),
+  ]);
+  await expect.poll(() => blockedVerbs(page)).toEqual([]);
+  expect(await verbsAt(page, SESSION_ID)).toEqual(["restart", "stop"]);
 }, 60_000);

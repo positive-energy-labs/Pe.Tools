@@ -16,7 +16,6 @@ import {
   pidOf,
   processOf,
   selectionOf,
-  selectorWords,
   stakeOf,
   type OpenDocument,
 } from "./session";
@@ -188,7 +187,7 @@ export function useLifecycle({
       else setRestartOpen(false);
     }
   };
-  const selector = selectorWords(row);
+  const selector = `--launch ${row.launchId}`;
   const force = phase === "unresponsive";
   const pid = pidOf(row);
   const stakes = <Stakes session={session} />;
@@ -198,6 +197,7 @@ export function useLifecycle({
     )
     .map(documentName);
   const keeps = !cloudEdited.length;
+  const stopPolicy: Policy = force ? "force" : keeps ? "keep" : "discard";
   const target = `Revit ${row.revitMajorYear} ${nameOf(row)}${pid ? ` · pid ${pid}` : ""}`;
   const verbs = (
     <>
@@ -237,7 +237,7 @@ export function useLifecycle({
         open={stopOpen}
         onOpenChange={setStopOpen}
         {...{ label: force ? "force stop" : "stop", refusal: blocked, busy, target }}
-        hint={`pe-revit session stop ${selector}`}
+        hint={`pe-revit session stop ${selector} --unsaved ${force ? "discard --force" : stopPolicy}`}
         commit={
           force ? "force stop, discard edits" : keeps ? "save and stop" : "stop, discard edits"
         }
@@ -260,7 +260,7 @@ export function useLifecycle({
             <p>Stop never syncs. Saved edits that are not synced stay on this PC.</p>
           </>
         }
-        onCommit={() => run("stop", force ? "force" : keeps ? "keep" : "discard")}
+        onCommit={() => run("stop", stopPolicy)}
       >
         {!force && keeps && (
           <Button

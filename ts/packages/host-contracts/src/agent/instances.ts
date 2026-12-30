@@ -176,7 +176,7 @@ export const instancesActions = {
     catalogEffect: "SessionWrite",
     title: "Quit Revit",
     finds: ["quit", "exit revit", "stop revit", "shut down revit", "kill revit", "close revit"],
-    says: "Stop the explicitly supplied session incarnation, keeping or discarding unsaved changes as the caller chose.",
+    says: "Stop the explicitly supplied session incarnation, keeping (saving first) or discarding unsaved changes as the caller chose. When keep cannot save a document, the stop is refused, also with force, and the refusal names it.",
     dirties: ["sdk"],
     needs: "session",
     effect: "command",
