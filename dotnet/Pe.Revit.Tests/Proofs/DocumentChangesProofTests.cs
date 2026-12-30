@@ -22,7 +22,7 @@ public sealed class DocumentChangesProofTests {
             Assert.That(Unchanged(before), Is.True);
 
             var other = new DocumentBasis(before.Opening,
-                new(before.Fence.DocumentKeyId, before.Fence.OpenIncarnationId, before.Fence.OpenSequence + 1, before.Fence.RevisionSequence, before.Fence.KeyEpoch),
+                new(before.Fence.DocumentKeyId, OpenFence.NewIncarnationId(), before.Fence.OpenSequence, before.Fence.RevisionSequence, before.Fence.KeyEpoch),
                 before.SavedRevision, before.DocumentVersionGuid, before.NumberOfSaves, before.Fingerprint, before.LinkedSources);
             Assert.That(doc.ChangesSince(other).Verdict, Is.EqualTo(DocumentChangeIntervalVerdict.Opaque));
             Assert.That(Unchanged(other), Is.False);
@@ -60,6 +60,30 @@ public sealed class DocumentChangesProofTests {
             bool Unchanged(DocumentBasis since) => Check(since).Unchanged;
         } finally {
             doc.Close(false);
+        }
+    }
+
+    [Test]
+    public void ABasisFromBeforeADiscardedEditIsOpaqueAfterTheFileIsReopened(UIApplication uiApplication) {
+        using var scope = new Pe.Revit.Tests.Proofs.ScopedTestTracker(uiApplication);
+        var directory = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(DocumentChangesProofTests));
+        var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
+        try {
+            var path = RevitFamilyFixtureHarness.SaveDocumentCopy(doc, directory, "reopened");
+            var before = doc.CaptureBasis();
+            using (var transaction = new Transaction(doc, "Edit that is never saved")) {
+                transaction.Start();
+                _ = Level.Create(doc, 42);
+                Assert.That(transaction.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            Assert.That(doc.Close(false), Is.True);
+            doc = uiApplication.Application.OpenDocumentFile(path);
+
+            var since = doc.ChangesSince(before);
+            Assert.That((since.Verdict, since.OpaqueReason),
+                Is.EqualTo((DocumentChangeIntervalVerdict.Opaque, "incarnation_mismatch")));
+        } finally {
+            if (doc.IsValidObject) doc.Close(false);
         }
     }
 }
