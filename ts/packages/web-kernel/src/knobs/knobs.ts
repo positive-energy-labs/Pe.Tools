@@ -1,4 +1,4 @@
-import { browserHasDocument } from "../shell/browser-address";
+import { browserHasDocument } from "../shell/browser-address.ts";
 
 export type Cost = "live" | "refetch";
 type Base<T> = {
