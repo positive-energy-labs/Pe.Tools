@@ -4,13 +4,14 @@ import {
   findSession,
   resolveStateRoot,
 } from "@positive-energy/revit-client/session-discovery";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { closeSync, mkdtempSync, openSync, readFileSync } from "node:fs";
 import { copyFile, link, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import { REVIT_LAUNCH_VARIABLE } from "../src/desktop-config.ts";
 
 export interface HostClaim {
@@ -115,7 +116,13 @@ export async function startHostInstance({
     sdkState: revit ? resolveStateRoot(revit.stateRoot) : join(root, "sdk"),
     log: join(root, "host.log"),
   };
-  await mkdir(paths.home, { recursive: true });
+  const settings = join(paths.home, productPathNames.homeSettingsDirectoryName);
+  await mkdir(settings, { recursive: true });
+  await writeFile(join(settings, "aperture.json"), '{ "gateway": false }', { flag: "wx" }).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    },
+  );
   const env: NodeJS.ProcessEnv = {
     ...Object.fromEntries(
       Object.entries(process.env).filter(
@@ -129,6 +136,10 @@ export async function startHostInstance({
     [REVIT_LAUNCH_VARIABLE]: revit?.launchId,
   };
   await seed?.(paths, env);
+  await promisify(execFile)(process.execPath, [join(import.meta.dirname, "quiet-automations.ts")], {
+    env,
+    windowsHide: true,
+  });
   const log = openSync(paths.log, "a");
   const spawned = performance.now();
   const since = () => `${((performance.now() - spawned) / 1000).toFixed(1)} s`;
