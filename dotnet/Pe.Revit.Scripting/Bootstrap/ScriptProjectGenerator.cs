@@ -1,6 +1,9 @@
 using Pe.Revit.Scripting.References;
 using System.Security;
 using System.Text;
+#if NET5_0_OR_GREATER
+using System.Runtime.Loader;
+#endif
 
 namespace Pe.Revit.Scripting.Bootstrap;
 
@@ -228,22 +231,19 @@ public sealed class ScriptProjectGenerator(
         string assemblyName,
         string runtimeAssemblyPath
     ) {
-        var loadedAssemblyPath = AppDomain.CurrentDomain.GetAssemblies()
-            .Where(assembly => !assembly.IsDynamic)
-            .Where(assembly => string.Equals(
-                assembly.GetName().Name,
-                assemblyName,
-                StringComparison.OrdinalIgnoreCase
-            ))
-            .Select(assembly => assembly.Location)
-            .FirstOrDefault(path => !string.IsNullOrWhiteSpace(path) && File.Exists(path));
-        if (!string.IsNullOrWhiteSpace(loadedAssemblyPath))
-            return loadedAssemblyPath;
-
-        var siblingAssemblyPath = Path.Combine(
-            Path.GetDirectoryName(runtimeAssemblyPath) ?? string.Empty,
-            $"{assemblyName}.dll"
-        );
-        return File.Exists(siblingAssemblyPath) ? siblingAssemblyPath : null;
+        string? FindIn(IEnumerable<System.Reflection.Assembly> list) => list
+            .Where(a => !a.IsDynamic && string.Equals(a.GetName().Name, assemblyName, StringComparison.OrdinalIgnoreCase))
+            .Select(a => a.Location).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p) && File.Exists(p));
+        var sibling = Path.Combine(Path.GetDirectoryName(runtimeAssemblyPath) ?? string.Empty, $"{assemblyName}.dll");
+#if NET5_0_OR_GREATER
+        var gen = AssemblyLoadContext.GetLoadContext(typeof(ScriptProjectGenerator).Assembly);
+        return (gen is not null ? FindIn(gen.Assemblies) : null)
+            ?? (File.Exists(sibling) ? sibling : null)
+            ?? FindIn(AssemblyLoadContext.Default.Assemblies)
+            ?? AssemblyLoadContext.All.Where(c => !c.IsCollectible && !ReferenceEquals(c, AssemblyLoadContext.Default) && !ReferenceEquals(c, gen))
+                .Select(c => FindIn(c.Assemblies)).FirstOrDefault(p => p is not null);
+#else
+        return FindIn(AppDomain.CurrentDomain.GetAssemblies()) ?? (File.Exists(sibling) ? sibling : null);
+#endif
     }
 }

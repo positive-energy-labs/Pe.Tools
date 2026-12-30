@@ -1,5 +1,6 @@
 using Autodesk.Revit.UI;
 using Pe.App.Generation.Commands;
+using Pe.App.Generation.Host;
 using Pe.App.Shell;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.FamilyFoundry;
@@ -13,10 +14,12 @@ using PeSdk.Public.Db;
 using PeSdk.Public.Ui;
 using PeSdk.Public.Wire;
 using Pe.Revit.Scripting.Execution;
+using Pe.Revit.Scripting.Run;
 using Pe.Revit.Scripting.Transport;
 using Pe.Revit.SettingsRuntime.Modules;
 using Pe.Revit.Space;
 using Pe.Shared.HostContracts.Operations;
+using Pe.Shared.HostContracts.Run;
 using Pe.Shared.Product;
 using Serilog;
 using System.IO;
@@ -121,6 +124,7 @@ public sealed class PeAppGeneration : IPeShellGeneration {
             ProductOpDispatcher.BindOperation(host.Catalog, op, queue, documents);
             boundKeys.Add(op.Key);
         }
+        _ = PeRunDispatcher.Bind(host.Catalog, scripting.ExecutionService, new CsMemberRegistry(), queue, documents, RevitReceiptTransport.EnterRequest);
         this._ownerToken = PeAppShell.ClaimGenerationOwnership();
         OpRegistry.BoundKeys = boundKeys.ToArray();
         Log.Information("SDK op catalog bound {Count} product operations.", boundKeys.Count);
@@ -144,6 +148,7 @@ public sealed class PeAppGeneration : IPeShellGeneration {
                 queue, documents, op, requestId, bodyJson, expectedOpenId, isCurrent, onAdmit, ct).ConfigureAwait(false);
             return new FindInvokeReply(forward, verdict, code, detail, resultJson);
         });
+        PeAppShell.FindUiPortSlot.Bind(FindUiPortService.CreateHandler(queue, documents));
 
         PeAppShell.ApsAuthCommand.Bind(GenerationCommands.ExecuteApsAuth);
         PeAppShell.CacheParametersServiceCommand.Bind(GenerationCommands.ExecuteCacheParametersService);
