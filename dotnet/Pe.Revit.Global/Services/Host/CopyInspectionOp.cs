@@ -8,10 +8,7 @@ using System.Security.Cryptography;
 namespace Pe.Revit.Global.Services.Host;
 
 internal static class CopyInspectionOp {
-    [Op("instances.inspect-copy", OpSubject.None, OpTouches.Metadata, Internal = true, IsPublic = false,
-        Title = "Inspect Disposable Copy", Does = "Read native worksharing metadata from the admitted copy before instances.open.",
-        Thread = OpThread.Revit, Cost = OpCost.Bounded)]
-    private static CopyInspection Inspect(CopyInspectionRequest request, CancellationToken cancellation) {
+    internal static CopyInspection Inspect(CopyInspectionRequest request, CancellationToken cancellation) {
         if (HostRuntime.ConnectedSessionId is not { } session || request.Session != session
             || DocumentTrackerAccessor.Current?.ListDocuments().Any() != false)
             throw BridgeOperationExceptions.BadRequest("Copy inspection requires the exact new empty Revit process.");

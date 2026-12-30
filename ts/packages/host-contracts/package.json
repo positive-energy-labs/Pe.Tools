@@ -143,13 +143,13 @@
     "access": "public"
   },
   "scripts": {
-    "build": "node scripts/ops-catalog-hash.ts && vp pack",
+    "build": "vp pack",
     "dev": "vp pack --watch",
     "test": "vp test run",
     "check": "vp check",
     "prepublishOnly": "vp run build",
-    "codegen": "node scripts/ops-catalog-hash.ts && node scripts/route-links-cs.ts",
-    "codegen:check": "node scripts/route-links-cs.ts --check",
+    "codegen": "node ../../scripts/extract-api-index.ts",
+    "codegen:check": "node ../../scripts/extract-api-index.ts",
     "codegen:verify-live": "node --import jiti/register scripts/verify-live.ts"
   },
   "dependencies": {

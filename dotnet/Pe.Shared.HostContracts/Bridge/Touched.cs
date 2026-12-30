@@ -3,7 +3,6 @@ using System.Runtime.Serialization;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using Newtonsoft.Json.Linq;
-using Newtonsoft.Json.Serialization;
 using Pe.Shared.RevitData;
 
 namespace Pe.Shared.HostContracts.Bridge;
@@ -68,32 +67,6 @@ public abstract record Touched {
     }
 }
 
-[Description("The native receipt contains a payload on success or an error on failure. Both include observed document effects.")]
-public sealed record OpReceiptResponse {
-    private OpReceiptResponse(Touched touched) => this.Touched = touched;
-
-    public JRaw? Payload { get; private init; }
-    public Touched Touched { get; }
-    public JRaw? Evidence { get; private init; }
-    public string? Error { get; private init; }
-    public int? StatusCode { get; private init; }
-    public string? Outcome { get; private init; }
-
-    public static OpReceiptResponse Ok(JRaw? payload, Touched touched, JRaw? evidence = null) =>
-        new(touched ?? throw new ArgumentNullException(nameof(touched))) { Payload = payload ?? new JRaw("null"), Evidence = evidence };
-
-    public static OpReceiptResponse Failed(string error, int statusCode, Touched touched, string? outcome = null) =>
-        new(touched ?? throw new ArgumentNullException(nameof(touched))) {
-            Error = error ?? throw new ArgumentNullException(nameof(error)), StatusCode = statusCode, Outcome = outcome
-        };
-
-    private static readonly JsonSerializerSettings Json = new() {
-        NullValueHandling = NullValueHandling.Ignore,
-        ContractResolver = new DefaultContractResolver { NamingStrategy = new CamelCaseNamingStrategy() }
-    };
-
-    public string ToJson() => JsonConvert.SerializeObject(this, Json);
-}
 
 public sealed class TouchedConverter : JsonConverter<Touched> {
     public override bool CanWrite => false;

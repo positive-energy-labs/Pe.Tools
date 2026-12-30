@@ -53,13 +53,6 @@ internal sealed class ScopedTestTracker : IDisposable {
 
 [TestFixture]
 public sealed class BridgeDocumentWireTests {
-    private static IReadOnlyDictionary<string, Op> _ops = null!;
-
-    [OneTimeSetUp]
-    public void RegisterOps() {
-        _ops = OpRegistry.Read([typeof(Pe.App.Host.ParameterBridgeOps).Assembly]);
-    }
-
     [Test]
     public void Sdk_dispatch_refuses_a_parameter_write_at_the_pre_Save_As_fence(UIApplication ui) {
         using var scoped = new ScopedTestTracker(ui);
@@ -77,17 +70,18 @@ public sealed class BridgeDocumentWireTests {
             }.ToString(Formatting.None);
             document.SaveAs(Path.Combine(folder, "Successor.rvt"));
             tracker.SyncWithUiApplication(ui);
-            var op = _ops["revit.apply.parameter-values"];
-            var body = JsonConvert.SerializeObject(new ParameterValueApplyRequest([], DryRun: true), RevitDataJson.Wire);
+            var members = new Pe.Shared.HostContracts.Run.CsMemberRegistry();
+            var apply = members.Add(Pe.App.Host.ParameterBridgeOps.Apply, requiresVia: true).Descriptor.MemberId;
+            var body = JsonConvert.SerializeObject(new { member = apply, input = new ParameterValueApplyRequest([], DryRun: true), mode = "commit" }, RevitDataJson.Wire);
             using var queue = new InlineRevitTaskQueue(ui);
             var context = new PeBasicOperationContext(
                 Guid.NewGuid().ToString("D"),
-                op.Key,
+                "pe.run",
                 body,
                 staleFence,
                 CancellationToken.None,
                 metadataJson);
-            var reply = ProductOpDispatcher.ExecuteSdkAsync(op, context, queue, tracker);
+            var reply = new Pe.Revit.Scripting.Run.PeRunDispatcher(new Pe.Revit.Scripting.Transport.ScriptingBridgeMessageHandler(() => ui).ExecutionService, members, queue, tracker).ExecuteAsync(context);
             Assert.That(reply.IsCompleted, Is.True);
             var outcome = reply.GetAwaiter().GetResult();
             Assert.That(outcome.Verdict, Is.EqualTo(OpVerdict.Rejected));

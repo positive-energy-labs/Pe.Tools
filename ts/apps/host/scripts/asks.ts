@@ -8,7 +8,7 @@ import { buildCapabilities } from "@pe/product-catalog/capability-rows";
 import { z } from "zod";
 import { catalogWorkSpecs } from "../src/catalog-work-actions.ts";
 import { createRouteRegistrations } from "../src/catalog/routes.ts";
-import { builtinPeaSkillSnapshots } from "../src/catalog/skill-publication.ts";
+import { defaultCapabilityIcon, capabilityFamilyOf } from "@pe/host-contracts/agent";
 import { scriptSourceRevision } from "../src/script-revision.ts";
 
 const HELP = `asks.ts [--check | --write | --json | --doors | --find <words> | --held [folder]]
@@ -76,11 +76,30 @@ const ratchetSchema = z.strictObject({
 });
 type Ask = z.infer<typeof askSchema> & { family: string };
 
+const index = z
+  .object({
+    violations: z.array(z.unknown()).max(0),
+    symbols: z
+      .array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          kind: z.string(),
+          summary: z.string(),
+          finds: z.array(z.string()),
+          family: z.string(),
+          source: z.string(),
+        }),
+      )
+      .min(1),
+  })
+  .parse(JSON.parse(readFileSync(resolve(ROOT, "ts/.generated/api-index/api.json"), "utf8")));
+
 function catalogRows(): Capability[] {
   const unbound: Parameters<typeof createRouteRegistrations>[0] = () => {
     throw new Error("asks.ts builds the catalog without a host");
   };
-  return buildCapabilities(
+  const rows = buildCapabilities(
     {
       ops: [],
       routes: [
@@ -88,10 +107,33 @@ function catalogRows(): Capability[] {
         ...Object.values(catalogWorkSpecs),
       ],
       packages: [],
-      skills: builtinPeaSkillSnapshots(),
+      skills: [],
     },
     scriptSourceRevision,
   );
+  for (const entry of index.symbols) {
+    const skill = entry.kind === "skill";
+    const name = entry.name.split("/").at(-1)!;
+    const key = skill ? `skill:@product/skills/${name}` : entry.id;
+    const kind = skill ? "skill" : "document";
+    const family = capabilityFamilyOf(key);
+    rows.push({
+      key,
+      kind,
+      icon: defaultCapabilityIcon(kind),
+      title: skill ? name.replaceAll("-", " ").replace(/^./, (c) => c.toUpperCase()) : entry.name,
+      description: entry.summary,
+      finds: entry.finds,
+      needs: "nothing",
+      effect: "query",
+      mutates: false,
+      input: {},
+      source: skill ? "skills" : entry.source,
+      rank: skill ? 3 : 1,
+      ...(family ? { family } : {}),
+    });
+  }
+  return rows;
 }
 
 const format = (...flags: string[]) =>
@@ -162,7 +204,10 @@ function problems(rows: readonly Capability[], asks: readonly Ask[]) {
   const named = [...keys, ...Object.keys(peaProductTools)].filter((name) => name.length > 5);
   const seen = new Set<string>();
   const homeless = rows
-    .filter((row) => !row.family)
+    .filter(
+      (row) =>
+        !row.family && !index.symbols.some((symbol) => symbol.id === row.key && symbol.family),
+    )
     .map(
       (row) =>
         `${row.key} has no family. Pea's prompt tells it what it can do one family at a time, so a capability outside every family is one Pea is never told about. Add its key prefix to the family a coworker would look under, in familyKeys (ts/packages/host-contracts/src/agent/capability-family.ts).`,

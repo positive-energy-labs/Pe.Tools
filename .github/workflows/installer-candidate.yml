@@ -66,8 +66,8 @@ jobs:
       - name: Install the TypeScript workspace
         run: pnpm --dir ts install --frozen-lockfile
 
-      - name: Build the native op catalog
-        run: node ts/packages/host-contracts/scripts/ops-catalog-hash.ts --release
+      - name: Generate member contracts and the API index
+        run: node ts/scripts/extract-api-index.ts
 
       - name: Pack the unsigned candidate
         env:

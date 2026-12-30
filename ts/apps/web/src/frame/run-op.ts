@@ -33,7 +33,7 @@ const unknown = (code: string, message: string): OpOutcome => ({
 });
 
 const opResult = z.object({
-  kind: z.literal("pe.op.result"),
+  kind: z.literal("pe.find.ui.result"),
   id: z.string(),
   ok: z.boolean(),
   verdict: z.string(),
@@ -42,8 +42,12 @@ const opResult = z.object({
 });
 type FindMessage =
   | { kind: "pe.find.ready" }
-  | { kind: "pe.focus-return" }
-  | { kind: "pe.op"; id: string; key: string; request: object };
+  | {
+      kind: "pe.find.ui";
+      id: string;
+      action: "navigate" | "handoff" | "focus-return";
+      args?: object;
+    };
 type Listener = (event: { data: unknown }) => void;
 type FindWebView = {
   postMessage(message: FindMessage): void;
@@ -55,6 +59,13 @@ const isWebView = (view: unknown): view is FindWebView =>
 export const findPage = (): FindWebView | undefined => {
   const view = window.chrome?.webview;
   return isWebView(view) ? view : undefined;
+};
+
+export const returnFindFocus = () => {
+  const page = findPage();
+  if (browserAddress().pathname === "/find")
+    page?.postMessage({ kind: "pe.find.ui", id: crypto.randomUUID(), action: "focus-return" });
+  else window.chrome?.webview?.postMessage({ kind: "pe.focus-return" });
 };
 
 const nativeDoor = () => (browserAddress().pathname === "/find" ? findPage() : undefined);
@@ -73,7 +84,7 @@ export const findRevitCommand =
   (commandId: string): FindOp =>
   async (target) => {
     const door = nativeDoor();
-    if (door) return viaPage(door, "revit.apply.command.execute", { commandId });
+    if (door) return viaPage(door, "handoff", { commandId });
     const opened = openForAct(target);
     if ("outcome" in opened) return opened;
     try {
@@ -98,7 +109,7 @@ function openForAct(target: FindTarget | null): OpenedTarget | OpOutcome {
       "Revit has not identified this document's open session. Reopen Find and try again.",
     );
   try {
-    findPage()?.postMessage({ kind: "pe.focus-return" });
+    returnFindFocus();
   } catch (error) {
     return refused("FocusReturnFailed", error instanceof Error ? error.message : String(error));
   }
@@ -116,9 +127,9 @@ export async function runOp(
   target: FindTarget | null,
 ): Promise<OpOutcome> {
   const door = nativeDoor();
-  const { effect, allowsFind } = hostOpSafety[key];
-  if (door && allowsFind) return viaPage(door, key, request);
-  if (effect === "Read") {
+  const { effect } = hostOpSafety[key];
+  if (door && effect === "Navigate") return viaPage(door, "navigate", request);
+  if (effect === "Read" || effect === "TransactRead") {
     try {
       return {
         ok: true,
@@ -167,7 +178,11 @@ export async function runOp(
   }
 }
 
-function viaPage(page: FindWebView, key: string, request: object): Promise<OpOutcome> {
+function viaPage(
+  page: FindWebView,
+  action: "navigate" | "handoff",
+  args: object,
+): Promise<OpOutcome> {
   const id = crypto.randomUUID();
   return new Promise((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -199,7 +214,7 @@ function viaPage(page: FindWebView, key: string, request: object): Promise<OpOut
       30_000,
     );
     try {
-      page.postMessage({ kind: "pe.op", id, key, request });
+      page.postMessage({ kind: "pe.find.ui", id, action, args });
     } catch (error) {
       done(unknown("PostFailed", error instanceof Error ? error.message : String(error)));
     }

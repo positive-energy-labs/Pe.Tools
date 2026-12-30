@@ -72,7 +72,7 @@ public sealed partial class ScriptRunProofTests {
             Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.RuntimeFailed));
             Assert.That(diagnostic, Does.Contain(exceptionType).And.Contain("cancelled by the script").And.StartWith("local-cancellation.cs(1): "));
             Assert.That(Said(result, "cancel", ScriptDiagnosticSeverity.Error), Is.Empty);
-            Assert.That(ProductOpDispatcher.OutcomeFromRun(_ops["scripting.execute"], ran, after: null).Verdict, Is.Not.EqualTo(OpVerdict.Cancelled));
+            Assert.That(ran.Reply.Verdict, Is.Not.EqualTo(OpVerdict.Cancelled));
         } finally { _ = document.Close(false); }
     }
 
@@ -91,7 +91,7 @@ public sealed partial class ScriptRunProofTests {
             var (ran, result) = Run(document, Seeds(script, delete, keep), "stop", cancellation: stop.Token);
             Assert.That(result.Output, Does.Contain("commit 1: Committed").And.Contain("commit 2: Committed"));
             Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Cancelled));
-            Assert.That(ProductOpDispatcher.OutcomeFromRun(_ops["scripting.execute"], ran, after: null).Verdict, Is.EqualTo(OpVerdict.Cancelled));
+            Assert.That(ran.Reply.Verdict, Is.EqualTo(OpVerdict.Cancelled));
             Assert.That(Snapshot.Of(document, delete, keep).Facts, Is.EqualTo(before.Facts));
             Assert.That(ran.Touched, Is.InstanceOf<Touched.RolledBack>());
             Assert.That(result.Changes!.Kept, Is.False);

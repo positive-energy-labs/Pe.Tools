@@ -22,17 +22,9 @@ public enum ElectricalPanelCapacitySource {
     PanelScheduleData
 }
 
-public record ElectricalPanelsCatalogRequest(
-    ElectricalPanelFilter? Filter
-);
-
 public record ElectricalCircuitsCatalogRequest(
     ElectricalCircuitFilter? Filter,
     ElectricalCircuitsCatalogOptions? Options = null
-);
-
-public record ElectricalLoadClassificationsCatalogRequest(
-    ElectricalLoadClassificationFilter? Filter
 );
 
 public record ElectricalPanelFilter {

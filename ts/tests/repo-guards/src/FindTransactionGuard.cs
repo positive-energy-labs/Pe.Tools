@@ -22,8 +22,7 @@ while (Console.ReadLine() is { Length: > 0 } path) {
             directive => directive.NamespaceOrType.GetLastToken().ValueText);
     bool HasName(string name, Func<string, bool> matches) => matches(name) || aliases[name].Any(matches);
     foreach (var method in root.DescendantNodes().OfType<MethodDeclarationSyntax>()) {
-        if (!method.AttributeLists.SelectMany(list => list.Attributes)
-                .Any(attribute => HasName(attribute.Name.GetLastToken().ValueText, name => name is "Op" or "OpAttribute")) ||
+        if (method.Identifier.ValueText is not ("Navigate" or "Handoff") &&
             !method.ParameterList.Parameters.Any(parameter =>
                 parameter.Type is { } type && HasName(type.GetLastToken().ValueText, name => name is "Navigate" or "Handoff")))
             continue;

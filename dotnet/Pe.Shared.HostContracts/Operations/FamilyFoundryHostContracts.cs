@@ -8,9 +8,6 @@ namespace Pe.Shared.HostContracts.Operations;
 [Description("Diagnostic for the Family Foundry host operations: a closed code, a JSON path, a message, an optional fix.")]
 public sealed record FamilyFoundryDiagnostic(string Code, string Path, string Message, string? Suggestion = null);
 
-[Description("Plan a spec (`{ select, patch, run }` JSON) against the active family document.")]
-public sealed record FamilyPlanRequest(string SpecJson, ExecutionOptions? ExecutionOptions = null);
-
 [Description(
     "Plan a spec against exactly the named loaded families (exact, case-sensitive, no duplicates); the spec's `select` is the\n" +
     "default scope only when none are passed. A name is the stable identity: an id names one load only.\n            ")]

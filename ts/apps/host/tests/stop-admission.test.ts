@@ -287,7 +287,12 @@ test("P-024: Stop sends POST /op/:id/cancel over the wire while AuthorityDb's wr
             }),
           run: (_p: null, step: import("@pe/host-core").StepRunner) =>
             step
-              .native({ key, sessionId: endpoint.sessionId, body: {}, target: null })
+              .native({
+                key: "revit.context.summary",
+                sessionId: endpoint.sessionId,
+                body: {},
+                target: null,
+              })
               .pipe(Effect.as({})),
         });
 

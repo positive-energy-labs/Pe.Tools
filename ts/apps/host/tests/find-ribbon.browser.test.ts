@@ -13,7 +13,7 @@ const LEAF = "revit.apply.command.execute";
 
 declare global {
   interface Window {
-    sent: Array<{ kind?: string; key?: string; request?: { commandId?: string } }>;
+    sent: Array<{ kind?: string; action?: string; args?: { commandId?: string } }>;
   }
 }
 
@@ -84,19 +84,19 @@ test("Chromium: Find posts Save through /pe/do in a browser, the Revit pane and 
             postMessage: (message: {
               kind?: string;
               id?: string;
-              request?: { commandId?: string };
+              args?: { commandId?: string };
             }) => {
               window.sent.push(message);
               if (kind !== "revit") return;
               if (message.kind === "pe.find.ready") setTimeout(() => say(show));
-              if (message.kind === "pe.op")
+              if (message.kind === "pe.find.ui")
                 setTimeout(() =>
                   say({
-                    kind: "pe.op.result",
+                    kind: "pe.find.ui.result",
                     id: message.id,
                     ok: true,
                     verdict: "ok",
-                    result: message.request,
+                    result: message.args,
                   }),
                 );
             },
@@ -146,7 +146,7 @@ test("Chromium: Find posts Save through /pe/do in a browser, the Revit pane and 
       expect(doors).toEqual(["/pe/do"]);
       await expect.poll(() => findOpen(page)).toBe(false);
       expect(
-        await page.evaluate(() => window.sent.filter((m) => m.kind === "pe.op")),
+        await page.evaluate(() => window.sent.filter((m) => m.kind === "pe.find.ui")),
         view,
       ).toEqual([]);
       const [receipt] = await settle(host.journal.read({ document: DOC_KEY }));
@@ -157,10 +157,10 @@ test("Chromium: Find posts Save through /pe/do in a browser, the Revit pane and 
     const page = await open("/find", "revit");
     await pick(page, "Save", "File > Save");
     await expect
-      .poll(() =>
-        page.evaluate(() => window.sent.filter(({ key }) => key === "revit.apply.command.execute")),
-      )
-      .toMatchObject([{ kind: "pe.op", request: { commandId: "ID_REVIT_FILE_SAVE" } }]);
+      .poll(() => page.evaluate(() => window.sent.filter(({ action }) => action === "handoff")))
+      .toMatchObject([
+        { kind: "pe.find.ui", action: "handoff", args: { commandId: "ID_REVIT_FILE_SAVE" } },
+      ]);
     expect({ doors, posted }).toEqual({ doors: [], posted: [] });
   } finally {
     await browser.close();

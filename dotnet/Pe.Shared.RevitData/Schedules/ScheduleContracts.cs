@@ -62,10 +62,6 @@ public record ScheduleCatalogRequest {
     public RevitDataOutputBudget? Budget { get; init; }
 }
 
-public record ScheduleProfilesQueryRequest(
-    ScheduleProfilesQuery? Query = null
-);
-
 public record ScheduleQueryRequest(
     ScheduleQuery? Query = null
 );

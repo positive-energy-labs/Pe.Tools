@@ -695,7 +695,7 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
               opName: req.opName,
               verdict: "committed",
               effectKnowledge: "confirmed",
-              result: { ok: true },
+              result: { runId: req.requestId, verdict: "ok", result: { ok: true } },
             }),
           watchEvents: async function* (opts?: { signal?: AbortSignal }) {
             if (watchMode === "one-then-silent") {
@@ -721,7 +721,7 @@ describe("Desktop adapter invariants (P-013 to P-020)", () => {
 
         const reply = yield* transport.invokeOp("sess-loopback", {
           requestId: "r1",
-          opName: "test.op",
+          opName: "revit.context.summary",
           input: {},
           expectedProductId: "Pe.Tools",
         });

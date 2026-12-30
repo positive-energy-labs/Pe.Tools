@@ -84,7 +84,6 @@ internal sealed class FindOverlay(ToolbarWebViews owner) : IDisposable {
         var source = args.Source;
         bool Current() => this._page == page && page.IsCurrent(sender, source, version);
         if (!Current()) return;
-        string? id = null;
         try {
             if (JsonNode.Parse(args.WebMessageAsJson) is not JsonObject message) return;
             var kind = message["kind"]?.GetValue<string>();
@@ -92,59 +91,13 @@ internal sealed class FindOverlay(ToolbarWebViews owner) : IDisposable {
                 this._ready = version;
                 return;
             }
-            if (kind == "pe.focus-return") {
-                this.ReturnToCanvas();
-                return;
-            }
             if (kind == FindUiMessageParser.MessageKind) {
                 if (page.Ready && this._ready == version && this._frame?.CanvasVisible == true && message["id"]?.GetValue<string>() is { } uiId)
                     await this.HandleFindUiAsync(args.WebMessageAsJson, uiId, page, Current);
                 return;
             }
-            if (kind != "pe.op" || !page.Ready || this._ready != version || this._frame?.CanvasVisible != true) return;
-            id = message["id"]?.GetValue<string>();
-            if (id is null) return;
-            var key = message["key"]?.GetValue<string>();
-            if (!Guid.TryParseExact(id, "D", out var requestId) || key is null
-                || !PeAppShell.FindLookupSlot.TryInvoke(lookup => lookup(key), out var lookupResult)
-                || lookupResult is not { Found: true }) {
-                Reply("refused", "OperationUnavailable", "This request cannot run in One Find.");
-                return;
-            }
-            var body = message["request"]?.ToJsonString() ?? "{}";
-            var close = message["closeOnAdmit"]?.GetValue<bool>() ?? lookupResult.CloseOnAdmit;
-            var show = this._seq;
-            if (!PeAppShell.FindInvokeSlot.TryInvoke(
-                    handler => handler(key, requestId, body, this._openId, Current, close ? this.ReturnToCanvas : null, this._lifetime.Token),
-                    out var invokeTask) || invokeTask is null) {
-                Reply("refused", "OperationUnavailable", "This request cannot run in One Find.");
-                return;
-            }
-            var reply = await invokeTask;
-            if (close && this._seq == show && Current()) this.ReturnToCanvas();
-            if (reply.Forward) RevitReceipts.Operation(requestId.ToString("D"), key, reply.Verdict);
-            Reply(reply.Verdict, reply.Code, reply.Detail, reply.ResultJson);
         } catch (Exception error) {
             Log.Debug(error, "One Find message could not be completed");
-            if (id is not null) Reply("failed", "OneFindFailed", "The One Find request could not be completed.");
-        }
-
-        void Reply(string verdict, string? code, string? detail, string? resultJson = null) {
-            if (!Current()) return;
-            var reply = new JsonObject {
-                ["kind"] = "pe.op.result",
-                ["id"] = id,
-                ["ok"] = verdict == "ok",
-                ["verdict"] = verdict
-            };
-            if (resultJson is not null) reply["result"] = JsonNode.Parse(resultJson);
-            if (code is not null) {
-                reply["error"] = new JsonObject {
-                    ["code"] = code,
-                    ["message"] = detail ?? code
-                };
-            }
-            page.Core.PostWebMessageAsJson(reply.ToJsonString());
         }
     }
 

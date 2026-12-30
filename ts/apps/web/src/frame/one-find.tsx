@@ -10,7 +10,15 @@ import { emptyListSearch, type ListSearch } from "@pe/host-contracts/agent/list-
 import { Palette, useCollection, type Node } from "@pe/ui/list";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 import { previousOf, useResourceReading } from "#/host/environment-state";
-import { findOp, findPage, findRevitCommand, runOp, type FindOp, type FindTarget } from "./run-op";
+import {
+  findOp,
+  findPage,
+  returnFindFocus,
+  findRevitCommand,
+  runOp,
+  type FindOp,
+  type FindTarget,
+} from "./run-op";
 
 const FACETS = ["Commands", "Views", "Families", "Elements"] as const;
 const groups = [
@@ -74,7 +82,7 @@ export function BareFind() {
         show={shown?.seq ?? 0}
         query={query}
         onQuery={setQuery}
-        onEscape={() => findPage()?.postMessage({ kind: "pe.focus-return" })}
+        onEscape={returnFindFocus}
         onDone={() => {}}
       />
     </main>

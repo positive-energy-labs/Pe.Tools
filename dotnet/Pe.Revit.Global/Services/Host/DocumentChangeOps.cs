@@ -7,10 +7,7 @@ using RevitDocument = Pe.Revit.Operations.RevitDocument;
 namespace Pe.Revit.Global.Services.Host;
 
 internal static class DocumentChangeOps {
-    [Op("revit.context.document-changes", OpSubject.Document, OpTouches.Metadata,
-        Title = "Check whether a model changed since a reading", Finds = ["has the model changed", "is it still current", "stale", "changed since", "anything new"], Does = "Check whether the document or a named domain is unaffected since an exact SDK basis. Incomplete or opaque history always returns Unknown.",
-        Cost = OpCost.Cheap)]
-    private static DocumentChangesData Check(DocumentChangesRequest request, RevitDocument document) {
+    internal static DocumentChangesData Check(DocumentChangesRequest request, RevitDocument document) {
         if (request.Since?.Fence is null)
             return new DocumentChangesData(false, DocumentChangeVerdict.Unknown, null, "Missing SDK document basis.");
         var since = request.Since.ToSdk();

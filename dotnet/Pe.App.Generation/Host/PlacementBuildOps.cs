@@ -10,14 +10,7 @@ using Pe.Shared.RevitData.Placement;
 namespace Pe.App.Host;
 
 internal static class PlacementBuildOps {
-    [Op("placement.build", OpSubject.Document, OpTouches.Geometry, Internal = true,
-        Does = "Execute placement Solve, Manual/Automatic Convert, or Keep on the live project document with pre-mutation live target recheck, Settled Decision #1 rollback/keep invariants, FE #3 lookalike preservation, and FE #4 terminal loop-back refusal inside one non-modal RejectErrors transaction. Called through the host build orchestrator via ActionJournal.",
-        Title = "Build Placement",
-        Finds = ["placement", "build", "convert", "keep", "duct", "draft", "rollback"],
-        Cost = OpCost.Mutation,
-        Thread = OpThread.Revit,
-        Example = """{ "action": "convert", "mode": "manual", "level": "Level 1" }""")]
-    private static PlacementBuildOutcome Build(
+    internal static PlacementBuildOutcome Build(
         PlacementBuildRequest request,
         ProjectDocument document,
         ModelWrite scope,

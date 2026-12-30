@@ -9,13 +9,6 @@ public enum ProjectParameterBindingKind {
     Type
 }
 
-public record ProjectParameterBindingsRequest(
-    LoadedFamiliesFilter? Filter = null,
-    ProjectParameterBindingsFilter? BindingFilter = null,
-    RevitDataProjectionRequest? Projection = null,
-    RevitDataOutputBudget? Budget = null
-);
-
 public record ProjectParameterBindingsFilter {
     public List<ParameterReference> Parameters { get; init; } = [];
     public string? ParameterNameContains { get; init; }

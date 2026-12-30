@@ -40,10 +40,6 @@ public record ElectricalPanelScheduleProjectionOptions {
     public int? MaxRows { get; init; }
 }
 
-public record ElectricalPanelSchedulesQueryRequest(
-    ElectricalPanelSchedulesQuery? Query = null
-);
-
 public record ElectricalPanelSchedulesQuery(
     ElectricalPanelSchedulesQueryKind Kind = ElectricalPanelSchedulesQueryKind.ScheduleReferences,
     List<long>? ScheduleIds = null,

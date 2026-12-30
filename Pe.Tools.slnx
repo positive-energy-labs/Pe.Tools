@@ -31,16 +31,6 @@
     <Project Path="dotnet/Pe.App.Shell/Pe.App.Shell.csproj" />
     <Project Path="dotnet/Pe.App.Generation/Pe.App.Generation.csproj" />
     <!-- Catalog metadata uses the .NET 8 add-in and its desktop references. -->
-    <Project Path="dotnet/Pe.Dev.Catalog/Pe.Dev.Catalog.csproj">
-        <Build Solution="Debug.R23|*" Project="false" />
-        <Build Solution="Debug.R24|*" Project="false" />
-        <Build Solution="Debug.R23.Tests|*" Project="false" />
-        <Build Solution="Debug.R24.Tests|*" Project="false" />
-        <Build Solution="Release.R23|*" Project="false" />
-        <Build Solution="Release.R24|*" Project="false" />
-        <Build Solution="Release.R23.Tests|*" Project="false" />
-        <Build Solution="Release.R24.Tests|*" Project="false" />
-    </Project>
     <!-- Pe.Host retired: replaced by the Effectified TS host at ts/apps/host
     (@pe/host). -->
     <Project Path="dotnet/Pe.Rhvac.Tool/Pe.Rhvac.Tool.csproj" />

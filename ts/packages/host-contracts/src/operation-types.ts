@@ -968,38 +968,16 @@ const settingsTiersWrittenSchema = Schema.Struct({
   at: Schema.String,
 });
 
-export type HostLocalCatalogEntry<K extends string = TsOnlyOperationKey> = Omit<
-  HostOperationDefinition,
-  "intent"
-> & {
-  readonly key: K;
-  readonly origin: "host-local";
-};
+export type HostLocalCatalogEntry<K extends string = TsOnlyOperationKey> =
+  HostOperationDefinition & {
+    readonly key: K;
+    readonly origin: "host-local";
+  };
 
-type BuiltinOperation = Omit<
-  HostLocalCatalogEntry<string>,
-  | "key"
-  | "origin"
-  | "subject"
-  | "touches"
-  | "cardinality"
-  | "needs"
-  | "effect"
-  | "costTier"
-  | "visibility"
-  | "requestTypeName"
-> &
-  Partial<
-    Pick<
-      HostLocalCatalogEntry<string>,
-      "subject" | "touches" | "needs" | "effect" | "costTier" | "visibility"
-    >
-  > & {
-    response: Schema.Top;
-  } & (
-    | { request?: never; requestTypeName?: never }
-    | { request: Schema.Top; requestTypeName: string }
-  );
+type BuiltinOperation = Partial<Omit<HostOperationDefinition, "key" | "cardinality">> & {
+  response: Schema.Top;
+  request?: Schema.Top;
+};
 
 const { key: _nativeKey, ...rehearsal } = hostOpCatalog.find(
   (op) => op.key === "rehearsal.native-run",
@@ -1032,8 +1010,6 @@ export const builtinLocalSchemas = {
     ),
     requestSchemaJson: JSON.stringify(z.toJSONSchema(placementBuildInputSchema)),
     responseSchemaJson: JSON.stringify(z.toJSONSchema(buildReceiptSchema)),
-    requestTypeName: "PlacementBuildInput",
-    responseTypeName: "BuildReceipt",
     subject: "Document",
     touches: "Geometry",
     needs: "project-document",
@@ -1062,8 +1038,6 @@ export const builtinLocalSchemas = {
     displayName: "Point at something for the person",
     description:
       "Highlight a subject or route place for the person in this thread, without changing their selection, URL or camera. target is a SubjectRef code, or the route's attention field text (route:<r>.view fields). It remains until pointers.dismiss; a durable note is a separate findings.say.",
-    requestTypeName: "PointersPointRequest",
-    responseTypeName: "PointersData",
     searchTerms: [
       "point at",
       "highlight",
@@ -1078,8 +1052,6 @@ export const builtinLocalSchemas = {
     response: pointersDataSchema,
     displayName: "List what is being pointed at",
     description: "List what this thread is pointing at, newest last.",
-    requestTypeName: "PointersThreadRequest",
-    responseTypeName: "PointersData",
     searchTerms: ["current highlights", "what are you pointing at"],
   },
   "pointers.dismiss": {
@@ -1088,8 +1060,6 @@ export const builtinLocalSchemas = {
     effect: "SessionWrite",
     displayName: "Stop pointing at something",
     description: "Remove one pointer from this thread's list by id.",
-    requestTypeName: "PointersDismissRequest",
-    responseTypeName: "PointersData",
     searchTerms: ["remove highlight", "clear pointer", "stop highlighting"],
   },
   "host.shell.open": {
@@ -1101,8 +1071,6 @@ export const builtinLocalSchemas = {
       "Open an existing absolute file or directory path with the operating system default handler. No Revit session is needed.",
     visibility: "EscalationVisible",
     costTier: "Mutation",
-    requestTypeName: "HostShellOpenRequest",
-    responseTypeName: "HostShellOpenData",
     searchTerms: [
       "open file",
       "open folder",
@@ -1115,12 +1083,10 @@ export const builtinLocalSchemas = {
   },
   "pod.list": {
     request: podListRequestSchema,
-    requestTypeName: "NoRequest",
     response: Schema.Union([podListResponseSchema, podListIdentityResponseSchema]),
     displayName: "List installed Pods",
     description:
       "Every installed pod under Pods in the content home: manifest id, name, version, folder, entrypoints, members with sha256 and $schema, and each declared cell; kept says in words where each sort of cell keeps its values, who sees them and what clears them. Members only — runs under output/ answer to pod.runs, and what runs on its own answers to pod.jobs. Diagnostics cover the manifest only; a bad member never hides its siblings.",
-    responseTypeName: "PodList",
     searchTerms: [
       "my tools",
       "installed tools",
@@ -1141,8 +1107,6 @@ export const builtinLocalSchemas = {
     description:
       "One installed pod's frozen execution input by manifest id: admitted member bytes (memberBundle), entrypoints and canonical contribution keys, read once from its admitted package. A pod with error diagnostics refuses. No Revit session is needed.",
     visibility: "ExpertOnly",
-    requestTypeName: "PodCaptureRequest",
-    responseTypeName: "PodCapture",
     searchTerms: ["pod contents", "pod source", "what is in this tool", "entrypoints"],
   },
   "pod.promote": {
@@ -1153,8 +1117,6 @@ export const builtinLocalSchemas = {
     description:
       "Move a scratch Page (Pages/<page>/ in the content home) into a new pod <id> as pages/<page>/, byte for byte, so it can be given scripts and shared. The HTML is never rewritten; the scratch Page is removed once the pod holds it; the pod.json it writes declares no cells, so the Page remembers nothing until you add them. Returns the promoted Page's key, and where a cell would keep a value, who sees it and what clears it.",
     costTier: "Mutation",
-    requestTypeName: "PodPromoteRequest",
-    responseTypeName: "PodPromote",
     searchTerms: [
       "share",
       "share with my team",
@@ -1171,8 +1133,6 @@ export const builtinLocalSchemas = {
     displayName: "See what a Pod ran and what it produced",
     description:
       "One pod's run receipts in this machine's state (Runs/<pod id>/<runId>/), newest first, optionally narrowed to one member path. A run folder with no readable receipt still lists, with the reason.",
-    requestTypeName: "PodRunsRequest",
-    responseTypeName: "PodRuns",
     searchTerms: [
       "run history",
       "past runs",
@@ -1193,8 +1153,6 @@ export const builtinLocalSchemas = {
     displayName: "Pod Jobs: what runs on its own",
     description:
       "Every job on this computer: a TypeScript entrypoint in a Pod's pod.json that declares everyMinutes, at {time, weekdays, catchUp} or on [wake, tray.idle, revit.sync, webhook]. Each answers when it runs in words, whether it is on, whether it runs on its own here and why not, the next clock run, a run that was missed, and the last run: when, what started it, succeeded or failed, how long, the last text it printed and its error. Jobs run with Revit closed; they need this computer on and Pe running. A run this computer slept through is made up late unless catchUp is false; a failed run is not retried, so run it with pod.jobs.run. problems lists entrypoints pod.json declares wrongly, which is why a job you wrote is not listed. Every past run is an activity row (shell.activity, kinds automation.run and automation.failed). Only Pods in your own and the firm folder run jobs; a Pod kept in a project folder does not. No Revit session is needed.",
-    requestTypeName: "PodJobsRequest",
-    responseTypeName: "PodJobs",
     searchTerms: [
       "job",
       "jobs",
@@ -1227,8 +1185,6 @@ export const builtinLocalSchemas = {
     displayName: "Start a Pod Job by Hand",
     description:
       "Start one job now, exactly as its schedule would: no Revit needed, input reaches it as one JSON argument with trigger 'manual' plus your input, and the result is kept as its last run and as an activity row. Waits up to waitSeconds (20 by default, at most 110) and answers the job as pod.jobs does; status 'running' means it is still going, so read pod.jobs later. A job already running is not started twice (started false). Use it to retry a failed or missed run, or to prove a new job end to end. To try a script as yourself and see everything it prints, run its script key instead.",
-    requestTypeName: "PodJobsRunRequest",
-    responseTypeName: "PodJobsRun",
     searchTerms: [
       "job",
       "start the job",
@@ -1248,8 +1204,6 @@ export const builtinLocalSchemas = {
     displayName: "Pause, Resume or Stop a Pod Job",
     description:
       "Change how jobs run on this computer. on false turns one job off here until it is turned on again, and stops a run in flight; on true resumes it. newWebhookToken makes the secret a caller must send to the job's web address (Authorization: Bearer <token>, or x-pe-signature-256: sha256=<HMAC of the body>); it is answered once and replaces the old one. runner names the scopes this computer runs for everyone: a job with scope firm or project runs only on a computer enrolled here, while scope user runs on every computer that has the Pod. To remove a job for good, delete its entrypoint from pod.json. Answers the job as pod.jobs does.",
-    requestTypeName: "PodJobsSetRequest",
-    responseTypeName: "PodJobsSet",
     searchTerms: [
       "job",
       "pause",
@@ -1270,8 +1224,6 @@ export const builtinLocalSchemas = {
     response: podMemberReadResponseSchema,
     displayName: "Read a file in a Pod",
     description: "Read one pod member's exact text and sha256, addressed as { pod, path }.",
-    requestTypeName: "PodMember",
-    responseTypeName: "PodMemberRead",
     searchTerms: ["read pod file", "open a spec", "show a tool's file"],
   },
   "pod.member.write": {
@@ -1283,8 +1235,6 @@ export const builtinLocalSchemas = {
       "Create a new pod member; refuses an existing path. Returns the written sha256. Capture and save-as-new use this.",
     visibility: "EscalationVisible",
     costTier: "Mutation",
-    requestTypeName: "PodMemberWriteRequest",
-    responseTypeName: "PodMemberWritten",
     searchTerms: ["new pod file", "add a spec", "create a file in a tool"],
   },
   "pod.member.save": {
@@ -1296,8 +1246,6 @@ export const builtinLocalSchemas = {
       "Overwrite an existing pod member only when expectedSha256 names its current bytes. Returns the new sha256.",
     visibility: "EscalationVisible",
     costTier: "Mutation",
-    requestTypeName: "PodMemberSaveRequest",
-    responseTypeName: "PodMemberWritten",
     searchTerms: ["save pod file", "edit a spec", "update a tool's file", "overwrite"],
   },
   "pod.member.compose": {
@@ -1308,8 +1256,6 @@ export const builtinLocalSchemas = {
     description:
       "Validate a member or unsaved draft: JSON schema structure in the host (offline), composition and semantic checks through the Revit session when one is attached. Without a session, $include/$preset members report that composition needs Revit.",
     costTier: "Bounded",
-    requestTypeName: "PodMemberComposeRequest",
-    responseTypeName: "PodMemberComposeResponse",
     searchTerms: ["pod", "member", "compose", "validate", "schema", "include", "preset"],
   },
   "toolbar.ribbon.read": {
@@ -1318,8 +1264,6 @@ export const builtinLocalSchemas = {
     displayName: "Read which Page is on the Revit toolbar",
     description: "Resolve the configured toolbar Page in each tier for the requested document.",
     costTier: "Bounded",
-    requestTypeName: "RibbonReadRequest",
-    responseTypeName: "RibbonReadData",
     searchTerms: ["toolbar", "ribbon", "buttons", "what is on the toolbar", "firm toolbar"],
   },
   "settings.tiers.read": {
@@ -1328,8 +1272,6 @@ export const builtinLocalSchemas = {
     displayName: "Read a setting at firm, project and user level",
     description:
       "Read Settings/<owner>.json from the user home, the target model's project home and the firm home. Each tier names its home, or says why none was found; the most specific tier that states a value serves it.",
-    requestTypeName: "SettingsTiersReadRequest",
-    responseTypeName: "SettingsTiersData",
     searchTerms: [
       "settings",
       "firm standard",
@@ -1352,8 +1294,6 @@ export const builtinLocalSchemas = {
       "Save a value at { owner, tier, path } or apply a changes list together in one Settings/<owner>.json file. The expectedSha256 must name the file's current bytes (null: no file yet). A null value removes it from the tier. One home-write receipt records the file, the writer and the prior bytes.",
     visibility: "EscalationVisible",
     costTier: "Mutation",
-    requestTypeName: "SettingsTiersWriteRequest",
-    responseTypeName: "SettingsTiersWritten",
     searchTerms: [
       "change a setting",
       "set the firm standard",
@@ -1369,7 +1309,6 @@ export const builtinLocalSchemas = {
     displayName: "See everything connected: Pe and every Revit",
     description:
       "The operator's map in one snapshot: host identity/health plus every connected Revit session (custody, lane, pe-sdk session id, pid, open documents). Replaces the host.status + bridge.sessions.list join; observedAtUtc stamps freshness (host clock).",
-    responseTypeName: "HostTopologyData",
     searchTerms: [
       "can't see my revit",
       "is revit connected",
@@ -1387,7 +1326,6 @@ export const builtinLocalSchemas = {
     description:
       "Host process health: contract versions, bridge connectivity, lane, and agent-runtime availability.",
     visibility: "ExpertOnly",
-    responseTypeName: "HostProbeData",
     searchTerms: [
       "pe is broken",
       "nothing works",
@@ -1410,7 +1348,6 @@ export const builtinLocalSchemas = {
     description:
       "Active Revit session summary: open document, available modules, and runtime assemblies.",
     visibility: "EscalationVisible",
-    responseTypeName: "HostSessionSummaryData",
     searchTerms: [
       "active revit",
       "current session",
@@ -1424,7 +1361,6 @@ export const builtinLocalSchemas = {
     displayName: "List connected Revits",
     description: "All connected Revit bridge sessions (process id, version, open documents).",
     visibility: "ExpertOnly",
-    responseTypeName: "BridgeSessionsListData",
     searchTerms: [
       "connected revit",
       "which revit",
@@ -1441,8 +1377,6 @@ export const builtinLocalSchemas = {
     description:
       "See the building as geometry: will a run fit and what blocks it (sweep), find a clear path between two ports (route), every element reaching into a box, such as the access clearance in front of a unit (corridor), counts of what is in a box by category and source, links included (census), what a point sits above and below, including floor-to-ceiling height (probe), the outlines crossing a height band for drawing a plan (slice), which solid holds a point (containment), and a drawable 3D projection (scene). Coordinates are feet in the model's internal frame. The question field carries a worked example of each. Give documentKey and a question. With the model open in Revit the answer is checked against it as it stands now and reads only the region the question needs, so the first ask of a region can take a minute and later asks are instant; after the model changes, the next ask reads again. With the model closed the answer comes from the newest capture kept on this computer. asOf and provenance.observedAt say which, on every answer. status gap means no part was answered: gap.reason gives the cause and the next step, and a sweep verdict other than full-clear or full-blocked is not a fit. To ask about an unbuilt design instead of the model, add alternative { id, revision }; add alternative.rehearsal (a run id from rehearsal.run) to read what Revit built inside that rehearsal. To ask about an exact earlier capture, give observationId, observationIds or basis. While a History point is held, a question asked before that point returns its saved answer and any other is answered over that point's evidence without reading Revit.",
     costTier: "Expensive",
-    requestTypeName: "SpaceQueryRequest",
-    responseTypeName: "SpaceQueryResult",
     searchTerms: [
       "will it fit",
       "fit",
@@ -1488,8 +1422,6 @@ export const builtinLocalSchemas = {
     description:
       "Compare the physical inventories two synchronize attempts retained, by sync id, with Revit open or closed. Returns elements that arrived, departed, moved or changed version by unique ID; a moved one carries the box it left (from) and the box it is in (to), in feet. To show what moved as a picture, draw both boxes as SVG in a Page: pe_do kind page answers with its capturePath. Equal content means equal observed inventory, never the same version or a parent. A sync that retained no capture, or whose bytes are missing, is a dated gap; two captures of different scopes refuse. Never asks Revit.",
     costTier: "Bounded",
-    requestTypeName: "SyncCompareRequest",
-    responseTypeName: "SyncCompareResult",
     searchTerms: [
       "what changed",
       "what moved",
@@ -1515,8 +1447,6 @@ export const builtinLocalSchemas = {
     description:
       "Given two sync ids (possibly from two locals of one central) and the document whose alternatives to check, compare the two retained captures by element uniqueId and report which alternatives the arrived, departed, moved or changed elements reach, and why: a proposal that edits the element, a kept crossing pin whose subject or recorded obstruction it is, or a clearance sweep of the pin's path or a proposed run, replayed offline through Pe.Space over the observed Space capture at the later sync's own whole basis (or an observationId of exactly that basis; a capture of another revision or document is observationGap, a rehearsal refuses), that the element now blocks or, only on a conclusive full-clear, no longer blocks. evaluationScope observed-post-sync-path: each pin path and proposed round run is swept alone; moves, removals, replacements, boxes and rectangular runs are not applied and are listed in unknowns. Each finding names the uniqueId, elementId, change, alternative, edit or pin and the verdict and clearance. The document must be the later sync's or a local of the same central (selection.document-mismatch, 409). A sync with no retained capture is a dated gap; unreadable proposals or pins, incomplete sweeps (sampled-gap, unknown, a capped witness list) and caller-measured pins are unknowns, and no alternative is called unaffected while any remains. Never asks Revit.",
     costTier: "Bounded",
-    requestTypeName: "SyncImpactRequest",
-    responseTypeName: "SyncImpactResult",
     searchTerms: [
       "does the change affect my design",
       "did that break my layout",
@@ -1533,8 +1463,6 @@ export const builtinLocalSchemas = {
     description:
       "Compare two sides of one document by actual values: each side is exactly one selection, a History point { kind: point, pointId }, an alternative { kind: alternative, alternativeId, revision? (latest when omitted) } or today { kind: live, document? }. Each side returns its actual Work documents (key, revision, sha256, doc), its kept crossing pins with the host-derived verdict, clearance and obstructions plus any unreadable evidence (a point holds only pins committed before its seal), an alternative's kept schedule readings (verified, missing or corrupt) and rehearsals (state, reason, systems, restoration), and, when question (a space.query question) is given, that question answered offline on the side: a point over its own sealed evidence, an alternative over its base point plus its space-proposals (origin proposed; Revit's rehearsal is rehearsalStanding), live over the uniquely matching open copy or a dated last capture when closed. Multiple copies without a unique target give an ambiguous-opening gap (never acquiring; its basisId names exactly the captures that answered). diff.workChanges lists added, removed and changed paths per Work with both values; diff.measurementChanges compares pin verdicts, rehearsal standing and the spatial answer of any kind (status, gap and the whole answer without timings). A side never reads another side's state; a point, alternative or live side of another document refuses selection.document-mismatch (409) before anything is read. Never acquires geometry or changes the model: a live side makes one lightweight space-status read of the open copy's sources (its links, placements and revisions) to decide which captures stand for it now, and gaps when Revit cannot report them.",
     costTier: "Bounded",
-    requestTypeName: "DecisionCompareRequest",
-    responseTypeName: "DecisionCompareResult",
     searchTerms: [
       "compare options",
       "option a or b",
@@ -1561,8 +1489,6 @@ export const builtinLocalSchemas = {
     ],
     description:
       "List the design options kept for a document, with Revit open or closed: name, alternativeId, latest revision, the History point each started from, its parent option and what was adopted. An empty list means none was made yet: op:alternatives.fork starts one.",
-    requestTypeName: "AlternativeListRequest",
-    responseTypeName: "AlternativeListResult",
   },
   "alternatives.get": {
     ...zodOperation(alternativeGetRequestSchema, alternativeViewSchema),
@@ -1577,8 +1503,6 @@ export const builtinLocalSchemas = {
     ],
     description:
       "Read one design option with everything it holds: docs are its tool Work documents, and the space-proposals document is its proposed geometry. gaps names what can no longer be read.",
-    requestTypeName: "AlternativeGetRequest",
-    responseTypeName: "AlternativeView",
   },
   "alternatives.fork": {
     ...zodOperation(alternativeForkRequestSchema, alternativeViewSchema),
@@ -1597,8 +1521,6 @@ export const builtinLocalSchemas = {
     description:
       "Start a named design option from today, from a saved History point or from another option, without changing the model or the live design. Then put a proposal in it with op:alternatives.edit, ask op:space.query about it with alternative { id: alternativeId, revision }, compare it with op:decision.compare, try it in Revit with op:rehearsal.run, and keep it with op:alternatives.adopt.",
     effect: "SessionWrite",
-    requestTypeName: "AlternativeForkRequest",
-    responseTypeName: "AlternativeView",
   },
   "alternatives.edit": {
     ...zodOperation(alternativeEditRequestSchema, alternativeViewSchema),
@@ -1614,8 +1536,6 @@ export const builtinLocalSchemas = {
     description:
       "Save a new revision of a design option: geometry it proposes to add, move, remove or replace, or changed tool Work. Nothing changes in Revit or in the live design. Returns the option at its new revision.",
     effect: "SessionWrite",
-    requestTypeName: "AlternativeEditRequest",
-    responseTypeName: "AlternativeView",
   },
   "alternatives.adopt": {
     ...zodOperation(alternativeAdoptRequestSchema, alternativeAdoptResultSchema),
@@ -1632,8 +1552,6 @@ export const builtinLocalSchemas = {
     description:
       "Adopt one design option: its tool Work goes live. Proposed geometry stays unbuilt in Revit, listed in skipped. kind conflicts wrote nothing, since live values changed too: send again with a resolution for each.",
     effect: "SessionWrite",
-    requestTypeName: "AlternativeAdoptRequest",
-    responseTypeName: "AlternativeAdoptResult",
   },
   "rehearsal.run": {
     ...rehearsal,
@@ -1664,8 +1582,6 @@ export const builtinLocalSchemas = {
     ),
     effect: hostOpSafety["rehearsal.native-run"].effect,
     needs: "project-document",
-    requestTypeName: "RehearsalRunRequest",
-    responseTypeName: "RehearsalOutcome",
     responseSchemaJson: JSON.stringify(rehearsalSchema),
   },
   "logs.tail": {
@@ -1674,8 +1590,6 @@ export const builtinLocalSchemas = {
     displayName: "Read the Pe and Revit logs",
     description: "Tail the host and Revit add-in log files for diagnostics.",
     visibility: "EscalationVisible",
-    requestTypeName: "HostLogsRequest",
-    responseTypeName: "HostLogsData",
     searchTerms: [
       "logs",
       "log",
@@ -1707,7 +1621,6 @@ export const builtinLocalCatalog: readonly HostLocalCatalogEntry[] = (
     effect: "Read",
     costTier: "Cheap",
     visibility: "DefaultVisible",
-    requestTypeName: "NoRequest",
     ...(request ? { requestSchemaJson: schemaJsonOf(request) } : {}),
     responseSchemaJson: schemaJsonOf(response),
     ...metadata,

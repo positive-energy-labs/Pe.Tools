@@ -55,7 +55,6 @@ jobs:
           dotnet restore Pe.Tools.slnx -p:Configuration=Debug.R25
           dotnet restore Pe.Tools.slnx -p:Configuration=Debug.R23
           dotnet restore Pe.Tools.slnx -p:Configuration=Release.R25
-          # Debug.R25 includes Pe.Dev.Catalog. Host tests build the runner separately with --no-restore.
           dotnet restore dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj -p:Configuration=Release
 
       # CI runs the same verbs a human runs: plain isolated builds per matrix slice
@@ -72,8 +71,8 @@ jobs:
       - name: Install the TypeScript workspace
         run: pnpm --dir ts install --frozen-lockfile
 
-      - name: Build the native op catalog
-        run: node ts/packages/host-contracts/scripts/ops-catalog-hash.ts
+      - name: Generate member contracts and the API index
+        run: node ts/scripts/extract-api-index.ts
 
       - name: Prepare Chrome's Windows uninstall registry
         # Chrome needs this parent on a fresh user profile before it can register an installed web app.
@@ -154,9 +153,8 @@ jobs:
       - name: Install Node dependencies
         run: mise exec -- pnpm --dir ts install --frozen-lockfile
 
-      # Every TypeScript command resolves the ignored native catalog projections, build output of C#.
-      - name: Build the native op catalog
-        run: mise exec -- node ts/packages/host-contracts/scripts/ops-catalog-hash.ts
+      - name: Generate member contracts and the API index
+        run: mise exec -- node ts/scripts/extract-api-index.ts
 
       # Same Playwright Chromium that `mise run setup` installs, plus its system libraries and a
       # virtual display: four @pe/browser tests launch a visible Chrome window.

@@ -95,9 +95,6 @@ public sealed record Region(
     [property: Description("UniqueId of the room or space, for kind room or space.")] string? UniqueId = null,
     [property: Description("[minX, minY, minZ, maxX, maxY, maxZ] in host internal feet, each min below its max.")] double[]? Box = null);
 
-[Description("Read rows passing Filter; omitted axes use the resolved defaults in the answer stamp.")]
-public sealed record RowsRequest(Region Region, FilterRequest? Filter = null);
-
 [Description("What is in this box: element and triangle counts by source (host, Revit link, IFC link), category and kind, and the largest elements. Answers \"what is above this ceiling\", \"what does the architect's link hold here\", \"is anything in this shaft\".")]
 public sealed record CensusRequest(
     [property: Description("[minX, minY, minZ, maxX, maxY, maxZ] in host internal feet.")] double[] Box,

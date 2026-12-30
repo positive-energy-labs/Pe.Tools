@@ -49,7 +49,7 @@ async function verify() {
   if (!Array.isArray(keys) || keys.length === 0 || keys.some((key) => typeof key !== "string"))
     throw Error(`GET ${url} returned no valid native bound keys.`);
   const bound = new Set<string>(keys);
-  const expected = new Set<string>(hostOpCatalog.map((op) => op.key));
+  const expected = new Set<string>(hostOpCatalog.filter((op) => op.member).map((op) => op.key));
   const unexpected = [...bound].filter((key) => !expected.has(key));
   const unbound = [...expected].filter((key) => !bound.has(key));
   if (bound.size !== keys.length)

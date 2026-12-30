@@ -11,14 +11,7 @@ using Pe.Shared.RevitData.Space;
 namespace Pe.App.Host;
 
 internal static class RehearsalBridgeOps {
-    [Op("rehearsal.native-run", OpSubject.Document, OpTouches.Geometry, Internal = true,
-        Does = "Rehearse one alternative revision (duct-heal, duct-assign-fan or placement-commit) in a writable non-workshared document. Read systems and optional Space evidence before rollback. Select a saved alternative by id and revision. Created IDs describe only this run. Read a confirmed capture through space.query with alternative.rehearsal set to the run id.",
-        Title = "Run Rehearsal",
-        Finds = ["rehearsal", "preview", "trial", "rollback", "alternative", "ducts", "placement"],
-        Cost = OpCost.Expensive,
-        Thread = OpThread.Revit,
-        Example = """{ "kind": "duct-heal", "alternative": { "id": "de85c76b-fe5a-45ba-a8d2-51f974c4a845", "revision": 0 }, "ductHeal": { "groups": [] } }""")]
-    private static RehearsalOutcome Run(
+    internal static RehearsalOutcome Run(
         RehearsalRunRequest request,
         ProjectDocument document,
         TransactRead scope,

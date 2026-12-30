@@ -89,7 +89,7 @@ public sealed partial class ScriptRunProofTests {
                     _ = document.PostFailure(message);
                     if (commit) _ = transaction.Commit();
                 }
-                return OpRunner.Touch(OpEffect.ModelWrite, scope.Facts(), window);
+                return MemberEffects.Touch(typeof(ModelWrite), scope.Facts(), window);
             }
             var wrote = Write(true) as Touched.Wrote;
             var undone = Write(false);

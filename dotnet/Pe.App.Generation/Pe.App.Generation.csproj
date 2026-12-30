@@ -52,12 +52,6 @@
             DependsOnTargets="ResolveReferences;TrimDefaultAlcAssetsFromGeneration"
             Returns="@(_PeGenerationSharedDependencies)" />
 
-    <Target Name="GetCatalogMetadataInputs" DependsOnTargets="Build" Returns="@(_CatalogMetadataInput)">
-        <ItemGroup>
-            <_CatalogMetadataInput Include="$(TargetPath);@(ReferencePath->'%(FullPath)')" />
-        </ItemGroup>
-    </Target>
-
     <Target Name="GetGenerationTargetDir" DependsOnTargets="Build" Returns="$(TargetDir)" />
 
 </Project>

@@ -1,5 +1,6 @@
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
+using Pe.Shared.HostContracts.Run;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData.Ducts;
 using Pe.Shared.RevitData.Serialization;
@@ -8,18 +9,12 @@ namespace Pe.Shared.Portable.Tests.RevitData;
 
 [TestFixture]
 public sealed class DuctEvidenceDecoderTests {
-    private const string Key = "ducts.test.r4-evidence-decode";
     private static readonly DuctEvidenceOpening Opening = new("doc-key", "source-key", new DuctEvidenceFence("incarnation-1", "open-1", 0), 0);
 
-    private sealed class Door {
-        [Op(Key, OpSubject.None, OpTouches.Metadata, Does = "Test only: decode a duct apply request through the real op decoder and return it.")]
-        private DuctApplyRequest Decode(DuctApplyRequest request) => request;
-    }
-
-    private static Op Decoder() {
-        _ = OpRegistry.Bind(new Door());
-        Assert.That(OpRegistry.TryGet(Key, out var op), Is.True);
-        return op;
+    private static Task<object?> Decode(JObject wire) {
+        var members = new CsMemberRegistry();
+        members.Register<DuctApplyRequest, DuctApplyRequest>("cs:Ducts.Decode", input => input);
+        return new CsMemberDispatcher(members).InvokeAsync("cs:Ducts.Decode", wire, null, null!);
     }
 
     private static JObject Wire() {
@@ -36,7 +31,7 @@ public sealed class DuctEvidenceDecoderTests {
         var wire = Wire();
         Assert.That(OpeningOf(wire)["revision"]?.Value<long>(), Is.EqualTo(0), "written even by a serializer that drops defaults");
         Assert.That(OpeningOf(wire)["fence"]!["keyEpoch"]?.Value<int>(), Is.EqualTo(0));
-        var decoded = (DuctApplyRequest)(await Decoder().ExecuteAsync(wire.ToString(), null, null, CancellationToken.None))!;
+        var decoded = (DuctApplyRequest)(await Decode(wire))!;
         Assert.That(decoded.Expect!.Reads.Single().Opening, Is.EqualTo(Opening));
         Assert.That(DuctEvidenceJudge.Refusal(decoded.Expect, Opening, new Dictionary<long, string> { [1] = DuctEvidence.StateOf("duct") }), Is.Null);
     }
@@ -45,7 +40,7 @@ public sealed class DuctEvidenceDecoderTests {
     public void An_omitted_key_epoch_is_refused_by_the_decoder_not_read_as_zero() {
         var wire = Wire();
         Assert.That(((JObject)OpeningOf(wire)["fence"]!).Remove("keyEpoch"), Is.True);
-        var refused = Assert.ThrowsAsync<BridgeOperationException>(() => Decoder().ExecuteAsync(wire.ToString(), null, null, CancellationToken.None));
+        var refused = Assert.ThrowsAsync<BridgeOperationException>(() => Decode(wire));
         Assert.That(refused!.Message, Does.Contain("keyEpoch").And.Contain("DuctApplyRequest"));
     }
 
@@ -53,7 +48,7 @@ public sealed class DuctEvidenceDecoderTests {
     public void An_omitted_revision_is_refused_by_the_decoder_not_read_as_zero() {
         var wire = Wire();
         Assert.That(OpeningOf(wire).Remove("revision"), Is.True);
-        var refused = Assert.ThrowsAsync<BridgeOperationException>(() => Decoder().ExecuteAsync(wire.ToString(), null, null, CancellationToken.None));
+        var refused = Assert.ThrowsAsync<BridgeOperationException>(() => Decode(wire));
         Assert.That(refused!.Message, Does.Contain("revision").And.Contain("DuctApplyRequest"));
     }
 }

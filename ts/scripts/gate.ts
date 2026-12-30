@@ -33,7 +33,7 @@ function formatChanged() {
   } else console.log("gate --fmt: no changed files under ts");
 }
 
-export const catalogStage = "native catalog";
+export const catalogStage = "API index";
 export function gateStages(fast: boolean): Stage[] {
   const guards: Stage = {
     name: "repo guards",
@@ -52,8 +52,8 @@ export function gateStages(fast: boolean): Stage[] {
     },
     {
       name: catalogStage,
-      cwd: resolve(root, "packages/host-contracts"),
-      command: [process.execPath, "scripts/ops-catalog-hash.ts"],
+      cwd: root,
+      command: [process.execPath, "scripts/extract-api-index.ts"],
     },
     {
       name: "command table",
@@ -108,11 +108,6 @@ function fullChecks(): Stage[] {
       name: "do-sqlite compat",
       cwd: resolve(root, "packages/host-core"),
       command: [...typeCheck, "-p", "tsconfig.do-compat.json"],
-    },
-    {
-      name: "route links C#",
-      cwd: resolve(root, "packages/host-contracts"),
-      command: [process.execPath, "scripts/route-links-cs.ts", "--check"],
     },
     {
       name: "Page projection",

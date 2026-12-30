@@ -1,26 +1,16 @@
 import { z } from "zod";
 
 const familyKeys = {
-  revit: [
-    "op:instances.",
-    "op:bridge.sessions.",
-    "op:host.topology",
-    "op:revit.context.document-session",
-    "route:machine-controls",
-  ],
+  revit: ["op:instances.", "op:bridge.sessions.", "op:host.topology", "route:machine-controls"],
   popups: ["op:instances.answer"],
   models: ["op:instances.open", "op:instances.plan-open", "op:document.temporary."],
   sync: ["op:instances.save", "op:instances.close"],
   autodesk: ["op:project.home.", "op:revit.apply.parameters-service-cache."],
   look: [
-    "op:revit.glance.",
     "op:revit.context.",
     "op:revit.catalog.project-",
-    "op:revit.catalog.warnings",
     "op:revit.catalog.electrical-",
-    "op:revit.detail.electrical-",
     "op:revit.detail.elements",
-    "op:revit.detail.sheets",
     "op:revit.resolve.references",
     "op:pointers.",
     "route:captures.list",
@@ -30,8 +20,6 @@ const familyKeys = {
     "op:sheet.",
     "op:parameter-links.",
     "op:revit.apply.parameter-links.",
-    "op:revit.catalog.parameter-",
-    "op:revit.catalog.concept-evidence",
     "op:revit.catalog.schedules",
     "op:revit.detail.schedules",
     "op:revit.matrix.",
