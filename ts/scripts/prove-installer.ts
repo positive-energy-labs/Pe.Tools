@@ -174,6 +174,7 @@ function revit() {
   const outside = () => JSON.stringify([processes("Pe.Host,Pe.Host.Tray"), manifests()]);
   const before = outside();
   const running = new Set<string>();
+  let passed = false;
   const cli = join(install, "cli/pe-revit/pe-revit.exe");
 
   const sdk = (...args: string[]) => {
@@ -229,6 +230,10 @@ function revit() {
         const gone = { recursive: true, force: true, maxRetries: 10 };
         for (const name of readdirSync(work).filter((name) => name !== "s"))
           rmSync(join(work, name), gone);
+        if (!passed) {
+          console.warn(`Kept Revit's journal and diagnostics: ${state}`);
+          return;
+        }
         try {
           rmSync(work, gone);
         } catch (error) {
@@ -304,6 +309,7 @@ function revit() {
       });
       console.log(`PASS Revit ${year}: Pe.Tools ${version} on ${runtime}`);
     }
+    passed = true;
   }
   need(outside() === before, "The installed Pe.Tools or the add-in folder of this machine changed");
 }
