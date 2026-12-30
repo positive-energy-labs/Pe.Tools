@@ -21,6 +21,7 @@ import { readHoldings } from "./holdings-reading.ts";
 import {
   findPeProduct,
   PE_TOOLS_PRODUCT_ID,
+  pinRefusal,
   RevitOperatorClient,
   type RevitOperatorService,
 } from "./local/revit-transport.ts";
@@ -275,17 +276,20 @@ async function readDurableOps(
 
 async function findSessionPipe(
   operator: RevitOperatorService,
+  config: DesktopHostConfigValue,
   selection: SdkSessionSelector | undefined,
   signal?: AbortSignal,
 ): Promise<{ readonly pipeName: string; readonly pid?: number; readonly launchId: string } | null> {
   const sessions = await operator.listSessions({ liveOnly: true }, signal);
   const match = sessions.find((s) => {
     if (s.state === "stopped" || s.state === "failed") return false;
-    if (!selection) return true;
+    if (!selection) return !pinRefusal(config, s.launchId);
     if ("id" in selection) return s.launchId === selection.id;
     return s.process?.pid === selection.pid;
   });
   if (!match) return null;
+  const pinned = pinRefusal(config, match.launchId);
+  if (pinned) throw Error(pinned);
   const product = findPeProduct(match);
   if (!product?.pipeName) return null;
   return { pipeName: product.pipeName, pid: match.process?.pid, launchId: match.launchId };
@@ -293,6 +297,7 @@ async function findSessionPipe(
 
 async function resolveSessionObservation(
   operator: RevitOperatorService,
+  config: DesktopHostConfigValue,
   selection: SdkSessionSelector,
   signal?: AbortSignal,
 ): Promise<PublicSessionObservation> {
@@ -305,6 +310,8 @@ async function resolveSessionObservation(
     throw new Error(
       `No Revit session matches ${JSON.stringify(selection)}. Read op:instances.read {"read":"sessions"} for the sessions this computer has.`,
     );
+  const pinned = pinRefusal(config, row.launchId);
+  if (pinned) throw Error(pinned);
   return row;
 }
 
@@ -377,7 +384,7 @@ const readSdk = Effect.fn("Sdk.reading")(function* (
           const localRecents = await readRevitIniRecents();
           let cloudRecents: CapabilityRecent[] = [];
           try {
-            const target = await findSessionPipe(operator, request.session, signal);
+            const target = await findSessionPipe(operator, config, request.session, signal);
             if (target) {
               const res = await operator
                 .forPipe(target.pipeName, PE_TOOLS_PRODUCT_ID)
@@ -392,7 +399,7 @@ const readSdk = Effect.fn("Sdk.reading")(function* (
           return { result: { recents: mergeRecents(localRecents, cloudRecents) } };
         }
         case "documents": {
-          const target = await findSessionPipe(operator, request.session, signal);
+          const target = await findSessionPipe(operator, config, request.session, signal);
           if (!target) throw new Error("No matching active Revit session found.");
           const { documents } = await operator
             .forPipe(target.pipeName, PE_TOOLS_PRODUCT_ID)
@@ -400,11 +407,16 @@ const readSdk = Effect.fn("Sdk.reading")(function* (
           return { launchId: target.launchId, documents };
         }
         case "dialogs": {
-          const { process } = await findRevit(operator, request.session, signal);
+          const { process } = await findRevit(operator, config, request.session, signal);
           return { process, ...(await readDialogs(operator, config, process.pid, signal)) };
         }
         case "logs": {
-          const { launchId } = await resolveSessionObservation(operator, request.session, signal);
+          const { launchId } = await resolveSessionObservation(
+            operator,
+            config,
+            request.session,
+            signal,
+          );
           const logs = await operator.getSessionLogs(
             {
               launchId,
@@ -418,7 +430,12 @@ const readSdk = Effect.fn("Sdk.reading")(function* (
           return { ...logs, items: logs.tailLines };
         }
         case "ops": {
-          const selected = await resolveSessionObservation(operator, request.session, signal);
+          const selected = await resolveSessionObservation(
+            operator,
+            config,
+            request.session,
+            signal,
+          );
           const agentId = findPeProduct(selected)?.agentId;
           const { operations, unreadable } = await readDurableOps(
             sdkStateRootFor(config),

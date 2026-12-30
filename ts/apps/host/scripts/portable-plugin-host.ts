@@ -6,7 +6,7 @@ import type { T3PluginHost } from "../src/plugin.ts";
 
 const port = Number(process.argv[2]);
 const entry = process.env.T3CODE_PLUGIN_ENTRY;
-if (!entry || !Number.isInteger(port) || port < 1 || port > 65535)
+if (!entry || !Number.isInteger(port) || port < 0 || port > 65535)
   throw Error("The checkout launcher must supply a plugin and loopback port.");
 
 const server = createServer();
@@ -60,7 +60,9 @@ await register({
 });
 server.listen(port, "127.0.0.1");
 await once(server, "listening");
-for (const notify of listening) notify({ host: "127.0.0.1", port });
+const address = server.address();
+if (!address || typeof address === "string") throw Error("No TCP port available.");
+for (const notify of listening) notify({ host: "127.0.0.1", port: address.port });
 for (const signal of ["SIGTERM", "SIGINT"] as const)
   process.once(signal, () => {
     void stop();

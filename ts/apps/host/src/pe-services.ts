@@ -66,6 +66,7 @@ import { captureLivePage } from "./page-capture.ts";
 import {
   findPeProduct,
   PE_TOOLS_PRODUCT_ID,
+  pinRefusal,
   RevitOperatorClient,
 } from "./local/revit-transport.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
@@ -505,6 +506,8 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
             ? s.process?.pid === selector.pid
             : false,
       );
+      const pinned = match && pinRefusal(hostConfig, match.launchId);
+      if (pinned) throw Error(pinned);
       const pipeName = match ? findPeProduct(match)?.pipeName : null;
       if (!pipeName) return { result: { entries: [] } };
       const pipe = operator.forPipe(pipeName, PE_TOOLS_PRODUCT_ID);

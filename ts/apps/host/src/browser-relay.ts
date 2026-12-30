@@ -246,6 +246,7 @@ export interface BrowserRelay {
 
 export function createBrowserRelay(
   holdsServiceToken: (headers: Readonly<Record<string, string | undefined>>) => boolean,
+  refusedSession: (launchId: string) => string | null,
 ): BrowserRelay {
   const entries = new Map<string, RelaySession>();
   const reservedIds = new Set<string>();
@@ -638,6 +639,9 @@ export function createBrowserRelay(
         upstreamUrl = found.endpoint;
         profile = found.profile;
       } else if (typeof body.revitSession === "string") {
+        const refused = refusedSession(body.revitSession);
+        if (refused)
+          throw new BrowserError("RevitSessionUnavailable", refused, { outcome: "not-sent" });
         upstreamUrl = await resolveRevitBrowserEndpoint(body.revitSession);
       } else {
         upstreamUrl = await getBrowserEndpoint(body.endpoint as string | number);
