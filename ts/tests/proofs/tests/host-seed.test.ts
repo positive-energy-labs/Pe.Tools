@@ -1,17 +1,11 @@
 import { startHostInstance } from "@pe/host/scripts/host-instance.ts";
 import { decisionKey, decisionSubject, uniqueIdSchema } from "@pe/host-contracts/agent";
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { proofHost } from "../src/host.ts";
-
-const host = new URL("../../../apps/host/", import.meta.url);
-const seedPerson = `
-  const { resolveDesktopHostConfig } = await import("./src/desktop-config.ts");
-  const { lastPersonState, sawPerson } = await import("./src/last-person.ts");
-  sawPerson(lastPersonState(resolveDesktopHostConfig()), "coworker");`;
+import { seedPerson } from "./seed-person.ts";
 
 test("a Host starts on seeded files, and a second Host on the same root keeps its state", async () => {
   const root = mkdtempSync(join(tmpdir(), "pe-seeded-"));
@@ -22,7 +16,7 @@ test("a Host starts on seeded files, and a second Host on the same root keeps it
     seed: ({ firm, shared }, env) => {
       mkdirSync(firm, { recursive: true });
       mkdirSync(join(shared, "Projects/a"), { recursive: true });
-      execFileSync(process.execPath, ["--input-type=module", "-e", seedPerson], { cwd: host, env });
+      seedPerson(env);
     },
   });
   onTestFinished(first.stop);

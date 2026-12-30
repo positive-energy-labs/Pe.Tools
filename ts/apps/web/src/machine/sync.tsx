@@ -101,7 +101,9 @@ function SyncDocument({
       document: act,
       to: { kind: "central" },
     });
-    setOutcome(await owner.run({ key: "instances.save", input: request }, blocked));
+    setOutcome(
+      await owner.run(session.row.launchId, { key: "instances.save", input: request }, blocked),
+    );
     setOpen(false);
   };
   const status = stakeWords(session, document);
@@ -116,7 +118,7 @@ function SyncDocument({
           label="sync"
           hint={`Review, then sync ${documentName(document)} with central`}
           refusal={blocked}
-          busy={owner.busy}
+          busy={owner.busy.has(session.row.launchId)}
           target={documentName(document)}
           commit="sync with central"
           says={open && act ? <Published documentKey={act.key} /> : null}
