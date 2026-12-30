@@ -1,6 +1,6 @@
 name: main check
 
-# Runs only when someone starts it, because every run is billed. Check before landing with `pnpm --dir ts verify:land`.
+# Runs only when someone starts it, because every run is billed. Check before landing with `mise run verify:land`.
 # This file name is a new workflow identity: branches cut before it still carry the retired
 # Compile.yml, whose disabled identity stays inert.
 on:
@@ -224,4 +224,4 @@ jobs:
         working-directory: ts
         env:
           PE_MODEL_CHECKS_PASSED: ${{ steps.model-pass.outputs.cache-hit == 'true' && steps.model-inputs.outputs.hash || '' }}
-        run: PATH="$PWD/node_modules/.bin:$PATH" mise exec -- pnpm verify --no-restore
+        run: mise run verify --no-restore

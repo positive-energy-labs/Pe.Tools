@@ -32,5 +32,5 @@ A port rewrites this file under the same headings. It holds facts that change on
 
 - The run-family marker is `// effect-edge: <reason>`, and the reason vocabulary lives in `ts/scripts/oxlint-effect-edge.js`.
 - The ratchet for unconverted code is `ts/tests/repo-guards/src/effect-islands.baseline.json`.
-- The gate is `pnpm verify`, which runs `vp lint --type-aware`. Effect's diagnostics join it as the `effecttsgo` oxlint plugin from `@effect/tsgo`, by ruling of 2026-11-15.
+- The gate is `mise run verify`, which runs `vp lint --type-aware`. Effect's diagnostics join it as the `effecttsgo` oxlint plugin from `@effect/tsgo`, by ruling of 2026-11-15.
 - Until `@effect/vitest` lands, a host test runs Effects through `apps/host/tests/effect-test.ts`.

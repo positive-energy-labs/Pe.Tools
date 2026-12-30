@@ -28,25 +28,27 @@ Agents are users of everything here. Give APIs, tools, and errors UI-level care:
 - **New worktree:** always run `mise trust && mise run setup` first.
 - **Never `git stash`.** Every worktree shares one stash—commit WIP on your branch instead.
 - **Never start or kill Revit yourself.** Only `pe-revit` owns Revit sessions; raw `dotnet test` on Revit projects bypasses custody. Revit starts cost minutes—a failed check is a reason to fix the check, not restart Revit.
-- **Delete worktrees/scratch with `python tools/clean.py <path>`** (avoids Windows approval stalls and junction loss).
+- **Delete worktrees/scratch with `mise run clean <path>`** (avoids Windows approval stalls and junction loss).
 - **Exit 5 + `NEEDS {json}`** needs another machine (usually Windows with Revit): commit first, then pass that line to your dispatcher.
 - **Dev installs are disposable**—the checkout is what you are testing. Web UI targets current Chromium only (no polyfills or other browsers). Source comments are banned; the lint error lists the few exceptions.
 
 ## Commands
+
+`mise tasks` lists every command this repo defines and when to use it.
 
 | To | Run |
 |---|---|
 | Prepare a new worktree, always first | `mise trust && mise run setup` |
 | Run one TypeScript test, from its package folder | `pnpm --dir ts/apps/host exec vp test run tests/<file>` |
 | Type-check one package | `pnpm --dir ts/apps/host exec tsrs --noEmit --singleThreaded` |
-| Format, then check quickly | `pnpm --dir ts gate --fmt`, then `--fast` |
-| Prove a commit is ready to land (all checks, portable C#, browser) | `pnpm --dir ts verify:land` |
-| Regenerate TypeScript after changing a C# operation | `pnpm --dir ts codegen` |
-| See what Pea can be asked and what its search finds (`--help` is the contract) | `pnpm --dir ts asks` |
-| Build C# | `python tools/workstation.py with-sdk-source -- dotnet build <csproj> -c Debug.R25` |
-| Portable C# tests (no Revit) | `python tools/workstation.py with-sdk-source -- dotnet tool run pe-revit -- test --project dotnet/Pe.Shared.Portable.Tests/Pe.Shared.Portable.Tests.csproj` |
-| Test in Revit (repeat quickly: `--attach`) | `dotnet tool run pe-revit -- test --project <csproj> --year 2026 --match '*Name*'` (`execute`) |
+| Format, then check quickly | `mise run fmt`, then `mise run gate --fast` |
+| Prove a commit is ready to land (all checks, portable C#, browser) | `mise run verify:land` |
+| Regenerate TypeScript after changing a C# operation | `mise run codegen` |
+| See what Pea can be asked and what its search finds (`-- --help` is the contract) | `mise run asks` |
+| Build C# | `mise run build <csproj> -c Debug.R25` |
+| Portable C# tests (no Revit) | `mise run test-cs` |
+| Test in Revit (repeat quickly: `--attach`) | `mise run test-revit --project <csproj> --year 2026 --match '*Name*'` (`execute`) |
 | Live behavior check in Revit | `node ts/tools/drive/drives/<name>.ts` on `@pe/drive` (legacy `.py` drives frozen; failed drive leaves Revit open) |
-| Delete a worktree or scratch tree | `python tools/clean.py <path>` |
+| Delete a worktree or scratch tree | `mise run clean <path>` |
 
 Code and tools (`--help`, script docstrings) outrank docs. `docs/ARCHITECTURE.md` is one page on how the parts fit. Feature decisions, dead ends, and open work live in `docs/features/<name>/LEDGER.md`; cross-feature choices live in `docs/adr/`. Read `docs` before writing Markdown, and `house` before changing UI. Scratch goes in `.artifacts/`.

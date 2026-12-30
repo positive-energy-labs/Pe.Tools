@@ -780,7 +780,7 @@ def display_row(env=os.environ, which=shutil.which):
     if env.get("DISPLAY") or env.get("WAYLAND_DISPLAY"):
         return "ok", "present"
     if which("xvfb-run"):
-        return "ok", "none; pnpm verify runs itself under xvfb-run"
+        return "ok", "none; verify runs itself under xvfb-run"
     return "warn", "none and no xvfb-run, so browser tests fail: sudo apt-get install -y xvfb"
 
 

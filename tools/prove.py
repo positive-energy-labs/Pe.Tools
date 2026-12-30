@@ -161,7 +161,7 @@ def prove_fast(*, verify_only: bool = False) -> int:
     for cfg in ("Debug.R24", "Debug.R25", "Debug.R26"):
         run_step([*with_sdk, "dotnet", "build", "Pe.Tools.slnx", "-c", cfg, "-v:q", "-nologo"])
     run_step([sys.executable, "-m", "unittest", "discover", "-s", "tools", "-p", "test_*.py"])
-    run_step(["pnpm", "--dir", "ts", "verify" if verify_only else "verify:land"])
+    run_step(["mise", "run", "verify" if verify_only else "verify:land"])
     return 0
 
 
@@ -797,7 +797,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="mode", required=True)
     p_fast = sub.add_parser("fast", help="Run Linux/portable verification (C# builds + Python tests + verify:land)")
-    p_fast.add_argument("--verify-only", action="store_true", help="Run `pnpm --dir ts verify` instead of `verify:land`")
+    p_fast.add_argument("--verify-only", action="store_true", help="Run `mise run verify` instead of `verify:land`")
     sub.add_parser("win-os", help="Run Windows-only OS & launcher tests")
     p_msi = sub.add_parser("msi", help="Pack unsigned Pe.Tools.msi via `pe-revit package` and run sandbox proof")
     p_msi.add_argument("--pack-only", action="store_true", help="Only pack and collect receipts/SHA256SUMS")

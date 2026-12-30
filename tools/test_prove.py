@@ -91,7 +91,7 @@ class ProveTests(unittest.TestCase):
         self.assertIn("Debug.R25", seen[1])
         self.assertIn("Debug.R26", seen[2])
         self.assertIn("unittest", seen[3])
-        self.assertEqual(["pnpm", "--dir", "ts", "verify:land"], seen[4])
+        self.assertEqual(["mise", "run", "verify:land"], seen[4])
 
     def test_prove_only_uses_bundled_sdk_sandbox_without_nuget_cache(self):
         with tempfile.TemporaryDirectory() as tmp:

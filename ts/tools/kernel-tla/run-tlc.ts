@@ -265,7 +265,8 @@ async function main() {
     options: { mutants: { type: "boolean" }, json: { type: "boolean" } },
   });
   const [command = "check", ...names] = positionals;
-  if (command !== "check") throw new Error("Usage: pnpm tla check [Model...] [--mutants] [--json]");
+  if (command !== "check")
+    throw new Error("Usage: mise run tla check [Model...] [--mutants] [--json]");
 
   const checks = selectChecks(names, values.mutants ?? false);
   if (!checks.length) throw new Error("No TLC configs found");

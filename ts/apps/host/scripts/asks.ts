@@ -233,7 +233,7 @@ function ratchetProblems(now: ReturnType<typeof measure>) {
     ),
     ...(stale && !lost.length && !strangers.length
       ? [
-          "eval/pea/ratchet.json is behind: asks were added, removed or newly found. Bank it: pnpm --dir ts asks --write",
+          "eval/pea/ratchet.json is behind: asks were added, removed or newly found. Bank it: mise run asks --write",
         ]
       : []),
   ];
@@ -262,7 +262,7 @@ function wallProblems(rows: readonly Capability[]) {
     ),
     ...(!strangers.length && banked.some((code) => !now.includes(code))
       ? [
-          "eval/pea/ratchet.json is behind: walls gained a next door. Bank it: pnpm --dir ts asks --write",
+          "eval/pea/ratchet.json is behind: walls gained a next door. Bank it: mise run asks --write",
         ]
       : []),
   ];
@@ -343,7 +343,7 @@ else if (flag("--doors")) {
       ...(format("--check")
         ? []
         : [
-            "Files under eval/pea are not in the repo's format. The formatter cannot reach them from ts, so this command formats them: pnpm --dir ts asks --write",
+            "Files under eval/pea are not in the repo's format. The formatter cannot reach them from ts, so this command formats them: mise run asks --write",
           ]),
     ];
     if (red.length) {

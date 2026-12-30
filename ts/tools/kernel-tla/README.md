@@ -3,10 +3,10 @@
 Run from `ts/` before implementing a slice with ordering or concurrency.
 
 ```sh
-pnpm tla
-pnpm tla check HostWorldRefinesCut
-pnpm tla check PlaceStore --mutants
-pnpm tla check PlaceStoreTwoWindows --json
+mise run tla
+mise run tla check HostWorldRefinesCut
+mise run tla check PlaceStore --mutants
+mise run tla check PlaceStoreTwoWindows --json
 ```
 
 The runner discovers configs in [models](models). It resolves imported SDK
@@ -21,7 +21,7 @@ one JSON object per config on stdout. The same rows append to
 `PE_TLA_LOG`, or to the checkout's `.artifacts/tla-runs.jsonl` by default.
 Raw TLC output and the per-run `mutant-lint.tsv` are in `.artifacts/tla-output/`.
 
-`pnpm verify` skips this suite when its inputs (`ts/scripts/model-check-inputs.ts`)
+`mise run verify` skips this suite when its inputs (`ts/scripts/model-check-inputs.ts`)
 already passed: locally when none differs from the merge-base with `origin/main`,
 in CI only when the main check's cache records a pass for their content hash.
 Pass `--model-checks` to force it; `candidate/` branches always run it.
@@ -62,7 +62,7 @@ ViewLease is covered by a seeded epoch check in
 Every config has a budget of 20 million distinct states. Report an overrun with its
 scope and last frontier. Look first for redundant state or independent
 writers. Keep wider experimental scopes as `Model__Scope_Name.cfg` and
-select them explicitly with `pnpm tla check Model__Scope_Name`.
+select them explicitly with `mise run tla check Model__Scope_Name`.
 
 Class each variable as real, derivable, or check-only. Name the model
 values that can be permuted without changing behavior. Rerun at the same
