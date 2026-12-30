@@ -251,10 +251,14 @@ export function useLifecycle({
   const phase = phaseOf(row);
   const blocked = refusal ?? controlRefusal(row);
   const owner = useOpenOwner();
-  const busy = owner.busy;
+  const busy = owner.busy.has(row.launchId);
   const run = async (command: Command, policy: Policy) => {
     try {
-      const outcome = await owner.run(lifecycleRequest(command, session, policy), blocked);
+      const outcome = await owner.run(
+        row.launchId,
+        lifecycleRequest(command, session, policy),
+        blocked,
+      );
       if (command === "restart" && outcome.kind === "ok") {
         const { launchId, ...notice } = restarted(outcome);
         owner.tell(row.launchId, notice, launchId);
@@ -271,7 +275,7 @@ export function useLifecycle({
     }
   };
   const selector = `--launch ${row.launchId}`;
-  const force = phase === "unresponsive";
+  const force = phase === "unresponsive" || phase === "booting";
   const pid = pidOf(row);
   const throwaway = (session.documents ?? [])
     .filter((document) => document.isDisposableCopy)
@@ -337,8 +341,9 @@ export function useLifecycle({
             {stakes}
             {force ? (
               <p>
-                Revit is not answering, so nothing can be saved. Force stop ends it and loses
-                unsaved edits.
+                {phase === "booting"
+                  ? "Revit is still starting, so nothing can be saved. Force stop ends it and loses anything already opened in it."
+                  : "Revit is not answering, so nothing can be saved. Force stop ends it and loses unsaved edits."}
               </p>
             ) : keeps ? (
               <p>
