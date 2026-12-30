@@ -107,7 +107,7 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
   test("P-119: pe.db pins the schema fingerprint including pending and retained geometry", () => {
     const db = open(tempDb());
     expect(db.raw.prepare("SELECT fingerprint FROM _pe_schema WHERE id = 1").get()).toEqual({
-      fingerprint: "da923bf53eb830e80d050fe733cbce70a524777aaac75be38a1d34f111aa673a",
+      fingerprint: "4b879a1d7bbb98358216c4a71ddedfdcc9a8aa11e1d70bcbe2bc9983ea225f16",
     });
   });
 

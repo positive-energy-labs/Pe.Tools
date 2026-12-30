@@ -253,7 +253,10 @@ export function openPeDb(path: string, options?: OpenPeDbOptions): PeDb {
   let handle: OpenedSqliteDatabase | undefined;
   try {
     handle = openSqliteDatabase({ path });
-    if (inspectSchemaFingerprint(handle.raw, PE_DB_MIGRATIONS).kind === "mismatch") {
+    if (
+      inspectSchemaFingerprint(handle.raw, PE_DB_MIGRATIONS).kind === "mismatch" &&
+      inspectSchemaFingerprint(handle.raw, PE_DB_MIGRATIONS.slice(0, 1)).kind !== "current"
+    ) {
       handle.close();
       discardIncompatibleSchema(path, options?.version);
       handle = openSqliteDatabase({ path });

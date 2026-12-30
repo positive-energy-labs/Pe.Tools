@@ -1,0 +1,90 @@
+import { mountDoorRoute, RequestIdentity, writer, type InProcDoor } from "@pe/host-core";
+import { historyHeaders } from "@pe/host-core/selection";
+import { sharedPeDb } from "@pe/host-internal/sqlite";
+import { Effect } from "effect";
+import { HttpRouter, HttpServerResponse as Response } from "effect/http";
+import { dirname, join } from "node:path";
+import { servedWebStamp } from "../build-stamp.ts";
+import { DesktopHostConfig, desktopPeDbPath } from "../desktop-config.ts";
+import { refusalJson } from "../http-problems.ts";
+import { RevitOperatorClient } from "../local/revit-transport.ts";
+import { pageLibrary } from "../pages-route.ts";
+import { desktopPipe, requestSchema } from "./bridge.ts";
+import { makeRunner } from "./runner.ts";
+import { sourceSlice } from "./source.ts";
+
+const missing = Response.jsonUnsafe({ error: "Run or source unavailable" }, { status: 404 });
+export const runRoutes = (door: InProcDoor) =>
+  HttpRouter.use((router) =>
+    Effect.gen(function* () {
+      const config = yield* DesktopHostConfig;
+      const operator = yield* RevitOperatorClient;
+      const installed = config.lane === "installed";
+      const root = installed ? dirname(config.executablePath) : config.sourceRoot!;
+      const sdk = join(installed ? root : join(root, "ts/apps/host/dist"), "sdk");
+      const runner = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          makeRunner(sharedPeDb(desktopPeDbPath(config)), sdk, {
+            operator,
+            podlessRuns: config.stateTree().podlessRuns,
+            pipe: desktopPipe(operator, config),
+            door,
+          }),
+        ),
+        (service) => Effect.promise(() => service.close()),
+      );
+      yield* mountDoorRoute(router, "public", "GET", "/pe.d.ts", () =>
+        Effect.sync(() =>
+          Response.text(pageLibrary("/pages/pe.d.ts", config)!, {
+            contentType: "text/plain; charset=utf-8",
+          }),
+        ),
+      );
+      yield* mountDoorRoute(router, "read", "GET", "/runs/source", (req) =>
+        Effect.tryPromise({
+          try: () =>
+            sourceSlice(
+              new URL(req.url, "http://host").searchParams.get("ref") ?? "",
+              root,
+              installed ? servedWebStamp?.commit : undefined,
+            ),
+          catch: () => missing,
+        }).pipe(Effect.match({ onFailure: (r) => r, onSuccess: (r) => Response.jsonUnsafe(r) })),
+      );
+      yield* mountDoorRoute(router, "read", "GET", "/runs", () =>
+        Effect.sync(() => Response.jsonUnsafe(runner.list())),
+      );
+      yield* mountDoorRoute(router, "read", "GET", "/runs/:id", () =>
+        Effect.map(HttpRouter.params, ({ id }) => {
+          const row = runner.get(id!);
+          return row ? Response.jsonUnsafe(row) : missing;
+        }),
+      );
+      yield* mountDoorRoute(router, "writer", "POST", "/runs/:id/cancel", () =>
+        Effect.map(HttpRouter.params, ({ id }) =>
+          runner.cancel(id!) ? Response.jsonUnsafe({ cancelRequested: true }) : missing,
+        ),
+      );
+      yield* mountDoorRoute(router, "read", "POST", "/runs", (req) =>
+        Effect.gen(function* () {
+          if (historyHeaders(req.headers).point !== null)
+            return Response.jsonUnsafe({ error: "Runs require a live context" }, { status: 403 });
+          const identity = yield* RequestIdentity;
+          const parsed = requestSchema.safeParse(
+            yield* req.json.pipe(Effect.catch(() => Effect.succeed(null))),
+          );
+          if (!parsed.success)
+            return Response.jsonUnsafe({ error: parsed.error.message }, { status: 400 });
+          if (parsed.data.source || parsed.data.mode !== "read") {
+            const admitted = yield* Effect.result(writer(identity));
+            if (admitted._tag === "Failure")
+              return Response.jsonUnsafe(...refusalJson("permission", admitted.failure));
+          }
+          return yield* Effect.tryPromise({
+            try: () => runner.start(parsed.data, identity).result,
+            catch: () => Response.jsonUnsafe({ error: "Run unavailable" }, { status: 503 }),
+          }).pipe(Effect.match({ onFailure: (r) => r, onSuccess: (r) => Response.jsonUnsafe(r) }));
+        }),
+      );
+    }),
+  );

@@ -166,6 +166,15 @@
     return body;
   };
 
+  pe.run = async (request) =>
+    json(
+      await pe.fetch("/runs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sessionId: session, documentKey: target ?? undefined, ...request }),
+      }),
+    );
+
   pe.target = async () => {
     if (target === null) return null;
     const { document } = await pe.read("revit.context.summary");

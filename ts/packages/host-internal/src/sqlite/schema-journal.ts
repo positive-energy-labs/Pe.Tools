@@ -83,3 +83,31 @@ export const opAttempt = sqliteTable(
     ),
   ],
 );
+
+export const run = sqliteTable(
+  "run",
+  {
+    id: text("id").primaryKey(),
+    createdMs: integer("created_ms").notNull(),
+    status: text("status").notNull(),
+    receiptJson: text("receipt_json").notNull(),
+  },
+  (t) => [
+    index("run_created").on(t.createdMs),
+    check("run_receipt", sql`json_valid(${t.receiptJson})`),
+  ],
+);
+
+export const runStep = sqliteTable(
+  "run_step",
+  {
+    requestId: text("request_id").primaryKey(),
+    runId: text("run_id")
+      .notNull()
+      .references(() => run.id, { onDelete: "cascade" }),
+    method: text("method").notNull(),
+    state: text("state").notNull(),
+    dispatchedMs: integer("dispatched_ms").notNull(),
+  },
+  (t) => [index("run_step_parent").on(t.runId)],
+);
