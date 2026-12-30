@@ -3,9 +3,13 @@ import { existsSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
 const list = process.argv.includes("--list");
-if (!list && process.platform !== "win32") throw new Error("Windows only; use --list elsewhere.");
+if (!list && process.platform !== "win32") {
+  const { emitNeedsAndExit } = await import("../tools/drive/src/fleet.ts");
+  emitNeedsAndExit("windows");
+}
 
 const root = join(import.meta.dirname, "..");
+const repoRoot = dirname(root);
 const files = execFileSync(
   "git",
   ["grep", "-lE", String.raw`process\.platform [!=]== "win32"`, "--", "*.test.ts", "*.test.mjs"],
@@ -21,7 +25,10 @@ const byPackage = Map.groupBy(files, (file) => {
   return dir;
 });
 
-const failed: string[] = [];
+const suites: [cwd: string, label: string, command: string][] = [
+  [repoRoot, "tools/test_clean.py", "python tools/test_clean.py -v"],
+  [repoRoot, "tools/test_workstation.py", "python tools/test_workstation.py -v"],
+];
 for (const [pkg, tests] of byPackage) {
   const paths = tests.map((file) => relative(pkg, file).replaceAll("\\", "/"));
   for (const [runner, suffix] of [
@@ -29,15 +36,19 @@ for (const [pkg, tests] of byPackage) {
     ["node --test", ".mjs"],
   ]) {
     const selected = paths.filter((path) => path.endsWith(suffix));
-    if (!selected.length) continue;
-    const command = `${runner} ${selected.join(" ")}`;
-    console.log(`> ${relative(root, pkg)}: ${command}`);
-    if (list) continue;
-    try {
-      execSync(command, { cwd: pkg, stdio: "inherit" });
-    } catch {
-      failed.push(`${relative(root, pkg)} (${runner})`);
-    }
+    if (selected.length)
+      suites.push([pkg, `${relative(root, pkg)} (${runner})`, `${runner} ${selected.join(" ")}`]);
+  }
+}
+
+const failed: string[] = [];
+for (const [cwd, label, command] of suites) {
+  console.log(`> ${label}: ${command}`);
+  if (list) continue;
+  try {
+    execSync(command, { cwd, stdio: "inherit" });
+  } catch {
+    failed.push(label);
   }
 }
 if (failed.length) {
