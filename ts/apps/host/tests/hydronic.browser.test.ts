@@ -664,7 +664,10 @@ test("Chromium: a Page gets its cells and is told of every save while the model 
         await inPage(
           `({ answer: await win.mine.set("chosen", ${mm}, "${pipeId(0)}"), shown: win.mine.get("chosen", "${pipeId(0)}") })`,
         ),
-      ).toEqual({ answer: { ok: true }, shown: { value: mm, by: "human" } });
+      ).toEqual({
+        answer: { ok: true, kept: [expect.stringContaining("Kept on this computer")] },
+        shown: { value: mm, by: "human" },
+      });
     expect(await inPage(`win.mine.undo()`)).toMatchObject({ ok: true });
     expect(await inPage(`win.mine.get("chosen", "${pipeId(0)}").value`)).toBe(40);
     await expect.poll(() => refused).toBeGreaterThan(0);

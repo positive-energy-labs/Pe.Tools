@@ -64,7 +64,7 @@ if ([string]::IsNullOrWhiteSpace($Scratch)) {
         . $productPaths
         $Scratch = Join-Path (Resolve-ProductRuntimeRoot -Lane dev -Root (Join-Path $PSScriptRoot '../../..')) 'cache/scratch'
     } else {
-        $Scratch = Join-Path ([IO.Path]::GetTempPath()) 'Pe.Tools/rhvac-scratch'
+        throw 'Pass -Scratch when running sync-rhvac.ps1 outside a checkout.'
     }
 }
 $scratch = $Scratch
