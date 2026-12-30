@@ -8,8 +8,8 @@ const windows = [
   { screen: false, how: "windowless, Show says why not" },
   { screen: true, how: "on screen, Show selects it in Revit" },
 ];
-const NO_WINDOW = "is headless (open with no window)";
-const REMEDY = "Name explicit element, view, or sheet ids in the request";
+const NO_WINDOW =
+  "is open without a Revit window, so it has no window to show elements in. Open it in a Revit window and try again.";
 const LENS = "Pe lens";
 
 interface Cell {
@@ -151,7 +151,6 @@ test.for(windows)(
         expect(selected).toHaveLength(Math.min(run.fittings.length, 20));
         expect(run.fittings).toEqual(expect.arrayContaining(selected));
       } else await expect.poll(first.text).toContain(NO_WINDOW);
-      const answer = await first.text();
 
       await first.click("#capture");
       await expect.poll(first.text, { timeout: 180_000 }).toContain(`${LENS}, exported `);
@@ -165,7 +164,6 @@ test.for(windows)(
       await again.click("#undo");
       await shows(again, "#note", "");
       expect((await saved("snowdon-ducts", "note"))?.edit).toBeUndefined();
-      if (!window.screen) expect(answer).toContain(REMEDY);
     })(context),
 );
 
@@ -212,7 +210,6 @@ test.for(windows)("circuit override: a length typed fast is kept whole; $how", (
         await expect.poll(selection).toMatchObject({ view: LENS });
         expect((await selection()).selected).toEqual(expect.arrayContaining(circuit.loads));
       } else await expect.poll(first.text).toContain(NO_WINDOW);
-      const answer = await first.text();
 
       await shows(first, length, measured);
       expect(await kept()).toEqual({});
@@ -230,7 +227,6 @@ test.for(windows)("circuit override: a length typed fast is kept whole; $how", (
       await undoOnce("snowdon-circuits");
       await shows(again, length, measured);
       expect((await kept())?.[circuit.subject]?.edit).toBeUndefined();
-      if (!window.screen) expect(answer).toContain(REMEDY);
     },
   )(context),
 );
