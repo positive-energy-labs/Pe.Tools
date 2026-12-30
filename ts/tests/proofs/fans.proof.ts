@@ -22,7 +22,7 @@ import { routeAddress, subjectRefCodeSchema } from "@pe/host-contracts/agent";
 import type { DuctsApplyPlan } from "@pe/host-contracts/generated";
 import { createPeClient } from "@pe/product-catalog/catalog";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import type { ProofHost } from "./src/host.ts";
@@ -124,6 +124,12 @@ async function plan(p: Proof, patches: readonly [string[], unknown][]) {
 }
 
 async function planComplete(p: Proof, fans: Awaited<ReturnType<typeof census>>) {
+  const read = fans.map((fan) => ({
+    port: fan.port,
+    complete: complete(fan),
+    ...verdictOf(fan.calc),
+  }));
+  writeFileSync(join(p.evidence, "census.json"), JSON.stringify(read, null, 2));
   const before = await stateOf(p);
   const writable = [];
   for (const fan of fans.filter(complete)) {
@@ -343,8 +349,10 @@ test(
     });
     expect(seeded).toMatchObject({ builtIn: [], restored: true });
     expect(Math.min(seeded.flows, seeded.pressures)).toBeGreaterThan(0);
+    const { documents } = await p.revit.client.listDocs(p.signal);
+    const { fence } = documents.find(({ key }) => key.id === p.doc.key)!;
     await p.revit.client.saveDocument(
-      { documentKeyId: p.doc.key, mode: "in-place" },
+      { documentKeyId: p.doc.key, mode: "in-place", expectedFence: fence },
       { signal: p.signal },
     );
     expect((await stateOf(p)).modified, "the prepared copy is saved").toBe(false);
