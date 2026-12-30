@@ -37,6 +37,15 @@ test("two Hosts share a project folder; a decision made on one is read on the ot
   );
   await expect(one.refuses("decisions.read", place)).rejects.toThrow("accepted, not refused");
   expect((await one.refuses("rooms.house", {})).message).toMatch(/\S/);
+  await one.run("settings.tiers.write", {
+    owner: "ducts",
+    tier: "firm",
+    path: ["designFriction"],
+    value: 0.14,
+    expectedSha256: null,
+  });
+  const { tiers } = await two.run("settings.tiers.read", { owner: "ducts" });
+  expect(tiers.find(({ tier }) => tier === "firm")?.json).toMatchObject({ designFriction: 0.14 });
 });
 
 test("every catalogued key goes to the one route on which the Host takes it", () => {

@@ -12,6 +12,7 @@ import { createPeClient } from "@pe/product-catalog/catalog";
 import type { Product } from "@pe/product-catalog/contracts";
 import {
   isAnyOperationKey,
+  isTsOnlyOperationKey,
   type AnyOperationKey,
   type tsOnlyOperationSchemas,
 } from "@pe/product-catalog/operations";
@@ -76,6 +77,11 @@ export function routeOf(key: string): "actions.admit" | "operation.call" | "read
   return isAnyOperationKey(key) ? "operation.call" : "reads.value";
 }
 
+const hostOwned = (key: string, document?: DocumentTarget) =>
+  isTsOnlyOperationKey(key) &&
+  !Object.hasOwn(commands, key) &&
+  !(document && key === "settings.tiers.write");
+
 export function proofHost(
   instance: Pick<HostInstance, "url" | "pid" | "fetch" | "paths">,
   signal: AbortSignal,
@@ -126,7 +132,9 @@ export function proofHost(
       id,
       key,
       input: { ...input },
-      target: commandTarget(key, { ...input }, document && { target: document }),
+      target: hostOwned(key, document)
+        ? ({ kind: "host" } as const)
+        : commandTarget(key, { ...input }, document && { target: document }),
     };
     const admitted = await answer(await client.response("actions.admit", { body }));
     if (!admitted.ok) return admitted;
