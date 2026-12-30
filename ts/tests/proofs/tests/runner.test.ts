@@ -57,6 +57,8 @@ test.concurrent("each way to end has its own name, and keeps both errors", async
     "good but dirty": ["FAIL", "passed", "failed"],
     "bad and dirty": ["FAIL", "assertion-failed", "failed"],
     hangs: ["FAIL", "cancelled", "failed"],
+    "Revit went while the proof waited": ["FAIL", "assertion-failed", "clean"],
+    "Revit went and broke the proof": ["FAIL", "assertion-failed", "clean"],
     "page threw": ["FAIL", "assertion-failed", "clean"],
   });
   expect(rows.get("wrong probe").error).toBe("no such thing\nthe reason under it");

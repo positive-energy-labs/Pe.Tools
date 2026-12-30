@@ -5,15 +5,20 @@ public enum ProductLane { Dev, Installed }
 public sealed record ProductRuntimeLayout(ProductLane Lane, string OwnerRoot, string RootPath) {
     private static ProductRuntimeLayout? _current;
 
-    public static ProductRuntimeLayout Current => _current ?? throw new InvalidOperationException(
+    public static ProductRuntimeLayout Current => SessionHome.Current is { } lent
+        ? For(ProductLane.Dev, lent.SourceRoot ?? _current!.OwnerRoot, lent.User)
+        : _current ?? throw new InvalidOperationException(
         "The shell did not configure the product runtime. Pe.App (also in Revit test runs, where the SDK boots it), Pe.Host.Tray and Pe.Rhvac.Tool call ProductRuntimeLayout.Configure once at startup.");
 
     internal static ProductRuntimeLayout? Configured => _current;
 
-    public static ProductRuntimeLayout Configure(ProductLane lane, string ownerRoot) {
-        var layout = For(lane, ownerRoot, Environment.GetEnvironmentVariable(ProductPathNames.ProductHomeVariable));
+    public static ProductRuntimeLayout Configure(ProductLane lane, string ownerRoot, string? sessionFolder = null) {
+        var layout = sessionFolder is null
+            ? For(lane, ownerRoot, Environment.GetEnvironmentVariable(ProductPathNames.ProductHomeVariable))
+            : For(lane, ownerRoot, SessionHome.Read(sessionFolder).User);
         if (Interlocked.CompareExchange(ref _current, layout, null) is not null)
             throw new InvalidOperationException("The product runtime is already configured for this process.");
+        SessionHome.Folder = sessionFolder;
         return layout;
     }
 
