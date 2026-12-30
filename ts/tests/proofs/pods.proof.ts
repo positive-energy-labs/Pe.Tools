@@ -71,7 +71,7 @@ function pods(proof: Proof) {
       const { captures } = await json("/captures");
       const mine = captures.find(
         (row: { document: { key?: string }; origin: string }) =>
-          row.document.key === doc.key && row.origin.startsWith("page:"),
+          row.document.key === doc.key && row.origin === "human",
       );
       expect(mine, "the Page kept a picture of this model").toBeTruthy();
       const image = await host.fetch(mine.url);
