@@ -9,17 +9,17 @@ namespace Pe.Revit.Tests;
 public sealed class ConnectorRevitNamesCensusTests {
     [Test]
     public void Every_contract_value_names_a_revit_member_and_back() {
-        foreach (var t in Enum.GetValues<ConnectorSystemType>()) {
+        foreach (ConnectorSystemType t in Enum.GetValues(typeof(ConnectorSystemType))) {
             var name = ConnectorRevitNames.RevitName(t);
             Assert.That(Enum.IsDefined(typeof(DuctSystemType), name) || Enum.IsDefined(typeof(PipeSystemType), name) ||
                         Enum.IsDefined(typeof(ElectricalSystemType), name), Is.True, $"{t} → {name}");
             Assert.That(Enum.IsDefined(typeof(MEPSystemClassification), name) || name == nameof(ConnectorSystemType.Data), Is.True, $"{t} → {name}");
         }
-        foreach (var name in Enum.GetNames<PipeSystemType>().Concat(Enum.GetNames<DuctSystemType>()).Concat(Enum.GetNames<ElectricalSystemType>())
+        foreach (var name in Enum.GetNames(typeof(PipeSystemType)).Concat(Enum.GetNames(typeof(DuctSystemType))).Concat(Enum.GetNames(typeof(ElectricalSystemType)))
                      .Where(n => n != "UndefinedSystemType"))
             Assert.That(ConnectorRevitNames.FromRevitName<ConnectorSystemType>(name), Is.Not.Null, name);
-        foreach (var v in Enum.GetValues<FlowDirection>()) Assert.That(Enum.IsDefined(typeof(FlowDirectionType), ConnectorRevitNames.RevitName(v)), v.ToString());
-        foreach (var v in Enum.GetValues<FlowConfiguration>()) Assert.That(Enum.IsDefined(typeof(PipeFlowConfigurationType), ConnectorRevitNames.RevitName(v)), v.ToString());
-        foreach (var v in Enum.GetValues<LossMethod>()) Assert.That(Enum.IsDefined(typeof(PipeLossMethodType), ConnectorRevitNames.RevitName(v)), v.ToString());
+        foreach (FlowDirection v in Enum.GetValues(typeof(FlowDirection))) Assert.That(Enum.IsDefined(typeof(FlowDirectionType), ConnectorRevitNames.RevitName(v)), v.ToString());
+        foreach (FlowConfiguration v in Enum.GetValues(typeof(FlowConfiguration))) Assert.That(Enum.IsDefined(typeof(PipeFlowConfigurationType), ConnectorRevitNames.RevitName(v)), v.ToString());
+        foreach (LossMethod v in Enum.GetValues(typeof(LossMethod))) Assert.That(Enum.IsDefined(typeof(PipeLossMethodType), ConnectorRevitNames.RevitName(v)), v.ToString());
     }
 }

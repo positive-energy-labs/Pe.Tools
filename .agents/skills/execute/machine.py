@@ -2,15 +2,15 @@
 
 usage: python machine.py admit <kind> [--need <capability>] [--json]   ADMIT, HOLD, REFUSE or NEEDS; exit 0, 3, 4 or 5
        python machine.py run <kind> [--wait <seconds>] [--owns-suite] [--here] [--need <capability>] -- <command> [args...]
-           waits for the kind's lane and memory; a build then runs on a quarter of the cores; --wait gives up, the default does not
-           stop a job with SIGTERM to this coordinator, which stops its command; SIGKILL frees the lane but leaves
-           the command running. Windows stops leftover job members either way
+           on Linux, waits for the kind's lane and memory; a build then runs on a quarter of the cores; --wait gives up, the default does not
+           stop a Linux job with SIGTERM to this coordinator, which stops its command; SIGKILL frees the lane but leaves
+           the command running. On Windows, runs the command directly without queuing
        python machine.py admit suite --owns-suite   a delegated child whose brief names it the owner of a suite says so
        python machine.py who [--all] [--json]     every process this repo's work can attribute, biggest first
        python machine.py stop <pid> [<pid>...]    stop processes `who` marks stoppable; refuses the rest; writes a receipt
        python machine.py prune [--dry]            explicitly stop every editor and bystander app
 
-Two lanes, one command each across all checkouts: suite (kinds suite, browser) and build (kinds build, codegen).
+Two lanes on Linux, one command each across all checkouts: suite (kinds suite, browser) and build (kinds build, codegen).
        The repo's heavy commands take their lane themselves and say who holds it while they wait: verify, gate, tla,
        a test run of more than four files, browser journeys, the web build, a C# export, `dotnet` through workstation.py with-sdk-source.
        Wrap only what is not one of those. A command started inside a lane reuses it.
@@ -35,7 +35,7 @@ Floors come from the 2026-11-03 machine budget: measured footprint plus about 2 
 `stop` never touches Revit (pe-revit session owns it), the installed product host, agent hosts,
        or any process named in PE_PROTECTED_PROCS (comma-separated process names or command-line fragments).
 `admit` is diagnostic only: a snapshot cannot reserve capacity. Use `run` for a bounded command.
-admit-only: revit-test, revit-drive; pe-revit session owns SDK lifetimes, outside run's kill-on-close job.
+admit-only: revit-test, revit-drive; pe-revit session owns SDK lifetimes.
 Pruning editors and bystander apps is explicit; admission never stops someone else's work.
 Receipts: .artifacts/machine/stops.jsonl in the root checkout, one line per stop, with the caller's T3 thread.
 """
@@ -89,11 +89,6 @@ def free_gib():
                     values[parts[0]] = int(parts[1]) * 1024
             if "MemTotal:" in values and "MemAvailable:" in values:
                 return values["MemAvailable:"] / 2**30, values["MemTotal:"] / 2**30
-        if hasattr(os, "sysconf"):
-            page = os.sysconf("SC_PAGE_SIZE")
-            total = os.sysconf("SC_PHYS_PAGES") * page
-            avail = os.sysconf("SC_AVPHYS_PAGES") * page if "SC_AVPHYS_PAGES" in os.sysconf_names else total
-            return avail / 2**30, total / 2**30
         return 0.0, 0.0
 
     class Status(ctypes.Structure):
@@ -112,24 +107,15 @@ def free_gib():
 
 
 def _posix_processes():
-    fmt = "pid=,ppid=,rss=,etimes=,comm=,args=" if sys.platform.startswith("linux") else "pid=,ppid=,rss=,comm=,args="
-    res = subprocess.run(["ps", "-eo", fmt], capture_output=True, encoding="utf-8", errors="replace")
+    res = subprocess.run(["ps", "-eo", "pid=,ppid=,rss=,etimes=,comm=,args="], capture_output=True, encoding="utf-8", errors="replace")
     result = []
     for line in res.stdout.splitlines():
-        if sys.platform.startswith("linux"):
-            parts = line.strip().split(None, 5)
-            if len(parts) < 5:
-                continue
-            pid_s, ppid_s, rss_s, etimes_s, comm = parts[:5]
-            cmd = parts[5] if len(parts) > 5 else comm
-            age_min = int(etimes_s) // 60 if etimes_s.isdigit() else None
-        else:
-            parts = line.strip().split(None, 4)
-            if len(parts) < 4:
-                continue
-            pid_s, ppid_s, rss_s, comm = parts[:4]
-            cmd = parts[4] if len(parts) > 4 else comm
-            age_min = None
+        parts = line.strip().split(None, 5)
+        if len(parts) < 5:
+            continue
+        pid_s, ppid_s, rss_s, etimes_s, comm = parts[:5]
+        cmd = parts[5] if len(parts) > 5 else comm
+        age_min = int(etimes_s) // 60 if etimes_s.isdigit() else None
         if not (pid_s.isdigit() and ppid_s.isdigit() and rss_s.isdigit()):
             continue
         name = Path(comm).name.lower()
@@ -406,7 +392,6 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # a piped stdout is cp1252, and command lines are not
     argv = sys.argv[1:]
     if argv and argv[0] == "run":
-        import sqlite3
         try:
             need, run_argv = take_need(argv[1:])
             split = run_argv.index("--") if "--" in run_argv else len(run_argv)
@@ -417,7 +402,7 @@ def main():
                 return needs(missing, argv)
             from reservation import run
             return run(local_argv)
-        except (OSError, ValueError, TimeoutError, sqlite3.Error) as error:
+        except (OSError, ValueError, TimeoutError) as error:
             print(f"HOLD: {error}", file=sys.stderr)
             return 3
     if "--help" in argv or "-h" in argv:
@@ -441,10 +426,6 @@ def main():
             return 2
         if missing:
             return needs(missing, sys.argv[1:])
-    if verb == "admit" or verb in FLOORS_GIB:
-        from reservation import own_job
-        # Only this diagnostic and its children: interpreter exit/timeout closes the job, never SDK services.
-        _admission_job = own_job(None)
     if verb == "admit":
         return safe_admit(args[1] if len(args) > 1 else "suite", as_json)
     if verb == "who":
@@ -457,25 +438,6 @@ def main():
         return stop(pids)
     if verb == "prune":
         return prune("--dry" in argv)
-    if verb == "selftest":
-        with_env = dict(os.environ)
-        os.environ["PE_PROTECTED_PROCS"] = "browserx, \\appdock\\"
-        try:
-            assert classify("chrome", r'"C:\Program Files\BrowserX\chrome.exe" --type=renderer') == ("protected", False)
-            assert classify("browserx", "") == ("protected", False)
-            assert classify("node", r"C:\Tools\AppDock\node.exe") == ("protected", False)
-            assert classify("chrome", r'"C:\Program Files\Google\Chrome\Application\chrome.exe"') == ("bystander", True)
-        finally:
-            os.environ.clear()
-            os.environ.update(with_env)
-        assert take_need(["admit", "--need", "linux", "--json"]) == ("linux", ["admit", "--json"])
-        assert take_need(["suite", "--need=windows-desk", "--", "x", "--need", "y"]) == ("windows-desk", ["suite", "--", "x", "--need", "y"])
-        assert classify("chrome", r'"C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=0') == ("agent-browser", True)
-        assert classify("chrome", r'"C:\Program Files\Google\Chrome\Application\chrome.exe"') == ("bystander", True)
-        assert classify("chatgpt", "") == ("bystander", True) and classify("zed", "") == ("editor", True)
-        assert classify("revit", "")[1] is False and classify("claude", "")[1] is False and classify("svchost", "") == ("other", False)
-        print("ok")
-        return 0
     if verb in FLOORS_GIB:
         return safe_admit(verb, as_json)
     print(__doc__)

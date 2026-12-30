@@ -5,7 +5,7 @@ import {
 } from "@pe/host-contracts/agent";
 import { Button, OutcomeLine } from "@pe/ui/write";
 import { useOpenOwner } from "./context";
-import { PidChip, useLifecycle } from "./lifecycle";
+import { LastNotice, PidChip, useLifecycle } from "./lifecycle";
 import { SyncDocuments } from "./sync";
 import { useDeskDoor } from "#/frame/desk";
 import {
@@ -108,11 +108,14 @@ export function RevitGroup({
           <OutcomeLine kind="busy" text="Checking for open Revit windows…" />
         )
       ) : !selected?.length ? (
-        <p className="text-ink-2">
-          {session
-            ? "This Revit window is gone. Choose another from the Desk."
-            : "No Revit is running."}
-        </p>
+        <>
+          <p className="text-ink-2">
+            {session
+              ? "This Revit window is gone. Choose another from the Desk."
+              : "No Revit is running."}
+          </p>
+          {shown && <LastNotice launchId={shown} />}
+        </>
       ) : (
         selected.map((entry) => (
           <SessionHealth key={sessionKey(entry)} session={entry} refusal={refusal} />

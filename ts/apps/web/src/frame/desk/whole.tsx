@@ -3,6 +3,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { GraduationCap } from "lucide-react";
 import { linkDocument } from "@pe/host-contracts/agent";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
+import { LostRevitNotices } from "#/machine/lifecycle";
 import { SessionHealth, sessionKey, sessionRow } from "#/machine/revit";
 import { OpenModels } from "./open-models";
 import { useDestination } from "#/navigation/state";
@@ -79,6 +80,7 @@ export function WholeDesk({
                   {readings.loading ? "Checking Revit windows…" : "No Revit window found"}
                 </Empty>
               )}
+              <LostRevitNotices sessions={sessions} />
               {sessions.map((session) => (
                 <SessionHealth key={sessionKey(session)} session={session} refusal={refusal} desk />
               ))}
