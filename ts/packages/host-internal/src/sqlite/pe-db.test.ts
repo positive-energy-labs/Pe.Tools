@@ -558,18 +558,9 @@ describe("pe.db discard-epoch fence", () => {
       import.meta.dirname,
       "../../../../apps/host/scripts/pe-db-reset-fence.ts",
     );
-    const child = spawnSync(
-      process.execPath,
-      [
-        "--disable-warning=DEP0205",
-        "--import",
-        "jiti/register",
-        scriptPath,
-        path,
-        "--accept-discard",
-      ],
-      { encoding: "utf8" },
-    );
+    const child = spawnSync(process.execPath, [scriptPath, path, "--accept-discard"], {
+      encoding: "utf8",
+    });
     expect(child.status).not.toBe(0);
     expect(
       live.db

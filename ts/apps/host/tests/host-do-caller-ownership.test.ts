@@ -3046,16 +3046,14 @@ rl.on("line", (line) => {
     const outboxDir = join(stateTree(isolatedOutbox).state, host.serviceName, "do-outbox");
     const countOutbox = () => (existsSync(outboxDir) ? readdirSync(outboxDir).length : 0);
     const tsRoot = resolve(import.meta.dirname, "../../..");
-    const jitiCliPath = join(tsRoot, "node_modules", "jiti", "lib", "jiti-cli.mjs");
     const peaMainPath = join(tsRoot, "apps", "pea", "src", "main.ts");
     const execFileAsync = promisify(execFileCb);
     const runRealPeaCli = async (argv: string[]) => {
       try {
-        const { stdout, stderr } = await execFileAsync(
-          process.execPath,
-          [jitiCliPath, peaMainPath, ...argv],
-          { env: process.env, timeout: 20_000 },
-        );
+        const { stdout, stderr } = await execFileAsync(process.execPath, [peaMainPath, ...argv], {
+          env: process.env,
+          timeout: 20_000,
+        });
         return { code: 0, stdout, stderr };
       } catch (err) {
         const e = err as { code?: number; stdout?: string; stderr?: string };
