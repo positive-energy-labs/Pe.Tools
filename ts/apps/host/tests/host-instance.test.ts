@@ -33,10 +33,11 @@ test("two Host instances serve at once, know their person, and leave nothing", a
   const stranger = { method: "PUT", headers: { [HOST_CONTEXT_HEADER]: "stranger" }, body: "{}" };
   expect((await a.fetch("/pe/homes", stranger)).status).toBe(403);
   expect(() => a.fetch(b.url)).toThrow("is not this Host");
-  const read = async (host: typeof a) => (await host.fetch("/pe/homes")).text();
-  expect(await read(a)).toContain(a.paths.home);
-  expect(await read(b)).toContain(b.paths.home);
-  expect(await read(b)).not.toContain(a.paths.root);
+  const read = (host: typeof a) => createPeClient(host.url, host.fetch).call("homes.get", {});
+  const at = (path: string) => [expect.objectContaining({ tier: "user", path })];
+  expect(await read(a)).toMatchObject({ config: { user: chosen }, homes: at(a.paths.home) });
+  expect(await read(b)).toMatchObject({ config: {}, homes: at(b.paths.home) });
+  expect(JSON.stringify(await read(b))).not.toContain("chosen");
   const outside = mkdtempSync(join(tmpdir(), "pe-instance-outside-"));
   writeFileSync(join(outside, "kept"), "");
   symlinkSync(outside, join(a.paths.home, "link"), "junction");
