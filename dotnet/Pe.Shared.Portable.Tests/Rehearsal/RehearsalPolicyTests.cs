@@ -17,7 +17,13 @@ public sealed class RehearsalPolicyTests {
     [Test]
     public void A_workshared_model_names_every_step_to_a_copy_that_can_be_rehearsed() =>
         Assert.That(RehearsalPolicy.Refusal(true, false, false, 1),
-            Does.Contain("instances.open").And.Contain("worksets: strip").And.Contain("alternatives.fork"));
+            Does.Contain("instances.open")
+                .And.Contain("worksets: discard")
+                .And.Contain("instances.save")
+                .And.Contain("close it")
+                .And.Contain("open the saved file")
+                .And.Contain("alternatives.fork")
+                .And.Not.Contain("strip"));
 
     [Test]
     public void Admits_a_writable_standalone_document() =>
