@@ -127,7 +127,57 @@ function directive(file, raw) {
   );
 }
 
-export function commentKind(file, source, start, end) {
+const EXPORTED_DOC_DECL_TYPES = new Set([
+  "FunctionDeclaration",
+  "ClassDeclaration",
+  "TSInterfaceDeclaration",
+  "TSTypeAliasDeclaration",
+  "TSEnumDeclaration",
+]);
+
+function nodeStart(node) {
+  return Array.isArray(node.range) ? node.range[0] : node.start;
+}
+
+export function collectPublicTsDocStarts(source, program, comments) {
+  const declStarts = new Set();
+  for (const stmt of program?.body ?? []) {
+    if (stmt.type !== "ExportNamedDeclaration" || !stmt.declaration) continue;
+    const decl = stmt.declaration;
+    const isExportedConst = decl.type === "VariableDeclaration" && decl.kind === "const";
+    if (!EXPORTED_DOC_DECL_TYPES.has(decl.type) && !isExportedConst) continue;
+    declStarts.add(nodeStart(stmt));
+    if (decl.type === "ClassDeclaration" && decl.body?.body) {
+      for (const member of decl.body.body) {
+        if (
+          member.accessibility === "private" ||
+          member.accessibility === "protected" ||
+          member.key?.type === "PrivateIdentifier"
+        )
+          continue;
+        declStarts.add(nodeStart(member));
+      }
+    }
+    if (decl.type === "TSInterfaceDeclaration" && decl.body?.body) {
+      for (const member of decl.body.body) declStarts.add(nodeStart(member));
+    }
+  }
+  const allowed = new Set();
+  for (const comment of comments) {
+    const start = Array.isArray(comment.range) ? comment.range[0] : comment.start;
+    const end = Array.isArray(comment.range) ? comment.range[1] : comment.end;
+    const raw = source.slice(start, end);
+    if (!raw.startsWith("/**") || !raw.endsWith("*/") || raw.length < 5 || raw.startsWith("/***"))
+      continue;
+    let cursor = end;
+    while (cursor < source.length && /\s/.test(source[cursor])) cursor++;
+    if (declStarts.has(cursor)) allowed.add(start);
+  }
+  return allowed;
+}
+
+export function commentKind(file, source, start, end, allowedDocStarts) {
+  if (allowedDocStarts?.has(start)) return "docstring";
   const raw = source.slice(start, end).trimEnd();
   if (/[\r\n\u2028\u2029]/.test(raw)) return;
   if (!/\.cs$/i.test(file) && directive(file, raw)) return "directive";
@@ -144,19 +194,21 @@ const allowlist = {
     schema: [],
     messages: {
       forbidden:
-        "Comments are banned. Allowed, on one line of at most 160 characters: a tool directive; a // link to HTTPS, an ADR or an existing repo file; // FOOTGUN: a platform trap and its effect; // TODO: or // SHIM: with a YYYY-MM-DD date or an ADR.",
+        "Comments are banned. Allowed: /** ... */ JSDoc immediately before an exported declaration; or on one line (<=160 chars): a tool directive, a // link to HTTPS/ADR/repo file, // FOOTGUN:, // TODO:, or // SHIM: with date or ADR.",
     },
   },
   create(context) {
     const file = relative(repo, context.filename).replaceAll("\\", "/");
     if (generatedSources.has(file)) return {};
     return {
-      Program() {
+      Program(program) {
         const { sourceCode } = context;
-        for (const comment of sourceCode.getAllComments()) {
+        const comments = sourceCode.getAllComments();
+        const allowedDocStarts = collectPublicTsDocStarts(sourceCode.text, program, comments);
+        for (const comment of comments) {
           const [start, end] = comment.range;
           if (start === 0 && sourceCode.text.startsWith("#!")) continue;
-          if (!commentKind(file, sourceCode.text, start, end))
+          if (!commentKind(file, sourceCode.text, start, end, allowedDocStarts))
             context.report({ node: comment, messageId: "forbidden" });
         }
       },

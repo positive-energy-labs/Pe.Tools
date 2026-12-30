@@ -4,12 +4,18 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseSync } from "vite-plus";
 import { expect, test } from "vite-plus/test";
-import { commentKind, generatedSources } from "../../../scripts/oxlint-comments.js";
+import {
+  collectPublicTsDocStarts,
+  commentKind,
+  generatedSources,
+} from "../../../scripts/oxlint-comments.js";
 
 const root = resolve(import.meta.dirname, "../../../..");
 type Span = { start: number; end: number };
+type RoslynFileResult = { spans: Span[]; docSpans: Span[] };
 
 function roslyn(paths: string[]) {
+  if (paths.length === 0) return new Map<string, RoslynFileResult>();
   const guard = join(import.meta.dirname, "CommentGuard.cs");
   const output = execFileSync("dotnet", ["run", "--file", guard], {
     cwd: root,
@@ -18,11 +24,15 @@ function roslyn(paths: string[]) {
     timeout: 90_000,
     maxBuffer: 16 * 1024 * 1024,
   });
-  const result = new Map<string, Span[]>();
+  const result = new Map<string, RoslynFileResult>();
   for (const line of output.split(/\r?\n/)) {
     if (!line.startsWith("{")) continue;
-    const { path, spans } = JSON.parse(line) as { path: string; spans: Span[] };
-    result.set(path, spans);
+    const { path, spans, docSpans } = JSON.parse(line) as {
+      path: string;
+      spans: Span[];
+      docSpans?: Span[];
+    };
+    result.set(path, { spans, docSpans: docSpans ?? [] });
   }
   expect([...result.keys()]).toEqual(paths);
   return result;
@@ -31,18 +41,32 @@ function roslyn(paths: string[]) {
 function scriptComments(path: string, source: string) {
   const result = parseSync(path, source);
   if (result.errors.length) throw new Error(path + ": " + result.errors[0].message);
-  return result.comments;
+  return {
+    spans: result.comments,
+    allowedDocStarts: collectPublicTsDocStarts(source, result.program, result.comments),
+  };
 }
 
 function inspect(paths: string[]) {
   const native = roslyn(paths.filter((file) => /\.cs$/i.test(file)));
-  const counts: Record<string, number> = { directive: 0, link: 0, FOOTGUN: 0, TODO: 0, SHIM: 0 };
+  const counts: Record<string, number> = {
+    directive: 0,
+    link: 0,
+    FOOTGUN: 0,
+    TODO: 0,
+    SHIM: 0,
+    docstring: 0,
+  };
   const problems: string[] = [];
   for (const path of paths) {
     const source = readFileSync(resolve(root, path), "utf8");
-    const spans = native.get(path) ?? scriptComments(path, source);
+    const csResult = native.get(path);
+    const { spans, allowedDocStarts } = csResult
+      ? { spans: csResult.spans, allowedDocStarts: undefined }
+      : scriptComments(path, source);
+    if (csResult) counts.docstring += csResult.docSpans.length;
     for (const { start, end } of spans) {
-      const kind = commentKind(path, source, start, end);
+      const kind = commentKind(path, source, start, end, allowedDocStarts);
       if (kind) counts[kind]++;
       else {
         const line = source.slice(0, start).split("\n").length;
@@ -179,7 +203,14 @@ test("Roslyn and Oxc distinguish syntax from prose and share one debt limit", ()
       ].join("\n"),
     );
     const { counts, problems } = inspect([cs, tsx]);
-    expect(counts).toEqual({ directive: 1, link: 0, FOOTGUN: 0, TODO: 26, SHIM: 25 });
+    expect(counts).toEqual({
+      directive: 1,
+      link: 0,
+      FOOTGUN: 0,
+      TODO: 26,
+      SHIM: 25,
+      docstring: 0,
+    });
     expect(problems.map((v) => v.slice(v.indexOf(": ") + 2))).toEqual([
       "#region forbidden",
       "// 2023",
@@ -194,6 +225,113 @@ test("Roslyn and Oxc distinguish syntax from prose and share one debt limit", ()
       "// suppressed prose",
       "51 (max 50)",
     ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("public API docstrings pass while non-exported docs and body comments still fail", () => {
+  const dir = mkdtempSync(join(tmpdir(), "comment-docstrings-"));
+  try {
+    const tsGood = join(dir, "Good.ts");
+    writeFileSync(
+      tsGood,
+      [
+        "/** Computes pressure drop. */",
+        "export function pressureDrop(cfm: number) { return cfm * 0.1; }",
+        "/** Duct network model. */",
+        "export class DuctNetwork {",
+        "  /** Runs solver. */",
+        "  solve() { return 1; }",
+        "}",
+        "/** Input options. */",
+        "export interface SolverOptions {",
+        "  /** Max iterations. */",
+        "  maxIter: number;",
+        "}",
+        "/** Unit identifier. */",
+        "export type UnitId = string;",
+        "/** Default air density. */",
+        "export const AIR_DENSITY = 0.075;",
+      ].join("\n"),
+    );
+
+    const tsBad = join(dir, "Bad.ts");
+    writeFileSync(
+      tsBad,
+      [
+        "/** Private helper doc must fail. */",
+        "function helper() {",
+        "  // inline body comment must fail",
+        "  /* block body comment must fail */",
+        "  /** jsdoc inside body must fail */",
+        "  return 1;",
+        "}",
+        "/** Non-exported const doc must fail. */",
+        "const SECRET = 42;",
+        "/* non-jsdoc block before export must fail */",
+        "export function exportedWithBlock() { return helper() + SECRET; }",
+        "// single-line prose before export must fail",
+        "export const ALSO_BAD = 2;",
+      ].join("\n"),
+    );
+
+    const csGood = join(dir, "Good.cs");
+    writeFileSync(
+      csGood,
+      [
+        "using System.Diagnostics.CodeAnalysis;",
+        "namespace Demo;",
+        "/// <summary>Public class doc.</summary>",
+        "public class SpaceModel {",
+        "    /// <summary>Public property doc.</summary>",
+        "    public int Count { get; set; }",
+        "    /// <summary>Public method doc.</summary>",
+        '    [Experimental("PE_BETA_DEMO")]',
+        "    public int Measure() => Count;",
+        "}",
+        "/// <summary>Public record doc.</summary>",
+        "public record Point3(double X, double Y, double Z);",
+        "/// <summary>Public struct doc.</summary>",
+        "public struct Bounds3 { public double Min; }",
+        "/// <summary>Public interface doc.</summary>",
+        "public interface IProber { }",
+        "/// <summary>Public enum doc.</summary>",
+        "public enum ClearanceKind { Clear, Blocked }",
+      ].join("\n"),
+    );
+
+    const csBad = join(dir, "Bad.cs");
+    writeFileSync(
+      csBad,
+      [
+        "namespace Demo;",
+        "/// <summary>Internal class doc must fail.</summary>",
+        "internal class HiddenHelper {",
+        "    /// <summary>Public member inside internal class must fail.</summary>",
+        "    public int Leak() => 0;",
+        "}",
+        "public class Mixed {",
+        "    /// <summary>Private method doc must fail.</summary>",
+        "    private int Secret() {",
+        "        // inline comment in body must fail",
+        "        /* block comment in body must fail */",
+        "        /// floating xml doc in body must fail",
+        "        return 1;",
+        "    }",
+        "}",
+        "// prose before public class must fail",
+        "public class BadPrefix { }",
+      ].join("\n"),
+    );
+
+    const good = inspect([tsGood, csGood]);
+    expect(good.problems, good.problems.join("\n")).toEqual([]);
+    expect(good.counts.docstring).toBe(14);
+
+    const bad = inspect([tsBad, csBad]);
+    expect(bad.counts.docstring).toBe(0);
+    expect(bad.problems.length).toBe(14);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

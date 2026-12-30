@@ -67,3 +67,6 @@ __pycache__/
 # Route closures are regenerated build output in product workspaces too.
 ts/products/*/web/source-closure.generated.json
 ts/products/*/web/routes/*/source-closure.generated.json
+
+# Compiler-derived API index, Symbol Cards, and generated capability ID unions.
+ts/.generated/

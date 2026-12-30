@@ -1,8 +1,15 @@
 namespace Pe.Space;
 
+/// <summary>Solid containment verdict returned by ClosedSolid.Classify.</summary>
+/// <finds>containment verdict, inside solid, outside solid</finds>
+/// <stability>stable</stability>
 public enum Containment { Unknown, Inside, Outside }
 
 public static class ClosedSolid {
+    /// <summary>Classifies whether a 3D point lies inside or outside a closed manifold mesh via solid angle.</summary>
+    /// <finds>point in solid, containment test, inside mesh, closed solid</finds>
+    /// <example>ClosedSolid.Classify(faces, pt, PrimKind.Solid, true)</example>
+    /// <stability>stable</stability>
     public static Containment Classify<T>(IReadOnlyList<T> faces, Vec3 point, PrimKind kind, bool coverageComplete)
         where T : struct, ITriangle {
         if (!coverageComplete || kind != PrimKind.Solid || faces.Count < 4) return Containment.Unknown;

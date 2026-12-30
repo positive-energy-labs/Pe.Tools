@@ -2,13 +2,23 @@ using System.Numerics;
 
 namespace Pe.Space;
 
+/// <summary>Vertical ray intersection with primitive index, distance in feet, and hit elevation Z.</summary>
+/// <finds>ray hit, ceiling elevation, floor elevation, slab height</finds>
+/// <stability>stable</stability>
 public readonly record struct RayHit(int Prim, double DistanceFt, double Z);
 
+/// <summary>Casts upward and downward vertical rays to measure headroom, ceiling height, and slab elevation.</summary>
+/// <finds>vertical probe, headroom, above ceiling, floor to slab, room heights</finds>
+/// <stability>stable</stability>
 public static class VerticalProbe {
     private static readonly double FlatCos = Math.Cos(5.0 * Math.PI / 180.0);
     public const double BelowLevelFt = 1.5;
     public const double AboveLevelFt = 0.5;
 
+    /// <summary>Builds the vertical search bounding box extending maxDistanceFt above and below z.</summary>
+    /// <finds>probe scope, vertical bounds, headroom search box</finds>
+    /// <example>VerticalProbe.ProbeScope(planBox, z: 9.0, maxDistanceFt: 30.0)</example>
+    /// <stability>stable</stability>
     public static Aabb ProbeScope(Aabb plan, double z, double maxDistanceFt = 200.0) =>
         new(plan.MinX, plan.MinY, z - maxDistanceFt, plan.MaxX, plan.MaxY, z + maxDistanceFt);
 
@@ -31,6 +41,10 @@ public static class VerticalProbe {
 
     public static bool Overhead(HeightRole role) => (role & (HeightRole.Overhead | HeightRole.ByGeometry)) != 0;
 
+    /// <summary>Casts downward and upward vertical rays from a 3D point to find floor and overhead hits.</summary>
+    /// <finds>probe headroom, ceiling height, slab elevation, vertical raycast</finds>
+    /// <example>bvh.Probe(pt, 40.0, wants, ProbePurpose.RoomHeights, roleOf, levelZs)</example>
+    /// <stability>stable</stability>
     public static (RayHit? Down, RayHit? Up) Probe<T>(this Bvh<T> tree, Vec3 at, double maxDistanceFt,
         Func<int, bool> wants, ProbePurpose purpose, Func<int, HeightRole> role, IReadOnlyList<double> levelZs)
         where T : struct, ITriangle {

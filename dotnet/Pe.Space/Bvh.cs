@@ -2,6 +2,10 @@ using System.Numerics;
 
 namespace Pe.Space;
 
+/// <summary>Bounding volume hierarchy over triangles supporting closest-box and raycast spatial queries.</summary>
+/// <finds>bvh, spatial index, triangle tree, raycast tree</finds>
+/// <example>Bvh&lt;Triangle3&gt;.Build(triangles)</example>
+/// <stability>stable</stability>
 public sealed class Bvh<T> where T : struct, ITriangle {
     private struct Node {
         public double MinX, MinY, MinZ, MaxX, MaxY, MaxZ;
@@ -31,6 +35,10 @@ public sealed class Bvh<T> where T : struct, ITriangle {
         this._depth = depth;
     }
 
+    /// <summary>Builds a bounding volume hierarchy over the given triangle array.</summary>
+    /// <finds>build bvh, index triangles, spatial tree</finds>
+    /// <example>Bvh&lt;Triangle3&gt;.Build(triangles)</example>
+    /// <stability>stable</stability>
     public static Bvh<T> Build(T[] tris) {
         var n = tris.Length;
         if (n == 0) return new Bvh<T>(tris, [], [], [], 0, 0);
