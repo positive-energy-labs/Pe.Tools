@@ -63,7 +63,7 @@ var found = Arg<string>("at").Split(',').Select(at => at.Split(':')).Select(at =
 const READ = `${FIND}Result(found.Select(parameter => parameter.AsDouble()).ToList());`;
 const CHANGE_BY_HAND = `${FIND}using var edit = new Transaction(doc, "Hand edit");
 edit.Start();
-foreach (var parameter in found) parameter.Set(parameter.AsDouble() * 1.25);
+foreach (var parameter in found) parameter.Set(Arg<double>("to"));
 edit.Commit();
 Result(found.Select(parameter => parameter.AsDouble()).ToList());`;
 
@@ -444,7 +444,11 @@ test(
     expect(after[0], "the pressure changed").not.toBe(before[0]);
     expect(after[1], "Revit holds the airflow").toBeCloseTo(STAGED_CFM * CFM_INSIDE_REVIT);
 
-    const [byHand] = await p.script<number[]>(CHANGE_BY_HAND, at([flowAt!]));
+    const typeByHand = async (to: number) => {
+      const { input } = at([flowAt!]);
+      return (await p.script<number[]>(CHANGE_BY_HAND, { input: { ...input, to } }))[0];
+    };
+    const byHand = await typeByHand(after[1]! * 1.25);
     expect(byHand).not.toBe(after[1]);
     const putBack = ({ value: { wrote } }: WrittenFanValue) =>
       page.click({
@@ -463,6 +467,12 @@ test(
       .toMatch(/Pe wrote .{1,80}; Revit now has .{1,80} Nothing was written\./);
     await page.shot("hand-edit-kept.png");
     expect(await inRevit(p, both), "the hand edit stays").toEqual([before[0], byHand]);
+
+    expect(await typeByHand(after[1]!), "Pe's airflow is typed again").toBe(after[1]);
+    await putBack(flow);
+    await expect
+      .poll(() => inRevit(p, both), { message: "the airflow went back exactly too" })
+      .toEqual(before);
 
     noPeNames("the Fans page", await page.text());
     const ducts = await p.page(routeAddress("duct-systems").link({}, { target: p.doc.key }));
