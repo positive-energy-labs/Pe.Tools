@@ -3,7 +3,15 @@ import type { AppSurface, DiscoveryMachine, Reading } from "@pe/host-contracts/a
 import { OutcomeLine } from "@pe/ui/write";
 import { useDiagnostics } from "#/host/diagnostics";
 import { attention } from "@pe/host-contracts/agent";
-import { autoOpen, disconnected, hhmm, machineOf, revitState, type GroupKey } from "./model";
+import {
+  autoOpen,
+  currentMachine,
+  disconnected,
+  hhmm,
+  machineOf,
+  revitState,
+  type GroupKey,
+} from "./model";
 import { staleRefusal } from "./use-machine";
 import { RevitGroup } from "./revit";
 import { HomesSettings, HostGroup } from "./host";
@@ -54,7 +62,7 @@ export function SettingsBody({
   onGroup?: (group: GroupKey | null) => void;
 }) {
   const machine = machineOf(reading);
-  const gap = reading.state !== "ready";
+  const gap = !currentMachine(reading);
   const waits = machine ? attention(machine) : [];
   const refusal = staleRefusal(reading);
   const unread = (key: GroupKey, label: string): Group => ({

@@ -268,7 +268,7 @@ const blockedVerbs = (page: Page) =>
       .map((button) => button.ariaLabel),
   );
 
-test("Chromium: a Desk row does not stop or restart Revit until an outdated reading is read again", async () => {
+test("Chromium: a Desk row keeps stop and restart while a newer reading is on its way", async () => {
   const { page, host, sdk } = await openPage({}, "/settings?desk=whole");
   await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["restart", "stop"]);
   await expect.poll(() => blockedVerbs(page)).toEqual([]);
@@ -282,9 +282,13 @@ test("Chromium: a Desk row does not stop or restart Revit until an outdated read
       process: { id: revit.id + 1, startUtcUnixMs: revit.startUtcUnixMs, instanceId: "late" },
     },
   ]);
-  await expect.poll(() => blockedVerbs(page)).toEqual(["restart", "stop"]);
-  await expect.poll(() => blockedVerbs(page)).toEqual([]);
-  expect(await verbsAt(page, SESSION_ID)).toEqual(["restart", "stop"]);
+  const seen = new Set<string>();
+  const readBy = Date.now() + slow["session list"].waitMs + 1_000;
+  while (Date.now() < readBy) {
+    seen.add(JSON.stringify([await verbsAt(page, SESSION_ID), await blockedVerbs(page)]));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  expect([...seen]).toEqual([JSON.stringify([["restart", "stop"], []])]);
 }, 60_000);
 
 test("Chromium: a force stop of a Revit that answers again is refused, and the Desk then offers the ordinary stop", async () => {
