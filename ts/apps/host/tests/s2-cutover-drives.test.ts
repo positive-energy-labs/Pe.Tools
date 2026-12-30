@@ -557,7 +557,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       });
       expect(await clientPageAct.json()).toMatchObject({ kind: "refused", code: "auth.read-only" });
 
-      const ownerNav = await fetch(`${booted.baseUrl}/ops`, {
+      const ownerNav = await fetch(`${booted.baseUrl}/runs`, {
         headers: {
           accept: "text/html",
           "sec-fetch-dest": "document",

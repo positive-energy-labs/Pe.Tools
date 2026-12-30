@@ -1,13 +1,15 @@
 import type { CoreDb, RequestIdentityValue } from "@pe/host-core";
 import { spawnHostChild, type ChildProcess } from "@pe/host-internal/host-child";
 import { peDbSchema, type PeDb, type PeDbConnection } from "@pe/host-internal/sqlite";
+import type { OpEnvelope } from "@positive-energy/sdk-client/protocol";
 import { asc, desc, eq, sql } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, copyFileSync, mkdirSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { payload, readArtifact } from "../../sdk/ipc.ts";
-import { runBridge, typescript, type Bridge, type RunRequest } from "./bridge.ts";
+import { writes } from "../../sdk/revit.ts";
+import { fetchClaim, runBridge, typescript, type Bridge, type RunRequest } from "./bridge.ts";
 
 const { run, runStep } = peDbSchema;
 const artifact = z.object({ artifactPath: z.string(), bytes: z.int(), sha256: z.string() });
@@ -28,12 +30,14 @@ interface RunStepRecord {
   state: string;
   dispatchedMs: number;
 }
+export type RunEffect = "confirmed" | "unchanged" | "unknown";
 export interface RunReceipt {
   runId: string;
   rootRunId?: string;
   language: string;
   mode: string;
   verdict?: string;
+  effect?: RunEffect;
   member?: string;
   sessionId?: string;
   documentKey?: string;
@@ -52,15 +56,37 @@ export interface RunReceipt {
   rawRevit?: string[];
   effectiveTier?: string;
   experimentalDiagnostics?: string[];
+  callerKey?: string;
 }
 
+export const runPrincipal = (id: RequestIdentityValue) =>
+  createHash("sha256")
+    .update(JSON.stringify([id.caller, id.readOnly]))
+    .digest("hex");
 const tierRank: Record<string, number> = { hidden: 0, experimental: 1, stable: 2 };
-const mergeCsharpTelemetry = (r: RunReceipt, v: Record<string, unknown>) => {
-  for (const key of ["referencedSymbols", "rawRevit", "experimentalDiagnostics"] as const) {
-    const list = Array.isArray(v[key])
-      ? v[key].filter((x): x is string => typeof x === "string")
-      : [];
-    if (list.length) r[key] = [...new Set([...(r[key] ?? []), ...list])];
+const writeMethods = new Set<string>(writes);
+const effectOf = (k?: OpEnvelope["effectKnowledge"]): RunEffect =>
+  k === "confirmed" ? "confirmed" : k === "unknown" ? "unknown" : "unchanged";
+const mergeEffect = (a: RunEffect, b: RunEffect): RunEffect =>
+  a === "unknown" || b === "unknown"
+    ? "unknown"
+    : a === "confirmed" || b === "confirmed"
+      ? "confirmed"
+      : "unchanged";
+const stepStateOf = (e: OpEnvelope) =>
+  e.verdict === "committed" ? "succeeded" : e.verdict === "cancelled" ? "cancelled" : "failed";
+const mergeCsharpTelemetry = (r: RunReceipt, raw: unknown) => {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+  const v = raw as Record<string, unknown>;
+  for (const [f, ks] of [
+    ["referencedSymbols", ["referencedSymbols"]],
+    ["rawRevit", ["rawRevitCalls", "rawRevit"]],
+    ["experimentalDiagnostics", ["experimentalDiagnostics"]],
+  ] as const) {
+    const list = ks.flatMap((k) =>
+      Array.isArray(v[k]) ? v[k].filter((x): x is string => typeof x === "string") : [],
+    );
+    if (list.length) r[f] = [...new Set([...(r[f] ?? []), ...list])];
   }
   if (typeof v.effectiveTier === "string" && v.effectiveTier in tierRank)
     r.effectiveTier =
@@ -69,8 +95,38 @@ const mergeCsharpTelemetry = (r: RunReceipt, v: Record<string, unknown>) => {
       tierRank[r.effectiveTier]! <= tierRank[v.effectiveTier]!
         ? r.effectiveTier
         : v.effectiveTier;
-  if (typeof v.verdict === "string") r.verdict = v.verdict;
-  if (typeof v.failureClass === "string") r.failureClass = v.failureClass;
+};
+const applyCsharpEnvelope = (r: RunReceipt, env: OpEnvelope, root?: string) => {
+  mergeCsharpTelemetry(r, env.result);
+  r.effect = effectOf(env.effectKnowledge);
+  if (env.verdict === "committed")
+    return Object.assign(r, {
+      status: "succeeded",
+      verdict: "ok",
+      error: undefined,
+      failureClass: undefined,
+      result: root ? payload(env.result, root) : env.result,
+    });
+  const body =
+    env.result && typeof env.result === "object"
+      ? (env.result as { verdict?: string; failureClass?: string; error?: { code?: string } })
+      : undefined;
+  const code = [body?.failureClass, body?.error?.code, env.error?.code].find(
+    (c): c is string => typeof c === "string" && !!c,
+  );
+  const status =
+    env.verdict === "cancelled" || body?.verdict === "cancelled"
+      ? "cancelled"
+      : body?.verdict === "timed_out" || code === "TIMEOUT"
+        ? "timed_out"
+        : "failed";
+  Object.assign(r, {
+    status,
+    verdict: env.verdict === "rejected" || body?.verdict === "refused" ? "refused" : status,
+    failureClass: code ?? (status === "failed" ? "revit" : status),
+    error: env.error?.message ?? env.verdict,
+    result: env,
+  });
 };
 
 export const listRunsForDocuments = (
@@ -103,7 +159,7 @@ export function makeRunner(
     tx.update(run)
       .set({
         status: "unknown",
-        receiptJson: sql`json_set(${run.receiptJson}, '$.status', 'unknown', '$.failureClass', 'interrupted')`,
+        receiptJson: sql`json_set(${run.receiptJson}, '$.status', 'unknown', '$.verdict', 'unknown', '$.effect', 'unknown', '$.failureClass', 'interrupted')`,
       })
       .where(eq(run.status, "running"))
       .run();
@@ -113,7 +169,10 @@ export function makeRunner(
   let generation = 0;
   let queue = Promise.resolve();
   let closed = false;
-  const jobs = new Map<string, AbortController>();
+  const jobs = new Map<
+    string,
+    { control: AbortController; ownerKey: string; promise: Promise<RunReceipt> }
+  >();
   const retire = () => {
     worker?.kill("SIGKILL");
     worker = undefined;
@@ -166,13 +225,12 @@ export function makeRunner(
   ) => {
     const { signal } = control;
     const { runId } = r;
-    const principal = createHash("sha256")
-      .update(JSON.stringify([identity.caller, identity.readOnly]))
-      .digest("hex");
+    const principal = r.callerKey ?? runPrincipal(identity);
     const root = join(artifacts, principal);
     const bridgeRun = runBridge(bridge, request, identity, signal);
     const pending = new Set<string>();
     const settled = new Map<string, string>();
+    const stepEffects = new Map<string, RunEffect>();
     const flush = (tx: PeDbConnection) => {
       for (const [id, state] of settled)
         tx.update(runStep).set({ state }).where(eq(runStep.requestId, id)).run();
@@ -205,6 +263,15 @@ export function makeRunner(
       let state = "failed";
       try {
         const value = await bridgeRun.dispatch(id, method, input);
+        const env = bridgeRun.envelopeOf(id);
+        stepEffects.set(
+          id,
+          env
+            ? effectOf(env.effectKnowledge)
+            : writeMethods.has(method) || (method.startsWith("host.") && request.mode === "commit")
+              ? "confirmed"
+              : "unchanged",
+        );
         signal.throwIfAborted();
         if (method === "runCsharp" && value && typeof value === "object") {
           mergeCsharpTelemetry(r, value as Record<string, unknown>);
@@ -224,6 +291,17 @@ export function makeRunner(
         }
         state = "succeeded";
         return payload(value, root);
+      } catch (err) {
+        if (err instanceof Error && "envelope" in err) {
+          const env = err.envelope as OpEnvelope;
+          if (method === "runCsharp") mergeCsharpTelemetry(r, env.result);
+          stepEffects.set(id, effectOf(env.effectKnowledge));
+          state = stepStateOf(env);
+        } else if (bridgeRun.isUnsettled(id)) {
+          state = "unknown";
+          stepEffects.set(id, "unknown");
+        }
+        throw err;
       } finally {
         if (pending.delete(id)) settled.set(id, state);
       }
@@ -257,6 +335,8 @@ export function makeRunner(
       }
     };
     const message = (raw: unknown) => void receive(raw).catch(done.reject);
+    const totalEffect = () =>
+      [...stepEffects.values()].reduce(mergeEffect, "unchanged" as RunEffect);
     try {
       signal.throwIfAborted();
       mkdirSync(root, { recursive: true });
@@ -271,6 +351,7 @@ export function makeRunner(
         proc.send({ runId, source, root, input, spilled: input !== request.input });
       } else {
         const {
+          runId: _runId,
           language: _language,
           sessionId: _sessionId,
           documentKey: _documentKey,
@@ -281,26 +362,60 @@ export function makeRunner(
       }
       r.result = await done.promise;
       r.status = "succeeded";
+      r.verdict = "ok";
+      r.effect = totalEffect();
     } catch (error) {
       if (proc && worker === proc) retire();
-      bridgeRun.cancel();
-      r.status = signal.aborted
-        ? signal.reason === "timed_out"
-          ? "timed_out"
-          : "cancelled"
-        : "failed";
+      const abortReason = signal.aborted ? String(signal.reason) : undefined;
       control.abort();
-      r.error = String(error);
-      r.failureClass ??=
-        r.status === "failed" ? (request.language === "cs" ? "revit" : "script") : r.status;
-      if (error instanceof Error && "envelope" in error) r.result = error.envelope;
+      let directCsEnv: OpEnvelope | undefined;
+      for (const [id, env] of await bridgeRun.reconcile(abortReason)) {
+        pending.delete(id);
+        settled.set(id, env ? stepStateOf(env) : "unknown");
+        stepEffects.set(id, env ? effectOf(env.effectKnowledge) : "unknown");
+        if (env) mergeCsharpTelemetry(r, env.result);
+        if (env && request.language === "cs" && id === `${runId}:1`) directCsEnv = env;
+      }
+      for (const id of pending) (settled.set(id, "unknown"), stepEffects.set(id, "unknown"));
+      pending.clear();
+      const runEffect = totalEffect();
+      if (directCsEnv) applyCsharpEnvelope(r, directCsEnv, root);
+      else if (request.language === "cs" && error instanceof Error && "envelope" in error)
+        applyCsharpEnvelope(r, error.envelope as OpEnvelope);
+      else if (request.language === "cs" && !abortReason && runEffect === "unknown")
+        Object.assign(r, {
+          status: "unknown",
+          verdict: "unknown",
+          effect: "unknown",
+          error: String(error),
+          failureClass: "unknown",
+        });
+      else {
+        r.status = abortReason
+          ? abortReason === "timed_out"
+            ? "timed_out"
+            : "cancelled"
+          : "failed";
+        r.verdict = r.status;
+        r.effect = runEffect;
+        r.error = String(error);
+        r.failureClass ??=
+          r.status === "failed" ? (request.language === "cs" ? "revit" : "script") : r.status;
+        if (error instanceof Error && "envelope" in error) r.result = error.envelope;
+      }
     } finally {
       clearTimeout(timer);
       signal.removeEventListener("abort", stop);
       proc?.off("message", message).off("error", lost).off("exit", lost);
       jobs.delete(runId);
       r.durationMs = Date.now() - r.startedAt;
-      r.verdict ??= r.status === "succeeded" ? "ok" : r.status;
+      r.effect ??= "unchanged";
+      r.verdict =
+        r.status === "succeeded"
+          ? "ok"
+          : r.verdict === "refused" && r.status === "failed"
+            ? "refused"
+            : r.status;
       db.transaction("run.finish", (tx) => {
         for (const id of pending) settled.set(id, "unknown");
         flush(tx);
@@ -314,11 +429,80 @@ export function makeRunner(
     }
     return r;
   };
+  const get = (id: string): RunReceipt | undefined => {
+    const row = db.db.select().from(run).where(eq(run.id, id)).get();
+    if (!row) return undefined;
+    const steps = db.db
+      .select()
+      .from(runStep)
+      .where(eq(runStep.runId, id))
+      .orderBy(asc(runStep.dispatchedMs), asc(runStep.requestId))
+      .all();
+    return { ...(JSON.parse(row.receiptJson) as RunReceipt), steps };
+  };
+  const reconcile = async (id: string): Promise<RunReceipt | undefined> => {
+    const cur = get(id);
+    const unknown =
+      !cur || jobs.has(id) ? [] : (cur.steps ?? []).filter((s) => s.state === "unknown");
+    const pipe = unknown.length
+      ? await bridge.pipe(cur!.sessionId).catch(() => undefined)
+      : undefined;
+    if (!cur || !pipe) return cur;
+    const updates = new Map<string, string>();
+    const effects: RunEffect[] = [];
+    const { steps: _steps, ...next } = cur;
+    await Promise.all(
+      unknown.map(async (s) => {
+        const env = await fetchClaim(pipe, s.requestId);
+        if (!env) return;
+        updates.set(s.requestId, stepStateOf(env));
+        effects.push(effectOf(env.effectKnowledge));
+        mergeCsharpTelemetry(next, env.result);
+        if (next.language === "cs" && s.requestId === `${next.runId}:1`)
+          applyCsharpEnvelope(next, env);
+      }),
+    );
+    if (!updates.size) return cur;
+    const stateOf = (s: RunStepRecord) => updates.get(s.requestId) ?? s.state;
+    const priorWrite =
+      next.mode === "commit" &&
+      (cur.steps ?? []).some(
+        (s) =>
+          stateOf(s) === "succeeded" &&
+          (s.method === "runCsharp" || s.method === "invokeOp" || writeMethods.has(s.method)),
+      );
+    if ((cur.steps ?? []).some((s) => stateOf(s) === "unknown")) next.effect = "unknown";
+    else if (next.language !== "cs")
+      next.effect = effects.reduce(mergeEffect, priorWrite ? "confirmed" : "unchanged");
+    db.transaction("run.reconcile", (tx) => {
+      for (const [reqId, state] of updates)
+        tx.update(runStep).set({ state }).where(eq(runStep.requestId, reqId)).run();
+      tx.update(run)
+        .set({ status: next.status, receiptJson: JSON.stringify(next) })
+        .where(eq(run.id, id))
+        .run();
+    });
+    return get(id);
+  };
   const start = (request: RunRequest, identity: RequestIdentityValue) => {
+    const ownerKey = runPrincipal(identity);
+    const runId = request.runId ?? randomUUID();
+    if (request.runId) {
+      const existing =
+        jobs.get(runId) ??
+        ((row) =>
+          row && { ownerKey: row.callerKey, promise: reconcile(runId).then((x) => x ?? row) })(
+          get(runId),
+        );
+      if (existing) {
+        if (identity.readOnly && existing.ownerKey !== ownerKey)
+          throw Object.assign(Error("Run id conflict"), { status: 409 });
+        return { runId, result: existing.promise };
+      }
+    }
     const admission = db.admission();
     if (!admission.open) throw Error(admission.reason);
     if (closed || jobs.size >= 32) throw Error("Run queue unavailable");
-    const runId = randomUUID();
     const r: RunReceipt = {
       runId,
       rootRunId: runId,
@@ -335,17 +519,21 @@ export function makeRunner(
       imports: [],
       invokedCalls: [],
       childRunIds: [],
+      callerKey: ownerKey,
     };
     save(r);
     const control = new AbortController();
-    jobs.set(runId, control);
     const completion = Promise.withResolvers<RunReceipt>();
+    jobs.set(runId, { control, ownerKey, promise: completion.promise });
     const withdraw = () => {
       jobs.delete(runId);
-      r.status = "cancelled";
-      r.verdict = "cancelled";
-      r.failureClass = "cancelled";
-      r.durationMs = Date.now() - r.startedAt;
+      Object.assign(r, {
+        status: "cancelled",
+        verdict: "cancelled",
+        effect: "unchanged",
+        failureClass: "cancelled",
+        durationMs: Date.now() - r.startedAt,
+      });
       try {
         save(r);
         onSettled?.(r, identity);
@@ -364,20 +552,10 @@ export function makeRunner(
 
     return { runId, result };
   };
-  const get = (id: string): RunReceipt | undefined => {
-    const row = db.db.select().from(run).where(eq(run.id, id)).get();
-    if (!row) return undefined;
-    const steps = db.db
-      .select()
-      .from(runStep)
-      .where(eq(runStep.runId, id))
-      .orderBy(asc(runStep.dispatchedMs), asc(runStep.requestId))
-      .all();
-    return { ...(JSON.parse(row.receiptJson) as RunReceipt), steps };
-  };
   return {
     start,
     get,
+    reconcile,
     list: () =>
       db.db
         .select({ receiptJson: sql<string>`json_remove(${run.receiptJson}, '$.result')` })
@@ -389,12 +567,12 @@ export function makeRunner(
     cancel(id: string) {
       const job = jobs.get(id);
       if (!job) return false;
-      job.abort("cancelled");
+      job.control.abort("cancelled");
       return true;
     },
     async close() {
       closed = true;
-      for (const job of jobs.values()) job.abort("cancelled");
+      for (const job of jobs.values()) job.control.abort("cancelled");
       retire();
       await queue;
     },

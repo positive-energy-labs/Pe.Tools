@@ -1,7 +1,16 @@
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import type { InProcDoor, RequestIdentityValue } from "@pe/host-core";
-import type { RevitAgentClient, RevitPipeClient } from "@positive-energy/sdk-client/client";
-import { OpenFenceSchema, type OpEnvelope } from "@positive-energy/sdk-client/protocol";
+import {
+  RevitAgentRpcError,
+  RevitRequestNotSentError,
+  type RevitAgentClient,
+  type RevitPipeClient,
+} from "@positive-energy/sdk-client/client";
+import {
+  OpenFenceSchema,
+  type OpEnvelope,
+  type OpenFence,
+} from "@positive-energy/sdk-client/protocol";
 import { z } from "zod";
 import { reads, writes } from "../../sdk/revit.ts";
 import { nouns } from "../../sdk/sdk.ts";
@@ -31,6 +40,10 @@ const valid = (r: z.infer<typeof target>) =>
 const child = target.extend({ independent: z.boolean().optional() }).refine(valid);
 export const requestSchema = target
   .extend({
+    runId: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,128}$/)
+      .optional(),
     language: z.enum(["ts", "cs"]),
     sessionId: z.string().min(1).optional(),
     documentKey: z.string().min(1).optional(),
@@ -84,6 +97,42 @@ export interface Bridge {
   podlessRuns?: string;
 }
 
+type FenceHint = {
+  changes?: { after?: { basis?: { key?: string; revision?: number } } };
+  nativeEvidence?: { documentKey?: string; revision?: number; after?: { fence?: unknown } };
+};
+const settled = (e?: OpEnvelope | null) =>
+  !!e && e.verdict !== "pending" && e.verdict !== "running";
+const sameOpening = (a: OpenFence, b: OpenFence) =>
+  a.documentKeyId === b.documentKeyId &&
+  a.openIncarnationId === b.openIncarnationId &&
+  a.openSequence === b.openSequence &&
+  a.keyEpoch === b.keyEpoch;
+const nextFence = (pin: OpenFence, env: OpEnvelope): OpenFence | undefined => {
+  const b = (env.result as FenceHint | null)?.changes?.after?.basis;
+  if (typeof b?.revision === "number" && b.revision >= pin.revisionSequence)
+    return !b.key || b.key === pin.documentKeyId
+      ? { ...pin, revisionSequence: b.revision }
+      : undefined;
+  const n = (env.metadata as FenceHint | null)?.nativeEvidence;
+  if (!n || (n.documentKey && n.documentKey !== pin.documentKeyId)) return undefined;
+  const f = OpenFenceSchema.safeParse(n.after?.fence);
+  if (f.success && sameOpening(f.data, pin)) return f.data;
+  if (typeof n.revision === "number" && n.revision >= pin.revisionSequence)
+    return { ...pin, revisionSequence: n.revision };
+};
+export async function fetchClaim(pipe: RevitPipeClient, id: string, reason?: string) {
+  const res =
+    reason !== undefined
+      ? await pipe.cancelOp(id, { reason, signal: AbortSignal.timeout(350) }).catch(() => undefined)
+      : undefined;
+  if (settled(res?.currentEnvelope)) return res!.currentEnvelope!;
+  const got = await pipe
+    .getOp(id, { signal: AbortSignal.timeout(reason !== undefined ? 250 : 350) })
+    .catch(() => undefined);
+  return settled(got) ? got! : null;
+}
+
 export function runBridge(
   bridge: Bridge,
   parent: RunRequest,
@@ -93,9 +142,36 @@ export function runBridge(
   let selected: Promise<RevitPipeClient> | undefined;
   let previewed = false;
   let pinned = parent.expectedFence;
-  const active = new Map<string, RevitPipeClient>();
-  const cancel = () => {
-    for (const [id, pipe] of active) void pipe.cancelOp(id).catch(() => {});
+  const unsettled = new Map<string, RevitPipeClient>();
+  const envelopes = new Map<string, OpEnvelope>();
+  const save = (id: string, env: OpEnvelope) => (
+    settled(env) && unsettled.delete(id),
+    envelopes.set(id, env),
+    env
+  );
+  const reconcile = async (reason?: string) =>
+    new Map(
+      await Promise.all(
+        [...unsettled].map(async ([id, pipe]) => {
+          const env = await fetchClaim(pipe, id, reason);
+          return [id, env ? save(id, env) : null] as const;
+        }),
+      ),
+    );
+  const invoke = async (pipe: RevitPipeClient, id: string, call: () => Promise<OpEnvelope>) => {
+    unsettled.set(id, pipe);
+    try {
+      return save(id, await call());
+    } catch (e) {
+      if (e instanceof RevitRequestNotSentError) {
+        unsettled.delete(id);
+        throw e;
+      }
+      if (e instanceof RevitAgentRpcError && settled(e.opEnvelope)) return save(id, e.opEnvelope!);
+      const got = !signal.aborted ? await fetchClaim(pipe, id) : null;
+      if (got) return save(id, got);
+      throw e;
+    }
   };
   const dispatch = async (id: string, method: string, input: unknown) => {
     signal.throwIfAborted();
@@ -130,6 +206,7 @@ export function runBridge(
             })
             .parse(input)
         : undefined;
+    let isWrite = false;
     if (raw) {
       if (parent.mode !== "commit" || !parent.allowIrreversible)
         throw Error("Raw operations require commit and allowIrreversible on the parent");
@@ -145,9 +222,9 @@ export function runBridge(
         previewed = true;
       }
     } else if (method !== "getOp") {
-      const write = z.enum(writes).safeParse(method).success;
-      if (!write) z.enum(reads).parse(method);
-      if (write && parent.mode !== "commit") throw Error("Child exceeds parent mode");
+      isWrite = z.enum(writes).safeParse(method).success;
+      if (!isWrite) z.enum(reads).parse(method);
+      if (isWrite && parent.mode !== "commit") throw Error("Child exceeds parent mode");
       if (
         ["saveDocument", "saveFork", "closeDocument", "reloadDocument", "reopenDocument"].includes(
           method,
@@ -158,70 +235,91 @@ export function runBridge(
     }
     const pipe = await (selected ??= bridge.pipe(parent.sessionId));
     signal.throwIfAborted();
-    active.set(id, pipe);
-    try {
-      if (raw)
-        return await pipe.invokeOp({
+    if (raw) {
+      if (raw.expectedFence && pinned && !sameOpening(raw.expectedFence, pinned))
+        throw Error("Child must target the parent's document opening");
+      return await invoke(pipe, id, () =>
+        pipe.invokeOp({
           ...raw,
           requestId: id,
-          expectedFence: parent.expectedFence ?? raw.expectedFence,
+          expectedFence: pinned ?? raw.expectedFence,
           timeoutMs: parent.timeoutMs,
-        });
-      if (method === "getOp") return await pipe.getOp(z.string().parse(input), { signal });
-      if (cs) {
-        const { expectedFence, independent: _independent, ...body } = cs;
-        let fence = parent.expectedFence ?? expectedFence ?? pinned;
-        if (!fence && (parent.documentKey || cs.mode !== "read")) {
-          const { documents } = await pipe.listDocs(signal);
-          const targets = documents.filter((doc) =>
-            parent.documentKey ? doc.key.id === parent.documentKey : doc.isActive,
-          );
-          if (targets.length !== 1) throw Error("Select an open document or provide expectedFence");
-          fence = targets[0]!.fence;
-        }
-        if (parent.documentKey && fence?.documentKeyId !== parent.documentKey)
-          throw Error("Run document mismatch");
-        if (
-          fence &&
-          pinned &&
-          (fence.documentKeyId !== pinned.documentKeyId ||
-            fence.openIncarnationId !== pinned.openIncarnationId ||
-            fence.openSequence !== pinned.openSequence ||
-            fence.keyEpoch !== pinned.keyEpoch)
-        )
-          throw Error("Child must target the parent's document opening");
-        pinned ??= fence;
-        signal.throwIfAborted();
-        const envelope: OpEnvelope = await pipe.invokeOp({
+        }),
+      );
+    }
+    if (method === "getOp") return await pipe.getOp(z.string().parse(input), { signal });
+    if (cs) {
+      const { expectedFence, independent: _independent, ...body } = cs;
+      if (expectedFence && pinned && !sameOpening(expectedFence, pinned))
+        throw Error("Child must target the parent's document opening");
+      let fence = pinned ?? expectedFence;
+      if (!fence && (parent.documentKey || cs.mode !== "read")) {
+        const targets = (await pipe.listDocs(signal)).documents.filter((doc) =>
+          parent.documentKey ? doc.key.id === parent.documentKey : doc.isActive,
+        );
+        if (targets.length !== 1) throw Error("Select an open document or provide expectedFence");
+        fence = targets[0]!.fence;
+      }
+      if (
+        parent.documentKey &&
+        (expectedFence?.documentKeyId ?? fence?.documentKeyId) !== parent.documentKey
+      )
+        throw Error("Run document mismatch");
+      pinned ??= fence;
+      signal.throwIfAborted();
+      const envelope = await invoke(pipe, id, () =>
+        pipe.invokeOp({
           requestId: id,
           opName: "pe.run",
           input: body,
           expectedFence: fence,
           timeoutMs: parent.timeoutMs,
-        });
-        if (envelope.verdict !== "committed")
-          throw Object.assign(Error(envelope.error?.message ?? envelope.verdict), { envelope });
-        return envelope.result;
-      }
-      switch (method) {
-        case "listDocs":
-          return await pipe.listDocs(signal);
-        case "ping":
-          return await pipe.ping(signal);
-        case "getStatus":
-          return await pipe.getStatus(signal);
-        case "listCloudRecent":
-          return await pipe.listCloudRecent({ requestId: id });
-        case "probeCloudSso":
-          return await pipe.probeCloudSso({ requestId: id });
-        default: {
-          const key = z.enum([...reads, ...writes]).parse(method);
-          return await Reflect.apply(pipe[key], pipe, [input, { requestId: id }]);
+        }),
+      );
+      if (envelope.verdict !== "committed")
+        throw Object.assign(Error(envelope.error?.message ?? envelope.verdict), { envelope });
+      if (pinned && (cs.mode === "commit" || envelope.effectKnowledge === "confirmed"))
+        pinned =
+          nextFence(pinned, envelope) ??
+          (await pipe.listDocs(signal).catch(() => undefined))?.documents.find((d) =>
+            sameOpening(d.fence, pinned!),
+          )?.fence ??
+          pinned;
+      return envelope.result;
+    }
+    switch (method) {
+      case "listDocs":
+        return await pipe.listDocs(signal);
+      case "ping":
+        return await pipe.ping(signal);
+      case "getStatus":
+        return await pipe.getStatus(signal);
+      case "listCloudRecent":
+        return await pipe.listCloudRecent({ requestId: id });
+      case "probeCloudSso":
+        return await pipe.probeCloudSso({ requestId: id });
+      default: {
+        const key = z.enum([...reads, ...writes]).parse(method);
+        if (isWrite) unsettled.set(id, pipe);
+        try {
+          const out = await Reflect.apply(pipe[key], pipe, [input, { requestId: id }]);
+          unsettled.delete(id);
+          const f = OpenFenceSchema.safeParse(
+            (out as { document?: { fence?: unknown } } | null)?.document?.fence,
+          );
+          if (pinned && f.success && sameOpening(f.data, pinned)) pinned = f.data;
+          return out;
+        } catch (error) {
+          if (error instanceof RevitRequestNotSentError) unsettled.delete(id);
+          throw error;
         }
       }
-    } finally {
-      active.delete(id);
     }
   };
-  return { dispatch, cancel };
+  return {
+    dispatch,
+    reconcile,
+    envelopeOf: (id: string) => envelopes.get(id),
+    isUnsettled: (id: string) => unsettled.has(id),
+  };
 }

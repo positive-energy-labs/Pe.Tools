@@ -14,6 +14,7 @@ type Run = {
   status: string;
   startedAt: number;
   verdict?: string;
+  effect?: "confirmed" | "unchanged" | "unknown";
   member?: string;
   durationMs?: number;
   failureClass?: string;
@@ -67,6 +68,7 @@ export function RunsRoute() {
   });
   const s = detail?.runId === runId ? detail : runs?.find((r) => r.runId === runId);
   const verdict = s ? verdictOf(s) : "";
+  const warn = s?.effect === "unknown" || (s?.effect === "confirmed" && verdict !== "ok");
   const steps = s?.steps?.length
     ? s.steps
     : (s?.childRunIds ?? []).map((requestId) => ({
@@ -93,7 +95,7 @@ export function RunsRoute() {
             }
             row={(r) => ({
               title: r.member ?? `${r.language} (${r.mode})`,
-              meta: `${verdictOf(r)}${r.durationMs !== undefined ? ` · ${r.durationMs}ms` : ""}`,
+              meta: `${verdictOf(r)}${r.effect === "unknown" || (verdictOf(r) !== "ok" && r.effect === "confirmed") ? ` · ${r.effect}` : ""}${r.durationMs !== undefined ? ` · ${r.durationMs}ms` : ""}`,
               sub: new Date(r.startedAt).toLocaleString(),
             })}
           />
@@ -119,6 +121,11 @@ export function RunsRoute() {
               <Chip tone={(s.effectiveTier ?? "stable") === "stable" ? undefined : "caution"}>
                 {s.effectiveTier ?? "stable"}
               </Chip>
+              {s.effect && (
+                <Chip
+                  tone={s.effect === "unknown" ? "alarm" : warn ? "caution" : undefined}
+                >{`effect: ${s.effect}`}</Chip>
+              )}
               <Chip>{s.language}</Chip>
               {s.durationMs !== undefined && (
                 <span className="font-mono text-small text-ink-2">{s.durationMs}ms</span>
@@ -137,6 +144,12 @@ export function RunsRoute() {
             </div>
             <p className="font-mono text-small text-ink-2">{s.runId}</p>
             {s.failureClass && <OutcomeLine kind="refused" text={`Failure: ${s.failureClass}`} />}
+            {warn && (
+              <OutcomeLine
+                kind="refused"
+                text={s.effect === "unknown" ? "Effect unknown" : "Write confirmed"}
+              />
+            )}
             {(
               [
                 ["Experimental", s.experimentalDiagnostics, "caution"],

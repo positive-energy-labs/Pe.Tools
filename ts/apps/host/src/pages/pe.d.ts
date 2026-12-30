@@ -8,6 +8,7 @@ type PeScript = {
   expectedDocument?: PeOpening;
 };
 type PeRequest = ({ source: string; member?: never } | { member: string; source?: never }) & {
+  runId?: string;
   language: "ts" | "cs";
   mode?: "read" | "preview" | "commit";
   input?: unknown;
@@ -27,6 +28,9 @@ type PeRequest = ({ source: string; member?: never } | { member: string; source?
 interface PeRun<T> {
   runId: string;
   status: "running" | "succeeded" | "failed" | "cancelled" | "timed_out" | "unknown";
+  verdict?: string;
+  effect: "confirmed" | "unchanged" | "unknown";
+  failureClass?: string;
   result?: T;
   error?: string;
   invokedCalls: string[];

@@ -166,14 +166,32 @@
     return body;
   };
 
-  pe.run = async (request) =>
-    json(
-      await pe.fetch("/runs", {
+  pe.run = async (request) => {
+    const runId = request?.runId ?? crypto.randomUUID();
+    const req = { sessionId: session, documentKey: target ?? undefined, ...request, runId };
+    const res = await sendAct(() =>
+      pe.fetch("/runs", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ sessionId: session, documentKey: target ?? undefined, ...request }),
+        body: JSON.stringify(req),
       }),
-    );
+    ).catch((e) => {
+      throw Object.assign(e, { runId, status: "unknown", effect: "unknown" });
+    });
+    const body = await json(res);
+    const effect = (body.effect ??= body.status === "succeeded" ? "unchanged" : "unknown");
+    pe.lastRun = body;
+    if (body.status === "succeeded" && effect !== "unknown") return body;
+    const msg =
+      `Run ${body.runId} ${body.status} (effect: ${effect}): ${body.error || body.verdict || ""}`.trim();
+    if (effect !== "unchanged") banner(msg);
+    throw Object.assign(new Error(msg), {
+      run: body,
+      runId: body.runId,
+      status: body.status,
+      effect,
+    });
+  };
 
   pe.target = async () => {
     if (target === null) return null;

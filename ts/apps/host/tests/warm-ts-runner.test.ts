@@ -4,6 +4,7 @@ import { reveal } from "@pe/host-contracts/credential-read";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { IN_PROC_BASE_URL } from "@pe/host-core";
 import { openPeDb, applyEmbeddedMigrations, PE_DB_MIGRATIONS } from "@pe/host-internal/sqlite";
+import { computeOpRequestDigest } from "@positive-energy/sdk-client/canonical-json";
 import { RevitAgentClient } from "@positive-energy/sdk-client/client";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -412,4 +413,540 @@ test("a queued Stop is immediate and a V8 heap failure leaves serve alive", asyn
   }).result;
   expect(oom.error).toContain("worker exited");
   expect((await run(ping).result).result).toMatchObject({ server });
+});
+
+async function startFakePipe(
+  pipeName: string,
+  onFrame: (
+    frame: { id: string; method: string; params?: Record<string, unknown> },
+    socket: Socket,
+    reply: (result: unknown) => void,
+  ) => void,
+) {
+  const sockets = new Set<Socket>();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    createInterface({ input: socket }).on("line", (line) => {
+      const frame = JSON.parse(line) as {
+        id: string;
+        method: string;
+        params?: Record<string, unknown>;
+      };
+      onFrame(frame, socket, (result) => {
+        if (!socket.destroyed)
+          socket.write(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result }) + "\n");
+      });
+    });
+  });
+  const path =
+    process.platform === "win32"
+      ? "\\\\.\\pipe\\" + pipeName
+      : join(tmpdir(), "CoreFxPipe_" + pipeName);
+  server.listen(path);
+  await once(server, "listening");
+  cleanup.push(() => {
+    for (const socket of sockets) socket.destroy();
+    server.close();
+  });
+}
+
+function makeEnvelope(overrides: Record<string, unknown>, params?: Record<string, unknown>) {
+  const opName = String(overrides.opName ?? params?.opName ?? "pe.run");
+  return {
+    productId: "Pe.Tools",
+    requestId: String(overrides.requestId ?? params?.requestId ?? "req"),
+    opName,
+    requestDigest: params
+      ? computeOpRequestDigest(
+          opName,
+          (params.input as never) ?? null,
+          (params.expectedFence as never) ?? null,
+          (params.constraints as never) ?? null,
+        )
+      : "digest",
+    verdict: "committed",
+    effectKnowledge: "confirmed",
+    responseAvailability: "available",
+    effectClass: "documentMutating",
+    admittedAtUtc: new Date().toISOString(),
+    settledAtUtc: new Date().toISOString(),
+    ...overrides,
+  };
+}
+
+test("F1: Stop, lost reply, delayed settle reconcile committed writes with effect and runId replay prevents double writes", async () => {
+  const { run, runner, pipeName } = fixture();
+  let walls = 0;
+  let rev = 1;
+  let behavior: "hold-reply" | "drop-socket" | "delayed-settle" | "normal" = "hold-reply";
+  const claims = new Map<string, Record<string, unknown>>();
+  const docSummary = () => ({
+    documents: [
+      {
+        key: {
+          id: "doc-1",
+          kind: "project",
+          isDetached: false,
+          isWorkshared: false,
+          isCentral: false,
+        },
+        fence: {
+          documentKeyId: "doc-1",
+          openIncarnationId: "open-1",
+          openSequence: 1,
+          revisionSequence: rev,
+        },
+        isActive: true,
+        openedAtUtc: new Date().toISOString(),
+      },
+    ],
+  });
+  await startFakePipe(pipeName, (frame, socket, reply) => {
+    if (frame.method === "docs.list") return reply(docSummary());
+    if (frame.method === "ops.invoke") {
+      const requestId = String(frame.params?.requestId);
+      if (behavior === "delayed-settle") {
+        claims.set(
+          requestId,
+          makeEnvelope(
+            {
+              requestId,
+              verdict: "running",
+              effectKnowledge: "unknown",
+              responseAvailability: "pending",
+              settledAtUtc: null,
+            },
+            frame.params,
+          ),
+        );
+        return;
+      }
+      walls++;
+      rev++;
+      const env = makeEnvelope(
+        {
+          requestId,
+          result: {
+            runId: requestId,
+            verdict: "ok",
+            mode: "commit",
+            result: { walls },
+            changes: { after: { basis: { key: "doc-1", revision: rev } } },
+          },
+        },
+        frame.params,
+      );
+      claims.set(requestId, env);
+      if (behavior === "drop-socket") {
+        socket.destroy();
+        return;
+      }
+      if (behavior === "normal") reply(env);
+      return;
+    }
+    if (frame.method === "ops.cancel") {
+      const requestId = String(frame.params?.requestId);
+      const claim = claims.get(requestId);
+      const settled = claim && claim.verdict !== "running" && claim.verdict !== "pending";
+      return reply({
+        requestId,
+        productId: "Pe.Tools",
+        cancelRequested: !settled,
+        alreadySettled: Boolean(settled),
+        currentEnvelope: claim ?? null,
+      });
+    }
+    if (frame.method === "ops.get") {
+      const requestId = String(frame.params?.requestId);
+      return reply(claims.get(requestId));
+    }
+  });
+
+  const csId = randomUUID();
+  const csJob = runner.start(
+    requestSchema.parse({
+      runId: csId,
+      language: "cs",
+      mode: "commit",
+      documentKey: "doc-1",
+      source: "Wall.Create();",
+    }),
+    caller,
+  );
+  await expect.poll(() => claims.has(`${csId}:1`)).toBe(true);
+  runner.cancel(csId);
+  const csRes = await csJob.result;
+  expect(walls).toBe(1);
+  expect(csRes).toMatchObject({ status: "succeeded", verdict: "ok", effect: "confirmed" });
+  expect(runner.get(csId)?.steps).toEqual([
+    expect.objectContaining({ requestId: `${csId}:1`, state: "succeeded" }),
+  ]);
+  const csReplay = await runner.start(
+    requestSchema.parse({
+      runId: csId,
+      language: "cs",
+      mode: "commit",
+      documentKey: "doc-1",
+      source: "Wall.Create();",
+    }),
+    caller,
+  ).result;
+  expect(walls).toBe(1);
+  expect(csReplay).toMatchObject({ runId: csId, status: "succeeded", effect: "confirmed" });
+
+  const tsId = randomUUID();
+  const tsJob = run(
+    'import {revit} from "@pe/revit"; export default async()=>{ await revit.runCsharp({source:"Wall.Create();",mode:"commit"}); return "done"; }',
+    { runId: tsId, mode: "commit", documentKey: "doc-1" },
+  );
+  await expect.poll(() => claims.has(`${tsId}:1`)).toBe(true);
+  runner.cancel(tsId);
+  const tsRes = await tsJob.result;
+  expect(walls).toBe(2);
+  expect(tsRes).toMatchObject({ status: "cancelled", verdict: "cancelled", effect: "confirmed" });
+  expect(runner.get(tsId)?.steps).toEqual([
+    expect.objectContaining({ requestId: `${tsId}:1`, state: "succeeded" }),
+  ]);
+  const tsReplay = await run(
+    'import {revit} from "@pe/revit"; export default async()=>{ await revit.runCsharp({source:"Wall.Create();",mode:"commit"}); return "done"; }',
+    { runId: tsId, mode: "commit", documentKey: "doc-1" },
+  ).result;
+  expect(walls).toBe(2);
+  expect(tsReplay).toMatchObject({ runId: tsId, status: "cancelled", effect: "confirmed" });
+
+  behavior = "drop-socket";
+  const lostId = randomUUID();
+  const lostRes = await runner.start(
+    requestSchema.parse({
+      runId: lostId,
+      language: "cs",
+      mode: "commit",
+      documentKey: "doc-1",
+      source: "Wall.Create();",
+    }),
+    caller,
+  ).result;
+  expect(walls).toBe(3);
+  expect(lostRes).toMatchObject({ status: "succeeded", verdict: "ok", effect: "confirmed" });
+
+  behavior = "delayed-settle";
+  const delayedId = randomUUID();
+  const delayedJob = runner.start(
+    requestSchema.parse({
+      runId: delayedId,
+      language: "cs",
+      mode: "commit",
+      documentKey: "doc-1",
+      source: "Wall.Create();",
+    }),
+    caller,
+  );
+  await expect.poll(() => claims.has(`${delayedId}:1`)).toBe(true);
+  runner.cancel(delayedId);
+  const delayedFirst = await delayedJob.result;
+  expect(delayedFirst.effect).toBe("unknown");
+  expect(runner.get(delayedId)?.steps).toEqual([
+    expect.objectContaining({ requestId: `${delayedId}:1`, state: "unknown" }),
+  ]);
+  walls++;
+  rev++;
+  claims.set(
+    `${delayedId}:1`,
+    makeEnvelope({
+      requestId: `${delayedId}:1`,
+      requestDigest: claims.get(`${delayedId}:1`)?.requestDigest,
+      result: { runId: `${delayedId}:1`, verdict: "ok", mode: "commit", result: { walls } },
+    }),
+  );
+  const reconciled = await runner.reconcile(delayedId);
+  expect(reconciled).toMatchObject({ status: "succeeded", verdict: "ok", effect: "confirmed" });
+  expect(reconciled?.steps).toEqual([
+    expect.objectContaining({ requestId: `${delayedId}:1`, state: "succeeded" }),
+  ]);
+});
+
+test("F2: multi-step TS run refreshes pinned revision across commit->commit and commit->read while rejecting closed/reopened docs", async () => {
+  const { run, pipeName } = fixture();
+  let openIncarnationId = "open-1";
+  let rev = 1;
+  let emitChanges = true;
+  await startFakePipe(pipeName, (frame, _socket, reply) => {
+    if (frame.method === "docs.list") {
+      return reply({
+        documents: [
+          {
+            key: {
+              id: "doc-1",
+              kind: "project",
+              isDetached: false,
+              isWorkshared: false,
+              isCentral: false,
+            },
+            fence: {
+              documentKeyId: "doc-1",
+              openIncarnationId,
+              openSequence: 1,
+              revisionSequence: rev,
+            },
+            isActive: true,
+            openedAtUtc: new Date().toISOString(),
+          },
+        ],
+      });
+    }
+    if (frame.method === "ops.invoke") {
+      const requestId = String(frame.params?.requestId);
+      const fence = frame.params?.expectedFence as
+        | {
+            documentKeyId: string;
+            openIncarnationId: string;
+            openSequence: number;
+            revisionSequence: number;
+          }
+        | undefined;
+      const body = frame.params?.input as { mode?: string; source?: string };
+      if (
+        !fence ||
+        fence.documentKeyId !== "doc-1" ||
+        fence.openIncarnationId !== openIncarnationId ||
+        fence.revisionSequence !== rev
+      ) {
+        return reply(
+          makeEnvelope(
+            {
+              requestId,
+              verdict: "rejected",
+              effectKnowledge: "unchanged",
+              result: null,
+              error: {
+                code: "DOC_FENCE_MISMATCH",
+                message: `Expected rev=${fence?.revisionSequence} open=${fence?.openIncarnationId}, actual rev=${rev} open=${openIncarnationId}`,
+                retryable: false,
+              },
+            },
+            frame.params,
+          ),
+        );
+      }
+      if (body.mode === "commit") rev++;
+      if (body.source === "reopen-after") openIncarnationId = "open-2";
+      if (body.source === "external-edit-after") rev++;
+      return reply(
+        makeEnvelope(
+          {
+            requestId,
+            effectKnowledge: body.mode === "commit" ? "confirmed" : "unchanged",
+            result: {
+              runId: requestId,
+              verdict: "ok",
+              mode: body.mode,
+              result: { rev },
+              ...(emitChanges && body.mode === "commit"
+                ? { changes: { after: { basis: { key: "doc-1", revision: rev } } } }
+                : {}),
+            },
+          },
+          frame.params,
+        ),
+      );
+    }
+  });
+
+  const twoCommits = await run(
+    `import {revit} from "@pe/revit";
+    export default async () => {
+      const a = await revit.runCsharp({ source: "c1", mode: "commit" });
+      const b = await revit.runCsharp({ source: "c2", mode: "commit" });
+      const c = await revit.runCsharp({ source: "r1", mode: "read" });
+      return [a.result.rev, b.result.rev, c.result.rev];
+    }`,
+    {
+      mode: "commit",
+      expectedFence: {
+        documentKeyId: "doc-1",
+        openIncarnationId: "open-1",
+        openSequence: 1,
+        revisionSequence: 1,
+      },
+    },
+  ).result;
+  expect(twoCommits.status, twoCommits.error).toBe("succeeded");
+  expect(twoCommits.result).toEqual([2, 3, 3]);
+  expect(twoCommits.effect).toBe("confirmed");
+
+  emitChanges = false;
+  const fallbackRefresh = await run(
+    `import {revit} from "@pe/revit";
+    export default async () => {
+      const a = await revit.runCsharp({ source: "c3", mode: "commit" });
+      const b = await revit.runCsharp({ source: "r2", mode: "read" });
+      return [a.result.rev, b.result.rev];
+    }`,
+    { mode: "commit" },
+  ).result;
+  expect(fallbackRefresh.status, fallbackRefresh.error).toBe("succeeded");
+  expect(fallbackRefresh.result).toEqual([4, 4]);
+
+  emitChanges = true;
+  const externalEdit = await run(
+    `import {revit} from "@pe/revit";
+    export default async () => {
+      await revit.runCsharp({ source: "external-edit-after", mode: "read" });
+      return await revit.runCsharp({ source: "c4", mode: "commit" });
+    }`,
+    { mode: "commit", documentKey: "doc-1" },
+  ).result;
+  expect(externalEdit.status).toBe("failed");
+  expect(externalEdit.error).toContain("Expected rev=");
+
+  const reopened = await run(
+    `import {revit} from "@pe/revit";
+    export default async () => {
+      await revit.runCsharp({ source: "reopen-after", mode: "commit" });
+      return await revit.runCsharp({ source: "c5", mode: "commit" });
+    }`,
+    { mode: "commit", documentKey: "doc-1" },
+  ).result;
+  expect(reopened.status).toBe("failed");
+  expect(reopened.error).toContain("open=open-2");
+});
+
+test("F3: parent TS run verdict reflects failure or Stop even after a succeeded C# child", async () => {
+  const { run, runner, pipeName } = fixture();
+  let replies = 0;
+  await startFakePipe(pipeName, (frame, _socket, reply) => {
+    if (frame.method === "ops.invoke") {
+      const requestId = String(frame.params?.requestId);
+      replies++;
+      reply(
+        makeEnvelope(
+          {
+            requestId,
+            effectKnowledge: "none",
+            result: { runId: requestId, verdict: "ok", mode: "read", result: { ok: true } },
+          },
+          frame.params,
+        ),
+      );
+    }
+  });
+
+  const thrown = await run(
+    `import {revit} from "@pe/revit";
+    export default async () => {
+      await revit.runCsharp({ source: "Result(1);", mode: "read" });
+      throw new Error("boom");
+    }`,
+  ).result;
+  expect(thrown).toMatchObject({ status: "failed", verdict: "failed", failureClass: "script" });
+
+  const stoppedJob = run(
+    `import {revit} from "@pe/revit";
+    export default async () => {
+      await revit.runCsharp({ source: "Result(1);", mode: "read" });
+      while (true) {}
+    }`,
+    { timeoutMs: 5000 },
+  );
+  await expect.poll(() => replies).toBe(2);
+  await new Promise((r) => setTimeout(r, 50));
+  runner.cancel(stoppedJob.runId);
+  const stopped = await stoppedJob.result;
+  expect(stopped).toMatchObject({
+    status: "cancelled",
+    verdict: "cancelled",
+    failureClass: "cancelled",
+  });
+});
+
+test("F8: read-only remote callers cannot read owner result/error while keeping safe metadata and own results", async () => {
+  const host = await bootHost({ exchange: () => jsonReply({}) });
+  cleanup.push(host.close);
+  const remoteRo = {
+    requestId: randomUUID(),
+    caller: { kind: "human", via: "tailnet", login: "coworker" },
+    readOnly: true,
+  } as const;
+  const postAs = (id: typeof caller | typeof remoteRo, body: unknown) =>
+    host.inProc.fetch(id)(IN_PROC_BASE_URL + "/runs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const getAs = (id: typeof caller | typeof remoteRo, path: string) =>
+    host.inProc.fetch(id)(IN_PROC_BASE_URL + path);
+
+  const ownerOkId = randomUUID();
+  const ownerOk = await (
+    await postAs(caller, {
+      runId: ownerOkId,
+      language: "ts",
+      mode: "read",
+      source: 'export default () => "OWNER SECRET RESULT"',
+    })
+  ).json();
+  expect(ownerOk).toMatchObject({
+    runId: ownerOkId,
+    status: "succeeded",
+    verdict: "ok",
+    effect: "unchanged",
+    result: "OWNER SECRET RESULT",
+  });
+
+  const ownerFail = await (
+    await postAs(caller, {
+      language: "ts",
+      mode: "read",
+      source: 'export default () => { throw new Error("OWNER SECRET ERROR"); }',
+    })
+  ).json();
+  expect(ownerFail.status).toBe("failed");
+
+  const roDetailOk = await (await getAs(remoteRo, `/runs/${ownerOkId}`)).json();
+  expect(roDetailOk).toMatchObject({
+    runId: ownerOkId,
+    status: "succeeded",
+    verdict: "ok",
+    effect: "unchanged",
+  });
+  expect(roDetailOk.result).toBeUndefined();
+  expect(roDetailOk.error).toBeUndefined();
+
+  const roDetailFail = await (await getAs(remoteRo, `/runs/${ownerFail.runId}`)).json();
+  expect(roDetailFail).toMatchObject({
+    runId: ownerFail.runId,
+    status: "failed",
+    verdict: "failed",
+    failureClass: "script",
+  });
+  expect(roDetailFail.result).toBeUndefined();
+  expect(roDetailFail.error).toBeUndefined();
+
+  const roList = (await (await getAs(remoteRo, "/runs")).json()) as Record<string, unknown>[];
+  const roListFail = roList.find((r) => r.runId === ownerFail.runId);
+  expect(roListFail).toBeDefined();
+  expect(roListFail?.error).toBeUndefined();
+  expect(roListFail?.result).toBeUndefined();
+
+  const ownerDetail = await (await getAs(caller, `/runs/${ownerOkId}`)).json();
+  expect(ownerDetail.result).toBe("OWNER SECRET RESULT");
+
+  const roOwn = await (
+    await postAs(remoteRo, {
+      language: "ts",
+      mode: "read",
+      member: "ts:@pe/ducts#hashCanonical",
+      input: { hello: "test" },
+    })
+  ).json();
+  const roOwnDetail = await (await getAs(remoteRo, `/runs/${roOwn.runId}`)).json();
+  expect(roOwnDetail.result).toBe("9bc3f7c4bc0d0e6b");
+
+  const crossReplay = await postAs(remoteRo, {
+    runId: ownerOkId,
+    language: "ts",
+    mode: "read",
+    member: "ts:@pe/ducts#hashCanonical",
+  });
+  expect(crossReplay.status).toBe(409);
 });

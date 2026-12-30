@@ -139,25 +139,16 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     expect(status.status).toBe(200);
     expect(((await status.json()) as { lane?: string }).lane).toBe("dev");
 
-    const ops = await fetch(`${base}/ops`, {
-      headers: { [HOST_RPC_BRIDGE_SESSION_HEADER]: "missing-attachment" },
+    const runs = await fetch(`${base}/runs`, {
+      headers: { "x-pe-context": terminal, accept: "application/json" },
     });
-    expect(ops.status).toBe(200);
-    expect(await ops.json()).toMatchObject({
-      bridgeCatalogError: "The exact bridge attachment is no longer available",
-    });
+    expect(runs.status).toBe(200);
+    expect(Array.isArray(await runs.json())).toBe(true);
 
-    const unnamedOps = await fetch(`${base}/ops`);
-    expect(unnamedOps.status).toBe(200);
-    expect(await unnamedOps.json()).toMatchObject({
-      bridgeCatalogError: expect.stringContaining("session-required"),
+    const oldOps = await fetch(`${base}/ops`, {
+      headers: { "x-pe-context": terminal, accept: "application/json" },
     });
-    expect(await (await fetch(`${base}/ops`)).json()).not.toHaveProperty("bridgeSessionId");
-
-    const conflictingOps = await fetch(`${base}/ops?session=other-attachment`, {
-      headers: { [HOST_RPC_BRIDGE_SESSION_HEADER]: "missing-attachment" },
-    });
-    expect(conflictingOps.status).toBe(400);
+    expect(oldOps.status).toBe(404);
 
     const misTargeted = await fetch(`${base}/call`, {
       method: "POST",
@@ -239,10 +230,10 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     const spa = await fetch(`${base}/work/fans`, { headers: { accept: "text/html" } });
     expect(spa.status).toBe(200);
     expect(await spa.text()).toContain("pe-spa");
-    const opsPage = await fetch(`${base}/ops`, { headers: { accept: "text/html" } });
-    expect(opsPage.status).toBe(200);
-    expect(opsPage.headers.get("cache-control")).toBe("no-cache");
-    expect(await opsPage.text()).toContain("pe-spa");
+    const runsPage = await fetch(`${base}/runs`, { headers: { accept: "text/html" } });
+    expect(runsPage.status).toBe(200);
+    expect(runsPage.headers.get("cache-control")).toBe("no-cache");
+    expect(await runsPage.text()).toContain("pe-spa");
 
     const features = await fetch(`${base}/pe/features`, {
       headers: { "x-pe-context": terminal },
