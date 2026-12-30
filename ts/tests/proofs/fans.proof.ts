@@ -22,7 +22,7 @@ import { routeAddress, subjectRefCodeSchema } from "@pe/host-contracts/agent";
 import type { DuctsApplyPlan } from "@pe/host-contracts/generated";
 import { createPeClient } from "@pe/product-catalog/catalog";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import type { ProofHost } from "./src/host.ts";
@@ -303,9 +303,6 @@ async function typeSetting(page: Page, label: string, words: string) {
   await page.press("Enter");
 }
 
-const firmFolder = ({ shared }: { shared: string }) =>
-  mkdirSync(join(shared, "Software", "Pe.Tools", "Settings"), { recursive: true });
-
 async function saveFirmNames(p: Proof) {
   const settings = join(p.shared, "Software", "Pe.Tools", "Settings");
   const page = await p.page(`/settings?target=${encodeURIComponent(p.doc.key)}`);
@@ -334,123 +331,118 @@ async function saveFirmNames(p: Proof) {
 test(
   "a firm's own parameter names carry a fan from Settings to Revit and back, and a hand edit is kept",
   LONG,
-  withRevit(
-    { year: 2026, model: "snowdon-26", host: { web: true, seed: firmFolder } },
-    async (p) => {
-      const { host } = p;
-      const seeded = await p.script<{
-        builtIn: string[];
-        flows: number;
-        pressures: number;
-        restored: boolean;
-      }>(readFileSync(join(import.meta.dirname, "fans.seed.cs"), "utf8"), {
-        input: { flow: FIRM.terminalFlow, pressure: FIRM.requiredEsp },
+  withRevit({ year: 2026, model: "snowdon-26", host: { web: true } }, async (p) => {
+    const { host } = p;
+    const seeded = await p.script<{
+      builtIn: string[];
+      flows: number;
+      pressures: number;
+      restored: boolean;
+    }>(readFileSync(join(import.meta.dirname, "fans.seed.cs"), "utf8"), {
+      input: { flow: FIRM.terminalFlow, pressure: FIRM.requiredEsp },
+    });
+    expect(seeded).toMatchObject({ builtIn: [], restored: true });
+    expect(Math.min(seeded.flows, seeded.pressures)).toBeGreaterThan(0);
+    await p.revit.client.saveDocument(
+      { documentKeyId: p.doc.key, mode: "in-place" },
+      { signal: p.signal },
+    );
+    expect((await stateOf(p)).modified, "the prepared copy is saved").toBe(false);
+
+    await saveFirmNames(p);
+    noPeNames("the roster", await host.run("fans.roster", {}));
+    const fans = await census(host);
+    noPeNames("the calculations", fans);
+    const writable = await planComplete(p, fans);
+    expect((await stateOf(p)).modified, "planning writes nothing").toBe(false);
+
+    const served = writable.flatMap(({ port, calc }) =>
+      [...calc.paths.supply.paths, ...calc.paths.return.paths]
+        .filter(({ end }) => end.kind === "terminal" && end.subject)
+        .map(({ end }) => ({ port, terminal: end.subject! })),
+    )[0];
+    expect(served, "a fan that can be written serves a terminal").toBeDefined();
+    const { port, terminal } = served!;
+    noPeNames(
+      "the walk",
+      await host.run("ducts.snapshot.walk", {
+        slots: FIRM,
+        selector: { kind: "from", unitId: port.unitId, candidateBoxIn: 36 },
+      }),
+    );
+
+    const planned = await plan(p, [writeScope(port), [["flows", terminal], STAGED_CFM]]);
+    const targets = planned
+      .flatMap(({ changes }) => changes ?? [])
+      .flatMap(({ was }) => (was?.hasValue ? [was] : []));
+    const flowAt = targets.find(
+      ({ uniqueId, parameterName }) =>
+        `UniqueId:${uniqueId}` === terminal && parameterName === FIRM.terminalFlow,
+    );
+    const pressureAt = targets.find(
+      ({ uniqueId, parameterName }) =>
+        uniqueId === port.uniqueId && parameterName === FIRM.requiredEsp,
+    );
+    expect([flowAt, pressureAt], "the plan names both values").not.toContain(undefined);
+    const both = [pressureAt!, flowAt!];
+    const before = await inRevit(p, both);
+
+    const page = await p.page(fansAddress(p, port));
+    const shown = await settled(page, /Velocity limit/);
+    expect(shown).toMatch(/required ESP [\d.]+ in-wg/i);
+    await page.click({ role: "button", name: "Write to Revit" });
+    await expect
+      .poll(page.text)
+      .toMatch(/You can put back ([2-9]|\d{2,}) parameter values later\./);
+    expect(await inRevit(p, both), "the page's plan writes nothing").toEqual(before);
+    await page.click({ role: "button", name: "apply" });
+
+    const written = async () =>
+      writtenFanValuesSchema.parse(await host.run("fans.written", {})).values;
+    const rowsOf = async () => {
+      const rows = await written();
+      return both.flatMap((one) =>
+        rows.filter(
+          ({ value: { wrote } }) =>
+            wrote.uniqueId === one.uniqueId && wrote.parameterId === one.parameterId,
+        ),
+      );
+    };
+    await expect.poll(rowsOf, { timeout: 180_000 }).toHaveLength(2);
+    const [pressure, flow] = (await rowsOf()) as [WrittenFanValue, WrittenFanValue];
+    noPeNames("the written values", await written());
+    const receipts = createPeClient(host.url, host.fetch);
+    const receipt = await receipts.response("actions.read", { query: { id: flow.receipt } });
+    noPeNames("the write's receipt", await receipt.text());
+
+    const after = await inRevit(p, both);
+    expect(after[0], "Revit holds the pressure").toBeCloseTo(Number(pressure.value.wrote.rawValue));
+    expect(after[0], "the pressure changed").not.toBe(before[0]);
+    expect(after[1], "Revit holds the airflow").toBeCloseTo(STAGED_CFM * CFM_INSIDE_REVIT);
+
+    const [byHand] = await p.script<number[]>(CHANGE_BY_HAND, at([flowAt!]));
+    expect(byHand).not.toBe(after[1]);
+    const putBack = ({ value: { wrote } }: WrittenFanValue) =>
+      page.click({
+        role: "button",
+        name: `Put back ${wrote.elementLabel} · #${wrote.elementId} ${wrote.parameterName}`,
       });
-      expect(seeded).toMatchObject({ builtIn: [], restored: true });
-      expect(Math.min(seeded.flows, seeded.pressures)).toBeGreaterThan(0);
-      await p.revit.client.saveDocument(
-        { documentKeyId: p.doc.key, mode: "in-place" },
-        { signal: p.signal },
-      );
-      expect((await stateOf(p)).modified, "the prepared copy is saved").toBe(false);
+    await page.press("Escape");
+    await page.click({ role: "button", name: "Put back" });
+    await putBack(pressure);
+    await expect.poll(page.text).toContain(`Put back to ${pressure.value.was.displayValue}`);
+    expect(await inRevit(p, both), "one value went back exactly").toEqual([before[0], byHand]);
 
-      await saveFirmNames(p);
-      noPeNames("the roster", await host.run("fans.roster", {}));
-      const fans = await census(host);
-      noPeNames("the calculations", fans);
-      const writable = await planComplete(p, fans);
-      expect((await stateOf(p)).modified, "planning writes nothing").toBe(false);
+    await putBack(flow);
+    await expect
+      .poll(page.text)
+      .toMatch(/Pe wrote .{1,80}; Revit now has .{1,80} Nothing was written\./);
+    await page.shot("hand-edit-kept.png");
+    expect(await inRevit(p, both), "the hand edit stays").toEqual([before[0], byHand]);
 
-      const served = writable.flatMap(({ port, calc }) =>
-        [...calc.paths.supply.paths, ...calc.paths.return.paths]
-          .filter(({ end }) => end.kind === "terminal" && end.subject)
-          .map(({ end }) => ({ port, terminal: end.subject! })),
-      )[0];
-      expect(served, "a fan that can be written serves a terminal").toBeDefined();
-      const { port, terminal } = served!;
-      noPeNames(
-        "the walk",
-        await host.run("ducts.snapshot.walk", {
-          slots: FIRM,
-          selector: { kind: "from", unitId: port.unitId, candidateBoxIn: 36 },
-        }),
-      );
-
-      const planned = await plan(p, [writeScope(port), [["flows", terminal], STAGED_CFM]]);
-      const targets = planned
-        .flatMap(({ changes }) => changes ?? [])
-        .flatMap(({ was }) => (was?.hasValue ? [was] : []));
-      const flowAt = targets.find(
-        ({ uniqueId, parameterName }) =>
-          `UniqueId:${uniqueId}` === terminal && parameterName === FIRM.terminalFlow,
-      );
-      const pressureAt = targets.find(
-        ({ uniqueId, parameterName }) =>
-          uniqueId === port.uniqueId && parameterName === FIRM.requiredEsp,
-      );
-      expect([flowAt, pressureAt], "the plan names both values").not.toContain(undefined);
-      const both = [pressureAt!, flowAt!];
-      const before = await inRevit(p, both);
-
-      const page = await p.page(fansAddress(p, port));
-      const shown = await settled(page, /Velocity limit/);
-      expect(shown).toMatch(/required ESP [\d.]+ in-wg/i);
-      await page.click({ role: "button", name: "Write to Revit" });
-      await expect
-        .poll(page.text)
-        .toMatch(/You can put back ([2-9]|\d{2,}) parameter values later\./);
-      expect(await inRevit(p, both), "the page's plan writes nothing").toEqual(before);
-      await page.click({ role: "button", name: "apply" });
-
-      const written = async () =>
-        writtenFanValuesSchema.parse(await host.run("fans.written", {})).values;
-      const rowsOf = async () => {
-        const rows = await written();
-        return both.flatMap((one) =>
-          rows.filter(
-            ({ value: { wrote } }) =>
-              wrote.uniqueId === one.uniqueId && wrote.parameterId === one.parameterId,
-          ),
-        );
-      };
-      await expect.poll(rowsOf, { timeout: 180_000 }).toHaveLength(2);
-      const [pressure, flow] = (await rowsOf()) as [WrittenFanValue, WrittenFanValue];
-      noPeNames("the written values", await written());
-      const receipts = createPeClient(host.url, host.fetch);
-      const receipt = await receipts.response("actions.read", { query: { id: flow.receipt } });
-      noPeNames("the write's receipt", await receipt.text());
-
-      const after = await inRevit(p, both);
-      expect(after[0], "Revit holds the pressure").toBeCloseTo(
-        Number(pressure.value.wrote.rawValue),
-      );
-      expect(after[0], "the pressure changed").not.toBe(before[0]);
-      expect(after[1], "Revit holds the airflow").toBeCloseTo(STAGED_CFM * CFM_INSIDE_REVIT);
-
-      const [byHand] = await p.script<number[]>(CHANGE_BY_HAND, at([flowAt!]));
-      expect(byHand).not.toBe(after[1]);
-      const putBack = ({ value: { wrote } }: WrittenFanValue) =>
-        page.click({
-          role: "button",
-          name: `Put back ${wrote.elementLabel} · #${wrote.elementId} ${wrote.parameterName}`,
-        });
-      await page.press("Escape");
-      await page.click({ role: "button", name: "Put back" });
-      await putBack(pressure);
-      await expect.poll(page.text).toContain(`Put back to ${pressure.value.was.displayValue}`);
-      expect(await inRevit(p, both), "one value went back exactly").toEqual([before[0], byHand]);
-
-      await putBack(flow);
-      await expect
-        .poll(page.text)
-        .toMatch(/Pe wrote .{1,80}; Revit now has .{1,80} Nothing was written\./);
-      await page.shot("hand-edit-kept.png");
-      expect(await inRevit(p, both), "the hand edit stays").toEqual([before[0], byHand]);
-
-      noPeNames("the Fans page", await page.text());
-      const ducts = await p.page(routeAddress("duct-systems").link({}, { target: p.doc.key }));
-      noPeNames("the Ducts page", await settled(ducts, /in-wg|cfm/i));
-      await ducts.shot("ducts.png");
-    },
-  ),
+    noPeNames("the Fans page", await page.text());
+    const ducts = await p.page(routeAddress("duct-systems").link({}, { target: p.doc.key }));
+    noPeNames("the Ducts page", await settled(ducts, /in-wg|cfm/i));
+    await ducts.shot("ducts.png");
+  }),
 );
