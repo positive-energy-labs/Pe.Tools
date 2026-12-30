@@ -166,6 +166,14 @@ async function settled(page: Page, shows: RegExp) {
   return last;
 }
 
+const writeOutcome = ({ page }: Page) =>
+  page.evaluate(() => {
+    let node = document.querySelector('button[aria-label="Write to Revit"]')?.nextElementSibling;
+    while (node && node.tagName !== "OUTPUT") node = node.nextElementSibling;
+    const kind = node?.getAttribute("data-outcome");
+    return kind && !/^(advisory|busy)$/.test(kind) ? { kind, says: node!.textContent } : null;
+  });
+
 async function offlineCalc(host: ProofHost) {
   const firm = firmLayer({ refused: "no-shared-root" }, []);
   const tables = await host.run("ducts.tables", {
@@ -404,6 +412,14 @@ test(
       .toMatch(/You can put back ([2-9]|\d{2,}) parameter values later\./);
     expect(await inRevit(p, both), "the page's plan writes nothing").toEqual(before);
     await page.click({ role: "button", name: "apply" });
+    try {
+      await expect
+        .poll(() => writeOutcome(page), { timeout: 180_000, message: "the write ends" })
+        .not.toBeNull();
+    } finally {
+      await page.shot("applied.png");
+    }
+    expect(await writeOutcome(page), "the write is kept").toMatchObject({ kind: "ok" });
 
     const written = async () =>
       writtenFanValuesSchema.parse(await host.run("fans.written", {})).values;
