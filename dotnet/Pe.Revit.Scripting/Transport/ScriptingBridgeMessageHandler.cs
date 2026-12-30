@@ -14,6 +14,8 @@ public sealed class ScriptingBridgeMessageHandler(Func<UIApplication?> uiApplica
     private readonly RevitScriptExecutionService _executionService =
         RevitScriptExecutionService.CreateDefault(uiApplicationAccessor, notificationSink);
 
+    public RevitScriptExecutionService ExecutionService => this._executionService;
+
     [Op("scripting.workspace.bootstrap", OpSubject.None, OpTouches.Metadata, Does = "Seed a pod for C# Revit script authoring: pod.json (no entrypoints until you declare one), an authored PeScripts.csproj, and docs, each created only when missing. Writes this machine's Revit and Pe references to a props file outside every home, which the project imports, so dotnet build in the pod checks its scripts offline. An admitted pod is seeded in its own home; an unknown key creates a pod in your home.", Thread = OpThread.Revit, Title = "Set up a folder for writing scripts", Finds = ["start a script project", "script folder", "new script", "set up scripting"], Cost = OpCost.Mutation, Tier = OpTier.Expert)]
     public ScriptWorkspaceBootstrapData BootstrapWorkspace(ScriptWorkspaceBootstrapRequest request, SessionWrite scope) {
         var ui = uiApplicationAccessor() ?? throw new InvalidOperationException("No active UIApplication is available.");

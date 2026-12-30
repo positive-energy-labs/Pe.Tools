@@ -5,6 +5,7 @@ using Pe.App.Host;
 using Pe.App.Shell;
 using Pe.App.Toolbar;
 using Pe.Revit.WebView;
+using Pe.Shared.HostContracts.Run;
 using Serilog;
 using System.Net.Http;
 using System.Text.Json.Nodes;
@@ -95,6 +96,13 @@ internal sealed class FindOverlay(ToolbarWebViews owner) : IDisposable {
                 this.ReturnToCanvas();
                 return;
             }
+            if (kind == FindUiMessageParser.MessageKind) {
+                if (!page.Ready || this._ready != version || this._frame?.CanvasVisible != true) return;
+                id = message["id"]?.GetValue<string>();
+                if (id is null) return;
+                await this.HandleFindUiMessageAsync(args.WebMessageAsJson, id, page, Current);
+                return;
+            }
             if (kind != "pe.op" || !page.Ready || this._ready != version || this._frame?.CanvasVisible != true) return;
             id = message["id"]?.GetValue<string>();
             if (id is null) return;
@@ -140,6 +148,49 @@ internal sealed class FindOverlay(ToolbarWebViews owner) : IDisposable {
             }
             page.Core.PostWebMessageAsJson(reply.ToJsonString());
         }
+    }
+
+    private async Task HandleFindUiMessageAsync(string rawJson, string id, HostedPage page, Func<bool> current) {
+        void ReplyUi(FindUiReply reply) {
+            if (!current()) return;
+            var obj = new JsonObject {
+                ["kind"] = FindUiMessageParser.ResultKind,
+                ["id"] = id,
+                ["ok"] = reply.Ok,
+                ["verdict"] = reply.Verdict
+            };
+            if (reply.ResultJson is not null) obj["result"] = JsonNode.Parse(reply.ResultJson);
+            if (reply.Code is not null) {
+                obj["error"] = new JsonObject {
+                    ["code"] = reply.Code,
+                    ["message"] = reply.Detail ?? reply.Code
+                };
+            }
+            page.Core.PostWebMessageAsJson(obj.ToJsonString());
+        }
+
+        var (request, refusal) = FindUiMessageParser.Parse(rawJson, this._openId);
+        if (refusal is not null || request is null) {
+            ReplyUi(refusal ?? FindUiReply.Refused("InvalidRequest", "Invalid One Find UI request."));
+            return;
+        }
+        if (request.Action == FindUiActionKind.FocusReturn) {
+            this.ReturnToCanvas();
+            ReplyUi(FindUiReply.Succeeded());
+            return;
+        }
+
+        var show = this._seq;
+        if (!PeAppShell.FindUiPortSlot.TryInvoke(
+                handler => handler(request, current, request.CloseOnAdmit ? this.ReturnToCanvas : null, this._lifetime.Token),
+                out var invokeTask) || invokeTask is null) {
+            ReplyUi(FindUiReply.Refused("OperationUnavailable", "The One Find native UI port is unavailable."));
+            return;
+        }
+
+        var reply = await invokeTask;
+        if (request.CloseOnAdmit && this._seq == show && current()) this.ReturnToCanvas();
+        ReplyUi(reply);
     }
 
     public void Dispose() {

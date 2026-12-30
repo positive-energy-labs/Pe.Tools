@@ -1,5 +1,6 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Mechanical;
+using Pe.Shared.HostContracts.Run;
 using PeSdk.Public.Ui;
 using Serilog.Events;
 using System.Runtime.CompilerServices;
@@ -20,6 +21,12 @@ public delegate Task<FindInvokeReply> FindInvokeHandler(
     Guid requestId,
     string bodyJson,
     string? expectedOpenId,
+    Func<bool> isCurrent,
+    Action? onAdmit,
+    CancellationToken ct);
+
+public delegate Task<FindUiReply> FindUiPortHandler(
+    FindUiRequest request,
     Func<bool> isCurrent,
     Action? onAdmit,
     CancellationToken ct);
@@ -53,6 +60,7 @@ public static class PeAppShell {
     public static PeShellForwarderSlot<Action<string>> SeedShortcutSlot { get; } = new();
     public static PeShellForwarderSlot<Func<string, FindLookupResult>> FindLookupSlot { get; } = new();
     public static PeShellForwarderSlot<FindInvokeHandler> FindInvokeSlot { get; } = new();
+    public static PeShellForwarderSlot<FindUiPortHandler> FindUiPortSlot { get; } = new();
     public static PeShellForwarderSlot<Action> ClearToolbarFocusSlot { get; } = new();
     public static PeShellForwarderSlot<Func<HostLaunchSummary>> EnsureHostRunningSlot { get; } = new();
     public static PeShellForwarderSlot<Func<string, bool>> LaunchBrowserRouteSlot { get; } = new();
@@ -79,6 +87,7 @@ public static class PeAppShell {
         SeedShortcutSlot.Clear();
         FindLookupSlot.Clear();
         FindInvokeSlot.Clear();
+        FindUiPortSlot.Clear();
         ApsAuthCommand.Clear();
         CacheParametersServiceCommand.Clear();
         CloseModelCommand.Clear();

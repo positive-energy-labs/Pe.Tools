@@ -1,6 +1,9 @@
 using Pe.Revit.Scripting.References;
 using System.Security;
 using System.Text;
+#if NET5_0_OR_GREATER
+using System.Runtime.Loader;
+#endif
 
 namespace Pe.Revit.Scripting.Bootstrap;
 
@@ -228,6 +231,42 @@ public sealed class ScriptProjectGenerator(
         string assemblyName,
         string runtimeAssemblyPath
     ) {
+#if NET5_0_OR_GREATER
+        var generationContext = AssemblyLoadContext.GetLoadContext(typeof(ScriptProjectGenerator).Assembly);
+        if (generationContext is not null) {
+            var inGen = generationContext.Assemblies
+                .Where(assembly => !assembly.IsDynamic && string.Equals(assembly.GetName().Name, assemblyName, StringComparison.OrdinalIgnoreCase))
+                .Select(assembly => assembly.Location)
+                .FirstOrDefault(path => !string.IsNullOrWhiteSpace(path) && File.Exists(path));
+            if (!string.IsNullOrWhiteSpace(inGen))
+                return inGen;
+        }
+        var siblingInRuntime = Path.Combine(
+            Path.GetDirectoryName(runtimeAssemblyPath) ?? string.Empty,
+            $"{assemblyName}.dll"
+        );
+        if (File.Exists(siblingInRuntime))
+            return siblingInRuntime;
+
+        var inDefault = AssemblyLoadContext.Default.Assemblies
+            .Where(assembly => !assembly.IsDynamic && string.Equals(assembly.GetName().Name, assemblyName, StringComparison.OrdinalIgnoreCase))
+            .Select(assembly => assembly.Location)
+            .FirstOrDefault(path => !string.IsNullOrWhiteSpace(path) && File.Exists(path));
+        if (!string.IsNullOrWhiteSpace(inDefault))
+            return inDefault;
+
+        foreach (var alc in AssemblyLoadContext.All) {
+            if (alc.IsCollectible || ReferenceEquals(alc, AssemblyLoadContext.Default) || ReferenceEquals(alc, generationContext))
+                continue;
+            var inIsolated = alc.Assemblies
+                .Where(assembly => !assembly.IsDynamic && string.Equals(assembly.GetName().Name, assemblyName, StringComparison.OrdinalIgnoreCase))
+                .Select(assembly => assembly.Location)
+                .FirstOrDefault(path => !string.IsNullOrWhiteSpace(path) && File.Exists(path));
+            if (!string.IsNullOrWhiteSpace(inIsolated))
+                return inIsolated;
+        }
+        return null;
+#else
         var loadedAssemblyPath = AppDomain.CurrentDomain.GetAssemblies()
             .Where(assembly => !assembly.IsDynamic)
             .Where(assembly => string.Equals(
@@ -245,5 +284,6 @@ public sealed class ScriptProjectGenerator(
             $"{assemblyName}.dll"
         );
         return File.Exists(siblingAssemblyPath) ? siblingAssemblyPath : null;
+#endif
     }
 }
