@@ -1,10 +1,12 @@
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Pe.Revit.Operations;
 using Pe.Revit.Scripting.Run;
 using Pe.Revit.Scripting.Transport;
 using Pe.Revit.Tests.Proofs;
 using Pe.Shared.HostContracts.Bridge;
 using Pe.Shared.HostContracts.Run;
+using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.RevitData.Serialization;
 using PeSdk.Public.Operations;
 using PeSdk.Public.Wire;
@@ -15,13 +17,16 @@ internal sealed record MemberProof(object? Response, Touched Touched, PeOperatio
     public PeError? Error => this.Reply.Error;
 
     public static MemberProof Run(UIApplication ui, Document document, Delegate method, object request,
-        string? via = null, CancellationToken cancellation = default, string[]? writes = null) {
+        string? via = null, CancellationToken cancellation = default, string[]? writes = null,
+        bool allowIrreversible = false) {
         using var scoped = new ScopedTestTracker(ui);
         using var queue = new InlineRevitTaskQueue(ui);
         var members = new CsMemberRegistry();
         var binding = members.Add(method, requiresVia: via is not null, writes: writes).Descriptor;
         var dispatcher = new PeRunDispatcher(new ScriptingBridgeMessageHandler(() => ui).ExecutionService, members, queue, scoped.Tracker);
-        var input = new { member = binding.MemberId, mode = "commit", allowIrreversible = true, input = request };
+        var effectiveAllowIrreversible = allowIrreversible || request is ExecuteRevitScriptRequest { AllowIrreversible: true, Rollback: false };
+        var mode = binding.ScopeType == typeof(TransactRead) && !effectiveAllowIrreversible ? "read" : "commit";
+        var input = new { member = binding.MemberId, mode, allowIrreversible = effectiveAllowIrreversible, input = request };
         var tracked = scoped.Tracker.TryGet(document)!;
         var context = new PeBasicOperationContext(Guid.NewGuid().ToString("D"), RunWireLimits.OperationKey,
             JsonConvert.SerializeObject(input, RevitDataJson.Wire), tracked.Fence, cancellation, JsonConvert.SerializeObject(new { via }));

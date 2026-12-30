@@ -3,6 +3,7 @@ type PeOpening = { key: string; fence: PeData };
 type PeScript = {
   input?: unknown;
   rollback?: boolean;
+  allowIrreversible?: boolean;
   timeoutSeconds?: number;
   expectedDocument?: PeOpening;
 };

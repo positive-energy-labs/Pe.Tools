@@ -26,6 +26,7 @@ export const capabilityOpensPlace = (key: string) => {
 export const scriptActInputSchema = z.strictObject({
   input: z.record(z.string(), z.json()).optional(),
   rollback: z.boolean().optional(),
+  allowIrreversible: z.boolean().optional(),
   timeoutSeconds: z.number().finite().positive().optional(),
 });
 export const scriptLimitSeconds = ({ timeoutSeconds }: Record<string, unknown> = {}) =>

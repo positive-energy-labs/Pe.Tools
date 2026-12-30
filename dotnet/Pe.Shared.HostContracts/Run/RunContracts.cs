@@ -148,8 +148,8 @@ public static class RunEnvelopePolicy {
     public const string IrreversibleEventBlockedCode = "IRREVERSIBLE_EVENT_BLOCKED";
     public const string PreviewRollbackUncertainCode = "PREVIEW_ROLLBACK_UNCERTAIN";
 
-    public static PreviewRefusal? ValidateDocumentForMode(RunMode mode, bool hasDocument, bool isWorkshared, bool isDetached, bool isReadOnly, bool isModifiable) {
-        if (mode != RunMode.Preview) return null;
+    public static PreviewRefusal? ValidateDocumentForMode(RunMode mode, bool hasDocument, bool isWorkshared, bool isDetached, bool isReadOnly, bool isModifiable, bool selfManagedRollback = false) {
+        if (mode != RunMode.Preview || selfManagedRollback) return null;
         if (!hasDocument) return new(PreviewRefusedCode, "Preview mode requires an open Revit document.");
         // FOOTGUN: ExportImage and preview edits on attached workshared models borrow views/elements rollback cannot release and flip VersionGuid with zero IDs.
         if (isWorkshared && !isDetached)
@@ -158,8 +158,9 @@ public static class RunEnvelopePolicy {
         return isModifiable ? new(PreviewRefusedCode, "Finish the open transaction before running in preview mode.") : null;
     }
 
-    public static OuterTransactionGroupDecision DecideOuterTransactionGroup(RunMode mode, bool allowIrreversible, bool hasDocument, bool isReadOnly, bool isModifiable) =>
+    public static OuterTransactionGroupDecision DecideOuterTransactionGroup(RunMode mode, bool allowIrreversible, bool hasDocument, bool isReadOnly, bool isModifiable, bool selfManagedRollback = false) =>
         !hasDocument ? new(false, false, "no-document")
+        : selfManagedRollback ? new(false, false, "self-managed-rollback")
         : mode == RunMode.Commit && allowIrreversible ? new(false, false, "allow-irreversible")
         : mode == RunMode.Read && isReadOnly ? new(false, false, "read-only-document")
         : mode == RunMode.Read && isModifiable ? new(false, false, "document-already-modifiable")

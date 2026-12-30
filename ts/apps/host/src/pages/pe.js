@@ -430,7 +430,13 @@
     return `script:@${at[1]}/${member}`;
   };
 
-  const SCRIPT_OPTION_KEYS = new Set(["input", "rollback", "timeoutSeconds", "expectedDocument"]);
+  const SCRIPT_OPTION_KEYS = new Set([
+    "input",
+    "rollback",
+    "allowIrreversible",
+    "timeoutSeconds",
+    "expectedDocument",
+  ]);
   const DIFF_OPTION_KEYS = new Set([
     "script",
     "input",
@@ -457,6 +463,14 @@
     )
       throw new Error(`${label} option 'rollback' must be a boolean.`);
     if (
+      "allowIrreversible" in options &&
+      options.allowIrreversible !== undefined &&
+      typeof options.allowIrreversible !== "boolean"
+    )
+      throw new Error(`${label} option 'allowIrreversible' must be a boolean.`);
+    if (options.rollback && options.allowIrreversible)
+      throw new Error(`${label} cannot combine 'rollback' with 'allowIrreversible'.`);
+    if (
       "timeoutSeconds" in options &&
       options.timeoutSeconds !== undefined &&
       (typeof options.timeoutSeconds !== "number" || !Number.isFinite(options.timeoutSeconds))
@@ -466,7 +480,7 @@
 
   pe.script = async (keyOrPath, options = {}) => {
     validateScriptOptions(options, SCRIPT_OPTION_KEYS, "pe.script");
-    const { input, rollback, timeoutSeconds, expectedDocument } = options;
+    const { input, rollback, allowIrreversible, timeoutSeconds, expectedDocument } = options;
     const inline = keyOrPath.includes("\n") || !/^script:@|\.csx?$/i.test(keyOrPath);
     let key = inline || keyOrPath.startsWith("script:@") ? keyOrPath : scriptKey(keyOrPath);
     let scriptContent = inline ? keyOrPath : undefined;
@@ -480,6 +494,7 @@
     const body = {
       ...(input === undefined ? {} : { input }),
       ...(rollback === undefined ? {} : { rollback }),
+      ...(allowIrreversible === undefined ? {} : { allowIrreversible }),
       ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
     };
     const row =
@@ -785,7 +800,12 @@
     for (const listener of pressListeners) listener(id, settledRow);
   };
   const UNSUPPORTED_DO_ATTRIBUTES = ["mode", "permission-mode", "permissionmode", "rollback"];
-  const DO_SCRIPT_INPUT_KEYS = new Set(["input", "rollback", "timeoutSeconds"]);
+  const DO_SCRIPT_INPUT_KEYS = new Set([
+    "input",
+    "rollback",
+    "allowIrreversible",
+    "timeoutSeconds",
+  ]);
   if (typeof customElements !== "undefined" && !customElements.get("pe-do"))
     customElements.define(
       "pe-do",

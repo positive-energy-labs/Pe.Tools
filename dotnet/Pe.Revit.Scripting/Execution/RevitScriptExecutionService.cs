@@ -143,9 +143,13 @@ public sealed class RevitScriptExecutionService(
                     diagnostics.Add(ScriptDiagnosticFactory.Error("envelope", refu.Message));
                     return Finish(ScriptExecutionStatus.Rejected);
                 }
-            } else if (request.Rollback && RehearsalPolicy.ScriptPreviewRefusal(document is { IsWorkshared: true, IsDetached: false },
-                    document?.IsReadOnly ?? true, document?.IsModifiable ?? false) is { } reason)
-                throw new ArgumentException(reason);
+            } else {
+                if (request.AllowIrreversible && request.Rollback)
+                    throw new ArgumentException("'allowIrreversible' cannot be combined with 'rollback'.");
+                if (request.Rollback && RehearsalPolicy.ScriptPreviewRefusal(document is { IsWorkshared: true, IsDetached: false },
+                        document?.IsReadOnly ?? true, document?.IsModifiable ?? false) is { } reason)
+                    throw new ArgumentException(reason);
+            }
 
             var inline = !string.IsNullOrWhiteSpace(request.ScriptContent);
             if (inline && (!string.IsNullOrWhiteSpace(request.SourcePath) || request.SourceBundle != null || request.PodDirectory != null))

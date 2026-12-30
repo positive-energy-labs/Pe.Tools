@@ -2,6 +2,8 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Pe.Revit.Operations;
 using Pe.Shared.HostContracts.Run;
+using Pe.Shared.HostContracts.Scripting;
+using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Serialization;
 using PeSdk.Public.Operations;
 using PeSdk.Public.Wire;
@@ -182,5 +184,51 @@ public sealed class RunEnvelopePolicyTests {
             "still-present",
             "still-missing"
         }));
+    }
+
+    [Test]
+    public void SelfManagedRollback_members_are_allowed_on_attached_workshared_models_while_source_preview_remains_refused() {
+        Assert.That(
+            RunEnvelopePolicy.ValidateDocumentForMode(
+                RunMode.Preview, hasDocument: true, isWorkshared: true, isDetached: false, isReadOnly: false, isModifiable: false, selfManagedRollback: true),
+            Is.Null
+        );
+        Assert.That(
+            RunEnvelopePolicy.ValidateDocumentForMode(
+                RunMode.Read, hasDocument: true, isWorkshared: true, isDetached: false, isReadOnly: false, isModifiable: false, selfManagedRollback: true),
+            Is.Null
+        );
+        Assert.That(
+            RunEnvelopePolicy.ValidateDocumentForMode(
+                RunMode.Preview, hasDocument: true, isWorkshared: true, isDetached: false, isReadOnly: false, isModifiable: false, selfManagedRollback: false)?.Code,
+            Is.EqualTo(RunEnvelopePolicy.PreviewWorksharedAttachedCode)
+        );
+        Assert.That(
+            RunEnvelopePolicy.DecideOuterTransactionGroup(RunMode.Read, false, hasDocument: true, isReadOnly: false, isModifiable: false, selfManagedRollback: true),
+            Is.EqualTo(new OuterTransactionGroupDecision(false, false, "self-managed-rollback"))
+        );
+        Assert.That(
+            RunEnvelopePolicy.DecideOuterTransactionGroup(RunMode.Preview, false, hasDocument: true, isReadOnly: false, isModifiable: false, selfManagedRollback: true),
+            Is.EqualTo(new OuterTransactionGroupDecision(false, false, "self-managed-rollback"))
+        );
+        var rolledBackChange = new ObservedChange("Project", ["PE Sandbox preview"], 1, 0, 0, true) { RolledBack = true };
+        var memberResult = RunEnvelopeResult<int>.Capture(() => 7,
+            () => (RunEnvelopeDiagnostics.Skipped(RunMode.Read, "self-managed-rollback"), [rolledBackChange]),
+            _ => RunEnvelopePolicy.EvaluatePostRollbackChecks(true, false, false, false, [], []), [], selfManagedRollback: true);
+        Assert.That(memberResult.Succeeded, Is.True);
+        Assert.That(memberResult.Diagnostics.ReadModeMutationBlocked, Is.False);
+        var arbitraryReadResult = RunEnvelopeResult<int>.Capture(() => 7,
+            () => (new RunEnvelopeDiagnostics(RunMode.Read, true, false, null, null, true, false, null, [], [], false, true, []), [rolledBackChange]),
+            _ => RunEnvelopePolicy.EvaluatePostRollbackChecks(true, false, false, false, [], []), [], selfManagedRollback: false);
+        Assert.That(arbitraryReadResult.Diagnostics.ReadModeMutationBlocked, Is.True);
+        Assert.That(arbitraryReadResult.ViolationCode, Is.EqualTo(RunEnvelopePolicy.ReadModeMutationBlockedCode));
+    }
+
+    [Test]
+    public void ExecuteRevitScriptRequest_defaults_allowIrreversible_to_false_and_deserializes_opt_in() {
+        var defaultReq = JsonConvert.DeserializeObject<ExecuteRevitScriptRequest>("""{"scriptContent":"WriteLine(1);"}""", RevitDataJson.Wire)!;
+        Assert.That(defaultReq.AllowIrreversible, Is.False);
+        var optInReq = JsonConvert.DeserializeObject<ExecuteRevitScriptRequest>("""{"sourcePath":"src/SaveVariant.cs","allowIrreversible":true}""", RevitDataJson.Wire)!;
+        Assert.That(optInReq.AllowIrreversible, Is.True);
     }
 }

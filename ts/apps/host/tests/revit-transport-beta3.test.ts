@@ -1,7 +1,9 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
+import { scriptActInputSchema } from "@pe/host-contracts/agent";
+import { nativeRequestSchema } from "@pe/host-contracts/native-schemas";
 import {
   BlobStore,
   RevitFleet,
@@ -274,4 +276,82 @@ test("pe.run preserves request identity, the reviewed fence, metadata and the re
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
+});
+
+test("TransactRead library members map to mode read while arbitrary pe.run source preview stays preview", () => {
+  const base = {
+    expectedProductId: "Pe.Tools",
+    requestId: "ws-read-1",
+    input: {},
+  };
+  for (const opName of [
+    "revit.matrix.loaded-families",
+    "families.plan",
+    "ducts.heal.preview",
+    "ducts.assign-fan.preview",
+    "rehearsal.native-run",
+  ]) {
+    const wire = memberRequest({ ...base, opName });
+    expect(wire?.opName).toBe("pe.run");
+    expect(wire?.input).toMatchObject({ mode: "read" });
+  }
+  const sourcePreview = {
+    ...base,
+    opName: "pe.run",
+    input: { source: "WriteLine(1);", mode: "preview" },
+  };
+  expect(memberRequest(sourcePreview)).toEqual(sourcePreview);
+});
+
+test("scripting.execute keeps allowIrreversible false by default and forwards explicit opt-in including document-profiler SaveVariant", async () => {
+  const base = {
+    expectedProductId: "Pe.Tools",
+    requestId: "script-irrev-1",
+    opName: "scripting.execute",
+  };
+  const guarded = memberRequest({ ...base, input: { scriptContent: "WriteLine(1);" } });
+  expect(guarded?.input).toEqual({
+    mode: "commit",
+    member: "cs:Pe.Revit.Scripting.Transport.ScriptingBridgeMessageHandler.Execute",
+    input: { scriptContent: "WriteLine(1);" },
+  });
+
+  const optIn = memberRequest({
+    ...base,
+    input: { sourcePath: "src/SaveVariant.cs", allowIrreversible: true },
+  });
+  expect(optIn?.input).toEqual({
+    mode: "commit",
+    allowIrreversible: true,
+    member: "cs:Pe.Revit.Scripting.Transport.ScriptingBridgeMessageHandler.Execute",
+    input: { sourcePath: "src/SaveVariant.cs", allowIrreversible: true },
+  });
+
+  const conflicting = memberRequest({
+    ...base,
+    input: { scriptContent: "WriteLine(1);", rollback: true, allowIrreversible: true },
+  });
+  expect(conflicting?.input).toEqual({
+    mode: "commit",
+    member: "cs:Pe.Revit.Scripting.Transport.ScriptingBridgeMessageHandler.Execute",
+    input: { scriptContent: "WriteLine(1);", rollback: true, allowIrreversible: true },
+  });
+
+  expect(scriptActInputSchema.safeParse({ allowIrreversible: true }).success).toBe(true);
+  expect(
+    nativeRequestSchema("scripting.execute").safeParse({
+      sourcePath: "src/SaveVariant.cs",
+      allowIrreversible: true,
+    }).success,
+  ).toBe(true);
+
+  const profilerHtml = await readFile(
+    resolve(
+      import.meta.dirname,
+      "../../../../examples/pods/document-profiler/pages/profile/index.html",
+    ),
+    "utf8",
+  );
+  expect(profilerHtml).toMatch(/src\/SaveVariant\.cs[\s\S]{0,200}allowIrreversible:\s*true/);
+  expect(profilerHtml).toMatch(/run\.allowIrreversible\s*\?\s*\{\s*allowIrreversible:\s*true\s*\}/);
 });

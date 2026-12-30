@@ -40,7 +40,9 @@ public record ExecuteRevitScriptRequest(
     bool SuppressDialogs = true,
     [property: Description("Preview changes in a rollback group on the writable target document only. A workshared model must be a detached copy. Changes to other documents and files can persist.")]
     bool Rollback = false,
-    string? PodDirectory = null
+    string? PodDirectory = null,
+    [property: Description("Skip the outer transaction group and save/sync/close guards so the script may save, sync, or close documents.")]
+    bool AllowIrreversible = false
 );
 
 public record ScriptPodSourceFile(string Path, string BytesBase64);
