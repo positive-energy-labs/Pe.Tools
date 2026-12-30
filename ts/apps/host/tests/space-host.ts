@@ -14,7 +14,10 @@ import {
   HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 import { productRoot, stateTree } from "@pe/host-contracts/node/service-identity";
-import { claimServiceHost, type ServiceHostHandle } from "@pe/revit-client/pe-service-host";
+import {
+  claimServiceHost,
+  type ServiceHostHandle,
+} from "@positive-energy/revit-client/pe-service-host";
 import { SSE_EVENT_TYPES, type SseEventEnvelope } from "@pe/host-contracts/pe-revit-contract";
 import { RevitFleet, RevitTransport, type RevitSessionRef } from "@pe/host-core";
 import { closeSharedPeDb, sharedPeDb } from "@pe/host-internal/sqlite";

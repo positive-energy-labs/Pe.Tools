@@ -1,6 +1,9 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { discoverSessions, isProcessIncarnationAlive } from "@pe/revit-client/session-discovery";
+import {
+  discoverSessions,
+  isProcessIncarnationAlive,
+} from "@positive-energy/revit-client/session-discovery";
 import { createSdkClient, discoverRunService, revitPids, stopHost } from "./clients.ts";
 import {
   appendRunLog,

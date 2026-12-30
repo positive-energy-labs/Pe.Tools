@@ -1,5 +1,8 @@
 import { HOST_CONTEXT_HEADER, productPathNames } from "@pe/host-contracts/contracts";
-import { STATE_ROOT_ENV_VAR, resolveStateRoot } from "@pe/revit-client/session-discovery";
+import {
+  STATE_ROOT_ENV_VAR,
+  resolveStateRoot,
+} from "@positive-energy/revit-client/session-discovery";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { closeSync, mkdtempSync, openSync, readFileSync } from "node:fs";

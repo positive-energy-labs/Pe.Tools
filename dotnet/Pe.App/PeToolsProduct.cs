@@ -48,7 +48,7 @@ public sealed class PeToolsProduct : IPeProduct {
     public PeProductMetadata Metadata { get; } = new(
         Id,
         Version,
-        "2.0.0",
+        typeof(PeProductHost).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion,
         typeof(PeToolsProduct).Assembly.GetName().Name ?? "Pe.App",
         "Pe.App.PeToolsRevitApplication",
         Array.Empty<string>());

@@ -11,15 +11,21 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { createPeClient } from "@pe/host-contracts/agent/pe-api";
-import { RevitAgentClient, type RevitAgentClientOptions } from "@pe/revit-client/client";
+import {
+  RevitAgentClient,
+  type RevitAgentClientOptions,
+} from "@positive-energy/revit-client/client";
 import {
   discoverServiceSync,
   readServiceFileSync,
   SHUTDOWN_TOKEN_HEADER,
   sourceServiceName,
   type ServiceFile,
-} from "@pe/revit-client/pe-service";
-import { discoverSessions, isProcessIncarnationAlive } from "@pe/revit-client/session-discovery";
+} from "@positive-energy/revit-client/pe-service";
+import {
+  discoverSessions,
+  isProcessIncarnationAlive,
+} from "@positive-energy/revit-client/session-discovery";
 import {
   appendRunLog,
   buildRunEnv,

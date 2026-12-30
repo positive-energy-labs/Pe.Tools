@@ -49,6 +49,7 @@ export function phaseOf(row: SessionObservation): Phase {
       return "booting";
     case "stopping":
     case "stopped":
+    case "gone":
       return "gone";
     case "failed":
       return "failed";

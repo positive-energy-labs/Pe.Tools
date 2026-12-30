@@ -208,9 +208,6 @@ importers:
       '@pe/product-catalog':
         specifier: workspace:*
         version: link:../../packages/product-catalog
-      '@pe/revit-client':
-        specifier: file:../../../.artifacts/sdk/pe-revit-client.tgz
-        version: file:../.artifacts/sdk/pe-revit-client.tgz
       '@pe/rooms-contract':
         specifier: workspace:*
         version: link:../../products/rooms/contract
@@ -226,6 +223,9 @@ importers:
       '@pe/sizing-host':
         specifier: workspace:*
         version: link:../../products/sizing/host
+      '@positive-energy/revit-client':
+        specifier: file:../../../.artifacts/sdk/pe-revit-client.tgz
+        version: file:../.artifacts/sdk/pe-revit-client.tgz
       '@posthog/mcp':
         specifier: 0.22.3
         version: 0.22.3(@modelcontextprotocol/sdk@1.29.0(zod@4.6.7))(@modelcontextprotocol/server@2.4.0)(posthog-node@5.55.2)
@@ -455,7 +455,7 @@ importers:
 
   packages/host-contracts:
     dependencies:
-      '@pe/revit-client':
+      '@positive-energy/revit-client':
         specifier: file:../../../.artifacts/sdk/pe-revit-client.tgz
         version: file:../.artifacts/sdk/pe-revit-client.tgz
       effect:
@@ -489,7 +489,7 @@ importers:
       '@pe/host-contracts':
         specifier: workspace:*
         version: link:../host-contracts
-      '@pe/revit-client':
+      '@positive-energy/revit-client':
         specifier: file:../../../.artifacts/sdk/pe-revit-client.tgz
         version: file:../.artifacts/sdk/pe-revit-client.tgz
       drizzle-orm:
@@ -1252,7 +1252,7 @@ importers:
       '@pe/host-contracts':
         specifier: workspace:*
         version: link:../../packages/host-contracts
-      '@pe/revit-client':
+      '@positive-energy/revit-client':
         specifier: file:../../../.artifacts/sdk/pe-revit-client.tgz
         version: file:../.artifacts/sdk/pe-revit-client.tgz
     devDependencies:
@@ -2459,13 +2459,13 @@ packages:
     resolution: {integrity: sha512-titLmukUt/h8ho7Svlf0xSBjoy2ccZKrXjpXpZCj+v6V4CJccC2KyP45BLSCMx8YIpifMyiDyUptM4+5sruKbQ==}
     engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
 
-  '@pe/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':
-    resolution: {integrity: sha512-qoJysqEXpQp7MWIPNe55vbzAFbI5LFp5vXlpUK9C3lQG5SLxOVph66viZGdBkKu1v+RTXzUsbQQFVFOjgK9xUw==, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}
-    version: 2.0.0-beta.3
-    engines: {node: '>=22.0.0'}
-
   '@polka/url@1.0.0-next.29':
     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
+
+  '@positive-energy/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':
+    resolution: {integrity: sha512-TCHE4Wr2dpMBd44oqoirePxcy/t1LXgtdmo2tg2sogo61jQCua2GNj1fMtYSVRJ7ghxRQQc3972xJl95wW/3LA==, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}
+    version: 2.0.0-raze.w4370f7f4
+    engines: {node: '>=22.0.0'}
 
   '@posthog/core@1.58.0':
     resolution: {integrity: sha512-vluXIlVF6WGeHoQbsQK8Y1ywXZlJDU7YHEKiXAArQU38yFBpgxxfD0kInbYHtura4Fr7Z7H8WiDFvtMpCGehGg==}
@@ -5872,11 +5872,11 @@ snapshots:
 
   '@oxlint/plugins@1.68.0': {}
 
-  '@pe/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':
+  '@polka/url@1.0.0-next.29': {}
+
+  '@positive-energy/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':
     dependencies:
       zod: 4.6.7
-
-  '@polka/url@1.0.0-next.29': {}
 
   '@posthog/core@1.58.0':
     dependencies:

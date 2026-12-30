@@ -12,13 +12,17 @@ import {
   RevitRequestNotSentError,
   type RevitAgentClientOptions,
   type RevitPipeClient,
-} from "@pe/revit-client/client";
+} from "@positive-energy/revit-client/client";
 import type {
   PublicProductObservation,
   PublicSessionObservation,
-} from "@pe/revit-client/operator-protocol";
-import { parseProcessStartUtcToTicks } from "@pe/revit-client/process-identity";
-import type { OpEnvelope, OpRequestEnvelope, SseEventEnvelope } from "@pe/revit-client/protocol";
+} from "@positive-energy/revit-client/operator-protocol";
+import { parseProcessStartUtcToTicks } from "@positive-energy/revit-client/process-identity";
+import type {
+  OpEnvelope,
+  OpRequestEnvelope,
+  SseEventEnvelope,
+} from "@positive-energy/revit-client/protocol";
 import { Context, type Duration, Effect, Layer, Option, PubSub, Ref, Stream } from "effect";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -109,7 +113,7 @@ export function desktopRevitOperatorLayer(
 }
 
 export function findPeProduct(
-  observation: PublicSessionObservation,
+  observation: Pick<PublicSessionObservation, "products">,
 ): PublicProductObservation | null {
   return (
     observation.products.find(

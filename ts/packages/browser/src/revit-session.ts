@@ -62,7 +62,8 @@ export async function revitSessionEndpoint(
         return (
           mapSdkCustody(row.custody) === "controlled" &&
           row.state !== "stopped" &&
-          row.state !== "failed"
+          row.state !== "failed" &&
+          row.state !== "gone"
         );
       }
       return row.case === "controlled-active";

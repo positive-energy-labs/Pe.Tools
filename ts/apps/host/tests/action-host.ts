@@ -1,6 +1,9 @@
 import { PE_MCP_PATH, hostProcessIdentity } from "@pe/host-contracts/contracts";
 import { productRoot, stateTree } from "@pe/host-contracts/node/service-identity";
-import { claimServiceHost, type ServiceHostHandle } from "@pe/revit-client/pe-service-host";
+import {
+  claimServiceHost,
+  type ServiceHostHandle,
+} from "@positive-energy/revit-client/pe-service-host";
 import {
   SSE_EVENT_TYPES,
   type SseEventEnvelope,
