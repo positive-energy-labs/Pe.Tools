@@ -200,7 +200,7 @@ class TeardownTests(unittest.TestCase):
             {"ProcessId": parent, "ParentProcessId": grandparent, "Name": "python.exe",
              "CommandLine": "python tools/drives/sample.py"},
             {"ProcessId": grandparent, "ParentProcessId": 1, "Name": "python.exe",
-             "CommandLine": f"python {checkout}/tools/workstation.py with-sdk-source -- python sample.py"},
+             "CommandLine": f"python {checkout}/tools/workstation.py build-lane -- python sample.py"},
             {"ProcessId": leaked, "ParentProcessId": 1, "Name": "node.exe",
              "CommandLine": f"node {checkout}/ts/apps/host/scripts/run-t3-pe.ts"},
         ]
@@ -213,7 +213,7 @@ class TeardownTests(unittest.TestCase):
         rows = [
             {"ProcessId": parent, "ParentProcessId": grandparent, "Name": "python.exe", "CommandLine": "python drive.py"},
             {"ProcessId": grandparent, "ParentProcessId": 1, "Name": "python.exe",
-             "CommandLine": f"python {checkout}/tools/workstation.py with-sdk-source -- python drive.py"},
+             "CommandLine": f"python {checkout}/tools/workstation.py build-lane -- python drive.py"},
         ]
         self.state["checkout"] = str(checkout)
         with patch.object(a, "processes", return_value=rows) as procs:

@@ -69,7 +69,7 @@ with Drive("house-journey") as d:
     d.command("prepare the calculation inputs", "node", "--input-type=module", "-e", CALC_INPUTS, made,
               *([options.tables.resolve()] if options.tables else []), cwd="ts")
     home, tables = made / "house.json", options.tables or made / "tables.json"
-    d.command("build the report reader", "python", "tools/workstation.py", "with-sdk-source", "--", "dotnet", "build",
+    d.command("build the report reader", "python", "tools/workstation.py", "build-lane", "--", "dotnet", "build",
               "dotnet/Pe.Rhvac.Tool/Pe.Rhvac.Tool.csproj", "-c", "Debug.R25", "-v", "q", limit=1200)
     d.setup("--web", "--model", f"{options.alias}=A.rvt")
     shared, project = d.root / "shared", f"Projects/{d.tag}house"  # a warm rerun must not see the last one's decisions

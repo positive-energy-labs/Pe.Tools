@@ -13,10 +13,6 @@ on:
 permissions:
   actions: read
   contents: read
-  packages: read
-
-env:
-  MSBUILDDISABLENODEREUSE: "1"
 
 jobs:
   pack:
@@ -61,32 +57,20 @@ jobs:
           wix --version
           $wix >> $env:GITHUB_PATH
 
-      - name: Restore the SDK package and CLI tool from the private feed
-        env:
-          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
+      - name: Restore the SDK package and CLI tool
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          python tools/ci_setup.py sdk-feed
-          git update-index --assume-unchanged nuget.config
           dotnet tool restore
           dotnet restore dotnet/Pe.App/Pe.App.csproj -p:Configuration=Release.R25
-
-      - name: Stage @positive-energy/revit-client tarball
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python tools/workstation.py stage-npm-client
 
       - name: Install the TypeScript workspace
         run: pnpm --dir ts install --frozen-lockfile
 
       - name: Build the native op catalog
-        env:
-          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
         run: node ts/packages/host-contracts/scripts/ops-catalog-hash.ts --release
 
       - name: Pack the unsigned candidate
         env:
-          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
           T3CODE_PE_ARCHIVE: ${{ vars.T3CODE_PE_ARCHIVE }}
           T3CODE_PE_ARCHIVE_SHA256: ${{ vars.T3CODE_PE_ARCHIVE_SHA256 }}
         run: node ts/scripts/prove-installer.ts pack --candidate .artifacts/installer-candidate

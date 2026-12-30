@@ -33,10 +33,19 @@ function buildHost() {
 export const ADDIN = join(checkout, "dotnet", "Pe.App", "Pe.App.csproj");
 export const configurationFor = (year: number | string) => `Debug.R${String(year).slice(-2)}`;
 
-const withSdk = (...command: string[]) =>
-  run(checkout, ["python", "tools/workstation.py", "with-sdk-source", "--", "dotnet", ...command]);
 const buildProject = (project: string, configuration?: string) =>
-  withSdk("build", project, ...(configuration ? ["-c", configuration] : []), "-v", "q");
+  run(checkout, [
+    "python",
+    "tools/workstation.py",
+    "build-lane",
+    "--",
+    "dotnet",
+    "build",
+    project,
+    ...(configuration ? ["-c", configuration] : []),
+    "-v",
+    "q",
+  ]);
 
 function proofFiles(words: readonly string[]) {
   const names = words.filter(
@@ -71,10 +80,10 @@ export function prepareProofs(words: readonly string[]) {
   buildProject("dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "Release");
   const text = files.map((file) => readFileSync(join(proofs, file), "utf8")).join("\n");
   for (const year of new Set([...text.matchAll(/\byear:\s*(20\d\d)\b/g)].map((found) => found[1]!)))
-    withSdk(
-      ...["tool", "run", "pe-revit", "--", "session", "match", "--build-only"],
+    run(checkout, [
+      ...["dotnet", "tool", "run", "pe-revit", "--", "session", "match", "--build-only"],
       ...["--project", ADDIN, "--year", year, "--configuration", configurationFor(year)],
-    );
+    ]);
 }
 
 const after = (words: readonly string[], name: string) => {
@@ -109,9 +118,8 @@ if (import.meta.main) {
     if (plan.kind === "nothing") console.log("Nothing to prepare for this command.");
     if (plan.kind === "project") buildProject(plan.project, plan.configuration);
     if (plan.kind === "proofs") {
-      run(checkout, ["python", "tools/workstation.py", "stage-npm-client"]);
       run(ts, ["pnpm", "install", "--frozen-lockfile", "--prefer-offline"]);
-      withSdk("tool", "restore");
+      run(checkout, ["dotnet", "tool", "restore"]);
       prepareProofs(plan.words);
     }
   } catch (error) {

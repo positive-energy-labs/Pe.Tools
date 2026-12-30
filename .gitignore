@@ -56,13 +56,11 @@ lerna-debug.log*
 !.vscode/settings.json
 !.vscode/extensions.json
 
-# local SDK feed - nupkgs are build artifacts, not source (until NuGet publish)
-eng/sdk-feed/*.nupkg
 __pycache__/
 /.claude/skills
 .explore/
 
-# machine-local data that must never be committed or bundled: client fixtures, the SDK feed. See .private/README.md
+# machine-local data that must never be committed or bundled: client fixtures. See .private/README.md
 .private/*
 !.private/README.md
 

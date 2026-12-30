@@ -111,7 +111,7 @@ def plan_page(pieces, left, now):
 
 
 with Drive("what-changed", needs="windows") as d:
-    d.command("build the Space runner the Host asks", "python", "tools/workstation.py", "with-sdk-source", "--", "dotnet", "build",
+    d.command("build the Space runner the Host asks", "python", "tools/workstation.py", "build-lane", "--", "dotnet", "build",
               "dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "-c", "Release", "-v", "q", limit=600)
     d.setup("--year", "2026", "--model", "snowdon-26=A.rvt")
     began = int(time.time() * 1000)

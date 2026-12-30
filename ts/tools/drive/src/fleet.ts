@@ -59,21 +59,7 @@ export function emitNeedsAndExit(
   process.exit(5);
 }
 
-export function maybeReexecWithSdkSource(): void {
-  if (process.platform !== "win32" || "RestoreConfigFile" in process.env) return;
-  const res = spawnSync(
-    "python",
-    [
-      join(CHECKOUT, "tools", "workstation.py"),
-      "with-sdk-source",
-      "--",
-      process.execPath,
-      ...process.argv.slice(1),
-    ],
-    { stdio: "inherit" },
-  );
-  process.exit(res.status ?? 1);
-}
+export function maybeReexecWithSdkSource(): void {}
 
 export const computeDeadlineDelayMs = (
   jobEndsEpochSec: number,

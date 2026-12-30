@@ -114,7 +114,7 @@ function ensureLoopbackBuilt(): void {
     "python",
     [
       resolve(REPO_ROOT, "tools/workstation.py"),
-      "with-sdk-source",
+      "build-lane",
       "--",
       "dotnet",
       "build",

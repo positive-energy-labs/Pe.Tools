@@ -8,6 +8,7 @@ packages:
 catalogMode: prefer
 
 catalog:
+  "@positive-energy/revit-client": 2.0.0-raze.wfdd531e8
   "@effect/atom-react": 4.2.0
   "@effect/platform-node": 4.2.0
   effect: 4.2.0

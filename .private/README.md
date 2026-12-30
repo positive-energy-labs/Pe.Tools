@@ -20,7 +20,6 @@ Tests and scripts resolve the root from `PE_PRIVATE_FIXTURES`, defaulting to `<r
 | `fixtures/loads/` | ACCA Manual J tables (`tables.json`) and printed example houses (`printed/`); `printed-houses.test.ts` skips without them | `tables.json` from `tools/loads/manual_j_tables.py engine`; the houses from the book in `loads/manual-j/`. On kaitpw's machine this folder, `loads/manual-j`, `loads/lab` and `loads/exam` are links into the private load repository, which holds the only copy |
 | `rewrite/` | inputs for the 2026-09 history rewrite | disposable after the rewrite |
 | `banned-names.txt` | the client and person names the example-Pod hygiene tests refuse, one per line; the names are the secret, so the list never ships | kaitpw; `ts/apps/host/tests/banned-names.ts` reads it and skips when absent |
-| `sdk-feed/` | optional home for the local NuGet feed if it leaves `eng/sdk-feed` | NuGet |
 
 Project tokens are deliberate. Never put a client name in a path or a file under `dotnet/`, `ts/`, `eval/`, or `docs/`.
 

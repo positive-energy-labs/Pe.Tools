@@ -423,12 +423,6 @@ export function buildHost(
   if (existsSync(receiptPath("host", checkout))) unlinkSync(receiptPath("host", checkout));
   const tsDir = join(checkout, "ts");
   runSyncOrFail(
-    "python",
-    [join(checkout, "tools", "workstation.py"), "stage-npm-client"],
-    checkout,
-    "Staging SDK client",
-  );
-  runSyncOrFail(
     "pnpm",
     ["install", "--frozen-lockfile", "--prefer-offline"],
     tsDir,
@@ -479,11 +473,18 @@ export function buildAddin(
   }
   if (existsSync(receiptPath("addin", checkout))) unlinkSync(receiptPath("addin", checkout));
   clearBuildStamps(binFolder);
-  const withSdk = [join(checkout, "tools", "workstation.py"), "with-sdk-source", "--", "dotnet"];
-  runSyncOrFail("python", [...withSdk, "tool", "restore"], checkout, "Restoring pe-revit");
+  runSyncOrFail("dotnet", ["tool", "restore"], checkout, "Restoring pe-revit");
   runSyncOrFail(
     "python",
-    [...withSdk, "build", ADDIN, ...buildArgs],
+    [
+      join(checkout, "tools", "workstation.py"),
+      "build-lane",
+      "--",
+      "dotnet",
+      "build",
+      ADDIN,
+      ...buildArgs,
+    ],
     checkout,
     `Building ${ADDIN} (${buildArgs[1]!})`,
   );

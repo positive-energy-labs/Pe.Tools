@@ -33,10 +33,10 @@ await takeLane("suite");
 const commit = landing ? cleanCommit(ROOT) : "";
 const shell = process.platform === "win32";
 const noRestore = process.argv.includes("--no-restore");
-const sdkSource: [string, ...string[]] = [
+const buildLane: [string, ...string[]] = [
   "python",
   resolve(ROOT, "tools/workstation.py"),
-  "with-sdk-source",
+  "build-lane",
   "--",
 ];
 
@@ -146,7 +146,7 @@ const stages: Stage[] = [
     name: loopback,
     cwd: ROOT,
     command: [
-      ...(noRestore ? ([] as const) : sdkSource),
+      ...(noRestore ? ([] as const) : buildLane),
       "dotnet",
       "build",
       "dotnet/Pe.Revit.LoopbackHost/Pe.Revit.LoopbackHost.csproj",
@@ -205,7 +205,7 @@ const stages: Stage[] = [
       name,
       cwd: ROOT,
       command: [
-        ...(noRestore ? ([] as const) : sdkSource),
+        ...(noRestore ? ([] as const) : buildLane),
         "dotnet",
         "build",
         "Pe.Tools.slnx",
@@ -227,7 +227,7 @@ stages.push(
       name: `test ${project}`,
       cwd: ROOT,
       command: [
-        ...(noRestore ? ([] as const) : sdkSource),
+        ...(noRestore ? ([] as const) : buildLane),
         "dotnet",
         "test",
         `dotnet/${project}/${project}.csproj`,

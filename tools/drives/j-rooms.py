@@ -115,7 +115,7 @@ if __name__ == "__main__":
     args = parse_args()
     with Drive("j-rooms") as d:
         d.setup("--web", "--year", "2026", "--model", f"{args.model}=A.rvt")
-        d.command("build Pe.Rhvac.Tool", "python", "tools/workstation.py", "with-sdk-source", "--", "dotnet", "build",
+        d.command("build Pe.Rhvac.Tool", "python", "tools/workstation.py", "build-lane", "--", "dotnet", "build",
                   "dotnet/Pe.Rhvac.Tool/Pe.Rhvac.Tool.csproj", "-c", "Debug.R25", "-v", "q")
 
         shared, project = d.root / "shared", f"Projects/{d.tag}j-rooms"

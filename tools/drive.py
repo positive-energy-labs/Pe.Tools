@@ -225,9 +225,6 @@ class Drive:
             script = Path(sys.argv[0]).resolve().relative_to(acceptance.CHECKOUT).as_posix()
             print("NEEDS " + json.dumps({"capability": needs, "ref": acceptance.git("rev-parse", "HEAD"), "argv": ["python", script, *sys.argv[1:]]}), flush=True)
             sys.exit(5)
-        if os.name == "nt" and "RestoreConfigFile" not in os.environ:  # the builds of a drive need the SDK's private feed
-            sys.exit(subprocess.run([sys.executable, str(acceptance.CHECKOUT / "tools/workstation.py"), "with-sdk-source", "--",
-                                     sys.executable, *sys.orig_argv[1:]]).returncode)
         self.keep_open = "--keep" in sys.argv or os.environ.get("PE_KEEP_WARM") == "1"
         if "--keep" in sys.argv:
             sys.argv.remove("--keep")

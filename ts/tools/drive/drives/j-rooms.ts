@@ -78,7 +78,7 @@ await runDrive(
     await d.command("build Pe.Rhvac.Tool", [
       "python",
       "tools/workstation.py",
-      "with-sdk-source",
+      "build-lane",
       "--",
       "dotnet",
       "build",

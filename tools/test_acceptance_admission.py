@@ -107,10 +107,9 @@ class AdmissionTests(unittest.TestCase):
             stack.enter_context(patch.object(a, "require_setup_admission"))
             stack.enter_context(patch.object(a, "run_dir", return_value=root))
             stack.enter_context(patch.object(a, "source_digest", return_value="any"))  # it reads git
-            install = stack.enter_context(patch.object(a, "run_command", side_effect=[0, 9]))
+            install = stack.enter_context(patch.object(a, "run_command", side_effect=[9]))
             with self.assertRaisesRegex(SystemExit, "Frozen workspace install failed with exit 9"):
                 a.setup("guard", ["--host-only"])
-            self.assertEqual(install.call_args_list[0].args[-1], "stage-npm-client")
             install.assert_called_with("pnpm", "install", "--frozen-lockfile", "--prefer-offline", cwd=a.CHECKOUT / "ts")
             self.assertFalse(root.exists())
 

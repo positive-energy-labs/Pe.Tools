@@ -874,7 +874,7 @@ class PrepareJobTests(unittest.TestCase):
             self.assertEqual(drive("d.setup(...process.argv.slice(2));", "--web"), {"web": True, "year": "2026"})
             self.assertEqual(prepare_job.needs(["node", "--no-warnings", "d.ts", "--web"]), {"web": True, "year": "2026"})
             self.assertEqual(
-                prepare_job.needs(["python", "tools/workstation.py", "with-sdk-source", "--", "node", "d.ts", "--web"]),
+                prepare_job.needs(["python", "tools/workstation.py", "build-lane", "--", "node", "d.ts", "--web"]),
                 {"web": True, "year": "2026"},
             )
             self.assertIsNone(

@@ -754,9 +754,6 @@ def build_host(web: bool, t3_dir, *, reuse: bool = False, forbid_fresh_web: str 
     if web and forbid_fresh_web:
         sys.exit(forbid_fresh_web)
     build_receipt("host").unlink(missing_ok=True)
-    code = run_command(sys.executable, str(CHECKOUT / "tools" / "workstation.py"), "stage-npm-client", cwd=CHECKOUT)
-    if code:
-        sys.exit(f"Staging the SDK client this checkout pins failed with exit {code}; setup did not acquire resources.")
     code = run_command(*WORKSPACE_INSTALL, cwd=CHECKOUT / "ts")
     if code:
         sys.exit(f"Frozen workspace install failed with exit {code}; setup did not acquire resources.")
@@ -804,11 +801,10 @@ def build_addin(year: str, configuration: str | None) -> None:
     if already_built("addin", began, outputs()):
         return
     build_receipt("addin").unlink(missing_ok=True)
-    with_sdk = (sys.executable, str(CHECKOUT / "tools" / "workstation.py"), "with-sdk-source", "--", "dotnet")
-    code = run_command(*with_sdk, "tool", "restore", cwd=CHECKOUT)
+    code = run_command("dotnet", "tool", "restore", cwd=CHECKOUT)
     if code:
         sys.exit(f"Restoring the pe-revit tool this checkout pins failed with exit {code}; setup did not acquire resources.")
-    code = run_command(*with_sdk, "build", ADDIN, *build, cwd=CHECKOUT)
+    code = run_command(sys.executable, str(CHECKOUT / "tools" / "workstation.py"), "build-lane", "--", "dotnet", "build", ADDIN, *build, cwd=CHECKOUT)
     if code:
         sys.exit(f"Building {ADDIN} for {configuration} failed with exit {code}; setup did not acquire resources.")
     if (built := outputs()) and made_from() == began:

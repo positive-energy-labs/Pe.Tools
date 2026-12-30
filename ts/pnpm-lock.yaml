@@ -51,6 +51,9 @@ catalogs:
     '@modelcontextprotocol/server':
       specifier: 2.4.0
       version: 2.4.0
+    '@positive-energy/revit-client':
+      specifier: 2.0.0-raze.wfdd531e8
+      version: 2.0.0-raze.wfdd531e8
     '@tanstack/react-hotkeys':
       specifier: ^0.10.0
       version: 0.10.0
@@ -224,8 +227,8 @@ importers:
         specifier: workspace:*
         version: link:../../products/sizing/host
       '@positive-energy/revit-client':
-        specifier: file:../../../.artifacts/sdk/pe-revit-client.tgz
-        version: file:../.artifacts/sdk/pe-revit-client.tgz
+        specifier: 'catalog:'
+        version: 2.0.0-raze.wfdd531e8
       '@posthog/mcp':
         specifier: 0.22.3
         version: 0.22.3(@modelcontextprotocol/sdk@1.29.0(zod@4.6.7))(@modelcontextprotocol/server@2.4.0)(posthog-node@5.55.2)
@@ -456,8 +459,8 @@ importers:
   packages/host-contracts:
     dependencies:
       '@positive-energy/revit-client':
-        specifier: file:../../../.artifacts/sdk/pe-revit-client.tgz
-        version: file:../.artifacts/sdk/pe-revit-client.tgz
+        specifier: 'catalog:'
+        version: 2.0.0-raze.wfdd531e8
       effect:
         specifier: 'catalog:'
         version: 4.2.0
@@ -490,8 +493,8 @@ importers:
         specifier: workspace:*
         version: link:../host-contracts
       '@positive-energy/revit-client':
-        specifier: file:../../../.artifacts/sdk/pe-revit-client.tgz
-        version: file:../.artifacts/sdk/pe-revit-client.tgz
+        specifier: 'catalog:'
+        version: 2.0.0-raze.wfdd531e8
       drizzle-orm:
         specifier: 'catalog:'
         version: 1.0.0-rc.6(@opentelemetry/api@1.9.1)(effect@4.2.0)(zod@4.6.7)
@@ -1235,8 +1238,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/web-kernel
       '@positive-energy/revit-client':
-        specifier: file:../../../.artifacts/sdk/pe-revit-client.tgz
-        version: file:../.artifacts/sdk/pe-revit-client.tgz
+        specifier: 'catalog:'
+        version: 2.0.0-raze.wfdd531e8
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -1284,8 +1287,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/host-contracts
       '@positive-energy/revit-client':
-        specifier: file:../../../.artifacts/sdk/pe-revit-client.tgz
-        version: file:../.artifacts/sdk/pe-revit-client.tgz
+        specifier: 'catalog:'
+        version: 2.0.0-raze.wfdd531e8
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -2493,9 +2496,8 @@ packages:
   '@polka/url@1.0.0-next.29':
     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
 
-  '@positive-energy/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':
-    resolution: {integrity: sha512-1v9c6RhzIw22WnpWj99wLrZShi9GCOULwfDuKm4yBBLQOXoXBH22jHumOywASPeETRHcwIzXQuQZipoGs3TptQ==, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}
-    version: 2.0.0-raze.wfdd531e8
+  '@positive-energy/revit-client@2.0.0-raze.wfdd531e8':
+    resolution: {integrity: sha512-1v9c6RhzIw22WnpWj99wLrZShi9GCOULwfDuKm4yBBLQOXoXBH22jHumOywASPeETRHcwIzXQuQZipoGs3TptQ==}
     engines: {node: '>=22.0.0'}
 
   '@posthog/core@1.58.0':
@@ -5905,7 +5907,7 @@ snapshots:
 
   '@polka/url@1.0.0-next.29': {}
 
-  '@positive-energy/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':
+  '@positive-energy/revit-client@2.0.0-raze.wfdd531e8':
     dependencies:
       zod: 4.6.7
 

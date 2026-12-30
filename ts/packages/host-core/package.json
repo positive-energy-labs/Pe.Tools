@@ -28,7 +28,7 @@
   },
   "dependencies": {
     "@pe/host-contracts": "workspace:*",
-    "@positive-energy/revit-client": "file:../../../.artifacts/sdk/pe-revit-client.tgz",
+    "@positive-energy/revit-client": "catalog:",
     "drizzle-orm": "catalog:",
     "effect": "catalog:",
     "zod": "catalog:"

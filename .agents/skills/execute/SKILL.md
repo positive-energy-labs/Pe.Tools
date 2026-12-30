@@ -54,4 +54,6 @@ Revit, WPF, installers and signing need an interactive Windows desktop. Portable
 
 ## Moving the SDK
 
-Preview with `pe-revit sdk adopt --version <version> --plan`, then run it without `--plan`. Stage the npm tarball (`python3 tools/workstation.py stage-npm-client --skip-lockfile-check`), restore the CLI (`python3 tools/workstation.py with-sdk-source -- dotnet tool restore`), update `ts/pnpm-lock.yaml` (`pnpm --dir ts install`), run `pnpm --dir ts codegen`, and verify `sdk-feed.guard.test.ts`.
+Bump the version in `global.json`, `.config/dotnet-tools.json`, and `ts/pnpm-workspace.yaml` (`catalog["@positive-energy/revit-client"]`), then run `dotnet tool restore`, `pnpm --dir ts install`, `pnpm --dir ts codegen`, and `pnpm --dir ts/tests/repo-guards exec vp test run`.
+
+To test an unpublished SDK build locally, add your local NuGet folder as a source in your user-level NuGet config (`~/.nuget/NuGet/NuGet.Config` or `%APPDATA%\NuGet\NuGet.Config`) outside the repo, and override `@positive-energy/revit-client` locally (for example via a user-level `.npmrc` scoped registry or a local `pnpm` override).
