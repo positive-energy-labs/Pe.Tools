@@ -752,7 +752,7 @@ export async function verifyTwoTabPlacePersistenceAndClose(options: {
         requestId: crypto.randomUUID(),
         hostStart: placesAfterPatch.hostStart,
         ticket: placesAfterPatch.ticket,
-        destination: { route: "ops", document: null, work: null },
+        destination: { route: "runs", document: null, work: null },
       },
     });
     const opsBody = JSON.parse(openedOps.text) as { kind: string; place?: { id: string } };

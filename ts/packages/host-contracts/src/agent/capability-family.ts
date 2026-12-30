@@ -114,7 +114,7 @@ const familyKeys = {
     "op:action.",
     "op:ops.",
     "op:work.",
-    "route:ops",
+    "route:runs",
   ],
   intent: ["skill:@product/skills/grill", "skill:@product/skills/muse"],
 } as const satisfies Record<string, readonly string[]>;

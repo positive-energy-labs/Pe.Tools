@@ -137,8 +137,10 @@ export const safeMcpMetadataSchema = z.strictObject({
   isError: z.boolean().optional(),
   capabilityKey: z
     .string()
-    .max(128)
-    .regex(/^(?:op|route|skill|page|script|member|pod|revit|doc|recent):[a-zA-Z0-9@/._-]*$/)
+    .max(160)
+    .regex(
+      /^(?:op|route|skill|page|script|member|pod|revit|doc|recent|cs|ts|run):[a-zA-Z0-9@/._#-]*$/,
+    )
     .optional(),
   inputKeys: z.array(receiptLabelSchema).max(64).optional(),
   clientName: receiptLabelSchema.optional(),
@@ -220,8 +222,52 @@ export const nativeProducerBodies = {
   diagnostic: diagnosticReceipt,
   native: nativeReceiptBody,
 };
+const tokenList = (re: RegExp, max = 128) => z.array(z.string().max(max).regex(re)).max(64);
+export const canonicalSymbolSchema = z
+  .string()
+  .max(160)
+  .regex(
+    /^(?:cs:Pe(?:\.[A-Za-z_][A-Za-z0-9_]*){1,12}|ts:@(?:pe|positive-energy)\/[a-z0-9-]+(?:\/[a-z0-9-]+)*(?:#[A-Za-z_$][A-Za-z0-9_$]*)?)$/,
+  );
+export const runReceiptBodySchema = z.strictObject({
+  kind: z.literal("run"),
+  runId: uuid,
+  rootRunId: uuid,
+  parentRunId: uuid.optional(),
+  language: z.enum(["ts", "cs"]),
+  mode: z.enum(["read", "preview", "commit"]),
+  verdict: z.enum(["ok", "refused", "failed", "cancelled", "timed_out", "unknown"]),
+  effectiveTier: z.enum(["stable", "experimental", "hidden"]),
+  referencedSymbols: z.array(canonicalSymbolSchema).max(64),
+  invokedCalls: tokenList(/^(?:host\.)?[a-zA-Z][a-zA-Z0-9._-]{0,127}$/),
+  imports: tokenList(/^@(?:pe|positive-energy)\/[a-z0-9-]+(?:\/[a-z0-9-]+)*$/),
+  rawRevit: tokenList(/^revit-api:[A-Za-z_][A-Za-z0-9_.]*(?:#[A-Za-z_][A-Za-z0-9_]*)?$/),
+  experimentalDiagnostics: tokenList(/^PE_(?:ALPHA|BETA)_[A-Z0-9_]{1,64}$/, 80),
+  failureClass: z
+    .enum([
+      "script",
+      "revit",
+      "worker_exit",
+      "cancelled",
+      "timed_out",
+      "interrupted",
+      "refused",
+      "compile",
+      "tx_leak",
+      "irreversible_blocked",
+      "preview_refused",
+      "unknown",
+    ])
+    .optional(),
+  durationMs: milliseconds,
+  member: canonicalSymbolSchema.optional(),
+  childRunIds: tokenList(/^[0-9a-f-]{36}(?::\d{1,6})?$/i, 48),
+  originClass: z.enum(["human", "pea", "page", "external", "system"]),
+});
+
 export const receiptBodySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("action"), value: actionReceiptSchema }),
+  runReceiptBodySchema,
   z.strictObject({
     kind: z.literal("queue"),
     op: z.string().min(1),

@@ -28,7 +28,7 @@ export const capabilityKindSchema = z.enum([
 type CapabilityKind = z.infer<typeof capabilityKindSchema>;
 
 export const isDoToolRoute = (route: { key: string; listed: boolean }) =>
-  route.listed && route.key !== "ops";
+  route.listed && route.key !== "runs";
 
 export function doCapabilityKindOf(key: string): DoCapabilityKind | null {
   const reference = parseContributionKey(key);

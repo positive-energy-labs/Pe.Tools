@@ -3,7 +3,6 @@ import {
   readingKey,
   shellTransferSchema,
   statelessReadAnswer,
-  type DocumentKey,
   type FeedDep,
   type Reading,
   type ReadingRequest,
@@ -12,7 +11,6 @@ import {
 import {
   bridgeSessionsListSchema,
   type BridgeSessionListEntry,
-  type HostOpResponse,
 } from "@pe/host-contracts/operation-types";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { deepEqual } from "@tanstack/react-router";
@@ -225,14 +223,3 @@ export function useResourceSlice<T, S>(
 
 export const useInventory = () =>
   useResourceReading<{ sessions: BridgeSessionListEntry[] }>({ kind: "inventory" });
-
-export type FieldOptionsData = HostOpResponse<"revit.catalog.field-options">;
-
-export const useFieldOptionsReading = (
-  target: DocumentKey | null | undefined,
-  key: string | undefined,
-  context: Record<string, string> = {},
-): Reading<FieldOptionsData> =>
-  useResourceReading<FieldOptionsData>(
-    target && key ? { kind: "field-options", target, key, context } : null,
-  );

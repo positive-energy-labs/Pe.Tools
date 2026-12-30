@@ -73,12 +73,13 @@ function readHostRequest(method: string, url: string, body?: unknown): boolean {
     [
       FEED_PATH,
       "/host/status",
-      "/ops",
+      "/runs",
       "/captures",
       "/captures/",
       "/family/readings",
       "/families/readings",
     ].includes(path) ||
+    /^\/runs\/[^/]+$/.test(path) ||
     /^\/captures\/[0-9a-f]{64}\.png$/.test(path)
   );
 }
@@ -111,7 +112,7 @@ const API_ONLY_PREFIX_DOORS = [
   "pages",
 ] as const;
 
-const DUAL_PREFIX_DOORS = ["ops"] as const;
+const DUAL_PREFIX_DOORS = ["runs"] as const;
 
 const NON_APP_EXTRA_PREFIX_DOORS = ["admin", "actions"] as const;
 

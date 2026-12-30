@@ -8,7 +8,7 @@ const plainRoutes = {
   versions: { versions: "scroll" },
   "design-system": { main: "scroll" },
   page: { main: "fill" },
-  ops: { main: "scroll" },
+  runs: { main: "scroll" },
 } as const satisfies Readonly<Record<string, Readonly<Record<string, "scroll" | "fill">>>>;
 
 export type PlainRouteKey = keyof typeof plainRoutes;

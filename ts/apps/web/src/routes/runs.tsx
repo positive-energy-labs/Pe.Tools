@@ -2,12 +2,12 @@ import { createFileRoute } from "@tanstack/react-router";
 import { lazy } from "react";
 import { DrawingBoundary } from "#/route/plain-route";
 
-const OpsRoute = lazy(() => import("#/ops/mount").then((m) => ({ default: m.OpsRoute })));
+const RunsRoute = lazy(() => import("#/runs/mount").then((m) => ({ default: m.RunsRoute })));
 
-export const Route = createFileRoute("/ops")({
+export const Route = createFileRoute("/runs")({
   component: () => (
     <DrawingBoundary>
-      <OpsRoute />
+      <RunsRoute />
     </DrawingBoundary>
   ),
 });

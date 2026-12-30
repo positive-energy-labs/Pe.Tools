@@ -10,7 +10,6 @@
     "./agent/reads/settings": "./src/agent/reads/settings.ts",
     "./agent/reads/pods": "./src/agent/reads/pods.ts",
     "./agent/reads/page": "./src/agent/reads/page.ts",
-    "./agent/reads/ops": "./src/agent/reads/ops.ts",
     "./agent/reads/families": "./src/agent/reads/families.ts",
     "./credential-read": "./src/credential-read.ts",
     "./contracts": {

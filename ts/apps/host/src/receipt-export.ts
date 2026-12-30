@@ -1,6 +1,8 @@
 import {
   callerSchema,
+  canonicalSymbolSchema,
   readingRequestSchema,
+  runReceiptBodySchema,
   everyRefusalCode,
   safeMcpMetadataSchema,
   walls,
@@ -46,6 +48,7 @@ import {
   type ReceiptStamp,
 } from "./host-facts.ts";
 import type { Lane } from "./local-ops.ts";
+import type { RunReceipt } from "./runs/runner.ts";
 import type { UpdateFact } from "./update-route.ts";
 const snake = (key: string) => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 const words = (text: string) => text.split(" ");
@@ -71,6 +74,9 @@ const eventFields = {
   app_boot: words("revit_version boot_to_listen_ms claim_ms claim_attempts post_update"),
   version_mismatch: ["host_version"],
   host_op: words("op origin_class ts_only outcome fault_code duration_ms status"),
+  host_run: words(
+    "run_id root_run_id parent_run_id language mode verdict effective_tier referenced_symbols invoked_calls imports raw_revit experimental_diagnostics failure_class duration_ms member child_run_ids origin_class",
+  ),
   bridge_queue: words("op phase queue_depth wait_ms"),
   ribbon_click: ["command_code"],
   palette_action: words("palette tab item_kind mode outcome"),
@@ -147,6 +153,69 @@ const originClass = ({ kind }: Caller) =>
       ? "external"
       : "system";
 
+const runShape = runReceiptBodySchema.shape;
+type RunReceiptBody = z.infer<typeof runReceiptBodySchema>;
+const allow = (values: unknown, schema: z.ZodType<string>) =>
+  Array.isArray(values)
+    ? [...new Set(values.flatMap((v) => schema.safeParse(v).data ?? []))].slice(0, 64)
+    : [];
+
+export function sanitizeRunReceipt(receipt: RunReceipt, caller: Caller): RunReceiptBody | null {
+  const runId = receipt.status === "running" ? undefined : uuid(receipt.runId);
+  if (!runId) return null;
+  const verdict =
+    runShape.verdict.safeParse(
+      receipt.verdict ?? (receipt.status === "succeeded" ? "ok" : receipt.status),
+    ).data ?? "unknown";
+  const experimentalDiagnostics = allow(
+    receipt.experimentalDiagnostics,
+    runShape.experimentalDiagnostics.element,
+  );
+  const tier = runShape.effectiveTier.safeParse(receipt.effectiveTier).data ?? "stable";
+  return (
+    runReceiptBodySchema.safeParse({
+      kind: "run",
+      runId,
+      rootRunId: uuid(receipt.rootRunId) ?? runId,
+      language: receipt.language,
+      mode: receipt.mode,
+      verdict,
+      effectiveTier: tier === "stable" && experimentalDiagnostics.length ? "experimental" : tier,
+      referencedSymbols: allow(receipt.referencedSymbols, canonicalSymbolSchema),
+      invokedCalls: allow(receipt.invokedCalls, runShape.invokedCalls.element),
+      imports: allow(receipt.imports, runShape.imports.element),
+      rawRevit: allow(receipt.rawRevit, runShape.rawRevit.element),
+      experimentalDiagnostics,
+      ...(verdict === "ok"
+        ? {}
+        : {
+            failureClass:
+              runShape.failureClass.unwrap().safeParse(receipt.failureClass).data ?? "unknown",
+          }),
+      durationMs: Number.isFinite(receipt.durationMs) ? Math.max(0, receipt.durationMs!) : 0,
+      ...(canonicalSymbolSchema.safeParse(receipt.member).data ? { member: receipt.member } : {}),
+      childRunIds: allow(receipt.childRunIds, runShape.childRunIds.element),
+      originClass: originClass(caller),
+    }).data ?? null
+  );
+}
+
+export function projectRunReceipt(
+  receipt: RunReceipt,
+  caller: Caller,
+  stamp: ReceiptStamp,
+  join?: ReceiptJoin,
+): ExportEvent | null {
+  const body = sanitizeRunReceipt(receipt, caller);
+  return body
+    ? stamped("host_run", snakeKeys(body), new Date(receipt.startedAt), stamp, {
+        requestId: body.runId,
+        ...callerReceiptJoin(caller),
+        ...join,
+      })
+    : null;
+}
+
 function projectAction(action: ActionReceipt, at: Date, stamp: ReceiptStamp): ExportEvent | null {
   const operation = isAnyOperationKey(action.key);
   if ((!operation && !Object.hasOwn(commands, action.key)) || action.state === "running")
@@ -176,6 +245,8 @@ function projectReceipt({ at, body, join, stamp }: Receipt): ExportEvent | null 
   if (!stamp) return null;
   const ts = new Date(at);
   switch (body.kind) {
+    case "run":
+      return stamped("host_run", snakeKeys(body), ts, stamp, join);
     case "queue":
       return isAnyOperationKey(body.op)
         ? stamped(
@@ -510,6 +581,16 @@ export function createReceiptExport(
     callerReceiptJoin,
     onFact: actionSubscriber(stamps.host, enqueue),
     record,
+    recordRun: (receipt: RunReceipt, caller: Caller) => {
+      const body = sanitizeRunReceipt(receipt, caller);
+      if (!body) return;
+      track(
+        record(body, { requestId: body.runId, ...callerReceiptJoin(caller) }, stamps.host, {
+          id: body.runId,
+          at: new Date(receipt.startedAt).toISOString(),
+        }),
+      );
+    },
     countRefusal: (reasonCode: RefusalCode, caller: Caller) =>
       track(
         record(

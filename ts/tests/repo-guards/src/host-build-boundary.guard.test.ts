@@ -120,7 +120,7 @@ test(
         ) || /\/(?:apps|products\/[^/]+)\/web\//.test(target ?? ""),
     );
     expect(offenders).toEqual([]);
-    const names = ["families", "controls", "ops", "page", "pods", "settings"];
+    const names = ["families", "controls", "page", "pods", "settings"];
     for (const name of names)
       expect(seen).toContain(slash(join(root, "apps/host/src/reads", name + ".ts")));
     const { makeDesktopReadDefinitions } =
@@ -129,7 +129,6 @@ test(
     for (const key of [
       "families.view",
       "open.documents",
-      "ops.workspace",
       "page.roster",
       "pods.roster",
       "pods.author",
@@ -147,7 +146,7 @@ test("the web build reaches its plain file routes and no host module", { timeout
   const reached = [
     "apps/web/src/routes/rooms.tsx",
     "apps/web/src/routes/fans.tsx",
-    "apps/web/src/routes/ops.tsx",
+    "apps/web/src/routes/runs.tsx",
     "apps/web/src/work/feed.ts",
   ];
   const { seen, offenders } = closure(

@@ -88,7 +88,7 @@ test("every framed Place embeds the T3 conversation, and the frame's requests la
           return true;
         }, message);
 
-      for (const path of ["/", "/fans", "/rooms", "/ops", "/design-system"]) {
+      for (const path of ["/", "/fans", "/rooms", "/runs", "/design-system"]) {
         at = path;
         const navigation = await page.send("Page.navigate", { url: `${base}${path}` });
         expect(navigation.errorText, path).toBeUndefined();

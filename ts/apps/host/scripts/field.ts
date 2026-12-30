@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { runReceiptBodySchema } from "@pe/host-contracts/agent";
 import { isAnyOperationKey } from "@pe/product-catalog/operations";
 import { z } from "zod";
 
@@ -181,6 +183,7 @@ function snapshot(to: string) {
   const named = coverage.some(({ signal }) => signal === "$mcp_tool_call naming its capability");
   const visible = (door: string) =>
     door.startsWith("tool:") ||
+    /^(?:cs|ts|run|revit-api):/.test(door) ||
     (door.startsWith("op:") && isAnyOperationKey(door.slice(3))) ||
     (named && /^(op|route|skill):/.test(door));
 
@@ -280,14 +283,129 @@ function snapshot(to: string) {
   };
 }
 
-const args = process.argv.slice(2);
-if (args[0] === "--queries") {
+type RunReceiptBody = z.infer<typeof runReceiptBodySchema>;
+export type RunFieldRecord = {
+  readonly installId: string;
+  readonly at: string;
+  readonly run: RunReceiptBody;
+};
+
+export function readRunTelemetryFromDb(dbPath: string): RunFieldRecord[] {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const rows = db
+      .prepare(
+        "SELECT payload_json FROM host_fact WHERE kind='receipt' AND json_extract(payload_json,'$.body.kind')='run'",
+      )
+      .all() as { payload_json: string }[];
+    return rows.flatMap(({ payload_json }) => {
+      const p = JSON.parse(payload_json) as {
+        at?: string;
+        stamp?: { installId?: string } | null;
+        body?: unknown;
+      };
+      const body = runReceiptBodySchema.safeParse(p.body);
+      return body.success && typeof p.at === "string"
+        ? [{ installId: p.stamp?.installId ?? "local", at: p.at, run: body.data }]
+        : [];
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export function summarizeRunTelemetry(
+  records: readonly RunFieldRecord[],
+  askDoors: readonly { family: string; doors: readonly string[] }[],
+  to: string,
+) {
+  const fams = new Map<string, Set<string>>();
+  for (const { family, doors } of askDoors)
+    fams.set(family, new Set([...(fams.get(family) ?? []), ...doors]));
+  const owners = (d: string) => [...fams.values()].filter((s) => s.has(d)).length;
+  const endMs = Date.parse(`${to}T23:59:59.999Z`);
+  const rank = { hidden: 0, experimental: 1, stable: 2 } as const;
+  const count = (xs: Iterable<string>) =>
+    [...xs].reduce<Record<string, number>>((o, x) => ((o[x] = (o[x] ?? 0) + 1), o), {});
+  const win = (days: 30 | 90) => {
+    const startMs = Date.parse(`${before(to, days)}T00:00:00.000Z`);
+    const rows = records.filter((r) => Date.parse(r.at) >= startMs && Date.parse(r.at) <= endMs);
+    const seenFam = new Map<
+      string,
+      { installId: string; family: string; failed: boolean; own: boolean }
+    >();
+    const seenRaw = new Map<string, { installId: string; symbol: string }>();
+    const tiers = new Map<string, RunReceiptBody["effectiveTier"]>();
+    const fails = new Map<string, string>();
+    for (const { installId, run } of rows) {
+      const rk = `${installId}\0${run.rootRunId}`;
+      const pt = tiers.get(rk);
+      if (!pt || rank[run.effectiveTier] < rank[pt]) tiers.set(rk, run.effectiveTier);
+      if (run.failureClass) fails.set(rk, run.failureClass);
+      const doors = [
+        ...(run.member ? [run.member] : []),
+        ...run.referencedSymbols,
+        ...run.imports.map((s) => `ts:${s}`),
+        ...run.invokedCalls.map((c) => `run:${c}`),
+        `run:${run.language}`,
+      ];
+      const bad = run.verdict !== "ok" && run.verdict !== "cancelled";
+      for (const [family, set] of fams) {
+        const hit = doors.filter((d) => set.has(d));
+        if (!hit.length) continue;
+        const cur = seenFam.get(`${rk}\0${family}`);
+        seenFam.set(`${rk}\0${family}`, {
+          installId,
+          family,
+          failed: (cur?.failed ?? false) || bad,
+          own: (cur?.own ?? false) || hit.some((d) => owners(d) === 1),
+        });
+      }
+      for (const symbol of run.rawRevit) seenRaw.set(`${rk}\0${symbol}`, { installId, symbol });
+    }
+    const families = Object.fromEntries(
+      [...new Set([...seenFam.values()].map((x) => x.family))].sort().map((family) => {
+        const xs = [...seenFam.values()].filter((x) => x.family === family);
+        return [
+          family,
+          {
+            calls: xs.length,
+            ownCalls: xs.filter((x) => x.own).length,
+            failed: xs.filter((x) => x.failed).length,
+            installs: new Set(xs.map((x) => x.installId)).size,
+          },
+        ];
+      }),
+    );
+    const rawRevit = Object.fromEntries(
+      [...new Set([...seenRaw.values()].map((x) => x.symbol))].sort().map((symbol) => {
+        const xs = [...seenRaw.values()].filter((x) => x.symbol === symbol);
+        return [symbol, { runs: xs.length, installs: new Set(xs.map((x) => x.installId)).size }];
+      }),
+    );
+    return {
+      from: before(to, days),
+      installs: new Set(rows.map((r) => r.installId)).size,
+      runs: tiers.size,
+      families,
+      rawRevit,
+      tiers: count(tiers.values()),
+      failures: count(fails.values()),
+    };
+  };
+  return { queried: day(new Date()), to, days30: win(30), days90: win(90) };
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2);
   const at = args.indexOf("--to");
-  writeQueries(z.iso.date().parse(at < 0 ? day(new Date()) : args[at + 1]));
-} else if (args[0] === "--write") {
-  const { to } = z
-    .object({ to: z.iso.date() })
-    .parse(JSON.parse(readFileSync(resolve(RUN, "to.json"), "utf8")));
-  writeFileSync(SNAPSHOT, `${JSON.stringify(snapshot(to), null, 2)}\n`);
-  console.log(SNAPSHOT);
-} else console.log(HELP);
+  const to = () => z.iso.date().parse(at < 0 ? day(new Date()) : args[at + 1]);
+  if (args[0] === "--queries") writeQueries(to());
+  else if (args[0] === "--write") {
+    const saved = z
+      .object({ to: z.iso.date() })
+      .parse(JSON.parse(readFileSync(resolve(RUN, "to.json"), "utf8")));
+    writeFileSync(SNAPSHOT, `${JSON.stringify(snapshot(saved.to), null, 2)}\n`);
+    console.log(SNAPSHOT);
+  } else console.log(HELP);
+}

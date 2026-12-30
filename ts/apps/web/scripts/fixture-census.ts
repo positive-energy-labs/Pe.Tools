@@ -15,7 +15,7 @@ const canonicalFixtures: Record<
   "/duct-loss": { canonicalReviewUrl: "/duct-loss", fixtureKind: "inherent-static" },
   "/families": { canonicalReviewUrl: "/families?demo=apply", fixtureKind: "demo-fixture" },
   "/fans": { canonicalReviewUrl: "/fans", fixtureKind: "live-route" },
-  "/ops": { canonicalReviewUrl: "/ops", fixtureKind: "live-route" },
+  "/runs": { canonicalReviewUrl: "/runs", fixtureKind: "live-route" },
   "/rooms": { canonicalReviewUrl: "/rooms", fixtureKind: "live-route" },
   "/pods": { canonicalReviewUrl: "/pods?demo=browse", fixtureKind: "demo-fixture" },
   "/settings": {

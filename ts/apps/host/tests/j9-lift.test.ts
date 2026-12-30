@@ -51,7 +51,12 @@ const system = (elementIds: number[]) => ({
   sections: [{ number: 1, flowCfm: 100, totalPressureLossInWg: 0.01, elementIds }],
 });
 const publishedSchema = async (host: Awaited<ReturnType<typeof bootRehearsalHost>>["host"]) => {
-  const ops = JSON.parse(new TextDecoder().decode((await host.get("/ops", human)).bytes)) as {
+  const resource = await host.http(
+    "/pe/reads/value",
+    { read: "host.resource", args: { kind: "ops-catalog" } },
+    human,
+  );
+  const ops = resource.json.value as {
     operations: { key: string; responseSchemaJson?: string }[];
   };
   const row = ops.operations.find((o) => o.key === "rehearsal.run")!;
@@ -113,33 +118,21 @@ test("J9 lift (L5): only rehearsal.run is public, with one published answer type
     });
     expect(viaMcp.isError || viaMcp.parsed.ok === false).toBe(true);
     expect(host.wire.keys().length).toBe(wireBefore);
-    const connected = JSON.parse(
-      new TextDecoder().decode((await host.get("/ops?session=revit-space-session", human)).bytes),
-    );
-    expect(connected.nativeBoundKeys).toContain(NATIVE_REHEARSAL);
-    const opsJson = JSON.parse(new TextDecoder().decode((await host.get("/ops", human)).bytes)) as {
-      operations: { key: string; responseTypeName?: string; responseSchemaJson?: string }[];
-    };
     const resource = await host.http(
       "/pe/reads/value",
       { read: "host.resource", args: { kind: "ops-catalog" } },
       human,
     );
     expect(resource.status, resource.text).toBe(200);
-    const listed: { key: string; responseTypeName?: string; responseSchemaJson?: string }[][] = [
-      connected.operations,
-      opsJson.operations,
-      resource.json.value.operations,
-    ];
-    for (const operations of listed) {
-      expect(operations.filter((o) => o.key === NATIVE_REHEARSAL)).toEqual([]);
-      expect(operations.filter((o) => o.key === "rehearsal.run")).toHaveLength(1);
-    }
-    const [, opsRow, resourceRow] = listed.map(
-      (ops) => ops.find((o) => o.key === "rehearsal.run")!,
-    );
-    expect(opsRow!.responseTypeName).toBe("RehearsalOutcome");
-    expect(resourceRow!.responseSchemaJson).toBe(opsRow!.responseSchemaJson);
+    const operations = resource.json.value.operations as {
+      key: string;
+      responseTypeName?: string;
+      responseSchemaJson?: string;
+    }[];
+    expect(operations.filter((o) => o.key === NATIVE_REHEARSAL)).toEqual([]);
+    expect(operations.filter((o) => o.key === "rehearsal.run")).toHaveLength(1);
+    const resourceRow = operations.find((o) => o.key === "rehearsal.run")!;
+    expect(resourceRow.responseTypeName).toBe("RehearsalOutcome");
     expect(
       host.wire
         .keys()

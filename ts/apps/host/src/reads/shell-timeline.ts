@@ -24,6 +24,7 @@ import { RehearsalOutcomes } from "@pe/host-core/rehearsal";
 import { keptPins, obstructionIds } from "@pe/host-core/selection";
 import type { spacePinSchema } from "@pe/host-contracts/agent";
 import type { HostFactEntry } from "../host-facts.ts";
+import type { RunReceipt } from "../runs/runner.ts";
 import { captureGapReason, type CaptureState, type SyncOccurrence } from "../sync-store.ts";
 
 import { feedDep } from "@pe/host-contracts/agent/feed";
@@ -307,6 +308,7 @@ export function projectShellTimeline(
   entries: readonly HostFactEntry[],
   syncs: readonly TimelineSync[] = [],
   design: TimelineDesign = NO_DESIGN,
+  runs: readonly RunReceipt[] = [],
 ): ShellTimeline {
   const scope = { document };
   const events: ShellTimelineEvent[] = designEvents(document, design);
@@ -403,6 +405,34 @@ export function projectShellTimeline(
         target: event.next ? { kind: "document", document: event.next } : null,
       });
     }
+  }
+  const statusKind = {
+    running: "run-start",
+    succeeded: "run-succeeded",
+    cancelled: "run-cancelled",
+    unknown: "run-unknown",
+  } as const;
+  for (const r of runs) {
+    if (r.documentKey !== document || runPhases.has(r.runId)) continue;
+    const detail =
+      [
+        r.effectiveTier !== "stable" ? r.effectiveTier : null,
+        r.failureClass,
+        r.rawRevit?.length ? `${r.rawRevit.length} raw Revit` : null,
+      ]
+        .filter(Boolean)
+        .join(" · ") || null;
+    events.push({
+      kind: statusKind[r.status as keyof typeof statusKind] ?? "run-failed",
+      lane: "machine",
+      scope,
+      source: { owner: "receipt", id: r.runId, revision: 1 },
+      at: r.startedAt,
+      actor: null,
+      label: r.member ?? `${r.language} run (${r.mode})`,
+      detail,
+      target: { kind: "run", id: r.runId },
+    });
   }
   return {
     events: events.sort((left, right) => left.at - right.at).slice(-SHELL_TIMELINE_LIMIT),

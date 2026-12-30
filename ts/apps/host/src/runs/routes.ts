@@ -1,35 +1,51 @@
-import { mountDoorRoute, RequestIdentity, writer, type InProcDoor } from "@pe/host-core";
+import {
+  admitRequest,
+  mountDoorRoute,
+  RequestIdentity,
+  writer,
+  type InProcDoor,
+} from "@pe/host-core";
 import { historyHeaders } from "@pe/host-core/selection";
 import { sharedPeDb } from "@pe/host-internal/sqlite";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { dirname, join } from "node:path";
 import { servedWebStamp } from "../build-stamp.ts";
 import { DesktopHostConfig, desktopPeDbPath } from "../desktop-config.ts";
 import { refusalJson } from "../http-problems.ts";
 import { RevitOperatorClient } from "../local/revit-transport.ts";
+import { isNavigation, type SpaFallback } from "../ops-catalog.ts";
 import { pageLibrary } from "../pages-route.ts";
+import { ReceiptExport } from "../receipt-export.ts";
 import { desktopPipe, requestSchema } from "./bridge.ts";
 import { makeRunner } from "./runner.ts";
 import { sourceSlice } from "./source.ts";
 
 const missing = Response.jsonUnsafe({ error: "Run or source unavailable" }, { status: 404 });
-export const runRoutes = (door: InProcDoor) =>
+export const runRoutes = (door: InProcDoor, spa?: SpaFallback) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
       const config = yield* DesktopHostConfig;
       const operator = yield* RevitOperatorClient;
+      const telemetry = Option.getOrUndefined(yield* Effect.serviceOption(ReceiptExport));
       const installed = config.lane === "installed";
       const root = installed ? dirname(config.executablePath) : config.sourceRoot!;
       const sdk = join(installed ? root : join(root, "ts/apps/host/dist"), "sdk");
+      const bridge = {
+        operator,
+        podlessRuns: config.stateTree().podlessRuns,
+        pipe: desktopPipe(operator, config),
+        door,
+      };
+      const onSettled = telemetry
+        ? (
+            r: Parameters<typeof telemetry.recordRun>[0],
+            id: { caller: Parameters<typeof telemetry.recordRun>[1] },
+          ) => telemetry.recordRun(r, id.caller)
+        : undefined;
       const runner = yield* Effect.acquireRelease(
         Effect.sync(() =>
-          makeRunner(sharedPeDb(desktopPeDbPath(config)), sdk, {
-            operator,
-            podlessRuns: config.stateTree().podlessRuns,
-            pipe: desktopPipe(operator, config),
-            door,
-          }),
+          makeRunner(sharedPeDb(desktopPeDbPath(config)), sdk, bridge, undefined, onSettled),
         ),
         (service) => Effect.promise(() => service.close()),
       );
@@ -51,8 +67,17 @@ export const runRoutes = (door: InProcDoor) =>
           catch: () => missing,
         }).pipe(Effect.match({ onFailure: (r) => r, onSuccess: (r) => Response.jsonUnsafe(r) })),
       );
-      yield* mountDoorRoute(router, "read", "GET", "/runs", () =>
-        Effect.sync(() => Response.jsonUnsafe(runner.list())),
+      yield* mountDoorRoute(router, "public", "GET", "/runs", (req) =>
+        Effect.gen(function* () {
+          if (spa && isNavigation(req)) return yield* spa(req);
+          const identity = yield* RequestIdentity;
+          const admitted = yield* Effect.result(
+            admitRequest("read", identity, historyHeaders(req.headers).point !== null),
+          );
+          if (admitted._tag === "Failure")
+            return Response.jsonUnsafe(...refusalJson("identity", admitted.failure));
+          return Response.jsonUnsafe(runner.list());
+        }),
       );
       yield* mountDoorRoute(router, "read", "GET", "/runs/:id", () =>
         Effect.map(HttpRouter.params, ({ id }) => {

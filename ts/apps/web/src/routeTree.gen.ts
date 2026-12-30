@@ -19,11 +19,11 @@ import { Route as DuctSystemsRouteImport } from "./routes/duct-systems";
 import { Route as FamiliesRouteImport } from "./routes/families";
 import { Route as FansRouteImport } from "./routes/fans";
 import { Route as FindRouteImport } from "./routes/find";
-import { Route as OpsRouteImport } from "./routes/ops";
 import { Route as PageRouteImport } from "./routes/page";
 import { Route as PeaRouteImport } from "./routes/pea";
 import { Route as PodsRouteImport } from "./routes/pods";
 import { Route as RoomsRouteImport } from "./routes/rooms";
+import { Route as RunsRouteImport } from "./routes/runs";
 import { Route as SchedulesRouteImport } from "./routes/schedules";
 import { Route as SettingsRouteImport } from "./routes/settings";
 import { Route as SheetRouteImport } from "./routes/sheet";
@@ -82,11 +82,6 @@ const FindRoute = FindRouteImport.update({
   path: "/find",
   getParentRoute: () => rootRouteImport,
 } as any);
-const OpsRoute = OpsRouteImport.update({
-  id: "/ops",
-  path: "/ops",
-  getParentRoute: () => rootRouteImport,
-} as any);
 const PageRoute = PageRouteImport.update({
   id: "/page",
   path: "/page",
@@ -105,6 +100,11 @@ const PodsRoute = PodsRouteImport.update({
 const RoomsRoute = RoomsRouteImport.update({
   id: "/rooms",
   path: "/rooms",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const RunsRoute = RunsRouteImport.update({
+  id: "/runs",
+  path: "/runs",
   getParentRoute: () => rootRouteImport,
 } as any);
 const SchedulesRoute = SchedulesRouteImport.update({
@@ -154,11 +154,11 @@ export interface FileRoutesByFullPath {
   "/families": typeof FamiliesRoute;
   "/fans": typeof FansRoute;
   "/find": typeof FindRoute;
-  "/ops": typeof OpsRoute;
   "/page": typeof PageRoute;
   "/pea": typeof PeaRoute;
   "/pods": typeof PodsRoute;
   "/rooms": typeof RoomsRoute;
+  "/runs": typeof RunsRoute;
   "/schedules": typeof SchedulesRoute;
   "/settings": typeof SettingsRoute;
   "/sheet": typeof SheetRoute;
@@ -178,11 +178,11 @@ export interface FileRoutesByTo {
   "/families": typeof FamiliesRoute;
   "/fans": typeof FansRoute;
   "/find": typeof FindRoute;
-  "/ops": typeof OpsRoute;
   "/page": typeof PageRoute;
   "/pea": typeof PeaRoute;
   "/pods": typeof PodsRoute;
   "/rooms": typeof RoomsRoute;
+  "/runs": typeof RunsRoute;
   "/schedules": typeof SchedulesRoute;
   "/settings": typeof SettingsRoute;
   "/sheet": typeof SheetRoute;
@@ -203,11 +203,11 @@ export interface FileRoutesById {
   "/families": typeof FamiliesRoute;
   "/fans": typeof FansRoute;
   "/find": typeof FindRoute;
-  "/ops": typeof OpsRoute;
   "/page": typeof PageRoute;
   "/pea": typeof PeaRoute;
   "/pods": typeof PodsRoute;
   "/rooms": typeof RoomsRoute;
+  "/runs": typeof RunsRoute;
   "/schedules": typeof SchedulesRoute;
   "/settings": typeof SettingsRoute;
   "/sheet": typeof SheetRoute;
@@ -229,11 +229,11 @@ export interface FileRouteTypes {
     | "/families"
     | "/fans"
     | "/find"
-    | "/ops"
     | "/page"
     | "/pea"
     | "/pods"
     | "/rooms"
+    | "/runs"
     | "/schedules"
     | "/settings"
     | "/sheet"
@@ -253,11 +253,11 @@ export interface FileRouteTypes {
     | "/families"
     | "/fans"
     | "/find"
-    | "/ops"
     | "/page"
     | "/pea"
     | "/pods"
     | "/rooms"
+    | "/runs"
     | "/schedules"
     | "/settings"
     | "/sheet"
@@ -277,11 +277,11 @@ export interface FileRouteTypes {
     | "/families"
     | "/fans"
     | "/find"
-    | "/ops"
     | "/page"
     | "/pea"
     | "/pods"
     | "/rooms"
+    | "/runs"
     | "/schedules"
     | "/settings"
     | "/sheet"
@@ -302,11 +302,11 @@ export interface RootRouteChildren {
   FamiliesRoute: typeof FamiliesRoute;
   FansRoute: typeof FansRoute;
   FindRoute: typeof FindRoute;
-  OpsRoute: typeof OpsRoute;
   PageRoute: typeof PageRoute;
   PeaRoute: typeof PeaRoute;
   PodsRoute: typeof PodsRoute;
   RoomsRoute: typeof RoomsRoute;
+  RunsRoute: typeof RunsRoute;
   SchedulesRoute: typeof SchedulesRoute;
   SettingsRoute: typeof SettingsRoute;
   SheetRoute: typeof SheetRoute;
@@ -388,13 +388,6 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof FindRouteImport;
       parentRoute: typeof rootRouteImport;
     };
-    "/ops": {
-      id: "/ops";
-      path: "/ops";
-      fullPath: "/ops";
-      preLoaderRoute: typeof OpsRouteImport;
-      parentRoute: typeof rootRouteImport;
-    };
     "/page": {
       id: "/page";
       path: "/page";
@@ -421,6 +414,13 @@ declare module "@tanstack/react-router" {
       path: "/rooms";
       fullPath: "/rooms";
       preLoaderRoute: typeof RoomsRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/runs": {
+      id: "/runs";
+      path: "/runs";
+      fullPath: "/runs";
+      preLoaderRoute: typeof RunsRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/schedules": {
@@ -486,11 +486,11 @@ const rootRouteChildren: RootRouteChildren = {
   FamiliesRoute: FamiliesRoute,
   FansRoute: FansRoute,
   FindRoute: FindRoute,
-  OpsRoute: OpsRoute,
   PageRoute: PageRoute,
   PeaRoute: PeaRoute,
   PodsRoute: PodsRoute,
   RoomsRoute: RoomsRoute,
+  RunsRoute: RunsRoute,
   SchedulesRoute: SchedulesRoute,
   SettingsRoute: SettingsRoute,
   SheetRoute: SheetRoute,
