@@ -50,11 +50,25 @@ function proofFiles(words: readonly string[]) {
   return files;
 }
 
+const readJson = (file: string) => JSON.parse(readFileSync(file, "utf8"));
+
+export function checkClient(root = checkout) {
+  const pinned = readJson(join(root, "global.json"))["msbuild-sdks"]["Pe.Revit.Sdk"];
+  const client = "ts/tests/proofs/node_modules/@positive-energy/revit-client/package.json";
+  const { version } = readJson(join(root, client));
+  if (version !== pinned)
+    throw Error(
+      `The installed SDK client is ${version}, but this repo pins ${pinned}. Run \`mise run setup\`.`,
+    );
+}
+
 export function prepareProofs(words: readonly string[]) {
+  checkClient();
   const files = proofFiles(words);
   run(proofs, ["pnpm", "exec", "vp", "test", "list", ...files]);
   buildHost();
   buildProject("dotnet/Pe.Rhvac.Tool/Pe.Rhvac.Tool.csproj", "Debug.R25");
+  buildProject("dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "Release");
   const text = files.map((file) => readFileSync(join(proofs, file), "utf8")).join("\n");
   for (const year of new Set([...text.matchAll(/\byear:\s*(20\d\d)\b/g)].map((found) => found[1]!)))
     withSdk(

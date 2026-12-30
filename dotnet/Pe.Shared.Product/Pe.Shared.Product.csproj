@@ -8,6 +8,9 @@
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
     </PropertyGroup>
+    <ItemGroup Condition="!$(Configuration.StartsWith('Debug'))">
+        <Compile Remove="SessionHome.cs" />
+    </ItemGroup>
     <ItemGroup>
         <!-- RuntimeOwnershipTests asserts the pure ProductPathing.StateRoot against the shared fixture table. -->
         <InternalsVisibleTo Include="Pe.Shared.Tests" />
