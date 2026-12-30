@@ -69,7 +69,6 @@ import { MachineOwner, processOf, sessionMayBeLive, type AttachmentRead } from "
 import { findRevit, readDialogs } from "./revit-dialogs.ts";
 import { resolveRecent } from "./revit-home.ts";
 import { documentCensus } from "./sdk-document-identity.ts";
-import { resolveStartProject } from "./session-route.ts";
 
 export type InstancesActionDependencies = {
   config?: DesktopHostConfigValue;
@@ -107,7 +106,6 @@ const runOperatorStep = <T = unknown>(
       | "session.start"
       | "session.stop"
       | "session.reset"
-      | "session.hr"
       | "docs.open"
       | "docs.close"
       | "docs.save"
@@ -1177,33 +1175,20 @@ export function instancesExecutors(
           Effect.flatMap(requireOperator(deps), (operator) =>
             bindControl(getConfig(), operator, ctx, input, input.session, undefined, true),
           ),
-        run: (p, step) => {
-          const config = getConfig();
-          const projectPath = resolveStartProject(config.lane, config.sourceRoot);
-          const useHr = config.lane === "dev" && Boolean(projectPath);
-          return runOperatorStep(
+        run: (p, step) =>
+          runOperatorStep(
             step,
             "instances.restart",
-            useHr
-              ? {
-                  rpc: "session.hr",
-                  params: {
-                    launchId: p.target.launchId,
-                    projectPath: projectPath!,
-                    restart: true,
-                    unsavedPolicy: p.input.unsaved,
-                  },
-                }
-              : {
-                  rpc: "session.reset",
-                  params: {
-                    launchId: p.target.launchId,
-                    unsavedPolicy: p.input.unsaved,
-                  },
-                },
+            {
+              rpc: "session.reset",
+              params: {
+                launchId: p.target.launchId,
+                unsavedPolicy: p.input.unsaved,
+                reopenDocuments: true,
+              },
+            },
             p.stepId,
-          ).pipe(Effect.map((result) => ({ result })));
-        },
+          ).pipe(Effect.map((result) => ({ result }))),
         recover: (p, recovery) => recoverControlStep(p, recovery),
       },
     ),

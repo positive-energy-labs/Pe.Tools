@@ -40,7 +40,6 @@ public sealed class PeAppGeneration : IPeShellGeneration {
     private int _disposed;
 
     public string Revision => "1";
-    public string ShellContractVersion => GenerationReloadManager.DefaultShellContractVersion;
 
     public void Initialize(PeProductHost host) {
         if (host is null) throw new ArgumentNullException(nameof(host));

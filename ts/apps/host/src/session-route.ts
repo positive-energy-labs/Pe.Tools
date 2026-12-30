@@ -28,12 +28,6 @@ import {
 import type { SdkReading } from "./pe-services.ts";
 import { findRevit, readDialogs, sdkStateRootFor } from "./revit-dialogs.ts";
 
-export function resolveStartProject(lane: HostLane, sourceRoot: string | null): string | undefined {
-  return lane === "dev" && sourceRoot
-    ? join(sourceRoot, checkoutLayout.dotnet, "Pe.App", "Pe.App.csproj")
-    : undefined;
-}
-
 const STATUS_TIMEOUT_MS = 60_000;
 
 type SdkSessionSelector = NonNullable<Extract<SdkReading, { session?: unknown }>["session"]>;

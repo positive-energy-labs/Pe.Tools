@@ -69,11 +69,6 @@ export const controlRefusal = (row: SessionObservation) =>
 export const selectionOf = (row: SessionObservation): { pid: number } | { id: string } =>
   custodyOf(row) === "observed" && row.process ? { pid: row.process.pid } : { id: row.launchId };
 
-export const selectorWords = (row: SessionObservation) =>
-  custodyOf(row) === "observed" && row.process
-    ? `--pid ${row.process.pid}`
-    : `--id ${row.launchId}`;
-
 export const keyOf = (session: DiscoverySession) =>
   custodyOf(session.row) === "observed" && session.row.process
     ? `pid:${session.row.process.pid}`
