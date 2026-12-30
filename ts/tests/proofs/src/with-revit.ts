@@ -1,8 +1,4 @@
-import {
-  startHostInstance,
-  type HostInstance,
-  type HostInstanceOptions,
-} from "@pe/host/scripts/host-instance.ts";
+import type { HostInstanceOptions } from "@pe/host/scripts/host-instance.ts";
 import { documentKeySchema } from "@pe/host-contracts/agent/target";
 import { RevitAgentClient } from "@positive-energy/revit-client/client";
 import type { TrackedDocumentSummary } from "@positive-energy/revit-client/protocol";
@@ -11,7 +7,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import type { TestContext } from "vite-plus/test";
-import { proofHost, type ProofHost } from "./host.ts";
+import { proofHost, startHost, type ProofHost } from "./host.ts";
 import { sourceModel } from "./models.ts";
 import { ProofError, prove, type Scope } from "./outcome.ts";
 import { openPage } from "./page.ts";
@@ -97,15 +93,11 @@ function watchRevit(client: RevitAgentClient, pid: number, scope: Scope) {
 
 async function takeRevit(want: Want, scope: Scope) {
   const { signal, evidence, cleanup } = scope;
+  const hostFor = (options: HostInstanceOptions) => startHost(options, scope);
   const source = await sourceModel(want, scope);
   const match = await matchRevit(want, scope);
   const { launchId, process: revit } = match.session;
   const client = revitClient(scope, launchId);
-  const hostFor = async (options: HostInstanceOptions): Promise<HostInstance> => {
-    const instance = await startHostInstance({ ...options, evidence });
-    cleanup(`the Host at ${instance.url} stops`, instance.stop);
-    return instance;
-  };
   const folderFor = (use: string) => {
     const made = mkdtempSync(join(realpathSync.native(tmpdir()), `pe-proof-${use}-`));
     cleanup(`${made} goes`, () => rmSync(made, { recursive: true, maxRetries: 10 }));

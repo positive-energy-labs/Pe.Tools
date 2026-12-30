@@ -1,6 +1,6 @@
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { createPeClient } from "@pe/host-contracts/agent/pe-api";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   existsSync,
@@ -11,12 +11,21 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, onTestFinished, test } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { PRODUCT_HOME_FILE, startHostInstance } from "../scripts/host-instance.ts";
 
 const module = JSON.stringify(new URL("../scripts/host-instance.ts", import.meta.url).href);
+const askForOne = `
+  const { openPeDb, peDbSchema } = await import("@pe/host-internal/sqlite");
+  const { desktopPeDbPath, resolveDesktopHostConfig } = await import("./src/desktop-config.ts");
+  const db = openPeDb(desktopPeDbPath(resolveDesktopHostConfig()));
+  const row = { ns: "pod-automations", key: "a:asked/job.ts", value: '{"enabledOverride":true}' };
+  db.db.insert(peDbSchema.kv).values(row).run();
+  db.close();`;
 const alive = (pid: number) => {
   try {
     return process.kill(pid, 0);
@@ -60,6 +69,48 @@ test("two Host instances serve at once, know their person, and leave nothing", a
   expect([alive(b.pid), existsSync(b.paths.root)]).toEqual([false, false]);
 }, 240_000);
 
+test("a Host runs only the automations its seed asks for, and asks no gateway", async () => {
+  let asked = 0;
+  const gateway = createServer((_, response) => response.writeHead(503).end(void asked++));
+  gateway.listen(0, "127.0.0.1");
+  await once(gateway, "listening");
+  onTestFinished(() => void gateway.close());
+  const marker = (home: string, pod: string) => join(home, "Pods", pod, "ran");
+  const pods = ["asked", "unasked"];
+  const host = await startHostInstance({
+    web: false,
+    seed: ({ home, firm }, env) => {
+      const { port } = gateway.address() as AddressInfo;
+      mkdirSync(join(firm, "Settings"), { recursive: true });
+      const origin = `http://127.0.0.1:${port}`;
+      writeFileSync(join(firm, "Settings/aperture.json"), JSON.stringify({ gateway: origin }));
+      for (const id of pods) {
+        mkdirSync(join(home, "Pods", id), { recursive: true });
+        const entrypoints = [{ sourcePath: "job.ts", name: id, everyMinutes: 1 }];
+        const pod = { schemaVersion: 2, id, name: id, version: "0.1.0", entrypoints };
+        writeFileSync(join(home, "Pods", id, "pod.json"), JSON.stringify(pod));
+        const ran = JSON.stringify(marker(home, id));
+        writeFileSync(
+          join(home, "Pods", id, "job.ts"),
+          `import { writeFileSync } from "node:fs";\nwriteFileSync(${ran}, "");\n`,
+        );
+      }
+      execFileSync(process.execPath, ["--input-type=module", "-e", askForOne], {
+        cwd: join(import.meta.dirname, ".."),
+        env,
+      });
+    },
+  });
+  onTestFinished(host.stop);
+  await vi.waitFor(() => expect(existsSync(marker(host.paths.home, "asked"))).toBe(true), 90_000);
+  const { automations } = await createPeClient(host.url, host.fetch).call("automations.list", {});
+  const started = automations.filter(({ lastRunAt }) => lastRunAt !== null).map(({ id }) => id);
+  expect(automations.length).toBeGreaterThan(pods.length);
+  expect(started).toEqual(["asked/job.ts"]);
+  expect(existsSync(marker(host.paths.home, "unasked"))).toBe(false);
+  expect(asked).toBe(0);
+}, 150_000);
+
 test("a killed caller takes its Host along, and the next start clears its files", async () => {
   const caller = spawn(
     process.execPath,
@@ -81,10 +132,11 @@ test("a killed caller takes its Host along, and the next start clears its files"
 }, 240_000);
 
 test("a Host that cannot start answers with its own log", async () => {
-  const failed = startHostInstance({ web: false, revit: { launchId: "any", stateRoot: "/a;b" } });
-  await expect(failed).rejects.toThrow(
-    /exited during startup[^]*Host log[^]*cannot contain the session-root separator/,
-  );
+  const failed = startHostInstance({
+    web: false,
+    seed: (_, env) => void (env.T3CODE_PE_DIR = "/none"),
+  });
+  await expect(failed).rejects.toThrow(/exited during startup[^]*Host log[^]*bin\.mjs is missing/);
 }, 60_000);
 
 test("a Host that is not ready in time says how far it came and leaves its log", async () => {
@@ -92,7 +144,8 @@ test("a Host that is not ready in time says how far it came and leaves its log",
   await expect(startHostInstance({ web: false, startupMs: 1_500, evidence })).rejects.toThrow(
     /not ready in 1.5 s[^]*launcher alive, Host process [^]*, first Host line after: /,
   );
-  expect(readdirSync(evidence)).toEqual([expect.stringMatching(/^host-\d+\.log$/)]);
+  const kept = readdirSync(evidence, { recursive: true, encoding: "utf8" });
+  expect(kept.map((file) => file.replace(/\d+/, "N"))).toContain(join("hosts", "N", "host.log"));
 }, 60_000);
 
 test("a pinned Host lends its home to one Revit, and a second needs to be a peer", async () => {
