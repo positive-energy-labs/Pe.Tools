@@ -23,7 +23,6 @@ import {
   spaceSearchSchema,
 } from "./snapshot-wire.ts";
 import { sourceObservationSchema, sourceReadingOf, sourceSchema } from "./sources.ts";
-import { abandonGeometry, readGeometry, retainGeometry, stageGeometry } from "./geometry.ts";
 
 export const SPACE_OBSERVATION_SCHEMA = "pe.space-observation/1";
 
@@ -326,7 +325,6 @@ export const makeSpaceObservations: Effect.Effect<
 
   const publish = Effect.fn("SpaceObservations.publish")(function* (
     capture: SpaceCapture,
-    writer: string,
   ): Effect.fn.Return<Published, Refused> {
     const before = yield* fenceOf;
     if (!before.open) return yield* refused("space.fenced", 409, before.reason);
@@ -346,7 +344,17 @@ export const makeSpaceObservations: Effect.Effect<
       blobs
         .put(bytes, true)
         .pipe(Effect.mapError(unavailable("Space observation bytes could not be stored")));
-    yield* stageGeometry(authority, writer, capture.chunks, expected);
+    for (const [sha, chunkBytes] of capture.chunks) {
+      if (expected.get(sha) !== chunkBytes.byteLength)
+        return yield* refused("space.invalid", 400, `Chunk ${sha} is not in the manifest`);
+      const stored = yield* put(chunkBytes);
+      if (stored.sha256 !== sha)
+        return yield* refused(
+          "space.invalid",
+          400,
+          `Chunk ${sha} bytes do not match the manifest digest`,
+        );
+    }
     if (manifest.scene) {
       const scene = yield* put(capture.scene!);
       if (scene.sha256 !== manifest.scene.sha256)
@@ -369,7 +377,6 @@ export const makeSpaceObservations: Effect.Effect<
     const basisId = evidenceBasisIdOf(manifest);
     return yield* authority
       .tx("space.observation.publish", (tx): Published => {
-        retainGeometry(tx, writer);
         const existing = recordOf(tx, observationId);
         if (existing) return { record: existing, created: false };
         const commitSeq = Number(readKv(tx, NS_SEQ, SEQ_KEY) ?? 0) + 1;
@@ -475,9 +482,8 @@ export const makeSpaceObservations: Effect.Effect<
     const distinct = [...new Map(manifest.chunks.map((c) => [c.sha256, c.sizeBytes]))];
     const bytes = new Map<string, Uint8Array>();
     const gaps: SpaceObservationGap[] = [];
-    const geometry = yield* readGeometry(authority, distinct);
-    for (const [sha] of distinct) {
-      const blob = geometry.get(sha)!;
+    for (const [sha, size] of distinct) {
+      const blob = yield* readVerifiedBlob(sha, size);
       if (blob.kind === "verified") bytes.set(sha, blob.bytes);
       else gaps.push(gap("chunk", sha, blob.kind));
     }
@@ -500,13 +506,7 @@ export const makeSpaceObservations: Effect.Effect<
   });
 
   return SpaceObservations.of({
-    publish: (capture) =>
-      Effect.suspend(() => {
-        const writer = crypto.randomUUID();
-        return publish(capture, writer).pipe(
-          Effect.onError(() => abandonGeometry(authority, writer)),
-        );
-      }),
+    publish,
     getById,
     getByBasis,
     getByBasisId,

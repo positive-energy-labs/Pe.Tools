@@ -2,18 +2,16 @@ import { describe, expect, it } from "vite-plus/test";
 import { mkdtempSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { stateTree } from "@pe/host-contracts/node/service-identity";
-import { PictureCaptures } from "../src/captures-route.ts";
-import { captureScratchPageHtml } from "../src/page-capture.ts";
+import { captureScratchPageHtml } from "../src/evidence/page-look.ts";
 import { pageLibrary } from "../src/pages-route.ts";
 import { withPageKey } from "../src/page-publication.ts";
+import { pictureCaptures } from "./effect-test.ts";
 
 describe("captureScratchPageHtml", () => {
   it("renders a scratch Page with rv and inline SVG into a 2x PNG on disk", async () => {
     const dir = mkdtempSync(join(tmpdir(), "pe-page-capture-"));
     try {
-      const storage = stateTree(dir).directory("captures");
-      const captures = new PictureCaptures(storage, () => Date.now());
+      const captures = pictureCaptures(dir);
       const html = `<!doctype html>
 <html>
   <head>
@@ -62,8 +60,7 @@ describe("captureScratchPageHtml", () => {
   it("refuses a Page that throws a JavaScript exception during render", async () => {
     const dir = mkdtempSync(join(tmpdir(), "pe-page-capture-err-"));
     try {
-      const storage = stateTree(dir).directory("captures");
-      const captures = new PictureCaptures(storage, () => Date.now());
+      const captures = pictureCaptures(dir);
       await expect(
         captureScratchPageHtml({
           slug: "broken-page",

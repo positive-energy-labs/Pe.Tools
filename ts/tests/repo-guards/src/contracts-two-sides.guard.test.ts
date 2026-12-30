@@ -223,6 +223,8 @@ const awaitingConsumers = {
   reason:
     "Crusade foundations-20261224 settled these contracts before the slices that consume them. Crusade engineering-20261225 moved putBackWords here before Sizing's write uses it, and WAS_BLANK before Schedules' put-back does. An entry is stale once every export under it has two sides.",
   prefixes: [
+    "agent/capture.ts#RevitWindowCapture",
+    "agent/capture.ts#revitWindowCapture",
     "agent/cell-kind.ts#",
     "agent/decision-key.ts#",
     "agent/decision.ts#",

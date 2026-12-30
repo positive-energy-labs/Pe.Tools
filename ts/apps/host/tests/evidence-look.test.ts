@@ -25,6 +25,7 @@ import {
 import {
   assertAcceptableWindowCapture,
   filterSeatWindows,
+  listSeatWindows,
   measurePngPixels,
   UNWRITTEN_SENTINEL_RGB,
   WindowCaptureRejectedError,
@@ -545,6 +546,158 @@ describe("owner-local access enforcement on /evidence routes", () => {
       expect(((await winListOk.json()) as { windows: SeatWindowCandidate[] }).windows).toHaveLength(
         1,
       );
+    } finally {
+      await dispose();
+    }
+  });
+
+  test("B008: listSeatWindows falls back cleanly when seat.windows RPC returns unknown method", async () => {
+    const rawFallbackWindows: SeatWindowCandidate[] = [
+      {
+        hwnd: 0x1001,
+        hwndHex: "0x1001",
+        pid: 4242,
+        processName: "Revit",
+        title: "Snowdon Towers - Floor Plan",
+        rect: { left: 0, top: 0, right: 1600, bottom: 900 },
+        visible: true,
+        cloakedFlags: 0,
+        exStyle: 0,
+        owner: 0,
+      },
+      {
+        hwnd: 0x1002,
+        hwndHex: "0x1002",
+        pid: 4242,
+        processName: "ApplicationFrameHost",
+        title: "Cloaked Settings",
+        rect: { left: 0, top: 0, right: 800, bottom: 600 },
+        visible: true,
+        cloakedFlags: 2,
+        exStyle: 0,
+        owner: 0,
+      },
+      {
+        hwnd: 0x1003,
+        hwndHex: "0x1003",
+        pid: 4242,
+        processName: "Revit",
+        title: "Tool Palette",
+        rect: { left: 10, top: 10, right: 210, bottom: 410 },
+        visible: true,
+        cloakedFlags: 0,
+        exStyle: WS_EX_TOOLWINDOW,
+        owner: 0,
+      },
+    ];
+    let fallbackCalls = 0;
+    const fallback = async () => {
+      fallbackCalls += 1;
+      return rawFallbackWindows;
+    };
+
+    const rpcErrorOp = {
+      sendRawRpc: async () => ({
+        jsonrpc: "2.0" as const,
+        id: "1",
+        error: {
+          code: -32601,
+          message: "Unknown serve RPC method 'seat.windows'.",
+          retryable: false,
+        },
+      }),
+    };
+    const fromErrorReply = await listSeatWindows(rpcErrorOp, undefined, fallback);
+    expect(fallbackCalls).toBe(1);
+    expect(fromErrorReply.map((w) => w.hwndHex)).toEqual(["0x1001"]);
+
+    const rpcThrowOp = {
+      sendRawRpc: async () => {
+        throw new Error("Unknown serve RPC method 'seat.windows'.");
+      },
+    };
+    const fromThrownRpc = await listSeatWindows(rpcThrowOp, undefined, fallback);
+    expect(fallbackCalls).toBe(2);
+    expect(fromThrownRpc.map((w) => w.hwndHex)).toEqual(["0x1001"]);
+  });
+
+  test("F6/B014: POST /evidence/look refuses remote filesystem reads and rejects non-image/non-PDF secrets", async () => {
+    const { root, store } = await createTestFixture();
+    const secretPath = join(root, "credentials.json");
+    await writeFile(secretPath, JSON.stringify({ token: "OWNER-ONLY" }));
+    const fakePngPath = join(root, "credentials.png");
+    await writeFile(fakePngPath, JSON.stringify({ token: "OWNER-ONLY" }));
+
+    const look = createEvidenceLook({ store, scratchRoot: join(root, "scratch") });
+    const routesLayer = evidenceRoutes({ store, look }).pipe(
+      Layer.provideMerge(Layer.mergeAll(DoorRegistry.layer(), noopRunRegistry)),
+    );
+    const { handler, dispose } = HttpRouter.toWebHandler(routesLayer);
+    try {
+      const remoteSecret = await handler(
+        new Request("http://127.0.0.1/evidence/look", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "image", path: secretPath }),
+        }),
+        Context.make(RequestIdentity, makeIdentity({ kind: "human", via: "tailnet" }, true)),
+      );
+      expect(remoteSecret.status).toBe(403);
+
+      const remotePdf = await handler(
+        new Request("http://127.0.0.1/evidence/look", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "pdf", path: secretPath }),
+        }),
+        Context.make(RequestIdentity, remoteOwnerId),
+      );
+      expect(remotePdf.status).toBe(403);
+
+      const remoteReadOnlyPage = await handler(
+        new Request("http://127.0.0.1/evidence/look", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "page", url: "http://127.0.0.1:1/internal" }),
+        }),
+        Context.make(RequestIdentity, makeIdentity({ kind: "human", via: "tailnet" }, true)),
+      );
+      expect(remoteReadOnlyPage.status).toBe(403);
+
+      const ownerJsonImage = await handler(
+        new Request("http://127.0.0.1/evidence/look", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "image", path: secretPath }),
+        }),
+        Context.make(RequestIdentity, localOwnerId),
+      );
+      expect(ownerJsonImage.status).toBe(422);
+      expect((await ownerJsonImage.json()).problem).toBe("evidence.invalid-image");
+
+      const ownerFakePng = await handler(
+        new Request("http://127.0.0.1/evidence/look", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "image", path: fakePngPath }),
+        }),
+        Context.make(RequestIdentity, localOwnerId),
+      );
+      expect(ownerFakePng.status).toBe(422);
+      expect((await ownerFakePng.json()).problem).toBe("evidence.invalid-image");
+
+      const ownerFakePdf = await handler(
+        new Request("http://127.0.0.1/evidence/look", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "pdf", path: secretPath }),
+        }),
+        Context.make(RequestIdentity, localOwnerId),
+      );
+      expect(ownerFakePdf.status).toBe(422);
+      expect((await ownerFakePdf.json()).problem).toBe("evidence.invalid-pdf");
+
+      expect(store.list({ includeOwnerLocal: true })).toEqual([]);
     } finally {
       await dispose();
     }

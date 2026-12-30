@@ -1,18 +1,26 @@
-import { openBrowser } from "@pe/browser";
+import { captureReceiptSchema, type CaptureReceipt } from "@pe/host-contracts/agent";
 import { productScratchPath } from "@pe/host-contracts/node/service-identity";
-import { admitRequest, mountDoorRoute, RequestIdentity } from "@pe/host-core";
+import {
+  admitRequest,
+  mountDoorRoute,
+  RequestIdentity,
+  sha256Hex,
+  type AdmissionDoorKind,
+} from "@pe/host-core";
 import { createCasStore, type CasStore } from "@pe/host-internal/cas";
 import { peDbSchema, sharedPeDb, type PeDb } from "@pe/host-internal/sqlite";
 import { desc, eq } from "drizzle-orm";
-import { Effect, Option } from "effect";
+import { Clock, Context, Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { randomUUID } from "node:crypto";
-import { readFile, rm } from "node:fs/promises";
-import { basename, extname, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { basename } from "node:path";
 import { z } from "zod";
 import { desktopBlobsRoot, DesktopHostConfig, desktopPeDbPath } from "../desktop-config.ts";
 import { refusalJson } from "../http-problems.ts";
+import { DesktopBlobStore } from "../local/blob-store.ts";
 import { RevitOperatorClient, type RevitOperatorService } from "../local/revit-transport.ts";
+import { capturePageUrl } from "./page-look.ts";
 import { renderPdfPage } from "./pdf-look.ts";
 import {
   assertAcceptableWindowCapture,
@@ -24,14 +32,23 @@ import {
 
 const { evidence } = peDbSchema;
 const PNG_SIG = Buffer.from("89504e470d0a1a0a", "hex");
-const mimeOf = (p: string) => {
-  const ext = extname(p).slice(1).toLowerCase();
-  return ext === "jpg" || ext === "jpeg"
-    ? "image/jpeg"
-    : ["png", "webp", "gif"].includes(ext)
-      ? `image/${ext}`
-      : "application/octet-stream";
+const PDF_SIG = Buffer.from("%PDF-", "ascii");
+const CAPTURE_ASSET = /^([0-9a-f]{64})\.png$/;
+
+const sniffImageMime = (bytes: Uint8Array): string | null => {
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(bytes.byteLength, 16));
+  if (b.length >= 8 && b.subarray(0, 8).equals(PNG_SIG)) return "image/png";
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b.length >= 6 && /^GIF8[79]a$/.test(b.subarray(0, 6).toString("ascii"))) return "image/gif";
+  if (
+    b.length >= 12 &&
+    b.subarray(0, 4).toString("ascii") === "RIFF" &&
+    b.subarray(8, 12).toString("ascii") === "WEBP"
+  )
+    return "image/webp";
+  return null;
 };
+
 const modelBoundsSchema = z.object({
   minX: z.number(),
   minY: z.number(),
@@ -45,10 +62,16 @@ type PutInput = Omit<
   typeof evidence.$inferInsert,
   "id" | "sha256" | "bytes" | "createdAt" | "modelBoundsJson" | "annotationsJson"
 > & {
+  id?: string;
+  createdAt?: string;
   bytes: Uint8Array;
   modelBounds?: ModelBounds | null;
-  annotations?: EvidenceAnnotations | null;
+  annotations?: unknown;
 };
+type CaptureFacts = Pick<
+  CaptureReceipt,
+  "origin" | "document" | "view" | "focus" | "registration" | "marks" | "window"
+>;
 
 export const readPngDimensions = (bytes: Uint8Array) => {
   if (bytes.byteLength < 24) return null;
@@ -65,31 +88,97 @@ const toRecord = ({ modelBoundsJson, annotationsJson, ...rest }: typeof evidence
   url: `/evidence/${rest.id}`,
 });
 
-export function createEvidenceStore(peDb: PeDb, cas: CasStore) {
+export function createEvidenceStore(peDb: PeDb, cas: CasStore, now: () => number = Date.now) {
   const get = (id: string) => {
     const row = peDb.db.select().from(evidence).where(eq(evidence.id, id)).limit(1).get();
     return row ? toRecord(row) : null;
   };
+  const insertRow = (
+    blob: { sha256: string; sizeBytes: number; path: string; existed: boolean },
+    bytes: Uint8Array,
+    { modelBounds, annotations, id, createdAt, ...rest }: Omit<PutInput, "bytes">,
+  ) => {
+    const dims = rest.mimeType === "image/png" ? readPngDimensions(bytes) : null;
+    const row: typeof evidence.$inferSelect = {
+      width: dims?.width ?? null,
+      height: dims?.height ?? null,
+      documentKey: null,
+      revision: null,
+      runId: null,
+      ...rest,
+      id: id ?? randomUUID(),
+      sha256: blob.sha256,
+      bytes: blob.sizeBytes,
+      modelBoundsJson: modelBounds ? JSON.stringify(modelBoundsSchema.parse(modelBounds)) : null,
+      annotationsJson: annotations ? JSON.stringify(annotations) : null,
+      createdAt: createdAt ?? new Date(now()).toISOString(),
+    };
+    peDb.transaction("evidence.put", (tx) => tx.insert(evidence).values(row).run());
+    return { ...toRecord(row), blobPath: blob.path, deduplicated: blob.existed };
+  };
+  const put = async ({ bytes, ...rest }: PutInput) =>
+    insertRow(await cas.putBytesAsync(bytes, { sync: true }), bytes, rest);
+  const adoptWithPath = async (bytes: Uint8Array) => {
+    const b = await cas.putBytesAsync(bytes, { sync: true });
+    return { sha: b.sha256, path: b.path, url: `/captures/${b.sha256}.png`, byteSize: b.sizeBytes };
+  };
   return {
-    async put({ bytes, modelBounds, annotations, ...rest }: PutInput) {
+    put,
+    async keep(bytes: Buffer, facts: CaptureFacts, signal?: AbortSignal): Promise<CaptureReceipt> {
+      signal?.throwIfAborted();
+      const sha = sha256Hex(bytes);
+      if (facts.registration && facts.registration.imageSha256 !== sha)
+        throw Error(
+          `the exported PNG hashes to ${sha}, not the registration's ${facts.registration.imageSha256}; the file changed after Revit registered it`,
+        );
       const blob = await cas.putBytesAsync(bytes, { sync: true });
-      const dims = rest.mimeType === "image/png" ? readPngDimensions(bytes) : null;
-      const row: typeof evidence.$inferSelect = {
-        width: dims?.width ?? null,
-        height: dims?.height ?? null,
-        documentKey: null,
-        revision: null,
-        runId: null,
-        ...rest,
+      signal?.throwIfAborted();
+      const receipt = captureReceiptSchema.parse({
+        ...facts,
         id: randomUUID(),
-        sha256: blob.sha256,
-        bytes: blob.sizeBytes,
-        modelBoundsJson: modelBounds ? JSON.stringify(modelBoundsSchema.parse(modelBounds)) : null,
-        annotationsJson: annotations ? JSON.stringify(annotations) : null,
-        createdAt: new Date().toISOString(),
-      };
-      peDb.transaction("evidence.put", (tx) => tx.insert(evidence).values(row).run());
-      return { ...toRecord(row), blobPath: blob.path, deduplicated: blob.existed };
+        sha,
+        at: new Date(now()).toISOString(),
+        byteSize: bytes.length,
+        url: `/captures/${sha}.png`,
+      });
+      insertRow(blob, bytes, {
+        id: receipt.id,
+        createdAt: receipt.at,
+        kind: facts.registration || facts.document.key ? "model" : "pixels",
+        access: "shared",
+        mimeType: "image/png",
+        documentKey: facts.document.key ?? null,
+        sourceLabel: facts.view.name ?? facts.origin,
+        annotations: { captureReceipt: receipt },
+      });
+      return receipt;
+    },
+    adopt: async (bytes: Uint8Array) => (await adoptWithPath(bytes)).sha,
+    adoptWithPath,
+    listCaptures: async (): Promise<CaptureReceipt[]> =>
+      peDb.db
+        .select({ annotationsJson: evidence.annotationsJson })
+        .from(evidence)
+        .orderBy(desc(evidence.createdAt))
+        .all()
+        .flatMap(({ annotationsJson }) => {
+          try {
+            const p = annotationsJson
+              ? captureReceiptSchema.safeParse(
+                  (JSON.parse(annotationsJson) as { captureReceipt?: unknown }).captureReceipt,
+                )
+              : null;
+            return p?.success ? [p.data] : [];
+          } catch {
+            return [];
+          }
+        }),
+    blob: async (sha: string) => {
+      try {
+        return cas.getBytes(sha);
+      } catch {
+        return null;
+      }
     },
     get,
     list: (opts?: { includeOwnerLocal?: boolean; limit?: number }) =>
@@ -107,6 +196,23 @@ export function createEvidenceStore(peDb: PeDb, cas: CasStore) {
       return record && bytes ? { record, bytes } : null;
     },
   };
+}
+
+export type EvidenceStoreValue = ReturnType<typeof createEvidenceStore>;
+export class EvidenceStore extends Context.Service<EvidenceStore, EvidenceStoreValue>()(
+  "pe/EvidenceStore",
+) {
+  static readonly layer = (peDbPath: string) =>
+    Layer.effect(
+      EvidenceStore,
+      Effect.all([Clock.Clock, DesktopBlobStore]).pipe(
+        Effect.map(([clock, blobs]) =>
+          createEvidenceStore(sharedPeDb(peDbPath), blobs.cas, () =>
+            clock.currentTimeMillisUnsafe(),
+          ),
+        ),
+      ),
+    );
 }
 
 const [str, opt, int, bool] = [
@@ -161,7 +267,7 @@ type WindowShot = {
 };
 
 export function createEvidenceLook(deps: {
-  store: ReturnType<typeof createEvidenceStore>;
+  store: EvidenceStoreValue;
   scratchRoot: string;
   operator?: RevitOperatorService;
   captureRevitView?: (
@@ -187,32 +293,26 @@ export function createEvidenceLook(deps: {
           ...extra,
         });
       if (t.kind === "page") {
-        const home = join(deps.scratchRoot, "look-browser", randomUUID());
-        const browser = await openBrowser({
-          mode: "headless",
-          home,
-          viewport: { width: t.width ?? 800, height: t.height ?? 600 },
-        });
-        try {
-          const page = await browser.page({ url: t.url, create: true });
-          await page.send("Page.enable");
-          await page.send("Page.navigate", { url: t.url });
-          await new Promise((r) => setTimeout(r, 150));
-          const { data } = (await page.send("Page.captureScreenshot", {
-            format: "png",
-            ...(t.fullPage && { captureBeyondViewport: true }),
-          })) as { data: string };
-          return await keep(Buffer.from(data, "base64"), t.title ?? t.url);
-        } finally {
-          await browser.close().catch(() => undefined);
-          await rm(home, { recursive: true, force: true }).catch(() => undefined);
-        }
+        const shot = await capturePageUrl({ ...t, scratchRoot: deps.scratchRoot });
+        return keep(shot.bytes, t.title ?? t.url);
       }
-      if (t.kind === "image")
-        return keep(await readFile(t.path), t.sourceLabel ?? basename(t.path), {
-          mimeType: mimeOf(t.path),
-        });
+      if (t.kind === "image") {
+        const bytes = await readFile(t.path);
+        const mimeType = sniffImageMime(bytes);
+        if (!mimeType)
+          throw new WindowCaptureRejectedError(
+            "evidence.invalid-image",
+            "Image look refused: file is not a valid PNG, JPEG, WebP, or GIF image.",
+          );
+        return keep(bytes, t.sourceLabel ?? basename(t.path), { mimeType });
+      }
       if (t.kind === "pdf") {
+        const head = await readFile(t.path);
+        if (head.length < 5 || !head.subarray(0, 5).equals(PDF_SIG))
+          throw new WindowCaptureRejectedError(
+            "evidence.invalid-pdf",
+            "PDF look refused: file does not start with a %PDF- header.",
+          );
         const r = await renderPdfPage(t);
         return keep(r.png, `${basename(t.path)}#page=${r.page}`, {
           width: r.width,
@@ -250,18 +350,25 @@ export function createEvidenceLook(deps: {
 
 const ID_REFUSALS = new Set(["grant.context-cannot-hold", "context.missing", "human.only"]);
 const missing = Response.jsonUnsafe({ error: "Evidence not found" }, { status: 404 });
-const ownerRefusal = Effect.flatMap(RequestIdentity, (id) =>
-  Effect.map(Effect.result(admitRequest("owner-local", id, false)), (res) =>
-    res._tag === "Success"
-      ? null
-      : Response.jsonUnsafe(
-          ...refusalJson(
-            ID_REFUSALS.has(res.failure.problem) ? "identity" : "permission",
-            res.failure,
+const tierRefusal = (tier: AdmissionDoorKind) =>
+  Effect.flatMap(RequestIdentity, (id) =>
+    Effect.map(Effect.result(admitRequest(tier, id, false)), (res) =>
+      res._tag === "Success"
+        ? null
+        : Response.jsonUnsafe(
+            ...refusalJson(
+              ID_REFUSALS.has(res.failure.problem) ? "identity" : "permission",
+              res.failure,
+            ),
           ),
-        ),
-  ),
-);
+    ),
+  );
+const lookTierOf = (kind: LookTarget["kind"]): AdmissionDoorKind =>
+  kind === "window" || kind === "image" || kind === "pdf"
+    ? "owner-local"
+    : kind === "page"
+      ? "writer"
+      : "read";
 const tryJson = <A>(fn: () => Promise<A>) =>
   Effect.tryPromise({
     try: fn,
@@ -275,30 +382,33 @@ const tryJson = <A>(fn: () => Promise<A>) =>
   }).pipe(Effect.match({ onFailure: (r) => r, onSuccess: (v) => Response.jsonUnsafe(v) }));
 
 export const evidenceRoutes = (options?: {
-  store?: ReturnType<typeof createEvidenceStore>;
+  store?: EvidenceStoreValue;
   look?: ReturnType<typeof createEvidenceLook>;
   listWindows?: () => Promise<readonly SeatWindowCandidate[]>;
 }) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
+      const provided = yield* Effect.serviceOption(EvidenceStore);
       const cfg = yield* Effect.serviceOption(DesktopHostConfig);
       const operator = Option.getOrUndefined(yield* Effect.serviceOption(RevitOperatorClient));
       const store =
         options?.store ??
-        createEvidenceStore(
-          sharedPeDb(desktopPeDbPath(Option.getOrThrow(cfg))),
-          createCasStore(desktopBlobsRoot(Option.getOrThrow(cfg))),
-        );
+        (Option.isSome(provided)
+          ? provided.value
+          : createEvidenceStore(
+              sharedPeDb(desktopPeDbPath(Option.getOrThrow(cfg))),
+              createCasStore(desktopBlobsRoot(Option.getOrThrow(cfg))),
+            ));
       const lookService =
         options?.look ??
         createEvidenceLook({
           store,
-          scratchRoot: productScratchPath(Option.getOrThrow(cfg).rootPath),
+          scratchRoot: Option.isSome(cfg) ? productScratchPath(cfg.value.rootPath) : "",
           operator,
         });
 
       yield* mountDoorRoute(router, "read", "GET", "/evidence", () =>
-        Effect.map(ownerRefusal, (refused) =>
+        Effect.map(tierRefusal("owner-local"), (refused) =>
           Response.jsonUnsafe({ evidence: store.list({ includeOwnerLocal: refused === null }) }),
         ),
       );
@@ -314,7 +424,7 @@ export const evidenceRoutes = (options?: {
           );
           if (!parsed.success)
             return Response.jsonUnsafe({ error: parsed.error.message }, { status: 400 });
-          const refused = parsed.data.kind === "window" ? yield* ownerRefusal : null;
+          const refused = yield* tierRefusal(lookTierOf(parsed.data.kind));
           return refused ?? (yield* tryJson(() => lookService.look(parsed.data)));
         }),
       );
@@ -322,7 +432,8 @@ export const evidenceRoutes = (options?: {
         Effect.gen(function* () {
           const found = store.readBytes((yield* HttpRouter.params).id ?? "");
           if (!found) return missing;
-          const refused = found.record.access === "owner-local" ? yield* ownerRefusal : null;
+          const refused =
+            found.record.access === "owner-local" ? yield* tierRefusal("owner-local") : null;
           if (refused) return refused;
           if (new URL(req.url, "http://host").searchParams.get("meta") === "1")
             return Response.jsonUnsafe(found.record);
@@ -336,6 +447,22 @@ export const evidenceRoutes = (options?: {
                   : "private, max-age=31536000, immutable",
             },
           });
+        }),
+      );
+      yield* mountDoorRoute(router, "public", "GET", "/captures", () =>
+        tryJson(async () => ({ captures: await store.listCaptures() })),
+      );
+      yield* mountDoorRoute(router, "public", "GET", "/captures/:asset", () =>
+        Effect.gen(function* () {
+          const sha = CAPTURE_ASSET.exec((yield* HttpRouter.params).asset ?? "")?.[1];
+          if (!sha) return Response.empty({ status: 400 });
+          const bytes = yield* Effect.promise(() => store.blob(sha));
+          return bytes
+            ? Response.uint8Array(bytes, {
+                contentType: "image/png",
+                headers: { "cache-control": "public, max-age=31536000, immutable" },
+              })
+            : Response.empty({ status: 404 });
         }),
       );
     }),

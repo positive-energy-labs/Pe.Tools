@@ -60,10 +60,10 @@ import { Clock, Context, Effect, FiberSet, Layer, Schedule, Stream } from "effec
 import { randomUUID } from "node:crypto";
 import { unwatchFile, watchFile } from "node:fs";
 import { join } from "node:path";
-import { PictureCaptureStore } from "./captures-route.ts";
+import { EvidenceStore } from "./evidence/routes.ts";
 import { createContributionContent } from "./content-catalog.ts";
 import { createDocumentsCatalog, createOperatorCloudSearch } from "./documents-catalog.ts";
-import { captureLivePage } from "./page-capture.ts";
+import { captureLivePage } from "./evidence/page-look.ts";
 import { RevitOperatorClient } from "./local/revit-transport.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { publishFeedSources } from "./feed.ts";
@@ -251,7 +251,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     ),
   );
   const canonical = (dep: FeedDep) => facts.append({ kind: "reading", key: dep, dep });
-  const pictures = yield* PictureCaptureStore;
+  const pictures = yield* EvidenceStore;
   const rootsOwner = acquireContentRoots();
   yield* Effect.addFinalizer(() => Effect.sync(rootsOwner.close));
   for (const line of homeLogLines(contentHomesFound())) yield* Effect.logInfo(line);

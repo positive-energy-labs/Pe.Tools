@@ -453,21 +453,8 @@ effectTest(
     Effect.gen(function* () {
       const root = spaceRoot();
       const capture = captureOf(7, "2026-12-16T10:00:00.000Z");
-      const { geometryChunk, pendingGeometry } = peDbSchema;
       const published = yield* lifetime(root, (ctx) =>
-        Effect.gen(function* () {
-          const result = yield* Context.get(ctx, SpaceObservations).publish(capture);
-          const stale = bytes("abandoned payload");
-          const sha = sha256Hex(stale);
-          yield* Context.get(ctx, AuthorityDb).tx("interrupted geometry batch", (tx) => {
-            tx.insert(geometryChunk)
-              .values({ sha, bytes: stale })
-              .returning({ sha: geometryChunk.sha })
-              .all();
-            tx.insert(pendingGeometry).values({ sha, writer: "interrupted" }).returning().all();
-          });
-          return result;
-        }),
+        Context.get(ctx, SpaceObservations).publish(capture),
       );
       expect(published.created).toBe(true);
       expect(published.record.basisId).toMatch(/^[0-9a-f]{64}$/);
@@ -475,11 +462,8 @@ effectTest(
       yield* lifetime(root, (ctx) =>
         Effect.gen(function* () {
           const store = Context.get(ctx, SpaceObservations);
-          const db = Context.get(ctx, AuthorityDb);
-          expect(yield* db.read((tx) => tx.select().from(pendingGeometry).all())).toEqual([]);
-          expect(
-            yield* db.read((tx) => tx.select({ sha: geometryChunk.sha }).from(geometryChunk).all()),
-          ).toHaveLength(2);
+          expect(existsSync(authorityPath(root, sha256Hex(wallMesh)))).toBe(true);
+          expect(existsSync(authorityPath(root, sha256Hex(ductMesh)))).toBe(true);
           const read = verified(yield* store.readVerifiedObservation(id));
           expect(read.manifest).toEqual(capture.manifest);
           expect(read.chunks.map((c) => new TextDecoder().decode(c.bytes))).toEqual([
@@ -516,14 +500,10 @@ effectTest(
           expect(yield* store.readVerifiedObservation(unknown)).toEqual(Option.none());
 
           const wall = sha256Hex(wallMesh);
+          const wallPath = authorityPath(root, wall);
           const flipped = Buffer.from(wallMesh);
           flipped[0] = flipped[0]! ^ 0xff;
-          const chunks = peDbSchema.geometryChunk;
-          const db = Context.get(ctx, AuthorityDb);
-          const changed = yield* db.tx("damage chunk", (tx) =>
-            tx.update(chunks).set({ bytes: flipped }).where(eq(chunks.sha, wall)).returning().get(),
-          );
-          expect(changed?.bytes.byteLength).toBe(wallMesh.byteLength);
+          writeFileSync(wallPath, flipped);
           expect(
             Option.getOrThrow(yield* store.readVerifiedObservation(record.observationId)),
           ).toEqual({
@@ -541,9 +521,7 @@ effectTest(
           const repair = () => store.publish(captureOf(7, "2026-12-16T10:00:00.000Z"));
           expect(yield* repair()).toEqual({ record, created: false });
           verified(yield* store.readVerifiedObservation(record.observationId));
-          yield* db.tx("lose chunk", (tx) =>
-            tx.delete(chunks).where(eq(chunks.sha, wall)).returning().all(),
-          );
+          unlinkSync(wallPath);
           const missing = Option.getOrThrow(
             yield* store.readVerifiedObservation(record.observationId),
           );
@@ -634,14 +612,6 @@ effectTest(
             }
             const exit = yield* Fiber.await(fiber);
             expect(Exit.isSuccess(exit)).toBe(false);
-            expect(existsSync(authorityPath(root, sha256Hex(ductMesh)))).toBe(false);
-            const db = Context.get(ctx, AuthorityDb);
-            expect(
-              yield* db.read((tx) => tx.select().from(peDbSchema.geometryChunk).all()),
-            ).toEqual([]);
-            expect(
-              yield* db.read((tx) => tx.select().from(peDbSchema.pendingGeometry).all()),
-            ).toEqual([]);
             expect(yield* kvRows(ctx)).toEqual([]);
           }),
         ).pipe(Effect.ensuring(Effect.sync(() => closeSharedPeDb(join(root, "pe.db")))));

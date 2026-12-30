@@ -51,7 +51,6 @@ import { readFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { makeCallRoute } from "./call-route.ts";
-import { capturesRoute } from "./captures-route.ts";
 import { declaredDoorAdmissions, requireHostMount } from "./command-registry.ts";
 import type { DesktopHostServices } from "./compose.ts";
 import { contentHomesFound } from "./content-roots.ts";
@@ -90,7 +89,6 @@ import { desktopMachineLayer, peRoutesLayer } from "./pe-services.ts";
 import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { historyRoutes } from "./reads/history-routes.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
-import { revitWindowCaptureRoute } from "./revit-window-capture.ts";
 import { evidenceRoutes } from "./evidence/routes.ts";
 import { runRoutes } from "./runs/routes.ts";
 import { instancesReadingsRoute, makeSdkReadings } from "./session-route.ts";
@@ -869,8 +867,6 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         revitRoutes,
         callRoutes,
         bridgeWsRoute,
-        capturesRoute,
-        ...(revit ? [revitWindowCaptureRoute] : []),
         historyRoutes(history),
         feedRoute(facts),
         adminShutdownRoute,

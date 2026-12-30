@@ -8,7 +8,7 @@ import { scriptingWorkspaceIdentity } from "@pe/host-contracts/contracts";
 import { read as readStoredFile, stateKind, updateState } from "@pe/host-contracts/node/kinds";
 import type { StateRoot } from "@pe/host-contracts/storage-types";
 import type { RequestIdentityValue } from "@pe/host-core";
-import type { PictureCaptures } from "./captures-route.ts";
+import type { EvidenceStoreValue } from "./evidence/routes.ts";
 import { resolveDesktopHostConfig } from "./desktop-config.ts";
 import {
   applyHome,
@@ -38,7 +38,7 @@ export type ShippedPodOptions = {
   readonly signal?: AbortSignal;
   readonly podsRoot?: string;
   readonly machine?: StateRoot;
-  readonly captures?: PictureCaptures;
+  readonly captures?: EvidenceStoreValue;
   readonly shippedRoot?: string | null;
   readonly ledger?: ReturnType<typeof ledgerKind.in>;
   readonly homesServices?: Context.Context<HomesServices>;
@@ -205,7 +205,7 @@ function vendorSettings(podId: string, files: Map<string, Buffer>, listing: Pack
 async function prepareShipped(
   pod: AdmittedPackage,
   listing: PackageListing,
-  captures?: PictureCaptures,
+  captures?: EvidenceStoreValue,
 ) {
   const files = new Map<string, Buffer>(pod.members.map((m) => [m.path, Buffer.from(m.bytes)]));
   vendorSettings(pod.id, files, listing);
@@ -221,7 +221,7 @@ async function prepareShipped(
     for (const m of bytes.toString("utf8").matchAll(CAPTURE_REF))
       if (!named.has(m[1]!)) named.set(m[1]!, path);
   }
-  const receipts = named.size && captures ? await captures.list() : [];
+  const receipts = named.size && captures ? await captures.listCaptures() : [];
   for (const [sha, src] of named) {
     if (files.has(`captures/${sha}.png`)) continue;
     const blob = await captures?.blob(sha);
@@ -245,7 +245,7 @@ async function offerOne(
     homeRoot: string;
     installedState: Record<string, z.infer<typeof installedBaselineSchema>>;
     services: Context.Context<HomesServices>;
-    captures?: PictureCaptures;
+    captures?: EvidenceStoreValue;
     signal?: AbortSignal;
   },
   pod: AdmittedPackage,

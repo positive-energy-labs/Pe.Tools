@@ -17,7 +17,7 @@ import {
   type SyncOccurrence,
 } from "./sync-store.ts";
 
-const { kv, hostFact } = peDbSchema;
+const { kv, hostFact, evidence } = peDbSchema;
 const REJECTED_DIR = "rejected";
 
 const spoolOccurrenceSchema = z.strictObject({
@@ -375,6 +375,23 @@ const commitOccurrence = Effect.fn("SyncHandoff.commit")(function* (
         })
         .returning({ seq: hostFact.seq })
         .all();
+      if (blob) {
+        tx.insert(evidence)
+          .values({
+            id,
+            sha256: blob.sha256,
+            kind: "model",
+            access: "shared",
+            mimeType: "application/gzip",
+            bytes: blob.sizeBytes,
+            documentKey: record.document,
+            revision: record.after.revision !== undefined ? String(record.after.revision) : null,
+            sourceLabel: "sync-digest",
+            createdAt: record.at,
+          })
+          .onConflictDoNothing()
+          .run();
+      }
       return true;
     })
     .pipe(

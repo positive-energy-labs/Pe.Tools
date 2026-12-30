@@ -1,5 +1,4 @@
-import { isAbsolute, relative } from "node:path";
-import { and, desc, eq, gte, lt } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { StateUnavailable } from "@pe/host-contracts/node/kinds";
 import type { StateDirectory, StateRoot } from "@pe/host-contracts/storage-types";
 import type { CoreDb } from "@pe/host-core/ports";
@@ -77,12 +76,6 @@ const upsertRow = (db: CoreDb, ns: string, key: string, value: string): void => 
     .run();
 };
 
-export function stateScopeKey(root: StateRoot | StateDirectory): string {
-  if (!("path" in root)) return "root";
-  const rel = relative(root.machine.state, root.path).replaceAll("\\", "/");
-  return rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel : "root";
-}
-
 export function readKvJson<T>(
   root: StateRoot | StateDirectory,
   ns: string,
@@ -120,65 +113,6 @@ export function updateKvJson<T>(
     if (next === undefined || next === current) return current;
     const valid = schema.parse(next);
     upsertRow(tx, ns, key, JSON.stringify(valid));
-    return valid;
-  });
-}
-
-const logRange = (scope: string) => {
-  const encoded = scope.replaceAll("#", "%23");
-  return { prefix: `${encoded}#`, upper: `${encoded}$` };
-};
-const logKey = (prefix: string, seq: number) => `${prefix}${String(seq).padStart(12, "0")}`;
-const lastLogSeq = (db: CoreDb, ns: string, prefix: string, upper: string): number => {
-  const last = db
-    .select({ key: kv.key })
-    .from(kv)
-    .where(and(eq(kv.ns, ns), gte(kv.key, prefix), lt(kv.key, upper)))
-    .orderBy(desc(kv.key))
-    .limit(1)
-    .get()?.key;
-  if (!last) return 0;
-  const parsed = Number.parseInt(last.slice(prefix.length), 10);
-  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
-};
-
-export function readKvLog<T>(
-  root: StateRoot | StateDirectory,
-  ns: string,
-  scope: string,
-  schema: z.ZodType<T>,
-): T[] {
-  const { prefix, upper } = logRange(scope);
-  const rows = read(root, [], (db) =>
-    db
-      .select({ key: kv.key, value: kv.value })
-      .from(kv)
-      .where(and(eq(kv.ns, ns), gte(kv.key, prefix), lt(kv.key, upper)))
-      .orderBy(kv.key)
-      .all(),
-  );
-  const values: T[] = [];
-  for (const row of rows) {
-    const decoded = decodeJson(ns, row.key, row.value, schema);
-    if (decoded !== undefined) values.push(decoded);
-  }
-  return values;
-}
-
-export function appendKvLog<T>(
-  root: StateRoot | StateDirectory,
-  ns: string,
-  scope: string,
-  schema: z.ZodType<T>,
-  build: (lastSeq: number) => { readonly seq?: number; readonly value: T },
-): T {
-  const { prefix, upper } = logRange(scope);
-  return write(root, ns, (tx) => {
-    const last = lastLogSeq(tx, ns, prefix, upper);
-    const built = fromCaller(() => build(last));
-    const seq = built.seq ?? last + 1;
-    const valid = schema.parse(built.value);
-    upsertRow(tx, ns, logKey(prefix, seq), JSON.stringify(valid));
     return valid;
   });
 }

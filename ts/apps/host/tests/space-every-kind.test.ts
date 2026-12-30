@@ -3,10 +3,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
-import { sha256Hex } from "@pe/host-core";
 import { builtinLocalCatalog, spaceQuestionExamples } from "@pe/host-contracts/operation-types";
-import { findOpenSharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
-import { eq } from "drizzle-orm";
 import { mintContext } from "../src/page-identity.ts";
 import { bootSpaceHost } from "./space-host.ts";
 import { RUNNER_BINARY, type Aabb } from "./space-fixtures.ts";
@@ -188,14 +185,11 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
         expect(focus.status, focus.text).toBe(200);
         occupiedId = focus.json.evidence.observationId;
         expect(occupiedId).toMatch(/^[0-9a-f]{64}$/);
-        const chunks = peDbSchema.geometryChunk;
-        const held = findOpenSharedPeDb(live.dbPath)
-          ?.db.select()
-          .from(chunks)
-          .where(eq(chunks.sha, sha256Hex(beam.chunk.bytes)))
-          .get();
-        expect(held && sha(held.bytes), beam.ref.sha256).toBe(beam.ref.sha256);
         const blobs = readdirSync(join(live.stateDir, "blobs"), { recursive: true }) as string[];
+        expect(
+          blobs.some((name) => name.endsWith(beam.ref.sha256)),
+          beam.ref.sha256,
+        ).toBe(true);
         expect(
           blobs.some((name) => name.endsWith(sha(scenePsc1))),
           sha(scenePsc1),

@@ -96,6 +96,7 @@ export function makeDesktopBlobStore(rootDir: string) {
 
   return {
     ...BlobStore.of({ put, get, stat, stream }),
+    cas,
     pathOf: cas.pathOf,
     getBytes: cas.getBytes,
   };

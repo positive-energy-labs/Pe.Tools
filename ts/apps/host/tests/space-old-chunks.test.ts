@@ -1,6 +1,5 @@
-import { findOpenSharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
@@ -55,6 +54,7 @@ async function withModel(
 async function open(stateRoot: string, fresh: (read: number) => Capture) {
   const human = mintContext({ kind: "human", via: "local" });
   let stored: Capture | null = null;
+  let storedChunkShas: string[] = [];
   let reads = 0;
   const host = await bootSpaceHost({
     stateRoot,
@@ -75,6 +75,7 @@ async function open(stateRoot: string, fresh: (read: number) => Capture) {
         formatVersion: c.formatVersion,
       }),
     }));
+    storedChunkShas = chunks.map((x) => x.ref.sha256);
     const snapshot = snapshotOf({
       token: "capture",
       revision: 9,
@@ -123,15 +124,17 @@ async function open(stateRoot: string, fresh: (read: number) => Capture) {
   return {
     reads: () => reads,
     damage: () => {
-      const chunks = peDbSchema.geometryChunk;
-      const changed = findOpenSharedPeDb(host.dbPath)?.transaction("damage geometry", (tx) =>
-        tx
-          .update(chunks)
-          .set({ bytes: new Uint8Array([0]) })
-          .returning({ sha: chunks.sha })
-          .all(),
+      const targetSha = storedChunkShas[0];
+      expect(targetSha).toBeDefined();
+      const blobsRoot = join(host.stateDir, "blobs");
+      const entry = (readdirSync(blobsRoot, { recursive: true }) as string[]).find((name) =>
+        name.endsWith(targetSha!),
       );
-      expect(changed).toHaveLength(1);
+      expect(entry).toBeDefined();
+      const fullPath = join(blobsRoot, entry!);
+      const raw = readFileSync(fullPath);
+      raw[raw.length - 1] ^= 0xff;
+      writeFileSync(fullPath, raw);
     },
     store: async (capture: Capture): Promise<string> => {
       stored = capture;

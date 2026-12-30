@@ -10,11 +10,11 @@ import {
   nativeReadValue,
   type Caller,
 } from "@pe/host-contracts/agent";
-import type { PictureCaptures } from "./captures-route.ts";
+import type { EvidenceStoreValue } from "./evidence/routes.ts";
 import type { HostOperationKey, OpResponseOf } from "@pe/host-contracts/operation-types";
 
 export const projectNativeOutput = (
-  pictures: PictureCaptures,
+  pictures: EvidenceStoreValue,
   key: string,
   value: unknown,
   request: unknown,
@@ -25,27 +25,24 @@ export const projectNativeOutput = (
   Effect.tryPromise({
     try: async (signal) => {
       if (callPolicies[key]?.capture !== true) return value;
-      const captureKey = key as HostOperationKey;
+      const out = nativeOutputSchema(key as HostOperationKey);
       if (
         value &&
         typeof value === "object" &&
         "capture" in value &&
         captureReceiptSchema.safeParse(value.capture).success
       )
-        return nativeOutputSchema(captureKey).parse(value);
-      const raw = nativeResponseSchema(captureKey).parse(
+        return out.parse(value);
+      const { filePath, ...body } = nativeResponseSchema(key as HostOperationKey).parse(
         value,
       ) as OpResponseOf<"revit.context.view-image">;
-      if (raw.refused) {
-        const { filePath: _, ...body } = raw;
-        return nativeOutputSchema(captureKey).parse({ ...body, capture: null, imageUrl: null });
-      }
-      if (!raw.filePath) throw Error("View image has no PNG path and no refusal reasons");
+      if (body.refused) return out.parse({ ...body, capture: null, imageUrl: null });
+      if (!filePath) throw Error("View image has no PNG path and no refusal reasons");
       const focus =
         (request as { focus?: import("@pe/host-contracts/agent").CaptureReceipt["focus"] } | null)
           ?.focus ?? null;
       const capture = await pictures.keep(
-        await readFile(raw.filePath, { signal }),
+        await readFile(filePath, { signal }),
         {
           origin: /^(?:web|page):./.test(origin)
             ? origin
@@ -56,30 +53,21 @@ export const projectNativeOutput = (
             ? { key: documentKeySchema.parse(target.documentKey) }
             : {},
           view: {
-            ...(raw.view.elementId != null ? { id: raw.view.elementId } : {}),
-            ...(raw.view.label ? { name: raw.view.label } : {}),
+            ...(body.view.elementId != null && { id: body.view.elementId }),
+            ...(body.view.label && { name: body.view.label }),
           },
           focus,
-          marks: raw.marks,
-          registration: raw.registration ? { ...raw.registration } : null,
+          marks: body.marks,
+          registration: body.registration ? { ...body.registration } : null,
         },
         signal,
       );
-      const { filePath: _, ...body } = raw;
-      return nativeOutputSchema(captureKey).parse({
-        ...body,
-        capture,
-        imageUrl: capture.url,
-      });
+      return out.parse({ ...body, capture, imageUrl: capture.url });
     },
-    catch: (error) =>
-      new Refused({
-        message: String(error),
-        status: 502,
-        problem: "native.asset",
-      }),
+    catch: (error) => new Refused({ message: String(error), status: 502, problem: "native.asset" }),
   });
-export const nativeOutputLayer = (pictures: PictureCaptures) =>
+
+export const nativeOutputLayer = (pictures: EvidenceStoreValue) =>
   Layer.effect(
     RevitRead,
     Effect.gen(function* () {
@@ -90,14 +78,13 @@ export const nativeOutputLayer = (pictures: PictureCaptures) =>
           Effect.gen(function* () {
             const answer = yield* raw.native(key, args);
             if (callPolicies[key]?.capture !== true) return answer;
-            const identity = yield* RequestIdentity;
             const value = yield* projectNativeOutput(
               pictures,
               key,
               answer.body,
               args.request,
               args.target.kind === "document" ? { documentKey: args.target.key } : {},
-              identity.caller,
+              (yield* RequestIdentity).caller,
             );
             return nativeReadValue(key).parse({ ...answer, body: value });
           }),
