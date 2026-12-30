@@ -83,12 +83,14 @@ const SEED = `
 var folder = Arg<string>("folder");
 string At(string name) => System.IO.Path.Combine(folder, name);
 ModelPath Model(string name) => ModelPathUtils.ConvertUserVisiblePathToModelPath(At(name));
-var seed = app.Application.NewProjectDocument(UnitSystem.Imperial);
-seed.EnableWorksharing("Shared Levels and Grids", "Workset1");
-var save = new SaveAsOptions();
-save.SetWorksharingOptions(new WorksharingSaveAsOptions { SaveAsCentral = true });
-seed.SaveAs(At("central.rvt"), save);
-seed.Close(false);
+foreach (var name in new[] { "central.rvt", "alone.rvt" }) {
+  var seed = app.Application.NewProjectDocument(UnitSystem.Imperial);
+  seed.EnableWorksharing("Shared Levels and Grids", "Workset1");
+  var save = new SaveAsOptions();
+  save.SetWorksharingOptions(new WorksharingSaveAsOptions { SaveAsCentral = true });
+  seed.SaveAs(At(name), save);
+  seed.Close(false);
+}
 foreach (var name in new[] { "renamed.rvt", "closed.rvt", "edited.rvt" })
   WorksharingUtils.CreateNewLocal(Model("central.rvt"), Model(name));
 Result(true);`;
@@ -109,7 +111,7 @@ test(
     left = { folder, launchId: revit.launchId };
     await expect(open(doc.path)).rejects.toThrow("is outside");
     await script(SEED, { input: { folder } });
-    const detached = await open("central.rvt", { detach: true });
+    const detached = await open("alone.rvt", { detach: true });
     const renamed = await open("renamed.rvt");
     const closed = await open("closed.rvt");
     const edited = await open("edited.rvt");
