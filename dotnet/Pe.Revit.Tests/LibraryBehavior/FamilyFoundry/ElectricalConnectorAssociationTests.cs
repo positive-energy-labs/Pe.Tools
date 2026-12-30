@@ -73,7 +73,7 @@ public sealed class ElectricalConnectorAssociationTests {
                 Assert.That(transaction.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
             var before = AssociationIds(document, connector);
-            var invalid = new Dictionary<BuiltInParameter, string>(Mappings);
+            var invalid = Mappings.ToDictionary(pair => pair.Key, pair => pair.Value);
             invalid[missing ? ordered[0] : ordered[^1]] = missing ? "Missing" : Mappings[ordered[0]];
             Assert.Throws<InvalidOperationException>(() => Apply(document, invalid));
             Assert.That(ElectricalConnectors(document).Select(item => item.Id.Value()), Is.EqualTo(new[] { connector.Id.Value() }));

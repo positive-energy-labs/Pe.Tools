@@ -11,7 +11,6 @@ using Pe.Revit.Public.Wire;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Serialization;
-using System.Text.Json.Nodes;
 
 namespace Pe.Revit.Tests.Proofs;
 
@@ -39,12 +38,12 @@ public sealed class ReviewedStepChainProofTests {
 
             (ParameterTarget? Current, DocumentBasisRef? After) Run(
                 Op op, DocumentBasisRef reviewed, ParameterValueApplyRequest request, string? expectedRefusalCode = null) {
-                var metadataJson = new JsonObject {
+                var metadataJson = new JObject {
                     ["via"] = "test-reviewed-chain",
                     ["key"] = reviewed.Key,
                     ["changeRevision"] = reviewed.Revision,
                     ["source"] = reviewed.Source
-                }.ToJsonString();
+                }.ToString(Formatting.None);
                 var tracked = tracker.TryGet(document);
                 var expectedFence = tracked?.Fence;
                 var context = new PeBasicOperationContext(

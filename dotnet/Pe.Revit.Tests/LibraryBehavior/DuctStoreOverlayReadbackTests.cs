@@ -11,7 +11,7 @@ public sealed class DuctStoreOverlayReadbackTests {
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "ductLossResults", "specificCoefficient", "specificLoss"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
-            var now = DateTimeOffset.UnixEpoch;
+            var now = DateTimeOffset.FromUnixTimeSeconds(0);
             static string Key(int id) => $"5191cd54-1806-4a9d-8e57-bb8a93975f4a-{id:x8}";
             var stored = new DuctLossStore {
                 Version = DuctLossStore.CurrentVersion,
