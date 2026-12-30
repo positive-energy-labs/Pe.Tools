@@ -3,7 +3,6 @@ using System.Text.RegularExpressions;
 
 namespace Pe.Shared.Product;
 
-/// <summary>Where a Revit started by tooling keeps its data: in the home its present caller lent it, else in the session's own folder. Never in Documents or on the firm drive. Debug builds only.</summary>
 public static class SessionHome {
     public const string FileName = "product-home.json";
 
