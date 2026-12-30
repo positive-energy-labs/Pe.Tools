@@ -747,7 +747,7 @@ describe("openWork real adapter invariants", () => {
     expect(await write("d")).toMatchObject({
       ok: false,
       stale: true,
-      error: "Its draft moved to r8 after you read r7",
+      error: "This changed while you were working. Review the updated values, then try again.",
     });
     expect(cells).toEqual({ revision: 8, sent: [4, 5, 6, 7] });
 
