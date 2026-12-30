@@ -41,6 +41,7 @@ const cs = (name: string) => readFileSync(join(checkout, "tools/load-geometry", 
 for (const [alias, house] of Object.entries(plan.houses)) {
   test(
     alias,
+    { timeout: 3_600_000 },
     withRevit({ year: plan.year, model: plan.standIn }, async (p) => {
       await mkdir(plan.folder, { recursive: true });
       const copies: string[] = [];
