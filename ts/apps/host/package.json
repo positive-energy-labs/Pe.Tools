@@ -40,7 +40,7 @@
     "@pe/runtime": "workspace:*",
     "@pe/sizing-contract": "workspace:*",
     "@pe/sizing-host": "workspace:*",
-    "@positive-energy/revit-client": "file:../../../.artifacts/sdk/pe-revit-client.tgz",
+    "@positive-energy/revit-client": "catalog:",
     "@posthog/mcp": "0.22.3",
     "ajv": "catalog:",
     "drizzle-orm": "catalog:",

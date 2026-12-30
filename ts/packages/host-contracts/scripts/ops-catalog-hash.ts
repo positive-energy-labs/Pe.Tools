@@ -111,18 +111,11 @@ if (import.meta.main) {
       console.log("ops-catalog: reuse the catalog another checkout exported from the same C#");
       copyFileSync(shared, CATALOG);
     } else {
-      const exporter = ["dotnet", "run", "--disable-build-servers", "--project", EXPORTER];
-      const [command, ...args] = process.argv.includes("--release")
+      const exporter = ["run", "--disable-build-servers", "--project", EXPORTER];
+      const args = process.argv.includes("--release")
         ? [...exporter, "-c", "Release.R2025", "-p:IsRepackable=false"]
-        : [
-            "python",
-            resolve(ROOT, "tools/workstation.py"),
-            "with-sdk-source",
-            "--",
-            ...exporter,
-            ...(process.env.PE_ADDIN_BUILD?.split(" ") ?? ["-c", "Debug.R25"]),
-          ];
-      run("export the C# op catalog", command!, [...args, "--", "--out", CATALOG]);
+        : [...exporter, ...(process.env.PE_ADDIN_BUILD?.split(" ") ?? ["-c", "Debug.R25"])];
+      run("export the C# op catalog", "dotnet", [...args, "--", "--out", CATALOG]);
       if (sourceDigest() === source) {
         mkdirSync(SHARED, { recursive: true });
         const partial = `${shared}.${process.pid}`;

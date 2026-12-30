@@ -199,8 +199,7 @@ class LaneTests(unittest.TestCase):
         ways = {
             'machine.py run': lambda: self.run_kind('build', sys.executable, '-c', leave),
             'lane.ts': lambda: self.start('node', '--input-type=module', '-e', node),
-            'workstation.py': lambda: self.start(sys.executable, '-c', laned, 'with-sdk-source', '--', sys.executable, '-c', leave,
-                                                 env={'PE_SDK_FEED': str(HERE)}),
+            'workstation.py': lambda: self.start(sys.executable, '-c', laned, 'build-lane', '--', sys.executable, '-c', leave),
         }
         for way, start in ways.items():
             with self.subTest(way=way):

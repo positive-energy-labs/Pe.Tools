@@ -10,7 +10,7 @@ mise run tla check PlaceStoreTwoWindows --json
 ```
 
 The runner discovers configs in [models](models). It resolves imported SDK
-contract modules from the restored `Pe.Revit.Sdk` package pinned in `global.json`.
+contract modules from the restored `PeSdk` package pinned in `global.json`.
 Restore the SDK package before running the suite. Mutants use
 `Model__Mutant_Bug.cfg` or `Model-mut-bug.cfg`. Both forms require a
 `\* target: InvariantName` comment and deadlock checking enabled.

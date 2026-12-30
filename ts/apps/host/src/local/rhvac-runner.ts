@@ -92,7 +92,7 @@ export const resolveRhvacTool = Effect.fnUntraced(function* (
   if ((yield* statOrNull(executable, key))?.type !== "File")
     return yield* unavailable(
       key,
-      `${TOOL_PROJECT} is not built at '${executable}'. Run: python tools/workstation.py with-sdk-source -- dotnet build dotnet/${TOOL_PROJECT}/${TOOL_PROJECT}.csproj -c ${TOOL_CONFIGURATION}`,
+      `${TOOL_PROJECT} is not built at '${executable}'. Run: mise run build dotnet/${TOOL_PROJECT}/${TOOL_PROJECT}.csproj -c ${TOOL_CONFIGURATION}`,
     );
   return { executable, owner: ["--lane", "dev", "--root", sourceRoot] };
 });

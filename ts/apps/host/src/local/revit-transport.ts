@@ -52,10 +52,10 @@ function resolveDevPeRevitDll(sourceRoot: string | null | undefined): string | n
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
       tools?: Record<string, { version?: string }>;
     };
-    const version = manifest.tools?.["pe.revit.cli"]?.version?.trim();
+    const version = manifest.tools?.["pesdk.cli"]?.version?.trim();
     if (!version) return null;
     const nugetRoot = process.env.NUGET_PACKAGES?.trim() || join(homedir(), ".nuget", "packages");
-    const toolsRoot = join(nugetRoot, "pe.revit.cli", version.toLowerCase(), "tools");
+    const toolsRoot = join(nugetRoot, "pesdk.cli", version.toLowerCase(), "tools");
     for (const tfm of ["net10.0", "net8.0"]) {
       const dll = join(toolsRoot, tfm, "any", "pe-revit.dll");
       if (existsSync(dll)) return dll;

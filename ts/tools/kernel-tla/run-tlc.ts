@@ -26,12 +26,12 @@ const minimumBaselineStates = 25;
 
 function resolveSdkModelsDir(): string {
   const pins = JSON.parse(readFileSync(join(repoDir, "global.json"), "utf8"));
-  const version = pins["msbuild-sdks"]["Pe.Revit.Sdk"];
+  const version = pins["msbuild-sdks"]["PeSdk"];
   const packageRoot = process.env.NUGET_PACKAGES || join(homedir(), ".nuget", "packages");
-  const sdkModelsDir = resolve(packageRoot, "pe.revit.sdk", version, "models");
+  const sdkModelsDir = resolve(packageRoot, "pesdk", version, "models");
   if (!existsSync(join(sdkModelsDir, "DocFenceContract.tla"))) {
     throw new Error(
-      `Pe.Revit.Sdk ${version} fence model is missing at ${sdkModelsDir}. Restore the pinned SDK package first.`,
+      `PeSdk ${version} fence model is missing at ${sdkModelsDir}. Restore the pinned SDK package first.`,
     );
   }
   return sdkModelsDir;

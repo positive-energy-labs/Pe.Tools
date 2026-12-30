@@ -8,14 +8,10 @@ on:
 
 permissions:
   contents: read
-  packages: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
-
-env:
-  MSBUILDDISABLENODEREUSE: "1" # Restore workers must exit with the feed credential.
 
 jobs:
   build:
@@ -52,12 +48,7 @@ jobs:
           key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '.config/dotnet-tools.json', 'nuget.config', '**/*.csproj', '**/*.props', '**/*.targets') }}
           restore-keys: nuget-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Configure SDK feed
-        run: python tools/ci_setup.py sdk-feed
-
       - name: Restore SDK and solution packages
-        env:
-          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           dotnet tool restore
@@ -77,11 +68,6 @@ jobs:
 
       - name: Compile Release.R25
         run: dotnet build Pe.Tools.slnx -c Release.R25 --no-restore -v:q -nologo
-
-      - name: Stage @positive-energy/revit-client tarball
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python tools/workstation.py stage-npm-client
 
       - name: Install the TypeScript workspace
         run: pnpm --dir ts install --frozen-lockfile
@@ -158,16 +144,12 @@ jobs:
           restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Restore SDK and the add-in packages
-        env:
-          NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
         run: |
-          git update-index --assume-unchanged nuget.config
-          mise exec -- python tools/ci_setup.py restore
-
-      - name: Stage @positive-energy/revit-client tarball
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: mise exec -- python tools/workstation.py stage-npm-client
+          mise exec -- dotnet tool restore
+          mise exec -- dotnet restore Pe.Tools.slnx -p:Configuration=Debug.R24
+          mise exec -- dotnet restore Pe.Tools.slnx -p:Configuration=Debug.R25
+          mise exec -- dotnet restore Pe.Tools.slnx -p:Configuration=Debug.R26
+          mise exec -- dotnet restore dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj -p:Configuration=Release
 
       - name: Install Node dependencies
         run: mise exec -- pnpm --dir ts install --frozen-lockfile

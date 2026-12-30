@@ -33,7 +33,7 @@ test("an SDK client other than the pinned one stops the run before it builds", (
   onTestFinished(() => rmSync(root, { recursive: true }));
   const client = join(root, "ts/tests/proofs/node_modules/@positive-energy/revit-client");
   mkdirSync(client, { recursive: true });
-  const pin = { "msbuild-sdks": { "Pe.Revit.Sdk": "2.0.0" } };
+  const pin = { "msbuild-sdks": { PeSdk: "2.0.0" } };
   writeFileSync(join(root, "global.json"), JSON.stringify(pin));
   const install = (version: string) =>
     writeFileSync(join(client, "package.json"), JSON.stringify({ version }));

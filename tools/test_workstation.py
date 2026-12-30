@@ -11,7 +11,6 @@ import tempfile
 import tomllib
 import unittest
 from unittest.mock import patch
-import xml.etree.ElementTree as ET
 
 import workstation
 
@@ -47,112 +46,12 @@ class WorkstationTests(unittest.TestCase):
         missing_sdk_ok, _ = workstation.check_dotnet(["10.0", "8.0"], "8.0.404 [sdk]\n", runtimes, "10.0")
         self.assertFalse(missing_sdk_ok)
 
-    def test_parse_nuget_env_credential(self):
-        login, token = workstation.parse_nuget_env_credential(
-            "Username=octocat;Password=secret=value;ValidAuthenticationTypes=Basic"
-        )
-        self.assertEqual(("octocat", "secret=value"), (login, token))
-        self.assertEqual((None, None), workstation.parse_nuget_env_credential("Username=octocat"))
-        self.assertEqual((None, None), workstation.parse_nuget_env_credential(""))
-
-    def test_sdk_source_precedence(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp).resolve()  # the code resolves too; a CI temp dir can be an 8.3 short path
-            explicit = root / "explicit-feed"
-            explicit.mkdir()
-            with patch.dict(os.environ, {"PE_SDK_FEED": str(explicit)}, clear=False):
-                source = workstation.resolve_sdk_source()
-                self.assertEqual("local", source.kind)
-                self.assertEqual(str(explicit), source.feed)
-
-            home = root / "home"
-            local_feed = home / "source/feeds/pe-revit-sdk/0.1.0-beta.232"
-            local_feed.mkdir(parents=True)
-            with (
-                patch.dict(os.environ, {"PE_SDK_FEED": ""}, clear=False),
-                patch.object(workstation, "sdk_pin", return_value="0.1.0-beta.232"),
-                patch.object(Path, "home", return_value=home),
-            ):
-                source = workstation.resolve_sdk_source()
-                self.assertEqual("local", source.kind)
-                self.assertIn("pe-revit-sdk", source.feed)
-
-            empty_home = root / "empty-home"
-            empty_home.mkdir()
-            with (
-                patch.dict(
-                    os.environ,
-                    {
-                        "PE_SDK_FEED": "",
-                        workstation.CREDENTIAL_ENV: "Username=ci;Password=tok;ValidAuthenticationTypes=Basic",
-                    },
-                    clear=False,
-                ),
-                patch.object(workstation, "sdk_pin", return_value="0.1.0-beta.232"),
-                patch.object(Path, "home", return_value=empty_home),
-            ):
-                source = workstation.resolve_sdk_source()
-                self.assertEqual("github", source.kind)
-                self.assertEqual(("ci", "tok"), (source.login, source.token))
-
-            cached_model = empty_home / "cache/pe.revit.sdk/0.1.0-beta.232/models/DocFenceContract.tla"
-            cached_model.parent.mkdir(parents=True)
-            cached_model.write_text("---- MODULE DocFenceContract ----\n", encoding="utf-8")
-            with (
-                patch.dict(os.environ, {"PE_SDK_FEED": "", workstation.CREDENTIAL_ENV: ""}, clear=False),
-                patch.object(workstation, "sdk_pin", return_value="0.1.0-beta.232"),
-                patch.object(Path, "home", return_value=empty_home),
-                patch.object(workstation, "gh_credential", return_value=(None, None, workstation.AUTH_HINT)),
-                patch.object(workstation, "sdk_model", return_value=cached_model),
-            ):
-                source = workstation.resolve_sdk_source()
-                self.assertEqual("cache", source.kind)
-                self.assertIn("gh auth refresh -s read:packages", source.detail)
-
     def test_display_row_needs_a_display_or_xvfb(self):
         self.assertEqual("ok", workstation.display_row({"DISPLAY": ":0"}, lambda _: None)[0])
         self.assertEqual("ok", workstation.display_row({}, lambda _: "/usr/bin/xvfb-run")[0])
         state, detail = workstation.display_row({}, lambda _: None)
         self.assertEqual("warn", state)
         self.assertIn("apt-get install -y xvfb", detail)
-
-    def test_package_write_scope_reads_the_feed(self):
-        # gh lists scopes quoted and comma-separated; on GitHub write:packages includes read.
-        self.assertTrue(workstation.grants_package_read("'gist', 'read:org', 'read:packages', 'repo'"))
-        self.assertTrue(workstation.grants_package_read("'repo', 'workflow', 'write:packages'"))
-        self.assertFalse(workstation.grants_package_read("'gist', 'read:org', 'repo', 'workflow'"))
-
-    def test_scratch_nuget_config_has_no_credentials(self):
-        with tempfile.TemporaryDirectory() as temp:
-            out = Path(temp) / "nuget.config"
-            workstation.write_scratch_nuget_config(out, workstation.FEED_NAME, workstation.FEED)
-            text = out.read_text(encoding="utf-8")
-            self.assertNotIn("Password", text)
-            self.assertNotIn("Username", text)
-            tree = ET.fromstring(text)
-            keys = {el.get("key"): el.get("value") for el in tree.findall("./packageSources/add")}
-            self.assertEqual(workstation.FEED, keys[workstation.FEED_NAME])
-            self.assertNotIn("pe-revit-sdk", keys)
-
-    def test_a_second_local_feed_does_not_redirect_a_running_restore(self):
-        with tempfile.TemporaryDirectory() as temp, patch.object(workstation, "ROOT", Path(temp)):
-            first = workstation.SdkSource("local", "first", str(Path(temp) / "first"))
-            other = workstation.SdkSource("local", "other", str(Path(temp) / "other"))
-            _, env = workstation.sdk_restore_environment(first)
-            workstation.sdk_restore_environment(other)
-            sources = ET.parse(env["RestoreConfigFile"]).findall("./packageSources/add")
-            self.assertEqual([s.get("value") for s in sources if s.get("key") == "pe-revit-sdk"], [first.feed])
-
-    def test_the_nuget_config_outlives_the_command(self):
-        # A kept Revit restores with it again on its next restart (2026-12-25).
-        show = "import os; print(os.environ['RestoreConfigFile'])"
-        done = [subprocess.run([sys.executable, "tools/workstation.py", "with-sdk-source", "--", sys.executable, "-c", show],
-                               cwd=workstation.ROOT, capture_output=True, text=True) for _ in range(2)]
-        paths = {run.stdout.strip().splitlines()[-1] for run in done if run.returncode == 0}
-        if not paths:
-            self.skipTest(done[0].stderr)
-        self.assertEqual(len(paths), 1)
-        self.assertNotIn("Password", Path(paths.pop()).read_text(encoding="utf-8"))
 
     def test_doctor_json_exits_zero_without_revit_on_portable_windows(self):
         def fake_probe(*args, **_kwargs):
@@ -177,7 +76,7 @@ class WorkstationTests(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, "", "")
 
         with tempfile.TemporaryDirectory() as temp:
-            model = Path(temp) / "pe.revit.sdk/0.1.0-beta.232/models/DocFenceContract.tla"
+            model = Path(temp) / "pesdk/0.1.0-beta.232/models/DocFenceContract.tla"
             model.parent.mkdir(parents=True)
             model.write_text("MODULE DocFenceContract", encoding="utf-8")
             buf = io.StringIO()
@@ -185,11 +84,6 @@ class WorkstationTests(unittest.TestCase):
                 patch.object(workstation, "platform_name", return_value="Windows"),
                 patch.object(workstation, "filesystem", return_value="NTFS"),
                 patch.object(workstation, "probe", side_effect=fake_probe),
-                patch.object(
-                    workstation,
-                    "resolve_sdk_source",
-                    return_value=workstation.SdkSource(kind="local", feed=temp, detail="local feed"),
-                ),
                 patch.object(workstation, "chromium_launches", return_value=True),
                 patch.object(workstation, "sdk_model", return_value=model),
                 patch.object(workstation, "clone_wiring", return_value=WIRED),
@@ -227,7 +121,7 @@ class WorkstationTests(unittest.TestCase):
         self.assertIn("mise trust", detail)
         self.assertNotIn("2026.12.1", detail)
 
-    def test_doctor_warns_without_blocking_on_warm_cache_only(self):
+    def test_doctor_warns_without_blocking_on_unwired_hooks_and_missing_identity(self):
         def fake_probe(*args, **_kwargs):
             responses = {
                 ("node", "--version"): f"v{NODE_PIN}\n",
@@ -244,7 +138,7 @@ class WorkstationTests(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, "", "")
 
         with tempfile.TemporaryDirectory() as temp:
-            model = Path(temp) / "pe.revit.sdk/0.1.0-beta.232/models/DocFenceContract.tla"
+            model = Path(temp) / "pesdk/0.1.0-beta.232/models/DocFenceContract.tla"
             model.parent.mkdir(parents=True)
             model.write_text("MODULE DocFenceContract", encoding="utf-8")
             buf = io.StringIO()
@@ -252,14 +146,6 @@ class WorkstationTests(unittest.TestCase):
                 patch.object(workstation, "platform_name", return_value="WSL"),
                 patch.object(workstation, "filesystem", return_value="ext4"),
                 patch.object(workstation, "probe", side_effect=fake_probe),
-                patch.object(
-                    workstation,
-                    "resolve_sdk_source",
-                    return_value=workstation.SdkSource(
-                        kind="cache",
-                        detail=f"warm NuGet cache (0.1.0-beta.232); next SDK bump needs auth — {workstation.AUTH_HINT}",
-                    ),
-                ),
                 patch.object(workstation, "chromium_launches", return_value=True),
                 patch.object(workstation, "sdk_model", return_value=model),
                 patch.object(workstation, "clone_wiring", return_value=[
@@ -273,8 +159,6 @@ class WorkstationTests(unittest.TestCase):
             self.assertEqual("warn", rows["Git hooks"]["state"], "unwired hooks warn; setup fixes them")
             self.assertFalse(any(name.startswith("PATH ") for name in rows), "the saved-PATH check is Windows-only")
             self.assertNotIn("git", rows, "no junctions off Windows, so no Git floor there")
-            self.assertEqual("warn", rows["SDK source"]["state"])
-            self.assertIn("gh auth refresh -s read:packages", rows["SDK source"]["detail"])
             self.assertEqual("warn", rows["Git identity"]["state"], "no author identity on a blank machine")
             self.assertIn("git config --global user.email", rows["Git identity"]["detail"])
 
@@ -289,16 +173,6 @@ def make_dir_link(link, target):
         subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
     else:
         os.symlink(target, link, target_is_directory=True)
-
-
-class SdkSourceDisplayTests(unittest.TestCase):
-    def test_token_is_usable_but_never_shown(self):
-        sentinel = "SENTINEL-NOT-A-TOKEN-81"  # inert test string, not a credential
-        src = workstation.SdkSource(kind="github", detail="x", token=sentinel)
-        self.assertEqual(src.token, sentinel)
-        for shown in (repr(src), str(src), f"{src}", f"{src!r}", "%s" % (src,)):
-            self.assertNotIn(sentinel, shown)
-            self.assertIn("github", shown)
 
 
 class GeneratedFileMergeTests(unittest.TestCase):
@@ -548,15 +422,22 @@ class BuildLaneTests(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assertEqual(laned, workstation.takes_build_lane(command))
+        out = subprocess.check_output(
+            [sys.executable, workstation.__file__, "build-lane", "--", sys.executable, "-c",
+             "import os; print(os.environ.get('MSBUILDDISABLENODEREUSE', ''))"],
+            env={k: v for k, v in os.environ.items() if k != "MSBUILDDISABLENODEREUSE"},
+            text=True,
+        )
+        self.assertEqual("1", out.strip())
 
 
 @unittest.skipIf(os.name == "nt", "POSIX signals")
 class StopTests(unittest.TestCase):
     def test_sigterm_stops_the_command_it_wraps(self):
         with tempfile.TemporaryDirectory() as temp:
-            env = {**os.environ, "PE_SDK_FEED": temp, "PE_MACHINE_RESERVATION_HOME": temp}
+            env = {**os.environ, "PE_MACHINE_RESERVATION_HOME": temp}
             wrapper = subprocess.Popen(
-                [sys.executable, workstation.__file__, "with-sdk-source", "--", sys.executable, "-c",
+                [sys.executable, workstation.__file__, "build-lane", "--", sys.executable, "-c",
                  "import os, signal, sys, time; signal.signal(signal.SIGTERM, lambda *_: sys.exit(0));"
                  "print(os.getpid(), flush=True); time.sleep(60)"],
                 env=env, stdout=subprocess.PIPE, text=True)
@@ -569,38 +450,6 @@ class StopTests(unittest.TestCase):
 
 
 class CleanroomSdkWorkstationTests(unittest.TestCase):
-    def test_local_feed_has_pin_reads_feed_manifest(self):
-        with tempfile.TemporaryDirectory() as temp:
-            feed = Path(temp)
-            (feed / "feed-manifest.json").write_text(
-                json.dumps({"version": "2.0.0-cleanroom.22", "artifacts": []}),
-                encoding="utf-8",
-            )
-            self.assertTrue(workstation.local_feed_has_pin(feed, "2.0.0-cleanroom.22"))
-            self.assertFalse(workstation.local_feed_has_pin(feed, "2.0.0-cleanroom.99"))
-
-    def test_with_sdk_source_auto_passes_configfile_to_dotnet_tool_restore(self):
-        with tempfile.TemporaryDirectory() as temp:
-            cfg = Path(temp) / "nuget-test.config"
-            cfg.write_text("<configuration/>", encoding="utf-8")
-            with (
-                patch.object(
-                    workstation,
-                    "resolve_sdk_source",
-                    return_value=workstation.SdkSource("local", "local", temp),
-                ),
-                patch.object(workstation, "takes_build_lane", return_value=False),
-                patch.object(workstation, "sdk_restore_environment", return_value=(cfg, {})),
-                patch.object(workstation, "seed_sdk", return_value=0),
-                patch.object(workstation, "run_command", return_value=0) as run_cmd,
-            ):
-                rc = workstation.with_sdk_source(["dotnet", "tool", "restore"])
-            self.assertEqual(0, rc)
-            self.assertEqual(
-                ("dotnet", "tool", "restore", "--configfile", str(cfg)),
-                run_cmd.call_args.args,
-            )
-
     def test_windows_inventory_delegates_to_pe_revit_doctor_json(self):
         payload = {
             "revitInstalls": [{"majorYear": 2025}, {"majorYear": 2026}],
@@ -614,209 +463,6 @@ class CleanroomSdkWorkstationTests(unittest.TestCase):
             inv = workstation.windows_inventory()
         self.assertEqual({"revit": ["2025", "2026"], "signing": 2}, inv)
         mocked.assert_called_once_with("dotnet", "tool", "run", "pe-revit", "--", "doctor", "--json")
-
-    def test_lockfile_npm_client_spec_reads_repo_lockfile(self):
-        sri, version = workstation.lockfile_npm_client_spec()
-        self.assertIsNotNone(sri)
-        self.assertTrue(sri.startswith("sha512-"), sri)
-        self.assertEqual(workstation.sdk_pin(), version)
-
-    def test_stage_npm_client_from_local_feed_verifies_sha256_and_lockfile_sri(self):
-        import base64
-        import hashlib
-
-        payload = b"fake-pe-revit-client-tarball-bytes"
-        sha256 = hashlib.sha256(payload).hexdigest()
-        sri = "sha512-" + base64.b64encode(hashlib.sha512(payload).digest()).decode("ascii")
-        pin = "2.0.0-cleanroom.22"
-
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            feed = root / "feed"
-            (feed / "npm").mkdir(parents=True)
-            tgz = feed / "npm" / f"pe-revit-client-{pin}.tgz"
-            tgz.write_bytes(payload)
-            (feed / "feed-manifest.json").write_text(
-                json.dumps({
-                    "version": pin,
-                    "artifacts": [{"kind": "npm", "relativePath": f"npm/pe-revit-client-{pin}.tgz", "sha256": sha256}],
-                }),
-                encoding="utf-8",
-            )
-            lockfile = root / "pnpm-lock.yaml"
-            lockfile.write_text(
-                "packages:\n"
-                "  '@positive-energy/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
-                f"    resolution: {{integrity: {sri}, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}}\n"
-                f"    version: {pin}\n",
-                encoding="utf-8",
-            )
-            src = workstation.SdkSource("local", "local feed", str(feed))
-            with (
-                patch.object(workstation, "ROOT", root),
-                patch.object(workstation, "sdk_pin", return_value=pin),
-            ):
-                rc = workstation.stage_npm_client(src, lockfile=lockfile)
-                self.assertEqual(0, rc)
-                dest = workstation.sdk_npm_tarball_destination()
-                self.assertEqual(payload, dest.read_bytes())
-
-                # Stale/corrupted staged tarball is replaced cleanly from feed.
-                dest.write_bytes(b"corrupt")
-                self.assertEqual(0, workstation.stage_npm_client(src, lockfile=lockfile))
-                self.assertEqual(payload, dest.read_bytes())
-
-                # Tampered feed tarball fails lockfile integrity and does not overwrite dest.
-                tgz.write_bytes(b"tampered-bytes")
-                (feed / "feed-manifest.json").write_text(
-                    json.dumps({
-                        "version": pin,
-                        "artifacts": [{"kind": "npm", "relativePath": f"npm/pe-revit-client-{pin}.tgz", "sha256": hashlib.sha256(b"tampered-bytes").hexdigest()}],
-                    }),
-                    encoding="utf-8",
-                )
-                dest.unlink()
-                err = io.StringIO()
-                with patch("sys.stderr", err):
-                    self.assertEqual(1, workstation.stage_npm_client(src, lockfile=lockfile))
-                self.assertIn("integrity mismatch", err.getvalue())
-                self.assertFalse(dest.exists())
-
-                # Tampered feed-manifest sha256 fails before writing.
-                tgz.write_bytes(payload)
-                (feed / "feed-manifest.json").write_text(
-                    json.dumps({
-                        "version": pin,
-                        "artifacts": [{"kind": "npm", "relativePath": f"npm/pe-revit-client-{pin}.tgz", "sha256": "0" * 64}],
-                    }),
-                    encoding="utf-8",
-                )
-                err = io.StringIO()
-                with patch("sys.stderr", err):
-                    self.assertEqual(1, workstation.stage_npm_client(src, lockfile=lockfile))
-                self.assertIn("SHA-256 mismatch", err.getvalue())
-                self.assertFalse(dest.exists())
-
-    def test_stage_npm_client_from_default_local_feed_when_env_unset(self):
-        import base64
-        import hashlib
-
-        payload = b"default-home-feed-tgz-bytes"
-        sha256 = hashlib.sha256(payload).hexdigest()
-        sri = "sha512-" + base64.b64encode(hashlib.sha512(payload).digest()).decode("ascii")
-        pin = "2.0.0-cleanroom.24"
-
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            home = root / "home"
-            feed = home / "source/feeds/pe-revit-sdk"
-            (feed / "npm").mkdir(parents=True)
-            (feed / "npm" / f"pe-revit-client-{pin}.tgz").write_bytes(payload)
-            (feed / "feed-manifest.json").write_text(
-                json.dumps({
-                    "version": pin,
-                    "artifacts": [{"kind": "npm", "relativePath": f"npm/pe-revit-client-{pin}.tgz", "sha256": sha256}],
-                }),
-                encoding="utf-8",
-            )
-            lockfile = root / "pnpm-lock.yaml"
-            lockfile.write_text(
-                "packages:\n"
-                "  '@positive-energy/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
-                f"    resolution: {{integrity: {sri}, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}}\n"
-                f"    version: {pin}\n",
-                encoding="utf-8",
-            )
-            with (
-                patch.dict(os.environ, {"PE_SDK_FEED": ""}, clear=False),
-                patch.object(workstation, "ROOT", root),
-                patch.object(workstation, "sdk_pin", return_value=pin),
-                patch.object(Path, "home", return_value=home),
-            ):
-                self.assertEqual(0, workstation.stage_npm_client(lockfile=lockfile))
-                self.assertEqual(payload, workstation.sdk_npm_tarball_destination().read_bytes())
-
-    def test_stage_npm_client_from_github_release_asset_verifies_sri(self):
-        import base64
-        import hashlib
-
-        payload = b"github-release-asset-tgz-bytes"
-        sri = "sha512-" + base64.b64encode(hashlib.sha512(payload).digest()).decode("ascii")
-        pin = "2.0.0-cleanroom.24"
-        asset_url = f"https://api.github.com/repos/positive-energy-labs/Pe.Revit.Sdk/releases/assets/42"
-        release_bytes = json.dumps({
-            "assets": [{"name": f"pe-revit-client-{pin}.tgz", "url": asset_url}],
-        }).encode("utf-8")
-        seen_calls = []
-
-        def fake_fetch(url, token="", accept=""):
-            seen_calls.append((url, token, accept))
-            if url == asset_url:
-                return payload
-            return release_bytes
-
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            empty_home = root / "empty-home"
-            empty_home.mkdir()
-            lockfile = root / "pnpm-lock.yaml"
-            lockfile.write_text(
-                "packages:\n"
-                "  '@positive-energy/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
-                f"    resolution: {{integrity: {sri}, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}}\n"
-                f"    version: {pin}\n",
-                encoding="utf-8",
-            )
-            with (
-                patch.dict(os.environ, {"PE_SDK_FEED": "", "GH_TOKEN": "tok-gh-123"}, clear=False),
-                patch.object(workstation, "ROOT", root),
-                patch.object(workstation, "sdk_pin", return_value=pin),
-                patch.object(Path, "home", return_value=empty_home),
-                patch.object(workstation, "locate_cached_nuget_npm_tarball", return_value=None),
-                patch.object(workstation, "fetch_url_bytes", side_effect=fake_fetch),
-            ):
-                self.assertEqual(0, workstation.stage_npm_client(lockfile=lockfile))
-                self.assertEqual(payload, workstation.sdk_npm_tarball_destination().read_bytes())
-        self.assertEqual(2, len(seen_calls))
-        self.assertIn(f"/releases/tags/v{pin}", seen_calls[0][0])
-        self.assertEqual("tok-gh-123", seen_calls[0][1])
-        self.assertEqual("application/vnd.github+json", seen_calls[0][2])
-        self.assertEqual(asset_url, seen_calls[1][0])
-        self.assertEqual("application/octet-stream", seen_calls[1][2])
-
-    def test_stage_npm_client_hydrates_from_cached_nuget_sdk_package(self):
-        import base64
-        import hashlib
-
-        payload = b"cached-nuget-sdk-bundled-npm-tgz-bytes"
-        sri = "sha512-" + base64.b64encode(hashlib.sha512(payload).digest()).decode("ascii")
-        pin = "2.0.0-cleanroom.35"
-
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            empty_home = root / "empty-home"
-            empty_home.mkdir()
-            nuget_pkgs = root / "nuget-packages"
-            bundled = nuget_pkgs / "pe.revit.sdk" / pin.lower() / "npm" / f"pe-revit-client-{pin}.tgz"
-            bundled.parent.mkdir(parents=True)
-            bundled.write_bytes(payload)
-            lockfile = root / "pnpm-lock.yaml"
-            lockfile.write_text(
-                "packages:\n"
-                "  '@positive-energy/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':\n"
-                f"    resolution: {{integrity: {sri}, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}}\n"
-                f"    version: {pin}\n",
-                encoding="utf-8",
-            )
-            with (
-                patch.dict(os.environ, {"PE_SDK_FEED": "", "NUGET_PACKAGES": str(nuget_pkgs), "GH_TOKEN": ""}, clear=False),
-                patch.object(workstation, "ROOT", root),
-                patch.object(workstation, "sdk_pin", return_value=pin),
-                patch.object(Path, "home", return_value=empty_home),
-                patch.object(workstation, "download_npm_client_from_github_release", side_effect=AssertionError("must not hit GitHub")),
-            ):
-                self.assertEqual(0, workstation.stage_npm_client(lockfile=lockfile))
-                self.assertEqual(payload, workstation.sdk_npm_tarball_destination().read_bytes())
 
 
 if __name__ == "__main__":
