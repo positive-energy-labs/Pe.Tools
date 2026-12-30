@@ -75,6 +75,7 @@ export async function runStages(label: string, stages: readonly Stage[]): Promis
           env: {
             ...process.env,
             PE_LOCAL_MAX_WORKERS: String(Math.min(cpus, workerCap)),
+            DOTNET_PROCESSOR_COUNT: String(cpus),
             ...stage.env,
           },
         });
