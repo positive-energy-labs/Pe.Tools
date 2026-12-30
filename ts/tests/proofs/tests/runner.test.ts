@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { text } from "node:stream/consumers";
 import { expect, test } from "vite-plus/test";
 
@@ -57,6 +58,8 @@ test.concurrent("each way to end has its own name, and keeps both errors", async
     "good but dirty": ["FAIL", "passed", "failed"],
     "bad and dirty": ["FAIL", "assertion-failed", "failed"],
     hangs: ["FAIL", "cancelled", "failed"],
+    "Revit went while the proof waited": ["FAIL", "assertion-failed", "clean"],
+    "Revit went and broke the proof": ["FAIL", "assertion-failed", "clean"],
     "page threw": ["FAIL", "assertion-failed", "clean"],
   });
   expect(rows.get("wrong probe").error).toBe("no such thing\nthe reason under it");
@@ -141,3 +144,27 @@ test
       expect(argv.slice(-3)).toEqual(["passes", "-t", "adds"]);
     },
   );
+
+test.concurrent("a proof that did not pass keeps the log and the runs of its Host", async () => {
+  const { rows } = await run(["hosts"]);
+  const at = (state: string) =>
+    `(select created_ms from host_fact where payload_json ->> '$.receipt.id' = command.id
+      and payload_json ->> '$.receipt.state' = '${state}')`;
+  const ran = `select key, state, created_ms = ${at("running")} as started,
+    ${at("succeeded")} between created_ms and updated_ms as ended from command`;
+  const kept = [...rows].map(([name, { outcome, teardown, runDir }]) => {
+    const files = readdirSync(runDir, { recursive: true, encoding: "utf8" });
+    const database = files.find((file) => basename(file) === "pe.db");
+    const runs = database ? new DatabaseSync(join(runDir, database)).prepare(ran).all() : [];
+    const hosts = files.filter((file) => basename(dirname(dirname(file))) === "hosts");
+    return [name, outcome, teardown, hosts.map((file) => basename(file)).sort(), runs];
+  });
+  const action = { key: "decisions.record", state: "succeeded", started: 1, ended: 1 };
+  const all = [["host.log", "pe.db"], [action]];
+  expect(kept).toEqual([
+    ["acts and passes", "passed", "clean", [], []],
+    ["acts and fails", "assertion-failed", "clean", ...all],
+    ["acts and hangs", "cancelled", "clean", ...all],
+    ["acts and leaves dirt", "passed", "failed", ...all],
+  ]);
+}, 120_000);

@@ -13,6 +13,7 @@
     "@pe/host-contracts": "workspace:*",
     "@pe/product-catalog": "workspace:*",
     "@pe/web-kernel": "workspace:*",
+    "@positive-energy/revit-client": "file:../../../.artifacts/sdk/pe-revit-client.tgz",
     "zod": "catalog:"
   },
   "devDependencies": {

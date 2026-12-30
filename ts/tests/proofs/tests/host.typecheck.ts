@@ -1,4 +1,5 @@
 import type { ProofHost } from "../src/host.ts";
+import { withRevit } from "../src/with-revit.ts";
 
 export async function typed(host: ProofHost) {
   const plans = await host.run("rooms.plans", {});
@@ -27,3 +28,15 @@ export async function typed(host: ProofHost) {
   // @ts-expect-error only a staged command can be staged
   await host.stage("rooms.match", {});
 }
+
+export const proof = withRevit(
+  { year: 2026, model: "project-a", screen: true, host: { web: true } },
+  async ({ host, peer, page, script, doc, revit, shared, evidence, signal }) => {
+    const { title } = await script<{ title: string }>("Result(new { title = doc.Title });");
+    const theirs = await (await peer()).run("loads.report", { path: title });
+    await (await page("/rooms")).click({ role: "button", name: theirs.source.sha256 });
+    await host.run("rooms.house", {});
+    await revit.client.saveDocument({ documentKeyId: doc.key, mode: "in-place" }, { signal });
+    return void [shared, evidence, revit.pid, revit.match.action, doc.path, doc.fence];
+  },
+);

@@ -1,4 +1,5 @@
-import { mkdirSync } from "node:fs";
+import { KEPT_HOSTS } from "@pe/host/scripts/host-instance.ts";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, type TestContext } from "vite-plus/test";
@@ -34,6 +35,7 @@ export interface Scope {
   readonly evidence: string;
   cleanup(what: string, run: () => unknown): void;
   check(run: () => void): void;
+  watch(look: () => Promise<void>): void;
 }
 
 const CLOSE_BEFORE_LIMIT_MS = 120_000;
@@ -79,6 +81,8 @@ export const prove =
     let running = false;
     const cleanups: [string, () => unknown][] = [];
     const checks: (() => void)[] = [];
+    const looks: (() => Promise<void>)[] = [];
+    const ended = new AbortController();
     const work = { current: Promise.resolve() as Promise<unknown> };
 
     onTestFinished(async () => {
@@ -91,7 +95,15 @@ export const prove =
         } catch (error) {
           failed.push(`${what}: ${told(error)}`);
         }
-      if (!failed.length) return;
+      if (!failed.length) {
+        if (result.outcome === "passed" && task.result?.state !== "fail")
+          rmSync(join(result.evidence, KEPT_HOSTS), {
+            recursive: true,
+            force: true,
+            maxRetries: 10,
+          });
+        return;
+      }
       result.cleanup = "failed";
       result.cleanupError = failed.join("\n");
       throw Error(`Cleanup failed. ${result.cleanupError}`);
@@ -116,11 +128,22 @@ export const prove =
           evidence: result.evidence,
           cleanup: (what, run) => void cleanups.push([what, run]),
           check: (run) => void checks.push(run),
+          watch: (look) => void looks.push(look),
         }),
       );
       running = true;
       const before = expect.getState().assertionCalls;
-      await step(() => fn(proof));
+      const lookAround = () => Promise.all(looks.map((look) => look()));
+      const watching = async (): Promise<never> => {
+        for (;;) {
+          await delay(2_000, undefined, { signal: ended.signal });
+          await lookAround();
+        }
+      };
+      await Promise.race([step(() => fn(proof)), watching()]).catch(async (error) => {
+        if (!signal.aborted && !(error instanceof ProofError)) await lookAround();
+        throw error;
+      });
       if (expect.getState().assertionCalls === before)
         throw new ProofError(
           "probe-error",
@@ -133,5 +156,7 @@ export const prove =
         signal.aborted && !(error instanceof ProofError) ? "cancelled" : outcomeOf(error, running);
       result.error = told(error);
       throw error;
+    } finally {
+      ended.abort();
     }
   };

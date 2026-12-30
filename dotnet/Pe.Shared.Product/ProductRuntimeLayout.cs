@@ -5,7 +5,9 @@ public enum ProductLane { Dev, Installed }
 public sealed record ProductRuntimeLayout(ProductLane Lane, string OwnerRoot, string RootPath) {
     private static ProductRuntimeLayout? _current;
 
-    public static ProductRuntimeLayout Current => _current ?? throw new InvalidOperationException(
+    public static ProductRuntimeLayout Current => LentHome.Current is { } lent
+        ? For(ProductLane.Dev, lent.SourceRoot ?? _current!.OwnerRoot, lent.User)
+        : _current ?? throw new InvalidOperationException(
         "The shell did not configure the product runtime. Pe.App (also in Revit test runs, where the SDK boots it), Pe.Host.Tray and Pe.Rhvac.Tool call ProductRuntimeLayout.Configure once at startup.");
 
     internal static ProductRuntimeLayout? Configured => _current;

@@ -4,13 +4,14 @@ import {
   findSession,
   resolveStateRoot,
 } from "@positive-energy/revit-client/session-discovery";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { closeSync, mkdtempSync, openSync, readFileSync } from "node:fs";
-import { link, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync } from "node:fs";
+import { copyFile, link, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import { REVIT_LAUNCH_VARIABLE } from "../src/desktop-config.ts";
 
 export interface HostClaim {
@@ -41,6 +42,7 @@ export interface HostInstanceOptions {
   readonly seed?: (paths: HostInstancePaths, env: NodeJS.ProcessEnv) => unknown;
   readonly web?: boolean | "source";
   readonly startupMs?: number;
+  readonly evidence?: string;
 }
 
 const prefix = "pe-host-instance-";
@@ -62,6 +64,7 @@ export interface ProductHomeFile {
   readonly ownerPid: number;
 }
 export const PRODUCT_HOME_FILE = "product-home.json";
+export const KEPT_HOSTS = "hosts";
 
 async function lendHome(launchId: string, stateRoot: string, home: ProductHomeFile) {
   const session = await findSession({ launchId }, { stateRoot, includeDead: true });
@@ -84,7 +87,7 @@ async function lendHome(launchId: string, stateRoot: string, home: ProductHomeFi
   } finally {
     await rm(draft, { force: true });
   }
-  return () => rm(file, { force: true });
+  return () => remove(file);
 }
 
 async function sweepAbandoned() {
@@ -101,6 +104,7 @@ export async function startHostInstance({
   seed,
   web = true,
   startupMs = 180_000,
+  evidence,
 }: HostInstanceOptions = {}) {
   await sweepAbandoned();
   const root = keptRoot ?? mkdtempSync(join(tmpdir(), `${prefix}${process.pid}-`));
@@ -113,7 +117,13 @@ export async function startHostInstance({
     sdkState: revit ? resolveStateRoot(revit.stateRoot) : join(root, "sdk"),
     log: join(root, "host.log"),
   };
-  await mkdir(paths.home, { recursive: true });
+  const settings = join(paths.home, productPathNames.homeSettingsDirectoryName);
+  await mkdir(settings, { recursive: true });
+  await writeFile(join(settings, "aperture.json"), '{ "gateway": false }', { flag: "wx" }).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    },
+  );
   const env: NodeJS.ProcessEnv = {
     ...Object.fromEntries(
       Object.entries(process.env).filter(
@@ -127,7 +137,19 @@ export async function startHostInstance({
     [REVIT_LAUNCH_VARIABLE]: revit?.launchId,
   };
   await seed?.(paths, env);
+  const quieting = performance.now();
+  const { stdout: database } = await promisify(execFile)(
+    process.execPath,
+    [join(import.meta.dirname, "quiet-automations.ts")],
+    {
+      env,
+      windowsHide: true,
+    },
+  );
+  const quieted = ((performance.now() - quieting) / 1000).toFixed(1);
   const log = openSync(paths.log, "a");
+  const spawned = performance.now();
+  const since = () => `${((performance.now() - spawned) / 1000).toFixed(1)} s`;
   const launcher = spawn(
     process.execPath,
     [
@@ -152,20 +174,49 @@ export async function startHostInstance({
         done(message as HostClaim);
     });
   });
-  const failure = (what: string) =>
-    Error(`${what}\n--- Host log ---\n${readFileSync(paths.log, "utf8").slice(-16_000)}`);
+  const logged = () => readFileSync(paths.log, "utf8");
+  let firstLine = "never";
+  const listening = setInterval(() => {
+    if (!/Plugin host pid=\d+\s+\S/.test(logged())) return;
+    firstLine = since();
+    clearInterval(listening);
+  }, 250).unref();
+  const hostPid = () => Number(/Plugin host pid=(\d+)/.exec(logged())?.[1]);
+  const failure = (what: string) => {
+    const child = hostPid();
+    const states = [
+      `launcher ${launcher.exitCode ?? launcher.signalCode ?? "alive"}`,
+      `Host process ${child ? `${child} ${alive(child) ? "alive" : "gone"}` : "not started"}`,
+      `first Host line after: ${firstLine}`,
+    ];
+    return Error(`${what} (${states.join(", ")})\n--- Host log ---\n${logged().slice(-16_000)}`);
+  };
 
+  const keep = async (...files: string[]) => {
+    if (!evidence) return;
+    try {
+      const folder = join(evidence, KEPT_HOSTS, String(hostPid() || launcher.pid));
+      await mkdir(folder, { recursive: true });
+      for (const file of files.filter(existsSync))
+        await copyFile(file, join(folder, basename(file)));
+    } catch (error) {
+      console.error("The files of a Host could not be kept.", error);
+    }
+  };
   let takeHomeBack: (() => Promise<void>) | undefined;
   let stopped: Promise<void> | undefined;
   const stop = () =>
     (stopped ??= (async () => {
+      clearInterval(listening);
       await takeHomeBack?.();
       if (launcher.connected) launcher.disconnect();
       const late = delay(20_000, "late", { ref: false });
       if ((await Promise.race([exited.catch(() => {}), late])) === "late") {
         launcher.kill("SIGKILL");
+        await keep(paths.log);
         throw failure(`The Host instance did not stop in 20 s. Its files stay in ${root}.`);
       }
+      await keep(paths.log, database, `${database}-wal`);
       if (!keptRoot) await remove(root);
     })());
 
@@ -185,6 +236,9 @@ export async function startHostInstance({
         sourceRoot: resolve(import.meta.dirname, "../../../.."),
         ownerPid: process.pid,
       });
+    console.log(
+      `Host ${pid}: automations off in ${quieted} s, then first line after ${firstLine}, ready after ${since()}.`,
+    );
     return {
       url,
       webUrl,
