@@ -1149,7 +1149,7 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-sdk serve --std
     }
   });
 
-  test("13. family.temporary.acquire (status: held) and document.temporary.release succeed via public gateway and refuse invalid fence", async () => {
+  test("13. an SDK refusal keeps its reason, and family.temporary.acquire (status: held) and document.temporary.release succeed via public gateway and refuse invalid fence", async () => {
     const scope = Scope.makeUnsafe();
     const hostDir = mkdtempSync(join(tmpdir(), "pe-seam-gateway-"));
     const blobs = BlobStore.of({
@@ -1210,6 +1210,22 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-sdk serve --std
           openedAtUtc: new Date().toISOString(),
         }).fence.keyEpoch,
       ).toBe(1);
+
+      const refused = await settle(
+        fleet.dispatch({
+          requestId: randomUUID(),
+          sessionId: operatorHost.info.launchId,
+          key: "seam.not-registered",
+          body: {},
+          target: null,
+          via: "mcp",
+          intentSha: "0".repeat(64) as Sha256,
+        }),
+      );
+      expect(refused.outcome).toEqual({
+        kind: "refused",
+        message: `Operation 'seam.not-registered' is not registered in product '${PE_TOOLS_PRODUCT_ID}'.`,
+      });
 
       const acquireCmd = gatewayExecutor(
         "family.temporary.acquire",

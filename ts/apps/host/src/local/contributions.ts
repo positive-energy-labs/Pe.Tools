@@ -29,7 +29,6 @@ import {
   DocsOpenInputSchema,
   DocsReloadInputSchema,
   DocsSaveInputSchema,
-  ERROR_CODES,
 } from "@positive-energy/sdk-client/protocol";
 import type {
   RhvacListRequest,
@@ -49,6 +48,7 @@ import { Effect, Layer } from "effect";
 import { z } from "zod";
 import {
   PE_TOOLS_PRODUCT_ID,
+  PRE_EFFECT_REFUSAL_CODES,
   RevitOperatorClient,
   type RevitOperatorService,
 } from "./revit-transport.ts";
@@ -189,25 +189,6 @@ const operatorStepInput = z.discriminatedUnion("rpc", [
     params: z.unknown().optional(),
     ...stepCommonFields,
   }),
-]);
-
-const PRE_EFFECT_REFUSAL_CODES: ReadonlySet<string> = new Set([
-  ERROR_CODES.FENCE_REQUIRED,
-  ERROR_CODES.DOC_FENCE_MISMATCH,
-  ERROR_CODES.DOCUMENT_NOT_FOUND,
-  ERROR_CODES.CENTRAL_MODEL_GUARD,
-  ERROR_CODES.DOC_UNSYNCED_HELD,
-  ERROR_CODES.DOC_UPGRADE_REFUSED,
-  ERROR_CODES.DOC_MISSING_LINKS,
-  ERROR_CODES.INVALID_REQUEST,
-  ERROR_CODES.STALE_OBSERVATION,
-  ERROR_CODES.ELEVATED_WINDOW_REFUSED,
-  ERROR_CODES.USER_OWNED_SESSION,
-  ERROR_CODES.SEAT_BUSY,
-  ERROR_CODES.SEAT_LOCKED,
-  ERROR_CODES.OP_NOT_FOUND,
-  ERROR_CODES.UNAUTHORIZED,
-  ERROR_CODES.PIPE_ACCESS_DENIED,
 ]);
 
 export function classifyOperatorRpcFailure(error: unknown, requestId: string): AttemptOutcome {
