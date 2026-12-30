@@ -11,7 +11,6 @@ import { withRevit } from "./src/with-revit.ts";
 const str = z.string();
 const planSchema = z.object({
   standIn: str,
-  year: z.number(),
   folder: str,
   houses: z.record(
     str,
@@ -42,7 +41,7 @@ for (const [alias, house] of Object.entries(plan.houses)) {
   test(
     alias,
     { timeout: 3_600_000 },
-    withRevit({ year: plan.year, model: plan.standIn }, async (p) => {
+    withRevit({ year: 2026, model: plan.standIn }, async (p) => {
       await mkdir(plan.folder, { recursive: true });
       const copies: string[] = [];
       const model = join(plan.folder, `${alias}.rvt`);
