@@ -28,7 +28,7 @@ internal static class RoomsRunTraces
         Pe.Shared.Product.HomeDoor.Require("machine-file", TraceDirectory);
         if (File.Exists(path))
         {
-            try { File.Move(path, path + ".damaged-" + Guid.NewGuid().ToString("N")); }
+            try { File.Move(path, path + ".damaged-" + Guid.NewGuid().ToString("N").Substring(0, 8)); }
             catch (FileNotFoundException) { }
         }
         try { StoredFile.WriteAtomic(path, bytes); }
@@ -64,16 +64,13 @@ internal static class RoomsRunTraces
         return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-", "").ToLowerInvariant();
     }
 
-    internal static string Folder(string root, string document, string view, string runId) =>
-        Path.Combine(root, Hash(document), Hash(view), Hash(runId));
-
     internal static IReadOnlyList<FileInfo> Find(
         string root, string document, string view, string runId, RoomsTraceRun? committed)
     {
         if (committed == null || committed.View != view || committed.RunId != runId || committed.Zones == 0
             || !Guid.TryParseExact(committed.Attempt, "N", out _))
             return [];
-        var folder = Folder(root, document, view, runId);
+        var folder = Path.Combine(root, Hash(document));
         var destination = new[] { committed.Attempt, PendingPrefix + committed.Attempt }
             .Select(name => Path.Combine(folder, name)).FirstOrDefault(Directory.Exists);
         if (destination == null) return [];
@@ -86,9 +83,9 @@ internal static class RoomsRunTraces
 
     internal static void PublishCommitted(string root, string document, IEnumerable<RoomsTraceRun> committed)
     {
+        var folder = Path.Combine(root, Hash(document));
         foreach (var run in committed)
         {
-            var folder = Folder(root, document, run.View, run.RunId);
             var (from, to) = (Path.Combine(folder, PendingPrefix + run.Attempt), Path.Combine(folder, run.Attempt));
             if (!Directory.Exists(from) || Directory.Exists(to)) continue;
             Pe.Shared.Product.HomeDoor.Require("machine-file", TraceDirectory);
@@ -99,7 +96,7 @@ internal static class RoomsRunTraces
 
     internal sealed class Pending(string root, string document, string view, string runId) : IDisposable
     {
-        private readonly string _folder = Folder(root, document, view, runId);
+        private readonly string _folder = Path.Combine(root, Hash(document));
         private readonly string _attempt = Guid.NewGuid().ToString("N");
         private int _zones;
         private bool _committed;
@@ -108,12 +105,12 @@ internal static class RoomsRunTraces
 
         internal RoomsTraceRun Reference => new(view, runId, this._attempt, this._zones);
 
-        internal void Write(string zone, JObject trace)
+        internal void Write(JObject trace)
         {
             Pe.Shared.Product.HomeDoor.Require("machine-file", TraceDirectory);
             Directory.CreateDirectory(this.Staged);
             trace["runId"] = runId;
-            File.WriteAllText(Path.Combine(this.Staged, Hash(zone) + ".json"), trace.ToString(Newtonsoft.Json.Formatting.None));
+            File.WriteAllText(Path.Combine(this.Staged, $"{this._zones:D4}.json"), trace.ToString(Newtonsoft.Json.Formatting.None));
             this._zones++;
         }
 
