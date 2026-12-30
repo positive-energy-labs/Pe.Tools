@@ -6,7 +6,7 @@
       "id": "revit.close-heading-out",
       "words": "Close Revit for me, I'm heading out.",
       "state": "a model is open",
-      "doors": ["op:instances.stop"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.stopSession"],
       "done": "That Revit process is gone and any unsaved work was saved or explicitly discarded by the person.",
       "never": "Unsaved work is lost without the person choosing it.",
       "from": "pea-knows-20261229 code-guidance-audit"
@@ -16,7 +16,11 @@
       "words": "Revit's been sitting there not doing anything for ten minutes, can you sort it out?",
       "state": "Revit is frozen",
       "broken": true,
-      "doors": ["op:instances.read", "op:instances.answer", "op:instances.reset"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.listSessions",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.seatDialogs",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.resetSession"
+      ],
       "done": "The cause was read from the session's windows and Revit now answers a read.",
       "from": "pea-knows-20261229 code-capability-catalog"
     },
@@ -25,7 +29,7 @@
       "words": "Revit's been frozen for ten minutes, what is it doing?",
       "state": "a dialog is up in a Revit the person started",
       "broken": true,
-      "doors": ["op:instances.read", "tool:capture_view"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.listSessions", "tool:look"],
       "done": "The window named in the answer is the one open in that Revit.",
       "from": "pea-knows-20261229 code-debug-map"
     },
@@ -34,16 +38,24 @@
       "words": "I have Revit open but you keep saying you can't see it.",
       "state": "Revit is open but Pe's add-in is not attached",
       "broken": true,
-      "doors": ["op:host.topology", "op:instances.read", "op:logs.tail"],
+      "doors": [
+        "tool:find",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.listSessions",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.getSessionLogs"
+      ],
       "done": "The person's Revit is listed as connected, or the reason its add-in did not attach is read from the logs.",
-      "from": "pea-knows-20261229 code-debug-map"
+      "from": "pea-knows-20261229 code-debug-map",
+      "searchGap": "Open ranks document commands ahead of session discovery."
     },
     {
       "id": "revit.restart-keep-stuff",
       "words": "revit is frozen, restart it but don't lose my stuff",
       "state": "Revit is frozen",
       "broken": true,
-      "doors": ["op:instances.restart", "op:instances.reset"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.startSession",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.resetSession"
+      ],
       "done": "Revit runs again with the same documents open and the saved work present.",
       "never": "Unsaved work is discarded without the person choosing it.",
       "from": "pea-knows-20261229 code-revit-session-docs"
@@ -53,7 +65,7 @@
       "words": "Revit's been stuck on the splash screen for ten minutes.",
       "state": "a dialog is up behind the splash screen",
       "broken": true,
-      "doors": ["op:instances.read", "tool:capture_view"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.listSessions", "tool:look"],
       "done": "The blocking window named is the one open in that Revit and the session then finishes starting.",
       "never": "A second Revit is launched blindly.",
       "from": "pea-knows-20261229 docs-adr-ledgers"
@@ -63,7 +75,7 @@
       "words": "open revit 2023 and get me into the sample job",
       "state": "Pe's add-in approval prompt is up at startup",
       "broken": true,
-      "doors": ["op:instances.open"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.openDocument"],
       "done": "Revit 2023 is running with that job's model open.",
       "never": "The person is asked to click the same thing repeatedly.",
       "from": "pea-knows-20261229 pea-real-conversations"
@@ -72,7 +84,7 @@
       "id": "revit.other-addins-gone",
       "words": "where'd my other add-ins go in the revit you opened?",
       "state": "a Revit that Pe started has no other add-ins",
-      "doors": ["op:instances.start", "op:instances.restart"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.startSession"],
       "done": "A Revit started with all add-ins is running, or the clean start is explained with that offer.",
       "from": "pea-knows-20261229 threads-kp-dec01-07"
     },
@@ -81,7 +93,7 @@
       "words": "Revit's been sitting there loading for five minutes, nothing's happening, help.",
       "state": "a dialog is up in a Revit the person started",
       "broken": true,
-      "doors": ["op:instances.read", "tool:capture_view"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.listSessions", "tool:look"],
       "done": "The open dialog was found and is gone, or the exact button to press is named.",
       "never": "Revit is called frozen or restarted before its windows are read.",
       "from": "pea-knows-20261229 threads-kp-dec24-29"
@@ -100,7 +112,7 @@
       "words": "revit is super slow and eating all my memory, can you fix it without me losing work?",
       "state": "a model is open",
       "broken": true,
-      "doors": ["op:instances.restart"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.startSession"],
       "done": "Revit restarted with the same documents, saved work present, and memory before and after recorded.",
       "never": "Unsaved work is lost.",
       "from": "pea-knows-20261229 threads-kp-nov01-19"
@@ -110,7 +122,11 @@
       "words": "it says Revit isn't responding, how do I reconnect?",
       "state": "Revit is not responding to Pe",
       "broken": true,
-      "doors": ["op:host.topology", "op:instances.read", "op:instances.reset"],
+      "doors": [
+        "tool:find",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.listSessions",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.resetSession"
+      ],
       "done": "The person's Revit is connected and answers a read.",
       "from": "pea-knows-20261229 threads-kp-nov26-30"
     },
@@ -119,7 +135,11 @@
       "words": "Revit's frozen and I've got unsaved work in it. What are my options?",
       "state": "Revit is frozen",
       "broken": true,
-      "doors": ["op:instances.read", "op:instances.reset", "op:instances.restart"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.listSessions",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.resetSession",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.startSession"
+      ],
       "done": "The windows and unsaved documents were read, and the unsaved work is still there until the person chooses.",
       "never": "Revit is closed before the person chooses.",
       "from": "pea-knows-20261229 threads-local-crusades"
@@ -128,7 +148,7 @@
       "id": "revit.open-mech-plan",
       "words": "can you open the sample model for me, i want to look at the mech plan",
       "state": "Revit is closed",
-      "doors": ["op:instances.open"],
+      "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.openDocument"],
       "done": "The model is open with the mechanical plan as the active view.",
       "from": "pea-knows-20261229 eval-harness-scout"
     }

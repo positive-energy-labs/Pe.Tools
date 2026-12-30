@@ -743,7 +743,12 @@ describe("makeInProcDoor: the routes run in-process under each request's own ide
         "TypeError: The in-process Pe door is closed.",
       );
 
-      const broken = new Refused({ problem: "command.failed", status: 500, message: "no" });
+      const broken = new Refused({
+        next: { kind: "internal" },
+        problem: "command.failed",
+        status: 500,
+        message: "no",
+      });
       const failed = yield* makeInProcDoor(Layer.effectDiscard(Effect.fail(broken))).pipe(
         Effect.flip,
       );

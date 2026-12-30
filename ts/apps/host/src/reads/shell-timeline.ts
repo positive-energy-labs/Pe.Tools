@@ -440,6 +440,6 @@ export function projectShellTimeline(
       ? null
       : events.length
         ? "No sync history yet for this model: Pe.Tools has not seen a synchronize of it from this computer. Syncs made on other computers are not recorded here."
-        : "No history yet for this model, syncs included: Pe.Tools on this computer has recorded nothing under this documentKey. Check the key with pe_find, or look for the model in shell.activity.",
+        : "No history yet for this model, syncs included: Pe.Tools on this computer has recorded nothing under this documentKey. Check the key with find(), or look for the model in shell.activity.",
   };
 }

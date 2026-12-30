@@ -23,6 +23,7 @@ function* batches<T>(items: Iterable<T>, size: (item: T) => number) {
 
 const unavailable = () =>
   new Refused({
+    next: { kind: "again" },
     problem: "space.unavailable",
     status: 503,
     message: "Space geometry storage is unavailable",
@@ -74,6 +75,7 @@ export const stageGeometry = Effect.fn("Space.stageGeometry")(function* (
   for (const [sha, bytes] of chunks)
     if (expected.get(sha) !== bytes.byteLength)
       return yield* new Refused({
+        next: { kind: "again" },
         problem: "space.invalid",
         status: 400,
         message: `Chunk ${sha} is not in the manifest`,

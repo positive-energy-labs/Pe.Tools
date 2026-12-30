@@ -14,7 +14,7 @@ test("no CLI subcommand and no --help materializes skills into the user's Docume
   console.log = () => {};
   try {
     const { runPeaMain } = await import("../src/cli.ts");
-    for (const args of [[], ["--help"], ["script", "--help"], ["host", "--help"], ["script"]])
+    for (const args of [[], ["--help"], ["run", "--help"], ["look", "--help"], ["find", "--help"]])
       await runPeaMain(args).catch(() => {});
     await expect(access(path.join(productHome, ".agents", "skills"))).rejects.toThrow();
   } finally {
@@ -25,41 +25,26 @@ test("no CLI subcommand and no --help materializes skills into the user's Docume
   }
 });
 
-test("real pea CLI rejects unsupported preview/mode flags (including = forms) while keeping --help and -- terminator", async () => {
+test("the CLI accepts the four commands, browser and stdio transport, and rejects unsupported flags", async () => {
   const log = console.log;
   console.log = () => {};
   try {
-    const { runPeaMain } = await import("../src/cli.ts");
-    const badCases: Array<[string[], RegExp]> = [
-      [
-        ["host", "call", "--key", "op:scripting.execute", "--mode", "safe"],
-        /Unknown option '--mode' for 'host call'/,
-      ],
-      [
-        ["host", "call", "--key=op:scripting.execute", "--mode=safe"],
-        /Unknown option '--mode' for 'host call'/,
-      ],
-      [
-        ["script", "execute", "--source-path", "src/Run.cs", "--permission-mode", "ReadOnly"],
-        /Unknown option '--permission-mode' for 'script execute'/,
-      ],
-      [
-        ["script", "execute", "--source-path=src/Run.cs", "--permission-mode=ReadOnly"],
-        /Unknown option '--permission-mode' for 'script execute'/,
-      ],
-      [
-        ["script", "execute", "--source-path", "src/Run.cs", "--rollback=false"],
-        /Boolean option '--rollback' does not accept an inline value \('=false'\)/,
-      ],
-    ];
-    for (const [bad, pattern] of badCases) {
-      await expect(runPeaMain(bad), bad.join(" ")).rejects.toThrow(pattern);
-    }
-    await expect(runPeaMain(["host", "call", "--", "--mode", "safe"])).rejects.toThrow(
-      /Provide --key <operation\.key>\./,
+    const { runPeaMain, getPeaCliCommandNames } = await import("../src/cli.ts");
+    expect(getPeaCliCommandNames().sort()).toEqual([
+      "browser",
+      "cancel",
+      "find",
+      "look",
+      "mcp",
+      "run",
+    ]);
+    for (const flag of ["--rollback", "--rollback=false", "--permission-mode=ReadOnly"])
+      await expect(runPeaMain(["run", flag])).rejects.toThrow(/Unknown option/);
+    await expect(runPeaMain(["run", "--allow-irreversible=false"])).rejects.toThrow(
+      /Boolean option/,
     );
-    await expect(runPeaMain(["host", "call", "--help"])).resolves.toBeUndefined();
-    await expect(runPeaMain(["script", "execute", "--help"])).resolves.toBeUndefined();
+    await expect(runPeaMain(["find", "--help"])).resolves.toBeUndefined();
+    await expect(runPeaMain(["run", "--", "--mode"])).rejects.toThrow(/ENOENT/);
   } finally {
     console.log = log;
   }

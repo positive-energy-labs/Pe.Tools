@@ -3,7 +3,6 @@ import { HOST_CONTRACT_VERSION } from "./build-stamp.ts";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import {
   bridgeSessionsListSchema,
-  HostLogTarget,
   type BridgeSessionsListData,
 } from "@pe/host-contracts/operation-types";
 import { spawnHostChild } from "@pe/host-internal/host-child";
@@ -287,11 +286,11 @@ function readRequestedLogFiles(
 ): Effect.Effect<HostLogFileData[], LocalOpError, FileSystem.FileSystem> {
   const logs = productLogPaths(config);
   switch (request.target) {
-    case HostLogTarget.Host:
+    case "Host":
       return Effect.all([readLogFile("host", logs.hostLogPath, request.tailLineCount)]);
-    case HostLogTarget.Revit:
+    case "Revit":
       return Effect.all([readLogFile("revit", logs.revitAppLogPath, request.tailLineCount)]);
-    case HostLogTarget.All:
+    case "All":
       return Effect.all([
         readLogFile("host", logs.hostLogPath, request.tailLineCount),
         readLogFile("revit", logs.revitAppLogPath, request.tailLineCount),

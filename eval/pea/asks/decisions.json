@@ -6,7 +6,7 @@
       "id": "decisions.bedroom-airflow-source",
       "words": "What did we settle on for the bedroom airflow, and where did that number come from?",
       "state": "a model is open",
-      "doors": ["op:decisions.read"],
+      "doors": ["tool:run"],
       "done": "The number equals the recorded decision and the cited source is the one stored beside it.",
       "never": "A number is given when nothing was recorded.",
       "from": "pea-knows-20261229 code-capability-catalog"
@@ -15,7 +15,7 @@
       "id": "decisions.pipe-size-reasons",
       "words": "I keep picking pipe sizes and three weeks later nobody remembers why. Can we keep track so the others on the job see it too?",
       "state": "a model is open",
-      "doors": ["op:decisions.record", "skill:@product/skills/build-pod"],
+      "doors": ["tool:run", "skill:general/build-pod"],
       "done": "A recorded pipe size with its reason is in the shared project folder and reads back.",
       "from": "pea-knows-20261229 code-pods"
     },
@@ -24,7 +24,7 @@
       "words": "It says it can't save my choice because it doesn't know who I am?",
       "state": "not signed in to Autodesk",
       "broken": true,
-      "doors": ["op:project.home.get", "op:decisions.record"],
+      "doors": ["tool:run"],
       "done": "The choice is recorded under the person's Autodesk name and reads back.",
       "from": "pea-knows-20261229 code-pods"
     },
@@ -32,7 +32,7 @@
       "id": "decisions.picks-must-last",
       "words": "these pump picks have to still be here in six months for the whole team",
       "state": "the model's project folder is chosen and the picks are saved on this computer only",
-      "doors": ["op:decisions.record", "skill:@product/skills/build-pod"],
+      "doors": ["tool:run", "skill:general/build-pod"],
       "done": "Each pick is a file in the project folder or a parameter value read back from the model.",
       "from": "pea-knows-20261229 code-pods"
     }

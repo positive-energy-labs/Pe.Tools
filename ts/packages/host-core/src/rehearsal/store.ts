@@ -35,7 +35,7 @@ export class RehearsalOutcomes extends Context.Service<
 >()("pe/RehearsalOutcomes") {}
 
 const refused = (problem: RefusalCode, message: string, status = 409) =>
-  new Refused({ problem, message, status });
+  new Refused({ next: { kind: "again" }, problem, message, status });
 const unavailable = () => refused("rehearsal.unavailable", "Rehearsal storage unavailable.", 503);
 
 const revision = (a: RehearsalAlternative) => `${a.id}/${a.revision}`;

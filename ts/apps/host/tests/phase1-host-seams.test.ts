@@ -333,18 +333,17 @@ describe("Wave 2 Phase 1 desktop seams", () => {
       });
       expect(admitted.status, await admitted.text()).toBe(202);
       await expect.poll(() => sent.length).toBe(2);
-      const bothDoors = async () => [
+      const admission = async () => [
         await refusal("/actions", { key: "scripting.execute", ...script("second") }),
-        await refusal("/pe/do", { key: "op:scripting.execute", ...script("second") }),
       ];
       const reused = { code: "action.id-reused", claimsUnsent: false };
-      expect(await bothDoors()).toEqual([reused, reused]);
+      expect(await admission()).toEqual([reused]);
 
       const db = new DatabaseSync(join(isolatedStateDir, "pe.db"));
       try {
         db.exec("ALTER TABLE command RENAME TO command_away");
         const storage = { code: "journal.storage", claimsUnsent: false };
-        expect(await bothDoors()).toEqual([storage, storage]);
+        expect(await admission()).toEqual([storage]);
       } finally {
         db.exec("ALTER TABLE command_away RENAME TO command");
         db.close();

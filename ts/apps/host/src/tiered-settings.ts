@@ -212,6 +212,7 @@ export const settingsGatewayLocal = (
     });
     if (!wrote.ok)
       throw new Refused({
+        next: { kind: "again" },
         problem: "settings.write",
         status: wrote.status,
         message: wrote.message,

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { routeAt } from "../../../apps/web/src/navigation/model.ts";
-import { routeAddress, routeKeys, routeViewRoutes } from "@pe/host-contracts/agent";
+import { routeAddress, routeKeys } from "@pe/host-contracts/agent";
 import { appRouteByKey, appRouteByPath } from "@pe/host-contracts/agent";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 
@@ -20,7 +20,7 @@ test("the checked launch and web addresses agree with the declared route identit
   expect(appRouteByKey("pea")).toBeUndefined();
   expect(routeAt("/session-admin")).toBe("session-admin");
   expect(appRouteByKey("session-admin")).toBeUndefined();
-  expect(routeViewRoutes).not.toContain("session-admin");
+  expect(routeAddress("session-admin").agent).toBeUndefined();
 });
 
 test("every web file route the frame mounts has a manifest entry", () => {

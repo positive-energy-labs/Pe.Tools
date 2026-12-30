@@ -2,7 +2,7 @@ import { storedFiles } from "@pe/host-contracts/node/kinds";
 import type { StoredFile } from "@pe/host-contracts/node/kinds";
 import { stateDirectory, stateTree } from "@pe/host-contracts/node/service-identity";
 import type {
-  PodList,
+  podListResponseSchema,
   PodMember,
   PodMemberComposeResponse,
   PodMemberSaveRequest,
@@ -165,7 +165,7 @@ export const listPods = Effect.fnUntraced(function* (ctx: PodContext = {}) {
     kept: { work: keptSays.work, record: keptSays.record, setting: keptSays.setting },
     ...projectPodsNote(ctx),
     unreadable: found.unreadable,
-  } satisfies PodList;
+  } satisfies typeof podListResponseSchema.Type;
 });
 
 export const resolvePodIdentity = Effect.fnUntraced(function* (

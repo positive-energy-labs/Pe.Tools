@@ -1,3 +1,4 @@
+import { runHost } from "./run-helpers.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -257,7 +258,9 @@ describe("J4 every Space kind: one dispatch, live acquire-on-miss, closed answer
       try {
         const mcp = await offline.mcp();
         const viaPea = async (input: unknown) => {
-          const res = await mcp.callTool("pe_read", { key: "op:space.query", input });
+          const res = await runHost(mcp, "operation.call", {
+            body: { key: "space.query", request: input },
+          });
           expect(res.isError, res.text).toBe(false);
           return (res.parsed.value ?? res.parsed.result ?? res.parsed) as Record<string, any>;
         };

@@ -1,3 +1,5 @@
+import { runCells, runWork } from "./run-helpers.ts";
+import { bindFile } from "@pe/host-contracts/agent";
 import revitAnswers from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
 import { gestures, openBrowser } from "@pe/browser";
 import {
@@ -393,14 +395,11 @@ async function openSheetHost(world: ReturnType<typeof createSheetWorld>) {
       .toBe(true);
   };
   const paramWork = async () => {
-    const read = await pea.callTool("pe_read", {
-      key: "route:parameter-values",
-      documentKey: DOC_KEY,
-    });
+    const read = await runWork(pea, "parameter-values");
     const answer = read.parsed.spilled
       ? JSON.parse(readFileSync(String(read.parsed.path), "utf8"))
       : read.parsed;
-    expect(answer, read.text).toMatchObject({ ok: true });
+    expect(answer, read.text).toMatchObject({ status: "succeeded" });
     return answer.result as {
       doc: {
         targets: Record<
@@ -428,12 +427,12 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
   await setFilter("EF-1, EF-2");
   await expect.poll(bodyText).toContain("2/6");
 
-  const settings = { key: "route:settings", file: "firm/Settings/ducts.json" };
-  const firmDraft = await pea.callTool("pe_do", {
-    ...settings,
-    key: "route:settings.edit",
-    expectedRevision: 0,
-    input: {
+  const settings = bindFile({ home: "firm", path: "Settings/ducts.json" });
+  const firmDraft = await runCells(
+    pea,
+    "settings",
+    0,
+    {
       asked: true,
       edits: [
         {
@@ -442,21 +441,17 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
         },
       ],
     },
+    settings,
+  );
+  expect(firmDraft.parsed, firmDraft.text).toMatchObject({ status: "succeeded" });
+  const peaStage = await runCells(pea, "parameter-values", 0, {
+    edits: [
+      { target: { at: "parameter", canonical: FAN_TYPE }, text: "420 CFM" },
+      { target: { at: "parameter", canonical: HIDDEN }, text: "310 CFM" },
+      { target: { at: "parameter", canonical: PUMP_TYPE }, text: "80 GPM" },
+    ],
   });
-  expect(firmDraft.parsed, firmDraft.text).toMatchObject({ ok: true });
-  const peaStage = await pea.callTool("pe_do", {
-    key: "route:parameter-values.edit",
-    documentKey: DOC_KEY,
-    expectedRevision: 0,
-    input: {
-      edits: [
-        { target: { at: "parameter", canonical: FAN_TYPE }, text: "420 CFM" },
-        { target: { at: "parameter", canonical: HIDDEN }, text: "310 CFM" },
-        { target: { at: "parameter", canonical: PUMP_TYPE }, text: "80 GPM" },
-      ],
-    },
-  });
-  expect(peaStage.parsed, peaStage.text).toMatchObject({ ok: true });
+  expect(peaStage.parsed, peaStage.text).toMatchObject({ status: "succeeded" });
 
   await expect.poll(() => cellState("0:1")).toMatchObject({ value: "500 CFM", staged: null });
   expect(await cellState("1:1")).toMatchObject({ value: "500 CFM", staged: null });
@@ -499,7 +494,7 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
   });
   expect(world.model.writes[0]?.edits.map((edit) => edit.parameterId)).toEqual([901]);
   expect(existsSync(world.model.firmFile)).toBe(false);
-  expect((await pea.callTool("pe_read", settings)).parsed).toMatchObject({
+  expect((await runWork(pea, "settings", settings)).parsed).toMatchObject({
     result: { doc: { fields: { "/designFriction": { edit: { value: 0.12 } } } } },
   });
   expect(afterApply.doc.targets[PUMP_KEY]?.suggestion?.value).toMatchObject({

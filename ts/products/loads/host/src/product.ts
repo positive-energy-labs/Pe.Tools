@@ -33,6 +33,7 @@ const chosenFile = Effect.fn("Loads.chosenFile")(function* (
   const { source } = chosen(decisions);
   if (!source)
     return yield* new Refused({
+      next: { kind: "again" },
       problem: "loads.no-report",
       status: 404,
       message: problem?.message ?? none,
@@ -44,7 +45,10 @@ const chosenFile = Effect.fn("Loads.chosenFile")(function* (
 
 const readReport = (...from: Parameters<typeof importedLoadReport>) =>
   importedLoadReport(...from).pipe(
-    Effect.mapError(({ problem, message }) => new Refused({ problem, status: 422, message })),
+    Effect.mapError(
+      ({ problem, message }) =>
+        new Refused({ next: { kind: "again" }, problem, status: 422, message }),
+    ),
   );
 const imported =
   (publish: (report: ImportedLoadReport) => PublishedReading) =>

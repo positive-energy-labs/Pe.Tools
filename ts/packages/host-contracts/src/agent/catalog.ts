@@ -6,7 +6,7 @@ import {
   opTouches,
 } from "../../generated/host-ops.generated.ts";
 import type { HostOperationDefinition } from "../contracts/index.ts";
-export const opEffect = { ...nativeOpEffect, WorkWrite: "WorkWrite" } as const;
+const opEffect = { ...nativeOpEffect, WorkWrite: "WorkWrite" } as const;
 export { opCardinality, opCost, opSubject, opTouches };
 type Value<T> = T[keyof T];
 export interface CatalogAxes {

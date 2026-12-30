@@ -1,3 +1,4 @@
+import { runCells } from "./run-helpers.ts";
 import { gestures, openBrowser } from "@pe/browser";
 import type { CellLike } from "@pe/host-contracts/agent";
 import { randomUUID } from "node:crypto";
@@ -8,14 +9,7 @@ import { expect, test } from "vite-plus/test";
 import { webClient } from "../../../scripts/web-paths.ts";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
-import {
-  bootHost,
-  DOC_KEY,
-  jsonReply,
-  openMcpSession,
-  rawHttp,
-  SESSION_ID,
-} from "./action-host.ts";
+import { bootHost, DOC_KEY, jsonReply, openMcpSession, rawHttp } from "./action-host.ts";
 import { typeOverUnansweredSave } from "./unanswered-save.ts";
 
 const examples = resolve(import.meta.dirname, "../../../../examples/pods");
@@ -206,14 +200,13 @@ test.each(pages)(
 
       const pea = await openMcpSession(host.baseUrl, { authorization: "Bearer pea-bearer" });
       await type(second);
-      const edited = await pea.callTool("pe_do", {
-        key: `route:${pod}.edit`,
-        documentKey: DOC_KEY,
-        session: SESSION_ID,
-        expectedRevision: (await work(DOC_KEY)).revision,
-        input: { edits: [{ target: { at: "cell", product: pod, cell }, value: peas }] },
+      const edited = await runCells(pea, pod, (await work(DOC_KEY)).revision, {
+        edits: [{ target: { at: "cell", product: pod, cell }, value: peas }],
       });
-      expect(edited.parsed, edited.text).toMatchObject({ ok: true, result: { ok: true } });
+      expect(edited.parsed, edited.text).toMatchObject({
+        status: "succeeded",
+        result: { ok: true },
+      });
       await expect.poll(proposed).toMatchObject({ value: peas, by: "pea" });
       await expect
         .poll(pageHolds)

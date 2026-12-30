@@ -1,5 +1,5 @@
 import {
-  capabilityActOutcomeSchema,
+  pageLaunchOutcomeSchema,
   documentKeyOf,
   type ExecutionTarget,
   type OpenFence,
@@ -42,7 +42,7 @@ export const admitOp = (key: string, input: object, target: OpenedTarget | null)
 
 export async function postRevitCommand(commandId: string, target: OpenedTarget) {
   const response = await peClient.response(
-    "capabilities.act",
+    "pages.launch",
     {
       body: {
         id: crypto.randomUUID(),
@@ -57,5 +57,5 @@ export async function postRevitCommand(commandId: string, target: OpenedTarget) 
     const { code, message } = await readPeError(response);
     return { kind: "refused" as const, code, reason: message, notDispatched };
   }
-  return { ...capabilityActOutcomeSchema.parse(await response.json()), notDispatched };
+  return { ...pageLaunchOutcomeSchema.parse(await response.json()), notDispatched };
 }

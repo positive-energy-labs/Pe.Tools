@@ -23,7 +23,7 @@ import {
   PARAMETER_VALUES_ROUTE,
   routeAddress,
   routeOf,
-  SHELL_TIMELINE_READ,
+  shellTimeline,
   shellTimelineSchema,
   workKey,
   type DocumentKey,
@@ -220,7 +220,7 @@ export function ShellTimelineBand({
   recorded?: ReactNode;
 }) {
   const read = useRead<ShellTimeline>(
-    SHELL_TIMELINE_READ,
+    shellTimeline.key,
     { document },
     { schema: shellTimelineSchema, client: explicitPeClient },
   );

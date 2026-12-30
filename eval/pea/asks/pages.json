@@ -15,9 +15,33 @@
       "id": "pages.sheet-pictures-together",
       "words": "Put those pictures of the sheets you just took on one page I can send the architect.",
       "state": "Pea has just captured several sheet views",
-      "doors": ["skill:@product/skills/make-page"],
+      "doors": ["skill:general/make-page"],
       "done": "One page opens and shows every captured sheet picture.",
       "from": "field feedback 2026-12"
+    },
+    {
+      "id": "pages.visual",
+      "words": "Show me how this works with a diagram",
+      "doors": ["skill:general/show-me"],
+      "state": "A design is under discussion",
+      "done": "The requested explanation or design discussion uses the supplied design.",
+      "from": "ADR 0083"
+    },
+    {
+      "id": "pages.explore",
+      "words": "Explore rival designs for the plant room",
+      "doors": ["skill:general/muse"],
+      "state": "A design is under discussion",
+      "done": "The requested explanation or design discussion uses the supplied design.",
+      "from": "ADR 0083"
+    },
+    {
+      "id": "pages.interview",
+      "words": "Interview me about the design and challenge my assumptions",
+      "doors": ["skill:general/grill"],
+      "state": "A design is under discussion",
+      "done": "The requested explanation or design discussion uses the supplied design.",
+      "from": "ADR 0083"
     }
   ]
 }

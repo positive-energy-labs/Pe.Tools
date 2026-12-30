@@ -3,7 +3,7 @@ import { opEffect } from "../../generated/host-ops.generated.ts";
 import type { OpKey, OpRequestOf, OpResponseOf } from "../operation-types.ts";
 import type { PeRouteInput, PeRouteOutput } from "../pe-api.ts";
 import { commandTable, type CommandKey } from "./command-axes.ts";
-import type { httpRoutes } from "./command-catalog.ts";
+import type { httpRoutes } from "./http-routes.ts";
 import type { builtinHostActions } from "./semantic-actions.ts";
 
 type Effect = Exclude<(typeof opEffect)[keyof typeof opEffect], "Unset"> | "WorkWrite";

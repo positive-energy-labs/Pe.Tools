@@ -12,8 +12,6 @@ export interface PeaToolHost {
 }
 
 export interface McpToolContext {
-  readonly agent: { readonly toolCallId: string };
-  readonly mcp: { readonly extra: { readonly requestId: unknown } };
   readonly host: PeaToolHost;
 }
 

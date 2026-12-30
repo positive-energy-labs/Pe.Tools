@@ -36,7 +36,19 @@ export function sessionFreshnessVersion(session: RevitSessionRef): string {
 }
 
 const refused = (problem: RefusalCode, message: string, status = 409) =>
-  new Refused({ problem, message, status });
+  new Refused({
+    next:
+      problem === "document-closed"
+        ? { kind: "use", target: "ts:@positive-energy/sdk-client#RevitAgentClient.openDocument" }
+        : problem === "ambiguous" ||
+            problem === "session-required" ||
+            problem === "no-revit-session"
+          ? { kind: "use", target: "ts:@positive-energy/sdk-client#RevitAgentClient.listSessions" }
+          : { kind: "again" },
+    problem,
+    message,
+    status,
+  });
 
 export function resolveRoster(
   roster: FleetRoster,
@@ -70,12 +82,12 @@ export function resolveRoster(
     if (!candidates.length)
       return refused(
         "document-closed",
-        "That document is not open in Revit. Call pe_find for the documents open now, or open it with op:instances.open.",
+        "That document is not open in Revit. Call find for the documents open now, or open it with openDocument.",
       );
     if (policy !== "lookup" && candidates.length > 1)
       return refused(
         "ambiguous",
-        "That document is open more than once in Revit. Pass its session from pe_find with documentKey to choose one.",
+        "That document is open more than once in Revit. Pass its session from find with documentKey to choose one.",
       );
     const matches = documentFence
       ? candidates.filter((doc) => sameOpenFence(doc.act.fence, documentFence))
@@ -85,7 +97,7 @@ export function resolveRoster(
     if (matches.length > 1)
       return refused(
         "ambiguous",
-        "That document is open more than once in Revit. Pass its session from pe_find with documentKey to choose one.",
+        "That document is open more than once in Revit. Pass its session from find with documentKey to choose one.",
       );
     document = matches[0];
   } else if (sessions.length > 1)
@@ -213,6 +225,7 @@ export const revitReadLayer: Layer.Layer<RevitRead, never, RevitFleet> = Layer.e
       const safety = hostOpSafety[key];
       if (!safety || (safety.effect !== "Read" && safety.effect !== "TransactRead")) {
         return yield* new Refused({
+          next: { kind: "again" },
           problem: "read.intent",
           message: `Only declared native Reads can be admitted through RevitRead ('${key}').`,
           status: 409,

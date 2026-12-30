@@ -26,7 +26,7 @@ function walk(dir: string): string[] {
 }
 
 const KNOWN_PUBLICATION_READS: Record<string, number> = {
-  "apps/host/src/command-registry.ts": 1,
+  "apps/host/src/action-runtime.ts": 1,
   "apps/host/src/settings-file-work.ts": 3,
   "apps/host/src/slots/findings.ts": 2,
   "apps/host/src/work-start.ts": 1,

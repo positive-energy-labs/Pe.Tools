@@ -3,6 +3,7 @@ import { SourceTextModule } from "node:vm";
 import { context, payload, readArtifact, respond, type Artifact } from "../../sdk/ipc.ts";
 
 const modules = new Map([
+  ["@pe/documents", new URL("../../sdk/documents.ts", import.meta.url).href],
   ["@pe/revit", new URL("../../sdk/revit.ts", import.meta.url).href],
   ["@pe/sdk", new URL("../../sdk/sdk.ts", import.meta.url).href],
   ["@pe/ducts", new URL("../../../ducts/index.mjs", import.meta.url).href],

@@ -1,10 +1,6 @@
 import { z } from "zod";
 import { jsonValue } from "./places.ts";
-import { routeViewRoutes, type RouteViewRoute } from "./route-address.ts";
 import { placeOpenIdentitySchema } from "./shell-state.ts";
-
-export const builtinViewRoute = (route: string): RouteViewRoute | null =>
-  routeViewRoutes.find((key) => key === route) ?? null;
 
 export const routeFacingSchema = z.enum(["tutorial", "settings"]);
 export type RouteFacing = z.infer<typeof routeFacingSchema>;

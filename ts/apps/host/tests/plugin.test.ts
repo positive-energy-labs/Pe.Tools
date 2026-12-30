@@ -498,7 +498,14 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     expect(await clientWake.text()).toContain("auth.read-only");
     for (const key of ["pea.run", "route:pea.run"]) {
       await (await wake("/call", { key, request: { prompt: "Go" } })).body?.cancel();
-      await (await wake("/pe/do", { key, input: { prompt: "Go" } })).body?.cancel();
+      await (
+        await wake("/actions", {
+          id: crypto.randomUUID(),
+          target: { kind: "host" },
+          key,
+          input: { prompt: "Go" },
+        })
+      ).body?.cancel();
     }
     expect(woken).toEqual([]);
     const clientShutdown = await fetch(`${base}/admin/shutdown`, {
@@ -587,8 +594,7 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
       result?: { tools?: Array<{ name: string }> };
     };
     const toolNames = toolsJson.result?.tools?.map((t) => t.name) ?? [];
-    expect(toolNames).toContain("pe_read");
-    expect(toolNames).toContain("pe_find");
+    expect(toolNames.sort()).toEqual(["find", "look", "pe_feedback", "run"]);
 
     const findCall = await fetch(`${base}/pe/mcp`, {
       method: "POST",
@@ -597,7 +603,7 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
         jsonrpc: "2.0",
         id: 3,
         method: "tools/call",
-        params: { name: "pe_find", arguments: {} },
+        params: { name: "find", arguments: {} },
       }),
     });
     expect(findCall.status).toBe(200);

@@ -6,7 +6,7 @@
       "id": "sizing.fc4-big-enough",
       "words": "Is FC-4 big enough? Here's the cut sheet.",
       "state": "a model is open and a PDF is supplied",
-      "doors": ["skill:@product/skills/size-equipment"],
+      "doors": ["skill:general/size-equipment"],
       "done": "Capacity as a percentage of load is shown from the cut sheet and report; where limits are blank there is no pass verdict.",
       "never": "A pass is declared with blank limits, or the choice is said to be in Revit when it is not.",
       "from": "pea-knows-20261229 code-products-engineering"

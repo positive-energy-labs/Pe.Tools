@@ -193,7 +193,7 @@ export const actionControls = {
   },
 } as const satisfies Record<string, Command>;
 
-export type LocalCatalog = readonly HostLocalCatalogEntry<string>[];
+type LocalCatalog = readonly HostLocalCatalogEntry<string>[];
 const hostActionHead = (local: LocalCatalog) =>
   ({
     "ops.read": {

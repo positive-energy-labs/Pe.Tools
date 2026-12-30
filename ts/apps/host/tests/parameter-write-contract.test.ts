@@ -374,6 +374,7 @@ test.each([false, true])(
           Effect.gen(function* () {
             yield* sheet.run(prepared, step);
             return yield* new Refused({
+              next: { kind: "again" },
               problem: "settings.write",
               message: "File locked",
               status: 409,

@@ -8,7 +8,7 @@ import {
   builtinLocalSchemas,
 } from "@pe/host-contracts/operation-types";
 import { RequestIdentity } from "@pe/host-core";
-import { linkedCatalog, peRoutes } from "@pe/product-catalog/catalog";
+import { peRoutes } from "@pe/product-catalog/catalog";
 import { Cause, Context, Effect, Exit, Layer, Schema } from "effect";
 import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
 import { NetAddress } from "effect/net";
@@ -139,26 +139,7 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     expect(status.status).toBe(200);
     expect(((await status.json()) as { lane?: string }).lane).toBe("dev");
 
-    const ops = await fetch(`${base}/ops`, {
-      headers: { [HOST_RPC_BRIDGE_SESSION_HEADER]: "missing-attachment" },
-    });
-    expect(ops.status).toBe(200);
-    expect(await ops.json()).toMatchObject({
-      bridgeCatalogError: "The exact bridge attachment is no longer available",
-    });
-
-    const unnamedOps = await fetch(`${base}/ops`);
-    expect(unnamedOps.status).toBe(200);
-    expect(await unnamedOps.json()).toMatchObject({
-      bridgeCatalogError: expect.stringContaining("session-required"),
-    });
-    expect(await (await fetch(`${base}/ops`)).json()).not.toHaveProperty("bridgeSessionId");
-
-    const conflictingOps = await fetch(`${base}/ops?session=other-attachment`, {
-      headers: { [HOST_RPC_BRIDGE_SESSION_HEADER]: "missing-attachment" },
-    });
-    expect(conflictingOps.status).toBe(400);
-
+    expect((await fetch(base + "/ops")).status).toBe(404);
     const misTargeted = await fetch(`${base}/call`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-pe-context": terminal },
@@ -239,7 +220,7 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     const spa = await fetch(`${base}/work/fans`, { headers: { accept: "text/html" } });
     expect(spa.status).toBe(200);
     expect(await spa.text()).toContain("pe-spa");
-    const opsPage = await fetch(`${base}/ops`, { headers: { accept: "text/html" } });
+    const opsPage = await fetch(`${base}/runs`, { headers: { accept: "text/html" } });
     expect(opsPage.status).toBe(200);
     expect(opsPage.headers.get("cache-control")).toBe("no-cache");
     expect(await opsPage.text()).toContain("pe-spa");
@@ -349,28 +330,27 @@ test("boot refuses an undeclared Pe route", async () => {
 });
 
 test("boot refuses a declared Pe route without a linked policy", async () => {
-  const entries = linkedCatalog().entries as Map<string, unknown>;
-  const saved = entries.get("route:work.list");
-  expect(saved).toBeDefined();
-  entries.delete("route:work.list");
+  const row = peRoutes["work.list"];
+  const saved = row.policy;
+  Reflect.deleteProperty(row, "policy");
   try {
     await expectBootRefusal(HttpRouter.toWebHandler(peMounts()), "Unsealed host route: work.list");
   } finally {
-    if (saved !== undefined) entries.set("route:work.list", saved);
+    Object.assign(row, { policy: saved });
   }
 });
 
 test("boot refuses a Work Act declared as a Reading", async () => {
   const route = peRoutes["work.apply"];
-  const effect = route.catalog.effect;
-  Object.defineProperty(route.catalog, "effect", { value: "Read" });
+  const effect = route.policy.effect;
+  Object.defineProperty(route.policy, "effect", { value: "Read" });
   try {
     await expectBootRefusal(
       HttpRouter.toWebHandler(peMounts()),
       "Host route 'work.apply' declares Read for an Act",
     );
   } finally {
-    Object.defineProperty(route.catalog, "effect", { value: effect });
+    Object.defineProperty(route.policy, "effect", { value: effect });
   }
 });
 

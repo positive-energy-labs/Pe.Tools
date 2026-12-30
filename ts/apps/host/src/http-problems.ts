@@ -1,4 +1,4 @@
-import { everyRefusalCode, type RefusalCode, walls } from "@pe/host-contracts/agent";
+import { everyRefusalCode, type RefusalCode, type NextMove } from "@pe/host-contracts/agent";
 import type { Refusal } from "@pe/host-internal/refused";
 import { Effect, Schema } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
@@ -17,15 +17,11 @@ export type DoorFailure = {
   readonly message: string;
   readonly status: number;
   readonly problem: string;
+  readonly next?: NextMove;
   readonly evidence?: unknown;
   readonly nativeOutcome?: unknown;
   readonly refusal?: Refusal;
   readonly read?: InvalidRead["read"];
-};
-
-export const nextDoor = (code: RefusalCode) => {
-  const next = walls[code];
-  return next === null ? {} : { next };
 };
 
 export const REFUSAL_HEADER = "x-pe-refusal";
@@ -33,7 +29,9 @@ export const REFUSAL_HEADER = "x-pe-refusal";
 export const refusalOf = (response: HttpServerResponse.HttpServerResponse) =>
   everyRefusalCode.find((code) => code === response.headers[REFUSAL_HEADER]);
 
-type HttpRefusal = Pick<DoorFailure, "message" | "status"> & { readonly problem: RefusalCode };
+type HttpRefusal = Pick<DoorFailure, "message" | "status" | "next"> & {
+  readonly problem: RefusalCode;
+};
 
 export function refusalJson(
   door: "identity" | "permission" | "call" | "work",
@@ -44,21 +42,27 @@ export function refusalJson(
   const init = { status, headers: { [REFUSAL_HEADER]: code } };
   switch (door) {
     case "identity":
-      return [{ refusal: { code, detail: message } }, init] as const;
+      return [{ refusal: { code, detail: message, next: failure.next } }, init] as const;
     case "permission":
-      return [{ error: message, refusal: { code, detail: message } }, init] as const;
+      return [
+        { error: message, refusal: { code, detail: message, next: failure.next } },
+        init,
+      ] as const;
     case "call":
       return [
         {
           error: message,
           message,
-          refusal: { code, reason: message, ...nextDoor(code) },
+          refusal: { code, reason: message, next: failure.next },
           ...(neverSent && { notDispatched: true }),
         },
         init,
       ] as const;
     case "work":
-      return [{ ok: false, kind: "error", error: message, refusal: { code } }, init] as const;
+      return [
+        { ok: false, kind: "error", error: message, refusal: { code, next: failure.next } },
+        init,
+      ] as const;
   }
 }
 
@@ -71,6 +75,7 @@ export const doorProblemJson = (failure: DoorFailure) =>
       kind: failure._tag,
       message: failure.message,
       problem: failure.problem,
+      next: failure.next,
       status: failure.status,
       evidence: failure.evidence,
       nativeOutcome: failure.nativeOutcome,
@@ -93,7 +98,7 @@ export const logDoorFailure = ({
   problem,
   status,
   message,
-}: Pick<DoorFailure, "problem" | "message" | "status">) =>
+}: Pick<DoorFailure, "problem" | "message" | "status" | "next">) =>
   Effect.logWarning(
     `door.failed problem=${problem} status=${status} reason=${JSON.stringify(message)}`,
   );

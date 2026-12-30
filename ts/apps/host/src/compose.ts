@@ -150,6 +150,7 @@ export function desktopHostLayer(
         ? readRuntime.productFile(key, args, opening)
         : Effect.fail(
             new Refused({
+              next: { kind: "again" },
               problem: "read.file-unavailable",
               status: 503,
               message: `Host file ${key} is unavailable`,

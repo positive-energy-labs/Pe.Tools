@@ -12,4 +12,4 @@ A person's table-cell edit is one Timeline step. Mod+Z undoes the person's own l
 Apply families shows the exact families.plan preview and commits its sealed plan id through families.apply. Work changes make the review stale. To write now, send source, sources ([{ source, familyNames }]) or include beside work in families.apply; writeIntent does not take them. To leave a change for the person, stage it at patch.edit; a saved Pod file goes there by { pod, path, sha256 }, so /pods can name its version. leftOut in the result names each family it did not write, and why. Results and receipts are readings, never Page or authored Work. The Timeline lists steps; undo and redo take the caller's own last one.
 Start fresh sets unreadable Work aside. Carry over reviews the missing scope and named exclusions, then applies them as one undoable Work write. Both are kernel recovery verbs.
 
-Read route:families with pe_read for its current graph, field schemas and verb inputs from the host.
+Read route:families with host("work.get",...) from @pe/sdk for its current graph, field schemas and verb inputs from the host.

@@ -120,6 +120,18 @@ test("all workspace imports enter host-contracts through package exports", () =>
 
 const insulation = [
   {
+    side: "host",
+    reason:
+      "The legacy window endpoint and Pod job launcher retain their imports until their respective migrations.",
+    declarations: [
+      ["agent/capture.ts", "RevitWindowCaptureRequest"],
+      ["agent/capture.ts", "revitWindowCapturePath"],
+      ["agent/capture.ts", "revitWindowCaptureRequestSchema"],
+      ["node/service-identity.ts", "podNodeArgs"],
+      ["node/service-identity.ts", "podSdkDirectory"],
+    ],
+  },
+  {
     side: "packages/host-core",
     reason: "The portable core ports keep their current receipt imports.",
     declarations: [
@@ -151,6 +163,11 @@ const insulation = [
       ["agent/reading.ts", "Reading"],
       ["agent/reading.ts", "ReadingRequest"],
       ["agent/reading.ts", "readingKey"],
+      ["agent/route-address.ts", "linkDocument"],
+      ["agent/route-address.ts", "openerOf"],
+      ["agent/route-state.ts", "workQuery"],
+      ["agent/value.ts", "readWorks"],
+      ["operation-types.ts", "HostCallError"],
       ["agent/route-address.ts", "placeLink"],
       ["agent/route-address.ts", "placeSearch"],
       ["agent/route-directory.ts", "routePath"],
@@ -233,7 +250,7 @@ const awaitingConsumers = {
 } as const;
 
 function protectedPath(file: string) {
-  return /^(?:apps\/web\/src\/|packages\/web-kernel\/src\/|products\/[^/]+\/(?:domain|contract|web)\/|packages\/(?:browser\/|ui\/|runtime\/src\/basis\.ts$|host-core\/src\/ports\.ts$|product-catalog\/src\/client\/))/.test(
+  return /^(?:apps\/host\/src\/(?:pod-jobs|revit-window-capture)\.ts$|apps\/web\/src\/|packages\/web-kernel\/src\/|products\/[^/]+\/(?:domain|contract|web)\/|packages\/(?:browser\/|ui\/|runtime\/src\/basis\.ts$|host-core\/src\/ports\.ts$|product-catalog\/src\/client\/))/.test(
     file,
   );
 }

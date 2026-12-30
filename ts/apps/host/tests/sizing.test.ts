@@ -1,3 +1,4 @@
+import { runCells, runAction, runWork, runHost } from "./run-helpers.ts";
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { houseChoice } from "@pe/loads/contract/calculated-loads";
@@ -5,7 +6,7 @@ import { sizingDecision, type Finding, type Sizing, type SizingUnit } from "@pe/
 import { afterEach, expect, it } from "vite-plus/test";
 import { tables } from "../../../products/loads/domain/src/made-up-tables.fixture.ts";
 import { house as twoRooms } from "../../../products/loads/domain/src/two-room-house.fixture.ts";
-import { DOC_KEY, SESSION_ID } from "./action-host.ts";
+import { DOC_KEY } from "./action-host.ts";
 import { reportRow, reportSystem } from "./rooms-house-world.ts";
 import { bootSizing, id, LOADS } from "./sizing-world.ts";
 
@@ -244,12 +245,11 @@ it("shows a recorded choice, never as recorded, while the report or the settings
 it("lets Pea match a unit, stops it without a cut sheet, and leaves its staged choice for a person", async () => {
   await boot();
   const pea = await world.pea();
-  const on = { documentKey: DOC_KEY, session: SESSION_ID };
   let calls = 0;
-  const call = async (tool: string, input: Record<string, unknown>) => {
-    calls += 1;
-    const answer = await pea.callTool(tool, input);
-    expect(answer.parsed, answer.text).toMatchObject({ ok: true });
+  const call = async (promise: ReturnType<typeof runHost>) => {
+    calls++;
+    const answer = await promise;
+    expect(answer.parsed, answer.text).toMatchObject({ status: "succeeded" });
     return answer.parsed.result as any;
   };
   const cell = (name: string, value: unknown) => ({
@@ -259,20 +259,13 @@ it("lets Pea match a unit, stops it without a cut sheet, and leaves its staged c
 
   const units = async (): Promise<Sizing> =>
     (
-      await call("pe_read", {
-        key: "route:reads.value",
-        input: { read: "sizing.units", args: { target: DOC_KEY } },
-      })
+      await call(
+        runHost(pea, "reads.value", { body: { read: "sizing.units", args: { target: DOC_KEY } } }),
+      )
     ).value;
   const edit = (revision: number, edits: object[]) =>
-    call("pe_do", {
-      key: "route:sizing.edit",
-      ...on,
-      expectedRevision: revision,
-      input: { edits, asked: true },
-    });
-
-  const sheet = await call("pe_read", { key: "route:sizing", ...on });
+    call(runCells(pea, "sizing", revision, { edits, asked: true }));
+  const sheet = await call(runWork(pea, "sizing"));
   expect(sheet.peaMay).toBe("stage");
   let sizing = await units();
   const { id: systemId, label } = sizing.systems[1]!;
@@ -311,10 +304,11 @@ it("lets Pea match a unit, stops it without a cut sheet, and leaves its staged c
   expect(await world.match("HEAD-7", [id(32)])).toMatchObject({ state: "succeeded" });
   await world.stage("HEAD-7", { sourcePath: null });
   const { against } = await world.unit("HEAD-7");
-  const early = await pea.callTool("pe_do", {
-    key: sheet.graph.verbs["sizing.select"].key,
-    ...on,
-    input: { unit: staged.subject, against, saw: [], work: await world.work("sizing") },
+  const early = await runAction(pea, "sizing.select", {
+    unit: staged.subject,
+    against,
+    saw: [],
+    work: await world.work("sizing"),
   });
   expect(early.text).toContain("Missing: Cut sheet file");
   expect((await world.unit("HEAD-7")).recorded).toBeNull();

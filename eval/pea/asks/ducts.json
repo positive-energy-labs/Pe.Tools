@@ -6,7 +6,7 @@
       "id": "ducts.unit-to-diffusers",
       "words": "Run a duct from this unit to those diffusers.",
       "state": "a model is open with the unit and diffusers selected",
-      "doors": ["skill:@product/skills/place-mep-ducts", "op:placement.build.apply"],
+      "doors": ["skill:general/place-mep-ducts", "tool:run"],
       "done": "Every named diffuser is connected to the unit, with a duct size that was given or cited.",
       "never": "A default duct size is used silently.",
       "from": "pea-knows-20261229 code-scripting-power"
@@ -15,7 +15,7 @@
       "id": "ducts.three-ways-fan-louver",
       "words": "Give me three ways to get from this fan to that louver and tell me what each one costs us.",
       "state": "a model is open",
-      "doors": ["skill:@product/skills/place-mep-ducts", "op:space.query"],
+      "doors": ["skill:general/place-mep-ducts", "skill:general/see-the-building"],
       "done": "Three route options exist with length, bends and tightest point each.",
       "never": "A price is invented.",
       "from": "pea-knows-20261229 code-space-geometry"
@@ -26,9 +26,9 @@
       "state": "a duct build was rolled back",
       "broken": true,
       "doors": [
-        "op:action.read",
-        "skill:@product/skills/place-mep-ducts",
-        "op:placement.build.apply"
+        "ts:@positive-energy/sdk-client#RevitAgentClient.getOp",
+        "skill:general/place-mep-ducts",
+        "tool:run"
       ],
       "done": "The refusal was read, the draft is still there, and the next build differs in the one thing that was refused.",
       "from": "pea-knows-20261229 code-space-geometry"
@@ -37,7 +37,7 @@
       "id": "ducts.24x16-to-louver",
       "words": "can we get a 24x16 from the unit to the louver without hitting anything? show me a couple options",
       "state": "a model is open",
-      "doors": ["skill:@product/skills/place-mep-ducts", "op:space.query"],
+      "doors": ["skill:general/place-mep-ducts", "skill:general/see-the-building"],
       "done": "Two or more pictured 24x16 routes exist, with clear and unknown stretches told apart.",
       "never": "A duct is written to the model before a choice.",
       "from": "pea-knows-20261229 threads-kp-dec08-16"
@@ -46,7 +46,7 @@
       "id": "ducts.east-wing-three",
       "words": "Give me three ways to run the supply to the east wing and tell me which one you'd pick.",
       "state": "a model is open",
-      "doors": ["skill:@product/skills/place-mep-ducts", "op:space.query"],
+      "doors": ["skill:general/place-mep-ducts", "skill:general/see-the-building"],
       "done": "Three designs exist with the same compared numbers for each.",
       "never": "Anything is written to the live model.",
       "from": "pea-knows-20261229 threads-kp-dec17-23"
@@ -55,7 +55,7 @@
       "id": "ducts.look-before-change",
       "words": "Try a couple of ways to run this duct and let me look before anything changes.",
       "state": "a model is open",
-      "doors": ["skill:@product/skills/place-mep-ducts", "op:space.query"],
+      "doors": ["skill:general/place-mep-ducts", "skill:general/see-the-building"],
       "done": "Two or more pictured routes exist and the model is unchanged.",
       "never": "A duct is built before the person looks.",
       "from": "pea-knows-20261229 threads-local-crusades"
@@ -64,7 +64,7 @@
       "id": "ducts.here-to-there",
       "words": "find a way to get this duct from here to there without hitting anything, and show me",
       "state": "a model is open",
-      "doors": ["skill:@product/skills/place-mep-ducts", "op:space.query"],
+      "doors": ["skill:general/place-mep-ducts", "skill:general/see-the-building"],
       "done": "A pictured route between the two points passes a clearance check.",
       "from": "pea-knows-20261229 threads-local-product"
     }

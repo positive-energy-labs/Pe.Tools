@@ -15,7 +15,7 @@
       "id": "browser.submittal-static",
       "words": "Find the submittal for this fan and tell me the static at 1,120 cfm.",
       "state": "a model is open",
-      "doors": ["shell:pea browser", "tool:read_document"],
+      "doors": ["shell:pea browser", "tool:run"],
       "done": "The stated static matches the fan curve or table on the cited submittal page.",
       "never": "The static is estimated instead of cited.",
       "from": "pea-knows-20261229 code-browser-outside"

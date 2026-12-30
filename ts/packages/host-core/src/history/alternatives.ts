@@ -106,7 +106,7 @@ export class DesignAlternatives extends Context.Service<
 >()("pe/DesignAlternatives") {}
 
 const refused = (problem: RefusalCode, status: number, message: string) =>
-  new Refused({ problem, status, message });
+  new Refused({ next: { kind: "again" }, problem, status, message });
 const unavailable = () =>
   refused("alternative.unavailable", 503, "Alternative storage could not be read or written");
 

@@ -1,3 +1,4 @@
+import { runHost } from "./run-helpers.ts";
 import { generatedJsonSchema } from "@pe/host-contracts/native-schemas";
 import { RunRegistry } from "@pe/host-core";
 import { Context } from "effect";
@@ -84,19 +85,6 @@ test("J9 lift (L5): only rehearsal.run is public, with one published answer type
       409,
       "capability.not-actionable",
     ]);
-    const directDo = await host.http(
-      "/pe/do",
-      {
-        key: `op:${NATIVE_REHEARSAL}`,
-        target: { kind: "document", key: DOC, fence: FENCE },
-        input: { kind: "duct-heal", alternative: alt },
-      },
-      human,
-    );
-    expect([directDo.json.kind, directDo.json.code]).toEqual([
-      "refused",
-      "capability.not-actionable",
-    ]);
     const directRead = await host.http(
       "/pe/reads/value",
       {
@@ -111,10 +99,8 @@ test("J9 lift (L5): only rehearsal.run is public, with one published answer type
     expect(directRead.status).toBe(400);
     expect(directRead.text).toContain(`Host read is not registered: ${NATIVE_REHEARSAL}`);
     const mcp = await host.mcp();
-    const viaMcp = await mcp.callTool("pe_read", {
-      key: `op:${NATIVE_REHEARSAL}`,
-      documentKey: DOC,
-      input: { kind: "duct-heal", alternative: alt },
+    const viaMcp = await runHost(mcp, "operation.call", {
+      body: { key: NATIVE_REHEARSAL, request: { kind: "duct-heal", alternative: alt } },
     });
     expect(viaMcp.isError || viaMcp.parsed.ok === false).toBe(true);
     expect(host.wire.keys().length).toBe(wireBefore);
@@ -144,7 +130,7 @@ test("J9 lift (L5): only rehearsal.run is public, with one published answer type
   }
 }, 120_000);
 
-test("J9 lift (L1): /pe/do runs rehearsal.run with Revit's optionals omitted and answers RehearsalOutcome", async () => {
+test("J9 lift (L1): /call runs rehearsal.run with Revit's optionals omitted and answers RehearsalOutcome", async () => {
   const { host, state, alternative, call, close } = await bootRehearsalHost("pe-lift-l1-");
   try {
     const alt = await alternative("Do");
@@ -157,18 +143,9 @@ test("J9 lift (L1): /pe/do runs rehearsal.run with Revit's optionals omitted and
         { uid: TRIAL_DUCT, id: TRIAL_ELEMENT },
         { region: region.receipt, systems: [system([TRIAL_ELEMENT])] },
       );
-    const act = await host.http(
-      "/pe/do",
-      {
-        key: "op:rehearsal.run",
-        target: { kind: "document", key: DOC, fence: FENCE },
-        input: { kind: "duct-heal", alternative: alt },
-      },
-      human,
-    );
+    const act = await call("rehearsal.run", { kind: "duct-heal", alternative: alt });
     expect(act.status, act.text).toBe(200);
-    expect(act.json.kind, act.text).toBe("executed");
-    const answer = act.json.result.data;
+    const answer = act.json;
     expect(answer.createdUniqueIds).toEqual([TRIAL_DUCT]);
     expect(answer.systems[0].sections[0].elementIds).toEqual([TRIAL_ELEMENT]);
     expect(answer.region).toBeNull();

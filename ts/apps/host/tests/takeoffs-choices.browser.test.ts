@@ -1,3 +1,4 @@
+import { runCells } from "./run-helpers.ts";
 import { gestures, openBrowser } from "@pe/browser";
 import { routeAddress } from "@pe/host-contracts/agent";
 import { Effect } from "effect";
@@ -6,7 +7,7 @@ import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { webClient } from "../../../scripts/web-paths.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
-import { DOC_KEY, SESSION_ID } from "./action-host.ts";
+import { DOC_KEY } from "./action-host.ts";
 import { regionCode } from "@pe/rooms/product";
 import { bootRooms } from "./rooms-house-world.ts";
 
@@ -244,26 +245,20 @@ test(
       const pea = await host.pea();
       const suggest = async (index: number, value: string) => {
         const revision = (await host.work("takeoffs")).revision;
-        const answer = await pea.callTool("pe_do", {
-          key: "route:takeoffs.edit",
-          documentKey: DOC_KEY,
-          session: SESSION_ID,
-          expectedRevision: revision,
-          input: {
-            edits: [
-              {
-                target: {
-                  at: "cell",
-                  product: "takeoffs",
-                  cell: "adoptName",
-                  subject: regionCode(`region-${index}`),
-                },
-                value,
+        const answer = await runCells(pea, "takeoffs", revision, {
+          edits: [
+            {
+              target: {
+                at: "cell",
+                product: "takeoffs",
+                cell: "adoptName",
+                subject: regionCode(`region-${index}`),
               },
-            ],
-          },
+              value,
+            },
+          ],
         });
-        expect(answer.parsed, answer.text).toMatchObject({ ok: true });
+        expect(answer.parsed, answer.text).toMatchObject({ status: "succeeded" });
         await reloaded(revision + 1);
       };
       expect(await input.type(field(0, "Name"), " wing")).toMatchObject(done);

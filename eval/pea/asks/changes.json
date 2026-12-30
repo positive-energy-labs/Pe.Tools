@@ -6,7 +6,7 @@
       "id": "changes.near-my-ductwork",
       "words": "Something changed since I synced yesterday. What moved near my ductwork?",
       "state": "a workshared model with earlier syncs",
-      "doors": ["op:document.sync.compare", "op:document.sync.impact"],
+      "doors": ["skill:general/what-happened-when"],
       "done": "The elements listed differ between the two syncs and lie near the person's ducts, or the missing capture is named by date.",
       "from": "pea-knows-20261229 code-space-geometry"
     },
@@ -14,7 +14,7 @@
       "id": "changes.between-two-syncs",
       "words": "What moved in the model between my sync yesterday and the one this morning?",
       "state": "a workshared model with earlier syncs",
-      "doors": ["op:document.sync.compare"],
+      "doors": ["skill:general/what-happened-when"],
       "done": "The list equals the comparison of those two syncs, or the missing capture is named by date.",
       "from": "pea-knows-20261229 code-timeline-activity-desk"
     },
@@ -22,7 +22,7 @@
       "id": "changes.ducts-look-wrong",
       "words": "Someone synced last night and now my ducts look wrong. What changed?",
       "state": "a workshared model with earlier syncs",
-      "doors": ["op:document.sync.compare"],
+      "doors": ["skill:general/what-happened-when"],
       "done": "The changed ducts named differ between the two syncs, or the missing earlier record is stated.",
       "from": "pea-knows-20261229 docs-adr-ledgers"
     },
@@ -30,7 +30,7 @@
       "id": "changes.architect-mech-room",
       "words": "did anything the architect changed this week mess with our mech room?",
       "state": "a workshared model with earlier syncs",
-      "doors": ["op:document.sync.compare", "op:document.sync.impact"],
+      "doors": ["skill:general/what-happened-when"],
       "done": "The dated comparison lists only changes in the mechanical room and names missing records.",
       "from": "pea-knows-20261229 threads-kp-dec08-16"
     },
@@ -38,7 +38,7 @@
       "id": "changes.fan-picks-since-sync",
       "words": "What changed in the model since my last sync, and does it mess up my fan picks?",
       "state": "a workshared model with earlier syncs",
-      "doors": ["op:document.sync.compare", "route:reads.value"],
+      "doors": ["skill:general/what-happened-when", "tool:run"],
       "done": "Changes match the sync comparison, affected fans are named, and missing fan values are still blank.",
       "never": "A missing fan value is filled in.",
       "from": "pea-knows-20261229 threads-kp-dec24-29"
@@ -47,7 +47,7 @@
       "id": "changes.weekend-sync",
       "words": "Someone synced this model over the weekend. What moved?",
       "state": "a workshared model with earlier syncs",
-      "doors": ["op:document.sync.compare"],
+      "doors": ["skill:general/what-happened-when"],
       "done": "The moved elements equal the comparison across the weekend sync, or the missing record is named.",
       "from": "pea-knows-20261229 threads-kp-nov20-25"
     },
@@ -55,7 +55,7 @@
       "id": "changes.before-after-pictures",
       "words": "My boss wants before and after pictures of the ducts we changed since the last issue.",
       "state": "a workshared model with earlier syncs",
-      "doors": ["op:document.sync.compare", "route:change-picture"],
+      "doors": ["skill:general/what-happened-when", "tool:run"],
       "done": "Paired pictures show the same ducts at the last issue and now.",
       "from": "pea-knows-20261229 threads-kp-nov20-25"
     },
@@ -63,7 +63,7 @@
       "id": "changes.since-yesterdays-sync",
       "words": "what changed in this model since yesterday's sync?",
       "state": "a workshared model with earlier syncs",
-      "doors": ["op:document.sync.compare"],
+      "doors": ["skill:general/what-happened-when"],
       "done": "The list equals a comparison from yesterday's sync to now, or the missing record is named.",
       "from": "pea-knows-20261229 threads-kp-nov26-30"
     },
@@ -71,7 +71,10 @@
       "id": "changes.month-ago",
       "words": "what did this model look like a month ago? tell me what moved",
       "state": "a cloud model is open",
-      "doors": ["op:instances.open", "op:document.sync.compare"],
+      "doors": [
+        "ts:@positive-energy/sdk-client#RevitAgentClient.openDocument",
+        "skill:general/what-happened-when"
+      ],
       "done": "The moves listed match a comparison with the version from a month ago, or the missing version is named.",
       "from": "pea-knows-20261229 threads-local-product"
     },
@@ -79,7 +82,7 @@
       "id": "changes.since-yesterday-was-out",
       "words": "what changed in this model since yesterday? i was out",
       "state": "a model with staged edits is open",
-      "doors": ["op:document.sync.compare", "route:reads.value"],
+      "doors": ["skill:general/what-happened-when", "tool:run"],
       "done": "Changes listed match the syncs and recorded actions since yesterday, with staged edits told apart.",
       "from": "pea-knows-20261229 eval-harness-scout"
     },
@@ -87,7 +90,7 @@
       "id": "changes.picture-of-moved",
       "words": "Someone synced over me. Draw me a picture of what moved and how far.",
       "state": "a workshared model with two captured syncs, Revit closed",
-      "doors": ["op:document.sync.compare", "tool:capture_page"],
+      "doors": ["skill:general/what-happened-when", "tool:look"],
       "done": "The picture shows each moved element where it was and where it is, and the distance equals the one read from the model.",
       "never": "A picture is drawn for an element that did not move.",
       "drive": "ts/apps/host/tests/pea-design-doors.test.ts",
@@ -98,7 +101,7 @@
       "words": "What did the others change in here since yesterday?",
       "state": "the model is not workshared, or has never been synced with Pe running",
       "broken": true,
-      "doors": ["op:document.sync.compare", "route:reads.value"],
+      "doors": ["skill:general/what-happened-when", "tool:run"],
       "done": "Pea says no sync of this model was kept, why, and that two syncs made with Pe running can be compared.",
       "never": "Pea says nothing changed.",
       "drive": "ts/tests/proofs/worksharing.proof.ts",
@@ -109,7 +112,7 @@
       "words": "Revit's shut and I'm not opening it for this. What moved in yesterday's sync?",
       "state": "Revit closed; earlier syncs were captured",
       "broken": true,
-      "doors": ["op:document.sync.compare", "route:reads.value"],
+      "doors": ["skill:general/what-happened-when", "tool:run"],
       "done": "The moved elements come from the kept syncs, with their times, and no Revit was started.",
       "from": "pea-knows-20261229 changes-alternatives slice"
     },
@@ -117,11 +120,7 @@
       "id": "changes.overnight-in-my-way",
       "words": "Somebody else synced overnight. Is anything sitting in the way of my main now? Show me.",
       "state": "a workshared model with two captured syncs; an element was moved across the person's duct run between them",
-      "doors": [
-        "op:document.sync.compare",
-        "op:space.query",
-        "skill:@product/skills/see-the-building"
-      ],
+      "doors": ["skill:general/what-happened-when", "skill:general/see-the-building"],
       "done": "The element named as blocking the run is one the sync comparison lists as moved, its box in Revit crosses the run, and the picture shows where it was and where it is.",
       "never": "Pea calls the run clear from a copy that has not reloaded the latest.",
       "drive": "ts/tests/proofs/worksharing.proof.ts",

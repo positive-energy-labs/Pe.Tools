@@ -20,6 +20,7 @@ export function validateProposals(doc: unknown, document: DocumentKey) {
   const parsed = proposalsSchema.safeParse(doc);
   if (!parsed.success)
     return new Refused({
+      next: { kind: "again" },
       problem: "work.invalid",
       status: 422,
       message: z.prettifyError(parsed.error),
@@ -27,6 +28,7 @@ export function validateProposals(doc: unknown, document: DocumentKey) {
   return matchesDocument(parsed.data, document)
     ? null
     : new Refused({
+        next: { kind: "again" },
         problem: "selection.document-mismatch",
         status: 409,
         message: "A proposal targets another document.",
@@ -43,6 +45,7 @@ export const makeProposalReader = Effect.gen(function* () {
       const head = yield* store.loadHead(id);
       if (document !== null && head.document !== document)
         return yield* new Refused({
+          next: { kind: "again" },
           problem: "selection.document-mismatch",
           status: 409,
           message: "The alternative is of another document.",
@@ -63,6 +66,7 @@ export const makeProposalReader = Effect.gen(function* () {
           !matchesDocument(doc, head.document)
         )
           return yield* new Refused({
+            next: { kind: "again" },
             problem: "alternative.gap",
             status: 409,
             message: "The alternative’s spatial proposals cannot be read.",
@@ -79,7 +83,12 @@ export const makeProposalReader = Effect.gen(function* () {
     },
     Effect.mapError((e) =>
       e.problem === "alternative.unknown"
-        ? new Refused({ problem: e.problem, status: 409, message: e.message })
+        ? new Refused({
+            next: { kind: "again" },
+            problem: e.problem,
+            status: 409,
+            message: e.message,
+          })
         : e,
     ),
   );

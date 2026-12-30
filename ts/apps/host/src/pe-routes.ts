@@ -1,3 +1,15 @@
+import { findCapabilities } from "./catalog/find-pages.ts";
+import { routeDeclarations } from "@pe/host-contracts/agent/route-manifest";
+type RouteViewRoute = {
+  [K in Agent.RouteKey]: (typeof routeDeclarations)[K] extends { manifest: object; agent: object }
+    ? K
+    : never;
+}[Agent.RouteKey];
+const builtinViewRoute = (route: string) =>
+  Agent.routeKeys.find(
+    (key): key is RouteViewRoute =>
+      key === route && "agent" in routeDeclarations[key] && "manifest" in routeDeclarations[key],
+  ) ?? null;
 import * as Agent from "@pe/host-contracts/agent";
 
 import {
@@ -59,7 +71,13 @@ import {
 import { catalogOpening } from "./host-catalog.ts";
 import { resolvedTargetHeaders } from "./call-route.ts";
 import { OPERATION_READ } from "./reads/desktop-reads.ts";
-import { actCapability, actRefusal, type CapabilityActPorts } from "./capability-act.ts";
+import { resolvePodActScript } from "./operation-script.ts";
+import { runPodScript } from "./pod-jobs.ts";
+import { withMintedContext } from "./page-identity.ts";
+import { join } from "node:path";
+import { executionTargetScope, resolveRoster, type RevitFleet } from "@pe/host-core";
+import type { CallRouteOwners } from "./call-route.ts";
+import type { openHostCatalog } from "./host-catalog.ts";
 import { requireHostMount, requirePeMount } from "./command-registry.ts";
 import { homesStatus, writeHomesConfig } from "./content-roots.ts";
 import { familySpecAsset } from "./family-spec.ts";
@@ -134,7 +152,7 @@ function recentRows(catalog: {
       icon: Agent.defaultCapabilityIcon("recent"),
       title: recent.title,
       finds: recent.isCloud ? recentSegments(recent) : [],
-      description: `Recent ${recent.isCloud ? "cloud model" : /\.rfa$/i.test(recent.path) ? "family file" : "local file"} from Revit ${recent.year}'s recent list; ${Agent.inventoryKnown(catalog.machine) ? "not open" : "open state unknown"}. pe_read it for openWith, then resolve an open lifetime before an op can target it.`,
+      description: `Recent ${recent.isCloud ? "cloud model" : /\.rfa$/i.test(recent.path) ? "family file" : "local file"} from Revit ${recent.year}'s recent list; ${Agent.inventoryKnown(catalog.machine) ? "not open" : "open state unknown"}. Resolve an open lifetime before targeting it.`,
       needs: "nothing" as const,
       effect: "query" as const,
       mutates: false,
@@ -190,7 +208,10 @@ interface PeRoutesOptions {
   ) => Promise<TurnElementNamesObservation>;
   freshPods: () => Promise<void>;
   capabilityCatalog: Pick<CapabilityCatalogSource, "read" | "search">;
-  capabilityAct: Omit<CapabilityActPorts, "tool" | "open">;
+  fleet: RevitFleet["Service"];
+  executeCommand: CallRouteOwners["executeCommand"];
+  scopedPointer: Effect.Success<ReturnType<typeof openHostCatalog>>["scopedPointer"];
+  scopedPages: Effect.Success<ReturnType<typeof openHostCatalog>>["scopedPages"];
   podIconPackages: (scope: HostSessionScope) => Promise<readonly AdmittedPackage[]>;
   revitCommandIcon: (hash: string) => Buffer | null;
   contributionRead: (key: string, sha256?: string) => unknown;
@@ -257,8 +278,7 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 const HISTORICAL_PE_ROUTES = new Set([
   "reads.value",
   "features.get",
-  "capabilities.list",
-  "capabilities.act",
+
   "space.pin-read",
   "space.scene-artifact",
 ]);
@@ -400,12 +420,12 @@ export function createPeRoutes(options: PeRoutesOptions) {
     <B>(
       run: (
         ctx: RouteContext<B>,
-        route: Agent.RouteViewRoute,
+        route: RouteViewRoute,
         conversation: (thread: string | null) => string | null,
       ) => Promise<Response> | Response,
     ): RouteHandler<B> =>
     (ctx) => {
-      const route = Agent.builtinViewRoute(ctx.params.route ?? "");
+      const route = builtinViewRoute(ctx.params.route ?? "");
       if (!route) return json({ error: `No route ${ctx.request.method} ${ctx.url.pathname}` }, 404);
       return run(ctx, route, (thread) => {
         if (thread === null || thread === "self") return callerThread(ctx.caller);
@@ -627,100 +647,117 @@ export function createPeRoutes(options: PeRoutesOptions) {
     "turn.element-names": ({ body, invocation }) =>
       guardedJson(() => options.turnElementNames(body, invocation.identity), 409),
 
-    "capabilities.act": async ({ body, request, invocation }) => {
-      if (
-        historyHeaders(request.headers).point !== null &&
-        body.key !== "op:action.read" &&
-        body.key !== "op:action.cancel"
-      )
-        throw asInvalidRead(historyReadOnly());
-      const { capabilityAct } = options;
-      const rawHeaderId = request.headers.get("x-pe-action-id");
-      const headerActionId = rawHeaderId?.trim() || undefined;
-      if (
-        (rawHeaderId !== null &&
-          (!headerActionId ||
-            headerActionId.length > 256 ||
-            /[\u0000-\u001f\u007f]/.test(headerActionId))) ||
-        (body.id && headerActionId && body.id !== headerActionId)
-      )
-        return Response.json(
-          { error: "Invalid or conflicting x-pe-action-id", code: "capability.invalid-action-id" },
-          { status: 400, headers: { "x-pe-not-dispatched": "1" } },
+    "pages.launch": async ({ body, invocation, caller }) => {
+      const { key, target, opening, input = {} } = body;
+      const scope = executionTargetScope(target);
+      const document = target?.kind === "document" ? target.key : null;
+      const denied = (code: string, reason: string, notSent = true) =>
+        Response.json(
+          { kind: "refused", refused: true, code, reason, next: { kind: "again" } },
+          { headers: { [REFUSAL_HEADER]: code, ...(notSent && { "x-pe-not-dispatched": "1" }) } },
         );
-      let resolvedTarget: Agent.ExecutionTarget | undefined;
-      let notDispatched = false;
-      const wait = /^wait=(\d+)$/i.exec(request.headers.get("prefer") ?? "");
-      const outcome = await actCapability(
-        body,
-        invocation.identity,
-        {
-          ...capabilityAct,
-          tool: (route) => {
-            const tool = Agent.appRouteByKey(route);
-            return tool && Agent.isDoToolRoute(tool) ? { address: tool.path } : undefined;
-          },
-          open: async ({ route, document, fields, identity }, sent, principal) => {
-            const path = Agent.appRouteByKey(route)?.path;
-            if (!path) return actRefusal("capability.unavailable", "This tool is unavailable.");
-            if (sent.surface === "revit-strip" && !Agent.appRouteMount(path, "revit-pane"))
-              return actRefusal(
-                "capability.no-surface",
-                "This tool is unavailable in the Revit pane.",
-              );
-            const facing = Agent.routeFacingSchema.optional().parse(sent.input?.facing);
-            const result = await openPlace(
-              identity,
-              route,
-              document,
-              fields,
-              principal.kind === "pea" || principal.kind === "page" ? principal.kind : "typed",
-              principal.kind === "pea" ? { thread: principal.thread, facing } : undefined,
-            );
-            return result.ok
-              ? {
-                  kind: "opened",
-                  place: result.place,
-                  revision: result.revision,
-                  href: `${path}?place=${result.place.id}`,
-                }
-              : actRefusal(result.reason ?? "capability.open-failed", result.error);
-          },
-        },
-        {
-          actionId: body.id ?? headerActionId,
-          ...(wait && { timeoutMs: Number(wait[1]) * 1000 }),
-          sentAt: request.headers.get(Agent.ADMISSION_RESEND_HEADER) ?? undefined,
-          onResolvedTarget: (target) => {
-            resolvedTarget = target;
-          },
-          onNotDispatched: () => {
-            notDispatched = true;
-          },
-        },
-      );
-      const headers: Record<string, string> = {
-        ...(resolvedTarget ? resolvedTargetHeaders(resolvedTarget) : {}),
-        ...(notDispatched ? { "x-pe-not-dispatched": "1" } : {}),
-        ...(outcome.kind === "refused" ? { [REFUSAL_HEADER]: outcome.code } : {}),
-      };
-      if (
-        outcome.kind === "refused" &&
-        (outcome.code === "pod.discovery.exceeded" || outcome.code.startsWith("run."))
-      )
-        return Response.json(
-          { ...outcome, notDispatched: true },
+      if (document) {
+        const matched = resolveRoster(
+          await options.runRouteEffect(options.fleet.roster),
+          scope,
+          "native",
+        );
+        if (matched instanceof Refused) return denied(matched.problem, matched.message);
+      }
+      const pointer = document ? await options.scopedPointer(scope) : undefined;
+      if (opening) {
+        const page = Agent.pageSlugOf(key);
+        const route = page ? "page" : Agent.parseRouteKey(key)?.route;
+        const tool = route && Agent.appRouteByKey(route);
+        if (!tool || !route || (!page && !Agent.isDoToolRoute(tool)))
+          return denied("capability.unavailable", "Unknown tool");
+        if (body.surface === "revit-strip" && !Agent.appRouteMount(tool.path, "revit-pane"))
+          return denied("capability.no-surface", "Unavailable in the Revit pane.");
+        const { facing: _facing, ...fields } = input;
+        if (page) {
+          if (
+            (pointer === undefined && document) ||
+            !(await options.scopedPages(scope, pointer ?? null, true)).rows.some(
+              (r) => r.key === key,
+            )
+          )
+            return denied("capability.unavailable", "Page unavailable");
+          fields.page = Agent.oneName(page);
+        }
+        const result = await openPlace(
+          opening,
+          route,
+          document,
+          fields,
+          caller.kind === "page" ? "page" : "typed",
+        );
+        return result.ok
+          ? json({
+              kind: "opened",
+              place: result.place,
+              revision: result.revision,
+              href: tool.path + "?place=" + result.place.id,
+            })
+          : denied(result.reason ?? "capability.open-failed", result.error);
+      }
+      const ref = Agent.parseContributionKey(key);
+      const script =
+        ref?.kind === "script"
+          ? await resolvePodActScript(
+              key,
+              caller.kind === "page" ? caller.page : undefined,
+              pointer,
+            )
+          : undefined;
+      if (ref?.kind === "script" && (!script || "problem" in script))
+        return denied("capability.unavailable", script?.problem ?? "Unknown script");
+      if (ref && script && !("problem" in script) && ref.path.endsWith(".ts")) {
+        const data = await withMintedContext(caller, (context) =>
+          runPodScript(join(script.podDirectory, ref.path), {
+            context,
+            input: input.input,
+            ...(typeof input.timeoutSeconds === "number" && {
+              timeoutSeconds: input.timeoutSeconds,
+            }),
+          }),
+        );
+        return json({ kind: "executed", result: { kind: "immediate", data: data ?? null } });
+      }
+      if (target?.kind !== "document" || !("fence" in target))
+        return denied("stale-fence", "Choose an exact Revit document opening.");
+      const commandId = key.slice(6);
+      const receipt = await options.runRouteEffect(
+        options.executeCommand(
           {
-            status:
-              outcome.code === "pod.discovery.exceeded"
-                ? 503
-                : outcome.code === "run.stopped"
-                  ? 409
-                  : 403,
-            headers: { "x-pe-not-dispatched": "1", [REFUSAL_HEADER]: outcome.code },
+            id: body.id ?? crypto.randomUUID(),
+            target,
+            key: ref ? "scripting.execute" : "revit.apply.command.execute",
+            input: ref ? { ...input, sourcePath: ref.path, ...script } : { commandId },
           },
+          invocation.identity,
+          { wait: true, ...(!ref && { route: "revit.post" }) },
+        ),
+      );
+      if (ref || receipt.state === "running")
+        return json({ kind: "executed", result: { kind: "receipt", receipt } });
+      const failure =
+        receipt.state === "incomplete"
+          ? receipt.steps.findLast((r) => r.state === "failed")
+          : receipt;
+      if (failure?.state === "failed") {
+        const bad = failure.issues?.find(
+          (i) => i.instancePath === "$.commandId" && i.code === "RibbonCommandUnavailable",
         );
-      return Object.keys(headers).length ? Response.json(outcome, { headers }) : json(outcome);
+        return denied(
+          bad ? "revit.command.unavailable" : "revit.command.refused",
+          bad?.message ?? failure.error,
+          false,
+        );
+      }
+      const res = receipt.state === "succeeded" ? receipt.result : null;
+      return res && typeof res === "object" && "commandId" in res && res.commandId === commandId
+        ? json({ kind: "posted", commandId })
+        : denied("capability.post-unconfirmed", "Revit has not confirmed " + receipt.id, false);
     },
 
     "capabilities.find": async ({ request, url }) => {
@@ -748,10 +785,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
         await options.freshPods();
         const observe = async () => {
           if (!target || !(searching || session || sdk)) return;
-          return catalogOpening(
-            await options.runRouteEffect(options.capabilityAct.fleet.roster),
-            address,
-          );
+          return catalogOpening(await options.runRouteEffect(options.fleet.roster), address);
         };
         const before = await observe();
         const selected = before
@@ -782,7 +816,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
           );
           return await answer({
             ...matching,
-            capabilities: Agent.findCapabilities(matching.capabilities, filters),
+            capabilities: findCapabilities(matching.capabilities, filters),
           });
         }
         const catalog = await options.capabilityCatalog.read(selected, revalidate);
@@ -793,7 +827,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
         ];
         return await answer({
           ...catalog,
-          capabilities: searching ? Agent.findCapabilities(capabilities, filters) : capabilities,
+          capabilities: searching ? findCapabilities(capabilities, filters) : capabilities,
         });
       } catch (error) {
         return json({ error: message(error) }, 502);
@@ -905,7 +939,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
     "work.get": async ({ params, url }) => {
       const route = params.route!;
-      if (!Agent.builtinViewRoute(route)) await options.freshPods();
+      if (!builtinViewRoute(route)) await options.freshPods();
       const scope = await workKey(url, route, "read", homes);
       if (scope instanceof Response) return scope;
       try {

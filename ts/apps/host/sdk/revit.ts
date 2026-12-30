@@ -43,18 +43,68 @@ export const writes = [
   "saveFork",
   "downloadCloudVersion",
 ] as const;
+export const operatorReads = [
+  "getSessionLogs",
+  "getSessionStatus",
+  "listRevitInstalls",
+  "seatCapture",
+  "getClaim",
+] as const;
+export const operatorWrites = [
+  "startSession",
+  "stopSession",
+  "resetSession",
+  "matchSession",
+  "releaseSession",
+  "reconcileClaim",
+  "seatAcquire",
+  "seatRelease",
+  "seatPress",
+  "seatDismiss",
+  "seatFocus",
+  "seatGesture",
+] as const;
+export const eventMethods = ["cancelOp", "ackEvents", "subscribeEvents", "watchEvents"] as const;
 type Methods = Pick<RevitPipeClient, (typeof reads)[number] | (typeof writes)[number]> &
   Pick<
     RevitAgentClient,
-    "servePing" | "listSessions" | "seatRevits" | "seatStatus" | "seatDialogs"
+    | (typeof operatorReads)[number]
+    | (typeof operatorWrites)[number]
+    | "servePing"
+    | "listSessions"
+    | "seatRevits"
+    | "seatStatus"
+    | "seatDialogs"
   >;
 type Revit = {
-  [K in keyof Methods]: (
+  [K in Exclude<keyof Methods, "getClaim" | "reconcileClaim" | "releaseSession">]: (
     ...args: Parameters<Methods[K]> extends [infer A, ...unknown[]]
       ? [A]
       : [Parameters<Methods[K]>[0]?]
   ) => ReturnType<Methods[K]>;
 } & {
+  getClaim(input: {
+    productId: string;
+    requestId: string;
+  }): ReturnType<RevitAgentClient["getClaim"]>;
+  reconcileClaim(input: {
+    productId: string;
+    requestId: string;
+  }): ReturnType<RevitAgentClient["reconcileClaim"]>;
+  releaseSession(input: {
+    launchId: string;
+    holdId: string;
+  }): ReturnType<RevitAgentClient["releaseSession"]>;
+  cancelOp(requestId: string): ReturnType<RevitPipeClient["cancelOp"]>;
+  ackEvents(cursor: number): ReturnType<RevitPipeClient["ackEvents"]>;
+  subscribeEvents(options?: {
+    afterCursor?: number;
+    maxInFlight?: number;
+  }): ReturnType<RevitPipeClient["subscribeEvents"]>;
+  watchEvents(options?: {
+    afterCursor?: number;
+    maxInFlight?: number;
+  }): ReturnType<ReturnType<RevitPipeClient["watchEvents"]>["next"]>;
   runCsharp: typeof runCsharp;
   invokeOp(request: {
     opName: string;

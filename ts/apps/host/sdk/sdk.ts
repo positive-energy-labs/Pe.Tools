@@ -1,9 +1,20 @@
-import type { Routes } from "@pe/host-contracts/agent/pe-api";
+import type { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import type { PeRouteInput, PeRouteOutput } from "@pe/host-contracts/pe-api";
 import { call } from "./ipc.ts";
 export { readArtifact, type Artifact } from "./ipc.ts";
 
 export const nouns = [
+  "actions.admit",
+  "actions.read",
+  "operation.call",
+  "reads.value",
+  "work.apply",
+  "view.open",
+  "view.set",
+  "view.get",
+  "contributions.read",
+  "blobs.put",
+  "pages.launch",
   "places.get",
   "places.put",
   "page.publish",
@@ -33,3 +44,5 @@ export const place = {
     host("page.publish", { body: { ...page, kind: "page" } }),
   list: () => host("places.get", {}),
 };
+
+type Routes = typeof httpRoutes;

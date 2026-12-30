@@ -53,8 +53,14 @@ test.each<[string, object]>([
     expect.soft(world.applied).toEqual([]);
     expect(refused.preview).toContain(sentence);
     const said = await world.peaApplies({ sources: [named] });
-    expect(JSON.parse(said.preview)).toMatchObject({ ok: true });
-    expect(JSON.parse(said.applied)).toMatchObject({ ok: true });
+    expect(JSON.parse(said.preview)).toMatchObject({
+      status: "succeeded",
+      result: { state: "succeeded" },
+    });
+    expect(JSON.parse(said.applied)).toMatchObject({
+      status: "succeeded",
+      result: { state: "succeeded" },
+    });
     expect(world.applied).toEqual(written);
   },
 );

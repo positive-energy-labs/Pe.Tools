@@ -1,19 +1,12 @@
 export {
   PeaCliCommands,
   assertKnownCliOptions,
-  peDo,
-  peFind,
-  peRead,
   peaProductTools,
   peaToolLabels,
 } from "./pea/index.ts";
 export type { PeaCliCommandOptions } from "./pea/PeaCliCommands.ts";
 export { startPeaMcp } from "./stdio.ts";
-export {
-  ScriptingTools,
-  scriptBootstrapInputSchema,
-  scriptExecuteInputSchema,
-} from "./shared/scripting.ts";
+export { searchIndex, index as peaIndex } from "./pea/search.ts";
 export { peaAgentInstructions } from "./pea/instructions.ts";
 export {
   inProcessToolHost,

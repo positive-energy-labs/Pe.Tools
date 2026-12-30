@@ -41,7 +41,7 @@
       "entry": ["tests/*.typecheck.ts"]
     },
     "packages/product-catalog": {
-      "entry": ["scripts/*.ts", "src/catalog-rows.typecheck.ts"],
+      "entry": ["scripts/*.ts"],
       "ignoreDependencies": ["effect"]
     },
     "packages/browser": {

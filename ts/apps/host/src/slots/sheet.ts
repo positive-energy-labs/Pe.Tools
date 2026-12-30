@@ -407,6 +407,7 @@ function parameterExecutor(
           if (!p.file) return { result: workWriteEnvelope(p, body) };
           const partial = (error: string) =>
             new Refused({
+              next: { kind: "again" },
               problem: "sheet.incomplete",
               status: 409,
               message: error,

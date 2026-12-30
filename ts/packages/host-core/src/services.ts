@@ -30,7 +30,7 @@ import type {
   WorkProblem,
 } from "@pe/host-contracts/agent";
 import type { ConsumedInputs, SavedSelection, WorkInputRef } from "./selection/schema.ts";
-import { everyRefusalCode } from "@pe/host-contracts/agent/walls";
+import { everyRefusalCode, type NextMove } from "@pe/host-contracts/agent";
 import { Context, Effect, type Option, Schema, type Stream } from "effect";
 
 import type {
@@ -59,6 +59,15 @@ type NativeViaTable = {
 
 export class Refused extends Schema.TaggedError<Refused>()("Refused", {
   problem: Schema.Literals(everyRefusalCode),
+  next: Schema.Union([
+    Schema.Struct({
+      kind: Schema.Literal("use"),
+      target: Schema.String as Schema.Codec<Extract<NextMove, { kind: "use" }>["target"]>,
+    }),
+    ...(["again", "person", "internal"] as const).map((kind) =>
+      Schema.Struct({ kind: Schema.Literal(kind) }),
+    ),
+  ]),
   message: Schema.String,
   status: Schema.Number,
   mayHaveRun: Schema.optionalKey(Schema.Literal(true)),
@@ -566,6 +575,7 @@ export class ProductFileRead extends Context.Reference<
   defaultValue: () => (key) =>
     Effect.fail(
       new Refused({
+        next: { kind: "again" },
         problem: "read.file-unavailable",
         status: 503,
         message: `Host file '${key}' is unavailable.`,

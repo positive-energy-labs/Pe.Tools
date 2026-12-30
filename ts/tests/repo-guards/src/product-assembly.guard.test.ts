@@ -177,9 +177,9 @@ function writeAssemblyFixture(root: string, declaration = fixtureFiles["contract
   for (const [file, source] of Object.entries(assembly.outputs)) write(file, source);
   for (const helper of [
     "ts/packages/product-catalog/src/assembly-checks.ts",
-    "ts/packages/product-catalog/src/assemble-catalog.ts",
+
     "ts/packages/product-catalog/src/action-target.ts",
-    "ts/packages/product-catalog/src/link-catalog.ts",
+
     "ts/packages/product-catalog/src/settings-registry.ts",
     "ts/apps/host/src/product-runtime.ts",
   ])
@@ -238,9 +238,6 @@ test("an authored product folder feeds Host, web and Pea without editing their s
     const actions = await load<typeof import("@pe/product-catalog/actions")>(
       productAssemblyPaths.actions,
     );
-    await expect(load(productAssemblyPaths.catalog).then(() => undefined)).rejects.toThrow(
-      `Command ${freshCommand} has no declared catalog axes`,
-    );
     const table = "ts/packages/host-contracts/src/agent/generated/command-axes.generated.ts";
     write(table, commandTableSource(generateCommandTable(actions.hostActions)));
     const { load: loadWithGeneratedTable } = loadFixtureModules(root, join(root, table));
@@ -261,9 +258,8 @@ test("an authored product folder feeds Host, web and Pea without editing their s
     expect(hostExecutors.productRoutes).toBeDefined();
     expect(actions.tools).toHaveProperty("proof");
     expect(actions.commands).toHaveProperty([freshCommand]);
-    expect(catalog.linkedCatalog().entries.get(`command:${freshCommand}`)).toMatchObject({
-      effect: "Read",
-      discovery: { title: freshCommand },
+    expect(actions.commands[freshCommand as keyof typeof actions.commands]).toMatchObject({
+      effect: "query",
     });
     expect(guides.productGuides).toEqual([{ instructions: "Fixture guide.", skills: [] }]);
     expect(guides.discoveredSkills).toEqual([
@@ -287,18 +283,8 @@ test("an authored product folder feeds Host, web and Pea without editing their s
         },
       }).executors,
     ).toHaveProperty([freshCommand]);
-    const discovery = catalog.linkedCatalog().entries.get("route:reads.value")?.discovery;
-    expect(discovery?.description).toContain("A proof reading.");
-    expect(discovery?.input).toMatchObject({
-      anyOf: expect.arrayContaining([
-        expect.objectContaining({
-          properties: expect.objectContaining({
-            read: expect.objectContaining({ const: "proof.echo" }),
-          }),
-        }),
-      ]),
-    });
-    expect(catalog.linkedCatalog().entries.get("document.temporary.status")?.call).toEqual({
+    expect(catalog.peRoutes["reads.value"].method).toBe("POST");
+    expect(catalog.operationPolicies["document.temporary.status"]).toEqual({
       canonicalSession: true,
     });
     expect(

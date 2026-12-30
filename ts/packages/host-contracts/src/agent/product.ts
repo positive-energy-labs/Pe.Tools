@@ -1,6 +1,6 @@
 import type { routeDeclarations } from "./route-manifest.ts";
 import { z } from "zod";
-import type { HttpRead } from "./command-catalog.ts";
+import type { HttpRead } from "./http-routes.ts";
 import type { AnyOperationKey } from "../operation-types.ts";
 import type { HostOperationKey } from "../operation-types.ts";
 import type { Command, Tool, WorkHandle } from "./command.ts";

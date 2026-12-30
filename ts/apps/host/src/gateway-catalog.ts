@@ -25,7 +25,7 @@ const generatedByKey = new Map<string, GeneratedOperation>(
 );
 
 const refuse = (problem: RefusalCode, status: number, message: string) =>
-  new Refused({ problem, status, message });
+  new Refused({ next: { kind: "again" }, problem, status, message });
 
 const boundOperationsSchema = Schema.Struct({
   hostContractVersion: Schema.Number,
@@ -65,7 +65,7 @@ export function checkDocumentKind(needs: string, document: FleetDocument) {
     throw refuse(
       "target.wrong-document-kind",
       409,
-      `This needs a ${family ? "project" : "family"} document, and '${document.act.key}' is a ${family ? "family" : "project"}. Choose another documentKey from pe_find.`,
+      `This needs a ${family ? "project" : "family"} document, and '${document.act.key}' is a ${family ? "family" : "project"}. Choose another documentKey from find.`,
     );
 }
 

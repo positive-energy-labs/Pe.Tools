@@ -49,7 +49,7 @@
       "id": "mail.outlook-attachment",
       "words": "The submittal came in on Outlook, pull the PDF out and read me the airflow.",
       "state": "the firm uses Outlook and the message is open in the browser",
-      "doors": ["shell:pea browser", "tool:read_document"],
+      "doors": ["shell:pea browser", "tool:run"],
       "done": "The PDF is on disk from the open message and the airflow is cited to its page.",
       "never": "The airflow is given without the PDF having been saved and read.",
       "from": "pea-knows-20261229 outside-revit"

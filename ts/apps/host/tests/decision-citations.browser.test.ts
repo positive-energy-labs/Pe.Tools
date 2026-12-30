@@ -1,3 +1,4 @@
+import { runAction } from "./run-helpers.ts";
 import { gestures, openBrowser } from "@pe/browser";
 import {
   decisionKey,
@@ -11,7 +12,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { webClient } from "../../../scripts/web-paths.ts";
-import { DOC_KEY, SESSION_ID } from "./action-host.ts";
+
 import { bootRooms, FOLDER } from "./rooms-house-world.ts";
 
 const shots = join(import.meta.dirname, "../../../../.artifacts/decision-citations");
@@ -485,23 +486,18 @@ test("Chromium: a Pea proposal is visible on its own and beside an existing deci
         .parse(await host.decisions())
         .decisions.find((row) => row.key.subject === key.subject);
     const propose = async (value: number) => {
-      const result = await pea.callTool("pe_do", {
-        key: "op:decisions.record",
-        documentKey: DOC_KEY,
-        session: SESSION_ID,
-        input: {
-          decision: {
-            kind: "value",
-            key,
-            label: "Fan flow",
-            value,
-            unit: "CFM",
-            why: "Schedule basis",
-          },
-          saw: (await read())?.replaces ?? [],
+      const result = await runAction(pea, "decisions.record", {
+        decision: {
+          kind: "value",
+          key,
+          label: "Fan flow",
+          value,
+          unit: "CFM",
+          why: "Schedule basis",
         },
+        saw: (await read())?.replaces ?? [],
       });
-      expect(result.parsed, result.text).toMatchObject({ ok: true });
+      expect(result.parsed, result.text).toMatchObject({ status: "succeeded" });
     };
     await propose(200);
     expect((await read())?.inEffect).toBeNull();

@@ -74,6 +74,7 @@ export const projectNativeOutput = (
     },
     catch: (error) =>
       new Refused({
+        next: { kind: "again" },
         message: String(error),
         status: 502,
         problem: "native.asset",

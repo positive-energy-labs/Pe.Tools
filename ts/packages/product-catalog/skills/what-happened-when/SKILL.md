@@ -8,7 +8,7 @@ finds: what did I work on, what did I get done, timesheet, time entries, hours, 
 
 This computer keeps a private record: the window in front every few seconds, models opened, saved and synced, Pea's turns and commands, Revit exits, calls, Bluebeam Studio actions, and whatever mail, chat and meetings its scripts copy in. Read it before asking the person what they were doing, which model it was, or what changed.
 
-Read with pe_read key route:reads.value, input {read, args}:
+Read with host("reads.value",{body}) from @pe/sdk in a TypeScript run with body {read, args}:
 
 - shell.activity, args {fromMs, toMs, sources?, newestFirst?}: everything on the computer. Work out the person's local day or hour, then pass UTC milliseconds. Repeat with after = next until null. Pass sources to skip the window rows when you need only a few kinds.
 - shell.timeline, args {document}: one model's own history, over any length of time, with who synced.
@@ -49,7 +49,7 @@ For what changed between two syncs, pass their ids as before and after to op:doc
 
 ## Open what I had Friday afternoon
 
-Read that afternoon with sources ["document", "revit", "save"]. Find each model by its title among the recent rows of pe_find; a file on this computer also opens by its path. Ask op:instances.plan-open what opening it would do, then run op:instances.open with the same input and that plan's id. If the record holds several models and the request means one, take the one in front longest and name the others.
+Read that afternoon with sources ["document", "revit", "save"]. Find each model by its title among the recent rows of find(); a file on this computer also opens by its path. Ask op:instances.plan-open what opening it would do, then run op:instances.open with the same input and that plan's id. If the record holds several models and the request means one, take the one in front longest and name the others.
 
 ## When the record has holes
 
@@ -60,7 +60,7 @@ Check coverage before saying nothing happened.
 | A long unknown stretch in attention rows | Recording was paused, the Pe.Tools tray was not running, or the computer was off | Rebuild what you can from saves, syncs, actions, mail and calendar, which are kept anyway. The windows are gone for good |
 | Reading up to now, trayCutoffMs equals asOfMs | Nothing is recording windows right now | Ask the person to point at the Pe.Tools icon by the clock. "Activity paused": right-click it and choose "Resume local activity recording". No icon: start Pe.Tools again |
 | activity evicted, or hostFacts gap | The record is full and its oldest rows were dropped, or some cannot be read | Say how far back it goes. Do not call earlier days empty |
-| An observed source with an old syncedMs, or missing | That script stopped or was never set up, so its mail, chat or meetings are missing | Find it with pe_find and run it. Mail and Drive accept {fromMs, toMs} for an older day |
+| An observed source with an old syncedMs, or missing | That script stopped or was never set up, so its mail, chat or meetings are missing | Find it with find() and run it. Mail and Drive accept {fromMs, toMs} for an older day |
 | pea or bluebeam unreadable | That source could not be read this time | Say so and carry on with the rest |
 
 If a read answers activity.changed, send it again without after. If it answers activity.size, read the time on either side of the row it names.

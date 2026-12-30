@@ -1,13 +1,15 @@
 ---
 name: edit-shared-work
 description: Edit shared tool Work and apply it through the same semantic commands the person uses. Use for parameter values, families, load calculations, parameter links, and pod members.
-finds: change values, edit parameters, stage edits, fill in, suggest a value, shared sheet, edit together, both of us, set the cfm, update the schedule
+finds: undo, take back, put back, restore, airflows, change values, edit parameters, stage edits, fill in, suggest a value, shared sheet, edit together, both of us, set the cfm, update the schedule
 ---
 
 # Edit shared Work
 
-1. Discover the tool and read route:<tool> with an explicit documentKey, or, for a route whose Work is one file (route:pods, route:settings), file "<home>/<path>": a Pods member is pod:<id>/<member path> from op:pod.list; Settings is user, firm or project:<id>, then Settings/<owner>.json.
-2. Read the revision. Call route:<tool>.edit with expectedRevision and edits: each names a cell by its write target and gives text, value or clear. Targets: {at: "parameter", element: <UniqueId>, parameter}, {at: "setting", tier, owner, path} or {at: "cell", product, cell, subject?}. Text is read as a person's typing would be; a measured cell takes a plain number in its declared unit. One call may span drafts: pass the other Work handles you read as seen. All of it stages or none does, and a refusal names each cell. Host stamps the author, time and base revision. Use patches only for Work that has no cells, and never patch observation, basis, readback or receipts.
+Use host("operation.call",{body:{key,request}}) for a query. To issue a command in commit mode use host("actions.admit",{body:{id:crypto.randomUUID(),key,target,input}}). Use the key without the op: prefix. Target the exact document opening. Read its receipt with host("actions.read",{query:{id,wait:"30000"}}) until settled. A successful run can still contain a refused action.
+
+1. In a TypeScript run import {host} from "@pe/sdk". Read the tool with host("work.get",{params:{route},query:{target:documentKey}}). For file Work use query {file:"<home>/<path>"} instead. Use host("reads.value",{body:{read:"route:"+route,args:{}}}) for its graph.
+2. Keep the handle and revision. In commit mode call host("cells.edit",{body:{product:route,edits,seen:[handle],meta:{surface:{kind:"route",id:route},gestureId:crypto.randomUUID()}}}). Include every Work handle involved in seen. Each edit has a target and text, value or clear. Targets can be {at:"parameter",element,parameter}, {at:"setting",tier,owner,path} or {at:"cell",product,cell,subject}. Check result.ok before continuing. For non-cell patches call host("work.apply",{params:{route},query:{target:documentKey},body:{patches,expectedRevision:revision,press:null,kind:"apply"}}).
 2a. The read's peaMay says what the user allows you there without being asked: stage (the default) or apply. It is their setting pea standing <tool> at the user tier. Plan before any apply either way.
 3. When explicitly asked to stage effective values, pass asked: true for just those named cells. Typed or accepted values stay protected. Otherwise your suggestions wait for review: one call is one group, shown with old and new values. The person accepts or rejects it on the tool's page; rejecting brings back their own staged value. A cell a person accepted needs review again once you change it. A stale revision refuses; reread and submit a new explicit edit.
 4. For Families, set scope.edit with exact loaded family names before writing its cells. Keys are the SubjectRef name:["<familyName>","<typeName>"]#field:<parameter>. The host validates those identities against Revit.

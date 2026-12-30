@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { everyRefusalCode, walls } from "@pe/host-contracts/agent/walls";
 import { z } from "zod";
 
 const HELP = `asks-page.ts [--out <file.html>]
@@ -11,7 +10,6 @@ that pass, with the commit and date a dated rung was last proven. Everything on 
   built, told, found   from asks.ts --json, computed now
   opens                from each ask's opens stamp (the last pass of its drive)
   gets there           from the newest eval/pea/runs/*.json that ran the ask
-  walls                from the refusal table, computed now
   used                 from eval/pea/field.json: calls in 30 days through doors only this family names
 Default output: .artifacts/pea/scorecard.html
 `;
@@ -155,7 +153,6 @@ const body = families
       .join("")}</ul></details></td>${rungs(rows).map(cell).join("")}${used(family)}</tr>`;
   })
   .join("\n");
-const stranded = everyRefusalCode.filter((code) => walls[code] === null).length;
 const commit = git("rev-parse", "--short=10", "HEAD");
 const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>What Pea knows</title>
 <style>
@@ -184,7 +181,6 @@ li span{display:block;font-size:11px;color:var(--muted-foreground,GrayText)}
 </style>
 <h1>What Pea knows</h1>
 <p>${asks.length} asks at ${commit}, ${new Date().toISOString().slice(0, 10)}. Each cell is asks that pass out of asks that rung can score. Built, Told and Found are computed from this commit. Opens and Pea carry the date and commit of their oldest proof. A dash means not measured yet. Used counts calls in the field through doors only that family names; shared is the rest, through doors several families name, and not seen means telemetry cannot name the family's doors.</p>
-<p>Walls: ${everyRefusalCode.length - stranded} of ${everyRefusalCode.length} refusal codes name the next door Pea should try; ${stranded} leave it stranded.</p>
 <div class="w"><table>
 <tr><th>What a coworker asks for</th>${heads.map((head) => `<th>${head}</th>`).join("")}</tr>
 ${body}

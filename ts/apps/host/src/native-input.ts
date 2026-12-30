@@ -24,5 +24,11 @@ function nativeInputProblem(key: string, input: unknown, json = contracts.get(ke
 
 export function validateNativeInput(key: string, input: unknown, json = contracts.get(key)): void {
   const problem = nativeInputProblem(key, input, json);
-  if (problem) throw new Refused({ problem: "native.input", status: 409, message: problem });
+  if (problem)
+    throw new Refused({
+      next: { kind: "again" },
+      problem: "native.input",
+      status: 409,
+      message: problem,
+    });
 }

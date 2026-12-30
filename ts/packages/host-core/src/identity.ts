@@ -24,7 +24,7 @@ export type HumanVia = z.infer<typeof humanViaSchema>;
 export type { RequestIdentityValue, Writer };
 
 const refused = (problem: RefusalCode, status: number, message: string) =>
-  new Refused({ problem, status, message });
+  new Refused({ next: { kind: "person" }, problem, status, message });
 
 const runRef = (ref: AgentRunRef): AgentRunRef =>
   Object.freeze({ thread: ref.thread, turn: ref.turn });

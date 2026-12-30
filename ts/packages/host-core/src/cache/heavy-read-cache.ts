@@ -200,6 +200,7 @@ export const makeHeavyReadCache: Effect.Effect<
   ): Effect.fn.Return<Cached<A>, Refused> {
     if (observation && !isSha256(observation.id))
       return yield* new Refused({
+        next: { kind: "again" },
         problem: "cache.id",
         status: 400,
         message: "Invalid observation SHA-256",
@@ -208,6 +209,7 @@ export const makeHeavyReadCache: Effect.Effect<
       try: () => codec.encode(value),
       catch: () =>
         new Refused({
+          next: { kind: "internal" },
           problem: "cache.encode",
           message: `Failed to encode cache entry for kind '${key.kind}'`,
           status: 500,
@@ -235,6 +237,7 @@ export const makeHeavyReadCache: Effect.Effect<
       Effect.mapError(
         () =>
           new Refused({
+            next: { kind: "again" },
             problem: "cache.unavailable",
             message: `Cache blob storage failed for kind '${key.kind}'`,
             status: 503,
@@ -287,6 +290,7 @@ export const makeHeavyReadCache: Effect.Effect<
         Effect.mapError(
           () =>
             new Refused({
+              next: { kind: "again" },
               problem: "cache.unavailable",
               message: `Cache index write failed for kind '${key.kind}'`,
               status: 503,

@@ -33,7 +33,7 @@ import { materializePicture, missingPicture, spaceSceneCacheKey, withRecipe } fr
 import { evidenceOf, SPACE_SNAPSHOT_INPUT_SCHEMA, stagingReceiptSchema } from "./staging.ts";
 
 const refused = (problem: RefusalCode, status: number, message: string) =>
-  new Refused({ problem, status, message });
+  new Refused({ next: { kind: "again" }, problem, status, message });
 const invalid = (message: string) => refused("space.runner-invalid", 502, message);
 
 export type SpaceQueryInput = OpRequestOf<"space.query">;

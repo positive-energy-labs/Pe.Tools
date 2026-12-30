@@ -541,7 +541,11 @@ function renderSdkCard(role: SdkRole, entries: SdkEntry[], all: Map<string, [str
     const s = doc.split(/(?<=\.)\s+/)[0] ?? "";
     return `- ${sig}${s ? ` — ${s.length <= 110 ? s : `${s.slice(0, 109)}…`}` : ""}`;
   });
-  const imp = 'import { RevitAgentClient } from "@positive-energy/sdk-client";';
+  const imp =
+    'run({member:"ts:@positive-energy/sdk-client#RevitAgentClient.METHOD",input}) or import {revit} from "@pe/revit" and call revit().METHOD(input). Pass named fields together for multi-argument calls. Host supplies operation options and session routing.' +
+    (role.id === "revit.ops"
+      ? " watchEvents returns one iterator result. invokeOp takes {opName,input,expectedFence?}."
+      : "");
   const head = `# ${role.title}\n${role.summary}\n${imp}\nfinds: ${role.finds.join(", ")}\n\n## Methods\n${mLines.join("\n")}`;
   const render = (maxD: number, p2: boolean, p1?: number) => {
     const tLines: string[] = [];
@@ -617,7 +621,21 @@ export function extractSdkClient(repoRoot: string) {
       push(roleEntries, rid, [sig, doc, pT, rT]);
       const nm = `RevitAgentClient.${name}`;
       const words = name.replace(/([A-Z])/g, " $1").toLowerCase();
-      const finds = [words.trim(), ...role.finds.slice(0, 2)];
+      const vocabulary: Record<string, string> = {
+        listSessions:
+          "running frozen stuck loading responding spinning crash connect active stalled waiting sitting sits idle hung screen unresponsive reconnect",
+        seatDialogs:
+          "popup popups dialog box click warning approve popped addin security add-in dismiss blocked waiting stuck",
+        getOp:
+          "operation job finish finished done progress stopped timeout timed out halfway frozen spinning status receipt",
+        getSessionLogs: "log crash crashed diagnostic failed error dies broken blank spinning",
+        resetSession: "restart reconnect frozen recover unresponsive",
+        startSession: "launch another clean start restart add-ins memory",
+        stopSession: "close quit exit",
+        openDocument: "open local detached copy model version restore experiment alternative try",
+        saveDocument: "save synchronize sync central",
+      };
+      const finds = [words.trim(), ...role.finds, ...(vocabulary[name]?.split(" ") ?? [])];
       const id = `ts:@positive-energy/sdk-client#${nm}`;
       const opt = {
         packageName: "@positive-energy/sdk-client",
@@ -760,11 +778,13 @@ export function runExtractor(repoRoot: string) {
       const n = list.filter((s) => s.lang === l).length;
       if (n) cnt.push(`${n} ${lbl}`);
     }
-    const cs0 = uniq(list.map((s) => s.card)).sort();
+    const cs0 = uniq(list.filter((s) => s.lang !== "skill").map((s) => s.card)).sort();
     const cList = cs0.map((c) => `${c} (~${tok.get(c) ?? 0} tok)`).join(", ");
-    const sk = list.filter((s) => s.lang === "skill").map((s) => s.name);
+    const sk = list.filter((s) => s.lang === "skill").map((s) => s.id);
     const skTxt = sk.length ? ` [skills: ${sk.join(", ")}]` : "";
-    mapRows.push(`- ${fam}: ${cnt.join(", ") || "skills only"} · cards: ${cList}${skTxt}`);
+    mapRows.push(
+      `- ${fam}: ${cnt.join(", ") || "skills only"}${cList ? " · cards: " + cList : ""}${skTxt}`,
+    );
   }
   const hdr =
     "# Capability Map (Compiler-Derived)\nOne line per family. Load a card for DTO-inlined signatures, examples, and source anchors.";
@@ -786,7 +806,7 @@ export function runExtractor(repoRoot: string) {
   const timingsMs = { total: Number((performance.now() - t0).toFixed(2)) };
   const headMeta = { schemaVersion: 1 as const, commit, generatedAt: new Date().toISOString() };
   const restMeta = { cards: cardSummaries, excludedHiddenCount, violations, timingsMs };
-  const output = { ...headMeta, symbols, ...restMeta };
+  const output = { ...headMeta, symbols, ...restMeta, mapText, cardText: cards };
   return { output, mapText, cards, capabilityIdsDts };
 }
 

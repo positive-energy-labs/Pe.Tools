@@ -157,6 +157,7 @@ const acquire = Effect.fn("Space.acquire")(function* (
         remaining >= previous
       )
         return yield* new Refused({
+          next: { kind: "internal" },
           problem: "space.continuation",
           status: 502,
           message: "Scene read did not advance.",
@@ -273,7 +274,7 @@ const askLastCapture = Effect.fn("Space.askLastCapture")(function* (
     return {
       ...gapResult(input.question.kind, observedLabel("live", null), null, {
         kind: "missing-observation",
-        reason: `${document} is not open in Revit and Pe has kept no capture of it on this computer. Open it (op:instances.open) and ask again: the first ask reads what the question needs.`,
+        reason: `${document} is not open in Revit and Pe has kept no capture of it on this computer. Open it (openDocument) and ask again: the first ask reads what the question needs.`,
       }),
       asOf: "last-capture",
     } satisfies SpaceAnswer;

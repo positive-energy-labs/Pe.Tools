@@ -52,7 +52,7 @@ import type { DesktopBlobStore } from "./local/blob-store.ts";
 import { bindProjectFolder } from "./project-home-action.ts";
 
 const refuse = (problem: RefusalCode, message: string, status = 409) =>
-  new Refused({ problem, status, message });
+  new Refused({ next: { kind: "again" }, problem, status, message });
 
 export const windowsRootChars = (root: string) =>
   root.replace(/^.*?\/Library\/CloudStorage\/[^/]+\//, "G:\\").length;

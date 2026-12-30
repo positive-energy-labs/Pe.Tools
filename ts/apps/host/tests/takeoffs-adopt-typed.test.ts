@@ -1,5 +1,6 @@
+import { runCells } from "./run-helpers.ts";
 import { expect, test } from "vite-plus/test";
-import { DOC_KEY, SESSION_ID } from "./action-host.ts";
+
 import { adoptionWorld } from "./takeoffs-adopt-world.ts";
 
 test("Takeoffs adopt keeps the name the person typed, refuses while Pea's suggestion waits, and adopts the typed name after rejection", async () => {
@@ -13,19 +14,13 @@ test("Takeoffs adopt keeps the name the person typed, refuses while Pea's sugges
     expect(await row()).toMatchObject({ checked: true, name: "Guest wing" });
 
     const pea = await host.pea();
-    await pea.callTool("pe_do", {
-      key: "route:takeoffs.edit",
-      documentKey: DOC_KEY,
-      session: SESSION_ID,
-      expectedRevision: (await host.work("takeoffs")).revision,
-      input: {
-        edits: [
-          {
-            target: { at: "cell", product: "takeoffs", cell: "adoptName", subject: key },
-            value: "Zone A",
-          },
-        ],
-      },
+    await runCells(pea, "takeoffs", (await host.work("takeoffs")).revision, {
+      edits: [
+        {
+          target: { at: "cell", product: "takeoffs", cell: "adoptName", subject: key },
+          value: "Zone A",
+        },
+      ],
     });
     expect((await host.doc("takeoffs")).adoptName[key]).toMatchObject({
       edit: { value: "Guest wing", by: "human" },

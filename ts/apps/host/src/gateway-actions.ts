@@ -137,7 +137,7 @@ const mapGatewayError = (key: string, error: unknown): Refused => {
         : error instanceof InvalidRead
           ? error.problem
           : "gateway.failed";
-    return new Refused({ problem, status: error.status, message });
+    return new Refused({ next: { kind: "again" }, problem, status: error.status, message });
   }
   return productRefusal(
     error instanceof Error ? error.message : String(error),

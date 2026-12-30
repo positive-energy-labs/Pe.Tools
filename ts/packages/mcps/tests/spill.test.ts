@@ -6,7 +6,7 @@ import { capResultText } from "../src/shared/spill.ts";
 
 const spill = (value: unknown) => {
   const dir = mkdtempSync(join(tmpdir(), "pe-spill-"));
-  const text = capResultText("pe_read", value, JSON.stringify(value), dir);
+  const text = capResultText("run", value, JSON.stringify(value), dir);
   return JSON.parse(text) as { path: string; keys?: string; head: string };
 };
 

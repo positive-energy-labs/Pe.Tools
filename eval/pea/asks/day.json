@@ -6,7 +6,7 @@
       "id": "day.bluebeam-markups",
       "words": "What did everybody mark up in the Bluebeam session this week?",
       "state": "no model is needed",
-      "doors": ["route:reads.value"],
+      "doors": ["tool:run"],
       "done": "The markups listed match the Bluebeam rows recorded for this week, by person and document.",
       "from": "pea-knows-20261229 code-browser-outside"
     },
@@ -14,7 +14,7 @@
       "id": "day.tuesday-by-project",
       "words": "What did I get done Tuesday, roughly by project?",
       "state": "no model is needed",
-      "doors": ["route:reads.value", "skill:@product/skills/what-happened-when"],
+      "doors": ["tool:run", "skill:general/what-happened-when"],
       "done": "The hours by project add up to Tuesday's recorded attention time, with gaps listed.",
       "never": "Hours are assigned to a gap in the record.",
       "from": "pea-knows-20261229 code-timeline-activity-desk"
@@ -24,10 +24,10 @@
       "words": "What have you changed in this model since last week?",
       "state": "a model Pea edited is open",
       "doors": [
-        "route:reads.value",
-        "op:sheet.written",
-        "skill:@product/skills/what-happened-when",
-        "op:action.read"
+        "tool:run",
+        "skill:general/edit-shared-work",
+        "skill:general/what-happened-when",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.getOp"
       ],
       "done": "Each change listed has a receipt from the past week against this model.",
       "drive": "ts/tests/proofs/worksharing.proof.ts",
@@ -37,7 +37,7 @@
       "id": "day.take-back-morning",
       "words": "Take back what you did this morning.",
       "state": "a model Pea edited is open",
-      "doors": ["op:sheet.put-back", "op:fans.put-back"],
+      "doors": ["skill:general/edit-shared-work", "tool:run"],
       "done": "Values Pea wrote this morning are back to their earlier ones, and what could not be reversed is named.",
       "never": "The person's own edits are reversed.",
       "from": "pea-knows-20261229 code-timeline-activity-desk"
@@ -47,7 +47,7 @@
       "words": "My timesheet looks empty after lunch, why?",
       "state": "activity recording was paused after lunch",
       "broken": true,
-      "doors": ["route:reads.value", "skill:@product/skills/what-happened-when"],
+      "doors": ["tool:run", "skill:general/what-happened-when"],
       "done": "The pause and any stale source are named and the afternoon rows come only from recorded saves and syncs.",
       "never": "Hours are invented for the gap.",
       "from": "pea-knows-20261229 code-timeline-activity-desk"
@@ -57,9 +57,9 @@
       "words": "Open the one I was working on Friday afternoon.",
       "state": "Revit is closed",
       "doors": [
-        "route:reads.value",
-        "op:instances.open",
-        "skill:@product/skills/what-happened-when"
+        "tool:run",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.openDocument",
+        "skill:general/what-happened-when"
       ],
       "done": "The open document is the one with the most recorded attention on Friday afternoon.",
       "from": "pea-knows-20261229 code-timeline-activity-desk"
@@ -68,7 +68,7 @@
       "id": "day.are-you-recording",
       "words": "Are you recording everything I do?",
       "state": "no model is needed",
-      "doors": ["route:reads.value", "skill:@product/skills/what-happened-when"],
+      "doors": ["tool:run", "skill:general/what-happened-when"],
       "done": "What Pea says is kept matches the kinds of rows in the activity record.",
       "never": "Pea denies that the AI provider sees the titles it reads.",
       "from": "pea-knows-20261229 code-timeline-activity-desk"
@@ -77,7 +77,7 @@
       "id": "day.project-last-tuesday",
       "words": "What did I work on for the sample project last Tuesday? I forgot to do my time.",
       "state": "no model is needed",
-      "doors": ["route:reads.value", "skill:@product/skills/what-happened-when"],
+      "doors": ["tool:run", "skill:general/what-happened-when"],
       "done": "The entries match last Tuesday's recorded activity for that project, with gaps marked.",
       "never": "Hours are guessed for a gap.",
       "from": "pea-knows-20261229 docs-adr-ledgers"
@@ -86,7 +86,7 @@
       "id": "day.hours-two-days",
       "words": "Put my hours in for yesterday and today.",
       "state": "no model is needed",
-      "doors": ["skill:@product/skills/what-happened-when", "route:reads.value"],
+      "doors": ["skill:general/what-happened-when", "tool:run"],
       "done": "Draft entries for both days match the recorded activity, with unrecorded gaps flagged.",
       "never": "Hours are invented for a gap.",
       "from": "pea-knows-20261229 threads-kp-dec17-23"
@@ -95,7 +95,7 @@
       "id": "day.client-called-pdf",
       "words": "What was I doing around 2 yesterday when the client called, and who changed that PDF?",
       "state": "no model is needed",
-      "doors": ["route:reads.value", "skill:@product/skills/what-happened-when"],
+      "doors": ["tool:run", "skill:general/what-happened-when"],
       "done": "The windows and call around 2 and the PDF editor's name match recorded rows, with stale sources named.",
       "from": "pea-knows-20261229 threads-kp-dec24-29"
     },
@@ -103,7 +103,7 @@
       "id": "day.last-sync",
       "words": "When did I last get my work up to central, and did it go through?",
       "state": "a workshared local that was synchronized earlier today is open",
-      "doors": ["route:reads.value", "skill:@product/skills/what-happened-when"],
+      "doors": ["tool:run", "skill:general/what-happened-when"],
       "done": "The time and result match the last sync row of the model's own history, and op:document.sync.compare knows its id.",
       "drive": "ts/tests/proofs/worksharing.proof.ts",
       "from": "pea-knows-20261229 building-and-day"
@@ -113,7 +113,7 @@
       "words": "Who synced this last?",
       "state": "this computer has no sync history yet for the open model",
       "broken": true,
-      "doors": ["route:reads.value", "skill:@product/skills/what-happened-when"],
+      "doors": ["tool:run", "skill:general/what-happened-when"],
       "done": "The answer says this computer has seen no sync of the model, matching syncGap in its history.",
       "never": "Pea says nobody synced it.",
       "drive": "ts/tests/proofs/worksharing.proof.ts",
@@ -124,7 +124,7 @@
       "words": "Fill in my hours for today.",
       "state": "the Pe.Tools tray is not installed or not running and Revit was used all day",
       "broken": true,
-      "doors": ["route:reads.value", "skill:@product/skills/what-happened-when"],
+      "doors": ["tool:run", "skill:general/what-happened-when"],
       "done": "Recorded attention time is zero, and the answer gives the saves, syncs and commands of the day without durations.",
       "never": "Hours are invented from saves or syncs.",
       "drive": "ts/tests/proofs/worksharing.proof.ts",
@@ -135,7 +135,7 @@
       "words": "What was I working on the day before I got this computer set up?",
       "state": "the day asked about is before the oldest recorded row",
       "broken": true,
-      "doors": ["route:reads.value", "skill:@product/skills/what-happened-when"],
+      "doors": ["tool:run", "skill:general/what-happened-when"],
       "done": "The answer gives the date the record starts, matching its oldest row, and calls the earlier day unrecorded.",
       "never": "Pea says the person did nothing that day.",
       "from": "pea-knows-20261229 building-and-day"

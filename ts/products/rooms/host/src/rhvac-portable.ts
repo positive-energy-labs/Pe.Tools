@@ -26,7 +26,12 @@ const project =
         Effect.try({
           try: () => view(file, rhvacFileName(path)),
           catch: (error) =>
-            new Refused({ problem: "rhvac.unreadable", status: 422, message: String(error) }),
+            new Refused({
+              next: { kind: "again" },
+              problem: "rhvac.unreadable",
+              status: 422,
+              message: String(error),
+            }),
         }),
       ),
     );

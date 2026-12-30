@@ -1,3 +1,5 @@
+import { callPolicies } from "@pe/host-contracts/agent";
+import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import { hostOpKeys } from "@pe/host-contracts/generated";
 import { operationWrites } from "@pe/host-contracts/native-homes";
 import type { LocalOperation, ProductDeclaration } from "@pe/host-contracts/agent/product";
@@ -122,4 +124,23 @@ const hostOperationKeySet: ReadonlySet<string> = new Set(hostOpKeys);
 
 export function isHostOperationKey(key: string): key is HostOperationKey {
   return hostOperationKeySet.has(key);
+}
+export function assertProductCatalogKeys(
+  product: string,
+  kind: "call policy" | "route axes",
+  rows: Readonly<Record<string, unknown>>,
+) {
+  const builtins = kind === "call policy" ? callPolicies : httpRoutes;
+  for (const [key, row] of Object.entries(rows)) {
+    if (Object.hasOwn(builtins, key))
+      throw Error(`Product ${product} cannot declare built-in ${kind} '${key}'`);
+    if (
+      kind === "call policy" &&
+      row &&
+      typeof row === "object" &&
+      "admission" in row &&
+      row.admission === "intrinsic"
+    )
+      throw Error(`Product ${product} cannot declare intrinsic admission for '${key}'`);
+  }
 }

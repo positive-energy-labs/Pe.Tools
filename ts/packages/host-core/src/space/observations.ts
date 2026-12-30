@@ -236,7 +236,7 @@ export class SpaceObservations extends Context.Service<
 >()("pe/SpaceObservations") {}
 
 const refused = (problem: RefusalCode, status: number, message: string) =>
-  new Refused({ problem, status, message });
+  new Refused({ next: { kind: "again" }, problem, status, message });
 const unavailable = (message: string) => () => refused("space.unavailable", 503, message);
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();

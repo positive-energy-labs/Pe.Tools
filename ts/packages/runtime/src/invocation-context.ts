@@ -1,7 +1,7 @@
 import { credentialRegistry, reveal } from "@pe/host-contracts/credential-read";
 import { randomUUID, createHash } from "node:crypto";
-import { linkSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { unlinkSync } from "node:fs";
+
 import {
   HOST_CONTEXT_HEADER,
   HOST_CONTEXT_VARIABLE,
@@ -9,11 +9,11 @@ import {
 } from "@pe/host-contracts/contracts";
 import { resolveLaneAndRoot, runtimeRoot } from "./runtime-owner.ts";
 import { z } from "zod";
-import { actionAdmissionSchema, capabilityActRequestSchema } from "@pe/host-contracts/agent";
+import { actionAdmissionSchema } from "@pe/host-contracts/agent";
 import { read as readFile, stateKind, updateState } from "@pe/host-contracts/node/kinds";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
-import type { CliDoOutboxRecord, InvocationRecord } from "./invocation-context.browser.ts";
-export type { CliDoOutboxRecord, InvocationRecord } from "./invocation-context.browser.ts";
+import type { InvocationRecord } from "./invocation-context.browser.ts";
+export type { InvocationRecord } from "./invocation-context.browser.ts";
 
 const HOST_ORIGIN_SUFFIX = ".pe.invalid";
 type HostOriginHandler = (request: Request) => Promise<Response>;
@@ -105,67 +105,6 @@ export function writeOutbox(slot: string, value?: InvocationRecord): void {
   updateState(file, () =>
     value.admission ? { ...value, contextHash: capturedContextHash() } : value,
   );
-}
-
-const doOutboxKind = stateKind({
-  schema: z.object({
-    actionId: z.string().min(1),
-    firstSentAt: z.string().min(1),
-    request: capabilityActRequestSchema,
-    contextHash: z.string().min(1),
-  }),
-  place: (_service: string, _hash: string) => "Pending Do action",
-  segments: (service: string, hash: string) => [service, "do-outbox", `${hash}.json`],
-});
-const doOutboxFile = (hostBaseUrl: string, actionId: string) =>
-  doOutboxKind.in(
-    stateTree(runtimeRoot()),
-    resolveLaneAndRoot().serviceName,
-    createHash("sha256")
-      .update(JSON.stringify([hostBaseUrl.replace(/\/+$/, ""), actionId]))
-      .digest("hex"),
-  );
-export function readDoOutbox(hostBaseUrl: string, actionId: string): CliDoOutboxRecord | undefined {
-  if (hostOrigins.has(hostBaseUrl)) return undefined;
-  const read = readFile(doOutboxFile(hostBaseUrl, actionId));
-  if (read.kind === "unavailable") throw read.error;
-  if (read.kind === "missing") return undefined;
-  assertOutboxOwner(read.value.actionId, read.value.contextHash);
-  return read.value;
-}
-export function claimDoOutbox(
-  hostBaseUrl: string,
-  actionId: string,
-  value: Omit<CliDoOutboxRecord, "contextHash">,
-): { readonly claimed: boolean; readonly record: CliDoOutboxRecord } {
-  const record = { ...value, contextHash: capturedContextHash() };
-  if (hostOrigins.has(hostBaseUrl)) return { claimed: true, record };
-  const { path } = doOutboxFile(hostBaseUrl, actionId);
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
-  try {
-    for (let i = 0; i < 3; i++) {
-      try {
-        linkSync(tmp, path);
-        return { claimed: true, record };
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        const existing = readDoOutbox(hostBaseUrl, actionId);
-        if (existing) return { claimed: false, record: existing };
-      }
-    }
-    throw Error(`Action '${actionId}' outbox slot could not be claimed exclusively`);
-  } finally {
-    unlinkMissingOk(tmp);
-  }
-}
-export function clearDoOutbox(hostBaseUrl: string, actionId: string, firstSentAt: string): void {
-  if (
-    !hostOrigins.has(hostBaseUrl) &&
-    readDoOutbox(hostBaseUrl, actionId)?.firstSentAt === firstSentAt
-  )
-    unlinkMissingOk(doOutboxFile(hostBaseUrl, actionId).path);
 }
 
 export const contextFetch: typeof fetch = (input, init) => {

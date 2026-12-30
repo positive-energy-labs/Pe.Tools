@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  SHELL_TIMELINE_READ,
+  shellTimeline,
   shellTimelineSchema,
   type DocumentKey,
   type ShellTimeline,
@@ -81,7 +81,7 @@ export function DigestChanges({
   const pending = useRef<AbortController | null>(null);
   const docKey = documentKey as DocumentKey;
   const timeline = useRead<ShellTimeline>(
-    SHELL_TIMELINE_READ,
+    shellTimeline.key,
     { document: docKey },
     { schema: shellTimelineSchema },
   );

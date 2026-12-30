@@ -1,7 +1,9 @@
+import { runHost, runWork, runCells, runPatch, runAction } from "./run-helpers.ts";
 import {
   bindFile,
   canonicalTargetKey,
   parameterValuesWork,
+  type WorkKey,
   type WorkHandle,
 } from "@pe/host-contracts/agent";
 import type { RevitApplyParameterValues } from "@pe/host-contracts/generated";
@@ -25,7 +27,7 @@ const canonical = {
 const id = canonicalTargetKey(canonical);
 const target = { at: "parameter", canonical };
 const alias = (element: string) => ({ at: "parameter", element, parameter: "Flow" });
-const route = "route:parameter-values";
+
 type Native = RevitApplyParameterValues.Req.Request;
 
 async function headless() {
@@ -121,32 +123,21 @@ async function headless() {
   };
   let h = await open();
   onTestFinished(() => h.host.close());
-  const call = async (
-    tool: string,
-    capability: string,
-    input?: object,
-    expectedRevision?: number,
-    refused = false,
-  ) => {
-    const response = await h.pea.callTool(tool, {
-      key: capability,
-      ...(tool === "pe_find" || capability === "op:action.read"
-        ? {}
-        : capability === "route:settings"
-          ? { file: "firm/Settings/ducts.json" }
-          : { documentKey: DOC_KEY }),
-      input,
-      expectedRevision,
-    });
+  const call = async (promise: ReturnType<typeof runHost>, refused = false) => {
+    const response = await promise;
     const answer = response.parsed.spilled
       ? JSON.parse(readFileSync(String(response.parsed.path), "utf8"))
       : response.parsed;
-    if (tool === "pe_find") return answer.matches;
     if (refused) {
-      expect(answer.ok, response.text).not.toBe(true);
+      expect(
+        response.isError ||
+          answer.result?.ok === false ||
+          ["failed", "incomplete", "refused"].includes(answer.result?.state),
+        response.text,
+      ).toBe(true);
       return answer;
     }
-    expect(answer, response.text).toMatchObject({ ok: true });
+    expect(answer, response.text).toMatchObject({ status: "succeeded" });
     return answer.result;
   };
   const sql = (route: string) => {
@@ -163,19 +154,28 @@ async function headless() {
     model,
     current,
     sql,
-    call,
-    read: () => call("pe_read", route),
-    settings: () => call("pe_read", "route:settings"),
+    read: () => call(runWork(h.pea, key.route)),
+    settings: () => call(runWork(h.pea, "settings", firm)),
     edit: (edits: object[], revision: number, seen: WorkHandle[] = [], refused = false) =>
-      call("pe_do", route + ".edit", { asked: true, edits, seen }, revision, refused),
+      call(runCells(h.pea, key.route, revision, { edits, seen, asked: true }), refused),
     sheet: (name: string, input: object = {}, refused = false) =>
-      call(
-        ["apply", "put-back"].includes(name) ? "pe_do" : "pe_read",
-        "op:sheet." + name,
-        input,
-        undefined,
-        refused,
-      ),
+      call(runAction(h.pea, "sheet." + name, input), refused),
+    receipt: async (id: string) =>
+      (await call(runHost(h.pea, "actions.read", { query: { id } })))[0],
+    patch: (input: object, revision: number) => call(runPatch(h.pea, key.route, revision, input)),
+    undo: async (works: WorkKey[]) => {
+      const { value } = await call(
+        runHost(h.pea, "reads.value", { body: { read: "work.timeline", args: { works } } }),
+      );
+      if (!value.undo) return value.refusal.undo;
+      return call(
+        runHost(h.pea, "work.history", {
+          params: { route: key.route },
+          query: { target: DOC_KEY },
+          body: { direction: "undo", expected: value.undo, works },
+        }),
+      );
+    },
     reopen: async () => {
       const root = h.host.isolatedRoot;
       await h.host.close();
@@ -187,14 +187,6 @@ async function headless() {
 
 test("Pea discovers, corrects and writes one type, reopens SQLite and restores only a matching receipt", async () => {
   const h = await headless();
-  for (const capability of [
-    route,
-    route + ".edit",
-    route + ".history",
-    ...["plan", "apply", "written", "plan-put-back", "put-back"].map((name) => "op:sheet." + name),
-  ])
-    expect(await h.call("pe_find", capability)).toMatchObject([{ key: capability }]);
-  expect(JSON.stringify(await h.call("pe_find", "op:sheet.apply"))).toContain("previewRef");
   expect((await h.read()).handle).toEqual({ key, revision: 0 });
   await h.edit(
     [
@@ -232,26 +224,14 @@ test("Pea discovers, corrects and writes one type, reopens SQLite and restores o
   expect(h.model.writes).toHaveLength(1);
   expect(h.model.raw).toBe("450");
   expect(h.sql(key.route).targets[id].edit).toBeUndefined();
-  const { revision } = await h.read();
-  const undo = (expectedRevision: number) =>
-    h.call("pe_do", route + ".history", { direction: "undo" }, expectedRevision, true);
-  expect(JSON.stringify(await undo(revision - 1))).toContain(
-    `Nothing was restored: Work is not at revision ${revision - 1} any more. Read ${route} again and resend with its revision as expectedRevision.`,
-  );
-  const consumed = JSON.stringify(await undo(revision));
-  expect(consumed).toContain(`a write (${applied.id}) already consumed it`);
-  expect(consumed).toContain(
-    `Nothing was restored. To go back, read ${route} for the earlier value and stage it as a new edit.`,
-  );
+  expect(await h.undo([key])).toContain(`a write (${applied.id}) already consumed it`);
   await h.reopen();
   const written = await h.sheet("written");
   expect(written.result.values).toMatchObject([
     { receipt: applied.id, value: { was: { rawValue: "500" }, wrote: { rawValue: "450" } } },
   ]);
   const values = [{ receipt: applied.id, uniqueId: canonical.stableTargetId, parameterId: 901 }];
-  await h.call(
-    "pe_do",
-    route + ".edit",
+  await h.patch(
     { asked: true, patches: [{ path: ["putBack", "edit"], value: { value: { values } } }] },
     (await h.read()).revision,
   );
@@ -345,18 +325,13 @@ test("J5 mixed paste refuses stale, locked and invalid cells, retains the failed
   expect(h.sql(key.route).targets[id].edit).toBeUndefined();
   expect(h.sql("settings").fields["/designFriction"].edit.value).toBe(0.12);
   await h.reopen();
-  const receipt = await h.call("pe_do", "op:action.read", { id: failed.result.id });
+  const receipt = await h.receipt(failed.result.id);
   expect(receipt).toMatchObject({
     state: "incomplete",
     result: { parameters: { applied: 1 }, settings: { ok: false, error: expect.any(String) } },
   });
   expect((await h.sheet("written")).result.values).toMatchObject([{ receipt: failed.result.id }]);
-  await h.call(
-    "pe_do",
-    route + ".history",
-    { direction: "undo", works: [firm] },
-    (await h.read()).revision,
-  );
+  await h.undo([key, firm]);
   expect(h.sql("settings").fields["/designFriction"]?.edit).toBeUndefined();
   expect(h.sql(key.route).targets[id].edit).toBeUndefined();
   expect(h.model.raw).toBe("450");
@@ -404,28 +379,15 @@ test("the built Pea plugin discovers, stages and reads back shared Work without 
   const { port, base } = await server.listen();
   server.fireListening(port);
   const pea = await openMcpSession(base, { authorization: "Bearer pea-bearer" });
-  for (const key of [
-    route,
-    route + ".edit",
-    route + ".history",
-    "op:sheet.plan",
-    "op:sheet.apply",
-    "op:sheet.written",
-    "op:sheet.put-back",
-  ]) {
-    const reply = await pea.callTool("pe_find", { key });
-    expect(reply.parsed.matches, reply.text).toMatchObject([{ key }]);
-  }
-  const edited = await pea.callTool("pe_do", {
-    key: route + ".edit",
-    documentKey: DOC_KEY,
-    expectedRevision: 0,
-    input: { edits: [{ target, value: { value: "410", unit: "CFM" } }] },
+  const found = await pea.callTool("find", { query: "edit shared work" });
+  expect(found.text).toContain("edit-shared-work");
+  const edited = await runCells(pea, key.route, 0, {
+    edits: [{ target, value: { value: "410", unit: "CFM" } }],
   });
-  expect(edited.parsed, edited.text).toMatchObject({ ok: true });
-  const read = await pea.callTool("pe_read", { key: route, documentKey: DOC_KEY });
+  expect(edited.parsed, edited.text).toMatchObject({ status: "succeeded", result: { ok: true } });
+  const read = await runWork(pea, key.route);
   expect(read.parsed, read.text).toMatchObject({
-    ok: true,
+    status: "succeeded",
     result: {
       doc: {
         targets: { [id]: { suggestion: { by: "pea", value: { value: "410", unit: "CFM" } } } },

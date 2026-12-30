@@ -89,7 +89,12 @@ async function refusedIn<A>(phase: "check" | "capture", run: () => Promise<A>) {
   } catch (error) {
     if (error instanceof Refused || error instanceof PageCaptureUnavailableError) throw error;
     const message = error instanceof Error ? error.message : String(error);
-    throw new Refused({ problem: pageRefusalCodes[phase], status: 422, message });
+    throw new Refused({
+      next: { kind: "again" },
+      problem: pageRefusalCodes[phase],
+      status: 422,
+      message,
+    });
   }
 }
 
@@ -106,6 +111,7 @@ async function pageHomeRoot(source: PagesSource, slug: string): Promise<string> 
     named.find((page) => page.reason)?.reason ??
     `Page '${slug}' has no unique folder or valid key; none is published until the name is unique.`;
   throw new Refused({
+    next: { kind: "again" },
     problem: named.length > 1 ? pageRefusalCodes.claimed : pageRefusalCodes.check,
     status: 409,
     message,
@@ -207,6 +213,7 @@ async function commitPagePublication(
   if (!outcome.ok) {
     if (outcome.refused.problem === "home.conflict")
       throw new Refused({
+        next: { kind: "again" },
         problem: pageRefusalCodes.changed,
         status: 409,
         message: "Page changed after submission; read it and submit a new command",
@@ -262,6 +269,7 @@ export const pagePublicationExecutor = (
           const page = pageKeyOf(input.slug);
           if (!page)
             return yield* new Refused({
+              next: { kind: "again" },
               problem: pageRefusalCodes.check,
               status: 422,
               message: `Invalid Page slug '${input.slug}'`,

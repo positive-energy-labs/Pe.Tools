@@ -71,7 +71,7 @@ export class DesignSelectionResolver extends Context.Service<
 >()("pe/DesignSelectionResolver") {}
 
 const refused = (problem: RefusalCode, status: number, message: string) =>
-  new Refused({ problem, status, message });
+  new Refused({ next: { kind: "again" }, problem, status, message });
 const documentMismatch = (message: string) => refused("selection.document-mismatch", 409, message);
 const trialNotReality = (id: string) =>
   refused(

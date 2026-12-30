@@ -1,3 +1,4 @@
+import { runAction } from "./run-helpers.ts";
 import homes from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
 import { gestures, openBrowser } from "@pe/browser";
 import { canonicalTargetKey, decisionKey, parameterValuesWork } from "@pe/host-contracts/agent";
@@ -272,22 +273,21 @@ test("a Pod uses the built Page UI and shared document Work through write and re
   expect(stored().targets[instanceId].edit).toBeNull();
 
   const pea = await openMcpSession(host.baseUrl, headers);
-  const rec = await pea.callTool("pe_do", {
-    key: "op:decisions.record",
-    documentKey: DOC_KEY,
-    input: {
-      decision: {
-        kind: "value",
-        key: decisionKey({ product: "probe", cell: "Mark", subject: "UniqueId:fan-type" }),
-        label: "Mark",
-        value: "B",
-        why: "Schedule",
-        citations: [{ text: "Fan B", label: "Schedule" }],
-      },
-      saw: [],
+  const rec = await runAction(pea, "decisions.record", {
+    decision: {
+      kind: "value",
+      key: decisionKey({ product: "probe", cell: "Mark", subject: "UniqueId:fan-type" }),
+      label: "Mark",
+      value: "B",
+      why: "Schedule",
+      citations: [{ text: "Fan B", label: "Schedule" }],
     },
+    saw: [],
   });
-  expect(rec.parsed, rec.text).toMatchObject({ ok: true });
+  expect(rec.parsed, rec.text).toMatchObject({
+    status: "succeeded",
+    result: { state: "succeeded" },
+  });
   expect(
     await run(`{
     const { decisions } = await p.evidence();

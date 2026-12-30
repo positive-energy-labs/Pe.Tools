@@ -22,11 +22,16 @@ import { podModelSchema, wrongPodModel } from "./pod-model.ts";
 import { isCompilerInput } from "./script-revision.ts";
 
 const scriptRefused = (message: string, problem: RefusalCode = "script.refused", status = 409) =>
-  new Refused({ problem, message, status });
+  new Refused({ next: { kind: "again" }, problem, message, status });
 
 const toDiscoveryRefusal = (error: unknown): never => {
   if (error instanceof PackageDiscoveryExceeded)
-    throw new Refused({ problem: error.code, message: error.message, status: 503 });
+    throw new Refused({
+      next: { kind: "again" },
+      problem: error.code,
+      message: error.message,
+      status: 503,
+    });
   throw error;
 };
 
@@ -95,6 +100,7 @@ export function runPodScript(
       },
       catch: () =>
         new Refused({
+          next: { kind: "again" },
           problem: "script.input",
           message: "Invalid Pod source bundle or model declaration",
           status: 400,
@@ -144,6 +150,7 @@ export function requireScriptSuccess(value: unknown): void {
   );
   const cause = first?.message.split(/\r?\n/, 1)[0]?.trim().slice(0, 300);
   throw new Refused({
+    next: { kind: "again" },
     problem: rec?.status === "Cancelled" ? "script.cancelled" : "script.failed",
     message: `Script execution ${typeof rec?.status === "string" ? rec.status : "returned no valid status"}${cause ? `: ${cause}` : ""}`,
     status: rec?.status === "Cancelled" ? 499 : 422,

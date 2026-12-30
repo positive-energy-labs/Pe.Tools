@@ -74,7 +74,7 @@ import type { HomesServices } from "./home-apply.ts";
 import { importShippedPods } from "./installed-pods.ts";
 import { MachineOwner, machineSources } from "./machine.ts";
 import { readWorkCensus } from "./navigation.ts";
-import { resolvePodActScript } from "./operation-script.ts";
+
 import { productPagesRoots } from "./page-libraries.ts";
 import {
   addCapabilityIconRoutes,
@@ -159,21 +159,20 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   hostWork: HostWork,
   readRuntime: DesktopReadRuntime,
   callOwners: CallRouteOwners,
-  readInstances: (request: SdkReading) => Effect.Effect<unknown, unknown>,
+
   localOrigin?: () => string,
   automations?: PodJobs,
 ) {
   const config = yield* DesktopHostConfig;
   const fleet = yield* RevitFleet;
   const revitRead = yield* RevitRead;
-  const spaceObservations = yield* SpaceObservations;
   const space = yield* Effect.context<SpaceServices>();
   const decisionServices = yield* Effect.context<DecisionService>();
   const journal = yield* ActionJournal;
   const readDoor = yield* ReadDoor;
   const history = yield* CheckpointHistory;
   const selections = yield* DesignSelectionResolver;
-  const runs = yield* RunRegistry;
+
   const telemetry = yield* ReceiptExport;
   const homesServices = yield* Effect.context<HomesServices>().pipe(
     Effect.map(Context.pick(HomesService, ContentStore, AuthorityDb, RunRegistry)),
@@ -561,27 +560,10 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     capabilityCatalog: catalog,
     podIconPackages: async (scope) => content.scopedPackages(await scopedPointer(scope)),
     revitCommandIcon: catalog.revitCommandIcon,
-    capabilityAct: {
-      run: runPort,
-      owners: callOwners,
-      fleet,
-      journal,
-      runs,
-      workspace: hostWork.workspace,
-      machine: () =>
-        committedMachine &&
-        holds(committedMachine) &&
-        shell.read().Machine.outcome.kind === "success"
-          ? committedMachine.value
-          : null,
-      readInstances,
-      pages: async (scope) => {
-        const pointer = scope.documentKey ? await scopedPointer(scope) : null;
-        return pointer === undefined ? [] : (await scopedPages(scope, pointer, true)).rows;
-      },
-      script: async (key, scope, page) =>
-        resolvePodActScript(key, page, scope.documentKey ? await scopedPointer(scope) : undefined),
-    },
+    fleet,
+    executeCommand: callOwners.executeCommand,
+    scopedPointer,
+    scopedPages,
     contributionRead: async (key, hash) => {
       await content.settled();
       return content.member(key, hash);

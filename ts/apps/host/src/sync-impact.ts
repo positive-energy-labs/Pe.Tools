@@ -52,7 +52,7 @@ const text = (value: unknown) => (typeof value === "string" ? value : null);
 const describe = (s: Synced) => `${s.change} element ${s.uniqueId} (#${s.elementId})`;
 const feet = (value: number | null) => (value === null ? "no clearance value" : `${value} ft`);
 const refuse = (problem: RefusalCode, status: number, message: string) =>
-  new Refused({ problem, status, message });
+  new Refused({ next: { kind: "again" }, problem, status, message });
 
 const sweptRun = (edit: Edit) => {
   const what = `${edit.kind} ${edit.id}`;

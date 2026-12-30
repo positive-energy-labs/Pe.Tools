@@ -469,14 +469,6 @@ export type HostSessionScope = {
     | undefined;
 };
 
-export const HostLogTarget = {
-  Host: "Host",
-  Revit: "Revit",
-  All: "All",
-} as const;
-
-export type HostLogTarget = (typeof HostLogTarget)[keyof typeof HostLogTarget];
-
 const hostLogTargetSchema = Schema.Literals(["Host", "Revit", "All"]);
 
 const hostLogFileDataSchema = Schema.Struct({
@@ -595,7 +587,7 @@ export const podListResponseSchema = Schema.Struct({
   projectPods: Schema.optional(Schema.String),
   unreadable: Schema.Array(Schema.Struct({ folder: Schema.String, message: Schema.String })),
 });
-export type PodList = Schema.Schema.Type<typeof podListResponseSchema>;
+
 const podListRequestSchema = Schema.Union([
   Schema.Struct({ projection: Schema.optional(Schema.Literals(["full"])) }),
   Schema.Struct({ projection: Schema.Literals(["identity"]), folder: Schema.String }),
@@ -1420,7 +1412,7 @@ export const builtinLocalSchemas = {
     response: syncCompareResultSchema,
     displayName: "See what changed between two syncs",
     description:
-      "Compare the physical inventories two synchronize attempts retained, by sync id, with Revit open or closed. Returns elements that arrived, departed, moved or changed version by unique ID; a moved one carries the box it left (from) and the box it is in (to), in feet. To show what moved as a picture, draw both boxes as SVG in a Page: pe_do kind page answers with its capturePath. Equal content means equal observed inventory, never the same version or a parent. A sync that retained no capture, or whose bytes are missing, is a dated gap; two captures of different scopes refuse. Never asks Revit.",
+      "Compare the physical inventories two synchronize attempts retained, by sync id, with Revit open or closed. Returns elements that arrived, departed, moved or changed version by unique ID; a moved one carries the box it left (from) and the box it is in (to), in feet. To show what moved as a picture, draw both boxes as SVG in a Page: publish with place.publishPage and inspect with look. Equal content means equal observed inventory, never the same version or a parent. A sync that retained no capture, or whose bytes are missing, is a dated gap; two captures of different scopes refuse. Never asks Revit.",
     costTier: "Bounded",
     searchTerms: [
       "what changed",

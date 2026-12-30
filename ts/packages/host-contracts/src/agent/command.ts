@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { blobRefSchema } from "./blob-ref.ts";
-import type { PeRouteId } from "./command-catalog.ts";
+import type { PeRouteId } from "./http-routes.ts";
 import { packageDiagnosticSchema } from "./contribution.ts";
 import { documentActTargetSchema, documentMarkSchema } from "./document-key.ts";
 import { nativeProcessSchema } from "./native-process.ts";

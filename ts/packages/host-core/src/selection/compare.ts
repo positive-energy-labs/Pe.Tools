@@ -57,7 +57,7 @@ type Question = NonNullable<DecisionCompareRequest["question"]>;
 type Pin = z.output<typeof spacePinSchema>;
 
 const refused = (problem: RefusalCode, status: number, message: string) =>
-  new Refused({ problem, status, message });
+  new Refused({ next: { kind: "again" }, problem, status, message });
 const unavailable = () => refused("compare.unavailable", 503, "Compare storage could not be read");
 
 export const obstructionIds = (obstructions: ReadonlyArray<unknown>): string[] =>

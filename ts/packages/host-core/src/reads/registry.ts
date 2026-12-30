@@ -73,6 +73,7 @@ export function defineRead<const K extends string, I, O>(
         const parsedInput = spec.input.safeParse(raw);
         if (!parsedInput.success) {
           return yield* new Refused({
+            next: { kind: "again" },
             problem: "read.input",
             status: 400,
             message:
@@ -85,6 +86,7 @@ export function defineRead<const K extends string, I, O>(
         const parsedOutput = spec.output.safeParse(value);
         if (!parsedOutput.success) {
           return yield* new Refused({
+            next: { kind: "internal" },
             problem: "read.output",
             status: 500,
             message: `Read '${spec.key}' output failed schema validation: ${z.prettifyError(parsedOutput.error).slice(0, 500)}`,

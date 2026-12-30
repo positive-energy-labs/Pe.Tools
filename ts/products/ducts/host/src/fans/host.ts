@@ -32,6 +32,7 @@ export const fansCalc = defineRead(
     const requested = args.fan === "all" ? [] : [...new Set(args.fan)];
     if (requested.length > FAN_DETAIL_LIMIT)
       return yield* new Refused({
+        next: { kind: "internal" },
         problem: "read.failed",
         status: 500,
         message: fanDetailLimitMessage,
@@ -45,6 +46,7 @@ export const fansCalc = defineRead(
         );
         if (!row)
           return yield* new Refused({
+            next: { kind: "internal" },
             problem: "read.failed",
             status: 500,
             message: `Fan '${key}' is unavailable; choose it from the roster`,

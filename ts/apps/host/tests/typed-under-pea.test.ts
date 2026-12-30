@@ -1,6 +1,7 @@
+import { runAction } from "./run-helpers.ts";
 import { expect, test } from "vite-plus/test";
 import { FAN, TERMINAL } from "./fans-put-back-world.ts";
-import { DOC_KEY, SESSION_ID } from "./action-host.ts";
+
 import {
   KITCHEN,
   openFans,
@@ -268,18 +269,11 @@ test("Pea reads the refusal of its own Write through its tool, and leaves its su
   await people.set("person", name, "Kitchen 1");
   await people.set("pea", name, "Galley");
   const tools = await pea();
-  const planned = await tools.callTool("pe_do", {
-    key: "op:sheet.plan",
-    documentKey: DOC_KEY,
-    session: SESSION_ID,
-    input: { work: await work() },
-  });
+  const planned = await runAction(tools, "sheet.plan", { work: await work() });
   const previewRef = (planned.parsed as { result?: { id?: string } })?.result?.id;
-  const said = await tools.callTool("pe_do", {
-    key: "op:sheet.apply",
-    documentKey: DOC_KEY,
-    session: SESSION_ID,
-    input: { work: await work(), ...(previewRef && { previewRef }) },
+  const said = await runAction(tools, "sheet.apply", {
+    work: await work(),
+    ...(previewRef && { previewRef }),
   });
   expect(said.text).toContain("work.suggestions-waiting");
   expect(said.text).toContain("Pea suggested 1 value that nobody has reviewed");

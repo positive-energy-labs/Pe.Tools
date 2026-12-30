@@ -7,7 +7,7 @@ import type { ServiceHostHandle } from "@positive-energy/sdk-client/pe-service-h
 import { AuthorityDb, RevitFleet } from "@pe/host-core";
 import { closeSharedPeDb, sharedPeDb } from "@pe/host-internal/sqlite";
 import { peaAgentInstructions } from "@pe/mcps";
-import { linkedCatalog } from "@pe/product-catalog/catalog";
+
 import { writeFatalEvidence } from "@pe/runtime/analytics";
 import { setRuntimeTraceSink } from "@pe/runtime/trace-port";
 import { Context, Deferred, Effect, Exit, FiberSet, Layer, Scope } from "effect";
@@ -18,7 +18,6 @@ import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { readManifestPin, t3ArchiveRevision } from "../scripts/t3-runtime-pin.mjs";
 import {
-  apertureGatewayOrigin,
   bindT3ProviderInstances,
   refreshApertureOnStart,
   type T3McpServers,
@@ -388,7 +387,7 @@ export default async function registerPePlugin(
       yield* Effect.addFinalizer(() => Effect.sync(release));
     }
     verifyT3PluginHost(host, config);
-    linkedCatalog();
+
     host.registerAgent({
       instructions: peaAgentInstructions,
       claudeAutoCompactThreshold: 300_000,

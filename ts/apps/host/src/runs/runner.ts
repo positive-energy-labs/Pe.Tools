@@ -1,3 +1,6 @@
+import { Refused } from "@pe/host-core";
+import type { NextMove } from "@pe/host-contracts/agent";
+import { Option, Schema } from "effect";
 import type { CoreDb, RequestIdentityValue } from "@pe/host-core";
 import { spawnHostChild, type ChildProcess } from "@pe/host-internal/host-child";
 import { peDbSchema, type PeDb, type PeDbConnection } from "@pe/host-internal/sqlite";
@@ -9,6 +12,7 @@ import { z } from "zod";
 import { payload, readArtifact } from "../../sdk/ipc.ts";
 import { runBridge, typescript, type Bridge, type RunRequest } from "./bridge.ts";
 
+const nextMove = Schema.decodeUnknownOption(Refused.fields.next);
 const { run, runStep } = peDbSchema;
 const artifact = z.object({ artifactPath: z.string(), bytes: z.int(), sha256: z.string() });
 const packet = z.object({
@@ -47,6 +51,7 @@ export interface RunReceipt {
   steps?: RunStepRecord[];
   result?: unknown;
   error?: string;
+  refusals?: { requestId: string; code: string; message: string; next?: NextMove }[];
   failureClass?: string;
   referencedSymbols?: string[];
   rawRevit?: string[];
@@ -224,6 +229,33 @@ export function makeRunner(
         }
         state = "succeeded";
         return payload(value, root);
+      } catch (error) {
+        const problem = z
+          .object({
+            error: z.object({
+              code: z.string(),
+              message: z.string(),
+              details: z
+                .looseObject({
+                  problem: z.string().optional(),
+                  next: z.unknown().optional(),
+                  refusal: z.looseObject({ next: z.unknown().optional() }).optional(),
+                })
+                .nullish(),
+            }),
+          })
+          .safeParse(error instanceof Error && "problem" in error ? error.problem : null)
+          .data?.error;
+        if (problem)
+          (r.refusals ??= []).push({
+            requestId: id,
+            code: problem.details?.problem ?? problem.code,
+            message: problem.message,
+            next: Option.getOrUndefined(
+              nextMove(problem.details?.next ?? problem.details?.refusal?.next),
+            ),
+          });
+        throw error;
       } finally {
         if (pending.delete(id)) settled.set(id, state);
       }

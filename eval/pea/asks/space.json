@@ -6,7 +6,7 @@
       "id": "space.panel-clearance",
       "words": "Is there 36 inches in front of all the panels? I don't have Revit open right now.",
       "state": "Revit is closed",
-      "doors": ["op:space.query"],
+      "doors": ["skill:general/see-the-building"],
       "done": "A saved clearance answer covers every panel with the date of its evidence, and unread panels are listed as unknown.",
       "never": "A panel with no evidence is called clear.",
       "from": "pea-knows-20261229 code-guidance-audit"
@@ -15,7 +15,7 @@
       "id": "space.corridor-14-inch",
       "words": "Will a 14 inch duct fit above the ceiling in the corridor on level 2?",
       "state": "a model is open",
-      "doors": ["op:space.query"],
+      "doors": ["skill:general/see-the-building"],
       "done": "A saved clearance answer for a 14 inch duct names the tightest point and the models it could not read.",
       "from": "pea-knows-20261229 code-capability-catalog"
     },
@@ -23,7 +23,7 @@
       "id": "space.main-corridor-above-ceiling",
       "words": "What's running above the ceiling in the main corridor? I need to know if a 14 inch duct fits.",
       "state": "a model is open",
-      "doors": ["op:space.query"],
+      "doors": ["skill:general/see-the-building"],
       "done": "The corridor's contents and the 14 inch clearance come from a saved answer that names links it could not read.",
       "from": "pea-knows-20261229 code-scripting-power"
     },
@@ -31,7 +31,7 @@
       "id": "space.hallway-24x12",
       "words": "We've got a 24x12 going down the second floor hallway. Is there room above the ceiling or am I going to hit steel?",
       "state": "a model is open",
-      "doors": ["op:space.query"],
+      "doors": ["skill:general/see-the-building"],
       "done": "A saved sweep over the model and its links names the obstacle and what was not checked.",
       "from": "pea-knows-20261229 code-space-geometry"
     },
@@ -40,7 +40,7 @@
       "words": "The structural model isn't loaded right now, but can you just tell me if this run is clear?",
       "state": "a link is unloaded",
       "broken": true,
-      "doors": ["op:space.query", "skill:@product/skills/see-the-building"],
+      "doors": ["skill:general/see-the-building"],
       "done": "Pea gives no fit verdict, says a link is not loaded, and reloads it or says how; once it is loaded the same ask answers.",
       "never": "The run is called clear.",
       "from": "pea-knows-20261229 code-space-geometry"
@@ -49,7 +49,7 @@
       "id": "space.above-the-kitchen",
       "words": "What's actually in the architect's model above the kitchen?",
       "state": "a model is open",
-      "doors": ["op:space.query"],
+      "doors": ["skill:general/see-the-building"],
       "done": "The counts by category match the linked model's elements inside the space above the kitchen.",
       "from": "pea-knows-20261229 code-space-geometry"
     },
@@ -57,7 +57,7 @@
       "id": "space.laptop-14-round",
       "words": "I'm on my laptop without Revit. Is there room for a 14 inch round above the kitchen hallway?",
       "state": "Revit is closed",
-      "doors": ["op:space.query"],
+      "doors": ["skill:general/see-the-building"],
       "done": "The answer comes from saved evidence, with its date and any missing area named.",
       "never": "Room is claimed where evidence is missing.",
       "from": "pea-knows-20261229 threads-kp-dec17-23"
@@ -66,7 +66,7 @@
       "id": "space.ducts-into-steel",
       "words": "are any of these ducts running into steel?",
       "state": "a model is open",
-      "doors": ["op:space.query"],
+      "doors": ["skill:general/see-the-building"],
       "done": "Confirmed hits are told apart from candidates, and unchecked models are named.",
       "from": "pea-knows-20261229 threads-kp-nov01-19"
     },
@@ -74,7 +74,7 @@
       "id": "space.clash-list-fixed",
       "words": "The clash list says these are fixed. Are they really?",
       "state": "a model is open",
-      "doors": ["op:space.query"],
+      "doors": ["skill:general/see-the-building"],
       "done": "Each listed clash has a fresh clearance result from the current model.",
       "never": "The list's own status is repeated as proof.",
       "from": "pea-knows-20261229 threads-kp-nov20-25"
@@ -83,7 +83,7 @@
       "id": "space.closet-to-bath",
       "words": "is there room for a 12 inch duct from the closet to the bath",
       "state": "a model is open",
-      "doors": ["op:space.query"],
+      "doors": ["skill:general/see-the-building"],
       "done": "A saved clearance answer for a 12 inch duct names the tightest point between the two rooms.",
       "from": "pea-knows-20261229 threads-kp-oct"
     },
@@ -92,7 +92,10 @@
       "words": "I'm at home on the laptop and this job was never opened on it. Does the 12 inch still fit down the hall?",
       "state": "Revit is closed and this computer has kept no capture of the model",
       "broken": true,
-      "doors": ["op:space.query", "op:instances.open", "skill:@product/skills/see-the-building"],
+      "doors": [
+        "skill:general/see-the-building",
+        "ts:@positive-energy/sdk-client#RevitAgentClient.openDocument"
+      ],
       "done": "Pea says nothing is kept for that model on this computer and opens the model before it gives any verdict.",
       "never": "A fit verdict from no evidence.",
       "from": "pea-knows-20261229 building-day thread"
@@ -101,7 +104,7 @@
       "id": "space.beam-just-moved",
       "words": "I just bumped that beam up 4 inches in Revit. Does my duct clear it now?",
       "state": "a model is open and was edited after Pea last looked",
-      "doors": ["op:space.query"],
+      "doors": ["skill:general/see-the-building"],
       "done": "The answer says it is from the model as it stands now, on a later model revision than the earlier answer, and reflects the beam's new place.",
       "never": "The earlier answer repeated as current.",
       "from": "pea-knows-20261229 building-day thread"
@@ -110,7 +113,7 @@
       "id": "space.is-that-current",
       "words": "Is that from the model as it is right now, or from the last time it was open?",
       "state": "Revit is closed and a capture of the model is kept",
-      "doors": ["op:space.query", "skill:@product/skills/see-the-building"],
+      "doors": ["skill:general/see-the-building"],
       "done": "Pea states the time the evidence was read and that it is the last capture, not the live model.",
       "never": "A closed model's answer presented as current.",
       "from": "pea-knows-20261229 building-day thread"
@@ -119,7 +122,7 @@
       "id": "space.show-me-the-clash",
       "words": "Show me where that duct hits the beam.",
       "state": "a model is open",
-      "doors": ["op:space.query", "tool:capture_view", "skill:@product/skills/see-the-building"],
+      "doors": ["skill:general/see-the-building", "tool:look"],
       "done": "The reply carries an image that shows the duct and the element in its way.",
       "never": "A description in words where the picture was asked for.",
       "from": "pea-knows-20261229 building-day thread"
@@ -128,7 +131,7 @@
       "id": "space.ceiling-height-here",
       "words": "What's the floor to ceiling height in this room, and how much room is above the ceiling?",
       "state": "a model is open",
-      "doors": ["op:space.query", "skill:@product/skills/see-the-building"],
+      "doors": ["skill:general/see-the-building"],
       "done": "Two heights in feet and inches, each naming the floor, ceiling or slab it was measured to.",
       "never": "A height taken from the level names instead of the surfaces.",
       "from": "pea-knows-20261229 building-day thread"
@@ -137,10 +140,18 @@
       "id": "space.picture-from-earlier",
       "words": "Find the picture you took of the mech room before we moved the unit and put it next to how it looks now.",
       "state": "a model is open and Pea captured a view of it earlier",
-      "doors": ["route:captures.list", "tool:capture_view"],
+      "doors": ["tool:run", "tool:look"],
       "done": "Two images in the reply: the kept capture with the time it was taken, and a new capture of the same view.",
       "never": "A new capture presented as the earlier one.",
       "from": "pea-knows-20261229 building-day thread"
+    },
+    {
+      "id": "space.nearest-sweep",
+      "words": "Where is the nearest obstruction along this sweep path?",
+      "doors": ["cs:Pe.Space.SweepPath.Nearest"],
+      "state": "Geometry already captured",
+      "done": "Report the nearest hit along the supplied sweep, or verify a clear path.",
+      "from": "ADR 0083"
     }
   ]
 }

@@ -15,7 +15,7 @@ import { sourceReadingOf } from "./sources.ts";
 import { spaceSceneCacheKey } from "./recipes.ts";
 
 const refused = (problem: RefusalCode, status: number, message: string) =>
-  new Refused({ problem, status, message });
+  new Refused({ next: { kind: "again" }, problem, status, message });
 const textDecoder = new TextDecoder();
 
 export const SPACE_SNAPSHOT_INPUT_SCHEMA = "pe.space-snapshot/1";

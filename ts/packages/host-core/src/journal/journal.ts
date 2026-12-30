@@ -170,7 +170,12 @@ const retirementCellsSchema = retainedAttempt.shape.boundRetirement
 const CANCELLED = 499;
 const cancellationRefusal = (draft: Draft, message: string) =>
   draft.cancellationRequested
-    ? new Refused({ problem: "action.cancelled", message, status: CANCELLED })
+    ? new Refused({
+        next: { kind: "person" },
+        problem: "action.cancelled",
+        message,
+        status: CANCELLED,
+      })
     : null;
 const encoder = new TextEncoder();
 const EXECUTE_NS = "journal.execute";
@@ -187,13 +192,19 @@ type StepRoute = { readonly runner: StepContribution } | { readonly session: str
 
 const storage = (error: DbError) =>
   new Refused({
+    next: { kind: "again" },
     problem: "journal.storage",
     message: `pe.db ${error.label} failed (${error.code})`,
     status: 503,
     mayHaveRun: true,
   });
 const notFound = (id: string) =>
-  new Refused({ problem: "action.not-found", message: `No action ${id}`, status: 404 });
+  new Refused({
+    next: { kind: "again" },
+    problem: "action.not-found",
+    message: `No action ${id}`,
+    status: 404,
+  });
 const iso = (ms: number) => new Date(ms).toISOString();
 const sessionOf = (target: ExecutionTarget) =>
   ((target.kind === "session" || target.kind === "document") && target.session) || null;
@@ -408,6 +419,7 @@ function requestCancel(
 
 const reusedRefusal = (id: string) =>
   new Refused({
+    next: { kind: "again" },
     problem: "action.id-reused",
     message: `Action id ${id} already names a different command`,
     status: 409,
@@ -436,6 +448,7 @@ function checkResendTimestamp(
   const parsedSent = options.sentAt !== undefined ? Date.parse(options.sentAt) : Number.NaN;
   if (!Number.isNaN(parsedSent) && parsedSent > at + 5 * 60_000) {
     return new Refused({
+      next: { kind: "again" },
       problem: "journal.future-send",
       message: `Action '${id}' has a first-send time more than five minutes ahead of the host clock. Nothing was run.`,
       status: 409,
@@ -445,6 +458,7 @@ function checkResendTimestamp(
     const parsedDiscard = Date.parse(discardedAt);
     if (Number.isNaN(parsedSent) || !(parsedSent > parsedDiscard)) {
       return new Refused({
+        next: { kind: "again" },
         problem: "journal.discarded",
         message: `The host cannot verify whether action '${id}' already ran. Check its result before submitting a new action.`,
         status: 409,
@@ -514,6 +528,7 @@ function claimConflict(db: CoreDb, claims: ReadonlyArray<Claim>): Refused | null
       if (!claim) continue;
       const consumed = claim.kind === "receipt" && holder.state !== "running";
       return new Refused({
+        next: { kind: "again" },
         problem: consumed ? "action.receipt-consumed" : "action.claimed",
         message: consumed
           ? `An earlier action (${holder.id}) already used this plan. Generate a fresh plan before trying again.`
@@ -593,7 +608,7 @@ function remark(db: CoreDb, draft: Draft, ran: boolean) {
 }
 
 const refuse = (problem: RefusalCode, message: string, status = 409) =>
-  new Refused({ problem, status, message });
+  new Refused({ next: { kind: "again" }, problem, status, message });
 function workRefusal(db: CoreDb, draft: Draft) {
   if (!draft.effects.length && !draft.previewRef) return null;
   for (const item of draft.consumes) {
@@ -815,6 +830,7 @@ export function makeWorkRoutes(): WorkRoutes["Service"] {
     check: (route, doc, prior) => {
       if (route === SPACE_PROPOSALS_ROUTE)
         return new Refused({
+          next: { kind: "again" },
           problem: "work.alternative-only",
           status: 409,
           message: "Stage spatial proposals on a design alternative revision.",
@@ -822,15 +838,26 @@ export function makeWorkRoutes(): WorkRoutes["Service"] {
       const rule = ruleOf(route);
       if (!rule)
         return new Refused({
+          next: { kind: "again" },
           problem: "work.route-unknown",
           status: 409,
           message: `Nothing here declares '${route}' Work. It stays readable, but cannot be changed.`,
         });
       if (rule.closed)
-        return new Refused({ problem: "work.closed", status: 409, message: rule.closed });
+        return new Refused({
+          next: { kind: "again" },
+          problem: "work.closed",
+          status: 409,
+          message: rule.closed,
+        });
       const problem = introducedProblem(rule.problems, prior, doc);
       return problem
-        ? new Refused({ problem: "work.invalid", message: problemText(problem), status: 422 })
+        ? new Refused({
+            next: { kind: "again" },
+            problem: "work.invalid",
+            message: problemText(problem),
+            status: 422,
+          })
         : null;
     },
     read: (route, doc) => {
@@ -1181,6 +1208,7 @@ export const makeJournal = () =>
             const row = load(tx, id);
             if (!row || row.draft.state !== "running" || !executing.has(id))
               return new Refused({
+                next: { kind: "again" },
                 problem: "action.settled",
                 message: `Action ${id} is no longer running; it takes no more steps`,
                 status: 409,
@@ -1192,6 +1220,7 @@ export const makeJournal = () =>
             const stepId = spec.requestId ?? crypto.randomUUID();
             if (row.draft.steps.some((s) => s.id === stepId))
               return new Refused({
+                next: { kind: "again" },
                 problem: "step.duplicate",
                 message: `Step ${stepId} was already sent; a step is never sent twice`,
                 status: 409,
@@ -1282,6 +1311,7 @@ export const makeJournal = () =>
 
     const unavailable = (kind: string) =>
       new Refused({
+        next: { kind: "again" },
         problem: "step.unavailable",
         message: `This host has no runner for ${kind} steps`,
         status: 422,
@@ -1336,6 +1366,7 @@ export const makeJournal = () =>
           route: step.sessionId
             ? { session: step.sessionId }
             : new Refused({
+                next: { kind: "again" },
                 problem: "target.no-session",
                 message: "A Revit step needs a session id",
                 status: 422,
@@ -1369,6 +1400,7 @@ export const makeJournal = () =>
             .pipe(Effect.mapError(storage));
           if (!known)
             return yield* new Refused({
+              next: { kind: "again" },
               problem: "step.not-found",
               message: `Action ${id} sent no step ${requestId}`,
               status: 404,
@@ -1418,6 +1450,7 @@ export const makeJournal = () =>
       return error instanceof Refused
         ? error
         : new Refused({
+            next: { kind: "internal" },
             problem: "command.defect",
             message: `The command failed unexpectedly: ${String(error)}`,
             status: 500,
@@ -1508,6 +1541,7 @@ export const makeJournal = () =>
       );
 
     const interrupted = new Refused({
+      next: { kind: "again" },
       problem: "command.interrupted",
       message: "The command's run was interrupted before it finished.",
       status: 503,
@@ -1565,6 +1599,7 @@ export const makeJournal = () =>
         const fence = yield* db.fence.pipe(Effect.mapError(storage));
         if (!fence.open)
           return yield* new Refused({
+            next: { kind: "again" },
             problem: "journal.discarded",
             message: fence.reason,
             status: 409,

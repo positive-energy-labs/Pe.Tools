@@ -35,7 +35,7 @@ export interface HomeFileAt {
 }
 
 const refused = (problem: RefusalCode, status: number, message: string) =>
-  new Refused({ problem, status, message });
+  new Refused({ next: { kind: "again" }, problem, status, message });
 
 const fromContent = (error: ContentError) =>
   error.code === "home-unavailable"

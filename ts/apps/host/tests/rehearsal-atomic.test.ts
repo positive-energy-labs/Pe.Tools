@@ -1,3 +1,4 @@
+import { action } from "./space-host.ts";
 import { sharedPeDb } from "@pe/host-internal/sqlite";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -98,20 +99,17 @@ test("after a crash at rehearsal commit the cited build uses only the admitted p
       provenance: null,
     });
     const build = (extra: object) =>
-      host!.http(
-        "/pe/do",
-        {
-          key: "op:placement.build.apply",
-          target: { kind: "document", key: DOC },
-          input: { rehearsalRunId, action: "convert", ...extra },
-          id: crypto.randomUUID(),
-        },
+      action(
+        host!,
         human,
+        "placement.build.apply",
+        { kind: "document", key: DOC, fence: FENCE },
+        { rehearsalRunId, action: "convert", ...extra },
       );
     const accepted = await build({});
     expect(accepted.json, accepted.text).toMatchObject({
-      kind: "executed",
-      result: { receipt: { state: "succeeded", result: { rehearsalRunId, state: "converted" } } },
+      state: "succeeded",
+      result: { rehearsalRunId, state: "converted" },
     });
     expect(issued).toEqual([
       {

@@ -12,7 +12,7 @@ A family is a spatial claim. Counts and flexed formulas prove that numbers hold,
 
 A family spec is one JSON file whose $schema ends /schemas/settings/FamilyFoundry/models.json. Build it, and rebuild after every edit, with one call:
 
-pe_do op:family.build, input { "specPath": "<absolute path of the spec .json>", "modelDirectory": "<folder holding its nested families; omit when they sit beside the spec>" }, timeoutSeconds 900
+use actions.admit in a TypeScript commit run for op:family.build, input { "specPath": "<absolute path of the spec .json>", "modelDirectory": "<folder holding its nested families; omit when they sit beside the spec>" }, timeoutSeconds 900
 
 It needs a connected Revit session and no open document, and it changes none: the .rfa lands in a fresh run folder. The result is converged, residueCount, outputPath and receiptPath; report outputPath, and copy the .rfa where the user wants it. A build converges or the call fails with the residue in its message (section, key, expected, observed). Fix the spec and build again. Never script the engine around this door, and never edit a built .rfa by hand: the spec is the source.
 
@@ -28,7 +28,7 @@ Editing a spec. Read the README beside it first when there is one. Edit the file
 - Every Duct and Pipe connector the engine creates gets a stub solid on its own. stub only overrides the depth, a literal or param: (default 2 in). An Electrical connector has no stub.
 - A connector may ride a reference line's end: "on": "line:line-1.end", with no at and no stub, because the line is its stub. A reference line pinned at both ends (from and to, two planes each) points wherever its four planes put it, which is how one connector moves between faces by formula.
 - Patching a captured family: a connector it already holds, left exactly as written, is left alone (no stub, no refusal). Any authored change to it makes the engine recreate it with a stub. To keep an old stubless connector, do not restate it.
-- The schema: pe_read op:settings.schema, input { "schemaUrl": "/schemas/settings/FamilyFoundry/models.json" }, with an open Revit document as its target; it refuses without one. It is about 190 KB, so search it for the section you need.
+- The schema: use operation.call in a TypeScript run for op:settings.schema, input { "schemaUrl": "/schemas/settings/FamilyFoundry/models.json" }, with an open Revit document as its target; it refuses without one. It is about 190 KB, so search it for the section you need.
 
 The smallest spec that builds, two types and one pipe connector:
 

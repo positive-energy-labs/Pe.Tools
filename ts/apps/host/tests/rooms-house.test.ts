@@ -1,3 +1,4 @@
+import { runWork, runHost, runAction } from "./run-helpers.ts";
 import { sha256Hex } from "@pe/host-core";
 import { citedDocument, readDecisions } from "@pe/host-core/decisions";
 import { Effect } from "effect";
@@ -14,7 +15,7 @@ import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { supplyDecision } from "@pe/rooms/product";
 import { decisionPlace } from "../src/decisions-verbs.ts";
-import { DOC_KEY, SESSION_ID } from "./action-host.ts";
+import { DOC_KEY } from "./action-host.ts";
 import { settle } from "./effect-test.ts";
 import {
   bootRooms,
@@ -225,26 +226,21 @@ test("One native read lists the house, and a report chosen for the project is ma
       .toMatchObject({ inEffect: sha, accepted: [{ cfm: 95, by: "ben@firm" }] });
 
     const pea = await a.pea();
-    const on = { documentKey: DOC_KEY, session: SESSION_ID };
-    const search = await pea.callTool("pe_find", { query: "rooms", kind: "tool" });
-    const [tool] = search.parsed.matches as { key: string }[];
-    expect(tool.key).toBe("route:rooms.open");
-    const sheet = await pea.callTool("pe_read", { key: tool.key.replace(".open", ""), ...on });
-    const { graph, handle } = sheet.parsed.result as any;
+    const sheet = await runWork(pea, "rooms");
+    const { handle } = sheet.parsed.result as any;
     const readHouse = async (): Promise<House> => {
-      const answer = await pea.callTool("pe_read", {
-        key: "route:reads.value",
-        input: { read: "rooms.house", args: { target: DOC_KEY } },
+      const answer = await runHost(pea, "reads.value", {
+        body: { read: "rooms.house", args: { target: DOC_KEY } },
       });
-      expect(answer.parsed, answer.text).toMatchObject({ ok: true });
+      expect(answer.parsed, answer.text).toMatchObject({ status: "succeeded" });
       return (answer.parsed.result as any).value;
     };
     const does = async (verb: string, input: object) => {
-      const { key, input: schema } = graph.verbs[verb];
-      expect(Object.keys(schema.properties)).toEqual(expect.arrayContaining(Object.keys(input)));
-      expect(Object.keys(input)).toEqual(expect.arrayContaining(schema.required));
-      const done = await pea.callTool("pe_do", { key, ...on, input });
-      expect(done.parsed, done.text).toMatchObject({ ok: true });
+      const done = await runAction(pea, verb, input);
+      expect(done.parsed, done.text).toMatchObject({
+        status: "succeeded",
+        result: { state: "succeeded" },
+      });
       const row = ((await a.decisions()) as any).decisions.find((d: any) => d.waiting);
       expect(row.inEffect).toBeNull();
       expect(await a.act(verb, { ...input, saw: row.replaces })).toMatchObject({

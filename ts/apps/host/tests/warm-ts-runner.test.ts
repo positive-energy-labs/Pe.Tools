@@ -17,7 +17,8 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, test } from "vite-plus/test";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { archiveSource } from "../scripts/stage-source.ts";
-import { requestSchema } from "../src/runs/bridge.ts";
+import { peaIndex } from "@pe/mcps";
+import { requestSchema, typescript } from "../src/runs/bridge.ts";
 import { makeRunner } from "../src/runs/runner.ts";
 import { sourceSlice } from "../src/runs/source.ts";
 import { bootHost, jsonReply } from "./action-host.ts";
@@ -63,6 +64,15 @@ function fixture() {
 const ping = `import {revit} from "@pe/revit";
 import {place} from "@pe/sdk";
 export default async (input:number)=>({pid:process.pid,server:(await revit().servePing()).pid,input,place:typeof place.publishPage})`;
+test("every SDK member in find dispatches through the run bridge", () => {
+  const members = peaIndex.symbols.filter((s) => s.lang === "sdk-client");
+  expect(members.length).toBeGreaterThan(0);
+  for (const { id, name } of members) {
+    const source = typescript(requestSchema.parse({ language: "ts", member: id }));
+    expect(source).toContain("revit()." + name.split(".").at(-1) + "(input)");
+  }
+});
+
 test("warm OS process and one serve PID, persisted static imports and calls", async () => {
   const { run, observed, operator } = fixture();
   const server = (await operator.servePing()).pid;

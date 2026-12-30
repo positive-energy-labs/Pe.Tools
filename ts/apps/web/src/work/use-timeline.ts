@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import {
-  WORK_TIMELINE_READ,
+  workTimeline,
   workTimelineSchema,
   type DocumentKey,
   type WorkKey,
@@ -53,7 +53,7 @@ export function useWorkTimeline(options: {
     data: value,
     error,
     refresh,
-  } = useRead<WorkTimeline>(WORK_TIMELINE_READ, readArgs, {
+  } = useRead<WorkTimeline>(workTimeline.key, readArgs, {
     schema: workTimelineSchema,
     feed: options.feed,
     client,

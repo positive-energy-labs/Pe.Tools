@@ -110,7 +110,7 @@ const titlesOf = (grids: ReturnType<typeof toGrids>) =>
 const subject = ({ detail: _detail, basis: _basis, ...args }: DuctsCalcRequest): DuctsCalcRequest =>
   args;
 const readFailure = (message: string) =>
-  new Refused({ problem: "read.failed", status: 500, message });
+  new Refused({ next: { kind: "internal" }, problem: "read.failed", status: 500, message });
 const project = <A>(make: () => A) =>
   Effect.try({
     try: make,
@@ -184,7 +184,12 @@ const price = Effect.fn("Fans.price")(function* (request: DuctsCalcRequest) {
     catch: (error) =>
       error instanceof Refused
         ? error
-        : new Refused({ problem: "fans.join", status: 500, message: String(error) }),
+        : new Refused({
+            next: { kind: "internal" },
+            problem: "fans.join",
+            status: 500,
+            message: String(error),
+          }),
   });
   const inputs = resolveInputs(layersOf(snapshot)),
     grids = toGrids(tables.body);

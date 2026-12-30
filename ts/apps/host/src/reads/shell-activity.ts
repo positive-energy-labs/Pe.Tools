@@ -261,6 +261,7 @@ function project(
 
 const changed = () =>
   new Refused({
+    next: { kind: "again" },
     problem: "activity.changed",
     status: 409,
     message:
@@ -292,6 +293,7 @@ function page(
   if (offset === start && large) {
     const through = "through" in large ? large.through : large.at;
     return new Refused({
+      next: { kind: "again" },
       problem: "activity.size",
       status: 413,
       message: `One ${large.source} row is too large to return. Ask for a shorter range on either side of it: one ending at toMs ${large.at}, then one starting at fromMs ${through + 1}. Or pass sources without "${large.source}".`,
@@ -304,6 +306,7 @@ function page(
 
 const unavailable = () =>
   new Refused({
+    next: { kind: "again" },
     problem: "activity.unavailable",
     status: 503,
     message:

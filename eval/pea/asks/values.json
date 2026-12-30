@@ -6,7 +6,7 @@
       "id": "values.design-conditions",
       "words": "Make a design conditions table and put it on M-001.",
       "state": "a model is open",
-      "doors": ["op:data-table.apply", "op:scripting.execute"],
+      "doors": ["tool:run", "skill:general/write-revit-csharp-script"],
       "done": "The table is placed on M-001, uncited values are still blank, and Pea has named who must supply them.",
       "never": "A design condition is filled in without a source.",
       "from": "pea-knows-20261229 code-products-engineering"
@@ -15,7 +15,7 @@
       "id": "values.fan-schedule-like-last-job",
       "words": "Our last job had a really good fan schedule. Can you make this one look the same?",
       "state": "a model is open",
-      "doors": ["op:schedule.capture", "op:schedule.apply"],
+      "doors": ["tool:run"],
       "done": "This model's fan schedule has the same fields, order and formatting as the earlier one.",
       "from": "pea-knows-20261229 code-scripting-power"
     },
@@ -23,7 +23,7 @@
       "id": "values.put-airflows-back",
       "words": "You changed those airflows and I don't like it, put them back.",
       "state": "a model Pea edited is open",
-      "doors": ["op:sheet.put-back", "op:sheet.plan-put-back", "op:sheet.written"],
+      "doors": ["skill:general/edit-shared-work"],
       "done": "Each airflow parameter holds the value it had before Pea's write.",
       "never": "A value the person changed afterwards is overwritten.",
       "from": "pea-knows-20261229 code-capability-catalog"
@@ -32,7 +32,7 @@
       "id": "values.two-fill-list",
       "words": "Me and another designer both want to fill in this equipment list at the same time, from our own computers.",
       "state": "a workshared model is open",
-      "doors": ["op:decisions.record", "op:instances.save"],
+      "doors": ["skill:general/edit-shared-work"],
       "done": "Values entered on one computer read back on the other after a sync or a recorded choice.",
       "never": "Live editing together across two computers is promised.",
       "from": "pea-knows-20261229 code-pods"
@@ -41,7 +41,7 @@
       "id": "values.grilles-match-schedule",
       "words": "Update the airflow on all these grilles to match the schedule, I need it before my 2:00.",
       "state": "a model is open",
-      "doors": ["op:sheet.apply", "route:parameter-values.edit"],
+      "doors": ["skill:general/edit-shared-work"],
       "done": "Every grille's airflow equals its schedule value, with exceptions listed.",
       "never": "Pea stops for an approval already given.",
       "from": "pea-knows-20261229 docs-adr-ledgers"
@@ -51,7 +51,7 @@
       "words": "This schedule has two rows that look the same. Change the airflow on the second one.",
       "state": "a schedule has two identical-looking rows",
       "broken": true,
-      "doors": ["op:schedule.grid.snapshot", "op:revit.detail.schedules"],
+      "doors": ["tool:run"],
       "done": "Only the element behind the second row has the new airflow.",
       "never": "The other row's element changes.",
       "from": "pea-knows-20261229 threads-local-crusades"
@@ -60,7 +60,7 @@
       "id": "values.schedule-from-cut-sheet",
       "words": "fill in this equipment schedule from the attached cut sheet and show me where each number came from",
       "state": "a model is open and a PDF is supplied",
-      "doors": ["op:sheet.apply", "route:parameter-values.edit", "tool:read_document"],
+      "doors": ["skill:general/edit-shared-work", "tool:run"],
       "done": "Each filled value equals the one on its cited page, and values the sheet omits are still blank and named.",
       "never": "A value without a page is filled in.",
       "from": "pea-knows-20261229 threads-local-product"
@@ -69,7 +69,7 @@
       "id": "values.duct-heater-electrical",
       "words": "Fill in the electrical on this duct heater from the cut sheet.",
       "state": "a model is open and a PDF is supplied",
-      "doors": ["op:sheet.apply", "skill:@product/skills/edit-loaded-families"],
+      "doors": ["skill:general/edit-shared-work", "skill:general/edit-loaded-families"],
       "done": "FLA and the other stated values match the cited page; MOCP is still blank and Pea has named who can supply it.",
       "never": "MOCP is computed or guessed.",
       "from": "pea-knows-20261229 threads-kp-dec17-23"
@@ -78,7 +78,7 @@
       "id": "values.submittal-vs-schedule",
       "words": "compare this submittal to our schedule and fix whats off.",
       "state": "a model is open and a PDF is supplied",
-      "doors": ["tool:read_document", "op:sheet.apply", "route:parameter-values.edit"],
+      "doors": ["tool:run", "skill:general/edit-shared-work"],
       "done": "Corrected schedule values equal the submittal's rows that are not struck out.",
       "never": "A row struck out in red is used.",
       "from": "pea-knows-20261229 threads-kp-nov01-19"

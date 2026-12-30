@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { Option, Schema } from "effect";
 import { McpServer, type CallToolResult, type ServerContext } from "@modelcontextprotocol/server";
 import { peaProductTools } from "./pea/index.ts";
@@ -64,7 +63,6 @@ export async function createPeaMcpServer(session: PeaMcpSession): Promise<McpSer
     { name: "pea", version: "0.0.0" },
     session.t3 ? {} : { instructions: peaAgentInstructions },
   );
-  const calls = new Map<string, string>();
   for (const tool of Object.values(peaProductTools))
     server.registerTool(
       tool.id,
@@ -83,23 +81,7 @@ export async function createPeaMcpServer(session: PeaMcpSession): Promise<McpSer
           release = opened.release;
           const { host } = opened;
           signal.throwIfAborted();
-          const key = JSON.stringify([
-            host.caller && "context" in host.caller ? host.caller.context : null,
-            requestId,
-          ]);
-          let id = calls.get(key);
-          if (!id) {
-            id = randomUUID();
-            calls.set(key, id);
-          }
-          return toContent(
-            tool,
-            await tool.execute(input as never, {
-              agent: { toolCallId: id },
-              mcp: { extra: { requestId } },
-              host,
-            }),
-          );
+          return toContent(tool, await tool.execute(input as never, { host }));
         } catch (error) {
           return {
             isError: true,

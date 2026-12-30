@@ -128,7 +128,7 @@ const callIdentity = (
 function createMcpDoor(
   inProc: InProcDoor,
   fallbackPort: () => number,
-  routes: ReadonlySet<string>,
+
   telemetry: ReceiptExporter | undefined,
 ) {
   const sessions = new Map<string, Session>();
@@ -242,7 +242,7 @@ function createMcpDoor(
           hops,
           transport,
           server,
-          analytics: telemetry ? instrumentHostMcp(server, telemetry, routes) : undefined,
+          analytics: telemetry ? instrumentHostMcp(server, telemetry) : undefined,
         };
         try {
           await server.connect(transport);
@@ -277,7 +277,7 @@ function createMcpDoor(
 
 export const mcpRoute = (
   inProc: InProcDoor,
-  routes: ReadonlySet<string>,
+
   boundPort?: () => number,
 ) =>
   HttpRouter.use((router) =>
@@ -287,7 +287,7 @@ export const mcpRoute = (
       const fallbackPort = () =>
         boundPort?.() ||
         (server && server.address._tag !== "UnixPathAddress" ? server.address.port : 0);
-      const door = createMcpDoor(inProc, fallbackPort, routes, telemetry);
+      const door = createMcpDoor(inProc, fallbackPort, telemetry);
       yield* Effect.addFinalizer(() => Effect.promise(() => door.close()));
       yield* router.add(
         ...requireHostMount("GET", PE_MCP_PROTECTED_RESOURCE_PATH, "Reading").address,

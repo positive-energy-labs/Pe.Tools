@@ -20,7 +20,7 @@ type WriteSeal = z.infer<typeof writeSealSchema>;
 
 export const valueHashOf = (value: unknown) => sha256Hex(canonicalJson(value));
 const refuse = (problem: RefusalCode, message: string, status = 409) =>
-  new Refused({ problem, status, message });
+  new Refused({ next: { kind: "again" }, problem, status, message });
 export type CommandContract<I = unknown> = { readonly key: string; readonly input?: z.ZodType<I> };
 
 export function defineCommand<I, P = unknown>(
@@ -195,7 +195,7 @@ export const resolveOpenDocument = (sel: Extract<A.ExecutionTarget, { kind: "doc
         docs.length ? "target.ambiguous" : "target.document-closed",
         docs.length
           ? `Document '${sel.key}' is open more than once. Resend with documentKey and session set to one of: ${docs.map((d) => d.sessionId).join(", ")}.`
-          : `Document '${sel.key}' was closed or reopened since it was read. Find it again with pe_find and resend with the documentKey it gives.`,
+          : `Document '${sel.key}' was closed or reopened since it was read. Find it again with find and resend with the documentKey it gives.`,
       );
     const openDoc = docs[0]!;
     return {

@@ -792,6 +792,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
             bind: () =>
               Effect.fail(
                 new Refused({
+                  next: { kind: "again" },
                   problem,
                   status: 409,
                   message: `Refused at bind (${problem}).`,
@@ -836,6 +837,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
               });
               if (sent.outcome.kind !== "succeeded") {
                 return yield* new Refused({
+                  next: { kind: "internal" },
                   problem: "step.failed",
                   status: 500,
                   message: "expected success",
@@ -929,6 +931,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
                 });
                 if (sent.outcome.kind !== "succeeded") {
                   return yield* new Refused({
+                    next: { kind: "internal" },
                     problem: "domain.refused",
                     status: 500,
                     message: "step failed",
@@ -1193,6 +1196,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
                   if (sent.outcome.kind === "unknown") return {};
                   if (sent.outcome.kind !== "succeeded") {
                     return yield* new Refused({
+                      next: { kind: "again" },
                       problem: `step.${sent.outcome.kind}`,
                       status: 500,
                       message: "step failed",
@@ -1830,6 +1834,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
                   });
                   if (first.outcome.kind !== "succeeded") {
                     return yield* new Refused({
+                      next: { kind: "again" },
                       problem: `step.${first.outcome.kind}`,
                       status: 500,
                       message: "step 1 failed",
@@ -1850,6 +1855,7 @@ describe("Gate 3: Full composed two-instance scenarios (hostCoreLayer + makeInPr
                     );
                   if (second.outcome.kind !== "succeeded") {
                     return yield* new Refused({
+                      next: { kind: "again" },
                       problem: `step.${second.outcome.kind}`,
                       status: 500,
                       message: "step 2 failed",
