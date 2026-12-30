@@ -336,7 +336,7 @@ test("Chromium: a force stop of a Revit that answers again is refused, and the D
   expect(await clickIn(page, "[data-desk-verbs]", "force stop")).toBe(true);
   await expect.poll(() => clickIn(page, ":popover-open", "force stop, discard edits")).toBe(true);
   await expect.poll(() => deskText(page)).toContain("Revit answers again, so nothing was stopped.");
-  await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["restart", "stop"]);
+  await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["restart", "stop", "dismiss"]);
   expect(await clickIn(page, "[data-desk-verbs]", "stop")).toBe(true);
   await expect
     .poll(() =>
@@ -386,7 +386,7 @@ test("Chromium: a force stop refused because the Revit check failed can be press
   await expect.poll(() => deskText(page)).toContain("no census");
   expect(stops()).toEqual([]);
   await expect.poll(() => blockedVerbs(page)).toEqual([]);
-  await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["force stop"]);
+  await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["force stop", "dismiss"]);
   listing({});
   await press();
   await expect.poll(stops).toEqual([expect.stringContaining('"force":true')]);
@@ -411,7 +411,7 @@ test("Chromium: a stop that cannot save a document names it, and Revit stays on 
     expect.stringContaining('"unsavedPolicy":"keep"'),
   ]);
   await expect.poll(() => blockedVerbs(page)).toEqual([]);
-  expect(await verbsAt(page, SESSION_ID)).toEqual(["restart", "stop", "dismiss"]);
+  await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["restart", "stop", "dismiss"]);
 }, 60_000);
 
 const RESTARTED = "sdk-restarted";
@@ -446,7 +446,7 @@ const resetReply = (
   },
 });
 const annex = { title: "Annex", reason: "The file is in use.", path: "/models/Annex.rvt" };
-const long = ["North", "South"].map((side) => ({
+const long = ["North", "South", "East"].map((side) => ({
   title: `${side} wing of the teaching hospital`,
   reason: "The file is gone.",
   path: null,
@@ -463,7 +463,7 @@ test.each([
   {
     reopened: [],
     lost: [annex, ...long],
-    says: "3 documents were not reopened",
+    says: "4 documents were not reopened",
     why: ["Annex: The file is in use.", ...long.map(({ title }) => `${title}: The file is gone.`)],
   },
 ])(
@@ -540,5 +540,5 @@ test("Chromium: a restart refused because a document has no file says so, and Re
   );
   await expect.poll(() => clickIn(page, ":popover-open", "restart, save first")).toBe(true);
   await expect.poll(() => deskText(page)).toContain("have no file to reopen: 'Pump room'");
-  expect(await verbsAt(page, SESSION_ID)).toEqual(["restart", "stop", "dismiss"]);
+  await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["restart", "stop", "dismiss"]);
 }, 60_000);

@@ -360,7 +360,7 @@ var options = new AgentServerOptions(
     IsApiReadyProvider = () => true,
     PingProbeAsync = _ => Task.FromResult(1L),
     ListDocsAsync = _ => {
-        lock (stateLock) return Task.FromResult<IReadOnlyList<TrackedDocumentSummary>>([activeDoc]);
+        lock (stateLock) return Task.FromResult(new DocsListResult([activeDoc], []));
     },
     FenceValidator = expected => {
         lock (stateLock) {
