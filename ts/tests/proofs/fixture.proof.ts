@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { withRevit } from "./src/with-revit.ts";
 
@@ -36,6 +36,8 @@ let first: {
   name: string;
   homes: ReturnType<typeof homesOf>;
 };
+
+let left: { folder: string; launchId: string };
 
 test(
   "a proof changes its own copy and its own settings, and Revit sees both",
@@ -74,5 +76,70 @@ test(
     expect(homes.firm).not.toBe(first.homes.firm);
     const { tiers } = await host.run("settings.tiers.read", { owner: setting.owner });
     expect(tiers.find(({ tier }) => tier === "firm")).toMatchObject({ sha256: null });
+  }),
+);
+
+const SEED = `
+var folder = Arg<string>("folder");
+string At(string name) => System.IO.Path.Combine(folder, name);
+ModelPath Model(string name) => ModelPathUtils.ConvertUserVisiblePathToModelPath(At(name));
+var seed = app.Application.NewProjectDocument(UnitSystem.Imperial);
+seed.EnableWorksharing("Shared Levels and Grids", "Workset1");
+var save = new SaveAsOptions();
+save.SetWorksharingOptions(new WorksharingSaveAsOptions { SaveAsCentral = true });
+seed.SaveAs(At("central.rvt"), save);
+seed.Close(false);
+foreach (var name in new[] { "renamed.rvt", "closed.rvt", "edited.rvt" })
+  WorksharingUtils.CreateNewLocal(Model("central.rvt"), Model(name));
+Result(true);`;
+const RENAME = `
+using var change = new Transaction(doc, "Rename");
+change.Start();
+doc.ProjectInformation.Name = "Only in this document";
+change.Commit();`;
+const WHICH = `
+Result(new {
+  path = doc.PathName, name = doc.ProjectInformation.Name,
+  detached = doc.IsDetached, shared = doc.IsWorkshared,
+});`;
+
+test(
+  "a proof opens files of its own folder and leaves none of them open",
+  withRevit(want, async ({ script, folder, open, doc, revit }) => {
+    left = { folder, launchId: revit.launchId };
+    await expect(open(doc.path)).rejects.toThrow("is outside");
+    await script(SEED, { input: { folder } });
+    const renamed = await open("renamed.rvt");
+    const closed = await open("closed.rvt");
+    const edited = await open("edited.rvt");
+    const detached = await open("central.rvt", { detach: true });
+    await edited.script(RENAME);
+    expect(await edited.script(WHICH)).toMatchObject({
+      ...{ path: edited.doc.path, name: "Only in this document" },
+      ...{ detached: false, shared: true },
+    });
+    expect(await detached.script(WHICH)).toMatchObject({ detached: true, shared: true });
+    expect(await script<{ name: string }>(WHICH)).not.toMatchObject({
+      name: "Only in this document",
+    });
+    await renamed.script(
+      `doc.SaveAs(System.IO.Path.Combine(Arg<string>("folder"), "other.rvt"));`,
+      { input: { folder } },
+    );
+    const { fence, key } = closed.doc;
+    await revit.client.closeDocument({ documentKeyId: key, expectedFence: fence });
+    const names = async () =>
+      (await revit.client.listDocs()).documents.map(({ key }) => basename(key.modelPath ?? ""));
+    await expect.poll(names).toEqual(expect.arrayContaining(["other.rvt", "edited.rvt"]));
+    expect(await names()).not.toContain("closed.rvt");
+  }),
+);
+
+test(
+  "the proof after it finds one open document and no folder",
+  withRevit(want, async ({ script, revit }) => {
+    expect(revit.launchId).toBe(left.launchId);
+    expect(await script<Seen>(LOOK)).toMatchObject({ open: 1 });
+    expect(existsSync(left.folder), left.folder).toBe(false);
   }),
 );

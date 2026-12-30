@@ -55,6 +55,7 @@ export function prepareProofs(words: readonly string[]) {
   run(proofs, ["pnpm", "exec", "vp", "test", "list", ...files]);
   buildHost();
   buildProject("dotnet/Pe.Rhvac.Tool/Pe.Rhvac.Tool.csproj", "Debug.R25");
+  buildProject("dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "Release");
   const text = files.map((file) => readFileSync(join(proofs, file), "utf8")).join("\n");
   for (const year of new Set([...text.matchAll(/\byear:\s*(20\d\d)\b/g)].map((found) => found[1]!)))
     withSdk(
