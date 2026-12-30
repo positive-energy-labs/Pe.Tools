@@ -26,7 +26,7 @@ const hostOperationRequestExampleSchema = Schema.Struct({
   json: Schema.String,
 });
 
-export const hostOperationDefinitionSchema = Schema.Struct({
+const hostOperationDefinitionSchema = Schema.Struct({
   key: Schema.String,
   subject: Schema.String,
   touches: Schema.String,

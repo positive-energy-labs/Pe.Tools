@@ -80,7 +80,7 @@ import { bluebeamSessionsRoot } from "./bluebeam-sessions.ts";
 import { activityReader, type PeaTurns } from "./reads/shell-activity.ts";
 import type { PodJobs } from "./pod-jobs.ts";
 import { RevitObservations, observeDocuments } from "./revit-observations.ts";
-import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
+import { isNavigation, type SpaFallback } from "./ops-catalog.ts";
 import { contextCallerOf } from "./page-identity.ts";
 import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
 import { bindPageLive, pagesRoute } from "./pages-route.ts";
@@ -868,7 +868,6 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         revitRoutes,
         callRoutes,
         bridgeWsRoute,
-        opsCatalogRoute(spa),
         capturesRoute,
         ...(revit ? [revitWindowCaptureRoute] : []),
         historyRoutes(history),
@@ -889,7 +888,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         ),
         demoRoutes(),
         pagesRoute(undefined, undefined, inProcProxy),
-        runRoutes(inProcProxy),
+        runRoutes(inProcProxy, spa),
         webUrl
           ? HttpRouter.add(...requireHostMount("GET", "/*", "Reading").address, (req) =>
               isNavigation(req) ? spa(req) : emptyNotFound,

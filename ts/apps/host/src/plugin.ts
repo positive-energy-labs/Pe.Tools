@@ -206,7 +206,6 @@ const PE_HTTP_EXACT_PATHS = new Set([
   "/find",
   "/call",
   "/feed",
-  "/ops",
   "/pe.d.ts",
   "/instances/readings",
   "/api/revit/receipts",

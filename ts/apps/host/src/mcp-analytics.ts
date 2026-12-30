@@ -1,8 +1,14 @@
-import { contributionKey, parseRouteKey, safeMcpMetadataSchema } from "@pe/host-contracts/agent";
+import {
+  canonicalSymbolSchema,
+  contributionKey,
+  parseRouteKey,
+  safeMcpMetadataSchema,
+} from "@pe/host-contracts/agent";
 import { peaProductTools } from "@pe/mcps";
 import { linkedCatalog } from "@pe/product-catalog/catalog";
 import { bundledPeaSkills } from "@pe/product-catalog/skills";
 import { getToolInputProperties, instrument, type BeforeSendFn } from "@posthog/mcp";
+import type { PostHog } from "posthog-node";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { receiptJoinSchema, type ReceiptJoin } from "./host-facts.ts";
@@ -30,12 +36,21 @@ const productSkills = new Set(
   ),
 );
 const routeMembers = new Set([undefined, "edit", "history", "view", "set", "open"]);
-const toolCallSchema = z.object({
-  request: z.object({ params: z.object({ arguments: z.object({ key: z.string() }) }) }),
-});
-
-function capabilityKey(parameters: unknown, routes: ReadonlySet<string>) {
-  const key = toolCallSchema.safeParse(parameters).data?.request.params.arguments.key;
+export function mcpCapabilityKey(parameters: unknown, routes: ReadonlySet<string>) {
+  const args = z
+    .object({
+      key: z.string().optional(),
+      member: z.string().optional(),
+      language: z.enum(["ts", "cs"]).optional(),
+    })
+    .safeParse(
+      (parameters as { request?: { params?: { arguments?: unknown } } } | null)?.request?.params
+        ?.arguments,
+    ).data;
+  if (!args) return undefined;
+  if (args.member) return canonicalSymbolSchema.safeParse(args.member).data ?? "member:";
+  if (args.language) return `run:${args.language}`;
+  const key = args.key;
   if (!key) return undefined;
   const { entries } = linkedCatalog();
   const operation = /^op:(.+)$/.exec(key)?.[1];
@@ -81,8 +96,9 @@ function mcpBeforeSend(
       sessionId,
       toolName: tool?.id,
       capabilityKey:
-        event.event === "$mcp_tool_call" && (tool?.id === "pe_do" || tool?.id === "pe_read")
-          ? capabilityKey(parameters, routes)
+        event.event === "$mcp_tool_call" &&
+        (tool?.id === "run" || tool?.id === "pe_do" || tool?.id === "pe_read")
+          ? mcpCapabilityKey(parameters, routes)
           : undefined,
       durationMs: typeof p.$mcp_duration_ms === "number" ? p.$mcp_duration_ms : undefined,
       isError: typeof p.$mcp_is_error === "boolean" ? p.$mcp_is_error : undefined,
@@ -126,8 +142,9 @@ export function instrumentHostMcp(
   const joins = new Map<string | number, ReceiptJoin>();
   const joinOf = (request: { readonly id?: string | number }) =>
     request.id === undefined ? undefined : joins.get(request.id);
-  if (exporter.client && exporter.stamps.host)
-    instrument(server, exporter.client, {
+  const sink = exporter.client ?? ({ capture() {} } as unknown as PostHog);
+  if (exporter.stamps.host)
+    instrument(server, sink, {
       context: false,
       enableConversationId: false,
       captureModel: false,

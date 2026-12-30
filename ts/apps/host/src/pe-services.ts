@@ -16,6 +16,7 @@ import { z } from "zod";
 import type { Receipt, HostFacts } from "./host-facts.ts";
 import { HostLifecycle } from "./host-lifecycle.ts";
 import { httpProblems } from "./http-problems.ts";
+import { listRunsForDocuments } from "./runs/runner.ts";
 import { readLines } from "./run-files.ts";
 import type { RehearsalOutcomes } from "@pe/host-core/rehearsal";
 import type { DesignAlternatives } from "@pe/host-core/history";
@@ -611,6 +612,8 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   readRuntime.workspace = routes.workspace;
   readRuntime.timeline = timeline;
   readRuntime.fleet = fleet;
+  readRuntime.runsForDocuments = (documents) =>
+    runPort(authorityDb.read((tx) => listRunsForDocuments(tx, documents)));
   readRuntime.shellTimeline = async (rawArgs, identified) => {
     const { document } = shellTimelineArgsSchema.parse(rawArgs);
     const { entries } = facts.read(0, (entry) => shellTimelineLogFact(entry));
@@ -633,8 +636,9 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     const design = identified
       ? await runPort(timelineDesign([...keys]).pipe(Effect.provideContext(designs)))
       : undefined;
+    const runs = await runPort(authorityDb.read((tx) => listRunsForDocuments(tx, keys)));
     return {
-      view: projectShellTimeline(document, workHistory.flat(), entries, syncs, design),
+      view: projectShellTimeline(document, workHistory.flat(), entries, syncs, design, runs),
       documents: [...keys],
     };
   };

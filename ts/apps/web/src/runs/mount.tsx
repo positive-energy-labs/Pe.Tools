@@ -1,0 +1,192 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Code, stringify } from "@pe/ui/editor";
+import { List, Scroll, useCollection } from "@pe/ui/list";
+import { ArtifactFrame } from "@pe/ui/pane";
+import { Button, Chip, Empty, OutcomeLine } from "@pe/ui/write";
+import { explicitHostFetch } from "@pe/web-kernel/host/runtime";
+import { usePlace } from "#/frame/navigation";
+import { PlainRoute } from "#/route/plain-route";
+
+type Run = {
+  runId: string;
+  language: string;
+  mode: string;
+  status: string;
+  startedAt: number;
+  verdict?: string;
+  member?: string;
+  durationMs?: number;
+  failureClass?: string;
+  effectiveTier?: string;
+  imports?: string[];
+  invokedCalls?: string[];
+  childRunIds?: string[];
+  referencedSymbols?: string[];
+  rawRevit?: string[];
+  experimentalDiagnostics?: string[];
+  steps?: { requestId: string; method: string; state: string }[];
+};
+
+const verdictOf = (r: Run) => r.verdict ?? (r.status === "succeeded" ? "ok" : r.status);
+const readJson = async <T,>(path: string): Promise<T> => {
+  const res = await explicitHostFetch(path, { headers: { accept: "application/json" } });
+  if (!res.ok) throw Error(`Request failed (${res.status})`);
+  return (await res.json()) as T;
+};
+
+export function RunsRoute() {
+  const place = usePlace("runs");
+  const runId = place.page.runId;
+  const [runs, setRuns] = useState<Run[]>();
+  const [detail, setDetail] = useState<Run | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(true);
+  const load = useCallback(() => {
+    setBusy(true);
+    void readJson<Run[]>("/runs")
+      .then(
+        (d) => (setRuns(d), setError(null)),
+        (e) => setError(String(e)),
+      )
+      .finally(() => setBusy(false));
+  }, []);
+  useEffect(load, [load]);
+  useEffect(() => {
+    if (!runId) return setDetail(null);
+    void readJson<Run>(`/runs/${encodeURIComponent(runId)}`).then(setDetail, (e) =>
+      setError(String(e)),
+    );
+  }, [runId]);
+  const list = useCollection({
+    nodes: useMemo(() => runs?.map((item) => ({ key: item.runId, item })) ?? [], [runs]),
+    text: (r) =>
+      `${r.member ?? r.language} ${r.mode} ${verdictOf(r)} ${r.effectiveTier ?? ""} ${r.runId}`,
+    selection: "one",
+    selected: useMemo(() => new Set(runId ? [runId] : []), [runId]),
+    onPick: (id) => place.patch({ runId: id }),
+  });
+  const s = detail?.runId === runId ? detail : runs?.find((r) => r.runId === runId);
+  const verdict = s ? verdictOf(s) : "";
+  const steps = s?.steps?.length
+    ? s.steps
+    : (s?.childRunIds ?? []).map((requestId) => ({
+        requestId,
+        method: "runCsharp",
+        state: s?.status ?? "unknown",
+      }));
+  const node = runs ? (
+    <div className="flex min-h-0 flex-1 gap-gutter">
+      <div className="flex min-h-0 w-80 shrink-0 flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-mono text-small text-ink-2">{runs.length} runs</span>
+          <Button kind="quiet" label="Refresh" busy={busy} onPress={load} />
+        </div>
+        <Scroll className="min-h-0 flex-1">
+          <List
+            of={list}
+            label="Runs"
+            search
+            empty={
+              <Empty story="scope" exit="Run through Pea, CLI, or a Page">
+                No runs
+              </Empty>
+            }
+            row={(r) => ({
+              title: r.member ?? `${r.language} (${r.mode})`,
+              meta: `${verdictOf(r)}${r.durationMs !== undefined ? ` · ${r.durationMs}ms` : ""}`,
+              sub: new Date(r.startedAt).toLocaleString(),
+            })}
+          />
+        </Scroll>
+      </div>
+      <Scroll className="min-h-0 min-w-0 flex-1">
+        {s ? (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-head">{s.member ?? `${s.language} run`}</h1>
+              <Chip>{s.mode}</Chip>
+              <Chip
+                tone={
+                  verdict === "failed" || verdict === "timed_out"
+                    ? "alarm"
+                    : verdict === "ok"
+                      ? undefined
+                      : "caution"
+                }
+              >
+                {verdict}
+              </Chip>
+              <Chip tone={(s.effectiveTier ?? "stable") === "stable" ? undefined : "caution"}>
+                {s.effectiveTier ?? "stable"}
+              </Chip>
+              <Chip>{s.language}</Chip>
+              {s.durationMs !== undefined && (
+                <span className="font-mono text-small text-ink-2">{s.durationMs}ms</span>
+              )}
+              {s.status === "running" && (
+                <Button
+                  kind="quiet"
+                  label="Stop"
+                  onPress={() =>
+                    void explicitHostFetch(`/runs/${encodeURIComponent(s.runId)}/cancel`, {
+                      method: "POST",
+                    }).then(load)
+                  }
+                />
+              )}
+            </div>
+            <p className="font-mono text-small text-ink-2">{s.runId}</p>
+            {s.failureClass && <OutcomeLine kind="refused" text={`Failure: ${s.failureClass}`} />}
+            {(
+              [
+                ["Experimental", s.experimentalDiagnostics, "caution"],
+                ["Symbols", s.referencedSymbols],
+                ["Calls", s.invokedCalls],
+                ["Imports", s.imports],
+                ["Raw Revit", s.rawRevit, "caution"],
+              ] as const
+            ).map(([label, items, tone]) =>
+              items?.length ? (
+                <div key={label} className="flex flex-wrap items-center gap-1">
+                  <span className="text-small text-ink-2">{label}</span>
+                  {items.map((x) => (
+                    <Chip key={x} tone={tone}>
+                      <span className="font-mono">{x}</span>
+                    </Chip>
+                  ))}
+                </div>
+              ) : null,
+            )}
+            {steps.length > 0 && (
+              <ul className="flex flex-col gap-1 font-mono text-small">
+                {steps.map((step) => (
+                  <li key={step.requestId} className="flex items-center gap-2">
+                    <span>{step.requestId}</span>
+                    <span className="text-ink-2">{step.method}</span>
+                    <Chip tone={step.state === "succeeded" ? undefined : "caution"}>
+                      {step.state}
+                    </Chip>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <ArtifactFrame label="Run receipt">
+              <Code code={stringify(s)} lang="json" title="run receipt" />
+            </ArtifactFrame>
+          </div>
+        ) : (
+          <Empty story="scope" exit="Select a run to inspect its receipt, symbols, and steps">
+            No run selected
+          </Empty>
+        )}
+      </Scroll>
+    </div>
+  ) : null;
+  return (
+    <PlainRoute
+      route="runs"
+      reading={{ value: runs, error, loading: busy && !runs }}
+      panes={{ main: { busy: busy && !runs, node } }}
+    />
+  );
+}

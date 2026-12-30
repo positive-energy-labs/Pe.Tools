@@ -44,7 +44,6 @@ import { Clock, Effect, Option, Stream } from "effect";
 import { z } from "zod";
 import { familiesReads } from "./families.ts";
 import { controlsReads } from "./controls.ts";
-import { opsReads } from "./ops.ts";
 import { pageReads } from "./page.ts";
 import { podsReads } from "./pods.ts";
 import { settingsReads } from "./settings.ts";
@@ -62,6 +61,7 @@ import type { openThreadPointers } from "../thread-pointers.ts";
 import { shellActivityRead, type activityReader } from "./shell-activity.ts";
 import { shellTimelineRead } from "./shell-timeline.ts";
 import { readHoldings } from "../holdings-reading.ts";
+import type { RunReceipt } from "../runs/runner.ts";
 import { workTimelineRead, type hostTimeline } from "./work-timeline.ts";
 
 type ResourceRequest = z.output<typeof readingRequestSchema>;
@@ -86,6 +86,7 @@ export interface DesktopReadRuntime {
     Refused
   >;
   fleet?: RevitFleet["Service"];
+  runsForDocuments?: (documents: ReadonlySet<string>) => Promise<readonly RunReceipt[]>;
   shellTimeline?: (
     args: unknown,
     identified: boolean,
@@ -383,7 +384,6 @@ export function makeDesktopReadDefinitions(
     shellActivityRead(runtime),
     ...familiesReads(resourceValue),
     ...controlsReads(resourceValue),
-    ...opsReads(resourceValue),
     ...pageReads(resourceValue),
     ...podsReads({
       list: () => readPodHome(listPods()),

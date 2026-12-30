@@ -101,7 +101,35 @@ export const workTimelineRead = (runtime: DesktopReadRuntime) =>
       yield* recordFeedDeps(workTimelineDeps(members, args.document));
       if (!timeline)
         return { rows: [], undo: null, redo: null, refusal: { undo: null, redo: null } };
-      return yield* readPromise(() => timeline.read(members, args.by));
+      const base = yield* readPromise(() => timeline.read(members, args.by));
+      const documents = new Set<string>([
+        ...(args.document?.binding === "document" ? [args.document.target] : []),
+        ...members.flatMap((key) => (key.binding === "document" ? [key.target] : [])),
+      ]);
+      const runs =
+        documents.size && runtime.runsForDocuments
+          ? yield* readPromise(() => runtime.runsForDocuments!(documents))
+          : [];
+      if (!runs.length) return base;
+      const seen = new Set(base.rows.flatMap((row) => (row.kind === "receipt" ? [row.id] : [])));
+      const runRows = runs
+        .filter((r) => !seen.has(r.runId))
+        .map((r) => ({
+          kind: "receipt" as const,
+          id: r.runId,
+          work: null,
+          label: r.member ?? `${r.language}:${r.mode}`,
+          by: "unknown" as const,
+          state: r.status,
+          at: r.startedAt,
+        }));
+      if (!runRows.length) return base;
+      const rowAt = (row: (typeof base.rows)[number]) =>
+        typeof row.at === "number" ? row.at : Date.parse(row.at) || 0;
+      return {
+        ...base,
+        rows: [...base.rows, ...runRows].sort((a, b) => rowAt(a) - rowAt(b)),
+      };
     }),
   });
 export const withTimelineCaller = (name: string, args: unknown, caller: Caller): unknown =>

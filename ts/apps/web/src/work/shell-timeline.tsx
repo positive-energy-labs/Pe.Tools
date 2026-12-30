@@ -49,7 +49,7 @@ export function timelineDestination(
 ) {
   switch (target.kind) {
     case "run":
-      return routeAddress("ops").link({ actionId: target.id }, { target: document });
+      return routeAddress("runs").link({ runId: target.id }, { target: document });
     case "document":
       return routeAddress("chat").link({}, { target: target.document });
     case "point":

@@ -167,7 +167,6 @@ function localMounts(): readonly LocalMount[] {
     { method: "POST", path: "/admin/window", kind: "Act", admission: "service" },
     { method: "POST", path: "/api/revit/receipts", kind: "Act", admission: "public" },
     { method: "POST", path: "/api/revit/observations", kind: "Act", admission: "writer" },
-    { method: "GET", path: "/ops", kind: "Reading", admission: "public" },
     { method: "GET", path: "/find", kind: "Reading", admission: "public" },
     {
       method: "GET",

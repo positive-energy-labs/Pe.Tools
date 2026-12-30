@@ -1,7 +1,7 @@
-import type { RequestIdentityValue } from "@pe/host-core";
+import type { CoreDb, RequestIdentityValue } from "@pe/host-core";
 import { spawnHostChild, type ChildProcess } from "@pe/host-internal/host-child";
 import { peDbSchema, type PeDb, type PeDbConnection } from "@pe/host-internal/sqlite";
-import { desc, eq, sql } from "drizzle-orm";
+import { asc, desc, eq, sql } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, copyFileSync, mkdirSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -21,10 +21,19 @@ const packet = z.object({
   result: z.unknown().optional(),
   error: z.string().optional(),
 });
+interface RunStepRecord {
+  requestId: string;
+  runId: string;
+  method: string;
+  state: string;
+  dispatchedMs: number;
+}
 export interface RunReceipt {
   runId: string;
+  rootRunId?: string;
   language: string;
   mode: string;
+  verdict?: string;
   member?: string;
   sessionId?: string;
   documentKey?: string;
@@ -35,19 +44,59 @@ export interface RunReceipt {
   imports: string[];
   invokedCalls: string[];
   childRunIds: string[];
+  steps?: RunStepRecord[];
   result?: unknown;
   error?: string;
   failureClass?: string;
-  referencedSymbols?: unknown;
-  rawRevit?: unknown;
-  effectiveTier?: unknown;
+  referencedSymbols?: string[];
+  rawRevit?: string[];
+  effectiveTier?: string;
+  experimentalDiagnostics?: string[];
 }
+
+const tierRank: Record<string, number> = { hidden: 0, experimental: 1, stable: 2 };
+const mergeCsharpTelemetry = (r: RunReceipt, v: Record<string, unknown>) => {
+  for (const key of ["referencedSymbols", "rawRevit", "experimentalDiagnostics"] as const) {
+    const list = Array.isArray(v[key])
+      ? v[key].filter((x): x is string => typeof x === "string")
+      : [];
+    if (list.length) r[key] = [...new Set([...(r[key] ?? []), ...list])];
+  }
+  if (typeof v.effectiveTier === "string" && v.effectiveTier in tierRank)
+    r.effectiveTier =
+      r.effectiveTier &&
+      r.effectiveTier in tierRank &&
+      tierRank[r.effectiveTier]! <= tierRank[v.effectiveTier]!
+        ? r.effectiveTier
+        : v.effectiveTier;
+  if (typeof v.verdict === "string") r.verdict = v.verdict;
+  if (typeof v.failureClass === "string") r.failureClass = v.failureClass;
+};
+
+export const listRunsForDocuments = (
+  db: CoreDb,
+  documentKeys: ReadonlySet<string>,
+  limit = 100,
+): RunReceipt[] =>
+  documentKeys.size
+    ? db
+        .select({ receiptJson: sql<string>`json_remove(${run.receiptJson}, '$.result')` })
+        .from(run)
+        .orderBy(desc(run.createdMs))
+        .limit(limit)
+        .all()
+        .flatMap(({ receiptJson }) => {
+          const parsed = JSON.parse(receiptJson) as RunReceipt;
+          return parsed.documentKey && documentKeys.has(parsed.documentKey) ? [parsed] : [];
+        })
+    : [];
 
 export function makeRunner(
   db: PeDb,
   sdk: string,
   bridge: Bridge,
   artifacts = join(dirname(db.path), "run-artifacts"),
+  onSettled?: (receipt: RunReceipt, identity: RequestIdentityValue) => void,
 ) {
   db.transaction("run.recover", (tx) => {
     tx.update(runStep).set({ state: "unknown" }).where(eq(runStep.state, "dispatched")).run();
@@ -158,14 +207,7 @@ export function makeRunner(
         const value = await bridgeRun.dispatch(id, method, input);
         signal.throwIfAborted();
         if (method === "runCsharp" && value && typeof value === "object") {
-          const telemetry = z
-            .object({
-              referencedSymbols: z.unknown().optional(),
-              rawRevit: z.unknown().optional(),
-              effectiveTier: z.unknown().optional(),
-            })
-            .parse(value);
-          Object.assign(r, telemetry);
+          mergeCsharpTelemetry(r, value as Record<string, unknown>);
           if (request.language === "ts" && "resultArtifact" in value && value.resultArtifact) {
             const handle = artifact.parse(value.resultArtifact);
             const expected = join(
@@ -258,6 +300,7 @@ export function makeRunner(
       proc?.off("message", message).off("error", lost).off("exit", lost);
       jobs.delete(runId);
       r.durationMs = Date.now() - r.startedAt;
+      r.verdict ??= r.status === "succeeded" ? "ok" : r.status;
       db.transaction("run.finish", (tx) => {
         for (const id of pending) settled.set(id, "unknown");
         flush(tx);
@@ -267,6 +310,7 @@ export function makeRunner(
           .where(eq(run.id, runId))
           .run();
       });
+      onSettled?.(r, identity);
     }
     return r;
   };
@@ -277,6 +321,7 @@ export function makeRunner(
     const runId = randomUUID();
     const r: RunReceipt = {
       runId,
+      rootRunId: runId,
       status: "running",
       startedAt: Date.now(),
       language: request.language,
@@ -298,9 +343,12 @@ export function makeRunner(
     const withdraw = () => {
       jobs.delete(runId);
       r.status = "cancelled";
+      r.verdict = "cancelled";
+      r.failureClass = "cancelled";
       r.durationMs = Date.now() - r.startedAt;
       try {
         save(r);
+        onSettled?.(r, identity);
         completion.resolve(r);
       } catch (error) {
         completion.reject(error);
@@ -318,7 +366,14 @@ export function makeRunner(
   };
   const get = (id: string): RunReceipt | undefined => {
     const row = db.db.select().from(run).where(eq(run.id, id)).get();
-    return row ? JSON.parse(row.receiptJson) : undefined;
+    if (!row) return undefined;
+    const steps = db.db
+      .select()
+      .from(runStep)
+      .where(eq(runStep.runId, id))
+      .orderBy(asc(runStep.dispatchedMs), asc(runStep.requestId))
+      .all();
+    return { ...(JSON.parse(row.receiptJson) as RunReceipt), steps };
   };
   return {
     start,

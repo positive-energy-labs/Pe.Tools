@@ -600,7 +600,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
           expect(denied.headers.get("set-cookie")).toBeNull();
         }
       }
-      const topLevel = await fetch(new URL("/ops", booted.baseUrl), {
+      const topLevel = await fetch(new URL("/runs", booted.baseUrl), {
         headers: { ...iframeHeaders, "sec-fetch-dest": "document", cookie: ownerCookie! },
       });
       expect(topLevel.headers.get("set-cookie")?.split(";")[0]).toBe(ownerCookie);
@@ -615,7 +615,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       expect(staleWrite.status).toBe(403);
       expect(staleWrite.headers.get("x-pe-refusal")).toBe("context.missing");
 
-      const clientNav = await fetch(`${booted.baseUrl}/ops`, {
+      const clientNav = await fetch(`${booted.baseUrl}/runs`, {
         headers: {
           accept: "text/html",
           "sec-fetch-dest": "document",
