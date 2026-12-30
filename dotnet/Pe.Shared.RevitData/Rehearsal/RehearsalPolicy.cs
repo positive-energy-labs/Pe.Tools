@@ -6,7 +6,7 @@ using Pe.Shared.RevitData.Serialization;
 namespace Pe.Shared.RevitData.Rehearsal;
 
 public static class RehearsalPolicy {
-    public const string CopyDoor = "Open a copy with instances.open (copy: true, into.start), save it with instances.save (to: { kind: save-as, out, worksets: strip }), then rehearse there.";
+    public const string CopyDoor = "Open a copy with instances.open (copy: true, into.start, worksets: discard), save it with instances.save (to: { kind: save-as, out }), close it, open the saved file, and rehearse there.";
 
     // FOOTGUN: Revit rollback does not release a worksharing checkout, even on a copy that retained worksets.
     public static string? Refusal(bool workshared, bool readOnly, bool modifiable, int optionCount) =>

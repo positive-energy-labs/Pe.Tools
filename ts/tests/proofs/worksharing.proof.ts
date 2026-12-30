@@ -4,7 +4,7 @@ import { copyFileSync, renameSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename, join } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { withRevit } from "./src/with-revit.ts";
+import { withRevit, type Proof } from "./src/with-revit.ts";
 import {
   activity,
   DUCT,
@@ -60,6 +60,40 @@ async function healsWithoutATrace(
   expect(ran.ductHeal?.counts.planned).toBe(1);
   expect(ran.createdUniqueIds).not.toEqual([]);
   expect(await copy.script(HELD)).toEqual(before);
+}
+
+async function saveWithoutWorksets(
+  p: Proof,
+  doors: ReturnType<typeof revitDoors>,
+  source: string,
+  out: string,
+) {
+  const opened = (await p.host.run("instances.open", {
+    source,
+    into: { session: { id: p.revit.launchId } },
+    copy: false,
+    detach: true,
+    worksets: "discard",
+  })) as { document: Awaited<ReturnType<typeof doors.rows>>[number] };
+  const { openIncarnationId } = opened.document.fence;
+  let saved = false;
+  try {
+    await doors.save(opened.document.key.id, { kind: "save-as", out });
+    saved = true;
+  } finally {
+    const row = (await doors.rows()).find(
+      ({ fence }) => fence.openIncarnationId === openIncarnationId,
+    );
+    if (row) {
+      if (saved) await doors.close(row.key.id);
+      else
+        await p.revit.client.closeDocument({
+          documentKeyId: row.key.id,
+          expectedFence: row.fence,
+          saveChanges: false,
+        });
+    }
+  }
 }
 
 test(
@@ -190,7 +224,7 @@ test(
     const onLocal = await forked(a, "Join the gap");
     const refused = await a.host.run("rehearsal.run", { ...heal(made), alternative: onLocal });
     expect(refused.state).toBe("refused");
-    for (const words of ["Nothing ran", "instances.open", "copy: true", "strip"])
+    for (const words of ["Nothing ran", "instances.open", "copy: true", "worksets: discard"])
       expect(refused.reason).toContain(words);
     expect(await a.script(HELD)).toEqual(held);
 
@@ -232,11 +266,9 @@ test(
   "the copy a refused rehearsal asks for, saved without worksets, takes the same rehearsal",
   withRevit(want, async (p) => {
     const { file, made } = await seedModels(p);
-    const detached = await p.open(file.a, { detach: true });
     const out = join(p.folder, "proof-stripped.rvt");
-    const doors = revitDoors(p, detached.host, detached.script);
-    await doors.save(detached.doc.key, { kind: "save-as", out, worksets: "strip" });
-    await doors.close(out);
+    const doors = revitDoors(p, p.host, p.script);
+    await saveWithoutWorksets(p, doors, file.a, out);
     const copy = await p.open(out);
     expect((await ductIn(copy, made)).central).toBeNull();
     await healsWithoutATrace(copy, made, await forked(copy, "Join the gap"));
@@ -339,8 +371,8 @@ test(
     copyFileSync(file.plain, copy);
     await p.open(copy);
     const stripped = inFolder("stripped");
-    const detached = await p.open(file.b, { detach: true });
-    await doors.save(detached.doc.key, { kind: "save-as", out: stripped, worksets: "strip" });
+    await saveWithoutWorksets(p, doors, file.b, stripped);
+    await p.open(stripped);
     for (const path of [copy, stripped])
       for (const how of ["save", "close"] as const) await writes(path, how);
 
