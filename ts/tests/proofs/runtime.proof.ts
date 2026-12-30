@@ -95,7 +95,7 @@ test(
 
     await settings.type(find, "Proof Tower");
     await settings.click({ role: "button", name: `Open Proof Tower in Revit 2026 · ${launchId}` });
-    const where = `${tower} in Revit 2026 (${launchId})`;
+    const where = `${tower} in the background Revit 2026 (${launchId})`;
     await expect.poll(settings.text).toContain(`Opens ${where}; if it is workshared it stays`);
     await settings.click({ role: "radio", name: "Detached" });
     await expect.poll(settings.text).toContain(`Opens a detached copy of ${where}`);
