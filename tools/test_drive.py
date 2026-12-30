@@ -80,14 +80,6 @@ class DriveTest(unittest.TestCase):
                 self.assertEqual((done.returncode, [s["name"] for s in verdict["steps"]]), (1, ["bad-cli CLI is runnable"]))
                 self.assertIn("--needs windows", verdict["failure"])
 
-    @unittest.skipIf(os.name == "nt", "Windows runs the drive")
-    def test_pea_fans_asks_for_windows_on_linux(self):
-        given = ["tools/drives/pea-fans.py", "--codex"]
-        done = subprocess.run([sys.executable, *given], cwd=acceptance.CHECKOUT, capture_output=True, text=True, timeout=60)
-        self.assertEqual((done.returncode, done.stderr), (5, ""), done.stdout)
-        self.assertEqual(json.loads(done.stdout.removeprefix("NEEDS ")),
-                         {"capability": "windows", "ref": acceptance.git("rev-parse", "HEAD"), "argv": ["python", *given]})
-
     def test_stops_at_the_first_failure(self):
         for why, line in {
             "exit 3": "d.command('bad', 'python', '-c', 'print(\"last words\"); raise SystemExit(3)')",
@@ -113,14 +105,6 @@ class DriveTest(unittest.TestCase):
         self.assertEqual((done.returncode, verdict["failure"]), (1, "after step 1 (good): KeyError: 'documentKey'"))
         self.assertEqual(self.drive("pass")[1]["failure"], "no step ran")
         self.assertIn("SystemExit", self.drive("sys.exit(0)")[1]["failure"])
-
-    @unittest.skipIf(os.name == "nt", "Windows runs the drive")
-    def test_a_drive_for_one_windows_pc_asks_for_it_elsewhere(self):
-        given = ["tools/drives/central-writes.py", "--year", "2025", "sandbox-a", "b", "c"]
-        done = subprocess.run([sys.executable, *given], cwd=acceptance.CHECKOUT, capture_output=True, text=True, timeout=60)
-        self.assertEqual((done.returncode, done.stderr), (5, ""), done.stdout)
-        self.assertEqual(json.loads(done.stdout.removeprefix("NEEDS ")),
-                         {"capability": "windows", "ref": acceptance.git("rev-parse", "HEAD"), "argv": ["python", *given]})
 
     def test_asking_a_drive_for_help_is_not_a_failure(self):
         done = subprocess.run([sys.executable, "-c", HEAD + "    import argparse; argparse.ArgumentParser().parse_args()",

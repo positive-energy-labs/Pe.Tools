@@ -543,7 +543,7 @@ class BuildLaneTests(unittest.TestCase):
             ([*pe_revit, "test", "--project", "dotnet/Pe.Revit.Tests/Pe.Revit.Tests.csproj"], False),
             ([*pe_revit, "test"], False),
             ([*pe_revit, "session", "start", "--project", "Pe.App"], False),
-            (["python", "tools/drives/fans-ready.py"], False),
+            (["node", "ts/scripts/prove-installer.ts", "revit"], False),
             ([sys.executable, "tools/acceptance.py", "setup", "check"], False),
         ):
             with self.subTest(command=command):

@@ -30,7 +30,7 @@ After a write, read the result back through a different path. Call a failure old
 - **One `--match` pattern per run.** Choose one that covers everything you need.
 - **Use 2026** unless the test needs 2025. `pe-revit` starts it with only our add-ins and Autodesk's, which is faster and keeps other add-ins from interfering. This is what `--quarantine` used to do; that flag is gone. Pass `--all-addins` only when another add-in is part of the check. Revit 2025 and older still load everything. A user who starts Revit, from Pe.Tools or Windows, gets all of their add-ins.
 - **Revits run side by side.** Setups from different checkouts do not wait for each other, and teardown checks only what its own run started, so another Revit on the desk is never your failure. The screen, mouse and keyboard are shared: a check that types, clicks or uses `--foreground` claims `windows-desk:screen` as well as `windows-desk:revit` when you dispatch it.
-- **Queue every drive you have at once.** The desk queue builds a drive's checkout before it takes a Revit (`tools/prepare_job.py`), and a build whose sources did not change is reused. A drive that does not parse or build fails there, with the build's own output. Queue several runs of `ts/tests/proofs/box-load.proof.ts` to see how many a machine runs at once and what each one loses by it.
+- **Queue every proof you have at once.** The desk queue builds a proof's checkout before it takes a Revit, and a build whose sources did not change is reused. Queue several runs of `ts/tests/proofs/box-load.proof.ts` to see how many a machine runs at once and what each one loses by it.
 - Drive disposable copies, never a user's open model. Do not open a `.rvt` by double-click or file association: it lands in whichever Revit is already running.
 - Raw `dotnet test` on a Revit project bypasses all of this.
 
@@ -47,7 +47,7 @@ After a write, read the result back through a different path. Call a failure old
 Revit, WPF, installers and signing need an interactive Windows desktop. Portable work belongs on Linux.
 
 - Another machine runs your commit, not your edits. Send a script's path, not its text.
-- `claude` and `codex` CLIs are unavailable on headless cloud boxes, so Pea live drives (`tools/drives/pea-fans.py`) must route to a Windows machine that has those CLIs installed.
+- `claude` and `codex` CLIs are unavailable on headless cloud boxes, so checks that invoke those CLIs must route to a Windows machine that has them installed.
 - CI builds and test-installs every installer (the prove job of `.github/workflows/installer-candidate.yml` runs `mise run prove-installer lifecycle`); read that result first. Dispatch it with `artifact_run_id` to prove an earlier candidate without packing. Local time goes only to what CI cannot reach: Revit, Windows 11 trust prompts, a standard user, the live GitHub download of an update. `mise run prove-installer -- --help` lists the three proofs: `pack`, `lifecycle` in Windows Sandbox (a release needs one `--smart-app-control` pass), and `revit`, which starts Revit on the candidate without installing it.
 - Put JSON and patterns in files, never inline in PowerShell. In Git Bash, set `MSYS_NO_PATHCONV=1` before passing an argument that starts with `/`. Never write source with PowerShell redirection.
 - If only a person can do a step, give them every such step at once.

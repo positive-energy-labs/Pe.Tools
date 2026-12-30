@@ -679,28 +679,6 @@ class DevSessionStartupTests(unittest.TestCase):
         self.assertEqual(state["host"]["pid"], 888)
         self.assertEqual(state["revitPids"], [999])
 
-    def test_driver_requires_effective_quarantine_off_in_plan_and_session(self):
-        with patch.object(sys, "path", [str(a.CHECKOUT / "ts" / "tests" / "e2e"), *sys.path]):
-            import sdk_unwind_support as driver
-        state = {"sessions": ["acc-fixture"], "host": {}}
-        for planned, actual in ((False, False), (True, False), (False, True)):
-            with self.subTest(planned=planned, actual=actual):
-                plan = {"exitCode": 0, "result": {"phase": "planned", "shape": {"quarantine": planned}}}
-                census = {"exitCode": 0, "result": {"sessions": [{
-                    "id": "acc-fixture", "case": "controlled-active", "process": {"pid": 42},
-                    "shape": {"quarantine": actual},
-                }]}}
-                with (patch.object(driver, "load_acceptance", return_value=a),
-                      patch.object(driver, "acceptance_state", return_value=state),
-                      patch.object(driver, "read_json", return_value=plan),
-                      patch.object(a, "sdk", return_value=census)):
-                    if planned or actual:
-                        with self.assertRaisesRegex(AssertionError, "both allow all add-ins"):
-                            driver.OwnedDrive("fixture", "j5")
-                    else:
-                        self.assertEqual(driver.OwnedDrive("fixture", "j5").process["pid"], 42)
-
-
 class BuildBeforeRevitTests(unittest.TestCase):
     """Real temp git repo checks for host-build reuse (including dirty checkouts) and refusing fresh web builds while Revit is open."""
 
@@ -844,48 +822,6 @@ class BuildBeforeRevitTests(unittest.TestCase):
             runtime = ["-p:PeRevitClr=net10.0"]
             self.assertEqual(builds(), ["addin"])
             self.assertEqual(builds(), [])
-
-
-class PrepareJobTests(unittest.TestCase):
-    def test_a_drive_is_read_before_it_takes_a_seat(self):
-        import prepare_job
-        with tempfile.TemporaryDirectory() as folder, patch.object(a, "CHECKOUT", Path(folder)):
-            def drive(text: str, *more: str):
-                (Path(folder) / "d.py").write_text(text, encoding="utf-8")
-                return prepare_job.needs(["python", "d.py", *more])
-            self.assertEqual(drive('d.setup("--web", "--model", M)'), {"web": True, "year": "2026"})
-            self.assertEqual(drive('d.setup("--year", "2025", "--all-addins")'), {"web": False, "year": "2025"})
-            self.assertEqual(drive("d.setup(*sys.argv[1:])", "--web"), {"web": True, "year": "2026"})
-            self.assertIsNone(drive("print(1)"))
-            self.assertIsNone(prepare_job.needs(["dotnet", "tool", "run", "pe-revit"]))
-            with self.assertRaisesRegex(SystemExit, "d.py:1: "):
-                drive("d.setup((")
-            with self.assertRaisesRegex(SystemExit, "gone.py is not in this commit"):
-                prepare_job.needs(["python", "gone.py"])
-
-    def test_a_ts_drive_is_read_and_syntax_checked_before_it_takes_a_seat(self):
-        import prepare_job
-        with tempfile.TemporaryDirectory() as folder, patch.object(a, "CHECKOUT", Path(folder)):
-            def drive(text: str, *more: str):
-                (Path(folder) / "d.ts").write_text(text, encoding="utf-8")
-                return prepare_job.needs(["node", "d.ts", *more])
-            self.assertEqual(drive('const x: string = "a"; d.setup("--web", "--model", x);'), {"web": True, "year": "2026"})
-            self.assertEqual(drive('d.setup("--year", "2025", "--all-addins");'), {"web": False, "year": "2025"})
-            self.assertEqual(drive("d.setup(...process.argv.slice(2));", "--web"), {"web": True, "year": "2026"})
-            self.assertEqual(prepare_job.needs(["node", "--no-warnings", "d.ts", "--web"]), {"web": True, "year": "2026"})
-            self.assertEqual(
-                prepare_job.needs(["python", "tools/workstation.py", "with-sdk-source", "--", "node", "d.ts", "--web"]),
-                {"web": True, "year": "2026"},
-            )
-            self.assertIsNone(
-                prepare_job.needs(["pnpm", "--dir", "ts/apps/host", "exec", "vp", "test", "run", "tests/open-plan.test.ts"])
-            )
-            self.assertIsNone(prepare_job.needs(["node", "-e", "tests/open-plan.test.ts"]))
-            self.assertIsNone(drive("console.log(1);"))
-            with self.assertRaisesRegex(SystemExit, "d.ts:"):
-                drive("d.setup((")
-            with self.assertRaisesRegex(SystemExit, "gone.ts is not in this commit"):
-                prepare_job.needs(["node", "gone.ts"])
 
 
 class InstalledLayoutTests(unittest.TestCase):
