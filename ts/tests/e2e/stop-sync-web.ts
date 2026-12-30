@@ -93,6 +93,7 @@ const say = (
               unsavedPolicy: "discard",
               seatReleased: true,
             } satisfies SessionStopResult,
+            waitMs: 1000,
           },
       "session.reset": {
         result: {
@@ -271,8 +272,26 @@ await run(async ({ page, errors, origin, shot, body }) => {
   assert.match(force, /open documents are unknown until it answers/);
   assert.match(force, /nothing can be saved/);
   assert.doesNotMatch(force, /keep work|save and stop|sync cloud/);
+  let outdated = "";
+  let ended = false;
+  page.subscribe(({ method, params }) => {
+    const { requestId, data } = params as { requestId: string; data?: string };
+    if (method === "Network.eventSourceMessageReceived") {
+      ended ||= !!data?.includes('"key":"instances.stop","state":"succeeded"');
+    } else if (method === "Fetch.requestPaused") {
+      if (outdated) void page.send("Fetch.continueRequest", { requestId });
+      else outdated = requestId;
+    }
+  });
+  await page.send("Fetch.enable", {
+    patterns: [{ urlPattern: "*/actions?*", requestStage: "Response" }],
+  });
   await activate("force stop, discard edits");
+  await until("a receipt read while the stop still runs", async () => !!outdated && !ended);
+  await until("the page to hear that the stop ended", async () => ended);
+  await page.send("Fetch.continueRequest", { requestId: outdated }).catch(() => {});
   await until("the force stop to end", async () => /The request ended\./.test(await body()));
+  await page.send("Fetch.disable");
   await shot("8-force-stopped.png");
   assert.deepEqual(calls("session.stop").slice(1), [
     { launchId: frozenRevit.id, unsavedPolicy: "discard", force: true },
