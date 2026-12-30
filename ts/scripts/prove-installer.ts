@@ -1,5 +1,4 @@
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -12,18 +11,19 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { basename, delimiter, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 const USAGE = `prove-installer <pack | lifecycle | revit> [options]     Windows only
 
-  pack       Build the unsigned installer and collect it, its receipts and the SDK's proof scripts in --candidate.
+  pack       Build the unsigned installer and collect it, its receipts and the SDK's proof scripts in a new folder.
   lifecycle  Install, fail to update, update and uninstall that candidate in Windows Sandbox.
              A release also needs one pass with --smart-app-control.
   revit      Start real Revit on the candidate's files without installing them. Needs a trusted development
              certificate, and starts each of --years twice.
 
-  --candidate DIR       Where the candidate is (default .artifacts/installer-candidate)
+  --candidate DIR       lifecycle, revit: the folder that pack printed
+                        pack: a new or empty folder (default .artifacts/installer-candidate/<time>)
   --output DIR          lifecycle: a new folder for the evidence
   --years 2025,2026     revit: which Revits to prove
   --smart-app-control   lifecycle: leave Smart App Control on in the Sandbox
@@ -42,7 +42,7 @@ const { positionals, values } = parseArgs({
 });
 const root = resolve(import.meta.dirname, "../..");
 delete process.env.PSModulePath;
-const candidate = resolve(values.candidate ?? join(root, ".artifacts/installer-candidate"));
+const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
 
 function need(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
@@ -64,13 +64,16 @@ const powershell = (script: string) => {
 
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
 
-const candidateFile = (suffix: string) => {
-  const found = existsSync(candidate)
-    ? readdirSync(candidate).filter((name) => name.endsWith(suffix))
-    : [];
-  need(found.length === 1, `Expected one ${suffix} in ${candidate}, found ${found.length}`);
-  return join(candidate, found[0]!);
-};
+function readCandidate(): { folder: string; msi: string; version: string } {
+  need(values.candidate, "Say which: --candidate, the folder that pack printed");
+  const folder = resolve(values.candidate);
+  const quoted = folder.replaceAll("'", "''");
+  const scripts = `${quoted}\\sdk-release-sandbox`;
+  const [found] = powershell(
+    `$ErrorActionPreference = 'Stop'; . '${scripts}\\Machine.ps1'; . '${scripts}\\Msi.ps1'; Read-Candidate '${quoted}' | ConvertTo-Json -Compress`,
+  );
+  return { ...JSON.parse(found!), folder };
+}
 
 function refuseReleased(version: string) {
   const { status, stdout, stderr } = read("git", [
@@ -84,18 +87,25 @@ function refuseReleased(version: string) {
 }
 
 function pack() {
-  refuseReleased(json(join(root, "product.payloads.json")).version);
+  const product = json(join(root, "product.payloads.json"));
+  need(product.release.artifacts.includes("Msi"), "product.payloads.json releases no Msi to prove");
+  refuseReleased(product.version);
+  const candidate = resolve(
+    values.candidate ?? join(root, ".artifacts/installer-candidate", stamp),
+  );
   process.env.PATH = [join(root, "ts/node_modules/.bin"), process.env.PATH].join(delimiter);
   run("dotnet", [
     ...["tool", "run", "pe-revit", "--", "package", "--skip-signing"],
     ...["--repo-root", root, "--candidate", candidate],
   ]);
+  console.log(`Candidate: ${candidate}`);
 }
 
 function lifecycle() {
-  refuseReleased(json(candidateFile(".installer.json")).releaseVersion);
-  const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
+  const { folder: candidate, version } = readCandidate();
+  refuseReleased(version);
   const output = resolve(values.output ?? join(root, ".artifacts/installer-proof", stamp));
+  need(!existsSync(output), `${output} exists. Name a new folder for the evidence.`);
   const scripts = join(root, "tools/release-sandbox");
   if (values["throwaway-machine"])
     return run("powershell.exe", [
@@ -118,17 +128,30 @@ const processes = (name: string) =>
     `Get-Process ${name} -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id) $($_.Path)" } | Sort-Object`,
   );
 
-const manifests = () => {
-  const folder = join(process.env.APPDATA!, "Autodesk/Revit/Addins");
-  return readdirSync(folder, { recursive: true, encoding: "utf8" })
-    .filter((name) => name.toLowerCase().endsWith(".addin"))
-    .map((name) => [
-      name,
-      createHash("sha256")
-        .update(readFileSync(join(folder, name)))
-        .digest("hex"),
-    ]);
-};
+const manifests = () =>
+  [process.env.APPDATA!, process.env.ProgramData!]
+    .map((data) => join(data, "Autodesk/Revit/Addins"))
+    .filter((folder) => existsSync(folder))
+    .flatMap((folder) =>
+      readdirSync(folder, { recursive: true, encoding: "utf8" }).map((name) => join(folder, name)),
+    )
+    .filter((path) => path.toLowerCase().endsWith(".addin"))
+    .map((path) => ({ path, text: readFileSync(path, "utf8") }));
+
+function needOnlyOurs(modules: string[], year: number, ours: string) {
+  const named = manifests()
+    .filter(({ path }) => path.split(/[\\/]/).includes(String(year)))
+    .flatMap(({ text }) => [...text.matchAll(/<Assembly>([^<]+)<\/Assembly>/gi)])
+    .map(([, assembly]) => basename(assembly!.trim().replaceAll('"', "")).toLowerCase());
+  const loaded = modules.map((module) => module.toLowerCase());
+  need(loaded.includes(ours.toLowerCase()), `${ours} is not among the files Revit ${year} loaded`);
+  const foreign = loaded.filter(
+    (module) =>
+      module !== ours.toLowerCase() &&
+      (module.includes("\\autodesk\\revit\\addins\\") || named.includes(basename(module))),
+  );
+  need(!foreign.length, `Revit ${year} loaded other add-ins: ${foreign.join(", ")}`);
+}
 
 const nonces = (value: unknown): unknown[] =>
   value && typeof value === "object"
@@ -140,17 +163,17 @@ const nonces = (value: unknown): unknown[] =>
 function revit() {
   const years = values.years?.split(",").map(Number) ?? [];
   need(years.length && years.every(Number.isInteger), "Say which: --years 2025,2026");
+  const candidate = readCandidate();
   const work = mkdtempSync(join(realpathSync.native(tmpdir()), "pe-ip-"));
   const install = join(work, "Local/Positive Energy/Pe.Tools");
   const state = join(work, "s");
   const outside = () => JSON.stringify([processes("Pe.Host,Pe.Host.Tray"), manifests()]);
   const before = outside();
+  const running = new Set<string>();
+  const cli = join(install, "cli/pe-revit/pe-revit.exe");
 
   const sdk = (...args: string[]) => {
-    const done = read(join(install, "cli/pe-revit/pe-revit.exe"), [
-      ...args,
-      ...["--state-root", state, "--json"],
-    ]);
+    const done = read(cli, [...args, "--state-root", state, "--json"]);
     const answer = [done.stdout, done.stderr].map((text) => text.trim()).find((text) => text);
     return {
       ok: done.status === 0,
@@ -167,24 +190,41 @@ function revit() {
   const inRevit = (year: number, custody: "operator" | "user", check: (id: string) => void) => {
     const id = `prove-installer-${year}-${custody}-${process.pid}`;
     const addin = join(work, `AppData/Autodesk/Revit/Addins/${year}/PeTools.addin`);
+    running.add(id);
+    using _stop = {
+      [Symbol.dispose]() {
+        const stop = sdk("session", "stop", "--launch", id, "--unsaved", "discard");
+        need(stop.body?.processStop?.confirmedDead, `Revit ${id} did not stop: ${stop.text}`);
+        running.delete(id);
+      },
+    };
     const start = sdk(
       ...["session", "start", "--lane", "installed", "--product", `Pe.Tools=PeTools:${addin}`],
       ...["--year", String(year), "--launch-id", id, "--custody", custody],
       ...["--background", "--timeout-sec", "180"],
     );
-    try {
-      need(start.ok, `Revit ${year} did not start: ${start.text}`);
-      check(id);
-    } finally {
-      const stop = sdk("session", "stop", "--launch", id, "--unsaved", "discard");
-      need(stop.body?.processStop?.confirmedDead, `Revit ${id} may still run: ${stop.text}`);
-    }
+    need(start.ok, `Revit ${year} did not start: ${start.text}`);
+    check(id);
   };
 
-  try {
-    run("msiexec.exe", ["/a", candidateFile(".msi"), "/qn", `TARGETDIR=${work}`]);
+  {
+    using _work = {
+      [Symbol.dispose]() {
+        const stops = [...running].map(
+          (id) =>
+            `"${cli}" session stop --launch ${id} --unsaved discard --state-root "${state}" --json`,
+        );
+        need(
+          !stops.length,
+          `Revit may still run. ${work} is kept, because only its records can stop it:\n${stops.join("\n")}`,
+        );
+        rmSync(work, { recursive: true, force: true, maxRetries: 10 });
+      },
+    };
+    run("msiexec.exe", ["/a", candidate.msi, "/qn", `TARGETDIR=${work}`]);
     renameSync(join(work, "LocalApp"), join(work, "Local"));
     const { version } = json(join(install, "product.install.json"));
+    need(version === candidate.version, `The MSI installs ${version}, not ${candidate.version}`);
     const installs: { majorYear: number; targetFrameworkMoniker: string }[] = must("installs");
 
     for (const year of years) {
@@ -216,13 +256,14 @@ function revit() {
         need(must("docs", "list", ...at).documents.length === 0, "A document is open");
         const leaked = nonces([must("session", "status", "--launch", id), must("session", "list")]);
         need(!leaked.length, "A session's nonce is readable in status or list");
-        const foreign = powershell(
-          `(Get-Process -Id ${status.process.pid}).Modules.FileName | Where-Object { $_ -match '\\\\Autodesk\\\\Revit\\\\Addins\\\\|\\\\Pe\\.Tools\\\\' }`,
-        ).filter((module) => !resolve(module).startsWith(work));
-        need(!foreign.length, `Revit ${year} loaded other add-ins: ${foreign.join(", ")}`);
+        needOnlyOurs(
+          powershell(`(Get-Process -Id ${status.process.pid}).Modules.FileName`),
+          year,
+          assembly,
+        );
         const invoked = must(
           ...["ops", "invoke", ...at, "--request-id", request],
-          ...["--op", "revit.context.summary", "--input-json", "{}"],
+          ...["--op", "revit.context.journal", "--input-json", "{}"],
         );
         need(/committed/i.test(invoked.verdict), `The operation ended ${JSON.stringify(invoked)}`);
       });
@@ -246,10 +287,6 @@ function revit() {
       });
       console.log(`PASS Revit ${year}: Pe.Tools ${version} on ${runtime}`);
     }
-  } finally {
-    const left = processes("*").filter((line) => line.includes(work));
-    need(!left.length, `Still running from ${work}: ${left.join(", ")}`);
-    rmSync(work, { recursive: true, force: true, maxRetries: 10 });
   }
   need(outside() === before, "The installed Pe.Tools or the add-in folder of this machine changed");
 }

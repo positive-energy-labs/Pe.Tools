@@ -30,6 +30,10 @@ function Get-Offer($Claim, [string]$Version) {
   $offer
 }
 
+function Confirm-ReachedFailure([string]$Log) {
+  Need (Select-String -LiteralPath $Log -Pattern 'Executing op: CustomActionSchedule\(Action=PeProofFail' -Quiet) "The update was refused before it changed anything, so nothing had to roll back: $Log"
+}
+
 Phase 'candidate identity' @() {
   $now.candidate = Read-Candidate $Candidate
   $parts = [version]($now.candidate.version -replace '-.*')
@@ -136,6 +140,7 @@ Phase 'Revit with Pe.Tools blocks an update' @('later releases built', 'installe
 
 Phase 'failed update rolls back cleanly' @('later releases built', 'installer started the host') {
   $null = Invoke-Msi "/i `"$work\failing.msi`"" 'failing-update' 1603
+  Confirm-ReachedFailure "$work\failing-update.log"
   $now.claim = Wait-Host $now.candidate.version
   $null = Confirm-InstalledFiles $now.expected
   Need (@(Get-InstalledProduct).Count -eq 1) "Rollback left $(@(Get-InstalledProduct).Count) registered products"

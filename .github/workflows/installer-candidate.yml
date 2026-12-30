@@ -89,7 +89,7 @@ jobs:
           NuGetPackageSourceCredentials_PeRevitSdkGitHub: Username=${{ github.actor }};Password=${{ github.token }};ValidAuthenticationTypes=Basic
           T3CODE_PE_ARCHIVE: ${{ vars.T3CODE_PE_ARCHIVE }}
           T3CODE_PE_ARCHIVE_SHA256: ${{ vars.T3CODE_PE_ARCHIVE_SHA256 }}
-        run: node ts/scripts/prove-installer.ts pack
+        run: node ts/scripts/prove-installer.ts pack --candidate .artifacts/installer-candidate
 
       - name: Upload unsigned candidate
         uses: actions/upload-artifact@v4
