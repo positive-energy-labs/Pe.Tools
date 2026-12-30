@@ -12,7 +12,7 @@ internal static class Engine
     {
         double lvlZ = it.Level.ProjectElevation;
         double zTrunk = it.Path?[0][2] ?? lvlZ + it.TrunkElevFt;
-        Say($"SOLVE '{it.Name}' level={it.Level.Name} sys={it.System.Name} trunk {it.TrunkWFt * 12:F0}x{it.TrunkHFt * 12:F0}in z={zTrunk:F2} ({it.TrunkElevFt:F2} above level); branches {it.BranchDiaFt * 12:F0}in-dia");
+        Say($"SOLVE '{it.Name}' level={it.Level.Name} sys={it.System.Name} trunk {it.TrunkWFt * 12:F0}x{it.TrunkHFt * 12:F0}in z={zTrunk:F2} ({it.TrunkElevFt:F2} above level){(it.Terminals.Count > 0 ? $"; branches {it.BranchDiaFt * 12:F0}in-dia" : "")}");
 
         var terms = new List<(long id, Connector c, bool occupied)>();
         foreach (var tid in it.Terminals)
@@ -143,12 +143,13 @@ internal static class Engine
 
     private static string Refusal(Clearance space, RouteAnswer answer, int maxBends)
     {
+        if (space.UnloadedLinks is { } links) return $"UNKNOWN: {links}";
         if (answer.Certified.Count > 0)
             return $"every CLEAR route needs more than maxBends {maxBends} bends — raise maxBends or move endpoints";
         if (answer.Advisory.FirstOrDefault() is not { } best)
             return answer.Refusal ?? "no route found";
         var blocker = space.Blocker(best);
-        return $"{Report.Word(best.Verdict)}: {best.Reason}{(blocker != null ? $" — blocker {blocker}" : "")}. Cheapest levers: trunk.elevationFt, a keepOut, endpoints, then clearanceIn.";
+        return $"{Report.Word(best.Verdict)}: {best.Reason}{(blocker != null ? $" — blocker {blocker}" : "")}. {PlacementBuildRules.RouteLevers}";
     }
 
     static (double[] Centre, double[] Out)? TakeoffOn(double[][] trunk, XYZ terminal, double margin)
@@ -303,7 +304,7 @@ internal static class Report
         Say($"  fix: trunk.elevationFt={connElev:F2} to run at the connector's z, or — after Commit() + Keep() on this run — close the vertical with Verbs().StartAt({best.Origin.X:F1},{best.Origin.Y:F1}).RiseTo({end[2] - s.LevelElev:F2}) then Toward the run (Keep first: any Solve or Verbs commit replaces the un-kept recorded increment).");
     }
 
-    public static string Verdict(SolveDto s, bool committed)
+    public static string Verdict(SolveDto s, bool committed, string? unloadedLinks = null)
     {
         if (s.Incomplete != null) return "VERDICT: incomplete. " + s.Incomplete;
         var open = s.Paths.Where(p => p.Verdict != "CLEAR").ToList();
@@ -311,6 +312,6 @@ internal static class Report
             return committed
                 ? "VERDICT: clear. Export evidence via ExportPlan()/ExportIso() and hand back."
                 : "VERDICT: clear to commit — call Commit(). Review the draft first via ExportPlan().";
-        return $"VERDICT: resolve {open.Count(p => p.Verdict == "BLOCKED")} BLOCKED / {open.Count(p => p.Verdict != "BLOCKED")} UNKNOWN path(s) — read each reason and blocker. Cheapest order: trunk.elevationFt, then a keepOut, then endpoints, then clearanceIn.";
+        return $"VERDICT: resolve {open.Count(p => p.Verdict == "BLOCKED")} BLOCKED / {open.Count(p => p.Verdict != "BLOCKED")} UNKNOWN path(s) — read each reason and blocker. {unloadedLinks ?? PlacementBuildRules.RouteLevers}";
     }
 }

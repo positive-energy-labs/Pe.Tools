@@ -201,6 +201,18 @@ public sealed class PlacementBuildPolicyTests {
     }
 
     [Test]
+    public void UnloadedLinks_AreNamedOnceWithTheOnlyMoveThatHelps() {
+        Assert.That(PlacementBuildRules.UnloadedLinks([]), Is.Null);
+        var one = PlacementBuildRules.UnloadedLinks(["arch.rvt", "arch.rvt"]);
+        Assert.That(one, Does.StartWith("Revit has not loaded the link 'arch.rvt', so").And.Contain("Load it in Revit (Manage Links), or remove it"));
+        var two = PlacementBuildRules.UnloadedLinks(["arch.rvt", "frame.ifc"]);
+        Assert.That(two, Does.Contain("the links 'arch.rvt', 'frame.ifc'").And.Contain("Load them in Revit (Manage Links), or remove them"));
+        foreach (var useless in new[] { "elevation", "keepOut", "endpoint", "clearance", "Cheapest" })
+            Assert.That(two, Does.Not.Contain(useless).IgnoreCase);
+        Assert.That(PlacementBuildRules.ClassifyFailure("SOLVE FAILED: UNKNOWN: " + two), Is.EqualTo(PlacementFailureKind.UnresolvedCheck));
+    }
+
+    [Test]
     public void ClassifyFailure_MapsEveryPlacementFailureKindDeterministically() {
         Assert.That(PlacementBuildRules.ClassifyFailure("COMMIT REFUSED (101 BLOCKED)", "Air Terminals 101", isTerminalBlocker: true),
             Is.EqualTo(PlacementFailureKind.TerminalLoop));

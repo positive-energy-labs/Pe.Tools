@@ -19,8 +19,10 @@ export type Size = {
     inner: number;
 };
 export type Limits = {
-    maxVelocity: number;
-    maxFriction: number;
+    /** m/s; null until a person or the firm sets it. */
+    maxVelocity: number | null;
+    /** Pa/m; null until a person or the firm sets it. */
+    maxFriction: number | null;
 };
 export type Status = "ok" | "undersized" | "oversized" | "no-flow";
 export type Closer = {
@@ -32,7 +34,9 @@ export declare function hydraulics(flow: number, inner: number): {
     velocity: number;
     friction: number;
 };
-/** One row per pipe and the unresolved list; the pump head stays greyed until that list is empty. */
+/** The limits nobody has set. While there is one, no pipe is sized. */
+export declare function unsetLimits(limits: Limits): (keyof Limits)[];
+/** No rows while a limit is not set. Otherwise one row per pipe and the unresolved list; the pump head stays greyed until that list is empty. */
 export declare function size(pipes: readonly Pipe[], catalogs: Readonly<Record<string, readonly Size[]>>, limits: Limits, chosen: Readonly<Record<string, number>>, rooted?: boolean): {
     rows: (Pipe & { candidate: number | null; chosen: number | null; status: Status })[];
     unresolved: Closer[];

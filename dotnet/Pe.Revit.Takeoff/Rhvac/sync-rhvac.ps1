@@ -2,10 +2,10 @@
 # with a timestamped backup. The geometry/blob codec and every SQL statement live in
 # export-rhvac.ps1 next to this script; this script owns only the safety envelope around it.
 #
-#   powershell -File sync-rhvac.ps1 -Target project.r10 -EditsJson edits.json
-#   powershell -File sync-rhvac.ps1 -Target project.r10 -RoomsJson rooms.json
-#   powershell -File sync-rhvac.ps1 -Target project.r10 -SyncJson sync.json -ResultJson result.json
-#   powershell -File sync-rhvac.ps1 -Target project.r10 -SyncJson sync.json -WhatIf
+#   powershell -File sync-rhvac.ps1 -Target project.r10 -Scratch C:\scratch -EditsJson edits.json
+#   powershell -File sync-rhvac.ps1 -Target project.r10 -Scratch C:\scratch -RoomsJson rooms.json
+#   powershell -File sync-rhvac.ps1 -Target project.r10 -Scratch C:\scratch -SyncJson sync.json -ResultJson result.json
+#   powershell -File sync-rhvac.ps1 -Target project.r10 -Scratch C:\scratch -SyncJson sync.json -WhatIf
 #
 # The -SyncJson lane is the one `rhvac.sync` calls: system seeding + inserts + updates + deletes +
 # the template seed-room decision in one pass. -ResultJson receives the lane's result (fileIdentity,
@@ -53,12 +53,21 @@ param(
     [Parameter(ParameterSetName = 'Sync')][string]$ResultJson,
     [string]$BackupDir,
     [string]$ExpectedVersion,
+    [string]$Scratch,
     [switch]$WhatIf
 )
 
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot '../../../tools/product-paths.ps1')
-$scratch = Join-Path (Resolve-ProductRuntimeRoot -Lane dev -Root (Join-Path $PSScriptRoot '../../..')) 'cache/scratch'
+if ([string]::IsNullOrWhiteSpace($Scratch)) {
+    $productPaths = Join-Path $PSScriptRoot '../../../tools/product-paths.ps1'
+    if ([IO.File]::Exists($productPaths)) {
+        . $productPaths
+        $Scratch = Join-Path (Resolve-ProductRuntimeRoot -Lane dev -Root (Join-Path $PSScriptRoot '../../..')) 'cache/scratch'
+    } else {
+        $Scratch = Join-Path ([IO.Path]::GetTempPath()) 'Pe.Tools/rhvac-scratch'
+    }
+}
+$scratch = $Scratch
 [void][IO.Directory]::CreateDirectory($scratch)
 $lane = $PSCmdlet.ParameterSetName
 $ps32 = 'C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe'
@@ -77,9 +86,15 @@ Assert-ExpectedVersion
 # --- 1. Refuse while RHVAC (or anything else) holds the file ---------------------------------
 # Jet drops a sibling .ldb while a database is open; an exclusive handle is the direct check.
 $lockFile = [IO.Path]::ChangeExtension($targetPath, '.ldb')
-if ([IO.File]::Exists($lockFile)) { throw "A Jet lock file exists ($lockFile); close the project in RHVAC first." }
-try { ([IO.File]::Open($targetPath, 'Open', 'ReadWrite', 'None')).Dispose() }
-catch { throw "Cannot take an exclusive handle on $targetPath; close the project in RHVAC first. ($($_.Exception.Message))" }
+$held = [IO.File]::Exists($lockFile)
+if (!$held) {
+    try { ([IO.File]::Open($targetPath, 'Open', 'ReadWrite', 'None')).Dispose() }
+    catch [IO.IOException], [UnauthorizedAccessException] { $held = $true }
+}
+if ($held) {
+    "REFUSED: $targetPath is open in RHVAC or another program, or is read-only. Save and close it there, then send the rooms again. Nothing was written."
+    exit 2
+}
 
 # --- 2. Census helper: table row counts + the Room identity map, read through the 32-bit lane --
 $censusScript = Join-Path $scratch "rhvac-census-$PID.ps1"

@@ -201,6 +201,11 @@ test("Chromium: same-origin Page focus, attributed Do, script and diff, read-onl
   cpSync(join(repoRoot, "examples", "pods", "hydronic"), join(userHome, "Pods", "hydronic"), {
     recursive: true,
   });
+  mkdirSync(join(userHome, "Settings"), { recursive: true });
+  writeFileSync(
+    join(userHome, "Settings", "hydronic.json"),
+    JSON.stringify({ maxVelocity: 1.5, maxFriction: 400 }),
+  );
   writeFileSync(join(webRoot, "index.html"), SHELL_HTML);
 
   let detailReadCount = 0;

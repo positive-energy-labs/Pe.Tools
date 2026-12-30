@@ -77,7 +77,7 @@ public sealed class FamilySharedParameterSource(Document document,
             if (parameter["sharedGuid"]?.ToObject<Guid?>() is { } requested && requested != definition.Guid)
                 throw new InvalidOperationException($"Shared parameter '{property.Name}' requested GUID {requested}, source defines {definition.Guid}.");
             if (requireDeclaration && parameter.Value<string>("sharedSpecId") is { } requestedSpec
-                && requestedSpec != definition.DataType.TypeId)
+                && new ForgeTypeId(requestedSpec) != definition.DataType)
                 throw new InvalidOperationException($"Shared parameter '{property.Name}' requested data type '{requestedSpec}', APS defines '{definition.DataType.TypeId}'.");
             this._resolved[property.Name] = definition;
             this.ResolvedDefinitions[property.Name] = definition;

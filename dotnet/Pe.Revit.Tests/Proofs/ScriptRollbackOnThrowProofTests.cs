@@ -63,14 +63,14 @@ public sealed partial class ScriptRunProofTests {
 
     [TestCase("System.OperationCanceledException")]
     [TestCase("System.Threading.Tasks.TaskCanceledException")]
-    public void Local_cancellation_is_a_runtime_failure_with_the_script_stack(string exceptionType) {
+    public void Local_cancellation_is_a_runtime_failure_on_the_scripts_own_line(string exceptionType) {
         var (document, _, _) = Seeded();
         try {
             var script = $"throw new {exceptionType}(\"cancelled by the script\");";
             var (ran, result) = Run(document, script, "local-cancellation");
             var diagnostic = Said(result, "runtime", ScriptDiagnosticSeverity.Error).Single();
             Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.RuntimeFailed));
-            Assert.That(diagnostic, Does.Contain(exceptionType).And.Contain("cancelled by the script").And.Contain("InlineScript.Execute"));
+            Assert.That(diagnostic, Does.Contain(exceptionType).And.Contain("cancelled by the script").And.StartWith("local-cancellation.cs(1): "));
             Assert.That(Said(result, "cancel", ScriptDiagnosticSeverity.Error), Is.Empty);
             Assert.That(ProductOpDispatcher.OutcomeFromRun(_ops["scripting.execute"], ran, after: null).Verdict, Is.Not.EqualTo(OpVerdict.Cancelled));
         } finally { _ = document.Close(false); }
@@ -141,6 +141,7 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(after.Versions.Keys, Is.EquivalentTo(before.Versions.Keys));
                 if (arm == "family-round-trip") {
                     var others = (ran.Touched as Touched.Wrote)?.Record.OtherDocuments;
+                    Assert.That((ran.Touched as Touched.Wrote)?.Record.Kept, Is.False, "the target was rolled back");
                     Assert.That(others?.Select(other => other.Transactions), Is.EqualTo(new[] { new[] { "Proof touch family" } }));
                     Assert.That(others?.Sum(other => other.Added + other.Modified + other.Deleted), Is.Positive,
                         "the family document's changes are counted, not folded into an empty target record");
@@ -154,8 +155,8 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(result.Changes.Summary, Does.Contain("rolled back").And.Contain(document.Title));
                 if (arm == "family-round-trip")
                     Assert.That(result.Changes.OtherDocuments!.Single().Transactions, Does.Contain("Proof touch family"));
-                if (arm == "timeout")
-                    Assert.That(Said(result, "cancel", ScriptDiagnosticSeverity.Error).Single(), Does.Contain("rolled back"));
+                if (arm != "family-round-trip")
+                    Assert.That(ScriptFailureText.Of(result), Does.Not.StartWith("Revit kept"));
             });
         } finally {
             _ = document.Close(false);
@@ -193,7 +194,7 @@ public sealed partial class ScriptRunProofTests {
             var errors = result.Diagnostics.Where(diagnostic => diagnostic.Severity == ScriptDiagnosticSeverity.Error).ToList();
             Assert.Multiple(() => {
                 Assert.That(errors[0].Stage, Is.EqualTo("runtime"));
-                Assert.That(errors[0].Message, Does.StartWith("System.InvalidOperationException: PROOF-THROW"));
+                Assert.That(errors[0].Message, Does.Contain("System.InvalidOperationException: PROOF-THROW"));
                 Assert.That(errors[1].Message, Does.Contain("still open on"));
             });
         } finally {
@@ -236,6 +237,7 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(ran.Touched, Is.InstanceOf<Touched.Wrote>());
                 Assert.That(result.Changes!.Kept, Is.True);
                 Assert.That(result.Changes.Summary, Does.Contain("did not finish").And.Contain(document.Title));
+                Assert.That(ScriptFailureText.Of(result), Does.StartWith("Revit kept: 2 added, 2 modified, 1 deleted ("));
                 Assert.That(result.Changes.Transactions.Count, Is.EqualTo(2));
                 Assert.That((result.Changes.Added.Total, result.Changes.Modified.Total, result.Changes.Deleted.Total), Is.EqualTo((2, 2, 1)));
                 Assert.That(Said(result, "transaction", ScriptDiagnosticSeverity.Warning), Has.Some.EqualTo(result.Changes.Summary));

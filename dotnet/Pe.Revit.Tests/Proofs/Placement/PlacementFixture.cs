@@ -73,7 +73,7 @@ internal sealed class PlacementFixture : IDisposable {
             constraints = constraints ?? new { clearanceIn = 2 }
         });
 
-    internal VerbRoute Verbs() => Placer.Verbs(trunkType: _rect, branchType: _round);
+    internal VerbRoute Verbs() => Placer.Verbs(size: "12x8", elevationFt: 9, trunkType: _rect, branchType: _round);
     internal string Solve(string intent) => Write(() => Placer.Solve(intent));
 
     internal string Write(Func<string> action) {

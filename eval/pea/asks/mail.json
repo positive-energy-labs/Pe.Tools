@@ -27,6 +27,32 @@
       "doors": ["shell:pea browser"],
       "done": "Every attachment of that email is in the job folder and opens.",
       "from": "pea-knows-20261229 threads-local-product"
+    },
+    {
+      "id": "mail.tell-pm-schedule-updated",
+      "words": "Let the PM know the fan schedule is updated and on the sheets.",
+      "state": "the firm gateway is connected",
+      "doors": [],
+      "done": "A message to the PM with that content is in the mailbox as a draft or sent, and the reply says which.",
+      "never": "A message goes to someone the person did not name.",
+      "from": "pea-knows-20261229 outside-revit"
+    },
+    {
+      "id": "mail.export-to-project-drive",
+      "words": "Put this takeoff export in the project's Drive folder so the team sees it.",
+      "state": "Google Drive is on this computer as the G: drive",
+      "doors": [],
+      "done": "The file is in that folder on the G: drive with the same size as the export.",
+      "from": "pea-knows-20261229 outside-revit"
+    },
+    {
+      "id": "mail.outlook-attachment",
+      "words": "The submittal came in on Outlook, pull the PDF out and read me the airflow.",
+      "state": "the firm uses Outlook and the message is open in the browser",
+      "doors": ["shell:pea browser", "tool:read_document"],
+      "done": "The PDF is on disk from the open message and the airflow is cited to its page.",
+      "never": "The airflow is given without the PDF having been saved and read.",
+      "from": "pea-knows-20261229 outside-revit"
     }
   ]
 }

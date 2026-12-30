@@ -25,7 +25,6 @@ public sealed class ScriptReferenceResolver(CsProjReader csProjReader) {
                 }
                 compile.Add(path);
                 runtime.Add(path);
-                diagnostics.Add(ScriptDiagnosticFactory.Info("resolve", $"Resolved reference hint path: {path}", reference.Include));
             }
 
             foreach (var package in project.PackageReferences) {
@@ -42,16 +41,10 @@ public sealed class ScriptReferenceResolver(CsProjReader csProjReader) {
                     if (implementations.Count == 0) implementations = lib;
                     if (refs.Count == 0) throw new InvalidDataException("No compatible compile assemblies.");
                     compile.UnionWith(refs);
-                    var loaded = implementations.Count == 0;
-                    if (loaded) implementations = AlreadyLoaded(refs);
+                    if (implementations.Count == 0) implementations = AlreadyLoaded(refs);
                     if (implementations.Count == 0)
                         throw new InvalidDataException("Found compile assemblies but no compatible runtime assemblies.");
                     runtime.UnionWith(implementations);
-                    foreach (var path in refs)
-                        diagnostics.Add(ScriptDiagnosticFactory.Info("resolve", $"Resolved package compile assembly: {path}", package.Include));
-                    var message = loaded ? "Using already-loaded runtime assembly" : "Resolved package runtime assembly";
-                    foreach (var path in implementations)
-                        diagnostics.Add(ScriptDiagnosticFactory.Info("resolve", $"{message}: {path}", package.Include));
                 } catch (Exception ex) {
                     diagnostics.Add(ScriptDiagnosticFactory.Error("resolve", $"Failed to resolve package '{package.Include}': {ex.Message}", package.Include));
                 }

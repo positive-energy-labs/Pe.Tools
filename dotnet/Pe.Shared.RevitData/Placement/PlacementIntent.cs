@@ -27,7 +27,7 @@ public sealed record PlacementIntentSpec(
     string System,
     PlacementIntentTrunk Trunk,
     string BranchType,
-    double BranchSizeIn,
+    double? BranchSizeIn,
     IReadOnlyList<long> Terminals,
     bool Connect,
     double ClearanceIn,
@@ -45,7 +45,7 @@ public sealed record PlacementBuildPlan(PlacementBuildRequest Request, Placement
 public static class PlacementIntent {
     public static PlacementIntentSpec Decode(string json) {
         if (string.IsNullOrWhiteSpace(json))
-            throw new PlacementIntentException("intent JSON is empty. Pass an intent JSON string (schema: see INTENT.md).");
+            throw new PlacementIntentException("intent JSON is empty. Pass an intent JSON string; skill:@product/skills/place-mep-ducts shows its fields.");
         JObject root;
         try { root = JObject.Parse(json); }
         catch (JsonReaderException ex) { throw new PlacementIntentException($"intent JSON is not valid JSON: {ex.Message}"); }
@@ -58,13 +58,18 @@ public static class PlacementIntent {
         if (Obj(root, "trunk", "intent.trunk") is not { } trunk)
             throw new PlacementIntentException("intent.trunk missing. Need: { ductType, size, elevationFt, from:[x,y], to:[x,y] } or { ductType, size, path:{ points:[[x,y,z],...] } }");
         Known(warnings, trunk, "trunk", "ductType", "size", "elevationFt", "from", "to", "path");
-        var (width, height) = RectSize(Str(trunk, "size", "trunk.size") ?? "12x8");
 
         var branches = Obj(root, "branches", "intent.branches");
         if (branches != null) Known(warnings, branches, "branches", "ductType", "sizeIn", "terminals", "connect");
         var constraints = Obj(root, "constraints", "intent.constraints");
         if (constraints != null) Known(warnings, constraints, "constraints", "clearanceIn", "maxBends", "gridFt", "keepOut");
         var path = ExactPath(trunk, branches, constraints, warnings);
+        var terminals = Terminals(branches);
+        var size = Str(trunk, "size", "trunk.size");
+        var elevationFt = Num(trunk, "elevationFt", "trunk.elevationFt");
+        var branchSizeIn = Num(branches, "sizeIn", "branches.sizeIn");
+        RequireChosen(size, path == null && elevationFt == null, terminals.Count > 0 && branchSizeIn == null);
+        var (width, height) = RectSize(size);
 
         return new PlacementIntentSpec(
             Name: Str(root, "name", "intent.name") ?? "unnamed",
@@ -73,19 +78,40 @@ public static class PlacementIntent {
             Trunk: new PlacementIntentTrunk(
                 Str(trunk, "ductType", "trunk.ductType") ?? "Rectangular Duct: Mitered Elbows / Taps",
                 width, height,
-                path != null ? double.NaN : Num(trunk, "elevationFt", "trunk.elevationFt") ?? 9.0,
+                elevationFt ?? double.NaN,
                 path != null ? new(path.Points[0][0], path.Points[0][1], null) : Point(trunk, "from", warnings),
                 path != null ? new(path.Points[^1][0], path.Points[^1][1], null) : Point(trunk, "to", warnings),
                 path),
             BranchType: Str(branches, "ductType", "branches.ductType") ?? "Round Duct: Taps",
-            BranchSizeIn: Num(branches, "sizeIn", "branches.sizeIn") ?? 8.0,
-            Terminals: Terminals(branches),
+            BranchSizeIn: branchSizeIn,
+            Terminals: terminals,
             Connect: Bool(branches, "connect", "branches.connect") ?? true,
             ClearanceIn: Num(constraints, "clearanceIn", "constraints.clearanceIn") ?? 2.0,
             MaxBends: (int)(Num(constraints, "maxBends", "constraints.maxBends") ?? 8),
             GridFt: Num(constraints, "gridFt", "constraints.gridFt") ?? 0.5,
             KeepOut: KeepOut(constraints, warnings),
             Warnings: warnings);
+    }
+
+    private const string SizeSource =
+        "Pea does not choose a duct size. It comes from the person, or from a calculation you cite: "
+        + "with a sourced airflow, route:reads.value read duct-loss.result gives the velocity and friction per 100 ft of a size you try, "
+        + "and op:settings.tiers.read owner ducts shows whether the firm or project wrote a design friction or velocity limit to hold it against. "
+        + "If the airflow or the limit is not written down, ask the person for the size.";
+
+    private static void RequireChosen(string? size, bool elevation, bool branch) {
+        var noTrunk = string.IsNullOrWhiteSpace(size);
+        var missing = new List<string>();
+        if (noTrunk) missing.Add("trunk.size (inches, \"WxH\")");
+        if (branch) missing.Add("branches.sizeIn (round diameter, inches)");
+        if (elevation) missing.Add("trunk.elevationFt (centerline feet above the level)");
+        if (missing.Count == 0) return;
+        var sources = new List<string>();
+        if (noTrunk || branch) sources.Add(SizeSource);
+        if (elevation) sources.Add(
+            "Pea does not choose an elevation. It comes from the person, or from a height new DuctPlacer(doc, level).Scout() prints: "
+            + "the existing duct centerline or an equipment connector. Say which.");
+        throw new PlacementIntentException($"Missing {string.Join(", ", missing)}. {string.Join(" ", sources)}");
     }
 
     private static PlacementIntentPath? ExactPath(JObject trunk, JObject? branches, JObject? constraints, List<string> warnings) {
@@ -171,12 +197,13 @@ public static class PlacementIntent {
             ? (xy[0].Value<double>(), xy[1].Value<double>())
             : throw new PlacementIntentException($"{where}.{name} must be [x, y] in model feet.");
 
-    private static (double, double) RectSize(string size) {
-        var parts = size.ToLowerInvariant().Replace("\"", "").Split('x');
+    public static (double WidthIn, double HeightIn) RectSize(string? size) {
+        RequireChosen(size, elevation: false, branch: false);
+        var parts = size!.ToLowerInvariant().Replace("\"", "").Split('x');
         if (parts.Length != 2
             || !double.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var w)
             || !double.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var h))
-            throw new PlacementIntentException($"trunk.size '{size}' unreadable. Use inches as \"WxH\", e.g. \"12x8\".");
+            throw new PlacementIntentException($"trunk size '{size}' unreadable. Use inches as \"WxH\", width first, from the person or a cited calculation.");
         return (w, h);
     }
 

@@ -8,14 +8,14 @@
 <script src="/pages/pe.js"></script>
 <main id="app">Loading hydronic sizing…</main>
 <script type="module">
-import { fromRevit, hydraulics, size } from './size.mjs';
+import { fromRevit, hydraulics, size, unsetLimits } from './size.mjs';
 await pe.uiReady;
 const { h, createRoot, Fragment, Button, HintHost } = pe.ui;
 const root = createRoot(document.getElementById('app'));
 
 const MEMBERS = 'mep.system.members', SEGMENTS = 'mep.segment.sizes', SIZING = 'hydronic.pipe-sizing', DEMAND = 'hydronic.pipe-demand';
-const LIMITS = { maxVelocity: 'Max velocity (m/s)', maxFriction: 'Max friction (Pa/m)' };
-const TIERS = { user: 'your setting', firm: 'the firm setting', project: 'the project setting', default: 'the default' };
+const LIMITS = { maxVelocity: { label: 'Max velocity', unit: 'm/s' }, maxFriction: { label: 'Max friction', unit: 'Pa/m' } };
+const TIERS = { user: 'your setting', firm: 'the firm setting', project: 'the project setting' };
 
 let cells = null, reading = null, recorded = null, published = null;
 let busy = false, moved = false, written = false;
@@ -36,10 +36,12 @@ function limitOf(name) {
   };
 }
 
+const limitsNow = () => Object.fromEntries(Object.keys(LIMITS).map(name => [name, limitOf(name).value]));
+const unset = () => cells !== null && unsetLimits(limitsNow()).length > 0;
+
 function sizing() {
-  if (!cells || !reading) return null;
-  const limits = Object.fromEntries(Object.keys(LIMITS).map(name => [name, limitOf(name).value]));
-  if (Object.values(limits).some(value => value === null)) return null;
+  if (!cells || !reading || unset()) return null;
+  const limits = limitsNow();
   const chosen = Object.fromEntries(reading.pipes.map(({ uniqueId }) => [uniqueId, chosenOf(uniqueId)]));
   const current = new Map(reading.pipes.map(pipe => [pipe.uniqueId, pipe.diameter]));
   const sized = reading.pipes.map(pipe => ({ ...pipe, diameter: chosen[pipe.uniqueId] ?? pipe.diameter }));
@@ -83,10 +85,19 @@ async function publish(rows) {
   if (publishTrouble) render(sizing());
 }
 
+async function withdraw() {
+  if (published === '') return;
+  published = '';
+  publishTrouble = '';
+  await Promise.all([pe.withdraw(DEMAND), pe.withdraw(SIZING)]);
+}
+
 function draw() {
   const sheet = sizing();
   render(sheet);
-  if (sheet && !written) sharing = publish(sheet.rows);
+  if (written) return;
+  if (sheet) sharing = publish(sheet.rows);
+  else if (unset()) sharing = withdraw();
 }
 
 async function take(name, request, expectedDocument) {
@@ -204,17 +215,18 @@ function applyRefusal(rows) {
 }
 
 function Limit(name) {
+  const { label, unit } = LIMITS[name];
   const { value, from } = limitOf(name);
-  const field = cells.field(name, 'user', { label: LIMITS[name] });
+  const field = cells.field(name, 'user', { label: label + ' (' + unit + ')' });
   const save = event => { saving = Promise.all([saving, field.save(event)]); };
   return h('div', { key: name },
-    h('label', null, LIMITS[name] + ' ', h('input', {
+    h('label', null, label + ' (' + unit + ') ', h('input', {
       inputMode: 'decimal', size: 8, defaultValue: field.text ?? '',
       ref: input => { if (input && input.value !== (field.text ?? '')) input.value = field.text; },
       onInput: event => field.type(event.target.value),
       onKeyDown: save, onBlur: save,
     })),
-    ' ' + (value === null ? 'Not set' : 'From ' + from),
+    ' ' + (value === null ? label + ' is not set. An engineer sets it in Settings.' : 'From ' + from),
     field.says && h('p', { role: 'alert' }, field.says));
 }
 
@@ -276,7 +288,8 @@ function status() {
   if (busy) return 'Working…';
   const shown = reading && reading.system.name + ' was read from the model at ' + reading.at.toLocaleTimeString() + '.';
   const old = written && 'That was before Apply, so these numbers are old and are not shared. Read the system again.';
-  return [trouble, shown, old, !old && moved && reading && 'The model has changed since. Read the system again to see it.'].filter(Boolean).join(' ') || 'No system has been read yet.';
+  return [trouble, shown || (!trouble && 'No system has been read yet.'), old, !old && moved && reading && 'The model has changed since. Read the system again to see it.',
+    unset() && 'No pipe is sized until both limits are set.'].filter(Boolean).join(' ');
 }
 
 function render(sheet) {

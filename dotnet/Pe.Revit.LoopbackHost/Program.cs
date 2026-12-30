@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
+using Newtonsoft.Json;
 using PeSdk.Operator;
 using PeSdk.Public.Claims;
 using PeSdk.Public.Identity;
@@ -10,6 +11,8 @@ using PeSdk.Public.Serialization;
 using PeSdk.Public.Ui;
 using PeSdk.Public.Wire;
 using Pe.Shared.HostContracts.Scripting;
+using Pe.Shared.RevitData.Serialization;
+using JsonSerializer = System.Text.Json.JsonSerializer;
 
 var cli = ParseArgs(args);
 var stateRootArg = cli.GetValueOrDefault("state-root")
@@ -132,12 +135,12 @@ catalog.Register(new LambdaHandler(
             $"loopback:{mode}",
             status == ScriptExecutionStatus.Succeeded
                 ? []
-                : [new ScriptDiagnostic("compile", ScriptDiagnosticSeverity.Error, $"Simulated {mode}")],
+                : [new ScriptDiagnostic("compile", ScriptDiagnosticSeverity.Error, $"Simulated {mode}", Code: status == ScriptExecutionStatus.CompilationFailed ? "CS0104" : null)],
             "2026",
             "net10.0",
             null,
             ctx.RequestId);
-        var resultJson = JsonSerializer.Serialize(scriptData);
+        var resultJson = JsonConvert.SerializeObject(scriptData, RevitDataJson.Wire);
         if (status == ScriptExecutionStatus.Succeeded) {
             return PeOperationOutcome.Committed(resultJson, EffectKnowledge.Confirmed);
         }
@@ -152,7 +155,7 @@ catalog.Register(new LambdaHandler(
             _ => "SCRIPT_RUNTIME_FAILED"
         };
         return new PeOperationOutcome(OpVerdict.Failed, EffectKnowledge.Unchanged, resultJson,
-            new PeError(code, $"Simulated {mode}", false));
+            new PeError(code, ScriptFailureText.Of(scriptData), false));
     }));
 
 catalog.Register(new LambdaHandler(

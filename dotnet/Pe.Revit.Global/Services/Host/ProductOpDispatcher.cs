@@ -224,7 +224,7 @@ public static class ProductOpDispatcher {
     private static PeOperationOutcome OutcomeFromScriptNonSuccess(
         Op op, ExecuteRevitScriptData script, string resultJson, Touched touched, string? metadataJson) {
         var knowledge = MapKnowledge(op.Definition.Effect, touched, succeeded: false);
-        var message = ScriptStatusMessage(script);
+        var message = ScriptFailureText.Of(script);
         var detailJson = SerializeWire(new {
             status = script.Status.ToString(),
             diagnostics = script.Diagnostics,
@@ -251,22 +251,6 @@ public static class ProductOpDispatcher {
             resultJson,
             new PeError(code, message, Retryable: false, DetailJson: detailJson),
             metadataJson);
-    }
-
-    private static string ScriptStatusMessage(ExecuteRevitScriptData script) {
-        var firstError = script.Diagnostics
-            .FirstOrDefault(d => d.Severity == ScriptDiagnosticSeverity.Error)?.Message;
-        if (!string.IsNullOrWhiteSpace(firstError)) return firstError!;
-        var firstDiag = script.Diagnostics.FirstOrDefault()?.Message;
-        if (!string.IsNullOrWhiteSpace(firstDiag)) return firstDiag!;
-        return script.Status switch {
-            ScriptExecutionStatus.Cancelled => "Script execution was cancelled.",
-            ScriptExecutionStatus.TimedOut => "Script execution timed out.",
-            ScriptExecutionStatus.CompilationFailed => "Script compilation failed.",
-            ScriptExecutionStatus.ReferenceResolutionFailed => "Script reference resolution failed.",
-            ScriptExecutionStatus.Rejected => "Script execution was rejected.",
-            _ => "Script execution failed."
-        };
     }
 
     private static PeOperationOutcome OutcomeFromError(Exception error, Touched? touched = null, string? metadataJson = null) {

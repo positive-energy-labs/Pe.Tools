@@ -13,11 +13,11 @@
   ],
   "cells": {
     "maxVelocity": {
-      "home": "setting", "label": "Max velocity", "default": 1.5,
+      "home": "setting", "label": "Max velocity",
       "domain": { "kind": "number", "unit": "m/s", "exclusiveMin": 0 }
     },
     "maxFriction": {
-      "home": "setting", "label": "Max friction", "default": 400,
+      "home": "setting", "label": "Max friction",
       "domain": { "kind": "number", "unit": "Pa/m", "exclusiveMin": 0 }
     },
     "chosen": {

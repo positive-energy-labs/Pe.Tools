@@ -61,6 +61,7 @@ public sealed class RevitScriptExecutionService(
         var framework = "";
         var stage = "normalize";
         string? typeName = null;
+        System.Reflection.Assembly? script = null;
         RevitScriptContext? context = null;
 
         ExecuteRevitScriptData Finish(ScriptExecutionStatus status) {
@@ -152,11 +153,11 @@ public sealed class RevitScriptExecutionService(
 
             stage = "instantiate";
             cancellation.Token.ThrowIfCancellationRequested();
-            var assembly = scope.LoadScriptAssembly(compiled.AssemblyBytes);
+            script = scope.LoadScriptAssembly(compiled.AssemblyBytes);
             var names = this._entryPointResolver.ResolveEntryPointContainerTypeNames(sources);
-            var type = names.Count == 1 ? assembly.GetType(names[0]) : null;
+            var type = names.Count == 1 ? script.GetType(names[0]) : null;
             if (type is null || type.IsAbstract || !typeof(PeScriptContainer).IsAssignableFrom(type) ||
-                (inline && assembly.GetTypes().Count(t => !t.IsAbstract && typeof(PeScriptContainer).IsAssignableFrom(t)) > 1)) {
+                (inline && script.GetTypes().Count(t => !t.IsAbstract && typeof(PeScriptContainer).IsAssignableFrom(t)) > 1)) {
                 diagnostics.Add(ScriptDiagnosticFactory.Error(stage, names.Count == 0
                     ? $"No non-abstract PeScriptContainer type was found in {entry}."
                     : $"Multiple PeScriptContainer types or an invalid entry point in {entry}: {string.Join(", ", names)}.", entry));
@@ -164,24 +165,27 @@ public sealed class RevitScriptExecutionService(
                 return Finish(ScriptExecutionStatus.Rejected);
             }
 
-            typeName = type.FullName;
             RequireTargetLifetime(ui, document);
             var active = ui.ActiveUIDocument;
             var uidoc = document != null && active?.Document.Equals(document) == true ? active : null;
             context = new RevitScriptContext(ui, uidoc, document, uidoc?.Selection.GetElementIds().ToList() ?? [],
                 version, output.Artifacts, cancellation.Token, output.WriteLine, notificationSink, request.Input, directory);
             stage = "runtime";
+            typeName = type.FullName;
             ExecuteContainer(type, context, request, cancellation, output, diagnostics, within);
             return Finish(diagnostics.Any(d => d.Severity == ScriptDiagnosticSeverity.Error)
                 ? ScriptExecutionStatus.RuntimeFailed : ScriptExecutionStatus.Succeeded);
         } catch (OperationCanceledException) when (cancellation.Token.IsCancellationRequested) {
-            var message = cancellation.IsTimeout ? $"Script execution exceeded the {cancellation.TimeoutSeconds}s timeout."
-                : "Script execution was cancelled.";
-            diagnostics.Insert(0, ScriptDiagnosticFactory.Error("cancel", $"{message} {output.Changes?.Summary}", typeName));
+            var message = cancellation.IsTimeout ? $"The script ran past its {cancellation.TimeoutSeconds} second limit and was stopped."
+                : "The script was stopped.";
+            diagnostics.Insert(0, ScriptDiagnosticFactory.Error("cancel", message, typeName));
             return Finish(cancellation.IsTimeout ? ScriptExecutionStatus.TimedOut : ScriptExecutionStatus.Cancelled);
         } catch (Exception ex) {
             if (ex is ArgumentException { ParamName: PodManifest.DiagnosticStage }) stage = PodManifest.DiagnosticStage;
-            diagnostics.Insert(0, ScriptDiagnosticFactory.Error(stage, stage is "runtime" or "instantiate" ? ex.ToString() : ex.Message, typeName));
+            Log.Warning(ex, "Script {ExecutionId} threw at {Stage}", executionId, stage);
+            diagnostics.Insert(0, stage is "runtime" or "instantiate"
+                ? ScriptDiagnosticFactory.FromException(stage, ex, script, typeName)
+                : ScriptDiagnosticFactory.Error(stage, ex.Message, typeName));
             return Finish(stage switch {
                 "normalize" or PodManifest.DiagnosticStage => ScriptExecutionStatus.Rejected,
                 "resolve" => ScriptExecutionStatus.ReferenceResolutionFailed,

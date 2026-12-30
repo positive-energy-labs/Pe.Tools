@@ -8,7 +8,7 @@ public sealed class PlacementIntentTests {
     private static string Intent(string terminals) =>
         "{ \"name\": \"t\", \"level\": \"Level 1\", \"system\": \"Supply Air\", " +
         "\"trunk\": { \"ductType\": \"Rectangular Duct: Mitered Elbows / Taps\", \"size\": \"12x8\", \"elevationFt\": 9, \"from\": [0, 0], \"to\": [40, 0] }, " +
-        "\"branches\": { \"terminals\": " + terminals + " } }";
+        "\"branches\": { \"sizeIn\": 8, \"terminals\": " + terminals + " } }";
 
     [Test]
     public void TerminalTokens_AreDecodedOnce_RefusingNonIntegers_AndTheExactSetIsCompared() {
@@ -25,6 +25,34 @@ public sealed class PlacementIntentTests {
             Does.Contain("[55]").And.Contain("[55, 88]"));
         Assert.That(PlacementBuildRules.ValidateExpectedTerminalsMatchTargets([88, 55], spec.Terminals, "intent"), Is.Null);
     }
+
+    [Test]
+    public void A_missing_size_or_elevation_is_refused_together_naming_where_each_comes_from() {
+        static string Without(params string[] fields) {
+            var root = JObject.Parse(Routed);
+            foreach (var field in fields) root.SelectToken(field)!.Parent!.Remove();
+            return root.ToString();
+        }
+        foreach (var bad in new[] { Without("trunk.size"), Routed.Replace("\"20x10\"", "null"), Routed.Replace("\"20x10\"", "\" \"") })
+            Assert.That(Refused(bad), Does.StartWith("Missing trunk.size").And.Contain("Pea does not choose a duct size")
+                .And.Contain("the person").And.Contain("duct-loss.result").And.Contain("op:settings.tiers.read").And.Not.Contain("elevationFt"));
+        Assert.That(Refused(Without("branches.sizeIn")), Does.StartWith("Missing branches.sizeIn").And.Contain("Pea does not choose a duct size"));
+        Assert.That(Refused(Without("trunk.elevationFt")), Does.StartWith("Missing trunk.elevationFt").And.Contain("Scout()").And.Not.Contain("duct size"));
+        Assert.That(Refused(Without("trunk.size", "branches.sizeIn", "trunk.elevationFt")),
+            Does.Contain("trunk.size").And.Contain("branches.sizeIn").And.Contain("trunk.elevationFt"));
+        Assert.That(Refused("{ \"trunk\": { \"path\": { \"points\": [[0, 0, 10], [10, 0, 10]] } } }"),
+            Does.StartWith("Missing trunk.size").And.Not.Contain("elevationFt"));
+
+        var alone = JObject.Parse(Without("branches.sizeIn"));
+        alone["branches"]!["terminals"] = new JArray();
+        Assert.That(PlacementIntent.Decode(alone.ToString()).BranchSizeIn, Is.Null, "a trunk alone needs no branch size");
+    }
+
+    [TestCase("\"20x10\"", "\"<WxH in, sourced>\"", "trunk size '<WxH in, sourced>' unreadable")]
+    [TestCase("\"elevationFt\": 11.5", "\"elevationFt\": \"<ft, sourced>\"", "trunk.elevationFt must be a number")]
+    [TestCase("\"sizeIn\": 6", "\"sizeIn\": \"<in, sourced>\"", "branches.sizeIn must be a number")]
+    public void A_placeholder_copied_from_the_skill_is_refused_by_name(string value, string placeholder, string why) =>
+        Assert.That(Refused(Routed.Replace(value, placeholder)), Does.Contain(why));
 
     private static string PathIntent(string points = "[[0, 0, 10], [10, 0, 10], [10, 5, 10]]", string inPath = "", string inTrunk = "", string rest = "") =>
         "{ \"trunk\": { \"size\": \"22x10\", \"path\": { \"points\": " + points + inPath + " }" + inTrunk + " }" + rest + " }";
@@ -141,7 +169,7 @@ public sealed class PlacementIntentTests {
     [Test]
     public void An_unknown_field_still_warns_and_a_null_list_is_still_refused_in_any_case() {
         Assert.That(PlacementIntent.Decode(Routed.Replace("clearanceIn", "clearence")).Warnings, Has.One.Contains("constraints.clearence"));
-        Assert.That(PlacementIntent.Decode("{ \"Trunk\": { \"From\": [0, 0], \"To\": [9, 0], \"Colour\": 1 } }").Warnings, Has.One.Contains("trunk.Colour"));
+        Assert.That(PlacementIntent.Decode("{ \"Trunk\": { \"Size\": \"20x10\", \"ElevationFt\": 11, \"From\": [0, 0], \"To\": [9, 0], \"Colour\": 1 } }").Warnings, Has.One.Contains("trunk.Colour"));
         foreach (var name in new[] { "terminals", "Terminals" })
             Assert.That(Refused(Intent("null").Replace("terminals", name)), Does.Contain("branches.terminals must be an array"));
         foreach (var name in new[] { "keepOut", "KeepOut" })

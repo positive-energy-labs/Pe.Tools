@@ -11,8 +11,12 @@ const fits = (flow        , size      , limits        ) => {
   return h.velocity <= limits.maxVelocity && h.friction <= limits.maxFriction;
 };
 
+export const unsetLimits = (limits        ) =>
+  ["maxVelocity", "maxFriction"].filter((name) => (limits[name] ?? null) === null);
+
 export function size(pipes                 , catalogs                                           , limits        ,
   chosen                                  , rooted = true) {
+  if (unsetLimits(limits).length) return { rows: [], unresolved: [], pumpHead: { pa: null, greyed: true } };
   const rows = pipes.map((pipe) => {
     const sizes = [...(catalogs[pipe.segment ?? ""] ?? [])].sort((a, b) => a.nominal - b.nominal);
     const current = sizes.find((s) => s.nominal === pipe.diameter);

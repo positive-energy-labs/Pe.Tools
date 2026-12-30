@@ -278,7 +278,7 @@ public sealed class ScriptReferenceResolverTests {
     }
 
     [Test]
-    public void Strict_resolution_does_not_duplicate_already_loaded_runtime_diagnostics() {
+    public void Strict_resolution_uses_one_already_loaded_runtime_assembly_and_says_nothing() {
         using var packageCache = new TemporaryPackageCache();
         var loadedAssemblyPath = typeof(PeScriptContainer).Assembly.Location;
         _ = packageCache.AddPackageReferenceOnly(
@@ -303,19 +303,8 @@ public sealed class ScriptReferenceResolverTests {
         Environment.SetEnvironmentVariable("NUGET_PACKAGES", packageCache.RootPath);
         try {
             var result = resolver.Resolve(projectContent, Path.GetTempPath());
-            var alreadyLoadedMessages = result.Diagnostics
-                .Where(diagnostic => diagnostic.Message.Contains("Using already-loaded runtime assembly",
-                    StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            var duplicateResolvedRuntimeMessages = result.Diagnostics
-                .Where(diagnostic =>
-                    diagnostic.Message.Contains("Resolved package runtime assembly", StringComparison.OrdinalIgnoreCase)
-                    && diagnostic.Message.Contains(Path.GetFileName(loadedAssemblyPath),
-                        StringComparison.OrdinalIgnoreCase))
-                .ToList();
-
-            Assert.That(alreadyLoadedMessages.Count, Is.EqualTo(1));
-            Assert.That(duplicateResolvedRuntimeMessages, Is.Empty);
+            Assert.That(result.RuntimeReferencePaths, Is.EqualTo(new[] { loadedAssemblyPath }));
+            Assert.That(result.Diagnostics, Is.Empty);
         } finally {
             Environment.SetEnvironmentVariable("NUGET_PACKAGES", originalNugetPackages);
         }

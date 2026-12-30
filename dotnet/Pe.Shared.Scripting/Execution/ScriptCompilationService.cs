@@ -1,5 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Emit;
 using Pe.Shared.Scripting.Diagnostics;
 using System.Text;
 
@@ -16,21 +18,16 @@ public sealed class ScriptCompilationService(
         IReadOnlyList<string> projectUsings,
         CancellationToken cancellationToken = default
     ) {
-        var syntaxTrees = new List<SyntaxTree> {
-            CSharpSyntaxTree.ParseText(
-                CreateGlobalUsingsSource(this._defaultUsings, projectUsings),
-                new CSharpParseOptions(LanguageVersion.Latest),
-                "__PeScriptUsings.g.cs"
-            )
-        };
+        static SyntaxTree Parse(string content, string name) =>
+            CSharpSyntaxTree.ParseText(content, new CSharpParseOptions(LanguageVersion.Latest), name, Encoding.UTF8);
 
-        foreach (var sourceFile in sourceSet.Files) {
-            syntaxTrees.Add(CSharpSyntaxTree.ParseText(
-                sourceFile.Content,
-                new CSharpParseOptions(LanguageVersion.Latest),
-                sourceFile.Name
-            ));
-        }
+        var syntaxTrees = sourceSet.Files.Select(file => Parse(file.Content, file.Name)).ToList();
+        var declared = new HashSet<string>(syntaxTrees.Select(tree => tree.GetCompilationUnitRoot(cancellationToken)).SelectMany(root =>
+            root.Members.OfType<BaseTypeDeclarationSyntax>().Select(type => type.Identifier.ValueText)
+                .Concat(root.Usings.Select(@using => @using.Alias?.Name.Identifier.ValueText).OfType<string>())));
+        bool IsFree(string @using) => !@using.Contains('=') || !declared.Contains(@using.Split('=')[0].Trim());
+        syntaxTrees.Insert(0, Parse(CreateGlobalUsingsSource(
+            this._defaultUsings.Where(IsFree).ToList(), projectUsings.Where(IsFree).ToList()), "__PeScriptUsings.g.cs"));
 
         var compilation = CSharpCompilation.Create(
             $"PeScript_{Guid.NewGuid():N}",
@@ -40,7 +37,8 @@ public sealed class ScriptCompilationService(
         );
 
         using var assemblyStream = new MemoryStream();
-        var emitResult = compilation.Emit(assemblyStream, cancellationToken: cancellationToken);
+        var emitResult = compilation.Emit(assemblyStream,
+            options: new EmitOptions(debugInformationFormat: DebugInformationFormat.Embedded), cancellationToken: cancellationToken);
         if (!emitResult.Success) {
             return new ScriptCompilationResult(
                 false,

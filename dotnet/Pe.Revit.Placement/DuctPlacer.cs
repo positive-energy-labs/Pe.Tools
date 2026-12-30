@@ -319,9 +319,9 @@ public sealed class DuctPlacer
         return RevitViewImageExporter.ExportPng(_doc, _isoViewId, outDir ?? _imageDir, baseName, 3000);
     }
 
-    public VerbRoute Verbs(string name = "verbs", string system = "Supply Air",
+    public VerbRoute Verbs(string size, double elevationFt, string name = "verbs", string system = "Supply Air",
         string trunkType = "Rectangular Duct: Mitered Elbows / Taps", string branchType = "Round Duct: Taps",
-        string size = "12x8", double elevationFt = 9.0, double clearanceIn = 2.0)
+        double clearanceIn = 2.0)
     {
         var sys = TK.ResolveSystem(_doc, system);
         var tt = TK.ResolveDuctType(_doc, trunkType);

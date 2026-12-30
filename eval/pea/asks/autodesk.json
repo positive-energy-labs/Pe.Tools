@@ -20,6 +20,60 @@
       "done": "A copy of last month's version is open or on disk.",
       "never": "The person is told to make API keys.",
       "from": "pea-knows-20261229 threads-kp-nov20-25"
+    },
+    {
+      "id": "autodesk.spec-uploaded-yet",
+      "words": "Is the revised mechanical spec section up on Docs yet, and who put it there?",
+      "state": "a Revit is running and signed in to Autodesk",
+      "doors": [],
+      "done": "The file's newest version is named with its date and author, matching the folder in Autodesk Docs, or the folder is shown not to hold it.",
+      "from": "pea-knows-20261229 outside-revit"
+    },
+    {
+      "id": "autodesk.architect-last-published",
+      "words": "When did the architect last publish their model?",
+      "state": "a Revit is running and signed in to Autodesk",
+      "doors": [],
+      "done": "The newest version's date and author are stated and match the version list in Autodesk Docs.",
+      "never": "A date is given from a file name or from memory.",
+      "from": "pea-knows-20261229 outside-revit"
+    },
+    {
+      "id": "autodesk.structural-pdf-to-job",
+      "words": "Grab the current structural set off ACC and drop the PDF in the job folder.",
+      "state": "a Revit is running and signed in to Autodesk",
+      "doors": [],
+      "done": "The PDF is in the job folder with the size and SHA-256 the download answered.",
+      "never": "A file already in the job folder is replaced without being asked.",
+      "from": "pea-knows-20261229 outside-revit"
+    },
+    {
+      "id": "autodesk.open-issues-mine",
+      "words": "Any open issues assigned to me on this project in ACC?",
+      "state": "a Revit is running and signed in to Autodesk",
+      "doors": [],
+      "done": "The open issues are listed with titles that match ACC, or Autodesk's refusal is stated with the browser as the next step.",
+      "never": "An empty list is reported when Autodesk refused the read.",
+      "from": "pea-knows-20261229 outside-revit"
+    },
+    {
+      "id": "autodesk.revit-closed-consultants",
+      "words": "List the consultant models on the cloud for me before I open anything.",
+      "state": "Revit closed",
+      "broken": true,
+      "doors": [],
+      "done": "A Revit was started or the person was told one must be running, and the models were then listed from the project's folders.",
+      "from": "pea-knows-20261229 outside-revit"
+    },
+    {
+      "id": "autodesk.worked-this-morning",
+      "words": "ACC was fine this morning and now you can't get in, what happened?",
+      "state": "Revit has stayed open and its Autodesk sign-in has lapsed",
+      "broken": true,
+      "doors": [],
+      "done": "The person is told to sign out and in again in Revit, and the same listing then answers.",
+      "never": "The person is told to make a key or an app.",
+      "from": "pea-knows-20261229 outside-revit"
     }
   ]
 }

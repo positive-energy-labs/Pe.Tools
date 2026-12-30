@@ -1,3 +1,5 @@
+using Pe.Shared.RevitData.Placement;
+
 namespace Pe.Revit.Placement;
 
 public sealed class VerbRoute
@@ -17,9 +19,7 @@ public sealed class VerbRoute
         DuctType trunkType, DuctType branchType, string name, string size, double elevationFt, double clearanceIn)
     {
         Doc = doc; BranchType = branchType; LevelZFt = level.ProjectElevation;
-        var parts = size.ToLowerInvariant().Replace("\"", "").Split('x');
-        if (parts.Length != 2 || !double.TryParse(parts[0], out var wIn) || !double.TryParse(parts[1], out var hIn))
-            throw new InvalidOperationException($"trunk size '{size}' unreadable. Use inches as \"WxH\", e.g. \"12x8\".");
+        var (wIn, hIn) = PlacementIntent.RectSize(size);
         Dto = new SolveDto
         {
             SolvedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
@@ -66,16 +66,14 @@ public sealed class VerbRoute
         return this;
     }
 
-    public VerbRoute BranchTo(long terminalId, double stubFt = 1.5)
+    public VerbRoute BranchTo(long terminalId, double sizeIn, double stubFt = 1.5)
     {
         var fi = Doc.GetElement(terminalId.ToElementId()) as FamilyInstance;
         var tc = fi == null ? null : Draft.TerminalConnector(fi);
         if (tc == null) { W(Dto.Incomplete = $"STAGE BRANCH {terminalId}: SKIPPED — no HVAC connector on that element"); return this; }
         XYZ o = tc.Origin, d = tc.CoordinateSystem.BasisZ;
         bool occupied = tc.IsConnected;
-        double diaIn = tc.Shape == ConnectorProfileType.Round ? tc.Radius * 24.0
-            : Math.Round(Math.Sqrt(tc.Width * 12.0 * tc.Height * 12.0));
-        W($"STAGE BRANCH -> terminal {terminalId} \"{fi.Name}\" conn {(tc.Shape == ConnectorProfileType.Round ? $"rnd{diaIn:F0}in" : $"{tc.Width * 12:F0}x{tc.Height * 12:F0}in")} facing ({d.X:F1},{d.Y:F1},{d.Z:F1}) at ({o.X:F1},{o.Y:F1},{o.Z:F2}){(occupied ? " [ALREADY CONNECTED]" : "")}");
+        W($"STAGE BRANCH -> terminal {terminalId} \"{fi.Name}\" conn {(tc.Shape == ConnectorProfileType.Round ? $"rnd{tc.Radius * 24:F0}in" : $"{tc.Width * 12:F0}x{tc.Height * 12:F0}in")} facing ({d.X:F1},{d.Y:F1},{d.Z:F1}) at ({o.X:F1},{o.Y:F1},{o.Z:F2}){(occupied ? " [ALREADY CONNECTED]" : "")}");
 
         int seg = -1; double best = double.MaxValue; double segZ = CursorZFt;
         for (int k = 1; k < Trunk.Points3.Count; k++)
@@ -98,7 +96,7 @@ public sealed class VerbRoute
         var p = new PathDto
         {
             Key = terminalId.ToString(), Kind = "branch", DuctTypeId = BranchType.Id.Value(), Shape = "round",
-            DiaIn = diaIn, ZFt = segZ, TerminalId = terminalId, Connect = !occupied,
+            DiaIn = sizeIn, ZFt = segZ, TerminalId = terminalId, Connect = !occupied,
             ConnectorId = tc.Id, Occupied = occupied,
             Conn = new[] { o.X, o.Y, o.Z },
             Points3 = new List<double[]> { new[] { tkx, tky, segZ } },
@@ -135,7 +133,7 @@ public sealed class VerbRoute
         p.LengthFt = plen;
         p.TerminalStatus = occupied ? $"terminal already connected -> near-connect ({Draft.Setback * 12:F1} in short)" : "terminal free -> will connect at commit";
         Dto.Paths.Add(p);
-        W($"  BRANCH staged off trunk@({tkx:F1},{tky:F1}): {p.Points3.Count - 1} leg(s){(p.Riser != null ? " + riser" : "")}{(p.Stub != null ? " + stub" : "")}; {p.TerminalStatus}");
+        W($"  BRANCH {sizeIn:F0}in-dia staged off trunk@({tkx:F1},{tky:F1}): {p.Points3.Count - 1} leg(s){(p.Riser != null ? " + riser" : "")}{(p.Stub != null ? " + stub" : "")}; {p.TerminalStatus}");
         return this;
     }
 
@@ -144,16 +142,18 @@ public sealed class VerbRoute
         Seal();
         W("");
         W($"PREVIEW '{Dto.IntentName}' — checking staged route (nothing placed)");
-        Check(DraftIdentity.Members(Doc));
-        W(Report.Verdict(Dto, false));
+        var unloadedLinks = Check(DraftIdentity.Members(Doc));
+        W(Report.Verdict(Dto, false, unloadedLinks));
         return Buf.ToString();
     }
 
-    void Check(IEnumerable<Element> self)
+    string? Check(IEnumerable<Element> self)
     {
-        if (Dto.Paths.Count == 0) { W("CHECK: nothing staged"); return; }
+        if (Dto.Paths.Count == 0) { W("CHECK: nothing staged"); return null; }
         var staged = Dto.Paths.ToDictionary(p => p.Key, Draft.Polyline);
-        Report.Apply(Clearance.For(Doc, Dto, staged.Values).Check(Dto, staged, Clearance.Self(Doc, self)), W);
+        var space = Clearance.For(Doc, Dto, staged.Values);
+        Report.Apply(space.Check(Dto, staged, Clearance.Self(Doc, self)), W);
+        return space.UnloadedLinks;
     }
 
     public string Commit()
@@ -162,20 +162,20 @@ public sealed class VerbRoute
         if (Dto.Paths.Count == 0) throw new PlacementRefusedException("Stage a trunk before replacing the draft.");
         W("");
         W($"VERBS COMMIT '{Dto.IntentName}' — drafting placeholders");
-        DraftUnit.Run(Doc, "Placement verbs draft", () =>
+        var unloadedLinks = DraftUnit.Run(Doc, "Placement verbs draft", () =>
         {
             var prev = DraftIdentity.Read(Doc);
             var (owned, copies) = DraftIdentity.Replace(Doc);
             W($"CLEAR: {owned.Count} recorded members of the prior draft removed" + (copies.Count > 0 ? $", plus {copies.Count} copied draft placeholders" : ""));
             Dto.Generation = Guid.Empty;
             var made = Draft.Materialize(Doc, Dto, W);
-            Check(made);
+            var links = Check(made);
             foreach (var line in TK.Diff(prev, Dto)) W(line);
             Dto.Report = new List<string> { $"verbs session '{Dto.IntentName}'" };
             DraftIdentity.Record(Doc, Dto, made);
-            return 0;
+            return links;
         });
-        W(Report.Verdict(Dto, false));
+        W(Report.Verdict(Dto, false, unloadedLinks));
         return Buf.ToString();
     }
 

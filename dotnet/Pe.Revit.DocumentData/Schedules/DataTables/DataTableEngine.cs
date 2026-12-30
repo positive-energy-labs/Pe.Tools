@@ -103,7 +103,7 @@ public static class DataTableEngine {
         ScheduleSheetPlacementSpec placement
     ) {
         var sheet = Sheets.SheetResolver.ByNumberOrName(document, placement.Sheet)
-            ?? throw new InvalidOperationException($"No sheet with number or name '{placement.Sheet}'.");
+            ?? throw new ArgumentException($"No sheet is numbered or named '{placement.Sheet}'. Name a sheet that exists, or create it first.");
 
         var alreadyPlaced = new FilteredElementCollector(document, sheet.Id)
             .OfClass(typeof(ScheduleSheetInstance))
@@ -270,8 +270,11 @@ public static class DataTableEngine {
                 continue;
             }
 
-            if (column.Kind == DataTableColumnKind.Number && string.IsNullOrWhiteSpace(value))
-                value = "0";
+            if (string.IsNullOrWhiteSpace(value) && !parameter.HasValue)
+                continue;
+            if (string.IsNullOrWhiteSpace(value) && column.Kind == DataTableColumnKind.Number)
+                throw new ArgumentException(
+                    $"Row '{row.Key}', column '{column.Heading}' holds {parameter.AsInvariantString()} and Revit cannot blank a number. Send the number to keep, or move the column to text.");
 
             if (!parameter.TrySetFromString(value, out var error))
                 warnings.Add($"Row '{row.Key}', column '{column.Heading}': {error}");

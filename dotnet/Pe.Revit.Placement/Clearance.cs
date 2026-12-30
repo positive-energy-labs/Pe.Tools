@@ -1,5 +1,6 @@
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Space;
+using Pe.Shared.RevitData.Placement;
 using Pe.Shared.RevitData.Space;
 using Pe.Space;
 using Pe.Space.Routing;
@@ -20,6 +21,7 @@ internal sealed class Clearance {
     private readonly double[][] _keepOuts;
     private readonly IReadOnlyList<string> _keepOutNames;
     private readonly List<Aabb> _verified = [];
+    internal string? UnloadedLinks { get; }
 
     internal Clearance(Document doc, IEnumerable<double[]> points, double size, double clearanceFt, double cellFt,
         IReadOnlyList<double[]> keepOutsXy, IReadOnlyList<string> keepOutNames) {
@@ -30,6 +32,8 @@ internal sealed class Clearance {
         _keepOuts = keepOutsXy.Select(k => new[] { k[0], k[1], _corridor[2], k[2], k[3], _corridor[5] }).ToArray();
         _keepOutNames = keepOutNames;
         _world = SpaceWorld.Prepare(doc, new Aabb(_corridor[0], _corridor[1], _corridor[2], _corridor[3], _corridor[4], _corridor[5]));
+        UnloadedLinks = PlacementBuildRules.UnloadedLinks(
+            _world.Unread.Where(link => link.Reason == CoverageReason.SourceUnread).Select(link => link.Name));
     }
 
     internal static Clearance For(Document doc, SolveDto s, IEnumerable<double[][]> chains) {
@@ -45,8 +49,12 @@ internal sealed class Clearance {
             [.._keepOuts, ..planned ?? []], CheckPolyline: check);
 
     internal RouteAnswer Route(RouteRequest request, IReadOnlyList<SubjectExclusion> self,
-        (SubjectExclusion Subject, double[] Origin)? toTerminal = null) =>
-        Routing.Route(_world, request, self, toTerminal?.Subject, toTerminal?.Origin);
+        (SubjectExclusion Subject, double[] Origin)? toTerminal = null) {
+        var answer = Routing.Route(_world, request, self, toTerminal?.Subject, toTerminal?.Origin);
+        return UnloadedLinks is { } why
+            ? answer with { Advisory = answer.Advisory.Select(option => option with { Reason = why }).ToList(), Refusal = why }
+            : answer;
+    }
 
     internal static double[] Axis(double[] a, double[] b) {
         var d = new[] { b[0] - a[0], b[1] - a[1], b[2] - a[2] };

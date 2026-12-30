@@ -34,7 +34,9 @@ public abstract class PeScriptContainer {
 
     protected void Notify(string message) => this.Context.Notify(message);
 
-    protected void WriteLine(string message) => this.Context.WriteLine(message);
+    protected void WriteLine(object? value = null) => this.Context.WriteLine(value?.ToString() ?? "");
+
+    protected void WriteLine(string format, object? first, params object?[] rest) => this.Context.WriteLine(string.Format(format, [first, .. rest]));
 
     protected void Transact(string name, Action edit) {
         this.ThrowIfCancelled();

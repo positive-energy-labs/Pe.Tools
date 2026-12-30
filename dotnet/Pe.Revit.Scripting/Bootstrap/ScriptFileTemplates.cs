@@ -19,11 +19,15 @@ internal static class ScriptFileTemplates {
         "Autodesk.Revit.DB.Plumbing",
         "Autodesk.Revit.DB.Structure",
         "Autodesk.Revit.UI",
+        "Newtonsoft.Json.Linq",
         "Pe.Revit.Scripting",
         "Pe.Revit.Scripting.Context",
         "Pe.Shared.RevitData",
         "Pe.Shared.RevitData.Schedules",
-        "Pe.Space"
+        "Pe.Space",
+        "Formatting = Newtonsoft.Json.Formatting",
+        "Group = Autodesk.Revit.DB.Group",
+        "JsonConvert = Newtonsoft.Json.JsonConvert"
     ];
 
     public static string CreateProject() =>
