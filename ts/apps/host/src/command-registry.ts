@@ -40,7 +40,7 @@ import {
   fleetLifetime,
   type LeafRoute,
 } from "./fleet-helpers.ts";
-import type { PictureCaptureStore } from "./captures-route.ts";
+import type { EvidenceStore } from "./evidence/routes.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { gatewayExecutor, type GatewayLocal } from "./gateway-actions.ts";
@@ -148,7 +148,6 @@ function localMounts(): readonly LocalMount[] {
     { method: "*", path: "/pages/*", kind: "File", admission: "public" },
     { method: "GET", path: "/captures/*", kind: "File", admission: "public" },
     { method: "GET", path: "/captures/:asset", kind: "File", admission: "public" },
-    { method: "POST", path: "/captures/revit-window", kind: "Reading", admission: "public" },
     { method: "GET", path: "/pe/pod-icons/*", kind: "File", admission: "public" },
     { method: "GET", path: "/pe/revit-command-icons/:asset", kind: "File", admission: "public" },
     { method: "GET", path: "/instances/readings", kind: "Reading", admission: "public" },
@@ -257,7 +256,7 @@ type CommandDependencies = PodDependencies &
   } & InstancesActionDependencies & {
     machine: MachineOwner["Service"];
     families?: FamiliesReader["Service"];
-    pictures: PictureCaptureStore["Service"];
+    pictures: EvidenceStore["Service"];
     workspace: RouteWorkspace;
     placementBuild: Effect.Success<
       typeof import("./local/build-dispatch.ts").dispatchPlacementBuild

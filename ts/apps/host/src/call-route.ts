@@ -91,8 +91,7 @@ import {
 import { Context, Effect, FiberSet, Layer, Schema } from "effect";
 import { HttpRouter, HttpServerResponse as Response, type HttpServerRequest } from "effect/http";
 import { z } from "zod";
-import { put as putBlob } from "./action-blobs.ts";
-import { PictureCaptureStore } from "./captures-route.ts";
+import { EvidenceStore } from "./evidence/routes.ts";
 import {
   bindCommandRuntime,
   hostDoor,
@@ -677,9 +676,14 @@ const blobUpload = Effect.fn("Blobs.put")(function* (req: HttpServerRequest.Http
     try: () => blobUploadSchema.parse(body),
     catch: (error) => invalid("blobs.put", said(error)),
   });
-  return Response.jsonUnsafe(
-    yield* Effect.promise(() => putBlob(Buffer.from(input.base64, "base64"), input.fileName)),
-  );
+  const blobs = yield* DesktopBlobStore;
+  const bytes = Buffer.from(input.base64, "base64");
+  const ref = yield* blobs.put(bytes, true);
+  return Response.jsonUnsafe({
+    digest: ref.sha256,
+    size: ref.sizeBytes,
+    fileName: input.fileName,
+  });
 });
 
 const answered =
@@ -736,7 +740,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
   const homesServices = yield* Effect.context<HomesServices>().pipe(
     Effect.map(Context.pick(HomesService, ContentStore, AuthorityDb, RunRegistry)),
   );
-  const pictures = yield* PictureCaptureStore;
+  const pictures = yield* EvidenceStore;
   const captureReads = yield* FiberSet.make();
   const runCallback = yield* FiberSet.runtimePromise(captureReads)();
   const blobs = yield* DesktopBlobStore;

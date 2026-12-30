@@ -11,9 +11,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
-import { sha256Hex } from "@pe/host-core";
-import { findOpenSharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
-import { eq } from "drizzle-orm";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { bootSpaceHost, type WireLog } from "./space-host.ts";
 import { ROTATED_LINK, RUNNER_BINARY } from "./space-fixtures.ts";
@@ -779,20 +776,7 @@ describe("J4 close Revit: dated Space answers with zero Revit calls", () => {
         );
         expect(sceneAtPoint.status).toBe(200);
 
-        const flipped = new Uint8Array(beam.chunk.bytes);
-        flipped[flipped.length - 1] ^= 0xff;
-        const chunks = peDbSchema.geometryChunk;
-        const changed = findOpenSharedPeDb(offline.dbPath)?.transaction(
-          "damage retained beam",
-          (tx) =>
-            tx
-              .update(chunks)
-              .set({ bytes: flipped })
-              .where(eq(chunks.sha, sha256Hex(beam.chunk.bytes)))
-              .returning({ sha: chunks.sha })
-              .get(),
-        );
-        expect(changed?.sha).toBe(beam.ref.sha256);
+        flipLastByte(findBlob(join(offline.stateDir, "blobs"), beam.ref.sha256));
         const corrupt = await viaHttp({ observationId: occupiedId, question: route });
         expect(corrupt.status).toBe("gap");
         expect(corrupt.gap.kind).toBe("corrupt-chunk");

@@ -1,11 +1,11 @@
 import { pageAddress, pageKeyOf, type Caller } from "@pe/host-contracts/agent";
 import { pagePublicationSchema } from "@pe/host-contracts/pe-api";
-import type { PictureCaptures } from "./captures-route.ts";
 import {
   captureScratchPageHtml,
   PageCaptureUnavailableError,
   type PageCaptureArtifact,
-} from "./page-capture.ts";
+  type PageCaptureSink,
+} from "./evidence/page-look.ts";
 
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { defineCommand, Refused, type RequestIdentityValue } from "@pe/host-core";
@@ -240,7 +240,7 @@ export const pagePublicationExecutor = (
   options?: {
     readonly config?: Pick<DesktopHostConfigValue, "stateTree">;
     readonly homesServices?: Context.Context<HomesServices>;
-    readonly captures?: PictureCaptures;
+    readonly captures?: PageCaptureSink;
     readonly capturePage?: ScratchPageCapturer;
   },
 ) => {

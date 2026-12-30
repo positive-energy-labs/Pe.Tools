@@ -709,7 +709,7 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     const capturesDir = join(stateDir, "captures");
 
     const captures = pictureCaptures(capturesDir);
-    const blocked = join(capturesDir, "blobs", `${pngSha}.png`);
+    const blocked = join(capturesDir, "blobs", "sha256", pngSha.slice(0, 2), pngSha);
     await mkdir(blocked, { recursive: true });
     const boot1 = await importShippedPods({
       shippedRoot: shippedV1,
@@ -741,7 +741,7 @@ describe("pod-index and HomesService bootstrap/promote", () => {
     expect(existsSync(join(podsRoot, "cap-pod", "pod.json"))).toBe(true);
     expect(await readFile(join(podsRoot, "cap-pod", "README.md"), "utf8")).toBe("cap v1\n");
     expect(await captures.blob(pngSha)).toEqual(pngBytes);
-    expect(await captures.list()).toEqual([]);
+    expect(await captures.listCaptures()).toEqual([]);
 
     await cp(shippedV1, shippedV2, { recursive: true });
     await writeFile(join(shippedV2, "cap-pod", "README.md"), "cap v2\n");

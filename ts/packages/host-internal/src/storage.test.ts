@@ -5,7 +5,6 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,14 +16,12 @@ import {
   createStateCache,
   homeKind,
   read,
-  sha256Hex,
   stateKind,
   StateUnavailable,
   storedFiles,
   updateState,
 } from "@pe/host-contracts/node/kinds";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
-import { writeArtifact } from "./write-artifact.ts";
 
 const roots: string[] = [];
 function fixture() {
@@ -43,13 +40,8 @@ const spec = {
   segments: () => ["value.json"],
   schema: z.object({ n: z.number() }),
 };
-const picture = stateKind({
-  place: (_name: string) => "picture",
-  segments: (name: string) => ["blobs", name],
-  schema: z.unknown(),
-});
 
-test("copies and cross-role handles cannot authorize file access, including cache and artifact setup", async () => {
+test("copies and cross-role handles cannot authorize file access, including cache setup", async () => {
   const { root, tree } = fixture();
   const home = homeKind(spec).in(tree.home({ tier: "user", root: join(root, "home") }));
   const file = stateKind(spec).in(tree);
@@ -64,10 +56,6 @@ test("copies and cross-role handles cannot authorize file access, including cach
   const fake = { ...file, path: home.path } as unknown as typeof file;
   expect(() => updateState(fake, () => ({ n: 1 }))).toThrow(/kind-minted/);
   expect(() => createStateCache(fake, (value) => value).read()).toThrow(/kind-minted/);
-  await expect(writeArtifact(dirname(home.path), fake, "{}")).rejects.toThrow(/kind-minted/);
-  await expect(
-    writeArtifact(dirname(home.path), home as unknown as typeof file, "{}"),
-  ).rejects.toThrow(/kind-minted/);
   expect(existsSync(dirname(home.path))).toBe(false);
   expect(existsSync(file.path)).toBe(false);
 });
@@ -127,67 +115,4 @@ test("torn state follows its declared discard, keep or fence policy and logs res
   writeFileSync(log, "torn");
   appendStateLine(log, "saved");
   expect(readFileSync(log, "utf8")).toBe("torn\nsaved\n");
-});
-
-test("picture publication snapshots bytes, deduplicates, repairs damage and refuses distinct valid evidence", async () => {
-  const { tree } = fixture();
-  const original = Buffer.from("picture");
-  const file = picture.in(tree, sha256Hex(original) + ".png");
-  const dir = dirname(file.path);
-  const source = Buffer.from(original);
-  const writing = writeArtifact(dir, file, source);
-  source.fill(0);
-  await Promise.all([writing, writeArtifact(dir, file, original)]);
-  expect(readFileSync(file.path)).toEqual(original);
-  writeFileSync(file.path, Buffer.alloc(original.length));
-  await writeArtifact(dir, file, original);
-  expect(readFileSync(file.path)).toEqual(original);
-  const named = picture.in(tree, "named");
-  await writeArtifact(dir, named, "1");
-  await expect(writeArtifact(dir, named, "2")).rejects.toThrow(/ContentAddressCorruption/);
-  expect(readFileSync(named.path, "utf8")).toBe("1");
-});
-
-test.skipIf(process.platform === "win32")(
-  "outside picture leaves and ancestor links never receive writes",
-  async () => {
-    const { root, tree } = fixture();
-    const outside = join(root, "outside");
-    mkdirSync(outside);
-    const file = picture.in(tree, "picture.png");
-    const dir = dirname(file.path);
-    mkdirSync(dir);
-    const sentinel = join(outside, "sentinel");
-    writeFileSync(sentinel, "original");
-    symlinkSync(sentinel, file.path);
-    await expect(writeArtifact(dir, file, "new")).rejects.toThrow();
-    expect(readFileSync(sentinel, "utf8")).toBe("original");
-    symlinkSync(outside, join(dir, "alias"));
-    const nested = stateKind({ ...spec, segments: () => ["blobs", "alias", "child", "value"] }).in(
-      tree,
-    );
-    await expect(writeArtifact(dir, nested, "{}")).rejects.toThrow();
-    expect(existsSync(join(outside, "child"))).toBe(false);
-    await expect(writeArtifact(outside, file, "new")).rejects.toThrow();
-  },
-);
-
-test.skipIf(process.platform === "win32")(
-  "a redirected picture root cannot publish into a Home",
-  async () => {
-    const { root, tree } = fixture();
-    const outside = join(root, "home");
-    mkdirSync(outside);
-    const file = picture.in(tree, "picture.png");
-    symlinkSync(outside, dirname(file.path));
-    await expect(writeArtifact(dirname(file.path), file, "new")).rejects.toThrow();
-    expect(existsSync(join(outside, "picture.png"))).toBe(false);
-  },
-);
-
-test("a picture source that changed since capture cannot occupy its original digest", async () => {
-  const { tree } = fixture();
-  const file = picture.in(tree, sha256Hex("original") + ".png");
-  await expect(writeArtifact(dirname(file.path), file, "different")).rejects.toThrow();
-  expect(existsSync(file.path)).toBe(false);
 });

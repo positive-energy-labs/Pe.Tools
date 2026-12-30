@@ -1,6 +1,5 @@
 import { Script } from "node:vm";
 import { parse, parseFragment, type DefaultTreeAdapterMap } from "parse5";
-export { writeArtifact } from "@pe/host-internal/write-artifact";
 export { sha256Hex } from "@pe/host-contracts/node/kinds";
 
 export const PAGE_MEDIA: Record<string, string> = {

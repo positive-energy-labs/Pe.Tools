@@ -13,11 +13,10 @@ import {
   readdirSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { HomeWrite } from "../storage-types.ts";
 import { mintHomePath, mintStatePath } from "../store-paths.ts";
@@ -398,21 +397,6 @@ function writeHome<T>(
   });
 }
 
-function stateMarker(file: StoredFile<string, "state">) {
-  assertStoredFile(file, "state");
-  const target = file.path;
-  return {
-    present: () => !!statSync(target, { throwIfNoEntry: false }),
-    set(present: boolean): void {
-      changeState(target, (prior) => {
-        if (present) return prior === null ? "" : undefined;
-        if (prior !== null) removeFile(target);
-        return undefined;
-      });
-    },
-  };
-}
-
 function updateFence<T, Output>(
   file: StoredFile<T, "state">,
   change: (current: StateRead<T>) => Output,
@@ -435,46 +419,6 @@ function writeRunOutput<T>(file: StoredFile<T, "state">, bytes: Uint8Array | str
       file.kind.onInvalid,
     );
     if (stateValue(read) && prior) restBlob(file.machine.blobs, sha256Hex(prior), prior);
-    return bytes;
-  });
-}
-
-const rest = (
-  machine: StateRoot,
-  bytes: Uint8Array | string,
-): { sha256: string; blob: StatePath } => {
-  const sha256 = sha256Hex(bytes);
-  return { sha256, blob: restBlob(machine.blobs, sha256, Buffer.from(bytes)) };
-};
-
-function publishStateArtifact(file: StoredFile<unknown, "state">, bytes: Buffer): void {
-  assertStoredFile(file, "state");
-  const hash = sha256Hex(bytes);
-  const name = basename(file.path);
-  const exactAddress = name.startsWith(hash + ".");
-  if (!exactAddress && /^[0-9a-f]{64}\./.test(name))
-    throw Error("Artifact hash does not match its address");
-  changeState(file.path, (prior) => {
-    if (!prior) {
-      try {
-        writeAtomic(file.path, bytes, true);
-        return;
-      } catch (error) {
-        if (errno(error) !== "EEXIST") throw error;
-        prior = readOrNull(file.path);
-        if (!prior) throw error;
-      }
-    }
-    if (prior.equals(bytes)) return;
-    const decoded = decodeState(file.path, prior, (raw) => {
-      if (exactAddress) {
-        if (sha256Hex(raw) !== hash) throw Error("Artifact hash does not match its address");
-        return true;
-      }
-      return decodeStored(file, raw);
-    });
-    if (stateValue(decoded))
-      throw Error("ContentAddressCorruption: artifact differs at " + file.path);
     return bytes;
   });
 }
@@ -564,10 +508,7 @@ function derivedFiles(root: HomeRoot | StateRoot): DerivedStore {
 
 export const storedFiles = {
   writeHome,
-  stateMarker,
   updateFence,
   writeRunOutput,
-  publishArtifact: publishStateArtifact,
-  rest,
   derived: derivedFiles,
 };

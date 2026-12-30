@@ -45,14 +45,14 @@ import {
   RevitOperatorClient,
   type DesktopRevitTransportOptions,
 } from "./local/revit-transport.ts";
-import { PictureCaptureStore } from "./captures-route.ts";
+import { EvidenceStore } from "./evidence/routes.ts";
 import { nativeOutputLayer } from "./native-output.ts";
 import { verifyDesktopDocumentFence } from "./instances-actions.ts";
 import { makeDesktopReadDefinitions, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 
 type DesktopOnlyServices =
   | DesktopBlobStore
-  | PictureCaptureStore
+  | EvidenceStore
   | DesktopHostConfig
   | RevitOperatorClient
   | RhvacRunner
@@ -113,13 +113,14 @@ export function localPortsLayer(
       config,
       ...options.revitTransport,
     }).pipe(Layer.provide(operatorLayer));
+  const blobsLayer = desktopBlobStoreLayer(blobsRoot);
   return Layer.mergeAll(
     DesktopHostConfig.layer(config),
-    PictureCaptureStore.layer(config.stateTree().directory("captures")),
+    EvidenceStore.layer(authorityPath).pipe(Layer.provide(blobsLayer)),
     Layer.succeed(HostConfig, toCoreHostConfig(config)),
     desktopAuthorityDbLayer(authorityPath, { walCheckpointInterval }),
     desktopCacheDbLayer(cachePath),
-    desktopBlobStoreLayer(blobsRoot),
+    blobsLayer,
     desktopContentStoreLayer({
       config,
       stateRoot: config.stateTree,
@@ -161,7 +162,7 @@ export function desktopHostLayer(
       : { reads: makeDesktopReadDefinitions(readRuntime) }),
   };
   return Layer.unwrap(
-    Effect.map(PictureCaptureStore, (pictures) =>
+    Effect.map(EvidenceStore, (pictures) =>
       hostCoreLayer({ ...coreOptions, nativeOutput: nativeOutputLayer(pictures) }),
     ),
   ).pipe(Layer.provideMerge(ports));

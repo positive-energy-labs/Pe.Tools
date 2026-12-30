@@ -1,7 +1,7 @@
 import { sha256Hex } from "@pe/host-core";
 import { Context } from "effect";
 import { expect, test } from "vite-plus/test";
-import { PictureCaptureStore } from "../src/captures-route.ts";
+import { EvidenceStore } from "../src/evidence/routes.ts";
 import { rawHttp } from "./action-host.ts";
 import { bootRooms } from "./rooms-house-world.ts";
 
@@ -13,7 +13,7 @@ const png = Buffer.from(
 test("The captures and schedules API doors keep answering beside the screens that share their paths", async () => {
   const host = await bootRooms({ plans: [] });
   try {
-    const receipt = await Context.get(host.services, PictureCaptureStore).keep(png, {
+    const receipt = await Context.get(host.services, EvidenceStore).keep(png, {
       origin: "human",
       view: {},
       document: {},

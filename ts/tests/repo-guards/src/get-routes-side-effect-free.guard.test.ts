@@ -58,7 +58,6 @@ const wildcards = new Set([
   "command-registry.ts * /host/install Reading",
   "app.ts * /host/install Reading",
   "command-registry.ts GET /captures/* File",
-  "captures-route.ts GET /captures/* File",
   "command-registry.ts GET /pe/pod-icons/* File",
   "pe-routes.ts GET /pe/pod-icons/* File",
 ]);

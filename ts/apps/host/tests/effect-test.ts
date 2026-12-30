@@ -2,9 +2,11 @@ import {
   fixtureDocumentKey,
   fixtureFence,
 } from "../../../packages/host-contracts/tests/agent/document-fixture.ts";
-import { stateFixture } from "../../../tests/isolated-home/storage.ts";
-import { PictureCaptureStore } from "../src/captures-route.ts";
-import { Cause, Context, Effect, Exit, Layer, Scope } from "effect";
+import { createCasStore } from "@pe/host-internal/cas";
+import { sharedPeDb } from "@pe/host-internal/sqlite";
+import { join } from "node:path";
+import { createEvidenceStore } from "../src/evidence/routes.ts";
+import { Cause, Effect, Exit, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { onTestFinished, test, type TestContext } from "vite-plus/test";
 
@@ -49,16 +51,6 @@ effectTest.skipIf =
       timeout,
     );
 
-const testScoped = <S, E>(layer: Layer.Layer<S, E>) => {
-  const scope = Scope.makeUnsafe();
-  try {
-    // effect-edge: test-runner
-    onTestFinished(() => Effect.runPromise(Scope.close(scope, Exit.void)));
-  } catch {}
-  // effect-edge: test-runner
-  return Effect.runSync(Layer.buildWithScope(layer, scope));
-};
-
 export const selectedAct = {
   key: fixtureDocumentKey("C:/model.rvt"),
   fence: fixtureFence({ openId: "selected-open" }),
@@ -67,7 +59,7 @@ export const selectedAct = {
 export { settle, settleExit, settleSync } from "./settle.ts";
 
 export const pictureCaptures = (root: string) =>
-  Context.get(testScoped(PictureCaptureStore.layer(stateFixture(root))), PictureCaptureStore);
+  createEvidenceStore(sharedPeDb(join(root, "pe.db")), createCasStore(root));
 
 export const unavailableFieldOptions = {
   descriptor: {

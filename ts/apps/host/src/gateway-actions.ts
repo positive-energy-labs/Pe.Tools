@@ -158,7 +158,7 @@ export function gatewayExecutor(
   key: string,
   fleet: RevitFleet["Service"],
   local: GatewayLocal,
-  pictures: import("./captures-route.ts").PictureCaptures,
+  pictures: import("./evidence/routes.ts").EvidenceStoreValue,
   options?: {
     readonly config?: DesktopHostConfigValue;
     readonly revitRead?: RevitRead["Service"];
@@ -647,7 +647,7 @@ export function gatewayExecutor(
 async function executePromote(
   promote: PromotedPage,
   caller: import("@pe/host-contracts/agent").Caller,
-  pictures: import("./captures-route.ts").PictureCaptures,
+  pictures: import("./evidence/routes.ts").EvidenceStoreValue,
   config: DesktopHostConfigValue | undefined,
   homesServices: Context.Context<HomesServices> | undefined,
 ) {
