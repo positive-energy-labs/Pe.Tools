@@ -52,6 +52,7 @@ export async function openPage(address: string, { signal, evidence, cleanup, che
 
   await page.send("Page.navigate", { url: address });
   return {
+    page,
     text,
     shot,
     click: (target: GestureTarget) =>
