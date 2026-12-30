@@ -1,25 +1,26 @@
 import { createPeClient } from "@pe/product-catalog/catalog";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { chmod, copyFile, mkdir, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { chmod, copyFile, mkdir, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { checkout } from "./src/prepare.ts";
 import { withRevit } from "./src/with-revit.ts";
 
 const str = z.string();
+const plain = str.regex(/^[A-Za-z0-9_-]+$/);
 const planSchema = z.object({
   standIn: str,
   folder: str,
   houses: z.record(
-    str,
+    plain,
     z.object({
       source: str,
       links: z.record(str, str).optional(),
       linkless: z.boolean().optional(),
       rooms: z.record(str, z.record(str, z.array(z.tuple([z.number(), z.number()])))).optional(),
-      reads: z.record(str, z.array(str)),
+      reads: z.record(plain, z.array(str)),
     }),
   ),
 });
@@ -35,23 +36,22 @@ if (!existsSync(planFile))
   throw Error(`No houses list at ${planFile}; create it or set PE_PRIVATE_FIXTURES.`);
 const plan = planSchema.parse(JSON.parse(readFileSync(planFile, "utf8")));
 const cs = (name: string) => readFileSync(join(checkout, "tools/load-geometry", name), "utf8");
+const samePath = (a?: string | null, b?: string | null) =>
+  Boolean(a && b && resolve(a).toLowerCase() === resolve(b).toLowerCase());
 for (const [alias, house] of Object.entries(plan.houses)) {
   test(
     alias,
     { timeout: 3_600_000 },
     withRevit({ year: 2026, model: plan.standIn }, async (p) => {
       await mkdir(plan.folder, { recursive: true });
-      const copies: string[] = [];
-      const model = join(plan.folder, `${alias}.rvt`);
+      const model = join(p.folder, `${alias}.rvt`);
       const findDoc = async (signal?: AbortSignal) =>
         (await p.revit.client.listDocs(signal)).documents.find(
-          (d) =>
-            d.key.id !== p.doc.key && (d.key.title?.startsWith(alias) || d.key.modelPath === model),
+          (d) => d.key.id !== p.doc.key && samePath(d.key.modelPath, model),
         );
       try {
         const quiet = async (source: string, name: string) => {
-          const copy = join(plan.folder, name);
-          copies.push(copy);
+          const copy = join(p.folder, name);
           await copyFile(source, copy);
           await chmod(copy, 0o666);
           const found = await p.script<{ workshared: boolean; references: unknown[] }>(
@@ -108,7 +108,6 @@ for (const [alias, house] of Object.entries(plan.houses)) {
             expectedFence: open.fence,
             saveChanges: false,
           });
-        await Promise.all(copies.map((file) => rm(file, { force: true })));
       }
     }),
   );
