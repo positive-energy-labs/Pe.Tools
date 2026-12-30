@@ -25,7 +25,7 @@ LANE_TS = HERE.parents[2] / 'ts/scripts/lane.ts'
 class LaneTests(unittest.TestCase):
     def needs_memory_for(self, jobs):
         """A lane also waits for free memory, so on a full machine these tests would wait with it, some of them for ever."""
-        room, free = R.HEADROOM + (jobs * R.BUDGETS['build'] + 1) * R.GIB, min(R.capacity())
+        room, free = R.HEADROOM + (jobs * R.BUDGETS['build'] + 1) * R.GIB, R.capacity()
         if free < room:
             self.skipTest(f'{free / R.GIB:.1f} GiB is free; {jobs} job(s) at once need {room / R.GIB:.0f}')
 
@@ -263,7 +263,7 @@ class PosixTests(unittest.TestCase):
         self.assertIn('older checkout', result.stderr)
 
     def test_low_memory_holds_the_command(self):
-        with tempfile.TemporaryDirectory() as temp, patch.object(R, 'capacity', return_value=(R.HEADROOM + 3 * R.GIB,) * 2):
+        with tempfile.TemporaryDirectory() as temp, patch.object(R, 'capacity', return_value=R.HEADROOM + 3 * R.GIB):
             with self.assertRaisesRegex(TimeoutError, 'free memory'):
                 R.acquire('codegen', Path(temp), time.monotonic(), os.getpid(), ['x'])
 

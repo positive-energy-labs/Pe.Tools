@@ -28,29 +28,18 @@ LIGHT_WORKERS = "2"
 UNLIMITED = 2**31
 REMIND_S = 300
 CHECKOUT = Path(__file__).resolve().parents[3]
-_held = []
-
-
-def posix_available_bytes():
-    meminfo = Path("/proc/meminfo")
-    if meminfo.is_file():
-        for line in meminfo.read_text(encoding="utf-8", errors="replace").splitlines():
-            if line.startswith("MemAvailable:"):
-                return int(line.split()[1]) * 1024
-    return None
+_held = []  # the lane's lock lives as long as this process
 
 
 def capacity():
-    avail = posix_available_bytes()
-    if avail is None:
-        return 64 * GIB, 64 * GIB
-    return avail, avail
+    for line in Path("/proc/meminfo").read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1]) * 1024
+    raise OSError("MemAvailable missing from /proc/meminfo")
 
 
 def core_threads():
     """This process's CPUs, grouped by physical core."""
-    if not hasattr(os, "sched_setaffinity"):
-        return []
     cores = {}
     for cpu in sorted(os.sched_getaffinity(0)):
         try:
@@ -68,6 +57,7 @@ def build_cpus(cores=None):
 
 
 def pin(pid, cpus):
+    # FOOTGUN: Linux affinity is per thread, so a running Node process needs every one of its threads set.
     for thread in os.listdir(f"/proc/{pid}/task"):
         try:
             os.sched_setaffinity(int(thread), cpus)
@@ -137,6 +127,7 @@ def flock_lane(home, lane, deadline, queue):
         return handle
     except BlockingIOError:
         pass
+    # A blocking flock keeps the kernel's queue order; polling would let a newcomer in first.
     waiter = threading.Thread(target=fcntl.flock, args=(handle, fcntl.LOCK_EX), daemon=True)
     waiter.start()
     while waiter.is_alive():
@@ -153,7 +144,7 @@ def acquire(kind, home, deadline, pid, command):
     queue = Queue(home, lane)
     _held.append(flock_lane(home, lane, deadline, queue))
     floor = HEADROOM + BUDGETS[kind] * GIB
-    while (free := capacity()[0]) < floor:
+    while (free := capacity()) < floor:
         why = f"free memory {free / GIB:.1f} GiB under the {kind} floor {floor / GIB:.1f} GiB"
         if time.monotonic() >= deadline:
             raise TimeoutError(why)
@@ -161,8 +152,11 @@ def acquire(kind, home, deadline, pid, command):
         time.sleep(min(0.25, max(0, deadline - time.monotonic())))
     queue.admitted(pid, command)
     lane_env = {"PE_MACHINE_LANE": lane, "PE_MACHINE_RESERVATION_HOME": str(home),
+                # .NET's shared compiler and build nodes outlive a build and keep their first starter's CPUs.
                 "UseSharedCompilation": "false", "MSBUILDDISABLENODEREUSE": "1"}
     if lane == "build" and (cpus := build_cpus()):
+        # `gate` plans its stages for the whole machine and shares these CPUs. Planned for these CPUs, its lint and
+        # its guards would each run alone.
         lane_env["PE_STAGE_CPUS"] = os.environ.get("PE_STAGE_CPUS") or str(sum(map(len, core_threads())))
         pin(pid, cpus)
     os.environ.update(lane_env)
@@ -205,12 +199,16 @@ def run(argv):
     if options.kind == "suite" and not options.owns_suite and os.environ.get("T3CODE_THREAD_ID", "").startswith("thread:delegated-task:"):
         print("REFUSE suite: a delegated child runs a full suite only when its brief names it the owner, and then passes --owns-suite", file=sys.stderr)
         return 4
+    # Strip Windows .exe suffix on POSIX so cross-OS scripts (e.g. ts/package.json codegen) work unmodified.
     if os.name != "nt" and command[0].lower().endswith(".exe") and Path(command[0]).name == command[0]:
         command[0] = command[0][:-4]
+    # Executable argv only: list2cmdline cannot escape cmd.exe shell syntax.
     executable = shutil.which(command[0])
     if executable is None:
         raise FileNotFoundError(command[0])
     command[0] = executable
+    # TODO: T-MACH: this refuses `npx <tool>`, the form a writer reaches for first (npx is a .cmd on Windows).
+    # The words name pnpm only. Name the direct form for a package bin too (node node_modules/<pkg>/bin/<tool>).
     if executable.lower().endswith((".cmd", ".bat")):
         raise ValueError("batch forwarding is unsupported; invoke an executable or node <pnpm.cjs> directly")
     if options.kind == "light":
