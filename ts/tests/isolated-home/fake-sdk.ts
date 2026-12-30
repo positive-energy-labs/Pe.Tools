@@ -329,6 +329,7 @@ export const openRevit = (
     sourceRoot: over.sourceRoot ?? null,
     installedRoot: over.installedRoot ?? null,
     buildStamp: over.buildStamp ?? "test",
+    disposable: over.disposable ?? false,
     ...over,
   };
 };

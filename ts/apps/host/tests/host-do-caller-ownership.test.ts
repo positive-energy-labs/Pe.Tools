@@ -1464,6 +1464,7 @@ const sessionRow = {
   process: { pid, startTimeUtcTicks: startTicks, executablePath: "Revit.exe" },
   state: "ready",
   custody: "operator",
+  disposable: false,
   products: [{ productId: "Pe.Tools", productSlug: "PeTools", agentId: "agent-b1", pipeName: "pipe-b1" }],
   createdAtUtc: ${JSON.stringify(processStartUtc)},
   lane: "dev",

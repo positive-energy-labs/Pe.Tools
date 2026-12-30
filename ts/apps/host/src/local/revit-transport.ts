@@ -113,7 +113,7 @@ export function desktopRevitOperatorLayer(
 }
 
 export function findPeProduct(
-  observation: PublicSessionObservation,
+  observation: Pick<PublicSessionObservation, "products">,
 ): PublicProductObservation | null {
   return (
     observation.products.find(
