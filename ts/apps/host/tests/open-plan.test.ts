@@ -1,4 +1,4 @@
-import { openPlanSchema } from "@pe/host-contracts/agent";
+import { instancesActions, instancesLaunchSchema, openPlanSchema } from "@pe/host-contracts/agent";
 import { DOCUMENT_IDENTITY_AUTHORITY } from "@pe/host-contracts/contracts";
 import {
   ERROR_CODES,
@@ -198,8 +198,70 @@ describe("opening says what it will do, then does exactly that", () => {
     expect(h.opens()).toEqual([]);
   });
 
-  test.each([true, false])("a copy, workshared %s", async (workshared) => {
+  test("discarding worksets changes the plan, sends openAs, and refuses invalid combinations", async () => {
+    const h = await world();
+    const kept = await h.plan({ source: h.file, detach: true });
+    const discarded = await h.plan({ source: h.file, detach: true, worksets: "discard" });
+    expect(kept.says).not.toContain("without its worksets");
+    expect(discarded.says).toContain(
+      `Opens a detached copy of ${h.file} without its worksets in ${where}`,
+    );
+    expect(discarded.id).not.toBe(kept.id);
+    expect((await h.open({ source: h.file, detach: true, plan: kept.id })).state).toBe("succeeded");
+    expect(
+      (await h.open({ source: h.file, detach: true, worksets: "discard", plan: discarded.id }))
+        .state,
+    ).toBe("succeeded");
+    expect(h.opens().map((call) => call.params?.input)).toEqual([
+      { path: h.file, detachFromCentral: true },
+      { path: h.file, detachFromCentral: true, openAs: "detached-discard-worksets" },
+    ]);
+    for (const extra of [{}, { detach: false }]) {
+      const bad = instancesLaunchSchema.safeParse({
+        into,
+        copy: false,
+        source: h.file,
+        worksets: "discard",
+        ...extra,
+      });
+      expect(bad.success ? "" : bad.error.message).toContain("detach: true");
+    }
+    const reload = {
+      key: openModel({ title: "Tower" }).key.id,
+      fence: { incarnationId: "inc-1", openId: "1", keyEpoch: 0 },
+    };
+    for (const badInput of [
+      { into, copy: false, source: h.file, detach: true, worksets: "discard", reload },
+      { into, copy: false, source: h.file, detach: true, worksets: "discard", template: true },
+      { into, copy: false, source: cloud, detach: true, worksets: "discard", unsynced: "keep" },
+    ]) {
+      const bad = instancesLaunchSchema.safeParse(badInput);
+      expect(bad.success ? "" : bad.error.message).toContain("reload, template, or cloud");
+    }
+    const save = (worksets: string) =>
+      instancesActions["instances.save"].input.safeParse({
+        session: {
+          selection: { id: revit.id },
+          process: {
+            pid: revit.pid,
+            processStartUtc: revit.processStartUtc,
+            executable: "Revit.exe",
+          },
+        },
+        document: reload,
+        to: { kind: "save-as", out: h.file, worksets },
+      }).success;
+    expect([save("strip"), save("preserve")]).toEqual([false, true]);
+  });
+
+  test.each([
+    [true, undefined],
+    [true, "discard"],
+    [false, undefined],
+    [false, "discard"],
+  ] as const)("a copy, workshared %s, worksets %s", async (workshared, worksets) => {
     const calls: string[] = [];
+    let openParams: Record<string, unknown> | undefined;
     let started: ReturnType<typeof openRevit> | null = null;
     let copy = { path: "", sha256: "" };
     const rosterQueue = await settle(
@@ -235,6 +297,7 @@ describe("opening says what it will do, then does exactly that", () => {
             copy?: typeof copy;
           };
           calls.push(sent.rpc);
+          if (sent.rpc === "docs.open") openParams = sent.params;
           if (sent.rpc === "session.start") {
             copy = sent.copy!;
             const id = String(sent.params?.launchId ?? revit.id);
@@ -344,17 +407,29 @@ describe("opening says what it will do, then does exactly that", () => {
     );
     const source = join(h.dir, "Tower.rvt");
     writeFileSync(source, "a model");
-    const input = {
+    const baseInput = {
       source,
       copy: true,
       into: { start: { year: "2026", owner: "pea", addins: "off" } },
     };
+    const input = worksets ? { ...baseInput, worksets } : baseInput;
     const planned = await h.run("instances.plan-open", input);
     const plan = openPlanSchema.parse("result" in planned ? planned.result : null);
     expect(plan.says).toContain(`Copies ${source}`);
+    if (worksets) {
+      expect(plan.says).toContain("detached without its worksets");
+      const plain = await h.run("instances.plan-open", baseInput);
+      expect(plan.id).not.toBe(openPlanSchema.parse("result" in plain ? plain.result : null).id);
+    } else expect(plan.says).not.toContain("without its worksets");
     const receipt = await h.run("instances.open", { ...input, plan: plan.id });
     expect(receipt.state, errorOf(receipt)).toBe("succeeded");
     expect(calls).toEqual(["session.start", "docs.open"]);
+    expect(openParams).toEqual({
+      path: copy.path,
+      detachFromCentral: workshared,
+      ...(workshared && worksets === "discard" ? { openAs: "detached-discard-worksets" } : {}),
+      ...(workshared ? { windowMode: "headless" } : {}),
+    });
     expect(readFileSync(copy.path, "utf8")).toBe("a model");
   });
 });

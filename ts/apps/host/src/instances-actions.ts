@@ -624,6 +624,7 @@ type PlannedOpen = OpenPlan & {
     readonly upgrade?: boolean;
     readonly unsynced?: string;
     readonly links?: string;
+    readonly worksets?: "discard";
     readonly reload?: DocumentActTarget;
   };
 };
@@ -647,12 +648,12 @@ function openWords(
   launch: InstancesLaunch,
   where: string,
 ): { says: string; args: PlannedOpen["args"] } {
-  const { source, upgrade, links } = launch;
+  const { source, upgrade, links, worksets } = launch;
   const cloud = isCloudSource(source);
   if (launch.copy)
     return {
-      says: `${launch.cloudVersion ? `Downloads the chosen saved version of the cloud model ${cloudTitle(source)}` : `Copies ${source}`} and opens that copy in ${where}, detached if Revit then finds it is workshared, so nothing can be synchronized back and the original is not changed.`,
-      args: { upgrade, links: launch.cloudVersion ? "refuse" : links },
+      says: `${launch.cloudVersion ? `Downloads the chosen saved version of the cloud model ${cloudTitle(source)}` : `Copies ${source}`} and opens that copy in ${where}, detached${worksets === "discard" ? " without its worksets" : ""} if Revit then finds it is workshared, so nothing can be synchronized back and the original is not changed.`,
+      args: { upgrade, links: launch.cloudVersion ? "refuse" : links, worksets },
     };
   const { reload, template, detach, unsynced } = launch;
   if (reload)
@@ -695,9 +696,9 @@ function openWords(
     says: family
       ? `Opens ${source} in ${where}.`
       : detach
-        ? `Opens a detached copy of ${source} in ${where}, so nothing done there can be synchronized back and the file keeps any work in it that was never synchronized; if the file is not workshared there is nothing to detach, and Revit may open the original and report a failure.`
+        ? `Opens a detached copy of ${source}${worksets === "discard" ? " without its worksets" : ""} in ${where}, so nothing done there can be synchronized back and the file keeps any work in it that was never synchronized; if the file is not workshared there is nothing to detach, and Revit may open the original and report a failure.`
         : `Opens ${source} in ${where}; if it is workshared it stays attached to its central and keeps any work in it that was never synchronized, and if it is the central itself, Revit opens the central directly and makes no local copy.`,
-    args: { source, detach, upgrade, links },
+    args: { source, detach, upgrade, links, worksets },
   };
 }
 
@@ -1132,6 +1133,7 @@ const openDocument = Effect.fn("Instances.open")(function* (
                 }
               : { path: opened }),
           ...(detach !== undefined ? { detachFromCentral: detach } : {}),
+          ...(detach && args.worksets === "discard" ? { openAs: "detached-discard-worksets" } : {}),
           ...(args.upgrade !== undefined ? { upgrade: args.upgrade } : {}),
           ...(args.unsynced ? { unsyncedPolicy: args.unsynced } : {}),
           ...(args.links ? { linksPolicy: args.links } : {}),

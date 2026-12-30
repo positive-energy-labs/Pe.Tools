@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { nativeProcessSchema } from "./action-receipts.ts";
 import { documentActTargetSchema } from "./document-key.ts";
+import { isCloudSource } from "./documents.ts";
 import {
   holdingsReadingSchema,
   sdkMachineReadingSchema,
@@ -25,6 +26,7 @@ const openOptions = {
   source: z.string().trim().min(1),
   upgrade: z.boolean().optional(),
   links: z.enum(["allow", "refuse"]).optional(),
+  worksets: z.literal("discard").optional(),
   plan: z.string().min(1).optional(),
 };
 const newRevit = z.strictObject({ start: instancesStartSchema });
@@ -53,6 +55,15 @@ export const instancesLaunchSchema = z.union([
       ({ into, copy, template }) =>
         !("start" in into) || into.start.owner !== "pea" || template || copy === false,
       "Choose copy true for a disposable copy or false to open the original in the background.",
+    )
+    .refine(
+      ({ worksets, reload, template, source }) =>
+        !worksets || (!reload && !template && !isCloudSource(source)),
+      "Discarding worksets is not supported for reload, template, or cloud opens.",
+    )
+    .refine(
+      ({ worksets, detach }) => !worksets || detach === true,
+      "Add detach: true to discard worksets when opening a file.",
     ),
 ]);
 
@@ -67,7 +78,7 @@ const saveTo = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("save-as"),
     out: z.string().trim().min(1),
-    worksets: z.enum(["preserve", "strip"]).optional(),
+    worksets: z.literal("preserve").optional(),
   }),
   z.strictObject({ kind: z.literal("central"), comment: z.string().max(30_000).optional() }),
 ]);
@@ -145,7 +156,7 @@ export const instancesActions = {
       "get me into the job",
       "live model",
     ],
-    says: "Open a path, cld:// model or recent:title into a session or new Revit. Use copy:true with into.start for a disposable local file or an immutable cld:// cloudVersion. Revit inspects the copy and detaches workshared projects. No reload or template with copy. For a background file open explicitly choose copy:true or copy:false (original). detach:true opens a local project detached from central. A cloud model needs unsynced: keep opens this computer's copy with work never synchronized, discard drops that work and opens the latest from the cloud. The receipt's plan says what was done. Save As to keep a separate result. Inspect the receipt before retrying an incomplete open.",
+    says: "Open a path, cld:// model or recent:title into a session or new Revit. Use copy:true with into.start for a disposable local file or an immutable cld:// cloudVersion. Revit inspects the copy and detaches workshared projects. No reload or template with copy. For a background file open explicitly choose copy:true or copy:false (original). detach:true opens a local project detached from central. Add worksets:\"discard\" (with copy:true or detach:true) to drop worksets for rehearsing or saving an ordinary file from a workshared model. A cloud model needs unsynced: keep opens this computer's copy with work never synchronized, discard drops that work and opens the latest from the cloud. The receipt's plan says what was done. Save As to keep a separate result. Inspect the receipt before retrying an incomplete open.",
     dirties: ["sdk"],
     needs: "nothing",
     effect: "command",
