@@ -58,6 +58,9 @@ public static class FamilyReconciler {
         var refusals = desired.Unmodeled
             .Select(f => new FamilyModelDiagnostic(FamilyModelDiagnosticCodes.UnmodeledState, f.Path, "A desired document may not carry unmodeled facts."))
             .ToList();
+        refusals.AddRange(desired.Parameters.Keys.Where(name => current.BuiltIns.Contains(name) && !current.Parameters.ContainsKey(name)).Select(name =>
+            new FamilyModelDiagnostic(FamilyModelDiagnosticCodes.UnmodeledState, $"$.parameters.{name}",
+                $"Revit owns '{name}' in this family, so a family patch cannot set it. Give your parameter another name.")));
         if (desired.Types.Count == 0)
             refusals.AddRange(desired.Parameters.Where(p => p.Value.Value is not null).Select(p =>
                 new FamilyModelDiagnostic(FamilyModelDiagnosticCodes.ValueWithoutTypes, $"$.parameters.{p.Key}.value",
@@ -94,7 +97,7 @@ public static class FamilyReconciler {
         var sources = desired.WasNamed ?? [];
         if (!current.Parameters.TryGetValue(name, out var have)) return desired.Shared.HasValue || sources.Count > 0;
         if (desired.Shared == false && have.Shared == true || desired.Shared == true &&
-            (have.Shared != true || desired.SharedGuid != have.SharedGuid || desired.SharedSpecId != have.SharedSpecId ||
+            (have.Shared != true || desired.SharedGuid != have.SharedGuid || !SameDataType(desired.SharedSpecId, have.SharedSpecId) ||
              desired.SharedVisible != have.SharedVisible || desired.SharedUserModifiable != have.SharedUserModifiable)) return true;
         if (sources.Any(source => source != name && !authoredNames.Contains(source) && current.Parameters.ContainsKey(source))) return true;
         return desired.FillBlanksFromSources == true && sources.Any(source => source != name && current.Parameters.ContainsKey(source)) &&
@@ -387,10 +390,14 @@ public static class FamilyReconciler {
     private static bool Same(object want, object have, UnitResolver units, string? parameter) =>
         TokenSame(JToken.FromObject(want, Serializer), JToken.FromObject(have, Serializer), units, parameter);
 
+    private static bool SameDataType(string? a, string? b) =>
+        a == b || a is not null && b is not null && new ForgeTypeId(a) == new ForgeTypeId(b);
+
     private static bool TokenSame(JToken a, JToken b, UnitResolver units, string? parameter) {
         if (a is JObject oa && b is JObject ob) {
             var keys = oa.Properties().Select(p => p.Name).Union(ob.Properties().Select(p => p.Name)).ToList();
-            return keys.All(k => oa[k] is { } x && ob[k] is { } y && TokenSame(x, y, units, parameter));
+            return keys.All(k => oa[k] is { } x && ob[k] is { } y &&
+                (k == "sharedSpecId" ? SameDataType((string?)x, (string?)y) : TokenSame(x, y, units, parameter)));
         }
         if (a is JArray xa && b is JArray xb)
             return xa.Count == xb.Count && xa.Zip(xb, (x, y) => TokenSame(x, y, units, parameter)).All(t => t);
