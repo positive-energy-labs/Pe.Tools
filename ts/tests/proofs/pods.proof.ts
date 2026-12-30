@@ -1,5 +1,3 @@
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { withRevit, type Proof } from "./src/with-revit.ts";
 
@@ -11,15 +9,26 @@ const windows = [
   { screen: true, how: "with a Revit window, Show selects it there" },
 ];
 const NO_WINDOW = "is headless (open with no window)";
+const REMEDY = "Name explicit element, view, or sheet ids in the request";
 const LENS = "Pe lens";
 
 interface Cell {
   readonly edit?: { readonly value: unknown; readonly by: string };
 }
 
+const shows = ({ page }: Awaited<ReturnType<Proof["page"]>>, box: string, value: string) =>
+  expect
+    .poll(() =>
+      page.evaluate(
+        (where) =>
+          document.querySelector<HTMLInputElement>(`${where}:not(:disabled)`)?.value ?? null,
+        box,
+      ),
+    )
+    .toBe(value);
+
 function pods(proof: Proof) {
-  const { host, doc, script, shared } = proof;
-  mkdirSync(join(shared, "Software", "Pe.Tools"), { recursive: true });
+  const { host, doc, script } = proof;
   const json = async (path: string, init?: RequestInit) => {
     const response = await host.fetch(path, init);
     const body = await response.text();
@@ -80,7 +89,7 @@ test(
     const { open, saved } = pods(proof);
     const limit = '[data-cell="maxElements"]';
     const first = await open("document-profiler", "profile");
-    await first.click(`${limit}:placeholder-shown`);
+    await shows(first, limit, "");
     await first.type(limit, "2000");
     await first.press("Tab");
     await expect
@@ -91,7 +100,7 @@ test(
     expect(await first.text()).toContain("plansComplete true");
 
     const again = await open("document-profiler", "profile");
-    await again.click(`${limit}:not(:placeholder-shown)`);
+    await shows(again, limit, "2000");
     await again.click({ role: "button", name: "Profile" });
     await expect
       .poll(again.text, { timeout: 180_000 })
@@ -99,7 +108,7 @@ test(
     await again.shot("profile.png");
 
     await again.click("#undo");
-    await again.click(`${limit}:placeholder-shown`);
+    await shows(again, limit, "");
     expect((await saved("document-profiler", "maxElements"))?.edit).toBeUndefined();
   }),
 );
@@ -120,7 +129,7 @@ test.for(windows)(
       expect(run.fittings.length).toBeGreaterThan(0);
 
       const first = await open("snowdon-ducts", "tour");
-      await first.click("#note:placeholder-shown");
+      await shows(first, "#note", "");
       await first.type("#note", "Checked on the copy");
       await first.press("Tab");
       await expect
@@ -142,6 +151,7 @@ test.for(windows)(
         expect(selected).toHaveLength(Math.min(run.fittings.length, 20));
         expect(run.fittings).toEqual(expect.arrayContaining(selected));
       } else await expect.poll(first.text).toContain(NO_WINDOW);
+      const answer = await first.text();
 
       await first.click("#capture");
       await expect.poll(first.text, { timeout: 180_000 }).toContain(`${LENS}, exported `);
@@ -151,10 +161,11 @@ test.for(windows)(
       await first.shot("ducts.png");
 
       const again = await open("snowdon-ducts", "tour");
-      await again.click("#note:not(:placeholder-shown)");
+      await shows(again, "#note", "Checked on the copy");
       await again.click("#undo");
-      await again.click("#note:placeholder-shown");
+      await shows(again, "#note", "");
       expect((await saved("snowdon-ducts", "note"))?.edit).toBeUndefined();
+      if (!window.screen) expect(answer).toContain(REMEDY);
     })(context),
 );
 
@@ -182,9 +193,8 @@ test.for(windows)("circuit override: a length typed fast is kept whole; $how", (
       }>(MEASURED_CIRCUIT);
       const typed = "137.25";
       const length = 'input[aria-label="One-way length · ft"]';
-      const showing = (value: string) => `${length}[value="${value}"]`;
-      const measured = showing(String(circuit.feet));
-      expect(measured).not.toBe(showing(typed));
+      const measured = String(circuit.feet);
+      expect(measured).not.toBe(typed);
       const kept = () => saved<Record<string, Cell>>("snowdon-circuits", "overrides");
 
       const select = async () => {
@@ -202,8 +212,9 @@ test.for(windows)("circuit override: a length typed fast is kept whole; $how", (
         await expect.poll(selection).toMatchObject({ view: LENS });
         expect((await selection()).selected).toEqual(expect.arrayContaining(circuit.loads));
       } else await expect.poll(first.text).toContain(NO_WINDOW);
+      const answer = await first.text();
 
-      await first.click(measured);
+      await shows(first, length, measured);
       expect(await kept()).toEqual({});
       await first.type(length, "");
       for (const key of typed) await first.press(key);
@@ -214,11 +225,12 @@ test.for(windows)("circuit override: a length typed fast is kept whole; $how", (
       expect(Object.keys((await kept())!)).toEqual([circuit.subject]);
 
       const again = await select();
-      await again.click(showing(typed));
+      await shows(again, length, typed);
       await again.shot("circuit.png");
       await undoOnce("snowdon-circuits");
-      await again.click(measured);
+      await shows(again, length, measured);
       expect((await kept())?.[circuit.subject]?.edit).toBeUndefined();
+      if (!window.screen) expect(answer).toContain(REMEDY);
     },
   )(context),
 );
