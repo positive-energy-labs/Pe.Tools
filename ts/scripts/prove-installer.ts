@@ -252,7 +252,7 @@ function revit() {
     );
     need(years.size, `No Revit here is one that ${version} supports: ${shipped.join(", ")}`);
 
-    for (const year of years) {
+    const proveYear = (year: number) => {
       const runtime = installs
         .find((found) => found.majorYear === year)
         ?.targetFrameworkMoniker.replace(/-windows$/, "");
@@ -308,7 +308,17 @@ function revit() {
         need(must("agent", "ping", "--launch", id, ...product).ok, "That Revit no longer answers");
       });
       console.log(`PASS Revit ${year}: Pe.Tools ${version} on ${runtime}`);
-    }
+    };
+    const failed: number[] = [];
+    for (const year of years)
+      try {
+        proveYear(year);
+      } catch (error) {
+        if (running.size) throw error;
+        console.error(`FAIL Revit ${year}:`, error);
+        failed.push(year);
+      }
+    need(!failed.length, `Failed in Revit ${failed.join(", ")} of ${[...years].join(", ")}`);
     passed = true;
   }
   need(outside() === before, "The installed Pe.Tools or the add-in folder of this machine changed");
