@@ -419,7 +419,7 @@ var readyLine = JsonSerializer.Serialize(new {
 Console.Out.WriteLine(readyLine);
 Console.Out.Flush();
 
-using var shutdownCts = new CancellationTokenSource();
+var shutdownCts = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; shutdownCts.Cancel(); };
 AppDomain.CurrentDomain.ProcessExit += (_, _) => shutdownCts.Cancel();
 

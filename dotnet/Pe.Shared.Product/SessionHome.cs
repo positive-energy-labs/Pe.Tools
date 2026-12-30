@@ -29,6 +29,7 @@ public static class SessionHome {
 public sealed partial record LentHome {
     private static string? _sessionFolder;
 
-    static partial void Enter(string? sessionFolder) => _sessionFolder = sessionFolder;
+    static partial void Enter(string? sessionFolder) =>
+        _sessionFolder = sessionFolder is not null && File.Exists(Path.Combine(sessionFolder, "tooling-session")) ? sessionFolder : null;
     static partial void Find(ref LentHome? home) => home = _sessionFolder is null ? null : SessionHome.Read(_sessionFolder);
 }

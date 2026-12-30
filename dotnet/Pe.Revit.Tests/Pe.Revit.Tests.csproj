@@ -8,6 +8,7 @@
         <ImplicitUsings>enable</ImplicitUsings>
         <EnableRevitTestConfigurations>true</EnableRevitTestConfigurations>
         <UseWPF>true</UseWPF>
+        <PeMapSourcePaths>false</PeMapSourcePaths>
     </PropertyGroup>
 
     <ItemGroup>

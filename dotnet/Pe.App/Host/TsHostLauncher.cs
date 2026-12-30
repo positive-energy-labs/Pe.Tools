@@ -19,7 +19,7 @@ internal static class TsHostLauncher {
 
     public static void Capture(PeProductStartupContext context) {
         var (lane, root) = Owner(context.Lane, context.InstallRoot, context.SourceRoot);
-        LentHome.Begin(context.Disposable ? context.SessionDirectory : null);
+        LentHome.Begin(context.SessionDirectory);
         ProductRuntimeLayout.Configure(lane, root);
         HostEndpoint.InstalledExecutablePath = lane == ProductLane.Installed
             ? InstalledProduct.Open(root)?.ResolvePayloadPath(HostEndpoint.ServiceName)

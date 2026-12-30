@@ -47,7 +47,7 @@ Agents are users of everything here. Give APIs, tools, and errors UI-level care:
 | See what Pea can be asked and what its search finds (`-- --help` is the contract) | `mise run asks` |
 | Build C# | `mise run build <csproj> -c Debug.R25` |
 | Portable C# tests (no Revit) | `mise run test-cs` |
-| Test in Revit (repeat quickly: `--attach`) | `mise run test-revit --project <csproj> --year 2026 --match '*Name*'` (`execute`) |
+| Test in Revit (run it again to repeat quickly) | `mise run test-revit --project <csproj> --year 2026 --match '*Name*'` (`execute`) |
 | Live behavior check in Revit | `node ts/tools/drive/drives/<name>.ts` on `@pe/drive` (legacy `.py` drives frozen; failed drive leaves Revit open) |
 | Delete a worktree or scratch tree | `mise run clean <path>` |
 

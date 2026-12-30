@@ -31,6 +31,20 @@ public sealed class SessionHomeTests {
     }
 
     [Test]
+    public void OnlyASessionThatToolingStartedHasALentHome() {
+        var home = this.Lend(Environment.ProcessId);
+        try {
+            LentHome.Begin(this._folder);
+            Assert.That(LentHome.Current, Is.Null);
+            File.WriteAllText(Path.Combine(this._folder, "tooling-session"), "");
+            LentHome.Begin(this._folder);
+            Assert.That(LentHome.Current?.User, Is.EqualTo(home));
+        } finally {
+            LentHome.Begin(null);
+        }
+    }
+
+    [Test]
     public void WithoutALivingOwnerTheSessionUsesItsOwnFolder() {
         this.IsItsOwn();
         using var gone = Process.Start(new ProcessStartInfo("dotnet", "--version") { RedirectStandardOutput = true })!;
