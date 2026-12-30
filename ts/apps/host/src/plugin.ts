@@ -701,7 +701,10 @@ export default async function registerPePlugin(
       Effect.tap(({ handle }) =>
         Effect.sync(() => {
           if (process.env.PE_DEV_SUPERVISED === "1" && process.connected)
-            process.send?.({ claimed: handle.serviceFile.instanceId });
+            process.send?.({
+              claimed: handle.serviceFile.instanceId,
+              port: handle.serviceFile.port,
+            });
         }),
       ),
       Effect.tap(({ handle }) =>

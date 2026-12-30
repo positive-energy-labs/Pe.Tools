@@ -1,5 +1,9 @@
 import { webClient } from "../../../scripts/web-paths.ts";
-import { devT3Home, runtimeOwnerRejection } from "@pe/host-contracts/node/service-identity";
+import {
+  devT3Home,
+  hostContextTokenPath,
+  runtimeOwnerRejection,
+} from "@pe/host-contracts/node/service-identity";
 import {
   discoverService,
   serviceFilePath,
@@ -15,6 +19,7 @@ import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import type { HostClaim } from "./host-instance.ts";
 import { preparePinnedT3Runtime } from "./stage-t3-runtime.mjs";
 
 const { values } = parseArgs({
@@ -151,7 +156,8 @@ async function probePort(port: number) {
   }
 }
 let listen = port ?? (await chooseServicePort(config.rootPath, config.serviceName, 0));
-if (!listen || listen === installedPort) listen = await probePort(0);
+if (listen === installedPort) listen = 0;
+if (!listen && runtime) listen = await probePort(0);
 
 const checkout = resolve(hostDir, "../../..");
 const devT3 = devT3Home(checkout);
@@ -341,10 +347,20 @@ child.on("message", (claim) => {
     !claim ||
     typeof claim !== "object" ||
     !("claimed" in claim) ||
-    typeof claim.claimed !== "string"
+    typeof claim.claimed !== "string" ||
+    !("port" in claim) ||
+    typeof claim.port !== "number"
   )
     return;
   releaseTakeover?.();
+  if (process.connected)
+    process.send?.({
+      claimed: claim.claimed,
+      pid: child.pid!,
+      port: claim.port,
+      state: config.rootPath,
+      contextFile: hostContextTokenPath(config.rootPath, config.serviceName),
+    } satisfies HostClaim);
   if (values.open) {
     void discoverService(config.rootPath, config.serviceName)
       .then((owner) => {

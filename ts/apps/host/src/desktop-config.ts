@@ -8,7 +8,7 @@ import { STATE_ROOT_ENV_VAR } from "@pe/revit-client/session-discovery";
 import type { PeaRuntimeCapabilities } from "@pe/runtime";
 import { resolveRuntimeOwner } from "@pe/runtime/runtime-owner";
 import { Context, Layer } from "effect";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 export function stateScope(machine: StateRoot, path: StatePath): StateDirectory {
   if (!containsPath(machine.state, path))
@@ -31,12 +31,14 @@ export type { HostLane } from "@pe/host-contracts/runtime-owner";
 type DesktopStateTree = ReturnType<typeof stateTree>;
 
 const NO_REVIT_ARGUMENT = "--no-revit";
+export const REVIT_LAUNCH_VARIABLE = "PE_TOOLS_REVIT_LAUNCH_ID";
 
 type DesktopRevitState =
   | { readonly kind: "machine" }
   | {
       readonly kind: "isolated";
       readonly recentsFile: string;
+      readonly launchId?: string;
       readonly stateRoot: string;
       readonly sessionFilesRoot: string;
       readonly sdkEnv: {
@@ -82,15 +84,18 @@ export function resolveDesktopHostConfig(
   });
 
   const userHome = toldHome("user");
-  if (userHome?.found === "override" && owner.rootPath.includes(";")) {
-    throw Error("The isolated home path cannot contain the SDK session-root separator (;).");
+  const isolatedStateRoot = resolve(
+    process.env[STATE_ROOT_ENV_VAR]?.trim() || join(owner.rootPath, "sdk", "state"),
+  );
+  if (userHome?.found === "override" && isolatedStateRoot.includes(";")) {
+    throw Error("The isolated SDK state root cannot contain the session-root separator (;).");
   }
-  const isolatedStateRoot = join(owner.rootPath, "sdk", "state");
   const revitState: DesktopRevitState =
     userHome?.found === "override"
       ? Object.freeze({
           kind: "isolated" as const,
           recentsFile: join(userHome.path, "Revit", "recents.json"),
+          launchId: process.env[REVIT_LAUNCH_VARIABLE]?.trim() || undefined,
           stateRoot: isolatedStateRoot,
           sessionFilesRoot: isolatedStateRoot,
           sdkEnv: Object.freeze({

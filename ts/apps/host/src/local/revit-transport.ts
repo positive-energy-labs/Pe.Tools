@@ -125,6 +125,8 @@ export function sessionOwnedByConfig(
   config: OperatorConfig | undefined,
 ): boolean {
   if (!config) return true;
+  const only = config.revitState.kind === "isolated" ? config.revitState.launchId : undefined;
+  if (only) return observation.launchId.toLowerCase() === only.toLowerCase();
   if (observation.lane && observation.lane.toLowerCase() !== config.lane.toLowerCase()) {
     return false;
   }
