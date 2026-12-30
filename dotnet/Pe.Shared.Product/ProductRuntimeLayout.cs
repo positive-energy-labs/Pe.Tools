@@ -44,7 +44,7 @@ public sealed record ProductRuntimeLayout(ProductLane Lane, string OwnerRoot, st
     public string LaneName => this.Lane == ProductLane.Dev ? "dev" : "installed";
     public string? SourceRoot => this.Lane == ProductLane.Dev ? this.OwnerRoot : null;
     public string? InstallRoot => this.Lane == ProductLane.Installed ? this.OwnerRoot : null;
-    public string ScratchPath => Path.Combine(this.RootPath, "scratch");
+    public string ScratchPath => Path.Combine(this.Cache.RootPath, "scratch");
     public ProductRuntimeStateLayout State => new(Path.Combine(this.RootPath, ProductPathNames.StateDirectoryName));
     public ProductRuntimeLogLayout Logs => new(Path.Combine(this.RootPath, ProductPathNames.LogsDirectoryName));
     public ProductRuntimeCacheLayout Cache => new(Path.Combine(this.RootPath, ProductPathNames.CacheDirectoryName));
