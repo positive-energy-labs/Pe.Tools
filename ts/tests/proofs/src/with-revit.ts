@@ -102,7 +102,7 @@ async function takeRevit(want: Want, scope: Scope) {
   const { launchId, process: revit } = match.session;
   const client = revitClient(scope, launchId);
   const hostFor = async (options: HostInstanceOptions): Promise<HostInstance> => {
-    const instance = await startHostInstance(options);
+    const instance = await startHostInstance({ ...options, evidence });
     cleanup(`the Host at ${instance.url} stops`, instance.stop);
     return instance;
   };
@@ -114,7 +114,7 @@ async function takeRevit(want: Want, scope: Scope) {
   const folder = folderFor("files");
   const sharedRoot = folderFor("shared");
   mkdirSync(join(sharedRoot, "Software", PRODUCT), { recursive: true });
-  const instance = await hostFor({ web: false, ...want.host, sharedRoot, revit: { launchId } });
+  const instance = await hostFor({ ...want.host, sharedRoot, revit: { launchId } });
 
   const take = (what: string, opened: TrackedDocumentSummary, path: string, mustStay = false) => {
     cleanup(`${what} closes`, async () => {
@@ -188,7 +188,7 @@ async function takeRevit(want: Want, scope: Scope) {
       return take(path, opened, path);
     },
     peer: async (): Promise<ProofHost> =>
-      proofHost(await hostFor({ web: false, sharedRoot: instance.paths.shared }), signal),
+      proofHost(await hostFor({ sharedRoot: instance.paths.shared }), signal),
     page: (address: string) => openPage(new URL(address, instance.url).href, scope),
     home: instance.paths.home,
     shared: instance.paths.shared,

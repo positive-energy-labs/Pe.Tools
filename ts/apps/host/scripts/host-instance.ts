@@ -7,7 +7,7 @@ import {
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { closeSync, mkdtempSync, openSync, readFileSync } from "node:fs";
-import { link, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, link, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -30,6 +30,7 @@ export interface HostInstanceOptions {
   readonly sharedRoot?: string;
   readonly web?: boolean;
   readonly startupMs?: number;
+  readonly evidence?: string;
 }
 
 const prefix = "pe-host-instance-";
@@ -88,6 +89,7 @@ export async function startHostInstance({
   sharedRoot,
   web = true,
   startupMs = 180_000,
+  evidence,
 }: HostInstanceOptions = {}) {
   await sweepAbandoned();
   const root = mkdtempSync(join(tmpdir(), `${prefix}${process.pid}-`));
@@ -102,6 +104,8 @@ export async function startHostInstance({
   };
   await mkdir(paths.home);
   const log = openSync(paths.log, "a");
+  const spawned = performance.now();
+  const since = () => `${((performance.now() - spawned) / 1000).toFixed(1)} s`;
   const launcher = spawn(
     process.execPath,
     [
@@ -137,13 +141,28 @@ export async function startHostInstance({
         done(message as HostClaim);
     });
   });
-  const failure = (what: string) =>
-    Error(`${what}\n--- Host log ---\n${readFileSync(paths.log, "utf8").slice(-16_000)}`);
+  const logged = () => readFileSync(paths.log, "utf8");
+  let firstLine = "never";
+  const listening = setInterval(() => {
+    if (!/Plugin host pid=\d+\s+\S/.test(logged())) return;
+    firstLine = since();
+    clearInterval(listening);
+  }, 250).unref();
+  const failure = (what: string) => {
+    const child = Number(/Plugin host pid=(\d+)/.exec(logged())?.[1]);
+    const states = [
+      `launcher ${launcher.exitCode ?? launcher.signalCode ?? "alive"}`,
+      `Host process ${child ? `${child} ${alive(child) ? "alive" : "gone"}` : "not started"}`,
+      `first Host line after: ${firstLine}`,
+    ];
+    return Error(`${what} (${states.join(", ")})\n--- Host log ---\n${logged().slice(-16_000)}`);
+  };
 
   let takeHomeBack: (() => Promise<void>) | undefined;
   let stopped: Promise<void> | undefined;
   const stop = () =>
     (stopped ??= (async () => {
+      clearInterval(listening);
       await takeHomeBack?.();
       if (launcher.connected) launcher.disconnect();
       const late = delay(20_000, "late", { ref: false });
@@ -166,6 +185,7 @@ export async function startHostInstance({
         sourceRoot: resolve(import.meta.dirname, "../../../.."),
         ownerPid: process.pid,
       });
+    console.log(`Host ${pid}: first line after ${firstLine}, ready after ${since()}.`);
     return {
       url,
       pid,
@@ -194,6 +214,7 @@ export async function startHostInstance({
     ]);
   } catch (error) {
     const told = failure(error instanceof Error ? error.message : String(error));
+    if (evidence) await copyFile(paths.log, join(evidence, `host-${launcher.pid}.log`));
     await stop();
     throw told;
   }

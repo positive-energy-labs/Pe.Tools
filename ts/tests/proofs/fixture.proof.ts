@@ -109,10 +109,10 @@ test(
     left = { folder, launchId: revit.launchId };
     await expect(open(doc.path)).rejects.toThrow("is outside");
     await script(SEED, { input: { folder } });
+    const detached = await open("central.rvt", { detach: true });
     const renamed = await open("renamed.rvt");
     const closed = await open("closed.rvt");
     const edited = await open("edited.rvt");
-    const detached = await open("central.rvt", { detach: true });
     await edited.script(RENAME);
     expect(await edited.script(WHICH)).toMatchObject({
       ...{ path: edited.doc.path, name: "Only in this document" },
