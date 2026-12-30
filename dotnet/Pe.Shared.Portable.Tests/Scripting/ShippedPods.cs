@@ -8,7 +8,7 @@ using Pe.Shared.Scripting.Execution;
 
 internal static class ShippedPods {
     private static readonly HashSet<string> Debris = new(StringComparer.OrdinalIgnoreCase) {
-        ".state", "output", "bin", "obj", "node_modules", ".git", ".vs", ".idea", ".cache", "cache", "dist", ".artifacts"
+        ".state", "output", "bin", "obj", "node_modules", ".git", ".vs", ".idea", ".cache", "cache", "dist", ".artifacts", "__pycache__"
     };
 
     private static string Folder(string pod) => Path.Combine(PrivateFixtures.RepoRoot(), "examples", "pods", pod);

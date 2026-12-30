@@ -115,13 +115,6 @@ const host = resolve(TS, "apps/host");
 const built = { PE_HOST_BUILDS: "ready" };
 const browserSuite: Stage[] = [
   {
-    name: webBuild,
-    cwd: resolve(TS, "apps/web"),
-    command: ["pnpm", "build"],
-    env: { PE_WEB_CHECKOUT_HOST: "1" },
-    cpus: 4,
-  },
-  {
     name: "@pe/host browser suite",
     cwd: host,
     command: ["pnpm", "test:browser"],
@@ -165,6 +158,13 @@ const stages: Stage[] = [
     cpus: 2,
     after: [loopback],
   },
+  {
+    name: webBuild,
+    cwd: resolve(TS, "apps/web"),
+    command: ["pnpm", "build"],
+    env: { PE_WEB_CHECKOUT_HOST: "1" },
+    cpus: 4,
+  },
   ...(landing ? browserSuite : []),
   {
     ...testStage("@pe/host", 8),
@@ -183,9 +183,10 @@ const stages: Stage[] = [
   testStage("@pe/browser", 2),
   { name: "product boot smoke", cwd: TS, command: ["pnpm", "test:browser:product"], cpus: 2 },
   testStage("@pe/host-core", 4),
+  { ...testStage("@pe/proofs", 2), needs: [webBuild, hostBuild] },
   ...gateStages(false),
   ...tested
-    .filter((name) => !["@pe/host", "@pe/browser", "@pe/host-core"].includes(name))
+    .filter((name) => !["@pe/host", "@pe/browser", "@pe/host-core", "@pe/proofs"].includes(name))
     .map((name) => testStage(name, 2)),
   {
     name: "node --test @pe/host scripts",
@@ -200,7 +201,7 @@ const stages: Stage[] = [
     summaries: 1,
   },
   { name: "SDK wire projection", cwd: TS, command: ["pnpm", "codegen:check"] },
-  ...["r24", "r25", "r26"].map(
+  ...["r24", "r25", "r26", ...(landing ? ["Release.R25", "r23"] : [])].map(
     (name): Stage => ({
       name,
       cwd: ROOT,
@@ -210,7 +211,7 @@ const stages: Stage[] = [
         "build",
         "Pe.Tools.slnx",
         "-c",
-        `Debug.${name.toUpperCase()}`,
+        name.includes(".") ? name : `Debug.${name.toUpperCase()}`,
         ...(noRestore ? ["--no-restore"] : []),
         "-v:q",
         "-nologo",
