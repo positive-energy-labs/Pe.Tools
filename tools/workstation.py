@@ -453,7 +453,8 @@ def build_lane(command):
         sys.path.insert(0, str(ROOT / ".agents/skills/execute"))
         from reservation import take_lane
         take_lane("build", command)
-    return run_command(*command, cwd=Path.cwd(), pass_sigterm=True)
+    env = {**os.environ, "MSBUILDDISABLENODEREUSE": "1"}
+    return run_command(*command, cwd=Path.cwd(), env=env, pass_sigterm=True)
 
 
 def windows_inventory():

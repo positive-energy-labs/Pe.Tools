@@ -422,6 +422,13 @@ class BuildLaneTests(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assertEqual(laned, workstation.takes_build_lane(command))
+        out = subprocess.check_output(
+            [sys.executable, workstation.__file__, "build-lane", "--", sys.executable, "-c",
+             "import os; print(os.environ.get('MSBUILDDISABLENODEREUSE', ''))"],
+            env={k: v for k, v in os.environ.items() if k != "MSBUILDDISABLENODEREUSE"},
+            text=True,
+        )
+        self.assertEqual("1", out.strip())
 
 
 @unittest.skipIf(os.name == "nt", "POSIX signals")
