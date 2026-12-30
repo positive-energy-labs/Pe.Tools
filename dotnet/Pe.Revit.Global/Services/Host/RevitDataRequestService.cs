@@ -1557,7 +1557,7 @@ internal sealed class RevitDataRequestService {
     private static UIDocument RequireUi(DbDocument document, string needs) =>
         ActiveUi(document) ?? throw (document.IsHeadless()
             ? BridgeOperationExceptions.Conflict(
-                $"'{document.Title}' is headless (open with no window), so it has no {needs}.",
+                $"'{document.Title}' is open without a Revit window, so it has no {needs}. Open it in a Revit window and try again.",
                 [BridgeOperationExceptions.Issue("$", "DocumentHeadless",
                     $"This request needs the {needs}, which only the active windowed document has; a headless document cannot be activated.",
                     "Name explicit element, view, or sheet ids in the request, or run `pea script execute` against this document.")])
