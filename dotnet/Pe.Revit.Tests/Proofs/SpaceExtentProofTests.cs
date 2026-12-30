@@ -91,7 +91,7 @@ public sealed class SpaceExtentProofTests {
                 if (row.Kind == PrimKind.Curve2D) continue;
                 rows++;
                 if (turned) offAxis++;
-                var faces = p.Tris[p.Starts[i]..p.Starts[i + 1]];
+                var faces = p.Tris.AsSpan(p.Starts[i], p.Starts[i + 1] - p.Starts[i]).ToArray();
                 var closed = Closed(faces);
                 if (!closed || row.Kind != PrimKind.Solid) open.Add(row);
                 var raw = p.Doc.GetElement(row.UniqueId).ElementBounds(p.Transform);

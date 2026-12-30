@@ -130,6 +130,15 @@ const browserSuite: Stage[] = [
     needs: [webBuild, hostBuild],
     summaries: 1,
   },
+  {
+    name: "@pe/proofs browser suite",
+    cwd: resolve(TS, "tests/proofs"),
+    command: ["pnpm", "test:browser"],
+    env: built,
+    cpus: 4,
+    needs: [webBuild, hostBuild],
+    summaries: 1,
+  },
 ];
 const stages: Stage[] = [
   {

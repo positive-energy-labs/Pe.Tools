@@ -1,4 +1,5 @@
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Global.Services.Document;
@@ -14,7 +15,6 @@ using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
 using Pe.Shared.RevitData.Serialization;
 using System.Reflection;
-using System.Text.Json.Nodes;
 
 namespace Pe.Revit.Tests.Proofs;
 
@@ -71,10 +71,10 @@ public sealed class BridgeDocumentWireTests {
             var tracked = tracker.TryGet(document);
             Assert.That(tracked, Is.Not.Null);
             var staleFence = tracked!.Fence;
-            var metadataJson = new JsonObject {
+            var metadataJson = new JObject {
                 ["via"] = "test-parameter-write",
                 ["key"] = tracked.Key.Id
-            }.ToJsonString();
+            }.ToString(Formatting.None);
             document.SaveAs(Path.Combine(folder, "Successor.rvt"));
             tracker.SyncWithUiApplication(ui);
             var op = _ops["revit.apply.parameter-values"];

@@ -268,7 +268,7 @@ const blockedVerbs = (page: Page) =>
       .map((button) => button.ariaLabel),
   );
 
-test("Chromium: a Desk row does not stop or restart Revit until an outdated reading is read again", async () => {
+test("Chromium: a Desk row keeps stop and restart while a newer reading is on its way", async () => {
   const { page, host, sdk } = await openPage({}, "/settings?desk=whole");
   await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["restart", "stop"]);
   await expect.poll(() => blockedVerbs(page)).toEqual([]);
@@ -282,9 +282,13 @@ test("Chromium: a Desk row does not stop or restart Revit until an outdated read
       process: { id: revit.id + 1, startUtcUnixMs: revit.startUtcUnixMs, instanceId: "late" },
     },
   ]);
-  await expect.poll(() => blockedVerbs(page)).toEqual(["restart", "stop"]);
-  await expect.poll(() => blockedVerbs(page)).toEqual([]);
-  expect(await verbsAt(page, SESSION_ID)).toEqual(["restart", "stop"]);
+  const seen = new Set<string>();
+  const readBy = Date.now() + slow["session list"].waitMs + 1_000;
+  while (Date.now() < readBy) {
+    seen.add(JSON.stringify([await verbsAt(page, SESSION_ID), await blockedVerbs(page)]));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  expect([...seen]).toEqual([JSON.stringify([["restart", "stop"], []])]);
 }, 60_000);
 
 test("Chromium: a force stop of a Revit that answers again is refused, and the Desk then offers the ordinary stop", async () => {
@@ -541,4 +545,73 @@ test("Chromium: a restart refused because a document has no file says so, and Re
   await expect.poll(() => clickIn(page, ":popover-open", "restart, save first")).toBe(true);
   await expect.poll(() => deskText(page)).toContain("have no file to reopen: 'Pump room'");
   await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual(["restart", "stop", "dismiss"]);
+}, 60_000);
+
+test("Chromium: stop and restart say that a throwaway copy is not kept, even if saved", async () => {
+  const { page } = await openPage(
+    {
+      "doc list": {
+        result: { documents: [openModel({ title: "Scratch tower", isDisposableCopy: true })] },
+      },
+      "op:docs.holdings": {
+        result: {
+          opName: "docs.holdings",
+          productId: "Pe.Tools",
+          verdict: "committed",
+          effectClass: "readOnly",
+          effectKnowledge: "confirmed",
+          responseAvailability: "available",
+          admittedAtUtc: "2026-12-24T10:00:00.000Z",
+          settledAtUtc: "2026-12-24T10:00:00.000Z",
+          result: {
+            observedAtUtc: "2026-12-24T10:00:00.000Z",
+            documentKeyId: "doc-tower",
+            isWorkshared: false,
+            isModified: false,
+            hasUnsavedChanges: false,
+            hasSavedNotSyncedChanges: false,
+            isDetached: false,
+            ownedElementCount: 0,
+            borrowedElementIds: [],
+            checkedOutWorksetIds: [],
+          },
+        },
+      },
+    },
+    "/settings?desk=whole",
+  );
+  await expect.poll(() => deskText(page)).toContain("Scratch tower");
+  for (const verb of ["stop", "restart"]) {
+    expect(await clickIn(page, "[data-desk-verbs]", verb)).toBe(true);
+    await expect
+      .poll(() => page.evaluate(() => document.querySelector(":popover-open")?.textContent ?? ""))
+      .toMatch(
+        /Nothing is unsaved.*Any edits in Scratch tower will not be kept, even if saved: throwaway copies are deleted/,
+      );
+    expect(await clickIn(page, ":popover-open", "cancel")).toBe(true);
+  }
+}, 60_000);
+
+test("Chromium: a restart whose new Revit did not start says why, though its row is gone", async () => {
+  const said = "Revit 2026 stopped, and the new one did not start: no licence.";
+  const { page, host, sdk } = await openPage({}, "/settings?desk=whole");
+  await expect.poll(() => clickIn(page, "[data-desk-verbs]", "restart")).toBe(true);
+  const reset: SdkReply = { error: { code: 500, message: said }, waitMs: 2000 };
+  sdk.say({ replies: { ...working, "session reset": reset } });
+  await expect.poll(() => clickIn(page, ":popover-open", "restart, save first")).toBe(true);
+  await expect
+    .poll(() => sdk.asked().filter((line) => line.startsWith("session.reset")))
+    .toHaveLength(1);
+  sdk.say({
+    replies: { ...working, "session list": sessionCensus([]), "session reset": reset },
+  });
+  await host.setSessions([]);
+  await expect.poll(() => verbsAt(page, SESSION_ID)).toEqual([]);
+  const reason = () =>
+    page.evaluate(
+      () => document.querySelector("[data-desk-whole] [aria-label=Revit]")?.textContent ?? "",
+    );
+  await expect.poll(reason).toContain(said);
+  expect(await clickIn(page, "[aria-label=Revit]", "dismiss")).toBe(true);
+  await expect.poll(reason).not.toContain(said);
 }, 60_000);
