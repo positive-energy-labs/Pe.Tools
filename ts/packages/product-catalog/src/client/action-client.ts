@@ -13,6 +13,7 @@ import {
   actionAdmissionSchema,
   ADMISSION_RESEND_HEADER,
   actionReceiptSchema,
+  scriptLimitSeconds,
   type ActionAdmission,
   type ActionReceipt,
   type DetachedAction,
@@ -257,17 +258,40 @@ export async function waitForAction(
   }
   return row;
 }
+const STILL_RUNNING =
+  "This action is still running; it has not failed. It was sent once: do not send it again.";
+const nextDoors = (id: string) => ({
+  read: { key: "op:action.read", input: { id }, timeoutSeconds: 300 },
+  stop: { key: "op:action.cancel", input: { id } },
+});
+export function runningForModel(
+  row: Extract<ActionReceipt, { state: "running" }>,
+  waiting?: string,
+) {
+  return {
+    state: row.state,
+    message: STILL_RUNNING,
+    ...(waiting && { waiting }),
+    ...(row.cancellationRequested && { stopRequested: true }),
+    actionId: row.id,
+    elapsedSeconds: Math.round((Date.now() - Date.parse(row.startedAt)) / 1000),
+    ...(row.key === "scripting.execute" && { limitSeconds: scriptLimitSeconds(row.input) }),
+    ...nextDoors(row.id),
+  };
+}
 export class ActionResultError extends Error {
   readonly action: ActionReceipt | DetachedAction;
-  constructor(action: ActionReceipt | DetachedAction) {
+  constructor(action: ActionReceipt | DetachedAction, waiting?: string) {
+    const { read, stop } = nextDoors(action.id);
     super(
       `${action.id}: ${action.state}: ${
         "error" in action
           ? action.error
-          : action.state === "detached"
-            ? (action.reason ??
-              `this client stopped waiting; the run is not cancelled and its receipt is kept. Read it with action.read { "id": "${action.id}" } (pea host call --key action.read --request-file <json>)`)
-            : "outcome pending"
+          : `${
+              action.state === "detached" && action.acceptance === "unknown"
+                ? "Pe.Tools did not answer, so this action may be running. Do not send a new one."
+                : STILL_RUNNING
+            }${waiting ? ` ${waiting}` : ""} Read it with ${read.key} ${JSON.stringify(read.input)}; stop it with ${stop.key} ${JSON.stringify(stop.input)}.`
       }`,
     );
     this.action = action;

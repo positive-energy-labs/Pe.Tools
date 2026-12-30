@@ -2,18 +2,19 @@ import { count, eq } from "drizzle-orm";
 import {
   chmodSync,
   closeSync,
+  cpSync,
   existsSync,
   fsyncSync,
   mkdirSync,
   mkdtempSync,
   openSync,
+  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import {
@@ -24,7 +25,6 @@ import {
   applyEmbeddedMigrations,
   decodeSafeInteger,
   openPeDb,
-  resetPeDbDiscardFenceOffline,
   peDbSchema,
   type FenceFs,
   type PeDb,
@@ -344,81 +344,116 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
   });
 });
 
-describe("pe.db discard-epoch fence", () => {
-  test("a committed discard retries only its own interrupted fence replacement", () => {
+describe("pe.db reset record", () => {
+  test("a schema change stores when, why and which version reset it, and later opens keep it", () => {
     const path = tempDb();
     const first = open(path);
-    const epoch = first.epoch;
+    expect(first.reset()).toBeNull();
+    insertCommand(first, "before", "succeeded");
+    first.raw.exec("UPDATE _pe_schema SET fingerprint = 'older'");
+    first.close();
+    const fresh = openPeDb(path, { version: () => "0.7.55" });
+    opened.push(fresh);
+    const reset = fresh.reset();
+    expect(reset).toEqual({ atUtc: fresh.discardedAt(), why: "schema", version: "0.7.55" });
+    expect(fresh.db.select({ n: count() }).from(command).get()).toEqual({ n: 0 });
+    fresh.close();
+    const later = openPeDb(path, { version: () => "0.7.56" });
+    opened.push(later);
+    expect(later.reset()).toEqual(reset);
+  });
+});
+
+describe("pe.db discard-epoch fence", () => {
+  test("a discard interrupted before its fence was written keeps its own reason and time", () => {
+    const path = tempDb();
+    const first = open(path);
+    const before = readFileSync(first.fencePath, "utf8");
     first.raw.exec("UPDATE _pe_schema SET fingerprint = 'retired'");
     first.close();
     const fresh = open(path);
-    const cutoff = fresh.discardedAt();
-    fresh.raw
-      .prepare("INSERT INTO kv (ns, key, value) VALUES ('meta', 'fence_pending', ?)")
-      .run("replace:" + epoch);
+    const reset = fresh.reset();
+    expect(reset).toMatchObject({ why: "schema" });
+    fresh.raw.exec("INSERT INTO kv (ns, key, value) VALUES ('meta', 'fence_pending', '1')");
     fresh.close();
-    writeFileSync(fresh.fencePath, JSON.stringify({ version: 1, epoch: "unrelated" }));
-    const blocked = open(path);
-    expect(blocked.admission()).toMatchObject({ open: false });
-    blocked.close();
-    writeFileSync(fresh.fencePath, JSON.stringify({ version: 1, epoch }));
+    writeFileSync(fresh.fencePath, before);
     const recovered = open(path);
     expect(recovered.admission()).toEqual({ open: true });
-    expect(recovered.discardedAt()).toBe(cutoff);
+    expect(recovered.reset()).toEqual(reset);
     recovered.close();
-    expect(open(path).admission()).toEqual({ open: true });
+    expect(open(path).reset()).toEqual(reset);
   });
 
-  test("a discarded pe.db keeps command admission closed until an operator resets the fence", () => {
+  test("a first boot records no reset", () => {
+    const db = open(tempDb());
+    expect(db.admission()).toEqual({ open: true });
+    expect(db.reset()).toBeNull();
+    expect(db.discardedAt()).toBeNull();
+  });
+
+  const lost: Record<string, (path: string, fence: string) => void> = {
+    "its folder was deleted": (path) => rmSync(dirname(path), { recursive: true }),
+    "its fence was deleted": (_, fence) => rmSync(fence),
+    "its fence is unreadable": (_, fence) => writeFileSync(fence, "not json"),
+    "its fence is an old block record": (_, fence) =>
+      writeFileSync(
+        fence,
+        JSON.stringify({ version: 1, blocked: "The discard fence was missing." }),
+      ),
+    "an older database was put back": (path) => {
+      const copy = `${dirname(path)}-copy`;
+      cpSync(dirname(path), copy, { recursive: true });
+      rmSync(dirname(path), { recursive: true });
+      open(path).close();
+      rmSync(dirname(path), { recursive: true });
+      renameSync(copy, dirname(path));
+    },
+  };
+  for (const [state, lose] of Object.entries(lost))
+    test(`the next open recovers when ${state}`, () => {
+      const path = tempDb();
+      const first = open(path);
+      insertCommand(first, "c-kept", "succeeded", 100);
+      first.close();
+      lose(path, first.fencePath);
+
+      const since = Date.now();
+      const recovered = open(path);
+      const reset = recovered.reset();
+      expect(recovered.admission()).toEqual({ open: true });
+      expect(reset).toMatchObject({ why: "fence" });
+      expect(Date.parse(reset!.atUtc)).toBeGreaterThanOrEqual(since);
+      expect(recovered.db.select({ id: command.id }).from(command).all()).toEqual(
+        state === "its folder was deleted" ? [] : [{ id: "c-kept" }],
+      );
+      recovered.close();
+
+      const settled = open(path);
+      expect(settled.admission()).toEqual({ open: true });
+      expect(settled.reset()).toEqual(reset);
+    });
+
+  test("a database an earlier version started beside another database's fence records the reset", () => {
     const path = tempDb();
     const first = open(path);
-    expect(first.admission()).toEqual({ open: true });
-    expect(dirname(first.fencePath)).toBe(dirname(dirname(path)));
-    expect(existsSync(first.fencePath)).toBe(true);
-    const epoch = first.epoch;
+    const lostFence = readFileSync(first.fencePath, "utf8");
     first.close();
     rmSync(dirname(path), { recursive: true });
+    const lockedOut = open(path);
+    lockedOut.raw.exec(
+      "DELETE FROM kv WHERE ns = 'meta' AND key LIKE 'discarded_%'; INSERT INTO kv (ns, key, value) VALUES ('meta', 'fence_pending', '1')",
+    );
+    lockedOut.close();
+    writeFileSync(lockedOut.fencePath, lostFence);
 
-    const fresh = open(path);
-    expect(fresh.epoch).not.toBe(epoch);
-    expect(fresh.admission()).toMatchObject({ open: false });
-    expect(fresh.discardedAt()).toBeNull();
-    fresh.close();
-    const reopened = open(path);
-    expect(reopened.admission()).toMatchObject({ open: false });
-    reopened.resetDiscardFence();
-    expect(reopened.admission()).toEqual({ open: true });
-    expect(reopened.discardedAt()).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-    reopened.close();
-    expect(open(path).admission()).toEqual({ open: true });
-  });
-
-  test("an unreadable or lost external fence closes admission until the offline reset door runs", () => {
-    const path = tempDb();
-    const db = open(path);
-    const fence = db.fencePath;
-    const epoch = db.epoch;
-    db.close();
-    writeFileSync(fence, "not json");
-    const unreadable = open(path);
-    expect(unreadable.admission()).toMatchObject({ open: false });
-    unreadable.close();
-    rmSync(fence);
-    const missing = open(path);
-    expect(missing.admission()).toMatchObject({ open: false });
-    expect(existsSync(fence)).toBe(true);
-    missing.close();
-
-    const reset = resetPeDbDiscardFenceOffline(path);
-    expect(reset.epoch).toBe(epoch);
-    expect(reset.discardedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-    const reopened = open(path);
-    expect(reopened.admission()).toEqual({ open: true });
-    expect(reopened.discardedAt()).toBe(reset.discardedAt);
-    reopened.close();
-
-    rmSync(dirname(path), { recursive: true, force: true });
-    expect(open(path).admission()).toMatchObject({ open: false });
+    const since = Date.now();
+    const recovered = open(path);
+    const reset = recovered.reset();
+    expect(recovered.admission()).toEqual({ open: true });
+    expect(reset).toMatchObject({ why: "fence" });
+    expect(Date.parse(reset!.atUtc)).toBeGreaterThanOrEqual(since);
+    recovered.close();
+    expect(open(path).reset()).toEqual(reset);
   });
 
   test("P30: a failed first boot never leaves an orphan fence that locks out the next open", () => {
@@ -481,7 +516,10 @@ describe("pe.db discard-epoch fence", () => {
       let blocked: PeDb | undefined;
       try {
         blocked = openPeDb(transientPath);
-        expect(blocked.admission()).toMatchObject({ open: false });
+        expect(blocked.admission()).toEqual({
+          open: false,
+          reason: `Pe.Tools cannot save its safety record at ${blocked.fencePath}. The disk may be full or the folder may be read-only. Fix that, then choose Quit host in the tray and open Pe.Tools Tray again.`,
+        });
         expect(existsSync(blocked.fencePath)).toBe(false);
       } finally {
         blocked?.close();
@@ -545,46 +583,6 @@ describe("pe.db discard-epoch fence", () => {
     } else {
       expect(ops).toEqual(["write:wx:true", `rename:true:${db.fencePath}`]);
     }
-  });
-
-  test("P31: offline reset door refuses against a live writer without sweeping dispatched attempts, and resets offline without sweeping", () => {
-    const path = tempDb();
-    const live = openPeDb(path);
-    insertCommand(live, "c-live", "running", 100);
-    insertAttempt(live, "c-live", "s-live", { state: "dispatched", dispatched: 100 });
-
-    expect(() => resetPeDbDiscardFenceOffline(path)).toThrow(/another process has .* open|locked/i);
-    const scriptPath = resolve(
-      import.meta.dirname,
-      "../../../../apps/host/scripts/pe-db-reset-fence.ts",
-    );
-    const child = spawnSync(process.execPath, [scriptPath, path, "--accept-discard"], {
-      encoding: "utf8",
-    });
-    expect(child.status).not.toBe(0);
-    expect(
-      live.db
-        .select({ state: opAttempt.state })
-        .from(opAttempt)
-        .where(eq(opAttempt.id, "s-live"))
-        .get(),
-    ).toEqual({ state: "dispatched" });
-
-    const fence = live.fencePath;
-    live.close();
-    rmSync(fence);
-
-    const reset = resetPeDbDiscardFenceOffline(path);
-    expect(reset.discardedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-
-    const inspect = new DatabaseSync(path);
-    expect(inspect.prepare("SELECT state FROM op_attempt WHERE id = 's-live'").get()).toEqual({
-      state: "dispatched",
-    });
-    inspect.close();
-
-    const afterReset = open(path);
-    expect(afterReset.admission()).toEqual({ open: true });
   });
 
   test("Q4: post-rename parent-dir fsync failure keeps fence_pending until a later open succeeds fsyncSync", () => {

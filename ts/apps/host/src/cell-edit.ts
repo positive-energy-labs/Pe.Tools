@@ -30,6 +30,7 @@ import type { RunAdmission } from "./catalog/families-admission.ts";
 import { productCells, settingOwner } from "@pe/product-catalog/contracts";
 import type { RouteWorkspace, StagedDraft } from "@pe/runtime";
 import { openProject } from "./file-homes.ts";
+import { keptSays } from "./kept.ts";
 import { settingsFileBytes } from "./settings-file-work.ts";
 import { schemaOfData } from "./slots/sheet.ts";
 
@@ -416,6 +417,13 @@ async function stageParameters(
   }
 }
 
+const keptAs = (target: CellTarget) =>
+  target.at !== "cell"
+    ? target.at
+    : productCells(target.product)?.[target.cell]?.recordable
+      ? "record"
+      : "work";
+
 export function cellEditor(deps: CellEditDeps) {
   return async (request: CellEditRequest, writer: Writer): Promise<CellEditResult> => {
     const refused: CellRefusal[] = [];
@@ -570,7 +578,7 @@ export function cellEditor(deps: CellEditDeps) {
         hint: refused.map(({ reason }) => reason).join(" "),
         cells: refused,
       };
-    return deps.workspace.stage(
+    const staged = await deps.workspace.stage(
       [...drafts.values()],
       writer,
       {
@@ -581,5 +589,9 @@ export function cellEditor(deps: CellEditDeps) {
       },
       into && { id: into.id },
     );
+    const kept = request.edits.flatMap((edit) =>
+      "text" in edit || "value" in edit ? [keptSays[keptAs(edit.target)]] : [],
+    );
+    return staged.ok && kept.length ? { ...staged, kept: [...new Set(kept)] } : staged;
   };
 }

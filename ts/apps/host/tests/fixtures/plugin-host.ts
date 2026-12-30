@@ -15,7 +15,12 @@ export function testPluginHost(overrides: Partial<T3PluginHost> = {}): T3PluginH
     onShutdown: () => {},
     requestShutdown: () => {},
     providerInstances: { read: async () => ({}), apply: async () => ({}) },
-    threads: { read: async () => [] },
+    threads: {
+      read: async () => [],
+      run: async () => {
+        throw Error("This test host has no Pea.");
+      },
+    },
     ...overrides,
   } satisfies T3PluginHost;
 }

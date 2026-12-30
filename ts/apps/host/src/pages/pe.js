@@ -362,6 +362,7 @@
         return { state: "succeeded", result: outcome.result.data };
       let row = outcome.result.receipt;
       const id = row.id;
+      if (outcome.result.waiting) banner(outcome.result.waiting, { code: "revit.dialog" });
       while (row.state === "running") {
         const rows = await json(
           await whenDiscovered(() =>
@@ -380,6 +381,7 @@
         if (rows[0]?.id !== id) throw Error(`Action ${id} is unconfirmed. Check its receipt.`);
         row = rows[0];
       }
+      if (outcome.result.waiting) banner("");
       return row;
     } catch (error) {
       error.actionId ??= requestId;
@@ -455,7 +457,7 @@
 
   pe.script = async (keyOrPath, options = {}) => {
     validateScriptOptions(options, SCRIPT_OPTION_KEYS, "pe.script");
-    const { input, rollback, timeoutSeconds = 120, expectedDocument } = options;
+    const { input, rollback, timeoutSeconds, expectedDocument } = options;
     const inline = keyOrPath.includes("\n") || !/^script:@|\.csx?$/i.test(keyOrPath);
     let key = inline || keyOrPath.startsWith("script:@") ? keyOrPath : scriptKey(keyOrPath);
     let scriptContent = inline ? keyOrPath : undefined;
@@ -469,7 +471,7 @@
     const body = {
       ...(input === undefined ? {} : { input }),
       ...(rollback === undefined ? {} : { rollback }),
-      timeoutSeconds,
+      ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
     };
     const row =
       scriptContent === undefined
@@ -1465,7 +1467,7 @@
   pe.cells = async (render = () => {}) => {
     const pod = podOf(
       "pe.cells",
-      `A scratch Page stores nothing. For a diagram or an explainer that is right: keep the choice in a variable while the Page is open. If this is a tool, or must remember a choice after a reload, it takes two steps. 1. Run op:pod.promote with { page: "${pe.slug}", id: "<pod-id>" }, which moves it into a new Pod. 2. Declare each value under cells in that Pod's pod.json, then call pe.cells in its Page. Promotion alone declares no cells.`,
+      `A scratch Page stores nothing. For a diagram or an explainer that is right: keep the choice in a variable while the Page is open. If this is a tool, or must remember a choice after a reload, it takes two steps. 1. Run op:pod.promote with { page: "${pe.slug}", id: "<pod-id>" }, which moves it into a new Pod. 2. Declare each value under cells in that Pod's pod.json, then call pe.cells in its Page. Promotion alone declares no cells. A cell is kept on this computer: coworkers do not see it, and a Pe.Tools update may clear it while Pe is in beta. If the choice must last, write it to a Revit parameter or a file in the project folder.`,
     );
     const held = { work: null, settings: null, product: null, drafts: {} };
     const setting = (name) => held.settings?.declared?.[`${pod}.${name}`]?.home;
@@ -1544,7 +1546,7 @@
       for (const { key, revision } of wire.drafts ?? []) own.set(named(key), revision);
       await loadDrafts();
       render(cells);
-      if (wire.ok) return { ok: true };
+      if (wire.ok) return { ok: true, ...(wire.kept && { kept: wire.kept }) };
       return {
         ok: false,
         error: wire.error,

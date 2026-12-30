@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import z from "zod";
 import {
+  actWaitMs,
   ADMISSION_RESEND_HEADER,
   canonicalRouteInput,
   capabilityActOutcomeSchema,
@@ -42,7 +43,6 @@ export type ScriptRuntimeContext = HostSessionScope & {
   hostBaseUrl: string;
   workspaceKey: string;
   actionId?: string;
-  timeoutSeconds?: number;
   timeoutMs?: number;
 };
 export type ScriptExecuteInput = z.input<typeof scriptExecuteInputSchema>;
@@ -64,22 +64,13 @@ export const readPlaceOpening = async (hostBaseUrl: string, requestId?: string) 
   };
 };
 
-export function unwrapDoOutcome(key: string, outcome: CapabilityActOutcome): unknown {
-  if (outcome.kind === "refused") {
-    if (outcome.code === "capability.pending" && outcome.actionId)
-      throw new ActionResultError({
-        state: "detached",
-        id: outcome.actionId,
-        key: key.replace(/^op:/, ""),
-        acceptance: "admitted",
-        reason: outcome.reason,
-      });
-    throw Object.assign(Error(outcome.reason), { refusal: outcome });
-  }
+export function unwrapDoOutcome(outcome: CapabilityActOutcome): unknown {
+  if (outcome.kind === "refused") throw Object.assign(Error(outcome.reason), { refusal: outcome });
   if (outcome.kind !== "executed") throw Error(`Unexpected Do outcome '${outcome.kind}'.`);
-  return outcome.result.kind === "immediate"
-    ? outcome.result.data
-    : actionResult(outcome.result.receipt);
+  if (outcome.result.kind === "immediate") return outcome.result.data;
+  const { receipt, waiting } = outcome.result;
+  if (receipt.state === "running") throw new ActionResultError(receipt, waiting);
+  return actionResult(receipt);
 }
 
 export function assertPendingDoMatch(
@@ -129,17 +120,17 @@ const prepareDoWire = ({ id, ...rest }: HostDoWireBody) => ({
 const sendDoFetch = (
   hostBaseUrl: string,
   body: CapabilityActRequest,
-  timeoutMs: number,
+  timeoutMs?: number,
   headers?: Record<string, string>,
 ) =>
   createPeClient(hostBaseUrl, fetch).response(
     "capabilities.act",
     { body },
     {
-      signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
+      ...(timeoutMs !== undefined && { signal: AbortSignal.timeout(Math.max(1, timeoutMs)) }),
       headers: {
         ...headers,
-        ...((body.key === "op:instances.open" || body.key === "op:instances.start") && {
+        ...(timeoutMs !== undefined && {
           Prefer: `wait=${Math.max(1, Math.floor(timeoutMs / 1000) - 3)}`,
         }),
       },
@@ -166,7 +157,7 @@ async function parseDoResponse(res: Response) {
 export async function callHostDoRaw(
   hostBaseUrl: string,
   body: HostDoWireBody,
-  timeoutMs = 30_000,
+  timeoutMs?: number,
 ): Promise<CapabilityActOutcome> {
   const { id, request } = prepareDoWire(body);
   const hdrs = id && !isUuid(id) ? { [ACTION_ID_HEADER]: id } : undefined;
@@ -205,14 +196,19 @@ export async function cliDo(o: {
   const wireBody = isUuid(actionId)
     ? capabilityActRequestSchema.parse({ ...req, id: actionId })
     : req;
-  const deadline = Date.now() + (o.timeoutMs ?? 30_000);
+  const deadline = Date.now() + (o.timeoutMs ?? actWaitMs(req.key, req.input));
   for (; ; wasResend = true) {
     let rawRes: Response;
     try {
-      rawRes = await sendDoFetch(o.hostBaseUrl, wireBody, deadline - Date.now(), {
-        ...(!isUuid(actionId) && { [ACTION_ID_HEADER]: actionId }),
-        ...(wasResend && { [ADMISSION_RESEND_HEADER]: firstSentAt }),
-      });
+      rawRes = await sendDoFetch(
+        o.hostBaseUrl,
+        wireBody,
+        o.timeoutMs === undefined ? undefined : deadline - Date.now(),
+        {
+          ...(!isUuid(actionId) && { [ACTION_ID_HEADER]: actionId }),
+          ...(wasResend && { [ADMISSION_RESEND_HEADER]: firstSentAt }),
+        },
+      );
     } catch {
       if (Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 250));
@@ -242,8 +238,8 @@ export async function cliDo(o: {
   }
 }
 
-export const callHostDo = async (hostBaseUrl: string, body: HostDoWireBody, timeoutMs = 30_000) =>
-  unwrapDoOutcome(body.key, await callHostDoRaw(hostBaseUrl, body, timeoutMs));
+export const callHostDo = async (hostBaseUrl: string, body: HostDoWireBody) =>
+  unwrapDoOutcome(await callHostDoRaw(hostBaseUrl, body));
 
 export const doTarget = (s: HostSessionScope): ExecutionTarget | undefined =>
   s.documentKey
@@ -264,9 +260,6 @@ export class ScriptingTools {
   constructor(context: ScriptRuntimeContext) {
     this.context = context;
   }
-  private timeoutMs() {
-    return this.context.timeoutMs ?? scriptClientTimeoutMs(this.context.timeoutSeconds);
-  }
   private act<K extends Exclude<keyof ScriptingResponses, "pod.list">>(
     key: K,
     input: Record<string, unknown> = {},
@@ -276,7 +269,7 @@ export class ScriptingTools {
     return cliDo({
       hostBaseUrl: this.context.hostBaseUrl,
       actionId: this.context.actionId,
-      timeoutMs: this.timeoutMs(),
+      timeoutMs: this.context.timeoutMs,
       resolve: async (pending) =>
         pending
           ? assertPendingDoMatch(this.context.actionId, pending, {
@@ -286,7 +279,7 @@ export class ScriptingTools {
               hasInput: true,
             })
           : { key: wantKey, input, ...(target && { target }) },
-    }).then((out) => unwrapDoOutcome(wantKey, out)) as Promise<ScriptingResponses[K]>;
+    }).then((out) => unwrapDoOutcome(out)) as Promise<ScriptingResponses[K]>;
   }
   execute(input: ScriptExecuteInput) {
     if (input.scriptContent != null && input.sourcePath != null)
@@ -306,13 +299,7 @@ export class ScriptingTools {
     });
   }
   listPods() {
-    return new HostRpcCaller({ ...this.context, timeoutMs: this.timeoutMs() }).call("pod.list");
-  }
-  static fromContext(context: ScriptRuntimeContext): ScriptingTools {
-    return new ScriptingTools({
-      ...context,
-      timeoutMs: context.timeoutMs ?? scriptClientTimeoutMs(context.timeoutSeconds),
-    });
+    return new HostRpcCaller(this.context).call("pod.list");
   }
 }
 
@@ -322,15 +309,6 @@ type ScriptingResponses = {
   "op.cancel": HostOpResponse<"op.cancel">;
   "pod.list": HostOpResponse<"pod.list">;
 };
-
-export const executeScriptViaHost = (input: ScriptExecuteInput, context: ScriptRuntimeContext) =>
-  ScriptingTools.fromContext(context).execute(input);
-export const bootstrapScriptWorkspace = (
-  input: ScriptBootstrapInput,
-  context: ScriptRuntimeContext,
-) => ScriptingTools.fromContext(context).bootstrap(input);
-export const scriptClientTimeoutMs = (timeoutSeconds: number | undefined): number =>
-  ((timeoutSeconds ?? 600) + 90) * 1000;
 
 export async function resolveCliScriptContent(values: {
   scriptContent?: unknown;

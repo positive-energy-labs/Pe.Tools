@@ -1,19 +1,12 @@
-import type {
-  automationAtSchema,
-  automationEventSchema,
-  automationsConfigureRequestSchema,
-  automationsConfigureResultSchema,
-  automationsListSchema,
-  automationScopeSchema,
-  peaRunRequestSchema,
-  peaRunResultSchema,
-} from "@pe/host-contracts/agent";
+import type { peaRunRequestSchema, peaRunResultSchema } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
 import {
   installedNodeApp,
   podNodeArgs,
   podSdkDirectory,
 } from "@pe/host-contracts/node/service-identity";
+import type { StateRoot } from "@pe/host-contracts/storage-types";
+import type { TsOnlyOperationSchemas } from "@pe/host-contracts/operation-types";
 import { spawnHostChild, type ChildProcess } from "@pe/host-internal/host-child";
 import { peDbSchema, type PeDb } from "@pe/host-internal/sqlite";
 import { and, eq } from "drizzle-orm";
@@ -22,57 +15,65 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import { z } from "zod";
+import { setSwitches, readSwitches, switched, type Switches } from "./switches.ts";
 import { storeObserved } from "./observed.ts";
 import {
   activePackages,
   listPackages,
   productPodsRoots,
   type AdmittedPackage,
+  type automationAtSchema,
+  type automationEventSchema,
+  type automationScopeSchema,
 } from "./pod-index.ts";
 
-type AutomationAt = z.infer<typeof automationAtSchema>;
-type AutomationEvent = z.infer<typeof automationEventSchema>;
-type AutomationScope = z.infer<typeof automationScopeSchema>;
-type AutomationsList = z.infer<typeof automationsListSchema>;
-type AutomationItem = AutomationsList["automations"][number];
-type AutomationRunStatus = AutomationItem["lastStatus"];
-type RunnerScope = AutomationsList["runnerScopes"][number];
-type AutomationsConfigureRequest = z.infer<typeof automationsConfigureRequestSchema>;
-type AutomationsConfigureResult = z.infer<typeof automationsConfigureResultSchema>;
+type JobAt = z.infer<typeof automationAtSchema>;
+type JobEvent = Exclude<z.infer<typeof automationEventSchema>, "webhook">;
+type JobScope = z.infer<typeof automationScopeSchema>;
 type PeaRunRequest = z.infer<typeof peaRunRequestSchema>;
 type PeaRunResult = z.infer<typeof peaRunResultSchema>;
+type JobsView = TsOnlyOperationSchemas["pod.jobs"]["response"]["Type"];
+type JobsSetRequest = TsOnlyOperationSchemas["pod.jobs.set"]["request"]["Type"];
+type PodJob = TsOnlyOperationSchemas["pod.jobs.run"]["response"]["Type"]["job"];
+type JobsSet = { runner: Switches["runnerFor"]; job?: PodJob; webhookToken?: string };
 
 const podTsconfigPath = "C:/ProgramData/Positive Energy/Pe.Tools/tsconfig.pod.json";
 
 const { kv } = peDbSchema;
-const NS = "pod-automations";
-const THREAD_NS = "pod-automation-threads";
-const FIXED_TIME_GRACE_MS = 10 * 60_000;
+const NS = "pod-jobs";
+const THREAD_NS = "pod-job-threads";
+const LATE_MS = 10 * 60_000;
 const SLEEP_JUMP_MS = 120_000;
-const MAX_WEBHOOK_BYTES = 256 * 1024;
+const MAX_WEBHOOK_BYTES = 16 * 1024;
 const WEBHOOK_BODY_TIMEOUT_MS = 10_000;
 const HOOK_PREFIX = "/pe/hooks/";
+const OUTPUT_TAIL = 4000;
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const EVENT_WORDS: Record<JobEvent | "webhook", string> = {
+  wake: "this computer wakes or Pe starts",
+  "tray.idle": "you step away from this computer",
+  "revit.sync": "a Revit model is synchronized",
+  webhook: "its web address is called",
+};
 
-const runnerConfigSchema = z.strictObject({
-  runnerScopes: z.array(z.enum(["project", "firm"])).default([]),
+const stateSchema = z.strictObject({
+  since: z.int(),
+  slot: z.string().nullable().default(null),
+  last: z
+    .strictObject({
+      at: z.int(),
+      trigger: z.string(),
+      status: z.enum(["running", "succeeded", "failed"]),
+      ms: z.int(),
+      output: z.string(),
+      error: z.string().nullable(),
+    })
+    .nullable()
+    .default(null),
 });
+type JobState = z.infer<typeof stateSchema>;
 
-const storedAutomationStateSchema = z.strictObject({
-  enabledOverride: z.boolean().optional(),
-  lastRunAt: z.int().nullable().default(null),
-  lastDaySlot: z.string().nullable().default(null),
-  lastStatus: z.enum(["never", "running", "succeeded", "failed"]).default("never"),
-  lastError: z.string().nullable().default(null),
-  webhookToken: z.string().optional(),
-});
-
-type StoredAutomationState = z.infer<typeof storedAutomationStateSchema>;
-
-type HostAutomationEvent =
-  | { readonly kind: "wake"; readonly detail?: Record<string, unknown> }
-  | { readonly kind: "tray.idle"; readonly detail?: Record<string, unknown> }
-  | { readonly kind: "revit.sync"; readonly detail?: Record<string, unknown> }
-  | { readonly kind: "home.changed"; readonly detail?: Record<string, unknown> };
+type HostJobEvent = { readonly kind: JobEvent; readonly detail?: Record<string, unknown> };
 
 export type T3ThreadRun = (input: {
   readonly prompt: string;
@@ -82,81 +83,79 @@ export type T3ThreadRun = (input: {
   readonly modelSelection?: unknown;
 }) => Promise<{ readonly threadId: string; readonly reused: boolean }>;
 
-export interface AutomationDescriptor {
+interface Job {
   readonly id: string;
   readonly podId: string;
   readonly sourcePath: string;
   readonly file: string;
   readonly name: string | null;
-  readonly scope: AutomationScope;
+  readonly scope: JobScope;
   readonly everyMinutes?: number;
-  readonly at?: AutomationAt;
-  readonly on?: readonly AutomationEvent[];
-  readonly webhookSlug: string | null;
+  readonly at?: JobAt;
+  readonly on: readonly (JobEvent | "webhook")[];
+  readonly hookPath: string | null;
 }
 
-export interface PodAutomationsService {
+export class JobRefused extends Error {}
+
+export interface PodJobs {
   readonly start: () => () => void;
-  readonly list: () => Promise<AutomationsList>;
-  readonly configure: (input: AutomationsConfigureRequest) => Promise<AutomationsConfigureResult>;
-  readonly emitEvent: (event: HostAutomationEvent) => void;
+  readonly list: (pod?: string) => Promise<JobsView>;
+  readonly run: (
+    job: string,
+    input?: Record<string, unknown>,
+    waitSeconds?: number,
+  ) => Promise<{
+    started: boolean;
+    job: PodJob;
+  }>;
+  readonly set: (input: JobsSetRequest) => Promise<JobsSet>;
+  readonly emitEvent: (event: HostJobEvent) => void;
   readonly handleWebhook: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
   readonly runPea: (input: PeaRunRequest) => Promise<PeaRunResult>;
   readonly tickNow: (now?: Date) => Promise<void>;
 }
 
-function automationId(podId: string, sourcePath: string): string {
-  return `${podId}/${sourcePath}`;
+const pad = (n: number) => String(Math.abs(n)).padStart(2, "0");
+
+export function localDayKey(day: Date): string {
+  return `${String(day.getFullYear()).padStart(4, "0")}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
 }
 
-function webhookSlugOf(sourcePath: string): string {
-  return sourcePath.replace(/\.ts$/i, "").replace(/^jobs\//i, "");
+function localIso(ms: number): string {
+  const d = new Date(ms);
+  const offset = -d.getTimezoneOffset();
+  return `${localDayKey(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${offset < 0 ? "-" : "+"}${pad(Math.trunc(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
 }
 
-function parseTimeOfDay(time: string): { hour: number; minute: number } | null {
-  const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(time.trim());
-  if (!match) return null;
-  return { hour: Number(match[1]), minute: Number(match[2]) };
+function slot(at: JobAt, now: Date, step: 1 | -1): { key: string; at: number } | null {
+  const [hour, minute] = at.time.split(":").map(Number);
+  for (let days = 0; days <= 7; days++) {
+    const day = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + step * days,
+      hour,
+      minute,
+    );
+    if (step < 0 ? day.getTime() > now.getTime() : day.getTime() <= now.getTime()) continue;
+    if (at.weekdays && !at.weekdays.includes(day.getDay())) continue;
+    return { key: localDayKey(day), at: day.getTime() };
+  }
+  return null;
 }
 
-export function localDayKey(now: Date): string {
-  const y = String(now.getFullYear()).padStart(4, "0");
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
-export function isAtDue(
-  at: AutomationAt,
+export function atDue(
+  at: JobAt,
   now: Date,
-  lastDaySlot: string | null,
-): { due: boolean; dayKey: string; catchUp: boolean } {
-  const dayKey = localDayKey(now);
-  const parsed = parseTimeOfDay(at.time);
-  if (!parsed) return { due: false, dayKey, catchUp: false };
-  if (at.weekdays && !at.weekdays.includes(now.getDay()))
-    return { due: false, dayKey, catchUp: false };
-  const target = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-    parsed.hour,
-    parsed.minute,
-    0,
-    0,
-  ).getTime();
-  const elapsed = now.getTime() - target;
-  if (elapsed < 0 || lastDaySlot === dayKey) return { due: false, dayKey, catchUp: false };
-  if (at.catchUp === false && elapsed > FIXED_TIME_GRACE_MS)
-    return { due: false, dayKey, catchUp: false };
-  return { due: true, dayKey, catchUp: elapsed > FIXED_TIME_GRACE_MS };
-}
-
-export function scopeAllowsAutoRun(
-  scope: AutomationScope,
-  runnerScopes: readonly RunnerScope[],
-): boolean {
-  return scope === "user" || runnerScopes.includes(scope);
+  state: { since: number; slot: string | null },
+): { due: false; missed: number | null } | { due: true; dayKey: string; catchUp: boolean } {
+  const latest = slot(at, now, -1);
+  if (!latest || latest.at < state.since || latest.key === state.slot)
+    return { due: false, missed: null };
+  const catchUp = now.getTime() - latest.at > LATE_MS;
+  if (catchUp && at.catchUp === false) return { due: false, missed: latest.at };
+  return { due: true, dayKey: latest.key, catchUp };
 }
 
 export function verifyWebhookAuth(
@@ -164,49 +163,61 @@ export function verifyWebhookAuth(
   headers: IncomingMessage["headers"],
   rawBody: Buffer,
 ): boolean {
-  const auth = headers.authorization;
-  if (typeof auth === "string") {
-    const match = /^Bearer\s+(.+)$/i.exec(auth.trim());
-    if (match) {
-      const provided = Buffer.from(match[1]!, "utf8");
-      const expected = Buffer.from(token, "utf8");
-      if (provided.length === expected.length && timingSafeEqual(provided, expected)) return true;
-    }
-  }
+  const same = (given: string, wanted: string) => {
+    const a = Buffer.from(given, "utf8");
+    const b = Buffer.from(wanted, "utf8");
+    return a.length === b.length && timingSafeEqual(a, b);
+  };
+  const bearer = /^Bearer\s+(.+)$/i.exec(String(headers.authorization ?? "").trim());
+  if (bearer && same(bearer[1]!, token)) return true;
   const sig = headers["x-pe-signature-256"];
-  if (typeof sig === "string") {
-    const cleaned = sig.trim().replace(/^sha256=/i, "");
-    const expected = createHmac("sha256", token).update(rawBody).digest("hex");
-    const provided = Buffer.from(cleaned, "utf8");
-    const target = Buffer.from(expected, "utf8");
-    if (provided.length === target.length && timingSafeEqual(provided, target)) return true;
-  }
-  return false;
+  return (
+    typeof sig === "string" &&
+    same(
+      sig.trim().replace(/^sha256=/i, ""),
+      createHmac("sha256", token).update(rawBody).digest("hex"),
+    )
+  );
 }
 
-function extractAutomations(pods: readonly AdmittedPackage[]): AutomationDescriptor[] {
-  const out: AutomationDescriptor[] = [];
-  for (const pod of pods) {
-    for (const ep of pod.entrypoints) {
-      if (!ep.sourcePath.endsWith(".ts")) continue;
-      if (ep.everyMinutes === undefined && ep.at === undefined && !ep.on?.length) continue;
-      const scope: AutomationScope = ep.scope ?? "user";
-      const hasWebhook = ep.on?.includes("webhook") ?? false;
-      out.push({
-        id: automationId(pod.id, ep.sourcePath),
+function jobsOf(pods: readonly AdmittedPackage[]): Job[] {
+  return pods.flatMap((pod) =>
+    pod.entrypoints
+      .filter((ep) => ep.everyMinutes !== undefined || ep.at !== undefined || ep.on?.length)
+      .map((ep) => ({
+        id: `${pod.id}/${ep.sourcePath}`,
         podId: pod.id,
         sourcePath: ep.sourcePath,
         file: join(pod.directory, ep.sourcePath),
         name: ep.name,
-        scope,
+        scope: ep.scope ?? "user",
         ...(ep.everyMinutes === undefined ? {} : { everyMinutes: ep.everyMinutes }),
         ...(ep.at === undefined ? {} : { at: ep.at }),
-        ...(ep.on === undefined ? {} : { on: ep.on }),
-        webhookSlug: hasWebhook ? webhookSlugOf(ep.sourcePath) : null,
-      });
-    }
+        on: ep.on ?? [],
+        hookPath: ep.on?.includes("webhook")
+          ? `${HOOK_PREFIX}${encodeURIComponent(pod.id)}/${ep.sourcePath.replace(/\.ts$/i, "")}`
+          : null,
+      })),
+  );
+}
+
+function whenWords(job: Job): string {
+  const parts: string[] = [];
+  if (job.everyMinutes !== undefined)
+    parts.push(job.everyMinutes === 1 ? "every minute" : `every ${job.everyMinutes} minutes`);
+  if (job.at) {
+    const days = job.at.weekdays
+      ? [...job.at.weekdays]
+          .sort()
+          .map((d) => `${WEEKDAYS[d]}s`)
+          .join(", ")
+      : "every day";
+    parts.push(
+      `${days} at ${job.at.time}${job.at.catchUp === false ? " (skipped when this computer is off or asleep then)" : " (made up late when this computer was off or asleep then)"}`,
+    );
   }
-  return out;
+  if (job.on.length) parts.push(`when ${job.on.map((e) => EVENT_WORDS[e]).join(", or when ")}`);
+  return parts.join("; ");
 }
 
 function pointEditorsAtSdk() {
@@ -235,7 +246,7 @@ function readDbJson<T>(db: PeDb, ns: string, key: string, schema: z.ZodType<T>, 
 
 function writeDbJson(db: PeDb, ns: string, key: string, value: unknown): void {
   const serialized = JSON.stringify(value);
-  db.transaction(`pod-automations.${key}`, (tx) => {
+  db.transaction(`pod-jobs.${key}`, (tx) => {
     tx.insert(kv)
       .values({ ns, key, value: serialized })
       .onConflictDoUpdate({ target: [kv.ns, kv.key], set: { value: serialized } })
@@ -243,20 +254,7 @@ function writeDbJson(db: PeDb, ns: string, key: string, value: unknown): void {
   });
 }
 
-function defaultState(): StoredAutomationState {
-  return {
-    lastRunAt: null,
-    lastDaySlot: null,
-    lastStatus: "never",
-    lastError: null,
-  };
-}
-
-function readBody(
-  req: IncomingMessage,
-  maxBytes: number,
-  timeoutMs = WEBHOOK_BODY_TIMEOUT_MS,
-): Promise<Buffer | "too_large" | "timeout"> {
+function readBody(req: IncomingMessage): Promise<Buffer | "too_large" | "timeout"> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
@@ -267,16 +265,13 @@ function readBody(
       clearTimeout(timer);
       resolve(value);
     };
-    const timer = setTimeout(() => finish("timeout"), timeoutMs);
+    const timer = setTimeout(() => finish("timeout"), WEBHOOK_BODY_TIMEOUT_MS);
     timer.unref();
     req.on("data", (chunk: Buffer) => {
       if (settled) return;
       total += chunk.length;
-      if (total > maxBytes) {
-        finish("too_large");
-        return;
-      }
-      chunks.push(chunk);
+      if (total > MAX_WEBHOOK_BYTES) finish("too_large");
+      else chunks.push(chunk);
     });
     req.on("end", () => finish(Buffer.concat(chunks)));
     req.on("error", (err) => {
@@ -296,21 +291,86 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
-export interface PodAutomationsOptions {
-  readonly db: PeDb;
-  readonly everyMs?: number;
-  readonly initialDelayMs?: number;
-  readonly loadPackages?: () => Promise<readonly AdmittedPackage[]>;
-  readonly spawnJob?: (
-    desc: AutomationDescriptor,
-    payload: Record<string, unknown>,
-  ) => Promise<{ exitCode: number | null; stderr: string }>;
-  readonly runThread?: T3ThreadRun;
-  readonly recordObserved?: boolean;
+function startPodScript(
+  file: string,
+  options: { context?: string; input?: unknown; timeoutSeconds?: number; tail?: number },
+) {
+  const child = spawnHostChild(
+    "pod-script",
+    process.execPath,
+    [...podNodeArgs(file), JSON.stringify(options.input ?? {})],
+    {
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      ...(options.context && {
+        env: { ...process.env, [HOST_CONTEXT_VARIABLE]: options.context },
+      }),
+    },
+  );
+  let out = "";
+  let problems = "";
+  child.stdout?.on(
+    "data",
+    (chunk) =>
+      (out = options.tail
+        ? (out + String(chunk)).slice(-options.tail)
+        : (out + String(chunk)).slice(0, 64_000)),
+  );
+  child.stderr?.on("data", (chunk) => (problems = (problems + String(chunk)).slice(-4000)));
+  const timer =
+    options.timeoutSeconds === undefined
+      ? undefined
+      : setTimeout(() => child.kill(), options.timeoutSeconds * 1000);
+  const result = new Promise<{ exitCode: number | null; out: string; problems: string }>(
+    (resolve) => {
+      const done = (exitCode: number | null, failure = "") => {
+        clearTimeout(timer);
+        resolve({ exitCode, out, problems: (problems + failure).trim() });
+      };
+      child.on("error", (error) => done(null, String(error)));
+      child.on("exit", (code) => {
+        const finish = () =>
+          done(
+            code,
+            code === null && options.timeoutSeconds !== undefined
+              ? `stopped after ${options.timeoutSeconds} s`
+              : "",
+          );
+        child.once("close", finish);
+        setTimeout(finish, 500).unref();
+      });
+    },
+  );
+  return { child, result, printed: () => out.trim() };
 }
 
-export function createPodAutomations(options: PodAutomationsOptions): PodAutomationsService {
-  const { db } = options;
+export async function runPodScript(
+  file: string,
+  options: { context: string; input?: unknown; timeoutSeconds?: number },
+) {
+  const { exitCode, out, problems } = await startPodScript(file, {
+    timeoutSeconds: 120,
+    ...options,
+  }).result;
+  let output: unknown = out.trim();
+  try {
+    output = JSON.parse(out);
+  } catch {}
+  return { exitCode, output, problems };
+}
+
+export interface PodJobsOptions {
+  readonly db: PeDb;
+  readonly machine: StateRoot;
+  readonly everyMs?: number;
+  readonly initialDelayMs?: number;
+  readonly origin?: () => string;
+  readonly loadPackages?: () => Promise<readonly AdmittedPackage[]>;
+  readonly runThread: T3ThreadRun;
+}
+
+export function createPodJobs(options: PodJobsOptions): PodJobs {
+  const { db, machine } = options;
   const everyMs = options.everyMs ?? 60_000;
   const initialDelayMs = options.initialDelayMs ?? 15_000;
   const loadPods =
@@ -319,172 +379,119 @@ export function createPodAutomations(options: PodAutomationsOptions): PodAutomat
       const listing = await listPackages({ podsRoots: productPodsRoots(), wait: "background" });
       return activePackages(listing.packages);
     });
-  const running = new Map<string, { child?: ChildProcess }>();
+  const running = new Map<
+    string,
+    { child: ChildProcess; done: Promise<void>; printed: () => string }
+  >();
   let stopped = false;
   let ticking = false;
   let lastTickMs = Date.now();
 
-  const runnerScopes = (): RunnerScope[] =>
-    readDbJson(db, NS, "config", runnerConfigSchema, { runnerScopes: [] }).runnerScopes;
-
-  const stateOf = (id: string): StoredAutomationState =>
-    readDbJson(db, NS, `a:${id}`, storedAutomationStateSchema, defaultState());
-
-  const saveState = (id: string, next: StoredAutomationState) =>
-    writeDbJson(db, NS, `a:${id}`, next);
-
-  const recordRunObservation = (
-    desc: AutomationDescriptor,
-    at: number,
-    through: number,
-    status: "succeeded" | "failed",
-    trigger: string,
-    error: string | null,
-  ) => {
-    if (options.recordObserved === false) return;
-    try {
-      db.transaction("pod-automations.observe", (tx) =>
-        storeObserved(
-          tx,
-          {
-            from: "pod-automations",
-            rows: [
-              {
-                id: `${desc.id}:${at}`,
-                at,
-                through,
-                kind: status === "failed" ? "automation.failed" : "automation.run",
-                title: `${desc.name ?? desc.sourcePath} (${trigger})`,
-                data: {
-                  automationId: desc.id,
-                  podId: desc.podId,
-                  scope: desc.scope,
-                  trigger,
-                  status,
-                  ...(error ? { error } : {}),
-                },
-              },
-            ],
-          },
-          through,
-        ),
-      );
-    } catch {}
+  const save = (id: string, next: JobState) => writeDbJson(db, NS, `job:${id}`, next);
+  const stateOf = (id: string): JobState => {
+    const fresh: JobState = { since: Date.now(), slot: null, last: null };
+    const state = readDbJson(db, NS, `job:${id}`, stateSchema, fresh);
+    if (state === fresh) save(id, fresh);
+    return state;
   };
+  const isOff = (job: Job, decided: Switches) => decided.jobsOff.includes(job.id);
+  const runsHere = (job: Job, decided: Switches) =>
+    job.scope === "user" || decided.runnerFor.includes(job.scope);
 
-  const launch = (
-    desc: AutomationDescriptor,
-    payload: Record<string, unknown>,
-    daySlot?: string,
-  ): boolean => {
-    if (running.has(desc.id)) return false;
-    const startedAt = Date.now();
-    const trigger = typeof payload.trigger === "string" ? payload.trigger : "manual";
-    const prev = stateOf(desc.id);
-    saveState(desc.id, {
-      ...prev,
-      lastRunAt: startedAt,
-      lastDaySlot: daySlot ?? prev.lastDaySlot,
-      lastStatus: "running",
-      lastError: null,
+  const launch = (job: Job, payload: Record<string, unknown>, daySlot?: string): boolean => {
+    if (running.has(job.id)) return false;
+    const at = Date.now();
+    const trigger = String(payload.trigger);
+    const { child, result, printed } = startPodScript(job.file, {
+      input: payload,
+      tail: OUTPUT_TAIL,
     });
-
-    const finish = (exitCode: number | null, stderr: string) => {
-      running.delete(desc.id);
-      const finishedAt = Date.now();
-      const failed = exitCode !== 0;
-      const errText = failed
-        ? `${exitCode === null ? "terminated" : `exited ${exitCode}`}${stderr.trim() ? `: ${stderr.trim()}` : ""}`.slice(
-            0,
-            600,
-          )
-        : null;
-      if (errText) console.warn(`pe-plugin: Pod automation ${desc.id} ${errText}`);
-      const latest = stateOf(desc.id);
-      const status: AutomationRunStatus = failed ? "failed" : "succeeded";
-      saveState(desc.id, {
-        ...latest,
-        lastRunAt: startedAt,
-        lastDaySlot: daySlot ?? latest.lastDaySlot,
-        lastStatus: status,
-        lastError: errText,
+    const before = stateOf(job.id);
+    save(job.id, {
+      ...before,
+      slot: daySlot ?? before.slot,
+      last: { at, trigger, status: "running", ms: 0, output: "", error: null },
+    });
+    const done = result.then(({ exitCode, out, problems }) => {
+      running.delete(job.id);
+      const through = Date.now();
+      const error =
+        exitCode === 0
+          ? null
+          : `${exitCode === null ? "stopped" : `exited ${exitCode}`}${problems ? `: ${problems}` : ""}`.slice(
+              0,
+              2000,
+            );
+      if (error) console.warn(`pe-plugin: Pod job ${job.id} ${error.slice(0, 600)}`);
+      const status = error ? ("failed" as const) : ("succeeded" as const);
+      save(job.id, {
+        ...stateOf(job.id),
+        last: { at, trigger, status, ms: through - at, output: out.trim(), error },
       });
-      recordRunObservation(desc, startedAt, finishedAt, status, trigger, errText);
-    };
-
-    if (options.spawnJob) {
-      running.set(desc.id, {});
-      void options.spawnJob(desc, payload).then(
-        ({ exitCode, stderr }) => finish(exitCode, stderr),
-        (error) => finish(1, String(error)),
-      );
-      return true;
-    }
-
-    const child = spawnHostChild(
-      "pod-job",
-      process.execPath,
-      [...podNodeArgs(desc.file), JSON.stringify(payload)],
-      { stdio: ["ignore", "ignore", "pipe"], windowsHide: true },
-    );
-    let stderr = "";
-    child.stderr?.on("data", (chunk) => (stderr = (stderr + String(chunk)).slice(-600)));
-    let settled = false;
-    const settle = (code: number | null, extra = "") => {
-      if (settled) return;
-      settled = true;
-      finish(code, extra || stderr);
-    };
-    child.on("error", (error) => settle(1, String(error)));
-    child.on("exit", (code) => settle(code));
-    running.set(desc.id, { child });
+      try {
+        db.transaction("pod-jobs.observe", (tx) =>
+          storeObserved(
+            tx,
+            {
+              from: "pod-automations",
+              rows: [
+                {
+                  id: `${job.id}:${at}`,
+                  at,
+                  through,
+                  kind: error ? "automation.failed" : "automation.run",
+                  title: `${job.name ?? job.sourcePath} (${trigger})`,
+                  data: {
+                    automationId: job.id,
+                    podId: job.podId,
+                    scope: job.scope,
+                    trigger,
+                    status,
+                    ...(error ? { error: error.slice(0, 600) } : {}),
+                  },
+                },
+              ],
+            },
+            through,
+          ),
+        );
+      } catch {}
+    });
+    running.set(job.id, { child, done, printed });
     return true;
   };
 
+  const clockJobs = async () => jobsOf(await loadPods());
+
   const evaluateClock = async (now: Date, wakeTriggered = false) => {
-    const pods = await loadPods();
+    const jobs = await clockJobs();
     if (stopped) return;
-    const descriptors = extractAutomations(pods);
-    const wanted = new Set(descriptors.map((d) => d.id));
-    for (const [id, entry] of running) if (!wanted.has(id)) entry.child?.kill();
-    const scopes = runnerScopes();
-    for (const desc of descriptors) {
-      const state = stateOf(desc.id);
-      if (state.enabledOverride === false) continue;
-      if (!scopeAllowsAutoRun(desc.scope, scopes)) continue;
-      if (running.has(desc.id)) continue;
-      if (desc.everyMinutes !== undefined) {
-        const last = state.lastRunAt ?? 0;
-        if (now.getTime() - last >= desc.everyMinutes * 60_000) {
-          launch(desc, { trigger: wakeTriggered ? "wake" : "interval" });
-          continue;
-        }
+    const wanted = new Set(jobs.map((d) => d.id));
+    for (const [id, entry] of running) if (!wanted.has(id)) entry.child.kill();
+    const decided = readSwitches(machine);
+    for (const job of jobs) {
+      const state = stateOf(job.id);
+      if (isOff(job, decided) || !runsHere(job, decided) || running.has(job.id)) continue;
+      if (
+        job.everyMinutes !== undefined &&
+        now.getTime() - (state.last?.at ?? 0) >= job.everyMinutes * 60_000
+      ) {
+        launch(job, { trigger: wakeTriggered ? "wake" : "interval" });
+        continue;
       }
-      if (desc.at) {
-        const check = isAtDue(desc.at, now, state.lastDaySlot);
-        if (check.due) {
-          launch(
-            desc,
-            { trigger: "at", dayKey: check.dayKey, catchUp: check.catchUp },
-            check.dayKey,
-          );
-        }
-      }
+      const check = job.at && atDue(job.at, now, state);
+      if (check?.due)
+        launch(job, { trigger: "at", dayKey: check.dayKey, catchUp: check.catchUp }, check.dayKey);
     }
   };
 
-  const dispatchEvent = async (event: HostAutomationEvent, now = new Date()) => {
-    const pods = await loadPods();
+  const dispatchEvent = async (event: HostJobEvent, now = new Date()) => {
+    const jobs = await clockJobs();
     if (stopped) return;
-    const descriptors = extractAutomations(pods);
-    const scopes = runnerScopes();
-    for (const desc of descriptors) {
-      if (!desc.on?.includes(event.kind)) continue;
-      const state = stateOf(desc.id);
-      if (state.enabledOverride === false) continue;
-      if (!scopeAllowsAutoRun(desc.scope, scopes)) continue;
-      launch(desc, { trigger: event.kind, ...event.detail });
-    }
+    const decided = readSwitches(machine);
+    for (const job of jobs)
+      if (job.on.includes(event.kind) && !isOff(job, decided) && runsHere(job, decided))
+        launch(job, { trigger: event.kind, ...event.detail });
     if (event.kind === "wake") await evaluateClock(now, true);
   };
 
@@ -501,110 +508,184 @@ export function createPodAutomations(options: PodAutomationsOptions): PodAutomat
     }
   };
 
-  const list = async (): Promise<AutomationsList> => {
-    const pods = await loadPods();
-    const scopes = runnerScopes();
-    const automations: AutomationItem[] = extractAutomations(pods).map((desc) => {
-      const state = stateOf(desc.id);
-      const enabled = state.enabledOverride !== false;
-      const willAutoRun = enabled && scopeAllowsAutoRun(desc.scope, scopes);
-      return {
-        id: desc.id,
-        podId: desc.podId,
-        sourcePath: desc.sourcePath,
-        name: desc.name,
-        scope: desc.scope,
-        ...(desc.everyMinutes === undefined ? {} : { everyMinutes: desc.everyMinutes }),
-        ...(desc.at === undefined ? {} : { at: desc.at }),
-        ...(desc.on === undefined ? {} : { on: [...desc.on] }),
-        enabled,
-        willAutoRun,
-        lastRunAt: state.lastRunAt,
-        lastStatus: running.has(desc.id) ? "running" : state.lastStatus,
-        lastError: state.lastError,
-        webhookPath:
-          desc.webhookSlug === null
-            ? null
-            : `${HOOK_PREFIX}${encodeURIComponent(desc.podId)}/${desc.webhookSlug}`,
-        hasWebhookToken: Boolean(state.webhookToken),
-      };
-    });
-    return { runnerScopes: scopes, automations };
+  const rowOf = (job: Job, decided: Switches, now: Date): PodJob => {
+    const state = stateOf(job.id);
+    const off = isOff(job, decided);
+    const token = decided.webhookTokens[job.id];
+    const live = running.get(job.id);
+    const own = !off && runsHere(job, decided);
+    const check = job.at && atDue(job.at, now, state);
+    const clock = [
+      ...(job.everyMinutes === undefined
+        ? []
+        : [Math.max(now.getTime(), (state.last?.at ?? 0) + job.everyMinutes * 60_000)]),
+      ...(job.at ? [check?.due ? now.getTime() : (slot(job.at, now, 1)?.at ?? Infinity)] : []),
+    ];
+    const hookOnly = job.hookPath && !clock.length && job.on.length === 1;
+    return {
+      job: job.id,
+      script: `script:@${job.id}`,
+      pod: job.podId,
+      name: job.name,
+      when: whenWords(job),
+      scope: job.scope,
+      on: !off,
+      runsOnItsOwn: own && !(hookOnly && !token),
+      why: off
+        ? "Turned off on this computer. Turn it on with pod.jobs.set { job, on: true }."
+        : !runsHere(job, decided)
+          ? `This computer is not a runner for ${job.scope} jobs, so here it runs only by hand. Enroll it with pod.jobs.set { runner: ["${job.scope}"] }; enroll one computer, or every enrolled computer runs it.`
+          : hookOnly && !token
+            ? "Its web address refuses every call until a token is made: pod.jobs.set { job, newWebhookToken: true }."
+            : null,
+      next: own && clock.length ? localIso(Math.min(...clock)) : null,
+      missed: check && !check.due && check.missed !== null ? localIso(check.missed) : null,
+      last: state.last && {
+        at: localIso(state.last.at),
+        trigger: state.last.trigger,
+        status: live ? "running" : state.last.status === "running" ? "failed" : state.last.status,
+        seconds: Math.round((live ? now.getTime() - state.last.at : state.last.ms) / 100) / 10,
+        output: live ? live.printed() : state.last.output,
+        error:
+          !live && state.last.status === "running"
+            ? "Pe stopped before this run finished."
+            : state.last.error,
+      },
+      webhook: job.hookPath
+        ? {
+            url: `${options.origin?.() ?? ""}${job.hookPath}`,
+            token: token ? "set" : "missing",
+          }
+        : null,
+    };
   };
 
-  const configure = async (
-    input: AutomationsConfigureRequest,
-  ): Promise<AutomationsConfigureResult> => {
-    let scopes = runnerScopes();
-    if (input.runnerScopes !== undefined) {
-      scopes = [...new Set(input.runnerScopes)];
-      writeDbJson(db, NS, "config", { runnerScopes: scopes });
+  const list = async (pod?: string): Promise<JobsView> => {
+    const now = new Date();
+    const decided = readSwitches(machine);
+    const pods = (await loadPods()).filter((each) => pod === undefined || each.id === pod);
+    return {
+      now: localIso(now.getTime()),
+      runner: decided.runnerFor,
+      jobs: jobsOf(pods).map((job) => rowOf(job, decided, now)),
+      problems: pods.flatMap((each) =>
+        each.diagnostics
+          .filter((d) => d.code === "InvalidEntrypoint" || d.code === "MissingEntrypoint")
+          .map((d) => ({ pod: each.id, message: `${d.path}: ${d.message}` })),
+      ),
+    };
+  };
+
+  const find = async (id: string) => {
+    const job = (await clockJobs()).find((each) => each.id === id);
+    if (!job)
+      throw new JobRefused(
+        `No job '${id}' on this computer. pod.jobs lists every job, and the pod.json entrypoints it could not read.`,
+      );
+    return job;
+  };
+
+  const run: PodJobs["run"] = async (id, input = {}, waitSeconds = 20) => {
+    const job = await find(id);
+    const started = launch(job, { ...input, trigger: "manual" });
+    const wait = Math.min(Math.max(waitSeconds, 0), 110) * 1000;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      running.get(id)?.done,
+      new Promise((resolve) => (timer = setTimeout(resolve, wait))),
+    ]);
+    clearTimeout(timer);
+    return { started, job: rowOf(job, readSwitches(machine), new Date()) };
+  };
+
+  const set: PodJobs["set"] = async (input) => {
+    const { runner } = input;
+    if (runner !== undefined) setSwitches(machine, () => ({ runnerFor: [...new Set(runner)] }));
+    if (input.job === undefined) {
+      if (input.on !== undefined || input.newWebhookToken)
+        throw new JobRefused("Name the job to change: pod.jobs lists each job's id.");
+      return { runner: readSwitches(machine).runnerFor };
     }
-    let webhookToken: string | undefined;
-    if (input.automation) {
-      const prev = stateOf(input.automation.id);
-      const next: StoredAutomationState = { ...prev };
-      if (input.automation.enabled !== undefined) next.enabledOverride = input.automation.enabled;
-      if (input.automation.rotateWebhookToken) {
-        webhookToken = randomBytes(24).toString("hex");
-        next.webhookToken = webhookToken;
-      }
-      saveState(input.automation.id, next);
+    const job = await find(input.job);
+    if (input.newWebhookToken && !job.hookPath)
+      throw new JobRefused(
+        `'${job.id}' has no web address. Add "webhook" to the entrypoint's "on" list in pod.json first.`,
+      );
+    const webhookToken = input.newWebhookToken ? randomBytes(24).toString("hex") : undefined;
+    const { on } = input;
+    if (on && readSwitches(machine).jobsOff.includes(job.id))
+      save(job.id, { ...stateOf(job.id), since: Date.now() });
+    setSwitches(machine, (now) => ({
+      ...(on === undefined ? {} : { jobsOff: switched(now.jobsOff, job.id, on) }),
+      ...(webhookToken ? { webhookTokens: { ...now.webhookTokens, [job.id]: webhookToken } } : {}),
+    }));
+    if (on === false) {
+      const live = running.get(job.id);
+      live?.child.kill();
+      await live?.done;
     }
-    return webhookToken ? { runnerScopes: scopes, webhookToken } : { runnerScopes: scopes };
+    const decided = readSwitches(machine);
+    return {
+      runner: decided.runnerFor,
+      job: rowOf(job, decided, new Date()),
+      ...(webhookToken ? { webhookToken } : {}),
+    };
   };
 
   const handleWebhook = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (req.method !== "POST") {
-      sendJson(res, 405, { error: "Webhook endpoints accept POST only." });
+      sendJson(res, 405, { error: "A job's web address accepts POST only." });
       return;
     }
     const parsedUrl = new URL(req.url ?? "/", "http://pe.invalid");
-    const rest = parsedUrl.pathname.slice(HOOK_PREFIX.length);
-    const slash = rest.indexOf("/");
-    if (slash <= 0) {
-      sendJson(res, 404, { error: "Unknown webhook path." });
-      return;
-    }
-    const podId = decodeURIComponent(rest.slice(0, slash));
-    const slug = decodeURIComponent(rest.slice(slash + 1)).replace(/\/+$/, "");
-    const pods = await loadPods();
-    const desc = extractAutomations(pods).find(
-      (each) =>
-        each.podId === podId &&
-        each.webhookSlug !== null &&
-        (each.webhookSlug === slug || each.sourcePath.replace(/\.ts$/i, "") === slug),
+    const path = decodeURIComponent(parsedUrl.pathname).replace(/\/+$/, "");
+    const decided = readSwitches(machine);
+    const job = (await clockJobs()).find(
+      (each) => each.hookPath !== null && decodeURIComponent(each.hookPath) === path,
     );
-    if (!desc) {
-      sendJson(res, 404, { error: "No webhook automation matches this path." });
-      return;
-    }
-    const state = stateOf(desc.id);
-    if (state.enabledOverride === false) {
-      sendJson(res, 409, { error: "This automation is disabled on this machine." });
-      return;
-    }
-    if (!scopeAllowsAutoRun(desc.scope, runnerScopes())) {
-      sendJson(res, 409, {
-        error: `This machine is not enrolled as a runner for ${desc.scope}-scope automations.`,
+    if (!job) {
+      sendJson(res, 404, {
+        error: "No job has this web address. pod.jobs lists each job's webhook url.",
       });
       return;
     }
-    if (!state.webhookToken) {
-      sendJson(res, 401, { error: "Webhook token is not configured for this automation." });
+    if (isOff(job, decided)) {
+      sendJson(res, 409, {
+        error:
+          "This job is turned off on this computer. pod.jobs.set { job, on: true } resumes it.",
+      });
       return;
     }
-    const rawBody = await readBody(req, MAX_WEBHOOK_BYTES);
+    if (!runsHere(job, decided)) {
+      sendJson(res, 409, {
+        error: `This computer is not a runner for ${job.scope} jobs. pod.jobs.set { runner: ["${job.scope}"] } enrolls it.`,
+      });
+      return;
+    }
+    const token = decided.webhookTokens[job.id];
+    if (!token) {
+      sendJson(res, 401, {
+        error: "This job has no token yet. pod.jobs.set { job, newWebhookToken: true } makes one.",
+      });
+      return;
+    }
+    const rawBody = await readBody(req);
     if (rawBody === "timeout") {
-      sendJson(res, 408, { error: "Webhook request body timed out." });
+      sendJson(res, 408, { error: "The request body took longer than 10 seconds to arrive." });
       return;
     }
     if (rawBody === "too_large") {
-      sendJson(res, 413, { error: "Webhook payload exceeds 256 KiB." });
+      sendJson(res, 413, {
+        error:
+          "The body is larger than 16 KiB, the most a job takes as input. Send an id or a link and let the job fetch the rest.",
+      });
       return;
     }
-    if (!verifyWebhookAuth(state.webhookToken, req.headers, rawBody)) {
-      sendJson(res, 401, { error: "Invalid webhook token or signature." });
+    if (!verifyWebhookAuth(token, req.headers, rawBody)) {
+      sendJson(res, 401, {
+        error:
+          "Wrong token or signature. Send Authorization: Bearer <token>, or x-pe-signature-256: sha256=<HMAC-SHA256 of the body with the token>.",
+      });
       return;
     }
     const textBody = rawBody.toString("utf8");
@@ -617,7 +698,7 @@ export function createPodAutomations(options: PodAutomationsOptions): PodAutomat
       if (k === "authorization" || k === "cookie" || k === "x-pe-signature-256") continue;
       if (v !== undefined) safeHeaders[k] = Array.isArray(v) ? v.join(", ") : v;
     }
-    const accepted = launch(desc, {
+    const accepted = launch(job, {
       trigger: "webhook",
       receivedAt: Date.now(),
       method: req.method,
@@ -625,16 +706,10 @@ export function createPodAutomations(options: PodAutomationsOptions): PodAutomat
       query: Object.fromEntries(parsedUrl.searchParams),
       body,
     });
-    sendJson(res, accepted ? 202 : 200, {
-      accepted,
-      alreadyRunning: !accepted,
-      automationId: desc.id,
-    });
+    sendJson(res, accepted ? 202 : 200, { accepted, alreadyRunning: !accepted, job: job.id });
   };
 
   const runPea = async (input: PeaRunRequest): Promise<PeaRunResult> => {
-    if (!options.runThread)
-      throw new Error("T3 runtime on this host does not expose threads.run yet.");
     const mode = input.threadMode ?? (input.threadKey ? "fresh_session" : "new_thread");
     const savedThreadId =
       input.threadKey && mode !== "new_thread"
@@ -652,7 +727,7 @@ export function createPodAutomations(options: PodAutomationsOptions): PodAutomat
     return result;
   };
 
-  const emitEvent = (event: HostAutomationEvent) => {
+  const emitEvent = (event: HostJobEvent) => {
     if (stopped) return;
     void dispatchEvent(event).catch((error) =>
       console.warn(`pe-plugin: Pod event ${event.kind} failed: ${String(error).slice(0, 300)}`),
@@ -666,7 +741,7 @@ export function createPodAutomations(options: PodAutomationsOptions): PodAutomat
       console.warn(`pe-plugin: could not write ${podTsconfigPath}: ${String(error).slice(0, 300)}`);
     }
     const warn = (error: unknown) =>
-      console.warn(`pe-plugin: Pod automations tick failed: ${String(error).slice(0, 300)}`);
+      console.warn(`pe-plugin: Pod jobs tick failed: ${String(error).slice(0, 300)}`);
     const first = setTimeout(
       () => void dispatchEvent({ kind: "wake", detail: { startup: true } }).catch(warn),
       initialDelayMs,
@@ -678,48 +753,9 @@ export function createPodAutomations(options: PodAutomationsOptions): PodAutomat
       stopped = true;
       clearTimeout(first);
       clearInterval(timer);
-      for (const { child } of running.values()) child?.kill();
+      for (const { child } of running.values()) child.kill();
     };
   };
 
-  return { start, list, configure, emitEvent, handleWebhook, runPea, tickNow };
-}
-
-export function runPodScript(
-  file: string,
-  {
-    context,
-    input,
-    timeoutSeconds = 120,
-  }: { context: string; input?: unknown; timeoutSeconds?: number },
-) {
-  return new Promise<{ exitCode: number | null; output: unknown; problems: string }>((resolve) => {
-    const child = spawnHostChild(
-      "pod-script",
-      process.execPath,
-      [...podNodeArgs(file), JSON.stringify(input ?? {})],
-      {
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-        env: { ...process.env, [HOST_CONTEXT_VARIABLE]: context },
-      },
-    );
-    let out = "";
-    let problems = "";
-    child.stdout?.on("data", (chunk) => (out = (out + String(chunk)).slice(0, 64_000)));
-    child.stderr?.on("data", (chunk) => (problems = (problems + String(chunk)).slice(-4000)));
-    const timer = setTimeout(() => child.kill(), timeoutSeconds * 1000);
-    const done = (exitCode: number | null, failure = "") => {
-      clearTimeout(timer);
-      let output: unknown = out.trim();
-      try {
-        output = JSON.parse(out);
-      } catch {}
-      resolve({ exitCode, output, problems: (problems + failure).trim() });
-    };
-    child.on("error", (error) => done(null, String(error)));
-    child.on("exit", (code) =>
-      done(code, code === null ? `stopped after ${timeoutSeconds} s` : ""),
-    );
-  });
+  return { start, list, run, set, emitEvent, handleWebhook, runPea, tickNow };
 }

@@ -104,9 +104,11 @@ test("a Host runs only the automations its seed asks for, and asks no gateway", 
   });
   onTestFinished(host.stop);
   await vi.waitFor(() => expect(existsSync(marker(host.paths.home, "asked"))).toBe(true), 90_000);
-  const { automations } = await createPeClient(host.url, host.fetch).call("automations.list", {});
-  const started = automations.filter(({ lastRunAt }) => lastRunAt !== null).map(({ id }) => id);
-  expect(automations.length).toBeGreaterThan(pods.length);
+  const { jobs } = (await createPeClient(host.url, host.fetch).call("operation.call", {
+    body: { key: "pod.jobs", request: {} },
+  })) as { jobs: Array<{ job: string; last: unknown }> };
+  const started = jobs.filter(({ last }) => last !== null).map(({ job }) => job);
+  expect(jobs.length).toBeGreaterThan(pods.length);
   expect(started).toEqual(["asked/job.ts"]);
   expect(existsSync(marker(host.paths.home, "unasked"))).toBe(false);
   expect(asked).toBe(0);

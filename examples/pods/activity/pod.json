@@ -44,7 +44,7 @@
     {
       "sourcePath": "jobs/eod-wrapup.ts",
       "name": "Daily activity wrap-up",
-      "description": "Checks today's recorded activity for free and wakes Pea in a fresh session to draft time entries only on active workdays (catches up on wake if the laptop slept past 17:00).",
+      "description": "Checks today's recorded activity for free and wakes Pea in a fresh session to draft time entries only on active workdays (made up late, for the day it was due, if this computer was off or asleep at 17:00).",
       "at": { "time": "17:00", "weekdays": [1, 2, 3, 4, 5], "catchUp": true },
       "scope": "user"
     }

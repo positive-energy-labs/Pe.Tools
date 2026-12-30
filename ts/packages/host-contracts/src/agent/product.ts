@@ -327,10 +327,15 @@ function landings(declared: Stored): Readonly<Record<string, string>> {
 export const sheetCells = (declared: Stored) => {
   const lands = landings(declared);
   return Object.fromEntries(
-    Object.entries(declared.cells).map(([name, { domain, per, label, default: fallback }]) => {
-      const home: Placement = declared.homes[lands[name] ?? ""]?.place(name) ?? { at: "local" };
-      return [name, { domain, per, label, default: fallback, home }];
-    }),
+    Object.entries(declared.cells).map(
+      ([name, { domain, per, label, default: fallback, recordable }]) => {
+        const home: Placement = declared.homes[lands[name] ?? ""]?.place(name) ?? { at: "local" };
+        return [
+          name,
+          { domain, per, label, default: fallback, home, ...(recordable && { recordable }) },
+        ];
+      },
+    ),
   );
 };
 

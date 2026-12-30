@@ -61,13 +61,7 @@ import { cellEditRequestSchema } from "./cell-edit.ts";
 import { workWriteSchema } from "./route-state.ts";
 import { routeViewOpenSchema, routeViewSetSchema } from "./route-view.ts";
 import { activityObserveSchema, activityObservedSchema } from "./shell-activity.ts";
-import {
-  automationsConfigureRequestSchema,
-  automationsConfigureResultSchema,
-  automationsListSchema,
-  peaRunRequestSchema,
-  peaRunResultSchema,
-} from "./pod-automations.ts";
+import { peaRunRequestSchema, peaRunResultSchema } from "./pod-automations.ts";
 import { shellActResultSchema, shellActSchema } from "./shell-state.ts";
 import { spacePinInputSchema, spacePinReadSchema, spacePinSchema } from "./space-pin.ts";
 import { composerDocumentsResponseSchema } from "./documents.ts";
@@ -469,20 +463,6 @@ export const httpRoutes = {
     metadataWrite,
   ),
   "pea.run": pe("POST", "/pe/pea/run", peaRunRequestSchema, peaRunResultSchema, metadataWrite),
-  "automations.list": pe(
-    "GET",
-    "/pe/automations",
-    none,
-    automationsListSchema,
-    axes("None", "Read", "Bounded"),
-  ),
-  "automations.configure": pe(
-    "POST",
-    "/pe/automations/configure",
-    automationsConfigureRequestSchema,
-    automationsConfigureResultSchema,
-    metadataWrite,
-  ),
   "readings.publish": pe(
     "POST",
     "/pe/readings",

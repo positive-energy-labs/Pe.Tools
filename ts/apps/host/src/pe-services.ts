@@ -98,7 +98,7 @@ import {
   timelineDesign,
 } from "./reads/shell-timeline.ts";
 import { hostTimeline } from "./reads/work-timeline.ts";
-import type { PodAutomationsService } from "./pod-jobs.ts";
+import type { PodJobs } from "./pod-jobs.ts";
 import { storeObserved } from "./observed.ts";
 import { ReceiptExport } from "./receipt-export.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
@@ -165,7 +165,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   callOwners: CallRouteOwners,
   readInstances: (request: SdkReading) => Effect.Effect<unknown, unknown>,
   localOrigin?: () => string,
-  automations?: PodAutomationsService,
+  automations?: PodJobs,
 ) {
   const config = yield* DesktopHostConfig;
   const fleet = yield* RevitFleet;
@@ -590,13 +590,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       runRouteEffect(
         authorityDb.tx("activity.observe", (tx) => storeObserved(tx, body, Date.now())),
       ),
-    ...(automations
-      ? {
-          peaRun: (body) => automations.runPea(body),
-          listAutomations: () => automations.list(),
-          configureAutomations: (body) => automations.configure(body),
-        }
-      : {}),
+    ...(automations ? { peaRun: (body) => automations.runPea(body) } : {}),
     readGraph: (raw, headers, identity) =>
       runRouteEffect(
         serveReadDoorValue(readDoor, history, raw, headers, ({ target, run, requestId }) =>

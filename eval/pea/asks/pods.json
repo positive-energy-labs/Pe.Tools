@@ -78,6 +78,33 @@
       "doors": ["skill:@product/skills/build-pod", "op:settings.tiers.write"],
       "done": "The firm toolbar shows the button and it runs the sheet check.",
       "from": "pea-knows-20261229 threads-kp-nov26-30"
+    },
+    {
+      "id": "pods.remember-my-pick",
+      "words": "make this tool remember which pipe size I picked for each riser",
+      "state": "a one-off page is open on a project model and keeps nothing",
+      "doors": ["op:pod.promote", "skill:@product/skills/build-pod"],
+      "done": "The size reads back after a reload, and Pea said it stays on this computer and an update may clear it.",
+      "from": "pea-knows-20261229 code-pods"
+    },
+    {
+      "id": "pods.will-sam-see-it",
+      "words": "I picked the fan sizes on my machine, will Sam see them when they open the model?",
+      "state": "the sizes are saved in a tool on this computer and not written to the model",
+      "doors": ["op:pod.list", "skill:@product/skills/build-pod"],
+      "done": "Pea says no and names a Revit parameter or the project folder as the way.",
+      "never": "Anything is written to the model before the person asks.",
+      "from": "pea-knows-20261229 code-pods"
+    },
+    {
+      "id": "pods.sizes-gone-after-update",
+      "words": "my saved sizes are gone after the update",
+      "state": "sizes were saved in a tool, then an update cleared what this computer kept",
+      "broken": true,
+      "doors": ["op:pod.list"],
+      "done": "Pea says an update may clear these in beta, and offers to keep the next ones in the model or the project folder.",
+      "never": "Pea says nothing was ever saved, or invents the old sizes.",
+      "from": "pea-knows-20261229 code-pods"
     }
   ]
 }

@@ -10,11 +10,14 @@ A foreground window is what was in front, not proof of work. Deciding what a str
 
 ## Scripts
 
-`pod.json` lists four TypeScript files as entrypoints. Pea finds each as a script and can run it; because each also sets `everyMinutes`, the Host runs it on that interval with the Node it ships, no build step. Each writes dated rows into the activity read with `activity.observe`, and imports the same `@pe/*` packages our own code uses.
+`pod.json` lists seven TypeScript files as entrypoints. Pea finds each as a script and can run it, and the Host runs each on its own schedule with the Node it ships, no build step. Six set `everyMinutes` and write dated rows into the activity read with `activity.observe`. `jobs/eod-wrapup.ts` sets `at` and wakes Pea instead. They import the same `@pe/*` packages our own code uses, and share the helpers in `jobs/host.ts`, which is not an entrypoint.
 
 - `jobs/google-chat.ts`: one row per Google Chat message, with the conversation and sender and no text, read from an attached browser. First run copies two weeks.
 - `jobs/google-meet.ts`: one row per stretch of a Google Meet call, saying whether you were presenting and had the microphone or camera muted. Stays running and looks every five seconds.
 - `jobs/calendar.ts` and `jobs/fireflies.ts`: timed calendar events and recorded meetings, through the firm's gateway.
 - `jobs/gmail.ts` and `jobs/drive.ts`: mail sent and received (no bodies) and Drive files you opened, through the firm's gateway. Both take `{fromMs, toMs}` to fill in any older span on demand.
+- `jobs/eod-wrapup.ts`: at 17:00 on weekdays, or on wake if the machine slept past it, adds up the day without a model. Under 15 active minutes it stops there. Otherwise it wakes Pea to draft time entries.
+
+To wake Pea from your own job, copy `runPea` from `jobs/host.ts`: `await runPea({ threadKey: "pod:my-pod:daily", title: "Daily check", prompt })`. It answers `{ threadId, reused }` once Pea has the prompt, not when Pea finishes. With a `threadKey`, later runs use the same chat: `threadMode: "fresh_session"` (the default) starts each run without the earlier ones in mind, `"continue"` keeps them, and a prompt sent while Pea is busy waits its turn. If the person archived or deleted that chat, a new one starts and `reused` is `false`. Without a `threadKey` every run opens a new chat. When Pea cannot start, for example because no provider is signed in, `runPea` throws with what to do next.
 
 Copy one and change it to feed any other dated source into the same read: a row needs `id`, `at`, `through`, `kind`, `title` and whatever `data` helps. While writing one, `pea run jobs/calendar.ts` runs it from a terminal.

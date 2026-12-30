@@ -26,7 +26,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -35,6 +35,7 @@ import { reveal } from "@pe/host-contracts/credential-read";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import { parseProcessStartUtcToTicks } from "@positive-energy/sdk-client/pe-service";
 import { workAuthor } from "@pe/host-core";
+import { peDbFencePath } from "@pe/host-internal/sqlite";
 import { PeaCliCommands, peDo, processToolHost, ScriptingTools } from "@pe/mcps";
 import { Deferred, Effect } from "effect";
 import { describe, expect, test } from "vite-plus/test";
@@ -1276,7 +1277,7 @@ describe("Host action ownership", () => {
       );
 
       const scriptActionId = randomUUID();
-      const firstScriptResult = await ScriptingTools.fromContext({
+      const firstScriptResult = await new ScriptingTools({
         hostBaseUrl: host.baseUrl,
         workspaceKey: "default",
         documentKey: DOC_KEY,
@@ -1289,7 +1290,7 @@ describe("Host action ownership", () => {
 
       await host.reopenDocument("open-b1-reopened-3", 3);
 
-      const recoveredScriptResult = await ScriptingTools.fromContext({
+      const recoveredScriptResult = await new ScriptingTools({
         hostBaseUrl: host.baseUrl,
         workspaceKey: "default",
         documentKey: DOC_KEY,
@@ -3265,4 +3266,63 @@ rl.on("line", (line) => {
       await host.close();
     }
   }, 60_000);
+
+  for (const [state, lose, resent] of [
+    [
+      "its database folder was deleted",
+      (dbPath: string) => rmSync(dirname(dbPath), { recursive: true }),
+      { kind: "refused", code: "journal.discarded" },
+    ],
+    [
+      "its fence file was deleted",
+      (dbPath: string) => rmSync(peDbFencePath(dbPath)),
+      { kind: "executed" },
+    ],
+  ] as const)
+    test(`a host restarted after ${state} runs new work and never repeats earlier work`, async () => {
+      const dispatched: Array<{ key: string; requestId: string; body: unknown }> = [];
+      const ran = () => dispatched.filter((d) => d.key === "scripting.execute").length;
+      const isolatedRoot = makeIsolatedTempDir(join(tmpdir(), "pe-fence-restart-"));
+      const boot = () => bootHost({ isolatedRoot, exchange: defaultScriptExchange(dispatched) });
+      const cliCtx = mintContext({ kind: "human", via: "cli" });
+      let host = await boot();
+      const send = async (id: string, sentAt?: string) => {
+        const answer = await rawHttp(`${host.baseUrl}/pe/do`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            [HOST_CONTEXT_HEADER]: reveal(cliCtx),
+            ...(sentAt ? { [ADMISSION_RESEND_HEADER]: sentAt } : {}),
+          },
+          body: JSON.stringify({
+            id,
+            key: "op:scripting.execute",
+            target: { kind: "document", key: DOC_KEY },
+            input: { scriptContent: 'WriteLine("once");' },
+          }),
+        });
+        return JSON.parse(answer.text) as CapabilityActOutcome;
+      };
+      try {
+        const id = randomUUID();
+        const sentAt = new Date().toISOString();
+        expect((await send(id)).kind).toBe("executed");
+        expect(ran()).toBe(1);
+        await host.close();
+        lose(host.dbPath);
+        host = await boot();
+
+        expect(await send(id, sentAt)).toMatchObject(resent);
+        expect(await send(randomUUID(), sentAt)).toMatchObject({
+          kind: "refused",
+          code: "journal.discarded",
+        });
+        expect(ran()).toBe(1);
+        expect((await send(randomUUID())).kind).toBe("executed");
+        expect(ran()).toBe(2);
+      } finally {
+        retireContext(cliCtx);
+        await host.close();
+      }
+    });
 });

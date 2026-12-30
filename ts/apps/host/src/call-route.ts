@@ -136,6 +136,7 @@ import {
 } from "./settings.ts";
 import { FindingsRuntime } from "./slots/findings.ts";
 import { dispatchPlacementBuild } from "./local/build-dispatch.ts";
+import { JobRefused, type PodJobs } from "./pod-jobs.ts";
 import { pointerThread, type ThreadPointers } from "./thread-pointers.ts";
 import { settingsGatewayLocal } from "./tiered-settings.ts";
 
@@ -229,8 +230,24 @@ type LocalCall = {
   readonly scope: HostSessionScope;
   readonly identity: RequestIdentityValue;
   readonly pointers: ThreadPointers;
+  readonly jobs: PodJobs | undefined;
   readonly importSyncs: () => Promise<void>;
 };
+
+const noJobs = () =>
+  refuse(
+    "operation.unavailable",
+    409,
+    "Pod jobs run only inside the Pe Host, which is not serving this call.",
+  );
+
+function jobChange<A>(change: () => Promise<A>) {
+  return Effect.tryPromise({
+    try: change,
+    catch: (error) =>
+      error instanceof JobRefused ? refuse("domain.refused", 409, error.message) : error,
+  });
+}
 
 const homesOf = ({ scope }: LocalCall) =>
   Effect.gen(function* () {
@@ -370,6 +387,12 @@ const localReadEntries = {
     }),
   "pod.runs": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("pod.runs", call.request), listRuns),
+  "pod.jobs": (call: LocalCall) =>
+    Effect.gen(function* () {
+      const { pod } = yield* decodeRequest("pod.jobs", call.request);
+      const jobs = call.jobs ?? (yield* noJobs());
+      return yield* Effect.promise(() => jobs.list(pod));
+    }),
   "settings.tiers.read": (call: LocalCall) =>
     Effect.gen(function* () {
       const { owner } = yield* decodeRequest("settings.tiers.read", call.request);
@@ -465,6 +488,7 @@ const runReadOperation = (
   pointers: ThreadPointers,
   offer: Offer,
   kept: CaptureKinds,
+  jobs: PodJobs | undefined,
   importSyncs: () => Promise<void>,
 ) =>
   Effect.fn("Call.readOperation")(function* ({
@@ -512,6 +536,7 @@ const runReadOperation = (
             scope,
             identity,
             pointers,
+            jobs,
             importSyncs,
           })) ?? null,
       };
@@ -690,6 +715,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
   readonly readRuntime: DesktopReadRuntime;
   readonly families?: FamiliesReader["Service"];
   readonly pointers: ThreadPointers;
+  readonly jobs: PodJobs | undefined;
   readonly workspace: import("@pe/runtime").RouteWorkspace;
 }) {
   if (process.env.PE_TOOLS_CALL_FORWARD?.trim().replace(/\/$/, ""))
@@ -807,6 +833,18 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       Effect.gen(function* () {
         const input = yield* decodeRequest("pointers.dismiss", localInput);
         return composition.pointers.dismiss(pointerThread(identity.caller, input.thread), input.id);
+      }),
+    "pod.jobs.run": (localInput) =>
+      Effect.gen(function* () {
+        const { job, input, waitSeconds } = yield* decodeRequest("pod.jobs.run", localInput);
+        const jobs = composition.jobs ?? (yield* noJobs());
+        return yield* jobChange(() => jobs.run(job, input, waitSeconds));
+      }),
+    "pod.jobs.set": (localInput) =>
+      Effect.gen(function* () {
+        const input = yield* decodeRequest("pod.jobs.set", localInput);
+        const jobs = composition.jobs ?? (yield* noJobs());
+        return yield* jobChange(() => jobs.set(input));
       }),
     "alternatives.fork": designWrite(alternativeWrites["alternatives.fork"]),
     "alternatives.edit": designWrite(alternativeWrites["alternatives.edit"]),
@@ -1022,6 +1060,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     composition.pointers,
     offer,
     kept,
+    composition.jobs,
     () => composition.readRuntime.importSyncs?.() ?? Promise.resolve(),
   );
   const serviceContext = yield* Effect.context<

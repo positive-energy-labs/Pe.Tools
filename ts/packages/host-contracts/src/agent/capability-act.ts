@@ -28,6 +28,17 @@ export const scriptActInputSchema = z.strictObject({
   rollback: z.boolean().optional(),
   timeoutSeconds: z.number().finite().positive().optional(),
 });
+export const scriptLimitSeconds = ({ timeoutSeconds }: Record<string, unknown> = {}) =>
+  typeof timeoutSeconds === "number" && timeoutSeconds > 0 ? Math.min(timeoutSeconds, 3600) : 600;
+const WAIT_SECONDS: Record<string, number> = {
+  "op:action.read": 0,
+  "op:instances.open": 270,
+  "op:instances.start": 270,
+};
+export const actWaitMs = (key: string, input?: Record<string, unknown>) =>
+  (key === "op:scripting.execute" || doCapabilityKindOf(key) === "script"
+    ? scriptLimitSeconds(input) + 90
+    : (WAIT_SECONDS[key] ?? 30)) * 1000;
 export const capabilityActRequestSchema = z.union([
   capabilityActBody.extend({
     key: z
@@ -70,7 +81,11 @@ export const capabilityActOutcomeSchema = z.discriminatedUnion("kind", [
     kind: z.literal("executed"),
     result: z.discriminatedUnion("kind", [
       z.strictObject({ kind: z.literal("immediate"), data: z.json() }),
-      z.strictObject({ kind: z.literal("receipt"), receipt: actionReceiptSchema }),
+      z.strictObject({
+        kind: z.literal("receipt"),
+        receipt: actionReceiptSchema,
+        waiting: z.string().min(1).optional(),
+      }),
     ]),
   }),
   z.strictObject({

@@ -88,7 +88,7 @@ import { nativeReceiptsRoute } from "./native-receipts-route.ts";
 import type { ActivityHistory } from "./activity.ts";
 import { bluebeamSessionsRoot } from "./bluebeam-sessions.ts";
 import { activityReader, type PeaTurns } from "./reads/shell-activity.ts";
-import type { PodAutomationsService } from "./pod-jobs.ts";
+import type { PodJobs } from "./pod-jobs.ts";
 import { RevitObservations, observeDocuments } from "./revit-observations.ts";
 import { isNavigation, opsCatalogRoute, type SpaFallback } from "./ops-catalog.ts";
 import { contextCallerOf } from "./page-identity.ts";
@@ -750,7 +750,7 @@ interface PeAppOptions {
   readonly updateReader?: UpdateReader["Service"];
   readonly peaActive?: () => boolean;
   readonly peaTurns?: PeaTurns;
-  readonly automations?: PodAutomationsService;
+  readonly automations?: PodJobs;
   readonly updateFact?: (fact: UpdateFact) => void;
   readonly receipts?: ReceiptExporter;
   readonly activity?: ActivityHistory;
@@ -882,6 +882,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         readRuntime,
         workspace,
         pointers,
+        jobs: options.automations,
         families: revit ? yield* FamiliesReader : undefined,
       });
       const sdkReadings = yield* makeSdkReadings((yield* MachineOwner).current);

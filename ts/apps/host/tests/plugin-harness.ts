@@ -71,7 +71,12 @@ export function createMockPluginServer(
       shutdownRequested += 1;
     },
     providerInstances: fakeProviderInstances(),
-    threads: { read: async () => [] },
+    threads: {
+      read: async () => [],
+      run: async () => {
+        throw Error("This test host has no Pea.");
+      },
+    },
   };
 
   const t3Wss = new WebSocketServer({ noServer: true });

@@ -12,7 +12,7 @@ import { linkedCatalog, peRoutes } from "@pe/product-catalog/catalog";
 import { contextFetch as fetch } from "@pe/runtime/context";
 
 import type { RevitCatalogLoadedFamilies } from "@pe/host-contracts/generated";
-import { receiptForModel, submitAction } from "@pe/product-catalog/client/actions";
+import { receiptForModel, runningForModel, submitAction } from "@pe/product-catalog/client/actions";
 import { HostRpcCaller, type ResolvedTarget } from "../shared/host-rpc-caller.ts";
 import { coerceJsonObject } from "../shared/coerce.ts";
 import {
@@ -304,7 +304,7 @@ const runInputSchema = z.object({
     .min(1)
     .optional()
     .describe(
-      "Retry the original command id after a lost response; omitted ids use this tool call's immutable identity.",
+      "Omit it. When an answer was lost, read op:action.read with that action's id instead of sending again. Pass an id here only to repeat that exact call, with the same input.",
     ),
   file: z
     .string()
@@ -343,15 +343,22 @@ const runInputSchema = z.object({
     .describe(
       "Route rows only: expectedRevision from the route read is required for route:<name>.edit; commands use their declared revision contract.",
     ),
-  timeoutSeconds: z.number().min(5).max(900).default(300),
+  timeoutSeconds: z
+    .number()
+    .min(5)
+    .max(900)
+    .optional()
+    .describe(
+      "How long to wait for the answer. Omit it: a script is then waited for past its own limit (input.timeoutSeconds, 600 by default, 3600 at most). It never stops the action. When the wait ends first the result says state: running and names the calls that read it and stop it.",
+    ),
 });
 type RunInput = z.infer<typeof runInputSchema>;
+const waitOf = ({ timeoutSeconds }: RunInput) => timeoutSeconds && timeoutSeconds * 1000;
 
 const peDoInputSchema = z
   .strictObject({
     ...runInputSchema.shape,
     key: runInputSchema.shape.key.optional(),
-    timeoutSeconds: z.number().min(5).max(900).optional(),
     kind: z.literal("page").optional(),
     slug: pagePublicationSchema.shape.slug.optional(),
     title: pagePublicationSchema.shape.title.optional(),
@@ -383,7 +390,7 @@ export const peRead = createTool({
 export const peDo = createTool({
   id: "pe_do",
   description:
-    "Publish a Page with {kind: 'page', slug, title, html}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Synchronize stays separate from Apply; synchronize, save over, or discard project state only when directed on the intended target. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address. For retries retain the original actionId and read its receipt; never mint a replacement for an uncertain native outcome. A refusal may carry next. A key there is the call to make next. again: this same call works once what the reason names is true (read the revision again, fix the input, make a fresh plan), never an identical retry. person: only the person can do it, so tell them what the reason says. internal: Pe is at fault, so say what happened. No next: the host knows no next call, so take the reason as information and find another route.",
+    "Publish a Page with {kind: 'page', slug, title, html}, or run a capability from pe_find. Human and Pea share editable Work and semantic commands. Synchronize stays separate from Apply; synchronize, save over, or discard project state only when directed on the intended target. Stop ends this thread's remaining unstarted commands. Work edits and internal receipts stay immediate. Pass documentKey for every document capability. A Page works on the document in its address. A result with state running is healthy and unfinished: never send it again, call the read or stop it names. When an outcome is uncertain, read op:action.read with its id and check the model before sending anything new. A refusal may carry next. A key there is the call to make next. again: this same call works once what the reason names is true (read the revision again, fix the input, make a fresh plan), never an identical retry. person: only the person can do it, so tell them what the reason says. internal: Pe is at fault, so say what happened. No next: the host knows no next call, so take the reason as information and find another route.",
   inputSchema: peDoInputSchema,
   execute: async (input, context) => {
     if (input.kind === "page") {
@@ -416,6 +423,7 @@ export const peDo = createTool({
       });
     try {
       const id = parsed.actionId ?? derivedDoId(context);
+      const waitMs = waitOf(parsed);
       const wantInput = coerceJsonObject(parsed.input) as Record<string, unknown> | undefined;
       const wantTarget = toDoTarget(target, documentKey, session);
       const build = async () => ({
@@ -431,7 +439,7 @@ export const peDo = createTool({
           ? await cliDo({
               hostBaseUrl: context.host.baseUrl,
               actionId: id,
-              timeoutMs: parsed.timeoutSeconds * 1000,
+              timeoutMs: waitMs,
               resolve: async (pending) =>
                 pending
                   ? assertPendingDoMatch(id, pending, {
@@ -442,11 +450,7 @@ export const peDo = createTool({
                     })
                   : build(),
             })
-          : await callHostDoRaw(
-              context.host.baseUrl,
-              { ...(await build()), id },
-              parsed.timeoutSeconds * 1000,
-            );
+          : await callHostDoRaw(context.host.baseUrl, { ...(await build()), id }, waitMs);
       return formatDoOutcome(key, outcome);
     } catch (error) {
       return refuse(key, Agent.message(error));
@@ -545,28 +549,32 @@ function formatDoOutcome(key: string, outcome: Agent.CapabilityActOutcome) {
     return { ...refuse(key, JSON.stringify({ refusal: outcome })), refusal: outcome };
   if (outcome.kind !== "executed") return { ok: true, key, result: outcome };
   if (outcome.result.kind === "immediate") return { ok: true, key, result: outcome.result.data };
-  const receipt = outcome.result.receipt;
+  const { receipt, waiting } = outcome.result;
+  const control = Object.hasOwn(Agent.actionControls, key.slice(3));
   return {
     ok:
-      (receipt.state === "succeeded" && !receipt.targets?.some((t) => t.state !== "committed")) ||
-      Object.hasOwn(Agent.actionControls, key.slice(3)),
+      control ||
+      (receipt.state === "running"
+        ? undefined
+        : receipt.state === "succeeded" && !receipt.targets?.some((t) => t.state !== "committed")),
     key,
     target: {
       session: receipt.target.kind === "session" ? receipt.target.session : null,
       ...(receipt.target.kind === "document" ? { documentKey: receipt.target.key } : {}),
     } satisfies ResolvedTarget,
     result:
-      receipt.key === "scripting.execute" && receipt.state === "succeeded"
-        ? scriptResultForModel(receipt)
-        : receiptForModel(receipt),
+      receipt.state === "running"
+        ? runningForModel(receipt, waiting)
+        : receipt.key === "scripting.execute" && receipt.state === "succeeded"
+          ? scriptResultForModel(receipt)
+          : receiptForModel(receipt),
   };
 }
 
 type Outcome = {
-  ok: boolean;
+  ok: boolean | undefined;
   target: ResolvedTarget;
   result: unknown;
-  elapsedMs?: number;
   source?: Agent.Capability["package"];
   bytesBase64?: string;
 };
@@ -653,7 +661,7 @@ async function dispatch(
       const outcome = await callHostDoRaw(
         host.baseUrl,
         { key: row.key, input: payload, target: toDoTarget(input.target) },
-        input.timeoutSeconds * 1000,
+        waitOf(input),
       );
       const f = formatDoOutcome(row.key, outcome);
       const doc = documentTarget(input.target);
@@ -833,7 +841,7 @@ async function dispatch(
             hostBaseUrl: host.baseUrl,
             documentKey: doc.key,
             bridgeSessionId: doc.session,
-            timeoutMs: input.timeoutSeconds * 1000,
+            timeoutMs: waitOf(input),
           }).call(
             "revit.catalog.loaded-families",
             Agent.familyCatalogRequest(familyScope),
@@ -1014,7 +1022,6 @@ function scriptResultForModel(
   return {
     ok: true,
     key: action.key,
-    elapsedMs: 0,
     response:
       res?.status === "Succeeded" && diags
         ? {
@@ -1024,7 +1031,6 @@ function scriptResultForModel(
           }
         : action.result,
     action: { id: action.id, state: action.state },
-    fullReceipt: { key: "op:action.read", input: { id: action.id } },
   };
 }
 

@@ -78,7 +78,7 @@ test("Chromium: Settings > Revit names the waiting dialog title and text and doe
 
   await expect.poll(sectionText).toContain(`"${TITLE}": "${TEXT}"`);
   const rowText = await sectionText();
-  expect(rowText).toContain("Answer it in Revit");
+  expect(rowText).toContain("until the dialog is answered");
   expect(rowText).toContain("dialog");
   expect(rowText).not.toMatch(/\bready\b/);
   expect(await statusText()).toContain(`Revit 2026 waits on "${TITLE}": "${TEXT}"`);

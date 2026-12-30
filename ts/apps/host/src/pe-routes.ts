@@ -174,10 +174,6 @@ interface PeRoutesOptions {
   peaRun?: (
     body: z.infer<typeof Agent.peaRunRequestSchema>,
   ) => Promise<z.infer<typeof Agent.peaRunResultSchema>>;
-  listAutomations?: () => Promise<z.infer<typeof Agent.automationsListSchema>>;
-  configureAutomations?: (
-    body: z.infer<typeof Agent.automationsConfigureRequestSchema>,
-  ) => Promise<z.infer<typeof Agent.automationsConfigureResultSchema>>;
   openDocuments: () => Promise<unknown>;
   listDocuments?: () => Promise<z.output<(typeof peRoutes)["documents.list"]["output"]>>;
   capturePage?: (input: {
@@ -440,23 +436,16 @@ export function createPeRoutes(options: PeRoutesOptions) {
 
     "pea.run": async ({ body }) => {
       if (!options.peaRun)
-        return json({ error: "Pea thread launch is unavailable on this host." }, 503);
+        return json(
+          { error: "This host runs no Pod jobs. Open Pe.Tools, then call pea.run on its host." },
+          503,
+        );
       try {
         return json(await options.peaRun(body));
       } catch (error) {
         return json({ error: error instanceof Error ? error.message : String(error) }, 502);
       }
     },
-
-    "automations.list": async () =>
-      options.listAutomations
-        ? json(await options.listAutomations())
-        : json({ runnerScopes: [], automations: [] }),
-
-    "automations.configure": async ({ body }) =>
-      options.configureAutomations
-        ? json(await options.configureAutomations(body))
-        : json({ error: "Pod automations are unavailable on this host." }, 503),
 
     "decisions.citation": ({ params, url }) =>
       options.openCitation(params.sha256!, Object.fromEntries(url.searchParams)),
@@ -709,9 +698,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
         },
         {
           actionId: body.id ?? headerActionId,
-          ...(wait && (body.key === "op:instances.open" || body.key === "op:instances.start")
-            ? { timeoutMs: Math.min(270, Number(wait[1])) * 1000 }
-            : {}),
+          ...(wait && { timeoutMs: Number(wait[1]) * 1000 }),
           sentAt: request.headers.get(Agent.ADMISSION_RESEND_HEADER) ?? undefined,
           onResolvedTarget: (target) => {
             resolvedTarget = target;

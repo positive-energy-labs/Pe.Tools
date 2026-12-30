@@ -34,5 +34,10 @@ export const cellEditRequestSchema = z.strictObject({
 export type CellEditRequest = z.output<typeof cellEditRequestSchema>;
 export type CellRefusal = { readonly target: CellTarget; readonly reason: string };
 export type CellEditResult =
-  | { ok: true; gestureId: string; drafts: z.output<typeof workHandleSchema>[] }
+  | {
+      ok: true;
+      gestureId: string;
+      drafts: z.output<typeof workHandleSchema>[];
+      kept?: string[];
+    }
   | (RouteRefusal & { cells: CellRefusal[] });

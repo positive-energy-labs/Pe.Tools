@@ -25,7 +25,6 @@ import {
   readCliStdin,
   readPlaceOpening,
   resolveCliScriptContent,
-  scriptClientTimeoutMs,
   unwrapDoOutcome,
 } from "../shared/scripting.ts";
 import { readCatalog } from "./capability-tools.ts";
@@ -440,7 +439,7 @@ export class PeaCliCommands {
           const outcome = await cliDo({
             hostBaseUrl: scope.hostBaseUrl,
             actionId,
-            timeoutMs: this.options.timeoutMs ?? scriptClientTimeoutMs(timeoutSeconds),
+            timeoutMs: this.options.timeoutMs,
             resolve: async (pending) => {
               if (pending) {
                 assertPendingDoMatch(actionId, pending, { key: "op:scripting.execute", target });
@@ -490,10 +489,7 @@ export class PeaCliCommands {
               };
             },
           });
-          const result = unwrapDoOutcome(
-            "op:scripting.execute",
-            outcome,
-          ) as HostOpResponse<"scripting.execute">;
+          const result = unwrapDoOutcome(outcome) as HostOpResponse<"scripting.execute">;
           if (result.status !== "Succeeded") process.exitCode = 1;
           if (ctx.values.json) process.stdout.write(`${JSON.stringify(result)}\n`);
           else writeScriptExecution(result);
@@ -602,7 +598,7 @@ export class PeaCliCommands {
     return new ScriptingTools({
       ...this.documentScope(values),
       actionId: asOptionalString(values.actionId),
-      timeoutMs: this.options.timeoutMs ?? scriptClientTimeoutMs(undefined),
+      timeoutMs: this.options.timeoutMs,
       workspaceKey: resolveWorkspaceKey(
         asOptionalString(values.workspace) ?? this.options.workspaceKey,
       ),

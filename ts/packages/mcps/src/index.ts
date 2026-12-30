@@ -11,8 +11,6 @@ export type { PeaCliCommandOptions } from "./pea/PeaCliCommands.ts";
 export { startPeaMcp } from "./stdio.ts";
 export {
   ScriptingTools,
-  bootstrapScriptWorkspace,
-  executeScriptViaHost,
   scriptBootstrapInputSchema,
   scriptExecuteInputSchema,
 } from "./shared/scripting.ts";

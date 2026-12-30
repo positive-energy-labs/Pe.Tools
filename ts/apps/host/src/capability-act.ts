@@ -2,6 +2,7 @@ import {
   actionAdmissionSchema,
   actionControls,
   actionReceiptSchema,
+  actWaitMs,
   canonicalRouteInput,
   capabilityActOutcomeSchema,
   dialogWords,
@@ -33,6 +34,7 @@ import {
   type JsonValue,
   type Machine,
   type RefusalCode,
+  type SdkSessionSelection,
 } from "@pe/host-contracts/agent";
 import { join } from "node:path";
 import { withMintedContext } from "./page-identity.ts";
@@ -141,20 +143,21 @@ export function resolveOperationIntent(key: string) {
   };
 }
 
-function executionOutcome(key: string, raw: unknown): CapabilityActOutcome {
-  if (raw && typeof raw === "object" && "state" in raw && raw.state === "detached") {
-    const id = "id" in raw && typeof raw.id === "string" ? raw.id : undefined;
-    const say =
-      "reason" in raw && typeof raw.reason === "string"
-        ? raw.reason
-        : `Result unconfirmed. Recover ${id ?? ""}.`;
-    return actRefusal("capability.pending", say, id);
-  }
+const behindDialog = (
+  actionId: string,
+  session: SdkSessionSelection,
+  dialogs: Parameters<typeof dialogWords>[0],
+) =>
+  `Revit is showing ${dialogWords(dialogs)}, and this action waits behind it. It was sent once and is not lost. Nothing else runs in that Revit until the dialog is answered. See it with op:instances.read ${JSON.stringify({ read: "dialogs", session })}; op:instances.dialogs can dismiss a window in a Revit that Pe.Tools started. Once the dialog is answered the action continues by itself, and op:action.read ${JSON.stringify({ id: actionId })} returns its result.`;
+
+function executionOutcome(key: string, raw: unknown, waiting?: string): CapabilityActOutcome {
   const receipt = actionReceiptSchema.safeParse(raw).data;
-  if (!key.startsWith("revit:"))
+  if (!key.startsWith("revit:") || receipt?.state === "running")
     return capabilityActOutcomeSchema.parse({
       kind: "executed",
-      result: receipt ? { kind: "receipt", receipt } : { kind: "immediate", data: raw ?? null },
+      result: receipt
+        ? { kind: "receipt", receipt, ...(waiting && { waiting }) }
+        : { kind: "immediate", data: raw ?? null },
     });
   const commandId = key.slice(6);
   const fail =
@@ -214,12 +217,6 @@ export type CapabilityActPorts = {
   ) => Promise<CapabilityActOutcome>;
 };
 
-const waitBudgetMs = (op: string, input: Record<string, unknown>, override?: number) =>
-  override ??
-  (op === "scripting.execute"
-    ? ((typeof input.timeoutSeconds === "number" ? input.timeoutSeconds : 600) + 90) * 1000
-    : 30_000);
-
 const asWriter = (identity: RequestIdentityValue, runs: RunRegistry["Service"]) =>
   writer(identity).pipe(Effect.provideService(RunRegistry, runs));
 
@@ -265,27 +262,26 @@ export async function actCapability(
                 : target.kind === "document" &&
                   x.attachment?.documents?.some((d) => d.key === target.key),
             );
-            if (s?.row.custody === "controlled" && s.row.dialogs?.length)
-              return {
-                state: "detached" as const,
+            if (s?.row.dialogs?.length)
+              return behindDialog(
                 id,
-                reason: `Revit waits on ${dialogWords(s.row.dialogs)}. Answer it in Revit.${caller.kind === "pea" ? " Do not send this action again." : ""} Recover ${id}.`,
-              };
+                s.row.process ? { pid: s.row.process.pid } : { id: s.row.launchId },
+                s.row.dialogs,
+              );
             yield* Effect.sleep("1 second");
           }
         });
 
-  const settle = (row: ActionReceipt) =>
-    row.state !== "running"
-      ? row
-      : run(
-          Effect.race(journal.wait(row.id), waitDialog(row)).pipe(
-            Effect.timeoutOption(Math.max(1, waitBudgetMs(row.key, row.input, options?.timeoutMs))),
-            Effect.map((s) =>
-              Option.isSome(s) ? s.value : { state: "detached" as const, id: row.id },
-            ),
-          ),
-        );
+  const settle = async (row: ActionReceipt) => {
+    if (row.state !== "running") return executionOutcome(key, row);
+    const end = await run(
+      Effect.race(journal.wait(row.id), waitDialog(row)).pipe(
+        Effect.timeoutOption(Math.max(1, options?.timeoutMs ?? actWaitMs(key, row.input))),
+        Effect.map(Option.getOrElse(() => row)),
+      ),
+    );
+    return typeof end === "string" ? executionOutcome(key, row, end) : executionOutcome(key, end);
+  };
 
   try {
     if (kind === "tool" || kind === "page") {
@@ -338,11 +334,16 @@ export async function actCapability(
             return (yield* journal.cancel(id, yield* asWriter(identity, runs))).receipt;
           const [row] = yield* journal.read({ id });
           return (
-            row ?? (yield* refuse("action.unknown", 404, `Action '${id}' has no admitted receipt`))
+            row ??
+            (yield* refuse(
+              "action.unknown",
+              404,
+              `Pe.Tools has no record of action '${id}'. It never arrived, or its history was cleared. Check the model before sending it again.`,
+            ))
           );
         }),
       );
-      return executionOutcome(key, receipt);
+      return ck === "action.read" ? settle(receipt) : executionOutcome(key, receipt);
     }
 
     const cmd =
@@ -366,7 +367,7 @@ export async function actCapability(
           ...(options?.sentAt !== undefined && { resent: true, sentAt: options.sentAt }),
         }),
       );
-      if (row) return executionOutcome(key, await settle(row));
+      if (row) return settle(row);
     }
 
     if (isCommandLike) await run(asWriter(identity, runs));
@@ -570,7 +571,7 @@ export async function actCapability(
         },
       ),
     );
-    return executionOutcome(key, await settle(admitted));
+    return await settle(admitted);
   } catch (error) {
     if (error instanceof Refused) return refuseUnsent(error.problem, error.message, error);
     const refusal =

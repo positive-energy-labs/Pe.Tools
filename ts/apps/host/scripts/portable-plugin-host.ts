@@ -27,6 +27,9 @@ const stop = () =>
 const unavailable = async () => {
   throw Error("Provider settings require a p3 runtime.");
 };
+const noPea = async () => {
+  throw Error("This host has no Pea. Restart it with --t3-dir <built p3 checkout> to run one.");
+};
 const register: typeof registerPePlugin = (await import(pathToFileURL(entry).href)).default;
 await register({
   registerHttpHandler: (handle) =>
@@ -51,7 +54,7 @@ await register({
   registerAgent() {},
   registerMcpServer() {},
   providerInstances: { read: unavailable, apply: unavailable },
-  threads: { read: async () => [] },
+  threads: { read: async () => [], run: noPea },
   onListening: (cb) => listening.push(cb),
   onShutdown: (cb) => shutdown.push(cb),
   requestShutdown: () => {
