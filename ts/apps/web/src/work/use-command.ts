@@ -132,6 +132,7 @@ export type CommandOutcome = { readonly targets?: ActionReceipt["targets"] } & (
       readonly kind: "failed";
       readonly id: string;
       readonly error: string;
+      readonly code?: string;
       readonly mayHaveRun?: true;
     }
   | { readonly kind: "detached"; readonly id: string }
@@ -166,6 +167,7 @@ export function outcomeOf(
     id: row.id,
     targets: row.targets,
     error: "error" in row ? row.error : `Command ${row.state}`,
+    ...(row.refusal && { code: "code" in row.refusal ? row.refusal.code : row.refusal.kind }),
     ...(row.state === "unknown" ? { mayHaveRun: true } : {}),
   };
 }
@@ -180,7 +182,9 @@ export async function sendOnce(
   try {
     return outcomeOf(await submit({ id, key, target, input }), id);
   } catch (error) {
-    return { kind: "failed", id, error: error instanceof Error ? error.message : String(error) };
+    const code = (error as { refusal?: { code?: string } })?.refusal?.code;
+    const msg = error instanceof Error ? error.message : String(error);
+    return { kind: "failed", id, error: msg, code };
   }
 }
 
