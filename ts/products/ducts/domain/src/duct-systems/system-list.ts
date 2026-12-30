@@ -8,7 +8,7 @@ import { markOf } from "../element-label.ts";
 export function systemList(
   snapshot: DuctSnapshot,
   calcs: readonly Calc[] | null,
-): import("@pe/ducts-contract/duct-systems/ducts-read").DuctsPricingData["analysis"]["systems"] {
+): import("@pe/ducts/contract/duct-systems/ducts-read").DuctsPricingData["analysis"]["systems"] {
   const nodes = new Map(snapshot.nodes.map((n) => [n.id, n]));
   const equipment = new Set(snapshot.nodes.filter((n) => n.kind === "equipment").map((n) => n.id));
   const systems = systemsOf(snapshot);

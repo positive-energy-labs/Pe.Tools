@@ -2,7 +2,7 @@ import type { RhvacFile, RhvacRow } from "@pe/host-internal/rhvac-file";
 import type {
   RhvacAssemblyCatalogData,
   RhvacExtractData,
-} from "@pe/rooms-contract/local-operations";
+} from "@pe/rooms/contract/local-operations";
 import { sha256Hex } from "@pe/host-core";
 
 function finite(value: unknown, field: string): number {

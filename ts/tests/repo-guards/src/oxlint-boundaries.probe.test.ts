@@ -79,7 +79,7 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
   ],
   "shared-pkg-imports-product": [
     "packages/runtime/src/bad-prod.ts",
-    `import { x } from "@pe/ducts-contract";\nexport { x };\n`,
+    `import { x } from "@pe/ducts/product";\nexport { x };\n`,
     "import-boundaries",
   ],
   "shared-pkg-imports-mcps": [
@@ -159,12 +159,57 @@ const flagged: Record<string, [relPath: string, source: string, rule: string]> =
   ],
   "product-layer-upward": [
     "products/ducts/contract/src/fans/bad-layer.ts",
-    `import { x } from "@pe/ducts-web/fans/mount";\nexport { x };\n`,
+    `import { x } from "@pe/ducts/web/fans/mount";\nexport { x };\n`,
+    "product-layers",
+  ],
+  "contract-imports-domain-root": [
+    "products/ducts/contract/src/bad-root.ts",
+    `import type { DuctNode } from "@pe/ducts";`,
+    "product-layers",
+  ],
+  "contract-inline-type-imports-host": [
+    "products/ducts/contract/src/bad-type.ts",
+    `export type Host = typeof import("@pe/ducts/host");`,
+    "product-layers",
+  ],
+  "contract-imports-host": [
+    "products/ducts/contract/src/bad-host.ts",
+    `export * from "../../host/src/index.ts";`,
+    "product-layers",
+  ],
+  "domain-imports-host": [
+    "products/ducts/domain/src/bad-host.ts",
+    `export * from "@pe/ducts/host/product/fans";`,
+    "product-layers",
+  ],
+  "domain-imports-web": [
+    "products/ducts/domain/src/bad-web.ts",
+    `import "../../web/src/fans/mount.tsx";`,
+    "product-layers",
+  ],
+  "no-host-imports-web": [
+    "products/ducts/host/src/bad-web.ts",
+    `export const mount = () => import("@pe/ducts/web/fans/mount");`,
+    "product-layers",
+  ],
+  "no-web-imports-host": [
+    "products/ducts/web/src/bad-host.ts",
+    `import "../../host/src/index.ts";`,
+    "product-layers",
+  ],
+  "product-layer-private-export": [
+    "products/ducts/web/src/bad-private.ts",
+    `import "@pe/ducts/contract/private";`,
+    "product-layers",
+  ],
+  "product-layer-cross-product-relative-contract": [
+    "products/rooms/web/src/bad-relative.ts",
+    `import "../../../ducts/contract/src/product.ts";`,
     "product-layers",
   ],
   "product-layer-cross-product-domain": [
     "products/rooms/web/src/bad-layer.ts",
-    `import { x } from "@pe/ducts-domain/airflow";\nexport { x };\n`,
+    `import { x } from "@pe/ducts/domain/airflow";\nexport { x };\n`,
     "product-layers",
   ],
   "route-chrome-pane-import": [
@@ -304,9 +349,17 @@ const allowed: Record<string, [relPath: string, source: string]> = {
     "apps/web/src/families/ok-sel.tsx",
     `declare function useState<T>(x: T): [T, (v: T) => void];\ndeclare function useRef<T>(x: T): { current: T };\nexport function C() { const [selection] = useState<boolean>(false); const activeId = useRef<HTMLInputElement | null>(null); return [selection, activeId]; }\n`,
   ],
+  "product-layer-downward-domain": [
+    "products/ducts/host/src/ok-layer.ts",
+    `import "@pe/ducts"; import "../../domain/src/airflow.ts";`,
+  ],
+  "product-layer-cross-product-contract": [
+    "products/rooms/contract/src/ok-layer.ts",
+    `import "@pe/loads/contract/house";`,
+  ],
   "product-layer-downward-contract": [
     "products/ducts/web/src/fans/ok-layer.ts",
-    `import { x } from "@pe/ducts-contract/product/fans";\nexport { x };\n`,
+    `import { x } from "@pe/ducts/product/fans";\nexport { x };\n`,
   ],
   "host-core-effect-stream-run": [
     "packages/host-core/src/ok-stream.ts",

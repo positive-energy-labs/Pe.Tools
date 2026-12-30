@@ -1,6 +1,6 @@
 import { gestures, openBrowser } from "@pe/browser";
 import { routeAddress, subjectCode } from "@pe/host-contracts/agent";
-import type { DuctsPricingData } from "@pe/ducts-contract/duct-systems/ducts-read";
+import type { DuctsPricingData } from "@pe/ducts/contract/duct-systems/ducts-read";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";

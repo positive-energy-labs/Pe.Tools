@@ -1,8 +1,8 @@
 import revitAnswers from "../../../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
-import { ductEnds } from "@pe/ducts-domain/ruling-review";
-import { rulingDecision } from "@pe/ducts-domain/rulings";
-import { snapshot } from "@pe/ducts-domain/test-fixture";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import { ductEnds } from "@pe/ducts/domain/ruling-review";
+import { rulingDecision } from "@pe/ducts/domain/rulings";
+import { snapshot } from "@pe/ducts/domain/test-fixture";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 import {
   bindWork,
   canonicalRouteInput,
@@ -37,8 +37,8 @@ import { HEAVY_READ_KINDS, jsonCacheCodec } from "@pe/host-core/cache";
 import type { Sha256 } from "@pe/host-core/ports";
 import { collectFeedDeps, FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { host as fanHost } from "../fans/product.ts";
-import { fansDocumentSchema } from "@pe/ducts-contract/fans/fans";
-import price from "@pe/ducts-domain/fixtures/catalogs/price-lbp/catalog.json" with { type: "json" };
+import { fansDocumentSchema } from "@pe/ducts/contract/fans/fans";
+import price from "@pe/ducts/domain/fixtures/catalogs/price-lbp/catalog.json" with { type: "json" };
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Stream } from "effect";
 import { expect } from "vite-plus/test";
 import { z } from "zod";

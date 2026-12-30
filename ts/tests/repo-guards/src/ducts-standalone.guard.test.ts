@@ -103,24 +103,19 @@ it("ducts production code uses portable dependencies", () => {
 });
 
 it("typechecks the package root without Node globals, agent barrel or generated dependencies", () => {
-  const root = createRequire(resolve(domain, "package.json")).resolve("@pe/ducts-domain");
-  const config = ts.getParsedCommandLineOfConfigFile(
-    resolve(domain, "tsconfig.standalone.json"),
-    {},
-    {
-      ...ts.sys,
-      onUnRecoverableConfigFileDiagnostic: (error) => {
-        throw Error(ts.flattenDiagnosticMessageText(error.messageText, "\n"));
-      },
-    },
-  );
-  if (!config) throw Error("No standalone config");
-  expect(config.errors).toEqual([]);
-  expect(config.options.types).toEqual([]);
-  expect(config.fileNames).toEqual([root.replaceAll("\\", "/")]);
-  expect(config.options.skipLibCheck).toBe(false);
-  expect(config.options.noUncheckedSideEffectImports).toBe(true);
-  const program = ts.createProgram([root], config.options);
+  const root = createRequire(resolve(domain, "../package.json")).resolve("@pe/ducts");
+  const program = ts.createProgram([root], {
+    module: ts.ModuleKind.NodeNext,
+    target: ts.ScriptTarget.ESNext,
+    lib: ["lib.es2023.d.ts", "lib.webworker.d.ts"],
+    types: [],
+    noEmit: true,
+    strict: true,
+    allowImportingTsExtensions: true,
+    verbatimModuleSyntax: true,
+    noUncheckedSideEffectImports: true,
+    erasableSyntaxOnly: true,
+  });
   const diagnostics = ts.getPreEmitDiagnostics(program);
   expect(
     ts.formatDiagnostics(diagnostics, {
@@ -147,7 +142,7 @@ it("shares the C# vocabulary in native order", () => {
 it("loads the public study functions directly in plain Node", () => {
   const study = `import { toCapture, suggestRoster, rosterInputs, resolveInputs, buildCalc,
     isCompleteClaim, solve, materials, toGrids, FIRM_SEED, DUCTS_DEFAULT_CRITERIA }
-    from "@pe/ducts-domain";`;
+    from "@pe/ducts";`;
   execFileSync(process.execPath, ["--input-type=module", "--eval", study], { cwd: domain });
 });
 

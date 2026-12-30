@@ -7,7 +7,7 @@ import { survey } from "./survey.ts";
 import { resolveInputs } from "./calc/inputs.ts";
 import { FIRM_SEED, workLayer } from "./input-layers.ts";
 import { elementSubject } from "./work-subject.ts";
-import type { DuctsDesign } from "@pe/ducts-contract/system-work";
+import type { DuctsDesign } from "@pe/ducts/contract/system-work";
 import { designOf } from "./test-design.ts";
 import {
   connOf,

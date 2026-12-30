@@ -5,24 +5,24 @@ import {
   type SubjectKey,
 } from "@pe/web-kernel/attention";
 import { useElementIndex } from "@pe/web-kernel/element-index";
-import type { SystemNote } from "@pe/ducts-domain/duct-systems/system-list-search";
+import type { SystemNote } from "@pe/ducts/domain/duct-systems/system-list-search";
 import { LeaderDiagram } from "../leader-diagram";
 import { List, Scroll, Table, useCollection, type Column, type RowParts } from "@pe/ui/list";
 import { Popover, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
 import { Button, Empty, OutcomeLine } from "@pe/ui/write";
 import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from "react";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 import { tableOf, type Priced } from "./priced.ts";
 import type { LossesWork } from "../../work.ts";
 import { assignFamilyRule } from "./rule-assignment.tsx";
 import { barRows, ruleConditions, selectedBarRow, type BarRow } from "./bar-model.ts";
-import { fanLoad } from "@pe/ducts-domain/duct-systems/fan-headroom";
-import type { Provisional } from "@pe/ducts-domain/calc-runs";
+import { fanLoad } from "@pe/ducts/domain/duct-systems/fan-headroom";
+import type { Provisional } from "@pe/ducts/domain/calc-runs";
 import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
 import { col, hint as hinted, revit } from "./words.tsx";
 
-import type { Split, SplitPart } from "@pe/ducts-domain/duct-systems/loss-split";
-import type { systemList } from "@pe/ducts-domain/duct-systems/system-list";
+import type { Split, SplitPart } from "@pe/ducts/domain/duct-systems/loss-split";
+import type { systemList } from "@pe/ducts/domain/duct-systems/system-list";
 
 import { DuctsOwner } from "../pane-context.tsx";
 

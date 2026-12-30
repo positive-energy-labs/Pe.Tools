@@ -1,4 +1,4 @@
-import type { House, HouseSurface } from "@pe/loads-contract/house";
+import type { House, HouseSurface } from "@pe/loads/contract/house";
 
 import { interpolate, interpolateWithin, stepAt } from "./interpolate.ts";
 import { type Rate, step } from "./rate.ts";

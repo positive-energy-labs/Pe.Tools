@@ -4,14 +4,14 @@ import {
   LOADS_REPORT,
   LOADS_SYSTEMS,
   type ImportedLoadReport,
-} from "@pe/loads-contract/imported-report";
-import { chosenHouse, LOADS_CALCULATED } from "@pe/loads-contract/calculated-loads";
-import { product } from "@pe/loads-contract/product";
+} from "@pe/loads/contract/imported-report";
+import { chosenHouse, LOADS_CALCULATED } from "@pe/loads/contract/calculated-loads";
+import { product } from "@pe/loads/product";
 import {
   importedLoadReport,
   publishedReport,
   publishedSystems,
-} from "@pe/loads-contract/read-report";
+} from "@pe/loads/contract/read-report";
 import { implement, type HostOffers } from "@pe/host-internal/product";
 import { readRhvacCopy, readRhvacFile, rhvacFileName } from "@pe/host-internal/rhvac-file";
 import { Effect, Option } from "effect";

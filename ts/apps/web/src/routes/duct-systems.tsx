@@ -3,17 +3,17 @@ import { createFileRoute } from "@tanstack/react-router";
 import { type Many, type SubjectRefCode } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { routeDeclarations } from "@pe/host-contracts/agent/route-manifest";
-import { DUCTS_DETAIL_LIMIT } from "@pe/ducts-contract/duct-systems/ducts-read";
-import { ductSystemsWork } from "@pe/ducts-contract/product/duct-systems";
-import { useDuctAttention } from "@pe/ducts-web/attention";
-import { describeInputHistory } from "@pe/ducts-web/calc/input-history.neutral";
+import { DUCTS_DETAIL_LIMIT } from "@pe/ducts/contract/duct-systems/ducts-read";
+import { ductSystemsWork } from "@pe/ducts/product/duct-systems";
+import { useDuctAttention } from "@pe/ducts/web/attention";
+import { describeInputHistory } from "@pe/ducts/web/calc/input-history.neutral";
 import {
   presentFan,
   presentHeal,
   presentLosses,
   revitWarnings,
   withWarnings,
-} from "@pe/ducts-web/reviews";
+} from "@pe/ducts/web/reviews";
 import {
   network as networkRead,
   pricing as pricingRead,
@@ -24,9 +24,9 @@ import {
   type DuctsPricingData,
   type DuctsRosterData,
   type RoomTerminalsData,
-} from "@pe/ducts-web/duct-systems/context";
-import { ductCells } from "@pe/ducts-web/duct-systems/cell-names";
-import { designCalc } from "@pe/ducts-web/duct-systems/design-calc";
+} from "@pe/ducts/web/duct-systems/context";
+import { ductCells } from "@pe/ducts/web/duct-systems/cell-names";
+import { designCalc } from "@pe/ducts/web/duct-systems/design-calc";
 import {
   AllRulesBody,
   InboxBody,
@@ -34,7 +34,7 @@ import {
   RulesBody,
   SystemsPane,
   TreePane,
-} from "@pe/ducts-web/duct-systems/screen/screen";
+} from "@pe/ducts/web/duct-systems/screen/screen";
 import { Scroll } from "@pe/ui/list";
 import { Loading, Pane, Split } from "@pe/ui/pane";
 import { useShellNavigation } from "#/frame/navigation";

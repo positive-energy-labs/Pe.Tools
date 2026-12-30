@@ -2,8 +2,8 @@ import { useId, useMemo, useRef, useState } from "react";
 import { EMPTY, Menu, useCollection, type Node, type Query } from "@pe/ui/list";
 import { Button, useKeys } from "@pe/ui/write";
 import { elementKey } from "@pe/web-kernel/element-index";
-import { NO_SYSTEM, systemsOf } from "@pe/ducts-domain/system-scope";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import { NO_SYSTEM, systemsOf } from "@pe/ducts/domain/system-scope";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 
 export type GoTarget = { system: string; id: number | null };
 type Item = GoTarget & {

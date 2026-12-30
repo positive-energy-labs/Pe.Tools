@@ -1,0 +1,40 @@
+{
+  "name": "@pe/rooms",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./contract/local-operations": "./contract/src/local-operations.ts",
+    "./contract/slots": "./contract/src/slots.ts",
+    "./contract/takeoffs": "./contract/src/takeoffs.ts",
+    "./host": "./host/src/index.ts",
+    "./host/product": "./host/src/product.ts",
+    "./host/rhvac": "./host/src/rhvac-portable.ts",
+    "./host/takeoff-projection": "./host/src/takeoff-ops.ts",
+    "./product": "./contract/src/product.ts",
+    "./web/house": "./web/src/house.tsx",
+    "./web/screen": "./web/src/screen.tsx",
+    "./web/takeoffs": "./web/src/takeoffs.tsx"
+  },
+  "scripts": {
+    "check": "vp exec tsc --noEmit",
+    "test": "vp test run"
+  },
+  "dependencies": {
+    "@pe/host-contracts": "workspace:*",
+    "@pe/host-core": "workspace:*",
+    "@pe/host-internal": "workspace:*",
+    "@pe/loads": "workspace:*",
+    "@pe/ui": "workspace:*",
+    "@pe/web-kernel": "workspace:*",
+    "effect": "catalog:",
+    "react": "^19.2.0",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/react": "^19.2.10",
+    "typescript": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

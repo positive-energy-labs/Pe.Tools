@@ -1,11 +1,11 @@
 import type { Change } from "@pe/host-contracts/agent/draft";
-import { elementSubject } from "@pe/ducts-domain/work-subject";
+import { elementSubject } from "@pe/ducts/domain/work-subject";
 import type { DuctsApply, DuctsAssignFan, DuctsHeal } from "@pe/host-contracts/generated";
-import { fanApplyRows } from "@pe/ducts-domain/staged";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
-import type { HealPlan } from "@pe/ducts-domain/heal";
-import { putBackLimits } from "@pe/ducts-contract/fans/put-back";
-import { healSystems, healWords, networkWord, outcomeWords } from "@pe/ducts-domain/words";
+import { fanApplyRows } from "@pe/ducts/domain/staged";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
+import type { HealPlan } from "@pe/ducts/domain/heal";
+import { putBackLimits } from "@pe/ducts/contract/fans/put-back";
+import { healSystems, healWords, networkWord, outcomeWords } from "@pe/ducts/domain/words";
 type ReviewEvidence = {
   readonly heal?: import("@pe/host-contracts/agent").Immutable<Pick<HealPlan, "groups">> | null;
   readonly page?: { readonly stage?: "network" | "calc" };
@@ -22,7 +22,7 @@ type ReviewEvidence = {
     };
   };
 };
-import { elementLabeler as subjectNamer } from "@pe/ducts-domain/element-label";
+import { elementLabeler as subjectNamer } from "@pe/ducts/domain/element-label";
 
 const responseOf = <T>(result: unknown): T => {
   const envelope = result as { response?: T; value?: T };

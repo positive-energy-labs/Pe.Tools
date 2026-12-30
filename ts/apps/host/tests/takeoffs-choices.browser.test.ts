@@ -7,7 +7,7 @@ import { expect, test } from "vite-plus/test";
 import { webClient } from "../../../scripts/web-paths.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { DOC_KEY, SESSION_ID } from "./action-host.ts";
-import { regionCode } from "@pe/rooms-contract/product";
+import { regionCode } from "@pe/rooms/product";
 import { bootRooms } from "./rooms-house-world.ts";
 
 const shots =

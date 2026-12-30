@@ -1,5 +1,5 @@
 import type { RouteStatePatch } from "@pe/host-contracts/agent";
-import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
+import type { DuctsDesign } from "@pe/ducts/contract/duct-systems/ducts";
 
 export interface LossesWork {
   doc: DuctsDesign | null;

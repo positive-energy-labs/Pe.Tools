@@ -1,7 +1,7 @@
 import { legendWord, type LegendWord } from "./legend";
-import type { DuctFinding } from "@pe/ducts-contract/finding";
-import { ISSUE_BLOCKS, type Blocks, type IssueKind } from "@pe/ducts-domain/issues";
-import { INFERRED_KINDS } from "@pe/ducts-domain/proximity";
+import type { DuctFinding } from "@pe/ducts/contract/finding";
+import { ISSUE_BLOCKS, type Blocks, type IssueKind } from "@pe/ducts/domain/issues";
+import { INFERRED_KINDS } from "@pe/ducts/domain/proximity";
 import { ElementText } from "./subject-text.tsx";
 export type Tone = "alarm" | "caution";
 export interface IssueKindInfo {

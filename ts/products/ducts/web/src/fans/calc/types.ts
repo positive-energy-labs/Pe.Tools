@@ -1,5 +1,5 @@
 import type { ListSearch } from "@pe/host-contracts/agent/list-search";
-import { openFanCalcSchema } from "@pe/ducts-contract/product/fans";
+import { openFanCalcSchema } from "@pe/ducts/product/fans";
 import type { Immutable } from "@pe/host-contracts/agent";
 import type { z } from "zod";
 export type OpenCalc = Immutable<z.output<typeof openFanCalcSchema>>;

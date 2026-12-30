@@ -7,8 +7,8 @@ import {
   houseChoice,
   LOADS_CALCULATED,
   NO_TABLES,
-} from "@pe/loads-contract/calculated-loads";
-import { IMPORTED_MARK, loadsSystemsReading } from "@pe/loads-contract/imported-report";
+} from "@pe/loads/contract/calculated-loads";
+import { IMPORTED_MARK, loadsSystemsReading } from "@pe/loads/contract/imported-report";
 import { expect, it } from "vite-plus/test";
 import { assemble } from "../../../products/loads/domain/src/assemble.ts";
 import { tables } from "../../../products/loads/domain/src/made-up-tables.fixture.ts";

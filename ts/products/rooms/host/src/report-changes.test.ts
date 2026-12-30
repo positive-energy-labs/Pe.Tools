@@ -1,5 +1,5 @@
 import { decisionSubject } from "@pe/host-contracts/agent";
-import { loadsReportReading } from "@pe/loads-contract/imported-report";
+import { loadsReportReading } from "@pe/loads/contract/imported-report";
 import { expect, test } from "vite-plus/test";
 import { reportChanges, type ReportRooms } from "./report-changes.ts";
 

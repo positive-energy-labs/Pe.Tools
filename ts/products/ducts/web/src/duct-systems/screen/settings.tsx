@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { DUCT_AIR_TYPES, type DuctAirType } from "@pe/ducts-contract/system-work";
+import { DUCT_AIR_TYPES, type DuctAirType } from "@pe/ducts/contract/system-work";
 import { Input, OutcomeLine } from "@pe/ui/write";
 import { coloursOf } from "../../colours.ts";
 import type { LossesWork } from "../../work.ts";

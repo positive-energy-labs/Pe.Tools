@@ -1,5 +1,5 @@
-import type { FamiliesReader } from "@pe/families-host";
-import { readFamily } from "@pe/families-host";
+import type { FamiliesReader } from "@pe/families/host";
+import { readFamily } from "@pe/families/host";
 import {
   ADMISSION_RESEND_HEADER,
   actionAdmissionSchema,

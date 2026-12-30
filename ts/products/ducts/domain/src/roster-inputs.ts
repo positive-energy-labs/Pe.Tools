@@ -1,4 +1,4 @@
-import type { DuctsInputs } from "@pe/ducts-contract/duct-inputs";
+import type { DuctsInputs } from "@pe/ducts/contract/duct-inputs";
 export const rosterInputs = (inputs: DuctsInputs) => ({
   kinds: Object.fromEntries(
     Object.entries(inputs.units).flatMap(([id, u]) =>

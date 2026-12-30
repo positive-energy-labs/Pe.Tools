@@ -4,18 +4,18 @@ import {
   fanDetailLimitMessage,
   fansCalcData,
   openFanCalcSchema,
-} from "@pe/ducts-contract/product/fans";
-import { ductsDesign } from "@pe/ducts-contract/duct-systems/ducts";
+} from "@pe/ducts/product/fans";
+import { ductsDesign } from "@pe/ducts/contract/duct-systems/ducts";
 import { decisionKeyCode, subjectOf } from "@pe/host-contracts/agent";
-import { calcSnapshot } from "@pe/ducts-domain/calc/scoped-snapshot";
-import { mergeSnapshots } from "@pe/ducts-domain/system-reads";
-import { DUCTS_IDS_PER_READ } from "@pe/ducts-contract/reading";
-import { recordedRulings, rulingsNote } from "@pe/ducts-domain/rulings";
-import { calcState } from "@pe/ducts-domain/fans/calc/state";
+import { calcSnapshot } from "@pe/ducts/domain/calc/scoped-snapshot";
+import { mergeSnapshots } from "@pe/ducts/domain/system-reads";
+import { DUCTS_IDS_PER_READ } from "@pe/ducts/contract/reading";
+import { recordedRulings, rulingsNote } from "@pe/ducts/domain/rulings";
+import { calcState } from "@pe/ducts/domain/fans/calc/state";
 import { designLayers, rosterInputsFor } from "../index.ts";
 import { countedJoins } from "../duct-systems/ruling-reviews.ts";
 import { stateCells } from "@pe/host-contracts/agent/slots";
-import { fansDomainSlot } from "@pe/ducts-domain/fans/slots";
+import { fansDomainSlot } from "@pe/ducts/domain/fans/slots";
 import { Refused } from "@pe/host-core";
 import { readValue, defineRead } from "@pe/host-core/reads";
 import { Effect } from "effect";

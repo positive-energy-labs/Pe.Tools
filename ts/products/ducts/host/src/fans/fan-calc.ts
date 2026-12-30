@@ -1,30 +1,30 @@
-import * as contracts from "@pe/ducts-contract/product/fans";
-import { CALC_ENGINE_VERSION } from "@pe/ducts-contract/fans/fan-calc";
+import * as contracts from "@pe/ducts/product/fans";
+import { CALC_ENGINE_VERSION } from "@pe/ducts/contract/fans/fan-calc";
 import { readValue, defineRead, type ReadR } from "@pe/host-core/reads";
 import { Refused, RevitRead } from "@pe/host-core";
 import { Effect } from "effect";
 import { designLayers, ductsCoreReads, rosterInputsFor } from "../index.ts";
 import { fansFingerprint } from "./index.ts";
-import { fanRoster } from "@pe/ducts-contract/product/fans";
+import { fanRoster } from "@pe/ducts/product/fans";
 import { canonicalRouteInput } from "@pe/host-contracts/agent";
-import { ductsInputsSchema } from "@pe/ducts-contract/duct-inputs";
+import { ductsInputsSchema } from "@pe/ducts/contract/duct-inputs";
 import {
   ductsRosterRequestSchema,
   ductsCalcResponseSchema,
   type DuctsCalcOverview,
   type DuctsCalcRequest,
-} from "@pe/ducts-contract/fans/calc-read";
+} from "@pe/ducts/contract/fans/calc-read";
 import {
   fanClaimSchema,
   fanCloserSchema,
   fanEspValuesSchema,
-} from "@pe/ducts-contract/fans/fans-inputs";
-import { ductsFanCalcSchema } from "@pe/ducts-contract/fans/fan-calc-data";
-import { elementAddresser } from "@pe/ducts-domain/element-label";
-import { toGrids } from "@pe/ducts-domain/loss-grid";
-import { LOSS_RULES } from "@pe/ducts-domain/loss-rules";
-import { suggestRoster } from "@pe/ducts-domain/roster";
-import { beyondOf, stoppingUnits } from "@pe/ducts-domain/fans/calc/beyond";
+} from "@pe/ducts/contract/fans/fans-inputs";
+import { ductsFanCalcSchema } from "@pe/ducts/contract/fans/fan-calc-data";
+import { elementAddresser } from "@pe/ducts/domain/element-label";
+import { toGrids } from "@pe/ducts/domain/loss-grid";
+import { LOSS_RULES } from "@pe/ducts/domain/loss-rules";
+import { suggestRoster } from "@pe/ducts/domain/roster";
+import { beyondOf, stoppingUnits } from "@pe/ducts/domain/fans/calc/beyond";
 import {
   buildChain,
   buildCalc,
@@ -32,22 +32,22 @@ import {
   resolveInputs,
   scopeInputs,
   encounterRulings,
-} from "@pe/ducts-domain/fans/calc/index";
-import type { Chain, Calc as DomainCalc, CalcPath } from "@pe/ducts-domain/fans/calc/types";
-import { calcBreakdown } from "@pe/ducts-domain/fans/calc/calc-breakdown";
+} from "@pe/ducts/domain/fans/calc/index";
+import type { Chain, Calc as DomainCalc, CalcPath } from "@pe/ducts/domain/fans/calc/types";
+import { calcBreakdown } from "@pe/ducts/domain/fans/calc/calc-breakdown";
 import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
-import { rosterInputs } from "@pe/ducts-domain/roster-inputs";
+import { rosterInputs } from "@pe/ducts/domain/roster-inputs";
 import { z } from "zod";
 import { firmLayer, workLayer } from "../ducts-inputs.ts";
 import { acquireDuctWalk } from "../walk-owner.ts";
 import { countedJoins } from "../duct-systems/ruling-reviews.ts";
-import { withRecorded } from "@pe/ducts-domain/rulings";
-import { ductsDesign } from "@pe/ducts-contract/duct-systems/ducts";
+import { withRecorded } from "@pe/ducts/domain/rulings";
+import { ductsDesign } from "@pe/ducts/contract/duct-systems/ducts";
 
-import { followAcceptedJoins, mergeFar } from "@pe/ducts-domain/calc/joins";
+import { followAcceptedJoins, mergeFar } from "@pe/ducts/domain/calc/joins";
 
 type Calc = Omit<DomainCalc, "claim"> & {
-  claim: import("@pe/ducts-contract/fans/fans-inputs").FanClaim;
+  claim: import("@pe/ducts/contract/fans/fans-inputs").FanClaim;
 };
 const snapshotSchema = nativeResponseSchema("ducts.snapshot.walk");
 const details = ductsCalcResponseSchema.options;

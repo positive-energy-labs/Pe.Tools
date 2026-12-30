@@ -10,8 +10,8 @@ import {
   type WorkKey,
   type writePreviewSchema,
 } from "@pe/host-contracts/agent";
-import { product, takeoffsWork } from "@pe/rooms-contract/product";
-import { withStagedAdoption } from "@pe/rooms-contract/takeoffs";
+import { product, takeoffsWork } from "@pe/rooms/product";
+import { withStagedAdoption } from "@pe/rooms/contract/takeoffs";
 import { List, Table, useCollection, type Column } from "@pe/ui/list";
 import { Button, Empty, Input, OutcomeLine } from "@pe/ui/write";
 import { RoomShape } from "./room-shape.tsx";

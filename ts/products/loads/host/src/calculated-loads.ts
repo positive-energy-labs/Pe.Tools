@@ -5,17 +5,17 @@ import {
   NO_TABLES,
   NOT_APPROVED,
   type CalculatedLoads,
-} from "@pe/loads-contract/calculated-loads";
-import { houseSchema, type House } from "@pe/loads-contract/house";
-import { buildingFields, loadsSystemsReading } from "@pe/loads-contract/imported-report";
-import { stated } from "@pe/loads-contract/read-report";
+} from "@pe/loads/contract/calculated-loads";
+import { houseSchema, type House } from "@pe/loads/contract/house";
+import { buildingFields, loadsSystemsReading } from "@pe/loads/contract/imported-report";
+import { stated } from "@pe/loads/contract/read-report";
 import { Refused } from "@pe/host-core";
 import type { PublishedReading } from "@pe/host-core/readings";
 import type { HostOffers } from "@pe/host-internal/product";
-import { assemble } from "@pe/loads-domain/assemble";
-import { checkHouse } from "@pe/loads-domain/check-house";
-import { rateHouse } from "@pe/loads-domain/rate-house";
-import { tablesSchema } from "@pe/loads-domain/tables";
+import { assemble } from "@pe/loads/domain/assemble";
+import { checkHouse } from "@pe/loads/domain/check-house";
+import { rateHouse } from "@pe/loads/domain/rate-house";
+import { tablesSchema } from "@pe/loads/domain/tables";
 import { Effect, Schema, SchemaIssue } from "effect";
 
 type ReadFile = HostOffers["jsonFiles"]["at"];

@@ -1,5 +1,5 @@
-import type { DuctsCriteriaLayer } from "@pe/ducts-contract/duct-inputs";
-import { subjectKey } from "@pe/ducts-contract/finding-key.neutral";
+import type { DuctsCriteriaLayer } from "@pe/ducts/contract/duct-inputs";
+import { subjectKey } from "@pe/ducts/contract/finding-key.neutral";
 import type { Capture } from "../../capture.ts";
 import type { CalcSnapshot } from "../../input-snapshot.ts";
 import { isTap } from "../../kernel/fitting-facts.ts";

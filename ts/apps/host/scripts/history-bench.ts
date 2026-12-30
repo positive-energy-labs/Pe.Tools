@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { monitorEventLoopDelay, performance } from "node:perf_hooks";
-import { fileURLToPath } from "node:url";
+import snapshot from "@pe/ducts/contract/fixtures/synthetic-snapshot.json" with { type: "json" };
 import { parseArgs } from "node:util";
 import { documentKeySchema, type StatelessRead } from "@pe/host-contracts/agent";
 import { NO_INPUTS } from "@pe/host-core/selection";
@@ -24,13 +24,6 @@ const { values } = parseArgs({
 });
 
 const takings = Number(values.takings);
-const snapshotPath = fileURLToPath(
-  import.meta.resolve("@pe/ducts-host/tests/native-recordings/driver-ducts.snapshot.walk.json"),
-);
-const raw = JSON.parse(readFileSync(snapshotPath, "utf8").replace(/^\uFEFF/, "")) as {
-  result?: unknown;
-};
-const snapshot = raw.result ?? raw;
 const reading = (i: number) => (values.stream === "repeat" ? snapshot : { seq: i, snapshot });
 const live = (i: number) => Effect.sync(() => JSON.parse(JSON.stringify(reading(i))) as unknown);
 

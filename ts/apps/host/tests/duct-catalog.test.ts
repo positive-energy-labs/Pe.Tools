@@ -1,4 +1,4 @@
-import { designLayers, ductsCoreReads } from "@pe/ducts-host";
+import { designLayers, ductsCoreReads } from "@pe/ducts/host";
 import { documentKeySchema, feedDep } from "@pe/host-contracts/agent";
 import {
   ContentStore,

@@ -1,5 +1,5 @@
-import { houseSchema } from "@pe/loads-contract/house";
-import type { Load, SpaceLoad } from "@pe/loads-contract/report";
+import { houseSchema } from "@pe/loads/contract/house";
+import type { Load, SpaceLoad } from "@pe/loads/contract/report";
 import { Schema } from "effect";
 import { expect } from "vite-plus/test";
 

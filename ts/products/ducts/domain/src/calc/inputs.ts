@@ -5,26 +5,26 @@ import {
   ductsInputsSchema,
   criteriaCellOf,
   type DuctsCriteriaCell,
-} from "@pe/ducts-contract/duct-inputs";
+} from "@pe/ducts/contract/duct-inputs";
 import {
   resolveValue,
   type ValueCell,
   type ValueLayers,
   type ValueSource,
 } from "@pe/host-contracts/agent/work-value";
-import type { FanWriteCell } from "@pe/ducts-contract/work-cells.neutral";
+import type { FanWriteCell } from "@pe/ducts/contract/work-cells.neutral";
 import type { Immutable } from "@pe/host-contracts/agent/immutable";
 import type {
   DuctsCriteriaLayer,
   DuctsFirm,
   DuctsInputs,
   Resolved,
-} from "@pe/ducts-contract/duct-inputs";
+} from "@pe/ducts/contract/duct-inputs";
 import type { Author } from "@pe/host-contracts/agent/author";
-import { DUCT_UNIT_KINDS, type DuctUnitKind } from "@pe/ducts-contract/vocabulary.neutral";
+import { DUCT_UNIT_KINDS, type DuctUnitKind } from "@pe/ducts/contract/vocabulary.neutral";
 import { catalogLinkKey, catalogLoss, type Catalogs } from "../catalog.ts";
 import type { SourcedValue } from "@pe/host-contracts/agent/work-value";
-import { endOf, pairKey, subjectKey, subjectsOf } from "@pe/ducts-contract/finding-key.neutral";
+import { endOf, pairKey, subjectKey, subjectsOf } from "@pe/ducts/contract/finding-key.neutral";
 import { connectorKey } from "../kernel/inferred-joins.ts";
 import { ENCOUNTER_KEY, type EncounterRuling } from "../encounter-ruling.ts";
 import { REVIT_FLOW_SLOT, slotFlowOf } from "../kernel/terminal-flow.ts";

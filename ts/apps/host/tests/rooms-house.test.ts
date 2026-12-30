@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { supplyDecision } from "@pe/rooms-contract/product";
+import { supplyDecision } from "@pe/rooms/product";
 import { decisionPlace } from "../src/decisions-verbs.ts";
 import { DOC_KEY, SESSION_ID } from "./action-host.ts";
 import { settle } from "./effect-test.ts";

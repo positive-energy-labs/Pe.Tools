@@ -2,11 +2,11 @@ import { damageLayers } from "@pe/web-kernel/scene/damage";
 import { inkOf } from "@pe/web-kernel/scene/ink";
 import { markFrame, markLines } from "@pe/web-kernel/scene/marks";
 import type { Layer3D, SceneMeshes } from "@pe/web-kernel/scene/types";
-import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
-import type { DuctsCalcOverview } from "@pe/ducts-contract/fans/calc-read";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import type { DuctsDesign } from "@pe/ducts/contract/duct-systems/ducts";
+import type { DuctsCalcOverview } from "@pe/ducts/contract/fans/calc-read";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 import { findingLayers, findingShapes, type FindingShapes } from "../../finding-layers.ts";
-import type { StageIssue } from "@pe/ducts-domain/stage-issue";
+import type { StageIssue } from "@pe/ducts/domain/stage-issue";
 import type { Detail } from "./model.ts";
 import { isConsequence, presentIds, type CalcBlocker } from "./tiers.ts";
 

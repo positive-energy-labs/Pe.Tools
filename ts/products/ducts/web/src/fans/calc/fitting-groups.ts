@@ -1,6 +1,6 @@
 import type { CalcFitting, CalcInputs } from "./model.ts";
-import type { DuctsCalcEdits } from "@pe/ducts-contract/duct-inputs";
-import { ruleByKey, ruleWords } from "@pe/ducts-domain/loss-rules";
+import type { DuctsCalcEdits } from "@pe/ducts/contract/duct-inputs";
+import { ruleByKey, ruleWords } from "@pe/ducts/domain/loss-rules";
 import type { ElementPart as SubjectPart } from "../../subject-text.tsx";
 
 export const tableMeaning = (

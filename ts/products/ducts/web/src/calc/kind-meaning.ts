@@ -1,7 +1,7 @@
 import type { DuctUnitKind } from "@pe/host-contracts/generated";
-import type { DuctsInputs } from "@pe/ducts-contract/duct-inputs";
-import { kindStripsFanPort, suggestRole, suggestRoster } from "@pe/ducts-domain/roster";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import type { DuctsInputs } from "@pe/ducts/contract/duct-inputs";
+import { kindStripsFanPort, suggestRole, suggestRoster } from "@pe/ducts/domain/roster";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 
 type Node = DuctSnapshot["nodes"][number];
 type Unit = DuctsInputs["units"][string];

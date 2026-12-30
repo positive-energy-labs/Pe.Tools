@@ -26,20 +26,9 @@ function loadProductPackages() {
   const out = [];
   for (const product of readdirSync(productsDir, { withFileTypes: true })) {
     if (!product.isDirectory()) continue;
-    for (const layer of readdirSync(join(productsDir, product.name), { withFileTypes: true })) {
-      if (!layer.isDirectory()) continue;
-      const key = `products/${product.name}/${layer.name}`;
-      const manifest = join(TS_ROOT, key, "package.json");
-      if (!existsSync(manifest)) continue;
-      const pkg = JSON.parse(readFileSync(manifest, "utf8"));
-      out.push({
-        key,
-        product: product.name,
-        layer: layer.name,
-        name: pkg.name,
-        exports: pkg.exports ?? {},
-      });
-    }
+    const key = `products/${product.name}`;
+    const pkg = JSON.parse(readFileSync(join(TS_ROOT, key, "package.json"), "utf8"));
+    out.push({ key, name: pkg.name, exports: pkg.exports ?? {} });
   }
   return out;
 }
@@ -53,14 +42,8 @@ function loadRouteFolders() {
       if (name && !name.startsWith("_") && name !== "design-system") routes.add(name);
     }
   }
-  const productsDir = join(TS_ROOT, "products");
-  if (existsSync(productsDir)) {
-    for (const product of readdirSync(productsDir, { withFileTypes: true })) {
-      if (!product.isDirectory()) continue;
-      const webDir = join(productsDir, product.name, "web");
-      if (existsSync(join(webDir, "package.json"))) routes.add(`products/${product.name}/web`);
-    }
-  }
+  for (const { key } of PRODUCT_PACKAGES)
+    if (existsSync(join(TS_ROOT, key, "web"))) routes.add(key + "/web");
   return routes;
 }
 
@@ -161,7 +144,7 @@ function visitModuleSpecifiers(onSpec) {
       if (spec !== undefined) onSpec({ node, spec, kind: "dynamic", typeOnly: false });
     },
     TSImportType(node) {
-      const spec = literalString(node.argument?.literal ?? node.parameter?.literal);
+      const spec = literalString(node.source);
       if (spec !== undefined) onSpec({ node, spec, kind: "type-import", typeOnly: true });
     },
     CallExpression(node) {
@@ -410,10 +393,9 @@ const importBoundariesRule = {
         const catalogDeclaration =
           /^packages\/product-catalog\/src\/(?:product-[a-z]+|guides)\.generated\.ts$/.test(file) &&
           PRODUCT_PACKAGES.some(
-            ({ layer, name, exports }) =>
-              layer === "contract" &&
+            ({ name, exports }) =>
               (spec === name + "/product" || spec.startsWith(name + "/product/")) &&
-              Object.hasOwn(exports, "." + spec.slice(name.length)),
+              exports["." + spec.slice(name.length)]?.startsWith("./contract/"),
           );
         const importsProduct =
           PRODUCT_NAMES.has(pkgRoot) ||
@@ -478,12 +460,6 @@ const importBoundariesRule = {
         spec.startsWith(".")
       ) {
         report(node, "families-progress.ts must remain a leaf with no relative imports.");
-      }
-      if (
-        file.startsWith("packages/host-contracts/src/agent/") &&
-        spec.startsWith("@pe/ducts-domain")
-      ) {
-        report(node, "@pe/host-contracts/agent cannot import @pe/ducts-domain.");
       }
       if (
         file.startsWith("packages/host-contracts/src/") &&
@@ -616,6 +592,14 @@ const importBoundariesRule = {
   },
 };
 
+const productLayer = /^products\/([^/]+)\/(contract|domain|host|web)(?:\/|$)/;
+const layerImports = {
+  contract: ["contract"],
+  domain: ["contract", "domain"],
+  host: ["contract", "domain", "host"],
+  web: ["contract", "domain", "web"],
+};
+
 const productLayersRule = {
   meta: {
     type: "problem",
@@ -627,32 +611,25 @@ const productLayersRule = {
   },
   create(context) {
     const file = normalizePath(context.filename, context.options[0]?.root);
-    const from = PRODUCT_PACKAGES.find((pkg) => file.startsWith(pkg.key + "/"));
+    const from = productLayer.exec(file);
     if (!from) return {};
+    const [, product, layer] = from;
 
     return visitModuleSpecifiers(({ node, spec }) => {
       const named = PRODUCT_PACKAGES.find(
         (pkg) => spec === pkg.name || spec.startsWith(pkg.name + "/"),
       );
-      const relPath = spec.startsWith(".") ? posix.join(posix.dirname(file), spec) : null;
-      const to = named ?? PRODUCT_PACKAGES.find((pkg) => relPath?.startsWith(pkg.key + "/"));
-      if (!to) return;
-      const subpath = named
-        ? spec === named.name
-          ? "."
-          : "." + spec.slice(named.name.length)
-        : null;
-      const declared = subpath !== null && Object.hasOwn(to.exports, subpath);
-      const downward =
-        to.layer === "contract" ||
-        to.layer === from.layer ||
-        (to.layer === "domain" && (from.layer === "web" || from.layer === "host"));
-      const crossProduct = from.product !== to.product;
-      if (
-        !downward ||
-        (named && !declared) ||
-        (crossProduct && (to.layer !== "contract" || !declared))
-      ) {
+      const target = named ? named.exports["." + spec.slice(named.name.length)] : spec;
+      const path =
+        typeof target === "string" && target.startsWith(".")
+          ? posix.join(named?.key ?? posix.dirname(file), target)
+          : "";
+      const to = productLayer.exec(path);
+      if (!named && !to) return;
+      const allowed =
+        to &&
+        (to[1] === product ? layerImports[layer].includes(to[2]) : named && to[2] === "contract");
+      if (!allowed) {
         context.report({ node, messageId: "violation", data: { from: file, spec } });
       }
     });

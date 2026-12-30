@@ -1,4 +1,4 @@
-import { product } from "@pe/ducts-contract/product/duct-systems";
+import { product } from "@pe/ducts/product/duct-systems";
 import { ductsRefresh, ductsRules, type DuctActionDependencies } from "../action-runtime.ts";
 import { implement } from "@pe/host-internal/product";
 import { assignFan, heal } from "./actions.ts";

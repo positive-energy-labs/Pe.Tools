@@ -1,5 +1,5 @@
-import type { Neighbour } from "@pe/ducts-domain/neighbours";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import type { Neighbour } from "@pe/ducts/domain/neighbours";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 import type { Label } from "./annotations.tsx";
 
 export function stubLabels(

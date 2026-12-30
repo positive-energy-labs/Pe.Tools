@@ -20,7 +20,7 @@ import type {
   RhvacSyncRequest,
   RhvacSyncResult,
   RhvacTakeoffData,
-} from "@pe/rooms-contract/local-operations";
+} from "@pe/rooms/contract/local-operations";
 import { Effect, FileSystem, Option } from "effect";
 import { z } from "zod";
 import { installedAppExecutable } from "./installed-app.ts";

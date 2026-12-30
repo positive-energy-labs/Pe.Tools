@@ -1,6 +1,6 @@
-import type { RoomTerminals } from "@pe/ducts-contract/duct-systems/ducts-read";
-import { roomTerminalsKey } from "@pe/ducts-domain/room-terminals";
-import { cfmWords } from "@pe/ducts-domain/words";
+import type { RoomTerminals } from "@pe/ducts/contract/duct-systems/ducts-read";
+import { roomTerminalsKey } from "@pe/ducts/domain/room-terminals";
+import { cfmWords } from "@pe/ducts/domain/words";
 import { Scroll } from "@pe/ui/list";
 import { Button, Cell, OutcomeLine } from "@pe/ui/write";
 import type { Immutable } from "@pe/host-contracts/agent/immutable";

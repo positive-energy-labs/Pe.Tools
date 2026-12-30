@@ -1,8 +1,8 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 
-import { houseSchema } from "@pe/loads-contract/house";
-import type { LoadLine, SpaceLoad } from "@pe/loads-contract/report";
+import { houseSchema } from "@pe/loads/contract/house";
+import type { LoadLine, SpaceLoad } from "@pe/loads/contract/report";
 import { Schema } from "effect";
 
 import { type Factors, assemble } from "../src/assemble.ts";

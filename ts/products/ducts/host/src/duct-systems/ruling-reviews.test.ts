@@ -1,8 +1,8 @@
-import raw from "@pe/ducts-domain/fixtures/manual-d-20261102.json" with { type: "json" };
-import { ductEnds } from "@pe/ducts-domain/ruling-review";
-import { rulingDecision } from "@pe/ducts-domain/rulings";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
-import { elementSubject } from "@pe/ducts-domain/work-subject";
+import raw from "@pe/ducts/domain/fixtures/manual-d-20261102.json" with { type: "json" };
+import { ductEnds } from "@pe/ducts/domain/ruling-review";
+import { rulingDecision } from "@pe/ducts/domain/rulings";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
+import { elementSubject } from "@pe/ducts/domain/work-subject";
 import {
   decisionKeyCode,
   decisionSchema,

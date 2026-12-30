@@ -1,6 +1,6 @@
-import { groupTree } from "@pe/ducts-domain/topology";
-import { peerTarget } from "@pe/ducts-domain/kernel/inferred-joins";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import { groupTree } from "@pe/ducts/domain/topology";
+import { peerTarget } from "@pe/ducts/domain/kernel/inferred-joins";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 
 const sense = (classification: string | null | undefined): 1 | -1 | null => {
   const c = (classification ?? "").toLowerCase();

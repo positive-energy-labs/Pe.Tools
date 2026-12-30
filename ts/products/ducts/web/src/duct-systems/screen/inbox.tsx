@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Ban, EyeOff, Fan, Link, Pencil } from "lucide-react";
-import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
+import type { DuctsDesign } from "@pe/ducts/contract/duct-systems/ducts";
 import type { LossesWork } from "../../work.ts";
 import type { DecisionsReading } from "@pe/host-contracts/agent";
 import { List, Scroll, useCollection, type Node, type Query } from "@pe/ui/list";
@@ -14,7 +14,7 @@ import {
 } from "@pe/web-kernel/revit/element-target";
 import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
 import { rulingPatches } from "./assumptions.tsx";
-import { encounterPatches } from "@pe/ducts-contract/duct-systems/ducts";
+import { encounterPatches } from "@pe/ducts/contract/duct-systems/ducts";
 import {
   compactStatus,
   inboxDamage,
@@ -24,8 +24,8 @@ import {
   type InboxGroup,
   type InboxItem,
   type RowVerb,
-} from "@pe/ducts-domain/duct-systems/inbox-rows";
-import type { RulingDraft } from "@pe/ducts-domain/rulings";
+} from "@pe/ducts/domain/duct-systems/inbox-rows";
+import type { RulingDraft } from "@pe/ducts/domain/rulings";
 import { writeRow, type WriteVerbs, type RulingRow } from "./inbox-write.tsx";
 import { RuleAssignment } from "./rule-assignment.tsx";
 import { Subjects, revit, useParts } from "./words.tsx";

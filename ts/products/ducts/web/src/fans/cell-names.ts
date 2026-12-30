@@ -1,6 +1,6 @@
 import { decode } from "@pe/host-contracts/agent/subject-ref";
-import { elementLabeler } from "@pe/ducts-domain/element-label";
-import { modelValue } from "@pe/ducts-domain/calc/inputs";
+import { elementLabeler } from "@pe/ducts/domain/element-label";
+import { modelValue } from "@pe/ducts/domain/calc/inputs";
 import type { FansCalcData } from "./context.ts";
 
 const uniqueIdOf = (code: string | undefined) => {

@@ -1,4 +1,4 @@
-import type { InboxItem, StageIssue } from "@pe/ducts-domain/duct-systems/inbox-rows";
+import type { InboxItem, StageIssue } from "@pe/ducts/domain/duct-systems/inbox-rows";
 import type { Members, SubjectKey } from "@pe/web-kernel/attention";
 import type { ElementIndex } from "@pe/web-kernel/element-index";
 import type { Ruling } from "../../annotations.tsx";

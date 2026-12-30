@@ -1,4 +1,4 @@
-import { MAX_COST_FAMILIES, mergeCostFamilies } from "@pe/families-host";
+import { MAX_COST_FAMILIES, mergeCostFamilies } from "@pe/families/host";
 import { describe, expect, test } from "vite-plus/test";
 
 describe("Family Foundry read-costs LRU cap (P-084 / P-093)", () => {

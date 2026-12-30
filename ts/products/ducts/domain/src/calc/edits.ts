@@ -1,5 +1,5 @@
-import { criteriaCellOf } from "@pe/ducts-contract/duct-inputs";
-import type { DuctsCalcEdits } from "@pe/ducts-contract/duct-inputs";
+import { criteriaCellOf } from "@pe/ducts/contract/duct-inputs";
+import type { DuctsCalcEdits } from "@pe/ducts/contract/duct-inputs";
 import type { RouteStatePatch } from "@pe/host-contracts/agent/route-state";
 import type { CalcSnapshot } from "../input-snapshot.ts";
 import { END_KEY, FITTING_DROP_CELL, JOIN_KEY } from "./inputs.ts";

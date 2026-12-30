@@ -10,12 +10,12 @@ import {
   type ObservedOpening,
 } from "@pe/host-core";
 import { readValue, defineRead, recordFeedDeps } from "@pe/host-core/reads";
-import { product, regionCode, takeoffsWork } from "@pe/rooms-contract/product";
+import { product, regionCode, takeoffsWork } from "@pe/rooms/product";
 import {
   takeoffCaptureSchema,
   takeoffCaptureSummarySchema,
   withStagedAdoption,
-} from "@pe/rooms-contract/takeoffs";
+} from "@pe/rooms/contract/takeoffs";
 import { readZoneMeta } from "./takeoff-adoption.ts";
 import { roomsCoreReads, planGone, ring } from "./index.ts";
 

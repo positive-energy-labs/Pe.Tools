@@ -1,4 +1,4 @@
-import { fittingPricingSchema } from "@pe/ducts-contract/fans/calc-read";
+import { fittingPricingSchema } from "@pe/ducts/contract/fans/calc-read";
 import { inputsFor, TEST_WALK } from "../../inputs.fixture.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { expect, it } from "vite-plus/test";

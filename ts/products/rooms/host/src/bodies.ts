@@ -12,12 +12,12 @@ import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/na
 import { RevitRead } from "@pe/host-core";
 import { type EmitCall, type LocalRun } from "@pe/host-internal/product";
 import { productDecode, productRefusal, productTry } from "@pe/host-internal/product-command";
-import { product } from "@pe/rooms-contract/product";
+import { product } from "@pe/rooms/product";
 import {
   takeoffSnapshotInput,
   takeoffSnapshotSchema,
   type TakeoffSnapshot,
-} from "@pe/rooms-contract/takeoffs";
+} from "@pe/rooms/contract/takeoffs";
 import type { z } from "zod";
 import { rhvacRunnerOps } from "./rhvac-portable.ts";
 import {

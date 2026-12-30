@@ -8,13 +8,7 @@ import {
   productWorkWrite,
   stepResult,
 } from "@pe/host-internal/product-command";
-import {
-  product,
-  regionCode,
-  regionId,
-  roomsWork,
-  stagedRegions,
-} from "@pe/rooms-contract/product";
+import { product, regionCode, regionId, roomsWork, stagedRegions } from "@pe/rooms/product";
 import { replacementEvidence, type Deps } from "./takeoffs.ts";
 
 const { commands } = product;

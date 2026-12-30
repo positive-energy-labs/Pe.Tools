@@ -1,4 +1,4 @@
-import { fanSystems } from "@pe/ducts-contract/fan-scope.neutral";
+import { fanSystems } from "@pe/ducts/contract/fan-scope.neutral";
 import { toCapture, type Capture } from "./capture.ts";
 import { peerTarget } from "./kernel/inferred-joins.ts";
 import type { DuctSnapshot } from "./types.ts";

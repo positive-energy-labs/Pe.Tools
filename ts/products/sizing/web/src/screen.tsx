@@ -15,7 +15,7 @@ import {
   type LoadLine,
   type Sizing,
   type SizingUnit,
-} from "@pe/sizing-contract/product";
+} from "@pe/sizing/product";
 import { Table, useCollection, type Column } from "@pe/ui/list";
 import {
   Button,

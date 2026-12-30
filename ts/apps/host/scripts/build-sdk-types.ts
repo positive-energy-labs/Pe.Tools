@@ -18,7 +18,7 @@ const sdk = join(host, "dist/sdk");
 const types = join(sdk, "types");
 const slash = (path: string) => path.replaceAll("\\", "/");
 const packages = new Map(
-  globSync(["packages/*/package.json", "products/*/*/package.json"], { cwd: ts }).map((file) => {
+  globSync(["packages/*/package.json", "products/*/package.json"], { cwd: ts }).map((file) => {
     const manifest = JSON.parse(readFileSync(join(ts, file), "utf8"));
     return [manifest.name as string, { dir: dirname(join(ts, file)), exports: manifest.exports }];
   }),
@@ -35,7 +35,7 @@ function source(specifier: string) {
   return join(found.dir, target);
 }
 
-const entries = ["@pe/browser", "@pe/mcps/host-client", "@pe/ducts-domain"];
+const entries = ["@pe/browser", "@pe/mcps/host-client", "@pe/ducts"];
 const paths = new Map<string, string>();
 const outside = new Set<string>();
 for (let known = -1; known !== paths.size; ) {

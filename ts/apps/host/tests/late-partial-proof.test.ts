@@ -1,5 +1,5 @@
 import { familyCellKey } from "@pe/host-contracts/agent";
-import { regionCode } from "@pe/rooms-contract/product";
+import { regionCode } from "@pe/rooms/product";
 import { lossyTransport } from "./late-reply.ts";
 import { expect, test } from "vite-plus/test";
 import { jsonReply } from "./action-host.ts";

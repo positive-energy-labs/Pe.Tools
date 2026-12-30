@@ -1,5 +1,5 @@
-import type { RoomTerminals } from "@pe/ducts-contract/duct-systems/ducts-read";
-import type { DuctsDesign } from "@pe/ducts-contract/system-work";
+import type { RoomTerminals } from "@pe/ducts/contract/duct-systems/ducts-read";
+import type { DuctsDesign } from "@pe/ducts/contract/system-work";
 import type { DecisionsReading, RecordedStanding } from "@pe/host-contracts/agent/decision";
 import {
   decisionKey,

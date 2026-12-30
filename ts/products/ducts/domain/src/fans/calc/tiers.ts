@@ -1,5 +1,5 @@
-import type { DuctsCalcOverview, DuctsCalcResponse } from "@pe/ducts-contract/fans/calc-read";
-import type { CalcNote } from "@pe/ducts-contract/duct-inputs";
+import type { DuctsCalcOverview, DuctsCalcResponse } from "@pe/ducts/contract/fans/calc-read";
+import type { CalcNote } from "@pe/ducts/contract/duct-inputs";
 import type { Immutable } from "@pe/host-contracts/agent/route-types";
 type Tier = "taken" | "accept" | "preview";
 type Compact = Immutable<DuctsCalcOverview["blockers"][number]>;

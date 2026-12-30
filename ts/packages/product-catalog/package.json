@@ -18,12 +18,12 @@
     "./skill-snapshot": "./src/skill-snapshot.ts"
   },
   "dependencies": {
-    "@pe/ducts-contract": "workspace:*",
+    "@pe/ducts": "workspace:*",
     "@pe/host-contracts": "workspace:*",
-    "@pe/loads-contract": "workspace:*",
-    "@pe/rooms-contract": "workspace:*",
+    "@pe/loads": "workspace:*",
+    "@pe/rooms": "workspace:*",
     "@pe/runtime": "workspace:*",
-    "@pe/sizing-contract": "workspace:*",
+    "@pe/sizing": "workspace:*",
     "effect": "catalog:",
     "zod": "catalog:"
   },
@@ -32,10 +32,10 @@
   },
   "pe": {
     "generatedProductDependencies": [
-      "@pe/ducts-contract",
-      "@pe/loads-contract",
-      "@pe/rooms-contract",
-      "@pe/sizing-contract"
+      "@pe/ducts",
+      "@pe/loads",
+      "@pe/rooms",
+      "@pe/sizing"
     ]
   }
 }

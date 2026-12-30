@@ -3,7 +3,7 @@ import { latestWritten, putBackWords } from "@pe/host-contracts/put-back";
 import { defineCommand } from "@pe/host-core";
 import { openProductDocument } from "@pe/host-internal/product-command";
 import { putBackParameterValues, putBackWrite, writtenCells } from "@pe/host-internal/put-back";
-import { product } from "@pe/ducts-contract/product/fans";
+import { product } from "@pe/ducts/product/fans";
 import { Effect } from "effect";
 import { afterEach, expect, test } from "vite-plus/test";
 import { DOC_KEY } from "./action-host.ts";

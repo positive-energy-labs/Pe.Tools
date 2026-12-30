@@ -1,4 +1,4 @@
-import type { FamiliesReader } from "@pe/families-host";
+import type { FamiliesReader } from "@pe/families/host";
 import { NodeFileSystem } from "@effect/platform-node";
 import {
   FEED_PATH,

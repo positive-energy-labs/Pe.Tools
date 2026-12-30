@@ -1,4 +1,4 @@
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 
 import { typeName } from "../../element-names.tsx";
 import type { TreeNode } from "../network/model.ts";

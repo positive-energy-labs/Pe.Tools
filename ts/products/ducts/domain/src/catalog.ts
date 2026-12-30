@@ -6,12 +6,12 @@ export {
   catalogSchema,
   catalogTableSchema,
   type CatalogTable,
-} from "@pe/ducts-contract/duct-catalog";
+} from "@pe/ducts/contract/duct-catalog";
 import {
   type CatalogTable,
   type Catalogs as ContractCatalogs,
   type CatalogInput,
-} from "@pe/ducts-contract/duct-catalog";
+} from "@pe/ducts/contract/duct-catalog";
 export type Catalogs = Immutable<ContractCatalogs>;
 export const EMPTY_CATALOGS: Catalogs = Object.freeze({});
 export const catalogLinkKey = (

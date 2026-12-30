@@ -1,13 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { lazy, type ReactNode } from "react";
 import { routeDeclarations } from "@pe/host-contracts/agent/route-manifest";
-import { ductLossArgs, result } from "@pe/ducts-contract/duct-loss-read";
-import type { DuctLossContext } from "@pe/ducts-web/duct-loss/panes";
+import { ductLossArgs, result } from "@pe/ducts/contract/duct-loss-read";
+import type { DuctLossContext } from "@pe/ducts/web/duct-loss/panes";
 import { Pane, Split } from "@pe/ui/pane";
 import { useRead } from "#/work/use-read";
 import { WorkRoute, type WorkSurface, type WorkView } from "#/work/work-route";
 
-const panes = () => import("@pe/ducts-web/duct-loss/panes");
+const panes = () => import("@pe/ducts/web/duct-loss/panes");
 const Wheel = lazy(() => panes().then((m) => ({ default: m.WheelBody })));
 const Inputs = lazy(() => panes().then((m) => ({ default: m.InputsBody })));
 const Charts = lazy(() => panes().then((m) => ({ default: m.ChartsBody })));

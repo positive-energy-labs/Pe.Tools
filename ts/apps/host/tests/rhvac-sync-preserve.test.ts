@@ -4,7 +4,7 @@ import type {
   RhvacExtractData,
   RhvacSyncRequest,
   RhvacSyncResult,
-} from "@pe/rooms-contract/local-operations";
+} from "@pe/rooms/contract/local-operations";
 import { Cause, Effect, Exit } from "effect";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";

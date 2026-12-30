@@ -1,8 +1,8 @@
 import { gestures, openBrowser } from "@pe/browser";
 import { routeAddress } from "@pe/host-contracts/agent";
 import { sha256Hex } from "@pe/host-core";
-import { CALCULATED_MARK, houseChoice, NO_TABLES } from "@pe/loads-contract/calculated-loads";
-import { IMPORTED_MARK } from "@pe/loads-contract/imported-report";
+import { CALCULATED_MARK, houseChoice, NO_TABLES } from "@pe/loads/contract/calculated-loads";
+import { IMPORTED_MARK } from "@pe/loads/contract/imported-report";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";

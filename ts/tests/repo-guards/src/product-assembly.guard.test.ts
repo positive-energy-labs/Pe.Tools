@@ -6,6 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
+import { gateStages } from "../../../scripts/gate.ts";
 import {
   productExecutors,
   productReads,
@@ -26,6 +27,7 @@ import {
   generateCommandTable,
 } from "../../../packages/product-catalog/scripts/command-axes.ts";
 import {
+  discoverProductAssembly,
   productAssemblyPaths,
   productDependencyChanges,
   renderProductAssembly,
@@ -37,6 +39,15 @@ const checkout = resolve(ROOT, "..");
 const services = Context.empty() as DecisionServices;
 const decisions = documentDecisions(services);
 const cited = (root: string) => citedFile(services, makeDesktopBlobStore(root));
+
+test("the fast gate checks each product workspace directly", () => {
+  const { rows } = discoverProductAssembly(checkout);
+  const stages = gateStages(true).map((stage) => stage.name);
+  for (const { id, name } of rows) {
+    expect(name).toBe(`@pe/${id}`);
+    expect(stages).toContain(`types products/${id}`);
+  }
+});
 
 test("every product declaration is in the checked-in assembly and workspace links", () => {
   const { outputs, dependencies } = renderProductAssembly(checkout);
@@ -88,9 +99,9 @@ test("the HVAC package binds separate sheet executors for both Work routes", () 
 });
 
 const freshCommand = "proof.inspect-fresh-assembly";
-const contractManifest = {
-  name: "@pe/proof-contract",
-  exports: { "./product": "./src/product.ts" },
+const productManifest = {
+  name: "@pe/proof",
+  exports: { "./product": "./contract/src/product.ts", "./host/product": "./host/src/product.ts" },
 };
 
 test("only generated workspace markers remain in the package manifests", () => {
@@ -109,7 +120,7 @@ test("only generated workspace markers remain in the package manifests", () => {
 });
 
 const fixtureFiles = {
-  "contract/package.json": JSON.stringify(contractManifest),
+  "package.json": JSON.stringify(productManifest),
   "contract/src/product.ts": [
     'import { z } from "zod";',
     'import { homeFile, product as declare } from "@pe/host-contracts/agent/product";',
@@ -126,21 +137,16 @@ const fixtureFiles = {
     '  guide: { instructions: "Fixture guide.", skills: [] },',
     "});",
   ].join("\n"),
-  "host/package.json": JSON.stringify({
-    name: "@pe/proof-host",
-    exports: { "./product": "./src/product.ts" },
-  }),
   "host/src/product.ts": [
     'import { Effect } from "effect";',
     'import { defineRead } from "@pe/host-core/reads";',
     'import { implement } from "@pe/host-internal/product";',
-    'import { product } from "@pe/proof-contract/product";',
+    'import { product } from "@pe/proof/product";',
     "export const host = implement(product, {",
     "  readings: { echo: defineRead(product.readings.echo.handle, ({text}) => Effect.succeed(text)) },",
     `  commands: { "${freshCommand}": () => ({ definition: "fixture executor" }) },`,
     "});",
   ].join("\n"),
-  "web/package.json": JSON.stringify({ name: "@pe/proof-web" }),
   "web/route.ts": 'export const module = { data: { key: "proof", address: "/proof" } };',
 };
 
@@ -177,8 +183,8 @@ function loadFixtureModules(root: string, commandTable?: string) {
   const jiti = createJiti(import.meta.url, {
     moduleCache: !commandTable,
     alias: {
-      "@pe/proof-contract/product": join(root, product, "contract/src/product.ts"),
-      "@pe/proof-host/product": join(root, product, "host/src/product.ts"),
+      "@pe/proof/product": join(root, product, "contract/src/product.ts"),
+      "@pe/proof/host/product": join(root, product, "host/src/product.ts"),
       ...(commandTable ? { "./generated/command-axes.generated.ts": commandTable } : {}),
     },
   });
@@ -202,7 +208,7 @@ test.each([
       ),
     );
     await expect(loadFixtureModules(root).load(productAssemblyPaths.actions)).rejects.toThrow(
-      `Product @pe/proof-contract cannot declare ${reason}`,
+      `Product @pe/proof cannot declare ${reason}`,
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -281,22 +287,22 @@ test("an authored product folder feeds Host, web and Pea without editing their s
       }),
     ).toMatchObject({ text: "fixture" });
     expect(assembly.dependencies).toEqual({
-      "ts/packages/product-catalog/package.json": ["@pe/proof-contract"],
-      "ts/apps/host/package.json": ["@pe/proof-contract", "@pe/proof-host"],
-      "ts/apps/web/package.json": ["@pe/proof-contract", "@pe/proof-web"],
+      "ts/packages/product-catalog/package.json": ["@pe/proof"],
+      "ts/apps/host/package.json": ["@pe/proof"],
+      "ts/apps/web/package.json": ["@pe/proof"],
     });
 
     write(
-      product + "contract/package.json",
+      product + "package.json",
       JSON.stringify({
-        ...contractManifest,
-        exports: { ...contractManifest.exports, "./product/other": "./src/product.ts" },
+        ...productManifest,
+        exports: { ...productManifest.exports, "./product/other": "./contract/src/product.ts" },
       }),
     );
     expect(() => renderProductAssembly(root)).toThrow(
       "Product other: ./product/other needs a contract and host source export",
     );
-    write(product + "contract/package.json", JSON.stringify(contractManifest));
+    write(product + "package.json", JSON.stringify(productManifest));
     rmSync(join(root, product, "host/src/product.ts"));
     expect(() => renderProductAssembly(root)).toThrow(
       "./product needs a contract and host source export",

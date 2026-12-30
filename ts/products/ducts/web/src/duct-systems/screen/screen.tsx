@@ -4,7 +4,7 @@ import { List, Scroll, useCollection } from "@pe/ui/list";
 import { Hint } from "@pe/ui/overlay";
 import { Popover, PopoverContent, PopoverTrigger } from "@pe/ui/tactile";
 import { Button, Cell, Empty, type CommandName } from "@pe/ui/write";
-import { fansLink } from "@pe/ducts-contract/fans/link";
+import { fansLink } from "@pe/ducts/contract/fans/link";
 import type { SubjectKey } from "@pe/web-kernel/attention";
 import { SubjectTextContext } from "@pe/web-kernel/attention";
 import { ductElements, linkSearch } from "../../identity.ts";
@@ -21,20 +21,20 @@ import {
   type RouteStatePatch,
 } from "@pe/host-contracts/agent";
 import { DUCT_UNIT_KINDS } from "@pe/host-contracts/generated";
-import { neutralFansWork } from "@pe/ducts-contract/fans/fans";
-import { stagedValues } from "@pe/ducts-contract/duct-systems/ducts";
-import { catalogLinkKey } from "@pe/ducts-domain/catalog";
-import { suggestKind } from "@pe/ducts-domain/roster";
+import { neutralFansWork } from "@pe/ducts/contract/fans/fans";
+import { stagedValues } from "@pe/ducts/contract/duct-systems/ducts";
+import { catalogLinkKey } from "@pe/ducts/domain/catalog";
+import { suggestKind } from "@pe/ducts/domain/roster";
 import { kindMeaning, kindDisabledReason } from "../../calc/kind-meaning.ts";
-import { DEFAULT_DESIGN_FRICTION_RATE } from "@pe/ducts-domain/duct-systems/equivalent-length";
-import { neighboursOf, type Neighbour } from "@pe/ducts-domain/neighbours";
-import { noRunBranches } from "@pe/ducts-domain/duct-systems/no-runs";
-import { pendingCount } from "@pe/ducts-domain/staged";
-import { runsOf } from "@pe/ducts-domain/calc-runs";
-import { scopeOf, sectionsOf, systemScope } from "@pe/ducts-domain/system-scope";
-import { systemSearch } from "@pe/ducts-domain/duct-systems/system-search";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
-import { groupLabels } from "@pe/ducts-domain/words";
+import { DEFAULT_DESIGN_FRICTION_RATE } from "@pe/ducts/domain/duct-systems/equivalent-length";
+import { neighboursOf, type Neighbour } from "@pe/ducts/domain/neighbours";
+import { noRunBranches } from "@pe/ducts/domain/duct-systems/no-runs";
+import { pendingCount } from "@pe/ducts/domain/staged";
+import { runsOf } from "@pe/ducts/domain/calc-runs";
+import { scopeOf, sectionsOf, systemScope } from "@pe/ducts/domain/system-scope";
+import { systemSearch } from "@pe/ducts/domain/duct-systems/system-search";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
+import { groupLabels } from "@pe/ducts/domain/words";
 import * as Atom from "effect/reactivity/Atom";
 import type { ReactNode } from "react";
 import {
@@ -49,7 +49,7 @@ import {
 import { z } from "zod";
 import type { DuctsPaneProps, DuctsRosterData } from "../context.ts";
 import { refusalOf } from "../../context.ts";
-import { airflowOptions } from "@pe/ducts-domain/airflow";
+import { airflowOptions } from "@pe/ducts/domain/airflow";
 import {
   cellFocusOf,
   cellFocusSubject,
@@ -64,12 +64,12 @@ import {
   inboxRows,
   stageIssues,
   type InboxItem,
-} from "@pe/ducts-domain/duct-systems/inbox-rows";
+} from "@pe/ducts/domain/duct-systems/inbox-rows";
 import { activeName, namesOf, systemCode } from "../../identity.ts";
 import { DuctsOwner, ReadingAbsent, commands } from "../pane-context.tsx";
 import { DUCTS_MULTI } from "../../selection.ts";
 import type { EditMeta } from "../../calc/input-history.neutral.ts";
-import { EMPTY_SNAPSHOT } from "@pe/ducts-domain/calc/scoped-snapshot";
+import { EMPTY_SNAPSHOT } from "@pe/ducts/domain/calc/scoped-snapshot";
 import { noRunParts, subjectNamer } from "../../subject-text.tsx";
 import {
   decidedRuling,
@@ -77,11 +77,11 @@ import {
   rulingDecision,
   withRecorded,
   type RulingDraft,
-} from "@pe/ducts-domain/rulings";
+} from "@pe/ducts/domain/rulings";
 import { Decisions, type RecordInput } from "@pe/web-kernel/decisions";
-import type { systemList } from "@pe/ducts-domain/duct-systems/system-list";
-import type { SystemNote } from "@pe/ducts-domain/duct-systems/system-list-search";
-import { systemReadCoverage } from "@pe/ducts-domain/system-reads";
+import type { systemList } from "@pe/ducts/domain/duct-systems/system-list";
+import type { SystemNote } from "@pe/ducts/domain/duct-systems/system-list-search";
+import { systemReadCoverage } from "@pe/ducts/domain/system-reads";
 import type { TreeNode } from "../network/model.ts";
 import { buildCalcTree, runNodesOf } from "../network/calc-model.ts";
 import type { Priced } from "./priced.ts";
@@ -89,11 +89,11 @@ import { useGroupEncoding } from "../../encoding/use-encoding.ts";
 import { BarRules, systemNoteCount, systemRowParts } from "./bar.tsx";
 import { FanFacts, fanFacts, type FanFact } from "./fan-sections.tsx";
 import { Inbox, type FanVerbs } from "./inbox.tsx";
-import { ductEnds, endsOf } from "@pe/ducts-domain/ruling-review";
-import type { RulingReview } from "@pe/ducts-contract/duct-systems/ducts-read";
+import { ductEnds, endsOf } from "@pe/ducts/domain/ruling-review";
+import type { RulingReview } from "@pe/ducts/contract/duct-systems/ducts-read";
 import { RulingReviewLine } from "./ruling-review.tsx";
 import { RoomAirflow } from "./room-airflow.tsx";
-import { isRoomTerminals } from "@pe/ducts-domain/room-terminals";
+import { isRoomTerminals } from "@pe/ducts/domain/room-terminals";
 import { useDrawing } from "./words.tsx";
 import { grilleLabels } from "./labels.ts";
 import { DuctsPicture } from "./picture.tsx";
@@ -115,7 +115,7 @@ function useNetworkData(pane: DuctsPaneProps) {
   const doc = target?.kind === "document" ? target.key : null;
   const search = useMemo(() => linkSearch(target, pane.search), [target, pane.search]);
   const snapshot = ("value" in networkRead ? networkRead.value : null) as
-    | import("@pe/ducts-contract/duct-systems/ducts-read").DuctsNetworkData
+    | import("@pe/ducts/contract/duct-systems/ducts-read").DuctsNetworkData
     | null;
   const pricingData = useDrawing(held);
   const priced = pricing.state === "ready" ? pricingData : undefined;

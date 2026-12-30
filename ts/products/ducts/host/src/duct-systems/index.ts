@@ -1,24 +1,24 @@
-import { fanRoster, networkCalcs as fanNetworkCalcs } from "@pe/ducts-contract/product/fans";
+import { fanRoster, networkCalcs as fanNetworkCalcs } from "@pe/ducts/product/fans";
 import {
   DUCTS_DETAIL_LIMIT,
   ductDetailLimitMessage,
   ductsPricingData,
   ROOMS_CFM,
-} from "@pe/ducts-contract/duct-systems/ducts-read";
-import * as contracts from "@pe/ducts-contract/duct-systems/contract";
-import { ductsDesign } from "@pe/ducts-contract/duct-systems/ducts";
-import { designCalcSlot } from "@pe/ducts-contract/duct-systems/slots";
-import { pricingValue, pricingWire } from "@pe/ducts-domain/duct-systems/pricing-value";
-import { systemList } from "@pe/ducts-domain/duct-systems/system-list";
-import { resolveCriteria } from "@pe/ducts-domain/calc/inputs";
-import { mergeSnapshots, portWalkSystems, SYSTEMS_PER_READ } from "@pe/ducts-domain/system-reads";
-import { elementLabeler } from "@pe/ducts-domain/element-label";
-import { nameTerminals, proposeRooms, supplyTerminals } from "@pe/ducts-domain/room-terminals";
-import { TABLE_IDS } from "@pe/ducts-domain/table-ids";
+} from "@pe/ducts/contract/duct-systems/ducts-read";
+import * as contracts from "@pe/ducts/contract/duct-systems/contract";
+import { ductsDesign } from "@pe/ducts/contract/duct-systems/ducts";
+import { designCalcSlot } from "@pe/ducts/contract/duct-systems/slots";
+import { pricingValue, pricingWire } from "@pe/ducts/domain/duct-systems/pricing-value";
+import { systemList } from "@pe/ducts/domain/duct-systems/system-list";
+import { resolveCriteria } from "@pe/ducts/domain/calc/inputs";
+import { mergeSnapshots, portWalkSystems, SYSTEMS_PER_READ } from "@pe/ducts/domain/system-reads";
+import { elementLabeler } from "@pe/ducts/domain/element-label";
+import { nameTerminals, proposeRooms, supplyTerminals } from "@pe/ducts/domain/room-terminals";
+import { TABLE_IDS } from "@pe/ducts/domain/table-ids";
 import { rosterInputsFor, designLayers, ductsCoreReads, firmLayer, workLayer } from "../index.ts";
 import { stateCells } from "@pe/host-contracts/agent/slots";
 import { Refused, RevitRead } from "@pe/host-core";
-import { DUCTS_IDS_PER_READ } from "@pe/ducts-contract/reading";
+import { DUCTS_IDS_PER_READ } from "@pe/ducts/contract/reading";
 import { Readings } from "@pe/host-core/readings";
 import { readValue, defineRead } from "@pe/host-core/reads";
 import { Effect } from "effect";

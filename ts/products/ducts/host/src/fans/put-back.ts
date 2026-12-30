@@ -1,5 +1,5 @@
-import { product } from "@pe/ducts-contract/product/fans";
-import { fanStepCells, writtenValues } from "@pe/ducts-contract/fans/put-back";
+import { product } from "@pe/ducts/product/fans";
+import { fanStepCells, writtenValues } from "@pe/ducts/contract/fans/put-back";
 import { defineCommand } from "@pe/host-core";
 import type { CommandBody } from "@pe/host-internal/product";
 import { openProductDocument } from "@pe/host-internal/product-command";

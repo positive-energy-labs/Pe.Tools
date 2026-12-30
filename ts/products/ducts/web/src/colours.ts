@@ -1,4 +1,4 @@
-import type { DuctSystemColours, DuctsRouteDocument } from "@pe/ducts-contract/system-work";
+import type { DuctSystemColours, DuctsRouteDocument } from "@pe/ducts/contract/system-work";
 
 export const FIRM_COLOURS: Readonly<DuctSystemColours> = Object.freeze({
   supply: "#0569a5",

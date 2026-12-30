@@ -1,4 +1,4 @@
-import type { House, HouseSystem } from "@pe/loads-contract/house";
+import type { House, HouseSystem } from "@pe/loads/contract/house";
 
 import type { Factors } from "./assemble.ts";
 import { glassRates } from "./glass.ts";

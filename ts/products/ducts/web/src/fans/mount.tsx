@@ -2,7 +2,7 @@ import { ductElements, linkSearch } from "../identity.ts";
 import { useRevitSubjectProps, useShowInRevit } from "@pe/web-kernel/revit/element-menu";
 import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
 import type { RecordInput } from "@pe/web-kernel/decisions";
-import { joinDecision } from "@pe/ducts-domain/ruling-review";
+import { joinDecision } from "@pe/ducts/domain/ruling-review";
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 
 import type {
@@ -15,7 +15,7 @@ import type {
   SubjectRefCode,
 } from "@pe/host-contracts/agent";
 import { cellTargetId, decisionKeyCode, routeAddress } from "@pe/host-contracts/agent";
-import { elementSubject } from "@pe/ducts-domain/work-subject";
+import { elementSubject } from "@pe/ducts/domain/work-subject";
 import type { SubjectKey } from "@pe/web-kernel/attention";
 import { SubjectTextContext } from "@pe/web-kernel/attention";
 import { useMemo, useState, type ReactNode, type RefObject } from "react";
@@ -34,9 +34,9 @@ import {
 import { fittingGroups } from "./calc/fitting-groups.ts";
 import { FittingReadouts } from "./calc/fitting-readouts.tsx";
 import { rosterOrder, stableFanKey, type FanPort } from "./calc/model.ts";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
-import { calcSystems } from "@pe/ducts-domain/calc/scoped-snapshot";
-import { EMPTY_CALC_STATE } from "@pe/ducts-domain/fans/calc/state";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
+import { calcSystems } from "@pe/ducts/domain/calc/scoped-snapshot";
+import { EMPTY_CALC_STATE } from "@pe/ducts/domain/fans/calc/state";
 import { Ledger, Roster } from "./calc/view.tsx";
 export interface FansRosterProps {
   readonly roster: ReadingState<FansCalcData>;

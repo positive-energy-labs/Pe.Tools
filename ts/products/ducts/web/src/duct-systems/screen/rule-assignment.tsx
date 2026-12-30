@@ -1,5 +1,5 @@
 import { cellPatches } from "@pe/host-contracts/agent";
-import { LOSS_RULES } from "@pe/ducts-domain/loss-rules";
+import { LOSS_RULES } from "@pe/ducts/domain/loss-rules";
 import { useState } from "react";
 import type { LossesWork } from "../../work.ts";
 

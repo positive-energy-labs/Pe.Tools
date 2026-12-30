@@ -7,8 +7,8 @@ import {
 } from "@pe/host-contracts/agent";
 import { decisionSubject } from "@pe/host-contracts/agent/decision-key";
 import { uniqueIdSchema } from "@pe/host-contracts/agent/subject-code";
-import { rulingDecision } from "@pe/ducts-domain/rulings";
-import { snapshot } from "@pe/ducts-domain/test-fixture";
+import { rulingDecision } from "@pe/ducts/domain/rulings";
+import { snapshot } from "@pe/ducts/domain/test-fixture";
 import { Decisions, type DecisionDraftRow } from "@pe/web-kernel/decisions";
 import { decisionLabels } from "./screen.tsx";
 

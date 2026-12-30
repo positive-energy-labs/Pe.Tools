@@ -3,7 +3,7 @@ import type {
   DuctsPricingData,
   RoomTerminals,
   roomTerminalsData,
-} from "@pe/ducts-contract/duct-systems/ducts-read";
+} from "@pe/ducts/contract/duct-systems/ducts-read";
 import type { DuctsApply } from "@pe/host-contracts/generated";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";

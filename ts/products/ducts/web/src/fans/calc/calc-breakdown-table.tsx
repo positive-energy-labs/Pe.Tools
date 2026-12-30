@@ -1,10 +1,10 @@
 import type { CalcInputs } from "./model.ts";
-import { delivers } from "@pe/ducts-domain/fans/calc/calc-breakdown";
+import { delivers } from "@pe/ducts/domain/fans/calc/calc-breakdown";
 import { AttentionDocument, mention, useAttention } from "@pe/web-kernel/attention";
 import { ElementText } from "../../subject-text.tsx";
 import { useContext, useState } from "react";
 import { pressure, type Detail } from "./model.ts";
-import { ROOM_FLOW } from "@pe/ducts-domain/room-terminals";
+import { ROOM_FLOW } from "@pe/ducts/domain/room-terminals";
 import { useHint } from "@pe/ui/overlay";
 import { CalcCell } from "./calc-cell.tsx";
 

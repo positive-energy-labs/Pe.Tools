@@ -1,6 +1,6 @@
 import type { z } from "zod";
-import { fansDocumentSchema } from "@pe/ducts-contract/fans/fans";
-import { product } from "@pe/ducts-contract/product/fans";
+import { fansDocumentSchema } from "@pe/ducts/contract/fans/fans";
+import { product } from "@pe/ducts/product/fans";
 
 export const {
   fields,

@@ -16,7 +16,7 @@ import { receiptsForWork } from "../host-facts.ts";
 import { composeMember, listPods, listRuns, readMember } from "../settings.ts";
 import { readPromise } from "./read-promise.ts";
 
-import { designLayers } from "@pe/ducts-host";
+import { designLayers } from "@pe/ducts/host";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import {
   HeavyReadCache,
@@ -38,7 +38,7 @@ import {
 } from "@pe/host-core/reads";
 import { routeGraphReads } from "../catalog/routes.ts";
 import { commandTool } from "@pe/product-catalog/actions";
-import { latestTakeoff } from "@pe/rooms-host";
+import { latestTakeoff } from "@pe/rooms/host";
 import type { RouteWorkspace } from "@pe/runtime";
 import { Clock, Effect, Option, Stream } from "effect";
 import { z } from "zod";

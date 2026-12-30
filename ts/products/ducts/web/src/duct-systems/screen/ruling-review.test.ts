@@ -1,5 +1,5 @@
-import { ductEnds, rebindRuling } from "@pe/ducts-domain/ruling-review";
-import { rulingDecision } from "@pe/ducts-domain/rulings";
+import { ductEnds, rebindRuling } from "@pe/ducts/domain/ruling-review";
+import { rulingDecision } from "@pe/ducts/domain/rulings";
 import { NEW_HALF, openDuct, splitDuct } from "../../../../domain/src/split.fixture.ts";
 import {
   decisionSchema,

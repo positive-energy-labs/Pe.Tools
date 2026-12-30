@@ -1,5 +1,5 @@
 import { fanRoster, networkCalcsBody } from "./index.ts";
-import { product } from "@pe/ducts-contract/product/fans";
+import { product } from "@pe/ducts/product/fans";
 import { implement } from "@pe/host-internal/product";
 import { fanLosses } from "./actions.ts";
 import { putBackFans, writtenFans } from "./put-back.ts";

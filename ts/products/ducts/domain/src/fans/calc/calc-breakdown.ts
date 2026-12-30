@@ -55,7 +55,7 @@ const maxOf = (legs: readonly Leg[]) => {
 };
 
 export function calcBreakdown(
-  sheet: Omit<Calc, "claim"> & { claim: import("@pe/ducts-contract/fans/fans-inputs").FanClaim },
+  sheet: Omit<Calc, "claim"> & { claim: import("@pe/ducts/contract/fans/fans-inputs").FanClaim },
   limits: CalcBreakdownLimits,
 ): CalcBreakdown {
   const side = (s: Side): CalcBreakdownSide => {

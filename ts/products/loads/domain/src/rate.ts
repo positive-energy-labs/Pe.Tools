@@ -1,4 +1,4 @@
-import type { TraceStep } from "@pe/loads-contract/report";
+import type { TraceStep } from "@pe/loads/contract/report";
 
 export interface Rate {
   readonly heating: number;

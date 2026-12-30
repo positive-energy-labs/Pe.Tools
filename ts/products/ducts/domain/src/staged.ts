@@ -1,9 +1,9 @@
 import { workElementId } from "./work-subject.ts";
 import { decode } from "@pe/host-contracts/agent/subject-ref";
-import { fanWriteSegments, type FanWriteCell } from "@pe/ducts-contract/work-cells.neutral";
-import type { DuctsApplyInput, DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
+import { fanWriteSegments, type FanWriteCell } from "@pe/ducts/contract/work-cells.neutral";
+import type { DuctsApplyInput, DuctsDesign } from "@pe/ducts/contract/duct-systems/ducts";
 import type { Immutable } from "@pe/host-contracts/agent/route-types";
-import type { FansDocument } from "@pe/ducts-contract/fans/fans";
+import type { FansDocument } from "@pe/ducts/contract/fans/fans";
 
 import type { DuctSnapshot } from "./types.ts";
 

@@ -1,6 +1,6 @@
 export { toCapture, hashCanonical, type Capture } from "./capture.ts";
 export type { DuctSnapshot, DuctNode, DuctSegment, DuctPeer, DuctRef, DuctIssue } from "./types.ts";
-export * from "@pe/ducts-contract/vocabulary.neutral";
+export * from "@pe/ducts/contract/vocabulary.neutral";
 export {
   DUCTS_DEFAULT_CRITERIA,
   DUCTS_CRITERIA_CELLS,
@@ -11,7 +11,7 @@ export {
   type DuctsCriteriaLayer,
   type DuctsInputs,
   type DuctsFirm,
-} from "@pe/ducts-contract/duct-inputs";
+} from "@pe/ducts/contract/duct-inputs";
 export { FIRM_SEED, workLayer } from "./input-layers.ts";
 export { REVIT_FLOW_SLOT } from "./kernel/terminal-flow.ts";
 export { EMPTY_CATALOGS, catalogLinkKey, type Catalogs, type CatalogTable } from "./catalog.ts";
@@ -36,7 +36,7 @@ export {
 } from "./calc/inputs.ts";
 export * from "./fans/calc/build.ts";
 export * from "./fans/calc/types.ts";
-export type { FanClaim } from "@pe/ducts-contract/fans/fans-inputs";
+export type { FanClaim } from "@pe/ducts/contract/fans/fans-inputs";
 export { calcBreakdown, type CalcBreakdown } from "./fans/calc/calc-breakdown.ts";
 export {
   ENCOUNTERS,

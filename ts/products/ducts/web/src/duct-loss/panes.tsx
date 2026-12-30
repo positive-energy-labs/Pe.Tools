@@ -6,8 +6,8 @@ import { Button, Cell, Chip, Switcher } from "@pe/ui/write";
 import { DuctCharts } from "./duct/charts";
 import { FACES, type FaceKey } from "./duct/ductulator";
 import { Ductulator } from "./duct/wheel";
-import { type DuctInput, type DuctResult, materials } from "@pe/ducts-domain/duct-loss-math";
-import type { result as ductLossResultHandle } from "@pe/ducts-contract/duct-loss-read";
+import { type DuctInput, type DuctResult, materials } from "@pe/ducts/domain/duct-loss-math";
+import type { result as ductLossResultHandle } from "@pe/ducts/contract/duct-loss-read";
 import type { z } from "zod";
 
 export interface DuctLossPage {

@@ -26,10 +26,10 @@ import { describe, expect, test } from "vite-plus/test";
 import { HOST_RPC_DOCUMENT_FENCE_HEADER } from "../src/session-inventory.ts";
 
 import { ActionJournal, RevitFleet, RevitTransport, type RevitSessionRef } from "@pe/host-core";
-import { host as ducts } from "@pe/ducts-host/product";
-import { host as fans } from "@pe/ducts-host/product/fans";
+import { host as ducts } from "@pe/ducts/host/product";
+import { host as fans } from "@pe/ducts/host/product/fans";
 import { implement } from "@pe/host-internal/product";
-import { ductsCoreReads } from "@pe/ducts-host";
+import { ductsCoreReads } from "@pe/ducts/host";
 import { bindProducts } from "../src/product-runtime.ts";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { makePeAppLayer } from "../src/app.ts";

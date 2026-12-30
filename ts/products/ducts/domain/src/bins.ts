@@ -1,4 +1,4 @@
-import type { DuctInferenceGrade } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
+import type { DuctInferenceGrade } from "@pe/ducts/contract/duct-systems/ducts-pricing-read";
 
 export type DuctBin = "diagnostic" | "blocking";
 

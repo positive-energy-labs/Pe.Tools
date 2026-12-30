@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { z } from "zod";
-import { CALCULATED_MARK } from "@pe/loads-contract/calculated-loads";
-import { product, SUPPLY } from "@pe/rooms-contract/product";
+import { CALCULATED_MARK } from "@pe/loads/contract/calculated-loads";
+import { product, SUPPLY } from "@pe/rooms/product";
 import { Table, useCollection, type Column } from "@pe/ui/list";
 import { Chip, OutcomeLine } from "@pe/ui/write";
 

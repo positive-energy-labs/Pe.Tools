@@ -1,10 +1,10 @@
-import type { DuctsInputs } from "@pe/ducts-contract/duct-inputs";
+import type { DuctsInputs } from "@pe/ducts/contract/duct-inputs";
 import { stableFanKey } from "../../calc/model.ts";
 import type {
   DuctsRosterResponse,
   DuctsCalcResponse,
   FittingPricing,
-} from "@pe/ducts-contract/fans/calc-read";
+} from "@pe/ducts/contract/fans/calc-read";
 import type { Immutable } from "@pe/host-contracts/agent";
 
 export { stableFanKey };

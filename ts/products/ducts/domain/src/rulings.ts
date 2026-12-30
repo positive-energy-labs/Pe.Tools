@@ -1,6 +1,6 @@
-import { neutralFansWork } from "@pe/ducts-contract/fans/fans";
-import { ductsDesign, stagedValues, type DuctsDesign } from "@pe/ducts-contract/system-work";
-import type { DuctsApplyInput } from "@pe/ducts-contract/duct-systems/ducts";
+import { neutralFansWork } from "@pe/ducts/contract/fans/fans";
+import { ductsDesign, stagedValues, type DuctsDesign } from "@pe/ducts/contract/system-work";
+import type { DuctsApplyInput } from "@pe/ducts/contract/duct-systems/ducts";
 import {
   decisionKey,
   decisionSubject,
@@ -14,8 +14,8 @@ import {
   type RecordedStanding,
 } from "@pe/host-contracts/agent/decision";
 import { uniqueIdSchema } from "@pe/host-contracts/agent/subject-code";
-import { pairKey, subjectKey } from "@pe/ducts-contract/finding-key.neutral";
-import type { RoomTerminals } from "@pe/ducts-contract/duct-systems/ducts-read";
+import { pairKey, subjectKey } from "@pe/ducts/contract/finding-key.neutral";
+import type { RoomTerminals } from "@pe/ducts/contract/duct-systems/ducts-read";
 import { roomFlows } from "./room-terminals.ts";
 import { elementSubject } from "./work-subject.ts";
 import type { DuctSnapshot } from "./types.ts";

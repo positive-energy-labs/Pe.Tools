@@ -62,14 +62,14 @@ import {
   type Walk,
 } from "./walk.ts";
 import { assumedFanFlows, type AssumedFlow } from "./assumed-flow.ts";
-import type { FansDocument } from "@pe/ducts-contract/fans/fans";
+import type { FansDocument } from "@pe/ducts/contract/fans/fans";
 import {
   criteriaCellOf,
   criteriaValues,
   type DuctsInputs,
   type Resolved,
-} from "@pe/ducts-contract/duct-inputs";
-import { subjectKey } from "@pe/ducts-contract/finding-key.neutral";
+} from "@pe/ducts/contract/duct-inputs";
+import { subjectKey } from "@pe/ducts/contract/finding-key.neutral";
 import { resolveValue } from "@pe/host-contracts/agent/work-value";
 import { hashCanonical, type Capture } from "../../capture.ts";
 import { elementSubject } from "../../work-subject.ts";
@@ -82,7 +82,7 @@ import type {
   Encounter,
   FanIssue,
   LegEvidence,
-} from "@pe/ducts-contract/fans/fans-inputs";
+} from "@pe/ducts/contract/fans/fans-inputs";
 import {
   backflowId,
   claimOf,

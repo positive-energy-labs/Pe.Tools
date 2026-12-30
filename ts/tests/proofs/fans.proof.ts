@@ -12,12 +12,12 @@ import {
   type Calc,
   type DuctSnapshot,
   type WorkLayer,
-} from "@pe/ducts-domain";
-import { followAcceptedJoins } from "@pe/ducts-domain/calc/joins";
-import type { DuctsCalcOverview } from "@pe/ducts-contract/fans/calc-read";
-import { writtenFanValuesSchema, type WrittenFanValue } from "@pe/ducts-contract/fans/put-back";
-import { ductSlotRequest } from "@pe/ducts-contract/system-work";
-import { firmLayer, terminalFlowSlot } from "@pe/ducts-host/ducts-inputs";
+} from "@pe/ducts";
+import { followAcceptedJoins } from "@pe/ducts/domain/calc/joins";
+import type { DuctsCalcOverview } from "@pe/ducts/contract/fans/calc-read";
+import { writtenFanValuesSchema, type WrittenFanValue } from "@pe/ducts/contract/fans/put-back";
+import { ductSlotRequest } from "@pe/ducts/contract/system-work";
+import { firmLayer, terminalFlowSlot } from "@pe/ducts/host/ducts-inputs";
 import { routeAddress, subjectRefCodeSchema } from "@pe/host-contracts/agent";
 import type { DuctsApplyPlan } from "@pe/host-contracts/generated";
 import { createPeClient } from "@pe/product-catalog/catalog";

@@ -1,16 +1,16 @@
-import { neutralFansWork } from "@pe/ducts-contract/fans/fans";
+import { neutralFansWork } from "@pe/ducts/contract/fans/fans";
 import {
   ductsDesign,
   stagedValues,
   workingPhaseOf,
   type DuctsDesign,
-} from "@pe/ducts-contract/system-work";
-import type { DuctTerminalFlowSource } from "@pe/ducts-contract/duct-systems/ducts-read";
-import { type DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
+} from "@pe/ducts/contract/system-work";
+import type { DuctTerminalFlowSource } from "@pe/ducts/contract/duct-systems/ducts-read";
+import { type DuctFinding } from "@pe/ducts/contract/duct-systems/ducts-pricing-read";
 
 import { passThrough } from "./pass-through.ts";
 import { phased } from "./phases.ts";
-import { subjectKey } from "@pe/ducts-contract/finding-key.neutral";
+import { subjectKey } from "@pe/ducts/contract/finding-key.neutral";
 import { byUniqueId, tolerate, type InferredLink } from "./proximity.ts";
 import { resolveFlow } from "./calc/inputs.ts";
 import { workLayer } from "./input-layers.ts";

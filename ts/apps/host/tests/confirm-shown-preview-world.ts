@@ -1,5 +1,5 @@
 import type { DuctsApply } from "@pe/host-contracts/generated";
-import { regionCode } from "@pe/rooms-contract/product";
+import { regionCode } from "@pe/rooms/product";
 import { Effect } from "effect";
 import { settle } from "./effect-test.ts";
 import { DOC_KEY, jsonReply, type ExchangeFn, type TestWireReply } from "./action-host.ts";

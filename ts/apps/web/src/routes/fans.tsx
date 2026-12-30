@@ -3,21 +3,21 @@ import { createFileRoute } from "@tanstack/react-router";
 import { type CellWrite, type Consumed } from "@pe/host-contracts/agent";
 import { handle } from "@pe/host-contracts/agent/handle";
 import { routeDeclarations } from "@pe/host-contracts/agent/route-manifest";
-import { fanWriteScopeMessage, fansDocumentSchema } from "@pe/ducts-contract/fans/fans";
-import { FAN_DETAIL_LIMIT } from "@pe/ducts-contract/product/fans";
-import { useDuctAttention } from "@pe/ducts-web/attention";
-import { stableFanKey } from "@pe/ducts-web/calc/model";
-import { writtenFanValuesSchema } from "@pe/ducts-contract/fans/put-back";
-import { putBackOutcome } from "@pe/ducts-web/fans/put-back";
-import { presentLosses, revitWarnings, withWarnings } from "@pe/ducts-web/reviews";
-import { fansCalc } from "@pe/ducts-web/fans/calc";
-import { fanCells } from "@pe/ducts-web/fans/cell-names";
+import { fanWriteScopeMessage, fansDocumentSchema } from "@pe/ducts/contract/fans/fans";
+import { FAN_DETAIL_LIMIT } from "@pe/ducts/product/fans";
+import { useDuctAttention } from "@pe/ducts/web/attention";
+import { stableFanKey } from "@pe/ducts/web/calc/model";
+import { writtenFanValuesSchema } from "@pe/ducts/contract/fans/put-back";
+import { putBackOutcome } from "@pe/ducts/web/fans/put-back";
+import { presentLosses, revitWarnings, withWarnings } from "@pe/ducts/web/reviews";
+import { fansCalc } from "@pe/ducts/web/fans/calc";
+import { fanCells } from "@pe/ducts/web/fans/cell-names";
 import {
   calc as calcRead,
   roster as rosterReadOf,
   type FansCalcData,
-} from "@pe/ducts-web/fans/context";
-import { LedgerBody, RosterBody } from "@pe/ducts-web/fans/mount";
+} from "@pe/ducts/web/fans/context";
+import { LedgerBody, RosterBody } from "@pe/ducts/web/fans/mount";
 import { Loading, Pane, Split } from "@pe/ui/pane";
 import { ReviewedCommandButton } from "#/work/command-button";
 import { cellWords } from "#/work/cell-words";
@@ -36,7 +36,7 @@ import {
 } from "#/work/work-route";
 
 const FanPicture = lazy(() =>
-  import("@pe/ducts-web/fans/picture").then((module) => ({ default: module.FanPicture })),
+  import("@pe/ducts/web/fans/picture").then((module) => ({ default: module.FanPicture })),
 );
 const words = routeDeclarations.fans.manifest.panes;
 const region = (id: keyof typeof words) => ({

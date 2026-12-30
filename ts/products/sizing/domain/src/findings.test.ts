@@ -1,4 +1,4 @@
-import { CHOICE_CELLS, type SizingUnit } from "@pe/sizing-contract/product";
+import { CHOICE_CELLS, type SizingUnit } from "@pe/sizing/product";
 import { describe, expect, it } from "vite-plus/test";
 import { compareLine, sizingLoads, systemLoads } from "./compare.ts";
 import {

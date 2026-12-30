@@ -1,6 +1,6 @@
 import type { Immutable } from "@pe/host-contracts/agent/route-types";
 import type { z } from "zod";
-import type { openFanCalcSchema } from "@pe/ducts-contract/product/fans";
+import type { openFanCalcSchema } from "@pe/ducts/product/fans";
 type OpenCalc = Immutable<z.output<typeof openFanCalcSchema>>;
 import { detailOf, takenClosures, tierCounts } from "./tiers.ts";
 

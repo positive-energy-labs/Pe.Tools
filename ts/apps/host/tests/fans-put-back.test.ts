@@ -1,4 +1,4 @@
-import type { WrittenFanValue } from "@pe/ducts-contract/fans/put-back";
+import type { WrittenFanValue } from "@pe/ducts/contract/fans/put-back";
 import { decisionBytes, personKeySchema } from "@pe/host-contracts/agent";
 import { sha256Hex } from "@pe/host-core";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";

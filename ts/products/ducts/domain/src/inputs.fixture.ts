@@ -5,8 +5,8 @@ import {
   type DuctsCriteriaCell,
   type DuctsFirm,
   type DuctsInputs,
-} from "@pe/ducts-contract/duct-inputs";
-import type { DuctUnitKind } from "@pe/ducts-contract/vocabulary.neutral";
+} from "@pe/ducts/contract/duct-inputs";
+import type { DuctUnitKind } from "@pe/ducts/contract/vocabulary.neutral";
 import { catalogLinkKey } from "./catalog.ts";
 import type { DuctSnapshot } from "./types.ts";
 import type { CalcSnapshot } from "./input-snapshot.ts";

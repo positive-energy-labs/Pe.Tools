@@ -1,11 +1,11 @@
-import type { DuctInferenceGrade } from "@pe/ducts-contract/finding";
-import { subjectName } from "@pe/ducts-domain/words";
-import { snapshotById } from "@pe/ducts-domain/readiness";
-import { verdictOf } from "@pe/ducts-domain/proximity";
-import { tolerated } from "@pe/ducts-domain/survey";
-import { toCapture } from "@pe/ducts-domain/capture";
-import { peerTarget } from "@pe/ducts-domain/kernel/inferred-joins";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import type { DuctInferenceGrade } from "@pe/ducts/contract/finding";
+import { subjectName } from "@pe/ducts/domain/words";
+import { snapshotById } from "@pe/ducts/domain/readiness";
+import { verdictOf } from "@pe/ducts/domain/proximity";
+import { tolerated } from "@pe/ducts/domain/survey";
+import { toCapture } from "@pe/ducts/domain/capture";
+import { peerTarget } from "@pe/ducts/domain/kernel/inferred-joins";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 
 const BRIDGES = new Set(["joined-by-proximity", "tap-by-proximity", "inline-by-inference"]);
 

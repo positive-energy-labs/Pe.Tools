@@ -1,11 +1,11 @@
 import { useContext } from "react";
 import { DuctsOwner } from "../pane-context.tsx";
 import { stableFanKey } from "../../calc/model.ts";
-import { fansLink } from "@pe/ducts-contract/fans/link";
+import { fansLink } from "@pe/ducts/contract/fans/link";
 import { LeaderDiagram } from "../leader-diagram";
 import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
 import { hint, revit } from "./words.tsx";
-import { reaches, runsOf, worstRun, type RunScope } from "@pe/ducts-domain/calc-runs";
+import { reaches, runsOf, worstRun, type RunScope } from "@pe/ducts/domain/calc-runs";
 
 import type { Priced } from "./priced.ts";
 import { fmtFt } from "./bar.tsx";

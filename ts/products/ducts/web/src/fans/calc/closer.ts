@@ -1,9 +1,9 @@
 import type { CalcFitting } from "./model.ts";
-import type { FanCloser } from "@pe/ducts-contract/fans/fans-inputs";
-import { encounterKey } from "@pe/ducts-contract/finding-key.neutral";
-import type { Stated } from "@pe/ducts-contract/duct-inputs";
-import { ruleByKey, ruleWords } from "@pe/ducts-domain/loss-rules";
-import { MAX_RULED_JOIN_GAP_IN } from "@pe/ducts-domain/kernel/inferred-joins";
+import type { FanCloser } from "@pe/ducts/contract/fans/fans-inputs";
+import { encounterKey } from "@pe/ducts/contract/finding-key.neutral";
+import type { Stated } from "@pe/ducts/contract/duct-inputs";
+import { ruleByKey, ruleWords } from "@pe/ducts/domain/loss-rules";
+import { MAX_RULED_JOIN_GAP_IN } from "@pe/ducts/domain/kernel/inferred-joins";
 import { tableMeaning } from "./fitting-groups.ts";
 import type { CalcBlocker } from "./tiers.ts";
 import { closerKind, healPair } from "./tiers.ts";

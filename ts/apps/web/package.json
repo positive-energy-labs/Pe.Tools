@@ -21,16 +21,13 @@
   },
   "dependencies": {
     "@effect/atom-react": "catalog:",
-    "@pe/ducts-contract": "workspace:*",
-    "@pe/ducts-web": "workspace:*",
+    "@pe/ducts": "workspace:*",
     "@pe/host-contracts": "workspace:*",
-    "@pe/loads-contract": "workspace:*",
+    "@pe/loads": "workspace:*",
     "@pe/product-catalog": "workspace:*",
-    "@pe/rooms-contract": "workspace:*",
-    "@pe/rooms-web": "workspace:*",
+    "@pe/rooms": "workspace:*",
     "@pe/runtime": "workspace:*",
-    "@pe/sizing-contract": "workspace:*",
-    "@pe/sizing-web": "workspace:*",
+    "@pe/sizing": "workspace:*",
     "@pe/ui": "workspace:*",
     "@pe/web-kernel": "workspace:*",
     "@tanstack/react-devtools": "0.10.11",
@@ -68,13 +65,10 @@
   },
   "pe": {
     "generatedProductDependencies": [
-      "@pe/ducts-contract",
-      "@pe/ducts-web",
-      "@pe/loads-contract",
-      "@pe/rooms-contract",
-      "@pe/rooms-web",
-      "@pe/sizing-contract",
-      "@pe/sizing-web"
+      "@pe/ducts",
+      "@pe/loads",
+      "@pe/rooms",
+      "@pe/sizing"
     ]
   }
 }

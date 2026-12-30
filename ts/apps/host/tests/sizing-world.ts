@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Sizing, SizingUnit } from "@pe/sizing-contract/product";
+import type { Sizing, SizingUnit } from "@pe/sizing/product";
 import { bootRooms, reportBytes, reportRow, reportSystem } from "./rooms-house-world.ts";
 
 export type Placed = {

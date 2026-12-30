@@ -1,4 +1,4 @@
-import type { ModelRoom, StagedRoomEdit } from "@pe/rooms-contract/takeoffs";
+import type { ModelRoom, StagedRoomEdit } from "@pe/rooms/contract/takeoffs";
 import {
   readRhvacFile,
   rhvacFileName,
@@ -14,7 +14,7 @@ import type {
   RhvacListRequest,
   RhvacPathRequest,
   RhvacTakeoffData,
-} from "@pe/rooms-contract/local-operations";
+} from "@pe/rooms/contract/local-operations";
 import { rhvacAssemblies, rhvacInputs } from "./rhvac-inputs.ts";
 
 type Cached = Pick<HostOffers, "cache">;

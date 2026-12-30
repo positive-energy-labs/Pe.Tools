@@ -52,9 +52,8 @@ export function createDevDependencyRepair(
 export function devWatchRoots(hostRoot: URL): URL[] {
   const checkout = new URL("../../", hostRoot);
   const workspace = new Map<string, { root: URL; manifest: Manifest }>();
-  const manifests = globSync(["packages/*/package.json", "products/*/*/package.json"], {
+  const manifests = globSync(["packages/*/package.json", "products/*/package.json"], {
     cwd: checkout,
-    exclude: ["products/*/web/package.json"],
   });
   for (const file of manifests) {
     const root = new URL(".", new URL(file.replaceAll("\\", "/"), checkout));
@@ -65,12 +64,14 @@ export function devWatchRoots(hostRoot: URL): URL[] {
   const seen = new Set<string>();
   const pending = runtimeDependencies(readManifest(hostRoot));
   for (const name of pending) {
-    if (seen.has(name)) continue;
+    if (seen.has(name) || name === "@pe/web-kernel" || name === "@pe/ui") continue;
     seen.add(name);
     const pkg = workspace.get(name);
     if (!pkg) continue;
-    const src = new URL("src/", pkg.root);
-    if (existsSync(src)) roots.push(src);
+    for (const layer of ["src/", "contract/src/", "domain/src/", "host/src/"]) {
+      const src = new URL(layer, pkg.root);
+      if (existsSync(src)) roots.push(src);
+    }
     pending.push(...runtimeDependencies(pkg.manifest));
   }
   return roots;

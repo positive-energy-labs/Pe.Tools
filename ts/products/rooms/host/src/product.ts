@@ -1,5 +1,5 @@
 import { implement } from "@pe/host-internal/product";
-import { product, REPORT_CHANGES, ROOMS_CFM } from "@pe/rooms-contract/product";
+import { product, REPORT_CHANGES, ROOMS_CFM } from "@pe/rooms/product";
 import { emits, files, http, local } from "./bodies.ts";
 import { houseRead, publishRoomsCfm, roomDecisions } from "./house.ts";
 import { loadsRead, publishReportChanges, reportChangesRead } from "./loads.ts";
