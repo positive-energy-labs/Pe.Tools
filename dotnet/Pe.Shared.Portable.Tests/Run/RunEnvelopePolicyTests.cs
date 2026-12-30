@@ -133,6 +133,20 @@ public sealed class RunEnvelopePolicyTests {
     }
 
     [Test]
+    public void Closing_protects_existing_documents_but_allows_a_new_copy_with_the_same_name() {
+        var primary = new { Title = "Project" };
+        var secondary = new { Title = "Family" };
+        var open = new[] { primary, secondary }.ToList();
+        var blockClose = RunEnvelopePolicy.BlockCloseOfOpenDocuments(open);
+        var scratch = new { Title = "Family" };
+        open.Add(scratch);
+        Assert.That(blockClose(primary), Is.True);
+        Assert.That(blockClose(secondary), Is.True);
+        Assert.That(blockClose(scratch), Is.False);
+        Assert.That(blockClose(null), Is.True);
+    }
+
+    [Test]
     public void PostRollbackChecks_cover_all_five_checks_and_detect_each_residue_failure() {
         var clean = RunEnvelopePolicy.EvaluatePostRollbackChecks(
             rolledBack: true,

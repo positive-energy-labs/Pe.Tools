@@ -168,6 +168,11 @@ public static class RunEnvelopePolicy {
 
     public static bool ShouldAttachIrreversibleGuards(bool allowIrreversible) => !allowIrreversible;
 
+    public static Predicate<T?> BlockCloseOfOpenDocuments<T>(IEnumerable<T> documents) where T : class {
+        var openAtStart = documents.ToArray();
+        return closing => closing is null || openAtStart.Any(doc => ReferenceEquals(doc, closing));
+    }
+
     public static PostRollbackEvaluation EvaluatePostRollbackChecks(
         bool rolledBack, bool isModifiable, bool dirtyBefore, bool dirtyAfter,
         IReadOnlyList<(long ElementId, string? UniqueId)> survivingAdded, IReadOnlyList<long> missingDeleted) {

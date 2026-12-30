@@ -51,6 +51,7 @@ public static class RunEnvelope {
         var telemetry = new OperationMonitor.RunGroupTelemetry();
         var blocked = new List<RunIrreversibleGuardEvent>();
         var dialogs = new List<(bool IsError, string Message)>();
+        var blockClose = attachGuards ? RunEnvelopePolicy.BlockCloseOfOpenDocuments(application.Documents.Cast<Document>()) : null;
 
         void Guard(string name, Document? eventDoc, RevitAPIPreEventArgs args) {
             string? err = null;
@@ -60,7 +61,10 @@ public static class RunEnvelope {
         void OnSave(object? _, DocumentSavingEventArgs a) => Guard("DocumentSaving", a.Document, a);
         void OnSaveAs(object? _, DocumentSavingAsEventArgs a) => Guard("DocumentSavingAs", a.Document, a);
         void OnSync(object? _, DocumentSynchronizingWithCentralEventArgs a) => Guard("DocumentSynchronizingWithCentral", a.Document, a);
-        void OnClose(object? _, DocumentClosingEventArgs a) => Guard("DocumentClosing", a.Document, a);
+        void OnClose(object? _, DocumentClosingEventArgs a) {
+            var closing = a.Document;
+            if (blockClose?.Invoke(closing) == true) Guard("DocumentClosing", closing, a);
+        }
 
         if (attachGuards) {
             application.DocumentSaving += OnSave;
