@@ -25,6 +25,7 @@ const USAGE = `prove-installer <pack | lifecycle | revit> [options]     On Windo
   --candidate DIR       lifecycle, revit: the folder that pack printed
                         pack: a new or empty folder (default .artifacts/installer-candidate/<time>)
   --output DIR          lifecycle: a new folder for the evidence
+  --report FILE         lifecycle: read this load report instead of a made-up one. Only its hash and counts are kept
   --years 2025,2026     revit: which Revits to prove (default: every one installed here that the candidate supports)
   --smart-app-control   lifecycle: leave Smart App Control on in the Sandbox
   --throwaway-machine   lifecycle: install on THIS machine. Only for one that is deleted afterwards`;
@@ -34,6 +35,7 @@ const { positionals, values } = parseArgs({
   options: {
     candidate: { type: "string" },
     output: { type: "string" },
+    report: { type: "string" },
     years: { type: "string" },
     "smart-app-control": { type: "boolean", default: false },
     "throwaway-machine": { type: "boolean", default: false },
@@ -106,12 +108,15 @@ function lifecycle() {
   refuseReleased(version);
   const output = resolve(values.output ?? join(root, ".artifacts/installer-proof", stamp));
   need(!existsSync(output), `${output} exists. Name a new folder for the evidence.`);
+  need(!values.report || existsSync(values.report), "--report names no file");
   const scripts = join(root, "tools/release-sandbox");
   if (values["throwaway-machine"])
     return run("powershell.exe", [
       ...["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(scripts, "Lifecycle.ps1")],
       ...["-Candidate", candidate, "-Output", output, "-ThrowawayMachine"],
+      ...(values.report ? ["-LoadReport", resolve(values.report)] : []),
     ]);
+  process.on("exit", () => rmSync(join(output, "input/report"), { force: true }));
   run("python", [
     join(candidate, "sdk-release-sandbox/sandbox.py"),
     ...["run", "--run-dir", output, "--no-sdk-harness", "--proof-cert", "Pe.Tools Sandbox Proof"],
@@ -119,6 +124,8 @@ function lifecycle() {
     ...["--entry-script", "proof/Lifecycle.ps1"],
     ...["--entry-arg=-Candidate", "--entry-arg=C:\\GateInput\\candidate"],
     ...["--entry-arg=-Output", "--entry-arg=C:\\GateEvidence"],
+    ...(values.report ? ["--copy", `${resolve(values.report)}=report`] : []),
+    ...(values.report ? ["--entry-arg=-LoadReport", "--entry-arg=C:\\GateInput\\report"] : []),
     ...(values["smart-app-control"] ? ["--smart-app-control"] : []),
   ]);
 }
@@ -328,8 +335,8 @@ if (values.help || !command) {
 }
 if (process.platform !== "win32") {
   need(
-    !values["throwaway-machine"],
-    "--throwaway-machine installs where it runs, so it is never sent on. Start it on that Windows machine.",
+    !values["throwaway-machine"] && !values.report,
+    "--throwaway-machine and --report belong to one Windows machine, so they are never sent on. Start it there.",
   );
   const { emitNeedsAndExit } = await import("../tools/drive/src/fleet.ts");
   if (read("git", ["status", "--porcelain"]).stdout)
