@@ -7,9 +7,11 @@
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
         <EnableRevitTestConfigurations>true</EnableRevitTestConfigurations>
+        <UseWPF>true</UseWPF>
     </PropertyGroup>
 
     <ItemGroup>
+        <Using Include="System.IO" />
         <PackageReference Include="NUnit" Version="3.13.3" />
         <PackageReference Include="NetTopologySuite" Version="2.6.0" />
     </ItemGroup>

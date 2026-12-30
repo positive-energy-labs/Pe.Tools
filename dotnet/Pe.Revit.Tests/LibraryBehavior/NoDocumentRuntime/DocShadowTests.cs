@@ -167,6 +167,6 @@ public sealed class FamiliesRelevanceClassifyTests {
 
     [Test]
     public void Save_moves_the_revision_without_content() =>
-        Assert.That(Classify(Edit() with { SaveKind = DocumentSaveKind.Save }, _ => throw new InvalidOperationException()).Verdict,
+        Assert.That(Classify(new(DocumentChangeIntervalVerdict.HasDelta, Since, After, [], [], [], [], DocumentSaveKind.Save), _ => throw new InvalidOperationException()).Verdict,
             Is.EqualTo(FamiliesRelevanceVerdict.Unaffected));
 }

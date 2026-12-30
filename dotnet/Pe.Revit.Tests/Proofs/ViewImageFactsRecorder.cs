@@ -136,7 +136,7 @@ public sealed class ViewImageFactsRecorder {
             result["file"] = Path.GetFileName(path);
             result["width"] = Be(16);
             result["height"] = Be(20);
-            result["sha256"] = Convert.ToHexString(SHA256.HashData(b)).ToLowerInvariant();
+            result["sha256"] = BclCompat.ToHexString(BclCompat.ComputeSha256Hash(b)).ToLowerInvariant();
         } catch (Exception e) {
             result["error"] = $"{e.GetType().Name}: {e.Message}";
         }
@@ -233,7 +233,7 @@ public sealed class ViewImageFactsRecorder {
 
     private static string[] List(string variable, string fallback) =>
         (Environment.GetEnvironmentVariable(variable) is { Length: > 0 } list ? list : fallback)
-        .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        .SplitAndTrim(';');
 
     private static string Safe(string title) => string.Concat(title.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
 }

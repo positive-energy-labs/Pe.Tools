@@ -118,7 +118,7 @@ public sealed class ViewImageZoneTests {
                         inside = !inside;
                 mask[y * w + x] = inside;
             }
-        var fill = Enumerable.Range(0, w * h).Where(i => mask[i]).GroupBy(i => BitConverter.ToInt32(bgra, i * 4)).MaxBy(g => g.Count())!.Key;
+        var fill = Enumerable.Range(0, w * h).Where(i => mask[i]).GroupBy(i => BitConverter.ToInt32(bgra, i * 4)).OrderByDescending(g => g.Count()).First().Key;
         var colour = Enumerable.Range(0, w * h).Select(i => BitConverter.ToInt32(bgra, i * 4) == fill).ToArray();
         var colourCount = colour.Count(c => c);
         var maskCount = mask.Count(m => m);

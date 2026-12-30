@@ -21,7 +21,9 @@ public sealed class DocumentChangesProofTests {
             var before = doc.CaptureBasis();
             Assert.That(Unchanged(before), Is.True);
 
-            var other = before with { Fence = before.Fence with { OpenSequence = before.Fence.OpenSequence + 1 } };
+            var other = new DocumentBasis(before.Opening,
+                new(before.Fence.DocumentKeyId, before.Fence.OpenIncarnationId, before.Fence.OpenSequence + 1, before.Fence.RevisionSequence, before.Fence.KeyEpoch),
+                before.SavedRevision, before.DocumentVersionGuid, before.NumberOfSaves, before.Fingerprint, before.LinkedSources);
             Assert.That(doc.ChangesSince(other).Verdict, Is.EqualTo(DocumentChangeIntervalVerdict.Opaque));
             Assert.That(Unchanged(other), Is.False);
 

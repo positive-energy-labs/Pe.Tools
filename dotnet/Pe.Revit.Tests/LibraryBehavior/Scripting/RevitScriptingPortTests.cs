@@ -60,7 +60,7 @@ public sealed class RevitScriptingPortTests {
         var runs = Path.Combine(ProductRuntimeLayout.Current.State.RunsPath, workspaceKey);
         var outside = Path.Combine(Path.GetDirectoryName(root)!, workspaceKey + "-outside.txt");
         ScriptPodSourceBundle Captured() => new(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
-            .Select(path => new ScriptPodSourceFile(Path.GetRelativePath(root, path).Replace('\\', '/'), Convert.ToBase64String(File.ReadAllBytes(path)))).ToList());
+            .Select(path => new ScriptPodSourceFile(BclCompat.GetRelativePath(root, path).Replace('\\', '/'), Convert.ToBase64String(File.ReadAllBytes(path)))).ToList());
         var service = CreateExecutionService(uiApplication);
         var checks = Path.Combine(root, "pages", "tour", "checks");
         Directory.CreateDirectory(checks);

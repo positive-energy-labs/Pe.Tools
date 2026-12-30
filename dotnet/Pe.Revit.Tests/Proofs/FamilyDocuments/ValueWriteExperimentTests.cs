@@ -226,7 +226,7 @@ public sealed class ValueWriteExperimentTests {
     private static void Write(string output, List<object> results, List<string> failures) {
         try {
             File.WriteAllText(Path.Combine(output, "value-experiment.json"), JsonConvert.SerializeObject(new {
-                pid = Environment.ProcessId, assembly = typeof(ValueWriteExperimentTests).Assembly.Location,
+                pid = System.Diagnostics.Process.GetCurrentProcess().Id, assembly = typeof(ValueWriteExperimentTests).Assembly.Location,
                 results, failures }, Formatting.Indented));
         } catch (Exception ex) {
             Serilog.Log.Error(ex, "value experiment write");

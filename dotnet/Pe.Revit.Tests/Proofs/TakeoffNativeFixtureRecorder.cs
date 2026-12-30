@@ -41,7 +41,7 @@ public sealed class TakeoffNativeFixtureRecorder {
             TestContext.WriteLine($"Native fixture: {path}");
             return response;
         }
-        var traces = Directory.CreateTempSubdirectory("pe-rooms-native-traces-");
+        var traces = new DirectoryInfo(RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("pe-rooms-native-traces"));
         var previousTraceRoot = RoomsRunTraces.RootOverride.Value;
         RoomsRunTraces.RootOverride.Value = traces.FullName;
         try {
@@ -132,7 +132,7 @@ public sealed class TakeoffNativeFixtureRecorder {
     {
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
-        var root = Directory.CreateTempSubdirectory("pe-rooms-save-as-traces-");
+        var root = new DirectoryInfo(RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("pe-rooms-save-as-traces"));
         var previousTraceRoot = RoomsRunTraces.RootOverride.Value;
         RoomsRunTraces.RootOverride.Value = root.FullName;
         try
@@ -208,7 +208,7 @@ public sealed class TakeoffNativeFixtureRecorder {
     {
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
-        var traces = Directory.CreateTempSubdirectory("pe-rooms-cap-");
+        var traces = new DirectoryInfo(RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("pe-rooms-cap"));
         var previousTraceRoot = RoomsRunTraces.RootOverride.Value;
         RoomsRunTraces.RootOverride.Value = traces.FullName;
         try
@@ -312,7 +312,7 @@ public sealed class TakeoffNativeFixtureRecorder {
     {
         using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
-        var traces = Directory.CreateTempSubdirectory("pe-rooms-record-proof-");
+        var traces = new DirectoryInfo(RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("pe-rooms-record-proof"));
         try
         {
             RoomsDrawResult room;
