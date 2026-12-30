@@ -2488,8 +2488,8 @@ packages:
     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
 
   '@positive-energy/revit-client@file:../.artifacts/sdk/pe-revit-client.tgz':
-    resolution: {integrity: sha512-TCHE4Wr2dpMBd44oqoirePxcy/t1LXgtdmo2tg2sogo61jQCua2GNj1fMtYSVRJ7ghxRQQc3972xJl95wW/3LA==, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}
-    version: 2.0.0-raze.w4370f7f4
+    resolution: {integrity: sha512-VvwyWS+hpV+PPbJg7/Yctn621nhjecUunS1r/QvgIZNWK/0J4vTi4xXIj8ayIMJGZl+mlA6dcTCLJA0Vd4M2xA==, tarball: file:../.artifacts/sdk/pe-revit-client.tgz}
+    version: 2.0.0-raze.w0ab1e0b3
     engines: {node: '>=22.0.0'}
 
   '@posthog/core@1.58.0':

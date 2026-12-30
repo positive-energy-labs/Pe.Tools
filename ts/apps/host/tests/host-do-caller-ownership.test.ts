@@ -1485,7 +1485,7 @@ rl.on("line", (line) => {
     return reply({ documents: fs.existsSync(${JSON.stringify(join(isolatedRoot, "closed"))}) ? [] : [docSummary] });
   }
   if (method === "seat.dialogs") return reply({ pid, dialogs: [] });
-  if (method === "session.stop" || method === "session.reset" || method === "session.hr" || method === "ops.invoke") {
+  if (method === "session.stop" || method === "session.reset" || method === "ops.invoke") {
     const opName = params && params.opName;
     if (method !== "ops.invoke" || opName === "docs.save" || opName === "docs.close") {
       fs.appendFileSync(${JSON.stringify(sdkMutationLog)}, JSON.stringify({ method, params }) + "\\n");
@@ -1506,15 +1506,16 @@ rl.on("line", (line) => {
         result: { ok: true },
       });
     }
-    if (method === "session.hr") {
-      return reply({
-        applied: true,
-        restarted: true,
-        restartRequired: false,
-        reopenedDocuments: [],
-        reasons: [],
-      });
-    }
+    const stopped = {
+      launchId: ${JSON.stringify(SDK_SESSION_ID)},
+      processStop: { wasAlive: true, exitedCleanly: true, killed: false, confirmedDead: true },
+      shutdownRequestedProducts: ["Pe.Tools"],
+      reconciledClaimCount: 0,
+      startupDirectoryRetired: true,
+      journalPath: "/tmp/j",
+      unsavedPolicy: "discard",
+      seatReleased: true,
+    };
     if (method === "session.reset") {
       return reply({
         session: {
@@ -1531,19 +1532,12 @@ rl.on("line", (line) => {
         },
         readyReceipts: [],
         statuses: [],
-        reusedExisting: false,
+        stopped,
+        reopenedDocuments: [],
+        documentsNotReopened: [],
       });
     }
-    return reply({
-      launchId: ${JSON.stringify(SDK_SESSION_ID)},
-      processStop: { wasAlive: true, exitedCleanly: true, killed: false, confirmedDead: true },
-      shutdownRequestedProducts: ["Pe.Tools"],
-      reconciledClaimCount: 0,
-      startupDirectoryRetired: true,
-      journalPath: "/tmp/j",
-      unsavedPolicy: "discard",
-      seatReleased: true,
-    });
+    return reply(stopped);
   }
   reply({});
 });
@@ -1696,6 +1690,7 @@ rl.on("line", (line) => {
           input: Record<string, unknown>;
           expectedMethod: string;
           expectedOp?: string;
+          reopens?: true;
         }> = [
           {
             verb: "save",
@@ -1728,10 +1723,11 @@ rl.on("line", (line) => {
           ...["keep", "discard"].map((unsaved) => ({
             verb: "restart",
             input: { session: sessionPayload, unsaved },
-            expectedMethod: "session.hr",
+            expectedMethod: "session.reset",
+            reopens: true as const,
           })),
         ];
-        for (const [idx, { verb, input, expectedMethod, expectedOp }] of cases.entries()) {
+        for (const [idx, { verb, input, expectedMethod, expectedOp, reopens }] of cases.entries()) {
           const forDocument = "document" in input;
           const res = await mcp.callTool("pe_do", {
             key: "op:instances." + verb,
@@ -1748,6 +1744,8 @@ rl.on("line", (line) => {
             expect(call.params?.opName, verb).toBe(expectedOp);
           } else {
             expect(call.params?.launchId, verb).toBe(SDK_SESSION_ID);
+            expect(call.params?.reopenDocuments, verb).toBe(reopens);
+            expect(call.params?.unsavedPolicy, verb).toBe(input.unsaved);
           }
         }
         const afterCounts = countRows();
