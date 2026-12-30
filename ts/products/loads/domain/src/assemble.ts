@@ -18,7 +18,6 @@ export interface Factors {
 }
 
 type Component = LoadLine["component"];
-type RoomId = House["rooms"][number]["id"];
 
 const EXPOSURE_DIVERSITY_LIMIT = 1.3;
 const OCCUPANT = { sensibleBtuh: 230, latentBtuh: 200 };
