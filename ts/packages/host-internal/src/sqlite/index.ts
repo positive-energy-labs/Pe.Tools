@@ -44,6 +44,6 @@ export {
 } from "./pe-db.ts";
 export { PE_DB_MIGRATIONS, PE_DB_TRIGGERS } from "./pe-db.migrations.ts";
 export * as peDbSchema from "./pe-db.schema.ts";
-export type { OpAttemptState } from "./pe-db.schema.ts";
+export type { EvidenceAccess, EvidenceKind, OpAttemptState } from "./pe-db.schema.ts";
 export { blob, reading, readingElement } from "./cache-db.schema.ts";
 export { openCacheDbSync } from "./cache-db.ts";

@@ -107,7 +107,7 @@ describe("pe.db open-outcome physics (ADR 0050)", () => {
   test("P-119: pe.db pins the schema fingerprint including pending and retained geometry", () => {
     const db = open(tempDb());
     expect(db.raw.prepare("SELECT fingerprint FROM _pe_schema WHERE id = 1").get()).toEqual({
-      fingerprint: "4b879a1d7bbb98358216c4a71ddedfdcc9a8aa11e1d70bcbe2bc9983ea225f16",
+      fingerprint: "a9c71dcb976eac6194e555f2eaa8a86e5654783e76dc28b4f3d6281750c5583e",
     });
   });
 
@@ -697,5 +697,67 @@ describe("pe.db Work rows (Gate 4)", () => {
     expect(() => decodeSafeInteger(BigInt(Number.MIN_SAFE_INTEGER) - 1n)).toThrow(RangeError);
     expect(() => decodeSafeInteger(1.5)).toThrow(RangeError);
     expect(() => decodeSafeInteger("42")).toThrow(TypeError);
+  });
+
+  test("evidence table enforces CHECK invariants and upgrades cleanly from 0002_runs", () => {
+    const path = tempDb();
+    mkdirSync(dirname(path), { recursive: true });
+    const seed = new DatabaseSync(path);
+    applyEmbeddedMigrations(seed, PE_DB_MIGRATIONS.slice(0, 2), {
+      expectedTriggers: PE_DB_TRIGGERS,
+    });
+    seed
+      .prepare(
+        "INSERT INTO run (id, created_ms, status, receipt_json) VALUES ('run-1', 1000, 'succeeded', '{}')",
+      )
+      .run();
+    seed.close();
+
+    const upgraded = open(path);
+    expect(upgraded.reset()).toBeNull();
+    expect(upgraded.raw.prepare("SELECT id FROM run").all()).toEqual([{ id: "run-1" }]);
+
+    upgraded.db
+      .insert(peDbSchema.evidence)
+      .values({
+        id: "ev-1",
+        sha256: "b".repeat(64),
+        kind: "model",
+        access: "shared",
+        mimeType: "image/png",
+        bytes: 128,
+        width: 800,
+        height: 600,
+        modelBoundsJson: JSON.stringify({ minX: 0, minY: 0, maxX: 100, maxY: 80, units: "ft" }),
+        documentKey: "doc:1",
+        revision: "rev-1",
+        sourceLabel: "Level 1 Mechanical",
+        annotationsJson: null,
+        createdAt: "2026-12-30T00:00:00.000Z",
+        runId: "run-1",
+      })
+      .run();
+
+    expect(() =>
+      upgraded.raw
+        .prepare(
+          "INSERT INTO evidence (id, sha256, kind, access, mime_type, bytes, source_label, created_at) VALUES ('ev-bad-kind', ?, 'other', 'shared', 'image/png', 10, 'x', '2026-12-30T00:00:00.000Z')",
+        )
+        .run("b".repeat(64)),
+    ).toThrow(/CHECK constraint failed: evidence_kind/);
+    expect(() =>
+      upgraded.raw
+        .prepare(
+          "INSERT INTO evidence (id, sha256, kind, access, mime_type, bytes, source_label, created_at) VALUES ('ev-bad-access', ?, 'pixels', 'public', 'image/png', 10, 'x', '2026-12-30T00:00:00.000Z')",
+        )
+        .run("b".repeat(64)),
+    ).toThrow(/CHECK constraint failed: evidence_access/);
+    expect(() =>
+      upgraded.raw
+        .prepare(
+          "INSERT INTO evidence (id, sha256, kind, access, mime_type, bytes, source_label, created_at) VALUES ('ev-bad-sha', 'short', 'pixels', 'owner-local', 'image/png', 10, 'x', '2026-12-30T00:00:00.000Z')",
+        )
+        .run(),
+    ).toThrow(/CHECK constraint failed: evidence_sha256/);
   });
 });

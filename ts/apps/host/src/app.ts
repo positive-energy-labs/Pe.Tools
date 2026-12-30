@@ -91,6 +91,7 @@ import type { DesktopReadRuntime } from "./reads/desktop-reads.ts";
 import { historyRoutes } from "./reads/history-routes.ts";
 import { ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
 import { revitWindowCaptureRoute } from "./revit-window-capture.ts";
+import { evidenceRoutes } from "./evidence/routes.ts";
 import { runRoutes } from "./runs/routes.ts";
 import { instancesReadingsRoute, makeSdkReadings } from "./session-route.ts";
 import { settingsSchemaPath } from "./settings-schema.ts";
@@ -888,6 +889,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         ),
         demoRoutes(),
         pagesRoute(undefined, undefined, inProcProxy),
+        evidenceRoutes(),
         runRoutes(inProcProxy, spa),
         webUrl
           ? HttpRouter.add(...requireHostMount("GET", "/*", "Reading").address, (req) =>

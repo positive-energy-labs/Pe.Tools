@@ -1,0 +1,552 @@
+import {
+  admitRequest,
+  DoorRegistry,
+  RequestIdentity,
+  RunRegistry,
+  type RequestIdentityValue,
+} from "@pe/host-core";
+import { createCasStore } from "@pe/host-internal/cas";
+import { openPeDb, type PeDb } from "@pe/host-internal/sqlite";
+import { Context, Effect, Layer } from "effect";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { createHash, randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { deflateSync } from "node:zlib";
+import { afterEach, describe, expect, test } from "vite-plus/test";
+import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
+import {
+  createEvidenceLook,
+  createEvidenceStore,
+  evidenceRoutes,
+  readPngDimensions,
+} from "../src/evidence/routes.ts";
+import {
+  assertAcceptableWindowCapture,
+  filterSeatWindows,
+  measurePngPixels,
+  UNWRITTEN_SENTINEL_RGB,
+  WindowCaptureRejectedError,
+  WS_EX_TOOLWINDOW,
+  type SeatWindowCandidate,
+} from "../src/evidence/window-look.ts";
+
+const openedDbs: PeDb[] = [];
+afterEach(() => {
+  for (const db of openedDbs.splice(0)) db.close();
+});
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const header = Buffer.alloc(8);
+  header.writeUInt32BE(data.length, 0);
+  header.write(type, 4, 4, "ascii");
+  const body = Buffer.concat([header.subarray(4), data]);
+  let crc = 0xffffffff;
+  for (let i = 0; i < body.length; i++) crc = CRC_TABLE[(crc ^ body[i]!) & 0xff]! ^ (crc >>> 8);
+  const tail = Buffer.alloc(4);
+  tail.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 0);
+  return Buffer.concat([header, data, tail]);
+}
+
+function encodeRgbPng(
+  width: number,
+  height: number,
+  pixelAt: (x: number, y: number) => readonly [number, number, number],
+): Buffer {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const raw = Buffer.alloc(height * (1 + width * 3));
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * (1 + width * 3);
+    raw[rowStart] = 0;
+    for (let x = 0; x < width; x++) {
+      const [r, g, b] = pixelAt(x, y);
+      const off = rowStart + 1 + x * 3;
+      raw[off] = r;
+      raw[off + 1] = g;
+      raw[off + 2] = b;
+    }
+  }
+  return Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"),
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", deflateSync(raw)),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+function buildAnnotatedPdf(): Buffer {
+  const objects = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> /Annots [6 0 R 7 0 R] >>\nendobj\n",
+  ];
+  const stream =
+    "0.1 0.3 0.8 RG 2 w 72 600 m 540 600 l S 0.8 0.1 0.1 rg 72 520 200 40 re f BT /F1 18 Tf 0 0 0 rg 72 700 Td (MECHANICAL PLAN M-101) Tj ET";
+  objects.push(
+    `4 0 obj\n<< /Length ${Buffer.byteLength(stream, "ascii")} >>\nstream\n${stream}\nendstream\nendobj\n`,
+  );
+  objects.push("5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n");
+  objects.push(
+    "6 0 obj\n<< /Type /Annot /Subtype /FreeText /Rect [100 400 320 460] /T (Bluebeam Reviewer) /Contents (UPSIZE DUCT TO 24x14 PER RFI-12) /DA (/Helv 12 Tf 1 0 0 rg) >>\nendobj\n",
+  );
+  objects.push(
+    "7 0 obj\n<< /Type /Annot /Subtype /Square /Rect [60 500 290 580] /T (MEP Lead) /Contents (REV CLOUD: VERIFY CLEARANCE) /C [1 0 0] >>\nendobj\n",
+  );
+
+  let body = "%PDF-1.4\n";
+  const offsets = [0];
+  for (const obj of objects) {
+    offsets.push(Buffer.byteLength(body, "ascii"));
+    body += obj;
+  }
+  const xrefOffset = Buffer.byteLength(body, "ascii");
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i++) {
+    body += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+  }
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  return Buffer.from(body, "ascii");
+}
+
+async function createTestFixture() {
+  const root = await mkdtemp(join(tmpdir(), "pe-evidence-look-"));
+  const db = openPeDb(join(root, "database", "pe.db"));
+  openedDbs.push(db);
+  const cas = createCasStore(join(root, "cas"));
+  const store = createEvidenceStore(db, cas);
+  return { root, db, cas, store };
+}
+
+const makeIdentity = (
+  caller: RequestIdentityValue["caller"],
+  readOnly: boolean,
+): RequestIdentityValue => ({
+  requestId: randomUUID(),
+  caller,
+  readOnly,
+});
+
+const anonymousId = makeIdentity({ kind: "anonymous" }, true);
+const localOwnerId = makeIdentity({ kind: "human", via: "local" }, false);
+const remoteOwnerId = makeIdentity({ kind: "human", via: "tailnet" }, false);
+const readOnlyHumanId = makeIdentity({ kind: "human", via: "local" }, true);
+const peaWriterId = makeIdentity({ kind: "pea", context: "t3:t1", thread: "t1" }, false);
+
+const noopRunRegistry = Layer.succeed(RunRegistry, {
+  open: () => Effect.void,
+  apply: () => Effect.void,
+  assertRunAdmission: () => Effect.void,
+});
+
+describe("unified Evidence table + single CAS + look service", () => {
+  test("live headless Chromium Page capture writes to single CAS and deduplicates by sha256", async () => {
+    const { root, store } = await createTestFixture();
+    const look = createEvidenceLook({ store, scratchRoot: join(root, "scratch") });
+    const html = `<!doctype html><html><head><title>Cut 3A MEP Page</title></head>
+      <body style="margin:0;background:#eef3fa">
+        <svg width="800" height="600" xmlns="http://www.w3.org/2000/svg">
+          <rect x="0" y="0" width="800" height="600" fill="#eef3fa"/>
+          <rect x="80" y="140" width="640" height="90" rx="8" fill="#1565c0"/>
+          <rect x="80" y="280" width="640" height="90" rx="8" fill="#c62828"/>
+          <circle cx="400" cy="255" r="55" fill="#2e7d32"/>
+        </svg>
+      </body></html>`;
+    const url = `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+
+    const first = await look.look({
+      kind: "page",
+      url,
+      width: 800,
+      height: 600,
+      fullPage: false,
+      title: "Cut 3A MEP Page",
+    });
+    expect(first.kind).toBe("pixels");
+    expect(first.access).toBe("shared");
+    expect(first.mimeType).toBe("image/png");
+    expect(first.width).toBe(800);
+    expect(first.height).toBe(600);
+    expect(first.deduplicated).toBe(false);
+    expect(first.url).toBe(`/evidence/${first.id}`);
+
+    const readBack = store.readBytes(first.id);
+    expect(readBack).not.toBeNull();
+    expect(createHash("sha256").update(readBack!.bytes).digest("hex")).toBe(first.sha256);
+    expect(readPngDimensions(readBack!.bytes)).toEqual({ width: 800, height: 600 });
+
+    const second = await look.look({
+      kind: "page",
+      url,
+      width: 800,
+      height: 600,
+      fullPage: false,
+      title: "Cut 3A MEP Page (repeat)",
+    });
+    expect(second.id).not.toBe(first.id);
+    expect(second.sha256).toBe(first.sha256);
+    expect(second.blobPath).toBe(first.blobPath);
+    expect(second.deduplicated).toBe(true);
+    expect(store.list()).toHaveLength(2);
+  }, 30_000);
+
+  test("LiteParse PDFium renders annotated PDF to CAS PNG and extracts Bluebeam FreeText/Square rects", async () => {
+    const { root, store } = await createTestFixture();
+    const look = createEvidenceLook({ store, scratchRoot: join(root, "scratch") });
+    const synthPdf = join(root, "bluebeam-markup.pdf");
+    await writeFile(synthPdf, buildAnnotatedPdf());
+
+    const record = await look.look({
+      kind: "pdf",
+      path: synthPdf,
+      page: 1,
+      dpi: 150,
+    });
+
+    expect(record.kind).toBe("pixels");
+    expect(record.access).toBe("shared");
+    expect(record.mimeType).toBe("image/png");
+    expect(record.width).toBeGreaterThan(500);
+    expect(record.height).toBeGreaterThan(500);
+    expect(record.sourceLabel).toBe("bluebeam-markup.pdf#page=1");
+
+    const bytes = store.readBytes(record.id)?.bytes;
+    expect(bytes?.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+
+    const annotations = record.annotations?.items ?? [];
+    expect(annotations.length).toBeGreaterThanOrEqual(2);
+    const freeText = annotations.find((a) => a.subtype.toLowerCase() === "freetext");
+    const square = annotations.find((a) => a.subtype.toLowerCase() === "square");
+    expect(freeText).toBeDefined();
+    expect(freeText?.author).toBe("Bluebeam Reviewer");
+    expect(freeText?.contents).toContain("UPSIZE DUCT TO 24x14");
+    expect(freeText?.rect).toMatchObject({ width: 220, height: 60 });
+    expect(square).toBeDefined();
+    expect(square?.author).toBe("MEP Lead");
+    expect(square?.contents).toContain("REV CLOUD");
+    expect(square?.rect).toMatchObject({ width: 230, height: 80 });
+    expect(
+      (record.annotations?.vectorLines ?? 0) + (record.annotations?.vectorShapes ?? 0),
+    ).toBeGreaterThan(0);
+  }, 30_000);
+
+  test("revit-view and image targets persist into the same CAS and evidence table", async () => {
+    const { root, store } = await createTestFixture();
+    const look = createEvidenceLook({ store, scratchRoot: join(root, "scratch") });
+    const samplePng = encodeRgbPng(64, 48, (x, y) => [(x * 4) & 255, (y * 5) & 255, 120]);
+    const imagePath = join(root, "plan.png");
+    await writeFile(imagePath, samplePng);
+
+    const modelEv = await look.look({
+      kind: "revit-view",
+      documentKey: "doc:mechanical-1",
+      viewName: "Level 1 Mechanical",
+      revision: "rev-42",
+      modelBounds: { minX: -10, minY: -5, maxX: 120, maxY: 85, units: "ft" },
+      pngBase64: samplePng.toString("base64"),
+      runId: "run-abc",
+    });
+    expect(modelEv.kind).toBe("model");
+    expect(modelEv.access).toBe("shared");
+    expect(modelEv.documentKey).toBe("doc:mechanical-1");
+    expect(modelEv.revision).toBe("rev-42");
+    expect(modelEv.modelBounds).toEqual({
+      minX: -10,
+      minY: -5,
+      maxX: 120,
+      maxY: 85,
+      units: "ft",
+    });
+    expect(modelEv.runId).toBe("run-abc");
+
+    const imgEv = await look.look({ kind: "image", path: imagePath });
+    expect(imgEv.kind).toBe("pixels");
+    expect(imgEv.access).toBe("shared");
+    expect(imgEv.sha256).toBe(modelEv.sha256);
+    expect(imgEv.deduplicated).toBe(true);
+  });
+});
+
+describe("CenterUniqueRgb >= 8 guard and seat.windows filter", () => {
+  test("rejects solid, blank-center, unwritten-sentinel, and locked captures; accepts real images", () => {
+    const blackPng = encodeRgbPng(40, 40, () => [0, 0, 0]);
+    const whitePng = encodeRgbPng(40, 40, () => [255, 255, 255]);
+    const borderOnlyPng = encodeRgbPng(40, 40, (x, y) =>
+      x < 4 || y < 4 ? [(x * 30) & 255, (y * 30) & 255, 90] : [20, 20, 20],
+    );
+    const sentinelPng = encodeRgbPng(40, 40, (x, y) =>
+      x === 20 && y === 20
+        ? [
+            (UNWRITTEN_SENTINEL_RGB >> 16) & 0xff,
+            (UNWRITTEN_SENTINEL_RGB >> 8) & 0xff,
+            UNWRITTEN_SENTINEL_RGB & 0xff,
+          ]
+        : [(x * 6) & 255, (y * 6) & 255, ((x + y) * 3) & 255],
+    );
+    const richPng = encodeRgbPng(40, 40, (x, y) => [
+      (x * 6) & 255,
+      (y * 6) & 255,
+      ((x + y) * 3) & 255,
+    ]);
+
+    for (const bad of [blackPng, whitePng, borderOnlyPng, sentinelPng]) {
+      expect(() => assertAcceptableWindowCapture(bad, { method: "wgc" })).toThrow(
+        WindowCaptureRejectedError,
+      );
+    }
+    expect(() =>
+      assertAcceptableWindowCapture(richPng, {
+        isDesktopLocked: true,
+        inputDesktopName: "Winlogon",
+      }),
+    ).toThrow(/locked/i);
+
+    const stats = assertAcceptableWindowCapture(richPng, {
+      isDesktopLocked: false,
+      inputDesktopName: "Default",
+      method: "wgc",
+    });
+    expect(stats.centerUniqueRgb).toBeGreaterThanOrEqual(8);
+    expect(stats.uniqueRgb).toBeGreaterThanOrEqual(8);
+    expect(stats.unwritten).toBe(0);
+    expect(measurePngPixels(borderOnlyPng).centerUniqueRgb).toBe(1);
+  });
+
+  test("seat.windows filter drops cloaked, tool, owned, invisible, zero-area, and untitled windows", () => {
+    const base: SeatWindowCandidate = {
+      hwnd: 0x1001,
+      hwndHex: "0x1001",
+      pid: 4242,
+      processName: "Revu",
+      title: "M-101.pdf - Bluebeam Revu",
+      rect: { left: 0, top: 0, right: 1200, bottom: 900 },
+      visible: true,
+      cloaked: false,
+      cloakedFlags: 0,
+      toolWindow: false,
+      exStyle: 0,
+      owner: 0,
+    };
+    const candidates: SeatWindowCandidate[] = [
+      base,
+      { ...base, hwnd: 0x1002, hwndHex: "0x1002", visible: false },
+      {
+        ...base,
+        hwnd: 0x1003,
+        hwndHex: "0x1003",
+        rect: { left: 10, top: 10, right: 10, bottom: 100 },
+      },
+      { ...base, hwnd: 0x1004, hwndHex: "0x1004", cloaked: true },
+      { ...base, hwnd: 0x1005, hwndHex: "0x1005", cloakedFlags: 2 },
+      { ...base, hwnd: 0x1006, hwndHex: "0x1006", toolWindow: true },
+      { ...base, hwnd: 0x1007, hwndHex: "0x1007", exStyle: WS_EX_TOOLWINDOW },
+      { ...base, hwnd: 0x1008, hwndHex: "0x1008", owner: 0x9999 },
+      { ...base, hwnd: 0x1009, hwndHex: "0x1009", title: "   " },
+      { ...base, hwnd: 0x100a, hwndHex: "0x100A", processName: "Revit", title: "Snowdon.rvt" },
+    ];
+
+    const kept = filterSeatWindows(candidates);
+    expect(kept.map((w) => w.hwndHex)).toEqual(["0x1001", "0x100A"]);
+  });
+});
+
+describe("owner-local access enforcement on /evidence routes", () => {
+  test("blocks non-owner callers from owner-local window evidence while allowing shared evidence", async () => {
+    const { root, store } = await createTestFixture();
+    const richPng = encodeRgbPng(48, 48, (x, y) => [
+      (x * 5) & 255,
+      (y * 5) & 255,
+      ((x + y) * 2) & 255,
+    ]);
+    const blankPng = encodeRgbPng(48, 48, () => [0, 0, 0]);
+    let returnBlank = false;
+
+    const look = createEvidenceLook({
+      store,
+      scratchRoot: join(root, "scratch"),
+      captureWindow: async () => ({
+        png: returnBlank ? blankPng : richPng,
+        sourceLabel: "Revu: M-101.pdf",
+        method: "wgc",
+        inputDesktopName: "Default",
+      }),
+    });
+
+    const doorMiddleware = HttpRouter.middleware(
+      (handler) =>
+        Effect.gen(function* () {
+          const req = yield* HttpServerRequest.HttpServerRequest;
+          const identity = yield* RequestIdentity;
+          const registry = yield* DoorRegistry;
+          const pathname = new URL(req.url, "http://127.0.0.1").pathname;
+          const tier = registry.resolve(req.method, pathname);
+          const admitted = yield* Effect.result(admitRequest(tier, identity, false));
+          if (admitted._tag === "Failure") {
+            return HttpServerResponse.jsonUnsafe(
+              { problem: admitted.failure.problem },
+              { status: admitted.failure.status },
+            );
+          }
+          return yield* handler;
+        }),
+      { global: true },
+    );
+
+    const routesLayer = Layer.mergeAll(
+      evidenceRoutes({
+        store,
+        look,
+        listWindows: async () => [
+          {
+            hwnd: 0x2001,
+            hwndHex: "0x2001",
+            pid: 777,
+            processName: "Revu",
+            title: "M-101.pdf",
+            rect: { left: 0, top: 0, right: 800, bottom: 600 },
+            visible: true,
+            owner: 0,
+          },
+        ],
+      }),
+      doorMiddleware,
+    ).pipe(Layer.provideMerge(Layer.mergeAll(DoorRegistry.layer(), noopRunRegistry)));
+
+    const { handler, dispose } = HttpRouter.toWebHandler(routesLayer);
+    try {
+      const sharedEv = await store.put({
+        bytes: richPng,
+        kind: "model",
+        access: "shared",
+        mimeType: "image/png",
+        sourceLabel: "Level 1 Mechanical",
+      });
+
+      const windowLookRemote = await handler(
+        new Request("http://127.0.0.1/evidence/look", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "window", processName: "Revu" }),
+        }),
+        Context.make(RequestIdentity, remoteOwnerId),
+      );
+      expect(windowLookRemote.status).toBe(403);
+
+      returnBlank = true;
+      const blankLookRes = await handler(
+        new Request("http://127.0.0.1/evidence/look", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "window", processName: "Revu" }),
+        }),
+        Context.make(RequestIdentity, localOwnerId),
+      );
+      expect(blankLookRes.status).toBe(422);
+      expect((await blankLookRes.json()).problem).toBe("capture.blank-or-locked");
+      expect(store.list({ includeOwnerLocal: true })).toHaveLength(1);
+
+      returnBlank = false;
+      const windowLookLocal = await handler(
+        new Request("http://127.0.0.1/evidence/look", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "window", processName: "Revu" }),
+        }),
+        Context.make(RequestIdentity, localOwnerId),
+      );
+      expect(windowLookLocal.status).toBe(200);
+      const windowEv = (await windowLookLocal.json()) as { id: string; access: string };
+      expect(windowEv.access).toBe("owner-local");
+
+      for (const id of [localOwnerId, remoteOwnerId, readOnlyHumanId, peaWriterId]) {
+        const res = await handler(
+          new Request(`http://127.0.0.1/evidence/${sharedEv.id}`),
+          Context.make(RequestIdentity, id),
+        );
+        expect(res.status).toBe(200);
+        expect(Buffer.from(await res.arrayBuffer()).equals(richPng)).toBe(true);
+      }
+      expect(
+        (
+          await handler(
+            new Request(`http://127.0.0.1/evidence/${sharedEv.id}`),
+            Context.make(RequestIdentity, anonymousId),
+          )
+        ).status,
+      ).toBe(401);
+
+      const ownerLocalOk = await handler(
+        new Request(`http://127.0.0.1/evidence/${windowEv.id}`),
+        Context.make(RequestIdentity, localOwnerId),
+      );
+      expect(ownerLocalOk.status).toBe(200);
+      expect(ownerLocalOk.headers.get("cache-control")).toBe("private, no-store");
+
+      for (const blocked of [remoteOwnerId, readOnlyHumanId, peaWriterId]) {
+        const res = await handler(
+          new Request(`http://127.0.0.1/evidence/${windowEv.id}`),
+          Context.make(RequestIdentity, blocked),
+        );
+        expect(res.status).toBe(403);
+      }
+      expect(
+        (
+          await handler(
+            new Request(`http://127.0.0.1/evidence/${windowEv.id}`),
+            Context.make(RequestIdentity, anonymousId),
+          )
+        ).status,
+      ).toBe(401);
+
+      const listRemote = (await (
+        await handler(
+          new Request("http://127.0.0.1/evidence"),
+          Context.make(RequestIdentity, remoteOwnerId),
+        )
+      ).json()) as { evidence: Array<{ id: string }> };
+      expect(listRemote.evidence.map((e) => e.id)).toEqual([sharedEv.id]);
+
+      const listOwner = (await (
+        await handler(
+          new Request("http://127.0.0.1/evidence"),
+          Context.make(RequestIdentity, localOwnerId),
+        )
+      ).json()) as { evidence: Array<{ id: string }> };
+      expect(listOwner.evidence.map((e) => e.id)).toContain(windowEv.id);
+      expect(listOwner.evidence.map((e) => e.id)).toContain(sharedEv.id);
+
+      expect(
+        (
+          await handler(
+            new Request("http://127.0.0.1/evidence/windows"),
+            Context.make(RequestIdentity, remoteOwnerId),
+          )
+        ).status,
+      ).toBe(403);
+      const winListOk = await handler(
+        new Request("http://127.0.0.1/evidence/windows"),
+        Context.make(RequestIdentity, localOwnerId),
+      );
+      expect(winListOk.status).toBe(200);
+      expect(((await winListOk.json()) as { windows: SeatWindowCandidate[] }).windows).toHaveLength(
+        1,
+      );
+    } finally {
+      await dispose();
+    }
+  });
+});
