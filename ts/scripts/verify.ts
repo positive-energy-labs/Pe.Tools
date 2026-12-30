@@ -146,6 +146,7 @@ const stages: Stage[] = [
       "-v:q",
       "-nologo",
     ],
+    cpus: 2,
   },
   {
     name: hostBuild,
