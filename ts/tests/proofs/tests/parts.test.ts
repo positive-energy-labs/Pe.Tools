@@ -1,9 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, onTestFinished, test } from "vite-plus/test";
 import { listModels, sourceModel } from "../src/models.ts";
-import { planFor } from "../src/prepare.ts";
+import { checkClient, planFor } from "../src/prepare.ts";
 
 const words = (command: string) => planFor(command.split(" "));
 
@@ -26,6 +26,24 @@ test("prepare knows the commands it has to build for", () => {
   expect(words(`mise run test-revit --project ${project}`)).toEqual({ kind: "project", project });
   expect(words("pnpm --dir ts/apps/host exec vp test run tests/a.test.ts").kind).toBe("nothing");
   expect(words(`other --project ${project}`).kind).toBe("nothing");
+});
+
+test("an SDK client other than the pinned one stops the run before it builds", () => {
+  const root = mkdtempSync(join(tmpdir(), "pe-client-"));
+  onTestFinished(() => rmSync(root, { recursive: true }));
+  const client = join(root, "ts/tests/proofs/node_modules/@positive-energy/revit-client");
+  mkdirSync(client, { recursive: true });
+  const pin = { "msbuild-sdks": { "Pe.Revit.Sdk": "2.0.0" } };
+  writeFileSync(join(root, "global.json"), JSON.stringify(pin));
+  const install = (version: string) =>
+    writeFileSync(join(client, "package.json"), JSON.stringify({ version }));
+  install("2.0.0-beta.3");
+  expect(() => checkClient(root)).toThrow(
+    "The installed SDK client is 2.0.0-beta.3, but this repo pins 2.0.0. Run `mise run setup`.",
+  );
+  install("2.0.0");
+  checkClient(root);
+  checkClient();
 });
 
 function catalogue() {
