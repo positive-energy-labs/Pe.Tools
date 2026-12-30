@@ -25,6 +25,7 @@
     <ItemGroup>
         <!-- TakeoffRecords rides SharedParameterBinder/TempSharedParamFile — the one sanctioned
              persistence path (ES is banned). Takeoff stays otherwise leaf. -->
+        <InternalsVisibleTo Include="Pe.Revit.Rooms" />
         <ProjectReference Include="..\Pe.Revit\Pe.Revit.csproj"/>
         <ProjectReference Include="..\Pe.Shared.RevitData\Pe.Shared.RevitData.csproj"/>
 <ProjectReference Include="..\Pe.Revit.Partition\Pe.Revit.Partition.csproj" />

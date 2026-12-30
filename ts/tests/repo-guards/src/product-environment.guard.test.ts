@@ -83,13 +83,13 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
       reason: "Reads the NuGet package cache.",
     },
   ],
-  "dotnet/Pe.Revit.Global/Ui/ShortcutsService.cs": [
+  "dotnet/Pe.App.Generation/Ui/ShortcutsService.cs": [
     {
       line: "var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);",
       reason: "Reads Autodesk Revit KeyboardShortcuts.xml.",
     },
   ],
-  "dotnet/Pe.Revit.Global/Services/Host/RevitJournalOps.cs": [
+  "dotnet/Pe.App.Generation/Host/RevitJournalOps.cs": [
     {
       line: '"Revit normally records a journal under %LOCALAPPDATA%\\\\Autodesk\\\\Revit\\\\<version>\\\\Journals; check the session.")]);',
       reason: "Diagnostic describing Autodesk-owned journals, no path construction.",

@@ -159,7 +159,7 @@ public sealed class PeToolsProduct : IPeProduct {
         foreach (var dll in Directory.EnumerateFiles(shellDir, "*.dll", SearchOption.TopDirectoryOnly)) {
             var name = Path.GetFileNameWithoutExtension(dll);
             if (string.IsNullOrWhiteSpace(name) || loaded.Contains(name)) continue;
-            if (IsCollectibleGenerationAssembly(name) || IsLazyHostAssembly(name)) continue;
+            if (GenerationAssemblies.IsCollectible(name) || IsLazyHostAssembly(name)) continue;
             try {
                 _ = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(dll);
                 _ = loaded.Add(name);
@@ -170,19 +170,12 @@ public sealed class PeToolsProduct : IPeProduct {
 
     private static bool IsLazyHostAssembly(string simpleName) =>
         string.Equals(simpleName, "Pe.App", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(simpleName, "Pe.Revit.WebView", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(simpleName, "Pe.App.WebView", StringComparison.OrdinalIgnoreCase)
         || simpleName.StartsWith("PeSdkRuntime.", StringComparison.OrdinalIgnoreCase)
         || simpleName.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase)
         || simpleName.StartsWith("System.", StringComparison.OrdinalIgnoreCase)
         || simpleName.StartsWith("RevitAPI", StringComparison.OrdinalIgnoreCase)
         || simpleName.StartsWith("UIFramework", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsCollectibleGenerationAssembly(string simpleName) =>
-        string.Equals(simpleName, "Pe.App.Generation", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(simpleName, "Pe.Revit", StringComparison.OrdinalIgnoreCase)
-        || (simpleName.StartsWith("Pe.Revit.", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(simpleName, "Pe.Revit.WebView", StringComparison.OrdinalIgnoreCase))
-        || string.Equals(simpleName, "Pe.Space", StringComparison.OrdinalIgnoreCase);
 #endif
 
     private void StartHostReadiness() {

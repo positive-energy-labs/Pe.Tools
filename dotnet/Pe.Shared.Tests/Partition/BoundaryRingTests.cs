@@ -10,15 +10,15 @@ public sealed class BoundaryRingTests {
     [Test]
     public void Sub_tolerance_gap_joins_and_open_or_nonfinite_boundaries_are_named() {
         const double gap = 3.9e-4;
-        var joined = Verbs.Ring([Seg(0, 0, 10, 0), Seg(10 + gap, 0, 10, 10), Seg(10, 10, 0, 10), Seg(0, 10, 0, gap)]);
+        var joined = PartitionVerbs.Ring([Seg(0, 0, 10, 0), Seg(10 + gap, 0, 10, 10), Seg(10, 10, 0, 10), Seg(0, 10, 0, gap)]);
         Assert.Multiple(() => {
             Assert.That(joined.Fault, Is.Null);
             Assert.That(joined.Ring, Is.EqualTo(new double[] { 0, 0, 10, 0, 10, 10, 0, 10 }));
-            Assert.That(Verbs.Ring([Seg(0, 0, 10, 0), Seg(10.5, 0, 10, 10), Seg(10, 10, 0, 10), Seg(0, 10, 0, 0)]).Fault,
+            Assert.That(PartitionVerbs.Ring([Seg(0, 0, 10, 0), Seg(10.5, 0, 10, 10), Seg(10, 10, 0, 10), Seg(0, 10, 0, 0)]).Fault,
                 Is.EqualTo("disconnected"));
-            Assert.That(Verbs.Ring([Seg(0, 0, 10, 0), Seg(10, 0, 10, 10), Seg(10, 10, 0, 10), Seg(0, 10, 0, 0.5)]).Fault,
+            Assert.That(PartitionVerbs.Ring([Seg(0, 0, 10, 0), Seg(10, 0, 10, 10), Seg(10, 10, 0, 10), Seg(0, 10, 0, 0.5)]).Fault,
                 Is.EqualTo("open or empty"));
-            Assert.That(Verbs.Ring([Seg(0, 0, double.NaN, 0)]).Fault, Is.EqualTo("nonfinite"));
+            Assert.That(PartitionVerbs.Ring([Seg(0, 0, double.NaN, 0)]).Fault, Is.EqualTo("nonfinite"));
         });
     }
 
@@ -26,13 +26,13 @@ public sealed class BoundaryRingTests {
     public void Live_room_boundaries_join_or_are_named() {
         var closed = Load("project-d/partition");
         var open = Load("project-e/partition");
-        var ring = Verbs.Ring(closed);
+        var ring = PartitionVerbs.Ring(closed);
         Assert.Multiple(() => {
             Assert.That(closed, Has.Count.EqualTo(48));
             Assert.That(ring.Fault, Is.Null);
             Assert.That(ring.Ring, Has.Length.EqualTo(2 * 48));
             Assert.That(open, Has.Count.EqualTo(9));
-            Assert.That(Verbs.Ring(open), Is.EqualTo(((double[]?)null, (string?)"disconnected")));
+            Assert.That(PartitionVerbs.Ring(open), Is.EqualTo(((double[]?)null, (string?)"disconnected")));
         });
     }
 

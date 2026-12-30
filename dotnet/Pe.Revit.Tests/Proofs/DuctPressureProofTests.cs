@@ -2,7 +2,8 @@ using Autodesk.Revit.DB.ExtensibleStorage;
 using Autodesk.Revit.DB.ExternalService;
 using Autodesk.Revit.DB.Mechanical;
 using Newtonsoft.Json;
-using Pe.Revit.Global.Lib.Mep;
+using Pe.Revit.Ducts;
+using Pe.Revit.Mep;
 using Serilog;
 using System.Globalization;
 
@@ -124,10 +125,10 @@ public sealed class DuctPressureProofTests {
         var rows = new List<Dictionary<string, object?>>();
         foreach (var system in new FilteredElementCollector(doc).OfClass(typeof(MechanicalSystem)).Cast<MechanicalSystem>()) {
             int count;
-            try { count = system.SectionsCount; } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex)) { continue; }
+            try { count = system.SectionsCount; } catch (Exception ex) when (MepConnectors.IsRevitFailure(ex)) { continue; }
             for (var k = 1; k <= count; k++) {
                 MEPSection section;
-                try { section = system.GetSectionByNumber(k); } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex)) { continue; }
+                try { section = system.GetSectionByNumber(k); } catch (Exception ex) when (MepConnectors.IsRevitFailure(ex)) { continue; }
                 if (section is null) continue;
                 var members = section.GetElementIds();
                 if (members is null || !members.Contains(eid)) continue;
@@ -418,7 +419,7 @@ public sealed class DuctPressureProofTests {
     private static T? Try<T>(Func<T?> read) {
         try {
             return read();
-        } catch (Exception ex) when (DuctSnapshots.IsRevitFailure(ex)) {
+        } catch (Exception ex) when (MepConnectors.IsRevitFailure(ex)) {
             return default;
         }
     }

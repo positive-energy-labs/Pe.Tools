@@ -1,6 +1,5 @@
 using System.Globalization;
 using Pe.Revit.Extensions.FamDocument.SetValue.Utils;
-using Pe.Revit.Global;
 using Pe.Revit.Parameters;
 
 namespace Pe.Revit.Extensions.FamDocument.SetValue.CoercionStrategies;

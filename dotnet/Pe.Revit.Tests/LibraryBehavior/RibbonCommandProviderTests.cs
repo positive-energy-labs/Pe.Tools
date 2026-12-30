@@ -1,5 +1,4 @@
-using Pe.Revit.Global.Lib;
-using Pe.Revit.Global.Ui;
+using Pe.App.Generation.Ui;
 
 namespace Pe.Revit.Tests;
 
@@ -14,8 +13,8 @@ public class RibbonCommandProviderTests {
         foreach (var command in commands) {
             var id = RevitCommandId.LookupPostableCommandId(command).Name;
             var (resolved, error) = Ribbon.ResolvePostableCommand(uiApplication, id);
-            Assert.That(Commands.IsBuiltinRibbonCommand(id), Is.True);
-            if (Commands.CanPost(uiApplication, RevitCommandId.LookupPostableCommandId(command)))
+            Assert.That(RibbonCommands.IsBuiltinRibbonCommand(id), Is.True);
+            if (RibbonCommands.CanPost(uiApplication, RevitCommandId.LookupPostableCommandId(command)))
                 Assert.That(resolved?.Name, Is.EqualTo(id), command.ToString());
             else
                 Assert.That(error?.Message, Does.Contain("currently unavailable"), command.ToString());
@@ -25,7 +24,7 @@ public class RibbonCommandProviderTests {
     [Test]
     public void Recognizes_Autodesk_Wall_and_refuses_add_in_or_unknown_ids(UIApplication uiApplication) {
         var wall = RevitCommandId.LookupPostableCommandId(PostableCommand.Wall).Name;
-        Assert.That(Commands.IsBuiltinRibbonCommand(wall), Is.True);
+        Assert.That(RibbonCommands.IsBuiltinRibbonCommand(wall), Is.True);
         var (addIn, addInError) = Ribbon.ResolvePostableCommand(uiApplication, "CustomCtrl_%CustomCtrl_%Pe%Toolbar command");
         var (unknown, unknownError) = Ribbon.ResolvePostableCommand(uiApplication, "ID_UNKNOWN_PE_FIXTURE");
         Assert.That(addIn, Is.Null);
@@ -40,9 +39,9 @@ public class RibbonCommandProviderTests {
         foreach (var command in new[] { PostableCommand.Undo, PostableCommand.Redo }) {
             var revitId = RevitCommandId.LookupPostableCommandId(command);
             var id = revitId.Name;
-            var canPost = Commands.CanPost(uiApplication, revitId);
+            var canPost = RibbonCommands.CanPost(uiApplication, revitId);
 
-            Assert.That(Commands.IsBuiltinRibbonCommand(id), Is.True, command.ToString());
+            Assert.That(RibbonCommands.IsBuiltinRibbonCommand(id), Is.True, command.ToString());
             Assert.That(listed.TryGetValue(id, out var row), Is.True, command.ToString());
             Assert.That(row!.Title, Is.Not.Empty, command.ToString());
             Assert.That(row.Path, Is.Not.Empty, command.ToString());

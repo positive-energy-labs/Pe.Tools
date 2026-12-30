@@ -7,7 +7,7 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <!-- Revit Platform -->
+        <Reference Include="System.Net.Http" Condition="'$(TargetFramework)' == 'net48'" />
         <PackageReference Include="Nice3point.Revit.Toolkit" Version="$(RevitVersion).*"/>
         <!-- ponytail: 2025.2.4 adds long.ToElementId() ambiguous with PeSdk.Compat (CS0121); unpin when one owner is chosen -->
         <PackageReference Include="Nice3point.Revit.Extensions" Version="2025.2.4" Condition="'$(RevitVersion)' == '2025'"/>
@@ -16,7 +16,6 @@
 
     <ItemGroup>
         <ProjectReference Include="..\Pe.Revit\Pe.Revit.csproj"/>
-        <ProjectReference Include="..\Pe.Revit.Global\Pe.Revit.Global.csproj"/>
         <ProjectReference Include="..\Pe.Revit.SettingsRuntime\Pe.Revit.SettingsRuntime.csproj"/>
         <ProjectReference Include="..\Pe.Shared.RevitData\Pe.Shared.RevitData.csproj"/>
     </ItemGroup>

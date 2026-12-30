@@ -1087,10 +1087,7 @@ it("F6: FC-4 replays 3 in vs 4 in under one digest, search-bound blocker ID does
   expect(HEAL_JOIN_GAP_IN).toBe(3);
   expect(healPlan(capture).groups).toEqual([]);
   const healerSource = readFileSync(
-    resolve(
-      import.meta.dirname,
-      "../../../../../../../dotnet/Pe.Revit.Global/Lib/Mep/DuctHealer.cs",
-    ),
+    resolve(import.meta.dirname, "../../../../../../../dotnet/Pe.Revit.Ducts/DuctHealer.cs"),
     "utf8",
   );
   expect(healerSource).toContain("public const double JoinGapIn = 3.0;");

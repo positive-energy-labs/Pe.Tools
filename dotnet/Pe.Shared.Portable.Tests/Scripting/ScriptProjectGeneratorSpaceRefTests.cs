@@ -13,6 +13,8 @@ public sealed class ScriptProjectGeneratorSpaceRefTests {
             var runtimeAssembly = Path.Combine(tempRoot, "Pe.Revit.Scripting.dll");
             var spaceAssembly = Path.Combine(tempRoot, "Pe.Space.dll");
             var revitDataAssembly = Path.Combine(tempRoot, "Pe.Shared.RevitData.dll");
+            string[] domains = ["Pe.Revit.Mep", "Pe.Revit.Ducts", "Pe.Revit.Rooms"];
+            foreach (var domain in domains) File.WriteAllBytes(Path.Combine(tempRoot, domain + ".dll"), []);
             File.WriteAllBytes(runtimeAssembly, []);
             File.WriteAllBytes(spaceAssembly, []);
             File.WriteAllBytes(revitDataAssembly, []);
@@ -27,6 +29,10 @@ public sealed class ScriptProjectGeneratorSpaceRefTests {
             var machinePropsXml = generator.GenerateMachineProps("net8.0-windows", runtimeAssembly);
 
             foreach (var xml in new[] { projectXml, machinePropsXml }) {
+                foreach (var domain in domains) {
+                    Assert.That(xml, Does.Contain($"<Reference Include=\"{domain}\">"));
+                    Assert.That(xml, Does.Contain($"<Using Include=\"{domain}\" />"));
+                }
                 Assert.That(xml, Does.Contain("<Reference Include=\"Pe.Space\">"));
                 Assert.That(xml, Does.Contain("<Private>false</Private>"));
                 Assert.That(xml, Does.Contain("<Using Include=\"Pe.Space\" />"));

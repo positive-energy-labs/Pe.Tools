@@ -204,13 +204,7 @@ public sealed class ScriptProjectGenerator(
         return Directory
             .EnumerateFiles(runtimeDirectory, "Pe.Revit*.dll", SearchOption.TopDirectoryOnly)
             .Where(path => !path.EndsWith("Pe.Revit.Tests.dll", StringComparison.OrdinalIgnoreCase))
-            .Select(path => new ScriptReferenceDeclaration(
-                Path.GetFileNameWithoutExtension(path),
-                path
-            ))
-            .Where(reference =>
-                !string.IsNullOrWhiteSpace(reference.Include)
-                && !string.IsNullOrWhiteSpace(reference.HintPath))
+            .Select(path => new ScriptReferenceDeclaration(Path.GetFileNameWithoutExtension(path), path))
             .OrderBy(reference => reference.Include, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }

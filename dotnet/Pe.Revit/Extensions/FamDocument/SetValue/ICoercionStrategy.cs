@@ -1,5 +1,3 @@
-using Pe.Revit.Global;
-
 namespace Pe.Revit.Extensions.FamDocument.SetValue;
 
 public interface ICoercionStrategy {

@@ -1,6 +1,6 @@
 using System.Reflection;
 using Newtonsoft.Json;
-using Pe.Revit.Global.Lib.Mep;
+using Pe.Revit.Ducts;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData.Ducts;
 
@@ -12,7 +12,7 @@ public sealed class DuctSlotChainTests {
     public void An_apply_refused_at_the_write_door_keeps_no_recovery_file_and_posts_no_notice(UIApplication uiApplication) {
         var app = uiApplication.Application;
         RevitTestFailureGuard.EnsureInstalled(app);
-        PeLossServer.Register();
+        Pe.App.Shell.PeLossServerShellForwarder.Register();
         var document = app.NewProjectDocument(Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             $"Autodesk\\RVT {app.VersionNumber}\\Templates\\English-Imperial\\Mechanical-Default.rte"));

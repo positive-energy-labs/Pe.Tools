@@ -1,5 +1,3 @@
-using Pe.Revit.Global;
-
 namespace Pe.Revit.Rfa;
 
 public enum RfaLabelContainer {

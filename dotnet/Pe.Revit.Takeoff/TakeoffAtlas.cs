@@ -5,6 +5,9 @@ using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Takeoff;
 
+public sealed class RoomsViewMissingException()
+    : InvalidOperationException("That view is not in this document.");
+
 internal static class TakeoffJson
 {
     public static string Serialize<T>(T value) =>
@@ -109,7 +112,7 @@ public static class TakeoffAtlas
                 ["view"] = request.View, ["systemTag"] = item.SystemTag.Trim(),
             };
             record.Regions[fr.UniqueId] = row with { Fields = row.Fields with { Name = name },
-                Provenance = provenance with { Flags = [.. provenance.Flags.Where(flag => flag != Rooms.FlagPerson), Rooms.FlagPerson], Unknown = metadata } };
+                Provenance = provenance with { Flags = [.. provenance.Flags.Where(flag => flag != RegionProvenance.FlagPerson), RegionProvenance.FlagPerson], Unknown = metadata } };
             if (!string.IsNullOrWhiteSpace(item.SystemTag) && registry.FindByTag(item.SystemTag) == null)
                 registry.Register(item.SystemTag);
             var loops = Boundaries(fr);
@@ -132,8 +135,8 @@ public static class TakeoffAtlas
             throw new InvalidOperationException(record.Recovery ?? "Partition target does not match the adopted zone identity and view");
         ValidateRunId(request.RunId);
         var partition = new Pe.Revit.Partition.PartitionRequest(request.ZoneRegion);
-        var world = Pe.Revit.Partition.Verbs.PrepareSpace(doc, partition);
-        return MaterializePartition(doc, request, Pe.Revit.Partition.Verbs.Partition(doc, partition, world), world, record);
+        var world = Pe.Revit.Partition.PartitionVerbs.PrepareSpace(doc, partition);
+        return MaterializePartition(doc, request, Pe.Revit.Partition.PartitionVerbs.Partition(doc, partition, world), world, record);
     }
 
     public static TakeoffPartitionResult MaterializePartition(

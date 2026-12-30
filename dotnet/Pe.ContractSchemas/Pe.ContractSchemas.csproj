@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net8.0</TargetFramework>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../Pe.Space/Pe.Space.csproj" />
+        <Compile Include="../Pe.Revit.*/Contracts/**/*.cs;../Pe.App.Generation/Contracts/**/*.cs" />
+    </ItemGroup>
+</Project>

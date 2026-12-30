@@ -25,8 +25,8 @@
 
     <ItemGroup>
         <ProjectReference Include="..\Pe.Revit\Pe.Revit.csproj" />
-        <ProjectReference Include="..\Pe.Revit.WebView\Pe.Revit.WebView.csproj" />
-        <ProjectReference Include="..\Pe.Revit.Global\Pe.Revit.Global.csproj" />
+        <ProjectReference Include="..\Pe.App.WebView\Pe.App.WebView.csproj" />
+        <ProjectReference Include="..\Pe.App.Generation\Pe.App.Generation.csproj" />
         <ProjectReference Include="..\Pe.Revit.FamilyFoundry\Pe.Revit.FamilyFoundry.csproj" />
         <ProjectReference Include="..\Pe.Revit.Placement\Pe.Revit.Placement.csproj" />
         <ProjectReference Include="..\Pe.Revit.Partition\Pe.Revit.Partition.csproj" />

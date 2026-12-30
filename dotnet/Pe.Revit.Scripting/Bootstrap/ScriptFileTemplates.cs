@@ -36,6 +36,9 @@ internal static class ScriptFileTemplates {
         "Pe.Revit.Partition",
         "Pe.Revit.Space",
         "Pe.Revit.Takeoff",
+        "Pe.Revit.Rooms",
+        "Pe.Revit.Ducts",
+        "Pe.Revit.Mep",
         "Pe.Revit.DocumentData.Glance",
         "Pe.Revit.DocumentData.Schedules",
         "Pe.Revit.DocumentData.Parameters",
@@ -51,7 +54,6 @@ internal static class ScriptFileTemplates {
         "Opening = Autodesk.Revit.DB.Opening",
         "Room = Autodesk.Revit.DB.Architecture.Room",
         "Trace = System.Diagnostics.Trace",
-        "Verbs = Pe.Revit.Space.Verbs",
         "Formatting = Newtonsoft.Json.Formatting",
         "Group = Autodesk.Revit.DB.Group",
         "JsonConvert = Newtonsoft.Json.JsonConvert"

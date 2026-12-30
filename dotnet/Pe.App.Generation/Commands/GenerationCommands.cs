@@ -1,9 +1,9 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using Pe.App.Shell;
-using Pe.Revit.Global.Services.Aps;
-using Pe.Revit.Global.Services.Host;
-using Pe.Revit.Global.Ui;
+using Pe.Revit.FamilyFoundry.Aps;
+using Pe.App.Generation.Host;
+using Pe.App.Generation.Ui;
 using PeSdk.Public.Db;
 using PeSdk.Public.Wire;
 using Pe.Revit.Scripting.Bootstrap;
@@ -27,12 +27,10 @@ internal static class GenerationCommands {
 
     internal static Result ExecuteApsAuth(ExternalCommandData commandData, ref string message, ElementSet elements) {
         try {
-            new Ballogger()
-                .AddDebug(LogEventLevel.Information, new StackFrame(), ApsAuthActions.RevitSignInStatusDetail())
-                .Show();
+            CommandBalloon.Show(LogEventLevel.Information, ApsAuthActions.RevitSignInStatusDetail());
             return Result.Succeeded;
         } catch (Exception ex) {
-            new Ballogger().Add(LogEventLevel.Error, null, ex.Message).Show();
+            CommandBalloon.Show(LogEventLevel.Error, ex.Message);
             return Result.Failed;
         }
     }
@@ -77,7 +75,7 @@ internal static class GenerationCommands {
             ExecuteCloseOutcome(ui, document, links[picked].Outcome);
             return Result.Succeeded;
         } catch (Exception ex) {
-            new Ballogger().Add(LogEventLevel.Error, null, $"Close failed; the model is still open. {ex.Message}").Show();
+            CommandBalloon.Show(LogEventLevel.Error, $"Close failed; the model is still open. {ex.Message}");
             return Result.Failed;
         }
     }

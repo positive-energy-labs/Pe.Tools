@@ -4,11 +4,11 @@ using Pe.App.Generation.Host;
 using Pe.App.Shell;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.FamilyFoundry;
-using Pe.Revit.Global.Lib.Mep;
-using Pe.Revit.Global.Services.Document;
+using Pe.Revit.Ducts;
+using Pe.App.Generation.Documents;
 using Pe.Revit.Global.Services.Host;
-using Pe.Revit.Global.Services.ParameterLinks;
-using Pe.Revit.Global.Ui;
+using Pe.App.Generation.ParameterLinks;
+using Pe.App.Generation.Ui;
 using Pe.Revit.Operations;
 using PeSdk.Public.Db;
 using PeSdk.Public.Ui;
@@ -80,7 +80,7 @@ public sealed class PeAppGeneration : IPeShellGeneration {
         modules.RegisterRootBindings(RevitSettingsRuntimeRegistration.RootBindings);
         modules.RegisterModules(FamilyModelSettingsRegistration.StructuralModules);
         modules.RegisterRootBindings(FamilyModelSettingsRegistration.RootBindings);
-        HostRuntime.Initialize(modules.GetModules().Count(), PeAppShell.ConnectedSessionId);
+        HostRuntime.ModuleCount = modules.GetModules().Count();
         if (RevitUiSession.TryGetCurrentUIApplication() is { } uiApp)
             OperationMonitor.Attach(uiApp.Application);
 
@@ -180,7 +180,7 @@ public sealed class PeAppGeneration : IPeShellGeneration {
         members.Add(members.Describe);
         _ = PeRunDispatcher.Bind(host.Catalog, scripting.ExecutionService, members, queue, documents, RevitReceiptTransport.EnterRequest);
         this._ownerToken = PeAppShell.ClaimGenerationOwnership();
-        PeAppShell.LossServerSlot.Bind(PeLossServer.CalculateStatic);
+        PeAppShell.LossServerSlot.Bind(PeLossServer.Calculate);
         PeAppShell.CurrentRequestIdSlot.Bind(() => RevitReceiptTransport.CurrentRequestId);
 #if REVIT2025_OR_GREATER
         PeAppShell.SeedShortcutSlot.Bind(revitYear => {
@@ -227,7 +227,6 @@ public sealed class PeAppGeneration : IPeShellGeneration {
         ParameterLinksService.Instance.Shutdown(clearShellUpdater: wasOwner);
         RevitTabColorizer.Stop();
         OperationMonitor.Detach();
-        HostRuntime.Shutdown();
         ScriptAssemblyLoadService.UnloadAll();
 
         DocumentTrackerAccessor.TemporaryDocuments = null;

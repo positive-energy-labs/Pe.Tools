@@ -1,3 +1,4 @@
+global using System.Net.Http;
 global using Autodesk.Revit.DB;
 global using Autodesk.Revit.UI;
 global using Nice3point.Revit.Extensions;

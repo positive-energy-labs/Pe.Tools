@@ -10,7 +10,7 @@ public sealed class PortablePodConsumerTests {
     public void Shared_parameter_observation_lists_only_resources_actually_consumed() {
         const string usedId = "autodesk.parameter.aec:f7cb211b-b1b9-4c7b-9f72-63cc60f9797f-1.0.0";
         var definitions = new[] {
-            new Pe.Revit.Global.Services.Aps.ParametersApi.Parameters.ParametersResult {
+            new Pe.Revit.FamilyFoundry.Aps.ParametersApi.Parameters.ParametersResult {
                 Id = usedId, Name = "Used", SpecId = "autodesk.spec.aec:string.text-2.0.0"
             }
         };
