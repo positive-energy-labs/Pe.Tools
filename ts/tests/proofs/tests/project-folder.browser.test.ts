@@ -17,9 +17,9 @@ const PROJECT = "Projects/clinic";
 const contents = (folder: string) =>
   readdirSync(folder, { recursive: true, encoding: "utf8" })
     .sort()
-    .map((name) => {
-      const { size, mtimeNs } = statSync(join(folder, name), { bigint: true });
-      return { name, size, mtimeNs };
+    .flatMap((name) => {
+      const file = statSync(join(folder, name), { bigint: true });
+      return file.isFile() ? [{ name, size: file.size, mtimeNs: file.mtimeNs }] : [];
     });
 
 function recordDecision(folder: string) {
@@ -60,7 +60,7 @@ test(
     },
     async ({ folder, page }) => {
       const before = contents(folder);
-      expect(before.filter(({ name }) => name.endsWith(".json"))).toHaveLength(1);
+      expect(before).toHaveLength(1);
       await page.type({ role: "textbox", name: "Project folder" }, PROJECT);
       await page.click({ role: "button", name: "open folder" });
       await expect.poll(page.text).toContain("Quiet enough for the exam rooms.");
