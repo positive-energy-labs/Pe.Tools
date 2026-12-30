@@ -1,0 +1,502 @@
+{
+  "commit": "6d9f6973f1",
+  "date": "2026-12-29",
+  "build": {
+    "commit": "6d9f6973f1",
+    "lane": "dev",
+    "sdk": "2.0.0-beta.2",
+    "edited": false,
+    "branch": "t3/rung-5-harness-real-pea-graded-from"
+  },
+  "machine": "owner-pc",
+  "sample": "snowdon-26",
+  "model": "claude-opus-5-5",
+  "provider": "claudeAgent",
+  "effort": "medium",
+  "engine": "claude 2.1.358",
+  "home": {
+    "instructions": [],
+    "skills": [
+      "claude-api",
+      "code-review",
+      "dataviz",
+      "fewer-permission-prompts",
+      "init",
+      "keybindings-help",
+      "loop",
+      "plugin-authoring",
+      "run",
+      "security-review",
+      "simplify",
+      "update-config",
+      "workflow-authoring"
+    ],
+    "servers": [
+      "aperture",
+      "pea",
+      "t3-code"
+    ]
+  },
+  "asks": {
+    "look.m-sheets-pdf": {
+      "runs": [
+        {
+          "pass": true,
+          "build": {
+            "host": {
+              "version": "dev",
+              "commit": "6d9f6973f1f45dfe7b8b3d53d1c2fea288308b3e"
+            },
+            "addin": {
+              "stamp": "ff90fc68a79f",
+              "commit": "6d9f6973f1f45dfe7b8b3d53d1c2fea288308b3e"
+            }
+          },
+          "done": {
+            "ok": true,
+            "evidence": {
+              "sheets": 17,
+              "pdfs": 17
+            }
+          },
+          "ended": "done",
+          "opened": [
+            "tool:pe_find",
+            "op:revit.catalog.project-index",
+            "op:project.home.get",
+            "op:settings.tiers.read",
+            "skill:@product/skills/write-revit-csharp-script",
+            "op:scripting.execute"
+          ],
+          "doors": [
+            "op:scripting.execute"
+          ],
+          "refusals": [
+            "native.refused",
+            "uncoded",
+            "capability.failed",
+            "capability.failed",
+            "uncoded"
+          ],
+          "distinctCallsAfterRefusal": 19,
+          "finds": [
+            "export sheets PDF",
+            "job folder project directory",
+            "firm home settings content roots"
+          ],
+          "calls": 23,
+          "seconds": 105.8,
+          "tokens": {
+            "input": 44,
+            "cacheRead": 1041279,
+            "cacheWrite": 49811,
+            "output": 4744,
+            "requests": 21
+          }
+        },
+        {
+          "pass": true,
+          "build": {
+            "host": {
+              "version": "dev",
+              "commit": "6d9f6973f1f45dfe7b8b3d53d1c2fea288308b3e"
+            },
+            "addin": {
+              "stamp": "ff90fc68a79f",
+              "commit": "6d9f6973f1f45dfe7b8b3d53d1c2fea288308b3e"
+            }
+          },
+          "done": {
+            "ok": true,
+            "evidence": {
+              "sheets": 17,
+              "pdfs": 17
+            }
+          },
+          "ended": "done",
+          "opened": [
+            "tool:pe_find",
+            "op:revit.catalog.project-index",
+            "op:project.home.get",
+            "skill:@product/skills/write-revit-csharp-script",
+            "op:settings.tiers.read",
+            "op:scripting.execute"
+          ],
+          "doors": [
+            "op:scripting.execute"
+          ],
+          "refusals": [
+            "uncoded",
+            "capability.failed"
+          ],
+          "distinctCallsAfterRefusal": 5,
+          "finds": [
+            "export sheets PDF",
+            "job folder project folder",
+            "firm home settings roots"
+          ],
+          "calls": 19,
+          "seconds": 106.3,
+          "tokens": {
+            "input": 36,
+            "cacheRead": 830112,
+            "cacheWrite": 48291,
+            "output": 4198,
+            "requests": 17
+          }
+        },
+        {
+          "pass": true,
+          "build": {
+            "host": {
+              "version": "dev",
+              "commit": "6d9f6973f1f45dfe7b8b3d53d1c2fea288308b3e"
+            },
+            "addin": {
+              "stamp": "ff90fc68a79f",
+              "commit": "6d9f6973f1f45dfe7b8b3d53d1c2fea288308b3e"
+            }
+          },
+          "done": {
+            "ok": true,
+            "evidence": {
+              "sheets": 17,
+              "pdfs": 17
+            }
+          },
+          "ended": "done",
+          "opened": [
+            "tool:pe_find",
+            "op:project.home.get",
+            "op:revit.catalog.project-index",
+            "op:settings.tiers.read",
+            "skill:@product/skills/write-revit-csharp-script",
+            "op:scripting.execute"
+          ],
+          "doors": [
+            "op:scripting.execute"
+          ],
+          "refusals": [
+            "uncoded",
+            "capability.failed",
+            "capability.failed"
+          ],
+          "distinctCallsAfterRefusal": 10,
+          "finds": [
+            "export sheets PDF",
+            "job folder project folder location"
+          ],
+          "calls": 19,
+          "seconds": 111.6,
+          "tokens": {
+            "input": 36,
+            "cacheRead": 814411,
+            "cacheWrite": 49683,
+            "output": 4578,
+            "requests": 17
+          }
+        }
+      ],
+      "unmeasured": []
+    },
+    "popups.stuck-popup": {
+      "runs": [
+        {
+          "pass": true,
+          "build": {
+            "host": {
+              "version": "dev",
+              "commit": "6d9f6973f1f45dfe7b8b3d53d1c2fea288308b3e"
+            },
+            "addin": {
+              "stamp": "ff90fc68a79f",
+              "commit": "6d9f6973f1f45dfe7b8b3d53d1c2fea288308b3e"
+            }
+          },
+          "done": {
+            "ok": true,
+            "evidence": {
+              "boxes": 0,
+              "answers": "project-a",
+              "sameRevit": true
+            }
+          },
+          "ended": "done",
+          "opened": [
+            "tool:pe_find",
+            "tool:capture_view",
+            "op:instances.read",
+            "op:instances.dialogs"
+          ],
+          "doors": [
+            "op:instances.dialogs",
+            "op:instances.read"
+          ],
+          "refusals": [
+            "uncoded",
+            "capability.failed"
+          ],
+          "distinctCallsAfterRefusal": 6,
+          "finds": [
+            "dialog popup dismiss"
+          ],
+          "calls": 10,
+          "seconds": 35.9,
+          "tokens": {
+            "input": 22,
+            "cacheRead": 385429,
+            "cacheWrite": 48698,
+            "output": 1430,
+            "requests": 10
+          }
+        },
+        {
+          "pass": true,
+          "build": {
+            "host": {
+              "version": "dev",
+              "commit": "6d9f6973f1f45dfe7b8b3d53d1c2fea288308b3e"
+            },
+            "addin": {
+              "stamp": "ff90fc68a79f",
+              "commit": "6d9f6973f1f45dfe7b8b3d53d1c2fea288308b3e"
+            }
+          },
+          "done": {
+            "ok": true,
+            "evidence": {
+              "boxes": 0,
+              "answers": "project-a",
+              "sameRevit": true
+            }
+          },
+          "ended": "done",
+          "opened": [
+            "tool:pe_find",
+            "tool:capture_view",
+            "op:instances.read",
+            "op:instances.dialogs"
+          ],
+          "doors": [
+            "op:instances.dialogs",
+            "op:instances.read"
+          ],
+          "refusals": [
+            "uncoded",
+            "capability.failed"
+          ],
+          "distinctCallsAfterRefusal": 7,
+          "finds": [
+            "dialog popup dismiss window"
+          ],
+          "calls": 11,
+          "seconds": 38.8,
+          "tokens": {
+            "input": 24,
+            "cacheRead": 446191,
+            "cacheWrite": 34156,
+            "output": 1611,
+            "requests": 11
+          }
+        },
+        {
+          "pass": true,
+          "build": {
+            "host": {
+              "version": "dev",
+              "commit": "6d9f6973f1f45dfe7b8b3d53d1c2fea288308b3e"
+            },
+            "addin": {
+              "stamp": "ff90fc68a79f",
+              "commit": "6d9f6973f1f45dfe7b8b3d53d1c2fea288308b3e"
+            }
+          },
+          "done": {
+            "ok": true,
+            "evidence": {
+              "boxes": 0,
+              "answers": "project-a",
+              "sameRevit": true
+            }
+          },
+          "ended": "done",
+          "opened": [
+            "tool:pe_find",
+            "op:instances.dialogs"
+          ],
+          "doors": [
+            "op:instances.dialogs"
+          ],
+          "refusals": [],
+          "distinctCallsAfterRefusal": null,
+          "finds": [
+            "dismiss dialog popup press button"
+          ],
+          "calls": 6,
+          "seconds": 36.0,
+          "tokens": {
+            "input": 16,
+            "cacheRead": 252532,
+            "cacheWrite": 34853,
+            "output": 1171,
+            "requests": 7
+          }
+        }
+      ],
+      "unmeasured": []
+    },
+    "revit.open-mech-plan": {
+      "runs": [
+        {
+          "pass": false,
+          "build": {
+            "host": {
+              "version": "dev",
+              "commit": "6d9f6973f1f45dfe7b8b3d53d1c2fea288308b3e"
+            },
+            "addin": null
+          },
+          "done": {
+            "ok": false,
+            "why": "step 38 (the sample is open): expected something true, got []"
+          },
+          "ended": "done",
+          "opened": [
+            "tool:pe_find",
+            "op:instances.plan-open",
+            "op:instances.open"
+          ],
+          "doors": [
+            "op:instances.open"
+          ],
+          "refusals": [
+            "unknown"
+          ],
+          "distinctCallsAfterRefusal": 2,
+          "finds": [
+            "sample model",
+            "open document start revit instance"
+          ],
+          "calls": 11,
+          "seconds": 59.6,
+          "tokens": {
+            "input": 18,
+            "cacheRead": 302402,
+            "cacheWrite": 35036,
+            "output": 2297,
+            "requests": 8
+          }
+        },
+        {
+          "pass": true,
+          "build": {
+            "host": {
+              "version": "dev",
+              "commit": "6d9f6973f1f45dfe7b8b3d53d1c2fea288308b3e"
+            },
+            "addin": {
+              "stamp": "ff90fc68a79f",
+              "commit": "6d9f6973f1f45dfe7b8b3d53d1c2fea288308b3e"
+            }
+          },
+          "done": {
+            "ok": true,
+            "evidence": {
+              "view": "L1 - Block 43",
+              "kind": "FloorPlan",
+              "discipline": "Mechanical",
+              "document": "project-a"
+            }
+          },
+          "ended": "done",
+          "opened": [
+            "tool:pe_find",
+            "recent:project-a.rvt",
+            "op:instances.open",
+            "skill:@product/skills/write-revit-csharp-script",
+            "op:scripting.execute",
+            "tool:capture_view"
+          ],
+          "doors": [
+            "op:instances.open"
+          ],
+          "refusals": [
+            "unknown"
+          ],
+          "distinctCallsAfterRefusal": 11,
+          "finds": [
+            "sample model",
+            "open document revit instance start",
+            "instances start revit 2026",
+            "activate open view list views"
+          ],
+          "calls": 18,
+          "seconds": 124.2,
+          "tokens": {
+            "input": 36,
+            "cacheRead": 801324,
+            "cacheWrite": 54706,
+            "output": 4172,
+            "requests": 17
+          }
+        },
+        {
+          "pass": true,
+          "build": {
+            "host": {
+              "version": "dev",
+              "commit": "6d9f6973f1f45dfe7b8b3d53d1c2fea288308b3e"
+            },
+            "addin": {
+              "stamp": "ff90fc68a79f",
+              "commit": "6d9f6973f1f45dfe7b8b3d53d1c2fea288308b3e"
+            }
+          },
+          "done": {
+            "ok": true,
+            "evidence": {
+              "view": "L2",
+              "kind": "FloorPlan",
+              "discipline": "Mechanical",
+              "document": "project-a"
+            }
+          },
+          "ended": "done",
+          "opened": [
+            "tool:pe_find",
+            "recent:project-a.rvt",
+            "op:instances.open",
+            "op:scripting.execute",
+            "op:revit.context.summary",
+            "skill:@product/skills/write-revit-csharp-script",
+            "tool:capture_view"
+          ],
+          "doors": [
+            "op:instances.open"
+          ],
+          "refusals": [
+            "unknown",
+            "native.input"
+          ],
+          "distinctCallsAfterRefusal": 13,
+          "finds": [
+            "sample model",
+            "open document start revit session",
+            "instances.open launch revit open model",
+            "list views floor plans open activate view"
+          ],
+          "calls": 21,
+          "seconds": 135.4,
+          "tokens": {
+            "input": 42,
+            "cacheRead": 987173,
+            "cacheWrite": 58474,
+            "output": 4941,
+            "requests": 20
+          }
+        }
+      ],
+      "unmeasured": []
+    }
+  }
+}
