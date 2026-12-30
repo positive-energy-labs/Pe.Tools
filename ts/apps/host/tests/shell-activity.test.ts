@@ -14,7 +14,7 @@ import { contextFetch } from "@pe/runtime/context";
 import { Context, Effect, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -38,7 +38,15 @@ import { NS_RECORD } from "../src/sync-store.ts";
 import { effectTest } from "./effect-test.ts";
 import { settle } from "./settle.ts";
 import { bootSpaceHost } from "./space-host.ts";
-import { basis, local1, local2, spool } from "./sync-spool-fixtures.ts";
+import {
+  basis,
+  digestOf,
+  landCapture,
+  local1,
+  local2,
+  spool,
+  wall,
+} from "./sync-spool-fixtures.ts";
 
 const fromMs = 1_800_000_000_000;
 const window = { fromMs, toMs: fromMs + 60000 };
@@ -1019,3 +1027,52 @@ effectTest(
       expect((yield* page()).coverage.pea).toBe("absent");
     }),
 );
+
+test("a sync spooled while the Host runs appears in shell.activity once its capture arrives, with no roster event", async ({
+  onTestFinished,
+}) => {
+  const host = await bootSpaceHost({
+    stateRoot: mkdtempSync(join(tmpdir(), "pe-sync-activity-")),
+    recordActivity: true,
+    doc: target.key,
+    fence: target.fence,
+    sessions: false,
+    reply: () => null,
+  });
+  const human = mintContext({ kind: "human", via: "local" });
+  onTestFinished(async () => {
+    retireContext(human);
+    await host.close();
+  });
+  const syncAt = Date.now() - 1000;
+  const readSyncs = async () => {
+    const res = await host.http(
+      "/pe/reads/value",
+      { read: shellActivity.key, args: { fromMs: syncAt - 5000, toMs: Date.now() + 5000 } },
+      human,
+    );
+    expect(res.status).toBe(200);
+    return shellActivity.data
+      .parse(JSON.parse(res.text).value)
+      .rows.filter((row) => row.source === "sync");
+  };
+  const spoolRoot = join(host.stateDir, "cache", "sync-spool");
+  expect(existsSync(spoolRoot)).toBe(false);
+  expect(await readSyncs()).toEqual([]);
+
+  const id = spool(spoolRoot, {
+    at: new Date(syncAt).toISOString(),
+    after: basis(4),
+    capture: null,
+  });
+  expect(await readSyncs()).toEqual([]);
+  expect(existsSync(join(spoolRoot, "rejected"))).toBe(false);
+  expect(readdirSync(spoolRoot)).toEqual([`${id}.sync.json`]);
+
+  landCapture(spoolRoot, id, digestOf([wall(0)], 7));
+  expect(await readSyncs()).toMatchObject([
+    { source: "sync", id, document: local1, captureOutcome: "captured" },
+  ]);
+  expect(await readSyncs()).toHaveLength(1);
+  expect(readdirSync(spoolRoot)).toEqual([]);
+});

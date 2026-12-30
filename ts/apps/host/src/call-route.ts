@@ -229,6 +229,7 @@ type LocalCall = {
   readonly scope: HostSessionScope;
   readonly identity: RequestIdentityValue;
   readonly pointers: ThreadPointers;
+  readonly importSyncs: () => Promise<void>;
 };
 
 const homesOf = ({ scope }: LocalCall) =>
@@ -335,9 +336,11 @@ const localReadEntries = {
               gaps: [],
             },
       ),
-    ),
+    ).pipe((work) => Effect.andThen(Effect.promise(call.importSyncs), work)),
   "document.sync.impact": (call: LocalCall) =>
-    Effect.flatMap(decodeRequest("document.sync.impact", call.request), syncImpact),
+    Effect.flatMap(decodeRequest("document.sync.impact", call.request), syncImpact).pipe((work) =>
+      Effect.andThen(Effect.promise(call.importSyncs), work),
+    ),
   "decision.compare": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("decision.compare", call.request), (input) =>
       compareDecisions(input, call.scope),
@@ -458,7 +461,12 @@ const refuseMutationOnCall = () =>
     "Submit the original exact admission to /actions; raw mutation dispatch is retired",
   );
 
-const runReadOperation = (pointers: ThreadPointers, offer: Offer, kept: CaptureKinds) =>
+const runReadOperation = (
+  pointers: ThreadPointers,
+  offer: Offer,
+  kept: CaptureKinds,
+  importSyncs: () => Promise<void>,
+) =>
   Effect.fn("Call.readOperation")(function* ({
     key,
     request,
@@ -504,6 +512,7 @@ const runReadOperation = (pointers: ThreadPointers, offer: Offer, kept: CaptureK
             scope,
             identity,
             pointers,
+            importSyncs,
           })) ?? null,
       };
     }
@@ -1009,7 +1018,12 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     );
   });
 
-  const executeRead = runReadOperation(composition.pointers, offer, kept);
+  const executeRead = runReadOperation(
+    composition.pointers,
+    offer,
+    kept,
+    () => composition.readRuntime.importSyncs?.() ?? Promise.resolve(),
+  );
   const serviceContext = yield* Effect.context<
     | Exclude<Effect.Services<ReturnType<typeof executeRead>>, import("@pe/host-core").FeedDeps>
     | ActionJournal
