@@ -173,7 +173,7 @@ function revit() {
   const state = join(work, "s");
   const outside = () => JSON.stringify([processes("Pe.Host,Pe.Host.Tray"), manifests()]);
   const before = outside();
-  const running = new Set<string>();
+  let alive = false;
   let passed = false;
   const cli = join(install, "cli/pe-revit/pe-revit.exe");
 
@@ -199,12 +199,12 @@ function revit() {
   ) => {
     const id = `prove-installer-${year}-${custody}-${process.pid}`;
     const addin = join(work, `AppData/Autodesk/Revit/Addins/${year}/PeTools.addin`);
-    running.add(id);
+    alive = true;
     using _stop = {
       [Symbol.dispose]() {
         const stop = sdk("session", "stop", "--launch", id, "--unsaved", "discard");
         need(stop.body?.processStop?.confirmedDead, `Revit ${id} did not stop: ${stop.text}`);
-        running.delete(id);
+        alive = false;
       },
     };
     const start = sdk(
@@ -219,14 +219,10 @@ function revit() {
   {
     using _work = {
       [Symbol.dispose]() {
-        const stops = [...running].map(
-          (id) =>
-            `"${cli}" session stop --launch ${id} --unsaved discard --state-root "${state}" --json`,
-        );
-        need(
-          !stops.length,
-          `Revit may still run. ${work} is kept, because only its records can stop it:\n${stops.join("\n")}`,
-        );
+        if (alive) {
+          console.warn(`Kept ${work}: its Revit may still run.`);
+          return;
+        }
         const gone = { recursive: true, force: true, maxRetries: 10 };
         for (const name of readdirSync(work).filter((name) => name !== "s"))
           rmSync(join(work, name), gone);
@@ -314,7 +310,7 @@ function revit() {
       try {
         proveYear(year);
       } catch (error) {
-        if (running.size) throw error;
+        if (alive) throw error;
         console.error(`FAIL Revit ${year}:`, error);
         failed.push(year);
       }
