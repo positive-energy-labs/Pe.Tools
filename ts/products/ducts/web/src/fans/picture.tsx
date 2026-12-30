@@ -1,6 +1,6 @@
-import { systemScope } from "@pe/ducts-domain/system-scope";
+import { systemScope } from "@pe/ducts/domain/system-scope";
 import { espWord } from "@pe/host-contracts/agent/slots";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 import type { SubjectKey } from "@pe/web-kernel/attention";
 import { useRef, type ReactNode } from "react";
 import { CalcPicture } from "./calc/picture.tsx";
@@ -8,7 +8,7 @@ import type { PictureParts } from "@pe/web-kernel/scene/picture/content";
 import { CalcEmpty, CalcFrame, calcSnapshot, useCalcData } from "./mount.tsx";
 import type { FansCalcData } from "./context.ts";
 import { valueOf } from "../context.ts";
-import type { FanEspValues } from "@pe/ducts-contract/fans/fans-inputs";
+import type { FanEspValues } from "@pe/ducts/contract/fans/fans-inputs";
 import type {
   ExecutionTarget,
   Immutable,

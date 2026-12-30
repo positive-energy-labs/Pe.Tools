@@ -9,9 +9,9 @@ import {
   takeoffDecisionKey,
   takeoffEditKey,
   type StagedRoomEdit,
-} from "@pe/rooms-contract/takeoffs";
+} from "@pe/rooms/contract/takeoffs";
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/native-schemas";
-import { localOperations, type RhvacSyncRequest } from "@pe/rooms-contract/local-operations";
+import { localOperations, type RhvacSyncRequest } from "@pe/rooms/contract/local-operations";
 import {
   productDecode,
   productIO,
@@ -20,7 +20,7 @@ import {
   productWorkWrite,
   stepResult,
 } from "@pe/host-internal/product-command";
-import { product, regionCode, takeoffsWork } from "@pe/rooms-contract/product";
+import { product, regionCode, takeoffsWork } from "@pe/rooms/product";
 import { applyStaged, buildRhvacInsert, rhvacRunnerOps } from "./rhvac-portable.ts";
 
 const { commands } = product;

@@ -34,7 +34,7 @@ import type {
   RhvacListRequest,
   RhvacPathRequest,
   RhvacSyncRequest,
-} from "@pe/rooms-contract/local-operations";
+} from "@pe/rooms/contract/local-operations";
 import {
   rhvacHashDesktop,
   rhvacInspectDesktop,

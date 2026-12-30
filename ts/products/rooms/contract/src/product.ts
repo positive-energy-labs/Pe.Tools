@@ -43,8 +43,8 @@ import {
   type ReadingName,
 } from "@pe/host-contracts/agent";
 import { workCommand } from "@pe/host-contracts/agent/command";
-import { LOADS_CALCULATED } from "@pe/loads-contract/calculated-loads";
-import { LOADS_REPORT, LOADS_SYSTEMS } from "@pe/loads-contract/imported-report";
+import { LOADS_CALCULATED } from "@pe/loads/contract/calculated-loads";
+import { LOADS_REPORT, LOADS_SYSTEMS } from "@pe/loads/contract/imported-report";
 
 const target = documentKeySchema;
 const view = z

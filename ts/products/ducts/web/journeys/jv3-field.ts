@@ -1,6 +1,6 @@
 import { assertPageBinding } from "../../../../tests/e2e/page-binding.ts";
 import { readFileSync } from "node:fs";
-import { criterionCellLabel } from "@pe/ducts-contract/product";
+import { criterionCellLabel } from "@pe/ducts/product";
 import { run, type Action, type Rule } from "../../../../tests/e2e/walk.ts";
 import { WEB, type Page } from "../../../../tests/e2e/cdp.ts";
 

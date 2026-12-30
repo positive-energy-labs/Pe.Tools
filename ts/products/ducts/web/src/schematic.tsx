@@ -7,12 +7,12 @@ import {
 import { useElementAttention } from "@pe/web-kernel/scene/attention";
 import { useElementIndex } from "@pe/web-kernel/element-index";
 import { useHint } from "@pe/ui/overlay";
-import type { IssueKind } from "@pe/ducts-domain/issues";
+import type { IssueKind } from "@pe/ducts/domain/issues";
 import { useContext, useMemo, type ReactNode } from "react";
 
-import { chainsOf, groupTree, type Chain, type GroupTree } from "@pe/ducts-domain/topology";
+import { chainsOf, groupTree, type Chain, type GroupTree } from "@pe/ducts/domain/topology";
 
-import { readIndex, type ReadIndex } from "@pe/ducts-domain/read-index";
+import { readIndex, type ReadIndex } from "@pe/ducts/domain/read-index";
 import { PanZoom } from "@pe/web-kernel/scene/pan-zoom";
 import { dashOf, ink, strokeOf, type Encoding, type EncodingFacts } from "./encoding.tsx";
 import { ISSUE_KINDS, type Tone } from "./issues.tsx";

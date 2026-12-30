@@ -1,7 +1,7 @@
 import { gestures, openBrowser } from "@pe/browser";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { calc } from "@pe/ducts-contract/product/fans";
+import { calc } from "@pe/ducts/product/fans";
 import {
   bindWork,
   routeAddress,

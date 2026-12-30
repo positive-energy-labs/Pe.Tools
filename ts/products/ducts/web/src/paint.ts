@@ -1,5 +1,5 @@
-import { peerTarget } from "@pe/ducts-domain/kernel/inferred-joins";
-import type { DuctGraph } from "@pe/ducts-domain/drawn-graph";
+import { peerTarget } from "@pe/ducts/domain/kernel/inferred-joins";
+import type { DuctGraph } from "@pe/ducts/domain/drawn-graph";
 import { paintOf as resolvePaint } from "@pe/web-kernel/scene/grounds";
 import type { Paint, PaintOf, SceneMeshes } from "@pe/web-kernel/scene/types";
 import type { SurfacePort } from "@pe/web-kernel/scene/ports";

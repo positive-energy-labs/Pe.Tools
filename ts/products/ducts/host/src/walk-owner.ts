@@ -1,6 +1,6 @@
-import { DUCTS_DEFAULT_CRITERIA } from "@pe/ducts-contract/duct-inputs";
-import { toCapture, type Capture } from "@pe/ducts-domain/capture";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import { DUCTS_DEFAULT_CRITERIA } from "@pe/ducts/contract/duct-inputs";
+import { toCapture, type Capture } from "@pe/ducts/domain/capture";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 import {
   canonicalRouteInput,
   documentBasisSchema,

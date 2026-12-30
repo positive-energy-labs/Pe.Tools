@@ -1,8 +1,0 @@
-{
-  "extends": "../../../tsconfig.node.json",
-  "files": ["src/index.ts"],
-  "compilerOptions": {
-    "types": [],
-    "incremental": false
-  }
-}

@@ -1,5 +1,5 @@
 import type { ReadingValue } from "@pe/host-contracts/agent";
-import type { Line, LoadLine, Sizing, SizingUnit } from "@pe/sizing-contract/product";
+import type { Line, LoadLine, Sizing, SizingUnit } from "@pe/sizing/product";
 
 type Values = Readonly<Record<string, ReadingValue>>;
 type PerLoad<T> = Readonly<Record<LoadLine, T>>;

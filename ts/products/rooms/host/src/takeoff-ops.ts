@@ -1,5 +1,5 @@
 import { observationSchema } from "@pe/host-contracts/agent";
-import { takeoffRegionAnalysisSchema } from "@pe/rooms-contract/takeoffs";
+import { takeoffRegionAnalysisSchema } from "@pe/rooms/contract/takeoffs";
 import type {
   LiveRegion,
   PartitionReviewData,
@@ -8,7 +8,7 @@ import type {
   TakeoffModel,
   ModelRoom,
   ModelZone,
-} from "@pe/rooms-contract/takeoffs";
+} from "@pe/rooms/contract/takeoffs";
 import type { RevitCatalogProjectIndex, TakeoffsSnapshot } from "@pe/host-contracts/generated";
 import { Schema, SchemaGetter } from "effect";
 

@@ -1,7 +1,7 @@
 import { elementSubject } from "./work-subject.ts";
-import type { DuctUnitRole } from "@pe/ducts-contract/fans/fans";
+import type { DuctUnitRole } from "@pe/ducts/contract/fans/fans";
 
-import type { DuctEquipmentFlowSource } from "@pe/ducts-contract/duct-systems/ducts-read";
+import type { DuctEquipmentFlowSource } from "@pe/ducts/contract/duct-systems/ducts-read";
 import type { DuctSnapshot } from "./types.ts";
 
 export interface EquipmentFlow {

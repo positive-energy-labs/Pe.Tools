@@ -2,7 +2,7 @@ import { gestures, openBrowser } from "@pe/browser";
 import { routeAddress } from "@pe/host-contracts/agent";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
-import { regionCode } from "@pe/rooms-contract/product";
+import { regionCode } from "@pe/rooms/product";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";

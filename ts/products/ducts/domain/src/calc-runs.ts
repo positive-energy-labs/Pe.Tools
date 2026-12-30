@@ -1,6 +1,6 @@
-import type { DuctsPriceRow } from "@pe/ducts-contract/duct-systems/ducts-read";
-import type { FanClaim } from "@pe/ducts-contract/fans/fans-inputs";
-import type { Leg, Calc as FanCalc } from "@pe/ducts-contract/fans/fan-calc";
+import type { DuctsPriceRow } from "@pe/ducts/contract/duct-systems/ducts-read";
+import type { FanClaim } from "@pe/ducts/contract/fans/fans-inputs";
+import type { Leg, Calc as FanCalc } from "@pe/ducts/contract/fans/fan-calc";
 
 export type Calc = Omit<FanCalc, "claim"> & { claim: FanClaim };
 export type Row = DuctsPriceRow;

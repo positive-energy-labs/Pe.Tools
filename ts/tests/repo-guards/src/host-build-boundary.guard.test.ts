@@ -117,7 +117,7 @@ test(
       (specifier, target) =>
         /^(?:react(?:-dom)?(?:\/|$)|@tanstack\/react-|lucide-react|@pe\/web(?:-kernel)?(?:\/|$))|\.(?:css|scss|less)$/.test(
           specifier,
-        ) || !!target?.includes("/apps/web/"),
+        ) || /\/(?:apps|products\/[^/]+)\/web\//.test(target ?? ""),
     );
     expect(offenders).toEqual([]);
     const names = ["families", "controls", "ops", "page", "pods", "settings"];
@@ -156,7 +156,7 @@ test("the web build reaches its plain file routes and no host module", { timeout
     (specifier, target) =>
       specifier.startsWith("node:") ||
       /^@pe\/host(?:-core|-internal)?(?:\/|$)/.test(specifier) ||
-      !!target?.includes("/apps/host/"),
+      /\/(?:apps|products\/[^/]+)\/host\//.test(target ?? ""),
   );
   expect(
     {

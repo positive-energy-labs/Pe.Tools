@@ -9,7 +9,7 @@ const { rolldown } = (await import(pathToFileURL(entry).href)) as {
   rolldown: typeof Rolldown.rolldown;
 };
 const bundle = await rolldown({
-  input: fileURLToPath(import.meta.resolve("@pe/ducts-domain")),
+  input: fileURLToPath(import.meta.resolve("@pe/ducts")),
   platform: "neutral",
   onLog(level, log, forward) {
     if (log.code === "UNRESOLVED_IMPORT") throw Error(log.message);

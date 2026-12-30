@@ -1,5 +1,5 @@
-import type { RulingReview } from "@pe/ducts-contract/duct-systems/ducts-read";
-import { AXES, keepRuling, rebindRuling } from "@pe/ducts-domain/ruling-review";
+import type { RulingReview } from "@pe/ducts/contract/duct-systems/ducts-read";
+import { AXES, keepRuling, rebindRuling } from "@pe/ducts/domain/ruling-review";
 import type { RecordedStanding, DecisionKey } from "@pe/host-contracts/agent";
 import type { RecordInput } from "@pe/web-kernel/decisions";
 import { Button, OutcomeLine } from "@pe/ui/write";

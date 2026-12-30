@@ -15,7 +15,7 @@ import {
   productRefusal,
   type DecidedValue,
 } from "@pe/host-internal/product-command";
-import { chosenReport, LOADS_REPORT } from "@pe/loads-contract/imported-report";
+import { chosenReport, LOADS_REPORT } from "@pe/loads/contract/imported-report";
 import {
   product,
   regionCode,
@@ -23,7 +23,7 @@ import {
   ROOMS_CFM,
   SUPPLY,
   supplyDecision,
-} from "@pe/rooms-contract/product";
+} from "@pe/rooms/product";
 import { Effect } from "effect";
 import { z } from "zod";
 import { ring } from "./index.ts";

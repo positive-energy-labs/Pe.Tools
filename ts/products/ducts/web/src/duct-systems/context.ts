@@ -8,8 +8,8 @@ import type {
   RouteStatePatch,
   SubjectRefCode,
 } from "@pe/host-contracts/agent";
-import { product } from "@pe/ducts-contract/product/duct-systems";
-import type { FanScope } from "@pe/ducts-contract/fan-scope.neutral";
+import { product } from "@pe/ducts/product/duct-systems";
+import type { FanScope } from "@pe/ducts/contract/fan-scope.neutral";
 import type { RecordInput } from "@pe/web-kernel/decisions";
 import type { WorkPatchError } from "../context.ts";
 

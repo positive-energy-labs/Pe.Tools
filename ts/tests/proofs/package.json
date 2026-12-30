@@ -9,14 +9,12 @@
   },
   "dependencies": {
     "@pe/browser": "workspace:*",
-    "@pe/ducts-contract": "workspace:*",
-    "@pe/ducts-domain": "workspace:*",
-    "@pe/ducts-host": "workspace:*",
+    "@pe/ducts": "workspace:*",
     "@pe/host": "workspace:*",
     "@pe/host-contracts": "workspace:*",
-    "@pe/loads-contract": "workspace:*",
+    "@pe/loads": "workspace:*",
     "@pe/product-catalog": "workspace:*",
-    "@pe/rooms-contract": "workspace:*",
+    "@pe/rooms": "workspace:*",
     "@pe/web-kernel": "workspace:*",
     "@positive-energy/sdk-client": "catalog:",
     "zod": "catalog:"

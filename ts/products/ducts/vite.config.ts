@@ -1,5 +1,6 @@
-import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite-plus";
+import { productTest } from "../../tests/isolated-home/product.ts";
+import { fileURLToPath } from "node:url";
 
 export default defineConfig({
   define: {
@@ -7,12 +8,10 @@ export default defineConfig({
   },
   resolve: { dedupe: ["react", "react-dom"] },
   test: {
-    include: ["src/**/*.test.{ts,tsx}"],
+    ...productTest,
     setupFiles: [
-      "../../../tests/isolated-home/setup.ts",
+      ...productTest.setupFiles,
       fileURLToPath(import.meta.resolve("@pe/web-kernel/test-setup")),
     ],
-    globalSetup: ["../../../tests/isolated-home/global-setup.ts"],
-    testTimeout: 15_000,
   },
 });

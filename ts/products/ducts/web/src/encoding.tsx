@@ -1,8 +1,8 @@
 import { legendWord, type LegendWord } from "./legend";
-import type { Blocks } from "@pe/ducts-domain/issues";
-import type { DuctInferenceGrade } from "@pe/ducts-contract/finding";
+import type { Blocks } from "@pe/ducts/domain/issues";
+import type { DuctInferenceGrade } from "@pe/ducts/contract/finding";
 import { ISSUE_KINDS } from "./issues.tsx";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 import type { Leg } from "./legs.ts";
 
 export type Segment = DuctSnapshot["segments"][number];

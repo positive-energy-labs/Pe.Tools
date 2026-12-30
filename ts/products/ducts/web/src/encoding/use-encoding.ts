@@ -1,7 +1,7 @@
 import { useMemo } from "react";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 
-import { snapshotById } from "@pe/ducts-domain/readiness";
+import { snapshotById } from "@pe/ducts/domain/readiness";
 
 import { elementNamer } from "../element-names.tsx";
 import { encodingFor, type Encoding } from "../encoding.tsx";

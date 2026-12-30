@@ -1,6 +1,6 @@
 import { cellPatches, type DecisionsReading, type RouteStatePatch } from "@pe/host-contracts/agent";
-import { type DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
-import { recordedRulings, type RulingSegment } from "@pe/ducts-domain/rulings";
+import { type DuctsDesign } from "@pe/ducts/contract/duct-systems/ducts";
+import { recordedRulings, type RulingSegment } from "@pe/ducts/domain/rulings";
 
 export const rulingPatches = (
   doc: DuctsDesign | null,

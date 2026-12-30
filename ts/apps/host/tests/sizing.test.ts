@@ -1,12 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { houseChoice } from "@pe/loads-contract/calculated-loads";
-import {
-  sizingDecision,
-  type Finding,
-  type Sizing,
-  type SizingUnit,
-} from "@pe/sizing-contract/product";
+import { houseChoice } from "@pe/loads/contract/calculated-loads";
+import { sizingDecision, type Finding, type Sizing, type SizingUnit } from "@pe/sizing/product";
 import { afterEach, expect, it } from "vite-plus/test";
 import { tables } from "../../../products/loads/domain/src/made-up-tables.fixture.ts";
 import { house as twoRooms } from "../../../products/loads/domain/src/two-room-house.fixture.ts";

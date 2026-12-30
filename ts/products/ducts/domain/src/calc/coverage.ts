@@ -1,4 +1,4 @@
-import type { CoverageGap } from "@pe/ducts-contract/fans/fans-inputs";
+import type { CoverageGap } from "@pe/ducts/contract/fans/fans-inputs";
 import type { DuctSnapshot } from "../types.ts";
 
 type UncoveredPeer = {

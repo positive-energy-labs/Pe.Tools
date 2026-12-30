@@ -1,4 +1,4 @@
-import type { DuctsApplyInput } from "@pe/ducts-contract/duct-systems/ducts";
+import type { DuctsApplyInput } from "@pe/ducts/contract/duct-systems/ducts";
 import type { CalcSnapshot } from "./build.ts";
 import type { Calc } from "./types.ts";
 

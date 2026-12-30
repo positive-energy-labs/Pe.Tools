@@ -1,9 +1,9 @@
-import { runsOf, runTo } from "@pe/ducts-domain/calc-runs";
+import { runsOf, runTo } from "@pe/ducts/domain/calc-runs";
 import { useMemo } from "react";
 
-import { healFindings } from "@pe/ducts-domain/heal";
-import { INFERRED_KINDS } from "@pe/ducts-domain/proximity";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import { healFindings } from "@pe/ducts/domain/heal";
+import { INFERRED_KINDS } from "@pe/ducts/domain/proximity";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 
 import type { Priced } from "./priced.ts";
 import type { Label, Ruling } from "../../annotations.tsx";
@@ -39,8 +39,8 @@ export function useMarks({
   snapshot: DuctSnapshot;
   priced: Priced | null;
   heal:
-    | import("@pe/ducts-contract/duct-systems/ducts-read").DuctsPricingData["analysis"]["heal"]
-    | import("@pe/ducts-domain/heal").HealPlan
+    | import("@pe/ducts/contract/duct-systems/ducts-read").DuctsPricingData["analysis"]["heal"]
+    | import("@pe/ducts/domain/heal").HealPlan
     | null;
   scene: Scene;
   work: LossesWork;

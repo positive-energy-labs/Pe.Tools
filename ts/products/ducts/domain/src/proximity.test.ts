@@ -1,8 +1,8 @@
-import { subjectKey } from "@pe/ducts-contract/finding-key.neutral";
+import { subjectKey } from "@pe/ducts/contract/finding-key.neutral";
 import { keyed } from "./snapshot.fixture.ts";
 import { designOf } from "./test-design.ts";
 import { expect, it } from "vite-plus/test";
-import { type DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
+import { type DuctsDesign } from "@pe/ducts/contract/duct-systems/ducts";
 
 import { toCapture, type Capture } from "./capture.ts";
 import { axisOf, inferJoints, tolerate, MISSED_JOIN_MAX_IN } from "./proximity.ts";

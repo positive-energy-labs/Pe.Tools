@@ -1,9 +1,9 @@
 import type { DuctNode, EncodingFacts, Issue, Segment, SegmentFacts } from "./encoding.tsx";
 import type { Leg, Place, SubjectCut } from "./legs.ts";
-import { runsOf, type Calc } from "@pe/ducts-domain/calc-runs";
-import { snapshotById } from "@pe/ducts-domain/readiness";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
-import { drawnGraph, type DuctGraph } from "@pe/ducts-domain/drawn-graph";
+import { runsOf, type Calc } from "@pe/ducts/domain/calc-runs";
+import { snapshotById } from "@pe/ducts/domain/readiness";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
+import { drawnGraph, type DuctGraph } from "@pe/ducts/domain/drawn-graph";
 
 type Level = DuctSnapshot["levels"][number];
 

@@ -2,8 +2,8 @@ import type { Many } from "@pe/host-contracts/agent";
 import { subjectCode, subjectOf, type SubjectRefCode } from "@pe/host-contracts/agent/subject-ref";
 import { elementIndex } from "@pe/web-kernel/element-index";
 import { openSet } from "@pe/web-kernel/shell/subject-set";
-import type { FanScope } from "@pe/ducts-contract/fan-scope.neutral";
-export { fanScopeSchema, fanSystems, type FanScope } from "@pe/ducts-contract/fan-scope.neutral";
+import type { FanScope } from "@pe/ducts/contract/fan-scope.neutral";
+export { fanScopeSchema, fanSystems, type FanScope } from "@pe/ducts/contract/fan-scope.neutral";
 export { namesOf } from "./context.ts";
 export const systemCode = (name: string) => subjectCode({ keyKind: "system-name", key: name });
 export const activeName = (value: Many<SubjectRefCode>, roster: readonly string[]) => {

@@ -10,7 +10,7 @@ import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contr
 import { reveal } from "@pe/host-contracts/credential-read";
 import { ReadDoor, Refused, RequestIdentity, RhvacRunner } from "@pe/host-core";
 import { readRhvacFile } from "@pe/host-internal/rhvac-file";
-import { rhvacRunnerOps } from "@pe/rooms-host/rhvac";
+import { rhvacRunnerOps } from "@pe/rooms/host/rhvac";
 import { Context, Deferred, Effect, Exit, Layer, Option, Scope } from "effect";
 import { HttpRouter } from "effect/http";
 import { expect, test } from "vite-plus/test";

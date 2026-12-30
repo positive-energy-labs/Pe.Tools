@@ -29,50 +29,32 @@ export function discoverProductAssembly(checkout: string) {
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
     .sort();
-  const read = (id: string, layer: string) => {
-    const file = join(root, id, layer, "package.json");
-    return existsSync(file) ? manifest.parse(JSON.parse(readFileSync(file, "utf8"))) : undefined;
-  };
   const rows = folders.map((id) => ({
     id,
-    contract: read(id, "contract"),
-    host: read(id, "host"),
-    web: read(id, "web"),
+    ...manifest.parse(JSON.parse(readFileSync(join(root, id, "package.json"), "utf8"))),
   }));
   const ids = new Set<string>();
   const declared = rows
-    .flatMap(({ id, contract, host }) => {
-      const exports = new Set([
-        ...Object.keys(contract?.exports ?? {}),
-        ...Object.keys(host?.exports ?? {}),
-      ]);
-      return [...exports].flatMap((key) => {
+    .flatMap(({ id, name, exports }) => {
+      const keys = new Set(Object.keys(exports).map((key) => key.replace(/^\.\/host\//, "./")));
+      return [...keys].flatMap((key) => {
         const match = productExport.exec(key);
         if (!match) return [];
         const product = match[1] ?? id;
-        const contractFile = contract?.exports[key];
-        const hostFile = host?.exports[key];
+        const contractFile = exports[key];
+        const hostFile = exports["./host" + key.slice(1)];
         if (
-          !contract ||
-          !host ||
           typeof contractFile !== "string" ||
-          !existsSync(join(root, id, "contract", contractFile)) ||
+          !contractFile.startsWith("./contract/") ||
+          !existsSync(join(root, id, contractFile)) ||
           typeof hostFile !== "string" ||
-          !existsSync(join(root, id, "host", hostFile))
+          !hostFile.startsWith("./host/") ||
+          !existsSync(join(root, id, hostFile))
         )
           throw Error(`Product ${product}: ${key} needs a contract and host source export`);
         if (ids.has(product)) throw Error(`Duplicate product declaration ${product}`);
         ids.add(product);
-        return [
-          {
-            id: product,
-            folder: id,
-            key,
-            contract: contract.name,
-            host: host.name,
-            source: join(root, id, "contract", contractFile),
-          },
-        ];
+        return [{ id: product, folder: id, key, name, source: join(root, id, contractFile) }];
       });
     })
     .sort((a, b) => a.id.localeCompare(b.id));
@@ -81,22 +63,24 @@ export function discoverProductAssembly(checkout: string) {
 
 export function renderProductAssembly(checkout: string) {
   const { rows, declared } = discoverProductAssembly(checkout);
-  const imports = (layer: "contract" | "host", name: string) =>
+  const imports = (binding: "product" | "host") =>
     declared.map(
-      (row, index) =>
-        `import { ${name} as ${name}${index} } from "${row[layer]}${row.key.slice(1)}";`,
+      ({ name, key }, index) =>
+        `import { ${binding} as ${binding}${index} } from "${name}${binding === "host" ? "/host" : ""}${key.slice(1)}";`,
     );
-  const label = ({ contract, key }: (typeof declared)[number]) =>
-    key === "./product" ? contract : contract + key.slice(1);
+  const label = ({ name, key }: (typeof declared)[number]) =>
+    key === "./product" ? name : name + key.slice(1);
   const products = declared.map((_, index) => `product${index}`);
   const members = (key: string) => products.map((product) => `${product}.${key}`);
   const spread = (names: string[]) => names.map((name) => `...${name}`).join(", ");
   const commands = ["builtinCommands", ...members("actions")];
   const tools = ["builtinTools", ...members("tools")];
-  const contractImports = imports("contract", "product");
+  const contractImports = imports("product");
   const hosts = declared.map((_, index) => `host${index}`);
-  const names = (values: (string | undefined)[]) =>
-    [...new Set(values.filter((name) => name !== undefined))].sort();
+  const packages = [...new Set(declared.map((row) => row.name))].sort();
+  const web = rows.filter((row) =>
+    Object.keys(row.exports).some((key) => key === "./web" || key.startsWith("./web/")),
+  );
   return {
     outputs: {
       [productAssemblyPaths.operations]: source(
@@ -216,22 +200,16 @@ export function renderProductAssembly(checkout: string) {
         "export const productAdmissionPreflights = products.flatMap(product => product.preflights);",
       ),
       [productAssemblyPaths.executors]: source(
-        ...imports("host", "host"),
+        ...imports("host"),
         'import { bindProducts } from "./product-runtime.ts";',
-        'export { familyCommandsFor } from "@pe/families-host";',
+        'export { familyCommandsFor } from "@pe/families/host";',
         `export const { productExecutors, productReads, productHttp, productLocal, productFiles, productEmitters, publishProducts } = bindProducts([${hosts.join(", ")}]);`,
       ),
     },
     dependencies: {
-      "ts/packages/product-catalog/package.json": names(declared.map((row) => row.contract)),
-      "ts/apps/host/package.json": names([
-        ...declared.map((row) => row.host),
-        ...rows.filter((row) => row.web).flatMap((row) => [row.host?.name, row.contract?.name]),
-      ]),
-      "ts/apps/web/package.json": names([
-        ...declared.map((row) => row.contract),
-        ...rows.map((row) => row.web?.name),
-      ]),
+      "ts/packages/product-catalog/package.json": packages,
+      "ts/apps/host/package.json": packages,
+      "ts/apps/web/package.json": [...new Set([...packages, ...web.map((row) => row.name)])].sort(),
     },
   };
 }

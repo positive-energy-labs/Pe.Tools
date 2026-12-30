@@ -3,12 +3,12 @@ import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contr
 import { reveal } from "@pe/host-contracts/credential-read";
 import { documentFreshnessVersion, RhvacError, RhvacRunner, sha256Hex } from "@pe/host-core";
 import { CaptureKinds } from "@pe/host-internal/kept-captures";
-import { localOperations } from "@pe/rooms-contract/local-operations";
+import { localOperations } from "@pe/rooms/contract/local-operations";
 import {
   takeoffCaptureSchema,
   takeoffEditKey,
   takeoffSnapshotSchema,
-} from "@pe/rooms-contract/takeoffs";
+} from "@pe/rooms/contract/takeoffs";
 import { Context, Effect, Layer, Schema } from "effect";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";

@@ -1,6 +1,6 @@
 import { gestures, openBrowser } from "@pe/browser";
 import { routeAddress, subjectRefCodeSchema } from "@pe/host-contracts/agent";
-import { houseChoice } from "@pe/loads-contract/calculated-loads";
+import { houseChoice } from "@pe/loads/contract/calculated-loads";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";

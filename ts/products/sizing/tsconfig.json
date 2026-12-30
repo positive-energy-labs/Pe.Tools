@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.web.json",
+  "compilerOptions": {
+    "lib": ["ES2025", "DOM", "DOM.Iterable", "DOM.AsyncIterable"],
+    "tsBuildInfoFile": "node_modules/.cache/tsc.tsbuildinfo"
+  },
+  "include": ["**/*.ts", "**/*.tsx"],
+  "exclude": ["node_modules"]
+}

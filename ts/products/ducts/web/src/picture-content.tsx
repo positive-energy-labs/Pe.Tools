@@ -16,7 +16,7 @@ import type {
 } from "@pe/web-kernel/scene/picture/content";
 import { Annotations, type Label, type Ruling } from "./annotations.tsx";
 import type { Encoding } from "./encoding.tsx";
-import type { StageIssue } from "@pe/ducts-domain/stage-issue";
+import type { StageIssue } from "@pe/ducts/domain/stage-issue";
 import { equipmentPaint, equipmentPorts } from "./paint.ts";
 import type { Scene } from "./scene.ts";
 import { CaptionBounds } from "./subject-labels.tsx";

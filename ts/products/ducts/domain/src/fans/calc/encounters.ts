@@ -1,5 +1,5 @@
-import type { CoverageGap, Encounter, FanClaim } from "@pe/ducts-contract/fans/fans-inputs";
-import { subjectKey } from "@pe/ducts-contract/finding-key.neutral";
+import type { CoverageGap, Encounter, FanClaim } from "@pe/ducts/contract/fans/fans-inputs";
+import { subjectKey } from "@pe/ducts/contract/finding-key.neutral";
 import type { SourcedValue } from "@pe/host-contracts/agent/work-value";
 import {
   coverageGaps,

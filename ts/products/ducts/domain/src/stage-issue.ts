@@ -1,4 +1,4 @@
-import type { FanWriteCell } from "@pe/ducts-contract/work-cells.neutral";
+import type { FanWriteCell } from "@pe/ducts/contract/work-cells.neutral";
 
 export type CellSegment = FanWriteCell | "roles" | "esp";
 export interface CellRef {

@@ -1,7 +1,7 @@
 import type { HostOffers, CommandBody } from "@pe/host-internal/product";
-import { product as ductSystems } from "@pe/ducts-contract/product/duct-systems";
+import { product as ductSystems } from "@pe/ducts/product/duct-systems";
 import { builtinCommands } from "@pe/host-contracts/agent/semantic-actions";
-import { product as fans } from "@pe/ducts-contract/product/fans";
+import { product as fans } from "@pe/ducts/product/fans";
 const fansTool = fans.tool;
 
 import {
@@ -13,7 +13,7 @@ import {
   workKey,
   type WorkPath,
 } from "@pe/host-contracts/agent";
-import { ductsDesign, ownerBlobReplacementSchema } from "@pe/ducts-contract/duct-systems/ducts";
+import { ductsDesign, ownerBlobReplacementSchema } from "@pe/ducts/contract/duct-systems/ducts";
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import {
   defineCommand,
@@ -37,10 +37,10 @@ import {
   stepResult,
 } from "@pe/host-internal/product-command";
 import { Clock, Effect } from "effect";
-import type { Capture } from "@pe/ducts-domain/capture";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import type { Capture } from "@pe/ducts/domain/capture";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 import { z } from "zod";
-import { resolveCriteria } from "@pe/ducts-domain/calc/inputs";
+import { resolveCriteria } from "@pe/ducts/domain/calc/inputs";
 
 import { firmLayer, workLayer, acquireSnapshotInputs, terminalFlowSlot } from "./ducts-inputs.ts";
 import { countedJoins } from "./duct-systems/ruling-reviews.ts";
@@ -48,11 +48,11 @@ import { ductLayers, type CatalogReading } from "./index.ts";
 import { acquireFreshDuctWalk, type WalkRequest } from "./walk-owner.ts";
 
 import type { DuctsApply } from "@pe/host-contracts/generated";
-import { ROOMS_CFM } from "@pe/ducts-contract/duct-systems/ducts-read";
-import { recordedRooms, roomRows, isRoomTerminals } from "@pe/ducts-domain/room-terminals";
-import { rulesRequest, rulingsNote, withRecorded, decidedRuling } from "@pe/ducts-domain/rulings";
-import { ductWriteEvidence } from "@pe/ducts-domain/write-evidence";
-import { ductWriteExpect } from "@pe/ducts-domain/write-expect";
+import { ROOMS_CFM } from "@pe/ducts/contract/duct-systems/ducts-read";
+import { recordedRooms, roomRows, isRoomTerminals } from "@pe/ducts/domain/room-terminals";
+import { rulesRequest, rulingsNote, withRecorded, decidedRuling } from "@pe/ducts/domain/rulings";
+import { ductWriteEvidence } from "@pe/ducts/domain/write-evidence";
+import { ductWriteExpect } from "@pe/ducts/domain/write-expect";
 
 export type DuctActionDependencies = Pick<HostOffers, "cache" | "documentMark" | "readings">;
 type ReadResult<A> = Effect.Effect<A, Refused, FeedDeps | RequestIdentity>;
@@ -73,13 +73,13 @@ export interface DuctActionPreparation {
   readNative: ReadNative;
   snapshot: Capture<DuctSnapshot>;
   decisions: DecisionsReading | null;
-  design: import("@pe/ducts-contract/duct-systems/ducts").DuctsDesign;
+  design: import("@pe/ducts/contract/duct-systems/ducts").DuctsDesign;
   designFor: (
     snapshot: Pick<DuctSnapshot, "nodes" | "segments">,
-  ) => import("@pe/ducts-contract/duct-systems/ducts").DuctsDesign;
-  doc: import("@pe/ducts-contract/system-work").DuctsRouteDocument;
-  fans: import("@pe/ducts-contract/fans/fans").FansRouteDocument;
-  firm: import("@pe/ducts-contract/duct-inputs").DuctsFirm;
+  ) => import("@pe/ducts/contract/duct-systems/ducts").DuctsDesign;
+  doc: import("@pe/ducts/contract/system-work").DuctsRouteDocument;
+  fans: import("@pe/ducts/contract/fans/fans").FansRouteDocument;
+  firm: import("@pe/ducts/contract/duct-inputs").DuctsFirm;
   catalogs: ReadResult<CatalogReading>;
   appliedAt: string | undefined;
 }

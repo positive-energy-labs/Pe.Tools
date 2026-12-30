@@ -1,6 +1,6 @@
-import { subjectKey } from "@pe/ducts-contract/finding-key.neutral";
+import { subjectKey } from "@pe/ducts/contract/finding-key.neutral";
 import { subjectName } from "./words.ts";
-import { workingPhaseOf, type DuctsDesign } from "@pe/ducts-contract/system-work";
+import { workingPhaseOf, type DuctsDesign } from "@pe/ducts/contract/system-work";
 
 import { depth, inferJoints, sidesOf, type ProximityFinding } from "./proximity.ts";
 import { toCapture, type Capture } from "./capture.ts";

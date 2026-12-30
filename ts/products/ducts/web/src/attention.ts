@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 import type { Members, SubjectKey } from "@pe/web-kernel/attention";
 import { cellMembers, selectedKeys } from "./cell-focus";
 import { ductElements } from "./identity";

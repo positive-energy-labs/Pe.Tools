@@ -1,4 +1,4 @@
-import type { WrittenFanValue } from "@pe/ducts-contract/fans/put-back";
+import type { WrittenFanValue } from "@pe/ducts/contract/fans/put-back";
 import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import { putBackWords } from "@pe/host-contracts/put-back";
 import type { Outcome } from "@pe/ui/write";

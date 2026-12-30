@@ -4,7 +4,7 @@ import {
   type ReadingDeclaration,
   type ReadingValue,
 } from "@pe/host-contracts/agent";
-import type { ReportRoomChange } from "@pe/rooms-contract/product";
+import type { ReportRoomChange } from "@pe/rooms/product";
 
 export type ReportRooms = ReadonlyMap<
   DecisionSubject,

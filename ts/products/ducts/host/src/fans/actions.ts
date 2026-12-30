@@ -1,19 +1,19 @@
 import { Effect } from "effect";
 import { FeedDeps, Refused, RequestIdentity } from "@pe/host-core";
-import { product } from "@pe/ducts-contract/product/fans";
-import { workElementId } from "@pe/ducts-domain/work-subject";
-import { citeElement, elementAddresser, elementLabeler } from "@pe/ducts-domain/element-label";
-import { ductWriteEvidence } from "@pe/ducts-domain/write-evidence";
-import { ductsPricingData } from "@pe/ducts-contract/duct-systems/ducts-read";
-import { type DuctsApplyInput } from "@pe/ducts-contract/duct-systems/ducts";
-import { fanCells } from "@pe/ducts-contract/work-cells.neutral";
-import { fanWriteScopeMessage } from "@pe/ducts-contract/fans/fans";
+import { product } from "@pe/ducts/product/fans";
+import { workElementId } from "@pe/ducts/domain/work-subject";
+import { citeElement, elementAddresser, elementLabeler } from "@pe/ducts/domain/element-label";
+import { ductWriteEvidence } from "@pe/ducts/domain/write-evidence";
+import { ductsPricingData } from "@pe/ducts/contract/duct-systems/ducts-read";
+import { type DuctsApplyInput } from "@pe/ducts/contract/duct-systems/ducts";
+import { fanCells } from "@pe/ducts/contract/work-cells.neutral";
+import { fanWriteScopeMessage } from "@pe/ducts/contract/fans/fans";
 
-import { TABLE_IDS } from "@pe/ducts-domain/table-ids";
-import { toGrids } from "@pe/ducts-domain/loss-grid";
-import { stagedValues } from "@pe/ducts-contract/duct-systems/ducts";
+import { TABLE_IDS } from "@pe/ducts/domain/table-ids";
+import { toGrids } from "@pe/ducts/domain/loss-grid";
+import { stagedValues } from "@pe/ducts/contract/duct-systems/ducts";
 
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 
 import { productRefusal, productTry } from "@pe/host-internal/product-command";
 
@@ -26,9 +26,9 @@ import {
   type DomainClaim,
   type FanWriteContext,
   type CalcSnapshot,
-} from "@pe/ducts-domain/fans/calc/index";
-import { followAcceptedJoins } from "@pe/ducts-domain/calc/joins";
-import { suggestRoster } from "@pe/ducts-domain/roster";
+} from "@pe/ducts/domain/fans/calc/index";
+import { followAcceptedJoins } from "@pe/ducts/domain/calc/joins";
+import { suggestRoster } from "@pe/ducts/domain/roster";
 import { workLayer } from "../ducts-inputs.ts";
 
 import {
@@ -36,7 +36,7 @@ import {
   fanApplyRows,
   fanWriteCells,
   type FanApplyRows,
-} from "@pe/ducts-domain/staged";
+} from "@pe/ducts/domain/staged";
 import type { DuctsApply } from "@pe/host-contracts/generated";
 
 import {

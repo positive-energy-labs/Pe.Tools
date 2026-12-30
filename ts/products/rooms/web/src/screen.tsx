@@ -21,7 +21,7 @@ import {
   regionId,
   roomsWork,
   stagedRegions,
-} from "@pe/rooms-contract/product";
+} from "@pe/rooms/product";
 import { AttentionScope, type SubjectKey } from "@pe/web-kernel/attention";
 import { List, useCollection } from "@pe/ui/list";
 import { Button, Empty, OutcomeLine, type CommandName } from "@pe/ui/write";

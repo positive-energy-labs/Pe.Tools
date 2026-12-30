@@ -1,9 +1,9 @@
 import { declutter } from "@pe/web-kernel/declutter";
 import { useContext, useMemo } from "react";
 
-import type { DuctFinding } from "@pe/ducts-contract/finding";
+import type { DuctFinding } from "@pe/ducts/contract/finding";
 import { useRevitSubjectProps } from "@pe/web-kernel/revit/element-menu";
-import type { StageIssue } from "@pe/ducts-domain/stage-issue";
+import type { StageIssue } from "@pe/ducts/domain/stage-issue";
 import type { Project, Size } from "@pe/web-kernel/scene/projection";
 
 import {

@@ -20,8 +20,8 @@ import { settingLayer, type Domain } from "@pe/host-contracts/agent/slots/sheet"
 import { subjectRefCodeSchema } from "@pe/host-contracts/agent/subject-ref";
 import { documentKeySchema } from "@pe/host-contracts/agent/target";
 import type { SettingTierRead } from "@pe/host-contracts/agent/tiered-setting";
-import { LOADS_CALCULATED } from "@pe/loads-contract/calculated-loads";
-import { LOADS_SYSTEMS } from "@pe/loads-contract/imported-report";
+import { LOADS_CALCULATED } from "@pe/loads/contract/calculated-loads";
+import { LOADS_SYSTEMS } from "@pe/loads/contract/imported-report";
 import { peaGuide } from "./pea-guide.ts";
 
 export const LOADS = ["sensible", "latent", "heating"] as const;

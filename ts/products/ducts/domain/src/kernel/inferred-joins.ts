@@ -1,4 +1,4 @@
-import { DUCTS_DEFAULT_CRITERIA, type DuctsCriteriaLayer } from "@pe/ducts-contract/duct-inputs";
+import { DUCTS_DEFAULT_CRITERIA, type DuctsCriteriaLayer } from "@pe/ducts/contract/duct-inputs";
 import type { DuctSnapshot } from "../types.ts";
 
 type Node = DuctSnapshot["nodes"][number];

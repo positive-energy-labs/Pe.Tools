@@ -1,4 +1,4 @@
-import type { House } from "@pe/loads-contract/house";
+import type { House } from "@pe/loads/contract/house";
 
 import { wholeArea, windExposedArea } from "./surface-areas.ts";
 

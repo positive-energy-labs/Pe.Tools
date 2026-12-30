@@ -20,8 +20,8 @@ import {
   CALCULATED_MARK,
   chosenHouse,
   LOADS_CALCULATED,
-} from "@pe/loads-contract/calculated-loads";
-import { chosenReport, IMPORTED_MARK, LOADS_SYSTEMS } from "@pe/loads-contract/imported-report";
+} from "@pe/loads/contract/calculated-loads";
+import { chosenReport, IMPORTED_MARK, LOADS_SYSTEMS } from "@pe/loads/contract/imported-report";
 import {
   CHOICE_CELLS,
   LINES,
@@ -33,15 +33,15 @@ import {
   type LoadLine,
   type Sizing,
   type SizingUnit,
-} from "@pe/sizing-contract/product";
-import { compareLine, proposedSystem, sizingLoads, systemLoads } from "@pe/sizing-domain/compare";
+} from "@pe/sizing/product";
+import { compareLine, proposedSystem, sizingLoads, systemLoads } from "@pe/sizing/domain/compare";
 import {
   judgeSheet,
   judgeSystem,
   judgeUnit,
   refusalOf,
   statusOf,
-} from "@pe/sizing-domain/findings";
+} from "@pe/sizing/domain/findings";
 import { Effect } from "effect";
 import { z } from "zod";
 

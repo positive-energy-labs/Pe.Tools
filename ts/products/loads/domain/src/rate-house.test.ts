@@ -1,4 +1,4 @@
-import type { House } from "@pe/loads-contract/house";
+import type { House } from "@pe/loads/contract/house";
 import { expect, it } from "vite-plus/test";
 
 import { tables } from "./made-up-tables.fixture.ts";

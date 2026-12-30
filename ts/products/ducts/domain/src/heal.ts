@@ -1,8 +1,8 @@
-import type { DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
-import type { DuctsDesign } from "@pe/ducts-contract/system-work";
+import type { DuctFinding } from "@pe/ducts/contract/duct-systems/ducts-pricing-read";
+import type { DuctsDesign } from "@pe/ducts/contract/system-work";
 import type { Capture } from "./capture.ts";
 import { isOpposed, isVacant } from "./kernel/inferred-joins.ts";
-import { endOf, pairKey } from "@pe/ducts-contract/finding-key.neutral";
+import { endOf, pairKey } from "@pe/ducts/contract/finding-key.neutral";
 import { byUniqueId, tolerate, topologyRulingsKey, verdictOf } from "./proximity.ts";
 import { subjectName } from "./words.ts";
 import type { DuctSnapshot } from "./types.ts";

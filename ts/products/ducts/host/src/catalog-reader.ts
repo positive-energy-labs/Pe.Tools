@@ -1,5 +1,5 @@
-import { catalogSchema, type CatalogTable } from "@pe/ducts-domain/catalog";
-import type { ductCatalogReadingSchema } from "@pe/ducts-contract/duct-catalog";
+import { catalogSchema, type CatalogTable } from "@pe/ducts/domain/catalog";
+import type { ductCatalogReadingSchema } from "@pe/ducts/contract/duct-catalog";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import {
   type HomeRead,

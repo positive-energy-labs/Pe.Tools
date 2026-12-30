@@ -1,7 +1,7 @@
 import { FANS_LEDGER_ESP } from "./fan-selectors.ts";
 import { plan } from "./fans-plan.ts";
 import { expectText, journey, requireRevit, revit, sendChat } from "../../../../tests/e2e/cdp.ts";
-import { fansPanes } from "@pe/ducts-contract/product/fans";
+import { fansPanes } from "@pe/ducts/product/fans";
 import type { Page } from "../../../../tests/e2e/cdp.ts";
 import { marks, settled } from "../../../../tests/e2e/marks.ts";
 import { pickFansWriteScope } from "./fans-write-scope.ts";

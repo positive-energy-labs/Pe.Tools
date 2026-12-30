@@ -1,7 +1,7 @@
-import { snapshotById } from "@pe/ducts-domain/readiness";
+import { snapshotById } from "@pe/ducts/domain/readiness";
 export { familyTypeName as typeName } from "@pe/host-contracts/agent/subject-ref";
 import { familyTypeName as typeName } from "@pe/host-contracts/agent/subject-ref";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 import type { Place } from "./legs.ts";
 import type { SubjectDrawn } from "./scene.ts";
 

@@ -1,5 +1,5 @@
-import { ductsDocumentSchema, type DuctsRouteDocument } from "@pe/ducts-contract/system-work";
-import { fansDocumentSchema, type FansRouteDocument } from "@pe/ducts-contract/fans/fans";
+import { ductsDocumentSchema, type DuctsRouteDocument } from "@pe/ducts/contract/system-work";
+import { fansDocumentSchema, type FansRouteDocument } from "@pe/ducts/contract/fans/fans";
 
 const fanSegment = (key: string) => key !== "writeIntent" && key in fansDocumentSchema.shape;
 

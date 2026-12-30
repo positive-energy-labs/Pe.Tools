@@ -1,6 +1,6 @@
 import { receiptDrift } from "../calc/inputs.ts";
 import { suggestKind, suggestRole } from "../roster.ts";
-import { createFansCalcSlot, type FansSlotHelpers } from "@pe/ducts-contract/fans/slots";
+import { createFansCalcSlot, type FansSlotHelpers } from "@pe/ducts/contract/fans/slots";
 
 const domainHelpers: FansSlotHelpers = {
   receiptDrift,

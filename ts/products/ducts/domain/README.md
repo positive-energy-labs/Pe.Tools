@@ -1,6 +1,6 @@
 # Standalone duct studies
 
-Import `@pe/ducts-domain` in the workspace. From the repository root, `pnpm --dir ts bundle:ducts-domain` emits `ts/products/ducts/domain/dist/ducts-domain.mjs`. Copy that one module beside a Node script or serve it to Chromium as ESM. It reads no files, contacts no Host and saves no state.
+Import `@pe/ducts` in the workspace. From the repository root, `pnpm --dir ts bundle:ducts-domain` emits `ts/products/ducts/domain/dist/ducts-domain.mjs`. Copy that one module beside a Node script or serve it to Chromium as ESM. It reads no files, contacts no Host and saves no state.
 
 Start with a decoded `ducts.snapshot.walk` response and the resolved criteria base. Use `FIRM_SEED` for a study with the engine defaults. Supply measured fitting grids via `toGrids` where available. An empty grid set leaves missing prices visible.
 

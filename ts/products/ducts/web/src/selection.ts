@@ -1,7 +1,7 @@
-import type { Neighbour, Hop } from "@pe/ducts-domain/neighbours";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import type { Neighbour, Hop } from "@pe/ducts/domain/neighbours";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 import type { PaintOf, Tier } from "@pe/web-kernel/scene/types";
-import { airTypesOf } from "@pe/ducts-domain/air-types";
+import { airTypesOf } from "@pe/ducts/domain/air-types";
 import { choice, defineKnobs, num } from "@pe/web-kernel/knobs/knobs";
 
 export const DUCTS_MULTI = defineKnobs("duct-systems", "ts/products/ducts/web/src/selection.ts", {

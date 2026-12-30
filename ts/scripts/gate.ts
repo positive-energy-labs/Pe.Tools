@@ -80,14 +80,14 @@ export function gateStages(fast: boolean): Stage[] {
   ).map((stage) => (stage.name === catalogStage ? stage : { ...stage, after: [catalogStage] }));
 }
 
-function typeCheckCommand(): readonly string[] {
+function typeCheckCommand(): Stage["command"] {
   const compiler = fileURLToPath(new URL(tsrs.bin.tsrs, import.meta.resolve("tsrs/package.json")));
   return [process.execPath, compiler, "--noEmit", "--singleThreaded"];
 }
 
 function typeCheckStages(): Stage[] {
   const typeCheck = typeCheckCommand();
-  return ["apps", "packages", "tests", "tools"].flatMap((folder) =>
+  return ["apps", "packages", "products", "tests", "tools"].flatMap((folder) =>
     readdirSync(resolve(root, folder))
       .sort()
       .map((name) => ({ name: `types ${folder}/${name}`, cwd: resolve(root, folder, name) }))

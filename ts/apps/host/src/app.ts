@@ -1,7 +1,7 @@
 import { parameterReader } from "./cell-edit.ts";
 import { podProducts } from "./pod-index.ts";
 import { NodeHttpClient, NodeHttpServerRequest, NodeServices } from "@effect/platform-node";
-import { FamiliesReader, type FamiliesReaderPorts } from "@pe/families-host";
+import { FamiliesReader, type FamiliesReaderPorts } from "@pe/families/host";
 import { catalogWorkSpecs } from "./catalog-work-actions.ts";
 
 import {

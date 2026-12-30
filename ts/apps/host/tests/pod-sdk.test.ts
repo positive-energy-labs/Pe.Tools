@@ -10,7 +10,7 @@ import { runPodScript } from "../src/pod-jobs.ts";
 
 const host = resolve(import.meta.dirname, "..");
 const typed =
-  'import { connectBrowser, listBrowsers } from "@pe/browser";\nimport { toCapture } from "@pe/ducts-domain";\nimport { hostClient } from "@pe/mcps/host-client";\n\nconst shape: { kind: string } = { kind: [typeof listBrowsers, typeof toCapture].join() };\nconsole.log(JSON.stringify(shape));\n\nexport async function never() {\n  const session = await connectBrowser("x");\n  const page = await session.page({ targetId: "t" });\n  // @ts-expect-error\n  await page.send("Page.navigate", { url: 42 });\n  const host = await hostClient();\n  // @ts-expect-error\n  await host.call("activity.observe", { body: { rows: [] } });\n  // @ts-expect-error\n  await host.call("activity.nope", {});\n  // @ts-expect-error\n  toCapture.nope();\n}\n';
+  'import { connectBrowser, listBrowsers } from "@pe/browser";\nimport { toCapture } from "@pe/ducts";\nimport { hostClient } from "@pe/mcps/host-client";\n\nconst shape: { kind: string } = { kind: [typeof listBrowsers, typeof toCapture].join() };\nconsole.log(JSON.stringify(shape));\n\nexport async function never() {\n  const session = await connectBrowser("x");\n  const page = await session.page({ targetId: "t" });\n  // @ts-expect-error\n  await page.send("Page.navigate", { url: 42 });\n  const host = await hostClient();\n  // @ts-expect-error\n  await host.call("activity.observe", { body: { rows: [] } });\n  // @ts-expect-error\n  await host.call("activity.nope", {});\n  // @ts-expect-error\n  toCapture.nope();\n}\n';
 const run = (...args: string[]) =>
   execHostFileSync(process.execPath, args, { encoding: "utf8", windowsHide: true });
 

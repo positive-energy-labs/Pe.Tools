@@ -14,19 +14,19 @@ import {
   CALCULATED_MARK,
   chosenHouse,
   LOADS_CALCULATED,
-} from "@pe/loads-contract/calculated-loads";
+} from "@pe/loads/contract/calculated-loads";
 import {
   chosenReport,
   IMPORTED_MARK,
   LOADS_REPORT,
   LOADS_SYSTEMS,
-} from "@pe/loads-contract/imported-report";
+} from "@pe/loads/contract/imported-report";
 import {
   importedLoadReport,
   publishedReport,
   publishedSystems,
-} from "@pe/loads-contract/read-report";
-import { product, REPORT_CHANGES } from "@pe/rooms-contract/product";
+} from "@pe/loads/contract/read-report";
+import { product, REPORT_CHANGES } from "@pe/rooms/product";
 import { Effect } from "effect";
 import { z } from "zod";
 import { reportChanges } from "./report-changes.ts";

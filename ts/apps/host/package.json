@@ -26,20 +26,17 @@
     "@effect/platform-node": "catalog:",
     "@lucide/icons": "catalog:",
     "@pe/browser": "workspace:*",
-    "@pe/ducts-contract": "workspace:*",
-    "@pe/ducts-host": "workspace:*",
-    "@pe/families-host": "workspace:*",
+    "@pe/ducts": "workspace:*",
+    "@pe/families": "workspace:*",
     "@pe/host-contracts": "workspace:*",
     "@pe/host-core": "workspace:*",
     "@pe/host-internal": "workspace:*",
-    "@pe/loads-host": "workspace:*",
+    "@pe/loads": "workspace:*",
     "@pe/mcps": "workspace:*",
     "@pe/product-catalog": "workspace:*",
-    "@pe/rooms-contract": "workspace:*",
-    "@pe/rooms-host": "workspace:*",
+    "@pe/rooms": "workspace:*",
     "@pe/runtime": "workspace:*",
-    "@pe/sizing-contract": "workspace:*",
-    "@pe/sizing-host": "workspace:*",
+    "@pe/sizing": "workspace:*",
     "@positive-energy/sdk-client": "catalog:",
     "@posthog/mcp": "0.22.3",
     "ajv": "catalog:",
@@ -51,7 +48,6 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@pe/loads-contract": "workspace:*",
     "@types/node": "^25.6.2",
     "@types/ws": "catalog:",
     "tsx": "catalog:",
@@ -66,13 +62,10 @@
   },
   "pe": {
     "generatedProductDependencies": [
-      "@pe/ducts-contract",
-      "@pe/ducts-host",
-      "@pe/loads-host",
-      "@pe/rooms-contract",
-      "@pe/rooms-host",
-      "@pe/sizing-contract",
-      "@pe/sizing-host"
+      "@pe/ducts",
+      "@pe/loads",
+      "@pe/rooms",
+      "@pe/sizing"
     ]
   }
 }

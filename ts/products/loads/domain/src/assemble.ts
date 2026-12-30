@@ -1,5 +1,5 @@
-import type { House, HouseSurface, HouseSystem } from "@pe/loads-contract/house";
-import type { Load, LoadLine, LoadReport, SpaceLoad, TraceStep } from "@pe/loads-contract/report";
+import type { House, HouseSurface, HouseSystem } from "@pe/loads/contract/house";
+import type { Load, LoadLine, LoadReport, SpaceLoad, TraceStep } from "@pe/loads/contract/report";
 
 import { altitudeFactor, latentAirBtuh, sensibleAirBtuh } from "./air.ts";
 import { pressureAdjustedCfm } from "./infiltration.ts";

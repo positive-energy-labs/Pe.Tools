@@ -1,8 +1,8 @@
 import { appliedTableOf, tableOf, type Priced } from "./priced.ts";
 import { cellPatches, type RouteStatePatch } from "@pe/host-contracts/agent";
-import { type DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
-import { fanWriteSegments } from "@pe/ducts-contract/product/fans";
-import { LOSS_RULES, ruleByKey } from "@pe/ducts-domain/loss-rules";
+import { type DuctsDesign } from "@pe/ducts/contract/duct-systems/ducts";
+import { fanWriteSegments } from "@pe/ducts/product/fans";
+import { LOSS_RULES, ruleByKey } from "@pe/ducts/domain/loss-rules";
 import { useEffect, useRef } from "react";
 import { Button, Cell, ValueDiff } from "@pe/ui/write";
 import type { LossesWork } from "../../work.ts";

@@ -1,18 +1,18 @@
 import type { z } from "zod";
 import { Effect } from "effect";
 import { acquireDuctWalk } from "./walk-owner.ts";
-import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
+import type { DuctsDesign } from "@pe/ducts/contract/duct-systems/ducts";
 import {
   collectCriteria,
   ductsCriteriaValuesSchema,
   type DuctsFirm,
   type DuctsFirmFile,
-} from "@pe/ducts-contract/duct-inputs";
+} from "@pe/ducts/contract/duct-inputs";
 import { serveSetting, type DocumentKey, type SettingTierRead } from "@pe/host-contracts/agent";
-import { ductParameterSlots, ductSlotRequest } from "@pe/ducts-contract/system-work";
+import { ductParameterSlots, ductSlotRequest } from "@pe/ducts/contract/system-work";
 import type { FirmValue } from "@pe/host-internal/firm-file";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
-import { slotCoverage, REVIT_FLOW_SLOT } from "@pe/ducts-domain/kernel/terminal-flow";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
+import { slotCoverage, REVIT_FLOW_SLOT } from "@pe/ducts/domain/kernel/terminal-flow";
 export const snapshotInputs = (settings: readonly SettingTierRead[], snapshot: DuctSnapshot) => {
   const flow = terminalFlowSlot(settings, snapshot);
   return { snapshot: { ...snapshot, slots: { ...snapshot.slots, ...flow.slots } }, flow };
@@ -64,8 +64,8 @@ export function terminalFlowSlot(settings: readonly SettingTierRead[], snapshot:
   };
 }
 
-import { FIRM_SEED } from "@pe/ducts-domain/input-layers";
-export { FIRM_SEED, workLayer } from "@pe/ducts-domain/input-layers";
+import { FIRM_SEED } from "@pe/ducts/domain/input-layers";
+export { FIRM_SEED, workLayer } from "@pe/ducts/domain/input-layers";
 
 export type FirmReading = FirmValue<DuctsFirmFile>;
 
@@ -89,4 +89,4 @@ export function firmLayer(reading: FirmReading, settings: readonly SettingTierRe
   };
 }
 
-export { editPatches } from "@pe/ducts-domain/calc/edits";
+export { editPatches } from "@pe/ducts/domain/calc/edits";

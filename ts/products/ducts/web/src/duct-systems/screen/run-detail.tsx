@@ -2,7 +2,7 @@ import { useMention } from "@pe/web-kernel/attention";
 import { useElementIndex } from "@pe/web-kernel/element-index";
 import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
 import { hint, revit } from "./words.tsx";
-import { runsOf, type Row } from "@pe/ducts-domain/calc-runs";
+import { runsOf, type Row } from "@pe/ducts/domain/calc-runs";
 
 import type { Priced } from "./priced.ts";
 

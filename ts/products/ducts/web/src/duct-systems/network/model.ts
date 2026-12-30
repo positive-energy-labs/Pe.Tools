@@ -1,6 +1,6 @@
-import type { Provisional } from "@pe/ducts-domain/calc-runs";
+import type { Provisional } from "@pe/ducts/domain/calc-runs";
 
-import type { Split } from "@pe/ducts-domain/duct-systems/loss-split";
+import type { Split } from "@pe/ducts/domain/duct-systems/loss-split";
 
 type TreeKind = "system" | "run" | "leg" | "element";
 

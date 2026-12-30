@@ -7,7 +7,7 @@ import {
   type Line,
   type LoadLine,
   type SizingUnit,
-} from "@pe/sizing-contract/product";
+} from "@pe/sizing/product";
 import type { SystemLoads } from "./compare.ts";
 
 type ServedLine = Pick<SizingUnit["lines"][number], "line" | "load" | "capacity" | "short">;

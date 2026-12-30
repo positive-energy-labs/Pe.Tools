@@ -1,8 +1,8 @@
 import { readIndex, type ReadIndex } from "../read-index.ts";
-import { criteriaLayer, criteriaValues, type DuctsInputs } from "@pe/ducts-contract/duct-inputs";
-import type { DuctFinding } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
-import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
-import { subjectsOf } from "@pe/ducts-contract/finding-key.neutral";
+import { criteriaLayer, criteriaValues, type DuctsInputs } from "@pe/ducts/contract/duct-inputs";
+import type { DuctFinding } from "@pe/ducts/contract/duct-systems/ducts-pricing-read";
+import type { DuctsDesign } from "@pe/ducts/contract/duct-systems/ducts";
+import { subjectsOf } from "@pe/ducts/contract/finding-key.neutral";
 import { bin } from "../bins.ts";
 import { fanCandidates, type FanAssignment } from "../fan-assignment.ts";
 import { healFindings, type HealGroup, type HealItem, type HealPlan } from "../heal.ts";
@@ -23,7 +23,7 @@ export const INBOX_LABELS: Record<InboxGroup, string> = {
   diagnostics: "Diagnostics",
 };
 
-import { fanWriteSegments } from "@pe/ducts-contract/work-cells.neutral";
+import { fanWriteSegments } from "@pe/ducts/contract/work-cells.neutral";
 import type { CellRef } from "../stage-issue.ts";
 export type { CellRef, CellSegment } from "../stage-issue.ts";
 
@@ -54,7 +54,7 @@ const COMPACT: Record<string, string> = {
 export type RowVerb =
   | {
       kind: "encounter";
-      issue: import("@pe/ducts-contract/fans/fans-inputs").FanIssue;
+      issue: import("@pe/ducts/contract/fans/fans-inputs").FanIssue;
       choice: "connect" | "ignore";
       label: string;
     }
@@ -114,7 +114,7 @@ export interface TriageInput {
   groupLabel?: (id: string) => string;
   heal?:
     | HealPlan
-    | import("@pe/ducts-contract/duct-systems/ducts-read").DuctsPricingData["analysis"]["heal"]
+    | import("@pe/ducts/contract/duct-systems/ducts-read").DuctsPricingData["analysis"]["heal"]
     | null;
   airflow?: { current: string; options: readonly AirflowOption[] };
   unitAirflow?: { current: string; options: readonly AirflowOption[] };

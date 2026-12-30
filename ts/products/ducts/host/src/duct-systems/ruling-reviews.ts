@@ -1,7 +1,7 @@
-import type { RulingReview } from "@pe/ducts-contract/duct-systems/ducts-read";
-import { AXES, DUCT_ENDS, ductEnds, endsOf } from "@pe/ducts-domain/ruling-review";
-import { endOfSubject, recordedRulings } from "@pe/ducts-domain/rulings";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import type { RulingReview } from "@pe/ducts/contract/duct-systems/ducts-read";
+import { AXES, DUCT_ENDS, ductEnds, endsOf } from "@pe/ducts/domain/ruling-review";
+import { endOfSubject, recordedRulings } from "@pe/ducts/domain/rulings";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 import {
   checkReading,
   decisionKey,

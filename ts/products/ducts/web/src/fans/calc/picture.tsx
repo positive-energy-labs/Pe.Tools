@@ -9,8 +9,8 @@ import {
 import type { PictureParts } from "@pe/web-kernel/scene/picture/content";
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 import type { PicturePage } from "@pe/host-contracts/agent";
-import { snapshotById } from "@pe/ducts-domain/readiness";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import { snapshotById } from "@pe/ducts/domain/readiness";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 import type { ElementIndex } from "@pe/web-kernel/element-index";
 import { ductElements } from "../../identity.ts";
 import { useMemo, type ReactNode, type RefObject } from "react";

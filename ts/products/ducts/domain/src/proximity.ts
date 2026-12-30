@@ -1,8 +1,8 @@
 import { subjectName } from "./words.ts";
 import { elementLabeler } from "./element-label.ts";
-import type { DuctInferenceGrade } from "@pe/ducts-contract/duct-systems/ducts-pricing-read";
-import type { DuctsDesign } from "@pe/ducts-contract/system-work";
-import { endOf, pairKey } from "@pe/ducts-contract/finding-key.neutral";
+import type { DuctInferenceGrade } from "@pe/ducts/contract/duct-systems/ducts-pricing-read";
+import type { DuctsDesign } from "@pe/ducts/contract/system-work";
+import { endOf, pairKey } from "@pe/ducts/contract/finding-key.neutral";
 import { cells } from "./geometry.ts";
 import type { Capture } from "./capture.ts";
 import { isVacant, peerTarget } from "./kernel/inferred-joins.ts";

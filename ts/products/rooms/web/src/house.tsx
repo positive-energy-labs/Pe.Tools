@@ -7,8 +7,8 @@ import {
   noReportChoice,
   reportChoice,
   type ImportedLoadReport,
-} from "@pe/loads-contract/imported-report";
-import { product, SUPPLY, supplyDecision } from "@pe/rooms-contract/product";
+} from "@pe/loads/contract/imported-report";
+import { product, SUPPLY, supplyDecision } from "@pe/rooms/product";
 import { Citations } from "@pe/web-kernel/decisions";
 import { Scroll, Table, useCollection, type Column } from "@pe/ui/list";
 import { Button, Cell, Empty, OutcomeLine, Switcher, type Outcome } from "@pe/ui/write";

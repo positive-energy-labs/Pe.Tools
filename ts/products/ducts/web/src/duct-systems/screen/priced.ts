@@ -1,8 +1,8 @@
-import type { DuctsPricingData } from "@pe/ducts-contract/duct-systems/ducts-read";
+import type { DuctsPricingData } from "@pe/ducts/contract/duct-systems/ducts-read";
 
 export type Priced = DuctsPricingData["survey"] & { calcs: DuctsPricingData["calcs"] };
 
-import { ruleByKey } from "@pe/ducts-domain/loss-rules";
+import { ruleByKey } from "@pe/ducts/domain/loss-rules";
 
 const fittingsOf = (priced: Pick<Priced, "calcs">, key: string) => [
   ...new Map(

@@ -1,9 +1,9 @@
 import { Effect } from "effect";
-import { product as ductSystems } from "@pe/ducts-contract/product/duct-systems";
-import { ductWriteEvidence } from "@pe/ducts-domain/write-evidence";
+import { product as ductSystems } from "@pe/ducts/product/duct-systems";
+import { ductWriteEvidence } from "@pe/ducts/domain/write-evidence";
 
-import { healPlan, healRequestGroup } from "@pe/ducts-domain/heal";
-import { fanOf } from "@pe/ducts-domain/duct-systems/action-targets";
+import { healPlan, healRequestGroup } from "@pe/ducts/domain/heal";
+import { fanOf } from "@pe/ducts/domain/duct-systems/action-targets";
 
 import { productRefusal } from "@pe/host-internal/product-command";
 

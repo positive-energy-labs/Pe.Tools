@@ -1,7 +1,7 @@
 import { useContext } from "react";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
-import { elementLabeler } from "@pe/ducts-domain/element-label";
-import type { NoRunBranch } from "@pe/ducts-domain/no-run-types";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
+import { elementLabeler } from "@pe/ducts/domain/element-label";
+import type { NoRunBranch } from "@pe/ducts/domain/no-run-types";
 import { SubjectText, type Mark, type Part, type Ref, type Word } from "@pe/ui/teach";
 import { mention } from "@pe/web-kernel/attention";
 import { elementKey } from "@pe/web-kernel/element-index";

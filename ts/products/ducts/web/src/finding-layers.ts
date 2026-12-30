@@ -1,8 +1,8 @@
 import * as THREE from "three";
 
-import { edgesOf, outlineOf, overhang, type Edge, type Outline } from "@pe/ducts-domain/faces";
-import { toCapture } from "@pe/ducts-domain/capture";
-import { healPlan, type HealItem } from "@pe/ducts-domain/heal";
+import { edgesOf, outlineOf, overhang, type Edge, type Outline } from "@pe/ducts/domain/faces";
+import { toCapture } from "@pe/ducts/domain/capture";
+import { healPlan, type HealItem } from "@pe/ducts/domain/heal";
 import {
   axisOf,
   CAP_THICKNESS_IN,
@@ -10,13 +10,13 @@ import {
   inferJoints,
   rollOf,
   verdictOf,
-} from "@pe/ducts-domain/proximity";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+} from "@pe/ducts/domain/proximity";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 import { inkOf } from "@pe/web-kernel/scene/ink";
 import { markFrame, markLines, markVolume } from "@pe/web-kernel/scene/marks";
 import type { Layer3D } from "@pe/web-kernel/scene/types";
-import type { NoRunBranch } from "@pe/ducts-domain/no-run-types";
-import { issueAt, type StageIssue } from "@pe/ducts-domain/stage-issue";
+import type { NoRunBranch } from "@pe/ducts/domain/no-run-types";
+import { issueAt, type StageIssue } from "@pe/ducts/domain/stage-issue";
 
 const INK = {
   inferred: 0xd32f2f,

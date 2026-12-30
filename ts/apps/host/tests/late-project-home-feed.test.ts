@@ -11,7 +11,7 @@ import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contr
 import { reveal } from "@pe/host-contracts/credential-read";
 import { sha256Hex } from "@pe/host-core";
 import { peDbSchema } from "@pe/host-internal/sqlite";
-import { reportChoice } from "@pe/loads-contract/imported-report";
+import { reportChoice } from "@pe/loads/contract/imported-report";
 import { max } from "drizzle-orm";
 import { Deferred, Effect } from "effect";
 import { randomUUID } from "node:crypto";

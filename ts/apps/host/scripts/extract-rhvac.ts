@@ -18,7 +18,7 @@ if (!path || !output || (view !== "open" && view !== "assemblies"))
 process.env.PE_LANE ??= "dev";
 const jiti = createJiti(import.meta.url);
 const { rhvacRunnerOps } =
-  await jiti.import<typeof import("@pe/rooms-host/rhvac")>("@pe/rooms-host/rhvac");
+  await jiti.import<typeof import("@pe/rooms/host/rhvac")>("@pe/rooms/host/rhvac");
 const { resolveDesktopHostConfig } = await jiti.import<typeof import("../src/desktop-config.ts")>(
   "../src/desktop-config.ts",
 );

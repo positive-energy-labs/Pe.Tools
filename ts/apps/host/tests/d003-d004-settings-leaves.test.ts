@@ -55,13 +55,13 @@ import { CaptureKinds } from "@pe/host-internal/kept-captures";
 import { closeSharedPeDb, peDbSchema } from "@pe/host-internal/sqlite";
 import { tools } from "@pe/product-catalog/actions";
 import { submitAction } from "@pe/product-catalog/client/actions";
-import { localOperations } from "@pe/rooms-contract/local-operations";
-import { regionCode, roomsWork, takeoffsWork } from "@pe/rooms-contract/product";
+import { localOperations } from "@pe/rooms/contract/local-operations";
+import { regionCode, roomsWork, takeoffsWork } from "@pe/rooms/product";
 import {
   takeoffCaptureSchema,
   takeoffEditKey,
   takeoffSnapshotSchema,
-} from "@pe/rooms-contract/takeoffs";
+} from "@pe/rooms/contract/takeoffs";
 import { bindHostOrigin } from "@pe/runtime/context";
 import { eq } from "drizzle-orm";
 import { Context, Deferred, Effect, Layer, Option, Queue, Schema, Scope, Stream } from "effect";

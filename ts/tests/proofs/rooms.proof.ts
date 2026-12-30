@@ -1,13 +1,13 @@
 import { routeAddress, subjectCode, subjectRefCodeSchema } from "@pe/host-contracts/agent";
 import { decisionSubject } from "@pe/host-contracts/agent/decision-key";
-import { CALCULATED_MARK, houseChoice, NO_TABLES } from "@pe/loads-contract/calculated-loads";
+import { CALCULATED_MARK, houseChoice, NO_TABLES } from "@pe/loads/contract/calculated-loads";
 import {
   IMPORTED_MARK,
   reportChoice,
   reportRoomFields,
   type ImportedLoadReport,
-} from "@pe/loads-contract/imported-report";
-import { regionCode, SUPPLY, supplyDecision } from "@pe/rooms-contract/product";
+} from "@pe/loads/contract/imported-report";
+import { regionCode, SUPPLY, supplyDecision } from "@pe/rooms/product";
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";

@@ -13,13 +13,7 @@ import {
   productRefusal,
   type DecidedValue,
 } from "@pe/host-internal/product-command";
-import {
-  LINE_LABEL,
-  LINES,
-  product,
-  SIZING_CHOICES,
-  sizingDecision,
-} from "@pe/sizing-contract/product";
+import { LINE_LABEL, LINES, product, SIZING_CHOICES, sizingDecision } from "@pe/sizing/product";
 import { Effect } from "effect";
 import type { z } from "zod";
 import { CALC, readUnits, type Deps } from "./units.ts";

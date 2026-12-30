@@ -1,4 +1,4 @@
-import { calc } from "@pe/ducts-contract/product/fans";
+import { calc } from "@pe/ducts/product/fans";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { randomUUID } from "node:crypto";

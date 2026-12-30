@@ -1,6 +1,6 @@
-import { encounterKey } from "@pe/ducts-contract/finding-key.neutral";
-import type { FanIssue } from "@pe/ducts-contract/fans/fans-inputs";
-import type { InboxItem } from "@pe/ducts-domain/duct-systems/inbox-rows";
+import { encounterKey } from "@pe/ducts/contract/finding-key.neutral";
+import type { FanIssue } from "@pe/ducts/contract/fans/fans-inputs";
+import type { InboxItem } from "@pe/ducts/domain/duct-systems/inbox-rows";
 
 export function encounterRows(issues: readonly FanIssue[]): InboxItem[] {
   return [

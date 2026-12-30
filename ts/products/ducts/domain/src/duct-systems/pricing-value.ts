@@ -1,11 +1,11 @@
 import {
   ductsPricingData,
   type DuctsPricingData,
-} from "@pe/ducts-contract/duct-systems/ducts-read";
+} from "@pe/ducts/contract/duct-systems/ducts-read";
 import { serveSetting, type SettingTierRead } from "@pe/host-contracts/agent/tiered-setting";
-import { stagedValues, type DuctsDesign } from "@pe/ducts-contract/system-work";
-import type { Calc } from "@pe/ducts-contract/fans/fan-calc";
-import { fanSubjectCells } from "@pe/ducts-contract/work-cells.neutral";
+import { stagedValues, type DuctsDesign } from "@pe/ducts/contract/system-work";
+import type { Calc } from "@pe/ducts/contract/fans/fan-calc";
+import { fanSubjectCells } from "@pe/ducts/contract/work-cells.neutral";
 import { DEFAULT_DESIGN_FRICTION_RATE } from "./equivalent-length.ts";
 import { healPlan } from "../heal.ts";
 import { inferJoints } from "../proximity.ts";

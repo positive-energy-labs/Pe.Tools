@@ -1,7 +1,7 @@
 import { systemsOf, systemScope } from "../system-scope.ts";
 import { unitFlowsIn } from "../survey.ts";
 import type { survey } from "../survey.ts";
-import type { DuctsDesign } from "@pe/ducts-contract/duct-systems/ducts";
+import type { DuctsDesign } from "@pe/ducts/contract/duct-systems/ducts";
 import { holding, triage, type TriageInput } from "./inbox-rows.ts";
 
 export interface SystemNote {

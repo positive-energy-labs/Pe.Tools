@@ -1,4 +1,4 @@
-import type { DuctsApplyInput } from "@pe/ducts-contract/duct-systems/ducts";
+import type { DuctsApplyInput } from "@pe/ducts/contract/duct-systems/ducts";
 import { ROOM_FLOW } from "../../room-terminals.ts";
 import type { BuildCalcInput } from "./build.ts";
 import { isCompleteClaim, type CompleteClaim, type DomainClaim } from "./encounters.ts";

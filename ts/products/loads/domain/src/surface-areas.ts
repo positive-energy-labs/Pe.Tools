@@ -1,4 +1,4 @@
-import type { House, HouseSurface } from "@pe/loads-contract/house";
+import type { House, HouseSurface } from "@pe/loads/contract/house";
 
 const SHALLOWEST_BURIAL_FEET = 2;
 

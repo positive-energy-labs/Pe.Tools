@@ -1,4 +1,4 @@
-import type { DuctUnitKind, FanBlockerKind } from "@pe/ducts-contract/vocabulary.neutral";
+import type { DuctUnitKind, FanBlockerKind } from "@pe/ducts/contract/vocabulary.neutral";
 
 export type DuctCoordinateEncoding = "native-double";
 export type DuctNodeKind = "equipment" | "terminal" | "fitting" | "accessory" | "cap";

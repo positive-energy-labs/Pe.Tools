@@ -7,7 +7,7 @@ import {
 import { reveal } from "@pe/host-contracts/credential-read";
 import { computeWriteSeal, sealDiff } from "@pe/host-core";
 import { PeaCliCommands } from "@pe/mcps";
-import { regionCode } from "@pe/rooms-contract/product";
+import { regionCode } from "@pe/rooms/product";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vite-plus/test";
 import { mintContext, retireContext } from "../src/page-identity.ts";

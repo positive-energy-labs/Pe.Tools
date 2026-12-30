@@ -1,9 +1,9 @@
-import { scopeOf } from "@pe/ducts-domain/system-scope";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import { scopeOf } from "@pe/ducts/domain/system-scope";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 import type { Members, SubjectKey } from "@pe/web-kernel/attention";
 import type { ElementIndex } from "@pe/web-kernel/element-index";
 import { z } from "zod";
-import type { CellRef } from "@pe/ducts-domain/stage-issue";
+import type { CellRef } from "@pe/ducts/domain/stage-issue";
 
 const CELL_FOCUS_SEGMENTS = [
   "roles",

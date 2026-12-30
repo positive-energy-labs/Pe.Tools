@@ -3,7 +3,7 @@ import {
   compactStatus,
   type InboxGroup,
   type WriteRow,
-} from "@pe/ducts-domain/duct-systems/inbox-rows";
+} from "@pe/ducts/domain/duct-systems/inbox-rows";
 import { Prose } from "./words.tsx";
 
 export type RulingRow = {

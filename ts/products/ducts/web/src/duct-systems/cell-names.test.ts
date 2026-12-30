@@ -1,7 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { kindOf } from "@pe/host-contracts/agent/cell-kind";
-import { ductSystemCells } from "@pe/ducts-contract/system-work";
-import { snapshot } from "@pe/ducts-domain/test-fixture";
+import { ductSystemCells } from "@pe/ducts/contract/system-work";
+import { snapshot } from "@pe/ducts/domain/test-fixture";
 import { ductCells } from "./cell-names.ts";
 import type { DuctsNetworkData } from "./context.ts";
 

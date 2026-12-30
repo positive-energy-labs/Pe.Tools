@@ -5,7 +5,7 @@ import {
   type FamiliesObservation,
 } from "@pe/host-contracts/agent";
 import type { RevitMatrixLoadedFamilies } from "@pe/host-contracts/generated";
-import { FamiliesReader, type FamiliesReaderPorts } from "@pe/families-host";
+import { FamiliesReader, type FamiliesReaderPorts } from "@pe/families/host";
 import {
   HeavyReadCache,
   RevitFleet,

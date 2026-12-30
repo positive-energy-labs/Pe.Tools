@@ -1,8 +1,0 @@
-{
-  "extends": "../../../tsconfig.node.json",
-  "include": ["**/*.ts", "**/*.tsx"],
-  "exclude": ["node_modules"],
-  "compilerOptions": {
-    "tsBuildInfoFile": "node_modules/.cache/tsc.tsbuildinfo"
-  }
-}

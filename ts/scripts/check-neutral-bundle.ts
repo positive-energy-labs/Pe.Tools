@@ -81,10 +81,10 @@ const familiesTypes = spawnSync(
   [
     createRequire(import.meta.url).resolve("typescript/bin/tsc"),
     "--project",
-    resolve(root, "products/families/host/tsconfig.neutral.json"),
+    resolve(root, "products/families/tsconfig.json"),
   ],
   { stdio: "inherit" },
 );
-if (familiesTypes.status === 0) console.log("neutral types green: @pe/families-host");
-else failures.push("@pe/families-host types");
+if (familiesTypes.status === 0) console.log("neutral types green: @pe/families/host");
+else failures.push("@pe/families/host types");
 process.exitCode = failures.length ? 1 : 0;

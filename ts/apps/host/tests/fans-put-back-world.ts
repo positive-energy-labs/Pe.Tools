@@ -1,5 +1,5 @@
 import revitAnswers from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
-import { calc } from "@pe/ducts-contract/product/fans";
+import { calc } from "@pe/ducts/product/fans";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
@@ -10,7 +10,7 @@ import type {
 } from "@pe/host-contracts/generated";
 import { reveal } from "@pe/host-contracts/credential-read";
 import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
-import type { WrittenFanValue } from "@pe/ducts-contract/fans/put-back";
+import type { WrittenFanValue } from "@pe/ducts/contract/fans/put-back";
 import { expect } from "vite-plus/test";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { writer, type Command } from "@pe/host-core";

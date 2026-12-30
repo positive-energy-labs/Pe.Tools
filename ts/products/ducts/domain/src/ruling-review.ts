@@ -1,4 +1,4 @@
-import type { RulingEvidence, RulingReview } from "@pe/ducts-contract/duct-systems/ducts-read";
+import type { RulingEvidence, RulingReview } from "@pe/ducts/contract/duct-systems/ducts-read";
 import type { decisionsCommands, RecordedStanding } from "@pe/host-contracts/agent/decision";
 import type { DecisionKey, DecisionSubject } from "@pe/host-contracts/agent/decision-key";
 import type { z } from "zod";

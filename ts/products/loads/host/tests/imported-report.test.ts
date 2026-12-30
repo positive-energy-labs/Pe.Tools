@@ -1,18 +1,18 @@
 import { createHash } from "node:crypto";
 import { checkReading } from "@pe/host-contracts/agent";
-import { loadReportSchema } from "@pe/loads-contract/report";
+import { loadReportSchema } from "@pe/loads/contract/report";
 import {
   capacityFields,
   loadsReportReading,
   loadsSystemsReading,
   outdoorFields,
   reportRoomFields,
-} from "@pe/loads-contract/imported-report";
+} from "@pe/loads/contract/imported-report";
 import {
   importedLoadReport,
   publishedReport,
   publishedSystems,
-} from "@pe/loads-contract/read-report";
+} from "@pe/loads/contract/read-report";
 import { Effect, Schema } from "effect";
 import { expect, it } from "vite-plus/test";
 import { sealRhvacFile, type RhvacRow } from "@pe/host-internal/rhvac-file";

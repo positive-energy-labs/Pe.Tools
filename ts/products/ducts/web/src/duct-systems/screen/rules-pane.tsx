@@ -9,9 +9,9 @@ import { useElementIndex } from "@pe/web-kernel/element-index";
 import { observedElements, useNativeObservation } from "@pe/web-kernel/revit/observation";
 import { Empty } from "@pe/ui/write";
 import { useContext, useEffect, useRef, type MouseEvent, type ReactNode } from "react";
-import { ruleByKey } from "@pe/ducts-domain/loss-rules";
-import { runsOf } from "@pe/ducts-domain/calc-runs";
-import type { DuctSnapshot } from "@pe/ducts-domain/types";
+import { ruleByKey } from "@pe/ducts/domain/loss-rules";
+import { runsOf } from "@pe/ducts/domain/calc-runs";
+import type { DuctSnapshot } from "@pe/ducts/domain/types";
 import { memo, useMemo } from "react";
 
 import { clearWords } from "../../inputs.ts";
@@ -19,7 +19,7 @@ import type { LossesWork } from "../../work.ts";
 import { RuleAssignment } from "./rule-assignment.tsx";
 import { Chips, DropCell, StagedRules } from "./rules.tsx";
 import { hint, revit } from "./words.tsx";
-import { elementSubject, workElementId } from "@pe/ducts-domain/work-subject";
+import { elementSubject, workElementId } from "@pe/ducts/domain/work-subject";
 
 type RuleNode =
   | { kind: "rule"; key: string; ids: number[] }

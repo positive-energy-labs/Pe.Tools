@@ -17,12 +17,12 @@
     },
     "apps/host": {
       "entry": ["src/plugin.ts", "src/pages/pe.js", "scripts/*.{ts,mjs}"],
-      "ignoreDependencies": ["@pe/ducts-contract"],
-      "ignoreIssues": { "src/engine/host.ts": ["exports"] }
+      "ignoreIssues": {
+        "src/engine/host.ts": ["exports"]
+      }
     },
     "apps/web": {
-      "entry": ["src/routes/**/*.{ts,tsx}!", "scripts/*"],
-      "ignoreDependencies": ["@pe/loads-contract"]
+      "entry": ["src/routes/**/*.{ts,tsx}!", "scripts/*"]
     },
     "packages/host-contracts": {
       "entry": ["scripts/*.ts", "src/agent/tests/*.typecheck.ts"]
@@ -30,34 +30,26 @@
     "packages/host-core": {
       "entry": ["tests/*.typecheck.ts", "tests/*.test.ts"]
     },
-    "packages/host-internal": { "entry": ["tests/*.typecheck.ts"] },
+    "packages/host-internal": {
+      "entry": ["tests/*.typecheck.ts"]
+    },
     "packages/product-catalog": {
       "entry": ["scripts/*.ts", "src/catalog-rows.typecheck.ts"],
       "ignoreDependencies": ["effect"]
     },
-    "products/*/contract": {
-      "entry": ["src/**/tests/*.typecheck.ts"]
-    },
-    "products/ducts/domain": {
-      "entry": ["src/tests/*.typecheck.ts"]
-    },
-    "products/loads/domain": {
-      "entry": ["scripts/*.ts"]
-    },
     "packages/browser": {
       "entry": ["tests/fixtures/*.ts"]
-    },
-    "products/ducts/web": {
-      "entry": ["journeys/*.ts", "src/**/tests/*.typecheck.ts"]
-    },
-    "products/rooms/web": {
-      "entry": ["journeys/j-shell-rooms-stage.ts"]
     },
     "tests/proofs": {
       "entry": ["*.proof.ts", "src/models.ts", "tests/*.typecheck.ts", "tests/sample/*.ts"]
     },
     "tests/repo-guards": {
       "entry": ["src/product-removed.ts"]
+    },
+    "products/loads": { "entry": ["domain/scripts/*.ts"] },
+    "products/rooms": { "entry": ["contract/src/tests/*.typecheck.ts", "web/journeys/*.ts"] },
+    "products/ducts": {
+      "entry": ["*/src/**/tests/*.typecheck.ts", "domain/scripts/*.ts", "web/journeys/*.ts"]
     }
   }
 }
