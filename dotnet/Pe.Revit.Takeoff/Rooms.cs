@@ -385,7 +385,7 @@ public static class Rooms
                     "Rooms partition {View} finished zone {ZoneId} in {ElapsedMs:F3} ms including {HeightProbeMs:F3} ms of height probes, {ZonesDone}/{ZonesTotal} done",
                     request.View, zoneId, sw.Elapsed.TotalMilliseconds - zoneStart, probeMs, zonesDone, zonesTotal);
             }
-            traces.Write(zone.UniqueId, Newtonsoft.Json.Linq.JObject.Parse(
+            traces.Write(Newtonsoft.Json.Linq.JObject.Parse(
                 Pe.Revit.Json.CollectibleJson.Serialize(
                     new RoomsZoneTraceEnvelope(zone.UniqueId, zone.Label, answer.Trace, answer.Accounting),
                     Pe.Revit.Json.CollectibleJson.Trace)));
