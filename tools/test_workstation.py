@@ -544,7 +544,7 @@ class BuildLaneTests(unittest.TestCase):
             ([*pe_revit, "test"], False),
             ([*pe_revit, "session", "start", "--project", "Pe.App"], False),
             (["node", "ts/scripts/prove-installer.ts", "revit"], False),
-            ([sys.executable, "tools/acceptance.py", "setup", "check"], False),
+            ([sys.executable, "tools/workstation.py", "doctor"], False),
         ):
             with self.subTest(command=command):
                 self.assertEqual(laned, workstation.takes_build_lane(command))
