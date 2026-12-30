@@ -63,7 +63,7 @@ const host = await startHostInstance({
   seed: ({ root, firm }, env) => {
     mkdirSync(firm, { recursive: true });
     Object.assign(env, {
-      PE_DEV_NO_REVIT: "1",
+      PE_DEV_NO_REVIT: built ? undefined : "1",
       LOCALAPPDATA: join(root, "local"),
       APPDATA: join(root, "appdata"),
     });
