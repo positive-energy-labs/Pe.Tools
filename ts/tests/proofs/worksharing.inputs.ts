@@ -5,6 +5,8 @@ import {
   shellTimelineSchema,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
+import { readPeError } from "@pe/host-contracts/pe-api";
+import { createPeClient } from "@pe/product-catalog/catalog";
 import { formatProcessStartUtc } from "@positive-energy/revit-client/process-identity";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -133,10 +135,16 @@ export const sha = (path: string) => createHash("sha256").update(readFileSync(pa
 export const samePath = (one: string | null | undefined, other: string) =>
   win32.normalize(one ?? "").toLowerCase() === win32.normalize(other).toLowerCase();
 
+async function shell({ url, fetch }: ProofHost, read: string, args: object) {
+  const body = { read, args };
+  const response = await createPeClient(url, fetch).response("reads.value", { body });
+  if (!response.ok) throw Error(`${read}: ${(await readPeError(response)).message}`);
+  return ((await response.json()) as { value: unknown }).value;
+}
 export const activity = async (host: ProofHost, asked: z.input<typeof shellActivity.input>) =>
-  shellActivity.data.parse(await host.run(shellActivity.key as never, asked as never));
+  shellActivity.data.parse(await shell(host, shellActivity.key, asked));
 export const timeline = async (host: ProofHost, document: DocumentKey) =>
-  shellTimelineSchema.parse(await host.run("shell.timeline" as never, { document } as never));
+  shellTimelineSchema.parse(await shell(host, "shell.timeline", { document }));
 
 export function revitDoors({ revit, signal }: Proof, host: ProofHost, script: Proof["script"]) {
   const { launchId, client, match } = revit;

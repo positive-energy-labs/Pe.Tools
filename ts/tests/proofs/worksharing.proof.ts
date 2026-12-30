@@ -244,7 +244,10 @@ test(
 );
 
 const windows = (command: string) =>
-  execFileSync("pwsh", ["-NoProfile", "-Command", command], { encoding: "utf8", timeout: 60_000 });
+  execFileSync("powershell", ["-NoProfile", "-Command", command], {
+    encoding: "utf8",
+    timeout: 60_000,
+  });
 
 const shareOf = (file: string) => `\\\\${hostname()}\\${file[0]}$`;
 type Mapped = (path: string) => string;
