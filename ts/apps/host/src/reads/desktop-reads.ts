@@ -68,6 +68,7 @@ type ResourceRequest = z.output<typeof readingRequestSchema>;
 export type Resource = (request: ResourceRequest) => Effect.Effect<unknown, Refused, ReadR>;
 export interface DesktopReadRuntime {
   shellActivity?: ReturnType<typeof activityReader>;
+  importSyncs?: () => Promise<void>;
   resource?: Resource;
   resourceTimeoutMs?: number;
   productFile?: typeof ProductFileRead.Service;

@@ -354,6 +354,7 @@ export const shellActivityRead = (runtime: DesktopReadRuntime) =>
     output: shellActivity.data,
     run: Effect.fn("Shell.activity")(function* (args) {
       if (!runtime.shellActivity) return yield* unavailable();
+      if (runtime.importSyncs) yield* Effect.promise(runtime.importSyncs);
       return yield* runtime.shellActivity(args);
     }),
   });

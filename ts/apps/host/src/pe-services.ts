@@ -199,6 +199,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     runPort,
     Context.make(AuthorityDb, yield* AuthorityDb).pipe(Context.add(BlobStore, yield* BlobStore)),
   );
+  readRuntime.importSyncs = importSyncs;
   const probedProjectHomes = new Set<string>();
   const probeProjectHomes = (documents: readonly FleetDocument[]) => {
     for (const doc of documents) {
@@ -707,6 +708,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     const workHistory = await Promise.all(
       [...keys].map((key) => routes.workspace.documentWorkHistory(key)),
     );
+    await importSyncs();
     const syncs = await runPort(timelineSyncs([...keys]).pipe(Effect.provideContext(designs)));
     const design = identified
       ? await runPort(timelineDesign([...keys]).pipe(Effect.provideContext(designs)))

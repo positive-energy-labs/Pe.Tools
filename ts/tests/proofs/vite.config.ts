@@ -20,6 +20,10 @@ const hostTests = {
 const hostSetup = ["../isolated-home/global-setup.ts"];
 
 const inTs = (pattern: string) => ({ pattern, base: "workspace" as const });
+const args = process.argv.slice(2);
+const onlyHouses =
+  args.some((word) => word.includes("houses")) &&
+  !args.some((word) => word.endsWith(".proof.ts") && !word.includes("houses"));
 
 export default defineConfig(({ mode }) => ({
   root: import.meta.dirname,
@@ -52,5 +56,10 @@ export default defineConfig(({ mode }) => ({
             expect: { poll: { timeout: 60_000 } },
             globalSetup: [...hostSetup, "../../apps/host/tests/builds.global-setup.ts"],
           }
-        : { ...proofRun, include: ["*.proof.ts"], globalSetup: ["./src/setup.ts"] },
+        : {
+            ...proofRun,
+            include: ["*.proof.ts"],
+            exclude: onlyHouses ? [] : ["houses.proof.ts"],
+            globalSetup: ["./src/setup.ts"],
+          },
 }));

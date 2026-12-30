@@ -56,12 +56,13 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
   if (
     !machine.legs.attachments?.observedAtUtc ||
     machine.legs.attachments.error ||
-    current.some(
-      ({ session }) =>
-        !session.documentsLeg.observedAtUtc ||
-        session.documentsLeg.error ||
-        session.documents === null,
-    ) ||
+    (!held &&
+      current.some(
+        ({ session }) =>
+          !session.documentsLeg.observedAtUtc ||
+          session.documentsLeg.error ||
+          session.documents === null,
+      )) ||
     machine.revit.unclassifiedAttachments.some(({ documents }) => documents === null)
   )
     return refuse(
