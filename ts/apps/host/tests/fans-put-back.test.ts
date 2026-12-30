@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { rulingDecision } from "../../../products/ducts/domain/src/rulings.ts";
 import { fanCells } from "../../../products/ducts/web/src/fans/cell-names.ts";
-import { peaGuide } from "../../../products/ducts/contract/src/fans/pea/ducts-skill.ts";
+import { bundledPeaSkills } from "@pe/product-catalog/skills";
 import { DOC_KEY } from "./action-host.ts";
 import { bootFans, FAN, FAN_SCOPE, fanWorld, TERMINAL } from "./fans-put-back-world.ts";
 
@@ -208,7 +208,9 @@ test("every row of the Pea cell table is an edit the Host takes", async () => {
     "the family name": "Own Fitting",
   };
   try {
-    const rows = peaGuide.skills[0]!.content.split("\n")
+    const rows = bundledPeaSkills
+      .find((skill) => skill.name === "calc-duct-pressure-drop")!
+      .content.split("\n")
       .filter((line) => line.startsWith("| ") && !/^\| (To set|---|Project)/.test(line))
       .map((line) =>
         line

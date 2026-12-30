@@ -26,7 +26,6 @@
     "./contract/finding": "./contract/src/finding.ts",
     "./contract/finding-key.neutral": "./contract/src/finding-key.neutral.ts",
     "./contract/fixtures/synthetic-snapshot.json": "./contract/src/fixtures/synthetic-snapshot.json",
-    "./contract/pea-guide": "./contract/src/pea-guide.ts",
     "./contract/reading": "./contract/src/reading.ts",
     "./contract/system-work": "./contract/src/system-work.ts",
     "./contract/vocabulary.neutral": "./contract/src/vocabulary.neutral.ts",

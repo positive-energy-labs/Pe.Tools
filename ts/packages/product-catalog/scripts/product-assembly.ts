@@ -61,8 +61,48 @@ export function discoverProductAssembly(checkout: string) {
   return { rows, declared };
 }
 
+const skillNameOf = (markdown: string, fallback: string) =>
+  /^---\r?\n[\s\S]*?^name:\s*([^\r\n]+?)\s*$/m.exec(markdown)?.[1]?.replace(/^["']|["']$/g, "") ??
+  fallback;
+
+function readSkillFile(file: string, fallback: string) {
+  const content = readFileSync(file, "utf8").replaceAll("\r\n", "\n");
+  return { name: skillNameOf(content, fallback), content };
+}
+
+function discoverCoLocatedSkills(checkout: string, productFolders: readonly string[]) {
+  const found: { name: string; content: string }[] = [];
+  const seen = new Set<string>();
+  const add = (file: string, fallback: string) => {
+    if (!existsSync(file)) return;
+    const skill = readSkillFile(file, fallback);
+    if (seen.has(skill.name)) throw Error(`Duplicate co-located skill ${skill.name}`);
+    seen.add(skill.name);
+    found.push(skill);
+  };
+  const scanSkillsDir = (dir: string) => {
+    if (!existsSync(dir)) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name)
+      .sort())
+      add(join(dir, entry, "SKILL.md"), entry);
+  };
+  scanSkillsDir(join(checkout, "ts/packages/product-catalog/skills"));
+  for (const folder of productFolders) {
+    const dir = join(checkout, "ts/products", folder);
+    add(join(dir, "SKILL.md"), folder);
+    scanSkillsDir(join(dir, "skills"));
+  }
+  return found;
+}
+
 export function renderProductAssembly(checkout: string) {
   const { rows, declared } = discoverProductAssembly(checkout);
+  const discoveredSkills = discoverCoLocatedSkills(
+    checkout,
+    rows.map((row) => row.id),
+  );
   const imports = (binding: "product" | "host") =>
     declared.map(
       ({ name, key }, index) =>
@@ -198,12 +238,18 @@ export function renderProductAssembly(checkout: string) {
         `const products = [${products.join(", ")}] as const;`,
         "export const productGuides = products.map(product => product.guide);",
         "export const productAdmissionPreflights = products.flatMap(product => product.preflights);",
+        "export const discoveredSkills: readonly { readonly name: string; readonly content: string }[] = [",
+        ...discoveredSkills.map(
+          ({ name, content }) =>
+            `  { name: ${JSON.stringify(name)}, content: ${JSON.stringify(content)} },`,
+        ),
+        "];",
       ),
       [productAssemblyPaths.executors]: source(
         ...imports("host"),
         'import { bindProducts } from "./product-runtime.ts";',
         'export { familyCommandsFor } from "@pe/families/host";',
-        `export const { productExecutors, productReads, productHttp, productLocal, productFiles, productEmitters, publishProducts } = bindProducts([${hosts.join(", ")}]);`,
+        `export const { productExecutors, productReads, productRoutes, productLocal, productFiles, productEmitters, publishProducts } = bindProducts([${hosts.join(", ")}]);`,
       ),
     },
     dependencies: {

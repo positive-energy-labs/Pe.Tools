@@ -61,14 +61,9 @@ import { unwatchFile, watchFile } from "node:fs";
 import { join } from "node:path";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { createContributionContent } from "./content-catalog.ts";
-import { createDocumentsCatalog } from "./documents-catalog.ts";
+import { createDocumentsCatalog, createOperatorCloudSearch } from "./documents-catalog.ts";
 import { captureLivePage } from "./page-capture.ts";
-import {
-  findPeProduct,
-  PE_TOOLS_PRODUCT_ID,
-  pinRefusal,
-  RevitOperatorClient,
-} from "./local/revit-transport.ts";
+import { RevitOperatorClient } from "./local/revit-transport.ts";
 import { DesktopHostConfig } from "./desktop-config.ts";
 import { publishFeedSources } from "./feed.ts";
 import { openedProjectFolders } from "./file-homes.ts";
@@ -498,76 +493,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const documentsCatalog = createDocumentsCatalog({
     machine: machine.current,
     readRecents: () => runRouteEffect(readRecents),
-    readCloudSearch: async (selector) => {
-      const sessions = await operator.listSessions();
-      const match = sessions.find((s) =>
-        selector.sessionId
-          ? s.launchId === selector.sessionId
-          : selector.pid
-            ? s.process?.pid === selector.pid
-            : false,
-      );
-      const pinned = match && pinRefusal(hostConfig, match.launchId);
-      if (pinned) throw Error(pinned);
-      const pipeName = match ? findPeProduct(match)?.pipeName : null;
-      if (!pipeName) return { result: { entries: [] } };
-      const pipe = operator.forPipe(pipeName, PE_TOOLS_PRODUCT_ID);
-      const recent = await pipe.listCloudRecent();
-      const regionByProject = new Map(
-        recent.entries
-          .filter((entry) => entry.projectGuid && entry.region)
-          .map((entry) => [entry.projectGuid!, entry.region!]),
-      );
-      const projectIds = [
-        ...new Set(recent.entries.map((entry) => entry.projectGuid).filter(Boolean)),
-      ];
-      const searched = await Promise.all(
-        projectIds.map((projectId) =>
-          pipe
-            .searchCloud({ projectId, fileExtension: ".rvt" })
-            .then((result) => result.entries)
-            .catch(() => []),
-        ),
-      );
-      const flat = searched.flat();
-      if (flat.length > 0) {
-        return {
-          result: {
-            entries: flat.map((entry) => {
-              const cloudRegion =
-                (entry as { readonly cloudRegion?: string | null; readonly region?: string | null })
-                  .cloudRegion ??
-                (entry as { readonly region?: string | null }).region ??
-                (entry.projectGuid ? regionByProject.get(entry.projectGuid) : undefined) ??
-                "US";
-              return {
-                kind: "model",
-                name: entry.displayName,
-                path: entry.folderPath
-                  ? `${entry.folderPath}/${entry.displayName}`
-                  : entry.displayName,
-                selector: entry.modelGuid ?? entry.itemId,
-                exactSource:
-                  entry.projectGuid && entry.modelGuid
-                    ? `cld://${cloudRegion}/{${entry.projectGuid}}p/{${entry.modelGuid}}${encodeURIComponent(entry.displayName)}`
-                    : null,
-              };
-            }),
-          },
-        };
-      }
-      return {
-        result: {
-          entries: recent.entries.map((entry) => ({
-            kind: "model",
-            name: entry.title ?? entry.modelGuid,
-            path: entry.localPath,
-            selector: entry.modelGuid,
-            exactSource: entry.localPath,
-          })),
-        },
-      };
-    },
+    readCloudSearch: createOperatorCloudSearch(operator, hostConfig),
   });
   const routes = createPeRoutes({
     shell,

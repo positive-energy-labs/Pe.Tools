@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { CALC_READ, CALC_DETAIL_READ, CALC_BREAKDOWN_READ } from "./fan-calc.ts";
 import { uniqueIdSchema } from "@pe/host-contracts/agent/subject-ref";
 import { documentKeySchema } from "@pe/host-contracts/agent/target";
 import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "../vocabulary.neutral.ts";
@@ -12,7 +11,6 @@ import {
 } from "./fans-inputs.ts";
 export * from "../duct-inputs.ts";
 import {
-  DUCTS_CRITERIA_CELLS,
   elementAddress,
   ductsInputsSchema,
   ductFirmLineSchema,
@@ -59,54 +57,6 @@ export const ductsRosterRequestSchema = z.strictObject({
     ),
 });
 
-export const GUIDE_CALC_READS = {
-  calc: CALC_READ,
-  detail: CALC_DETAIL_READ,
-  breakdown: CALC_BREAKDOWN_READ,
-} as const;
-
-const CELL_TARGETS = `Each edit is {"target": {"at": "cell", "product", "cell", "subject"}, "value"}; {"target", "clear": true} takes it back. Criteria cells take no subject.
-
-| To set | product | cell | subject | value |
-| --- | --- | --- | --- | --- |
-| Terminal airflow, cfm | fans | flows | the terminal's subject | 150 |
-| Terminal drop | fans | terminalDrops | the terminal's subject | {"inWg": 0.05} |
-| Part or fitting drop | fans | componentDrops | the part's subject | {"inWg": 0.1} |
-| Unit airflow, cfm | fans | equipmentFlows | the unit's subject | 1200 |
-| Unit rated ESP | fans | ratedEsp | the unit's subject | {"inWg": 0.5} |
-| Fan or passive unit | fans | roles | the unit's subject | {"role": "fan"} |
-| Join two ends, or refuse to | duct-systems | assumptions | join:<uniqueId>:<connector>\\|<uniqueId>:<connector>, lower uniqueId first | {"kind": "verdict", "verdict": "connect"} or "ignore" |
-| Cap an open end | duct-systems | assumptions | open-end:<uniqueId>:<connector> | {"kind": "verdict", "verdict": "capped"} |
-| Drop of one proposed path | duct-systems | assumptions | component-drop:<fitting key> | {"kind": "component-drop", "inWg": 0.1} |
-| What a unit family is | duct-systems | kinds | ["<family>","<type>"] | {"kind": "fan-coil"} |
-| Table a loss rule reads | duct-systems | rules | the rule key | {"table": "<table id>"} |
-| Rule for a family no rule matches | duct-systems | ruleAssignments | the family name | {"rule": "<rule key>"} |
-| Project criterion | duct-systems | ${Object.keys(DUCTS_CRITERIA_CELLS).join(", ")} | none | a number; splitPolicy is "even" or "proportional" |`;
-
-export const FAN_CALC_GUIDE = {
-  summary:
-    "Read one fan's pressure-drop calc. Each number is a sum along a path; an incomplete known subtotal is never required ESP.",
-  walk: [
-    "Read route:reads.value (read fans.roster) with {target: <document key>, mark}: it returns only the ports whose mark matches, case-insensitive. Use the row's unitId and portIndex; marks are not unique, so several rows can return, and no row means no fan port carries that mark. Omit mark only when the whole roster is wanted. A family or type name (Fantech MUAS 10, Greenheck ESD-403) identifies a product, not the unit the person named; match the mark. Suggestions remain unconfirmed until the engineer rules.",
-    'For a pressure-drop or ESP question about one identified fan, show its worksheet beside the conversation unless the user wants an answer only. Use pe_do with key "route:fans.open", documentKey equal to the roster target and input {fan: {kind: "ids", ids: [code], active: code}}. Build code as "UniqueId:<uniqueId>#port:<portIndex>" from that roster row. Open once, then continue the calculation even if the view is unavailable.',
-    `Read route:reads.value (read ${GUIDE_CALC_READS.detail}) with {target, mode: 'fan', unitId, portIndex}. For a named start and end, use mode 'chain', start {elementId, connector?}, end {elementId}, and asserted direction 'supply' or 'return'. A chain makes no fan ESP claim.`,
-    "Read the sheet's blockers back to the person with their element and connector, effect on the total, and closer. Report known subtotal, completeness, and required ESP exactly as returned. Never call an incomplete path critical.",
-    "The calc read takes no edits and writes nothing. Stage a value on the cell that owns it, then read the calc again.",
-    CELL_TARGETS,
-    "Every blocker, path end, leg and inputs row carries label, elementId and subject. Cite an element to the person as its label and #elementId, for example 40 · #1403787, and edit it with its subject.",
-    "A heal proposal is accepted or rejected as the join ruling above, never a Revit heal. An open end ruled capped is neither an end nor a blocker. The path drop row is only for a path through a proposed tee, tap or transition. Assumed ESP uses the continued walk; flow and pricing gaps still withhold it. The inputs detail returns every resolved value with its source (run, Work, model, firm, default, none), units, version and missing/invalid status, and its fittings census names each fitting's key, rule, table and candidates. A 'sibling-fan' end is another fan sharing the trunk, priced to the junction and carrying none of this fan's flow.",
-    'Stage a terminal airflow with pe_do key route:fans.edit, documentKey, expectedRevision (the revision pe_read route:fans returns) and input {"edits": [{"target": {"at": "cell", "product": "fans", "cell": "flows", "subject": "UniqueId:<uniqueId>"}, "value": <cfm>}]}. When the person gives an element number, pe_read key op:revit.resolve.references with documentKey and input {"referenceText": "<element number>", "handleKinds": ["Element"], "compact": true}; the uniqueId is candidates[0].handle.uniqueId.',
-    "Use the returned next handles with the same target, mode, and basis to read a path's legs, walked elements, or inputs and provenance. A stale response means read a new overview; never reuse a handle against a different basis.",
-    `Read ${GUIDE_CALC_READS.calc} with {target, fan: ["UniqueId:<uniqueId>#port:<portIndex>"]} for the fan editor projection and ${GUIDE_CALC_READS.breakdown} for runs and sections. Required ESP is a result, never staged.`,
-    "Read inputs detail for the full closer notes and candidates. Propose a sourced default or a basis-bound previewed heal for a blocker, with its effect on the total. Use only an available typed preview/write contract and the returned candidate. If that door is unavailable, report it as owed; do not substitute old group heals. After an authorized change, read a new sheet and report its measured effect. Unknown effects stay unknown until recomputed.",
-  ],
-  never: [
-    "Never grep raw snapshots or analysis artifacts for pressure drop.",
-    "Never elect groups, assign a system fan, or use circuit calculations, or network totals as the pressure-drop path.",
-    "Never compute pressure drop by hand or rebuild the engine in scripts.",
-    "Never write required ESP from an incomplete calc or confuse a fan's rated ESP with its required ESP.",
-  ],
-} as const;
 const fanRef = z.object({ unitId: elementId, portIndex });
 const fan = fanRef.extend({
   ...elementAddress,

@@ -1,4 +1,4 @@
-const skill = `---
+---
 name: size-equipment
 description: Use to size or choose heating and cooling equipment (Manual S) against a load report - match report systems to units, enter cut sheet capacity, compare it with the loads and stage the choice for review.
 finds: size equipment, pick equipment, choose a unit, tonnage, capacity, equipment selection, match units to loads, big enough, is this unit big enough, undersized, oversized, cut sheet
@@ -14,10 +14,3 @@ finds: size equipment, pick equipment, choose a unit, tonnage, capacity, equipme
 Without a cut sheet, stage the match only, state the three loads and say: "I need the cut sheet to compare equipment." Never give a capacity from memory, from nominal tons or from the model number.
 
 Record with the sizing.match and then the sizing.select verb only when the person asked you to record, or when peaMay is "apply". Blank limits mean the firm has set none: give the percentages and never say a unit passes. Loads marked "not ACCA approved" are calculated, not the engineer's report: say so. A unit must already be placed in Revit. Sizing does not write to Revit yet.
-`;
-
-export const peaGuide = {
-  instructions:
-    "To size or choose HVAC equipment, or for Manual S, use /sizing and skill:@product/skills/size-equipment. Never state an equipment capacity without its cut sheet.",
-  skills: [{ name: "size-equipment", content: skill }],
-};

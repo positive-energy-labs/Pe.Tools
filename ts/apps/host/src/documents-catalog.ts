@@ -1,6 +1,13 @@
 import * as Agent from "@pe/host-contracts/agent";
 import { z } from "zod";
 import { recentsSource } from "./catalog/capability-readings.ts";
+import type { DesktopHostConfigValue } from "./desktop-config.ts";
+import {
+  findPeProduct,
+  PE_TOOLS_PRODUCT_ID,
+  pinRefusal,
+  type RevitOperatorClient,
+} from "./local/revit-transport.ts";
 
 const CLOUD_CACHE_TTL_MS = 5 * 60_000;
 
@@ -59,6 +66,82 @@ export interface DocumentsCatalogOptions {
     readonly pid?: number;
   }) => Promise<unknown>;
   readonly now?: () => number;
+}
+
+export function createOperatorCloudSearch(
+  operator: RevitOperatorClient["Service"],
+  hostConfig: DesktopHostConfigValue,
+): NonNullable<DocumentsCatalogOptions["readCloudSearch"]> {
+  return async (selector) => {
+    const sessions = await operator.listSessions();
+    const match = sessions.find((s) =>
+      selector.sessionId
+        ? s.launchId === selector.sessionId
+        : selector.pid
+          ? s.process?.pid === selector.pid
+          : false,
+    );
+    const pinned = match && pinRefusal(hostConfig, match.launchId);
+    if (pinned) throw Error(pinned);
+    const pipeName = match ? findPeProduct(match)?.pipeName : null;
+    if (!pipeName) return { result: { entries: [] } };
+    const pipe = operator.forPipe(pipeName, PE_TOOLS_PRODUCT_ID);
+    const recent = await pipe.listCloudRecent();
+    const regionByProject = new Map(
+      recent.entries
+        .filter((entry) => entry.projectGuid && entry.region)
+        .map((entry) => [entry.projectGuid!, entry.region!]),
+    );
+    const projectIds = [
+      ...new Set(recent.entries.map((entry) => entry.projectGuid).filter(Boolean)),
+    ];
+    const searched = await Promise.all(
+      projectIds.map((projectId) =>
+        pipe
+          .searchCloud({ projectId, fileExtension: ".rvt" })
+          .then((result) => result.entries)
+          .catch(() => []),
+      ),
+    );
+    const flat = searched.flat();
+    if (flat.length > 0) {
+      return {
+        result: {
+          entries: flat.map((entry) => {
+            const cloudRegion =
+              (entry as { readonly cloudRegion?: string | null; readonly region?: string | null })
+                .cloudRegion ??
+              (entry as { readonly region?: string | null }).region ??
+              (entry.projectGuid ? regionByProject.get(entry.projectGuid) : undefined) ??
+              "US";
+            return {
+              kind: "model",
+              name: entry.displayName,
+              path: entry.folderPath
+                ? `${entry.folderPath}/${entry.displayName}`
+                : entry.displayName,
+              selector: entry.modelGuid ?? entry.itemId,
+              exactSource:
+                entry.projectGuid && entry.modelGuid
+                  ? `cld://${cloudRegion}/{${entry.projectGuid}}p/{${entry.modelGuid}}${encodeURIComponent(entry.displayName)}`
+                  : null,
+            };
+          }),
+        },
+      };
+    }
+    return {
+      result: {
+        entries: recent.entries.map((entry) => ({
+          kind: "model",
+          name: entry.title ?? entry.modelGuid,
+          path: entry.localPath,
+          selector: entry.modelGuid,
+          exactSource: entry.localPath,
+        })),
+      },
+    };
+  };
 }
 
 export function createDocumentsCatalog(options: DocumentsCatalogOptions) {

@@ -23,6 +23,7 @@ import { StateUnavailable } from "@pe/host-contracts/node/kinds";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
   DesignSelectionResolver,
+  mountDoorRoute,
   Refused,
   RequestIdentity,
   RunRegistry,
@@ -237,6 +238,20 @@ const shareJson = (value: object | ShareRefusal) =>
   isShareRefusal(value)
     ? json({ error: { code: "share.refused", message: value.message } }, value.status)
     : json(value);
+const apertureJson = (
+  value: object | { readonly refused: true; readonly status: number; readonly message: string },
+) =>
+  "refused" in value
+    ? json({ error: { code: "aperture.refused", message: value.message } }, value.status)
+    : json(value);
+const readJsonOrNull = (request: Request) => request.json().catch(() => null);
+const guardedJson = async (run: () => Promise<unknown>, errorStatus: number) => {
+  try {
+    return json(await run());
+  } catch (error) {
+    return json({ error: message(error) }, errorStatus);
+  }
+};
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const HISTORICAL_PE_ROUTES = new Set([
@@ -521,36 +536,27 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     },
 
-    "aperture.get": async () => {
-      const saved = await apertureStatus();
-      return "refused" in saved
-        ? json({ error: { code: "aperture.refused", message: saved.message } }, saved.status)
-        : json(saved);
-    },
+    "aperture.get": async () => apertureJson(await apertureStatus()),
 
-    "aperture.put": async ({ request, invocation }) => {
-      const saved = await saveApertureGateway(
-        await request.json().catch(() => null),
-        options.homesServices,
-        invocation.identity,
-      );
-      return "refused" in saved
-        ? json({ error: { code: "aperture.refused", message: saved.message } }, saved.status)
-        : json(saved);
-    },
+    "aperture.put": async ({ request, invocation }) =>
+      apertureJson(
+        await saveApertureGateway(
+          await readJsonOrNull(request),
+          options.homesServices,
+          invocation.identity,
+        ),
+      ),
 
     "share.get": async () => shareJson(await shareStatus(options.shareStateDir)),
 
     "share.put": async ({ request }) =>
-      shareJson(
-        await setShareEnabled(options.shareStateDir, await request.json().catch(() => null)),
-      ),
+      shareJson(await setShareEnabled(options.shareStateDir, await readJsonOrNull(request))),
 
     "share.create-code": async ({ request }) =>
-      shareJson(await createShareCode(await request.json().catch(() => null))),
+      shareJson(await createShareCode(await readJsonOrNull(request))),
 
     "share.revoke": async ({ request }) =>
-      shareJson(await revokeShareClient(await request.json().catch(() => null))),
+      shareJson(await revokeShareClient(await readJsonOrNull(request))),
 
     "notices.presence": async ({ params, body, request, url }) => {
       if (params.caller === undefined)
@@ -602,39 +608,24 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     },
 
-    "thread-work.get": async () => {
-      try {
-        return json(await readThreadWork(work, options.openDocuments));
-      } catch (error) {
-        return json({ error: message(error) }, 502);
-      }
-    },
+    "thread-work.get": () => guardedJson(() => readThreadWork(work, options.openDocuments), 502),
 
-    "documents.list": async () => {
-      try {
-        if (!options.listDocuments) return json({ documents: [], cloudStatus: "disabled" });
-        return json(await options.listDocuments());
-      } catch (error) {
-        return json({ error: message(error) }, 502);
-      }
-    },
+    "documents.list": () =>
+      guardedJson(
+        async () =>
+          options.listDocuments
+            ? options.listDocuments()
+            : { documents: [], cloudStatus: "disabled" },
+        502,
+      ),
 
-    "pages.capture": async ({ body, url }) => {
-      try {
-        if (!options.capturePage) return json({ error: "Page capture is unavailable." }, 503);
-        return json(await options.capturePage({ ...body, origin: url.origin }));
-      } catch (error) {
-        return json({ error: message(error) }, 422);
-      }
-    },
+    "pages.capture": async ({ body, url }) =>
+      options.capturePage
+        ? guardedJson(() => options.capturePage!({ ...body, origin: url.origin }), 422)
+        : json({ error: "Page capture is unavailable." }, 503),
 
-    "turn.element-names": async ({ body, invocation }) => {
-      try {
-        return json(await options.turnElementNames(body, invocation.identity));
-      } catch (error) {
-        return json({ error: message(error) }, 409);
-      }
-    },
+    "turn.element-names": ({ body, invocation }) =>
+      guardedJson(() => options.turnElementNames(body, invocation.identity), 409),
 
     "capabilities.act": async ({ body, request, invocation }) => {
       if (
@@ -1058,8 +1049,8 @@ export const addPeHttpRoutes = (
     for (const route of Object.values(peRoutes)) {
       const handle = handlers[route.owner];
       if (!handle) continue;
-      const { id, method, path } = requirePeMount(route.method, route.path);
-      yield* router.add(method, path, (request) =>
+      const { id, method, path, admission } = requirePeMount(route.method, route.path);
+      yield* mountDoorRoute(router, admission, method, path, (request) =>
         Effect.gen(function* () {
           const context = yield* Effect.context<RequestIdentity | RunRegistry>();
           const rawParams = yield* HttpRouter.params;
@@ -1123,7 +1114,9 @@ export const addCapabilityIconRoutes = (
   Effect.gen(function* () {
     for (const path of ["/pe/pod-icons/*", "/pe/revit-command-icons/:asset"] as const) {
       const mount = requireHostMount("GET", path, "File");
-      yield* router.add(
+      yield* mountDoorRoute(
+        router,
+        mount.admission,
         mount.method,
         mount.path,
         HttpEffect.fromWebHandler((request) => routes.icon(request)),

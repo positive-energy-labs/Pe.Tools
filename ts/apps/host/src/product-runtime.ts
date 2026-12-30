@@ -1,6 +1,6 @@
 import { type Command } from "@pe/host-core";
 import { SHEET_COMMANDS } from "@pe/host-contracts/agent/slots";
-import type { HostOffers, implement } from "@pe/host-internal/product";
+import { composeProductRoutes, type HostOffers, type implement } from "@pe/host-internal/product";
 import { platformFiles, type ProductDeclaration } from "@pe/host-contracts/agent/product";
 type SheetOwner = Record<(typeof SHEET_COMMANDS)[keyof typeof SHEET_COMMANDS], Command<any, any>>;
 
@@ -43,7 +43,7 @@ export function bindProducts(
     publishProducts(readings: Parameters<(typeof hosts)[number]["publish"]>[0], deps: HostOffers) {
       for (const { publish } of hosts) publish(readings, deps);
     },
-    productHttp: hosts.flatMap(({ http }) => http),
+    productRoutes: composeProductRoutes(hosts),
     productLocal: merged(
       "local operation",
       hosts.map(({ local }) => local),

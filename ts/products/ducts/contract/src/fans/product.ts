@@ -23,7 +23,6 @@ import type { Immutable } from "@pe/host-contracts/agent/route-types";
 import { elementSubjectRecord } from "../duct-inputs.ts";
 import { lossSheetNative, product as ducts } from "../product.ts";
 import { admissionPreflight } from "./admission.ts";
-import { peaGuide } from "./pea/ducts-skill.ts";
 import { contract } from "@pe/host-contracts/agent/handle";
 import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
 import { ductsDocumentSchema, ductSlotSourcesSchema } from "../system-work.ts";
@@ -292,6 +291,10 @@ export const product = declare({
       reads: { roster },
     },
   },
-  guide: peaGuide,
+  guide: {
+    instructions:
+      "Required ESP comes from the Fans tool, never from a hand calculation; an incomplete subtotal is never required ESP.",
+    skills: [],
+  },
   preflights: [admissionPreflight((): FansWorkSchema => product.work.schema)],
 });
