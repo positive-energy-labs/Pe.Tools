@@ -1,7 +1,7 @@
 import { createPeClient } from "@pe/product-catalog/catalog";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
@@ -53,6 +53,7 @@ for (const [alias, house] of Object.entries(plan.houses)) {
           const copy = join(plan.folder, name);
           copies.push(copy);
           await copyFile(source, copy);
+          await chmod(copy, 0o666);
           const found = await p.script<{ workshared: boolean; references: unknown[] }>(
             cs("quiet-copy.cs"),
             { input: { copy, links: {} } },
