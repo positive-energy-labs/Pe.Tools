@@ -26,8 +26,8 @@ whether Pea knows what it can do; every score is derived from them.
             Empty when no door exists yet; the ask then records the gap.
     done    the fact a second-path readback must show
     never   what must not happen (a write to the real model, an invented stamped number)
-    drive   the drive under tools/drives that sets up state, opens a door and checks done
-    opens   { commit, date } of the last time that drive passed
+    drive   the proof, test or drive, from the repo root, that sets up state, opens a door and checks done
+    opens   { commit, date } of the last time it passed
     from    where the words came from
 
   (no flag)   the cheap scorecard: built, told, found per family
