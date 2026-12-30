@@ -269,7 +269,7 @@ test("Chromium: a person reviews Pea's Fans edits as one group, and undo, record
     await pea([{ target: flow, value: 420 }], "Overtake the Restore");
     const overtaken = await host.doc();
     await release("restore write");
-    await says(`Work moved to revision ${(await host.work()).revision}`);
+    await says("This changed while you were working. Review the updated values, then try again.");
     await loadsRecorded();
     await shoot("10-restore-refused");
     expect(await host.doc()).toEqual(overtaken);
