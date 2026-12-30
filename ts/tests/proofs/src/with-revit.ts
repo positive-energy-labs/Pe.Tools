@@ -6,6 +6,9 @@ import {
 import { documentKeySchema } from "@pe/host-contracts/agent/target";
 import { RevitAgentClient } from "@positive-energy/revit-client/client";
 import { resolveStateRoot } from "@positive-energy/revit-client/session-discovery";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { TestContext } from "vite-plus/test";
 import { proofHost, type ProofHost } from "./host.ts";
 import { sourceModel } from "./models.ts";
@@ -102,7 +105,10 @@ async function takeRevit(want: Want, scope: Scope) {
     cleanup(`the Host at ${instance.url} stops`, instance.stop);
     return instance;
   };
-  const instance = await hostFor({ web: false, ...want.host, revit: { launchId } });
+  const sharedRoot = mkdtempSync(join(tmpdir(), "pe-proof-shared-"));
+  cleanup("the shared folder goes", () => rmSync(sharedRoot, { recursive: true, maxRetries: 10 }));
+  mkdirSync(join(sharedRoot, "Software", PRODUCT), { recursive: true });
+  const instance = await hostFor({ web: false, ...want.host, sharedRoot, revit: { launchId } });
 
   const copy = await client.cloneDocument(
     { sourcePath: source.path, openCloned: true },
