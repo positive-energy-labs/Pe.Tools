@@ -112,6 +112,7 @@ jobs:
           sparse-checkout: |
             mise.toml
             tools/release-sandbox
+            ts/scripts/installer-records.ts
             ts/scripts/prove-installer.ts
           sparse-checkout-cone-mode: false
 
