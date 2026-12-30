@@ -73,7 +73,7 @@ async function lendHome(launchId: string, stateRoot: string, home: ProductHomeFi
   } finally {
     await rm(draft, { force: true });
   }
-  return () => rm(file, { force: true });
+  return () => remove(file);
 }
 
 async function sweepAbandoned() {
