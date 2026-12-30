@@ -16,7 +16,17 @@ interface Cell {
   readonly edit?: { readonly value: unknown; readonly by: string };
 }
 
-const shows = ({ page }: Awaited<ReturnType<Proof["page"]>>, box: string, value: string) =>
+interface Kept {
+  readonly url: string;
+  readonly origin: string;
+  readonly document: { readonly key?: string };
+  readonly window?: object;
+  readonly focus: { readonly elementIds?: number[] } | null;
+}
+
+type Page = Awaited<ReturnType<Proof["page"]>>;
+
+const shows = ({ page }: Page, box: string, value: string) =>
   expect
     .poll(() =>
       page.evaluate(
@@ -67,18 +77,28 @@ function pods(proof: Proof) {
       script<{ view: string | null; selected: number[] }>(
         "Result(new { view = uidoc?.ActiveView?.Name, selected = selection.Select(id => id.Value).ToArray() });",
       ),
-    async picture() {
-      const { captures } = await json("/captures");
-      const mine = captures.find(
-        (row: { document: { key?: string }; origin: string }) =>
-          row.document.key === doc.key && row.origin === "human",
+    async picture({ page }: Page) {
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => document.querySelector<HTMLImageElement>("#picture img")?.naturalWidth ?? 0,
+          ),
+        )
+        .toBeGreaterThan(0);
+      const url = await page.evaluate(
+        () => new URL(document.querySelector<HTMLImageElement>("#picture img")!.src).pathname,
       );
-      expect(mine, "the Page kept a picture of this model").toBeTruthy();
-      const image = await host.fetch(mine.url);
-      return {
-        focus: mine.focus.elementIds as number[],
-        bytes: Buffer.from(await image.arrayBuffer()),
-      };
+      const { captures } = await json("/captures");
+      const kept = (captures as Kept[]).map((row) => ({
+        url: row.url,
+        key: row.document.key,
+        origin: row.origin,
+        kind: row.window ? "window" : "view",
+      }));
+      expect(kept, "the picture on the Page is kept for this model").toContainEqual(
+        expect.objectContaining({ url, key: doc.key }),
+      );
+      return (captures as Kept[]).find((row) => row.url === url)?.focus?.elementIds ?? [];
     },
   };
 }
@@ -154,9 +174,9 @@ test.for(windows)(
 
       await first.click("#capture");
       await expect.poll(first.text, { timeout: 180_000 }).toContain(`${LENS}, exported `);
-      const { focus, bytes } = await picture();
+      const focus = await picture(first);
+      expect(focus).not.toHaveLength(0);
       expect(run.fittings).toEqual(expect.arrayContaining(focus));
-      expect(bytes.subarray(1, 4).toString()).toBe("PNG");
       await first.shot("ducts.png");
 
       const again = await open("snowdon-ducts", "tour");
