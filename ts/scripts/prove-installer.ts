@@ -315,7 +315,13 @@ if (values.help || !command) {
   process.exit(values.help ? 0 : 2);
 }
 if (process.platform !== "win32") {
+  need(
+    !values["throwaway-machine"],
+    "--throwaway-machine installs where it runs, so it is never sent on. Start it on that Windows machine.",
+  );
   const { emitNeedsAndExit } = await import("../tools/drive/src/fleet.ts");
-  emitNeedsAndExit("windows-desk");
+  if (read("git", ["status", "--porcelain"]).stdout)
+    console.warn("Uncommitted changes do not travel: the other machine runs HEAD.");
+  emitNeedsAndExit(positionals[0] === "revit" ? "revit" : "windows");
 }
 command();
