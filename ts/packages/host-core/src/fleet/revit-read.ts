@@ -160,7 +160,14 @@ export const dispatchRead = Effect.fn("Fleet.dispatchRead")(function* (
   const target = document?.act ?? null;
   const version = document ? documentFreshnessVersion(document) : sessionFreshnessVersion(session);
   const body = input ?? {};
-  const read = { sessionId, key, body, target, via };
+  const read = {
+    sessionId,
+    key,
+    body,
+    target,
+    via,
+    ...(native && document && { snapshotRevision: document.changeRevision }),
+  };
   const connection = document?.connection;
   const dispatched = yield* native && origin.shared && (!document || connection !== undefined)
     ? Effect.scoped(RcMap.get(origin.shared, { ...read, version, connection }))

@@ -10,9 +10,10 @@ import {
   type Address,
   type DocumentActTarget,
   type DocumentLineageEvent,
-  type DocumentMark,
   type OpenFence,
 } from "@pe/host-contracts/agent";
+import { hostOpSafety } from "@pe/host-contracts/generated";
+import { isReadEffect } from "@pe/host-contracts/contracts";
 import { interpretOpOutcome } from "@positive-energy/sdk-client/outcome";
 import {
   DocumentLineageEventSchema,
@@ -126,7 +127,7 @@ export function trackedDocumentToFleet(
 export function buildExpectedFence(
   target: DocumentActTarget,
   liveDoc?: FleetDocument,
-  reviewed?: DocumentMark,
+  pinnedRevision?: number,
 ): SdkOpenFence {
   if (
     liveDoc?.sdkFence &&
@@ -136,7 +137,7 @@ export function buildExpectedFence(
     return {
       ...liveDoc.sdkFence,
       documentKeyId: target.key,
-      revisionSequence: reviewed?.changeRevision ?? liveDoc.sdkFence.revisionSequence,
+      revisionSequence: pinnedRevision ?? liveDoc.sdkFence.revisionSequence,
       keyEpoch: target.fence.keyEpoch,
     };
   }
@@ -148,15 +149,38 @@ export function buildExpectedFence(
     documentKeyId: target.key,
     openIncarnationId: target.fence.incarnationId,
     openSequence,
-    revisionSequence: reviewed?.changeRevision ?? liveDoc?.changeRevision ?? 0,
+    revisionSequence: pinnedRevision ?? liveDoc?.changeRevision ?? 0,
     keyEpoch: target.fence.keyEpoch,
   };
+}
+
+export const DEFAULT_ACTION_TIMEOUT_MS = 600_000;
+const memberActions = new Set(
+  Object.entries(hostOpSafety)
+    .filter(([, op]) => !isReadEffect(op.effect))
+    .map(([key]) => key),
+);
+
+export function actionBudgetMs({ key, body }: Attempt) {
+  if (!memberActions.has(key)) return undefined;
+  if (
+    key === "scripting.execute" &&
+    body &&
+    typeof body === "object" &&
+    "timeoutSeconds" in body &&
+    typeof body.timeoutSeconds === "number" &&
+    body.timeoutSeconds > 0
+  )
+    return Math.min(body.timeoutSeconds, 3600) * 1000;
+  return DEFAULT_ACTION_TIMEOUT_MS;
 }
 
 export function buildOpRequestEnvelope(
   attempt: Attempt,
   liveDoc?: FleetDocument,
 ): OpRequestEnvelope {
+  const budget = actionBudgetMs(attempt);
+  const scriptOverheadMs = attempt.key === "scripting.execute" ? 60_000 : 0;
   const via = attempt.via?.trim();
   const metadata: Record<string, JsonValue> = {
     ...(via ? { via } : {}),
@@ -168,9 +192,14 @@ export function buildOpRequestEnvelope(
   return {
     requestId: attempt.requestId,
     opName: attempt.key,
+    ...(budget !== undefined && { timeoutMs: budget + scriptOverheadMs }),
     input: (attempt.body ?? {}) as JsonValue,
     expectedFence: attempt.target
-      ? buildExpectedFence(attempt.target, liveDoc, attempt.reviewed)
+      ? buildExpectedFence(
+          attempt.target,
+          liveDoc,
+          attempt.reviewed?.changeRevision ?? attempt.snapshotRevision,
+        )
       : null,
     expectedProductId: PE_TOOLS_PRODUCT_ID,
     ...(Object.keys(metadata).length > 0 ? { metadata } : {}),

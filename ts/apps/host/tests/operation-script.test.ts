@@ -235,6 +235,8 @@ describe("operation-script contracts and real in-process Host execution", () => 
       "public sealed class Run : PeScriptContainer { public override void Execute() => Result(new { ok = true }); }\n",
     );
 
+    const wireRevisions: number[] = [];
+    const wireBudgets: (number | undefined)[] = [];
     let probeMatches = false;
     let mutateProbePodOnProbe = false;
     let dropProbeResponse = false;
@@ -270,6 +272,8 @@ describe("operation-script contracts and real in-process Host execution", () => 
         const requestId = String(raw.requestId ?? randomUUID());
         const opBody = ((raw.body ?? raw.request) as Record<string, unknown> | undefined) ?? {};
         if (opKey !== "host.ops.catalog") {
+          wireBudgets.push(request.timeoutMs ?? undefined);
+          wireRevisions.push(request.expectedFence?.revisionSequence ?? -1);
           dispatched.push({ key: opKey, requestId, body: opBody });
         }
         if (opKey === "host.ops.catalog") {
@@ -306,6 +310,7 @@ describe("operation-script contracts and real in-process Host execution", () => 
           }
           if (mutateProbePodOnProbe) {
             mutateProbePodOnProbe = false;
+            host.advanceWithoutEvent(27);
             return Effect.promise(async () => {
               await writeFile(
                 join(podsRoot, "probe-pod", "src", "Run.cs"),
@@ -405,7 +410,9 @@ describe("operation-script contracts and real in-process Host execution", () => 
 
       probeMatches = true;
       mutateProbePodOnProbe = true;
+      host.advanceWithoutEvent(26);
       expect((await run(probe)).state).toBe("succeeded");
+      expect(wireRevisions.slice(3)).toEqual([26, 27]);
       const probePair = dispatched.slice(3);
       expect(probePair.map((d) => d.key)).toEqual(["revit.detail.elements", "scripting.execute"]);
       expect(probePair[0]!.requestId).not.toBe(probePair[1]!.requestId);
@@ -418,7 +425,12 @@ describe("operation-script contracts and real in-process Host execution", () => 
         "public sealed class Run : PeScriptContainer { public override void Execute() => Result(new { ok = true }); }\n",
       );
 
-      const inline = await run({ scriptContent: 'WriteLine("inline-preview");', rollback: true });
+      const inline = await run({
+        scriptContent: 'WriteLine("inline-preview");',
+        rollback: true,
+        timeoutSeconds: 300,
+      });
+      expect(wireBudgets).toEqual([660000, 660000, undefined, undefined, 660000, 360000]);
       expect(inline.state).toBe("succeeded");
       expect(dispatched.slice(5)).toMatchObject([
         { key: "scripting.execute", body: { rollback: true } },

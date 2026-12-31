@@ -21,6 +21,7 @@ type NavigationWork = NavigationSnapshot["works"][number];
 type NoticeDraft = Omit<NoticeRow, "act"> & Partial<Pick<NoticeRow, "act">>;
 
 export interface NoticeSources {
+  readonly isQueued?: (id: string) => boolean;
   readonly receipts: readonly { readonly revision: number; readonly action: ActionReceipt }[];
   readonly works: readonly NavigationWork[];
   readonly machine: Machine | null;
@@ -45,12 +46,13 @@ const RECEIPT_GROUP: Partial<Record<ActionReceipt["state"], NoticeDraft["group"]
   failed: "failed",
 };
 
-function receiptRow({
-  revision,
-  action: receipt,
-}: NoticeSources["receipts"][number]): NoticeDraft | null {
+function receiptRow(
+  { revision, action: receipt }: NoticeSources["receipts"][number],
+  isQueued: NoticeSources["isQueued"],
+): NoticeDraft | null {
   const who = callerWord(receipt.caller);
   const last = receipt.steps?.at(-1);
+  const waiting = last && isQueued?.(last.id);
   const refusedTail =
     receipt.state === "incomplete" && last?.state === "failed" && last.notDispatched === true;
   const refused = (receipt.state === "failed" && receipt.notDispatched === true) || refusedTail;
@@ -66,11 +68,12 @@ function receiptRow({
       key: `action:${receipt.id}`,
       group,
       revision,
-      verb: receipt.state,
+      verb: waiting ? "waiting" : receipt.state,
       what: receipt.key === "instances.open" ? "Opening model" : receipt.key,
       where: who,
-      says:
-        receipt.key === "instances.open"
+      says: waiting
+        ? "Waiting for Revit. Nothing has run for this step."
+        : receipt.key === "instances.open"
           ? last?.key === "instances.open.start"
             ? "Starting Revit…"
             : "Waiting for the model to open in Revit…"
@@ -237,7 +240,7 @@ export function buildRuns(sources: NoticeSources, now: number): RegisterRow[] {
     ...sources.receipts.flatMap((receipt) => {
       const caller = receipt.action.caller;
       const threadId = caller.kind === "pea" ? caller.thread : null;
-      const parent = receiptRow(receipt);
+      const parent = receiptRow(receipt, sources.isQueued);
       return [
         ...(parent ? [identify(parent, receipt, threadId)] : []),
         ...nativeTouchedRows(receipt.action).map((row) => identify(row, receipt, threadId)),

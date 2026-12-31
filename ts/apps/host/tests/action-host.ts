@@ -66,6 +66,8 @@ import {
 import { settle } from "./effect-test.ts";
 
 export interface TestWireRequest {
+  readonly expectedFence?: OpRequestEnvelope["expectedFence"];
+  readonly timeoutMs?: OpRequestEnvelope["timeoutMs"];
   readonly method: "GET" | "POST";
   readonly path: string;
   readonly body?: string;
@@ -248,6 +250,8 @@ export function exchangeRevitTransport(options: {
     return {
       method: "POST",
       path: "/op/run",
+      expectedFence: req.expectedFence,
+      timeoutMs: req.timeoutMs,
       body: JSON.stringify({
         requestId: req.requestId,
         key: req.opName,
@@ -728,6 +732,9 @@ export async function bootHost(options: {
     revitRead: Context.get(serviceContext, RevitRead),
     homeRead: Context.get(serviceContext, HomeRead),
     homesService: Context.get(serviceContext, HomesService),
+    advanceWithoutEvent: (revision: number) => {
+      currentRevision = revision;
+    },
     emitDocumentChanged: (revision: number) => updateDocument("DocumentChanged", revision),
     journal: Context.get(serviceContext, ActionJournal),
     runs: Context.get(serviceContext, RunRegistry),

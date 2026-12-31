@@ -14,6 +14,7 @@ import {
   type TrackedDocumentSummary,
 } from "@positive-energy/sdk-client/protocol";
 import {
+  Cause,
   Clock,
   Context,
   Deferred,
@@ -49,9 +50,11 @@ import {
 } from "../services.ts";
 import {
   acceptsReportedOpening,
+  actionBudgetMs,
   buildOpRequestEnvelope,
   classifyOpEnvelope,
   decodeLineagePayload,
+  DEFAULT_ACTION_TIMEOUT_MS,
   encodeOpEnvelopeBytes,
   isUnknownRequestEnvelope,
   liveProjectHome,
@@ -65,7 +68,6 @@ import {
 
 const DEFAULT_POLL_DELAY: Duration.Input = "250 millis";
 const DEFAULT_MAX_SETTLEMENT_POLLS = 240;
-const DEFAULT_MAX_LIVE_WAIT: Duration.Input = "10 minutes";
 const DEFAULT_CANCEL_RETRY_TIMEOUT: Duration.Input = "1 second";
 
 export interface RevitFleetLimitsConfig {
@@ -87,7 +89,6 @@ export const RevitFleetLimits = Context.Reference<RevitFleetLimitsConfig>("pe/Re
     eventBuffer: 256,
     pollDelay: DEFAULT_POLL_DELAY,
     maxSettlementPolls: DEFAULT_MAX_SETTLEMENT_POLLS,
-    maxLiveWait: DEFAULT_MAX_LIVE_WAIT,
     cancelRetryTimeout: DEFAULT_CANCEL_RETRY_TIMEOUT,
   }),
 });
@@ -170,6 +171,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
 
       const sessions = new Map<string, SessionEntry>();
       const sessionWaiters = new Map<string, Array<Deferred.Deferred<void>>>();
+      const queueChanges = yield* Effect.acquireRelease(PubSub.sliding<void>(1), PubSub.shutdown);
       const activeAttempts = new Map<string, ActiveAttempt>();
       const settledAttempts = new Map<string, SettledAttempt>();
       let transportComplete = true;
@@ -286,7 +288,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
 
       const pollDelay = limits.pollDelay ?? DEFAULT_POLL_DELAY;
       const maxPolls = limits.maxSettlementPolls ?? DEFAULT_MAX_SETTLEMENT_POLLS;
-      const maxLiveWait = Duration.fromInputUnsafe(limits.maxLiveWait ?? DEFAULT_MAX_LIVE_WAIT);
       const deliveryWindow = Duration.times(Duration.fromInputUnsafe(pollDelay), maxPolls + 1);
       const cancelRetryTimeout = limits.cancelRetryTimeout ?? DEFAULT_CANCEL_RETRY_TIMEOUT;
 
@@ -319,9 +320,30 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         entry: SessionEntry,
         job: SlotJob,
       ): Effect.fn.Return<Dispatched, never, Scope.Scope> {
-        const { attempt, request, active } = job;
+        const { attempt, active } = job;
+        let request = job.request;
         const initialRef = entry.ref;
-        const reviewed = attempt.reviewed;
+        const { reviewed, target } = attempt;
+        if (target && !reviewed && attempt.snapshotRevision === undefined) {
+          const docs = yield* transport
+            .listDocs(attempt.sessionId)
+            .pipe(
+              Effect.retry({ while: (error) => Cause.isTimeoutError(error.cause) }),
+              Effect.timeout(actionBudgetMs(attempt) ?? 60_000),
+              Effect.result,
+              Effect.raceFirst(Deferred.await(active.done).pipe(Effect.as(null))),
+            );
+          if (!docs || active.state === "cancelled-before-dispatch") return cancelledDispatched;
+          if (docs._tag === "Failure")
+            return refusedDispatched("Revit could not confirm the document before dispatch.");
+          const summary = docs.success.find((doc) => doc.key.id === target.key);
+          const live = summary && trackedDocumentToFleet(attempt.sessionId, summary);
+          if (!live || !sameOpenFence(target.fence, live.act.fence))
+            return refusedDispatched("The Revit document opening changed. Select it again.");
+          request = buildOpRequestEnvelope(attempt, live);
+        }
+        active.state = "dispatched";
+        yield* PubSub.publish(queueChanges, undefined);
         yield* Effect.forkScoped(
           Deferred.await(active.cancelRequested).pipe(
             Effect.flatMap((first) => deliverCancel(active, first)),
@@ -334,6 +356,9 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         let reposted = false;
         let polls = 0;
         let liveSince: number | null = null;
+        const maxLiveWait = Duration.fromInputUnsafe(
+          limits.maxLiveWait ?? Math.max(DEFAULT_ACTION_TIMEOUT_MS, request.timeoutMs ?? 0),
+        );
 
         const recoverFinalClaim = Effect.fnUntraced(function* (fallbackMessage: string) {
           const recovered = yield* Effect.result(
@@ -530,7 +555,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
             while (true) {
               const job = yield* restore(nextQueuedJob(entry));
               if (!job) return;
-              job.active.state = "dispatched";
               const exit = yield* Effect.exit(restore(executeJobOnWire(entry, job)));
               const settled: Dispatched = Exit.isSuccess(exit)
                 ? exit.value
@@ -1009,6 +1033,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         activeAttempts.set(attempt.requestId, active);
         entry.waiting.push({ attempt, request, active });
         Queue.offerUnsafe(entry.notify, undefined);
+        yield* PubSub.publish(queueChanges, undefined);
 
         return yield* Deferred.await(done);
       });
@@ -1099,6 +1124,8 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
       });
 
       return RevitFleet.of({
+        queueChanges: Stream.fromPubSub(queueChanges),
+        isQueued: (id) => activeAttempts.get(id)?.state === "queued",
         roster,
         events,
         dispatch,

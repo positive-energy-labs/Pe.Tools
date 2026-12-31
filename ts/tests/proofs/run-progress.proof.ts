@@ -3,12 +3,12 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, test } from "vite-plus/test";
+import { runRuntime, sampleFor } from "./src/run-runtime.ts";
 import { withRevit } from "./src/with-revit.ts";
 
-test(
-  "Notify reports live counts through a busy Revit write that Stop rolls back",
-  withRevit(
-    { year: 2026, model: "snowdon-26" },
+function progress(year: number) {
+  return withRevit(
+    { year, model: sampleFor(year) },
     async ({ host, script, revit, doc, evidence, folder, signal }) => {
       const record = (event: string, value: unknown) => {
         const row = JSON.stringify({ at: Date.now(), event, value });
@@ -24,6 +24,7 @@ test(
         expect(response.status, JSON.stringify(value)).toBe(200);
         return value;
       };
+      await runRuntime(script, year, record);
       const read = "Result(doc.ProjectInformation.Name);";
       const original = await script<string>(read);
       const target = { language: "cs", sessionId: revit.launchId, documentKey: doc.key };
@@ -114,5 +115,11 @@ throw new System.Exception("Stop did not arrive");`;
       const current = (await revit.client.listDocs()).documents.find((d) => d.key.id === doc.key);
       expect(current?.fence.openIncarnationId).toBe(doc.fence.openIncarnationId);
     },
-  ),
-);
+  );
+}
+
+for (const year of [2024, 2025, 2026])
+  test(
+    `${year}-single Notify reports live counts through a busy Revit write that Stop rolls back`,
+    progress(year),
+  );

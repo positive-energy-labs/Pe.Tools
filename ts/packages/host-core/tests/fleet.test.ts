@@ -42,6 +42,8 @@ import {
   type FleetEvent,
   type RevitFleetLimitsConfig,
 } from "../src/fleet/index.ts";
+import { buildOpRequestEnvelope } from "../src/fleet/wire.ts";
+import { dispatchRead } from "../src/fleet/revit-read.ts";
 import { FeedDepsNoopLayer } from "../src/reads/index.ts";
 import {
   ActionJournal,
@@ -182,6 +184,239 @@ const nextEventMatching = (
   });
 
 describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
+  for (const scenario of [
+    "events delayed",
+    "versioned and unversioned reads",
+    "queued behind write",
+    "reviewed",
+    "reopened",
+    "key epoch changed",
+  ]) {
+    effectTest(`dispatch fence: ${scenario}`, () =>
+      Effect.gen(function* () {
+        const {
+          controls: { revit },
+          fleet,
+        } = yield* bootFleet("dispatch-fence");
+        const events = yield* Queue.unbounded<FleetEvent>();
+        yield* fleet.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const initial = {
+          key: DOC_KEY_1,
+          openIncarnationId: "inc-1",
+          openSequence: 1,
+          revisionSequence: 16,
+        };
+        yield* revit.setDocs("s1", [makeTrackedDoc(initial)]);
+        yield* revit.addSession(makeSession("s1", 101));
+        yield* nextEventMatching(
+          events,
+          (e) => e.type === "roster" && e.roster.documents.length === 1,
+        );
+        const doc = (yield* fleet.roster).documents[0]!;
+        const action = (requestId: string) =>
+          fleet.dispatch({
+            requestId,
+            intentSha: sha256Hex(requestId),
+            sessionId: "s1",
+            key: "scripting.execute",
+            body: {},
+            target: doc.act,
+            via: null,
+            ...(scenario === "reviewed" && { reviewed: documentMarkOf(doc) }),
+          });
+        const queued = scenario === "queued behind write";
+        const hold = yield* revit.holdOp("first");
+        const first = queued ? yield* Effect.forkChild(action("first")) : undefined;
+        if (first) yield* Deferred.await(hold.started);
+        const waiting = queued ? yield* Effect.forkChild(action("readback")) : undefined;
+        if (waiting) yield* Effect.yieldNow;
+        const current = makeTrackedDoc({
+          ...initial,
+          revisionSequence: 26,
+          ...(scenario === "reopened" && { openIncarnationId: "inc-2" }),
+          ...(scenario === "key epoch changed" && { keyEpoch: 1 }),
+        });
+        if (queued) {
+          yield* revit.pushEvent(
+            "s1",
+            makeSseEvent(2, SSE_EVENT_TYPES.docChanged, current as never),
+          );
+          yield* nextEventMatching(events, (e) => e.type === "document-changed");
+        } else yield* revit.setDocs("s1", [current]);
+        const sent: OpRequestEnvelope[] = [];
+        yield* revit.setHandler("s1", (_, request) => {
+          sent.push(request);
+          return Effect.succeed(
+            makeOpEnvelope({
+              requestId: request.requestId,
+              opName: request.opName,
+              ...(request.expectedFence?.revisionSequence === current.fence.revisionSequence
+                ? { verdict: "committed" as const, result: {} }
+                : {
+                    verdict: "rejected" as const,
+                    error: {
+                      code: ERROR_CODES.DOC_FENCE_MISMATCH,
+                      message: "Revision changed",
+                      retryable: false,
+                    },
+                  }),
+            }),
+          );
+        });
+        if (first) {
+          yield* hold.release();
+          yield* Fiber.join(first);
+        }
+        if (scenario === "versioned and unversioned reads") {
+          const scope = {
+            documentKey: doc.act.key,
+            bridgeSessionId: doc.sessionId,
+            documentFence: doc.act.fence,
+          };
+          const read = (origin: { caller: string } | { requestId: string }) =>
+            dispatchRead(fleet, scope, "revit.detail.elements", {}, null, origin);
+          expect((yield* Effect.result(read({ caller: "host" })))._tag).toBe("Failure");
+          expect((yield* Effect.result(read({ requestId: "unversioned" })))._tag).toBe("Success");
+          expect(sent.map((r) => r.expectedFence?.revisionSequence)).toEqual([16, 26]);
+          return;
+        }
+        const result = waiting ? yield* Fiber.join(waiting) : yield* action("readback");
+        if (scenario === "reopened" || scenario === "key epoch changed") {
+          expect(result.outcome.kind).toBe("refused");
+          expect(sent).toHaveLength(0);
+        } else {
+          expect(result.outcome.kind).toBe(scenario === "reviewed" ? "refused" : "succeeded");
+          expect(sent.map((r) => r.expectedFence)).toEqual([
+            scenario === "reviewed" ? makeTrackedDoc(initial).fence : current.fence,
+          ]);
+        }
+      }),
+    );
+  }
+
+  for (const scenario of ["busy", "stop", "expired"])
+    effectTest("dispatch fence: pending listDocs " + scenario, () =>
+      Effect.gen(function* () {
+        const mem = createInMemoryTestLayer({ serviceName: "dispatch-stop" });
+        const started = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        let pause = false;
+        let sent = 0;
+        const transport = Layer.effect(
+          RevitTransport,
+          Effect.gen(function* () {
+            const base = yield* RevitTransport;
+            return RevitTransport.of({
+              ...base,
+              listDocs: (sid) =>
+                Effect.gen(function* () {
+                  if (pause) {
+                    yield* Deferred.succeed(started, undefined);
+                    yield* Deferred.await(resume);
+                  }
+                  return yield* base.listDocs(sid);
+                }).pipe(
+                  Effect.timeout("15 seconds"),
+                  Effect.catchTag("TimeoutError", (cause) =>
+                    Effect.fail(new TransportLost({ sessionId: sid, sent: "uncertain", cause })),
+                  ),
+                ),
+              invokeOp: (sid, request) =>
+                Effect.gen(function* () {
+                  sent++;
+                  if (!pause) return yield* base.invokeOp(sid, request);
+                  yield* Deferred.succeed(started, undefined);
+                  yield* Deferred.await(resume);
+                  return yield* base.invokeOp(sid, request);
+                }).pipe(
+                  Effect.timeout("15 seconds"),
+                  Effect.catchTag("TimeoutError", (cause) =>
+                    Effect.fail(new TransportLost({ sessionId: sid, sent: "uncertain", cause })),
+                  ),
+                ),
+              getOp: (sid, requestId) =>
+                scenario === "busy" && sent
+                  ? Effect.gen(function* () {
+                      const done = yield* Deferred.isDone(resume);
+                      return makeOpEnvelope({
+                        requestId,
+                        opName: "scripting.execute",
+                        verdict: done ? "committed" : "running",
+                        result: done ? {} : undefined,
+                      });
+                    })
+                  : base.getOp(sid, requestId),
+            });
+          }),
+        ).pipe(Layer.provide(mem.layer));
+        const ctx = yield* Layer.build(
+          fleetLayer.pipe(Layer.provide(Layer.merge(mem.layer, transport))),
+        );
+        const fleet = Context.get(ctx, RevitFleet);
+        const revit = mem.controls.revit;
+        yield* revit.setDocs("s1", [
+          makeTrackedDoc({
+            key: DOC_KEY_1,
+            openIncarnationId: "inc-1",
+            openSequence: 1,
+            revisionSequence: 1,
+          }),
+        ]);
+        yield* revit.addSession(makeSession("s1", 101));
+        yield* fleet.events.pipe(
+          Stream.filter((e) => e.type === "roster" && e.roster.documents.length === 1),
+          Stream.runHead,
+        );
+        const run = (requestId: string) =>
+          fleet.dispatch({
+            requestId,
+            intentSha: sha256Hex(requestId),
+            sessionId: "s1",
+            key: "scripting.execute",
+            body: { timeoutSeconds: 20 },
+            target: makeAct(DOC_KEY_1, "inc-1", "1"),
+            via: null,
+          });
+        pause = true;
+        const pending = yield* Effect.forkChild(run("paused"));
+        yield* Deferred.await(started);
+        expect(fleet.isQueued?.("paused")).toBe(true);
+        if (scenario === "expired") {
+          yield* TestClock.adjust("21 seconds");
+          expect((yield* Fiber.join(pending)).outcome.kind).toBe("refused");
+          expect(sent).toBe(0);
+          return;
+        }
+        if (scenario === "busy") {
+          yield* TestClock.adjust("16 seconds");
+          expect(pending.pollUnsafe()).toBeUndefined();
+          expect(fleet.isQueued?.("paused")).toBe(true);
+          expect(sent).toBe(0);
+          yield* Deferred.succeed(resume, undefined);
+          yield* TestClock.adjust("1 second");
+          expect((yield* Fiber.join(pending)).outcome.kind).toBe("succeeded");
+          expect(sent).toBe(1);
+          expect(fleet.isQueued?.("paused")).toBe(false);
+          return;
+        }
+        yield* fleet.cancel("paused");
+        expect((yield* Fiber.join(pending)).outcome).toEqual({
+          kind: "cancelled",
+          notDispatched: true,
+        });
+        pause = false;
+        const next = yield* Effect.forkChild(run("next"));
+        yield* TestClock.adjust("1 second");
+        expect(next.pollUnsafe()).toBeDefined();
+        yield* Deferred.succeed(resume, undefined);
+        expect((yield* Fiber.join(next)).outcome.kind).toBe("succeeded");
+        expect(revit.executionCount("s1", "paused")).toBe(0);
+      }),
+    );
+
   effectTest(
     "1. Stop Bug 1B: cancel(requestId) bypasses serial slot and cancels mid-flight without waiting on POST /op/run",
     () =>
@@ -2258,19 +2493,19 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             roster: Stream.make({ sessions: [session], complete: true }).pipe(
               Stream.concat(Stream.never),
             ),
-            listDocs: () => Effect.succeed([]),
+            listDocs: () =>
+              Effect.succeed([
+                makeTrackedDoc({
+                  key: opening.key,
+                  openIncarnationId: opening.fence.incarnationId,
+                  openSequence: 10,
+                  revisionSequence: 1,
+                  title: "Clinic.rvt",
+                }),
+              ]),
             getOp: (_sid, requestId) => Effect.succeed(unknownRequestEnvelope(requestId)),
             cancelOp: (_sid, requestId) => Effect.succeed(cancelResult(requestId)),
-            events: () =>
-              Stream.make(
-                docEvent(opening.fence.incarnationId, 0, {
-                  openSequence: 10,
-                  key: opening.key,
-                  title: "Clinic.rvt",
-                  isActive: true,
-                  changeRevision: 1,
-                }),
-              ).pipe(Stream.concat(Stream.never)),
+            events: () => Stream.never,
             invokeOp: (_sessionId, request) =>
               Effect.succeed(
                 makeOpEnvelope({
@@ -2887,6 +3122,7 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
     serviceName: string,
     script: Script,
     limits: Partial<RevitFleetLimitsConfig>,
+    operation = { key: "revit.slow", body: {} },
   ) =>
     Effect.gen(function* () {
       const mem = createInMemoryTestLayer({ serviceName });
@@ -2935,8 +3171,7 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
           requestId: "slow",
           intentSha: sha256Hex("slow"),
           sessionId: "s1",
-          key: "revit.slow",
-          body: {},
+          ...operation,
           target: null,
           via: null,
         }),
@@ -3014,6 +3249,50 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
         const { value } = yield* settle(run, 40);
         expect(value.outcome.kind).toBe("succeeded");
       }),
+  );
+
+  effectTest("member actions get a Host budget, reads and SDK operations keep theirs", () =>
+    Effect.sync(() => {
+      const request = (key: string) =>
+        buildOpRequestEnvelope({
+          key,
+          requestId: "budget",
+          intentSha: sha256Hex(key),
+          sessionId: "s1",
+          body: {},
+          target: null,
+          via: null,
+        });
+      expect(request("scripting.execute").timeoutMs).toBe(660_000);
+      for (const key of ["family.build", "families.apply"])
+        expect(request(key).timeoutMs, key).toBe(600000);
+      for (const key of ["revit.detail.elements", "family.look", "docs.open", "docs.save"])
+        expect(request(key).timeoutMs, key).toBeUndefined();
+    }),
+  );
+
+  effectTest("a long script still owns its session after ten minutes of healthy claims", () =>
+    Effect.gen(function* () {
+      const reply = (requestId: string, done = false) =>
+        Effect.succeed(
+          makeOpEnvelope({
+            requestId,
+            opName: "scripting.execute",
+            verdict: done ? "committed" : "running",
+            ...(done && { result: {} }),
+          }),
+        );
+      const { run } = yield* scriptedFleet(
+        "long-script",
+        { post: (id) => reply(id), get: (id, n) => reply(id, n === 11) },
+        { pollDelay: "1 minute", maxSettlementPolls: 2 },
+        { key: "scripting.execute", body: { timeoutSeconds: 720 } },
+      );
+      yield* TestClock.adjust("601 seconds");
+      expect(run.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 minute");
+      expect((yield* Fiber.join(run)).outcome.kind).toBe("succeeded");
+    }),
   );
 
   effectTest("d. a never-settling live attempt still ends at maxLiveWait", () =>
