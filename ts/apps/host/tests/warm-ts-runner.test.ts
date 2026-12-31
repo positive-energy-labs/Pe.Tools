@@ -40,9 +40,10 @@ const caller = {
   readOnly: false,
 } as const;
 const sdk = resolve(import.meta.dirname, "../dist/sdk");
-function fixture() {
+function fixture(seed?: (db: DatabaseSync) => void) {
   const folder = temp();
   const db = openPeDb(join(folder, "pe.db"));
+  seed?.(db.raw);
   const observed = new DatabaseSync(db.path, { readOnly: true });
   const operator = new RevitAgentClient({
     cliBinary: "dotnet",
@@ -63,6 +64,49 @@ function fixture() {
     runner.start(requestSchema.parse({ language: "ts", source, ...options }), caller);
   return { run, runner, observed, operator, pipeName };
 }
+test("Pod job receipts keep their own recovery and never displace openable runs", () => {
+  const { runner, observed } = fixture((db) => {
+    const insert = db.prepare(
+      "INSERT INTO run (id, created_ms, status, receipt_json) VALUES (?, ?, ?, ?)",
+    );
+    insert.run(
+      "old",
+      1,
+      "succeeded",
+      JSON.stringify({
+        runId: "old",
+        language: "cs",
+        mode: "read",
+        startedAt: 1,
+        status: "succeeded",
+      }),
+    );
+    for (let i = 0; i < 50; i++) {
+      const status = i === 0 ? "running" : "succeeded";
+      insert.run(
+        "pod-job:activity:" + i,
+        2 + i,
+        status,
+        JSON.stringify({
+          kind: "pod-job",
+          job: "activity",
+          trigger: "interval",
+          incarnation: "live",
+          status,
+          ms: 454,
+          error: null,
+        }),
+      );
+    }
+  });
+  expect(runner.list().map((r) => r.runId)).toEqual(["old"]);
+  expect(runner.get("old")?.language).toBe("cs");
+  expect(runner.get("pod-job:activity:0")).toBeUndefined();
+  expect(
+    observed.prepare("SELECT status FROM run WHERE id = 'pod-job:activity:0'").get()?.status,
+  ).toBe("running");
+});
+
 const ping = `import {revit} from "@pe/revit";
 import {place} from "@pe/sdk";
 export default async (input:number)=>({pid:process.pid,server:(await revit().servePing()).pid,input,place:typeof place.publishPage})`;

@@ -231,8 +231,9 @@ public sealed class RevitScriptExecutionService(
             RequireTargetLifetime(ui, document);
             var active = ui.ActiveUIDocument;
             var uidoc = document != null && active?.Document.Equals(document) == true ? active : null;
+            using var progress = envelopeOptions is null ? null : new RunProgress(executionId);
             context = new RevitScriptContext(ui, uidoc, document, uidoc?.Selection.GetElementIds().ToList() ?? [],
-                version, output.Artifacts, cancellation.Token, output.WriteLine, notificationSink, request.Input, directory);
+                version, output.Artifacts, cancellation.Token, output.WriteLine, progress is null ? notificationSink : progress.Notify, request.Input, directory);
             stage = "runtime";
             typeName = type.FullName;
             ExecuteContainer(type, context, request, cancellation, output, diagnostics, within, envelopeOptions, out envelope);

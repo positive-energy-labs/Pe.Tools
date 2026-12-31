@@ -32,6 +32,7 @@ const presentRun = (
   const {
     result: _r,
     error: _e,
+    progress: _p,
     ...safe
   } = clean as RunReceipt & { resultArtifact?: unknown; output?: unknown };
   return (delete safe.resultArtifact, delete safe.output, safe);

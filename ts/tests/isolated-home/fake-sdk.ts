@@ -55,10 +55,17 @@ if (args[0] !== "serve" || !args.includes("--stdio")) {
 
 const logPath = path.join(__dirname, "argv.log");
 const worldPath = path.join(__dirname, "world.json");
+const closedDocs = new Set();
+let worldRev = null;
 
 function loadWorld() {
   try {
-    return JSON.parse(fs.readFileSync(worldPath, "utf8"));
+    const world = JSON.parse(fs.readFileSync(worldPath, "utf8"));
+    if (world.rev !== worldRev) {
+      closedDocs.clear();
+      worldRev = world.rev;
+    }
+    return world;
   } catch {
     return { replies: {} };
   }
@@ -151,8 +158,24 @@ rl.on("line", (line) => {
     if (method === "sessions.list" && result && !Array.isArray(result) && Array.isArray(result.sessions)) {
       result = result.sessions;
     }
-    if (method === "docs.list" && result && Array.isArray(result)) {
-      result = { documents: result };
+    if (method === "docs.list" && result) {
+      const documents = Array.isArray(result) ? result : result.documents;
+      if (Array.isArray(documents)) {
+        result = {
+          documents: documents.filter((doc) => !closedDocs.has(doc && doc.key && doc.key.id)),
+        };
+      }
+    }
+    if (
+      method === "ops.invoke" &&
+      params &&
+      params.opName === "docs.close" &&
+      result &&
+      result.result &&
+      result.result.closed === true &&
+      typeof result.result.documentKeyId === "string"
+    ) {
+      closedDocs.add(result.result.documentKeyId);
     }
     if (
       method === "ops.invoke" &&
@@ -204,10 +227,12 @@ export function fakeSdk(dir: string) {
   writeFileSync(join(bin, "dotnet"), PROGRAM);
   chmodSync(join(bin, "dotnet"), 0o755);
   writeFileSync(join(bin, "argv.log"), "");
+  let rev = 0;
   return {
     bin,
     path: `${bin}:${process.env.PATH ?? ""}`,
-    say: (world: SdkWorld) => writeFileSync(join(bin, "world.json"), JSON.stringify(world)),
+    say: (world: SdkWorld) =>
+      writeFileSync(join(bin, "world.json"), JSON.stringify({ ...world, rev: ++rev })),
     asked: () =>
       readFileSync(join(bin, "argv.log"), "utf8")
         .split("\n")

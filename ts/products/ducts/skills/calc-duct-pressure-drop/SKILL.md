@@ -1,6 +1,6 @@
 ---
 name: calc-duct-pressure-drop
-description: Use for any ductwork airflow question - what a unit (ERV, MUAS, fan coil, AHU) connects or ties into, what it feeds or draws from, which way air flows - and for duct pressure drop, static pressure or required ESP. Reads the fan calc and explains its path ends, blockers and sourced inputs.
+description: Air and ductwork only (not piping) for fan connectivity, airflow direction, duct pressure drop, static pressure, and required ESP. Reads the fan calc (path ends, blockers, sourced inputs); incomplete paths never yield required ESP.
 finds: pressure drop, pdrop, static pressure, esp, external static, friction, duct losses, fan static, can the fan handle it, critical path, size my ducts, duct sizing, trunk size, what size duct, bigger return, air on the second floor, airflow problem, inches of water
 ---
 

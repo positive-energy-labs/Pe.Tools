@@ -70,7 +70,7 @@ const stages: [cell: string, subject: string | undefined, value: any, says: stri
     "rules",
     "elbow-1d-le10",
     { table: "CD3-9" },
-    "Round Elbow 1 D · D ≤ 10 in · Loss table CD3-2 → CD3-9",
+    "Round Elbow 1 D · 3 to 10 in · Loss table CD3-2 → CD3-9",
   ],
   [
     "catalogs",
@@ -82,7 +82,7 @@ const stages: [cell: string, subject: string | undefined, value: any, says: stri
     "ruleAssignments",
     "Odd Boot",
     { rule: "elbow-1d-le10" },
-    "Odd Boot · Priced as each fitting's own match → Round Elbow 1 D · D ≤ 10 in",
+    "Odd Boot · Priced as each fitting's own match → Round Elbow 1 D · 3 to 10 in",
   ],
   [
     "kinds",

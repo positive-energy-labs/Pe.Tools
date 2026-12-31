@@ -573,3 +573,16 @@ it("uses SR5-15 on a rectangular bullhead and refuses an oversized SR5-5 branch"
   expect(outside.lossInWg).toBeNull();
   expect(outside.unpriced).toMatch(/SR5-5.*Ab\/Ac 2/);
 });
+
+itWithPrivateTables(
+  "a high SD5-9 branch loss identifies both sections and their own velocities",
+  () => {
+    const p = priceLeg(teeLeg([round(8), round(8), round(6)], 0, 2, 100, 1100), privateGrids);
+    expect(p.lossInWg).toBeNull();
+    expect(p.implausible?.reasons).toEqual(["drop"]);
+    expect(p.unpriced).toContain(
+      "Round Tee 27, 8 in common at 3151 fpm (1100 cfm), 6 in branch at 509 fpm (100 cfm)",
+    );
+    expect(p.unpriced).toContain("SD5-9 Cb");
+  },
+);

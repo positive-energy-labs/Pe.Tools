@@ -22,6 +22,8 @@ type Run = {
   effect?: "confirmed" | "unchanged" | "unknown";
   member?: string;
   durationMs?: number;
+  elapsedMs?: number;
+  progress?: { text: string; at: number };
   failureClass?: string;
   effectiveTier?: string;
   imports?: string[];
@@ -33,6 +35,8 @@ type Run = {
   steps?: { requestId: string; method: string; state: string }[];
 };
 
+const elapsed = (r: Run) =>
+  r.elapsedMs === undefined ? undefined : `${Math.floor(r.elapsedMs / 1000)}s`;
 const phaseOf = (r: Run) =>
   r.waitingFor
     ? "Waiting for run " + r.waitingFor
@@ -122,7 +126,9 @@ export function RunsRoute() {
               title: r.member ?? `${r.language} (${r.mode})`,
               meta: `${verdictOf(r)}${r.effect === "unknown" || (verdictOf(r) !== "ok" && r.effect === "confirmed") ? ` · ${r.effect}` : ""}${r.durationMs !== undefined ? ` · ${r.durationMs}ms` : ""}`,
               sub: r.phase
-                ? [phaseOf(r), r.invokedCalls?.at(-1), r.sessionId].filter(Boolean).join(" · ")
+                ? [elapsed(r), r.progress?.text, phaseOf(r), r.invokedCalls?.at(-1), r.sessionId]
+                    .filter(Boolean)
+                    .join(" · ")
                 : new Date(r.startedAt).toLocaleString(),
             })}
           />
@@ -134,7 +140,7 @@ export function RunsRoute() {
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-head">{s.member ?? `${s.language} run`}</h1>
               <Chip>{s.mode}</Chip>
-              {s.phase && <Chip>{phaseOf(s)}</Chip>}
+              {s.phase && <Chip>{[phaseOf(s), elapsed(s)].join(" · ")}</Chip>}
               <Chip
                 tone={
                   verdict === "failed" || verdict === "timed_out"
@@ -176,6 +182,11 @@ export function RunsRoute() {
                 />
               )}
             </div>
+            {s.progress && (
+              <p className="wrap-anywhere">
+                {s.progress.text} · {new Date(s.progress.at).toLocaleTimeString()}
+              </p>
+            )}
             <p className="font-mono text-small text-ink-2">
               {[s.runId, s.sessionId, s.documentKey].filter(Boolean).join(" · ")}
             </p>

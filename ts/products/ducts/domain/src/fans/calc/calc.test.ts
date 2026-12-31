@@ -22,6 +22,7 @@ import { toCapture } from "../../capture.ts";
 import { withHealth } from "../../health.fixture.ts";
 import {
   buildChain as rawBuildChain,
+  calculationBasis,
   buildCalc as rawBuildCalc,
   type CalcSnapshot,
 } from "./index.ts";
@@ -185,6 +186,22 @@ const network = snapshot(
 );
 const T6 = 0.09187933;
 const T8 = 0.16736657;
+
+it.each(["Cs", "Cb"])("counts a tap once when only its %s loss was priced", (arm) => {
+  const inputs = inputsFor(network, { endCfm: { 6: 200, 8: 100, 10: 300 } });
+  const sheet = buildCalc({
+    snapshot: network,
+    fan: { unitId: 100, portIndex: 0 },
+    roster: [fanPort(100, 0, 1)],
+    grids: { ...grids, "SD5-9": { [arm]: grids["SD5-9"]![arm]! } },
+    inputs,
+  });
+  expect(sheet.fittings.find((f) => f.elementId === 4)?.lossInWg).toBeNull();
+  expect(sheet.totals.requiredEspInWg).toBeNull();
+  expect(calculationBasis(sheet, inputs)).toMatch(
+    /^For this incomplete calculation, Pe used default tables \(.*SD5-9.*\) for all 3 priced fittings \(1 partially priced\)\.$/,
+  );
+});
 
 it("W5: seed terminal drops are defaults while Work drops remain drops", () => {
   const inputs = inputsFor(network, {
