@@ -33,7 +33,15 @@ async function execute({ runId, root, source, input, spilled }: Job) {
         : main;
     process.send!({ runId, result: payload(value ?? null, root) });
   } catch (error) {
-    process.send!({ runId, error: String(error) });
+    const denied = error as NodeJS.ErrnoException & { permission?: string; resource?: string };
+    const message =
+      denied?.code === "ERR_ACCESS_DENIED" && denied.permission === "FileSystemWrite"
+        ? "TypeScript runs can write only to their artifact directory. Use file tools on the Host machine for other files." +
+          (/(?:^|[\\/])Pods[\\/]/i.test(denied.resource ?? "")
+            ? ' Edit pod.json there. For a new Pod member use host("actions.admit", { body: { id: crypto.randomUUID(), key: "pod.member.write", target: { kind: "host" }, input: { pod, path, content } } }) in commit mode. For an existing member use pod.member.save with expectedSha256 from pod.member.read. These commands exclude pod.json.'
+            : "")
+        : String(error);
+    process.send!({ runId, error: message });
   }
 }
 process.on("message", (message: Job | Parameters<typeof respond>[0]) => {
