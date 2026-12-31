@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { pageOpenUrl } from "../page-libraries.ts";
 
 const MAX_HEIGHT = 10_000;
+const FIRST_ANSWER_MS = 8_000;
 export const PAGE_CAPTURE_HEADER = "x-pe-page-capture";
 export const PAGE_CAPTURE_TOKEN = randomUUID();
 const isLoopbackPageUrl = (raw: string) => {
@@ -58,6 +59,21 @@ export interface PageCaptureSink {
 
 type BrowserPage = Awaited<ReturnType<BrowserSession["page"]>>;
 
+async function pageText(ms: number, app: boolean) {
+  const w = window as Window & { pe?: { uiReady?: Promise<unknown> } };
+  if (w.pe?.uiReady) await w.pe.uiReady.catch(() => undefined);
+  if (document.fonts?.ready) await document.fonts.ready.catch(() => undefined);
+  if (!app && ms > 0) await new Promise((r) => setTimeout(r, ms));
+  do {
+    await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+  } while (app && document.querySelector('[data-startup], [data-readiness="pending"]'));
+  for (const a of document.getAnimations()) {
+    if (Number.isFinite(a.effect?.getComputedTiming().endTime)) a.finish();
+    else a.cancel();
+  }
+  return (document.body?.innerText ?? "").trim();
+}
+
 async function renderPagePng(opts: {
   url: string;
   width: number;
@@ -65,6 +81,7 @@ async function renderPagePng(opts: {
   scale?: number;
   fullPage?: boolean;
   settleMs?: number;
+  waitForApp?: boolean;
   timeoutMs?: number;
   home?: string;
   headers?: Record<string, string>;
@@ -85,6 +102,7 @@ async function renderPagePng(opts: {
   let browser: BrowserSession | undefined;
   let unsub: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let firstAnswer: ReturnType<typeof setTimeout> | undefined;
   try {
     browser = await openBrowser({
       executablePath,
@@ -98,14 +116,13 @@ async function renderPagePng(opts: {
       const page = await browser!.page(opts.home ? { create: true } : undefined);
       const failures: string[] = [];
       const pending = new Set<Promise<void>>();
-      let loaded!: () => void;
-      const load = new Promise<void>((r) => (loaded = r));
+      const load = Promise.withResolvers<void>();
       const track = (p: Promise<void>) => {
         pending.add(p);
         void p.finally(() => pending.delete(p));
       };
       unsub = page.subscribe((e) => {
-        if (e.method === "Page.loadEventFired") loaded();
+        if (e.method === "Page.loadEventFired") load.resolve();
         if (e.method === "Runtime.exceptionThrown") {
           const d = e.params.exceptionDetails as {
             text: string;
@@ -133,22 +150,25 @@ async function renderPagePng(opts: {
       await opts.setup?.(page);
       const nav = (await page.send("Page.navigate", { url: opts.url })) as { errorText?: string };
       if (nav.errorText) throw Error(nav.errorText);
-      await load;
-      await Promise.all(pending);
-      const text = await page.evaluate(async (ms: number) => {
-        const w = window as Window & { pe?: { uiReady?: Promise<unknown> } };
-        if (w.pe?.uiReady) await w.pe.uiReady.catch(() => undefined);
-        if (document.fonts?.ready) await document.fonts.ready.catch(() => undefined);
-        if (ms > 0) await new Promise((r) => setTimeout(r, ms));
-        await new Promise<void>((r) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => r())),
+      const deadline =
+        opts.waitForApp &&
+        new Promise<null>((resolve) => {
+          firstAnswer = setTimeout(() => resolve(null), FIRST_ANSWER_MS);
+        });
+      if (deadline) await Promise.race([load.promise, deadline]);
+      const app =
+        deadline &&
+        (await page.evaluate(() => document.documentElement?.hasAttribute("data-pe-app") ?? false));
+      const ready = load.promise.then(async () => {
+        await Promise.all(pending);
+        return page.evaluate(pageText, opts.settleMs ?? 0, Boolean(app));
+      });
+      const text = app && deadline ? await Promise.race([ready, deadline]) : await ready;
+      clearTimeout(firstAnswer);
+      if (text === null)
+        throw new PageCaptureUnavailableError(
+          `The page is still loading after ${FIRST_ANSWER_MS / 1000} seconds. Try look again when the page is ready.`,
         );
-        for (const a of document.getAnimations()) {
-          if (Number.isFinite(a.effect?.getComputedTiming().endTime)) a.finish();
-          else a.cancel();
-        }
-        return (document.body?.innerText ?? "").trim();
-      }, opts.settleMs ?? 0);
       await Promise.all(pending);
       if (failures.length) throw Error(failures[0]!);
       let [width, height] = [opts.width, opts.height ?? 600];
@@ -195,6 +215,7 @@ async function renderPagePng(opts: {
       : run());
   } finally {
     clearTimeout(timer);
+    clearTimeout(firstAnswer);
     unsub?.();
     await browser?.close().catch(() => undefined);
     if (opts.home) await rm(opts.home, { recursive: true, force: true }).catch(() => undefined);
@@ -229,6 +250,7 @@ export const capturePageUrl = (opts: {
     width: opts.width ?? 800,
     height: opts.height ?? 600,
     settleMs: 150,
+    waitForApp: true,
     home: join(opts.scratchRoot, "look-browser", randomUUID()),
   });
 

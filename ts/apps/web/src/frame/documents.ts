@@ -95,14 +95,16 @@ export function useDocuments() {
   const inventory = useInventory();
   const sessions = previousOf(inventory)?.sessions;
   const ready = inventory.state === "ready";
+  const pending = inventory.state === "loading" && !sessions;
   const documents = useMemo(() => documentsOf(sessions, ready), [sessions, ready]);
   const titles = useRef(new Map<string, string>());
   for (const doc of documents.all) titles.current.set(doc.key, doc.title);
   return useMemo(
     () => ({
       ...documents,
+      pending,
       titleOf: (key: string | null) => titles.current.get(key ?? "") ?? null,
     }),
-    [documents],
+    [documents, pending],
   );
 }

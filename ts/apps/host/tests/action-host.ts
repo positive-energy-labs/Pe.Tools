@@ -366,7 +366,7 @@ export async function bootHost(options: {
     stateDir: string;
     isolatedRoot: string;
   }) => void;
-  readonly onRequest?: (req: IncomingMessage, res: ServerResponse) => boolean;
+  readonly onRequest?: (req: IncomingMessage, res: ServerResponse, proceed: () => void) => boolean;
   readonly projectHome?: string | null;
   readonly documentPath?: string;
   readonly secondModel?: { readonly key: DocumentKey; readonly title: string };
@@ -538,7 +538,7 @@ export async function bootHost(options: {
     NodeHttpServer.makeHandler(httpEffect, { scope }).pipe(Effect.provide(serviceLayer)),
   );
   server.on("request", (req, res) => {
-    if (options.onRequest?.(req, res)) return;
+    if (options.onRequest?.(req, res, () => handler(req, res))) return;
     handler(req, res);
   });
   server.listen(0, "127.0.0.1");
