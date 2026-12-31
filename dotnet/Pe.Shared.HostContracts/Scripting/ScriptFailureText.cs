@@ -5,6 +5,7 @@ public static class ScriptFailureText {
 
     public static string Of(ExecuteRevitScriptData result) => string.Join("\n", result.Diagnostics
         .Where(diagnostic => diagnostic.Severity == ScriptDiagnosticSeverity.Error)
+        .OrderByDescending(diagnostic => diagnostic.Code == "CS0433")
         .Select(diagnostic => diagnostic.Message).Distinct().Prepend(Kept(result)).Where(line => line.Length > 0));
 
     private static string Kept(ExecuteRevitScriptData result) {
