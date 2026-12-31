@@ -642,6 +642,9 @@ public static class DuctSnapshots {
                 var (cfm, from) = SlotFlow(e, slots.TerminalFlow);
                 flowParameter = from;
                 facts.Add(Fact(DuctNetwork.TerminalFlow, cfm, "cfm", DuctProvenance.DesignerStated));
+                foreach (var slot in new[] { "revit:Flow", "Flow" })
+                    if (slot != slots.TerminalFlow && SlotFlow(e, slot).Cfm is { } alternative)
+                        facts.Add(Fact($"slot:{slot}", alternative, "cfm", DuctProvenance.DesignerStated));
                 if (fi?.Symbol.LookupParameter("Pe_Catalog")?.AsString() is { Length: > 0 } catalog)
                     facts.Add(new DuctFact("Pe_Catalog", null, catalog, "", DuctProvenance.DesignerStated));
                 if (!metadataOnly && Space(fi) is { } space) facts.Add(new DuctFact("space", null, space, "", DuctProvenance.Geometry));
