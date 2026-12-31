@@ -59,10 +59,11 @@ public sealed class ScriptCompilationService(
         using var assemblyStream = new MemoryStream();
         var emit = diagnostics.Count == 0 ? compilation.Emit(assemblyStream,
             options: new EmitOptions(debugInformationFormat: DebugInformationFormat.Embedded), cancellationToken: cancellationToken) : null;
+        var hints = new ScriptCompilerHints(compilation, cancellationToken);
         diagnostics.AddRange((emit?.Diagnostics ?? compilation.GetDiagnostics(cancellationToken))
             .Where(d => d.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning ||
                 d.Severity == DiagnosticSeverity.Info && d.Id.StartsWith("PE_", StringComparison.Ordinal))
-            .Select(ScriptDiagnosticFactory.FromRoslynDiagnostic));
+            .Select(d => ScriptDiagnosticFactory.FromRoslynDiagnostic(d, hints.For(d))));
         var result = telemetry.Result();
         foreach (var id in result.ExperimentalDiagnostics)
             if (optInDiagnosticIds?.Contains(id) != true && !diagnostics.Any(d => d.Code == id))

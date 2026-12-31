@@ -21,6 +21,39 @@ file static class UserPods {
 [TestFixture]
 public sealed class RevitScriptingPortTests {
     [Test]
+    public void Script_failures_identify_live_signatures_and_the_throwing_statement(UIApplication uiApplication) {
+        var document = EnsureActiveProjectDocument(uiApplication);
+        var service = CreateExecutionService(uiApplication);
+        string Failure(string source) {
+            var run = service.ExecuteUnderEnvelope(document, new(Source: source), Guid.NewGuid().ToString("N"));
+            var message = ScriptFailureText.Of(run.Data);
+            TestContext.WriteLine(message);
+            return message;
+        }
+
+        var member = Failure("MEPSystem system = null; WriteLine(system?.SystemType);");
+        var name = Failure("return new { View = Doc.ActiveView.Name };");
+        var argument = Failure("var roof = doc.ActiveView; var roofTemplate = (View)doc.GetElement(roof.CreateViewTemplate());");
+        var answer = Failure("var sb = new StringBuilder(); return sb.ToString();");
+        var missing = Failure("Result(typeof(CultureInfo));");
+        var runtime = Failure("var collector = new FilteredElementCollector(doc);\ncollector.OfClass(typeof(Autodesk.Revit.DB.Mechanical.Space));");
+        var thrown = Assert.Throws<Autodesk.Revit.Exceptions.ArgumentException>(() =>
+            new FilteredElementCollector(document).OfClass(typeof(Autodesk.Revit.DB.Mechanical.Space)))!;
+        var report = string.Join("\n", member, name, argument, answer, missing, runtime);
+        Assert.Multiple(() => {
+            Assert.That(member, Does.Contain("Element." + nameof(MEPSystem.GetTypeId) + "()"), report);
+            Assert.That(name, Does.Contain("PeScriptContainer.doc"));
+            foreach (var method in typeof(Document).GetMethods().Where(m => m.Name == nameof(Document.GetElement))) {
+                var parameter = method.GetParameters().Single().ParameterType;
+                Assert.That(argument, Does.Contain($"Document.GetElement({(parameter == typeof(string) ? "string" : parameter.Name)} "));
+            }
+            Assert.That(answer, Does.Contain("PeScriptContainer.Result("));
+            Assert.That(missing, Does.Contain($"using {typeof(System.Globalization.CultureInfo).Namespace};"));
+            Assert.That(runtime, Does.Contain($"InlineSnippet.cs(2): {thrown.GetType().FullName}: {thrown.Message}"));
+        });
+    }
+
+    [Test]
     public void Captured_pod_script_writes_readable_output_and_a_matching_receipt(UIApplication uiApplication) {
         var document = EnsureActiveProjectDocument(uiApplication);
         var workspaceKey = "pod-output-proof-" + Guid.NewGuid().ToString("N");

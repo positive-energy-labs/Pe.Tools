@@ -10,6 +10,25 @@ namespace Pe.Shared.Portable.Tests.Scripting;
 
 [TestFixture]
 public sealed class StatementScriptTests {
+    [Test]
+    public void The_missing_system_member_lists_a_callable_type_lookup() {
+        const string script = "MEPSystem system = null; WriteLine(system?.SystemType);";
+        var error = Compile(script).Diagnostics.Single(d => d.Severity == ScriptDiagnosticSeverity.Error);
+        var lookup = System.Text.RegularExpressions.Regex.Match(error.Message, @"\bGetTypeId\(\)").Value;
+        var repaired = Compile(script.Replace("SystemType", lookup));
+        Assert.That(repaired.Success, Is.True, error.Message + "\n" + ShippedPods.Diagnostics(repaired.Diagnostics));
+    }
+
+    [TestCase("Result(typeof(CultureInfo));")]
+    [TestCase("Result(CultureInfo.InvariantCulture);")]
+    [TestCase("Result(typeof(ConcurrentDictionary<string, int>));")]
+    public void The_suggested_import_compiles_the_original_script(string script) {
+        var error = Compile(script).Diagnostics.Single(d => d.Severity == ScriptDiagnosticSeverity.Error);
+        var import = System.Text.RegularExpressions.Regex.Match(error.Message, @"using [\w.]+;").Value;
+        var repaired = Compile(import + "\n" + script);
+        Assert.That(repaired.Success, Is.True, error.Message + "\n" + ShippedPods.Diagnostics(repaired.Diagnostics));
+    }
+
     public static IReadOnlyList<MetadataReference> RevitReferences { get; } =
         [.. File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "pod-compiler-references.txt"))
             .Where(path => path.Length > 0)

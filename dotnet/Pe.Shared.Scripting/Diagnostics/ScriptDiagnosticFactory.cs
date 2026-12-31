@@ -25,7 +25,7 @@ public static class ScriptDiagnosticFactory {
             + string.Join("\nCaused by ", chain.Select(each => $"{each.GetType().FullName}: {each.Message}")), source);
     }
 
-    public static ScriptDiagnostic FromRoslynDiagnostic(Diagnostic diagnostic) {
+    public static ScriptDiagnostic FromRoslynDiagnostic(Diagnostic diagnostic, string hint) {
         var severity = diagnostic.Severity switch {
             DiagnosticSeverity.Info => ScriptDiagnosticSeverity.Info,
             DiagnosticSeverity.Warning => ScriptDiagnosticSeverity.Warning,
@@ -36,7 +36,7 @@ public static class ScriptDiagnosticFactory {
         return new ScriptDiagnostic(
             "compile",
             severity,
-            diagnostic.ToString() + (diagnostic.Id == "CS0119" && diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains("PeScriptContainer.Result(")
+            diagnostic.ToString() + hint + (diagnostic.Id == "CS0119" && diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains("PeScriptContainer.Result(")
                 ? ". In a script, Result(...) returns the script's answer. Write Autodesk.Revit.UI.Result for the Revit type." : ""),
             diagnostic.Location.SourceTree?.FilePath,
             diagnostic.Id
