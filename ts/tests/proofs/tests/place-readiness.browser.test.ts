@@ -27,7 +27,12 @@ for (const [route, control, field, value] of [
         await expect.poll(interactive).toBe(true);
         await expect.poll(place).toBeTruthy();
         const id = await place();
+        const url = await page.evaluate(() => location.href);
+        await page.send("Page.navigate", { url: "about:blank" });
+        await expect.poll(() => page.evaluate(() => location.href)).toBe("about:blank");
         let held = false;
+        const continuations: Promise<unknown>[] = [];
+        const failures: unknown[] = [];
         const unsubscribe = page.subscribe(({ method, params }) => {
           if (method !== "Fetch.requestPaused") return;
           const { requestId, request } = params as {
@@ -35,11 +40,16 @@ for (const [route, control, field, value] of [
             request: { postData?: string };
           };
           if (request.postData?.includes('"kind":"shell"')) held = true;
-          else void page.send("Fetch.continueRequest", { requestId });
+          else
+            continuations.push(
+              page
+                .send("Fetch.continueRequest", { requestId })
+                .catch((error: unknown) => failures.push(error)),
+            );
         });
         await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/pe/reads/value*" }] });
         try {
-          await page.send("Page.reload");
+          await page.send("Page.navigate", { url });
           await expect.poll(() => held).toBe(true);
           await expect
             .poll(
@@ -49,7 +59,9 @@ for (const [route, control, field, value] of [
           expect(await interactive()).toBe(false);
         } finally {
           unsubscribe();
+          await Promise.all(continuations);
           await page.send("Fetch.disable");
+          expect(failures).toEqual([]);
         }
         await ui.click(control);
         await expect

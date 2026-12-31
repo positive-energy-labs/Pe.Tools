@@ -470,6 +470,8 @@ test("a queued Stop is immediate and a V8 heap failure leaves serve alive", asyn
   expect((await run(ping).result).result).toMatchObject({ server });
 });
 
+const expectedResets = new WeakSet<Socket>();
+
 async function startFakePipe(
   pipeName: string,
   onFrame: (
@@ -481,7 +483,11 @@ async function startFakePipe(
   const sockets = new Set<Socket>();
   const server = createServer((socket) => {
     sockets.add(socket);
-    createInterface({ input: socket }).on("line", (line) => {
+    const lines = createInterface({ input: socket });
+    lines.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "ECONNRESET" || !expectedResets.has(socket)) throw error;
+    });
+    lines.on("line", (line) => {
       const frame = JSON.parse(line) as {
         id: string;
         method: string;
@@ -560,6 +566,7 @@ test("F1: Stop, lost reply, delayed settle reconcile committed writes with effec
     if (frame.method === "docs.list") return reply(docSummary());
     if (frame.method === "ops.invoke") {
       const requestId = String(frame.params?.requestId);
+      if (behavior !== "normal") expectedResets.add(socket);
       if (behavior === "delayed-settle") {
         claims.set(
           requestId,

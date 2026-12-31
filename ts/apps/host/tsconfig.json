@@ -1,6 +1,6 @@
 {
   "include": ["**/*.ts"],
-  "exclude": ["node_modules", "dist-installed"],
+  "exclude": ["node_modules", "dist", "dist-installed"],
   "compilerOptions": {
     "erasableSyntaxOnly": true,
     "target": "ESNext",
