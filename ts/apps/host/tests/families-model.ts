@@ -362,6 +362,18 @@ function familyModel(extra?: {
         if (edit.clear && current.storageType !== "String")
           return { index, ok: false, current, error: "Numeric parameter cannot be cleared" };
         if (
+          !edit.clear &&
+          !String(edit.value ?? "").trim() &&
+          (current.storageType === "Double" || current.storageType === "Integer")
+        )
+          return {
+            index,
+            ok: false,
+            current,
+            code: "invalid-value",
+            error: `A value is required for ${current.storageType} parameter '${current.parameterName}'.`,
+          };
+        if (
           current.storageType === "Integer" &&
           edit.value &&
           !/^[+-]?\d+$/.test(String(edit.value))

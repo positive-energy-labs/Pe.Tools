@@ -3,6 +3,10 @@ import {
   driveScheduleS13,
   type ScheduleBrowserDriver,
 } from "../../../tests/proofs/src/schedule-s13-drive.ts";
+import {
+  assertW27RawDetail,
+  driveW27NumericCell,
+} from "../../../tests/proofs/src/w27-numeric-cell-drive.ts";
 import { bindFile } from "@pe/host-contracts/agent";
 import revitAnswers from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
 import { gestures, openBrowser } from "@pe/browser";
@@ -285,6 +289,19 @@ function createSheetWorld() {
         ],
         results: edits.map((edit, index) => {
           const cur = targetFor(edit.uniqueId, edit.parameterId);
+          if (
+            !cur.isReadOnly &&
+            !edit.clear &&
+            !String(edit.value ?? "").trim() &&
+            (cur.storageType === "Double" || cur.storageType === "Integer")
+          )
+            return {
+              index,
+              ok: false,
+              current: cur,
+              code: "invalid-value",
+              error: `A value is required for ${cur.storageType} parameter '${cur.parameterName}'.`,
+            };
           return {
             index,
             ok: !cur.isReadOnly,
@@ -1062,11 +1079,22 @@ test("Chromium: S13 exact shared gesture script passes end-to-end locally (type 
                 },
               ]
             : [],
-          results: edits.map((e, index) => ({
-            index,
-            ok: true,
-            current: targetOf(e.uniqueId, e.parameterId),
-          })),
+          results: edits.map((e, index) => {
+            const cur = targetOf(e.uniqueId, e.parameterId);
+            if (
+              !e.clear &&
+              !String(e.value ?? "").trim() &&
+              (cur.storageType === "Double" || cur.storageType === "Integer")
+            )
+              return {
+                index,
+                ok: false,
+                current: cur,
+                code: "invalid-value",
+                error: `A value is required for ${cur.storageType} parameter '${cur.parameterName}'.`,
+              };
+            return { index, ok: true, current: cur };
+          }),
         });
       }
       if (key === "revit.apply.parameter-values") {
@@ -1912,11 +1940,22 @@ test("Chromium: S13 cell shrink priority (old->0, arrow visible, new wins, conte
                 },
               ]
             : [],
-          results: edits.map((e, index) => ({
-            index,
-            ok: true,
-            current: targetOf(e.uniqueId, e.parameterId),
-          })),
+          results: edits.map((e, index) => {
+            const cur = targetOf(e.uniqueId, e.parameterId);
+            if (
+              !e.clear &&
+              !String(e.value ?? "").trim() &&
+              (cur.storageType === "Double" || cur.storageType === "Integer")
+            )
+              return {
+                index,
+                ok: false,
+                current: cur,
+                code: "invalid-value",
+                error: `A value is required for ${cur.storageType} parameter '${cur.parameterName}'.`,
+              };
+            return { index, ok: true, current: cur };
+          }),
         });
       }
       if (key === "revit.apply.parameter-values") {
@@ -2164,4 +2203,200 @@ test("Chromium: locked Sheet type cell carrying reach hint keeps lock reason vis
     .toBe(
       "Grouped member is locked · Staged by You · was 500 CFM · Type parameter · Flow on EF: changes all 6 placed instances (6 shown)",
     );
+}, 120_000);
+
+test("Chromium: W27 live proof dry-run replays detail assertion and drives 525 CFM cell edit through Apply on local Host", async () => {
+  assertWebBuilt();
+  let cfm = 300;
+  const targetOf = () => ({
+    documentKey: DOC_KEY,
+    elementId: 1365188,
+    uniqueId: "ee75abd3-0b00-4374-8f65-b8d52f0bb76e-0014d4c4",
+    elementLabel: "W27-01",
+    parameterId: 1545680,
+    parameterName: "W27_Flow",
+    scope: "instance" as const,
+    storageType: "Double" as const,
+    isReadOnly: false,
+    hasValue: true,
+    rawValue: String(cfm / 60),
+    displayValue: `${cfm} CFM`,
+    displayUnit: {
+      specTypeId: "autodesk.spec.aec.hvac:airFlow-2.0.0",
+      typeId: "autodesk.unit.unit:cubicFeetPerMinute-1.0.1",
+      label: "Cubic feet per minute",
+      symbol: "CFM",
+    },
+  });
+  const detailOf = (edits: NativeApply["edits"]) => ({
+    dryRun: true,
+    applied: 0,
+    documentKey: DOC_KEY,
+    types: [],
+    results: edits.map((edit, index) => {
+      const current = targetOf();
+      if (!edit.clear && !String(edit.value ?? "").trim())
+        return {
+          index,
+          ok: false,
+          current,
+          code: "invalid-value" as const,
+          error: "A value is required for Double parameter 'W27_Flow'.",
+        };
+      return { index, ok: true, current };
+    }),
+  });
+  assertW27RawDetail({
+    result: {
+      verdict: "ok",
+      mode: "read",
+      result: detailOf([
+        {
+          elementId: 0,
+          uniqueId: "ee75abd3-0b00-4374-8f65-b8d52f0bb76e-0014d4c4",
+          parameterId: 1545680,
+          value: "",
+        },
+      ]),
+    },
+  });
+  const host = await bootHost({
+    webRoot: webClient,
+    exchange: (_session, request) => {
+      const {
+        requestId = randomUUID(),
+        key,
+        body: payload = {},
+        target,
+        via,
+      } = JSON.parse(request.body || "{}");
+      const ok = (result: unknown, mutates = false) =>
+        jsonReply({
+          requestId,
+          key,
+          verdict: "ok",
+          ranOn: target,
+          ...(mutates && { touched: wrote(["Edit"], { modified: [1365188] }) }),
+          result,
+        });
+      if (key === "host.ops.catalog")
+        return ok({
+          hostContractVersion: HOST_CONTRACT_VERSION,
+          keys: [
+            "host.ops.catalog",
+            "revit.catalog.schedules",
+            "revit.detail.schedules",
+            "revit.detail.parameter-values",
+            "revit.resolve.unit-value",
+            "revit.apply.parameter-values",
+          ],
+        });
+      if (key === "revit.catalog.schedules")
+        return ok({
+          documentTitle: "Snowdon",
+          entries: [
+            {
+              scheduleId: 701,
+              scheduleUniqueId: "sched-w27",
+              name: "W27 Numeric Schedule",
+              categoryName: "Mechanical Equipment",
+              visibleBodyRowCount: 1,
+              isPlacedOnSheet: false,
+              isTemplate: false,
+            },
+          ],
+        });
+      if (key === "revit.detail.schedules") {
+        const cur = targetOf();
+        return ok({
+          documentTitle: "Snowdon",
+          entries: [
+            {
+              scheduleId: 701,
+              scheduleUniqueId: "sched-w27",
+              scheduleName: "W27 Numeric Schedule",
+              columns: [
+                { columnNumber: 0, headerText: "Mark", fieldName: "Mark" },
+                { columnNumber: 1, headerText: "W27_Flow", fieldName: "W27_Flow" },
+              ],
+              rows: [
+                {
+                  rowNumber: 1,
+                  kind: "Data",
+                  values: ["W27-01", cur.displayValue],
+                  subjectIds: [1365188],
+                  bindings: [
+                    {
+                      columnNumber: 1,
+                      targetElementIds: [1365188],
+                      parameterName: "W27_Flow",
+                      parameterId: 1545680,
+                      storageType: "Double",
+                      rawValue: cur.rawValue,
+                      displayValue: cur.displayValue,
+                      isTypeParameter: false,
+                      isEditable: true,
+                      blocker: "None",
+                      targets: [cur],
+                      displayUnit: cur.displayUnit,
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (key === "revit.resolve.unit-value") {
+        const req = payload as { text?: string };
+        const num = Number(
+          String(req.text ?? "")
+            .replace(/\s*CFM$/i, "")
+            .trim(),
+        );
+        return ok(
+          Number.isFinite(num)
+            ? { ok: true, value: num, text: String(num), refusal: null }
+            : { ok: false, value: null, text: null, refusal: "Bad flow" },
+        );
+      }
+      if (key === "revit.detail.parameter-values") {
+        if (!via)
+          return jsonReply({ requestId, key, verdict: "failed", code: "InvalidRequest" }, 400);
+        return ok(detailOf((payload as NativeApply).edits));
+      }
+      if (key === "revit.apply.parameter-values") {
+        const { edits } = payload as NativeApply;
+        const was = targetOf();
+        cfm = Number(
+          String(edits[0]?.value ?? "")
+            .replace(/\s*CFM$/i, "")
+            .trim(),
+        );
+        return ok(
+          {
+            dryRun: false,
+            documentKey: DOC_KEY,
+            applied: 1,
+            results: [{ index: 0, ok: true, current: was, kept: targetOf(), canPutBack: true }],
+          },
+          true,
+        );
+      }
+      return jsonReply({ requestId, key, verdict: "failed", code: "Unavailable" }, 409);
+    },
+  });
+  onTestFinished(() => host.close());
+
+  const browser = await openBrowser({ mode: "headless" });
+  onTestFinished(() => browser.close());
+  const page = await browser.page();
+  await page.send("Page.enable");
+  await page.send("Page.navigate", {
+    url: `${host.baseUrl}/schedules?target=${DOC_KEY}&schedule=701`,
+  });
+  const finalCell = await driveW27NumericCell(page);
+  expect(finalCell.staged).toBeNull();
+  expect(finalCell.val).toContain("525");
+  expect(cfm).toBe(525);
 }, 120_000);
