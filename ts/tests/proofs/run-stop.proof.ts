@@ -98,8 +98,6 @@ throw new System.Exception("Stop did not arrive");`,
           revitMajorYear: 2026,
           configuration: configurationFor(2026),
           background: true,
-          fresh: true,
-          holderPid: process.pid,
         },
         signal,
       );
@@ -114,7 +112,7 @@ throw new System.Exception("Stop did not arrive");`,
               sessionId: launchId,
               language: "cs",
               timeoutMs: 20000,
-              source: "Result(System.Diagnostics.Process.GetCurrentProcess().Id);",
+              source: "Result(System.Environment.ProcessId);",
             }),
           ).toMatchObject({ status: "succeeded", result: { result: peer.pid } });
         });
