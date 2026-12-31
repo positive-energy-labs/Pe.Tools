@@ -651,11 +651,26 @@ export function createPeRoutes(options: PeRoutesOptions) {
       const { key, target, opening, input = {} } = body;
       const scope = executionTargetScope(target);
       const document = target?.kind === "document" ? target.key : null;
-      const denied = (code: string, reason: string, notSent = true) =>
-        Response.json(
-          { kind: "refused", refused: true, code, reason, next: { kind: "again" } },
+      const denied = (code: string, reason: string, notSent = true) => {
+        let next: { kind: "again" } | { kind: "use"; target: string } = { kind: "again" };
+        if (code === "place-limit" && (caller.kind === "pea" || caller.kind === "external-mcp")) {
+          const { outcome } = shell.read().Places;
+          if (outcome.kind === "success") {
+            const choices = outcome.value.places.map(({ id, route, fields }) => {
+              const page = Agent.subjectSchema(1).safeParse(fields.page).data;
+              const title =
+                (page && Agent.nameOf(page)) || Agent.appRouteByKey(route)?.title || route;
+              return { title, input: { body: { kind: "close-place", reads: {}, id } } };
+            });
+            next = { kind: "use", target: "places.put" };
+            reason += ` Call host("places.put", input) for one of these Places, then retry.\n${JSON.stringify(choices)}`;
+          }
+        }
+        return Response.json(
+          { kind: "refused", refused: true, code, reason, next },
           { headers: { [REFUSAL_HEADER]: code, ...(notSent && { "x-pe-not-dispatched": "1" }) } },
         );
+      };
       if (document) {
         const matched = resolveRoster(
           await options.runRouteEffect(options.fleet.roster),

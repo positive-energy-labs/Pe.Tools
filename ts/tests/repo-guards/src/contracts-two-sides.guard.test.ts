@@ -182,7 +182,6 @@ const insulation = [
       ["agent/slots/picture.ts", "Vec3"],
       ["agent/slots/sheet.ts", "servedCells"],
       ["agent/subject-ref.ts", "documentKeyOf"],
-      ["agent/subject-ref.ts", "nameOf"],
       ["native-adapter.ts", "NativeMessageEvent"],
       ["native-adapter.ts", "nativeMessageSchema"],
       ["native-adapter.ts", "NativeWebView"],
