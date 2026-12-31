@@ -3,6 +3,7 @@ export const elementId = z.number().int().positive();
 
 const fittingPricingFields = {
   derivation: z.string().optional(),
+  tableNote: z.string().optional(),
   family: z.string().nullable(),
   rule: z.string().nullable(),
   table: z.string().nullable(),

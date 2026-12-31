@@ -1,4 +1,4 @@
-import { lookupGrid, type LookupPoint } from "./loss-grid.ts";
+import type { LookupPoint } from "./loss-grid.ts";
 import type { Section } from "./loss-physics.ts";
 
 export interface Port {
@@ -11,6 +11,7 @@ export interface Port {
 export interface FittingFacts {
   kind: "fitting" | "accessory";
   family: string | null;
+  type?: string | null;
   partType: string | null;
   rOverD: number | null;
   centerRadiusIn?: number | null;
@@ -44,6 +45,10 @@ export interface LossRule {
   cond: string;
   table: string;
   options: readonly string[];
+  tableNote?: string;
+  unsupported?: string;
+  angleFactor?: boolean;
+  standIn?: string;
   basis: string;
   when(f: FittingFacts, flows: Flows): boolean;
   input(
@@ -118,34 +123,89 @@ const atTableVelocity =
     return qt === q && ta === a ? 1 : (qt / ta / (q / a)) ** 2;
   };
 
-const radiusAngleFactor = (angle: number) =>
-  lookupGrid(
-    {
-      title: "CR3-1 Angle Factor K",
-      xLabel: "Theta",
-      x: [0, 20, 30, 45, 60, 75, 90, 110, 130, 150, 180],
-      grid: [0, 0.31, 0.45, 0.6, 0.78, 0.9, 1, 1.13, 1.2, 1.28, 1.4],
-    },
-    angle,
-  ).value;
+const smallRadius = (f: FittingFacts) =>
+  elbow(f) &&
+  dIn(f) >= 3 &&
+  dIn(f) <= 10 &&
+  (near(f.rOverD, 1) || near(f.rOverD, 1.5)) &&
+  (!f.outlet || (roundTo(f) && dIn(f) === f.outlet.section?.dhIn));
+
+const elbowAngles = [90, 60, 45, 30] as const;
+const angleOf = (f: FittingFacts) =>
+  elbowAngles.find((a) => Math.abs((f.angleDeg ?? NaN) - a) < 0.01);
+const smoothByAngle = { 90: "CD3-1", 60: "CD3-1", 45: "CD3-3", 30: "CD3-1" };
+const goreByAngle = { 90: "CD3-12", 60: "CD3-13", 45: "CD3-14", 30: null };
+const miterByAngle = { 90: "CD3-15", 60: "CD3-16", 45: "CD3-17", 30: "CD3-18" };
+
+export function matchRule(f: FittingFacts, flows: Flows): LossRule | undefined {
+  const rule = LOSS_RULES.find((r) => r.when(f, flows));
+  if (!rule) return;
+  if (!smallRadius(f)) {
+    if (
+      rule.key !== "elbow-075d" &&
+      rule.key !== "elbow-1d-gt10" &&
+      rule.key !== "elbow-round-radius"
+    )
+      return rule;
+    return {
+      ...rule,
+      tableNote: `No matching smooth table at ${dIn(f)} in, r/D ${f.rOverD}, ${f.angleDeg == null ? "unknown angle" : ratio(f.angleDeg) + "°"}. Using ${rule.table} (90° ${rule.type}) as a stand-in`,
+    };
+  }
+  const name = `${f.family ?? ""} ${f.type ?? ""}`;
+  const angle = angleOf(f);
+  const one = near(f.rOverD, 1);
+  const explicit = /gore|mit(?:er|re)|pleat|segment|piece|corrugat|flex|flat.back|vane/i.test(name);
+  const constructionTable = () => {
+    if (!explicit) {
+      if (!one) return angle ? smoothByAngle[angle] : "CD3-1";
+      if (angle === 45) return "CD3-4";
+      return "CD3-2";
+    }
+    if (!angle || /vane/i.test(name)) return null;
+    if (/\b3[ -]*gore/i.test(name) && (!one || angle === 90)) return goreByAngle[angle];
+    if (/\b5[ -]*gore/i.test(name) && angle === 90) return one ? "CD3-21" : "CD3-9";
+    return /mit(?:er|re)/i.test(name) ? miterByAngle[angle] : null;
+  };
+  const table = constructionTable();
+  if (!table)
+    return {
+      ...rule,
+      unsupported: `No supported construction table for ${name.trim()} at ${f.angleDeg}°`,
+    };
+  const angleFactor = !explicit && angle !== 90 && angle !== 45 && f.angleDeg != null;
+  const standIn = one ? "CD3-2" : angle === 60 ? "CD3-13" : angle === 30 ? "CD3-18" : undefined;
+  const source =
+    explicit || /smooth|die[ -]*stamp/i.test(name)
+      ? "model construction"
+      : "default assumption of smooth die-stamped construction";
+  return {
+    ...rule,
+    table,
+    angleFactor,
+    standIn: !explicit && (angleFactor || angle === 45) ? standIn : undefined,
+    options: [...new Set([rule.table, ...rule.options])],
+    tableNote: `Round elbow uses ${table}${angleFactor ? " at 90° × CR3-1 K (assumed rectangular angle correction)" : ""} from ${source}${f.angleDeg == null ? ", angle absent and 90° assumed" : ""}`,
+  };
+}
 
 export const LOSS_RULES: readonly LossRule[] = [
   {
     key: "elbow-1d-le10",
     family: "Round Elbow",
     type: "1 D",
-    cond: "D <= 10 in",
+    cond: "3 to 10 in",
     table: "CD3-2",
-    options: ELBOWS,
+    options: [...ELBOWS, "CD3-4", "CD3-12", ...Object.values(miterByAngle)],
     basis: "Pv of the elbow",
-    when: (f) => elbow(f) && near(f.rOverD, 1) && dIn(f) <= 10,
+    when: (f) => smallRadius(f) && near(f.rOverD, 1),
     input: elbowInput,
     basisOf: inletBasis,
   },
   {
     key: "elbow-1d-gt10",
     family: "Round Elbow",
-    type: "1 D",
+    type: "1 D 5 gore",
     cond: "D > 10 in",
     table: "CD3-21",
     options: ELBOWS,
@@ -157,7 +217,7 @@ export const LOSS_RULES: readonly LossRule[] = [
   {
     key: "elbow-075d",
     family: "Round Elbow",
-    type: "0.75 D",
+    type: "0.75 D 3 gore",
     cond: "",
     table: "CD3-12",
     options: ["CD3-12", ...ELBOWS],
@@ -166,25 +226,41 @@ export const LOSS_RULES: readonly LossRule[] = [
     input: elbowInput,
     basisOf: inletBasis,
   },
-  ...([90, 60, 45, 30] as const).map(
+  ...elbowAngles.map(
     (angle): LossRule => ({
       key: `elbow-15d-${angle}-le10`,
       family: "Round Elbow",
-      type: angle === 30 ? "mitered" : angle === 60 ? "1.5 D 3 gore" : "1.5 D die stamped",
-      cond: `${angle} degrees, D <= 10 in`,
-      table: { 90: "CD3-1", 60: "CD3-13", 45: "CD3-3", 30: "CD3-18" }[angle],
-      options: angle === 45 ? ["CD3-3", "CD3-14"] : [],
+      type: "1.5 D die stamped by default",
+      cond: `${angle} degrees, 3 to 10 in`,
+      table: smoothByAngle[angle],
+      options: [
+        miterByAngle[angle],
+        ...(goreByAngle[angle] ? [goreByAngle[angle]] : []),
+        ...(angle === 90 ? ["CD3-9"] : []),
+      ],
       basis: "Pv of the elbow",
-      when: (f) =>
-        elbow(f) &&
-        near(f.rOverD, 1.5) &&
-        dIn(f) <= 10 &&
-        f.angleDeg != null &&
-        Math.abs(f.angleDeg - angle) < 0.01,
+      when: (f) => smallRadius(f) && near(f.rOverD, 1.5) && angleOf(f) === angle,
       input: elbowInput,
       basisOf: inletBasis,
     }),
   ),
+  {
+    key: "elbow-15d-smooth",
+    family: "Round Elbow",
+    type: "smooth radius (assumed)",
+    cond: "r/D 1.5, 3 to 10 in, measured angle without an exact rule",
+    table: "CD3-1",
+    options: [],
+    basis: "Pv of the elbow, CD3-1 Co × CR3-1 Kθ",
+    when: (f) =>
+      smallRadius(f) &&
+      near(f.rOverD, 1.5) &&
+      !angleOf(f) &&
+      (f.angleDeg ?? 0) > 0 &&
+      f.angleDeg! <= 180,
+    input: elbowInput,
+    basisOf: inletBasis,
+  },
   {
     key: "elbow-round-radius",
     family: "Round Elbow",
@@ -196,6 +272,7 @@ export const LOSS_RULES: readonly LossRule[] = [
     when: (f) =>
       elbow(f) &&
       f.rOverD != null &&
+      (f.rOverD > 1.5 || dIn(f) > 10) &&
       f.rOverD >= 1.5 &&
       f.rOverD <= 2 &&
       f.angleDeg != null &&
@@ -209,6 +286,7 @@ export const LOSS_RULES: readonly LossRule[] = [
     type: "smooth radius without vanes",
     cond: "measured radius and angle",
     table: "CR3-1",
+    angleFactor: true,
     options: ["CR3-1"],
     basis: "Pv of the elbow; Cp times angle factor K",
     when: (f) =>
@@ -224,7 +302,6 @@ export const LOSS_RULES: readonly LossRule[] = [
       res: "Cp",
       x: elbowAspectRatio(f.inlet),
       y: (f.centerRadiusIn ?? NaN) / assumedTurnPlaneWidthIn(f.inlet),
-      factor: radiusAngleFactor(f.angleDeg!),
     }),
     basisOf: inletBasis,
   },
@@ -258,6 +335,49 @@ export const LOSS_RULES: readonly LossRule[] = [
     basisOf: (f, flows) => ({ section: f.outlet?.section ?? null, cfm: flows.q }),
   },
   {
+    key: "tee-rect",
+    family: "Rectangular Tee",
+    type: "plain 90 degree",
+    cond: "diverging from the run, As = Ac",
+    table: "SR5-5",
+    options: [],
+    basis: "Pv of this outlet",
+    when: (f, flows) =>
+      f.inlet.shape === "rectangular" && !!f.junction && !f.converging && (flows.qc ?? 0) > 0,
+    input: (f, flows) => {
+      const a = areaOf(f.junction?.branch) / areaOf(f.inlet);
+      const s = areaOf(f.junction?.straight) / areaOf(f.inlet);
+      const res = f.junction?.leg ?? "Cb";
+      return {
+        res,
+        x: flows.q / flows.qc!,
+        ...(res === "Cb" ? { y: a } : {}),
+        refuse:
+          s === 1 && a >= 0.01 && a <= 1
+            ? undefined
+            : `requires As/Ac 1 and Ab/Ac 0.01..1, saw As/Ac ${ratio(s)} and Ab/Ac ${ratio(a)}`,
+      };
+    },
+    basisOf: outletBasis,
+  },
+  {
+    key: "tee-bullhead-rect",
+    family: "Rectangular Tee",
+    type: "bullhead without vanes",
+    cond: "diverging into equal arms",
+    table: "SR5-15",
+    options: [],
+    basis: "Pv of this arm, treated as branch 1",
+    when: (f, flows) =>
+      !!f.bullhead && f.partType === "Tee" && !f.converging && rectTo(f) && (flows.qc ?? 0) > 0,
+    input: (f, flows) => ({
+      res: "Cb1",
+      x: flows.q / flows.qc!,
+      y: areaOf(f.outlet) / areaOf(f.inlet),
+    }),
+    basisOf: outletBasis,
+  },
+  {
     key: "tap-std",
     family: "Round Takeoff",
     type: "Standard",
@@ -288,9 +408,9 @@ export const LOSS_RULES: readonly LossRule[] = [
   },
   {
     key: "bullhead-diverging-round",
-    family: "Round Takeoff",
+    family: "Round Tee or Takeoff",
     type: "bullhead, diverging",
-    cond: "entered from its branch on the supply; the collar's air divides both ways along a round main",
+    cond: "supply divides between equal round arms",
     table: "SD5-18",
     options: ["SD5-18", "SD5-19"],
     basis: "Pv of this path's main side at its own flow (branch 1)",
@@ -325,6 +445,7 @@ export const LOSS_RULES: readonly LossRule[] = [
     when: (f, flows) =>
       !!f.bullhead &&
       !!f.converging &&
+      f.takeoff &&
       f.main?.shape === "rectangular" &&
       (flows.qb ?? 0) > 0 &&
       (flows.qc ?? 0) > 0,
@@ -343,12 +464,12 @@ export const LOSS_RULES: readonly LossRule[] = [
   },
   {
     key: "bullhead-converging-round",
-    family: "Round Takeoff",
+    family: "Round Tee or Takeoff",
     type: "bullhead, converging",
-    cond: "entered from its branch; the round main brings air from both sides",
+    cond: "return joins from equal round arms",
     table: "ED5-4",
     options: ["ED5-4"],
-    basis: "Pv of the larger main stream (branch 1)",
+    basis: "Pv of branch 1 (the walked arm on an equal-arm tee, larger stream on a takeoff)",
     when: (f, flows) =>
       !!f.bullhead &&
       !!f.converging &&
@@ -364,7 +485,7 @@ export const LOSS_RULES: readonly LossRule[] = [
         y: a,
         z: a,
         factor: atTableVelocity(x, a, (at) => [at.x, at.z]),
-        note: `bullhead: branch 1 is the larger of the two main streams; Ab1/Ac = Ab2/Ac ${ratio(a)}`,
+        note: `bullhead: branch 1 is ${f.takeoff ? "the larger main stream" : "this path’s arm"}; Ab1/Ac = Ab2/Ac ${ratio(a)}`,
       };
     },
     basisOf: (f, flows) => ({ section: f.main?.section ?? null, cfm: flows.qb! }),

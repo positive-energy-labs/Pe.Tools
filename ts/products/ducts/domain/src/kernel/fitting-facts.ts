@@ -55,7 +55,8 @@ export function teePorts(node: Node, inlet: Connector | undefined) {
     node.partType !== "Tee" ||
     node.connectors.length !== 3 ||
     !inlet?.facing ||
-    inlet.shape !== "round"
+    (inlet.shape !== "round" && inlet.shape !== "rectangular") ||
+    /vane/i.test(`${node.family} ${node.type}`)
   )
     return null;
   const dot = (a: number[], b: number[]) =>
@@ -66,8 +67,8 @@ export function teePorts(node: Node, inlet: Connector | undefined) {
   const branch = node.connectors.find(
     (c) => c.index !== inlet.index && c.index !== straight?.index,
   );
-  return straight?.shape === "round" &&
-    branch?.shape === "round" &&
+  return straight?.shape === inlet.shape &&
+    branch?.shape === inlet.shape &&
     branch.facing &&
     Math.abs(dot(inlet.facing, branch.facing)) < 0.01
     ? { straight, branch }
@@ -89,6 +90,14 @@ export function fittingFacts({
   const inlet = physical?.inlet ?? walkedInlet ?? node.connectors[0];
   const outlet = physical?.outlet ?? (tap ? undefined : walkedOutlet);
   const tee = teePorts(node, inlet);
+  const arm = !tee && outlet && inlet ? teePorts(node, outlet) : null;
+  const fromBranch =
+    arm &&
+    arm.branch.index === inlet?.index &&
+    teePorts(node, arm.straight)?.branch.index === inlet.index &&
+    arm.straight.diameterIn === outlet?.diameterIn &&
+    arm.straight.widthIn === outlet?.widthIn &&
+    arm.straight.heightIn === outlet?.heightIn;
   const inletPort = portOf(inlet) ?? { shape: "other", section: null };
   const outletPort = portOf(outlet);
   const ratio =
@@ -109,6 +118,7 @@ export function fittingFacts({
   return {
     kind: node.kind === "accessory" ? "accessory" : "fitting",
     family: node.family ?? null,
+    type: node.type,
     partType: node.partType ?? null,
     rOverD:
       factOf(node, "rOverD") ??
@@ -137,11 +147,11 @@ export function fittingFacts({
     inputError: physical?.error,
     inlet: inletPort,
     outlet: outletPort,
-    main: mainPort,
+    main: fromBranch ? outletPort : mainPort,
     abOverAc: factOf(node, "abOverAc"),
     takeoff: tap,
     ...(converging ? { converging: true } : {}),
-    ...(bullhead ? { bullhead: true } : {}),
+    ...(bullhead || fromBranch ? { bullhead: true } : {}),
   };
 }
 
