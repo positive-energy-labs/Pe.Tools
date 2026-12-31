@@ -1,6 +1,6 @@
-import { cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { bootHost, jsonReply, openMcpSession } from "./action-host.ts";
@@ -66,11 +66,6 @@ test("real Host find surfaces calculator material and scope limits without trunc
       const res = await pea.callTool("find", { query });
       expect(res.isError, res.text).toBe(false);
       captured[query] = res.parsed as unknown as FindReply;
-    }
-    const dumpPath = process.env.PE_W10_CAPTURE;
-    if (dumpPath) {
-      mkdirSync(dirname(dumpPath), { recursive: true });
-      writeFileSync(dumpPath, JSON.stringify(captured, null, 2) + "\n");
     }
 
     for (const query of [

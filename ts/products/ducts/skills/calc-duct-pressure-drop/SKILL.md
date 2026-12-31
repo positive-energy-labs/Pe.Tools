@@ -1,6 +1,6 @@
 ---
 name: calc-duct-pressure-drop
-description: Air/ductwork only (not piping): fan connectivity, airflow direction, duct pressure drop, static pressure, and required ESP. Reads the fan calc (path ends, blockers, sourced inputs); incomplete paths never yield required ESP.
+description: Air and ductwork only (not piping) for fan connectivity, airflow direction, duct pressure drop, static pressure, and required ESP. Reads the fan calc (path ends, blockers, sourced inputs); incomplete paths never yield required ESP.
 finds: pressure drop, pdrop, static pressure, esp, external static, friction, duct losses, fan static, can the fan handle it, critical path, size my ducts, duct sizing, trunk size, what size duct, bigger return, air on the second floor, airflow problem, inches of water
 ---
 
