@@ -110,7 +110,7 @@ var plans = new FilteredElementCollector(doc)
   .ToList();
 var view = plans.FirstOrDefault() ?? throw new InvalidOperationException("No floor plan view found.");
 Result(new {
-  id = view.Id.Value(),
+  id = view.Id.Value,
   name = view.Name,
   cropBoxActive = view.CropBoxActive,
 });`;
@@ -171,7 +171,7 @@ ogs.SetSurfaceForegroundPatternColor(new Color(255, 0, 0));
 ogs.SetSurfaceForegroundPatternVisible(true);
 view.SetElementOverrides(region.Id, ogs);
 tx.Commit();
-Result(new { regionId = region.Id.Value(), widthFt = hw * 2, heightFt = hh * 2 });`;
+Result(new { regionId = region.Id.Value, widthFt = hw * 2, heightFt = hh * 2 });`;
 
 const INDEPENDENT_EXPORT = `
 var viewId = new ElementId(Arg<long>("viewId"));
