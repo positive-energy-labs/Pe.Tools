@@ -4,14 +4,14 @@ import { join } from "node:path";
 import { resolveStateRoot } from "@positive-energy/sdk-client/session-discovery";
 import { expect, test } from "vite-plus/test";
 import { ADDIN, configurationFor } from "./src/prepare.ts";
+import { runRuntime, sampleFor } from "./src/run-runtime.ts";
 import { withRevit } from "./src/with-revit.ts";
 
-test(
-  "Stop rolls back a live edit, the same opening runs again and a second Revit stays responsive",
-  withRevit(
+function stop(year: number, isolation = false) {
+  return withRevit(
     {
-      year: 2026,
-      model: "snowdon-26",
+      year,
+      model: sampleFor(year),
       host: {
         seed: (_, env) => {
           delete env.PE_TOOLS_REVIT_LAUNCH_ID;
@@ -34,6 +34,7 @@ test(
         expect(response.status, JSON.stringify(value)).toBe(200);
         return value;
       };
+      await runRuntime(script, year, record);
       const read = "Result(doc.ProjectInformation.Name);";
       const original = await script<string>(read);
       const target = { language: "cs", sessionId: revit.launchId, documentKey: doc.key };
@@ -156,14 +157,17 @@ try { ${edit} } finally { app.Application.DocumentChanged -= Changed; }`;
           result: { result: original },
         });
       };
-      await loop(spin);
-      await loop(each);
-      await loop(blocked);
+      if (!isolation) {
+        await loop(spin);
+        await loop(each);
+        await loop(blocked);
+        return;
+      }
       const { receipt, refusal } = await revit.client.matchSession(
         {
           projectPath: ADDIN,
-          revitMajorYear: 2026,
-          configuration: configurationFor(2026),
+          revitMajorYear: year,
+          configuration: configurationFor(year),
           background: true,
         },
         signal,
@@ -179,7 +183,7 @@ try { ${edit} } finally { app.Application.DocumentChanged -= Changed; }`;
               sessionId: launchId,
               language: "cs",
               timeoutMs: 20000,
-              source: "Result(System.Environment.ProcessId);",
+              source: "Result(System.Diagnostics.Process.GetCurrentProcess().Id);",
             }),
           ).toMatchObject({ status: "succeeded", result: { result: peer.pid } });
         });
@@ -192,5 +196,10 @@ try { ${edit} } finally { app.Application.DocumentChanged -= Changed; }`;
         expect(release.released, release.message).toBe(true);
       }
     },
-  ),
-);
+  );
+}
+
+for (const year of [2024, 2025, 2026])
+  test(`${year}-single Stop rolls back a live edit and the same opening runs again`, stop(year));
+for (const year of [2024, 2026])
+  test(`${year}-isolation Stop rolls back while a second Revit stays responsive`, stop(year, true));
