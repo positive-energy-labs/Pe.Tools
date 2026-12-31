@@ -122,9 +122,13 @@ test(
       };
       const open = async (name: string, ...shown: RegExp[]) => {
         await ui.click(`[aria-label="Revit runtime"] button[aria-label="${name}"]`);
-        await expect.poll(popover).toMatch(shown[0]!);
-        const text = await popover();
-        for (const re of shown) expect(text).toMatch(re);
+        let text = "";
+        await expect
+          .poll(async () => {
+            text = await popover();
+            return shown.filter((pattern) => !pattern.test(text));
+          })
+          .toEqual([]);
         return text;
       };
       const press = (label: string) => ui.click(`:popover-open button[aria-label="${label}"]`);

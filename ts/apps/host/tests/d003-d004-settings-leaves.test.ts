@@ -167,21 +167,24 @@ const makeFakeRevitTransport = (options: {
   readonly projectHome?: string | null;
   readonly viewImagePngPath?: string;
   readonly inventory?: Stream.Stream<string>;
+  readonly currentRevision?: () => number;
   readonly exchangeHandler?: (
     sessionId: string,
     request: TestWireRequest,
   ) => TestWireReply | Promise<TestWireReply>;
 }) => {
   const sessionRef = makeSessionRef();
-  const defaultDoc = makeTrackedDoc({
-    key: DOC_KEY,
-    openIncarnationId: DOC_FENCE.incarnationId,
-    openSequence: 1,
-    revisionSequence: 1,
-    title: "Hospital.rvt",
-    path: "C:/models/Hospital.rvt",
-    isActive: true,
-  });
+  const currentDoc = () =>
+    makeTrackedDoc({
+      key: DOC_KEY,
+      openIncarnationId: DOC_FENCE.incarnationId,
+      openSequence: Number(DOC_FENCE.openId),
+      keyEpoch: DOC_FENCE.keyEpoch,
+      revisionSequence: options.currentRevision?.() ?? 1,
+      title: "Hospital.rvt",
+      path: "C:/models/Hospital.rvt",
+      isActive: true,
+    });
   let seqCounter = 0;
   return Layer.succeed(
     RevitTransport,
@@ -192,10 +195,11 @@ const makeFakeRevitTransport = (options: {
       events: () =>
         options.inventory
           ? options.inventory.pipe(Stream.map((raw) => parseLegacyFrameToEvent(raw, ++seqCounter)))
-          : Stream.make(makeSseEvent(1, SSE_EVENT_TYPES.docOpened, defaultDoc as never)).pipe(
+          : Stream.make(makeSseEvent(1, SSE_EVENT_TYPES.docOpened, currentDoc() as never)).pipe(
               Stream.concat(Stream.never),
             ),
-      listDocs: () => Effect.succeed(options.inventory ? [] : [defaultDoc]),
+      listDocs: () =>
+        Effect.sync(() => (options.inventory && !options.currentRevision ? [] : [currentDoc()])),
       exchange: (sessionId, request) =>
         Effect.promise(async () => {
           if (options.exchangeHandler) return options.exchangeHandler(sessionId, request);
@@ -317,6 +321,7 @@ async function bootLiveHost(options?: {
   readonly revit?: boolean;
   readonly seedProjectHome?: boolean;
   readonly inventory?: Stream.Stream<string>;
+  readonly currentRevision?: () => number;
   readonly rhvacRunner?: Layer.Layer<RhvacRunner>;
   readonly exchangeHandler?: (
     sessionId: string,
@@ -371,6 +376,7 @@ async function bootLiveHost(options?: {
               projectHome: projectPointer,
               viewImagePngPath,
               inventory: options.inventory,
+              currentRevision: options.currentRevision,
               exchangeHandler: options.exchangeHandler,
             }),
           }
@@ -1407,6 +1413,7 @@ for (const mode of ["lagging", "delivered", "foreign", "foreign-delivered"] as c
     const host: Awaited<ReturnType<typeof bootLiveHost>> = await bootLiveHost({
       revit: true,
       inventory,
+      currentRevision: () => revision,
       exchangeHandler: async (_session, request) => {
         const { key, requestId, target, request: input, body } = JSON.parse(request.body!);
         const args = input ?? body;
@@ -1451,6 +1458,7 @@ for (const mode of ["lagging", "delivered", "foreign", "foreign-delivered"] as c
           };
         if (key === "families.apply") {
           const selected = Object.values(args.familyNames) as string[];
+          expect(request.expectedFence?.revisionSequence).toBe(target.changeRevision);
           const stale = target.changeRevision !== revision || target.source !== DOC_KEY;
           applied.push({ names: selected, reviewed: target.changeRevision, refused: stale });
           if (stale)
