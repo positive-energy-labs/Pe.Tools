@@ -1,7 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using System.Text.RegularExpressions;
 
 namespace Pe.Shared.Scripting.Diagnostics;
 
@@ -76,15 +75,44 @@ internal sealed class ScriptCompilerHints(CSharpCompilation compilation, Cancell
             _ => null
         };
         if (receiver == null || model.GetTypeInfo(receiver, token).Type is not INamedTypeSymbol type) return "";
-        var words = Regex.Split(name.Identifier.ValueText, "(?=[A-Z])").Where(word => word.Length >= 3).Take(8).ToArray();
+        if (type.TypeKind == TypeKind.Error) return "";
+        var text = name.Identifier.ValueText;
+        bool Usable(ISymbol s) => s.IsStatic == isStatic && s.CanBeReferencedByName &&
+            s is IPropertySymbol or IFieldSymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary };
+
+        IEnumerable<INamedTypeSymbol> Descendants(INamespaceSymbol ns) {
+            token.ThrowIfCancellationRequested();
+            foreach (var candidate in ns.GetTypeMembers()) {
+                for (var parent = candidate.BaseType; parent != null; parent = parent.BaseType) {
+                    if (!SymbolEqualityComparer.Default.Equals(parent, type)) continue;
+                    if (model.IsAccessible(name.SpanStart, candidate)) yield return candidate;
+                    break;
+                }
+            }
+            foreach (var child in ns.GetNamespaceMembers().SelectMany(Descendants)) yield return child;
+        }
+
+        if (!type.IsSealed && type.SpecialType == SpecialType.None && type.ContainingAssembly != null) {
+            var exact = Descendants(type.ContainingAssembly.GlobalNamespace).SelectMany(t => t.GetMembers(text))
+                .Where(s => Usable(s) && model.IsAccessible(name.SpanStart, s));
+            var match = Signatures("Defined on derived types", exact);
+            if (match.Length > 0) return match;
+        }
+
         var members = model.LookupSymbols(name.SpanStart, type)
-            .Where(s => s.IsStatic == isStatic && s.ContainingType?.SpecialType != SpecialType.System_Object && s.CanBeReferencedByName &&
-                s is IPropertySymbol or IFieldSymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary })
-            .OrderByDescending(s => s.Name.Equals(name.Identifier.ValueText, StringComparison.OrdinalIgnoreCase))
-            .ThenByDescending(s => words.Count(word => s.Name.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0))
-            .ThenByDescending(s => SymbolEqualityComparer.Default.Equals(s.ContainingType, type))
+            .Where(s => Usable(s) && Close(text, s.Name))
+            .OrderByDescending(s => s.Name.Equals(text, StringComparison.OrdinalIgnoreCase))
             .ThenBy(s => s.Name, StringComparer.Ordinal);
-        return Signatures($"Members of {type}", members);
+        return Signatures($"Similar members of {type}", members);
+    }
+
+    private static bool Close(string a, string b) {
+        if (a.Equals(b, StringComparison.OrdinalIgnoreCase)) return true;
+        if (Math.Min(a.Length, b.Length) < 4 || Math.Abs(a.Length - b.Length) > 1) return false;
+        var i = 0;
+        while (i < Math.Min(a.Length, b.Length) && a[i] == b[i]) i++;
+        return a.Substring(i + (a.Length >= b.Length ? 1 : 0))
+            .Equals(b.Substring(i + (b.Length >= a.Length ? 1 : 0)), StringComparison.OrdinalIgnoreCase);
     }
 
     private static string Signatures(string heading, IEnumerable<ISymbol> symbols) {

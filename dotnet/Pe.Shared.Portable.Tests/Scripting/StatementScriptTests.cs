@@ -11,12 +11,33 @@ namespace Pe.Shared.Portable.Tests.Scripting;
 [TestFixture]
 public sealed class StatementScriptTests {
     [Test]
-    public void The_missing_system_member_lists_a_callable_type_lookup() {
+    public void The_missing_system_member_lists_only_types_that_supply_it() {
         const string script = "MEPSystem system = null; WriteLine(system?.SystemType);";
         var error = Compile(script).Diagnostics.Single(d => d.Severity == ScriptDiagnosticSeverity.Error);
-        var lookup = System.Text.RegularExpressions.Regex.Match(error.Message, @"\bGetTypeId\(\)").Value;
-        var repaired = Compile(script.Replace("SystemType", lookup));
-        Assert.That(repaired.Success, Is.True, error.Message + "\n" + ShippedPods.Diagnostics(repaired.Diagnostics));
+        var types = System.Text.RegularExpressions.Regex.Matches(error.Message, @"(\w+)\.SystemType\b")
+            .Select(m => m.Groups[1].Value).ToArray();
+        Assert.That(types, Is.EquivalentTo(new[] { "ElectricalSystem", "MechanicalSystem", "PipingSystem" }), error.Message);
+        foreach (var type in types) {
+            var repaired = Compile(script.Replace("system?.", $"(system as {type})?."));
+            Assert.That(repaired.Success, Is.True, ShippedPods.Diagnostics(repaired.Diagnostics));
+        }
+    }
+
+    [TestCase("Id")]
+    [TestCase("Pinned")]
+    public void Generic_receivers_do_not_invent_members(string member) {
+        var script = $"void Read<TSource>(TSource item) {{ WriteLine(item.{member}); }}";
+        var error = Compile(script).Diagnostics.Single(d => d.Code == "CS1061");
+        Assert.That(error.Message, Does.Not.Contain("\n"));
+    }
+
+    [Test]
+    public void A_close_receiver_member_can_be_used_directly() {
+        const string script = "WriteLine(doc.ActiveVie);";
+        var error = Compile(script).Diagnostics.Single(d => d.Code == "CS1061");
+        var replacement = System.Text.RegularExpressions.Regex.Match(error.Message, @"Document\.(\w+)").Groups[1].Value;
+        Assert.That(Compile(script.Replace("ActiveVie", replacement)).Success, Is.True, error.Message);
+        Assert.That(Compile("WriteLine(doc.ZzzUnknown);").Diagnostics.Single(d => d.Code == "CS1061").Message, Does.Not.Contain("\n"));
     }
 
     [TestCase("Result(typeof(CultureInfo));")]
