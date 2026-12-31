@@ -172,7 +172,7 @@ export function createContributionContent(options: {
       : [];
     return {
       pods: await activePackages(listing.packages, roots, projectIds, lifecycle),
-      errors: packageReadProblems(listing),
+      errors: [...(bootstrapProblem ? [bootstrapProblem] : []), ...packageReadProblems(listing)],
     };
   };
   async function collectPages(pods: readonly AdmittedPackage[], roots: readonly string[]) {

@@ -155,3 +155,28 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
     expect(held).toContain(join("Work", "pe.db"));
   }
 });
+
+test("fresh Pages without a project home retain a shipped Pod startup failure", async () => {
+  const {
+    home,
+    machines: [machine],
+  } = await world();
+  const startup = readFile(join(machine.install, "pods", "missing", "pod.json"));
+  const content = createContributionContent({
+    homeRoot: home,
+    decisionsMachine: stateMachine(machine.state),
+    bootstrap: () => startup,
+  });
+  try {
+    await expect(startup).rejects.toMatchObject({ code: "ENOENT" });
+    await content.lifecycle.ready;
+    const expected = {
+      state: "unknown",
+      reason: expect.stringContaining("Shipped Pods unavailable"),
+    };
+    expect((await content.pages(null)).status).toMatchObject(expected);
+    expect((await content.pages(null, true)).status).toMatchObject(expected);
+  } finally {
+    await content.close();
+  }
+});
