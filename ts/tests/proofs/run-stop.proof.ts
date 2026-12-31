@@ -38,27 +38,48 @@ test(
       const original = await script<string>(read);
       const target = { language: "cs", sessionId: revit.launchId, documentKey: doc.key };
       record("before", { original, pid: revit.pid, opening: doc.fence.openIncarnationId });
-      const loop = async (during?: () => Promise<void>) => {
+      const edit = `using (var tx = new Transaction(doc, "Edit before Stop")) {
+  tx.Start();
+  doc.ProjectInformation.Name = Arg<string>("runId");
+  tx.Commit();
+}`;
+      const mark = `System.IO.File.WriteAllText(Arg<string>("marker"), doc.ProjectInformation.Name);`;
+      const spin = `${edit}
+${mark}
+var end = System.DateTime.UtcNow.AddSeconds(45);
+while (System.DateTime.UtcNow < end) {
+  System.Threading.Thread.Sleep(20);
+}
+throw new System.Exception("Stop did not arrive");`;
+      const each = `var first = true;
+var end = System.DateTime.UtcNow.AddSeconds(45);
+foreach (Element el in new FilteredElementCollector(doc).WhereElementIsNotElementType().ToElements()) {
+  using (var tx = new Transaction(doc, "Update from element")) {
+    tx.Start();
+    doc.ProjectInformation.Name = first ? Arg<string>("runId") : el.UniqueId;
+    tx.Commit();
+  }
+  if (first) { ${mark} first = false; }
+  if (System.DateTime.UtcNow >= end) break;
+}
+throw new System.Exception("Stop did not arrive");`;
+      const blocked = `void Changed(object sender, Autodesk.Revit.DB.Events.DocumentChangedEventArgs args) {
+  ${mark}
+  System.Threading.Thread.Sleep(6000);
+  System.IO.File.WriteAllText(Arg<string>("marker") + ".returned", "returned");
+}
+app.Application.DocumentChanged += Changed;
+try { ${edit} } finally { app.Application.DocumentChanged -= Changed; }`;
+      const loop = async (source: string, during?: () => Promise<void>) => {
         const runId = randomUUID();
         const marker = join(folder, runId);
+        record("script", { runId, source });
         const pending = request("/runs", {
           ...target,
           runId,
           mode: "commit",
           input: { marker, runId },
-          source: `using Autodesk.Revit.DB;
-using (var tx = new Transaction(doc, "Edit before Stop")) {
-  tx.Start();
-  doc.ProjectInformation.Name = Arg<string>("runId");
-  tx.Commit();
-}
-System.IO.File.WriteAllText(Arg<string>("marker"), doc.ProjectInformation.Name);
-var end = System.DateTime.UtcNow.AddSeconds(45);
-while (System.DateTime.UtcNow < end) {
-  ThrowIfCancelled();
-  System.Threading.Thread.Sleep(20);
-}
-throw new System.Exception("Stop did not arrive");`,
+          source: "using Autodesk.Revit.DB;\n" + source,
         });
         try {
           await Promise.race([
@@ -80,7 +101,51 @@ throw new System.Exception("Stop did not arrive");`,
           if ((await request("/runs/" + runId)).status === "running")
             await request("/runs/" + runId + "/cancel", {});
         }
-        expect(await pending).toMatchObject({ status: "cancelled" });
+        if (source === blocked) {
+          const queued = randomUUID();
+          const waiting = request("/runs", {
+            ...target,
+            runId: queued,
+            source: read,
+            timeoutMs: 1200,
+          });
+          await expect.poll(async () => (await host.fetch("/runs/" + queued)).ok).toBe(true);
+          expect(await request("/runs/" + queued)).toMatchObject({
+            status: "running",
+            phase: "queued",
+            waitingFor: runId,
+            steps: [],
+          });
+          expect(await waiting).toMatchObject({
+            status: "timed_out",
+            effect: "unchanged",
+            invokedCalls: [],
+            error: expect.stringContaining("Nothing ran"),
+          });
+          const claim = await revit.client.getOp(runId + ":1");
+          record("Revit while stopping", claim);
+          expect(claim.verdict).toBe("running");
+          expect(await request("/runs/" + runId)).toMatchObject({
+            status: "running",
+            phase: "stopping",
+          });
+          expect(existsSync(marker + ".returned")).toBe(false);
+        }
+        expect(await pending).toMatchObject({
+          status: "cancelled",
+          effect: "unchanged",
+          result: {
+            result: {
+              envelope: {
+                outerTransactionGroupOpened: true,
+                rolledBack: true,
+                postRollbackRestored: true,
+                recoveryUncertain: false,
+              },
+            },
+          },
+        });
+        if (source === blocked) expect(existsSync(marker + ".returned")).toBe(true);
         const after = await script<string>(read);
         record("independent read", after);
         expect(after).toBe(original);
@@ -91,7 +156,9 @@ throw new System.Exception("Stop did not arrive");`,
           result: { result: original },
         });
       };
-      await loop();
+      await loop(spin);
+      await loop(each);
+      await loop(blocked);
       const { receipt, refusal } = await revit.client.matchSession(
         {
           projectPath: ADDIN,
@@ -106,7 +173,7 @@ throw new System.Exception("Stop did not arrive");`,
       try {
         record("second", { launchId, pid: peer.pid });
         expect(peer.pid).not.toBe(revit.pid);
-        await loop(async () => {
+        await loop(spin, async () => {
           expect(
             await request("/runs", {
               sessionId: launchId,

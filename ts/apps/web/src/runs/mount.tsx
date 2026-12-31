@@ -15,6 +15,8 @@ type Run = {
   sessionId?: string;
   documentKey?: string;
   phase?: string;
+  waitingFor?: string;
+  error?: string;
   startedAt: number;
   verdict?: string;
   effect?: "confirmed" | "unchanged" | "unknown";
@@ -31,6 +33,12 @@ type Run = {
   steps?: { requestId: string; method: string; state: string }[];
 };
 
+const phaseOf = (r: Run) =>
+  r.waitingFor
+    ? "Waiting for run " + r.waitingFor
+    : r.phase === "stopping"
+      ? "Stop requested · waiting for Revit"
+      : r.phase;
 const verdictOf = (r: Run) => r.verdict ?? (r.status === "succeeded" ? "ok" : r.status);
 const readJson = async <T,>(path: string): Promise<T> => {
   const res = await explicitHostFetch(path, { headers: { accept: "application/json" } });
@@ -114,7 +122,7 @@ export function RunsRoute() {
               title: r.member ?? `${r.language} (${r.mode})`,
               meta: `${verdictOf(r)}${r.effect === "unknown" || (verdictOf(r) !== "ok" && r.effect === "confirmed") ? ` · ${r.effect}` : ""}${r.durationMs !== undefined ? ` · ${r.durationMs}ms` : ""}`,
               sub: r.phase
-                ? [r.phase, r.invokedCalls?.at(-1), r.sessionId].filter(Boolean).join(" · ")
+                ? [phaseOf(r), r.invokedCalls?.at(-1), r.sessionId].filter(Boolean).join(" · ")
                 : new Date(r.startedAt).toLocaleString(),
             })}
           />
@@ -126,7 +134,7 @@ export function RunsRoute() {
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-head">{s.member ?? `${s.language} run`}</h1>
               <Chip>{s.mode}</Chip>
-              {s.phase && <Chip>{s.phase}</Chip>}
+              {s.phase && <Chip>{phaseOf(s)}</Chip>}
               <Chip
                 tone={
                   verdict === "failed" || verdict === "timed_out"
@@ -150,7 +158,7 @@ export function RunsRoute() {
               {s.durationMs !== undefined && (
                 <span className="font-mono text-small text-ink-2">{s.durationMs}ms</span>
               )}
-              {s.status === "running" && (
+              {s.status === "running" && s.phase !== "stopping" && (
                 <Button
                   kind="quiet"
                   label="Stop"
@@ -171,7 +179,9 @@ export function RunsRoute() {
             <p className="font-mono text-small text-ink-2">
               {[s.runId, s.sessionId, s.documentKey].filter(Boolean).join(" · ")}
             </p>
-            {s.failureClass && <OutcomeLine kind="refused" text={`Failure: ${s.failureClass}`} />}
+            {s.failureClass && (
+              <OutcomeLine kind="refused" text={s.error ?? `Failure: ${s.failureClass}`} />
+            )}
             {warn && (
               <OutcomeLine
                 kind="refused"

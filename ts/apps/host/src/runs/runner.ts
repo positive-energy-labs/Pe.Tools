@@ -47,7 +47,8 @@ export interface RunReceipt {
   documentKey?: string;
   sourceHash?: string;
   requestHash?: string;
-  phase?: "queued" | "executing";
+  phase?: "queued" | "executing" | "stopping";
+  waitingFor?: string;
   status: "running" | "succeeded" | "failed" | "cancelled" | "timed_out" | "unknown";
   startedAt: number;
   durationMs?: number;
@@ -172,10 +173,15 @@ export function makeRunner(
       .run();
   });
   const queues = new Map<string | undefined, Promise<void>>();
-  let closed = false;
+  const closing = new AbortController();
   const jobs = new Map<
     string,
-    { control: AbortController; promise: Promise<RunReceipt>; settled: Map<string, string> }
+    {
+      control: AbortController;
+      promise: Promise<RunReceipt>;
+      settled: Map<string, string>;
+      receipt: RunReceipt;
+    }
   >();
   type Worker = { proc: ChildProcess; owner: string; uses: number };
   let idle: Worker | undefined;
@@ -398,7 +404,11 @@ export function makeRunner(
       const abortReason = signal.aborted ? String(signal.reason) : undefined;
       control.abort();
       let directCsEnv: OpEnvelope | undefined;
-      for (const [id, env] of await bridgeRun.reconcile(abortReason)) {
+      if (abortReason && pending.size) {
+        r.phase = "stopping";
+        save(r);
+      }
+      for (const [id, env] of await bridgeRun.reconcile(abortReason, closing.signal)) {
         pending.delete(id);
         settled.set(id, env ? stepStateOf(env) : "unknown");
         stepEffects.set(id, env ? effectOf(env.effectKnowledge) : "unknown");
@@ -434,7 +444,7 @@ export function makeRunner(
       }
     } finally {
       if (worker && r.status === "succeeded") {
-        if (closed || idle) worker.proc.kill("SIGKILL");
+        if (closing.signal.aborted || idle) worker.proc.kill("SIGKILL");
         else idle = worker;
       }
       delete r.phase;
@@ -462,6 +472,21 @@ export function makeRunner(
     }
     return r;
   };
+  const progress = (r: RunReceipt) => {
+    if (r.phase === "queued") {
+      for (const { receipt } of jobs.values()) {
+        if (
+          receipt.sessionId === r.sessionId &&
+          receipt.runId !== r.runId &&
+          receipt.phase !== "queued"
+        ) {
+          r.waitingFor = receipt.runId;
+          break;
+        }
+      }
+    }
+    return r;
+  };
   const get = (id: string): RunReceipt | undefined => {
     const row = db.db.select().from(run).where(eq(run.id, id)).get();
     if (!row) return undefined;
@@ -473,7 +498,7 @@ export function makeRunner(
       .all();
     const live = jobs.get(id);
     if (live) for (const step of steps) step.state = live.settled.get(step.requestId) ?? step.state;
-    return { ...(JSON.parse(row.receiptJson) as RunReceipt), steps };
+    return progress({ ...(JSON.parse(row.receiptJson) as RunReceipt), steps });
   };
   const reconcile = async (id: string): Promise<RunReceipt | undefined> => {
     const cur = get(id);
@@ -536,7 +561,7 @@ export function makeRunner(
     }
     const admission = db.admission();
     if (!admission.open) throw Error(admission.reason);
-    if (closed || jobs.size >= 32) throw Error("Run queue unavailable");
+    if (closing.signal.aborted || jobs.size >= 32) throw Error("Run queue unavailable");
     const r: RunReceipt = {
       runId,
       rootRunId: runId,
@@ -562,7 +587,7 @@ export function makeRunner(
     const completion = Promise.withResolvers<RunReceipt>();
     const timer = setTimeout(() => control.abort("timed_out"), request.timeoutMs);
     const result = completion.promise.finally(() => clearTimeout(timer));
-    jobs.set(runId, { control, promise: result, settled: new Map() });
+    jobs.set(runId, { control, promise: result, settled: new Map(), receipt: r });
     const withdraw = () => {
       jobs.delete(runId);
       delete r.phase;
@@ -572,6 +597,10 @@ export function makeRunner(
         verdict: status,
         effect: "unchanged",
         failureClass: status,
+        error:
+          status === "timed_out"
+            ? "Timed out in the queue. Nothing ran."
+            : "Stopped in the queue. Nothing ran.",
         durationMs: Date.now() - r.startedAt,
       });
       try {
@@ -607,7 +636,7 @@ export function makeRunner(
         .orderBy(desc(eq(run.status, "running")), desc(run.createdMs))
         .limit(50)
         .all()
-        .map((row): RunReceipt => JSON.parse(row.receiptJson)),
+        .map((row): RunReceipt => progress(JSON.parse(row.receiptJson))),
     cancel(id: string) {
       const job = jobs.get(id);
       if (!job) return false;
@@ -615,7 +644,7 @@ export function makeRunner(
       return true;
     },
     async close() {
-      closed = true;
+      closing.abort();
       for (const job of jobs.values()) job.control.abort("cancelled");
       idle?.proc.kill("SIGKILL");
       await Promise.all(queues.values());

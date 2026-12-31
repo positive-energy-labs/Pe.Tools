@@ -216,6 +216,7 @@ public sealed class RevitScriptExecutionService(
             stage = "instantiate";
             cancellation.Token.ThrowIfCancellationRequested();
             script = scope.LoadScriptAssembly(compiled.AssemblyBytes);
+            ScriptCompilationService.BindCancellation(script, cancellation.Token);
             var names = this._entryPointResolver.ResolveEntryPointContainerTypeNames(sources);
             var type = names.Count == 1 ? script.GetType(names[0]) : null;
             if (type is null || type.IsAbstract || !typeof(PeScriptContainer).IsAssignableFrom(type) ||
@@ -274,6 +275,7 @@ public sealed class RevitScriptExecutionService(
             var script = (PeScriptContainer)Activator.CreateInstance(type)!;
             script.Context = context;
             script.Execute();
+            cancellation.Token.ThrowIfCancellationRequested();
             return true;
         }
 

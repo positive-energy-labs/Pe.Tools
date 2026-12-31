@@ -654,11 +654,16 @@ test("F1: Stop, lost reply, delayed settle reconcile committed writes with effec
   );
   await expect.poll(() => claims.has(`${delayedId}:1`)).toBe(true);
   runner.cancel(delayedId);
-  const delayedFirst = await delayedJob.result;
-  expect(delayedFirst.effect).toBe("unknown");
-  expect(runner.get(delayedId)?.steps).toEqual([
-    expect.objectContaining({ requestId: `${delayedId}:1`, state: "unknown" }),
-  ]);
+  await expect.poll(() => runner.get(delayedId)?.phase).toBe("stopping");
+  const waiting = run("export default 1", { timeoutMs: 300 });
+  expect(runner.get(waiting.runId)).toMatchObject({ phase: "queued", waitingFor: delayedId });
+  expect(await waiting.result).toMatchObject({
+    status: "timed_out",
+    effect: "unchanged",
+    invokedCalls: [],
+    error: expect.stringContaining("Nothing ran"),
+  });
+  expect(runner.get(delayedId)).toMatchObject({ status: "running", phase: "stopping" });
   walls++;
   rev++;
   claims.set(
@@ -669,6 +674,7 @@ test("F1: Stop, lost reply, delayed settle reconcile committed writes with effec
       result: { runId: `${delayedId}:1`, verdict: "ok", mode: "commit", result: { walls } },
     }),
   );
+  expect(await delayedJob.result).toMatchObject({ status: "succeeded", effect: "confirmed" });
   const reconciled = await runner.reconcile(delayedId);
   expect(reconciled).toMatchObject({ status: "succeeded", verdict: "ok", effect: "confirmed" });
   expect(reconciled?.steps).toEqual([

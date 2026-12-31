@@ -46,6 +46,7 @@ public sealed class PeRunDispatcher(
 
     public async Task<PeOperationOutcome> ExecuteAsync(IPeOperationContext context) {
         var runId = string.IsNullOrWhiteSpace(context.RequestId) ? Guid.NewGuid().ToString("N") : context.RequestId;
+        PeOperationOutcome? completed = null;
         var (changeRev, source, metaKey, via) = ParseMeta(context.MetadataJson);
         RunRequest req;
         try {
@@ -102,10 +103,13 @@ public sealed class PeRunDispatcher(
                 } else if (req.IsSourceRun) doc = uiApp.ActiveUIDocument?.Document;
 
                 using var _ = enterRequestScope?.Invoke(runId);
-                return req.IsSourceRun ? this.RunSource(runId, req, doc, changeRev, linked.Token)
+                return completed = req.IsSourceRun ? this.RunSource(runId, req, doc, changeRev, linked.Token)
                     : this.RunMember(runId, req, uiApp, doc, changeRev, linked.Token, descriptor!, via, RunTelemetry.ForMember(descriptor!));
             }, timeout: null, cancellationToken: context.CancellationToken).ConfigureAwait(false);
-        } catch (RevitTaskCancelledException ex) { return Fail(runId, req.Mode, RunOutcome.Cancelled, OpVerdict.Cancelled, PeErrorCodes.Cancelled, ex.Message, ex.CancelledBeforeDispatch ? EffectKnowledge.Unchanged : EffectKnowledge.Unknown); }
+        } catch (RevitTaskCancelledException ex) {
+            await ex.ExecutionCompletion.ConfigureAwait(false);
+            return completed ?? Fail(runId, req.Mode, RunOutcome.Cancelled, OpVerdict.Cancelled, PeErrorCodes.Cancelled, ex.Message, ex.CancelledBeforeDispatch ? EffectKnowledge.Unchanged : EffectKnowledge.Unknown);
+        }
         catch (RevitTaskTimeoutException ex) { return Fail(runId, req.Mode, RunOutcome.TimedOut, OpVerdict.Failed, PeErrorCodes.Timeout, ex.Message, ex.CancelledBeforeDispatch ? EffectKnowledge.Unchanged : EffectKnowledge.Unknown, ex.CancelledBeforeDispatch); }
         catch (OperationCanceledException ex) { return Fail(runId, req.Mode, RunOutcome.Cancelled, OpVerdict.Cancelled, PeErrorCodes.Cancelled, ex.Message, EffectKnowledge.Unchanged); }
         catch (Exception ex) { return OutcomeFromException(runId, req.Mode, ex); }
