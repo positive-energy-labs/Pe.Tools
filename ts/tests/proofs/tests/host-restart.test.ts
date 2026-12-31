@@ -1,14 +1,14 @@
 import { startHostInstance, type HostInstance } from "@pe/host/scripts/host-instance.ts";
-import { globSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, globSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { claimedHost } from "../src/claimed-host.ts";
 import { rideRestarts } from "../src/host-gap.ts";
 import { proofHost } from "../src/host.ts";
 
-async function heldHost(limitMs: number) {
+async function heldHost(limitMs: number, late = false) {
   const root = mkdtempSync(join(tmpdir(), "pe-restart-"));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const start = async () => {
@@ -19,15 +19,20 @@ async function heldHost(limitMs: number) {
   const first = await start();
   const signal = AbortSignal.timeout(200_000);
   const [claim] = globSync(join(first.paths.state, "services/host*.json"));
-  const link = await claimedHost(claim!, signal);
+  const seen = join(mkdtempSync(join(root, "seen-")), basename(claim!));
+  const showClaim = () => copyFileSync(claim!, seen);
+  showClaim();
+  const link = await claimedHost(late ? seen : claim!, signal);
   const host = proofHost(link.instance, signal);
   const held = () => ({ host: link.id(), revit: "same", document: "same" });
   let gaps: object[] = [];
+  let tries = 0;
   const look = rideRestarts(
     {
       was: held(),
       hostId: link.claimed,
       async back(signal) {
+        tries++;
         await link.renew(signal);
         return held();
       },
@@ -54,7 +59,17 @@ async function heldHost(limitMs: number) {
   onTestFinished(() => over.abort());
   const kill = (instance: HostInstance) => process.kill(instance.pid, "SIGKILL");
   await expect.poll(() => looks, { timeout: 10_000 }).toBeGreaterThan(1);
-  return { first, start, kill, loop, looks: () => looks, gaps: () => gaps, ended: () => ended };
+  return {
+    first,
+    start,
+    kill,
+    loop,
+    showClaim,
+    looks: () => looks,
+    tries: () => tries,
+    gaps: () => gaps,
+    ended: () => ended,
+  };
 }
 
 test("a hold loop carries on when its real Host is killed and started again", async () => {
@@ -73,6 +88,24 @@ test("a hold loop carries on when its real Host is killed and started again", as
       to: next.instanceId,
       ended: "Back to the same Revit",
     }),
+  ]);
+});
+
+test("a new Host that answers before its claim is written is not back yet", async () => {
+  const held = await heldHost(60_000, true);
+  held.kill(held.first);
+  const next = await held.start();
+  const before = held.looks();
+  const tried = held.tries();
+  await expect
+    .poll(() => held.tries() - tried + held.looks() - before, { timeout: 30_000 })
+    .toBeGreaterThan(3);
+  expect(held.gaps()).toEqual([]);
+  held.showClaim();
+  await expect.poll(held.looks, { timeout: 30_000 }).toBeGreaterThan(before + 2);
+  expect(held.ended()).toBeUndefined();
+  expect(held.gaps()).toEqual([
+    expect.objectContaining({ from: held.first.instanceId, to: next.instanceId }),
   ]);
 });
 

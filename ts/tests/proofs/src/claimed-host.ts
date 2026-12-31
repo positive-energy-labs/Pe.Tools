@@ -4,6 +4,11 @@ import { z } from "zod";
 
 const claimSchema = z.object({ pid: z.number(), port: z.number(), instanceId: z.string() });
 const sourceSchema = z.object({ commit: z.string() });
+const machineSchema = z.object({
+  value: z.object({
+    host: z.object({ instanceId: z.string(), process: z.object({ pid: z.number() }) }),
+  }),
+});
 
 export async function claimedHost(file: string, signal: AbortSignal) {
   const claim = () => claimSchema.parse(JSON.parse(readFileSync(file, "utf8")));
@@ -43,6 +48,17 @@ export async function claimedHost(file: string, signal: AbortSignal) {
     const slice = await instance.fetch("/runs/source?ref=ts/apps/host/src/plugin.ts:1", { signal });
     return sourceSchema.parse(await slice.json()).commit;
   };
+  const answering = async (signal: AbortSignal) => {
+    const reading = await instance.fetch("/pe/reads/value", {
+      signal,
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ read: "host.resource", args: { kind: "machine" } }),
+    });
+    const text = await reading.text();
+    if (!reading.ok) throw Error(`The Host does not name itself yet: ${reading.status} ${text}`);
+    return machineSchema.parse(JSON.parse(text)).value.host;
+  };
   const commit = await build(signal);
   return {
     instance,
@@ -57,6 +73,9 @@ export async function claimedHost(file: string, signal: AbortSignal) {
     },
     async renew(signal: AbortSignal) {
       link = await connect(signal);
+      const { instanceId, process } = await answering(signal);
+      if (instanceId !== link.instanceId || process.pid !== link.pid)
+        throw Error(`Host ${instanceId} answers, but the claim still names ${link.instanceId}`);
       const now = await build(signal);
       if (now !== commit) throw Error(`The Host came back as ${now}, not ${commit}`);
     },
