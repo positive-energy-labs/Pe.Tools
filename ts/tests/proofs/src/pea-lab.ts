@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
-import { renameSync, rmSync, writeFileSync } from "node:fs";
+import { renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
@@ -127,7 +127,17 @@ export async function buildLab(
   const project = /project ([0-9a-f-]{36})/.exec(added)?.[1];
   if (!project) throw Error(`t3 project add said: ${added}`);
   const variable = (name: string, value: string) => ({ name, value, sensitive: false });
-  const path = `${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`;
+  mkdirSync(join(root, "home/.cache"));
+  symlinkSync(join(homedir(), ".cache/ms-playwright"), join(root, "home/.cache/ms-playwright"));
+  const tools = join(root, "bin");
+  mkdirSync(tools);
+  run("git", "diff", "--quiet", commit, "HEAD", "--", "ts/apps/pea", "ts/packages/browser");
+  writeFileSync(
+    join(tools, "pea"),
+    `#!/bin/sh\nexec "${process.execPath}" "${join(import.meta.dirname, "../../../apps/pea/src/main.ts")}" "$@"\n`,
+    { mode: 0o755 },
+  );
+  const path = `${tools}:${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`;
   const providerInstances = {
     sol: {
       driver: "codex",
@@ -150,7 +160,10 @@ export async function buildLab(
       displayName: "Sonnet",
       enabled: true,
       config: { launchArgs: "--setting-sources project" },
-      environment: [variable("ENABLE_CLAUDEAI_MCP_SERVERS", "false")],
+      environment: [
+        variable("ENABLE_CLAUDEAI_MCP_SERVERS", "false"),
+        variable("PATH", `${tools}:${process.env.PATH}`),
+      ],
     },
   };
   const defaultModelSelection = { instanceId: chosen.instance, model: chosen.model, options: [] };
