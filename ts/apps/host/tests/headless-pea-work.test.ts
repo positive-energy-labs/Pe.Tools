@@ -220,9 +220,7 @@ test("Pea discovers, corrects and writes one type, reopens SQLite and restores o
   );
   expect(
     JSON.stringify(await h.sheet("apply", { ...input, previewRef: "not-a-plan" }, true)),
-  ).toContain(
-    "Receipt not-a-plan is not a finished sheet.plan of this Work in this open document. Run op:sheet.plan again and pass the new receipt's id as input.previewRef.",
-  );
+  ).toContain("No intact plan with that id exists for this document. Stage again.");
   const plan = await h.sheet("plan", input);
   expect(plan.result).toMatchObject({
     types: [{ affectedCount: 6 }],

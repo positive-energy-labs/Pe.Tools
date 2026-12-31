@@ -20,7 +20,6 @@ import {
   type HistoryPoint,
 } from "@pe/host-core";
 import { DesignAlternatives, type AlternativeSummary } from "@pe/host-core/history";
-import { RehearsalOutcomes } from "@pe/host-core/rehearsal";
 import { keptPins, obstructionIds } from "@pe/host-core/selection";
 import type { spacePinSchema } from "@pe/host-contracts/agent";
 import type { HostFactEntry } from "../host-facts.ts";
@@ -152,7 +151,6 @@ export const timelineDesign = Effect.fn("Shell.timelineDesign")(function* (
 ) {
   const history = yield* CheckpointHistory;
   const store = yield* DesignAlternatives;
-  const rehearsals = yield* RehearsalOutcomes;
   const points: Array<TimelineDesign["points"][number]> = [];
   const alternatives: Array<TimelineDesign["alternatives"][number]> = [];
   const pins: Pin[] = [];
@@ -176,20 +174,6 @@ export const timelineDesign = Effect.fn("Shell.timelineDesign")(function* (
     for (const gap of kept.gaps) unreadable(gap.subject, `${gap.subject} is ${gap.reason}`);
     for (const gap of view.value.gaps)
       unreadable(gap.subject, `Work ${gap.subject} is ${gap.reason}`);
-    const outcomes = yield* rehearsals.ofRevision({ id, revision });
-    const incident = outcomes.runs.find((run) => run.state === "incident");
-    for (const standing of [
-      outcomes.standing,
-      incident && incident.seq > (outcomes.standing?.seq ?? 0) ? incident : null,
-    ]) {
-      if (!standing) continue;
-      evidence.push({
-        kind: "rehearsal",
-        subject: standing.run,
-        state: standing.state,
-        text: `Rehearsal ${standing.run} ${standing.state}${standing.reason ? `: ${standing.reason}` : ""}`,
-      });
-    }
     const pinIds = view.value.evidence.filter((e) => e.kind === "space-pin").map((e) => e.id);
     return { pins: pinIds, evidence };
   });

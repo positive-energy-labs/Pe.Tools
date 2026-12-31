@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { NodeHttpServer } from "@effect/platform-node";
 import {
   capabilityRecentSchema,
@@ -42,8 +43,7 @@ import {
   resolveDesktopHostConfig,
   type DesktopHostConfigValue,
 } from "../src/desktop-config.ts";
-import { gatewayExecutor } from "../src/gateway-actions.ts";
-import { docSummaryToAct } from "../src/instances-actions.ts";
+import { docSummaryToAct } from "../src/desk/lifecycle.ts";
 import { HostFacts } from "../src/host-facts.ts";
 import { startHostStopGuard } from "../src/host-lifecycle.ts";
 import { makeRevitOperatorStep } from "../src/local/contributions.ts";
@@ -65,7 +65,7 @@ import {
   updateRoutes,
   type UpdateFact,
 } from "../src/update-route.ts";
-import { pictureCaptures, settle } from "./effect-test.ts";
+import { settle } from "./effect-test.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const LOOPBACK_CSPROJ = resolve(
@@ -1173,7 +1173,7 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-sdk serve --std
     }
   });
 
-  test("13. an SDK refusal keeps its reason, and family.temporary.acquire (status: held) and document.temporary.release succeed via public gateway and refuse invalid fence", async () => {
+  test("13. pe.run preserves refusals and releases a temporary family only through its acquired fence", async () => {
     const scope = Scope.makeUnsafe();
     const hostDir = mkdtempSync(join(tmpdir(), "pe-seam-gateway-"));
     const blobs = BlobStore.of({
@@ -1251,106 +1251,36 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-sdk serve --std
         message: `C# member 'cs:Pe.Revit.Global.Services.Host.RevitDataRequestService.GetElementContextQueryCore' is not registered.`,
       });
 
-      const acquireCmd = gatewayExecutor(
-        "family.temporary.acquire",
-        fleet,
-        () => Effect.void,
-        pictureCaptures(join(hostDir, "pictures")),
-      );
-      const cmd = gatewayExecutor(
-        "document.temporary.release",
-        fleet,
-        () => Effect.void,
-        pictureCaptures(join(hostDir, "pictures")),
-      );
-      const sessionTarget = { kind: "session", session: operatorHost.info.launchId } as const;
-      const docTarget = {
-        kind: "document",
-        key: liveDoc.act.key,
-        fence: liveDoc.act.fence,
-        session: operatorHost.info.launchId,
-      } as const;
-      const bindCtx = {
-        target: sessionTarget,
-        by: {
+      const pipe = operatorClient.forPipe(operatorHost.info.pipeName, PE_TOOLS_PRODUCT_ID);
+      const invoke = (method: string, input: Record<string, unknown>) =>
+        pipe.invokeOp({
           requestId: randomUUID(),
-          caller: { kind: "agent" as const, via: "mcp" as const },
-          readOnly: false,
-        },
-        admissionId: randomUUID(),
-      };
-      const acquireBindCtx = { ...bindCtx, target: docTarget };
-      const fakeStep = {
-        native: (req: {
-          readonly key: string;
-          readonly sessionId: string;
-          readonly target: typeof liveDoc.act | null;
-          readonly body: Record<string, unknown>;
-          readonly requestId: string;
-        }) =>
-          fleet.dispatch({
-            requestId: req.requestId,
-            sessionId: req.sessionId,
-            key: req.key,
-            body: req.body,
-            target: req.target,
-            via: "mcp",
-            intentSha: "0".repeat(64) as Sha256,
-          }),
-      };
-
-      const boundAcquire = (await settle(
-        acquireCmd.bind(
-          { acquisitionId: "acq-gateway-1", familyId: 101 },
-          acquireBindCtx as never,
-        ) as unknown as Effect.Effect<unknown, unknown>,
-      )) as { readonly prepared: Parameters<typeof acquireCmd.run>[0] };
-      expect(boundAcquire.prepared.kind).toBe("native-leaf");
-      const acquireOut = await settle(
-        acquireCmd.run(boundAcquire.prepared, fakeStep as never).pipe(Effect.provide(ctx)),
-      );
-      const acquireResult = acquireOut.result as {
-        readonly status?: string;
-        readonly document?: typeof liveDoc.act;
-      };
-      expect(acquireResult.status).toBe("held");
-      expect(acquireResult.document).toEqual(liveDoc.act);
-
-      const runBind = (input: Record<string, unknown>) =>
-        settle(cmd.bind(input, bindCtx as never) as unknown as Effect.Effect<unknown, unknown>);
-
-      const boundOk = (await runBind({
-        acquisitionId: "acq-gateway-1",
-        releaseId: "rel-gateway-1",
-        expectedFence: acquireResult.document,
-        discard: true,
-      })) as { readonly prepared: Parameters<typeof cmd.run>[0] };
-      expect(boundOk.prepared.kind).toBe("native-leaf");
-      const okOut = await settle(
-        cmd.run(boundOk.prepared, fakeStep as never).pipe(Effect.provide(ctx)),
-      );
-      expect((okOut.result as { readonly status?: string }).status).toBe("released");
-
-      await expect(
-        runBind({
-          acquisitionId: "acq-gateway-2",
-          releaseId: "rel-gateway-2",
+          opName: "pe.run",
+          expectedFence: buildExpectedFence(liveDoc.act, liveDoc),
+          input: {
+            member: "cs:Pe.Revit.Global.Services.Host.RevitDataRequestService." + method,
+            mode: "commit",
+            allowIrreversible: method === "ReleaseTemporaryDocument",
+            input: z.json().parse(input),
+          },
+        });
+      const acquisitionId = "acq-gateway-1";
+      const held = await invoke("AcquireTemporaryFamily", { acquisitionId, familyId: 101 });
+      expect(held.result).toMatchObject({ result: { status: "held", document: liveDoc.act } });
+      const release = (expectedFence?: typeof liveDoc.act) =>
+        invoke("ReleaseTemporaryDocument", {
+          acquisitionId,
+          releaseId: randomUUID(),
           discard: true,
-        }),
-      ).rejects.toThrow();
-
-      const boundWrongFence = (await runBind({
-        acquisitionId: "acq-gateway-3",
-        releaseId: "rel-gateway-3",
-        expectedFence: {
-          key: liveDoc.act.key,
-          fence: { ...liveDoc.act.fence, incarnationId: "wrong-incarnation" },
-        },
-        discard: true,
-      })) as { readonly prepared: Parameters<typeof cmd.run>[0] };
-      await expect(
-        settle(cmd.run(boundWrongFence.prepared, fakeStep as never).pipe(Effect.provide(ctx))),
-      ).rejects.toThrow();
+          ...(expectedFence && { expectedFence }),
+        });
+      for (const invalid of [
+        undefined,
+        { ...liveDoc.act, fence: { ...liveDoc.act.fence, incarnationId: "wrong-incarnation" } },
+      ]) {
+        expect((await release(invalid)).verdict).toBe("rejected");
+      }
+      expect((await release(liveDoc.act)).result).toMatchObject({ result: { status: "released" } });
     } finally {
       await settle(Scope.close(scope, Exit.void));
       rmSync(hostDir, { recursive: true, force: true });

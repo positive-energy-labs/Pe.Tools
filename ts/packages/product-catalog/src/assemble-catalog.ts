@@ -252,8 +252,6 @@ interface CatalogRow extends CatalogLink {
 }
 const NATIVE_PREVIEW_LINKS: Readonly<Record<string, string>> = {
   "ducts.apply": "ducts.apply.plan",
-  "ducts.assign-fan": "ducts.assign-fan.preview",
-  "ducts.heal": "ducts.heal.preview",
   "revit.apply.parameter-links": "revit.apply.parameter-links.preview",
 };
 

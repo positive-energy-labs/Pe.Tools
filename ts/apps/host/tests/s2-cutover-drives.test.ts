@@ -557,7 +557,7 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
       });
       expect(await clientPageAct.json()).toMatchObject({ kind: "refused", code: "auth.read-only" });
 
-      const ownerNav = await fetch(`${booted.baseUrl}/ops`, {
+      const ownerNav = await fetch(`${booted.baseUrl}/runs`, {
         headers: {
           accept: "text/html",
           "sec-fetch-dest": "document",
@@ -1002,25 +1002,31 @@ describe("Stage S2 Cutover Round 2 — Real Product-Surface Drives & Mutant Witn
         },
       ];
       for (const headers of summaryScopes) {
-        const summary = await call("bridge.sessions.summary", headers);
+        const summary = await call("host.topology", headers);
         expect.soft(summary.status, JSON.stringify(headers)).toBe(200);
         if (!summary.ok) continue;
         expect(
-          Schema.decodeUnknownSync(builtinLocalSchemas["bridge.sessions.summary"].response)(
+          Schema.decodeUnknownSync(builtinLocalSchemas["host.topology"].response)(
             await summary.json(),
           ),
         ).toMatchObject({
-          bridgeIsConnected: true,
-          sessionId: SESSION_ID,
-          activeDocument: { key: DOC_KEY },
-          openDocumentCount: 2,
+          sessions: [
+            {
+              connected: true,
+              sessionId: SESSION_ID,
+              openDocuments: expect.arrayContaining([
+                expect.objectContaining({ key: DOC_KEY, isActive: true }),
+              ]),
+              openDocumentCount: 2,
+            },
+          ],
         });
       }
       const conflictingSelectors = {
         [HOST_RPC_BRIDGE_SESSION_HEADER]: SESSION_ID,
         [HOST_RPC_SDK_SESSION_HEADER]: JSON.stringify({ id: "different-sdk-session" }),
       };
-      const conflictingSummary = await call("bridge.sessions.summary", conflictingSelectors);
+      const conflictingSummary = await call("host.topology", conflictingSelectors);
       expect.soft(conflictingSummary.status, "conflicting summary selectors").toBe(503);
 
       const ribbon = (keyEpoch: number) =>

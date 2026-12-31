@@ -18,7 +18,6 @@ import { HostLifecycle } from "./host-lifecycle.ts";
 import { httpProblems } from "./http-problems.ts";
 import { listRunsForDocuments } from "./runs/runner.ts";
 import { readLines } from "./run-files.ts";
-import type { RehearsalOutcomes } from "@pe/host-core/rehearsal";
 import type { DesignAlternatives } from "@pe/host-core/history";
 import { bindShellInventory } from "./session-inventory.ts";
 
@@ -113,7 +112,6 @@ export type SpaceServices =
   | BlobStore
   | HeavyReadCache
   | DesignSelectionResolver
-  | RehearsalOutcomes
   | FactClock;
 export type SdkReading = z.infer<typeof sdkReadingSchema>;
 
@@ -477,12 +475,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   };
   const authorityDb = yield* AuthorityDb;
   const designs = yield* Effect.context<
-    | CheckpointHistory
-    | DesignAlternatives
-    | RehearsalOutcomes
-    | AuthorityDb
-    | BlobStore
-    | SpaceObservations
+    CheckpointHistory | DesignAlternatives | AuthorityDb | BlobStore | SpaceObservations
   >();
   const timeline = hostTimeline(
     hostWork.workspace,

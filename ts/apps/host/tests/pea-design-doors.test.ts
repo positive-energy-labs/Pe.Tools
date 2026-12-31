@@ -3,19 +3,10 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
+import { mintContext, retireContext } from "../src/page-identity.ts";
 import { PIPE } from "./j10-world.ts";
-import { bootSpaceHost, NATIVE_REHEARSAL, type RehearsalAsk } from "./space-host.ts";
-import {
-  beam,
-  DOC,
-  FENCE,
-  LINKED,
-  occupiedSnapshot,
-  sha,
-  stage,
-  trialRegion,
-} from "./space-snapshot-fixtures.ts";
+import { bootSpaceHost } from "./space-host.ts";
+import { beam, DOC, FENCE, LINKED, occupiedSnapshot, stage } from "./space-snapshot-fixtures.ts";
 import { digestOf, duct, spool, wall } from "./sync-spool-fixtures.ts";
 
 const at = (minute: number) => `2026-12-16T10:0${minute}:00.000Z`;
@@ -25,28 +16,15 @@ async function peaHost(sessions: boolean, prepare: (spoolRoot: string) => void =
   const stateRoot = mkdtempSync(join(tmpdir(), "pe-design-doors-"));
   prepare(join(stateRoot, "state", "cache", "sync-spool"));
   let scene: unknown = null;
-  let region: unknown = null;
   const host = await bootSpaceHost({
     stateRoot,
     doc: DOC,
     fence: FENCE,
     sessions,
     roster: () => LINKED,
-    reply: (key, body) => {
+    reply: (key) => {
       if (key.startsWith("revit.detail.space-")) return scene;
-      if (key !== NATIVE_REHEARSAL) return null;
-      const { run, alternative } = body as RehearsalAsk;
-      return rehearsalOutcome(
-        {
-          run,
-          alternative,
-          recipeSha256: sha(new TextEncoder().encode("recipe")),
-          documentKey: DOC,
-          openingFence: FENCE,
-          createdUniqueIds: [],
-        },
-        { region },
-      );
+      return null;
     },
   });
   const mcp = await host.mcp();
@@ -65,9 +43,8 @@ async function peaHost(sessions: boolean, prepare: (spoolRoot: string) => void =
       const row = answer.result;
       return row?.state === "succeeded" && "result" in row ? row.result : row;
     },
-    capture: (value: { scene?: unknown; region?: unknown }) => {
+    capture: (value: { scene?: unknown }) => {
       scene = value.scene ?? null;
-      region = value.region ?? null;
     },
     close: async () => {
       await host.close();
@@ -76,7 +53,7 @@ async function peaHost(sessions: boolean, prepare: (spoolRoot: string) => void =
   };
 }
 
-test("Pea forks today, proposes, asks, compares, rehearses and adopts with what each row tells it", async () => {
+test("Pea forks today, proposes, asks, compares and adopts with what each row tells it", async () => {
   const pea = await peaHost(true);
   try {
     for (const verb of ["list", "get", "fork", "edit", "adopt"]) {
@@ -138,30 +115,6 @@ test("Pea forks today, proposes, asks, compares, rehearses and adopts with what 
     });
     expect(compared.right.work[0].doc).toEqual({ edits: [PIPE] });
     expect(compared.diff.workChanges[0]).toMatchObject({ presence: "right" });
-
-    pea.capture({ region: stage(pea.host.stateDir, trialRegion()).receipt });
-    const rehearse = { kind: "duct-heal", ductHeal: { groups: [] } };
-    const ran = await pea.ask("pe_read", {
-      key: "op:rehearsal.run",
-      documentKey: DOC,
-      input: { ...rehearse, alternative },
-    });
-    expect(ran).toMatchObject({ state: "confirmed", alternative });
-    const picture = await pea.tool("pe_read", {
-      key: "op:space.query",
-      input: {
-        alternative: { ...alternative, rehearsal: ran.run },
-        question: { kind: "scene", scene: { bounds } },
-      },
-    });
-    for (const kind of ["slice", "census", "sweep"])
-      expect(JSON.stringify(picture)).toContain(kind);
-    const unbound = await pea.tool("pe_read", {
-      key: "op:rehearsal.run",
-      documentKey: DOC,
-      input: rehearse,
-    });
-    expect(JSON.stringify(unbound)).toContain("op:alternatives.fork starts one");
 
     const stale = await pea.tool("pe_do", {
       key: "op:alternatives.edit",
@@ -247,8 +200,22 @@ test("Pea finds sync ids where the row says, compares them with Revit closed, an
       html: `<!doctype html><html><head><title>What moved</title></head><body><svg viewBox="-5 -15 30 30" width="600">${drawn}</svg></body></html>`,
     });
     expect(published.captureError).toBeUndefined();
-    const seen = await pea.mcp.callTool("read_image", { filePath: published.capturePath });
-    expect(seen.text).toContain('"mimeType":"image/png"');
+    expect(readFileSync(published.capturePath).subarray(1, 4).toString()).toBe("PNG");
+    const who = mintContext({ kind: "human", via: "local" });
+    try {
+      const seen = await pea.host.http(
+        "/evidence/look",
+        { kind: "image", path: published.capturePath },
+        who,
+      );
+      expect(seen.json, seen.text).toMatchObject({
+        kind: "pixels",
+        mimeType: "image/png",
+        blobPath: published.capturePath,
+      });
+    } finally {
+      retireContext(who);
+    }
     const none = (await compare(randomUUID(), randomUUID())).result;
     expect(none.status).toBe("gap");
     expect(none.gaps[0].reason).toContain("not workshared, or Pe was not running");

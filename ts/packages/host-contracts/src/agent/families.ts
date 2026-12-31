@@ -5,7 +5,7 @@ import { documentChangeSpanSchema, documentKeySchema, documentMarkSchema } from 
 import { familiesReadProgressSchema } from "./families-progress.ts";
 import { workKeySchema, type RouteStateSpec } from "./route-state.ts";
 import { decode, subjectCode, type SubjectRefCode } from "./subject-ref.ts";
-import { writeIntentSchema } from "./write-intent.ts";
+import { writeIntentSchema } from "./verb-route.ts";
 export { familiesReadProgressSchema } from "./families-progress.ts";
 
 import { draftCellSchema } from "./draft.ts";

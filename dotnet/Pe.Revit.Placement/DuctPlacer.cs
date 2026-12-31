@@ -1,3 +1,4 @@
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Shared.Product;
 using Pe.Shared.RevitData.Placement;
 using Pe.Shared.RevitData.Space;
@@ -134,6 +135,13 @@ public sealed class DuctPlacer
 
     public static PlacementBuildOutcome? PreflightBuild(Document doc, PlacementBuildRequest request, out PlacementBuildPlan? plan) =>
         PlacementBuildExecutor.Preflight(doc, request, out plan);
+
+    public PlacementInspection InspectDraft() {
+        var (_, placeholders) = DraftIdentity.Require(_doc, _level);
+        var identity = DraftIdentity.Identity(_doc) ?? throw new PlacementRefusedException("No placeholder draft remains.");
+        return new(_doc.DocumentKeyId(), identity.Generation, identity.Digest,
+            placeholders.OrderBy(p => p.UniqueId, StringComparer.Ordinal).Select(p => new DraftMember(p.UniqueId, KeepProof.Geometry(p))).ToList());
+    }
 
     public static PlacementDraftIdentity? CurrentDraft(Document doc) => DraftIdentity.Identity(doc);
 

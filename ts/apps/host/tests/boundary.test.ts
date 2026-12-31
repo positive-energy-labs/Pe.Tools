@@ -139,25 +139,12 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     expect(status.status).toBe(200);
     expect(((await status.json()) as { lane?: string }).lane).toBe("dev");
 
-    const ops = await fetch(`${base}/ops`, {
-      headers: { [HOST_RPC_BRIDGE_SESSION_HEADER]: "missing-attachment" },
+    expect((await fetch(`${base}/ops`)).status).toBe(404);
+    const catalog = await fetch(`${base}/pe/capabilities`, {
+      headers: { "x-pe-context": terminal },
     });
-    expect(ops.status).toBe(200);
-    expect(await ops.json()).toMatchObject({
-      bridgeCatalogError: "The exact bridge attachment is no longer available",
-    });
-
-    const unnamedOps = await fetch(`${base}/ops`);
-    expect(unnamedOps.status).toBe(200);
-    expect(await unnamedOps.json()).toMatchObject({
-      bridgeCatalogError: expect.stringContaining("session-required"),
-    });
-    expect(await (await fetch(`${base}/ops`)).json()).not.toHaveProperty("bridgeSessionId");
-
-    const conflictingOps = await fetch(`${base}/ops?session=other-attachment`, {
-      headers: { [HOST_RPC_BRIDGE_SESSION_HEADER]: "missing-attachment" },
-    });
-    expect(conflictingOps.status).toBe(400);
+    expect(catalog.status).toBe(200);
+    expect(await catalog.json()).not.toHaveProperty("bridgeSessionId");
 
     const misTargeted = await fetch(`${base}/call`, {
       method: "POST",
@@ -193,21 +180,18 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
       expect(data.tiers.map(({ tier }) => tier).sort()).toEqual(["firm", "project", "user"]);
     }
 
-    const summary = await call("bridge.sessions.summary");
-    expect.soft(summary.status, "bridge.sessions.summary").toBe(200);
+    const summary = await call("host.topology");
+    expect.soft(summary.status, "host.topology").toBe(200);
     if (summary.ok) {
-      const data = Schema.decodeUnknownSync(
-        builtinLocalSchemas["bridge.sessions.summary"].response,
-      )(await summary.json());
+      const data = Schema.decodeUnknownSync(builtinLocalSchemas["host.topology"].response)(
+        await summary.json(),
+      );
       expect(data).toMatchObject({
-        bridgeIsConnected: false,
-        sessionId: null,
-        activeDocument: null,
-        openDocumentCount: 0,
+        sessions: [],
       });
     }
 
-    const absentSession = await call("bridge.sessions.summary", {
+    const absentSession = await call("host.topology", {
       [HOST_RPC_BRIDGE_SESSION_HEADER]: "missing-attachment",
     });
     expect(absentSession.status).toBe(503);
@@ -228,9 +212,6 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
       expect(mutation.status, key).toBe(409);
       expect(mutation.headers.get("x-pe-refusal"), key).toBe("operation.mutation");
     }
-    const untargeted = await call("rehearsal.run");
-    expect(untargeted.status).toBe(409);
-    expect(untargeted.headers.get("x-pe-refusal")).toBe("read.target");
 
     const asset = await fetch(`${base}/a.txt`);
     expect(asset.status).toBe(200);
@@ -239,7 +220,7 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     const spa = await fetch(`${base}/work/fans`, { headers: { accept: "text/html" } });
     expect(spa.status).toBe(200);
     expect(await spa.text()).toContain("pe-spa");
-    const opsPage = await fetch(`${base}/ops`, { headers: { accept: "text/html" } });
+    const opsPage = await fetch(`${base}/runs`, { headers: { accept: "text/html" } });
     expect(opsPage.status).toBe(200);
     expect(opsPage.headers.get("cache-control")).toBe("no-cache");
     expect(await opsPage.text()).toContain("pe-spa");

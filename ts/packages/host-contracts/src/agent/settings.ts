@@ -2,7 +2,7 @@ import { z } from "zod";
 import { packageIdSchema, packageMemberPathSchema } from "./contribution.ts";
 import { fileAddressSchema, type FileAddress, type RouteStateSpec } from "./route-state.ts";
 import { draftCellSchema } from "./draft.ts";
-import { writeIntentSchema } from "./write-intent.ts";
+import { writeIntentSchema } from "./verb-route.ts";
 import type { Command } from "./command.ts";
 
 const settingsProposalSourceSchema = z.object({

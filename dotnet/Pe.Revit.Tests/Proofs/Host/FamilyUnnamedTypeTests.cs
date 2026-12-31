@@ -55,7 +55,7 @@ public sealed class FamilyUnnamedTypeTests {
         try {
             var family = project.EditFamily(Load(app, project, directory));
             try {
-                var row = family.LoadTestFamily(new FamilyLoadTestRequest(Path.Combine(directory, "images")), new TransactRead(family)).Rows.Single();
+                var row = family.LoadTestFamily(new FamilyLoadTestRequest(Path.Combine(directory, "images")), new ModelWrite(family)).Rows.Single();
                 Assert.That((row.Type, row.Error), Is.EqualTo((FamilyName, (string?)null)));
                 Assert.That(row.Id, Is.Not.Null);
             } finally { _ = family.Close(false); }

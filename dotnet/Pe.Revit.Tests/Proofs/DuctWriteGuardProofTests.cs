@@ -38,11 +38,11 @@ public sealed class DuctWriteGuardProofTests {
             var system = f.Duct.MEPSystem as MechanicalSystem ?? throw new AssertionException("the unit's duct has no duct system");
             var request = new DuctAssignFanRequest(system.Id.Value(), f.One.Id.Value());
             var proposed = Read(doc, new DuctSnapshotSelector(DuctSelectorKind.Systems, SystemIds: [system.Id.Value()]));
-            var planned = DuctFanAssigner.Assign(doc, request with { Expect = new DuctWriteExpect([proposed]) }, true);
-            Assert.That(planned.Outcome, Is.EqualTo("planned"), planned.Reason);
+            var planned = ObservedDuctWrites.Assign(doc, request with { Expect = new DuctWriteExpect([proposed]) }, true);
+            Assert.That(planned.Outcome, Is.EqualTo("assigned"), planned.Reason);
 
             var fresh = Read(doc, new DuctSnapshotSelector(DuctSelectorKind.Systems, SystemIds: [system.Id.Value()]));
-            var assigned = DuctFanAssigner.Assign(doc, request with { Expect = new DuctWriteExpect([fresh]) }, false);
+            var assigned = ObservedDuctWrites.Assign(doc, request with { Expect = new DuctWriteExpect([fresh]) }, false);
             Assert.That(assigned.Outcome, Is.EqualTo("assigned"), assigned.Reason);
 
             var after = Read(doc, new DuctSnapshotSelector(DuctSelectorKind.Systems, SystemIds: [system.Id.Value()]));
@@ -52,7 +52,7 @@ public sealed class DuctWriteGuardProofTests {
             });
             var before = State(doc);
             foreach (var preview in new[] { true, false }) {
-                var refused = DuctFanAssigner.Assign(doc, request with { Expect = new DuctWriteExpect([Restamp(after, doc)]) }, preview);
+                var refused = ObservedDuctWrites.Assign(doc, request with { Expect = new DuctWriteExpect([Restamp(after, doc)]) }, preview);
                 Assert.Multiple(() => {
                     Assert.That(refused.Outcome, Is.EqualTo("refused"));
                     Assert.That(refused.Reason, Does.Contain($"element {f.One.Id.Value()}: it changed since the proposal read it"));
@@ -88,10 +88,10 @@ public sealed class DuctWriteGuardProofTests {
             var type = (DuctType)doc.GetElement(left.GetTypeId());
             Assert.That(type.RoutingPreferenceManager.GetNumberOfRules(RoutingPreferenceRuleGroupType.Caps), Is.GreaterThan(0),
                 "the template's round duct type carries a Caps rule");
-            var capped = DuctHealer.Heal(doc, cap with { Expect = new DuctWriteExpect([Ring()]) }, true).Groups.Single();
-            Assert.That(capped.Outcome, Is.EqualTo("planned"), capped.Reason ?? capped.Items.Single().Reason);
-            var paddedPlan = DuctHealer.Heal(doc, padded with { Expect = new DuctWriteExpect([Ring()]) }, true).Groups.Single();
-            Assert.That(paddedPlan.Outcome, Is.EqualTo("planned"), paddedPlan.Reason ?? paddedPlan.Items.Single().Reason);
+            var capped = ObservedDuctWrites.RunHeal(doc, cap with { Expect = new DuctWriteExpect([Ring()]) }, true).Groups.Single();
+            Assert.That(capped.Outcome, Is.EqualTo("healed"), capped.Reason ?? capped.Items.Single().Reason);
+            var paddedPlan = ObservedDuctWrites.RunHeal(doc, padded with { Expect = new DuctWriteExpect([Ring()]) }, true).Groups.Single();
+            Assert.That(paddedPlan.Outcome, Is.EqualTo("healed"), paddedPlan.Reason ?? paddedPlan.Items.Single().Reason);
 
             Edit(doc, "give the end's duct a type with no Caps rule", () => {
                 var bare = (DuctType)type.Duplicate("Guard proof capless");
@@ -100,7 +100,7 @@ public sealed class DuctWriteGuardProofTests {
                 left.ChangeTypeId(bare.Id);
             });
             var before = State(doc);
-            var refused = DuctHealer.Heal(doc, cap with { Expect = new DuctWriteExpect([Ring()]) }, true).Groups.Single();
+            var refused = ObservedDuctWrites.RunHeal(doc, cap with { Expect = new DuctWriteExpect([Ring()]) }, true).Groups.Single();
             Assert.Multiple(() => {
                 Assert.That(refused.Outcome, Is.EqualTo("empty"));
                 Assert.That(refused.Items.Single().Outcome, Is.EqualTo("refused"));
@@ -208,7 +208,7 @@ public sealed class DuctWriteGuardProofTests {
     private static void RefusedHeal(Document doc, DuctHealRequest request, string finding) {
         var before = State(doc);
         foreach (var preview in new[] { true, false }) {
-            var refused = DuctHealer.Heal(doc, request, preview).Groups.Single();
+            var refused = ObservedDuctWrites.RunHeal(doc, request, preview).Groups.Single();
             Assert.Multiple(() => {
                 Assert.That(refused.Outcome, Is.EqualTo("refused"));
                 Assert.That(refused.Reason, Does.Contain("refused before any change").And.Contain(finding));

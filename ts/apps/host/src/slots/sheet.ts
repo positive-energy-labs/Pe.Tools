@@ -30,6 +30,7 @@ import {
   sealDiff,
   sealedMarkProbe,
   selectPreviewReceipt,
+  Work,
   workWriteEnvelope,
   type Command as CoreCommand,
   type RevitFleet,
@@ -364,6 +365,7 @@ function parameterExecutor(
               opening,
               file,
               writes,
+              planId: ctx.admissionId,
               derivedRequest: request,
               evidence,
               input,
@@ -386,7 +388,16 @@ function parameterExecutor(
       run: (p, step) =>
         Effect.gen(function* () {
           if (p.previewOnly)
-            return { result: workWriteEnvelope(p, { writes: p.writes, ...p.evidence }) };
+            return {
+              result: workWriteEnvelope(p, { writes: p.writes, ...p.evidence }),
+              stagedPlan: Work.stagePlan(
+                p.planId,
+                "sheet-apply",
+                p.opening.mark,
+                p.derivedRequest,
+                p.writes,
+              ),
+            };
           const dispatched = yield* step.native({
             key: APPLY_LEAF,
             cells: p.retirementCells,

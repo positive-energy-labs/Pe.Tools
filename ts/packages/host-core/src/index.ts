@@ -3,6 +3,7 @@ export * from "./contributions.ts";
 export * from "./sha256.ts";
 export * from "./services.ts";
 export * from "./commands.ts";
+export { Work } from "./staged-plan.ts";
 export { parameterVerdicts } from "./journal/cell-proof.ts";
 export * from "./identity.ts";
 export * from "./door.ts";

@@ -34,14 +34,18 @@ interface Duct {
 
 const ductIn = ({ script }: Opened, { lone }: Seeded) =>
   script<Duct>(DUCT, { input: { id: lone } });
-const heal = ({ left, right }: Seeded) => ({
-  kind: "duct-heal" as const,
-  ductHeal: {
-    groups: [
-      { group: "gap", items: [{ key: "gap", kind: "join" as const, end: left, other: right }] },
-    ],
-  },
-});
+const heal = ({ script }: Opened, { left, right }: Seeded) =>
+  script<{ counts: { healed: number } }>(
+    `using Pe.Revit.Ducts;
+using Pe.Shared.RevitData.Ducts;
+var left = Arg<string>("left");
+var right = Arg<string>("right");
+var ids = new[] {left, right}.Select(key => long.Parse(key.Split(':')[0]));
+var expect = new DuctWriteExpect(new[] { DuctWritePreflight.Read(doc, ids) });
+var item = new DuctHealItem("gap", DuctHealKind.Join, left, right);
+Result(DuctHealer.Heal(doc, new DuctHealRequest(new[] { new DuctHealGroup("gap", new[] {item}) }, Expect: expect)));`,
+    { input: { left, right }, rollback: true },
+  );
 const forked = async ({ host, doc }: Opened, name: string) => {
   const { alternativeId, revision } = await host.run("alternatives.fork", {
     document: doc.key,
@@ -49,16 +53,10 @@ const forked = async ({ host, doc }: Opened, name: string) => {
   });
   return { id: alternativeId, revision };
 };
-async function healsWithoutATrace(
-  copy: Opened,
-  made: Seeded,
-  alternative: { id: string; revision: number },
-) {
+async function healsWithoutATrace(copy: Opened, made: Seeded) {
   const before = await copy.script(HELD);
-  const ran = await copy.host.run("rehearsal.run", { ...heal(made), alternative });
-  expect(ran.state).toBe("confirmed");
-  expect(ran.ductHeal?.counts.planned).toBe(1);
-  expect(ran.createdUniqueIds).not.toEqual([]);
+  const ran = await heal(copy, made);
+  expect(ran.counts.healed).toBe(1);
   expect(await copy.script(HELD)).toEqual(before);
 }
 
@@ -97,7 +95,7 @@ async function saveWithoutWorksets(
 }
 
 test(
-  "two people see one move the same way after a sync, and a rehearsal leaves no trace",
+  "two people see one move the same way after a sync, and a preview leaves no trace",
   withRevit(want, async (p) => {
     const { file, made } = await seedModels(p);
     const a = await p.open(file.a);
@@ -221,11 +219,7 @@ test(
     expect(await sweep(b)).toEqual(blocked);
 
     const held = await a.script(HELD);
-    const onLocal = await forked(a, "Join the gap");
-    const refused = await a.host.run("rehearsal.run", { ...heal(made), alternative: onLocal });
-    expect(refused.state).toBe("refused");
-    for (const words of ["Nothing ran", "instances.open", "copy: true", "worksets: discard"])
-      expect(refused.reason).toContain(words);
+    await expect(heal(a, made)).rejects.toThrow(/workshared|attached-to-central/i);
     expect(await a.script(HELD)).toEqual(held);
 
     const plain = await p.open(file.plain);
@@ -258,12 +252,12 @@ test(
     expect(JSON.stringify(sides.right.work)).toContain("main-b");
     expect(JSON.stringify(sides.left.work)).not.toContain("main-b");
     expect((await options()).alternatives).toMatchObject([{ alternativeId, latest: revision }]);
-    await healsWithoutATrace(plain, made, { id: alternativeId, revision });
+    await healsWithoutATrace(plain, made);
   }),
 );
 
 test(
-  "the copy a refused rehearsal asks for, saved without worksets, takes the same rehearsal",
+  "a copy saved without worksets permits the same preview",
   withRevit(want, async (p) => {
     const { file, made } = await seedModels(p);
     const out = join(p.folder, "proof-stripped.rvt");
@@ -271,7 +265,7 @@ test(
     await saveWithoutWorksets(p, doors, file.a, out);
     const copy = await p.open(out);
     expect((await ductIn(copy, made)).central).toBeNull();
-    await healsWithoutATrace(copy, made, await forked(copy, "Join the gap"));
+    await healsWithoutATrace(copy, made);
   }),
 );
 

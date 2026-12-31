@@ -112,11 +112,6 @@ test("no native read sends an Internal == true Read without derived-command prov
       via: '"route:capabilities.find"',
     }),
     expect.objectContaining({
-      at: expect.stringMatching(/^apps\/host\/src\/local\/rehearsal-dispatch\.ts:/),
-      key: "rehearsal.native-run",
-      via: '"rehearsal.run"',
-    }),
-    expect.objectContaining({
       at: expect.stringMatching(/^packages\/host-internal\/src\/put-back\.ts:/),
       key: "revit.detail.parameter-values",
       via: "command",

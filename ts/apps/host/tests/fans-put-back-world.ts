@@ -396,10 +396,10 @@ export async function bootFans(
       headers: headersOf(by),
       body: JSON.stringify(body),
     });
-  const act = async (key: string, input: object = {}, by = context) => {
-    const id = randomUUID();
+  const act = async (key: string, input: object = {}, by = context, id = randomUUID()) => {
     const sent = await post("/actions", { id, key, target, input }, by);
-    if (sent.status !== 202) return { id, state: "refused", error: sent.text, result: null };
+    if (sent.status !== 202 && sent.status !== 200)
+      return { id, state: "refused", error: sent.text, result: null };
     const receipt = await settle(host.journal.wait(id));
     return {
       id,
@@ -490,6 +490,8 @@ export async function bootFans(
     root: host.isolatedRoot,
     workInput: work,
     documentChanged: host.emitDocumentChanged,
+    reopenDocument: host.reopenDocument,
+    dbPath: host.dbPath,
     receipts: async (key: string) =>
       (await settle(host.journal.read({ document: DOC_KEY }))).filter((r) => r.key === key),
     peaActs: (key: string, input: object) => act(key, input, pea),
@@ -531,6 +533,8 @@ export async function bootFans(
     baseUrl: host.baseUrl,
     stateDir: host.stateDir,
     act,
+    replay: (id: ReturnType<typeof randomUUID>, key: string, input: object) =>
+      act(key, input, context, id),
     async putBack(rows: readonly WrittenFanValue[], between?: () => Promise<void>) {
       await stage("Put back", [
         { path: ["putBack", "edit"], value: { value: { values: rows.map(named) } } },

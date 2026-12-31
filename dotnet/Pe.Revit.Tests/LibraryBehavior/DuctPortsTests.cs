@@ -1,7 +1,6 @@
 using Autodesk.Revit.DB.Mechanical;
 using Pe.Revit.Ducts;
 using Pe.Revit.Tests.Proofs;
-using Pe.Revit.Tests.Rehearsal;
 using Pe.Shared.RevitData.Ducts;
 
 namespace Pe.Revit.Tests;
@@ -17,10 +16,10 @@ public sealed class DuctPortsTests {
             Assert.That(group.Start(), Is.EqualTo(TransactionStatus.Started));
 
             SetNetworkCalculations(false);
-            var ductType = Rehearse.First<DuctType>(document, t => t.Shape == ConnectorProfileType.Round).Id;
-            var systemType = Rehearse.First<MechanicalSystemType>(document,
+            var ductType = First<DuctType>(document, t => t.Shape == ConnectorProfileType.Round).Id;
+            var systemType = First<MechanicalSystemType>(document,
                 t => t.SystemClassification == MEPSystemClassification.SupplyAir).Id;
-            var level = Rehearse.First<Level>(document).Id;
+            var level = First<Level>(document).Id;
             long ductId;
             using (var create = new Transaction(document, "Create open supply duct")) {
                 _ = create.Start();
@@ -76,4 +75,7 @@ public sealed class DuctPortsTests {
     }
 
     private static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+
+    private static T First<T>(Document doc, Func<T, bool>? where = null) where T : Element =>
+        new FilteredElementCollector(doc).OfClass(typeof(T)).Cast<T>().First(where ?? (_ => true));
 }

@@ -1,6 +1,6 @@
 import type { PlacementBuild } from "@pe/host-contracts/generated";
 
-export const PLACEMENT_REPORT =
+const PLACEMENT_REPORT =
   "VERDICT: clear.\nCOMMITTED. Export evidence via ExportPlan()/ExportIso().";
 export const converted = (documentKey: string): PlacementBuild.Res.Response => ({
   documentKey,

@@ -14,7 +14,7 @@ import { DUCTS_CRITERIA_CELLS } from "../duct-inputs.ts";
 import { fanRoster } from "../fans/product.ts";
 import type { Many } from "@pe/host-contracts/agent/route-types";
 import { subjectOf, type SubjectRefCode } from "@pe/host-contracts/agent/subject-ref";
-import { workIntent, workWriteCommands } from "@pe/host-contracts/agent/write-intent";
+import { verbRoutes } from "@pe/host-contracts/agent/verb-route";
 import { DUCT_SYSTEMS_ROUTE, ductSystemCells, type DuctsRouteDocument } from "../system-work.ts";
 import { lossSheetNative, product as base } from "../product.ts";
 import { fanScopeSchema, type FanScope } from "../fan-scope.neutral.ts";
@@ -88,15 +88,6 @@ const actions = {
       "Plan and seal the staged groups' repairs: cap dangling ends, connect coincident same-size ends, and close same-size gaps up to 3 in. Show the plan before apply.",
     ),
   },
-  "ducts.rehearse-heal": {
-    title: "Try a duct repair, then roll back",
-    finds: ["test the repair", "try capping", "dry run repair", "rehearse"],
-    ...action(
-      [walk, roster, "ducts.heal.preview"],
-      "query",
-      "Rehearse the repair and post-check in Revit, then roll back. Refuses workshared models. Apply still requires a plan.",
-    ),
-  },
   "ducts.apply-heal": {
     title: "Repair ducts: cap ends and close gaps",
     finds: [
@@ -124,15 +115,6 @@ const actions = {
       [walk],
       "query",
       "Plan making the staged unit the system's base equipment. Show the sealed plan before apply.",
-    ),
-  },
-  "ducts.rehearse-assign-fan": {
-    title: "Try a fan assignment, then roll back",
-    finds: ["test fan assignment", "try the fan", "dry run fan", "rehearse"],
-    ...action(
-      [walk, "ducts.assign-fan.preview"],
-      "query",
-      "Rehearse the fan assignment and read back, then roll back. Refuses workshared models, systems with base equipment, and equipment with no port of the system's classification. Apply still requires a plan.",
     ),
   },
   "ducts.apply-assign-fan": {
@@ -228,31 +210,18 @@ export const product = define({
   },
   commands: {
     "ducts.refresh": actions["ducts.refresh"],
-    ...workWriteCommands(DUCT_SYSTEMS_ROUTE, "ducts.apply-heal", actions["ducts.apply-heal"], {
+    ...verbRoutes(DUCT_SYSTEMS_ROUTE, "ducts.apply-heal", actions["ducts.apply-heal"], {
+      kind: "ducts-heal",
       derive,
       preview: { key: "ducts.plan-heal", definition: actions["ducts.plan-heal"] },
     }),
-    ...workIntent(DUCT_SYSTEMS_ROUTE, "ducts.rehearse-heal", actions["ducts.rehearse-heal"], {
+    ...verbRoutes(DUCT_SYSTEMS_ROUTE, "ducts.apply-assign-fan", actions["ducts.apply-assign-fan"], {
       derive,
-    }),
-    ...workIntent(
-      DUCT_SYSTEMS_ROUTE,
-      "ducts.rehearse-assign-fan",
-      actions["ducts.rehearse-assign-fan"],
-      { derive },
-    ),
-    ...workWriteCommands(
-      DUCT_SYSTEMS_ROUTE,
-      "ducts.apply-assign-fan",
-      actions["ducts.apply-assign-fan"],
-      {
-        derive,
-        preview: {
-          key: "ducts.plan-assign-fan",
-          definition: actions["ducts.plan-assign-fan"],
-        },
+      preview: {
+        key: "ducts.plan-assign-fan",
+        definition: actions["ducts.plan-assign-fan"],
       },
-    ),
+    }),
   },
   routes: {
     [DUCT_SYSTEMS_ROUTE]: {

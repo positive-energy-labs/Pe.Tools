@@ -56,7 +56,10 @@ function pods(proof: Proof) {
 
   return {
     async open(pod: Pod, page: string) {
-      const { sessionId } = await host.run("bridge.sessions.summary", {});
+      const { sessions } = await host.run("host.topology", {});
+      const { sessionId } = sessions.find((row) =>
+        row.openDocuments?.some((d) => d.key === doc.key),
+      )!;
       const query = new URLSearchParams({
         target: doc.key,
         session: sessionId!,

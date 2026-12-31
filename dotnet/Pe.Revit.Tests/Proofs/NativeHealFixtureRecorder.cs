@@ -23,10 +23,10 @@ public sealed class NativeHealFixtureRecorder {
         try {
             var model = RevitFamilyFixtureHarness.SaveDocumentCopy(doc, output, "heal-fixture-model");
             foreach (var preview in new[] { true, false }) {
-                var response = DuctHealer.Heal(doc, request, preview);
+                var response = ObservedDuctWrites.RunHeal(doc, request, preview);
                 Assert.That(response.Counts.Refused, Is.GreaterThan(0));
                 Assert.That(response.Groups.Select(g => g.Reason), Is.All.Contain("[document-changed]"));
-                var operation = preview ? "ducts.heal.preview" : "ducts.heal";
+                var operation = preview ? "pe.run-preview" : "ducts.heal";
                 File.WriteAllText(Path.Combine(output, operation + ".json"), JsonConvert.SerializeObject(new {
                     operation, entryPoint = "DuctHealer.Heal", request, response,
                     modelCopy = model, date = DateTime.UtcNow.ToString("O"), rung = "fresh"

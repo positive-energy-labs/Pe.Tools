@@ -19,7 +19,7 @@ import { sheetWritesFor } from "./slots/sheet-command.ts";
 import { defineSettingOwners } from "./setting-owners.ts";
 import type { SubjectRefCode } from "./subject-ref.ts";
 import { handle } from "./command-handle.ts";
-import { writeIntentSchema } from "./write-intent.ts";
+import { writeIntentSchema } from "./verb-route.ts";
 import type { ReadingLoad as ReadHandleLoad, StatelessRead } from "./value.ts";
 
 const writeSettingTier = handle("settings.tiers.write");

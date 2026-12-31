@@ -4,8 +4,6 @@ import { requireScriptSuccess } from "./operation-script.ts";
 
 export const stepCheck = (key: string, input: unknown) => (value: unknown) => {
   if (key === "scripting.execute") requireScriptSuccess(value);
-  if (isTemporary(key) && !temporarySucceeded(value))
-    throw productRefusal("Temporary lifecycle requires reconciliation");
   if (key === "revit.apply.command.execute") {
     const requested = nativeRequestSchema(key).safeParse(input);
     const reported = nativeResponseSchema(key).safeParse(value);
@@ -21,13 +19,3 @@ export const stepCheck = (key: string, input: unknown) => (value: unknown) => {
       );
   }
 };
-
-const isTemporary = (key: string) =>
-  key === "family.temporary.acquire" || key === "document.temporary.release";
-
-function temporarySucceeded(value: unknown): boolean {
-  const status = value && typeof value === "object" && "status" in value ? value.status : undefined;
-  return (
-    status === "acquired" || status === "borrowed" || status === "held" || status === "released"
-  );
-}

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { FamiliesReader } from "@pe/families/host";
 import { NodeFileSystem } from "@effect/platform-node";
 import {
@@ -19,13 +20,16 @@ import {
   RevitFleet,
   RevitRead,
   WorkRead,
+  Work,
   type AdmissionDoorKind,
+  type BindContext,
   type Command as CoreCommand,
   type RouteAdmissionEntry,
   type Sha256,
   type Writer,
 } from "@pe/host-core";
 import type { HostOffer, HostOffers } from "@pe/host-internal/product";
+import { openProductDocument, productDecode } from "@pe/host-internal/product-command";
 import { commands } from "@pe/product-catalog/actions";
 import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/product-catalog/catalog";
 import { isAnyOperationKey } from "@pe/product-catalog/operations";
@@ -46,7 +50,8 @@ import type { HomesServices } from "./home-apply.ts";
 import { gatewayExecutor, type GatewayLocal } from "./gateway-actions.ts";
 import { RevitOperatorClient } from "./local/revit-transport.ts";
 import { MachineOwner } from "./machine.ts";
-import { instancesExecutors, type InstancesActionDependencies } from "./instances-actions.ts";
+import type { InstancesActionDependencies } from "./desk/operator.ts";
+import { instancesExecutors } from "./desk/controls.ts";
 import { productPagesRoots } from "./page-libraries.ts";
 import { pagePublicationExecutor } from "./page-publication.ts";
 import { pageLibrary } from "./pages-route.ts";
@@ -258,9 +263,7 @@ type CommandDependencies = PodDependencies &
     families?: FamiliesReader["Service"];
     pictures: EvidenceStore["Service"];
     workspace: RouteWorkspace;
-    placementBuild: Effect.Success<
-      typeof import("./local/build-dispatch.ts").dispatchPlacementBuild
-    >;
+    placementBuild: Effect.Success<typeof import("./local/placement-plans.ts").placementPlans>;
     homesServices: Context.Context<HomesServices>;
     findings?: FindingsRuntimeValue;
     decisions?: DecisionServices;
@@ -297,6 +300,14 @@ export interface CommandRuntime {
   ) => Effect.Effect<ActionReceipt, Refused, RevitRead | WorkRead | HomeRead | FeedDeps>;
   readonly reconcile: (sessionId?: string) => Effect.Effect<void>;
   readonly subscribeFleetReconcile: Effect.Effect<void, never, Scope.Scope>;
+}
+
+const planRoutes = new Map<string, { stage: string; commit: string }>();
+for (const command of Object.values(commands)) {
+  if (!("verbRoute" in command) || command.verbRoute?.phase !== "apply") continue;
+  const { kind, key, previewKey } = command.verbRoute;
+  if (planRoutes.has(kind)) throw Error(`Duplicate staged plan kind '${kind}'.`);
+  planRoutes.set(kind, { stage: previewKey, commit: key });
 }
 
 export function bindCommandRuntime(
@@ -342,7 +353,7 @@ export function bindCommandRuntime(
         deps.workspace.publish(work, work.route, by, patches, revision, receipt),
       readWork: (work) => deps.workspace.read(work, work.route),
     }),
-    "placement.build.apply": deps.placementBuild,
+    ...deps.placementBuild,
     "work.start": workStartExecutor(deps.workspace, deps.config),
     "page.publish": pagePublicationExecutor(productPagesRoots, origin, pageLibrary, {
       config: deps.config,
@@ -402,6 +413,60 @@ export function bindCommandRuntime(
       );
       const product = work.success ? products.sheets.get(work.data.key.route)?.[key] : undefined;
       if (product) return product;
+    }
+    if (key === "work.stagePlan" || key === "work.commitPlan") {
+      const parsed = commands[key].input.safeParse(input);
+      if (parsed.success && parsed.data.kind !== "placement") {
+        const kind = parsed.data.kind;
+        const route = planRoutes.get(kind);
+        if (!route)
+          throw productRefusal(
+            "Unknown plan kind. Choose placement or a declared Work action.",
+            "input.invalid",
+          );
+        const verb = key === "work.stagePlan" ? route.stage : route.commit;
+        const bind = (payload: Record<string, unknown>, ctx: BindContext) => {
+          const cmd = resolve(verb, payload);
+          return cmd
+            .bind(payload, ctx)
+            .pipe(Effect.map((bound) => ({ ...bound, prepared: { cmd, value: bound.prepared } })));
+        };
+        return defineCommand<unknown, { cmd: CoreCommand<unknown, unknown>; value: unknown }>(
+          { key },
+          {
+            bind: (raw, ctx) =>
+              Effect.gen(function* () {
+                const request = yield* productDecode(commands[key].input, raw);
+                if (request.kind !== kind)
+                  return yield* productRefusal("The action does not match the selected plan.");
+                if ("payload" in request) {
+                  if ("previewRef" in request.payload)
+                    return yield* productRefusal(
+                      "A stage request cannot consume a plan.",
+                      "input.invalid",
+                    );
+                  return yield* bind(request.payload, ctx);
+                }
+                const { mark } = yield* openProductDocument(ctx.target);
+                const { plan, receipt } = yield* Work.inspectPlan(ctx, request.planId, mark);
+                if (plan.kind !== kind)
+                  return yield* productRefusal(
+                    "The reviewed plan belongs to another action.",
+                    "preview.stale",
+                  );
+                const payload = yield* productDecode(
+                  z.record(z.string(), z.unknown()),
+                  receipt.key === "work.stagePlan" ? receipt.input.payload : receipt.input,
+                );
+                return yield* bind(
+                  { ...payload, previewRef: plan.planId },
+                  { ...ctx, previewRef: plan.planId },
+                );
+              }),
+            run: ({ cmd, value }, step) => cmd.run(value, step),
+          },
+        );
+      }
     }
     const direct = Object.hasOwn(native, key) ? native[key] : undefined;
     if (direct) return direct;

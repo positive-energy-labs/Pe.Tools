@@ -39,15 +39,14 @@ function check<E extends CatalogLink>(entries: readonly E[]) {
       errors.push(`${entry.key}: missing uses`);
       continue;
     }
+    if (entry.effect === "TransactRead" && entry.rollsBack !== true)
+      errors.push(`${entry.key}: TransactRead must declare rollback`);
     if (
       entry.key.startsWith("command:") &&
       entry.effect === "ModelWrite" &&
-      (typeof entry.derive !== "function" || typeof entry.preview !== "function")
+      !entry.stagedPlan &&
+      !entry.previewBy
     )
-      errors.push(`${entry.key}: missing executable derive/preview binding`);
-    if (entry.effect === "TransactRead" && entry.rollsBack !== true)
-      errors.push(`${entry.key}: TransactRead must declare rollback`);
-    if (entry.key.startsWith("command:") && entry.effect === "ModelWrite" && !entry.previewBy)
       errors.push(`${entry.key}: ModelWrite has no preview binding`);
     if (byKey.has(entry.key)) errors.push(`Duplicate catalog key: ${entry.key}`);
     if (
@@ -137,16 +136,12 @@ export function commandLink(
   axes: CatalogAxes,
   prefix: "command:" | "" = "command:",
 ): CatalogLink {
-  const boundary = (
-    command as {
-      writeBoundary?: import("@pe/host-contracts/agent/write-intent").WriteBoundaryBinding;
-    }
-  ).writeBoundary;
+  const boundary = command.verbRoute;
   return {
     key: `${prefix}${key}`,
     uses: command.native ?? (hostOpCatalog.some((op) => op.key === key) ? [key] : []),
     ...axes,
-    ...(boundary ? command.derivation : {}),
+    ...(command.stagedPlan && { stagedPlan: true as const }),
     ...(boundary?.phase === "apply" ? { previewBy: `${prefix}${boundary.previewKey}` } : {}),
   };
 }

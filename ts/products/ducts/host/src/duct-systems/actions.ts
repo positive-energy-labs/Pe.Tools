@@ -5,7 +5,9 @@ import { ductWriteEvidence } from "@pe/ducts/domain/write-evidence";
 import { healPlan, healRequestGroup } from "@pe/ducts/domain/heal";
 import { fanOf } from "@pe/ducts/domain/duct-systems/action-targets";
 
-import { productRefusal } from "@pe/host-internal/product-command";
+import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/native-schemas";
+import { Refused } from "@pe/host-core";
+import { productDecode, productRefusal } from "@pe/host-internal/product-command";
 
 import {
   ductActionBody,
@@ -78,8 +80,37 @@ export const heal = ductActionBody(
     derive: prepareHeal,
     entry: {
       key: "ducts.heal",
-      native: "ducts.heal.preview",
-      rehearsalPlan: "ducts.plan-heal",
+      verify: Effect.fn("Ducts.verifyHeal")(function* (input: unknown, value: unknown) {
+        const expected = yield* productDecode(nativeRequestSchema("ducts.heal"), input);
+        const actual = yield* productDecode(nativeResponseSchema("ducts.heal"), value);
+        if (
+          actual.previewOnly ||
+          actual.counts.refused ||
+          actual.counts.healed !== expected.groups.reduce((n, g) => n + g.items.length, 0) ||
+          actual.groups.length !== expected.groups.length ||
+          expected.groups.some((group, index) => {
+            const row = actual.groups[index];
+            return (
+              row?.group !== group.group ||
+              row.outcome !== "healed" ||
+              row.items.length !== group.items.length ||
+              group.items.some(
+                ({ key, kind }, i) =>
+                  row.items[i]?.key !== key ||
+                  row.items[i]?.kind !== kind ||
+                  row.items[i]?.outcome !== "healed",
+              )
+            );
+          })
+        )
+          return yield* new Refused({
+            problem: "step.unknown",
+            status: 409,
+            message:
+              "Revit did not confirm every reviewed repair. Inspect the per-item result before staging again.",
+            result: value,
+          });
+      }),
       intentPath: ["writeIntent"],
       refusePlan: null,
       proof: () => "heal",
@@ -98,8 +129,6 @@ export const assignFan = ductActionBody(
     derive: prepareFanAssignment,
     entry: {
       key: "ducts.assign-fan",
-      native: "ducts.assign-fan.preview",
-      rehearsalPlan: "ducts.plan-assign-fan",
       refusePlan: null,
     },
   },

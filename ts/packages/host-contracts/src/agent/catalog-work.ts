@@ -10,7 +10,7 @@ import {
   type ParameterLinksDocument,
 } from "./parameter-links.ts";
 import type { ActionReadingKey } from "./reading.ts";
-import { workWriteCommands } from "./write-intent.ts";
+import { verbRoutes } from "./verb-route.ts";
 
 interface CatalogTouch {
   path: WorkPath;
@@ -242,7 +242,7 @@ function catalogWorkCommand<const K extends string>(
     dirties,
     input: z.object({}),
   } as const;
-  return workWriteCommands(owner, key, definition, {
+  return verbRoutes(owner, key, definition, {
     derive: (doc) => ({ doc: work.schema.parse(doc) }),
     preview: {
       key: `${key}.plan`,

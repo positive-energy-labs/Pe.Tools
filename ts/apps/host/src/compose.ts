@@ -47,7 +47,7 @@ import {
 } from "./local/revit-transport.ts";
 import { EvidenceStore } from "./evidence/routes.ts";
 import { nativeOutputLayer } from "./native-output.ts";
-import { verifyDesktopDocumentFence } from "./instances-actions.ts";
+import { verifyDesktopDocumentFence } from "./desk/lifecycle.ts";
 import { makeDesktopReadDefinitions, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
 
 type DesktopOnlyServices =

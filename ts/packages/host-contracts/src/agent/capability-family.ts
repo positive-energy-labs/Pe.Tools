@@ -3,7 +3,7 @@ import { z } from "zod";
 const familyKeys = {
   revit: ["op:instances.", "op:bridge.sessions.", "op:host.topology", "route:machine-controls"],
   popups: ["op:instances.answer"],
-  models: ["op:instances.open", "op:instances.plan-open", "op:document.temporary."],
+  models: ["op:instances.open", "op:instances.plan-open"],
   sync: ["op:instances.save", "op:instances.close"],
   autodesk: ["op:project.home.", "op:revit.apply.parameters-service-cache."],
   look: [
@@ -47,7 +47,7 @@ const familyKeys = {
     "route:captures",
     "route:versions",
   ],
-  alternatives: ["op:alternatives.", "op:rehearsal.", "op:decision.compare", "route:compare"],
+  alternatives: ["op:alternatives.", "op:decision.compare", "route:compare"],
   day: ["op:revit.context.journal", "skill:@product/skills/what-happened-when"],
   scripts: ["op:scripting.", "skill:@product/skills/write-revit-csharp-script"],
   families: [
@@ -70,7 +70,6 @@ const familyKeys = {
   air: [
     "op:ducts.family-patch",
     "op:ducts.plan-assign-fan",
-    "op:ducts.rehearse-assign-fan",
     "op:ducts.apply-assign-fan",
     "op:fans.",
     "route:fans",

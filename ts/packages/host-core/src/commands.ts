@@ -1,4 +1,5 @@
-import { writeSealSchema } from "@pe/host-contracts/agent/write-intent";
+import { Work } from "./staged-plan.ts";
+import { writeSealSchema } from "@pe/host-contracts/agent/verb-route";
 import { z } from "zod";
 import { Effect } from "effect";
 
@@ -208,24 +209,26 @@ export const resolveOpenDocument = (sel: Extract<A.ExecutionTarget, { kind: "doc
 const reviewedPlan = writePreviewSchema.extend({ seal: z.strictObject(writeSealSchema.shape) });
 
 export const selectPreviewReceipt = Effect.fn("Command.selectPreviewReceipt")(function* (
-  { readReceipts, previewRef }: S.BindContext,
+  ctx: S.BindContext,
   previewKey: string,
-  { act, sessionId }: { act: A.DocumentActTarget; sessionId: string },
+  { act, sessionId, mark }: { act: A.DocumentActTarget; sessionId: string; mark: A.DocumentMark },
   work: A.WorkHandle,
 ) {
+  const { previewRef } = ctx;
   if (!previewRef)
     return yield* refuse(
       "preview.missing",
       `This write needs a reviewed plan. Run op:${previewKey} with the same input.work, then resend this with that receipt's id as input.previewRef.`,
     );
-  const [preview] = yield* readReceipts({ id: previewRef, document: act.key });
-  const handle = workHandleSchema.safeParse(preview?.input.work).data;
+  const { receipt: preview } = yield* Work.inspectPlan(ctx, previewRef, mark);
+  const stage = preview.key === "work.stagePlan" ? preview.input.payload : preview.input;
+  const handle = workHandleSchema.safeParse(Object(stage).work).data;
   const plan = preview?.state === "succeeded" && reviewedPlan.safeParse(preview.result).data;
   if (
     !preview ||
     !plan ||
     preview.id !== previewRef ||
-    preview.key !== previewKey ||
+    (preview.key !== previewKey && preview.key !== "work.stagePlan") ||
     preview.target.kind !== "document" ||
     preview.target.key !== act.key ||
     !("fence" in preview.target) ||
@@ -237,6 +240,17 @@ export const selectPreviewReceipt = Effect.fn("Command.selectPreviewReceipt")(fu
     return yield* refuse(
       "preview.stale",
       `Receipt ${previewRef} is not a finished ${previewKey} of this Work in this open document. Run op:${previewKey} again and pass the new receipt's id as input.previewRef.`,
+    );
+  const incarnation = plan.seal.incarnation;
+  if (
+    incarnation &&
+    typeof incarnation === "object" &&
+    "host" in incarnation &&
+    incarnation.host !== ctx.incarnation
+  )
+    return yield* refuse(
+      "preview.stale",
+      "Host restarted after this review. Read the current Work and stage a new plan before committing.",
     );
   if (plan.planRefusal) {
     const { planRefusal, planRefusalCode: code = "preview.refused" } = plan;

@@ -1,4 +1,5 @@
 using Pe.Shared.RevitData;
+using Pe.Shared.HostContracts.Run;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Events;
 using Pe.Revit.Extensions.ProjDocument;
@@ -54,13 +55,6 @@ public abstract class OperationScope(Document? document) {
 public sealed class TransactRead(Document? document) : OperationScope(document) {
     public T Run<T>(string name, Func<T> work) => this.Discarding(this.Document, () =>
         OperationMonitor.Group(this.Document, DocumentSandbox.SandboxTransactionPrefix + name, work, this));
-
-    public T InDisposable<T>(Document owned, string name, Func<T> work) {
-        if (owned is null) throw new ArgumentNullException(nameof(owned));
-        if (this.IsOpDocument(owned)) throw new ArgumentException($"'{name}' cannot discard the operation's own document.", nameof(owned));
-        this.Disposables.Add(owned);
-        return this.Discarding(owned, work);
-    }
 }
 
 public sealed class SessionWrite(Document? document) : OperationScope(document) {
@@ -112,7 +106,14 @@ public sealed class SessionWrite(Document? document) : OperationScope(document) 
     }
 }
 
-public sealed class ModelWrite(Document? document) : OperationScope(document);
+public sealed class ModelWrite(Document? document) : OperationScope(document) {
+    public T InDisposable<T>(Document owned, string name, Func<T> work) {
+        if (owned is null) throw new ArgumentNullException(nameof(owned));
+        if (this.IsOpDocument(owned)) throw new ArgumentException($"'{name}' cannot discard the operation's own document.", nameof(owned));
+        this.Disposables.Add(owned);
+        return this.Discarding(owned, work);
+    }
+}
 
 public sealed class Navigate(Document? document) : OperationScope(document);
 
@@ -375,12 +376,15 @@ public static class OperationMonitor {
 
         public T Preview<T>(Func<T> work) {
             var document = this.IdsOf ?? throw new InvalidOperationException("A preview requires its observed document.");
-            var scope = new TransactRead(document);
             this.PreviewOpenId = document.TryGetOpenId(out var id) ? id : null;
-            try { return scope.Run("Script preview", work); }
+            try {
+                var run = RunEnvelope.Execute(document.Application, document, new(RunMode.Preview, ExternalWindow: this), _ => work());
+                if (run.Failure is { } failure) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+                if (!run.Succeeded) throw new InvalidOperationException(run.ViolationMessage);
+                return run.Value!;
+            }
             finally {
                 this.PreviewOpenId = null;
-                this.RecoveryUncertain |= scope.Facts().Undiscarded;
                 if (this.RecoveryUncertain && this._onFailure != null)
                     foreach (var (tracked, refresh) in this._onFailure) {
                         try { refresh(tracked); }

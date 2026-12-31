@@ -20,7 +20,7 @@ import {
   type BindContext,
   type HeavyReadCache,
   type HomeWrite,
-  type Refused,
+  Refused,
   type StepRunner,
   type Writer,
 } from "@pe/host-core";
@@ -833,6 +833,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
           takenAt: doc.takenAt,
           by,
           request: batch ? selected.map((leaf) => leaf.request) : selected[0]!.request,
+          diff: paired.map(({ result }) => result.plan),
           evidence: paired.map(({ item }) => item.sealed.source),
           consumes,
           footprint: [...footprint, ...directories],
@@ -867,8 +868,15 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
                 const succeeded = new Set(
                   native.receipts.filter((x) => x.success).map((x) => x.familyName),
                 );
-                for (const { success, familyName, error, errors } of native.receipts)
-                  if (!success)
+                const expected = leaf.request.familyNames;
+                if (
+                  new Set(native.receipts.map((row) => row.familyId)).size !==
+                    native.receipts.length ||
+                  native.receipts.some((row) => expected[String(row.familyId)] !== row.familyName)
+                )
+                  failed.push("Revit returned duplicate or unexpected family identities");
+                for (const { success, converged, familyName, error, errors } of native.receipts)
+                  if (!success || !converged)
                     failed.push(
                       `${familyName} (${error || errors.join(", ") || "no reason given"})`,
                     );
@@ -945,7 +953,18 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
                   );
                 results.push({ executionContext: opening.act, native, ...readback });
               }
-              return p.batch ? { results, leftOut } : { ...results[0]!, leftOut };
+              const result = p.batch ? { results, leftOut } : { ...results[0]!, leftOut };
+              const unverifiable = results.find((row) => row.readbackError);
+              if (unverifiable || failed.length || leftOut.length > p.leftOut.length)
+                return yield* new Refused({
+                  problem: "step.unknown",
+                  status: 409,
+                  result,
+                  message:
+                    unverifiable?.readbackError ??
+                    "Not every reviewed family was applied. Inspect the per-family receipts before restaging.",
+                });
+              return result;
             }),
     );
 
@@ -1084,7 +1103,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
     const input = yield* productDecode(
       Agent.familyActions["families.capture"].input,
       yield* Effect.try({
-        try: () => familyCommands["families.capture"].workIntent.derive(doc),
+        try: () => familyCommands["families.capture"].derive(doc),
         catch: (error) => refused(error instanceof Error ? error.message : String(error)),
       }),
     );

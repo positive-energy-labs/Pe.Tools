@@ -29,7 +29,7 @@ internal static class MemberEffects {
                     stray.Any(change => change.Ids != null) || !changes.Any(change => change.RolledBack), counts => $"Committed: {counts}."));
         if (scope.Undiscarded) return new Touched.Unknown(TouchedUnknownReason.CancelledMidEffect);
         switch (effect?.Name) {
-            case nameof(ModelWrite) when changes.Any(change => change.RolledBack):
+            case nameof(ModelWrite) when scope.Used || changes.Any(change => change.RolledBack):
                 return new Touched.RolledBack();
             case nameof(SessionWrite) when scope.Restores.Count != 0:
                 return new Touched.Restored(scope.Restores.Select(View).Distinct().ToList());

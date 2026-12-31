@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { documentKeySchema, openFenceSchema } from "./document-key.ts";
 import { callerSchema } from "./caller.ts";
 import { claimSchema, commandRefusalSchema, consumedSchema } from "./command.ts";
 import { workPathSchema } from "../work-key.ts";
@@ -187,7 +188,34 @@ const boundRetirementOf = <W extends z.ZodType>(work: W) =>
 
 const boundRetirement = boundRetirementOf(workKeySchema);
 
+export const stagedPlanSchema = z.strictObject({
+  planId: z.string().min(1),
+  kind: z.string().min(1),
+  documentKey: documentKeySchema,
+  source: documentKeySchema,
+  openFence: openFenceSchema,
+  changeRevision: z.int().nonnegative(),
+  payload: z.unknown(),
+  diff: z.unknown(),
+  keepProof: z
+    .strictObject({
+      generation: z.uuid(),
+      digest: z.string().min(1),
+      members: z
+        .array(
+          z.strictObject({ uniqueId: z.string().min(1), geometry: z.array(z.number()).min(3) }),
+        )
+        .min(1),
+    })
+    .optional(),
+  fingerprint: z.string(),
+  state: z.enum(["staged", "committed", "discarded", "invalidated"]),
+  settlement: z.strictObject({ id: z.string(), reason: z.string().optional() }).optional(),
+});
+export type StagedPlan = z.infer<typeof stagedPlanSchema>;
+
 const actionAttempt = z.object({
+  stagedPlan: stagedPlanSchema.optional(),
   retirements: retirementState,
   targets: z.array(targetOutcome).optional(),
   snapshots: z.array(timelineSnapshotSchema).optional(),

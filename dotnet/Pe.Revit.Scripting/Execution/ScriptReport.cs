@@ -5,7 +5,6 @@ using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Operations;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.RevitData;
-using Pe.Shared.RevitData.Rehearsal;
 using Pe.Shared.Scripting.Diagnostics;
 
 namespace Pe.Revit.Scripting.Execution;
@@ -78,7 +77,7 @@ internal sealed class ScriptReport(OperationMonitor.Window window, List<ScriptDi
             foreach (var failure in output.Failures.Where(f => f.Outcome == ScriptFailureOutcome.RolledBack))
                 text += $" Revit rolled back '{failure.Transaction}': {failure.Message}";
             if (window.Overlapped) text += " Another operation overlapped this run.";
-            return text + RehearsalPolicy.ReservationNote(this._attachedToCentral, kept, failed, undone);
+            return text + Pe.Shared.RevitData.ScriptPreview.ReservationNote(this._attachedToCentral, kept, failed, undone);
         }, undo, ungrouped)).Summary;
         if (window.RecoveryUncertain)
             diagnostics.Add(ScriptDiagnosticFactory.Error("transaction", summary));

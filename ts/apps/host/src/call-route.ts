@@ -65,7 +65,6 @@ import {
 import { DesignAlternatives } from "@pe/host-core/history";
 import { Readings } from "@pe/host-core/readings";
 import { FeedDepsNoopLayer } from "@pe/host-core/reads";
-import { dispatchRehearsal } from "./local/rehearsal-dispatch.ts";
 import {
   compareDecisions,
   historyHeaders,
@@ -106,13 +105,7 @@ import { DesktopHostConfig } from "./desktop-config.ts";
 import { notifyCaptureChanged } from "./feed.ts";
 import { projectReader } from "./fleet-helpers.ts";
 import { makeFamiliesHeavyStore } from "./heavy-read-stores.ts";
-import {
-  getBridgeSessionSummary,
-  getHostStatus,
-  listBridgeSessions,
-  openShellPath,
-  tailLogs,
-} from "./local-ops.ts";
+import { getHostStatus, listBridgeSessions, openShellPath, tailLogs } from "./local-ops.ts";
 import { DesktopBlobStore } from "./local/blob-store.ts";
 import { capturePackage } from "./pod-index.ts";
 import {
@@ -137,7 +130,7 @@ import {
   writeMember,
 } from "./settings.ts";
 import { FindingsRuntime } from "./slots/findings.ts";
-import { dispatchPlacementBuild } from "./local/build-dispatch.ts";
+import { placementPlans } from "./local/placement-plans.ts";
 import { JobRefused, type PodJobs } from "./pod-jobs.ts";
 import { pointerThread, type ThreadPointers } from "./thread-pointers.ts";
 import { settingsGatewayLocal } from "./tiered-settings.ts";
@@ -264,11 +257,6 @@ const rosterStatus = Effect.gen(function* () {
   });
 });
 
-const sessionRows = Effect.gen(function* () {
-  const fleet = yield* RevitFleet;
-  return yield* listBridgeSessions(fleet.roster, yield* MachineOwner);
-});
-
 type LocalReadKey = {
   [K in TsOnlyOperationKey]: TsOnlyOperationSchemas[K] extends { effect: infer E }
     ? E extends "Read" | "TransactRead"
@@ -276,15 +264,6 @@ type LocalReadKey = {
       : never
     : K;
 }[TsOnlyOperationKey];
-type TargetedLocalReadKey = {
-  [K in LocalReadKey]: TsOnlyOperationSchemas[K] extends { needs: infer N }
-    ? N extends "nothing"
-      ? never
-      : K
-    : never;
-}[LocalReadKey];
-type ReadOnlyLocalOperationKey = Exclude<LocalReadKey, TargetedLocalReadKey>;
-
 const pointReadEntries = {
   "space.query": (call: LocalCall) =>
     Effect.flatMap(decodeRequest("space.query", call.request), (input) =>
@@ -306,23 +285,18 @@ const localReadEntries = {
       return call.pointers.read(pointerThread(call.identity.caller, input.thread));
     }),
   "host.status": () => rosterStatus,
-  "host.topology": () =>
+  "host.topology": ({ scope }: LocalCall) =>
     Effect.gen(function* () {
+      const roster = yield* (yield* RevitFleet).roster;
+      const selected = Object.keys(scope).length
+        ? (yield* resolveSessionInRoster(roster, scope)).sessionId
+        : undefined;
+      const { sessions } = yield* listBridgeSessions(Effect.succeed(roster), yield* MachineOwner);
       return {
         observedAtUtc: new Date().toISOString(),
         host: yield* rosterStatus,
-        sessions: (yield* sessionRows).sessions,
+        sessions: selected ? sessions.filter((row) => row.sessionId === selected) : sessions,
       };
-    }),
-  "bridge.sessions.list": () => sessionRows,
-  "bridge.sessions.summary": ({ scope }: LocalCall) =>
-    Effect.gen(function* () {
-      const roster = yield* (yield* RevitFleet).roster;
-      const sessionId =
-        Object.keys(scope).length === 0 && roster.sessions.length <= 1
-          ? roster.sessions[0]?.sessionId
-          : (yield* resolveSessionInRoster(roster, scope)).sessionId;
-      return yield* getBridgeSessionSummary(roster, sessionId, yield* MachineOwner);
     }),
   "toolbar.ribbon.read": ({ request, scope }: LocalCall) =>
     Effect.gen(function* () {
@@ -407,22 +381,10 @@ const localReadEntries = {
         yield* homesOf(call),
       );
     }),
-} satisfies Record<
-  ReadOnlyLocalOperationKey,
-  (call: LocalCall) => Effect.Effect<unknown, unknown, unknown>
->;
+} satisfies Record<LocalReadKey, (call: LocalCall) => Effect.Effect<unknown, unknown, unknown>>;
 
 const hasLocalReadEntry = (key: string): key is keyof typeof localReadEntries =>
   Object.hasOwn(localReadEntries, key);
-
-const targetedReadEntries = {
-  "rehearsal.run": dispatchRehearsal,
-} satisfies Record<
-  TargetedLocalReadKey,
-  (request: unknown, target: ExecutionTarget) => Effect.Effect<unknown, unknown, unknown>
->;
-const targetedRead = (key: string): TargetedLocalReadKey | undefined =>
-  Object.hasOwn(targetedReadEntries, key) ? (key as TargetedLocalReadKey) : undefined;
 
 const unknownBodyKeyMessage = (key: string) => {
   const base = `unknown top-level body key '${key}'; the /call envelope is exactly { key, request? }`;
@@ -516,16 +478,6 @@ const runReadOperation = (
           Effect.provideService(RequestIdentity, identity),
         );
       return { value: value ?? null };
-    }
-    const targeted = targetedRead(key);
-    if (targeted) {
-      const roster = yield* (yield* RevitFleet).roster;
-      const row = tsOnlyOperationSchemas[targeted];
-      const target = yield* nativeTarget(row.needs, named, roster);
-      const value = yield* targetedReadEntries[targeted](request, target).pipe(
-        Effect.provideService(RequestIdentity, identity),
-      );
-      return { value, target };
     }
     if (isTsOnlyOperationKey(key)) {
       if (!hasLocalReadEntry(key)) return yield* refuseMutationOnCall();
@@ -918,7 +870,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
       families: composition.families,
       homesServices,
       nativeRead: revitRead,
-      placementBuild: yield* dispatchPlacementBuild,
+      placementBuild: yield* placementPlans,
       rhvac: yield* RhvacRunner,
       readings: yield* Readings,
       findings,
@@ -1111,8 +1063,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
         held: false,
         scope: document && isTsOnlyOperationKey(key) ? { documentKey: document } : {},
         named:
-          document &&
-          ((!isTsOnlyOperationKey(key) && !Object.hasOwn(productLocal, key)) || targetedRead(key))
+          document && !isTsOnlyOperationKey(key) && !Object.hasOwn(productLocal, key)
             ? { kind: "document", key: document }
             : undefined,
         identity,
@@ -1144,7 +1095,7 @@ export const makeCallRoute = Effect.fn("makeCallRoute")(function* (composition: 
     const tsOnly = isTsOnlyOperationKey(key);
     const scope = tsOnly ? yield* tryHeader(key, () => readSessionScope(req.headers)) : {};
     const named =
-      (!tsOnly && !Object.hasOwn(productLocal, key)) || targetedRead(key)
+      !tsOnly && !Object.hasOwn(productLocal, key)
         ? yield* tryHeader(key, () => readExecutionTarget(req.headers, "native"))
         : undefined;
     const { value, target } = yield* callRead({

@@ -110,57 +110,6 @@ export function getHostStatus(
   });
 }
 
-export function getBridgeSessionSummary(
-  roster: FleetRoster,
-  sessionId: string | undefined,
-  machine: MachineOwner["Service"],
-) {
-  const session = roster.sessions.find((row) => row.sessionId === sessionId);
-  const docs = session ? roster.documents.filter((doc) => doc.sessionId === session.sessionId) : [];
-  const active = docs.find((doc) => doc.isActive);
-  return Effect.succeed({
-    buildStamp: session?.buildStamp ?? null,
-    lane: session ? laneOf(session) : null,
-    custody:
-      session?.custody ??
-      processCustody(machine, session?.process.id, session?.process.startUtcUnixMs),
-    sdkSessionId: session?.sdkSessionId ?? null,
-    activeDocument: active
-      ? {
-          cloudModelGuid: null,
-          cloudModelUrn: null,
-          cloudProjectGuid: null,
-          isFamilyDocument: active.isFamilyDocument ?? false,
-          isModelInCloud: active.persistence === "cloud",
-          isWorkshared: isWorkshared(active),
-          key: active.act.key,
-          observedAtUnixMs: 0,
-          path: active.path ?? null,
-          title: active.title ?? null,
-        }
-      : null,
-    bridgeIsConnected: session !== undefined,
-    openDocumentCount: docs.length,
-    processId: session?.process.id ?? null,
-    revitVersion: session ? String(session.year) : null,
-    runtimeAssemblies: [],
-    runtimeFramework: null,
-    sessionId: session?.sessionId ?? null,
-    workbenchResources: {
-      parameters: {
-        globalStateDirectoryPath: "",
-        parameterServiceCacheFiles: [],
-        sharedParametersFile: {
-          exists: false,
-          label: "Shared parameters file",
-          path: null,
-          provenance: "unavailable",
-        },
-      },
-    },
-  } satisfies Data<"bridge.sessions.summary">);
-}
-
 export const listBridgeSessions = Effect.fnUntraced(function* (
   source: Effect.Effect<FleetRoster>,
   machine?: MachineOwner["Service"],

@@ -55,27 +55,17 @@ export type SceneAsk =
     };
 
 type SpaceSelection = OpResponseOf<"space.query">["selection"];
-export type PicturedSelection = Exclude<SpaceSelection, { readonly origin: "rehearsed" }>;
-export const REHEARSAL_PICTURE_UNAVAILABLE =
-  "Pictures of a rehearsal aren't available yet. Ask the rehearsal for sections instead.";
-
-export function pictured(selection: SpaceSelection): PicturedSelection {
-  switch (selection.origin) {
-    case "observed":
-    case "proposed":
-      return selection;
-    case "rehearsed":
-      throw Error(REHEARSAL_PICTURE_UNAVAILABLE);
-    default:
-      return selection satisfies never;
-  }
+export function pictured(selection: SpaceSelection): SpaceSelection {
+  if (selection.origin !== "observed" && selection.origin !== "proposed")
+    throw Error("This scene has no live or proposed geometry. Read the model again.");
+  return selection;
 }
 type PictureRef = {
   readonly id: string;
   readonly observationIds: readonly string[] | null;
   readonly basis: DocumentBasisRef | null;
   readonly omissions: readonly RevitDetailSpaceScene.Artifact.CoverageGap[];
-  readonly selection: PicturedSelection | null;
+  readonly selection: SpaceSelection | null;
 };
 type Decoded = { metadata: Psc1Metadata; positions: Float32Array; meshes: SceneMeshes };
 type Snapshot =
@@ -86,7 +76,7 @@ const PENDING: Snapshot = { state: "pending" };
 
 const BUSY_RETRY_FIRST_MS = 1_000;
 const BUSY_RETRY_CEILING_MS = 15_000;
-const LIVE_OBSERVED: PicturedSelection = {
+const LIVE_OBSERVED: SpaceSelection = {
   origin: "observed",
   intent: "live",
   point: null,

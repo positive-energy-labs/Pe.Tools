@@ -36,15 +36,12 @@ public sealed class DuctHealWorksharingProofTests {
             var request = new DuctHealRequest([
                 new DuctHealGroup("ring", [new DuctHealItem("gap", DuctHealKind.Join, DuctHealPinnedProofTests.Key(end), DuctHealPinnedProofTests.Key(facing))])
             ]);
-            var result = ObservedDuctWrites.Heal(doc, request, true).Groups.Single();
+            var refusal = Assert.Catch(() => ObservedDuctWrites.Heal(doc, request, true));
             var after = Statuses();
-            TestContext.Out.WriteLine($"preview: {result.Outcome} / item {result.Items.Single().Outcome} {result.Items.Single().Reason}");
             TestContext.Out.WriteLine($"ducts {duct.Value()},{other.Value()} checkout before {string.Join(",", before)}, after {string.Join(",", after)}; modified {doc.IsModified}");
             Assert.Multiple(() => {
                 Assert.That(before, Is.All.EqualTo(CheckoutStatus.NotOwned), "the fresh local must own neither target");
-                Assert.That(result.Outcome, Is.EqualTo("refused"));
-                Assert.That(result.Items.Single().Outcome, Is.EqualTo("refused"));
-                Assert.That(result.Items.Single().Reason, Does.Contain("workshared"));
+                Assert.That(refusal!.Message, Does.Contain("workshared"));
                 Assert.That(after, Is.All.EqualTo(CheckoutStatus.NotOwned), "refused preview must leave neither target borrowed");
                 Assert.That(doc.IsModified, Is.False);
             });

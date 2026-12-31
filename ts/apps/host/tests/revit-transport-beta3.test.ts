@@ -278,23 +278,19 @@ test("pe.run preserves request identity, the reviewed fence, metadata and the re
   }
 });
 
-test("TransactRead library members map to mode read while arbitrary pe.run source preview stays preview", () => {
+test("pure diffs use read and rollback operations use pe.run preview", () => {
   const base = {
     expectedProductId: "Pe.Tools",
     requestId: "ws-read-1",
     input: {},
   };
-  for (const opName of [
-    "revit.matrix.loaded-families",
-    "families.plan",
-    "ducts.heal.preview",
-    "ducts.assign-fan.preview",
-    "rehearsal.native-run",
-  ]) {
+  for (const opName of ["revit.matrix.loaded-families", "families.plan"]) {
     const wire = memberRequest({ ...base, opName });
     expect(wire?.opName).toBe("pe.run");
     expect(wire?.input).toMatchObject({ mode: "read" });
   }
+  for (const opName of ["family.look", "family.loadTest"])
+    expect(memberRequest({ ...base, opName })?.input).toMatchObject({ mode: "preview" });
   const sourcePreview = {
     ...base,
     opName: "pe.run",

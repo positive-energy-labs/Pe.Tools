@@ -35,7 +35,6 @@ export type SelectionTarget =
       readonly kind: "alternative";
       readonly id: string;
       readonly revision: number;
-      readonly rehearsal?: string | undefined;
     };
 
 export type SelectionIntent = "saved" | "analysis" | "live";

@@ -18,14 +18,14 @@ internal sealed record MemberProof(object? Response, Touched Touched, PeOperatio
 
     public static MemberProof Run(UIApplication ui, Document document, Delegate method, object request,
         string? via = null, CancellationToken cancellation = default, string[]? writes = null,
-        bool allowIrreversible = false) {
+        bool allowIrreversible = false, bool preview = false) {
         using var scoped = new ScopedTestTracker(ui);
         using var queue = new InlineRevitTaskQueue(ui);
         var members = new CsMemberRegistry();
         var binding = members.Add(method, requiresVia: via is not null, writes: writes).Descriptor;
         var dispatcher = new PeRunDispatcher(new ScriptingBridgeMessageHandler(() => ui).ExecutionService, members, queue, scoped.Tracker);
         var effectiveAllowIrreversible = allowIrreversible || request is ExecuteRevitScriptRequest { AllowIrreversible: true, Rollback: false };
-        var mode = binding.ScopeType == typeof(TransactRead) && !effectiveAllowIrreversible ? "read" : "commit";
+        var mode = preview ? "preview" : binding.ScopeType == typeof(TransactRead) && !effectiveAllowIrreversible ? "read" : "commit";
         var input = new { member = binding.MemberId, mode, allowIrreversible = effectiveAllowIrreversible, input = request };
         var tracked = scoped.Tracker.TryGet(document)!;
         var context = new PeBasicOperationContext(Guid.NewGuid().ToString("D"), RunWireLimits.OperationKey,

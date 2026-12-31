@@ -1,7 +1,7 @@
 import { Context, Deferred, Effect, Exit, Fiber, Layer } from "effect";
 import { describe, expect } from "vite-plus/test";
 import { z } from "zod";
-import { workAdmissionSchema, workWriteCommands, type WorkKey } from "@pe/host-contracts/agent";
+import { workAdmissionSchema, verbRoutes, type WorkKey } from "@pe/host-contracts/agent";
 import {
   ActionJournal,
   computeWriteSeal,
@@ -16,6 +16,7 @@ import {
   sealedMarkProbe,
   selectPreviewReceipt,
   valueHashOf,
+  Work,
   WorkRead,
   WorkWrite,
   workWriteEnvelope,
@@ -44,7 +45,7 @@ import {
 
 const familiesWork: WorkKey = { binding: "document", route: "families", target: DOC };
 
-const batchContracts = workWriteCommands(
+const batchContracts = verbRoutes(
   "families",
   "families.batch",
   {
@@ -88,8 +89,8 @@ function makeBatchPair(options: BatchOptions = {}) {
   const build = (phase: "preview" | "apply") => {
     const wb =
       phase === "preview"
-        ? batchContracts["families.batch.preview"].writeBoundary
-        : batchContracts["families.batch"].writeBoundary;
+        ? batchContracts["families.batch.preview"].verbRoute
+        : batchContracts["families.batch"].verbRoute;
     const previewOnly = phase === "preview";
     return defineCommand<
       z.output<typeof workAdmissionSchema>,
@@ -99,6 +100,7 @@ function makeBatchPair(options: BatchOptions = {}) {
           readonly stepId: string;
           readonly cell?: RetirementCellSpec;
         }>;
+        readonly planId: string;
         readonly envelope: Parameters<typeof workWriteEnvelope>[0];
       }
     >(
@@ -130,7 +132,12 @@ function makeBatchPair(options: BatchOptions = {}) {
             const input = { ...derived, work };
             const chosen = previewOnly
               ? null
-              : yield* selectPreviewReceipt(ctx, wb.previewKey, { act, sessionId }, work);
+              : yield* selectPreviewReceipt(
+                  ctx,
+                  wb.previewKey,
+                  { act, sessionId, mark: documentMarkOf(openDoc) },
+                  work,
+                );
             options.onBind?.({
               admissionId: ctx.admissionId,
               previewRef: chosen?.preview.id ?? ctx.previewRef,
@@ -176,6 +183,7 @@ function makeBatchPair(options: BatchOptions = {}) {
               retirementCells,
               prepared: {
                 leaves,
+                planId: ctx.admissionId,
                 envelope: {
                   previewOnly,
                   derivedRequest: reqPayload,
@@ -204,7 +212,16 @@ function makeBatchPair(options: BatchOptions = {}) {
                 options.review === "refused"
                   ? { planRefusal: "No applicable edits", planRefusalCode: "ducts.plan-refused" }
                   : undefined;
-              return { result: workWriteEnvelope(prepared.envelope, refusal) };
+              return {
+                result: workWriteEnvelope(prepared.envelope, refusal),
+                stagedPlan: Work.stagePlan(
+                  prepared.planId,
+                  "batch",
+                  prepared.envelope.seal.documentMark,
+                  prepared.envelope.derivedRequest,
+                  refusal ?? {},
+                ),
+              };
             }
             const applied: string[] = [];
             for (const [idx, leaf] of prepared.leaves.entries()) {

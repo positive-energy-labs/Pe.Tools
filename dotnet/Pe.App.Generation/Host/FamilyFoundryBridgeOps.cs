@@ -35,7 +35,7 @@ internal static class FamilyFoundryBridgeOps {
     internal static FamiliesCaptureData CaptureLoaded(FamiliesCaptureRequest request, ProjectDocument document) =>
         CaptureFamilies(request.FamilyIds, document.Value);
 
-    internal static FamilyFoundryPlanData PlanLoaded(FamiliesPlanRequest request, ProjectDocument document, TransactRead scope, CancellationToken cancellationToken) =>
+    internal static FamilyFoundryPlanData PlanLoaded(FamiliesPlanRequest request, ProjectDocument document, CancellationToken cancellationToken) =>
         PlanFamilies(request.SpecJson, document.Value, request.FamilyNames, request.ExecutionOptions, cancellationToken);
 
     internal static FamilyFoundryApplyData ApplyLoaded(FamiliesApplyRequest request, ProjectDocument document, ModelWrite scope, CancellationToken cancellationToken) =>

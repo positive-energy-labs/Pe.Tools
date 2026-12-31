@@ -103,9 +103,9 @@ export interface DuctAction {
   }>;
   entry: {
     key: string;
-    native: string;
-    rehearsalPlan?: "ducts.plan-heal" | "ducts.plan-assign-fan";
+    native?: string;
     intentPath?: WorkPath;
+    verify?: (input: unknown, value: unknown) => Effect.Effect<void, Refused>;
     refusePlan: ((value: unknown) => string | null) | null;
     proof?: (
       path: WorkPath,
@@ -115,7 +115,7 @@ export interface DuctAction {
   };
 }
 
-type Phase = "plan" | "rehearse" | "apply";
+type Phase = "plan" | "apply";
 const ductsRoute = ductSystems.tool.work.route,
   fansRoute = fansTool.work.route;
 
@@ -144,39 +144,13 @@ export function ductActionBody(
   owner: typeof fansTool | typeof ductSystems.tool,
 ) {
   return (
-    key:
-      | "sheet.plan"
-      | "sheet.apply"
-      | `ducts.${"plan" | "apply" | "rehearse"}-${"heal" | "assign-fan"}`,
+    key: "sheet.plan" | "sheet.apply" | `ducts.${"plan" | "apply"}-${"heal" | "assign-fan"}`,
     mode: Phase | "seal",
   ): CommandBody<DuctActionDependencies> =>
     (deps) => {
       const isApply = mode === "apply";
       const invalidate = invalidateDucts(deps);
       const entry = ductCommands[key];
-      if (!("writeBoundary" in entry)) {
-        const { rehearsalPlan } = action.entry;
-        if (!rehearsalPlan) throw Error(`No plan declared for ${key}`);
-        const plan = ductActionBody(action, owner)(rehearsalPlan, "seal")(deps);
-        return defineCommand(
-          { key, input: entry.input as z.ZodType<unknown> },
-          {
-            bind: plan.bind,
-            run: ({ opening, p }, step) =>
-              Effect.gen(function* () {
-                const result = yield* stepResult(
-                  yield* step.native({
-                    key: action.entry.native,
-                    body: p.request,
-                    sessionId: opening.sessionId,
-                    target: opening.act,
-                  }),
-                );
-                return { result: { value: result, derivedRequest: p.request } };
-              }),
-          },
-        );
-      }
       return productWorkWrite(
         { key, ...entry },
         { ...owner.work, schema: owner.work.schema as z.ZodType<unknown> },
@@ -369,7 +343,7 @@ export function ductActionBody(
                   ? { ...p.request, replacement: p.replacement }
                   : p.request;
                 const answer = yield* step.native({
-                  key: isApply ? action.entry.key : action.entry.native,
+                  key: isApply ? action.entry.key : action.entry.native!,
                   body: input,
                   cells: p.edits,
                   sessionId: opening.sessionId,
@@ -378,6 +352,7 @@ export function ductActionBody(
                 const value = yield* stepResult(answer);
                 if (isApply) {
                   yield* invalidate(opening);
+                  if (action.entry.verify) yield* action.entry.verify(input, value);
                 } else if (action.entry.refusePlan?.(value)) {
                   return {
                     value,

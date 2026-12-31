@@ -207,6 +207,7 @@ export interface StepRecovery extends Pick<StepRunner, "retire"> {
   ) => Effect.Effect<Dispatched, Refused>;
 }
 export interface CommandRunResult {
+  readonly stagedPlan?: import("@pe/host-contracts/agent").StagedPlan;
   readonly result?: unknown;
 }
 export interface Command<I, P = unknown> {

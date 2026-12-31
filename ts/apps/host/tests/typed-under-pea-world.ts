@@ -306,7 +306,6 @@ async function openFanAssignment(webRoot?: string): Promise<Opened> {
         "ducts.snapshot.roster": () => network,
         "ducts.snapshot.walk": () => network,
         "ducts.tables": () => ({ folder: "/ashrae", tables: {}, missing: [], unsupported: {} }),
-        "ducts.assign-fan.preview": () => assign(true),
         "ducts.assign-fan": () => assign(false),
       };
       const answer = answers[key];

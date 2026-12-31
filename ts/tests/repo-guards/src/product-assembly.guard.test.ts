@@ -130,7 +130,7 @@ const fixtureFiles = {
     '  says: "Fixture tool",',
     '  homes: { standards: homeFile("proof") },',
     "  cells: {},",
-    '  readings: { echo: { handle: contract("proof.echo", { input: z.strictObject({ kind: z.literal("proof-reading"), session: z.string(), text: z.string() }), data: z.string(), uses: [] }), sources: [], says: "A proof reading.", load: { resource: true, scope: "session", calls: { "document.temporary.status": { canonicalSession: true } } } } },',
+    '  readings: { echo: { handle: contract("proof.echo", { input: z.strictObject({ kind: z.literal("proof-reading"), session: z.string(), text: z.string() }), data: z.string(), uses: [] }), sources: [], says: "A proof reading.", load: { resource: true, scope: "session", calls: { "revit.context.journal": { canonicalSession: true } } } } },',
     `  commands: { "${freshCommand}": { says: "Read fixture status", input: z.object({}), needs: "nothing", effect: "query", catalogEffect: "Read", dirties: [], native: [], writes: {} } },`,
     "  routes: {},",
     "  preflights: [],",
@@ -208,8 +208,8 @@ function loadFixtureModules(root: string, commandTable?: string) {
 test.each([
   ['"host.ops.catalog": {}', "built-in call policy 'host.ops.catalog'"],
   [
-    '"document.temporary.status": { admission: "intrinsic" }',
-    "intrinsic admission for 'document.temporary.status'",
+    '"revit.context.journal": { admission: "intrinsic" }',
+    "intrinsic admission for 'revit.context.journal'",
   ],
 ])("product assembly refuses %s", async (policy, reason) => {
   const root = fixtureRoot();
@@ -217,7 +217,7 @@ test.each([
     writeAssemblyFixture(
       root,
       fixtureFiles["contract/src/product.ts"].replace(
-        /"document.temporary.status": \{ canonicalSession: true \}/,
+        /"revit.context.journal": \{ canonicalSession: true \}/,
         policy,
       ),
     );
@@ -298,7 +298,7 @@ test("an authored product folder feeds Host, web and Pea without editing their s
         }),
       ]),
     });
-    expect(catalog.linkedCatalog().entries.get("document.temporary.status")?.call).toEqual({
+    expect(catalog.linkedCatalog().entries.get("revit.context.journal")?.call).toEqual({
       canonicalSession: true,
     });
     expect(

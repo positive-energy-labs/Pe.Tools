@@ -1614,7 +1614,7 @@ rl.on("line", (line) => {
           [HOST_CONTEXT_HEADER]: reveal(cliCtx),
         },
         body: JSON.stringify({
-          key: "op:bridge.sessions.summary",
+          key: "op:host.topology",
           target: { kind: "sdk-session", selection: { id: SDK_SESSION_ID } },
           input: {},
         }),
