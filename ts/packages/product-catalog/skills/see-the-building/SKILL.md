@@ -1,7 +1,7 @@
 ---
 name: see-the-building
 description: Fit, clearance, headroom and clash answers measured against real geometry, links included, Revit running or closed, returned as pictures. Covers a duct or pipe hitting a beam, space above a ceiling, access clearance facing equipment, a clear path between two points.
-finds: panels, in front, last capture, will it fit, does it fit, clash, hits a beam, in the way, clearance, headroom, above the ceiling, room for, path between, route around, what is around it, show me the clash, picture of the conflict, is that current, structure not loaded, link unloaded
+finds: panels, in front, last capture, will it fit, does it fit, clash, hits a beam, running into, hitting steel, in the way, clearance, headroom, above the ceiling, room for, path between, route around, what is around it, show me the clash, picture of the conflict, is that current, structure not loaded, link unloaded
 ---
 
 # See the building

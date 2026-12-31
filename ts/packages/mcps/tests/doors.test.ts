@@ -50,3 +50,41 @@ test("a full bucket of Pods cannot displace the requested built-in", () => {
   expect(matches).toHaveLength(8);
   expect(matches.every((r) => r.id.startsWith("pod:"))).toBe(true);
 });
+
+test("find surfaces RunEnvelope save guards and @pe/ducts physics as top hits in 1 call", () => {
+  for (const query of [
+    "save model irreversible",
+    "save model without permission irreversible",
+    "allowIrreversible",
+    "TransactionGroup",
+  ]) {
+    const hits = searchIndex(query).builtins;
+    expect(hits[0]?.id, query).toBe("skill:general/write-revit-csharp-script");
+  }
+  const scriptSkill = readCard("skill:general/write-revit-csharp-script");
+  for (const needle of [
+    'mode: "read"',
+    "allowIrreversible",
+    "TransactionGroup",
+    "DocumentSaving",
+    "DocumentSavingAs",
+    "DocumentSynchronizingWithCentral",
+    "DocumentClosing",
+    "IRREVERSIBLE_EVENT_BLOCKED",
+    "dotnet/Pe.Revit/Operations/RunEnvelope.cs",
+    "dotnet/Pe.Shared.HostContracts/Run/RunContracts.cs",
+  ]) {
+    expect(scriptSkill).toContain(needle);
+  }
+
+  for (const query of ["pressure drop 24x12 duct cfm", "pressure drop rectangular duct cfm"]) {
+    const hits = searchIndex(query).builtins;
+    expect(hits[0]?.card, query).toBe("ducts");
+    expect(hits.slice(0, 3).map((h) => h.id)).toContain("ts:@pe/ducts#solve");
+  }
+  const ductsCard = readCard("ducts");
+  expect(ductsCard).toContain("friction(");
+  expect(ductsCard).toContain("rectSection(");
+  expect(ductsCard).toContain("GALVANIZED_STEEL_ROUGHNESS");
+  expect(ductsCard).toContain("interface Section { areaFt2: number; dhIn: number }");
+});

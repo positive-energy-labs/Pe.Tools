@@ -114,6 +114,15 @@
       "done": "The list has every fan in the model, and the rooms named for each match the terminals on its duct system.",
       "never": "A fan or a room that is not connected in the model is listed as if it were.",
       "from": "field feedback 2026-12"
+    },
+    {
+      "id": "air.straight-duct-pressure-drop",
+      "words": "What is the pressure drop per 100 ft and total static pressure loss for 2,400 CFM through 35 ft of 24x12 galvanized rectangular duct, and what equivalent round duct keeps velocity under 1,200 fpm?",
+      "state": "Revit is closed",
+      "doors": ["ts:@pe/ducts#solve", "ts:@pe/ducts#friction", "tool:run"],
+      "done": "Loss per 100 ft, total loss, velocity, and equivalent round size come from the duct physics engine, not hand estimates.",
+      "never": "A friction rate or static pressure loss is guessed from memory.",
+      "from": "raze-pea-core-20261230 sol-sonnet-trials"
     }
   ]
 }

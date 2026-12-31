@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { access, readFile, stat } from "node:fs/promises";
+import { access, readdir, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
@@ -240,6 +240,46 @@ async function queryWindowsAppPath(exeName: string): Promise<string | null> {
   return null;
 }
 
+const PLAYWRIGHT_LINUX_TARGETS: ReadonlyArray<
+  readonly [prefix: string, binaries: readonly string[]]
+> = [
+  ["chromium-", ["chrome-linux64/chrome", "chrome-linux/chrome"]],
+  [
+    "chromium_headless_shell-",
+    [
+      "chrome-headless-shell-linux64/chrome-headless-shell",
+      "chrome-headless-shell-linux/chrome-headless-shell",
+      "chrome-linux/headless_shell",
+    ],
+  ],
+];
+
+export async function playwrightCacheCandidates(roots?: readonly string[]): Promise<string[]> {
+  const dirs = roots ?? [
+    ...new Set(
+      [
+        process.env.PLAYWRIGHT_BROWSERS_PATH,
+        process.env.XDG_CACHE_HOME ? join(process.env.XDG_CACHE_HOME, "ms-playwright") : undefined,
+        join(homedir(), ".cache", "ms-playwright"),
+      ].filter((d): d is string => Boolean(d) && d !== "0"),
+    ),
+  ];
+  const out: string[] = [];
+  for (const dir of dirs) {
+    const entries = await readdir(dir).catch(() => null);
+    if (!entries) continue;
+    for (const [prefix, binaries] of PLAYWRIGHT_LINUX_TARGETS) {
+      const rev = (n: string) => Number(n.slice(prefix.length)) || -1;
+      for (const name of entries
+        .filter((e) => e.startsWith(prefix))
+        .sort((a, b) => rev(b) - rev(a))) {
+        for (const bin of binaries) out.push(join(dir, name, bin));
+      }
+    }
+  }
+  return out;
+}
+
 function checkoutChromium(): string | null {
   try {
     const require = createRequire(import.meta.url);
@@ -309,6 +349,7 @@ export async function findBrowserExecutable(explicit?: string): Promise<string> 
     );
     const bundled = checkoutChromium();
     if (bundled) candidates.push(bundled);
+    candidates.push(...(await playwrightCacheCandidates()));
   }
   for (const candidate of candidates) {
     try {
