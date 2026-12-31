@@ -880,3 +880,235 @@ test("W27: numeric empty owner-discovery accepts kebab invalid-value and refuses
   expect(doc.targets[canonicalTargetKey(flowCanon)]?.edit?.value).toMatchObject({ value: "450" });
   expect(doc.targets[canonicalTargetKey(qtyCanon)]?.edit?.value).toBe("6");
 });
+
+test("W23: human value save supersedes Pea proposal or unrelated edit without stale refusal, refuses same-cell human conflict and stale clear/review", async () => {
+  const h = await open();
+  const key = parameterValuesWork(document);
+  const c1 = {
+    ownerKind: "element",
+    stableTargetId: "u-w23-1",
+    parameterId: 21,
+    scope: "instance",
+  } as const;
+  const c2 = {
+    ownerKind: "element",
+    stableTargetId: "u-w23-2",
+    parameterId: 21,
+    scope: "instance",
+  } as const;
+  const t1 = { at: "parameter", canonical: c1 } as const;
+  const t2 = { at: "parameter", canonical: c2 } as const;
+  const obs = (id: string, raw: string) => ({
+    elementId: id === "u-w23-1" ? 1 : 2,
+    uniqueId: id,
+    parameterId: 21,
+    parameterName: "Comments",
+    scope: "instance" as const,
+    storageType: "String" as const,
+    isReadOnly: false,
+    hasValue: true,
+    rawValue: raw,
+    displayValue: raw,
+  });
+  const doc = async () =>
+    parameterValuesDocSchema.parse((await h.workspace.view(key, key.route))!.doc);
+  const seen = async () => [{ key, revision: (await h.workspace.view(key, key.route))!.revision }];
+
+  const r0 = await seen();
+  expect(
+    await h.edit(
+      h.request(
+        [
+          { target: t1, observed: obs("u-w23-1", "a"), text: "PEA-1" },
+          { target: t2, observed: obs("u-w23-2", "b"), text: "PEA-2" },
+        ],
+        r0,
+        "pea-prop",
+      ),
+      h.pea,
+    ),
+  ).toMatchObject({ ok: true });
+
+  expect(
+    await h.edit(
+      h.request([{ target: t1, observed: obs("u-w23-1", "a"), text: "HUMAN-1" }], r0, "human-1"),
+      h.by,
+    ),
+  ).toMatchObject({ ok: true });
+  const after1 = await doc();
+  expect(after1.targets[canonicalTargetKey(c1)]?.edit).toMatchObject({
+    by: "human",
+    value: "HUMAN-1",
+  });
+  expect(after1.targets[canonicalTargetKey(c1)]?.suggestion).toBeUndefined();
+  expect(after1.targets[canonicalTargetKey(c2)]?.suggestion).toMatchObject({
+    by: "pea",
+    value: "PEA-2",
+  });
+
+  const r2 = await seen();
+  expect(
+    await h.edit(
+      h.request([{ target: t2, observed: obs("u-w23-2", "b"), text: "HUMAN-2" }], r2, "human-2"),
+      h.by,
+    ),
+  ).toMatchObject({ ok: true });
+  expect(
+    await h.edit(
+      h.request([{ target: t1, observed: obs("u-w23-1", "a"), text: "HUMAN-1B" }], r2, "human-1b"),
+      h.by,
+    ),
+  ).toMatchObject({ ok: true });
+  expect((await doc()).targets[canonicalTargetKey(c1)]?.edit?.value).toBe("HUMAN-1B");
+  expect((await doc()).targets[canonicalTargetKey(c2)]?.edit?.value).toBe("HUMAN-2");
+
+  const r4 = await seen();
+  expect(
+    await h.edit(
+      h.request([{ target: t1, observed: obs("u-w23-1", "a"), text: "COWORKER" }], r4, "coworker"),
+      h.by,
+    ),
+  ).toMatchObject({ ok: true });
+  expect(
+    await h.edit(
+      h.request([{ target: t1, observed: obs("u-w23-1", "a"), text: "LATE-HUMAN" }], r4, "late"),
+      h.by,
+    ),
+  ).toMatchObject({ ok: false, code: "stale_revision", cells: [{ target: t1 }] });
+  expect((await doc()).targets[canonicalTargetKey(c1)]?.edit?.value).toBe("COWORKER");
+
+  expect(
+    await h.edit(
+      h.request([{ target: t2, observed: obs("u-w23-2", "b"), clear: true }], r4, "stale-clear"),
+      h.by,
+    ),
+  ).toMatchObject({ ok: false, code: "stale_revision" });
+  expect(
+    await h.edit(
+      h.request(
+        [{ target: t2, observed: obs("u-w23-2", "b"), text: "PEA-STALE" }],
+        r4,
+        "pea-stale",
+      ),
+      h.pea,
+    ),
+  ).toMatchObject({ ok: false, code: "stale_revision" });
+});
+
+test("S14: partial human parameter edit stages valid cells and reports bad parsed cell while keeping stale human conflict refusal", async () => {
+  const h = await open();
+  const key = parameterValuesWork(document);
+  const mk = (id: string) =>
+    ({ ownerKind: "element", stableTargetId: id, parameterId: 31, scope: "instance" }) as const;
+  const c1 = mk("u-p-1");
+  const c2 = mk("u-p-2");
+  const c3 = mk("u-p-3");
+  const t1 = { at: "parameter", canonical: c1 } as const;
+  const t2 = { at: "parameter", canonical: c2 } as const;
+  const t3 = { at: "parameter", canonical: c3 } as const;
+  const obs = (id: string, eid: number) => ({
+    elementId: eid,
+    uniqueId: id,
+    parameterId: 31,
+    parameterName: "Flow",
+    scope: "instance" as const,
+    storageType: "Double" as const,
+    isReadOnly: false,
+    hasValue: true,
+    rawValue: "500",
+    displayValue: "500 CFM",
+    displayUnit: {
+      specTypeId: "autodesk.spec.aec.hvac:airFlow-2.0.0",
+      typeId: "autodesk.unit.unit:cubicFeetPerMinute-1.0.1",
+      symbol: "CFM",
+    },
+  });
+  const doc = async () =>
+    parameterValuesDocSchema.parse((await h.workspace.view(key, key.route))!.doc);
+  const seen = async () => [{ key, revision: (await h.workspace.view(key, key.route))!.revision }];
+
+  const r0 = await seen();
+  const partialRes = await h.edit(
+    {
+      ...h.request(
+        [
+          { target: t1, observed: obs("u-p-1", 1), text: "610 CFM" },
+          { target: t2, observed: obs("u-p-2", 2), text: "not-a-flow" },
+          { target: t3, observed: obs("u-p-3", 3), text: "630 CFM" },
+        ],
+        r0,
+        "partial-paste",
+      ),
+      partial: true,
+    },
+    h.by,
+  );
+  expect(partialRes).toMatchObject({
+    ok: true,
+    cells: [{ target: t2, reason: expect.stringContaining("not-a-flow") }],
+  });
+  const afterPartial = await doc();
+  expect(afterPartial.targets[canonicalTargetKey(c1)]?.edit?.value).toMatchObject({ value: "610" });
+  expect(afterPartial.targets[canonicalTargetKey(c2)]).toBeUndefined();
+  expect(afterPartial.targets[canonicalTargetKey(c3)]?.edit?.value).toMatchObject({ value: "630" });
+
+  const stalePartial = await h.edit(
+    {
+      ...h.request(
+        [
+          { target: t1, observed: obs("u-p-1", 1), text: "700 CFM" },
+          { target: t2, observed: obs("u-p-2", 2), text: "710 CFM" },
+        ],
+        r0,
+        "stale-partial",
+      ),
+      partial: true,
+    },
+    h.by,
+  );
+  expect(stalePartial).toMatchObject({
+    ok: false,
+    code: "stale_revision",
+    cells: [{ target: t1 }],
+  });
+  expect((await doc()).targets[canonicalTargetKey(c1)]?.edit?.value).toMatchObject({
+    value: "610",
+  });
+
+  const rNow = await seen();
+  const clearPartial = await h.edit(
+    {
+      ...h.request(
+        [
+          { target: t1, observed: obs("u-p-1", 1), clear: true },
+          { target: t2, observed: obs("u-p-2", 2), text: "not-a-flow" },
+        ],
+        rNow,
+        "partial-clear-rejected",
+      ),
+      partial: true,
+    },
+    h.by,
+  );
+  expect(clearPartial).toMatchObject({ ok: false, kind: "refused" });
+  expect((await doc()).targets[canonicalTargetKey(c1)]?.edit?.value).toMatchObject({
+    value: "610",
+  });
+
+  const peaPartial = await h.edit(
+    {
+      ...h.request(
+        [
+          { target: t2, observed: obs("u-p-2", 2), text: "620 CFM" },
+          { target: t3, observed: obs("u-p-3", 3), text: "not-a-flow" },
+        ],
+        rNow,
+        "pea-partial-rejected",
+      ),
+      partial: true,
+    },
+    h.pea,
+  );
+  expect(peaPartial).toMatchObject({ ok: false, kind: "refused" });
+  expect((await doc()).targets[canonicalTargetKey(c2)]).toBeUndefined();
+});

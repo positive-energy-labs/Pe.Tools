@@ -4,6 +4,7 @@ import "./grid.css";
 export {
   clearIntentOf,
   fromTsv,
+  planFill,
   planPaste,
   toTsv,
   type GridBounds,

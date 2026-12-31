@@ -30,6 +30,7 @@ export const cellEditRequestSchema = z.strictObject({
   seen: z.array(workHandleSchema),
   meta: editMetaSchema.pick({ surface: true, gestureId: true }),
   label: z.string().min(1).optional(),
+  partial: z.literal(true).optional(),
 });
 export type CellEditRequest = z.output<typeof cellEditRequestSchema>;
 export type CellRefusal = { readonly target: CellTarget; readonly reason: string };
@@ -39,5 +40,6 @@ export type CellEditResult =
       gestureId: string;
       drafts: z.output<typeof workHandleSchema>[];
       kept?: string[];
+      cells?: CellRefusal[];
     }
   | (RouteRefusal & { cells: CellRefusal[] });

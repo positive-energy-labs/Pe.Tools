@@ -37,6 +37,7 @@ import {
   inBounds,
   initialGridState,
   isPrintableKey,
+  planFill,
   planGridReveal,
   planPaste,
   reduceGrid,
@@ -568,12 +569,14 @@ export function Grid<TRow>({
       targetBounds: GridBounds,
       matrix: readonly (readonly string[])[],
       intentForCell: (cell: GridCellData) => GridEditIntent = () => "value",
+      opts?: { readonly skipEmpty?: boolean; readonly allowPartial?: boolean },
     ) => {
       const planned = planPaste({
         bounds: targetBounds,
         matrix,
         size,
         isLocked: (coord) => !canEditCell(coord),
+        skipEmpty: opts?.skipEmpty,
       });
       if (planned.cells.length === 0) return;
       const allEdits: GridCellEdit[] = [];
@@ -608,12 +611,20 @@ export function Grid<TRow>({
       }
       if (refusedItems.length > 0) {
         const blockRefusal = gridRefusalOf(refusedItems);
+        const unlocked = opts?.allowPartial ? allEdits.filter((e) => !e.locked) : [];
+        const n = refusedItems.length;
+        if (opts?.allowPartial)
+          setNotice(
+            `Skipped ${n} locked ${n === 1 ? "cell" : "cells"} (${refusedItems[0]!.reason})`,
+          );
+        if (unlocked.length) return (setLocalRefusal(null), commitEdits(unlocked));
         if (blockRefusal) {
           setLocalRefusal(blockRefusal);
           onRefusalRef.current?.(blockRefusal, allEdits);
         }
         return;
       }
+      setNotice(null);
       setLocalRefusal(null);
       commitEdits(allEdits);
     },
@@ -919,6 +930,13 @@ export function Grid<TRow>({
         clearIntentOf(cell.stagedBy !== undefined, explicitClear),
       );
     });
+  const fill = (dir: "down" | "right") =>
+    at(() => {
+      const p =
+        bounds && planFill(bounds, dir, (c) => getCell(rows[c.row]!, columns[c.col]!, c).value);
+      if (!p) return false;
+      commitBlock(p.target, p.matrix, () => "value", { allowPartial: true });
+    });
   const keys: Bindings = {
     Enter: enter(false),
     "Shift+Enter": enter(true),
@@ -927,6 +945,8 @@ export function Grid<TRow>({
     Backspace: clear(false),
     "Shift+Delete": clear(true),
     "Shift+Backspace": clear(true),
+    "Mod+D": fill("down"),
+    "Mod+R": fill("right"),
     "Mod+Z": (e) => {
       const inTextControl =
         e.target instanceof Element &&
@@ -951,11 +971,10 @@ export function Grid<TRow>({
     Tab: move("Tab"),
     "Shift+Tab": move("Tab", true),
     Escape: at(() => {
-      if (localRefusal) {
+      if (localRefusal || notice) {
         setLocalRefusal(null);
-        if (state.anchor) {
-          dispatch({ type: "key", key: "Escape", shift: false, ctrl: false, size });
-        }
+        setNotice(null);
+        if (state.anchor) dispatch({ type: "key", key: "Escape", shift: false, ctrl: false, size });
         return;
       }
       const action = { type: "key" as const, key: "Escape", shift: false, ctrl: false, size };
@@ -1055,7 +1074,7 @@ export function Grid<TRow>({
     const text = e.clipboardData.getData("text/plain");
     if (!text) return;
     e.preventDefault();
-    commitBlock(bounds, fromTsv(text), () => "value");
+    commitBlock(bounds, fromTsv(text), () => "value", { skipEmpty: true, allowPartial: true });
   };
 
   const tabbableCell = state.active ?? { row: 0, col: 0 };
@@ -1337,7 +1356,9 @@ export function Grid<TRow>({
                                 ) : null}
                                 <span className="pe-grid-cell-value">
                                   {displayValue ||
-                                    (cell.stagedBy || cell.proposal !== undefined ? "blank" : "")}
+                                    (cell.stagedBy || cell.proposal !== undefined || cell.pending
+                                      ? "blank"
+                                      : "")}
                                 </span>
                                 {cell.proposal !== undefined && cell.stagedBy ? (
                                   <span className="pe-grid-cell-proposal" data-tone="pea">

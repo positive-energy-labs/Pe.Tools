@@ -9,6 +9,7 @@ import {
   fromTsv,
   inBounds,
   initialGridState,
+  planFill,
   planGridReveal,
   planPaste,
   reduceGrid,
@@ -278,6 +279,43 @@ describe("Wave 2 grid editing, undo, reveal, and selection restore", () => {
       columnKey: "cfm",
       text: "450",
       reason: "Grouped member is locked · 1 more cell refused the same way",
+    });
+  });
+
+  test("planPaste skipEmpty omits blank clipboard cells and planFill builds down/right matrices", () => {
+    const skipped = planPaste({
+      bounds: { top: 0, left: 0, bottom: 1, right: 1 },
+      matrix: [
+        ["10", ""],
+        ["", "20"],
+      ],
+      size,
+      skipEmpty: true,
+    });
+    expect(skipped.cells).toEqual([
+      { coord: { row: 0, col: 0 }, value: "10" },
+      { coord: { row: 1, col: 1 }, value: "20" },
+    ]);
+
+    const vals = (c: { row: number; col: number }) => `${c.row}:${c.col}`;
+    expect(planFill({ top: 1, left: 0, bottom: 3, right: 1 }, "down", vals)).toEqual({
+      target: { top: 2, left: 0, bottom: 3, right: 1 },
+      matrix: [
+        ["1:0", "1:1"],
+        ["1:0", "1:1"],
+      ],
+    });
+    expect(planFill({ top: 0, left: 1, bottom: 1, right: 3 }, "right", vals)).toEqual({
+      target: { top: 0, left: 2, bottom: 1, right: 3 },
+      matrix: [
+        ["0:1", "0:1"],
+        ["1:1", "1:1"],
+      ],
+    });
+    expect(planFill({ top: 0, left: 0, bottom: 0, right: 0 }, "down", vals)).toBeNull();
+    expect(planFill({ top: 2, left: 1, bottom: 2, right: 1 }, "down", vals)).toEqual({
+      target: { top: 2, left: 1, bottom: 2, right: 1 },
+      matrix: [["1:1"]],
     });
   });
 });

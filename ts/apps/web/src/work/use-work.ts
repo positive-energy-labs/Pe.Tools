@@ -55,6 +55,7 @@ export interface CellEditOptions {
   readonly product?: string;
   readonly surface?: string;
   readonly into?: CellEditRequest["into"];
+  readonly partial?: true;
 }
 export type RestorePatches =
   | readonly RouteStatePatch[]
@@ -168,6 +169,7 @@ async function editWorks(
       body: {
         ...(options.product && { product: options.product }),
         ...(options.into && { into: options.into }),
+        ...(options.partial && { partial: options.partial }),
         edits: [...edits],
         seen,
         meta: { surface: { kind: "route", id: options.surface }, gestureId: crypto.randomUUID() },
@@ -186,6 +188,7 @@ async function editWorks(
           wire.drafts[0]?.revision ??
           (primaryAddress ? seenMap.get(primaryAddress)?.revision : undefined) ??
           seen[0]!.revision,
+        ...(wire.cells?.length && { cells: wire.cells }),
       };
     }
     const stale = wire?.code === "stale_revision";

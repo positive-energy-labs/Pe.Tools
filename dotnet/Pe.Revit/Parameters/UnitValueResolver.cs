@@ -7,6 +7,8 @@ namespace Pe.Revit.Parameters;
 public static class UnitValueResolver {
 
     public static UnitValueResolveData Resolve(Document document, UnitValueResolveRequest request) {
+        if (request.Items is { Count: > 0 } items)
+            return new(true, null, null, null, items.Select(i => ResolveItem(document, i)).ToList());
         var spec = new ForgeTypeId(request.Spec);
         if (!UnitUtils.IsMeasurableSpec(spec))
             return new UnitValueResolveData(false, null, null, $"'{request.Spec}' is not a measurable spec.");
@@ -27,6 +29,13 @@ public static class UnitValueResolver {
             UnitUtils.ConvertFromInternalUnits(internalValue, unit),
             UnitFormatUtils.Format(units, spec, internalValue, false, options),
             null);
+    }
+
+    static UnitValueResolveResult ResolveItem(Document document, UnitValueResolveItem item) {
+        try {
+            var r = Resolve(document, new(item.Spec, item.Unit, item.Text));
+            return new(r.Ok, r.Value, r.Text, r.Refusal);
+        } catch (Exception ex) { return new(false, null, null, ex.Message); }
     }
 
     public static double ToInternal(string value, string unit, ForgeTypeId spec) {

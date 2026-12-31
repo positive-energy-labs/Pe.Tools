@@ -462,16 +462,31 @@ function createPumpWorld(partial = false) {
         issues: [],
       }),
       "revit.detail.schedules": () => buildSchedule(),
-      "revit.resolve.unit-value": ({ text }: { spec: string; unit: string; text: string }) => {
-        const cleaned = String(text ?? "")
-          .trim()
-          .replace(/\s*(gpm|ft)$/i, "")
-          .trim();
-        const num = Number(cleaned);
-        if (!cleaned || !Number.isFinite(num)) {
-          return { ok: false, refusal: `Invalid measured number: ${text}` };
-        }
-        return { ok: true, value: num, text: String(num) };
+      "revit.resolve.unit-value": (req: {
+        spec: string;
+        unit: string;
+        text: string;
+        items?: readonly { text: string }[];
+      }) => {
+        const parse = (t: string) => {
+          const cleaned = String(t ?? "")
+            .trim()
+            .replace(/\s*(gpm|ft)$/i, "")
+            .trim();
+          const num = Number(cleaned);
+          return !cleaned || !Number.isFinite(num)
+            ? { ok: false, refusal: `Invalid measured number: ${t}` }
+            : { ok: true, value: num, text: String(num) };
+        };
+        return Array.isArray(req.items)
+          ? {
+              ok: true,
+              value: null,
+              text: null,
+              refusal: null,
+              results: req.items.map((i) => parse(i.text)),
+            }
+          : parse(req.text);
       },
       "revit.detail.parameter-values": ({ edits }: ParamReq) => {
         const results = edits.map((edit, index) => {
@@ -753,14 +768,41 @@ test("equipment-schedule Pod edits type & instance parameters, refuses locked/st
   expect(world.getValue(PUMP_1, PARAM_MARK)).toBe("P-1");
   expect(world.getValue(PUMP_3, PARAM_MARK)).toBe("P-3");
 
-  const revBeforeRefusal = await page.evaluate(
-    () => document.querySelector("[data-work-rev]")?.getAttribute("data-work-rev") ?? "",
-  );
   expect(await input.click('[data-grid-cell="0:3"]')).toMatchObject({ outcome: "done" });
   await page.evaluate(() => {
     const grid = document.querySelector('[role="grid"]')!;
     const dt = new DataTransfer();
-    dt.setData("text/plain", "Should not stage\t99%");
+    dt.setData("text/plain", "Partial staged note\t99%");
+    grid.dispatchEvent(
+      new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt }),
+    );
+    return true;
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(() => ({
+        notice: document.querySelector("[data-grid-notice]")?.textContent ?? "",
+        stagedText: document.querySelector('[data-grid-cell="0:3"]')?.textContent ?? "",
+        lockedText: document.querySelector('[data-grid-cell="0:4"]')?.textContent ?? "",
+      })),
+    )
+    .toEqual({
+      notice: "Skipped 1 locked cell (Calculated from pump curve; read-only)",
+      stagedText: expect.stringContaining("Partial staged note"),
+      lockedText: expect.not.stringContaining("99%"),
+    });
+  expect(stored().targets?.[p1CommentsKey]?.edit?.value).toBe("Partial staged note");
+  await input.press("Control+z");
+  await expect.poll(() => stored().targets?.[p1CommentsKey]?.edit).toBeUndefined();
+
+  const revBeforeRefusal = await page.evaluate(
+    () => document.querySelector("[data-work-rev]")?.getAttribute("data-work-rev") ?? "",
+  );
+  expect(await input.click('[data-grid-cell="0:4"]')).toMatchObject({ outcome: "done" });
+  await page.evaluate(() => {
+    const grid = document.querySelector('[role="grid"]')!;
+    const dt = new DataTransfer();
+    dt.setData("text/plain", "99%");
     grid.dispatchEvent(
       new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt }),
     );
@@ -807,7 +849,7 @@ test("equipment-schedule Pod edits type & instance parameters, refuses locked/st
     expression: `(async () => {
       const peer = await pe.parameters();
       const stale = { key: peer.key, revision: 0 };
-      const res = await peer.stage([{ target: ${JSON.stringify(TARGET_P1_COMMENTS)}, text: "Stale write" }], "Stale", stale);
+      const res = await peer.stage([{ target: ${JSON.stringify(TARGET_P2_MARK)}, text: "Stale write" }], "Stale", stale);
       peer.dispose();
       return res;
     })()`,
@@ -817,7 +859,7 @@ test("equipment-schedule Pod edits type & instance parameters, refuses locked/st
   expect(staleRefusal.result.value).toMatchObject({
     ok: false,
     code: "stale_revision",
-    refused: [{ target: { canonical: TARGET_P1_COMMENTS } }],
+    refused: [{ target: { canonical: TARGET_P2_MARK } }],
   });
 
   await editCell('[data-grid-cell="0:3"]', "Temporary note");

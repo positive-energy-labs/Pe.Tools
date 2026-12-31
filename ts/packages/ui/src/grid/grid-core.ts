@@ -365,6 +365,7 @@ export interface PlanPasteArgs {
   readonly matrix: readonly (readonly string[])[];
   readonly size: GridSize;
   readonly isLocked?: (coord: GridCellCoord) => boolean;
+  readonly skipEmpty?: boolean;
 }
 
 export interface GridCellAddress {
@@ -433,13 +434,28 @@ export function planGridReveal(
   };
 }
 
-export function planPaste({ bounds, matrix, size, isLocked }: PlanPasteArgs): GridPastePlan {
+export function planFill(b: GridBounds, dir: "down" | "right", read: (c: GridCellCoord) => string) {
+  const d = dir === "down";
+  const src = (d ? b.top : b.left) - ((d ? b.bottom > b.top : b.right > b.left) ? 0 : 1);
+  if (src < 0) return null;
+  const target: GridBounds = { ...b, [d ? "top" : "left"]: src + 1 };
+  const matrix = Array.from({ length: target.bottom - target.top + 1 }, (_, r) =>
+    Array.from({ length: target.right - target.left + 1 }, (_, c) =>
+      read(d ? { row: src, col: target.left + c } : { row: target.top + r, col: src }),
+    ),
+  );
+  return { target, matrix };
+}
+
+export function planPaste(args: PlanPasteArgs): GridPastePlan {
+  const { bounds, matrix, size, isLocked, skipEmpty } = args;
   if (matrix.length === 0 || size.rows <= 0 || size.cols <= 0) {
     return { cells: [], locked: [] };
   }
   const cells: GridPasteCell[] = [];
   const locked: GridCellCoord[] = [];
   const push = (coord: GridCellCoord, value: string) => {
+    if (skipEmpty && value === "") return;
     cells.push({ coord, value });
     if (isLocked?.(coord)) locked.push(coord);
   };

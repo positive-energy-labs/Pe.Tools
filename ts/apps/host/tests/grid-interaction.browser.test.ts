@@ -633,6 +633,34 @@ test("Chromium: Grid range paste, single undo, clear vs drop-draft, locked refus
   await pasteOnGrid("475");
 
   await expect
+    .poll(() => cellState("2:1"))
+    .toMatchObject({ old: "500", value: "475", staged: "human" });
+  expect((await cellState("3:1"))?.staged).toBeNull();
+  expect((await log()).commits).toHaveLength(commitsBeforeLockedPaste + 1);
+  expect((await log()).commits.at(-1)).toEqual([
+    { rowId: "fan-3", columnKey: "cfm", value: "475", intent: "value" },
+  ]);
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.querySelector("[data-grid-notice]")?.textContent ?? null),
+    )
+    .toBe("Skipped 1 locked cell (Grouped member is locked)");
+  await input.press("Escape");
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.querySelector("[data-grid-notice]")?.textContent ?? null),
+    )
+    .toBeNull();
+  await expect.poll(() => input.click('[data-grid-cell="2:1"]')).toMatchObject({ outcome: "done" });
+  await input.press("Control+z");
+  await expect
+    .poll(() => cellState("2:1"))
+    .toMatchObject({ old: null, value: "500", staged: null });
+
+  const commitsBeforePureLocked = (await log()).commits.length;
+  await expect.poll(() => input.click('[data-grid-cell="3:1"]')).toMatchObject({ outcome: "done" });
+  await pasteOnGrid("475");
+  await expect
     .poll(() => cellState("3:1"))
     .toMatchObject({
       refused: true,
@@ -640,14 +668,12 @@ test("Chromium: Grid range paste, single undo, clear vs drop-draft, locked refus
       alert: "Grouped member is locked",
       hasInput: false,
     });
-  expect(await cellText("2:1")).toBe("500");
-  expect((await cellState("2:1"))?.staged).toBeNull();
-  expect((await log()).commits).toHaveLength(commitsBeforeLockedPaste);
+  expect((await log()).commits).toHaveLength(commitsBeforePureLocked);
   expect((await log()).refusals.at(-1)).toEqual({
     rowId: "fan-4",
     columnKey: "cfm",
     reason: "Grouped member is locked",
-    totalCells: 2,
+    totalCells: 1,
   });
   await input.press("Escape");
   await expect.poll(() => cellState("3:1")).toMatchObject({ refused: false, alert: null });
