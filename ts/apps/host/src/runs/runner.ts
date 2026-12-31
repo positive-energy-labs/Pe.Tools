@@ -5,9 +5,9 @@ import type { CoreDb, RequestIdentityValue } from "@pe/host-core";
 import { spawnHostChild, type ChildProcess } from "@pe/host-internal/host-child";
 import { peDbSchema, type PeDb, type PeDbConnection } from "@pe/host-internal/sqlite";
 import type { OpEnvelope } from "@positive-energy/sdk-client/protocol";
-import { asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, notLike, sql } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
-import { constants, copyFileSync, mkdirSync, realpathSync } from "node:fs";
+import { constants, copyFileSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { payload, readArtifact } from "../../sdk/ipc.ts";
@@ -16,6 +16,8 @@ import { fetchClaim, runBridge, typescript, type Bridge, type RunRequest } from 
 
 const nextMove = Schema.decodeUnknownOption(Refused.fields.next);
 const { run, runStep } = peDbSchema;
+const scriptRun = notLike(run.id, "pod-job:%");
+const notification = z.object({ text: z.string().max(1024), at: z.int() });
 const artifact = z.object({ artifactPath: z.string(), bytes: z.int(), sha256: z.string() });
 const packet = z.object({
   runId: z.string(),
@@ -52,6 +54,8 @@ export interface RunReceipt {
   status: "running" | "succeeded" | "failed" | "cancelled" | "timed_out" | "unknown";
   startedAt: number;
   durationMs?: number;
+  elapsedMs?: number;
+  progress?: z.infer<typeof notification>;
   imports: string[];
   invokedCalls: string[];
   childRunIds: string[];
@@ -146,6 +150,7 @@ export const listRunsForDocuments = (
     ? db
         .select({ receiptJson: sql<string>`json_remove(${run.receiptJson}, '$.result')` })
         .from(run)
+        .where(scriptRun)
         .orderBy(desc(run.createdMs))
         .limit(limit)
         .all()
@@ -169,7 +174,7 @@ export function makeRunner(
         status: "unknown",
         receiptJson: sql`json_set(json_remove(${run.receiptJson}, '$.phase'), '$.status', 'unknown', '$.verdict', 'unknown', '$.effect', 'unknown', '$.failureClass', 'interrupted')`,
       })
-      .where(eq(run.status, "running"))
+      .where(and(scriptRun, eq(run.status, "running")))
       .run();
   });
   const queues = new Map<string | undefined, Promise<void>>();
@@ -473,6 +478,17 @@ export function makeRunner(
     return r;
   };
   const progress = (r: RunReceipt) => {
+    if (r.status !== "running") return r;
+    r.elapsedMs = Math.max(0, Date.now() - r.startedAt);
+    const step = r.childRunIds.at(-1);
+    if (step && bridge.podlessRuns && jobs.has(r.runId)) {
+      const key = createHash("sha256").update(step).digest("hex");
+      try {
+        const path = join(bridge.podlessRuns, `progress-${key}.json`);
+        const latest = notification.parse(JSON.parse(readFileSync(path, "utf8")));
+        if (latest.at >= r.startedAt) r.progress = latest;
+      } catch {}
+    }
     if (r.phase === "queued") {
       for (const { receipt } of jobs.values()) {
         if (
@@ -488,7 +504,11 @@ export function makeRunner(
     return r;
   };
   const get = (id: string): RunReceipt | undefined => {
-    const row = db.db.select().from(run).where(eq(run.id, id)).get();
+    const row = db.db
+      .select()
+      .from(run)
+      .where(and(scriptRun, eq(run.id, id)))
+      .get();
     if (!row) return undefined;
     const steps = db.db
       .select()
@@ -633,6 +653,7 @@ export function makeRunner(
       db.db
         .select({ receiptJson: sql<string>`json_remove(${run.receiptJson}, '$.result')` })
         .from(run)
+        .where(scriptRun)
         .orderBy(desc(eq(run.status, "running")), desc(run.createdMs))
         .limit(50)
         .all()
