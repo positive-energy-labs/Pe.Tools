@@ -67,6 +67,7 @@ import { settle } from "./effect-test.ts";
 
 export interface TestWireRequest {
   readonly expectedFence?: OpRequestEnvelope["expectedFence"];
+  readonly timeoutMs?: OpRequestEnvelope["timeoutMs"];
   readonly method: "GET" | "POST";
   readonly path: string;
   readonly body?: string;
@@ -250,6 +251,7 @@ export function exchangeRevitTransport(options: {
       method: "POST",
       path: "/op/run",
       expectedFence: req.expectedFence,
+      timeoutMs: req.timeoutMs,
       body: JSON.stringify({
         requestId: req.requestId,
         key: req.opName,

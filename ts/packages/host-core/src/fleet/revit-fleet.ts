@@ -50,9 +50,11 @@ import {
 } from "../services.ts";
 import {
   acceptsReportedOpening,
+  actionBudgetMs,
   buildOpRequestEnvelope,
   classifyOpEnvelope,
   decodeLineagePayload,
+  DEFAULT_ACTION_TIMEOUT_MS,
   encodeOpEnvelopeBytes,
   isUnknownRequestEnvelope,
   liveProjectHome,
@@ -66,7 +68,6 @@ import {
 
 const DEFAULT_POLL_DELAY: Duration.Input = "250 millis";
 const DEFAULT_MAX_SETTLEMENT_POLLS = 240;
-const DEFAULT_MAX_LIVE_WAIT: Duration.Input = "10 minutes";
 const DEFAULT_CANCEL_RETRY_TIMEOUT: Duration.Input = "1 second";
 
 export interface RevitFleetLimitsConfig {
@@ -88,27 +89,9 @@ export const RevitFleetLimits = Context.Reference<RevitFleetLimitsConfig>("pe/Re
     eventBuffer: 256,
     pollDelay: DEFAULT_POLL_DELAY,
     maxSettlementPolls: DEFAULT_MAX_SETTLEMENT_POLLS,
-    maxLiveWait: DEFAULT_MAX_LIVE_WAIT,
     cancelRetryTimeout: DEFAULT_CANCEL_RETRY_TIMEOUT,
   }),
 });
-
-const heavyDocumentOperations = new Set([
-  "docs.open",
-  "docs.reload",
-  "docs.save",
-  "docs.save_fork",
-  "docs.reopen",
-  "docs.clone",
-]);
-
-function documentWaitMs({ opName, input, timeoutMs }: OpRequestEnvelope) {
-  if (timeoutMs && timeoutMs > 0) return timeoutMs;
-  if (opName !== "scripting.execute") return heavyDocumentOperations.has(opName) ? 300_000 : 60_000;
-  const seconds =
-    input && typeof input === "object" && "timeoutSeconds" in input ? input.timeoutSeconds : null;
-  return typeof seconds === "number" && seconds > 0 ? Math.min(seconds, 3600) * 1000 : 600_000;
-}
 
 interface ActiveAttempt {
   readonly requestId: string;
@@ -305,7 +288,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
 
       const pollDelay = limits.pollDelay ?? DEFAULT_POLL_DELAY;
       const maxPolls = limits.maxSettlementPolls ?? DEFAULT_MAX_SETTLEMENT_POLLS;
-      const maxLiveWait = Duration.fromInputUnsafe(limits.maxLiveWait ?? DEFAULT_MAX_LIVE_WAIT);
       const deliveryWindow = Duration.times(Duration.fromInputUnsafe(pollDelay), maxPolls + 1);
       const cancelRetryTimeout = limits.cancelRetryTimeout ?? DEFAULT_CANCEL_RETRY_TIMEOUT;
 
@@ -347,7 +329,7 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
             .listDocs(attempt.sessionId)
             .pipe(
               Effect.retry({ while: (error) => Cause.isTimeoutError(error.cause) }),
-              Effect.timeout(documentWaitMs(request)),
+              Effect.timeout(actionBudgetMs(attempt) ?? 60_000),
               Effect.result,
               Effect.raceFirst(Deferred.await(active.done).pipe(Effect.as(null))),
             );
@@ -374,6 +356,9 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         let reposted = false;
         let polls = 0;
         let liveSince: number | null = null;
+        const maxLiveWait = Duration.fromInputUnsafe(
+          limits.maxLiveWait ?? Math.max(DEFAULT_ACTION_TIMEOUT_MS, request.timeoutMs ?? 0),
+        );
 
         const recoverFinalClaim = Effect.fnUntraced(function* (fallbackMessage: string) {
           const recovered = yield* Effect.result(

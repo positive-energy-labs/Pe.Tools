@@ -42,6 +42,7 @@ import {
   type FleetEvent,
   type RevitFleetLimitsConfig,
 } from "../src/fleet/index.ts";
+import { buildOpRequestEnvelope } from "../src/fleet/wire.ts";
 import { dispatchRead } from "../src/fleet/revit-read.ts";
 import { FeedDepsNoopLayer } from "../src/reads/index.ts";
 import {
@@ -3121,6 +3122,7 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
     serviceName: string,
     script: Script,
     limits: Partial<RevitFleetLimitsConfig>,
+    operation = { key: "revit.slow", body: {} },
   ) =>
     Effect.gen(function* () {
       const mem = createInMemoryTestLayer({ serviceName });
@@ -3169,8 +3171,7 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
           requestId: "slow",
           intentSha: sha256Hex("slow"),
           sessionId: "s1",
-          key: "revit.slow",
-          body: {},
+          ...operation,
           target: null,
           via: null,
         }),
@@ -3248,6 +3249,50 @@ describe("Live settlement is bounded separately from transport-loss recovery", (
         const { value } = yield* settle(run, 40);
         expect(value.outcome.kind).toBe("succeeded");
       }),
+  );
+
+  effectTest("member actions get a Host budget, reads and SDK operations keep theirs", () =>
+    Effect.sync(() => {
+      const request = (key: string) =>
+        buildOpRequestEnvelope({
+          key,
+          requestId: "budget",
+          intentSha: sha256Hex(key),
+          sessionId: "s1",
+          body: {},
+          target: null,
+          via: null,
+        });
+      expect(request("scripting.execute").timeoutMs).toBe(660_000);
+      for (const key of ["family.build", "families.apply"])
+        expect(request(key).timeoutMs, key).toBe(600000);
+      for (const key of ["revit.detail.elements", "family.look", "docs.open", "docs.save"])
+        expect(request(key).timeoutMs, key).toBeUndefined();
+    }),
+  );
+
+  effectTest("a long script still owns its session after ten minutes of healthy claims", () =>
+    Effect.gen(function* () {
+      const reply = (requestId: string, done = false) =>
+        Effect.succeed(
+          makeOpEnvelope({
+            requestId,
+            opName: "scripting.execute",
+            verdict: done ? "committed" : "running",
+            ...(done && { result: {} }),
+          }),
+        );
+      const { run } = yield* scriptedFleet(
+        "long-script",
+        { post: (id) => reply(id), get: (id, n) => reply(id, n === 11) },
+        { pollDelay: "1 minute", maxSettlementPolls: 2 },
+        { key: "scripting.execute", body: { timeoutSeconds: 720 } },
+      );
+      yield* TestClock.adjust("601 seconds");
+      expect(run.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 minute");
+      expect((yield* Fiber.join(run)).outcome.kind).toBe("succeeded");
+    }),
   );
 
   effectTest("d. a never-settling live attempt still ends at maxLiveWait", () =>

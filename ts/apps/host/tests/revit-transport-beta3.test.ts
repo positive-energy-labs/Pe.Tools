@@ -225,6 +225,7 @@ test("pe.run preserves request identity, the reviewed fence, metadata and the re
   const request = {
     expectedProductId: "Pe.Tools",
     requestId: "reviewed-1",
+    timeoutMs: 600_000,
     opName: "revit.apply.parameter-values",
     input: { edits: [] },
     metadata: { changeRevision: 3, via: "edit" },
