@@ -874,7 +874,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
         ),
         demoRoutes(),
         pagesRoute(undefined, undefined, inProcProxy),
-        evidenceRoutes(),
+        evidenceRoutes({ revit }),
         runRoutes(inProcProxy, spa),
         webUrl
           ? HttpRouter.add(...requireHostMount("GET", "/*", "Reading").address, (req) =>

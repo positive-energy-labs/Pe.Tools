@@ -19,8 +19,15 @@ test("the public tools use four names and reject ambiguous zoom and execution re
     expect(find.inputSchema.safeParse(args).success).toBe(false);
   for (const args of [{}, { member: "cs:Foo", source: "return 1" }])
     expect(run.inputSchema.safeParse(args).success).toBe(false);
-  for (const kind of ["image", "page", "window", "pdf", "revit-view"])
+  for (const kind of ["image", "page", "window", "pdf", "revit-view", "spill"])
     expect(look.inputSchema.safeParse({ kind }).success).toBe(true);
+  expect(
+    look.inputSchema.safeParse({ kind: "revit-view", documentKey: "doc-1", viewId: 12 }).success,
+  ).toBe(true);
+  expect(
+    look.inputSchema.safeParse({ kind: "revit-view", documentKey: "doc-1", pngBase64: "abc" })
+      .success,
+  ).toBe(false);
 });
 test("the map leads to every SDK card by role and indexed member", () => {
   const cards = Object.keys(peaIndex.cardText).filter((c) => c.startsWith("revit."));

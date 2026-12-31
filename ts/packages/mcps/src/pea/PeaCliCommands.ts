@@ -172,7 +172,8 @@ export class PeaCliCommands {
           url: string,
           documentKey: string,
           viewName: string,
-          pngBase64: string,
+          viewId: number,
+          sessionId: string,
           modelBounds: string,
           width: number,
           height: number,
@@ -187,6 +188,10 @@ export class PeaCliCommands {
           runId: string,
           revision: string,
           sourceLabel: string,
+          spillId: string,
+          offset: number,
+          limit: number,
+          match: string,
         },
         run: async ({ values }) =>
           await invoke(

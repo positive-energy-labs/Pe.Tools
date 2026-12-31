@@ -3,7 +3,7 @@ import { McpServer, type CallToolResult, type ServerContext } from "@modelcontex
 import { peaProductTools } from "./pea/index.ts";
 import { peaAgentInstructions } from "./pea/instructions.ts";
 import { picturesOf } from "./shared/read-image.ts";
-import { capResultText } from "./shared/spill.ts";
+import { capResultText, spillOwner } from "./shared/spill.ts";
 import type { McpTool, PeaToolHost } from "./shared/tool.ts";
 
 const engineCall = Schema.Union([
@@ -16,7 +16,7 @@ const engineCallId = (meta: unknown) =>
     onSome: (call) => ("callId" in call ? call.callId : call["claudecode/toolUseId"]),
   });
 
-function toContent(tool: McpTool, result: unknown): CallToolResult {
+function toContent(tool: McpTool, result: unknown, owner?: string): CallToolResult {
   const shown = picturesOf(result);
   if (shown)
     return {
@@ -35,11 +35,11 @@ function toContent(tool: McpTool, result: unknown): CallToolResult {
     const text = typeof message === "string" ? message : JSON.stringify(result);
     return {
       isError: true,
-      content: [{ type: "text", text: capResultText(tool.id, message ?? result, text) }],
+      content: [{ type: "text", text: capResultText(tool.id, message ?? result, text, { owner }) }],
     };
   }
   const text = typeof result === "string" ? result : JSON.stringify(result);
-  return { content: [{ type: "text", text: capResultText(tool.id, result, text) }] };
+  return { content: [{ type: "text", text: capResultText(tool.id, result, text, { owner }) }] };
 }
 
 export interface PeaToolCall {
@@ -81,7 +81,11 @@ export async function createPeaMcpServer(session: PeaMcpSession): Promise<McpSer
           release = opened.release;
           const { host } = opened;
           signal.throwIfAborted();
-          return toContent(tool, await tool.execute(input as never, { host }));
+          return toContent(
+            tool,
+            await tool.execute(input as never, { host }),
+            spillOwner(host.caller),
+          );
         } catch (error) {
           return {
             isError: true,
