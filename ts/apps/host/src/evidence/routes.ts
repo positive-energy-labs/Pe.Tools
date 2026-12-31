@@ -1,13 +1,19 @@
-import { captureReceiptSchema, type CaptureReceipt } from "@pe/host-contracts/agent";
+import {
+  captureReceiptSchema,
+  documentKeySchema,
+  type CaptureReceipt,
+} from "@pe/host-contracts/agent";
 import { productScratchPath } from "@pe/host-contracts/node/service-identity";
 import {
   admitRequest,
   mountDoorRoute,
   RequestIdentity,
+  RevitRead,
   sha256Hex,
   type AdmissionDoorKind,
   type RequestIdentityValue,
 } from "@pe/host-core";
+import { FeedDepsNoopLayer } from "@pe/host-core/reads";
 import { createCasStore, type CasStore } from "@pe/host-internal/cas";
 import { peDbSchema, sharedPeDb, type PeDb } from "@pe/host-internal/sqlite";
 import { desc, eq } from "drizzle-orm";
@@ -182,6 +188,35 @@ export function createEvidenceStore(peDb: PeDb, cas: CasStore, now: () => number
       }
     },
     get,
+    enrich: (
+      id: string,
+      patch: {
+        modelBounds?: ModelBounds | null;
+        revision?: string | null;
+        runId?: string | null;
+        sourceLabel?: string;
+      },
+    ) => {
+      const existing = peDb.db.select().from(evidence).where(eq(evidence.id, id)).limit(1).get();
+      if (!existing) return null;
+      const modelBoundsJson =
+        patch.modelBounds !== undefined
+          ? patch.modelBounds
+            ? JSON.stringify(modelBoundsSchema.parse(patch.modelBounds))
+            : null
+          : existing.modelBoundsJson;
+      const revision = patch.revision !== undefined ? patch.revision : existing.revision;
+      const runId = patch.runId !== undefined ? patch.runId : existing.runId;
+      const sourceLabel = patch.sourceLabel ?? existing.sourceLabel;
+      peDb.transaction("evidence.enrich", (tx) =>
+        tx
+          .update(evidence)
+          .set({ modelBoundsJson, revision, runId, sourceLabel })
+          .where(eq(evidence.id, id))
+          .run(),
+      );
+      return toRecord({ ...existing, modelBoundsJson, revision, runId, sourceLabel });
+    },
     list: (opts?: { includeOwnerLocal?: boolean; limit?: number }) =>
       (opts?.includeOwnerLocal
         ? peDb.db.select().from(evidence)
@@ -223,14 +258,16 @@ const [str, opt, int, bool] = [
   z.boolean().optional(),
 ];
 const variant = <K extends string, S extends z.ZodRawShape>(kind: K, shape: S) =>
-  z.object({ kind: z.literal(kind), runId: opt, ...shape });
+  z.strictObject({ kind: z.literal(kind), runId: opt, ...shape });
 const lookTargetSchema = z.discriminatedUnion("kind", [
   variant("revit-view", {
     documentKey: str,
     viewName: opt,
+    viewId: int.positive().optional(),
+    sessionId: opt,
+    width: int.positive().optional(),
     revision: opt,
     modelBounds: modelBoundsSchema.optional(),
-    pngBase64: str.optional(),
   }),
   variant("page", {
     url: str,
@@ -322,13 +359,8 @@ export function createEvidenceLook(deps: {
         });
       }
       if (t.kind === "revit-view") {
-        const c: RevitShot = t.pngBase64
-          ? { png: Buffer.from(t.pngBase64, "base64"), sourceLabel: t.viewName ?? t.documentKey }
-          : deps.captureRevitView
-            ? await deps.captureRevitView(t, signal)
-            : (() => {
-                throw new Error("Revit view capture unavailable.");
-              })();
+        if (!deps.captureRevitView) throw new Error("Revit view capture unavailable.");
+        const c = await deps.captureRevitView(t, signal);
         return keep(c.png, c.sourceLabel, {
           kind: "model",
           modelBounds: c.modelBounds ?? t.modelBounds ?? null,
@@ -398,6 +430,11 @@ const tryJson = <A>(fn: () => Promise<A>) =>
 export const evidenceRoutes = (options?: {
   store?: EvidenceStoreValue;
   look?: ReturnType<typeof createEvidenceLook>;
+  captureRevitView?: (
+    t: Extract<LookTarget, { kind: "revit-view" }>,
+    s?: AbortSignal,
+  ) => Promise<RevitShot>;
+  revit?: boolean;
   listWindows?: () => Promise<readonly SeatWindowCandidate[]>;
 }) =>
   HttpRouter.use((router) =>
@@ -405,6 +442,10 @@ export const evidenceRoutes = (options?: {
       const provided = yield* Effect.serviceOption(EvidenceStore);
       const cfg = yield* Effect.serviceOption(DesktopHostConfig);
       const operator = Option.getOrUndefined(yield* Effect.serviceOption(RevitOperatorClient));
+      const revitRead =
+        options?.revit === false
+          ? undefined
+          : Option.getOrUndefined(yield* Effect.serviceOption(RevitRead));
       const store =
         options?.store ??
         (Option.isSome(provided)
@@ -419,6 +460,79 @@ export const evidenceRoutes = (options?: {
           store,
           scratchRoot: Option.isSome(cfg) ? productScratchPath(cfg.value.rootPath) : "",
           operator,
+          captureRevitView: options?.captureRevitView,
+        });
+
+      const lookRevitView = (t: Extract<LookTarget, { kind: "revit-view" }>) =>
+        Effect.gen(function* () {
+          if (!revitRead)
+            return Response.jsonUnsafe(
+              { error: "Revit view capture unavailable." },
+              { status: 503 },
+            );
+          const docKey = documentKeySchema.safeParse(t.documentKey);
+          if (!docKey.success)
+            return Response.jsonUnsafe({ error: "Invalid documentKey." }, { status: 400 });
+          const viewTarget =
+            t.viewId !== undefined || t.viewName !== undefined
+              ? {
+                  ...(t.viewId !== undefined ? { id: t.viewId } : {}),
+                  ...(t.viewName !== undefined ? { name: t.viewName } : {}),
+                }
+              : undefined;
+          const answer = yield* Effect.result(
+            revitRead
+              .native("revit.context.view-image", {
+                via: null,
+                target: {
+                  kind: "document",
+                  key: docKey.data,
+                  ...(t.sessionId ? { session: t.sessionId } : {}),
+                },
+                request: {
+                  ...(viewTarget ? { target: viewTarget } : {}),
+                  ...(t.width !== undefined ? { pixelSize: t.width } : {}),
+                },
+              })
+              .pipe(Effect.provide(FeedDepsNoopLayer)),
+          );
+          if (answer._tag === "Failure")
+            return Response.jsonUnsafe(...refusalJson("call", answer.failure));
+          const { body, version } = answer.success;
+          if (body.refused || !body.capture)
+            return Response.jsonUnsafe(
+              {
+                problem: "evidence.view-refused",
+                message: body.warning ?? "Revit refused to export the requested view.",
+                notDrawn: body.notDrawn,
+              },
+              { status: 422 },
+            );
+          const modelBounds = body.modelRect
+            ? {
+                minX: body.modelRect.minX,
+                minY: body.modelRect.minY,
+                maxX: body.modelRect.maxX,
+                maxY: body.modelRect.maxY,
+                units: "ft" as const,
+              }
+            : (t.modelBounds ?? null);
+          const sourceLabel =
+            body.view.label ??
+            t.viewName ??
+            (t.viewId !== undefined ? `view:${t.viewId}` : t.documentKey);
+          const record = store.enrich(body.capture.id, {
+            modelBounds,
+            revision: t.revision ?? version,
+            runId: t.runId ?? null,
+            sourceLabel,
+          });
+          if (!record)
+            return Response.jsonUnsafe(
+              { error: "Captured view image missing from evidence store." },
+              { status: 502 },
+            );
+          return Response.jsonUnsafe(record);
         });
 
       yield* mountDoorRoute(router, "read", "GET", "/evidence", () =>
@@ -441,7 +555,10 @@ export const evidenceRoutes = (options?: {
           const refused = yield* tierRefusal(
             lookTierOf(parsed.data.kind, (yield* RequestIdentity).caller),
           );
-          return refused ?? (yield* tryJson(() => lookService.look(parsed.data)));
+          if (refused) return refused;
+          if (parsed.data.kind === "revit-view" && !options?.look && !options?.captureRevitView)
+            return yield* lookRevitView(parsed.data);
+          return yield* tryJson(() => lookService.look(parsed.data));
         }),
       );
       yield* mountDoorRoute(router, "read", "GET", "/evidence/:id", (req) =>

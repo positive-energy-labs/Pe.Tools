@@ -225,6 +225,7 @@ const PE_HTTP_PREFIXES = [
   "/admin",
   "/actions",
   "/runs",
+  "/evidence",
   "/captures",
   "/schemas",
   "/assets",

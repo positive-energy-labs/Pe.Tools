@@ -21,7 +21,7 @@ import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contr
 import { reveal } from "@pe/host-contracts/credential-read";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { capturePageUrl } from "../src/evidence/page-look.ts";
-import { bootHost, jsonReply } from "./action-host.ts";
+import { bootHost, DOC_KEY, jsonReply, openMcpSession, rawHttp } from "./action-host.ts";
 import {
   createEvidenceLook,
   createEvidenceStore,
@@ -251,20 +251,42 @@ describe("unified Evidence table + single CAS + look service", () => {
     ).toBeGreaterThan(0);
   }, 30_000);
 
-  test("revit-view and image targets persist into the same CAS and evidence table", async () => {
+  test("revit-view rejects injected pngBase64 and persists captured view and image into CAS", async () => {
     const { root, store } = await createTestFixture();
-    const look = createEvidenceLook({ store, scratchRoot: join(root, "scratch") });
     const samplePng = encodeRgbPng(64, 48, (x, y) => [(x * 4) & 255, (y * 5) & 255, 120]);
     const imagePath = join(root, "plan.png");
     await writeFile(imagePath, samplePng);
 
-    const modelEv = await look.look({
+    const unwired = createEvidenceLook({ store, scratchRoot: join(root, "scratch") });
+    await expect(
+      unwired.look({
+        kind: "revit-view",
+        documentKey: "doc:mechanical-1",
+        viewName: "Level 1 Mechanical",
+      }),
+    ).rejects.toThrow(/unavailable/i);
+    await expect(
+      unwired.look({
+        kind: "revit-view",
+        documentKey: "doc:mechanical-1",
+        pngBase64: samplePng.toString("base64"),
+      } as never),
+    ).rejects.toThrow();
+
+    const wired = createEvidenceLook({
+      store,
+      scratchRoot: join(root, "scratch"),
+      captureRevitView: async (target) => ({
+        png: samplePng,
+        sourceLabel: target.viewName ?? `view:${target.viewId}`,
+        modelBounds: { minX: -10, minY: -5, maxX: 120, maxY: 85, units: "ft" },
+        revision: "rev-42",
+      }),
+    });
+    const modelEv = await wired.look({
       kind: "revit-view",
       documentKey: "doc:mechanical-1",
       viewName: "Level 1 Mechanical",
-      revision: "rev-42",
-      modelBounds: { minX: -10, minY: -5, maxX: 120, maxY: 85, units: "ft" },
-      pngBase64: samplePng.toString("base64"),
       runId: "run-abc",
     });
     expect(modelEv.kind).toBe("model");
@@ -280,12 +302,240 @@ describe("unified Evidence table + single CAS + look service", () => {
     });
     expect(modelEv.runId).toBe("run-abc");
 
-    const imgEv = await look.look({ kind: "image", path: imagePath });
+    const imgEv = await wired.look({ kind: "image", path: imagePath });
     expect(imgEv.kind).toBe("pixels");
     expect(imgEv.access).toBe("shared");
     expect(imgEv.sha256).toBe(modelEv.sha256);
     expect(imgEv.deduplicated).toBe(true);
   });
+
+  test("S4: wired app.ts routes capture revit-view by name, id, and active view over /pe/mcp and /evidence/look", async () => {
+    const share = await mkdtemp(join(tmpdir(), "pe-s4-revit-view-"));
+    const namedPng = encodeRgbPng(48, 36, (x, y) => [200, (x * 5) & 255, (y * 6) & 255]);
+    const idPng = encodeRgbPng(48, 36, (x, y) => [(x * 5) & 255, 200, (y * 6) & 255]);
+    const activePng = encodeRgbPng(48, 36, (x, y) => [(x * 5) & 255, (y * 6) & 255, 200]);
+    const namedPath = join(share, "named.png");
+    const idPath = join(share, "id.png");
+    const activePath = join(share, "active.png");
+    await writeFile(namedPath, namedPng);
+    await writeFile(idPath, idPng);
+    await writeFile(activePath, activePng);
+
+    const seenRequests: Array<{ key?: string; body?: Record<string, unknown> }> = [];
+    const host = await bootHost({
+      exchange: (_sid, req) => {
+        const parsed = req.body
+          ? (JSON.parse(req.body) as {
+              key?: string;
+              body?: Record<string, unknown>;
+              requestId?: string;
+            })
+          : {};
+        seenRequests.push({ key: parsed.key, body: parsed.body });
+        if (parsed.key === "revit.context.view-image") {
+          const target = parsed.body?.target as { id?: number; name?: string } | undefined;
+          const filePath = target?.id ? idPath : target?.name ? namedPath : activePath;
+          const png = target?.id ? idPng : target?.name ? namedPng : activePng;
+          const label = target?.id ? `View #${target.id}` : (target?.name ?? "Active Level 1");
+          return jsonReply({
+            requestId: parsed.requestId,
+            key: parsed.key,
+            verdict: "ok",
+            result: {
+              view: {
+                kind: "View",
+                documentKey: DOC_KEY,
+                elementId: target?.id ?? 101,
+                uniqueId: `view-${target?.id ?? 101}`,
+                label,
+              },
+              filePath,
+              byteSize: png.length,
+              width: 48,
+              height: 36,
+              lens: { basis: "UserView", viewId: target?.id ?? 101 },
+              hidden: [],
+              modelRect: { minX: 0, minY: 0, maxX: 50, maxY: 40 },
+              marks: [],
+              refused: false,
+              notDrawn: [],
+            },
+          });
+        }
+        return jsonReply({ verdict: "ok", result: {} });
+      },
+      mcpSessions: new Map([
+        [
+          "s4-remote-a",
+          {
+            thread: "thread-a",
+            turn: randomUUID(),
+            stopRequested: false,
+            ancestors: [],
+            initiatingRole: "owner",
+          },
+        ],
+        [
+          "s4-remote-b",
+          {
+            thread: "thread-b",
+            turn: randomUUID(),
+            stopRequested: false,
+            ancestors: [],
+            initiatingRole: "owner",
+          },
+        ],
+      ]),
+    });
+    const ctx = mintContext({ kind: "human", via: "cli" });
+    const headers = {
+      "content-type": "application/json",
+      [HOST_CONTEXT_HEADER]: reveal(ctx),
+      [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
+    };
+    try {
+      const injected = await fetch(`${host.baseUrl}/evidence/look`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          kind: "revit-view",
+          documentKey: DOC_KEY,
+          pngBase64: namedPng.toString("base64"),
+        }),
+      });
+      expect(injected.status).toBe(400);
+
+      const mcpA = await openMcpSession(host.baseUrl, { authorization: "Bearer s4-remote-a" });
+      const callRawMcp = async (
+        sessionId: string,
+        auth: string,
+        id: number,
+        name: string,
+        args: Record<string, unknown>,
+      ) => {
+        const res = await rawHttp(`${host.baseUrl}/pe/mcp`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            "mcp-session-id": sessionId,
+            authorization: auth,
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            method: "tools/call",
+            params: { name, arguments: args },
+          }),
+        });
+        expect(res.status, res.text).toBe(200);
+        return JSON.parse(res.text) as {
+          result?: {
+            isError?: boolean;
+            content?: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+          };
+        };
+      };
+
+      const byNameRpc = await callRawMcp(mcpA.sessionId, "Bearer s4-remote-a", 10, "look", {
+        kind: "revit-view",
+        documentKey: DOC_KEY,
+        viewName: "Level 1 Mechanical",
+      });
+      expect(byNameRpc.result?.isError, JSON.stringify(byNameRpc)).not.toBe(true);
+      const byNameMeta = JSON.parse(byNameRpc.result?.content?.[0]?.text ?? "{}") as {
+        id: string;
+        sourceLabel: string;
+        modelBounds: unknown;
+      };
+      expect(byNameMeta.sourceLabel).toBe("Level 1 Mechanical");
+      expect(byNameMeta.modelBounds).toEqual({ minX: 0, minY: 0, maxX: 50, maxY: 40, units: "ft" });
+      expect(
+        Buffer.from(byNameRpc.result?.content?.[1]?.data ?? "", "base64").equals(namedPng),
+      ).toBe(true);
+
+      const byIdRpc = await callRawMcp(mcpA.sessionId, "Bearer s4-remote-a", 11, "look", {
+        kind: "revit-view",
+        documentKey: DOC_KEY,
+        viewId: 4242,
+      });
+      expect(byIdRpc.result?.isError).not.toBe(true);
+      expect(Buffer.from(byIdRpc.result?.content?.[1]?.data ?? "", "base64").equals(idPng)).toBe(
+        true,
+      );
+
+      const activeRpc = await callRawMcp(mcpA.sessionId, "Bearer s4-remote-a", 12, "look", {
+        kind: "revit-view",
+        documentKey: DOC_KEY,
+      });
+      expect(activeRpc.result?.isError).not.toBe(true);
+      expect(
+        Buffer.from(activeRpc.result?.content?.[1]?.data ?? "", "base64").equals(activePng),
+      ).toBe(true);
+
+      const viewCalls = seenRequests.filter((r) => r.key === "revit.context.view-image");
+      expect(viewCalls).toEqual([
+        { key: "revit.context.view-image", body: { target: { name: "Level 1 Mechanical" } } },
+        { key: "revit.context.view-image", body: { target: { id: 4242 } } },
+        { key: "revit.context.view-image", body: {} },
+      ]);
+
+      const payload = `START_MARKER_${'Q"\\\n'.repeat(15_500)}_END_MARKER`;
+      const bigRun = await mcpA.callTool("run", {
+        language: "ts",
+        mode: "read",
+        source: `export default () => ({ payload: ${JSON.stringify(payload)} });`,
+      });
+      expect(bigRun.isError, bigRun.text).toBe(false);
+      expect(bigRun.parsed.spilled).toBe(true);
+      const spillId = String(bigRun.parsed.spillId);
+      expect(spillId.length).toBeGreaterThan(10);
+      expect(Number(bigRun.parsed.chars)).toBeGreaterThan(60_000);
+
+      let offset = 0;
+      let assembled = "";
+      let parts = 0;
+      for (;;) {
+        const part = await mcpA.callTool("look", {
+          kind: "spill",
+          spillId,
+          offset,
+          limit: 15_000,
+        });
+        expect(part.isError, part.text).toBe(false);
+        expect(part.parsed.spilled).toBeUndefined();
+        assembled += String(part.parsed.content);
+        parts++;
+        if (part.parsed.done === true) break;
+        offset = Number(part.parsed.nextOffset);
+        expect(parts).toBeLessThan(20);
+      }
+      expect(parts).toBeGreaterThanOrEqual(4);
+      const reconstructed = JSON.parse(assembled) as {
+        status: string;
+        result: { payload: string[] };
+      };
+      expect(reconstructed.status).toBe("succeeded");
+      expect(reconstructed.result.payload.join("\n")).toBe(payload);
+
+      const searched = await mcpA.callTool("look", {
+        kind: "spill",
+        spillId,
+        match: "END_MARKER",
+      });
+      expect(searched.isError, searched.text).toBe(false);
+      expect(Number(searched.parsed.totalMatches)).toBe(1);
+
+      const mcpB = await openMcpSession(host.baseUrl, { authorization: "Bearer s4-remote-b" });
+      const crossCaller = await mcpB.callTool("look", { kind: "spill", spillId, offset: 0 });
+      expect(crossCaller.isError).toBe(true);
+      expect(crossCaller.text).toMatch(/not accessible/i);
+    } finally {
+      retireContext(ctx);
+      await host.close();
+      rmSync(share, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 describe("CenterUniqueRgb >= 8 guard and seat.windows filter", () => {

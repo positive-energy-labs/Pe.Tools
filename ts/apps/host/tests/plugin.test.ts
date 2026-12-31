@@ -76,6 +76,10 @@ test("explicit prefix ownership claims Pe routes and never intercepts T3 routes"
     "/pe/sign-in?next=%2Ffans",
     "/favicon.ico",
     "/call",
+    "/evidence",
+    "/evidence/look",
+    "/evidence/windows",
+    "/evidence/abc",
     "/captures/abc.png",
     "/schemas/settings/ducts.json",
     "/assets/index.js",
@@ -517,6 +521,14 @@ test("bundled pe-plugin.mjs mounts on T3PluginHost, enforces S1/L4 remote & gues
     expect(harness.shutdownRequested).toBe(0);
 
     authResult = { kind: "authenticated", role: "owner", sessionKind: "tailnet" };
+    const remoteEvidence = await fetch(`${base}/evidence`, { headers: remoteHeaders });
+    expect(remoteEvidence.status).toBe(200);
+    expect(await remoteEvidence.json()).toEqual({ evidence: expect.any(Array) });
+    for (const kind of ["image", "pdf"] as const) {
+      const refusedPath = await wake("/evidence/look", { kind, path: tokenPath });
+      expect(refusedPath.status, kind).toBe(403);
+      await refusedPath.body?.cancel();
+    }
     const ownerWake = await wake("/pe/pea/run", { prompt: "Go" });
     expect(await ownerWake.json()).toEqual({ threadId: "woken", reused: false });
     expect(woken).toEqual([{ prompt: "Go", threadMode: "new_thread" }]);

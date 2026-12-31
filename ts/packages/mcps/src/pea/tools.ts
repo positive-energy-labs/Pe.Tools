@@ -12,6 +12,7 @@ import { contextFetch as fetch } from "@pe/runtime/context";
 import { z } from "zod";
 import { createTool, type PeaToolHost } from "../shared/tool.ts";
 import { revitDocsSchema, revitDocs } from "../shared/revit-docs.ts";
+import { readSpill, spillOwner } from "../shared/spill.ts";
 import { index, readCard, searchIndex } from "./search.ts";
 
 const str = z.string().trim().min(1);
@@ -24,8 +25,9 @@ export async function request(host: PeaToolHost, path: string, input?: unknown) 
       body: JSON.stringify(input),
     }),
   });
-  const body: unknown = await response.json();
-  if (!response.ok) return { isError: true, content: JSON.stringify(body) } as const;
+  const raw = await response.text();
+  if (!response.ok) return { isError: true, content: raw || `HTTP ${response.status}` } as const;
+  const body: unknown = JSON.parse(raw);
   return { isError: false, body } as const;
 }
 
@@ -152,13 +154,14 @@ const opt = str.optional(),
 export const look = createTool({
   id: "look",
   description:
-    "See a revit-view by documentKey, page by URL, image or PDF by path and page number, or window by pid, hwndHex, title or processName. Returns Evidence and pixels.",
+    'See a revit-view by documentKey (optional viewName or viewId), page by URL, image or PDF by path and page number, window by pid, hwndHex, title or processName, or a spilled tool result by kind "spill" and spillId (with offset, limit, or match).',
   inputSchema: z.strictObject({
-    kind: z.enum(["revit-view", "page", "image", "pdf", "window"]),
+    kind: z.enum(["revit-view", "page", "image", "pdf", "window", "spill"]),
     runId: opt,
     documentKey: opt,
     viewName: opt,
-    pngBase64: opt,
+    viewId: size,
+    sessionId: opt,
     modelBounds: z
       .object({
         minX: z.number(),
@@ -182,8 +185,23 @@ export const look = createTool({
     hwndHex: opt,
     processName: opt,
     preferWgc: z.boolean().optional(),
+    spillId: opt,
+    offset: z.int().nonnegative().optional(),
+    limit: size,
+    match: opt,
   }),
   execute: async (input, { host }) => {
+    if (input.kind === "spill") {
+      if (!input.spillId)
+        return { isError: true, content: "Supply spillId to read a spilled tool result." };
+      return readSpill({
+        id: input.spillId,
+        offset: input.offset,
+        limit: input.limit,
+        match: input.match,
+        owner: spillOwner(host.caller),
+      });
+    }
     const result = await request(host, "/evidence/look", input);
     if (result.isError) return result;
     const evidence = z
