@@ -9,6 +9,7 @@ internal static class ScheduleBindingResolver {
         "An element in this row does not have this parameter. Add it to the family or the project first.";
 
     public sealed record BindingColumn(
+        int ValueIndex,
         int ColumnNumber,
         ScheduleField Field,
         string FieldName,
@@ -18,15 +19,17 @@ internal static class ScheduleBindingResolver {
     public static List<ScheduleCellBinding> ResolveRow(
         Document doc,
         IReadOnlyList<BindingColumn> columns,
+        IReadOnlyList<string> values,
         IReadOnlyList<Element> boundElements,
         ScheduleParameterResolutionCache resolutionCache
     ) => columns
-        .Select(column => ResolveCell(doc, column, boundElements, resolutionCache))
+        .Select(column => ResolveCell(doc, column, values[column.ValueIndex], boundElements, resolutionCache))
         .ToList();
 
     private static ScheduleCellBinding ResolveCell(
         Document doc,
         BindingColumn column,
+        string rendered,
         IReadOnlyList<Element> boundElements,
         ScheduleParameterResolutionCache resolutionCache
     ) {
@@ -72,6 +75,10 @@ internal static class ScheduleBindingResolver {
         if (scopes.Count != 1 || scopes[0] is not ("type" or "instance"))
             return Blocked(column.ColumnNumber, ScheduleCellBindingBlocker.MixedScope,
                 "The grouped elements do not share one parameter scope. Itemize the schedule to edit them.");
+        var mixed = rawValues.Distinct(StringComparer.Ordinal).Count() > 1;
+        var measured = !mixed && first.HasValue && first.StorageType == StorageType.Double && column.DisplayUnit?.TypeId != null;
+        if (measured)
+            targets = targets.Select(target => target with { DisplayValue = rendered, DisplayUnit = column.DisplayUnit }).ToList();
         var locked = targets.FirstOrDefault(item => item.IsReadOnly);
         return new ScheduleCellBinding(
             column.ColumnNumber,
@@ -80,13 +87,13 @@ internal static class ScheduleBindingResolver {
             first.Id.Value(),
             ParameterTargets.StorageOf(first.StorageType),
             rawValues[0],
-            ScheduleCollectorSupport.NullIfWhiteSpace(first.AsValueString())
+            measured ? rendered : ScheduleCollectorSupport.NullIfWhiteSpace(first.AsValueString())
                 ?? ScheduleCollectorSupport.NullIfWhiteSpace(first.AsString()),
             scopes[0] == "type",
             locked == null,
             targets,
             locked != null ? ScheduleCellBindingBlocker.ReadOnlyParameter : ScheduleCellBindingBlocker.None,
-            HasMixedValues: rawValues.Distinct(StringComparer.Ordinal).Count() > 1,
+            HasMixedValues: mixed,
             DisplayUnit: column.DisplayUnit,
             BlockerReason: locked?.ReadOnlyReason
         );

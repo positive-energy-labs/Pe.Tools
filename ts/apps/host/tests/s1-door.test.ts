@@ -410,3 +410,70 @@ test("cells.edit asked: true succeeds for an in-app Pea thread and refuses exter
     await host.close();
   }
 }, 60_000);
+
+test("a full Places list gives Pea a working close call before retrying the page", async () => {
+  const host = await bootFans(fanWorld());
+  try {
+    const pea = await openMcpSession(host.baseUrl, {});
+    const result = await pea.callTool("run", {
+      mode: "commit",
+      source: `import {host} from "@pe/sdk";
+      export default async () => {
+        const open = async () => {
+          const { hostStart, ticket } = await host("places.get", {});
+          return host("pages.launch", {body: {
+            key: "route:fans.open", target: {kind:"document",key:${JSON.stringify(DOC_KEY)}},
+            input: {}, opening: {hostStart, ticket, requestId: crypto.randomUUID()}
+          }});
+        };
+        for (let i=0;i<12;i++) {
+          const {places,hostStart,ticket} = await host("places.get", {});
+          if (places.length >= 12) break;
+          const destination = places.length ? {copyOf:places[0].id} : {route:"schedules",document:${JSON.stringify(DOC_KEY)},work:null};
+          const saved = await host("places.put", {body:{kind:"open-place",reads:{},hostStart,ticket,requestId:crypto.randomUUID(),destination}});
+          if (saved.kind!=="place-saved") throw Error(JSON.stringify(saved));
+        }
+        const refusal = await open();
+        const { places } = await host("places.get", {});
+        if (refusal.next?.kind !== "use") return {refusal, count: places.length};
+        const choices = JSON.parse(refusal.reason.split("\\n").at(-1));
+        await host(refusal.next.target, choices[0].input);
+        return {refusal, choices, ids:places.map(p=>p.id), reopened: (await open()).kind};
+      }`,
+    });
+    expect(result.isError, result.text).toBe(false);
+    const { refusal, choices, ids, reopened } = resOf(result);
+    expect(refusal, JSON.stringify(refusal)).toMatchObject({
+      code: "place-limit",
+      next: { kind: "use", target: "places.put" },
+    });
+    expect(ids).toHaveLength(12);
+    expect(choices.map((row: { input: { body: { id: string } } }) => row.input.body.id)).toEqual(
+      ids,
+    );
+    expect(choices).toEqual(expect.arrayContaining([expect.objectContaining({ title: "Sheet" })]));
+    expect(reopened).toBe("opened");
+    await withMintedContext({ kind: "human", via: "local" }, async (token) => {
+      const headers = { "content-type": "application/json", [HOST_CONTEXT_HEADER]: token };
+      const roster = await fetch(`${host.baseUrl}/pe/places`, { headers });
+      const { hostStart, ticket } = (await roster.json()) as { hostStart: string; ticket: number };
+      const response = await fetch(`${host.baseUrl}/pe/pages/launch`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          key: "route:rooms.open",
+          target: { kind: "document", key: DOC_KEY },
+          input: {},
+          opening: { hostStart, ticket, requestId: randomUUID() },
+        }),
+      });
+      expect(await response.json()).toMatchObject({
+        code: "place-limit",
+        reason: "This machine keeps 12 Places. Close one first.",
+        next: { kind: "again" },
+      });
+    });
+  } finally {
+    await host.close();
+  }
+}, 60_000);

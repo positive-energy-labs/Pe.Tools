@@ -44,6 +44,8 @@ var defs = new (string Name, ForgeTypeId Spec, Guid Guid)[] {
   ("S14_Press_B", SpecTypeId.HvacPressure, new Guid("6a4f0a11-7e5c-4c30-a111-000000000006")),
 };
 
+var overrides = Arg<bool>("overrides", false);
+if (overrides) defs = defs.Append(("S14_Qty", SpecTypeId.Int.Integer, Guid.NewGuid())).ToArray();
 var bound = new List<(string Name, Guid Guid, ElementId Id)>();
 using (var tx1 = new Transaction(doc, "S14 bind shared parameters")) {
   tx1.Start();
@@ -70,7 +72,10 @@ using (var tx2 = new Transaction(doc, "S14 seed schedule and values")) {
       var p = fi.get_Parameter(b.Guid);
       if (p is null || p.IsReadOnly)
         throw new InvalidOperationException($"Parameter {b.Name} missing or read-only on {fi.UniqueId}.");
-      p.Set(0.05);
+      if (b.Name == "S14_Qty") p.Set(7);
+      else if (overrides && b.Name == "S14_Flow_A")
+        p.Set(UnitUtils.ConvertToInternalUnits(i == 2 ? 300 : i == 5 ? 99.6 : 60, UnitTypeId.CubicFeetPerMinute));
+      else p.Set(overrides ? i == 0 ? 1.0 : 2.0 : 0.05);
     }
   }
   instances[7].get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.Set("S14-HIDDEN-8");
@@ -88,7 +93,6 @@ using (var tx2 = new Transaction(doc, "S14 seed schedule and values")) {
   }
   var markField = AddByPid(new ElementId(BuiltInParameter.ALL_MODEL_MARK));
   AddByPid(new ElementId(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS));
-  var overrides = Arg<bool>("overrides", false);
   if (overrides) {
     var units = doc.GetUnits();
     units.SetFormatOptions(SpecTypeId.AirFlow, new FormatOptions(UnitTypeId.LitersPerSecond));
@@ -98,7 +102,12 @@ using (var tx2 = new Transaction(doc, "S14 seed schedule and values")) {
   foreach (var b in bound) {
     var field = AddByPid(b.Id);
     if (!overrides) continue;
-    if (b.Name == "S14_Flow_A") field.SetFormatOptions(new FormatOptions(UnitTypeId.CubicFeetPerMinute));
+    if (b.Name == "S14_Flow_A") field.SetFormatOptions(new FormatOptions(UnitTypeId.CubicFeetPerMinute) { Accuracy = 1 });
+    if (b.Name == "S14_Flow_B") {
+      var format = new FormatOptions(UnitTypeId.CubicFeetPerMinute);
+      format.SetSymbolTypeId(FormatOptions.GetValidSymbols(UnitTypeId.CubicFeetPerMinute).First(id => !id.Empty()));
+      field.SetFormatOptions(format);
+    }
     if (b.Name == "S14_Len_A") field.SetFormatOptions(new FormatOptions(UnitTypeId.Inches));
   }
   var countSf = avail.FirstOrDefault(f => f.FieldType == ScheduleFieldType.Count)
@@ -120,7 +129,7 @@ Result(new {
     uniqueId = fi.UniqueId,
     mark = fi.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString(),
     comments = fi.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString(),
-    initialDoubles = bound.Select(b => fi.get_Parameter(b.Guid)?.AsDouble() ?? double.NaN).ToArray(),
+    initialDoubles = bound.Where(b => b.Name != "S14_Qty").Select(b => fi.get_Parameter(b.Guid)?.AsDouble() ?? double.NaN).ToArray(),
   }).ToArray(),
 });`;
 
@@ -678,6 +687,8 @@ const READ_UNITS = `
 var rows = Arg<string[]>("uids").Select(uid => doc.GetElement(uid)).ToArray();
 double Flow(Element row) => UnitUtils.ConvertFromInternalUnits(row.LookupParameter("S14_Flow_A").AsDouble(), UnitTypeId.CubicFeetPerMinute);
 Result(new {
+  internalFlows = rows.Select(row => row.LookupParameter("S14_Flow_A").AsDouble()).ToArray(),
+  cfm = rows.Select(Flow).ToArray(),
   feet = rows[0].LookupParameter("S14_Len_A").AsDouble(),
   bareCfm = Flow(rows[0]),
   explicitCfm = Flow(rows[1]),
@@ -685,7 +696,7 @@ Result(new {
 });`;
 
 test(
-  "W34 schedule column overrides determine bare units",
+  "W34 W40 schedule column overrides determine bare units and untouched fill and copy",
   withRevit(want, async (proof) => {
     const seed = await proof.script<{ scheduleId: number; rows: { uniqueId: string }[] }>(
       SEED_S14,
@@ -694,8 +705,23 @@ test(
     const view = await proof.page(
       `/schedules?target=${encodeURIComponent(proof.doc.key)}&schedule=${seed.scheduleId}`,
     );
+    const response = await proof.host.fetch("/schedules/readings", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-pe-document-key": encodeURIComponent(proof.doc.key),
+      },
+      body: JSON.stringify({
+        key: "schedule.grid.snapshot",
+        input: { scheduleId: seed.scheduleId },
+      }),
+    });
+    const snapshot = ((await response.json()) as { snapshot: Snapshot }).snapshot;
+    const row = snapshot.rows.filter((r) => r.kind === "Data")[2]!;
     const page = await driveColumnUnits(view);
     const values = await proof.script<{
+      internalFlows: number[];
+      cfm: number[];
       feet: number;
       bareCfm: number;
       explicitCfm: number;
@@ -703,9 +729,23 @@ test(
     }>(READ_UNITS, { input: { uids: seed.rows.map((r) => r.uniqueId) } });
     writeFileSync(
       join(proof.evidence, "column-units.json"),
-      JSON.stringify({ page, values }, null, 2),
+      JSON.stringify({ page, values, row }, null, 2),
     );
     console.log("Column readback", values);
+    expect(values.internalFlows[3]).toBeCloseTo(values.internalFlows[2]!, 10);
+    expect(values.internalFlows[4]).toBeCloseTo(values.internalFlows[2]!, 10);
+    expect(values.cfm[2]).toBeCloseTo(300, 8);
+    expect(values.cfm[5]).toBeCloseTo(99.6, 8);
+    expect(values.cfm[6]).toBeCloseTo(100, 8);
+    expect(page.copied).toBe("300");
+    expect(page.preview).toContain("S14_Flow_A: 60 → 300");
+    for (const index of [1, 2, 3, 4, 5, 8]) {
+      const cell = row.bindings.find(
+        (b) => b.columnNumber === snapshot.columns[index]!.columnNumber,
+      )!;
+      expect(cell.displayValue?.trim()).toBe(row.values[index]!.trim());
+      expect(cell.targets[0]?.displayValue).toBe(cell.displayValue);
+    }
     expect(values.feet).toBeCloseTo(2, 8);
     expect(values.bareCfm).toBeCloseTo(300, 8);
     expect(values.explicitCfm).toBeCloseTo(values.converted, 8);

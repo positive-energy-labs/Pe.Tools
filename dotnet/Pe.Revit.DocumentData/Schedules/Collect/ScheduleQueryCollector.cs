@@ -288,6 +288,9 @@ public static class ScheduleQueryCollector {
                 );
             }
 
+            if (!projection.IncludeCellValues && projection.View != RevitDataResultView.Full)
+                projectedRows = projectedRows.Select(row => row with { Values = [] }).ToList();
+
             var rowIssues = projectedRows.SelectMany(row => row.Issues ?? []).ToList();
             var includeAll = projection.View == RevitDataResultView.Full;
             var includeRows = includeAll || projection.View == RevitDataResultView.Rows || projection.IncludeRows || projection.IncludeOnlyRowsWithIssues;
@@ -444,10 +447,7 @@ public static class ScheduleQueryCollector {
             ));
         }
 
-        if (projection.IncludeCellValues || projection.View == RevitDataResultView.Full)
-            return returnedRows;
-
-        return returnedRows.Select(row => row with { Values = [] }).ToList();
+        return returnedRows;
     }
 
     private static List<ScheduleRenderedCellIssue> CollectRequiredFieldIssues(
@@ -507,6 +507,7 @@ public static class ScheduleQueryCollector {
             var headerText = ScheduleCollectorSupport.NullIfWhiteSpace(field.ColumnHeading) ?? fieldName;
             var specTypeId = ScheduleCollectorSupport.GetFieldSpecTypeId(field);
             contexts.Add(new ColumnContext(
+                contexts.Count,
                 new ScheduleRenderedColumn(
                     visibleColumnNumber,
                     headerText,
@@ -551,6 +552,7 @@ public static class ScheduleQueryCollector {
     ) {
         var bindingColumns = contexts
             .Select(context => new ScheduleBindingResolver.BindingColumn(
+                context.ValueIndex,
                 context.Column.ColumnNumber,
                 context.Field,
                 context.FieldName,
@@ -569,7 +571,7 @@ public static class ScheduleQueryCollector {
                     .Cast<Element>()
                     .ToList();
                 return row with {
-                    Bindings = ScheduleBindingResolver.ResolveRow(doc, bindingColumns, boundElements, resolutionCache)
+                    Bindings = ScheduleBindingResolver.ResolveRow(doc, bindingColumns, row.Values, boundElements, resolutionCache)
                 };
             })
             .ToList();
@@ -998,6 +1000,7 @@ public static class ScheduleQueryCollector {
     );
 
     private sealed record ColumnContext(
+        int ValueIndex,
         ScheduleRenderedColumn Column,
         ScheduleField Field,
         string FieldName,

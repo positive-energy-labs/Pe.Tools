@@ -410,15 +410,19 @@ async function stageParameters(
               column.refusal ||
                 "Read the column again. Its unit does not match the live parameter.",
             );
-          const rung = await parameterValue(
-            edit,
-            current && column ? { ...current, displayUnit: column } : current,
-            reads,
-          );
+          const observed =
+            current && column
+              ? {
+                  ...current,
+                  displayUnit: column,
+                  displayValue: expected.displayValue ?? current.displayValue,
+                }
+              : current;
+          const rung = await parameterValue(edit, observed, reads);
           const value = {
             target: canonical,
             name: current?.parameterName ?? null,
-            ...(current && { observed: current }),
+            ...(observed && { observed }),
             edit: rung,
           };
           const delta = rung.delete

@@ -142,7 +142,13 @@ export const planParameterValues = Effect.fn("Product.planParameterValues")(func
         `${label}: The written value changed or the owner no longer exists.`,
         "preview.stale",
       );
-    before.push(current);
+    before.push(
+      expected?.displayUnit?.typeId &&
+        expected.displayUnit.typeId === edit.unit &&
+        expected.displayValue != null
+        ? { ...current, displayValue: expected.displayValue, displayUnit: expected.displayUnit }
+        : current,
+    );
   }
   return { before, types: read.types };
 });
