@@ -15,7 +15,7 @@ Owns document-backed Revit data collectors that read active/project document sta
 - `Families/Loaded/Collectors/LoadedFamiliesCollector.cs` and related collectors - loaded-family catalog/matrix collection.
 - `Families/Loaded/Collectors/LoadedFamiliesFormulaCollector.cs` - narrow formula supplementation path.
 - `Parameters/RevitParameterAuthorityResolver.cs` - internal parameter resolution/provenance logic.
-- `Schedules/Collect/` - schedule catalog/query/profile collection.
+- `Schedules/Collect/` - schedule catalog/query collection.
 - `ProjectBrowser/ProjectBrowserCollector.cs` - bounded Project Browser organization and path/provenance collection.
 
 ## Shared Language

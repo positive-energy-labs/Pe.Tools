@@ -16,11 +16,6 @@ internal static class ElectricalCollectorSupport {
                 .Select(value => value.Trim())
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-    public static string? ReadString(Element element, string parameterName) {
-        var parameter = element.LookupParameter(parameterName);
-        return parameter?.AsString() ?? parameter?.AsValueString();
-    }
-
     public static string? ReadString(Element element, BuiltInParameter parameterId) {
         var parameter = element.get_Parameter(parameterId);
         return parameter?.AsString() ?? parameter?.AsValueString();
@@ -31,18 +26,8 @@ internal static class ElectricalCollectorSupport {
         return parameter?.AsValueString() ?? parameter?.AsString();
     }
 
-    public static string? ReadDisplay(Element element, BuiltInParameter parameterId) {
-        var parameter = element.get_Parameter(parameterId);
-        return parameter?.AsValueString() ?? parameter?.AsString();
-    }
-
     public static bool ReadBool(Element element, string parameterName) {
         var parameter = element.LookupParameter(parameterName);
-        return parameter?.StorageType == StorageType.Integer && parameter.AsInteger() != 0;
-    }
-
-    public static bool ReadBool(Element element, BuiltInParameter parameterId) {
-        var parameter = element.get_Parameter(parameterId);
         return parameter?.StorageType == StorageType.Integer && parameter.AsInteger() != 0;
     }
 
@@ -122,10 +107,6 @@ internal static class ElectricalCollectorSupport {
 
         return (boundingBox.Min + boundingBox.Max) * 0.5;
     }
-
-    public static string? GetFamilyName(FamilyInstance instance) => instance.Symbol?.Family?.Name;
-
-    public static string? GetTypeName(FamilyInstance instance) => instance.Symbol?.Name;
 
     public static string? GetPanelName(FamilyInstance? panel) =>
         panel == null
@@ -255,19 +236,6 @@ internal static class ElectricalCollectorSupport {
 
         return loadNames.Count == 0 ||
                (!string.IsNullOrWhiteSpace(circuit.LoadName) && loadNames.Contains(circuit.LoadName));
-    }
-
-    public static bool MatchesLoadClassificationFilter(
-        ElectricalLoadClassification classification,
-        HashSet<string> names,
-        HashSet<string> abbreviations
-    ) {
-        if (names.Count != 0 && !names.Contains(classification.Name))
-            return false;
-
-        return abbreviations.Count == 0 ||
-               (!string.IsNullOrWhiteSpace(classification.Abbreviation) &&
-                abbreviations.Contains(classification.Abbreviation));
     }
 
     public static string? NullIfWhiteSpace(string? value) =>

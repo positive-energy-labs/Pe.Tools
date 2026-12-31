@@ -3,31 +3,6 @@ using Pe.Revit.DocumentData.Families.Loaded.Models;
 namespace Pe.Revit.DocumentData.Families.Loaded.Collectors;
 
 public static class LoadedFamiliesProjectValueCollector {
-    public static List<CollectedLoadedFamilyRecord> Collect(
-        Document doc,
-        IReadOnlyList<CollectedLoadedFamilyRecord> catalogFamilies,
-        Action<string, TimeSpan>? onFamilyCollected = null
-    ) {
-        if (catalogFamilies.Count == 0)
-            return [];
-
-        var selectedFamilyIds = catalogFamilies
-            .Select(family => family.FamilyId)
-            .ToHashSet();
-        var collectedFamilies = ProjectLoadedFamilyCollector.Collect(
-            doc,
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
-            selectedFamilyIds,
-            (familyRecord, elapsed) => onFamilyCollected?.Invoke(familyRecord.FamilyName, elapsed)
-        );
-        var mappedFamilies = collectedFamilies
-            .Select(LoadedFamiliesCollectorSupport.MapProjectFamily)
-            .OrderBy(family => family.FamilyName, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        return MergeCatalogMetadata(catalogFamilies, mappedFamilies);
-    }
-
     internal static List<CollectedLoadedFamilyRecord> MergeCatalogMetadata(
         IReadOnlyList<CollectedLoadedFamilyRecord> catalogFamilies,
         IReadOnlyList<CollectedLoadedFamilyRecord> valueFamilies

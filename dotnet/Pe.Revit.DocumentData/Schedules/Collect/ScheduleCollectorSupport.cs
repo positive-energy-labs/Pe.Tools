@@ -339,33 +339,6 @@ internal static class ScheduleCollectorSupport {
         return new ComparableFieldValue(texts, rawDoubleValue);
     }
 
-    public static string? ReadParameterDisplayValue(
-        Document doc,
-        Element element,
-        ElementId? parameterId,
-        string fallbackName
-    ) {
-        if (element == null)
-            throw new ArgumentNullException(nameof(element));
-
-        foreach (var parameterSource in EnumerateParameterSourceElements(doc, element)) {
-            var parameter = ResolveParameter(doc, parameterSource, parameterId, fallbackName);
-            var directValue = NullIfWhiteSpace(parameter?.AsValueString()) ?? NullIfWhiteSpace(parameter?.AsString());
-            if (!string.IsNullOrWhiteSpace(directValue))
-                return directValue;
-        }
-
-        if (element is FamilyInstance familyInstance) {
-            if (string.Equals(fallbackName, "Family", StringComparison.OrdinalIgnoreCase))
-                return NullIfWhiteSpace(familyInstance.Symbol?.Family?.Name);
-
-            if (string.Equals(fallbackName, "Type", StringComparison.OrdinalIgnoreCase))
-                return NullIfWhiteSpace(familyInstance.Symbol?.Name);
-        }
-
-        return null;
-    }
-
     private static bool MatchesCustomParameterFilter(
         ScheduleCatalogCustomParameterValue parameter,
         ScheduleCustomParameterFilter filter
@@ -380,33 +353,6 @@ internal static class ScheduleCollectorSupport {
             ),
             _ => false
         };
-    }
-
-    private static string? BuildCombinedFieldDisplayValue(
-        Document doc,
-        Element element,
-        ScheduleField field,
-        string fallbackName
-    ) {
-        var combinedParameters = field.GetCombinedParameters();
-        if (combinedParameters == null || combinedParameters.Count == 0)
-            return null;
-
-        var builder = new StringBuilder();
-        foreach (var combinedParameter in combinedParameters) {
-            var parameterValue = ReadParameterDisplayValue(doc, element, combinedParameter.ParamId, fallbackName);
-            if (string.IsNullOrWhiteSpace(parameterValue))
-                continue;
-
-            if (builder.Length != 0)
-                _ = builder.Append(combinedParameter.Separator ?? " / ");
-
-            _ = builder.Append(combinedParameter.Prefix ?? string.Empty);
-            _ = builder.Append(parameterValue);
-            _ = builder.Append(combinedParameter.Suffix ?? string.Empty);
-        }
-
-        return builder.Length == 0 ? null : builder.ToString();
     }
 
     private static IEnumerable<ScheduleParameterUsageEntry> CollectFieldUsages(
