@@ -41,6 +41,12 @@ const TITUS_DESV_SPEC = {
     "Center (Left/Right)": { normal: "X" },
     "Center (Front/Back)": { normal: "Y" },
   },
+  refPlanes: {
+    "inlet-face": { normal: "MinusX", at: "283mm", isReference: "NotAReference" },
+  },
+  dimensions: {
+    "inlet-collar": { between: ["inlet-face", "body.left"], label: "Inlet Collar Length" },
+  },
   forms: {
     body: {
       kind: "Prism",
@@ -55,7 +61,7 @@ const TITUS_DESV_SPEC = {
     "supply-inlet": {
       domain: "Duct",
       systemType: "SupplyAir",
-      on: "body.left",
+      on: "inlet-face",
       at: ["Center (Front/Back)", "midway:Ref. Level|body.top"],
       shape: "Round",
       diameter: "param:Inlet Diameter",
@@ -235,7 +241,7 @@ test(
       mode: "read",
       documentKey: doc.key,
     });
-    expect(schemaResult.schemaJson).toContain("FamilyFoundry");
+    expect(schemaResult.schemaJson).toContain('"title": "FamilyModel"');
 
     const topology = await host.run("host.topology", {});
     const session = topology.sessions[0]!.sessionId;
@@ -282,11 +288,11 @@ test(
     expect(loadMm.failures).toEqual([]);
     const size6 = loadMm.rows.find((r) => r.type === "Size 6")!;
     const size12 = loadMm.rows.find((r) => r.type === "Size 12")!;
-    expect(size6.extents!.x).toBeCloseTo(505.4, 0);
+    expect(size6.extents!.x).toBeCloseTo(480, 0);
     expect(size6.extents!.y).toBeCloseTo(305, 0);
     expect(size6.extents!.z).toBeCloseTo(203, 0);
     expect(size6.measurementNote).toContain("face triangulation");
-    expect(size12.extents!.x).toBeCloseTo(505.4, 0);
+    expect(size12.extents!.x).toBeCloseTo(480, 0);
     expect(size12.extents!.y).toBeCloseTo(406, 0);
     expect(size12.extents!.z).toBeCloseTo(381, 0);
 
