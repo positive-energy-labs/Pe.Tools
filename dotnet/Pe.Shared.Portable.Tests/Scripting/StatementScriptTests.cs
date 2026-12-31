@@ -12,6 +12,26 @@ namespace Pe.Shared.Portable.Tests.Scripting;
 
 [TestFixture]
 public sealed class StatementScriptTests {
+    [TestCase("uiapp", "UIApplication", ".Application.VersionNumber")]
+    [TestCase("__revit__", "UIApplication", ".ActiveUIDocument")]
+    [TestCase("document", "Document", ".Title")]
+    [TestCase("uiDocument", "UIDocument", "")]
+    public void Unknown_objects_offer_the_host_property_that_compiles(string habit, string type, string use) {
+        var script = $"WriteLine({habit}{use});";
+        var error = Compile(script).Diagnostics.Single(d => d.Code == "CS0103");
+        var replacement = System.Text.RegularExpressions.Regex.Match(error.Message, $@"\b{type}\?? (\w+)").Groups[1].Value;
+        Assert.That(replacement, Is.Not.Empty, error.Message);
+        var repaired = Compile(script.Replace(habit, replacement));
+        Assert.That(repaired.Success, Is.True, ShippedPods.Diagnostics(repaired.Diagnostics));
+    }
+
+    [Test]
+    public void Unrelated_helpers_do_not_offer_instance_properties() {
+        var error = Compile("class Helper { object Read() => uiapp; } WriteLine(1);")
+            .Diagnostics.Single(d => d.Code == "CS0103");
+        Assert.That(error.Message, Does.Not.Contain("Script objects"));
+    }
+
     [Test]
     public void The_missing_system_member_lists_only_types_that_supply_it() {
         const string script = "MEPSystem system = null; WriteLine(system?.SystemType);";
