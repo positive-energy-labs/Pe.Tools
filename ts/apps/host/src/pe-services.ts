@@ -587,6 +587,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       recents: readRecents,
       pointers,
     });
+  readRuntime.pageSources = { scopedPointer, scopedPages };
   readRuntime.workspace = routes.workspace;
   readRuntime.timeline = timeline;
   readRuntime.fleet = fleet;

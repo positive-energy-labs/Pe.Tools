@@ -153,10 +153,27 @@ function PageFrame({
 
 export function PageRoute(layout: PageLayout) {
   const place = usePlace("page");
+  return <PageView key={nameOf(place.page.page)} place={place} layout={layout} />;
+}
+
+function PageView({
+  place,
+  layout,
+}: {
+  place: ReturnType<typeof usePlace<"page">>;
+  layout: PageLayout;
+}) {
   const { page, patch: set } = place;
+  const slug = nameOf(page.page);
   const search = new URLSearchParams(place.search).toString();
   const reading = useRead(contracts.roster, {}, { target: place.target ?? { kind: "host" } });
-  const pages = reading.data?.pages;
+  const loading = reading.status === "loading";
+  const source = reading.data?.source;
+  const error = reading.error ?? (!loading && source?.state === "unknown" ? source.reason : null);
+  const fresh =
+    reading.status === "ready" && reading.ranOn?.kind === "live" && source?.state === "ready";
+  const listed = reading.data?.pages.some((row) => row.slug === slug);
+  const pages = fresh || listed ? reading.data?.pages : undefined;
   useRouteSubject("page", search, {
     field: "page",
     noun: "Page",
@@ -171,24 +188,28 @@ export function PageRoute(layout: PageLayout) {
     chosen: page.page.kind === "ids" ? (page.page.ids[0] ?? null) : null,
     choose: (id) => set({ page: { kind: "ids", ids: [id] } }),
   });
+  function publishedPage() {
+    if (!slug) return <p role="status">Choose a Page.</p>;
+    if (listed)
+      return (
+        <PodPage
+          slug={slug}
+          target={place.document}
+          query={page.query}
+          fragment={page.fragment}
+          {...layout}
+        />
+      );
+    if (loading) return <p role="status">Loading Pages…</p>;
+    if (fresh) return <p role="status">Page {slug} no longer exists.</p>;
+    return <p role="alert">The Page list could not be read.</p>;
+  }
   return (
     <PlainRoute
       route="page"
-      reading={{ value: reading.data, error: reading.error, loading: reading.status === "loading" }}
+      reading={{ value: reading.data, error, loading }}
       panes={{
-        main: {
-          busy: reading.status === "loading",
-          node: pages ? (
-            <PublishedPage
-              slug={nameOf(page.page)}
-              target={place.document}
-              query={page.query}
-              fragment={page.fragment}
-              pages={pages}
-              layout={layout}
-            />
-          ) : null,
-        },
+        main: { busy: loading, node: publishedPage() },
       }}
     />
   );
@@ -197,27 +218,6 @@ export function PageRoute(layout: PageLayout) {
 export interface PageLayout {
   readonly beside: (page: ReactNode, grid: ReactNode) => ReactNode;
   readonly pane: ComponentProps<typeof PodGrid>["pane"];
-}
-
-function PublishedPage({
-  slug,
-  target,
-  query,
-  fragment,
-  pages,
-  layout,
-}: {
-  layout: PageLayout;
-  slug: string;
-  target: ComponentProps<typeof PageFrame>["target"];
-  query: ComponentProps<typeof PageFrame>["query"];
-  fragment: string;
-  pages: readonly { slug: string }[];
-}) {
-  if (!slug) return <p role="status">Choose a Page.</p>;
-  if (!pages.some((listed) => listed.slug === slug))
-    return <p role="status">Page {slug} no longer exists.</p>;
-  return <PodPage slug={slug} target={target} query={query} fragment={fragment} {...layout} />;
 }
 
 function PodPage({ beside, pane, ...props }: ComponentProps<typeof PageFrame> & PageLayout) {

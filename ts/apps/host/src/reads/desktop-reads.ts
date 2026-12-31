@@ -67,6 +67,10 @@ import { workTimelineRead, type hostTimeline } from "./work-timeline.ts";
 type ResourceRequest = z.output<typeof readingRequestSchema>;
 export type Resource = (request: ResourceRequest) => Effect.Effect<unknown, Refused, ReadR>;
 export interface DesktopReadRuntime {
+  pageSources?: Pick<
+    Effect.Success<ReturnType<typeof openHostCatalog>>,
+    "scopedPointer" | "scopedPages"
+  >;
   shellActivity?: ReturnType<typeof activityReader>;
   importSyncs?: () => Promise<void>;
   resource?: Resource;
@@ -392,7 +396,7 @@ export function makeDesktopReadDefinitions(
     shellActivityRead(runtime),
     ...familiesReads(resourceValue),
     ...controlsReads(resourceValue),
-    ...pageReads(resourceValue),
+    ...pageReads(runtime),
     ...podsReads({
       list: () => readPodHome(listPods()),
       member: (ref) => readPodHome(readMember(ref)),

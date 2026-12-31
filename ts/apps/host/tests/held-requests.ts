@@ -1,14 +1,15 @@
 import type { BrowserPage } from "@pe/browser";
 import { expect } from "vite-plus/test";
 
-export async function holdRequests(page: BrowserPage, urlPattern: string) {
+export async function holdRequests(page: BrowserPage, urlPattern: string, bodyIncludes?: string) {
   const paused: string[] = [];
   let holding = true;
   const go = (requestId: string) => page.send("Fetch.continueRequest", { requestId });
   const stop = page.subscribe(({ method, params }) => {
     if (method !== "Fetch.requestPaused") return;
-    const { requestId } = params as { requestId: string };
-    if (holding) paused.push(requestId);
+    const { requestId, request } = params as { requestId: string; request: { postData?: string } };
+    if (holding && (!bodyIncludes || request.postData?.includes(bodyIncludes)))
+      paused.push(requestId);
     else void go(requestId).catch(() => undefined);
   });
   await page.send("Fetch.enable", { patterns: [{ urlPattern }] });

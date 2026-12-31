@@ -1,14 +1,25 @@
 import { runAction, runHost } from "./run-helpers.ts";
 import { gestures, openBrowser } from "@pe/browser";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { peDbSchema, sharedPeDb } from "@pe/host-internal/sqlite";
+import { oneName } from "@pe/host-contracts/agent";
 import { webClient } from "../../../scripts/web-paths.ts";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
+import { shippedPodsSettled } from "../src/installed-pods.ts";
+import { holdRequests } from "./held-requests.ts";
 import { bootHost, DOC_KEY, jsonReply, openMcpSession } from "./action-host.ts";
 
 const shots = process.env.PE_ONE_OFF_PAGE_SHOTS ?? join(tmpdir(), "pe-one-off-page");
@@ -88,6 +99,145 @@ const start = async () => {
     },
   };
 };
+
+test("Chromium: a warm roster sees a new Page on the first visit and distinguishes deletion from a failed read", async () => {
+  const { host, tab, pea, text, input, open, stop } = await start();
+  try {
+    const slug = "new-worksheet";
+    const html =
+      '<!doctype html><title>Worksheet</title><p id="entry">First edition</p><input type="checkbox">';
+    const roster = async () => {
+      const read = await runHost(pea, "reads.value", {
+        body: { read: "page.roster", args: { target: { kind: "document", key: DOC_KEY } } },
+      });
+      expect(read.isError, read.text).toBe(false);
+      return read.parsed.result;
+    };
+    await shippedPodsSettled();
+    const warm = await roster();
+    expect(JSON.stringify(warm)).not.toContain(slug);
+    const publish = async (name: string) => {
+      const made = await runHost(pea, "page.publish", {
+        body: { kind: "page", slug: name, title: "Worksheet", html },
+      });
+      expect(made.isError, made.text).toBe(false);
+    };
+    await publish(slug);
+    const file = join(host.userHome, "Pages", slug, "index.html");
+    const disk = readFileSync(file, "utf8");
+    expect(disk).toBe(html);
+    const fetched = await fetch(`${host.baseUrl}/pages/${slug}/?target=${DOC_KEY}`, {
+      headers: { authorization: "Bearer pea-bearer" },
+    });
+    const served = await fetched.text();
+    expect(fetched.status, served).toBe(200);
+    expect(served).toContain(html.slice("<!doctype html>".length));
+    await open(slug);
+    const status = () =>
+      tab.evaluate(
+        () => document.querySelector('[data-findings-route="page"] .pe-pane p')?.textContent ?? "",
+      );
+    const verdict = async () =>
+      (await status()).includes("no longer exists") ? "gone" : text("entry");
+    await expect.poll(verdict, { timeout: 15_000 }).toBeTruthy();
+    const first = await verdict();
+    await input.shot(join(shots, "5-first-visit.png"));
+    const after = await roster();
+    writeFileSync(
+      join(shots, "roster.json"),
+      JSON.stringify({ warm, disk, served, first, after }, null, 2),
+    );
+    expect(first).toBe("First edition");
+    expect(after).toMatchObject({
+      value: {
+        source: { state: "ready" },
+        pages: expect.arrayContaining([expect.objectContaining({ slug })]),
+      },
+    });
+    const busy = () =>
+      tab.evaluate(
+        () =>
+          document
+            .querySelector('[data-findings-route="page"] .pe-pane')
+            ?.getAttribute("aria-busy") ?? null,
+      );
+    await tab.evaluate(() => {
+      document.querySelector("iframe")!.contentDocument!.querySelector("input")!.focus();
+      return true;
+    });
+    await input.press(" ");
+    const checked = () =>
+      tab.evaluate(
+        () =>
+          document.querySelector("iframe")?.contentDocument?.querySelector("input")?.checked ??
+          null,
+      );
+    await expect.poll(checked).toBe(true);
+    const holdRoster = () => holdRequests(tab, "*/pe/reads/value*", "page.roster");
+    const other = await holdRoster();
+    await publish("other-worksheet");
+    await expect.poll(busy).toBe("true");
+    expect(await checked()).toBe(true);
+    await other.stop();
+    await expect.poll(busy).toBe("false");
+    expect(await checked()).toBe(true);
+
+    unlinkSync(file);
+    await open(slug);
+    await expect.poll(status).toBe(`Page ${slug} no longer exists.`);
+    await input.shot(join(shots, "6-deleted.png"));
+    const deleted = await roster();
+    expect(deleted).toMatchObject({ value: { source: { state: "ready" } } });
+    expect(JSON.stringify(deleted)).not.toContain(slug);
+    const held = await holdRoster();
+    await publish(slug);
+    await expect.poll(status).toBe("Loading Pages…");
+    await input.shot(join(shots, "7-refresh.png"));
+    await held.stop();
+    await expect.poll(() => text("entry")).toBe("First edition");
+
+    const pages = join(host.userHome, "Pages");
+    const next = "second-worksheet";
+    mkdirSync(join(pages, next));
+    writeFileSync(join(pages, next, "index.html"), html.replace("First edition", "Second edition"));
+    const { url, startTime } = await tab.evaluate(() => ({
+      url: location.href,
+      startTime: performance.timeOrigin,
+    }));
+    const switching = await holdRoster();
+    const changed = await runHost(pea, "places.put", {
+      body: {
+        kind: "patch-place",
+        reads: {},
+        id: new URL(url).searchParams.get("place"),
+        on: DOC_KEY,
+        basis: 0,
+        patch: { page: oneName(next) },
+        at: new Date().toISOString(),
+      },
+    });
+    expect(changed.parsed.result, changed.text).toMatchObject({ kind: "place-saved" });
+    await expect.poll(status).toBe("Loading Pages…");
+    await input.shot(join(shots, "8-switching.png"));
+    await switching.stop();
+    await expect.poll(() => text("entry")).toBe("Second edition");
+    expect(await tab.evaluate(() => performance.timeOrigin)).toBe(startTime);
+
+    await tab.send("Page.navigate", { url: "about:blank" });
+    renameSync(pages, join(host.userHome, "SavedPages"));
+    writeFileSync(pages, "This is a file");
+    const unavailable = await roster();
+    writeFileSync(join(shots, "controls.json"), JSON.stringify({ deleted, unavailable }, null, 2));
+    expect(unavailable).toMatchObject({
+      value: { source: { state: "unknown", reason: expect.stringContaining("ENOTDIR") } },
+    });
+    await tab.send("Page.navigate", { url });
+    await expect.poll(status).toBe("The Page list could not be read.");
+    await input.shot(join(shots, "9-unavailable.png"));
+  } finally {
+    await stop();
+  }
+}, 60_000);
 
 const chooser = (script: string) => `<!doctype html>
 <html><head><meta charset="utf-8"><title>Duct shape</title><link rel="stylesheet" href="/pages/pe.css"><script src="/pages/pe.js"></script></head>
