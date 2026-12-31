@@ -133,11 +133,11 @@ async function write(
     }
     const act = async (key: string, extra: object = {}) => {
       const { revision } = await host.work(product);
-      const { id, state, error } = await host.act(key, {
+      const { id, state, error, suggestionsWaiting } = await host.act(key, {
         work: { key: bindWork(product, DOC_KEY), revision },
         ...extra,
       });
-      return { id, state, error };
+      return { id, state, error, suggestionsWaiting };
     };
     const slot = async () =>
       path.slice(0, -1).reduce((at: any, name) => at?.[name], await host.doc(product));
@@ -182,17 +182,15 @@ async function sendsOnlyTyped(command: Covered) {
     edit: { value: command.typed, by: "human" },
     suggestion: { value: command.proposed, by: "pea" },
   });
-  expect(covered.write, shown).toMatchObject({
-    state: "refused",
-    error: expect.stringContaining("work.suggestions-waiting"),
-  });
-  expect(covered.firstSent, shown).toEqual([]);
+  expect(covered.preview, shown).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+  expect(covered.write, shown).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+  expect(covered.firstSent, shown).toEqual(typed.sent);
   expect(covered.afterRefusal, shown).toMatchObject({
     edit: { value: command.typed, by: "human" },
     suggestion: { value: command.proposed, by: "pea" },
   });
   expect(covered.afterReject?.write, shown).toMatchObject({ state: "succeeded" });
-  expect(covered.sent, shown).toEqual(typed.sent);
+  expect(covered.afterReject?.write.suggestionsWaiting).toBeUndefined();
 }
 
 test.each([
@@ -203,8 +201,8 @@ test.each([
   expect(typed.sent, JSON.stringify(typed, null, 2)).toEqual([value]);
 });
 
-test("takeoffs.partition refuses while Pea's unreviewed zone waits over a person's, keeps both, and sends the typed zone once cleared", () =>
+test("takeoffs.partition writes the person's zone while Pea's unreviewed zone waits, leaves Pea's suggestion waiting, and clears it once retyped", () =>
   sendsOnlyTyped(partition));
 
-test("parameter-links.apply refuses while Pea's unreviewed definition waits over a typed one, keeps both, and sends the typed link once cleared", () =>
+test("parameter-links.apply writes the person's definition while Pea's unreviewed definition waits, leaves Pea's suggestion waiting, and clears it once retyped", () =>
   sendsOnlyTyped(links));

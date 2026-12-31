@@ -398,7 +398,6 @@ export const everyRefusalCode = [
   "work.route-unknown",
   "work.stale",
   "work.start",
-  "work.suggestions-waiting",
   "work.target",
   "work.unavailable",
   "work.undo-consumed",

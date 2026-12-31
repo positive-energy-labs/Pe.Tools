@@ -3,7 +3,7 @@ import {
   workKey,
   PARAMETER_VALUES_ROUTE,
   parameterValuesDocSchema,
-  suggestionsWaitingText,
+  withoutSuggestions,
   type ParameterValuesDoc,
   type Consumed,
   type Tool,
@@ -232,13 +232,7 @@ function parameterExecutor(
           let all: readonly SheetWrite[];
           if (shared) {
             const doc = yield* productDecode(parameterValuesDocSchema, live.doc, "work.invalid");
-            const waiting = targets.filter((key) => doc.targets[key]?.suggestion).length;
-            if (waiting)
-              return yield* productRefusal(
-                suggestionsWaitingText(waiting, route),
-                "work.suggestions-waiting",
-              );
-            all = sharedWrites(doc);
+            all = sharedWrites(withoutSuggestions(doc));
           } else {
             const workSpec =
               deps.workspace?.spec(route) ??
@@ -255,7 +249,9 @@ function parameterExecutor(
                 "sheet.executor-unknown",
               );
             const doc = yield* productDecode(workSpec.schema, live.doc, "work.invalid");
-            all = yield* productTry("sheet.invalid", () => sheetWrites(sheet, doc));
+            all = yield* productTry("sheet.invalid", () =>
+              sheetWrites(sheet, withoutSuggestions(doc)),
+            );
           }
           if (
             admission.settings &&

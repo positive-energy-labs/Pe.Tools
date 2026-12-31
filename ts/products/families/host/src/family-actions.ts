@@ -1049,14 +1049,18 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
         "Open the member's saved bytes before saving; this Work has no saved basis",
       );
     const member = destination ?? { pod: key.file.home.slice(4), path: key.file.path };
-    const request = {
-      ...member,
-      content: Agent.settingsCandidate(doc.basis?.rawContent ?? "{}", doc.fields),
-      ...(!destination && doc.basis && { expectedSha256: doc.basis.sha256 }),
-    };
+    const cleanFields = Agent.withoutSuggestions(doc.fields);
     const retirementCells = destination
       ? []
-      : Object.keys(doc.fields).flatMap((field) => editCell(handle, doc, ["fields", field]) ?? []);
+      : Object.keys(cleanFields).flatMap(
+          (field) => editCell(handle, { fields: cleanFields }, ["fields", field]) ?? [],
+        );
+    if (!destination && !retirementCells.length) return yield* refused("Nothing staged to save.");
+    const request = {
+      ...member,
+      content: Agent.settingsCandidate(doc.basis?.rawContent ?? "{}", cleanFields),
+      ...(!destination && doc.basis && { expectedSha256: doc.basis.sha256 }),
+    };
     return {
       retirementCells,
       prepared: { ctx, handle, request, destination, retirementCells },
@@ -1104,7 +1108,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
     const input = yield* productDecode(
       Agent.familyActions["families.capture"].input,
       yield* Effect.try({
-        try: () => familyCommands["families.capture"].derive(doc),
+        try: () => familyCommands["families.capture"].derive(Agent.withoutSuggestions(doc)),
         catch: (error) => refused(error instanceof Error ? error.message : String(error)),
       }),
     );
@@ -1182,7 +1186,7 @@ export function familyCommandsFor<Pods>(deps: FamilyCommandPorts<Pods>) {
   ) {
     const handle = yield* scopedWork(work);
     const doc = yield* readProductWork(familiesWork.schema, handle);
-    const drafts = yield* sourcesFor(undefined, doc);
+    const drafts = yield* sourcesFor(undefined, Agent.withoutSuggestions(doc));
     const members = drafts.flatMap(({ source }) =>
       "content" in source ? [{ pod, path: source.path, content: source.content }] : [],
     );

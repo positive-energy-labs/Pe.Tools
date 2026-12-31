@@ -110,8 +110,8 @@ export {
   deletableRung,
   oneWrite,
   unreviewed,
-  suggestionsWaiting,
-  suggestionsWaitingText,
+  suggestionsLeftWaitingText,
+  withoutSuggestions,
   sameValue,
   type Change,
 } from "./draft.ts";

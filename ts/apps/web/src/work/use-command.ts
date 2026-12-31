@@ -126,7 +126,10 @@ export interface CommandRef {
   readonly key: string;
   readonly plan?: { readonly key: string };
 }
-export type CommandOutcome = { readonly targets?: ActionReceipt["targets"] } & (
+export type CommandOutcome = {
+  readonly targets?: ActionReceipt["targets"];
+  readonly suggestionsWaiting?: number;
+} & (
   | { readonly kind: "done"; readonly id: string; readonly result: unknown }
   | {
       readonly kind: "failed";
@@ -161,11 +164,18 @@ export function outcomeOf(
   if (row.state === "answered") return { kind: "done", id, result: row.result };
   if (row.state === "detached") return { kind: "detached", id: row.id };
   if (row.state === "succeeded")
-    return { kind: "done", id: row.id, result: row.result, targets: row.targets };
+    return {
+      kind: "done",
+      id: row.id,
+      result: row.result,
+      targets: row.targets,
+      ...(row.suggestionsWaiting ? { suggestionsWaiting: row.suggestionsWaiting } : {}),
+    };
   return {
     kind: "failed",
     id: row.id,
     targets: row.targets,
+    ...(row.suggestionsWaiting ? { suggestionsWaiting: row.suggestionsWaiting } : {}),
     error: "error" in row ? row.error : `Command ${row.state}`,
     ...(row.refusal && { code: "code" in row.refusal ? row.refusal.code : row.refusal.kind }),
     ...(row.state === "unknown" ? { mayHaveRun: true } : {}),

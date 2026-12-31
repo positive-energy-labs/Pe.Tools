@@ -241,7 +241,7 @@ test(
 test(
   "Chromium: a suggested region name waits for review before adopt",
   () =>
-    withTakeoffs("pea-suggests", async ({ host, input, drawn, reloaded, press, sent }) => {
+    withTakeoffs("pea-suggests", async ({ host, input, drawn, reloaded, review, press, sent }) => {
       const pea = await host.pea();
       const suggest = async (index: number, value: string) => {
         const revision = (await host.work("takeoffs")).revision;
@@ -267,16 +267,22 @@ test(
       await input.click(field(0, "Select"));
       await reloaded(2);
       await suggest(0, "Pea lobby");
-      await input.click({ role: "button", name: "adopt" });
-      expect((await host.doc("takeoffs")).writeIntent?.["takeoffs.adopt"]).toBeUndefined();
+      await press("adopt");
+      await expect.poll(review).toContain("1 suggestion left waiting");
+      expect(
+        (await host.doc("takeoffs")).writeIntent?.["takeoffs.adopt"]?.edit?.value,
+      ).toMatchObject({
+        views: [{ items: [{ name: `${NORTH} wing`, systemTag: "" }] }],
+      });
+      await press("cancel");
       expect(await drawn()).toEqual([row(`${NORTH} wing`, "", true), row(SOUTH)]);
       await press(`Reject Pea's values for ${NORTH} wing`);
-      await reloaded(4);
+      await reloaded(5);
       await suggest(1, "Pea store");
       await press(`Accept Pea's values for ${SOUTH}`);
-      await reloaded(6);
-      await input.click(field(1, "Select"));
       await reloaded(7);
+      await input.click(field(1, "Select"));
+      await reloaded(8);
       await press("adopt");
       await press("apply");
       await expect

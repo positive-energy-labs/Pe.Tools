@@ -399,13 +399,20 @@ export async function bootFans(
   const act = async (key: string, input: object = {}, by = context, id = randomUUID()) => {
     const sent = await post("/actions", { id, key, target, input }, by);
     if (sent.status !== 202 && sent.status !== 200)
-      return { id, state: "refused", error: sent.text, result: null };
+      return {
+        id,
+        state: "refused",
+        error: sent.text,
+        result: null,
+        suggestionsWaiting: undefined as number | undefined,
+      };
     const receipt = await settle(host.journal.wait(id));
     return {
       id,
       state: receipt.state,
       error: "error" in receipt ? receipt.error : "",
       result: ("result" in receipt ? receipt.result : null) as any,
+      suggestionsWaiting: receipt.suggestionsWaiting,
     };
   };
   const route = `/pe/route-state/fans`;

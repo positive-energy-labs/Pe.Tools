@@ -28,13 +28,14 @@ async function writeFamilies(typed: string, proposed: string | null) {
   );
   const firstApplied = [...world.applied];
   const afterRefusal = (await world.doc()).cells[MODEL_KEY];
-  let afterReject: Awaited<ReturnType<typeof world.run>> | null = null;
+  let afterAccept: Awaited<ReturnType<typeof world.run>> | null = null;
   if (proposed !== null) {
-    await world.host.stage("families", modelEdit(typed));
+    await readFamilies(world);
+    await world.host.stage("families", modelEdit(proposed));
     const nextId = crypto.randomUUID();
     const nextPreview = await world.run("families.apply.preview", {}, nextId);
     expect(nextPreview, nextPreview.error).toMatchObject({ state: "succeeded" });
-    afterReject = await world.run("families.apply", { previewRef: nextId });
+    afterAccept = await world.run("families.apply", { previewRef: nextId });
   }
   return {
     firstApplied,
@@ -42,7 +43,7 @@ async function writeFamilies(typed: string, proposed: string | null) {
     held: world.held[SUPPLY]!.Model,
     preview,
     write,
-    afterReject,
+    afterAccept,
     cell: before,
     afterRefusal,
   };
@@ -56,7 +57,7 @@ test("a typed family cell value goes straight into what families.apply sends", a
   expect(typed.held).toBe("SD-30");
 });
 
-test("Pea's unreviewed family cell value over a typed one stops families.apply, keeps both, and clearing it sends the typed value", async () => {
+test("Pea's unreviewed family cell value over a typed one does not block families.apply, sends the typed value, and leaves Pea's suggestion waiting", async () => {
   const typed = await writeFamilies("SD-30", null);
   const covered = await writeFamilies("SD-30", "SD-99");
   const shown = JSON.stringify({ typed, covered }, null, 2);
@@ -68,16 +69,15 @@ test("Pea's unreviewed family cell value over a typed one stops families.apply, 
     suggestion: { value: { value: "SD-99", storageType: "String" }, by: "pea" },
   });
   expect(covered.cell?.suggestion?.acceptedBy, shown).toBeUndefined();
-  expect(covered.write, shown).toMatchObject({
-    state: "refused",
-    error: expect.stringContaining("work.suggestions-waiting"),
+  expect(covered.preview, shown).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+  expect(covered.write, shown).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+  expect(covered.firstApplied, shown).toEqual(typed.applied);
+  expect(covered.afterRefusal?.edit).toBeUndefined();
+  expect(covered.afterRefusal?.suggestion, shown).toMatchObject({
+    value: { value: "SD-99", storageType: "String" },
+    by: "pea",
   });
-  expect(covered.firstApplied, shown).toEqual([]);
-  expect(covered.afterRefusal, shown).toMatchObject({
-    edit: { value: { value: "SD-30", storageType: "String" }, by: "human" },
-    suggestion: { value: { value: "SD-99", storageType: "String" }, by: "pea" },
-  });
-  expect(covered.afterReject, shown).toMatchObject({ state: "succeeded" });
-  expect(covered.applied, shown).toEqual(typed.applied);
-  expect(covered.held, shown).toBe("SD-30");
+  expect(covered.afterAccept, shown).toMatchObject({ state: "succeeded" });
+  expect(covered.afterAccept?.suggestionsWaiting).toBeUndefined();
+  expect(covered.held, shown).toBe("SD-99");
 });

@@ -60,9 +60,21 @@ async function writeFans(
     return {
       firstSent,
       sent,
-      plan: { state: first.plan.state, error: first.plan.error },
-      write: { state: first.wrote.state, error: first.wrote.error },
-      second: second && { state: second.wrote.state, error: second.wrote.error },
+      plan: {
+        state: first.plan.state,
+        error: first.plan.error,
+        suggestionsWaiting: first.plan.suggestionsWaiting,
+      },
+      write: {
+        state: first.wrote.state,
+        error: first.wrote.error,
+        suggestionsWaiting: first.wrote.suggestionsWaiting,
+      },
+      second: second && {
+        state: second.wrote.state,
+        error: second.wrote.error,
+        suggestionsWaiting: second.wrote.suggestionsWaiting,
+      },
       ducts: firstCell,
     };
   } finally {
@@ -76,7 +88,7 @@ test("a typed supply allowance goes straight into the Required ESP a Fans Write 
   expect(typed.sent[0]! - none.sent[0]!).toBeCloseTo(0.3, 6);
 });
 
-test("Pea's unreviewed supply allowance over a typed one stops Fans Write, keeps both, and rejecting sends the typed ESP", async () => {
+test("Pea's unreviewed supply allowance over a typed one does not block Fans Write, sends the typed ESP, and leaves Pea's suggestion waiting", async () => {
   const typed = await writeFans(0.3, null);
   const rejected = await writeFans(0.3, 0.1, "reject");
   const shown = JSON.stringify({ typed, rejected }, null, 2);
@@ -84,11 +96,9 @@ test("Pea's unreviewed supply allowance over a typed one stops Fans Write, keeps
     edit: { value: 0.3, by: "human" },
     suggestion: { value: 0.1, by: "pea" },
   });
-  expect(rejected.write, shown).toMatchObject({
-    state: "refused",
-    error: expect.stringContaining("work.suggestions-waiting"),
-  });
-  expect(rejected.firstSent, shown).toEqual([]);
+  expect(rejected.plan, shown).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+  expect(rejected.write, shown).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+  expect(rejected.firstSent, shown).toEqual(typed.sent);
   expect(rejected.second, shown).toMatchObject({ state: "succeeded" });
-  expect(rejected.sent, shown).toEqual(typed.sent);
+  expect(rejected.second?.suggestionsWaiting).toBeUndefined();
 });

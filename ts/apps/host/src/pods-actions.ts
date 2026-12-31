@@ -2,6 +2,7 @@ import {
   bindWork,
   SCHEDULE_BATCH_SCHEMA,
   scheduleMemberReceiptSchema,
+  withoutSuggestions,
   workKey,
   type Consumed as Dependency,
   type PodMember,
@@ -278,7 +279,7 @@ export function podsExecutors(
             );
           const doc = yield* readProductWork(tools.pods.work.schema, handle);
           const derived = yield* productTry("domain.refused", () =>
-            commands["schedule.capture"].derive(doc),
+            commands["schedule.capture"].derive(withoutSuggestions(doc)),
           );
           const input = yield* productDecode(commands["schedule.capture"].authoredInput, derived);
           const { process } = yield* fleetLifetimeEffect(fleet, opening.target, "project");

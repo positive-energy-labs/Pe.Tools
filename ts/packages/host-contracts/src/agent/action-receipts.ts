@@ -219,6 +219,7 @@ const actionAttempt = z.object({
   stagedPlan: stagedPlanSchema.optional(),
   retirements: retirementState,
   targets: z.array(targetOutcome).optional(),
+  suggestionsWaiting: posInt.optional(),
   snapshots: z.array(timelineSnapshotSchema).optional(),
   emitted: z.array(captureRefSchema).optional(),
   previewRef: z.string().min(1).optional(),

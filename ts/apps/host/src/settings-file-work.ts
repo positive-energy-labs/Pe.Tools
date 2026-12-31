@@ -4,8 +4,7 @@ import {
   canonicalRouteInput,
   HOME_SETTINGS_FILE,
   settingsCandidate,
-  suggestionsWaiting,
-  suggestionsWaitingText,
+  withoutSuggestions,
   type Caller,
   type FileAddress,
   type SettingTier,
@@ -232,14 +231,6 @@ export function settingsFileExecutors(
         Effect.gen(function* () {
           const handle = yield* fileHandleOf(input.work);
           const live = yield* readProductWork(tools.settings.work.schema, handle);
-          const waiting = suggestionsWaiting(
-            fields ? fields.map((field) => live.fields[field]) : live.fields,
-          );
-          if (waiting)
-            return yield* productRefusal(
-              suggestionsWaitingText(waiting, handle.key.route),
-              "work.suggestions-waiting",
-            );
           if (
             fields &&
             (new Set(fields).size !== fields.length ||
@@ -252,6 +243,7 @@ export function settingsFileExecutors(
                 fields: Object.fromEntries(fields.map((field) => [field, live.fields[field]!])),
               }
             : live;
+          const cleanFields = withoutSuggestions(doc.fields);
           const { basis } = doc;
           if (!basis)
             return yield* productRefusal(
@@ -283,7 +275,7 @@ export function settingsFileExecutors(
               owner,
               at.tier,
               parseJsonObject(() => basis.rawContent),
-              parseJsonObject(() => settingsCandidate(basis.rawContent, doc.fields)),
+              parseJsonObject(() => settingsCandidate(basis.rawContent, cleanFields)),
             ),
           );
           if (!changes.length)

@@ -36,22 +36,25 @@ const covered = async ({ people }: Opened, { path, mine, peas }: PageCase) => {
 const done = expect.objectContaining({ state: "succeeded" });
 
 test.each(PAGES.flatMap((row) => (["person", "pea"] as const).map((by) => ({ ...row, by }))))(
-  "$page: a Write by $by is refused while Pea's suggestion waits over a typed one",
+  "$page: a Write by $by sends only the typed value while Pea's suggestion stays waiting and counted",
   async (row) => {
     const opened = await row.open();
-    const slot = await covered(opened, row);
+    await covered(opened, row);
 
     const { plan, write } = await press(opened, row.by);
-    if (plan) expect.soft(plan).toMatchObject(done);
-    expect.soft(write).toMatchObject({ state: "refused", code: "work.suggestions-waiting" });
-    expect.soft(opened.sent()).toEqual(row.nothing);
-    expect.soft(await opened.people.cell(row.path)).toEqual(slot);
+    if (plan) expect.soft(plan).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+    expect.soft(write).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+    expect.soft(opened.sent()).toEqual(row.sends(row.mine));
+    const after = await opened.people.cell(row.path);
+    expect.soft(after.suggestion).toMatchObject({ by: "pea", value: row.peas });
+    if (row.stays) expect.soft(after.edit).toMatchObject({ by: "human", value: row.mine });
+    else expect.soft(after.edit).toBeNull();
   },
   60_000,
 );
 
 test.each(PAGES)(
-  "$page: the person types the value again, and it is sent",
+  "$page: the person types the value again, and it is sent with nothing waiting",
   async (row) => {
     const opened = await row.open();
     await covered(opened, row);
@@ -59,6 +62,7 @@ test.each(PAGES)(
     const { plan, write } = await press(opened, "person");
     if (plan) expect(plan).toMatchObject(done);
     expect(write).toMatchObject(done);
+    expect(write.suggestionsWaiting).toBeUndefined();
     expect(opened.sent()).toEqual(row.sends(row.mine));
     const left = await opened.people.cell(row.path);
     expect(left.suggestion).toBeNull();
@@ -77,13 +81,14 @@ test.each(PAGES)(
     const { plan, write } = await press(opened, "person");
     if (plan) expect(plan).toMatchObject(done);
     expect(write).toMatchObject(done);
+    expect(write.suggestionsWaiting).toBeUndefined();
     expect(opened.sent()).toEqual(row.sends(row.peas));
   },
   60_000,
 );
 
 test.each(PAGES.flatMap((row) => (["person", "pea"] as const).map((by) => ({ ...row, by }))))(
-  "$page: a Write by $by is refused while Pea's suggestion waits over nothing typed, and accepting sends it",
+  "$page: a Write by $by never sends Pea's unaccepted suggestion over nothing typed, and accepting sends it",
   async (row) => {
     const opened = await row.open();
     await opened.people.set("pea", row.path, row.peas);
@@ -91,21 +96,22 @@ test.each(PAGES.flatMap((row) => (["person", "pea"] as const).map((by) => ({ ...
     expect(waiting).toMatchObject({ edit: null, suggestion: { value: row.peas, by: "pea" } });
 
     const { write } = await press(opened, row.by);
-    expect.soft(write).toMatchObject({ state: "refused", code: "work.suggestions-waiting" });
     expect.soft(opened.sent()).toEqual(row.nothing);
     expect.soft(await opened.people.cell(row.path)).toEqual(waiting);
+    if (write.state === "succeeded") expect.soft(write.suggestionsWaiting).toBe(1);
 
     await opened.people.review("person", row.path, "accept");
     const after = await press(opened, row.by);
     if (after.plan) expect(after.plan).toMatchObject(done);
     expect(after.write).toMatchObject(done);
+    expect(after.write.suggestionsWaiting).toBeUndefined();
     expect(opened.sent()).toEqual(row.sends(row.peas));
   },
   60_000,
 );
 
 test.each(["person", "pea", "a page Pea opened"] as const)(
-  "A value the person accepted from Pea, then covered by a new suggestion of hers, is refused to %s",
+  "A value the person accepted from Pea, then covered by a new suggestion of hers, sends the accepted value and leaves the new suggestion waiting for %s",
   async (by) => {
     const opened = await openFans();
     const { people, held } = opened;
@@ -113,37 +119,37 @@ test.each(["person", "pea", "a page Pea opened"] as const)(
     await people.review("person", FLOW, "accept");
     await people.set("pea", FLOW, 170);
     const { plan, write } = await press(opened, by);
-    expect.soft(plan).toMatchObject(done);
-    expect.soft(write).toMatchObject({ state: "refused", code: "work.suggestions-waiting" });
-    expect.soft(held.flow).toBe(80);
+    expect.soft(plan).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+    expect.soft(write).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+    expect.soft(held.flow).toBe(150);
     expect(await people.cell(FLOW)).toMatchObject({
-      edit: { value: 150, by: "pea", acceptedBy: "human" },
+      edit: null,
       suggestion: { value: 170, by: "pea" },
     });
   },
   60_000,
 );
 
-test("One covered cell among several stops the whole Write", async () => {
+test("One covered cell among several still writes the person's own edits and leaves the suggestion waiting", async () => {
   const opened = await openFans();
   const { people, held } = opened;
   await people.set("person", DROP, { inWg: 0.05 });
   await covered(opened, PAGES[0]!);
   const { plan, write } = await press(opened, "person");
-  expect(plan).toMatchObject(done);
-  expect(write).toMatchObject({ state: "refused", code: "work.suggestions-waiting" });
-  expect(held.flow).toBe(80);
+  expect(plan).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+  expect(write).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+  expect(held.flow).toBe(120);
   expect(await people.cell(DROP)).toMatchObject({
-    edit: { value: { inWg: 0.05 }, by: "human" },
+    edit: null,
     suggestion: null,
   });
   expect(await people.cell(FLOW)).toMatchObject({
-    edit: { value: 120, by: "human" },
+    edit: null,
     suggestion: { value: 150, by: "pea" },
   });
 }, 60_000);
 
-test("Pea's suggestion staged between the preview and the Write is not sent", async () => {
+test("Pea's suggestion staged between the preview and the Write is refused as stale", async () => {
   const { people, held } = await openFans();
   await people.set("person", FLOW, 120);
   const plan = await people.act("person", "sheet.plan");
@@ -151,6 +157,7 @@ test("Pea's suggestion staged between the preview and the Write is not sent", as
   await people.set("pea", FLOW, 150);
   expect(await people.act("person", "sheet.apply", { previewRef: plan.id })).toMatchObject({
     state: "refused",
+    code: "preview.stale",
   });
   expect(held.flow).toBe(80);
   expect(await people.cell(FLOW)).toMatchObject({
@@ -173,7 +180,7 @@ test("Pea's value equal to the typed one under it leaves nothing to choose", asy
   expect(held.flow).toBe(120);
 }, 60_000);
 
-test("Several waiting suggestions all stop the Write until each is resolved", async () => {
+test("Several waiting suggestions are all counted on preview and receipt and stay waiting after writing the person's own edits", async () => {
   const opened = await openFans();
   const { people, held } = opened;
   await people.set("person", FLOW, 120);
@@ -181,22 +188,31 @@ test("Several waiting suggestions all stop the Write until each is resolved", as
   await people.set("pea", FLOW, 150);
   await people.set("pea", DROP, { inWg: 0.07 });
   const first = await press(opened, "person");
-  expect(first.write).toMatchObject({ state: "refused", code: "work.suggestions-waiting" });
-  expect(first.write.error).toContain("2 values");
-  expect(held.flow).toBe(80);
+  expect(first.plan).toMatchObject({ state: "succeeded", suggestionsWaiting: 2 });
+  expect(first.write).toMatchObject({ state: "succeeded", suggestionsWaiting: 2 });
+  expect(held.flow).toBe(120);
+  expect(await people.cell(FLOW)).toMatchObject({
+    edit: null,
+    suggestion: { value: 150, by: "pea" },
+  });
+  expect(await people.cell(DROP)).toMatchObject({
+    edit: null,
+    suggestion: { value: { inWg: 0.07 }, by: "pea" },
+  });
 
-  await people.review("person", FLOW, "reject");
+  await people.review("person", FLOW, "accept");
   const second = await press(opened, "person");
-  expect(second.write).toMatchObject({ state: "refused", code: "work.suggestions-waiting" });
-  expect(held.flow).toBe(80);
+  expect(second.plan).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+  expect(second.write).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+  expect(held.flow).toBe(150);
 
   await people.review("person", DROP, "reject");
   const third = await press(opened, "person");
   expect(third.write).toMatchObject(done);
-  expect(held.flow).toBe(120);
+  expect(third.write.suggestionsWaiting).toBeUndefined();
 }, 60_000);
 
-test("Pea withdraws its suggestion and stages it again, and its Write is still refused", async () => {
+test("Pea withdraws its suggestion and stages it again, and its Write still never sends the suggestion", async () => {
   const opened = await openFans();
   await covered(opened, PAGES[0]!);
   await opened.people.patch("pea", [{ path: [...FLOW, "edit"], value: null }]);
@@ -206,19 +222,19 @@ test("Pea withdraws its suggestion and stages it again, and its Write is still r
   });
   await opened.people.set("pea", FLOW, 150);
   const { write } = await press(opened, "pea");
-  expect(write).toMatchObject({ state: "refused", code: "work.suggestions-waiting" });
-  expect(opened.held.flow).toBe(80);
+  expect(write).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+  expect(opened.held.flow).toBe(120);
   expect(await opened.people.cell(FLOW)).toMatchObject({
-    edit: { value: 120, by: "human" },
+    edit: null,
     suggestion: { value: 150, by: "pea" },
   });
 }, 60_000);
 
 test.each([
-  { by: "person", plan: "a plan made before the conflict", code: "work.suggestions-waiting" },
-  { by: "pea", plan: "a plan made before the conflict", code: "work.suggestions-waiting" },
-  { by: "person", plan: "no plan", code: "work.suggestions-waiting" },
-  { by: "pea", plan: "no plan", code: "work.suggestions-waiting" },
+  { by: "person", plan: "a plan made before the conflict", code: "preview.stale" },
+  { by: "pea", plan: "a plan made before the conflict", code: "preview.stale" },
+  { by: "person", plan: "no plan", code: "preview.missing" },
+  { by: "pea", plan: "no plan", code: "preview.missing" },
 ] as const)(
   "A Write sent straight by $by with $plan sends nothing and keeps both values",
   async ({ by, plan, code }) => {
@@ -240,7 +256,7 @@ test.each([
 );
 
 test.each(["person", "pea"] as const)(
-  "Pea's suggestion staged while a planned Write by %s reads Revit, before it is admitted, is refused at the Write",
+  "Pea's suggestion staged while a planned Write by %s reads Revit, before it is admitted, is refused as stale at the Write",
   async (by) => {
     const { people, held, during } = await openFans();
     await people.set("person", FLOW, 120);
@@ -253,7 +269,7 @@ test.each(["person", "pea"] as const)(
     const wrote = await people.act(by, "sheet.apply", { previewRef: plan.id });
     delete during.asked;
     expect.soft(asked).not.toContain("ducts.apply");
-    expect.soft(wrote).toMatchObject({ state: "refused", code: "work.suggestions-waiting" });
+    expect.soft(wrote).toMatchObject({ state: "refused", code: "preview.stale" });
     expect.soft(held.flow).toBe(80);
     expect(await people.cell(FLOW)).toMatchObject({
       edit: { value: 120, by: "human" },
@@ -263,24 +279,29 @@ test.each(["person", "pea"] as const)(
   60_000,
 );
 
-test("Pea reads the refusal of its own Write through its tool, and leaves its suggestion", async () => {
+test("Pea reads the receipt of its Write through its tool, sends only the person's value, and leaves its suggestion waiting", async () => {
   const { people, pea, work, sent } = await openRooms();
   const name = ["name", KITCHEN];
   await people.set("person", name, "Kitchen 1");
   await people.set("pea", name, "Galley");
   const tools = await pea();
   const planned = await runAction(tools, "sheet.plan", { work: await work() });
+  expect(planned.parsed).toMatchObject({
+    status: "succeeded",
+    result: { state: "succeeded", suggestionsWaiting: 1 },
+  });
   const previewRef = (planned.parsed as { result?: { id?: string } })?.result?.id;
   const said = await runAction(tools, "sheet.apply", {
     work: await work(),
     ...(previewRef && { previewRef }),
   });
-  expect(said.text).toContain("work.suggestions-waiting");
-  expect(said.text).toContain("Pea suggested 1 value that nobody has reviewed");
-  expect(said.text).toContain("A person accepts or rejects them on route:rooms");
-  expect(sent()).toEqual([]);
+  expect(said.parsed).toMatchObject({
+    status: "succeeded",
+    result: { state: "succeeded", suggestionsWaiting: 1 },
+  });
+  expect(sent()).toEqual(["Kitchen 1"]);
   expect(await people.cell(name)).toMatchObject({
-    edit: { value: "Kitchen 1", by: "human" },
+    edit: null,
     suggestion: { value: "Galley", by: "pea" },
   });
 }, 60_000);

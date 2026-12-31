@@ -10,6 +10,7 @@ import {
   type RefusalCode,
   siblingWork,
   subjectOf,
+  withoutSuggestions,
   workKey,
   type WorkPath,
 } from "@pe/host-contracts/agent";
@@ -175,8 +176,10 @@ export function ductActionBody(
           });
           const ductsHandle = yield* select(ductsRoute);
           const fansHandle = yield* select(fansRoute);
-          const doc = yield* readProductWork(ductSystems.tool.work.schema, ductsHandle);
-          const fans = yield* readProductWork(fansTool.work.schema, fansHandle);
+          const rawDoc = yield* readProductWork(ductSystems.tool.work.schema, ductsHandle);
+          const rawFans = yield* readProductWork(fansTool.work.schema, fansHandle);
+          const doc = withoutSuggestions(rawDoc);
+          const fans = withoutSuggestions(rawFans);
           let { projectHome } = ctx.openDoc;
           if (action.ruled && !ctx.openDoc.projectBinding) {
             yield* (yield* RevitRead)
@@ -194,11 +197,7 @@ export function ductActionBody(
                 key.cell === "supply-cfm" &&
                 recorded.some((row) => row.key.subject === key.subject)),
           );
-          if (isApply && rulings?.some((row) => row.waiting))
-            return yield* productRefusal(
-              "Pea proposed decisions that nobody has reviewed, so nothing was written. A person accepts or rejects them in the tool; until then Pea can keep staging other edits.",
-              "work.suggestions-waiting",
-            );
+          const waitingRulings = rulings?.filter((row) => row.waiting).length ?? 0;
           const decisions = journal && rulings ? { ...journal, decisions: rulings } : null;
           const rooms = recorded.length
             ? roomRows(
@@ -311,14 +310,15 @@ export function ductActionBody(
           return {
             ...p,
             note: rulingsNote(decisions),
+            ...(waitingRulings > 0 && { extraSuggestionsWaiting: waitingRulings }),
             request,
             evidence: p.dependencies,
             replacement,
             edits,
             consumes: [
               primary.key.route === ductsRoute
-                ? consumedWork(fansHandle, fans, [], fansTool.work.editable)
-                : consumedWork(ductsHandle, doc, [], ductSystems.tool.work.editable),
+                ? consumedWork(fansHandle, rawFans, [], fansTool.work.editable)
+                : consumedWork(ductsHandle, rawDoc, [], ductSystems.tool.work.editable),
             ],
           };
         }),
