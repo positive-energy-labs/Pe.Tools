@@ -17,7 +17,7 @@ Result(new {
 });`;
 
 export async function installedHold(scope: Scope) {
-  const { signal, cleanup, evidence } = scope;
+  const { signal, evidence } = scope;
   const root = join(process.env.LOCALAPPDATA!, "Positive Energy/Pe.Tools");
   const head = execFileSync("git", ["rev-parse", "HEAD"], {
     cwd: checkout,
@@ -48,7 +48,7 @@ export async function installedHold(scope: Scope) {
   const productId = "Pe.Tools";
   const cliBinary = join(root, "cli/pe-sdk/pe-sdk.exe");
   const sdk = new RevitAgentClient({ cliBinary, cliPrefixArgs: [], defaultTimeoutMs: 240_000 });
-  cleanup("SDK closes", () => sdk.close());
+  scope.cleanup("SDK closes", () => sdk.close());
   const sourceAddinPath = join(process.env.APPDATA!, "Autodesk/Revit/Addins/2026/PeTools.addin");
   const { session } = await sdk.startSession({
     revitMajorYear: 2026,
@@ -58,7 +58,7 @@ export async function installedHold(scope: Scope) {
     products: [{ productId, productSlug: "PeTools", sourceAddinPath }],
   });
   const { launchId } = session;
-  cleanup(`stop ${launchId}`, async () => {
+  scope.cleanup(`stop ${launchId}`, async () => {
     const stopped = await sdk.stopSession({ launchId, unsavedPolicy: "discard" });
     if (!stopped.processStop.confirmedDead) throw Error(`Revit ${launchId} did not stop`);
   });
@@ -69,7 +69,7 @@ export async function installedHold(scope: Scope) {
     productId,
     defaultTimeoutMs: 240_000,
   });
-  cleanup("Revit client closes", () => client.close());
+  scope.cleanup("Revit client closes", () => client.close());
   const status = await client.getStatus(signal);
   expect(status.lane).toBe("installed");
   expect(resolve(status.installRoot!)).toBe(root);
@@ -78,7 +78,7 @@ export async function installedHold(scope: Scope) {
   const path = copy.targetPath;
   const opened = await client.openDocument({ path, windowMode: "windowed" }, { signal });
   expect(opened.isDisposableCopy).toBe(true);
-  cleanup("close the disposable copy", async () => {
+  scope.cleanup("close the disposable copy", async () => {
     const close = await client.closeDocument({
       documentKeyId: opened.key.id,
       expectedFence: opened.fence,

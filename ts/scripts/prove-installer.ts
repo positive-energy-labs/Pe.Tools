@@ -117,21 +117,12 @@ function install() {
   const head = read("git", ["rev-parse", "HEAD"]).stdout.trim();
   run("dotnet", ["tool", "restore"]);
   run("cmd.exe", ["/d", "/c", "pnpm --dir ts install --frozen-lockfile --prefer-offline"]);
-  const cert = read("dotnet", [
-    "tool",
-    "run",
-    "pe-sdk",
-    "--",
-    "dev-sign",
-    "--create-cert",
-    "false",
-    "--ensure-trust",
-    "false",
-    "--json",
-  ]);
-  need(cert.status === 0, cert.stderr || cert.stdout);
-  const { thumbprint } = JSON.parse(cert.stdout);
-  need(/^[a-f0-9]{40}$/i.test(thumbprint), "No SDK development certificate");
+  const [thumbprint] = powershell(String.raw`
+    Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert |
+      Where-Object { $_.Subject -in 'CN=PeSdk Dev Code Signing','CN=Pe.Revit.Sdk Dev Code Signing' -and
+        $_.HasPrivateKey -and $_.Verify() -and (Test-Path ("Cert:\CurrentUser\TrustedPublisher\" + $_.Thumbprint)) } |
+      Sort-Object NotAfter -Descending | Select-Object -First 1 -ExpandProperty Thumbprint`);
+  need(thumbprint && /^[a-f0-9]{40}$/i.test(thumbprint), "No trusted SDK development certificate");
   process.env.PeCodeSignThumbprint = thumbprint;
   const { folder, msi, sourceRevision, version } = readCandidate(pack(true));
   need(sourceRevision === head, `MSI built from ${sourceRevision}, expected ${head}`);
