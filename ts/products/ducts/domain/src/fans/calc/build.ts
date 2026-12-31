@@ -233,7 +233,7 @@ class Pricer {
             detail: p.unpriced!,
             closer: {
               kind: "ruling",
-              note: "check connected flows, size and table before stating a measured drop",
+              note: "Check connected flows, duct sizes and the table before entering a measured drop.",
             },
             ...(census ? { fitting: census } : {}),
           }),
