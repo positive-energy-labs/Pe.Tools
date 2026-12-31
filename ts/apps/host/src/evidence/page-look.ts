@@ -8,6 +8,19 @@ import { join } from "node:path";
 import { pageOpenUrl } from "../page-libraries.ts";
 
 const MAX_HEIGHT = 10_000;
+export const PAGE_CAPTURE_HEADER = "x-pe-page-capture";
+export const PAGE_CAPTURE_TOKEN = randomUUID();
+const isLoopbackPageUrl = (raw: string) => {
+  try {
+    const u = new URL(raw);
+    return (
+      (u.hostname === "127.0.0.1" || u.hostname === "localhost") &&
+      /^\/pages\/[^/]+(?:\/|$)/i.test(u.pathname)
+    );
+  } catch {
+    return false;
+  }
+};
 const BLOCKED = new Set(["Document", "Script", "Stylesheet", "Image", "Font", "Media"]);
 const MIME: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
@@ -82,7 +95,7 @@ async function renderPagePng(opts: {
       viewport: { width: opts.width, height: opts.height ?? 700 },
     });
     const run = async () => {
-      const page = await browser!.page(opts.home ? { url: opts.url, create: true } : undefined);
+      const page = await browser!.page(opts.home ? { create: true } : undefined);
       const failures: string[] = [];
       const pending = new Set<Promise<void>>();
       let loaded!: () => void;
@@ -102,13 +115,14 @@ async function renderPagePng(opts: {
         }
         opts.onEvent?.(e, page, (m) => failures.push(m), track);
       });
+      const headers = isLoopbackPageUrl(opts.url)
+        ? { ...opts.headers, [PAGE_CAPTURE_HEADER]: PAGE_CAPTURE_TOKEN }
+        : opts.headers;
       await Promise.all([
         page.send("Runtime.enable"),
         page.send("Page.enable"),
         page.send("Network.enable"),
-        ...(opts.headers
-          ? [page.send("Network.setExtraHTTPHeaders", { headers: opts.headers })]
-          : []),
+        ...(headers ? [page.send("Network.setExtraHTTPHeaders", { headers })] : []),
         page.send("Emulation.setDeviceMetricsOverride", {
           width: opts.width,
           height: opts.height ?? 700,
@@ -121,7 +135,7 @@ async function renderPagePng(opts: {
       if (nav.errorText) throw Error(nav.errorText);
       await load;
       await Promise.all(pending);
-      await page.evaluate(async (ms: number) => {
+      const text = await page.evaluate(async (ms: number) => {
         const w = window as Window & { pe?: { uiReady?: Promise<unknown> } };
         if (w.pe?.uiReady) await w.pe.uiReady.catch(() => undefined);
         if (document.fonts?.ready) await document.fonts.ready.catch(() => undefined);
@@ -133,7 +147,7 @@ async function renderPagePng(opts: {
           if (Number.isFinite(a.effect?.getComputedTiming().endTime)) a.finish();
           else a.cancel();
         }
-        return true;
+        return (document.body?.innerText ?? "").trim();
       }, opts.settleMs ?? 0);
       await Promise.all(pending);
       if (failures.length) throw Error(failures[0]!);
@@ -164,7 +178,7 @@ async function renderPagePng(opts: {
         },
         { timeoutMs: 15_000 },
       )) as { data: string };
-      return { bytes: Buffer.from(data, "base64"), width, height };
+      return { bytes: Buffer.from(data, "base64"), width, height, text };
     };
     return await (opts.timeoutMs
       ? Promise.race([

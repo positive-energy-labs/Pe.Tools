@@ -8,6 +8,9 @@ finds: pressure drop, pdrop, static pressure, esp, external static, friction, du
 
 Read one fan's pressure-drop calc. Each number is a sum along a path; an incomplete known subtotal is never required ESP.
 
+## Standalone straight-duct calculations (off-model)
+When the user asks for duct velocity, hydraulic/equivalent diameter, friction rate, or straight-duct pressure drop without a Revit model (or for a quick sizing check), never do hand arithmetic or re-implement Darcy-Weisbach formulas. Call `find({ card: "ducts" })` to inspect the `@pe/ducts` symbol card, then execute `@pe/ducts` (`solve`, `friction`, `rectSection`, `roundSection`, `darcyLoss`, `GALVANIZED_STEEL_ROUGHNESS`) via `run({ language: "ts", source })` and report the computed numbers directly.
+
 ## Find the fan, show its worksheet and explain the calculation
 1. Read route:reads.value (read fans.roster) with {target: <document key>, mark}: it returns only the ports whose mark matches, case-insensitive. Use the row's unitId and portIndex; marks are not unique, so several rows can return, and no row means no fan port carries that mark. Omit mark only when the whole roster is wanted. A family or type name (Fantech MUAS 10, Greenheck ESD-403) identifies a product, not the unit the person named; match the mark. Suggestions remain unconfirmed until the engineer rules.
 2. For a pressure-drop or ESP question about one identified fan, show its worksheet beside the conversation unless the user wants an answer only. Use pages.launch in a TypeScript run with key "route:fans.open", documentKey equal to the roster target and input {fan: {kind: "ids", ids: [code], active: code}}. Build code as "UniqueId:<uniqueId>#port:<portIndex>" from that roster row. Open once, then continue the calculation even if the view is unavailable.
@@ -66,5 +69,5 @@ When a sheet input is blank and the model or a document has the value, fill it y
 
 - Never grep raw snapshots or analysis artifacts for pressure drop.
 - Never elect groups, assign a system fan, or use circuit calculations, or network totals as the pressure-drop path.
-- Never compute pressure drop by hand or rebuild the engine in scripts.
+- Never compute pressure drop by hand or rebuild the engine in scripts; for standalone duct math, call `find({ card: "ducts" })` and execute `@pe/ducts` (`solve`, `friction`, `rectSection`, `roundSection`, `darcyLoss`, `GALVANIZED_STEEL_ROUGHNESS`) via `run({ language: "ts", source })`.
 - Never write required ESP from an incomplete calc or confuse a fan's rated ESP with its required ESP.
