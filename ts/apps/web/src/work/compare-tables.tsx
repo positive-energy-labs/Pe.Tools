@@ -23,15 +23,8 @@ const statusWords: Record<WorkRow["status"], string> = {
   "right-only": "right only",
 };
 const originWords = { observed: "Observed", proposed: "Proposed · unbuilt" } as const;
-const standingTone = {
-  confirmed: "done",
-  cancelled: "caution",
-  refused: "alarm",
-  incident: "alarm",
-} as const;
-
 export function SideHeading({ view, place }: { view: SideView; place: "left" | "right" }) {
-  const { side, rehearsals, scheduleReadings } = view;
+  const { side, scheduleReadings } = view;
   const unverified = scheduleReadings.filter((r) => r.state !== "verified");
   return (
     <section
@@ -42,11 +35,6 @@ export function SideHeading({ view, place }: { view: SideView; place: "left" | "
       <h2 className="m-0 font-strong">{side.label}</h2>
       <div className="flex flex-wrap items-baseline gap-1">
         <Chip dashed={side.origin !== "observed"}>{originWords[side.origin]}</Chip>
-        {side.rehearsalStanding && (
-          <Chip tone={standingTone[side.rehearsalStanding]}>
-            Rehearsal {side.rehearsalStanding}
-          </Chip>
-        )}
         <span className="text-ink-2">
           {side.selection.kind === "live" ? "Read" : "Sealed"}{" "}
           {new Date(side.atMs).toLocaleString()}
@@ -62,14 +50,6 @@ export function SideHeading({ view, place }: { view: SideView; place: "left" | "
         Space state{" "}
         {side.basisId ? <span className="font-mono">{side.basisId}</span> : "none attested"}
       </span>
-      {rehearsals.map((r) => (
-        <span key={r.run} data-compare-rehearsal={r.state}>
-          Rehearsal {r.state}
-          {r.answering ? " (answers this revision)" : ""}
-          {r.reason ? `: ${r.reason}` : ""} · {r.systems.length} systems ·{" "}
-          {r.restorationConfirmed ? "restoration confirmed" : "restoration unconfirmed"}
-        </span>
-      ))}
       {scheduleReadings.length > 0 && (
         <span className="text-ink-2" data-compare-readings={scheduleReadings.length}>
           Schedule readings kept: {scheduleReadings.length - unverified.length} verified
@@ -172,11 +152,6 @@ const pinMeasured = z.object({
   valueFt: z.number().nullable(),
   obstructions: z.array(z.string()),
 });
-const standing = z.object({
-  run: z.string().nullable(),
-  state: z.string(),
-  reason: z.string().nullable(),
-});
 const spatial = z.object({ status: z.string(), gap: z.unknown(), answer: z.unknown() });
 
 const staleGap = z.object({ role: z.literal("model-state"), reason: z.string() });
@@ -193,13 +168,8 @@ function staleBySide(result: CompareResult, side: "left" | "right") {
   return stale;
 }
 
-function measuredText(
-  kind: "pin" | "rehearsal" | "spatial",
-  value: unknown,
-  stale?: string,
-): string {
-  if (value === null || value === undefined)
-    return kind === "rehearsal" ? "not an alternative" : (stale ?? "not held on this side");
+function measuredText(kind: "pin" | "spatial", value: unknown, stale?: string): string {
+  if (value === null || value === undefined) return stale ?? "not held on this side";
   if (kind === "pin") {
     const pin = pinMeasured.safeParse(value).data;
     return pin
@@ -211,11 +181,6 @@ function measuredText(
           .filter(Boolean)
           .join(" · ")
       : valueText(value);
-  }
-  if (kind === "rehearsal") {
-    const s = standing.safeParse(value).data;
-    if (!s) return valueText(value);
-    return s.state === "none" ? "never rehearsed" : `${s.state}${s.reason ? `: ${s.reason}` : ""}`;
   }
   const measured = spatial.safeParse(value).data;
   if (!measured) return valueText(value);
@@ -279,8 +244,6 @@ export function MeasureTable({ result }: { result: CompareResult }) {
                       <a href={crossingHref(m.subject)}>
                         Crossing {pin ? pin.subject : m.subject.slice(0, 8)}
                       </a>
-                    ) : m.kind === "rehearsal" ? (
-                      "Rehearsal standing"
                     ) : (
                       `Offline ${m.subject} check`
                     )}
@@ -309,7 +272,7 @@ export function MeasureTable({ result }: { result: CompareResult }) {
         </table>
       ) : (
         <p role="status" className="text-ink-2">
-          Neither side keeps a crossing pin or a rehearsal, and no spatial check was asked.
+          Neither side keeps a crossing pin, and no spatial check was asked.
         </p>
       )}
       {unreadable.map((gaps, i) => (

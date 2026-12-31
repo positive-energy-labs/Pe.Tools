@@ -94,12 +94,10 @@ async function boot(isolatedRoot?: string, stamp: { state?: string; unread?: boo
         "ducts.snapshot.roster": () => network,
         "ducts.snapshot.walk": () => network,
         "ducts.tables": () => ({ folder: "/ashrae", tables: {}, missing: [], unsupported: {} }),
-        "ducts.heal.preview": () => heal(body, true),
         "ducts.heal": () => {
           sent.push(body);
           return heal(body, false);
         },
-        "ducts.assign-fan.preview": () => ({ ...body, previewOnly: true, outcome: "planned" }),
         "ducts.assign-fan": () => ({ ...body, previewOnly: false, outcome: "assigned" }),
       };
       const answer = answers[key];

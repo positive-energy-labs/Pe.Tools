@@ -6,7 +6,7 @@ import { PARAMETER_VALUES_ROUTE, parameterValuesDocSchema } from "../design-alte
 import { workHandleForRoute } from "../command.ts";
 import type { Command } from "../command.ts";
 import type { ProductCommand } from "../product.ts";
-import { ANY_ROUTE, workWriteCommands, writePreviewSchema } from "../write-intent.ts";
+import { ANY_ROUTE, verbRoutes, writePreviewSchema } from "../verb-route.ts";
 import { SHEET_COMMANDS } from "./sheet.ts";
 
 const selection = {
@@ -68,15 +68,10 @@ const sheetActions = {
     dirties: ["snapshot"],
   },
 } as const satisfies Record<string, Command>;
-const writes = workWriteCommands(
-  ANY_ROUTE,
-  SHEET_COMMANDS.apply,
-  sheetActions[SHEET_COMMANDS.apply],
-  {
-    derive: (doc) => ({ doc }),
-    preview: { key: SHEET_COMMANDS.plan, definition: sheetActions[SHEET_COMMANDS.plan] },
-  },
-);
+const writes = verbRoutes(ANY_ROUTE, SHEET_COMMANDS.apply, sheetActions[SHEET_COMMANDS.apply], {
+  derive: (doc) => ({ doc }),
+  preview: { key: SHEET_COMMANDS.plan, definition: sheetActions[SHEET_COMMANDS.plan] },
+});
 
 const putBack = {
   native: ["revit.detail.parameter-values", "revit.apply.parameter-values"],
@@ -123,7 +118,7 @@ export const sheetCommands = {
     input: z.strictObject({}),
     dirties: [],
   } as const,
-  ...workWriteCommands(PARAMETER_VALUES_ROUTE, "sheet.put-back", putBack, {
+  ...verbRoutes(PARAMETER_VALUES_ROUTE, "sheet.put-back", putBack, {
     derive: (doc) => {
       const choice = parameterValuesDocSchema.parse(doc).putBack?.edit?.value;
       if (!choice) throw Error("Stage putBack.edit from sheet.written first.");

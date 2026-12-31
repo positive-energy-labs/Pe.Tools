@@ -13,7 +13,6 @@ using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.HostContracts.Run;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.Product;
-using Pe.Shared.RevitData.Rehearsal;
 using Pe.Shared.Scripting.Analysis;
 using Pe.Shared.Scripting.Diagnostics;
 using Pe.Shared.Scripting.Execution;
@@ -146,7 +145,7 @@ public sealed class RevitScriptExecutionService(
             } else {
                 if (request.AllowIrreversible && request.Rollback)
                     throw new ArgumentException("'allowIrreversible' cannot be combined with 'rollback'.");
-                if (request.Rollback && RehearsalPolicy.ScriptPreviewRefusal(document is { IsWorkshared: true, IsDetached: false },
+                if (request.Rollback && Pe.Shared.RevitData.ScriptPreview.ScriptPreviewRefusal(document is { IsWorkshared: true, IsDetached: false },
                         document?.IsReadOnly ?? true, document?.IsModifiable ?? false) is { } reason)
                     throw new ArgumentException(reason);
             }

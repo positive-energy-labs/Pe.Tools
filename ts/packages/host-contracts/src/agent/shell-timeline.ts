@@ -35,7 +35,7 @@ const targetSchema = z.discriminatedUnion("kind", [
     pins: z.array(z.uuid()),
     evidence: z.array(
       z.strictObject({
-        kind: z.enum(["blocked-crossing", "unreadable-input", "rehearsal"]),
+        kind: z.enum(["blocked-crossing", "unreadable-input"]),
         subject: z.string(),
         state: z.enum(["confirmed", "cancelled", "refused", "incident"]).nullable(),
         text: z.string(),

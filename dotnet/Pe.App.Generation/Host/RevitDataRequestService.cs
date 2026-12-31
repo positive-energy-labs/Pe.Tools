@@ -22,7 +22,6 @@ using Pe.App.Generation.Documents;
 using Pe.App.Generation.ParameterLinks;
 using Pe.Revit.Operations;
 using Pe.Revit.Parameters;
-using Pe.Revit.Rehearsal;
 using Pe.Revit.Takeoff;
 using PeSdk.Public.Db;
 using PeSdk.Public.Identity;
@@ -32,7 +31,6 @@ using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Ducts;
 using Pe.Shared.RevitData.Mep;
-using Pe.Shared.RevitData.Rehearsal;
 using Pe.Shared.RevitData.Families;
 using Pe.Shared.RevitData.Schedules;
 using Pe.Shared.RevitData.Takeoffs;
@@ -136,77 +134,10 @@ internal static class RevitDataRequestService {
     }
 
     internal static DuctHealResult HealDuctsCore(DuctHealRequest request, ProjectDocument activeDocument, ModelWrite scope, CancellationToken cancellationToken) =>
-        HealDucts(request, activeDocument, false, scope, cancellationToken);
-
-    internal static DuctHealResult PreviewHealDuctsCore(DuctHealRequest request, ProjectDocument activeDocument, TransactRead scope, CancellationToken cancellationToken) =>
-        HealDucts(request, activeDocument, true, scope, cancellationToken);
-
-    private static DuctHealResult HealDucts(DuctHealRequest request, ProjectDocument activeDocument, bool preview, OperationScope scope, CancellationToken cancellationToken) {
-        var document = activeDocument.Value;
-        if (document.IsReadOnly)
-            throw BridgeOperationExceptions.Conflict("The active project document is read-only.",
-                [BridgeOperationExceptions.Issue("$", "DuctsDocumentReadOnly", "The active project document is read-only.", "Open a writable project document and retry.")]);
-        try {
-            if (!preview) return DuctHealer.Heal(document, request, false, scope, cancellationToken);
-            if (DuctWritePreflight.Refusal(document, request) is { } guard)
-                return DuctHealer.RefusedPreviewResult(request, guard);
-            var execution = DuctHealer.Rehearse(document, request, new RehearsalRunSpec(
-                "ducts.heal.preview", DuctHealer.ComputeRecipeSha(request),
-                Scope: (TransactRead)scope, CancellationToken: cancellationToken));
-            return UnwrapRehearsalPreview(document, execution, DuctHealer.TargetElementIds(request), cancellationToken);
-        } catch (BridgeOperationException) { throw; }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) {
-            Serilog.Log.Error(ex, "ducts.heal failed outside an item");
-            throw BridgeOperationExceptions.Unexpected("DuctsHealException", ex, "Run ducts.heal.preview and read each refusal, then retry.");
-        }
-    }
-
-    internal static T UnwrapRehearsalPreview<T>(Autodesk.Revit.DB.Document document, RehearsalExecution<T> execution, IEnumerable<long> ids, CancellationToken cancellationToken) {
-        var outcome = execution.Outcome;
-        if (outcome.State == RehearsalState.Cancelled) throw new OperationCanceledException(outcome.Reason, cancellationToken);
-        if (outcome.State == RehearsalState.Incident)
-            throw BridgeOperationExceptions.Unexpected("RehearsalRestorationIncident",
-                new InvalidOperationException(outcome.Reason ?? "Rehearsal restoration could not be confirmed."),
-                "Inspect Revit state before saving; uncertain restoration is an incident.");
-        if (outcome.State == RehearsalState.Refused) {
-            if (WorksharingDisclosures.Disclose(document, ids) is { } disclosed) {
-                var named = string.Join(", ", disclosed.Elements.Select(e => $"{e.Id} {e.Name} ({e.Status})"));
-                var message = $"Rehearsal refused on a workshared model. It could borrow {named}. No transaction was opened.";
-                throw BridgeOperationExceptions.Conflict(message, [BridgeOperationExceptions.Issue("$", "DuctsRehearsalWouldBorrow", message, $"Plan the write instead. {RehearsalPolicy.CopyDoor}")]);
-            }
-            var detail = outcome.Reason ?? "Rehearsal was refused before opening any transaction.";
-            throw BridgeOperationExceptions.Conflict(detail, [BridgeOperationExceptions.Issue("$", "RehearsalRefused", detail, "Resolve the rehearsal precondition and retry.")]);
-        }
-        return execution.Value!;
-    }
+        DuctHealer.Heal(activeDocument.Value, request, cancellationToken);
 
     internal static DuctAssignFanResult AssignDuctFanCore(DuctAssignFanRequest request, ProjectDocument activeDocument, ModelWrite scope, CancellationToken cancellationToken) =>
-        AssignDuctFan(request, activeDocument, false, scope, cancellationToken);
-
-    internal static DuctAssignFanResult PreviewAssignDuctFanCore(DuctAssignFanRequest request, ProjectDocument activeDocument, TransactRead scope, CancellationToken cancellationToken) =>
-        AssignDuctFan(request, activeDocument, true, scope, cancellationToken);
-
-    private static DuctAssignFanResult AssignDuctFan(DuctAssignFanRequest request, ProjectDocument activeDocument, bool preview, OperationScope scope, CancellationToken cancellationToken) {
-        var document = activeDocument.Value;
-        if (document.IsReadOnly)
-            throw BridgeOperationExceptions.Conflict("The active project document is read-only.",
-                [BridgeOperationExceptions.Issue("$", "DuctsDocumentReadOnly", "The active project document is read-only.", "Open a writable project document and retry.")]);
-        try {
-            if (!preview) return DuctFanAssigner.Assign(document, request, false, scope, cancellationToken);
-            if (DuctWritePreflight.Refusal(document, request) is { } guard)
-                return DuctFanAssigner.RefusedResult(document, request, true, guard);
-            var execution = DuctFanAssigner.Rehearse(document, request, new RehearsalRunSpec(
-                "ducts.assign-fan.preview", DuctFanAssigner.ComputeRecipeSha(request),
-                Scope: (TransactRead)scope, CancellationToken: cancellationToken));
-            return UnwrapRehearsalPreview(document, execution, [request.SystemId, request.UnitId], cancellationToken);
-        } catch (BridgeOperationException) { throw; }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) {
-            Serilog.Log.Error(ex, "ducts.assign-fan failed outside its guards");
-            throw BridgeOperationExceptions.Unexpected("DuctsAssignFanException", ex, "Run ducts.assign-fan.preview and read its refusal, then retry.");
-        }
-    }
+        DuctFanAssigner.Assign(activeDocument.Value, request, cancellationToken);
 
     internal static DuctTablesData GetDuctTablesCore(DuctTablesRequest request) {
         try {
@@ -387,7 +318,7 @@ internal static class RevitDataRequestService {
         return WithOperationErrors("ScheduleQueryException", () => ScheduleQueryCollector.Collect(document, request.Query, schedule));
     }
 
-    internal static LoadedFamiliesMatrixData GetLoadedFamiliesMatrixCore(LoadedFamiliesMatrixRequest request, RevitDocument activeDocument, TransactRead scope, CancellationToken cancellationToken) {
+    internal static LoadedFamiliesMatrixData GetLoadedFamiliesMatrixCore(LoadedFamiliesMatrixRequest request, RevitDocument activeDocument, CancellationToken cancellationToken) {
         var filter = ValidateMatrixFilter(request);
         var document = activeDocument.Value;
 

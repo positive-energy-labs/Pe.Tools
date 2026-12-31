@@ -9,7 +9,7 @@ import {
   type CatalogWork,
   type Command,
   type WorkPath,
-  type WriteBoundaryBinding,
+  type VerbRoute,
 } from "@pe/host-contracts/agent";
 import type { RouteStateSpec } from "@pe/host-contracts/agent/route-state";
 import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
@@ -56,16 +56,16 @@ export function catalogWorkExecutors(
   documentMark?: ProductDocumentMark,
   definitions: Record<
     string,
-    Command & { work: { route: string }; writeBoundary: WriteBoundaryBinding }
+    Command & { work: { route: string }; verbRoute: VerbRoute }
   > = catalogWorkCommands as never,
 ): Record<string, CoreCommand<any, any>> {
   return Object.fromEntries(
     Object.entries(definitions).map(([key, definition]) => {
       const owner = definition.work.route as Owner;
       const work = catalogWorks[owner] as CatalogWork<z.ZodType, unknown>;
-      const previewOnly = definition.writeBoundary.phase === "preview";
+      const previewOnly = definition.verbRoute.phase === "preview";
       const cmd = productWorkWrite(
-        { key, input: workAdmissionSchema, writeBoundary: definition.writeBoundary },
+        { key, input: workAdmissionSchema, verbRoute: definition.verbRoute },
         { route: owner, schema: work.schema, editable: [] },
         documentMark,
         Effect.fn("CatalogWork.bind")(function* (ctx) {

@@ -38,8 +38,8 @@ public sealed class DuctHealPinnedProofTests {
             before = State(doc);
             var previewed = ObservedDuctWrites.Heal(doc, request, true).Groups.Single();
             Assert.Multiple(() => {
-                Assert.That(previewed.Outcome, Is.EqualTo("planned"), previewed.Reason);
-                Assert.That(previewed.Items.Single().Outcome, Is.EqualTo("planned"), previewed.Items.Single().Reason);
+                Assert.That(previewed.Outcome, Is.EqualTo("healed"), previewed.Reason);
+                Assert.That(previewed.Items.Single().Outcome, Is.EqualTo("healed"), previewed.Items.Single().Reason);
                 Assert.That(previewed.Items.Single().How, Is.EqualTo("union"));
                 Assert.That(State(doc), Is.EqualTo(before), "Stage B rehearsal preview must restore the document");
             });

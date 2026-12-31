@@ -173,10 +173,8 @@ public sealed class OpScopeProofTests {
             }
 
             var runs = new (string Key, MemberProof Ran)[] {
-                ("family.look", this.Run(Pe.App.Host.FamilyVerifyBridgeOps.Look, new { outDir = Path.Combine(output, "look") }, family)),
-                ("family.loadTest", this.Run(Pe.App.Host.FamilyVerifyBridgeOps.LoadTest, new { outDir = Path.Combine(output, "load") }, family)),
-                ("ducts.heal.preview", this.Run(RevitDataRequestService.PreviewHealDuctsCore, new { groups = Array.Empty<object>() }, project)),
-                ("ducts.assign-fan.preview", this.Run(RevitDataRequestService.PreviewAssignDuctFanCore, new { systemId = 1, unitId = 2 }, project)),
+                ("family.look", MemberProof.Run(this._ui, family, Pe.App.Host.FamilyVerifyBridgeOps.Look, new { outDir = Path.Combine(output, "look") }, preview: true)),
+                ("family.loadTest", MemberProof.Run(this._ui, family, Pe.App.Host.FamilyVerifyBridgeOps.LoadTest, new { outDir = Path.Combine(output, "load") }, preview: true)),
                 ("revit.matrix.loaded-families", this.Run(RevitDataRequestService.GetLoadedFamiliesMatrixCore, new { budget = new { maxEntries = 2 } }, project))
             };
             Assert.Multiple(() => {

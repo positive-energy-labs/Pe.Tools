@@ -100,7 +100,7 @@ export function AlternativeDetail(p: {
         ))
       ) : (
         <span className="text-ink-2" data-evidence="none">
-          No blocked crossing, unreadable input or rehearsal kept for this revision
+          No blocked crossing or unreadable input kept for this revision
         </span>
       )}
       <span>

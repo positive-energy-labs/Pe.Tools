@@ -183,21 +183,18 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
       expect(data.tiers.map(({ tier }) => tier).sort()).toEqual(["firm", "project", "user"]);
     }
 
-    const summary = await call("bridge.sessions.summary");
-    expect.soft(summary.status, "bridge.sessions.summary").toBe(200);
+    const summary = await call("host.topology");
+    expect.soft(summary.status, "host.topology").toBe(200);
     if (summary.ok) {
-      const data = Schema.decodeUnknownSync(
-        builtinLocalSchemas["bridge.sessions.summary"].response,
-      )(await summary.json());
+      const data = Schema.decodeUnknownSync(builtinLocalSchemas["host.topology"].response)(
+        await summary.json(),
+      );
       expect(data).toMatchObject({
-        bridgeIsConnected: false,
-        sessionId: null,
-        activeDocument: null,
-        openDocumentCount: 0,
+        sessions: [],
       });
     }
 
-    const absentSession = await call("bridge.sessions.summary", {
+    const absentSession = await call("host.topology", {
       [HOST_RPC_BRIDGE_SESSION_HEADER]: "missing-attachment",
     });
     expect(absentSession.status).toBe(503);
@@ -218,9 +215,6 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
       expect(mutation.status, key).toBe(409);
       expect(mutation.headers.get("x-pe-refusal"), key).toBe("operation.mutation");
     }
-    const untargeted = await call("rehearsal.run");
-    expect(untargeted.status).toBe(409);
-    expect(untargeted.headers.get("x-pe-refusal")).toBe("read.target");
 
     const asset = await fetch(`${base}/a.txt`);
     expect(asset.status).toBe(200);

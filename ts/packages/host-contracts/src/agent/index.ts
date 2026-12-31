@@ -54,7 +54,7 @@ export * from "./target.ts";
 export * from "./thread-work.ts";
 export * from "./turn-element-names.ts";
 export * from "./refusal.ts";
-export * from "./write-intent.ts";
+export * from "./verb-route.ts";
 
 export * from "./value.ts";
 export * from "./work-value.ts";

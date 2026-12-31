@@ -701,14 +701,14 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(stale.failure.status).toBe(409);
       }
 
-      const rehearsal = yield* read
-        .native("rehearsal.native-run", {
-          via: "rehearsal.run",
-          request: { kind: "duct-heal", ductHeal: { groups: [] } },
+      const planned = yield* read
+        .native("family.look", {
+          via: null,
+          request: { outDir: "out" },
           target: { kind: "document", key: DOC_KEY_1 },
         })
         .pipe(Effect.provide(readEnv));
-      expect(rehearsal.body).toEqual({ echoedKey: "rehearsal.native-run" });
+      expect(planned.body).toEqual({ echoedKey: "family.look" });
     }),
   );
 
@@ -2723,7 +2723,7 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
                   callNumber = walkDispatches;
                   yield* Deferred.succeed(firstWalkStarted, undefined);
                   yield* Deferred.await(releaseWalk);
-                } else if (key === "rehearsal.native-run") {
+                } else if (key === "family.look") {
                   transactDispatches += 1;
                   callNumber = transactDispatches;
                   if (callNumber === 1) {
@@ -2841,24 +2841,24 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
         expect(rev2Env.deps).toContain(feedDep.document(DOC_KEY_1));
 
         const transactArgs = {
-          via: "rehearsal.run",
-          request: { kind: "duct-heal" as const, ductHeal: { groups: [] } },
+          via: null,
+          request: { outDir: "out" },
           target: { kind: "document" as const, key: DOC_KEY_1 },
           share: true as const,
         };
         const t1 = yield* Effect.forkChild(
-          read.native("rehearsal.native-run", transactArgs).pipe(Effect.provide(human.env)),
+          read.native("family.look", transactArgs).pipe(Effect.provide(human.env)),
         );
         yield* Deferred.await(firstTransactStarted);
         const t2 = yield* Effect.forkChild(
-          read.native("rehearsal.native-run", transactArgs).pipe(Effect.provide(anonymous.env)),
+          read.native("family.look", transactArgs).pipe(Effect.provide(anonymous.env)),
         );
         yield* Effect.repeat(Effect.yieldNow, { times: 20 });
         yield* Deferred.succeed(releaseTransact, undefined);
         const [tr1, tr2] = yield* Effect.all([Fiber.join(t1), Fiber.join(t2)]);
         expect(transactDispatches).toBe(2);
-        expect(tr1.body).toEqual({ echoedKey: "rehearsal.native-run", call: 1 });
-        expect(tr2.body).toEqual({ echoedKey: "rehearsal.native-run", call: 2 });
+        expect(tr1.body).toEqual({ echoedKey: "family.look", call: 1 });
+        expect(tr2.body).toEqual({ echoedKey: "family.look", call: 2 });
       }),
   );
 });

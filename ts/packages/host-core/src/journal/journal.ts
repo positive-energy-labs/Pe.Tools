@@ -1,3 +1,4 @@
+import { Work } from "../staged-plan.ts";
 import type { NativeStepEvidence } from "../ports.ts";
 import { evidenceFor } from "./cell-proof.ts";
 import { z } from "zod";
@@ -146,6 +147,7 @@ interface Draft {
   targets?: ActionReceipt["targets"];
   retirements: ActionReceipt["retirements"];
   previewRef?: string;
+  stagedPlan?: ActionReceipt["stagedPlan"];
   boundRetirement?: PersistedBoundRetirement;
   cancellationRequested?: true;
   result?: unknown;
@@ -339,8 +341,39 @@ function save(
   at: number,
   evidence?: { readonly step: string; readonly sha: Sha256 },
   onFact?: FactCollector,
+  settlement: "verified" | "interrupted" | "source" = "interrupted",
 ) {
   const { draft } = row;
+  if (
+    settlement !== "source" &&
+    draft.previewRef &&
+    draft.previewRef !== draft.id &&
+    draft.claims.some((c) => c.kind === "receipt" && c.id === draft.previewRef) &&
+    draft.state !== "running"
+  ) {
+    const original = load(db, draft.previewRef);
+    const plan = original?.draft.stagedPlan;
+    if (
+      original &&
+      plan?.state === "staged" &&
+      original.draft.state === "succeeded" &&
+      original.draft.previewRef !== draft.id
+    ) {
+      original.draft.stagedPlan =
+        settlement !== "verified" || draft.state !== "succeeded"
+          ? Work.invalidatePlan(
+              plan,
+              draft.id,
+              draft.error ?? "Write outcome uncertain. Inspect Revit before restaging.",
+            )
+          : draft.key === "work.discardPlan"
+            ? Work.discardPlan(plan, draft.id)
+            : draft.stagedPlan
+              ? Work.invalidatePlan(plan, draft.id, "Superseded by a newly reviewed draft.")
+              : Work.commitPlan(plan, draft.id);
+      save(db, original, at, undefined, onFact, "source");
+    }
+  }
   const stamps = draft.steps.flatMap((step) =>
     step.dispatchedAt ? [Date.parse(step.dispatchedAt)] : [],
   );
@@ -1493,9 +1526,11 @@ export const makeJournal = () =>
               exit.value.result !== undefined
             )
               draft.result = exit.value.result;
+            if (draft.state === "succeeded" && Exit.isSuccess(exit) && exit.value.stagedPlan)
+              draft.stagedPlan = exit.value.stagedPlan;
             draft.retirements = settleCells(tx, draft, at, onFact);
             remark(tx, draft, ran);
-            save(tx, row, at, undefined, onFact);
+            save(tx, row, at, undefined, onFact, Exit.isSuccess(exit) ? "verified" : "interrupted");
             if (draft.state === "unknown") parked.set(id, park);
           })
           .pipe(Effect.mapError(storage));
@@ -1655,7 +1690,7 @@ export const makeJournal = () =>
         const cells = retirementCellsSchema.safeParse(bound.retirementCells ?? []);
         if (!cells.success)
           return yield* refuse("retirement.invalid-cell", cells.error.message, 422);
-        const previewRef = bound.previewRef ?? options?.previewRef;
+        const previewRef = bound.previewRef;
         const claims: Claim[] = [...bound.claims];
         if (
           bound.previewRef &&
@@ -1692,7 +1727,10 @@ export const makeJournal = () =>
                 const refused =
                   book.refusal(caller, "admit") ??
                   claimConflict(tx, draft.claims) ??
-                  workRefusal(tx, draft);
+                  workRefusal(tx, draft) ??
+                  (draft.previewRef && load(tx, draft.previewRef)?.draft.stagedPlan?.settlement
+                    ? refuse("preview.stale", "This plan already settled. Inspect its receipt.")
+                    : null);
                 if (refused) return { kind: "refused" as const, refused };
                 if (cells.data.length) {
                   draft.boundRetirement = {

@@ -68,7 +68,7 @@ function doorRefusals(product: Declared): string[] {
   const sheet = product.sheetWrites;
   const acts = [
     ...Object.entries(product.commands).map(([key, command]) => {
-      const boundary = "writeBoundary" in command ? command.writeBoundary : undefined;
+      const boundary = "verbRoute" in command ? command.verbRoute : undefined;
       const preview =
         boundary &&
         typeof boundary === "object" &&

@@ -3,15 +3,15 @@ using Pe.Revit.FamilyFoundry.Verify;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData.Families;
 using FamilyDocument = Pe.Revit.Operations.FamilyDocument;
-using TransactRead = Pe.Revit.Operations.TransactRead;
+using ModelWrite = Pe.Revit.Operations.ModelWrite;
 
 namespace Pe.App.Host;
 
 internal static class FamilyVerifyBridgeOps {
-    internal static FamilyLookData Look(FamilyLookRequest request, FamilyDocument document, TransactRead scope) =>
-        WithoutDialogs(() => scope.Run("family.look", () => document.Value.LookFamily(request)));
+    internal static FamilyLookData Look(FamilyLookRequest request, FamilyDocument document, ModelWrite scope) =>
+        WithoutDialogs(() => document.Value.LookFamily(request));
 
-    internal static FamilyLoadTestData LoadTest(FamilyLoadTestRequest request, FamilyDocument document, TransactRead scope) =>
+    internal static FamilyLoadTestData LoadTest(FamilyLoadTestRequest request, FamilyDocument document, ModelWrite scope) =>
         WithoutDialogs(() => document.Value.LoadTestFamily(request, scope));
 
     private static T WithoutDialogs<T>(Func<T> run) {

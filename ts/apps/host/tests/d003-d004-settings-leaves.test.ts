@@ -1222,7 +1222,8 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
     expect(applied).toMatchObject({
       caller: planner,
       claims: [{ kind: "receipt", id: preview.id }],
-      state: "succeeded",
+      state: "incomplete",
+      error: expect.stringContaining("Not every reviewed family"),
       previewRef: preview.id,
       retirements: [{ paths: [["cells", cells[0], "edit"]] }],
       result: {
@@ -1279,7 +1280,8 @@ test("Families seals one preview reference, retires evidenced leaves and invalid
     expect(
       await client.execute("families.apply", { ...patchInput, previewRef: patchPlan.id }),
     ).toMatchObject({
-      state: "succeeded",
+      state: "incomplete",
+      error: expect.stringContaining("Not every reviewed family"),
       retirements: [],
     });
     const afterPartial = await settle(

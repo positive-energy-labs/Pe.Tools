@@ -51,8 +51,8 @@ public enum PlacementFailureKind {
 [Description(
     "Request to execute one placement build action (Solve, Convert, or Keep) through the single native owner.\n" +
     "ExpectedGeneration and ExpectedDraftDigest pin the draft the action acts on, for\n" +
-    "every action, with or without an intent (Pin). A build citing a rehearsal of\n" +
-    "\"convert the current draft\" carries both from that rehearsal's record (PlacementDraftIdentity).\n            ")]
+    "every action, with or without an intent.")]
+
 public sealed record PlacementBuildRequest(
     PlacementBuildAction Action,
     string Level,
@@ -112,3 +112,6 @@ public sealed record PlacementBuildOutcome(
     bool ClearanceVerified,
     string Report
 );
+
+public sealed record DraftMember(string UniqueId, IReadOnlyList<double> Geometry);
+public sealed record PlacementInspection(string DocumentKey, string Generation, string Digest, IReadOnlyList<DraftMember> Members);

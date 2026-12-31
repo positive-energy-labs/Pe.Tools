@@ -5,7 +5,6 @@ import { SpaceRunner, SpaceStagingInbox, type SpaceStagingReceipt } from "../src
 import { checkpointHistoryLayer } from "../src/history/index.ts";
 import { FactClock, sha256Hex } from "../src/index.ts";
 import { workRoutesLayer } from "../src/journal/index.ts";
-import { rehearsalOutcomesLayer } from "../src/rehearsal/index.ts";
 import { designSelectionResolverLayer } from "../src/selection/index.ts";
 import { OBSERVED } from "../src/selection/schema.ts";
 import {
@@ -65,13 +64,7 @@ export const boot = (
 ) =>
   designSelectionResolverLayer.pipe(
     Layer.provideMerge(checkpointHistoryLayer.pipe(Layer.provideMerge(workRoutesLayer))),
-    Layer.provideMerge(
-      Layer.mergeAll(
-        rehearsalOutcomesLayer.pipe(Layer.provideMerge(spaceObservationsLayer)),
-        heavyReadCacheLayer,
-        services,
-      ),
-    ),
+    Layer.provideMerge(Layer.mergeAll(spaceObservationsLayer, heavyReadCacheLayer, services)),
     Layer.provideMerge(
       Layer.mergeAll(createInMemoryTestLayer({ durable }).layer, FactClock.layer()),
     ),

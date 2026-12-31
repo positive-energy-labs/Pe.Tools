@@ -28,34 +28,6 @@
     ]
   },
   {
-    "key": "document.temporary.release",
-    "displayName": "Release a temporary document",
-    "costTier": "Mutation",
-    "visibility": "EscalationVisible",
-    "needs": "nothing",
-    "description": "Release only the native lifetime owned by acquisitionId. Default refuses changes since acquisition; discard is an explicit decision. Borrowed documents never close. A recovery-required result needs a user decision. Does not load a family back.",
-    "searchTerms": ["release temporary", "close temporary copy", "clean up temporary"],
-    "safeDefaultRequestJson": true,
-    "subject": "None",
-    "effect": "SessionWrite",
-    "member": "cs:Pe.Revit.Global.Services.Host.RevitDataRequestService.ReleaseTemporaryDocument",
-    "request": "TemporaryDocumentReleaseRequest",
-    "response": "TemporaryDocumentData"
-  },
-  {
-    "key": "document.temporary.status",
-    "displayName": "Find a temporary document again",
-    "visibility": "EscalationVisible",
-    "needs": "nothing",
-    "description": "Recover a temporary document by its original acquisitionId without opening it again. SDK op result uses the returned recoveryId.",
-    "searchTerms": ["temporary document", "recover temporary", "is the temporary copy still open"],
-    "safeDefaultRequestJson": true,
-    "subject": "None",
-    "member": "cs:Pe.Revit.Global.Services.Host.RevitDataRequestService.TemporaryDocumentStatus",
-    "request": "TemporaryDocumentStatusRequest",
-    "response": "TemporaryDocumentData"
-  },
-  {
     "key": "ducts.apply",
     "displayName": "Apply Duct Losses",
     "costTier": "Mutation",
@@ -126,22 +98,6 @@
     "examples": ["{ \"systemId\": 6103113, \"unitId\": 9668311 }"]
   },
   {
-    "key": "ducts.assign-fan.preview",
-    "displayName": "Preview Duct System Fan",
-    "costTier": "Mutation",
-    "visibility": "EscalationVisible",
-    "needs": "project-document",
-    "description": "Run the ducts.assign-fan write and its read back through the single native rehearsal owner (Stage B: TransactionGroup + inner Commit + RollBack). Enforces the portable legality gate before any transaction: refuses existing-element edits on a workshared model (file-central or cloud), naming the elements it could borrow. Same request and result as ducts.assign-fan; nothing is committed.",
-    "searchTerms": ["ducts", "fan", "preview"],
-    "safeDefaultRequestJson": true,
-    "subject": "System",
-    "touches": "Topology",
-    "effect": "TransactRead",
-    "member": "cs:Pe.Revit.Global.Services.Host.RevitDataRequestService.PreviewAssignDuctFanCore",
-    "request": "DuctAssignFanRequest",
-    "response": "DuctAssignFanResult"
-  },
-  {
     "key": "ducts.heal",
     "displayName": "Heal Duct Geometry",
     "costTier": "Mutation",
@@ -159,22 +115,6 @@
     "examples": [
       "{ \"groups\": [{ \"group\": \"g12345\", \"items\": [{ \"key\": \"cap:12345:1\", \"kind\": \"cap\", \"end\": \"12345:1\" }, { \"key\": \"join:12350:0|12351:1\", \"kind\": \"join\", \"end\": \"12350:0\", \"other\": \"12351:1\" }] }] }"
     ]
-  },
-  {
-    "key": "ducts.heal.preview",
-    "displayName": "Preview Duct Heal",
-    "costTier": "Mutation",
-    "visibility": "EscalationVisible",
-    "needs": "project-document",
-    "description": "Run every ducts.heal group through the single native rehearsal owner (Stage B: TransactionGroup + inner Commit + RollBack). Enforces the portable legality gate before any transaction: refuses existing-element edits on a workshared model (file-central or cloud), naming the elements it could borrow. Same request and result as ducts.heal; nothing is committed.",
-    "searchTerms": ["ducts", "heal", "preview"],
-    "safeDefaultRequestJson": true,
-    "subject": "Elements",
-    "touches": "Geometry",
-    "effect": "TransactRead",
-    "member": "cs:Pe.Revit.Global.Services.Host.RevitDataRequestService.PreviewHealDuctsCore",
-    "request": "DuctHealRequest",
-    "response": "DuctHealResult"
   },
   {
     "key": "ducts.put-back",
@@ -273,7 +213,7 @@
     "safeDefaultRequestJson": true,
     "subject": "FamilyDocument",
     "touches": "Geometry",
-    "effect": "TransactRead",
+    "effect": "Read",
     "member": "cs:Pe.App.Host.FamilyFoundryBridgeOps.PlanLoaded",
     "request": "FamiliesPlanRequest",
     "response": "FamilyFoundryPlanData"
@@ -405,21 +345,6 @@
     "response": "FamilyOpenData"
   },
   {
-    "key": "family.temporary.acquire",
-    "displayName": "Open a spare copy of a loaded family",
-    "costTier": "Mutation",
-    "visibility": "EscalationVisible",
-    "needs": "project-document",
-    "description": "Acquire an independent inactive copy of a loaded family for multiple calls. Retain acquisitionId before calling; retry only with that ID. Use the returned exact document ref for each query/action. Release at turn end; unchanged cleanup never saves or loads back.",
-    "searchTerms": ["family copy", "temporary family", "work on a family copy"],
-    "safeDefaultRequestJson": true,
-    "subject": "Elements",
-    "effect": "SessionWrite",
-    "member": "cs:Pe.Revit.Global.Services.Host.RevitDataRequestService.AcquireTemporaryFamily",
-    "request": "TemporaryFamilyAcquireRequest",
-    "response": "TemporaryDocumentData"
-  },
-  {
     "key": "host.ops.catalog",
     "displayName": "List what this Revit can run",
     "visibility": "EscalationVisible",
@@ -524,7 +449,7 @@
     "costTier": "Mutation",
     "visibility": "EscalationVisible",
     "needs": "project-document",
-    "description": "Execute placement Solve, Manual/Automatic Convert, or Keep on the live project document with pre-mutation live target recheck, Settled Decision #1 rollback/keep invariants, FE #3 lookalike preservation, and FE #4 terminal loop-back refusal inside one non-modal RejectErrors transaction. Called through the host build orchestrator via ActionJournal.",
+    "description": "Solve the reviewed draft or convert and Keep the inspected placeholders with live target, joint, clearance and identity checks.",
     "searchTerms": ["placement", "build", "convert", "keep", "duct", "draft", "rollback"],
     "safeDefaultRequestJson": true,
     "touches": "Geometry",
@@ -534,6 +459,31 @@
     "request": "PlacementBuildRequest",
     "response": "PlacementBuildOutcome",
     "examples": ["{ \"action\": \"convert\", \"mode\": \"manual\", \"level\": \"Level 1\" }"]
+  },
+  {
+    "key": "placement.discard",
+    "displayName": "Discard placement draft",
+    "needs": "project-document",
+    "description": "Discard the exact placeholder generation and live geometry.",
+    "searchTerms": ["placement"],
+    "internal": true,
+    "member": "cs:Pe.App.Host.PlacementBuildOps.Discard",
+    "request": "PlacementBuildRequest",
+    "response": "PlacementInspection",
+    "effect": "ModelWrite",
+    "costTier": "Mutation",
+    "touches": "Geometry"
+  },
+  {
+    "key": "placement.inspect",
+    "displayName": "Inspect placement draft",
+    "needs": "project-document",
+    "description": "Inspect the exact placeholder generation and live geometry.",
+    "searchTerms": ["placement"],
+    "internal": true,
+    "member": "cs:Pe.App.Host.PlacementBuildOps.Inspect",
+    "request": "PlacementBuildRequest",
+    "response": "PlacementInspection"
   },
   {
     "key": "pod.member.compose",
@@ -608,33 +558,6 @@
     "member": "cs:Pe.Revit.Global.Services.Host.ProjectHomeOps.Set",
     "request": "ProjectHomeSetRequest",
     "response": "ProjectHomeGetData"
-  },
-  {
-    "key": "rehearsal.native-run",
-    "displayName": "Run Rehearsal",
-    "costTier": "Expensive",
-    "visibility": "EscalationVisible",
-    "needs": "project-document",
-    "description": "Rehearse one alternative revision (duct-heal, duct-assign-fan or placement-commit) in a writable non-workshared document. Read systems and optional Space evidence before rollback. Select a saved alternative by id and revision. Created IDs describe only this run. Read a confirmed capture through space.query with alternative.rehearsal set to the run id.",
-    "searchTerms": [
-      "rehearsal",
-      "preview",
-      "trial",
-      "rollback",
-      "alternative",
-      "ducts",
-      "placement"
-    ],
-    "safeDefaultRequestJson": true,
-    "touches": "Geometry",
-    "effect": "TransactRead",
-    "internal": true,
-    "member": "cs:Pe.App.Host.RehearsalBridgeOps.Run",
-    "request": "RehearsalRunRequest",
-    "response": "RehearsalOutcome",
-    "examples": [
-      "{ \"kind\": \"duct-heal\", \"alternative\": { \"id\": \"de85c76b-fe5a-45ba-a8d2-51f974c4a845\", \"revision\": 0 }, \"ductHeal\": { \"groups\": [] } }"
-    ]
   },
   {
     "key": "revit.apply.command.execute",
@@ -1256,7 +1179,7 @@
       "family-snapshot"
     ],
     "safeDefaultRequestJson": true,
-    "effect": "TransactRead",
+    "effect": "Read",
     "member": "cs:Pe.Revit.Global.Services.Host.RevitDataRequestService.GetLoadedFamiliesMatrixCore",
     "request": "LoadedFamiliesMatrixRequest",
     "response": "LoadedFamiliesMatrixData",

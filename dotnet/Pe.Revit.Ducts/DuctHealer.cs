@@ -3,10 +3,8 @@ using Autodesk.Revit.DB.Mechanical;
 using Autodesk.Revit.DB.Structure;
 using Pe.Revit.Failures;
 using Pe.Revit.Operations;
-using Pe.Revit.Rehearsal;
 using PeSdk.Public.Db;
 using Pe.Shared.RevitData.Ducts;
-using Pe.Shared.RevitData.Rehearsal;
 using Serilog;
 
 namespace Pe.Revit.Ducts;
@@ -30,44 +28,22 @@ public static class DuctHealer {
     public static DuctHealResult Heal(
         Document doc,
         DuctHealRequest request,
-        bool preview,
-        OperationScope? scope = null,
         CancellationToken cancellationToken = default
     ) {
-        if (DuctWritePreflight.Refusal(doc, request) is { } guard) return RefusedPreviewResult(request, guard) with { PreviewOnly = preview };
-        if (preview) {
-            var execution = Rehearse(doc, request, new("ducts.heal.preview", ComputeRecipeSha(request),
-                Scope: (TransactRead?)scope, CancellationToken: cancellationToken));
-            if (execution.Outcome.State == RehearsalState.Cancelled)
-                throw new OperationCanceledException(execution.Outcome.Reason, cancellationToken);
-            if (execution.Outcome.State == RehearsalState.Incident)
-                throw new InvalidOperationException(execution.Outcome.Reason ?? "Duct heal preview restoration was uncertain.");
-            if (execution.Outcome.State == RehearsalState.Refused)
-                return RefusedPreviewResult(request, execution.Outcome.Reason ?? "Rehearsal refused by legality gate.");
-            return execution.Value!;
-        }
-
-        return RunGroups(doc, request, false, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (DuctWritePreflight.Refusal(doc, request) is { } guard) return RefusedResult(request, guard);
+        return RunGroups(doc, request, cancellationToken);
     }
 
-    private static DuctHealResult RunGroups(Document doc, DuctHealRequest request, bool preview, CancellationToken token) {
+    private static DuctHealResult RunGroups(Document doc, DuctHealRequest request, CancellationToken token) {
         var groups = new List<DuctHealGroupOutcome>();
         var warnings = new List<string>();
         foreach (var group in request.Groups) {
             token.ThrowIfCancellationRequested();
-            groups.Add(Group(doc, group, preview, warnings, token));
+            groups.Add(Group(doc, group, warnings, token));
         }
-        return BuildResult(preview, groups) with { Warnings = warnings.Count > 0 ? warnings : null };
+        return BuildResult(groups) with { Warnings = warnings.Count > 0 ? warnings : null };
     }
-
-    internal static RehearsalExecution<DuctHealResult> Rehearse(
-        Document doc, DuctHealRequest request, RehearsalRunSpec? spec = null
-    ) => RehearsalRunner.RunInPlace(doc, spec ?? new("ducts.heal.preview", ComputeRecipeSha(request)),
-        ctx => RunGroups(doc, request, true, ctx.CancellationToken),
-        (ctx, result) => CollectSystems(ctx, result));
-
-    internal static string ComputeRecipeSha(DuctHealRequest request) =>
-        RehearsalIdentityRules.ComputeRecipeSha256(new RehearsalRunRequest(RehearsalRecipeKind.DuctHeal, DuctHeal: request));
 
     internal static IReadOnlyList<long> TargetElementIds(DuctHealRequest request) =>
         ElementIds(request.Groups.SelectMany(g => g.Items));
@@ -79,15 +55,15 @@ public static class DuctHealer {
             .Distinct()
             .ToArray();
 
-    private static DuctHealResult BuildResult(bool preview, List<DuctHealGroupOutcome> groups) {
+    private static DuctHealResult BuildResult(List<DuctHealGroupOutcome> groups) {
         var items = groups.SelectMany(g => g.Items).ToList();
-        return new DuctHealResult(preview, groups, new DuctHealCounts(
-            items.Count(i => i.Outcome == "planned"),
+        return new DuctHealResult(false, groups, new DuctHealCounts(
+            0,
             items.Count(i => i.Outcome == "healed"),
             items.Count(i => i.Outcome == "refused")));
     }
 
-    internal static DuctHealResult RefusedPreviewResult(DuctHealRequest request, string reason) {
+    private static DuctHealResult RefusedResult(DuctHealRequest request, string reason) {
         var groups = request.Groups.Select(g => new DuctHealGroupOutcome(
             g.Group,
             "refused",
@@ -95,53 +71,21 @@ public static class DuctHealer {
             g.Items.Select(i => Outcome(i, null, "refused", reason, null)).ToList(),
             [],
             [])).ToList();
-        return BuildResult(preview: true, groups);
+        return BuildResult(groups);
     }
 
-    internal static IReadOnlyList<DuctSystem> CollectSystems(
-        RehearsalStepContext ctx, DuctHealResult? result = null, DuctSystem? assigned = null
-    ) {
-        var doc = ctx.Document;
-        var byId = new Dictionary<long, DuctSystem>();
-        void Add(MechanicalSystem? m) {
-            if (m is not null && !byId.ContainsKey(m.Id.Value()))
-                byId[m.Id.Value()] = DuctSnapshots.RevitSystem(m);
-        }
-        void AddElement(Element? element) {
-            if (element is null) return;
-            if (element is MechanicalSystem ms) { Add(ms); return; }
-            if (element is MEPCurve curve) Add(Try(() => curve.MEPSystem as MechanicalSystem));
-            foreach (var connector in DuctSnapshots.HvacConnectors(element)) {
-                Add(SystemOf(connector));
-                if (Partner(connector) is { } peer) Add(SystemOf(peer));
-            }
-        }
-        if (assigned is not null) byId[assigned.Id] = assigned;
-        foreach (var sys in result?.Groups.SelectMany(g => g.SystemsAfter) ?? [])
-            byId[sys.Id] = sys;
-        foreach (var sys in result?.Groups.SelectMany(g => g.SystemsBefore) ?? []) {
-            if (!byId.ContainsKey(sys.Id))
-                Add(doc.GetElement(sys.Id.ToElementId()) as MechanicalSystem);
-        }
-        foreach (var id in ctx.CollectTouchedElementIds())
-            AddElement(doc.GetElement(id.ToElementId()));
-        foreach (var id in ctx.SystemIds)
-            Add(doc.GetElement(id.ToElementId()) as MechanicalSystem);
-        return byId.Values.OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.Id).ToList();
-    }
-
-    private static DuctHealGroupOutcome Group(Document doc, DuctHealGroup group, bool preview, List<string> warnings, CancellationToken cancellationToken) {
+    private static DuctHealGroupOutcome Group(Document doc, DuctHealGroup group, List<string> warnings, CancellationToken cancellationToken) {
         var keys = group.Items.SelectMany(i => new[] { i.End, i.Other }).OfType<string>().Distinct().ToList();
         var before = Systems(keys.Select(k => Try(() => Find(doc, k))).OfType<Connector>());
         var outcomes = new List<DuctHealOutcome>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         try {
-            using var transaction = DocumentTx.Begin(doc, (preview ? DocumentSandbox.SandboxTransactionPrefix : "") + $"Pe Heal Ducts ({group.Group})",
+            using var transaction = DocumentTx.Begin(doc, $"Pe Heal Ducts ({group.Group})",
                 DocumentTx.RejectErrors, ElementIds(group.Items).Select(id => id.ToElementId()).ToList());
             foreach (var item in group.Items) {
                 cancellationToken.ThrowIfCancellationRequested();
                 outcomes.Add(seen.Add(item.Key)
-                    ? Item(doc, item, preview)
+                    ? Item(doc, item)
                     : Outcome(item, null, "refused", "the request names this key twice", null));
             }
             if (outcomes.All(o => o.Outcome == "refused"))
@@ -168,10 +112,10 @@ public static class DuctHealer {
         var touched = keys.Select(k => Try(() => Find(doc, k)))
             .Concat(keyElements.Concat(createdElements).Concat(partnerElements).SelectMany(DuctSnapshots.HvacConnectors))
             .OfType<Connector>();
-        return new DuctHealGroupOutcome(group.Group, preview ? "planned" : "healed", null, outcomes, before, Systems(touched));
+        return new DuctHealGroupOutcome(group.Group, "healed", null, outcomes, before, Systems(touched));
     }
 
-    private static DuctHealOutcome Item(Document doc, DuctHealItem item, bool preview) {
+    private static DuctHealOutcome Item(Document doc, DuctHealItem item) {
         var phase = Try(() => Find(doc, item.End))?.Owner.CreatedPhaseId;
         var system = Try(() => Find(doc, item.End).MEPSystem as MechanicalSystem)?.Id;
         var before = system is null ? null : Try(() => doc.GetElement(system) as MechanicalSystem) is { } m ? DuctSnapshots.RevitSystem(m) : null;
@@ -194,7 +138,7 @@ public static class DuctHealer {
             }
             if (sub.Commit() is not TransactionStatus.Committed and var status)
                 return Outcome(item, done.How, "refused", $"Revit did not keep this repair (the sub-transaction ended {status}); nothing was changed for it", null);
-            return new DuctHealOutcome(item.Key, Word(item.Kind), done.How, preview ? "planned" : "healed", null, done.Created, done.Replaced, done.Check);
+            return new DuctHealOutcome(item.Key, Word(item.Kind), done.How, "healed", null, done.Created, done.Replaced, done.Check);
         } catch (Refused r) {
             _ = sub.RollBack();
             return Outcome(item, r.How, "refused", r.Message, null);

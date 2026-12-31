@@ -278,7 +278,7 @@ export function podsExecutors(
             );
           const doc = yield* readProductWork(tools.pods.work.schema, handle);
           const derived = yield* productTry("domain.refused", () =>
-            commands["schedule.capture"].workIntent.derive(doc),
+            commands["schedule.capture"].derive(doc),
           );
           const input = yield* productDecode(commands["schedule.capture"].authoredInput, derived);
           const { process } = yield* fleetLifetimeEffect(fleet, opening.target, "project");

@@ -35,7 +35,7 @@ import { openModel, openRevit } from "../../../tests/isolated-home/fake-sdk.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { desktopHostLayer } from "../src/compose.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
-import { instancesExecutors } from "../src/instances-actions.ts";
+import { instancesExecutors } from "../src/desk/controls.ts";
 import { makeRevitOperatorStep } from "../src/local/contributions.ts";
 import {
   desktopRevitTransportLayer,

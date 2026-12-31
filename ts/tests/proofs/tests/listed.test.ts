@@ -69,7 +69,7 @@ test("a proof starts only when its Host lists the document that Revit opened", a
     .then(() => delay(2_000))
     .then(() => sdk.say(replies([opened])));
   await withRevit({ year: 2026, model }, async ({ host, doc }) => {
-    const { sessions } = await host.run("bridge.sessions.list", {});
+    const { sessions } = await host.run("host.topology", {});
     expect(sessions.flatMap((each) => each.openDocuments ?? [])).toMatchObject([{ key: doc.key }]);
   })(context);
   await late;
@@ -94,7 +94,7 @@ test("a document that the Host does not list in time, or lists with another fenc
   sdk.say(replies([opened]));
   const host = proofHost(instance, signal);
   const listed = async () =>
-    (await host.run("bridge.sessions.list", {})).sessions.flatMap((s) => s.openDocuments ?? []);
+    (await host.run("host.topology", {})).sessions.flatMap((s) => s.openDocuments ?? []);
   await expect.poll(listed, { timeout: 30_000 }).toHaveLength(1);
   const other = { key, fence: { ...fence, openId: "1" }, path: copy };
   await expect(wait()).rejects.toMatchObject(refusal(JSON.stringify([other])));

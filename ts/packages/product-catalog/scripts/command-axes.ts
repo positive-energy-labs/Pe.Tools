@@ -7,9 +7,9 @@ import { hostActions } from "../src/product-actions.generated.ts";
 import type { Command } from "@pe/host-contracts/agent";
 import { nativeAxes, type CatalogAxes } from "@pe/host-contracts/agent/catalog";
 import { effects } from "@pe/host-contracts/agent/command-handle";
-import type { WriteBoundaryBinding } from "@pe/host-contracts/agent";
+import type { VerbRoute } from "@pe/host-contracts/agent";
 
-type Definition = Command & { writeBoundary?: WriteBoundaryBinding };
+type Definition = Command & { verbRoute?: VerbRoute };
 type Native = (typeof hostOpCatalog)[number] | (typeof tsOnlyOperationCatalog)[number];
 type Row = {
   axes: CatalogAxes;
@@ -42,7 +42,7 @@ export function generateCommandTable(
     table[key] = { axes, effect: axes.effect, via: "command" };
   }
   for (const [key, action] of Object.entries(definitions).sort(([a], [b]) => a.localeCompare(b))) {
-    const boundary = action.writeBoundary;
+    const boundary = action.verbRoute;
     const keys = action.native ?? (native.has(key) ? [key] : []);
     const leaves = keys.map((key) => {
       const leaf = native.get(key);
@@ -87,7 +87,7 @@ export function generateCommandTable(
     };
   }
   for (const [key, action] of Object.entries(definitions)) {
-    const boundary = action.writeBoundary;
+    const boundary = action.verbRoute;
     if (!boundary) continue;
     const row = table[key];
     if (!row) throw Error(`No catalog row for ${key}`);

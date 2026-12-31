@@ -1,10 +1,8 @@
 using Autodesk.Revit.DB.Mechanical;
 using Pe.Revit.Failures;
 using Pe.Revit.Operations;
-using Pe.Revit.Rehearsal;
 using PeSdk.Public.Db;
 using Pe.Shared.RevitData.Ducts;
-using Pe.Shared.RevitData.Rehearsal;
 using Serilog;
 
 namespace Pe.Revit.Ducts;
@@ -15,46 +13,24 @@ public static class DuctFanAssigner {
     public static DuctAssignFanResult Assign(
         Document doc,
         DuctAssignFanRequest request,
-        bool preview,
-        OperationScope? scope = null,
         CancellationToken cancellationToken = default
     ) {
-        if (DuctWritePreflight.Refusal(doc, request) is { } guard) return RefusedResult(doc, request, preview, guard);
-        if (preview) {
-            var execution = Rehearse(doc, request, new("ducts.assign-fan.preview", ComputeRecipeSha(request),
-                Scope: (TransactRead?)scope, CancellationToken: cancellationToken));
-            if (execution.Outcome.State == RehearsalState.Cancelled)
-                throw new OperationCanceledException(execution.Outcome.Reason, cancellationToken);
-            if (execution.Outcome.State == RehearsalState.Incident)
-                throw new InvalidOperationException(execution.Outcome.Reason ?? "Fan assignment preview restoration was uncertain.");
-            if (execution.Outcome.State == RehearsalState.Refused)
-                return RefusedResult(doc, request, true, execution.Outcome.Reason ?? "Rehearsal refused by legality gate.");
-            return execution.Value!;
-        }
-
         cancellationToken.ThrowIfCancellationRequested();
-        return AssignCore(doc, request, preview: false);
+        if (DuctWritePreflight.Refusal(doc, request) is { } guard) return RefusedResult(doc, request, guard);
+        return AssignCore(doc, request);
     }
 
-    internal static RehearsalExecution<DuctAssignFanResult> Rehearse(
-        Document doc, DuctAssignFanRequest request, RehearsalRunSpec spec
-    ) => RehearsalRunner.RunInPlace(doc, spec, _ => AssignCore(doc, request, preview: true),
-        (ctx, result) => DuctHealer.CollectSystems(ctx, assigned: result.After ?? result.Before));
-
-    internal static DuctAssignFanResult RefusedResult(Document doc, DuctAssignFanRequest request, bool preview, string reason) {
+    private static DuctAssignFanResult RefusedResult(Document doc, DuctAssignFanRequest request, string reason) {
         var system = doc.GetElement(request.SystemId.ToElementId()) as MechanicalSystem;
-        return new DuctAssignFanResult(preview, request.SystemId, request.UnitId, "refused", reason, null, null,
+        return new DuctAssignFanResult(false, request.SystemId, request.UnitId, "refused", reason, null, null,
             system is null ? null : DuctSnapshots.RevitSystem(system), null);
     }
 
-    internal static string ComputeRecipeSha(DuctAssignFanRequest request) =>
-        RehearsalIdentityRules.ComputeRecipeSha256(new RehearsalRunRequest(RehearsalRecipeKind.DuctAssignFan, DuctAssignFan: request));
-
-    private static DuctAssignFanResult AssignCore(Document doc, DuctAssignFanRequest request, bool preview) {
+    private static DuctAssignFanResult AssignCore(Document doc, DuctAssignFanRequest request) {
         var system = doc.GetElement(request.SystemId.ToElementId()) as MechanicalSystem;
         var before = system is null ? null : DuctSnapshots.RevitSystem(system);
         DuctAssignFanResult Refuse(string reason, int? connector = null) =>
-            new(preview, request.SystemId, request.UnitId, "refused", reason, connector, null, before, null);
+            new(false, request.SystemId, request.UnitId, "refused", reason, connector, null, before, null);
         if (system is null) return Refuse($"element {request.SystemId} is not a duct system");
         var label = (request.Slots ?? new DuctParameterSlotOverrides()).Resolve().Label;
         Connector port;
@@ -68,12 +44,12 @@ public static class DuctFanAssigner {
             string check;
             DuctSystem after;
             IReadOnlyList<string> warnings;
-            using (var transaction = DocumentTx.Begin(doc, (preview ? DocumentSandbox.SandboxTransactionPrefix : "") + $"Pe Assign Fan ({system.Name})",
+            using (var transaction = DocumentTx.Begin(doc, $"Pe Assign Fan ({system.Name})",
                        DocumentTx.RejectErrors, [system.Id, port.Owner.Id])) {
                 check = Write(doc, system, port, label, out after);
                 warnings = transaction.CommitOrThrow().Warnings();
             }
-            return new DuctAssignFanResult(preview, request.SystemId, request.UnitId, preview ? "planned" : "assigned", null, port.Id, check, before, after,
+            return new DuctAssignFanResult(false, request.SystemId, request.UnitId, "assigned", null, port.Id, check, before, after,
                 warnings.Count > 0 ? warnings : null);
         } catch (Refused r) {
             return Refuse(r.Message, port.Id);

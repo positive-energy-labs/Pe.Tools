@@ -72,7 +72,7 @@ export const evidenceOf = (value: unknown): Record<string, unknown> | null => {
   return evidence && typeof evidence === "object" ? (evidence as Record<string, unknown>) : null;
 };
 
-export const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(function* (
+const publishStagedCapture = Effect.fn("Space.publishStagedCapture")(function* (
   raw: unknown,
   origin: SelectionOrigin,
   supersedes: readonly string[] = [],

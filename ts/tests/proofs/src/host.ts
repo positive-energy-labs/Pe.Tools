@@ -188,8 +188,7 @@ export function proofHost(
     async stage<K extends Staged>(key: K, edit: Edit<K>): Promise<Output<K>> {
       if (!document) throw Error(`${key} is staged in a document, and this Host has none.`);
       const plan = commandTable[key as keyof typeof commandTable];
-      const route = (commands[key] as unknown as { workIntent: { route: string } }).workIntent
-        .route;
+      const route = (commands[key] as unknown as { work: { route: string } }).work.route;
       const at = { params: { route }, query: { target: document.key } };
       const revision = async () =>
         ((await client.call("work.get", at)) as unknown as { revision: number }).revision;
@@ -228,7 +227,7 @@ export async function untilListed(
   let listed: unknown[] = [];
   try {
     for (;;) {
-      const { sessions } = await host.run("bridge.sessions.list", {});
+      const { sessions } = await host.run("host.topology", {});
       const open = sessions.flatMap(({ openDocuments }) => openDocuments ?? []);
       if (
         open.some(

@@ -72,13 +72,14 @@ import { Context, Deferred, Effect, Exit, Layer, Queue, Scope, Stream } from "ef
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
+import { placementPlans } from "../src/local/placement-plans.ts";
 import { bindCommandRuntime } from "../src/action-runtime.ts";
 import { desktopHostLayer, localPortsLayer } from "../src/compose.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { readFleet } from "../src/fleet-helpers.ts";
 import { gatewayExecutor } from "../src/gateway-actions.ts";
 import { homeWriteLog, undoHome, type HomesServices } from "../src/home-apply.ts";
-import { instancesExecutors } from "../src/instances-actions.ts";
+import { instancesExecutors } from "../src/desk/controls.ts";
 import { desktopAuthorityDbLayer } from "../src/local/authority-db.ts";
 import { desktopBlobStoreLayer } from "../src/local/blob-store.ts";
 import { desktopContentStoreLayer } from "../src/local/content-store.ts";
@@ -1642,7 +1643,7 @@ describe("Wave 2 Phase 2b desktop migration witnesses (zero mocks)", () => {
           desktop: () => {},
           republish: () => {},
         } as never,
-        { config } as never,
+        { config, placementBuild: await settle(placementPlans.pipe(Effect.provide(ctx))) } as never,
         () =>
           Effect.fail(
             new Refused({

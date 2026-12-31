@@ -26,8 +26,7 @@ export interface CatalogLink extends CatalogAxes {
     | { key: string; cardinality: Value<typeof opCardinality>; cap?: number }
   )[];
   previewBy?: string;
-  derive?: NonNullable<import("./command.ts").Command["derivation"]>["derive"];
-  preview?: NonNullable<import("./command.ts").Command["derivation"]>["preview"];
+  stagedPlan?: true;
 }
 function axis<T extends string>(values: Record<string, T>, value: string): T {
   const found = Object.values(values).find((candidate) => candidate === value);

@@ -1,66 +1,11 @@
 import { bindWork, subjectCode } from "@pe/host-contracts/agent";
 import type { DuctsHeal } from "@pe/host-contracts/generated";
 import { expect, test } from "vite-plus/test";
-import { snapshot } from "../../../products/ducts/domain/src/test-fixture.ts";
 import { DOC_KEY, jsonReply } from "./action-host.ts";
 import { bootFans, fanWorld } from "./fans-put-back-world.ts";
 import { wrote } from "./write-record.ts";
 
-const endOf = (id: number) => `open-end:fixture-${id}:9`;
-const network = {
-  ...snapshot,
-  reach: { complete: true, uncoveredPeers: [] },
-  segments: snapshot.segments.map((duct) =>
-    duct.id === 1
-      ? duct
-      : {
-          ...duct,
-          connectors: [
-            ...duct.connectors,
-            {
-              ...duct.connectors[0]!,
-              index: 9,
-              kind: "end" as const,
-              point: [duct.id * 100, 0, 0],
-              facing: [0, 1, 0],
-              shape: "round" as const,
-              diameterIn: 8,
-              flowCfm: 0,
-              peer: { kind: "vacant" as const },
-            },
-          ],
-        },
-  ),
-  systems: snapshot.systems.map((system) => ({ ...system, isWellConnected: true })),
-  issues: [3, 5].map((id) => ({
-    id: endOf(id),
-    kind: "open-end" as const,
-    elementId: id,
-    connector: 9,
-    note: "end 9 is open",
-    groupId: "g1",
-  })),
-};
-
-const healReply = (
-  { groups }: DuctsHeal.Req.Request,
-  previewOnly: boolean,
-): DuctsHeal.Res.Response => {
-  const outcome = previewOnly ? "planned" : "healed";
-  const count = groups.flatMap(({ items }) => items).length;
-  return {
-    previewOnly,
-    groups: groups.map(({ group, items }) => ({
-      group,
-      outcome,
-      systemsBefore: [],
-      systemsAfter: [],
-      items: items.map(({ key, kind }) => ({ key, kind, outcome, created: [], replaced: [] })),
-    })),
-    counts: { planned: previewOnly ? count : 0, healed: previewOnly ? 0 : count, refused: 0 },
-  };
-};
-
+import { network, endOf, healReply } from "./heal-network.ts";
 type Verdict = "ignore" | "capped";
 const verdict = (value: Verdict) => [
   {
@@ -84,15 +29,6 @@ async function writeHeal(typed: Verdict | null, proposed: Verdict | null) {
           touched: { kind: "none" },
           ranOn: target,
           result: network,
-        });
-      if (key === "ducts.heal.preview")
-        return jsonReply({
-          requestId,
-          key,
-          verdict: "ok",
-          touched: { kind: "none" },
-          ranOn: target,
-          result: healReply(body, true),
         });
       if (key === "ducts.heal") {
         sent.push(

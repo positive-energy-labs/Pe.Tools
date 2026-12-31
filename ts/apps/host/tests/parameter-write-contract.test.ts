@@ -214,7 +214,7 @@ test("changed value, reach, wrong document or document mark each prevent dispatc
   await expect(h.run("sheet.apply", rev, ids, plan.id)).rejects.toThrow("selected document");
   h.model.documentKey = DOC_KEY;
   await h.host.emitDocumentChanged(2);
-  await expect(h.run("sheet.apply", rev, ids, plan.id)).rejects.toThrow("documentMark");
+  await expect(h.run("sheet.apply", rev, ids, plan.id)).rejects.toThrow("changed from revision");
   expect(h.wet).toHaveLength(0);
 });
 

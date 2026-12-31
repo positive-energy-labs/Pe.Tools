@@ -48,22 +48,14 @@ const writeCommandResultSchema = <R extends z.ZodType = z.ZodObject<{}, z.core.$
     z.intersection(result, writeResponseSchema.extend({ previewOnly: z.literal(false) })),
   ]);
 
-type WorkIntentBinding = {
-  route: string;
-  key: string;
-  derive(work: unknown, request?: unknown): unknown;
-};
 export const ANY_ROUTE = "*";
-
-export interface WriteBoundaryBinding extends WorkIntentBinding {
+export interface VerbRoute {
+  kind: string;
+  key: string;
   previewKey: string;
   phase: "preview" | "apply";
   synthesized?: boolean;
-  preview(request: unknown): unknown;
-}
-
-interface WorkIntentOptions {
-  derive?: (work: unknown) => unknown;
+  derive(work: unknown, request?: unknown): unknown;
 }
 
 export const workAdmissionSchema = z.strictObject({
@@ -119,78 +111,50 @@ const workWriteInputSchema = <D extends Command>(
 
 type IntentEntry<D extends Command> = Omit<D, "input" | "work" | "choice"> & {
   authoredInput: D["input"];
-  workIntent: WorkIntentBinding;
+  derive: VerbRoute["derive"];
   input: ReturnType<typeof workWriteInputSchema<D>>;
   work: { route: string; bind: (input: any, handle: WorkHandle) => any };
 };
 
-type WriteEntry<
-  D extends Command,
-  P extends WriteBoundaryBinding["phase"],
-  S extends boolean = false,
-> = Omit<IntentEntry<D>, "result" | "writeBoundary"> & {
+type WriteEntry<D extends Command, P extends VerbRoute["phase"], S extends boolean = false> = Omit<
+  IntentEntry<D>,
+  "result" | "verbRoute"
+> & {
   result: ReturnType<typeof writeCommandResultSchema<NonNullable<D["result"]>>>;
-  derivation: Pick<WriteBoundaryBinding, "derive" | "preview">;
-  writeBoundary: WriteBoundaryBinding & { phase: P; synthesized: S };
+  verbRoute: VerbRoute & { phase: P; synthesized: S };
 };
 
 type Plan<D extends Command> = D extends { readonly writes: unknown }
   ? Omit<D, "writes"> & { readonly writes: Readonly<Record<never, never>> }
   : D;
 
-function intentEntry<D extends Command>(
-  source: D,
-  route: string,
-  intent: WorkIntentBinding,
-  cell: boolean,
-): IntentEntry<D> {
-  const { input: _input, work: _work, choice: _choice, ...metadata } = source as D & Choosing;
-  return {
-    ...metadata,
-    authoredInput: source.input as D["input"],
-    workIntent: intent,
-    input: workWriteInputSchema(route, intent.key, source, cell ? source.input : null),
-    work: { route, bind: (input, handle) => ({ ...input, work: handle }) },
-  } as IntentEntry<D>;
-}
-
-function bindIntent(
+function workEntry<D extends Command>(
   route: string,
   key: string,
-  definition: Command & Choosing,
-  options: WorkIntentOptions,
-): WorkIntentBinding {
-  const derive =
-    options.derive ??
-    ((work: unknown, request?: unknown) => {
-      if (definition.choice) return definition.input.parse(request);
-      const staged = (work as { writeIntent?: Record<string, { edit?: { value: unknown } }> })
-        .writeIntent?.[key]?.edit?.value;
-      if (staged === undefined && !definition.input.safeParse({}).success)
-        throw Error(`No ${key} is staged: stage writeIntent["${key}"].edit first.`);
-      return definition.input.parse(staged ?? {});
-    });
-  return { route, key, derive };
-}
-
-export function workIntent<const K extends string, const C extends Command>(
-  route: string,
-  key: K,
-  definition: C,
-  options: WorkIntentOptions = {},
-): { [P in K]: IntentEntry<C> & { derivation: Pick<WorkIntentBinding, "derive"> } } {
-  const intent = bindIntent(route, key, definition, options);
+  source: D,
+  derive?: VerbRoute["derive"],
+): IntentEntry<D> {
+  const { input, work: _work, choice, ...metadata } = source as D & Choosing;
   return {
-    [key]: {
-      ...intentEntry(definition, route, intent, !options.derive),
-      derivation: { derive: intent.derive },
-    },
-  } as {
-    [P in K]: IntentEntry<C> & { derivation: Pick<WorkIntentBinding, "derive"> };
-  };
+    ...metadata,
+    authoredInput: input,
+    derive:
+      derive ??
+      ((doc, request) => {
+        if (choice) return input.parse(request);
+        const staged = (doc as { writeIntent?: Record<string, { edit?: { value: unknown } }> })
+          .writeIntent?.[key]?.edit?.value;
+        if (staged === undefined && !input.safeParse({}).success)
+          throw Error(`No ${key} is staged: stage writeIntent["${key}"].edit first.`);
+        return input.parse(staged ?? {});
+      }),
+    input: workWriteInputSchema(route, key, source, derive ? null : input),
+    work: { route, bind: (value, handle) => ({ ...value, work: handle }) },
+  } as IntentEntry<D>;
 }
+export { workEntry };
 
-export function workWriteCommands<
+export function verbRoutes<
   const K extends string,
   const C extends Command,
   const PK extends string = never,
@@ -199,7 +163,9 @@ export function workWriteCommands<
   route: string,
   key: K,
   definition: C,
-  options: WorkIntentOptions & {
+  options: {
+    kind?: string;
+    derive?: (work: unknown) => unknown;
     preview?: { key: PK; definition: PC } & ([C["input"]] extends [PC["input"]]
       ? unknown
       : { previewInputMustEqualApplyInput: never });
@@ -211,40 +177,31 @@ export function workWriteCommands<
     [PK] extends [never] ? true : false
   >;
 } {
-  const intent = bindIntent(route, key, definition, options);
-  const derivation = { derive: intent.derive, preview: (request: unknown) => request };
+  const { derive } = workEntry(route, key, definition, options.derive);
   type PreviewKey = [PK] extends [never] ? `${K}.preview` : PK;
   const previewKey = (options.preview?.key ?? `${key}.preview`) as PreviewKey;
-  const entry = <
-    D extends Command,
-    const P extends WriteBoundaryBinding["phase"],
-    const S extends boolean,
-  >(
+  const entry = <D extends Command, const P extends VerbRoute["phase"], const S extends boolean>(
     source: D,
     phase: P,
     synthesized: S,
   ): WriteEntry<D, P, S> => {
-    const {
-      result: _result,
-      writeBoundary: _wb,
-      ...metadata
-    } = intentEntry(source, route, intent, !options.derive);
+    const { result: _result, verbRoute: _wb, ...metadata } = workEntry(route, key, source, derive);
     return {
       ...metadata,
       ...(phase === "preview" && "writes" in metadata && { writes: {} }),
       result: writeCommandResultSchema(source.result as NonNullable<D["result"]>),
-      derivation,
-      writeBoundary: {
-        ...intent,
+      verbRoute: {
+        kind: options.kind ?? key.replaceAll(".", "-"),
+        key,
+        derive,
         previewKey: previewKey as string,
         phase,
         synthesized,
-        preview: derivation.preview,
       },
     };
   };
   const axes = (definition as { axes?: import("./catalog.ts").CatalogAxes }).axes;
-  const previewEffect = axes ? "Read" : "TransactRead";
+  const previewEffect = "Read";
   const previewDefinition = (options.preview?.definition ?? {
     ...definition,
     catalogEffect: previewEffect,

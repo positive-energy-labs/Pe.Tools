@@ -215,7 +215,7 @@ test(
       await compared(inDesign(B), inDesign(B));
       await choose(/^Right side:/, /^History point/);
       const { rows } = await compared(inDesign(B), atPoint);
-      expect(rows.some((r) => r.of.startsWith("rehearsal "))).toBe(true);
+      expect(rows.some((r) => r.of.startsWith("rehearsal "))).toBe(false);
 
       await page.click(button("Return to live"));
       await page.until("live Fans", async () => {

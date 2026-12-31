@@ -28,7 +28,7 @@ public sealed class DuctFirmNamesProofTests {
             DuctSnapshotData Read(DuctParameterSlotOverrides? slots) => DuctSnapshots.Snapshot(doc, slots, selector);
             DuctNode Named(DuctParameterSlotOverrides? slots) => Read(slots).Nodes.Single(n => n.Id == unit);
             string? Mark(DuctNode node) => node.Facts.Single(x => x.Key == "mark").Text;
-            DuctAssignFanResult Plan(DuctParameterSlotOverrides? slots) => DuctFanAssigner.Assign(doc,
+            DuctAssignFanResult Plan(DuctParameterSlotOverrides? slots) => ObservedDuctWrites.Assign(doc,
                 new DuctAssignFanRequest(system.Id.Value(), unit, new DuctWriteExpect([Read(slots).Evidence!]), slots), true);
             DuctWrite Planned(string parameter, string? label) {
                 var applied = ObservedDuctWrites.Apply(doc, new DuctApplyRequest(Own with { RequiredEsp = parameter, Label = label }, [], [], [],

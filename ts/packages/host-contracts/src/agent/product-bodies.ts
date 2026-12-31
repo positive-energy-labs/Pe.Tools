@@ -77,7 +77,7 @@ export type HostBodies<
     : never;
   readonly commands: {
     readonly [K in keyof P["commands"] as P["commands"][K] extends {
-      readonly writeBoundary: { readonly phase: "preview"; readonly synthesized: true };
+      readonly verbRoute: { readonly phase: "preview"; readonly synthesized: true };
     }
       ? never
       : K]: Executor;

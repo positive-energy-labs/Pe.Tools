@@ -62,7 +62,7 @@ public static class FamilyVerification {
         } finally { group.RollBack(); }
     }
 
-    public static FamilyLoadTestData LoadTestFamily(this Document familyDocument, FamilyLoadTestRequest request, Pe.Revit.Operations.TransactRead scope) {
+    public static FamilyLoadTestData LoadTestFamily(this Document familyDocument, FamilyLoadTestRequest request, Pe.Revit.Operations.ModelWrite scope) {
         var output = OutputDirectory(request.OutDir);
         var typeNames = Types(familyDocument, request.Types).Select(familyDocument.TypeName).ToList();
         var app = familyDocument.Application;

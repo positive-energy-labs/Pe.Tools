@@ -122,12 +122,9 @@ export interface Command<I = unknown, R = unknown> {
   via?: { readonly route: PeRouteId };
   input: z.ZodType<I>;
   result?: z.ZodType<R>;
-  derivation?: {
-    derive(work: unknown, evidence?: unknown): unknown;
-    preview?(request: unknown): unknown;
-  };
-  writeBoundary?: import("./write-intent.ts").WriteBoundaryBinding;
+  verbRoute?: import("./verb-route.ts").VerbRoute;
   announce?: true;
+  stagedPlan?: true;
   takesDocument?: true;
   autoAdopt?: true;
   native?: readonly string[];

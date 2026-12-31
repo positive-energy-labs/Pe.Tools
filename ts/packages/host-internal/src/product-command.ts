@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { z } from "zod";
-import type { workAdmissionSchema } from "@pe/host-contracts/agent/write-intent";
+import type { workAdmissionSchema } from "@pe/host-contracts/agent/verb-route";
 import {
   bindWork,
   workKey,
@@ -11,7 +11,7 @@ import {
   type Consumed,
   type Footprint,
   type Claim,
-  type WriteBoundaryBinding,
+  type VerbRoute,
   type DocumentActTarget,
   type DocumentMark,
   type SettingTierRead,
@@ -28,6 +28,7 @@ import {
   sealedMarkProbe,
   selectPreviewReceipt,
   valueHashOf,
+  Work,
   WorkRead,
   workWriteEnvelope,
   type BindContext,
@@ -236,19 +237,20 @@ type ProductPrepared = {
   readonly request: unknown;
   readonly evidence?: unknown;
   readonly note?: string | undefined;
+  readonly diff?: unknown;
   readonly footprint?: Footprint;
   readonly consumes?: readonly Consumed[];
   readonly claims?: readonly Claim[];
 };
 
 export function productWorkWrite<D, P extends ProductPrepared>(
-  contract: { key: string; input: z.ZodType<WorkAdmission>; writeBoundary: WriteBoundaryBinding },
+  contract: { key: string; input: z.ZodType<WorkAdmission>; verbRoute: VerbRoute },
   work: { route: string; schema: z.ZodType<D>; editable: readonly WorkPath[]; consumes?: WorkPath },
   mark: ProductDocumentMark | undefined,
   prepare: (ctx: ProductWriteContext<D>) => Effect.Effect<P, Refused, ProductBindR>,
   run?: (prepared: P, opening: Opening, step: StepRunner) => Effect.Effect<unknown, Refused>,
 ): CoreCommand<WorkAdmission, any> {
-  const { phase, previewKey } = contract.writeBoundary;
+  const { phase, previewKey } = contract.verbRoute;
   const previewOnly = phase === "preview";
   return defineCommand(contract, {
     bind: (admission, ctx) =>
@@ -271,8 +273,11 @@ export function productWorkWrite<D, P extends ProductPrepared>(
         const selected = previewOnly
           ? undefined
           : yield* selectPreviewReceipt(ctx, previewKey, opening, handle);
+        const { kind } = contract.verbRoute;
+        if (selected && selected.preview.stagedPlan?.kind !== kind)
+          return yield* productRefusal("This plan belongs to another action.", "preview.stale");
         const authored = yield* productTry("domain.refused", () =>
-          contract.writeBoundary.derive(doc, admission),
+          contract.verbRoute.derive(doc, admission),
         );
         const retirementCells: RetirementCellSpec[] = [];
         const p = yield* prepare({
@@ -312,6 +317,16 @@ export function productWorkWrite<D, P extends ProductPrepared>(
           ),
         });
         const changed = selected ? sealDiff(selected.seal, seal) : [];
+        const reviewed = selected?.preview.stagedPlan;
+        if (
+          reviewed &&
+          (valueHashOf(reviewed.payload) !== valueHashOf(p.request) ||
+            (p.diff !== undefined && valueHashOf(p.diff) !== valueHashOf(reviewed.diff)))
+        )
+          return yield* productRefusal(
+            "The reviewed request or diff changed. Stage it again.",
+            "preview.stale",
+          );
         if (changed.length)
           return yield* productRefusal(
             `Plan changed (${changed.join(", ")}). Run op:${previewKey} again and pass the new receipt's id as input.previewRef.`,
@@ -322,6 +337,8 @@ export function productWorkWrite<D, P extends ProductPrepared>(
           prepared: {
             opening,
             p,
+            kind,
+            planId: ctx.admissionId,
             previewOnly,
             input,
             seal,
@@ -341,7 +358,19 @@ export function productWorkWrite<D, P extends ProductPrepared>(
       Effect.gen(function* () {
         const body = run ? yield* run(bound.p, bound.opening, step) : undefined;
         const { note } = bound.p;
-        return { result: { ...workWriteEnvelope(bound, body), ...(note && { note }) } };
+        const result = { ...workWriteEnvelope(bound, body), ...(note && { note }) };
+        return {
+          result,
+          stagedPlan: previewOnly
+            ? Work.stagePlan(
+                bound.planId,
+                bound.kind,
+                bound.opening.mark,
+                bound.derivedRequest,
+                bound.p.diff ?? body ?? bound.derivedRequest,
+              )
+            : undefined,
+        };
       }),
   });
 }

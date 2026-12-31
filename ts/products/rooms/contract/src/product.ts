@@ -29,7 +29,7 @@ import {
   uniqueIdSchema,
 } from "@pe/host-contracts/agent/subject-ref";
 import { documentKeySchema } from "@pe/host-contracts/agent/target";
-import { workWriteCommands } from "@pe/host-contracts/agent/write-intent";
+import { verbRoutes } from "@pe/host-contracts/agent/verb-route";
 import { stateCellSchema } from "@pe/host-contracts/agent/slots";
 import {
   decisionDraftSchema,
@@ -581,7 +581,7 @@ export const product = define({
         }),
       ),
     },
-    ...workWriteCommands("rooms", "rooms.partition", {
+    ...verbRoutes("rooms", "rooms.partition", {
       ...edit,
       title: "Split a plan into rooms",
       finds: [
@@ -597,7 +597,7 @@ export const product = define({
       native: ["takeoffs.record-replacements", "rooms.partition"],
       writes: { regions: [], traces: [] },
     }),
-    ...workWriteCommands("rooms", "rooms.draw", {
+    ...verbRoutes("rooms", "rooms.draw", {
       ...edit,
       title: "Draw a room on a plan",
       finds: ["draw a room", "add a room", "new room", "trace a room", "room boundary", "outline"],
@@ -611,7 +611,7 @@ export const product = define({
       native: ["takeoffs.record-replacements", "rooms.draw"],
       writes: { regions: [] },
     }),
-    ...workWriteCommands("rooms", "rooms.merge", {
+    ...verbRoutes("rooms", "rooms.merge", {
       ...edit,
       title: "Combine rooms into one",
       finds: ["merge rooms", "combine rooms", "join rooms", "one zone"],
@@ -620,7 +620,7 @@ export const product = define({
       native: ["takeoffs.record-replacements", "rooms.merge"],
       writes: { regions: [] },
     }),
-    ...workWriteCommands("takeoffs", "takeoffs.adopt", {
+    ...verbRoutes("takeoffs", "takeoffs.adopt", {
       ...edit,
       title: "Adopt drawn regions as rooms and zones",
       finds: [
@@ -636,7 +636,7 @@ export const product = define({
       native: ["takeoffs.record-replacements", "takeoffs.candidates", "takeoffs.adopt"],
       writes: { regions: [], registry: [], enclosure: [] },
     }),
-    ...workWriteCommands("takeoffs", "takeoffs.partition", {
+    ...verbRoutes("takeoffs", "takeoffs.partition", {
       ...edit,
       title: "Split an adopted zone into rooms",
       finds: ["split zone", "divide zone", "zone to rooms"],
@@ -651,7 +651,7 @@ export const product = define({
       native: ["takeoffs.record-replacements", "takeoffs.candidates", "takeoffs.partition"],
       writes: { regions: [], traces: [] },
     }),
-    ...workWriteCommands("takeoffs", "takeoffs.sync", {
+    ...verbRoutes("takeoffs", "takeoffs.sync", {
       ...edit,
       title: "Send rooms to the RHVAC load calc",
       finds: ["send rooms to rhvac", "update the load calc", "export rooms", "sync rooms"],

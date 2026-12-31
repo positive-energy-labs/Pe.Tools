@@ -1,7 +1,6 @@
 using PeSdk.Public.Wire;
 using Pe.Shared.HostContracts.Bridge;
 using Pe.Shared.HostContracts.Scripting;
-using Pe.Shared.RevitData.Rehearsal;
 
 namespace Pe.Revit.Tests;
 
@@ -316,7 +315,7 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(result.Changes!.Kept, Is.False);
                 Assert.That((after.InfoCheckout, after.LevelCheckout), Is.EqualTo(("OwnedByCurrentUser", "OwnedByCurrentUser")));
                 Assert.That(after.OwnedElements, Is.EqualTo(2));
-                Assert.That(result.Changes.Summary, Does.Contain("rolled back").And.Contain(RehearsalPolicy.ReservationNote(true, false, true, true)));
+                Assert.That(result.Changes.Summary, Does.Contain("rolled back").And.Contain(Pe.Shared.RevitData.ScriptPreview.ReservationNote(true, false, true, true)));
                 Assert.That(Said(result, "transaction", ScriptDiagnosticSeverity.Warning), Has.Some.EqualTo(result.Changes.Summary));
                 Assert.That(after.OwnedWorksets, Is.Empty);
                 Assert.That(afterSync.OwnedElements, Is.Zero, "a synchronize that relinquishes gives back whatever the run borrowed");
@@ -344,7 +343,7 @@ public sealed partial class ScriptRunProofTests {
             Assert.Multiple(() => {
                 Assert.That((document.IsWorkshared, document.IsDetached), Is.EqualTo((true, false)));
                 Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Rejected));
-                Assert.That(result.Diagnostics.Select(d => d.Message), Has.Some.EqualTo(RehearsalPolicy.ScriptPreviewRefusal(true, false, false)));
+                Assert.That(result.Diagnostics.Select(d => d.Message), Has.Some.EqualTo(Pe.Shared.RevitData.ScriptPreview.ScriptPreviewRefusal(true, false, false)));
                 Assert.That(result.Output, Does.Not.Contain("borrowed"));
                 Assert.That(result.Changes, Is.Null);
                 Assert.That(before.OwnedElements, Is.Zero, "the local starts with nothing reserved");
@@ -374,7 +373,7 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That(after.Model, Is.EqualTo(before.Model));
                 Assert.That((after.InfoCheckout, after.LevelCheckout), Is.EqualTo(("NotOwned", "NotOwned")));
                 Assert.That(result.Changes!.Kept, Is.False);
-                Assert.That(result.Changes.Summary, Does.Contain("No committed element changes").And.EndWith(RehearsalPolicy.ReservationNote(true, false, true, false)));
+                Assert.That(result.Changes.Summary, Does.Contain("No committed element changes").And.EndWith(Pe.Shared.RevitData.ScriptPreview.ReservationNote(true, false, true, false)));
                 Assert.That(Said(result, "transaction", ScriptDiagnosticSeverity.Warning), Has.Some.EqualTo(result.Changes.Summary));
             });
         } finally { CloseLocal(document); }
@@ -403,7 +402,7 @@ public sealed partial class ScriptRunProofTests {
                 Assert.That((after.InfoCheckout, after.LevelCheckout), Is.EqualTo(("OwnedByCurrentUser", "NotOwned")));
                 Assert.That(result.Changes!.Kept, Is.True);
                 Assert.That(result.Changes.Transactions, Is.EqualTo(new[] { "WS kept" }));
-                Assert.That(result.Changes.Summary, Does.Contain("The script did not finish").And.EndWith(RehearsalPolicy.ReservationNote(true, true, true, false)));
+                Assert.That(result.Changes.Summary, Does.Contain("The script did not finish").And.EndWith(Pe.Shared.RevitData.ScriptPreview.ReservationNote(true, true, true, false)));
                 Assert.That(Said(result, "transaction", ScriptDiagnosticSeverity.Warning), Has.Some.EqualTo(result.Changes.Summary));
             });
         } finally { CloseLocal(document); }

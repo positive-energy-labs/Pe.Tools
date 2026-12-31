@@ -5,7 +5,7 @@ import { derivePodsApplyInput, podsActions, scheduleApplyInputSchema } from "./p
 import { scheduleReads } from "./schedule-actions.ts";
 import { sheetCommands } from "./slots/sheet-command.ts";
 import { executionTargetSchema } from "./target.ts";
-import { workIntent, workWriteCommands } from "./write-intent.ts";
+import { workEntry, verbRoutes } from "./verb-route.ts";
 
 import { hostOpCatalog } from "../../generated/host-catalog.generated.ts";
 import { isReadEffect } from "../contracts/index.ts";
@@ -43,10 +43,10 @@ export const builtinTools = {
     commands: {
       "settings.observe": workCommand("pods", familyActions["settings.observe"]),
       "settings.write": workCommand("pods", familyActions["settings.write"]),
-      ...workWriteCommands("pods", "schedule.apply", podsActions["schedule.apply"], {
+      ...verbRoutes("pods", "schedule.apply", podsActions["schedule.apply"], {
         derive: (work) => derivePodsApplyInput(work, "schedule.apply", scheduleApplyInputSchema),
       }),
-      ...workIntent("pods", "schedule.capture", podsActions["schedule.capture"]),
+      "schedule.capture": workEntry("pods", "schedule.capture", podsActions["schedule.capture"]),
     },
   },
   settings: {
@@ -74,9 +74,13 @@ export const builtinTools = {
     commands: {
       "families.read": familyActions["families.read"],
       "families.cancel-read": familyActions["families.cancel-read"],
-      ...workIntent("families", "families.capture", familyActions["families.capture"]),
+      "families.capture": workEntry(
+        "families",
+        "families.capture",
+        familyActions["families.capture"],
+      ),
       "families.plan": workCommand("families", familyActions["families.plan"]),
-      ...workWriteCommands("families", "families.apply", familyActions["families.apply"]),
+      ...verbRoutes("families", "families.apply", familyActions["families.apply"]),
       "families.save-draft": workCommand("families", familyActions["families.save-draft"]),
     },
   },
@@ -116,7 +120,52 @@ export const builtinTools = {
     },
   },
 } satisfies Record<string, Tool>;
+import { placementBuildInputSchema } from "../build-receipt.ts";
+const planKind = z
+  .string()
+  .min(1)
+  .describe("Use placement, ducts-heal, families-apply, or the plan kind of a Work action.");
+const planRef = z.strictObject({ kind: planKind, planId: z.string().min(1) });
+const planCommand = <S extends z.ZodType>(title: string, says: string, input: S) =>
+  ({
+    catalogEffect: "ModelWrite",
+    stagedPlan: true,
+    title,
+    finds: [title],
+    says,
+    input,
+    needs: "project-document",
+    effect: "command",
+    dirties: ["snapshot"],
+  }) as const satisfies Command;
+
 const builtinCommandHead = {
+  "work.stagePlan": planCommand(
+    "Stage a plan",
+    "Review repairs or family changes from payload.work. For placement pass payload.level and intentJson to draw draggable placeholders, or level alone to inspect an existing draft.",
+    z.union([
+      z.strictObject({ kind: z.literal("placement"), payload: placementBuildInputSchema }),
+      z.strictObject({
+        kind: planKind.refine((kind) => kind !== "placement"),
+        payload: z.record(z.string(), z.unknown()),
+      }),
+    ]),
+  ),
+  "work.updatePlan": planCommand(
+    "Review dragged placeholders",
+    "Read the same generation after dragging. Review the new planId before committing.",
+    planRef.extend({ kind: z.literal("placement") }),
+  ),
+  "work.commitPlan": planCommand(
+    "Commit a reviewed plan",
+    "Apply the stored request to the exact reviewed opening and revision. Placement converts and verifies Keep in one transaction.",
+    planRef,
+  ),
+  "work.discardPlan": planCommand(
+    "Discard a staged plan",
+    "Retire this review. For placement remove only the exact pinned draft.",
+    planRef,
+  ),
   "work.start": {
     catalogEffect: "SessionWrite",
     title: "Start a shared draft",

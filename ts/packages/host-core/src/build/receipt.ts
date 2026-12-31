@@ -12,7 +12,6 @@ export interface BuildAttempt {
   readonly document: BuildReceipt["document"];
   readonly observationId: BuildReceipt["observationId"];
   readonly alternative: BuildReceipt["alternative"];
-  readonly rehearsalRunId: string | null;
   readonly request: Request;
   readonly native: Native;
 }

@@ -45,25 +45,6 @@ function firmWorld() {
     const name = HELD[slots.label] ?? HELD.Mark!;
     const label = HELD[slots.label] ?? null;
     asked[key] = body;
-    if (key === "host.ops.catalog") {
-      const answer = JSON.parse(revit(session, sent));
-      answer.result.keys.push("ducts.assign-fan.preview");
-      return jsonReply(answer);
-    }
-    if (key === "ducts.assign-fan.preview")
-      return jsonReply({
-        requestId,
-        key,
-        verdict: "ok",
-        ranOn: target,
-        result: {
-          previewOnly: true,
-          systemId: body.systemId,
-          unitId: body.unitId,
-          outcome: "planned",
-          check: `SA: base equipment ${name} (${body.unitId})`,
-        },
-      });
     if (!key.startsWith("ducts.snapshot") && !key.startsWith("ducts.apply"))
       return world.exchange(session, sent);
     const named = JSON.parse(
@@ -175,7 +156,7 @@ test.each([
         ],
         "duct-systems",
       );
-      const assigned = await host.act("ducts.rehearse-assign-fan", {
+      const assigned = await host.act("ducts.plan-assign-fan", {
         work: {
           key: bindWork("duct-systems", DOC_KEY),
           revision: (await host.work("duct-systems")).revision,
@@ -183,7 +164,7 @@ test.each([
       });
       seen.assigned = JSON.stringify(assigned);
       expect(assigned, seen.assigned).toMatchObject({ state: "succeeded" });
-      expect(seen.assigned).toContain(`base equipment ${unit} (100)`);
+      expect(assigned.result.derivedRequest.slots).toMatchObject({ ...DEFAULTS, ...parameters });
       const plan = await host.plan();
       expect(plan, JSON.stringify(plan)).toMatchObject({ state: "succeeded" });
       seen.plan = JSON.stringify(plan);

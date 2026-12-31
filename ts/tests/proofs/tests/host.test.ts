@@ -59,7 +59,7 @@ test("every catalogued key goes to the one route on which the Host takes it", ()
     hostReadOpKeys.filter(native).toSorted(),
   );
   expect(sent("reads.value").filter(isAnyOperationKey)).toEqual([]);
-  expect(routeOf("rehearsal.run")).toBe("operation.call");
+  expect(routeOf("work.stagePlan")).toBe("actions.admit");
   expect(routeOf("project.home.set")).toBe("actions.admit");
 });
 

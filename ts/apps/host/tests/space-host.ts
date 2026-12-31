@@ -24,9 +24,8 @@ import { closeSharedPeDb, sharedPeDb } from "@pe/host-internal/sqlite";
 import { Context, Deferred, Effect, Layer, Queue, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { ActivityHistory } from "../src/activity.ts";
@@ -55,7 +54,7 @@ import {
 import { captureLogs } from "./capture-logs.ts";
 import { settle } from "./settle.ts";
 import { RUNNER_BINARY } from "./space-fixtures.ts";
-import { DOC, FENCE, REVIT_SAVE_FACTS } from "./space-snapshot-fixtures.ts";
+import { REVIT_SAVE_FACTS } from "./space-snapshot-fixtures.ts";
 
 const SESSION = "revit-space-session";
 type Context_ = ReturnType<typeof mintContext>;
@@ -76,7 +75,6 @@ export interface RosterState {
 }
 
 export interface WireLog {
-  readonly rehearsals: readonly { via: unknown; target: unknown }[];
   readonly count: () => number;
   readonly keys: () => ReadonlyArray<string>;
   readonly linkReads: () => number;
@@ -138,7 +136,6 @@ export async function bootSpaceHost(options: {
   };
 
   const exchanged: string[] = [];
-  const rehearsals: { via: unknown; target: unknown }[] = [];
   let linkReads = 0;
   const rosterState = options.roster ?? (() => ({ revision: 9, links: [] }));
   const parseOpenSeq = (openId: string) => {
@@ -228,10 +225,6 @@ export async function bootSpaceHost(options: {
   const invokeOp = (_sessionId: string, request: OpRequestEnvelope) => {
     const key = request.opName;
     const requestId = request.requestId;
-    const meta =
-      request.metadata && typeof request.metadata === "object" && !Array.isArray(request.metadata)
-        ? (request.metadata as Record<string, unknown>)
-        : {};
     const target = request.expectedFence
       ? {
           key: request.expectedFence.documentKeyId,
@@ -279,12 +272,11 @@ export async function bootSpaceHost(options: {
       );
     }
     exchanged.push(key);
-    if (key === NATIVE_REHEARSAL) rehearsals.push({ via: meta.via, target });
     const result =
       key === "host.ops.catalog"
         ? {
             hostContractVersion: HOST_CONTRACT_VERSION,
-            keys: ["host.ops.catalog", NATIVE_REHEARSAL],
+            keys: ["host.ops.catalog"],
           }
         : (options.reply(key, request.input) ?? {});
     const effects = options.effects?.(key);
@@ -444,7 +436,6 @@ export async function bootSpaceHost(options: {
     baseUrl,
     openings,
     wire: {
-      rehearsals,
       count: () => exchanged.length,
       keys: () => [...exchanged],
       linkReads: () => linkReads,
@@ -572,21 +563,9 @@ export const peDbAll = <Row>(
   sql: string,
   ...params: SQLInputValue[]
 ) => readPeDb(host, (db) => db.prepare(sql).all(...params) as Row[]);
-export const peDbGet = <Row>(
-  host: { readonly dbPath: string },
-  sql: string,
-  ...params: SQLInputValue[]
-) => readPeDb(host, (db) => db.prepare(sql).get(...params) as Row | undefined);
-
 type DesignVerb = "list" | "get" | "fork" | "edit" | "adopt";
 type Surface = Pick<Awaited<ReturnType<typeof bootSpaceHost>>, "http" | "get">;
-export async function action(
-  host: Surface,
-  who: Context_,
-  key: string,
-  target: object,
-  input: object,
-) {
+async function action(host: Surface, who: Context_, key: string, target: object, input: object) {
   const id = randomUUID();
   const reply = await host.http("/actions", { id, key, target, input }, who);
   while (reply.json?.state === "running") {
@@ -609,36 +588,4 @@ export const designed = async (...args: Parameters<typeof design>) => {
   const { ok, text, value } = await design(...args);
   if (!ok) throw new Error(`alternatives.${args[2]}: ${text}`);
   return value;
-};
-
-export const NATIVE_REHEARSAL = "rehearsal.native-run";
-export type RehearsalAsk = { run: string; alternative: { id: string; revision: number } };
-
-export const bootRehearsalHost = async (
-  prefix: string,
-  other: (key: string, body: unknown) => unknown = () => null,
-) => {
-  const stateRoot = mkdtempSync(join(tmpdir(), prefix));
-  const state = { next: (_req: RehearsalAsk): unknown => null };
-  const host = await bootSpaceHost({
-    stateRoot,
-    doc: DOC,
-    fence: FENCE,
-    sessions: true,
-    reply: (key, body) =>
-      key === NATIVE_REHEARSAL ? state.next(body as RehearsalAsk) : other(key, body),
-  });
-  const human = mintContext({ kind: "human", via: "local" });
-  const alternative = async (name: string) => {
-    const p0 = (await host.http("/pe/history", { kind: "captured", document: DOC }, human)).json;
-    const alt = await designed(host, human, "fork", { document: DOC, point: p0.id, name });
-    return { id: alt.alternativeId as string, revision: 0 };
-  };
-  const call = (key: string, request: unknown, as: Context_ = human) =>
-    host.http("/call", { key, request }, as, { document: DOC });
-  const close = async () => {
-    await host.close();
-    rmSync(stateRoot, { recursive: true, force: true });
-  };
-  return { host, state, alternative, call, close };
 };

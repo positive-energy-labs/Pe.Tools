@@ -10,6 +10,23 @@ using Pe.Shared.RevitData.Placement;
 namespace Pe.App.Host;
 
 internal static class PlacementBuildOps {
+    internal static PlacementInspection Inspect(PlacementBuildRequest request, ProjectDocument document) =>
+        new DuctPlacer(document.Value, request.Level).InspectDraft();
+
+    internal static PlacementInspection Discard(PlacementBuildRequest request, ProjectDocument document, ModelWrite scope) {
+        var doc = document.Value;
+        var placer = new DuctPlacer(doc, request.Level);
+        var proof = placer.InspectDraft();
+        if (proof.DocumentKey != request.ExpectedDocumentKey || proof.Generation != request.ExpectedGeneration || proof.Digest != request.ExpectedDraftDigest)
+            throw BridgeOperationExceptions.Conflict("The draft changed. Inspect it again before discarding.");
+        using var tx = DocumentTx.Begin(doc, "Discard placement draft", DocumentTx.RejectErrors);
+        _ = placer.Cleanup();
+        _ = tx.CommitOrThrow();
+        if (proof.Members.Any(m => doc.GetElement(m.UniqueId) != null) || DuctPlacer.CurrentDraft(doc) != null)
+            throw new InvalidOperationException("The draft survived cleanup.");
+        return proof;
+    }
+
     internal static PlacementBuildOutcome Build(
         PlacementBuildRequest request,
         ProjectDocument document,
@@ -83,6 +100,9 @@ internal static class PlacementBuildOps {
                 report: string.IsNullOrEmpty(outcome.Report) ? reason : outcome.Report + Environment.NewLine + reason);
         }
 
+        if (outcome.PlacedElementIds.Count != outcome.PlacedUniqueIds.Count ||
+            outcome.PlacedUniqueIds.Where((uid, i) => doc.GetElement(uid)?.Id.Value() != outcome.PlacedElementIds[i]).Any())
+            throw new InvalidOperationException("Placement readback does not match the committed members.");
         return outcome;
     }
 }

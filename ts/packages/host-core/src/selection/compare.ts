@@ -22,7 +22,6 @@ import { DesignAlternatives, type AlternativeView } from "../history/alternative
 import { changedPaths, valueAt, workAddress } from "../journal/json.ts";
 import { documentWorks } from "../journal/work-rows.ts";
 import { AuthorityDb } from "../ports.ts";
-import { RehearsalOutcomes } from "../rehearsal/store.ts";
 import { Refused, RevitFleet } from "../services.ts";
 import { sha256Hex } from "../sha256.ts";
 import {
@@ -156,7 +155,6 @@ const pointSide = Effect.fn("Compare.point")(function* (
     selection,
     label: `History point ${new Date(view.point.atMs).toISOString()}`,
     origin: "observed",
-    rehearsalStanding: null,
     document,
     pointId: view.point.id,
     alternative: null,
@@ -172,7 +170,6 @@ const pointSide = Effect.fn("Compare.point")(function* (
     work: view.work.map((w) => work(w.key, w.revision, w.doc, w.sha256)),
     pins,
     scheduleReadings: [],
-    rehearsals: [],
     spatialAnswer: question
       ? yield* querySpace({ documentKey: document, question }, view.point.id)
       : null,
@@ -232,23 +229,6 @@ const alternativeSide = Effect.fn("Compare.alternative")(function* (
   gaps.push(...kept.gaps);
   const pins: PinRead[] = [];
   for (const pin of kept.pins) pins.push(yield* pinRead(pin, basisId));
-  const outcomes = yield* (yield* RehearsalOutcomes).ofRevision({
-    id: view.alternativeId,
-    revision: view.revision,
-  });
-  const rehearsals: View["rehearsals"] = outcomes.runs.map((run) => ({
-    run: run.run,
-    state: run.state,
-    claimed: run.claimed,
-    reason: run.reason,
-    method: run.restoration.opened ? "in-place" : null,
-    recipeSha256: run.recipeSha256,
-    systems: run.systems.map((s) => jsonValue.parse(s)),
-    restorationConfirmed: run.restoration.confirmed,
-    observationId: run.observationId,
-    recordedMs: run.recordedMs,
-    answering: outcomes.rehearsal?.run === run.run,
-  }));
   const scheduleReadings = yield* keptReadings(view.evidence);
   gaps.push(
     ...scheduleReadings
@@ -259,7 +239,6 @@ const alternativeSide = Effect.fn("Compare.alternative")(function* (
     selection,
     label: `Alternative ${view.name} r${view.revision}`,
     origin: "proposed",
-    rehearsalStanding: outcomes.standing?.state ?? null,
     document,
     pointId: null,
     alternative: {
@@ -278,7 +257,6 @@ const alternativeSide = Effect.fn("Compare.alternative")(function* (
     work: view.docs.map((d) => work(d.key, null, d.doc)),
     pins,
     scheduleReadings,
-    rehearsals,
     spatialAnswer,
   } satisfies View;
 });
@@ -323,7 +301,6 @@ const liveSide = Effect.fn("Compare.live")(function* (
             ? `Last captured ${last.observedAt}, opening ${last.host.fence.openId}`
             : "Not open in Revit, never captured",
     origin: "observed",
-    rehearsalStanding: null,
     document,
     pointId: null,
     alternative: null,
@@ -355,7 +332,6 @@ const liveSide = Effect.fn("Compare.live")(function* (
     work: current.map((w) => work(w.key, w.revision, w.doc)),
     pins,
     scheduleReadings: [],
-    rehearsals: [],
     spatialAnswer,
   } satisfies View;
 });
@@ -394,12 +370,6 @@ const measured = (pin: Pin | undefined): JsonValue =>
           pin.measurement.by === "host" ? obstructionIds(pin.measurement.obstructions) : [],
       }
     : null;
-const standing = (view: View): JsonValue => {
-  const answering = view.rehearsals.find((r) => r.answering) ?? view.rehearsals[0];
-  return answering
-    ? { run: answering.run, state: answering.state, reason: answering.reason }
-    : { run: null, state: "none", reason: null };
-};
 const TIMING = /^(?:ms|.*Ms)$/;
 const withoutTiming = (value: unknown): JsonValue =>
   jsonValue.parse(
@@ -434,16 +404,6 @@ const measurementChanges = (left: View, right: View, question: Question | undefi
   const at = (view: View, id: string) => view.pins.find((p) => p.pin.id === id && current(p))?.pin;
   for (const id of ids)
     out.push(change("pin", id, measured(at(left, id)), measured(at(right, id))));
-  const alternative = (view: View) => view.side.alternative !== null;
-  if (alternative(left) || alternative(right))
-    out.push(
-      change(
-        "rehearsal",
-        "rehearsal",
-        alternative(left) ? standing(left) : null,
-        alternative(right) ? standing(right) : null,
-      ),
-    );
   if (question)
     out.push(
       change("spatial", question.kind, spatial(left.spatialAnswer), spatial(right.spatialAnswer)),

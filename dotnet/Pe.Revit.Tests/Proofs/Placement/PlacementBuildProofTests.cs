@@ -16,6 +16,48 @@ namespace Pe.Revit.Tests;
 
 public sealed class PlacementBuildProofTests {
     [Test]
+    public void Staged_draft_rechecks_dragged_geometry_and_generation_before_automatic_keep(UIApplication ui) {
+        using var f = new PlacementFixture(ui);
+        var terminal = f.Terminal();
+        var level = f.Level.Id.Value().ToString();
+        PlacementInspection Inspect() => new DuctPlacer(f.Doc, level).InspectDraft();
+        PlacementBuildOutcome Commit(PlacementInspection pin) => PlacementBuildOps.Execute(f.Doc, new(
+            PlacementBuildAction.Convert, level, PlacementBuildMode.Automatic, ExpectedDocumentKey: pin.DocumentKey,
+            ExpectedTerminalIds: [terminal], ExpectedGeneration: pin.Generation, ExpectedDraftDigest: pin.Digest));
+        void Refused(PlacementInspection pin) {
+            var before = f.Snapshot();
+            var outcome = Commit(pin);
+            Assert.That(outcome.State, Is.EqualTo(PlacementBuildState.Refused), outcome.Report);
+            Assert.That(outcome.FailureKind, Is.EqualTo(PlacementFailureKind.StaleDraft), outcome.Reason);
+            Assert.That((outcome.PlacedElementIds.Count, outcome.ResidueCount), Is.EqualTo((0, 0)));
+            Assert.That(f.Snapshot(), Is.EqualTo(before));
+            Assert.That(f.Real, Is.Empty);
+        }
+
+        f.Solve(f.Intent(terminals: [terminal]));
+        var first = Inspect();
+        var member = f.Placeholders.First();
+        var uid = member.UniqueId;
+        f.Edit(() => ElementTransformUtils.MoveElement(f.Doc, member.Id, new XYZ(0, 0.5, 0)));
+        var dragged = Inspect();
+        Assert.That(dragged.Generation, Is.EqualTo(first.Generation));
+        Assert.That(dragged.Digest, Is.Not.EqualTo(first.Digest));
+        Assert.That(dragged.Members.Single(m => m.UniqueId == uid).Geometry,
+            Is.Not.EqualTo(first.Members.Single(m => m.UniqueId == uid).Geometry));
+        Refused(first);
+        f.Solve(f.Intent(terminals: [terminal]));
+        var successor = Inspect();
+        Assert.That(successor.Generation, Is.Not.EqualTo(first.Generation));
+        Refused(dragged);
+        var kept = Commit(successor);
+        Assert.That(kept.State, Is.EqualTo(PlacementBuildState.Kept), kept.Report);
+        Assert.That(kept.CheckedGeneration, Is.EqualTo(successor.Generation));
+        Assert.That(kept.JointsVerified && kept.ClearanceVerified, Is.True);
+        Assert.That(f.Record, Is.Null);
+        Assert.That(Peer(f.Port(terminal)).Owner, Is.Not.Null);
+    }
+
+    [Test]
     public void Manual_conversion_refuses_late_blocker_with_zero_residue_and_preserves_unrelated_lookalike_placeholder(UIApplication ui) {
         using var f = new PlacementFixture(ui);
         var lookalike = PlantLookalike(f, out var lookalikeUid);

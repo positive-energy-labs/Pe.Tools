@@ -214,15 +214,6 @@ export const querySpace = Effect.fn("Space.query")(function* (
       resolution.record ? provenanceOf([resolution.record], null) : null,
       resolution.gap,
     );
-  if (label.origin === "rehearsed") {
-    if (kind === "scene")
-      return yield* refused(
-        "rehearsal.scene-unavailable",
-        409,
-        "A rehearsal has no picture yet. Ask op:space.query the same alternative with question kind slice for a section, census for what is there, or sweep for clearance.",
-      );
-    return yield* replaySet(input.question, resolution.records, label, null);
-  }
   const allowScope =
     scopeScene || (input.observationId === undefined && input.observationIds === undefined);
   const records =

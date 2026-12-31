@@ -4,19 +4,9 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { rehearsalOutcome } from "../../../packages/host-core/tests/j9-fixtures.ts";
 import { PIPE } from "./j10-world.ts";
-import { bootSpaceHost, NATIVE_REHEARSAL, type RehearsalAsk } from "./space-host.ts";
-import {
-  beam,
-  DOC,
-  FENCE,
-  LINKED,
-  occupiedSnapshot,
-  sha,
-  stage,
-  trialRegion,
-} from "./space-snapshot-fixtures.ts";
+import { bootSpaceHost } from "./space-host.ts";
+import { beam, DOC, FENCE, LINKED, occupiedSnapshot, stage } from "./space-snapshot-fixtures.ts";
 import { digestOf, duct, spool, wall } from "./sync-spool-fixtures.ts";
 
 const at = (minute: number) => `2026-12-16T10:0${minute}:00.000Z`;
@@ -26,28 +16,15 @@ async function peaHost(sessions: boolean, prepare: (spoolRoot: string) => void =
   const stateRoot = mkdtempSync(join(tmpdir(), "pe-design-doors-"));
   prepare(join(stateRoot, "state", "cache", "sync-spool"));
   let scene: unknown = null;
-  let region: unknown = null;
   const host = await bootSpaceHost({
     stateRoot,
     doc: DOC,
     fence: FENCE,
     sessions,
     roster: () => LINKED,
-    reply: (key, body) => {
+    reply: (key) => {
       if (key.startsWith("revit.detail.space-")) return scene;
-      if (key !== NATIVE_REHEARSAL) return null;
-      const { run, alternative } = body as RehearsalAsk;
-      return rehearsalOutcome(
-        {
-          run,
-          alternative,
-          recipeSha256: sha(new TextEncoder().encode("recipe")),
-          documentKey: DOC,
-          openingFence: FENCE,
-          createdUniqueIds: [],
-        },
-        { region },
-      );
+      return null;
     },
   });
   const mcp = await host.mcp();
@@ -75,9 +52,8 @@ async function peaHost(sessions: boolean, prepare: (spoolRoot: string) => void =
       expect(answer.status, JSON.stringify(answer)).toBe("succeeded");
       return kind === "action" ? answer.result.result : answer.result;
     },
-    capture: (value: { scene?: unknown; region?: unknown }) => {
+    capture: (value: { scene?: unknown }) => {
       scene = value.scene ?? null;
-      region = value.region ?? null;
     },
     close: async () => {
       await host.close();
@@ -86,7 +62,7 @@ async function peaHost(sessions: boolean, prepare: (spoolRoot: string) => void =
   };
 }
 
-test("Pea forks today, proposes, asks, compares, rehearses and adopts with what each row tells it", async () => {
+test("Pea forks today, proposes, asks, compares and adopts with what each row tells it", async () => {
   const pea = await peaHost(true);
   try {
     const input = { document: DOC };
@@ -140,30 +116,6 @@ test("Pea forks today, proposes, asks, compares, rehearses and adopts with what 
     });
     expect(compared.right.work[0].doc).toEqual({ edits: [PIPE] });
     expect(compared.diff.workChanges[0]).toMatchObject({ presence: "right" });
-
-    pea.capture({ region: stage(pea.host.stateDir, trialRegion()).receipt });
-    const rehearse = { kind: "duct-heal", ductHeal: { groups: [] } };
-    const ran = await pea.ask("query", {
-      key: "rehearsal.run",
-      documentKey: DOC,
-      input: { ...rehearse, alternative },
-    });
-    expect(ran).toMatchObject({ state: "confirmed", alternative });
-    const picture = await pea.tool("query", {
-      key: "space.query",
-      input: {
-        alternative: { ...alternative, rehearsal: ran.run },
-        question: { kind: "scene", scene: { bounds } },
-      },
-    });
-    for (const kind of ["slice", "census", "sweep"])
-      expect(JSON.stringify(picture)).toContain(kind);
-    const unbound = await pea.tool("query", {
-      key: "rehearsal.run",
-      documentKey: DOC,
-      input: rehearse,
-    });
-    expect(JSON.stringify(unbound)).toContain("op:alternatives.fork starts one");
 
     const stale = await pea.tool("action", {
       key: "alternatives.edit",

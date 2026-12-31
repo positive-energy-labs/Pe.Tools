@@ -15,7 +15,6 @@ import { homeReadLayer } from "../src/homes/index.ts";
 import { checkpointHistoryLayer } from "../src/history/index.ts";
 import { workRoutesLayer } from "../src/journal/index.ts";
 import { Readings } from "../src/readings/index.ts";
-import { rehearsalOutcomesLayer } from "../src/rehearsal/index.ts";
 import { designSelectionResolverLayer } from "../src/selection/index.ts";
 import { spaceObservationsLayer } from "../src/space/index.ts";
 import { SSE_EVENT_TYPES } from "@positive-energy/sdk-client/protocol";
@@ -114,11 +113,7 @@ function makeTestReadHost(options: {
 
   const clock = FactClock.layer();
   const historyLayer = designSelectionResolverLayer.pipe(
-    Layer.provideMerge(
-      checkpointHistoryLayer.pipe(
-        Layer.provideMerge(rehearsalOutcomesLayer.pipe(Layer.provideMerge(spaceObservationsLayer))),
-      ),
-    ),
+    Layer.provideMerge(checkpointHistoryLayer.pipe(Layer.provideMerge(spaceObservationsLayer))),
     Layer.provideMerge(workRoutesLayer),
     Layer.provideMerge(clock),
   );

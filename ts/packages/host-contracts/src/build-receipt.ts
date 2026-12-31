@@ -15,7 +15,7 @@ const mode = definition<"mode">("PlacementBuildMode");
 const observationId = z.string().regex(/^[0-9a-f]{64}$/);
 const alternative = z.strictObject({ id: z.uuid(), revision: z.int().nonnegative() });
 
-export const placementIntentJsonSchema = z
+const placementIntentJsonSchema = z
   .string()
   .refine(
     (s) => s.trim() !== "",
@@ -42,14 +42,11 @@ const draftGenerationPinSchema = z
   .regex(GENERATION, "expectedGeneration is not a draft generation GUID.");
 
 export const placementBuildInputSchema = z.strictObject({
-  action,
-  mode: mode.optional(),
-  level: z.string().trim().min(1).nullish(),
-  intentJson: placementIntentJsonSchema.nullish(),
+  level: z.string().trim().min(1),
+  intentJson: placementIntentJsonSchema.optional(),
   expectedTerminalIds: z.array(z.int()).nullish(),
   expectedGeneration: draftGenerationPinSchema.nullish(),
   alternative: alternative.nullish(),
-  rehearsalRunId: z.uuid().nullish(),
   observationId: observationId.nullish(),
 });
 
@@ -59,7 +56,6 @@ const provenance = {
   document: documentKeySchema,
   observationId: observationId.nullable(),
   alternative: alternative.nullable(),
-  rehearsalRunId: z.uuid().nullable(),
   request: nativeRequestSchema("placement.build"),
   seq: z.int().positive(),
   recordedMs: z.int().nonnegative(),

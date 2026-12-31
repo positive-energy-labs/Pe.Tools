@@ -18,7 +18,7 @@ import {
   targetSubject,
 } from "@pe/host-contracts/agent/route";
 import { stateCellSchema } from "@pe/host-contracts/agent/slots/sheet";
-import { workWriteCommands } from "@pe/host-contracts/agent/write-intent";
+import { verbRoutes } from "@pe/host-contracts/agent/verb-route";
 import type { Immutable } from "@pe/host-contracts/agent/route-types";
 import { elementSubjectRecord } from "../duct-inputs.ts";
 import { lossSheetNative, product as ducts } from "../product.ts";
@@ -221,7 +221,7 @@ export const product = declare({
       input: z.strictObject({}),
       writes: {},
     },
-    ...workWriteCommands("fans", "fans.put-back", putBack, {
+    ...verbRoutes("fans", "fans.put-back", putBack, {
       derive: (work) => {
         const staged = (work as z.output<FansWorkSchema>).putBack.edit?.value;
         if (!staged) throw Error("No value is chosen: stage putBack.edit from fans.written first.");

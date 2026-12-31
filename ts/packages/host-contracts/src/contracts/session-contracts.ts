@@ -7,14 +7,6 @@ export const HOST_RPC_ORIGIN_HEADER = "x-pe-origin" as const;
 
 const nullableString = Schema.optional(Schema.NullOr(Schema.String));
 
-export const hostRuntimeAssemblyDataSchema = Schema.Struct({
-  informationalVersion: nullableString,
-  location: nullableString,
-  moduleVersionId: Schema.String,
-  name: Schema.String,
-  version: nullableString,
-});
-
 const openFenceSchema = Schema.Struct({
   incarnationId: Schema.String,
   openId: Schema.String,
