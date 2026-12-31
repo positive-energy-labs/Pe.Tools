@@ -353,3 +353,87 @@ it("names why a leg is unpriced: a table not loaded, a tap with no branch flow, 
     ).unpriced,
   ).toMatch(/no drop/);
 });
+
+itWithPrivateTables(
+  "CD3-11 on a fitting overrides the elbow default and interpolates by diameter",
+  () => {
+    const fitting = {
+      ...elbow,
+      loss: { method: "ashrae-table" as const, table: "CD3-11", fields: {} },
+    };
+    const facts = fittingFacts({
+      fitting,
+      inlet: fitting.connectors[0],
+      outlet: fitting.connectors[1],
+    });
+    const leg = priceLeg(
+      { kind: "fitting", fitting, facts, flows: { through: 200 }, leg: "C" },
+      privateGrids,
+    );
+    const c = 0.08 + ((8 - 6) / (9 - 6)) * (0.06 - 0.08);
+    expect(leg.source).toMatchObject({ kind: "rule", table: "CD3-11" });
+    expect(leg.lossInWg).toBeCloseTo(c * 0.075 * (200 / (Math.PI / 9) / 1097) ** 2, 10);
+  },
+);
+
+it.each([
+  ["CD3-13", 60, 0.21, 0.16],
+  ["CD3-14", 45, 0.17, 0.13],
+  ["CD3-18", 30, 0.59, 0.56],
+] as const)(
+  "reads Revit %s Co at 8 in between the 6 and 9 in columns",
+  (table, angle, at6, at9) => {
+    const fitting = { ...elbow, loss: { method: "ashrae-table" as const, table, fields: {} } };
+    const facts = {
+      ...fittingFacts({ fitting, inlet: fitting.connectors[0], outlet: fitting.connectors[1] }),
+      rOverD: 1.5,
+      angleDeg: angle,
+    };
+    const leg = priceLeg(
+      { kind: "fitting", fitting, facts, flows: { through: 200 }, leg: "C" },
+      {
+        [table]: { Co: { title: table, xLabel: "D, in.(mm)", x: [6, 9], grid: [at6, at9] } },
+      },
+    );
+    const coefficient = at6 + ((8 - 6) / (9 - 6)) * (at9 - at6);
+    expect(leg.source).toMatchObject({ kind: "rule", table });
+    expect(leg.lossInWg).toBeCloseTo(coefficient * 0.075 * (200 / (Math.PI / 9) / 1097) ** 2, 10);
+  },
+);
+
+itWithPrivateTables(
+  "SD5-10 on a round tee uses Cb and Cs at equal areas and 50% of inlet flow",
+  () => {
+    const fitting = node(22, "fitting", {
+      partType: "Tee",
+      loss: { method: "ashrae-table", table: "SD5-10", fields: {} },
+      connectors: [
+        [-1, 0, 0],
+        [1, 0, 0],
+        [0, 1, 0],
+      ].map((facing, i) => ({ ...conn(i, null, round(8)), facing })),
+    });
+    for (const [out, res, coefficient] of [
+      [1, "Cs", 0.2],
+      [2, "Cb", 2.98],
+    ] as const) {
+      const facts = fittingFacts({
+        fitting,
+        inlet: fitting.connectors[0],
+        outlet: fitting.connectors[out],
+      });
+      const p = priceLeg(
+        {
+          kind: "fitting",
+          fitting,
+          facts,
+          flows: { through: 150, branch: 150, upstreamMain: 300, downstreamMain: 150 },
+          leg: "C",
+        },
+        privateGrids,
+      );
+      expect(p.source).toMatchObject({ table: "SD5-10", inputs: { res, x: 150 / 300, y: 1 } });
+      expect(p.lossInWg).toBeCloseTo(coefficient * 0.075 * (150 / (Math.PI / 9) / 1097) ** 2, 10);
+    }
+  },
+);

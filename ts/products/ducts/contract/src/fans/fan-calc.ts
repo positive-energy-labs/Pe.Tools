@@ -14,6 +14,8 @@ export interface FanPortRef {
 export type LegKind = "duct" | "fitting" | "accessory" | "equipment" | "terminal";
 
 export interface Leg {
+  reaches?: import("./calc-read.ts").Reach[];
+  straightLosses?: import("./calc-read.ts").StraightLoss[];
   id: string;
   elementId: number;
   kind: LegKind;

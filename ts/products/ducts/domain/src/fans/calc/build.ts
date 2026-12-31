@@ -7,12 +7,14 @@ import {
   splitTappedDuct,
   ruleFlows,
   tapDistance,
+  ductStation,
   type LegFlows,
   type Node,
   type Segment,
 } from "../../kernel/fitting-facts.ts";
 import {
   equivalentFeet,
+  modelTable,
   priceLeg,
   type Choices,
   type LegInput,
@@ -352,8 +354,8 @@ class Pricer {
       leg.lossSource = { kind: "default", ref: "carries none of this fan's flow" };
     } else if (cfm != null) {
       const r = this.price(w, flows, side, s, out, cfm);
-      if (r.testVisiblePieceReceipt)
-        Object.defineProperty(leg, "testVisiblePieceReceipt", { value: r.testVisiblePieceReceipt });
+      if (r.reaches) leg.reaches = r.reaches;
+      if (r.straightLosses?.length) leg.straightLosses = r.straightLosses;
       p = r.p;
       ids.push(...r.ids);
       if (r.cfm != null && r.cfm !== cfm) {
@@ -381,6 +383,24 @@ class Pricer {
     return ids;
   }
 
+  private tableChoice(node: Node, rule: LossRule | undefined, priced?: string) {
+    const chosen = rule && this.input.inputs.tables[rule.key];
+    const native = modelTable(node);
+    const table = priced ?? chosen?.value.toUpperCase() ?? native ?? null;
+    const tableSource: FittingPricing["tableSource"] = chosen
+      ? chosen.source === "model-store"
+        ? "stored"
+        : "typed"
+      : native
+        ? "stored"
+        : !table
+          ? null
+          : table === rule?.table
+            ? "default"
+            : "fallback";
+    return { table, tableSource };
+  }
+
   private unknownFlowRow(w: Walk, side: Side, s: number, out: number | undefined) {
     const st = w.states[s]!;
     const e = st.el;
@@ -392,21 +412,13 @@ class Pricer {
     const [inlet, outlet] = side === "supply" ? [conn(st.in), conn(out)] : [conn(out), conn(st.in)];
     const facts = fittingFacts({ fitting: e, inlet, outlet });
     const rule = facts.inputError ? undefined : LOSS_RULES.find((r) => r.when(facts, { q: 1 }));
-    const chosen = rule ? this.input.inputs.tables[rule.key] : undefined;
     this.fittings.set(key, {
       key,
       elementId: e.id,
       family: facts.family,
       rule: rule?.key ?? null,
-      table: rule ? (chosen?.value.toUpperCase() ?? rule.table) : null,
+      ...this.tableChoice(e, rule),
       ruleSource: rule ? "matched" : "none",
-      tableSource: rule
-        ? chosen
-          ? chosen.source === "model-store"
-            ? "stored"
-            : "typed"
-          : "default"
-        : null,
       options: rule ? [...new Set([rule.table, ...rule.options])] : [],
       candidates: candidatesFor(facts),
       lossInWg: null,
@@ -427,7 +439,8 @@ class Pricer {
     ids: string[];
     note?: string;
     cfm?: number;
-    testVisiblePieceReceipt?: Leg["testVisiblePieceReceipt"];
+    reaches?: Leg["reaches"];
+    straightLosses?: Leg["straightLosses"];
   } {
     const { grids } = this.input;
     const st = w.states[s]!;
@@ -443,7 +456,7 @@ class Pricer {
         null,
         `${stated.ref ?? provenance(stated)}; the stated drop is unreadable, retype it`,
       );
-    if (isSegment(e)) return this.duct(w, flows, side, s, out, cfm);
+    if (isSegment(e)) return this.duct(w, flows, side, s, out);
     const conn = (i: number | undefined) => e.connectors.find((c) => c.index === i);
     if (e.kind === "terminal") {
       const resolved = this.input.inputs.terminals[String(e.id)]?.drop;
@@ -517,7 +530,6 @@ class Pricer {
       );
     const src = p.source?.kind === "rule" ? p.source : null;
     const rule = src ? ruleByKey(src.rule) : assigned ? ruleByKey(assigned.value) : matched;
-    const chosen = rule ? this.input.inputs.tables[rule.key] : undefined;
     const identity = proposed
       ? { key, elementId: null, proposed }
       : { key, elementId: input.fitting.id };
@@ -535,17 +547,8 @@ class Pricer {
         : {}),
       family,
       rule: rule?.key ?? null,
-      table: src?.table ?? null,
+      ...this.tableChoice(input.fitting, rule, src?.table),
       ruleSource: matched ? "matched" : assigned ? "assigned" : "none",
-      tableSource: !src
-        ? null
-        : chosen && chosen.value.toUpperCase() === src.table
-          ? chosen.source === "model-store"
-            ? "stored"
-            : "typed"
-          : src.table === rule?.table
-            ? "default"
-            : "fallback",
       options: rule ? [...new Set([rule.table, ...rule.options])] : [],
       candidates: candidatesFor(input.facts),
       lossInWg: p.unpriced || p.implausible ? null : p.lossInWg,
@@ -569,7 +572,7 @@ class Pricer {
       if (c.kind !== "curve" || c.index === w.states[s]!.in) continue;
       const peer = peerTarget(c);
       const tap = peer && this.node(peer.elementId);
-      if (!tap || !isTap(tap)) continue;
+      if (!tap || (!isTap(tap) && tap.kind !== "terminal")) continue;
       const f = flows.leg.get(legKey(s, c.index));
       if (f && f.cfm == null) return null;
       const draws = flows.draws.filter(
@@ -587,66 +590,72 @@ class Pricer {
     return e && !isSegment(e) ? e : undefined;
   }
 
-  private duct(w: Walk, flows: Flows, side: Side, s: number, out: number | undefined, cfm: number) {
-    const { grids } = this.input;
+  private split(w: Walk, flows: Flows, s: number, out: number | undefined) {
     const st = w.states[s]!;
     const duct = st.el as Segment;
     const inC = duct.connectors.find((c) => c.index === st.in);
     const outC = duct.connectors.find((c) => c.index === out);
-    const ids: string[] = [];
-    let pieces: { kind: "friction"; lengthFt: number; cfm: number }[] = [];
-    let cs: PricedLeg[] = [];
-    if (inC && inC.kind !== "curve") {
-      const taps = this.tapsOn(w, flows, s);
-      const total = stateFlow(flows, s);
-      if (!taps || total == null) return { p: null, ids };
-      const upstreamCfm = total - taps.reduce((sum, t) => sum + t.siblingCfm, 0);
-      const leaveBy = outC?.kind === "curve" ? (peerTarget(outC)?.elementId ?? null) : null;
-      const split = splitTappedDuct({ duct, upstream: inC, upstreamCfm, taps, leaveBy });
-      pieces = split.filter((x) => x.kind === "friction");
-      cs = split.flatMap((x) =>
-        x.kind !== "tap-straight"
-          ? []
-          : [
-              this.fit({
-                kind: "fitting",
-                fitting: x.tap,
-                leg: "Cs",
-                flows: x.flows,
-                facts: fittingFacts({
-                  fitting: x.tap,
-                  inlet: x.tap.connectors.find((c) => peerTarget(c)?.elementId === duct.id),
-                  outlet: undefined,
-                  main: duct,
-                  converging:
-                    (side === "return") ===
-                    taps.some((t) => t.tap.id === x.tap.id && t.branchCfm > 0),
-                }),
-              }),
-            ],
-      );
-    } else {
-      // TODO: 2026-12-21 Include intervening tap losses before pricing paths that enter a duct at a side tap and cross another.
-      const first = duct.connectors
+    const taps = this.tapsOn(w, flows, s);
+    const total = stateFlow(flows, s);
+    if (!taps || total == null) return null;
+    const leaveBy = outC?.kind === "curve" ? peerTarget(outC)?.elementId : null;
+    let upstream = inC;
+    let startFt = 0;
+    let upstreamCfm = total - taps.reduce((sum, t) => sum + t.siblingCfm, 0);
+    if (!inC || inC.kind === "curve") {
+      const ends = duct.connectors
         .filter((c) => c.kind !== "curve")
-        .sort((a, b) => dist(a.point, duct.polyline[0]!) - dist(b.point, duct.polyline[0]!))[0];
-      const pos = (c: typeof inC | undefined) =>
-        !c
-          ? duct.lengthFt
-          : c.kind === "curve"
-            ? tapDistance(
-                duct,
-                { id: peerTarget(c)?.elementId ?? -1, point: c.point } as Node,
-                first,
-              )
-            : dist(c.point, duct.polyline[0]!) <= dist(c.point, duct.polyline.at(-1)!)
-              ? 0
-              : duct.lengthFt;
-      const from = inC
-        ? pos(inC)
-        : tapDistance(duct, { id: -1, point: st.at ?? duct.polyline[0]! } as Node, first);
-      pieces = [{ kind: "friction", lengthFt: Math.abs(pos(outC) - from), cfm }];
+        .sort((a, b) => dist(a.point, duct.polyline[0]!) - dist(b.point, duct.polyline[0]!));
+      const entry = ductStation(duct, inC?.point ?? st.at ?? duct.polyline[0]!);
+      const reverse =
+        outC?.kind === "curve" ? ductStation(duct, outC.point) < entry : outC === ends[0];
+      upstream = reverse ? ends.at(-1) : ends[0];
+      startFt = reverse ? duct.lengthFt - entry : entry;
+      const far = reverse ? ends[0] : ends.at(-1);
+      const farFlow = flows.leg.get(legKey(s, far?.index))?.cfm ?? 0;
+      upstreamCfm =
+        farFlow +
+        taps.reduce(
+          (sum, t) => sum + (tapDistance(duct, t.tap, upstream) >= startFt ? t.branchCfm : 0),
+          0,
+        );
     }
+    return {
+      taps,
+      pieces: splitTappedDuct({ duct, upstream, upstreamCfm, taps, leaveBy, startFt }),
+    };
+  }
+
+  private duct(w: Walk, flows: Flows, side: Side, s: number, out: number | undefined) {
+    const { grids } = this.input;
+    const st = w.states[s]!;
+    const duct = st.el as Segment;
+    const ids: string[] = [];
+    const result = this.split(w, flows, s, out);
+    if (!result) return { p: null, ids };
+    const { taps, pieces: split } = result;
+    const pieces = split.filter((x) => x.kind === "friction");
+    const cs = split.flatMap((x) =>
+      x.kind !== "tap-straight"
+        ? []
+        : [
+            this.fit({
+              kind: "fitting",
+              fitting: x.tap,
+              leg: "Cs",
+              flows: x.flows,
+              facts: fittingFacts({
+                fitting: x.tap,
+                inlet: x.tap.connectors.find((c) => peerTarget(c)?.elementId === duct.id),
+                outlet: undefined,
+                main: duct,
+                converging:
+                  (side === "return") ===
+                  taps.some((t) => t.tap.id === x.tap.id && t.branchCfm > 0),
+              }),
+            }),
+          ],
+    );
     const priced = pieces.map((x) =>
       priceLeg({ kind: "duct", segment: duct, lengthFt: x.lengthFt, cfm: x.cfm }, grids),
     );
@@ -673,12 +682,17 @@ class Pricer {
     return {
       p,
       ids,
-      testVisiblePieceReceipt: pieces.map((piece, i) => ({
+      straightLosses: cs.map((p) => ({
+        elementId: p.elementId,
+        lossInWg: p.lossInWg,
+        ref: p.unpriced ?? (p.source ? lossSourceOf(p.source).ref : "unpriced"),
+      })),
+      reaches: pieces.map((piece, i) => ({
         lengthFt: piece.lengthFt,
         cfm: piece.cfm,
         lossInWg: priced[i]?.lossInWg ?? null,
       })),
-      note: `, ${round(length)} ft${cs.length ? `, ${cs.length} tap(s) passed (Cs: ${cs.map((p) => p.elementId).join(", ")})` : ""}${cs.flatMap((p) => (p.source?.kind === "drop" ? [`; ${p.source.source}`] : [])).join("")}`,
+      note: `${duct.roughness.provenance === "revit-default" ? " (Revit default)" : ""}, ${round(length)} ft${cs.length ? `, ${cs.length} tap(s) passed (Cs: ${cs.map((p) => p.elementId).join(", ")})` : ""}${cs.flatMap((p) => (p.source?.kind === "drop" ? [`; ${p.source.source}`] : [])).join("")}`,
       ...(head && pieces[0] ? { cfm: pieces[0].cfm } : {}),
     };
   }
@@ -760,25 +774,8 @@ class Pricer {
           : {}),
       };
     }
-    const parentIn = main.connectors.find((c) => c.index === parent.in);
-    const taps = parentIn && parentIn.kind !== "curve" ? this.tapsOn(w, flows, st.parent) : null;
-    const total = stateFlow(flows, st.parent);
-    const up =
-      total == null ? null : total - (taps?.reduce((sum, t) => sum + t.siblingCfm, 0) ?? 0);
-    const branch =
-      taps && up != null
-        ? splitTappedDuct({
-            duct: main,
-            upstream: parentIn!,
-            upstreamCfm: up,
-            taps,
-            leaveBy: tap.id,
-          }).at(-1)
-        : undefined;
-    const legFlows: LegFlows =
-      branch?.kind === "tap-branch"
-        ? branch.flows
-        : { through: cfm, branch: cfm, upstreamMain: up ?? cfm, downstreamMain: (up ?? cfm) - cfm };
+    const branch = this.split(w, flows, st.parent, st.via)?.pieces.at(-1);
+    const legFlows: LegFlows = branch?.kind === "tap-branch" ? branch.flows : { through: cfm };
     const p = this.fit({
       kind: "fitting",
       fitting: tap,

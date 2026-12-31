@@ -122,6 +122,11 @@ function Sides({ props }: { props: LedgerProps }) {
       <h3 className="text-head">
         {fan.mark} · port {fan.portIndex}
       </h3>
+      {props.sheet?.overview.warnings?.map((warning) => (
+        <p data-tone="caution" key={warning}>
+          {warning}
+        </p>
+      ))}
       {fan.directionMismatch && <p data-tone="caution">{fan.directionMismatch.evidence}</p>}
       <div className="text-small grid grid-cols-[auto_minmax(0,1fr)] gap-x-3">
         <span className="text-ink-2">required ESP</span>

@@ -91,7 +91,21 @@ const totals = z.object({
   requiredEspInWg: z.number().nullable(),
   requiredEspAssumedInWg: z.number().nullable(),
 });
+const reach = z.object({
+  lengthFt: z.number(),
+  cfm: z.number(),
+  lossInWg: z.number().nullable(),
+});
+const straightLoss = z.object({
+  elementId,
+  lossInWg: z.number().nullable(),
+  ref: z.string(),
+});
+export type Reach = z.infer<typeof reach>;
+export type StraightLoss = z.infer<typeof straightLoss>;
 const leg = z.object({
+  reaches: z.array(reach).optional(),
+  straightLosses: z.array(straightLoss).optional(),
   evidence: legEvidenceSchema,
   id: z.string(),
   ...elementAddress,
@@ -185,6 +199,7 @@ export const ductsCalcOverviewSchema = z.object({
   cohorts: z.array(fanParameterCohortSchema).optional(),
   ...responseBase,
   kind: z.literal("overview"),
+  warnings: z.array(z.string()).optional(),
   mode: z.enum(["fan", "chain"]),
   fan: fan.nullable(),
   totals: totals.nullable(),

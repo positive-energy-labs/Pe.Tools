@@ -757,6 +757,16 @@ it("firm terminal drop is priced and visible; typed and catalog drops take prece
   });
   expect(priced.legs["8:0>"]!.lossInWg).toBe(0.09);
   expect(priced.legs["6:0>"]!.lossSource.ref).toBe("firm:test");
+  catalog.nodes.find((n) => n.id === 6)!.terminalDrop = {
+    assignedPressureDropInWg: 0.075,
+    connectorLossMethod: "SpecificLoss",
+    writable: true,
+  };
+  expect(resolveInputs({ snapshot: catalog, firm: TEST_FIRM }).terminals["6"]!.drop).toMatchObject({
+    source: "model",
+    value: 0.075,
+    ref: "model:6/Connector.AssignedPressureDrop",
+  });
 });
 
 it("side-stream design flow: a receiving unit's design flow is its share at its own port whatever its source; only the remainder splits by policy", () => {
@@ -1863,5 +1873,77 @@ it("H5 through two real calcs: a guest discharging into a host's supply trunk is
   expect(withHost("stale").claim).toMatchObject({
     kind: "incomplete",
     coverage: [{ kind: "host-calc", ref: "host 200:0 calc is at a stale basis" }],
+  });
+});
+
+it.each([
+  [0, false],
+  [2, false],
+  [0, true],
+  [2, true],
+] as const)("prices each reach from %s ft with direct side grille %s", (entry, direct) => {
+  const net = structuredClone(network);
+  if (direct) {
+    net.segments = net.segments.filter((d) => d.id !== 7);
+    net.nodes = net.nodes.filter((n) => n.id !== 4);
+    net.segments.find((d) => d.id === 3)!.connectors[2] = conn(
+      2,
+      [8, 0],
+      round(8),
+      "curve",
+      [10, 5, 0],
+    );
+    net.nodes.find((n) => n.id === 8)!.connectors = [conn(0, [3, 2], rect(12, 4))];
+  }
+  if (entry) {
+    const run = net.segments.find((d) => d.id === 3)!;
+    run.connectors[0] = conn(0, [2, 1], round(8), "curve", [10, entry, 0]);
+    run.connectors.push(conn(3, [11, 0], round(8), "end", [10, 0, 0]));
+    net.nodes.push(node(11, "cap", { connectors: [conn(0, [3, 3], round(8))] }));
+    net.nodes.find((n) => n.id === 2)!.partType = "TapAdjustable";
+  }
+  const sheet = buildCalc({
+    snapshot: net,
+    fan: { unitId: 100, portIndex: 0 },
+    roster: [fanPort(100, 0, 1)],
+    grids,
+    inputs: inputsFor(net, { endCfm: { 6: 150, 8: 150, 10: 300 } }),
+  });
+  const trunk = sheet.legs["3:0>1"]!;
+  const pv = (q: number) => 0.075 * (q / (Math.PI / 9) / 1097) ** 2;
+  const dp = (q: number, feet: number) => {
+    const re = (8.56 * 8 * q) / (Math.PI / 9);
+    const f = 0.11 * ((0.0003 * 12) / 8 + 68 / re) ** 0.25;
+    return ((f * feet * 12) / 8) * pv(q);
+  };
+  const straight = (0.2 + (1 / 0.5) ** 2 / 4) * pv(150);
+  expect(trunk.reaches?.map((r) => [r.lengthFt, r.cfm])).toEqual([
+    [5 - entry, 300],
+    [7, 150],
+  ]);
+  expect(trunk.straightLosses?.[0]?.lossInWg).toBeCloseTo(straight, 10);
+  expect(trunk.lossInWg).toBeCloseTo(dp(300, 5 - entry) + dp(150, 7) + straight, 10);
+  expect(sheet.legs["3:0>2"]?.lossInWg).toBeCloseTo(dp(300, 5 - entry), 10);
+});
+
+it("pairs a bidirectional exhaust on a recovery unit with return, including when its flow is missing", () => {
+  const hru = node(42, "equipment", {
+    connectors: [
+      { ...conn(1, null, round(8)), classification: "ReturnAir", direction: "in" },
+      { ...conn(2, null, round(8)), classification: "SupplyAir", direction: "out" },
+      { ...conn(3, null, round(8)), classification: "ExhaustAir", direction: "bidirectional" },
+      { ...conn(4, null, round(8)), classification: "SupplyAir", direction: "in" },
+    ],
+    facts: [{ key: "slot:Air Flow", value: 700, unit: "cfm", provenance: "designer-stated" }],
+  });
+  const snap = snapshot([hru], []);
+  expect(suggestRoster(snap).suggestions).toMatchObject([
+    { side: "supply", portIndex: 2, inletPortIndex: 4 },
+    { side: "exhaust", portIndex: 3, inletPortIndex: 1 },
+  ]);
+  expect(resolveInputs({ snapshot: snap, firm: TEST_FIRM }).units[42]?.cfm).toMatchObject({
+    source: "model",
+    value: 700,
+    ref: "model:42/Air Flow",
   });
 });

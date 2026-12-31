@@ -127,7 +127,14 @@ function inferredPorts(
   const outlets = node.connectors.filter((p) => p.direction === "out");
   if (kindOf(node) === "erv") {
     return (["supply", "exhaust"] as const).flatMap((side) => {
-      const matches = outlets.filter((p) => sideOf(p) === side);
+      const matches = node.connectors.filter(
+        (p) =>
+          sideOf(p) === side &&
+          (p.direction === "out" ||
+            (side === "exhaust" &&
+              p.direction === "bidirectional" &&
+              node.connectors.some((c) => c.direction === "in" && sideOf(c) === "return"))),
+      );
       return matches.length === 1 ? [fanPort(node, matches[0]!, side, source, kindOf)] : [];
     });
   }

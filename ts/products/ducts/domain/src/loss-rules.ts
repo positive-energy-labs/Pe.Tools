@@ -166,14 +166,14 @@ export const LOSS_RULES: readonly LossRule[] = [
     input: elbowInput,
     basisOf: inletBasis,
   },
-  ...([90, 45] as const).map(
+  ...([90, 60, 45, 30] as const).map(
     (angle): LossRule => ({
       key: `elbow-15d-${angle}-le10`,
       family: "Round Elbow",
-      type: "1.5 D die stamped",
+      type: angle === 30 ? "mitered" : angle === 60 ? "1.5 D 3 gore" : "1.5 D die stamped",
       cond: `${angle} degrees, D <= 10 in`,
-      table: angle === 90 ? "CD3-1" : "CD3-3",
-      options: ["CD3-1", "CD3-3"],
+      table: { 90: "CD3-1", 60: "CD3-13", 45: "CD3-3", 30: "CD3-18" }[angle],
+      options: angle === 45 ? ["CD3-3", "CD3-14"] : [],
       basis: "Pv of the elbow",
       when: (f) =>
         elbow(f) &&
@@ -234,7 +234,7 @@ export const LOSS_RULES: readonly LossRule[] = [
     type: "plain 90 degree",
     cond: "entered from the run",
     table: "SD5-9",
-    options: ["SD5-9"],
+    options: ["SD5-9", "SD5-10"],
     basis: "branch Pv on Cb; straight outlet Pv on Cs",
     when: (f, flows) =>
       f.partType === "Tee" &&
@@ -242,11 +242,11 @@ export const LOSS_RULES: readonly LossRule[] = [
       !!f.junction &&
       !f.converging &&
       (flows.qc ?? 0) > 0,
-    input: (f, flows) =>
+    input: (f, flows, table) =>
       f.junction!.leg === "Cb"
         ? {
             res: "Cb",
-            branchLossInterpolation: true,
+            branchLossInterpolation: table === "SD5-9",
             x: flows.qb! / flows.qc!,
             y: f.junction!.branch.section!.areaFt2 / f.inlet.section!.areaFt2,
           }
@@ -534,7 +534,7 @@ export const LOSS_RULES: readonly LossRule[] = [
     input: (f) => ({
       res: "Co",
       x: elbowAspectRatio(f.inlet),
-      y: f.angleDeg ?? NaN,
+      y: f.angleDeg != null && Math.abs(f.angleDeg - 90) < 1e-8 ? 90 : (f.angleDeg ?? NaN),
     }),
     basisOf: inletBasis,
   },

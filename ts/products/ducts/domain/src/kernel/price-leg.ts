@@ -94,6 +94,9 @@ const unpriced = (input: LegInput, reason: string, extra: Partial<PricedLeg> = {
   ...extra,
 });
 
+export const modelTable = (node: Node) =>
+  node.loss?.method === "ashrae-table" ? node.loss.table?.trim().toUpperCase() || null : null;
+
 export function priceLeg(input: LegInput, grids: Grids, choices: Choices = {}): PricedLeg {
   if (input.kind === "duct") {
     const s = input.segment;
@@ -150,7 +153,11 @@ export function priceLeg(input: LegInput, grids: Grids, choices: Choices = {}): 
         ? `tap ${node.id} carries no branch flow or its main flow is unknown, no takeoff rule applies`
         : `no rule matches ${node.kind}${node.partType ? ` ${node.partType}` : ""}${facts.family ? ` (${facts.family})` : ""}`,
     );
-  const chosen = choices[rule.key]?.toUpperCase();
+  const override = choices[rule.key]?.toUpperCase();
+  const stored = modelTable(node);
+  const chosen = override ?? stored;
+  if (!override && stored && rule.table !== stored && !rule.options.includes(stored))
+    return unpriced(input, `Revit table ${stored} has no supported lookup for ${rule.key}`);
   const fallback =
     !chosen && rule.fallback && !grids[rule.table] && grids[rule.fallback] ? rule.fallback : null;
   const table = chosen ?? fallback ?? rule.table;
@@ -197,6 +204,9 @@ export function priceLeg(input: LegInput, grids: Grids, choices: Choices = {}): 
       ...(grid.zLabel ? { zLabel: grid.zLabel } : {}),
     },
     notes: [
+      ...(override
+        ? []
+        : [stored ? `Revit table on fitting ${node.id}` : `default table for ${rule.key}`]),
       ...found.notes,
       ...rebased,
       ...(fallback ? [`${rule.table} is not served; its fallback ${fallback} priced`] : []),

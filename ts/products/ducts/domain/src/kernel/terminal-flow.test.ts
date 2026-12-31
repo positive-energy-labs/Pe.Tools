@@ -13,6 +13,15 @@ const terminal = (flow: number | null, flowParameter: string | null) =>
   });
 
 describe("slotFlowOf", () => {
+  it("uses the same Revit parameter on the roster and walk without connector flow", () => {
+    const roster = terminal(null, null);
+    roster.facts.push(
+      factOf("slot:revit:Flow", 123, { unit: "cfm", provenance: "designer-stated" }),
+    );
+    expect(slotFlowOf(roster, "revit:Flow").cfm).toBe(123);
+    expect(slotFlowOf(terminal(123, "revit:Flow"), "revit:Flow").cfm).toBe(123);
+    expect(slotFlowOf(roster, "Other").cfm).toBeNull();
+  });
   it("reads the flow fact only when the snapshot's flow parameter is the confirmed slot", () => {
     expect(slotFlowOf(terminal(120, "PE_Airflow"), "PE_Airflow")).toEqual({
       slot: "PE_Airflow",

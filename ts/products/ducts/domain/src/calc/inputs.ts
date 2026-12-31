@@ -148,15 +148,33 @@ const WRITTEN = {
       slotFlowOf(n, slots.terminalFlow).cfm,
       store.terminalFlows?.[n.uniqueId],
     ),
-  terminalDrops: (n: Immutable<Node>, slots: Immutable<Slots>, store: Immutable<StoreLayer>) =>
-    written(
-      slots.terminalDrop,
-      n.terminalDrop?.catalogDropInWg,
-      store.terminals?.[n.uniqueId]?.inWg,
-      "in-wg",
-    ),
-  equipmentFlows: (n: Immutable<Node>, slots: Immutable<Slots>, store: Immutable<StoreLayer>) =>
-    writtenFlow(slots.fanFlow, factOf(n, "fanFlow"), store.equipmentFlows?.[n.uniqueId]),
+  terminalDrops: (n: Immutable<Node>, slots: Immutable<Slots>, store: Immutable<StoreLayer>) => {
+    const drop = n.terminalDrop;
+    const wrote = store.terminals?.[n.uniqueId]?.inWg;
+    if (
+      wrote == null &&
+      drop?.catalogDropInWg == null &&
+      drop?.connectorLossMethod === "SpecificLoss"
+    )
+      return written(
+        "Connector.AssignedPressureDrop",
+        drop.assignedPressureDropInWg,
+        undefined,
+        "in-wg",
+      );
+    return written(slots.terminalDrop, drop?.catalogDropInWg, wrote, "in-wg");
+  },
+  equipmentFlows: (n: Immutable<Node>, slots: Immutable<Slots>, store: Immutable<StoreLayer>) => {
+    const requested = writtenFlow(
+      slots.fanFlow,
+      factOf(n, "fanFlow"),
+      store.equipmentFlows?.[n.uniqueId],
+    );
+    const alternative = factOf(n, "slot:Air Flow");
+    return requested.wrote == null && requested.live == null && alternative != null
+      ? writtenFlow("Air Flow", alternative, undefined)
+      : requested;
+  },
 } satisfies Record<FanWriteCell, unknown>;
 export function modelValue(
   snapshot: Immutable<Pick<CalcSnapshot, "nodes" | "slots"> & { store?: StoreLayer | null }>,
@@ -203,7 +221,10 @@ export function receiptDrift(
   if (live == null)
     return { drift: true, note: `Pe wrote ${wrote} ${unit} to ${at}, which no longer reads` };
   const tolerance =
-    segment === "flows" && at === REVIT_FLOW_SLOT
+    segment === "flows" &&
+    at === REVIT_FLOW_SLOT &&
+    node.flowParameter !== at &&
+    !node.facts.some((f) => f.key === `slot:${at}`)
       ? 0.5e-3 * node.connectors.filter((c) => c.flowCfm != null).length
       : 0.5e-4;
   return Math.abs(live - wrote) <= tolerance + 1e-9
