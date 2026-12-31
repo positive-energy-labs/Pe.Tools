@@ -18,6 +18,10 @@ const NAILOR_TYPES: JsonObject = {
   "Size 10": { "Casing Length": 15.5, Width: 14, Height: 12.5, "Inlet Diameter": 9.875 },
 };
 
+const SEEDED_TYPE = "Size 8";
+const SEEDED_COST = 1234.5;
+const SEEDED_COMMENTS = "project-keep-w44";
+
 const FORCE_REFUSAL_EDIT = `
 int refuseLeft = 1;
 EventHandler<Autodesk.Revit.DB.Events.FailuresProcessingEventArgs>? forceRefuse = null;
@@ -82,8 +86,16 @@ interface UnitSnapshot {
   readonly connectors: readonly ConnectorSnapshot[];
 }
 
+interface TypeParamSnapshot {
+  readonly id: number;
+  readonly name: string;
+  readonly cost: number | null;
+  readonly typeComments: string;
+}
+
 interface ModelSnapshot {
   readonly families: readonly { readonly id: number; readonly name: string }[];
+  readonly types: readonly TypeParamSnapshot[];
   readonly units: readonly UnitSnapshot[];
   readonly ductCount: number;
   readonly fittingCount: number;
@@ -106,6 +118,14 @@ interface KeptEntry {
   readonly domain: string;
 }
 
+interface DerivedChange {
+  readonly scope: string;
+  readonly owner: string;
+  readonly name: string;
+  readonly before: string;
+  readonly after: string;
+}
+
 interface RunResult {
   readonly family: string;
   readonly placed: number;
@@ -113,7 +133,7 @@ interface RunResult {
   readonly keptCount: number;
   readonly lostCount: number;
   readonly kept: readonly KeptEntry[];
-  readonly lost: readonly KeptEntry[];
+  readonly derivedChanges: readonly DerivedChange[];
 }
 
 interface RunResponse<T> {
@@ -161,6 +181,25 @@ function extractSkillScript(): string {
   return match[1];
 }
 
+const SEED_PROJECT_TYPE_VALUE = `
+var typeName = Arg<string>("typeName");
+var cost = Arg<double>("cost");
+var comments = Arg<string>("typeComments");
+var sym = new FilteredElementCollector(doc!).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>()
+  .First(s => s.Family.Name == "${FAMILY_NAME}" && s.Name == typeName);
+using var tx = new Transaction(doc, "Seed project type values");
+tx.Start();
+sym.get_Parameter(BuiltInParameter.ALL_MODEL_COST)!.Set(cost);
+sym.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_COMMENTS)!.Set(comments);
+doc.Regenerate();
+tx.Commit();
+Result(new {
+  typeName = sym.Name,
+  cost = sym.get_Parameter(BuiltInParameter.ALL_MODEL_COST)!.AsDouble(),
+  typeComments = sym.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_COMMENTS)!.AsString() ?? "",
+});
+`;
+
 const READ_STATE = `
 static IEnumerable<Connector> Ports(Element e) =>
   ((e as MEPCurve)?.ConnectorManager ?? (e as FamilyInstance)?.MEPModel?.ConnectorManager)?.Connectors.Cast<Connector>()
@@ -190,6 +229,19 @@ var families = new FilteredElementCollector(doc!).OfClass(typeof(Family)).Cast<F
   .Where(f => f.Name.StartsWith("${FAMILY_NAME}"))
   .Select(f => new { id = f.Id.Value, name = f.Name })
   .OrderBy(f => f.name).ToList();
+
+var types = new FilteredElementCollector(doc).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>()
+  .Where(s => s.Family.Name == "${FAMILY_NAME}")
+  .OrderBy(s => s.Name)
+  .Select(s => {
+    var cp = s.get_Parameter(BuiltInParameter.ALL_MODEL_COST);
+    return new {
+      id = s.Id.Value,
+      name = s.Name,
+      cost = cp is not null && cp.HasValue ? Math.Round(cp.AsDouble(), 4) : (double?)null,
+      typeComments = s.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_COMMENTS)?.AsString() ?? "",
+    };
+  }).ToList();
 
 var units = new FilteredElementCollector(doc).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>()
   .Where(i => i.Symbol.Family.Name == "${FAMILY_NAME}")
@@ -227,6 +279,7 @@ var units = new FilteredElementCollector(doc).OfClass(typeof(FamilyInstance)).Ca
 
 Result(new {
   families,
+  types,
   units,
   ductCount = new FilteredElementCollector(doc).OfClass(typeof(Duct)).GetElementCount(),
   fittingCount = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_DuctFitting).WhereElementIsNotElementType().GetElementCount(),
@@ -388,9 +441,17 @@ async function openWorkCopy(p: Proof, tag: string) {
 }
 
 test(
-  "resizing a loaded family keeps every connected duct, preserves systems, verifies in a fresh project, and one undo restores all",
+  "resizing a loaded family preserves project type values, keeps every connected duct, preserves systems, verifies in a fresh project, and one undo restores all",
   withRevit(want, async (p) => {
     const { fixtureFile, runStep } = await openWorkCopy(p, "w44-resize-copy");
+
+    await runStep(
+      SEED_PROJECT_TYPE_VALUE,
+      { typeName: SEEDED_TYPE, cost: SEEDED_COST, typeComments: SEEDED_COMMENTS },
+      "commit",
+      false,
+      "seed-type-values.cs",
+    );
 
     const before = (await runStep<ModelSnapshot>(READ_STATE, {}, "read", false, "before.cs"))
       .result!;
@@ -398,6 +459,10 @@ test(
       await runStep<SystemSnapshot[]>(READ_SYSTEMS, {}, "read", false, "systems-before.cs")
     ).result!;
     expect(before.families.map((f) => f.name)).toEqual([FAMILY_NAME]);
+    expect(before.types.find((t) => t.name === SEEDED_TYPE)).toMatchObject({
+      cost: SEEDED_COST,
+      typeComments: SEEDED_COMMENTS,
+    });
     expect(before.units).toHaveLength(3);
     for (const unit of before.units) {
       expect(unit.connectors).toHaveLength(2);
@@ -423,13 +488,17 @@ test(
     expect(result.checkedCount).toBe(6);
     expect(result.keptCount).toBe(6);
     expect(result.lostCount).toBe(0);
-    expect(result.lost).toEqual([]);
+    expect(Array.isArray(result.derivedChanges)).toBe(true);
 
     const after = (await runStep<ModelSnapshot>(READ_STATE, {}, "read", false, "after.cs")).result!;
     const afterSystems = (
       await runStep<SystemSnapshot[]>(READ_SYSTEMS, {}, "read", false, "systems-after.cs")
     ).result!;
     expect(after.families.map((f) => f.name)).toEqual([FAMILY_NAME]);
+    expect(after.types.find((t) => t.name === SEEDED_TYPE)).toMatchObject({
+      cost: SEEDED_COST,
+      typeComments: SEEDED_COMMENTS,
+    });
 
     const byMark = (snap: ModelSnapshot, mark: string) => snap.units.find((u) => u.mark === mark)!;
     const a1 = byMark(after, "VAV-1");
@@ -539,6 +608,63 @@ test(
       JSON.stringify(record, null, 2) + "\n",
     );
     console.log("W44_RESIZE_EVIDENCE " + JSON.stringify(record));
+  }),
+);
+
+test(
+  "a non-Length parameter in types is refused by name before anything changes and points to the families route",
+  withRevit(want, async (p) => {
+    const { fixtureFile, active, runStep } = await openWorkCopy(p, "w44-nonlength-copy");
+
+    const before = (await runStep<ModelSnapshot>(READ_STATE, {}, "read", false, "before.cs"))
+      .result!;
+    const beforeSystems = (
+      await runStep<SystemSnapshot[]>(READ_SYSTEMS, {}, "read", false, "systems-before.cs")
+    ).result!;
+
+    const refused = await peRun<RunResult>(
+      p,
+      active.fence,
+      extractSkillScript(),
+      {
+        family: FAMILY_NAME,
+        types: { "Size 8": { "Casing Length": 15.5, Cost: 450 } },
+      },
+      { mode: "commit", allowIrreversible: false, sourceName: "non-length-refusal.cs" },
+    );
+    expect(refused.response.verdict).toBe("failed");
+    expect(refused.response.error?.message).toContain("Cost");
+    expect(refused.response.error?.message).toContain("families");
+
+    const after = (
+      await runStep<ModelSnapshot>(READ_STATE, {}, "read", false, "after-nonlength.cs")
+    ).result!;
+    const afterSystems = (
+      await runStep<SystemSnapshot[]>(READ_SYSTEMS, {}, "read", false, "systems-after-nonlength.cs")
+    ).result!;
+    expect(after).toEqual(before);
+    expect(afterSystems).toEqual(beforeSystems);
+
+    await runStep<{ saved: boolean }>(SAVE_CLEAN, {}, "commit", true, "save-clean.cs");
+    expect(createHash("sha256").update(readFileSync(fixtureFile)).digest("hex")).toBe(
+      FIXTURE_SHA256,
+    );
+
+    const record = {
+      fixtureSha256: FIXTURE_SHA256,
+      refused: {
+        runId: refused.response.runId,
+        verdict: refused.response.verdict,
+        error: refused.response.error,
+        envelope: refused.response.envelope,
+      },
+      unchanged: true,
+    };
+    writeFileSync(
+      join(p.evidence, "w44-nonlength-evidence.json"),
+      JSON.stringify(record, null, 2) + "\n",
+    );
+    console.log("W44_NONLENGTH_EVIDENCE " + JSON.stringify(record));
   }),
 );
 

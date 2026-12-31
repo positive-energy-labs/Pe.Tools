@@ -60,6 +60,8 @@ public sealed class ProofScriptCompilationTests {
         var skillMatch = Regex.Match(File.ReadAllText(skillPath), @"```csharp\r?\n([\s\S]*?)\r?\n```");
         Assert.That(skillMatch.Success, Is.True, $"No csharp block in {skillPath}");
         var skillCode = skillMatch.Groups[1].Value;
+        Assert.That(skillCode, Does.Contain("SpecTypeId.Length"));
+        Assert.That(skillCode, Does.Contain("p = false"));
         AssertScriptCompiles("edit-loaded-families.SKILL.cs", skillCode, refs);
 
         var proofPath = Path.Combine(root, "ts", "tests", "proofs", "edit-loaded-family.proof.ts");
@@ -74,7 +76,7 @@ public sealed class ProofScriptCompilationTests {
             Assert.That(m.Success, Is.True, $"Missing {inj} in {proofPath}");
             AssertScriptCompiles($"{inj}.cs", skillCode.Replace(editMarker, m.Groups[1].Value.Trim()), refs);
         }
-        string[] names = ["READ_STATE", "READ_SYSTEMS", "VERIFY_FRESH_PROJECT", "POST_ONE_UNDO", "SAVE_CLEAN"];
+        string[] names = ["SEED_PROJECT_TYPE_VALUE", "READ_STATE", "READ_SYSTEMS", "VERIFY_FRESH_PROJECT", "POST_ONE_UNDO", "SAVE_CLEAN"];
         foreach (var name in names) {
             var match = Regex.Match(proofText, $@"const {name} = `([\s\S]*?)`;");
             Assert.That(match.Success, Is.True, $"Missing {name} in {proofPath}");
