@@ -13,7 +13,7 @@ A tree a process still holds open cannot be renamed and is deleted in place. A g
 it has uncommitted or untracked files, detached commits nothing else points to, a lock, or a
 state git cannot read. Only a path strictly inside an allowed root
 is touched: the shared worktree folder, this checkout's .artifacts, the system temp folder,
-or a sibling checkout named Pe.Tools-* or Pe.Revit.Sdk-* (any case), which may itself be removed.
+or a sibling checkout named Pe.Tools-* or PeSdk-* (any case), which may itself be removed.
 A removal also deletes the dev lane's T3 data (`dev_t3_root`) of every checkout that no longer exists,
 so a worktree deleted here or any other way leaves none behind.
 Prints one JSON line per path; exit 1 if any refused, otherwise 2 if an emptied folder is still held.
@@ -27,7 +27,7 @@ TRASH = re.compile(r'^\.trash-(.+)-[0-9a-f]{8}$')
 QUIET = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 # Sibling checkouts this tool may remove whole: this repo's scratch copies, and the SDK repo's worktrees,
 # which agents make beside this checkout and otherwise could only remove with git worktree remove.
-SIBLING_REPOS = ('Pe.Revit.Sdk',)
+SIBLING_REPOS = ('PeSdk',)
 
 
 def dev_t3_root():

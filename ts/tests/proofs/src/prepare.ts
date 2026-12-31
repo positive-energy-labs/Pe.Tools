@@ -25,6 +25,7 @@ function buildHost() {
   if (process.platform === "win32" && !process.env.T3CODE_PE_DIR)
     run(join(ts, "apps/host"), ["node", "scripts/stage-t3-runtime.mjs", "--cache"]);
   run(proofs, ["pnpm", "exec", "vp", "run", "host"], {
+    NODE_ENV: "production",
     PE_WEB_CHECKOUT_HOST: "1",
     PE_PAYLOADS: readFileSync(join(checkout, "product.payloads.json"), "utf8"),
   });

@@ -220,7 +220,7 @@ public final class TlcStepper {
       }
     }
 
-    String sibling = "../Pe.Revit.Sdk/docs/models";
+    String sibling = "../PeSdk/docs/models";
     Path sdkModelsDir = repoRoot.resolve(sibling).normalize();
     if (Files.isDirectory(sdkModelsDir)) return sdkModelsDir;
 
