@@ -383,10 +383,14 @@ class Pricer {
     return ids;
   }
 
-  private tableChoice(node: Node, rule: LossRule | undefined, priced?: string) {
+  private tableChoice(node: Node, rule: LossRule | undefined, priced?: string | null) {
     const chosen = rule && this.input.inputs.tables[rule.key];
     const native = modelTable(node);
-    const table = priced ?? chosen?.value.toUpperCase() ?? native ?? null;
+    const table =
+      priced ??
+      chosen?.value.toUpperCase() ??
+      native ??
+      (priced === undefined ? (rule?.table ?? null) : null);
     const tableSource: FittingPricing["tableSource"] = chosen
       ? chosen.source === "model-store"
         ? "stored"
@@ -547,7 +551,7 @@ class Pricer {
         : {}),
       family,
       rule: rule?.key ?? null,
-      ...this.tableChoice(input.fitting, rule, src?.table),
+      ...this.tableChoice(input.fitting, rule, src?.table ?? null),
       ruleSource: matched ? "matched" : assigned ? "assigned" : "none",
       options: rule ? [...new Set([rule.table, ...rule.options])] : [],
       candidates: candidatesFor(input.facts),
