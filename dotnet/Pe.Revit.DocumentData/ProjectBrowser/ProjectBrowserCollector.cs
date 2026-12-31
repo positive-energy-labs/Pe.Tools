@@ -90,13 +90,6 @@ public static class ProjectBrowserCollector {
         return new ProjectBrowserCollectedIndex(CreateSnapshotId(document, organizationsBySection), organizations, items, pathsByElement);
     }
 
-    public static ProjectBrowserCollectedIndex CollectIndex(
-        Document document,
-        IReadOnlyCollection<ProjectBrowserSection> sections,
-        int maxSamples,
-        List<RevitDataIssue> issues
-    ) => CollectIndex(document, sections, maxSamples, ProjectBrowserResultView.Folders, null, issues);
-
     private static BrowserOrganization? GetBrowserOrganization(Document document, ProjectBrowserSection section, List<RevitDataIssue> issues) {
         try {
             return section switch {

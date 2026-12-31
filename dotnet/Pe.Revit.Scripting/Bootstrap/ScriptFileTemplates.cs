@@ -39,7 +39,6 @@ internal static class ScriptFileTemplates {
         "Pe.Revit.Rooms",
         "Pe.Revit.Ducts",
         "Pe.Revit.Mep",
-        "Pe.Revit.DocumentData.Glance",
         "Pe.Revit.DocumentData.Schedules",
         "Pe.Revit.DocumentData.Parameters",
         "Pe.Revit.DocumentData.Families.Loaded",

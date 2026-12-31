@@ -16,31 +16,15 @@ public enum ElectricalInsightRole {
     Element
 }
 
-[JsonConverter(typeof(StringEnumConverter))]
-public enum ElectricalPanelCapacitySource {
-    None,
-    PanelScheduleData
-}
-
 public record ElectricalCircuitsCatalogRequest(
     ElectricalCircuitFilter? Filter,
     ElectricalCircuitsCatalogOptions? Options = null
 );
 
-public record ElectricalPanelFilter {
-    public List<string> PanelNames { get; init; } = [];
-    public List<string> Marks { get; init; } = [];
-}
-
 public record ElectricalCircuitFilter {
     public List<string> PanelNames { get; init; } = [];
     public List<string> CircuitNumbers { get; init; } = [];
     public List<string> LoadNames { get; init; } = [];
-}
-
-public record ElectricalLoadClassificationFilter {
-    public List<string> Names { get; init; } = [];
-    public List<string> Abbreviations { get; init; } = [];
 }
 
 public record ElectricalCircuitsCatalogOptions(
@@ -59,33 +43,6 @@ public record ElectricalCatalogFilterReport(
     List<string> IgnoredBlankFilterValues,
     int CandidateCountBeforeFilter,
     int MatchedCount
-);
-
-public record ElectricalPanelCatalogEntry(
-    long PanelId,
-    string PanelUniqueId,
-    string PanelName,
-    string? Mark,
-    string? CategoryName,
-    string? FamilyName,
-    string? TypeName,
-    ElectricalInsightRole Role,
-    bool IsOperationalPanel,
-    string? DistributionSystemName,
-    int MaxCircuitCount,
-    int? ConfiguredSlotCount,
-    int OccupiedSlotCount,
-    int? AvailableSlotCount,
-    ElectricalPanelCapacitySource CapacitySource,
-    int AssignedCircuitCount,
-    int PanelScheduleCount,
-    int ConnectedLoadCount
-);
-
-public record ElectricalPanelsCatalogData(
-    List<ElectricalPanelCatalogEntry> Entries,
-    List<RevitDataIssue> Issues,
-    ElectricalCatalogFilterReport? FilterReport = null
 );
 
 public record ElectricalCircuitConnectedElementEntry(
@@ -179,30 +136,4 @@ public record ElectricalCircuitsCatalogData(
     List<ElectricalCircuitCatalogEntry> Entries,
     List<RevitDataIssue> Issues,
     ElectricalCatalogFilterReport? FilterReport = null
-);
-
-public record ElectricalDemandFactorDefinitionEntry(
-    long DemandFactorId,
-    string DemandFactorUniqueId,
-    string Name,
-    string RuleType,
-    bool IncludeAdditionalLoad,
-    string? AdditionalLoad,
-    int ValuesCount
-);
-
-public record ElectricalLoadClassificationCatalogEntry(
-    long ClassificationId,
-    string ClassificationUniqueId,
-    string Name,
-    string? Abbreviation,
-    bool Motor,
-    bool Other,
-    string? SpaceLoadClass,
-    ElectricalDemandFactorDefinitionEntry? DemandFactor
-);
-
-public record ElectricalLoadClassificationsCatalogData(
-    List<ElectricalLoadClassificationCatalogEntry> Entries,
-    List<RevitDataIssue> Issues
 );
