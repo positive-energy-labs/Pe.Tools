@@ -34,18 +34,17 @@ release builds would still count.
 Reading eval/pea/field.json
   calls      one per request. A family counts every door its asks name, so an operation named by two
              families is in both and families do not add up. A tool and the operation it runs are two.
-             Operations count on settlement. A run (host_run) counts once for its
-             language and for each library symbol, import and host call it used.
+             Operations count on settlement. A run counts by indexed member or language.
   ownCalls   the part that came through doors no other family names. A family with calls and no ownCalls
              was reached only through a shared door such as scripting.execute, which proves nothing about it.
   failed     did not succeed and was not cancelled (failed.sql). Builds to 0.7.33 logged a successful
              read as "incomplete" with no action; those count as succeeded.
   silent     families with a door telemetry can name, and no call. Not proof of no use.
-  blind      families where telemetry can name no door. Shell and T3 doors, routes and skills are never
-             exported.
+  blind      families where telemetry can name no door. Shell and T3 doors are never exported. Routes,
+             skills and actions that are not C# operations count only once a build names capabilities
+             (coverage: "$mcp_tool_call naming its capability"); until then they are blind.
   unasked    what Pea called that no ask names; retired is the same for keys the catalog dropped.
-  refusals   by closed code, from any caller; a run that failed counts by its failure class (compile,
-             script). fromPea is the part Pea was refused, and next is the next
+  refusals   by closed code, from any caller. fromPea is the part Pea was refused, and next is the next
              door the newest build named. Builds to 0.7.36 did not say who was refused.
   uncoded    failed Pea operations that carried no refusal code.
   finds      turns with a find: withoutDo had no run or look after the first one, and
@@ -179,10 +178,12 @@ function snapshot(to: string) {
     families.set(family, new Set([...(families.get(family) ?? []), ...doors]));
   const asked = new Set(askDoors.flatMap(({ doors }) => doors));
   const owners = (door: string) => [...families.values()].filter((doors) => doors.has(door)).length;
+  const named = coverage.some(({ signal }) => signal === "$mcp_tool_call naming its capability");
   const visible = (door: string) =>
     door.startsWith("tool:") ||
     /^(?:cs|ts|run|revit-api):/.test(door) ||
-    (door.startsWith("op:") && isAnyOperationKey(door.slice(3)));
+    (door.startsWith("op:") && isAnyOperationKey(door.slice(3))) ||
+    (named && /^(op|route|skill):/.test(door));
 
   const window = (days: 30 | 90) => {
     const used = calls
