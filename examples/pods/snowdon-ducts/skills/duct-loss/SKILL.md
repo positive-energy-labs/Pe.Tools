@@ -1,6 +1,6 @@
 ---
 name: duct-loss
-description: Investigate duct systems and fitting pressure loss in Revit's Snowdon Towers mechanical sample with the snowdon-ducts Pod, then adapt its Page and export your own Pod. Use when asked about the Snowdon ducts example, duct loss, or making a duct Page.
+description: Example Pod reading Revit duct systems and stored fitting loss parameters on a disposable copy (not a pressure-drop solver). Use for the Snowdon ducts example or adapting its Page; does not compute fitting K or fan ESP.
 ---
 
 # Duct loss on the Snowdon sample

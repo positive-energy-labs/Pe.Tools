@@ -34,7 +34,7 @@ export function sectionOf(
   return null;
 }
 
-/** @summary Air Reynolds number from hydraulic diameter (in) and velocity (fpm). @finds reynolds number, duct airflow @example reynoldsNumber(16, 1200) @stability stable */
+/** @summary Standard-air Reynolds number (8.56*dh*fpm, fixed standard-air viscosity) from hydraulic diameter (in) and velocity (fpm). @finds reynolds number, duct airflow @example reynoldsNumber(16, 1200) @stability stable */
 export const reynoldsNumber = (dhIn: number, velocityFpm: number) => 8.56 * dhIn * velocityFpm;
 
 /** @summary Darcy friction factor via the Altshul-Tsal correlation for ASHRAE duct sizing. @finds friction factor, altshul tsal, darcy friction, roughness @example altshulTsalFriction(16, 0.0003, 120000) @stability stable */
@@ -59,7 +59,7 @@ export interface Friction {
   re: number;
 }
 
-/** @summary Computes straight-duct pressure drop (in. wg), velocity (fpm), pv, friction factor, and Reynolds for a section and CFM. @finds duct pressure drop, pressure drop, friction, velocity, cfm, static pressure, duct loss, galvanized @example friction(rectSection(24, 12), 2400, 35, GALVANIZED_STEEL_ROUGHNESS) @stability stable */
+/** @summary Straight-duct air pressure drop (in. wg), fpm, pv, f, Re. Fixed 0.075 lb/ft3 standard air; defaults to galvanized steel (0.0003 ft); straight duct only (no fittings). @finds duct pressure drop, pressure drop, friction, velocity, cfm, static pressure, duct loss, galvanized @example friction(rectSection(24, 12), 2400, 35, GALVANIZED_STEEL_ROUGHNESS) @stability stable */
 export function friction(
   section: Section,
   cfm: number,

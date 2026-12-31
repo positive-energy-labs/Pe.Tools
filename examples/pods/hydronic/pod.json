@@ -3,7 +3,7 @@
   "id": "hydronic",
   "name": "Hydronic",
   "version": "0.2.0",
-  "description": "Size the pipes of one hydronic piping system against the firm's velocity and friction limits.",
+  "description": "Size one hydronic piping tree against firm velocity and friction limits. Assumes 60 °C water and commercial steel pipe only (not copper/glycol); pipe friction only, not for pump selection, loops, ducts, or sanitary/gravity.",
   "entrypoints": [
     {
       "sourcePath": "pages/sizing/Heal.cs",

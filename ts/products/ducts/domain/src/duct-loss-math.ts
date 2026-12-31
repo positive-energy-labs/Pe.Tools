@@ -54,7 +54,7 @@ export function ductInputError(d: DuctInput): string | null {
   return null;
 }
 
-/** @summary Solves straight-duct area, velocity (fpm), equivalent round diameter (in), friction factor, lossPer100, and total static pressure loss (in. wg). @finds duct pressure drop, pressure drop, friction, velocity, cfm, equivalent round, static pressure, duct loss, galvanized, rectangular duct, round duct, ductulator @example solve({ shape: "rect", a: 24, b: 12, cfm: 2400, length: 35, roughness: GALVANIZED_STEEL_ROUGHNESS, density: 0.075 }) @stability stable */
+/** @summary Straight-duct air solver (area, fpm, eq. dia, f, lossPer100, loss in. wg) for given roughness/density. Standard-air viscosity in Re; straight duct only (no fittings). @finds duct pressure drop, pressure drop, friction, velocity, cfm, equivalent round, static pressure, duct loss, galvanized, rectangular duct, round duct, ductulator @example solve({ shape: "rect", a: 24, b: 12, cfm: 2400, length: 35, roughness: GALVANIZED_STEEL_ROUGHNESS, density: 0.075 }) @stability stable */
 export function solve(d: DuctInput): DuctResult {
   const error = ductInputError(d);
   if (error) throw Error(error);

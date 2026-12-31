@@ -1,6 +1,6 @@
 ---
 name: hydronic
-description: Size the pipes of one hydronic piping system against velocity and friction limits with the Hydronic Pod, and apply the chosen diameters. Not for ducts, sanitary or gravity piping, pump selection or looped networks.
+description: Size one hydronic piping tree against velocity/friction limits and apply diameters. Assumes 60 °C water and commercial steel pipe only (not copper/glycol); pipe friction only, not for pump selection, fittings, loops, ducts, or sanitary/gravity.
 ---
 
 # Hydronic
