@@ -4,7 +4,7 @@ import { useRouterState } from "@tanstack/react-router";
 import { appRouteByKey } from "@pe/host-contracts/agent";
 import { Pane, Split } from "@pe/ui/pane";
 import { Tutorial } from "@pe/ui/teach";
-import { Button, OutcomeDetails, useKeys } from "@pe/ui/write";
+import { Button, OutcomeDetails, OutcomeLine, useKeys } from "@pe/ui/write";
 import { useShellNavigation } from "#/frame/navigation";
 import { ShellLineScope, useShellLine } from "./line-scope";
 import { noRunningRevit } from "#/machine/model";
@@ -198,6 +198,7 @@ function useDockParts({ children, renderRoute }: FrameProps) {
   const needs = tabs.route ? appRouteByKey(tabs.route)?.needs : undefined;
   const noRevit = useMachineSlice(noRunningRevit);
   const missingDocument =
+    !tabs.placeStatus &&
     !standalone &&
     needs === "project" &&
     (noRevit || !tabs.document.busy) &&
@@ -223,7 +224,15 @@ function useDockParts({ children, renderRoute }: FrameProps) {
           </div>
         )}
         <div className={missingDocument ? "hidden" : "contents"} inert={missingDocument}>
-          <BandDestination value={{ node: toolHead }}>{renderRoute(children)}</BandDestination>
+          <BandDestination value={{ node: toolHead }}>
+            {tabs.placeStatus === "loading" ? (
+              <OutcomeLine kind="busy" text="Opening saved view…" />
+            ) : tabs.placeStatus ? (
+              <OutcomeLine kind="error" text={tabs.placeStatus.error} />
+            ) : (
+              renderRoute(children)
+            )}
+          </BandDestination>
         </div>
       </>
     ),

@@ -38,11 +38,12 @@ import {
   type RoutePage,
   type ShellActResult,
   type ShellBasis,
+  type ShellCut,
 } from "@pe/host-contracts/agent";
 import { routeManifest } from "@pe/host-contracts/agent/route-manifest";
 import { compareBasis } from "@pe/runtime/basis";
 import { peClient } from "#/host/pe-client";
-import { useShellCut } from "#/navigation/notice-feed";
+import { previousOf, useResourceReading } from "#/host/environment-state";
 import {
   addressHref,
   captureVisit,
@@ -182,6 +183,7 @@ export interface ShellNavigationValue {
   readonly active: Place | null;
   readonly canDuplicate: boolean;
   readonly failure: string | null;
+  readonly placeStatus: "loading" | { error: string } | null;
   readonly peaOpens: number;
   readonly document: {
     readonly key: DocumentKey | null;
@@ -238,7 +240,8 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       entry: state.location.state.__TSR_key,
     }),
   });
-  const cut = useShellCut();
+  const shell = useResourceReading<ShellCut>({ kind: "shell" });
+  const cut = previousOf(shell);
   const documents = useDocuments();
   const [failure, setFailure] = useState<string | null>(null);
   const [peaOpens, setPeaOpens] = useState(0);
@@ -451,7 +454,12 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   const patch = useCallback<ShellNavigationValue["patch"]>(
     async (fields) => {
       const place = rows.current.find((tab) => tab.id === placeParam);
-      if (!place) return { kind: "stayed", reason: "unchanged" };
+      if (!place) {
+        if (placeParam === null) return { kind: "stayed", reason: "unchanged" };
+        const message = shellRefusalText("missing");
+        setFailure(message);
+        return { kind: "stayed", reason: "refused", message };
+      }
       const seq = ++patches.current;
       setUnanswered((all) => [...all, { seq, id: place.id, fields }]);
       const acted = await settled(acts.patch(place.id, fields));
@@ -501,6 +509,16 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
     void select(want.visit, match);
   }, [tabs, select]);
 
+  const alreadyShown = lastShown.current?.id === placeParam;
+  const placeStatus = useMemo(() => {
+    if (placeParam === null || historyPoint !== null || alreadyShown || stream) return null;
+    if (shell.state === "failed") return { error: shell.message };
+    if (!frame) return "loading" as const;
+    return {
+      error:
+        frame.outcome.kind === "failure" ? frame.outcome.error : "Saved views could not be read.",
+    };
+  }, [placeParam, historyPoint, alreadyShown, stream, shell, frame]);
   const opening = documents.opening(shown?.document ?? null);
   const value = useMemo<ShellNavigationValue>(
     () => ({
@@ -509,6 +527,7 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       active: shown,
       canDuplicate: !!shown && placePolicy(shown.route) !== "singleton",
       failure,
+      placeStatus,
       peaOpens,
       document: {
         key: shown?.document ?? null,
@@ -532,6 +551,7 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       tabs,
       shown,
       failure,
+      placeStatus,
       peaOpens,
       documents,
       opening,

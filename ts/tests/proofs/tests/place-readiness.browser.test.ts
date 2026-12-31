@@ -1,0 +1,111 @@
+import { startHostInstance } from "@pe/host/scripts/host-instance.ts";
+import { placesReadingSchema } from "@pe/host-contracts/agent";
+import { readdirSync } from "node:fs";
+import { basename, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { expect, test } from "vite-plus/test";
+import { prove } from "../src/outcome.ts";
+import { openPage } from "../src/page.ts";
+
+for (const [route, control, field, value] of [
+  ["settings", 'details[aria-label="Host"] summary', "section", "host"],
+  ["duct-loss", 'fieldset[aria-label="Duct shape"] label:last-child input', "shape", "rect"],
+] as const) {
+  test(
+    `${route} waits for a named Place before accepting the first click`,
+    prove(
+      async (scope) => {
+        const host = await startHostInstance({});
+        scope.cleanup("the Host stops", host.stop);
+        return { host, ui: await openPage(`${host.url}/${route}`, scope) };
+      },
+      async ({ host, ui }) => {
+        const { page } = ui;
+        const place = () => page.evaluate(() => new URLSearchParams(location.search).get("place"));
+        const interactive = () =>
+          page.evaluate((selector: string) => !!document.querySelector(selector), control);
+        await expect.poll(interactive).toBe(true);
+        await expect.poll(place).toBeTruthy();
+        const id = await place();
+        let held = false;
+        const unsubscribe = page.subscribe(({ method, params }) => {
+          if (method !== "Fetch.requestPaused") return;
+          const { requestId, request } = params as {
+            requestId: string;
+            request: { postData?: string };
+          };
+          if (request.postData?.includes('"kind":"shell"')) held = true;
+          else void page.send("Fetch.continueRequest", { requestId });
+        });
+        await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/pe/reads/value*" }] });
+        try {
+          await page.send("Page.reload");
+          await expect.poll(() => held).toBe(true);
+          await expect
+            .poll(
+              async () => (await interactive()) || (await ui.text()).includes("Opening saved view"),
+            )
+            .toBe(true);
+          expect(await interactive()).toBe(false);
+        } finally {
+          unsubscribe();
+          await page.send("Fetch.disable");
+        }
+        await ui.click(control);
+        await expect
+          .poll(async () => {
+            const { places } = placesReadingSchema.parse(
+              await (await host.fetch("/pe/places")).json(),
+            );
+            return places.find((p) => p.id === id)?.fields[field];
+          })
+          .toBe(value);
+        const missing = crypto.randomUUID();
+        await page.send("Page.navigate", { url: `${host.url}/${route}?place=${missing}` });
+        await expect.poll(interactive).toBe(true);
+        await expect.poll(place).not.toBe(missing);
+      },
+    ),
+  );
+}
+
+test(
+  "an open Place keeps an unfinished edit through a failed Places reading and recovery",
+  prove(
+    async (scope) => {
+      const host = await startHostInstance({});
+      scope.cleanup("the Host stops", host.stop);
+      return { host, ui: await openPage(`${host.url}/settings?section=host`, scope) };
+    },
+    async ({ host, ui }) => {
+      const active = () =>
+        ui.page.evaluate(() => !!document.querySelector("[data-desk-place][data-active]"));
+      const draft = () =>
+        ui.page.evaluate(
+          () =>
+            document.querySelector<HTMLInputElement>('input[aria-label="Project folder"]')?.value ??
+            null,
+        );
+      await expect.poll(active).toBe(true);
+      await ui.type({ role: "textbox", name: "Project folder" }, "Projects/draft");
+      expect(await draft()).toBe("Projects/draft");
+      const { state } = host.paths;
+      const files = readdirSync(state, { recursive: true, encoding: "utf8" }).filter(
+        (file) => basename(file) === "pe.db",
+      );
+      expect(files).toHaveLength(1);
+      using db = new DatabaseSync(join(state, files[0]!), { timeout: 5000 });
+      db.exec("ALTER TABLE place RENAME TO unavailable_place");
+      try {
+        expect((await host.fetch("/pe/places")).status).toBe(503);
+        await expect.poll(active).toBe(false);
+        expect.soft(await draft()).toBe("Projects/draft");
+      } finally {
+        db.exec("ALTER TABLE unavailable_place RENAME TO place");
+      }
+      expect((await host.fetch("/pe/places")).status).toBe(200);
+      await expect.poll(active).toBe(true);
+      expect(await draft()).toBe("Projects/draft");
+    },
+  ),
+);
