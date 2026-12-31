@@ -570,12 +570,16 @@ class Pricer {
       typed: null,
     };
     const had = this.fittings.get(key);
-    if (
+    const selected =
       !had ||
       (had.unpriced == null &&
         (row.unpriced != null || (row.lossInWg ?? -Infinity) > (had.lossInWg ?? -Infinity)))
-    )
-      this.fittings.set(key, row);
+        ? row
+        : had;
+    const other = selected === row ? had : row;
+    if (selected.lossInWg == null && other?.lossInWg != null && other.table && other.tableSource)
+      selected.partialTable = { table: other.table, tableSource: other.tableSource };
+    this.fittings.set(key, selected);
     return p;
   }
 

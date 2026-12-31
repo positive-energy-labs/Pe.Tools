@@ -300,13 +300,13 @@ it("credits model inputs and counts only priced fittings, even when a blocked fi
     writable: true,
   };
   const text = basisFor(snapshot, { firm: defaultFirm, endCfm: { 6: 150 } });
-  expect(text).toContain("Revit supplied 1 terminal airflow and 1 terminal pressure drop.");
-  expect(text).toContain("default tables (CD3-2) for 1 priced fitting.");
-  expect(text).toContain("default pressure drop of 0.03 in-wg for 1 terminal.");
+  expect(text).toContain("airflow and pressure drops from Revit for 1 terminal");
+  expect(text).toContain("default tables (CD3-2) for 1 priced fitting");
+  expect(text).toContain("default pressure drop of 0.03 in-wg for 1 terminal");
   expect(text).toContain("nothing added for filters, coils or dampers.");
-  expect(text).toContain("1 fitting is unpriced.");
+  expect(text).toContain("incomplete calculation");
   const missing = basisFor(snapshot, { firm: defaultFirm });
-  expect(missing).toContain("Airflow is missing.");
+  expect(missing).toContain("incomplete calculation");
   expect(missing).not.toContain("CD3-2");
 });
 
@@ -325,7 +325,7 @@ it("separates stored tables and an explicit zero from Pe defaults", () => {
     allowanceInWg: { supply: 0, return: 0 },
   };
   const mixed = basisFor(snapshot, extra);
-  expect(mixed).toContain("stored tables for 1 fitting");
+  expect(mixed).toContain("stored Revit tables for 1 fitting");
   expect(mixed).toContain("default tables (CD3-3) for 1 of 2 priced fittings.");
   expect(mixed).not.toContain("allowance");
   expect(
@@ -338,7 +338,5 @@ it("limits an omitted allowance to the side that used the default", () => {
     firm: { ...defaultFirm, served: { allowanceReturnInWg: "default" } },
     endCfm: { 6: 150, 10: 150 },
   });
-  expect(text).toContain(
-    "No return allowance supplied — nothing added for filters, coils or dampers.",
-  );
+  expect(text).toContain("nothing added for filters, coils or dampers on the return side.");
 });

@@ -1,14 +1,16 @@
 import { z } from "zod";
 export const elementId = z.number().int().positive();
 
+const tableSource = z.enum(["default", "fallback", "typed", "stored"]);
 const fittingPricingFields = {
+  partialTable: z.object({ table: z.string(), tableSource }).optional(),
   derivation: z.string().optional(),
   tableNote: z.string().optional(),
   family: z.string().nullable(),
   rule: z.string().nullable(),
   table: z.string().nullable(),
   ruleSource: z.enum(["matched", "assigned", "none"]),
-  tableSource: z.enum(["default", "fallback", "typed", "stored"]).nullable(),
+  tableSource: tableSource.nullable(),
   options: z.array(z.string()),
   candidates: z.array(
     z.object({ rule: z.string(), words: z.string(), tables: z.array(z.string()) }),
