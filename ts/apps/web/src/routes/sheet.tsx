@@ -11,6 +11,7 @@ import { Button, Empty, Input, press } from "@pe/ui/write";
 import { peClient } from "#/host/pe-client";
 import { feed } from "#/work/feed";
 import { parameterValuesWorkSpec, useParameterWork } from "#/work/parameter-work";
+import type { CommandOutcome } from "#/work/use-command";
 import { scheduleCell } from "@pe/ui/parameters";
 import { RecordedDecisions } from "#/work/recorded-decisions";
 import { WorkRoute, type WorkSurface, type WorkView } from "#/work/work-route";
@@ -58,17 +59,30 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
   const [activeCell, setActiveCell] = useState<G.GridActiveCell<GridRow> | null>(null);
   const dirtyMarkRef = useRef(0);
   const loadedMarkRef = useRef(-1);
-  const settleApplyUntilRef = useRef(0);
+  const loadingRef = useRef(false);
+  const ownReceiptsRef = useRef(new Set<string>());
+  const pendingApplyDocRef = useRef(0);
   const pick = (xs: readonly Cat[]) =>
     xs.find((c) => c.name === page.schedule || `${c.scheduleId}` === page.schedule) ?? xs[0];
   const bump = () => setTick((n) => n + 1);
-  const onApplied = () => {
-    settleApplyUntilRef.current = Date.now() + 600;
+  const refresh = () => {
+    pendingApplyDocRef.current = 0;
+    bump();
+  };
+  const onApplied = (outcome?: CommandOutcome) => {
+    if (outcome?.kind === "done") {
+      ownReceiptsRef.current.add(outcome.id);
+      pendingApplyDocRef.current = 1;
+    }
     bump();
   };
   useEffect(() => {
-    if (!target) return ((loadedMarkRef.current = -1), setSt(EMPTY), setStale(false));
+    if (!target)
+      return (
+        (loadedMarkRef.current = -1), (loadingRef.current = false), setSt(EMPTY), setStale(false)
+      );
     let live = true;
+    loadingRef.current = true;
     setLoading(true);
     const load = async (attempt: 0 | 1): Promise<void> => {
       const markBefore = dirtyMarkRef.current;
@@ -81,21 +95,27 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
       setSt({ cat, snap: r ? A.scheduleGridSnapshotSchema.parse(r.snapshot) : null, err: null });
       if (dirtyMarkRef.current > markBefore) {
         if (attempt === 0) return load(1);
+        loadingRef.current = false;
         setStale(true);
         setLoading(false);
         return;
       }
+      loadingRef.current = false;
       setStale(false);
       setLoading(false);
     };
     void load(0).catch(
-      (e: unknown) => live && (setLoading(false), setSt((v) => ({ ...v, err: String(e) }))),
+      (e: unknown) =>
+        live &&
+        ((loadingRef.current = false), setLoading(false), setSt((v) => ({ ...v, err: String(e) }))),
     );
-    return () => void (live = false);
+    return () => void ((live = false), (loadingRef.current = false));
   }, [target, page.schedule, tick]);
 
   useEffect(() => {
     loadedMarkRef.current = -1;
+    ownReceiptsRef.current.clear();
+    pendingApplyDocRef.current = 0;
     if (!document) return;
     const docDep = A.feedDep.document(document);
     const deps = [docDep, A.feedDep.receipts(document)];
@@ -108,6 +128,7 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
       if (!A.staleUnder({ seq: 0, deps }, f)) return false;
       if (f.event.kind !== "command") return true;
       if (f.event.state !== "succeeded") return false;
+      if (ownReceiptsRef.current.delete(f.event.id)) return false;
       const row = (commandTable as Readonly<Record<string, { effect: string }>>)[f.event.key];
       return row?.effect !== "Read";
     };
@@ -115,14 +136,16 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
       fact: (f) => {
         if (!relevant(f)) return;
         if (
-          Date.now() <= settleApplyUntilRef.current &&
-          ((f.event.kind === "reading" && f.event.dep === docDep) ||
-            (f.event.kind === "command" &&
-              (f.event.key === "sheet.apply" || f.event.key === "sheet.put-back")))
+          f.event.kind === "reading" &&
+          f.event.dep === docDep &&
+          pendingApplyDocRef.current > 0
         ) {
-          dirtyMarkRef.current += 1;
-          bump();
-          return;
+          pendingApplyDocRef.current -= 1;
+          if (!loadingRef.current) {
+            dirtyMarkRef.current += 1;
+            bump();
+            return;
+          }
         }
         mark();
       },
@@ -318,7 +341,7 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
             data-stale={stale ? "" : undefined}
             data-tone={stale ? "caution" : undefined}
             hint={stale ? "Revit changed since this schedule was read" : "Read schedule again"}
-            onPress={bump}
+            onPress={refresh}
           >
             {stale ? "Refresh · stale" : "Refresh"}
           </Button>

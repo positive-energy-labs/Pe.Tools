@@ -1966,7 +1966,11 @@ test("Chromium: S13 cell shrink priority (old->0, arrow visible, new wins, conte
         valWidth: valEl ? Math.round(valEl.getBoundingClientRect().width) : null,
         valClipped: valEl ? valEl.scrollWidth > valEl.clientWidth : null,
         valInside: valEl ? valEl.getBoundingClientRect().right <= cr.right + 1 : null,
+        valColor: valEl ? getComputedStyle(valEl).color : null,
+        valWeight: valEl ? Number(getComputedStyle(valEl).fontWeight) : null,
         propWidth: propEl ? Math.round(propEl.getBoundingClientRect().width) : null,
+        propColor: propEl ? getComputedStyle(propEl).color : null,
+        cellBg: getComputedStyle(cell).backgroundColor,
       };
     }, sel);
 
@@ -2025,6 +2029,13 @@ test("Chromium: S13 cell shrink priority (old->0, arrow visible, new wins, conte
   expect(mProp.valInside).toBe(true);
   expect(mProp.arrowWidth).toBeGreaterThan(0);
   expect(mProp.hint).toContain("orig-inst-3-long-value");
+
+  expect(mContest.valColor).toBe(mType.valColor);
+  expect(mContest.valColor).not.toBe(mProp.valColor);
+  expect(mContest.valWeight).toBeGreaterThanOrEqual(600);
+  expect(mContest.propColor).toBe(mProp.valColor);
+  expect(mContest.cellBg).toBe(mProp.cellBg);
+  expect(mContest.cellBg).not.toBe(mType.cellBg);
 
   await expect
     .poll(() => input.click({ role: "button", name: /^Reject .*EQ-01/ }))

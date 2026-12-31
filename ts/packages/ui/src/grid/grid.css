@@ -188,6 +188,10 @@
   margin-inline-start: auto;
 }
 
+.pe-grid-cell[data-contest]:not([data-staged="pea"]) > .pe-grid-cell-value {
+  color: var(--ink);
+}
+
 .pe-grid-cell[data-grid-kind="number"] {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
