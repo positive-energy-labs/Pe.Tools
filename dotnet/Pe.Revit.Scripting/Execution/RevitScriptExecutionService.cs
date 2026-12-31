@@ -271,23 +271,29 @@ public sealed class RevitScriptExecutionService(
         var calls = compiled.Telemetry.RawRevitCalls;
         if (!calls.Contains("revit-api:Connector.Flow")) return null;
 
-        const string alternative = "Use Pe.Revit.Ducts.DuctPorts.Read(document, ids) for ports. It withholds calculated connector flow. "
-            + "For a duct's total flow in CFM, use UnitUtils.ConvertFromInternalUnits(duct.get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_PARAM).AsDouble(), UnitTypeId.CubicFeetPerMinute) when the parameter has a value.";
+        const string alternative = "Use Pe.Revit.Ducts.DuctPorts.Read(document, ids) for duct ports. Calculated per-connector flow is unavailable. "
+            + "For element totals, use p = element.get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_PARAM) for ducts or BuiltInParameter.RBS_PIPE_FLOW_PARAM for pipes. "
+            + "If p?.HasValue == true, use UnitUtils.ConvertFromInternalUnits(p.AsDouble(), UnitTypeId.CubicFeetPerMinute) for CFM or UnitTypeId.UsGallonsPerMinute for US GPM.";
         var pending = new Queue<Document>(ui.Application.Documents.Cast<Document>());
         var seen = new HashSet<Document>();
         while (pending.Count > 0) {
             var doc = pending.Dequeue();
-            if (!seen.Add(doc) || doc.IsFamilyDocument) continue;
-            if (Autodesk.Revit.DB.Mechanical.DuctSettings.GetDuctSettings(doc).NetworkBasedCalculations)
-                return $"Connector.Flow can crash Revit because '{doc.Title}' has network-based duct calculations on. {alternative}";
+            if (!doc.IsValidObject || !seen.Add(doc) || doc.IsFamilyDocument) continue;
+            var duct = Autodesk.Revit.DB.Mechanical.DuctSettings.IsNetworkBasedCalculationsEnabled(doc);
+            var pipe = Autodesk.Revit.DB.Plumbing.PipeSettings.IsAnalysisForClosedLoopHydronicPipingNetworksEnabled(doc);
+            if (duct || pipe) {
+                var settings = duct && pipe ? "network-based duct calculations and closed-loop hydronic analysis"
+                    : duct ? "network-based duct calculations" : "closed-loop hydronic analysis";
+                return $"Connector.Flow can crash Revit. '{doc.Title}' has {settings} on. {alternative}";
+            }
             using var links = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance));
             foreach (RevitLinkInstance link in links)
                 if (link.GetLinkDocument() is { } linked) pending.Enqueue(linked);
         }
         if (calls.Contains("revit-api:Application.OpenDocumentFile") || calls.Contains("revit-api:UIApplication.OpenAndActivateDocument"))
             return $"Connector.Flow can crash Revit in a model opened by this script because its network settings cannot be checked in advance. {alternative} Or open the model in a separate step first.";
-        if (compiled.MayEnableDuctNetwork)
-            return $"Connector.Flow can crash Revit if this script enables network-based duct calculations. {alternative}";
+        if (compiled.MayEnableNetworkCalculations)
+            return $"Connector.Flow can crash Revit if this script enables network-based duct calculations or closed-loop hydronic analysis. {alternative}";
         return null;
     }
 #endif

@@ -5,22 +5,28 @@ import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { withRevit } from "./src/with-revit.ts";
 
-const sample = "C:/Program Files/Autodesk/Revit 2026/Samples/サンプル設備.rvt";
+const samples = "C:/Program Files/Autodesk/Revit 2026/Samples/";
+const sample = samples + "サンプル設備.rvt";
 const inert = "Connector port = null; Result(port?.Flow == null);";
 const inspect = `
 var sample = doc.Application.OpenDocumentFile(Arg<string>("path"));
 var duct = new FilteredElementCollector(sample).OfClass(typeof(Duct)).Cast<Duct>()
     .First(d => d.get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_PARAM) is { HasValue: true } p && p.AsDouble() > 0);
+var pipe = new FilteredElementCollector(sample).OfClass(typeof(Autodesk.Revit.DB.Plumbing.Pipe)).Cast<Autodesk.Revit.DB.Plumbing.Pipe>()
+    .First(p => p.get_Parameter(BuiltInParameter.RBS_PIPE_FLOW_PARAM) is { HasValue: true } value && value.AsDouble() > 0);
+var gpm = UnitUtils.ConvertFromInternalUnits(pipe.get_Parameter(BuiltInParameter.RBS_PIPE_FLOW_PARAM).AsDouble(), UnitTypeId.UsGallonsPerMinute);
 var ports = Pe.Revit.Ducts.DuctPorts.Read(sample, new long[] { duct.Id.Value });
 var cfm = UnitUtils.ConvertFromInternalUnits(duct.get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_PARAM).AsDouble(), UnitTypeId.CubicFeetPerMinute);
 Result(new { title = sample.Title, network = ports.NetworkBasedCalculations, id = duct.Id.Value, cfm,
+    hydronic = PipeSettings.IsAnalysisForClosedLoopHydronicPipingNetworksEnabled(sample), pipeId = pipe.Id.Value, gpm,
     states = ports.Elements.Single().Ports.Select(p => p.RevitFlow.State.ToString()).ToArray() });`;
 
 test(
   "2026 direct and captured scripts check every open model before reading connector flow",
   withRevit(
-    { year: 2026, model: "snowdon-26" },
-    async ({ host, revit, doc, script, folder, evidence, signal }) => {
+    { year: 2026, model: samples + "Snowdon Towers Sample Architectural.rvt" },
+    async (proof) => {
+      const { host, revit, doc, folder, evidence, signal } = proof;
       const record = (event: string, value: unknown) => {
         const row = JSON.stringify({ event, value });
         appendFileSync(join(evidence, "flow.jsonl"), row + "\n");
@@ -50,11 +56,16 @@ test(
         expect(result.rawRevit).toContain("revit-api:Connector.Flow");
         return result;
       };
-      await script(`var settings = DuctSettings.GetDuctSettings(doc);
-if (settings.NetworkBasedCalculations) Transact("Use conventional calculations on the copy", () => { settings.NetworkBasedCalculations = false; });`);
-      expect(
-        await script("Result(DuctSettings.GetDuctSettings(doc).NetworkBasedCalculations);"),
-      ).toBe(false);
+      const settings = `Result(new [] { DuctSettings.IsNetworkBasedCalculationsEnabled(doc),
+        PipeSettings.IsAnalysisForClosedLoopHydronicPipingNetworksEnabled(doc) });`;
+      record("architecture", await proof.script(settings));
+      await proof.script(`Transact("Disable network calculations on the copy", () => {
+        var duct = DuctSettings.GetDuctSettings(doc);
+        var pipe = PipeSettings.GetPipeSettings(doc);
+        if (duct.NetworkBasedCalculations) duct.NetworkBasedCalculations = false;
+        if (pipe.AnalysisForClosedLoopHydronicPipingNetworks) pipe.AnalysisForClosedLoopHydronicPipingNetworks = false;
+      });`);
+      expect(await proof.script(settings)).toEqual([false, false]);
       expect((await run(inert)).verdict).toBe("ok");
       const opens = await run(`void Inspect(string path) {
       var model = doc.Application.OpenDocumentFile(path);
@@ -67,15 +78,20 @@ if (settings.NetworkBasedCalculations) Transact("Use conventional calculations o
         `void Enable(DuctSettings settings) { settings.NetworkBasedCalculations = true; } ${inert}`,
       );
       expect(enables.error).toContain("enables network-based");
-      const facts = await script<{
+      const facts = await proof.script<{
         title: string;
         network: boolean;
         cfm: number;
         id: number;
+        hydronic: boolean;
+        gpm: number;
+        pipeId: number;
         states: string[];
       }>(inspect, { input: { path } });
       record("safe", facts);
       expect(facts.network).toBe(true);
+      expect(facts.hydronic).toBe(true);
+      expect(facts.gpm).toBeGreaterThan(0);
       expect(facts.states.length).toBeGreaterThan(0);
       expect(new Set(facts.states)).toEqual(new Set(["Absent"]));
       expect(facts.cfm).toBeGreaterThan(0);
@@ -83,7 +99,15 @@ if (settings.NetworkBasedCalculations) Transact("Use conventional calculations o
       const guarded = `System.IO.File.WriteAllText(@"${marker}", "started"); ${inert}`;
       const refused = await run(guarded);
       expect(refused.verdict).toBe("refused");
-      for (const word of [facts.title, "DuctPorts.Read", "RBS_DUCT_FLOW_PARAM", "CFM"])
+      for (const word of [
+        facts.title,
+        "DuctPorts.Read",
+        "RBS_DUCT_FLOW_PARAM",
+        "CFM",
+        "closed-loop hydronic",
+        "RBS_PIPE_FLOW_PARAM",
+        "US GPM",
+      ])
         expect(refused.error).toContain(word);
       expect(existsSync(marker)).toBe(false);
       const files = Object.entries({
@@ -125,16 +149,18 @@ if (settings.NetworkBasedCalculations) Transact("Use conventional calculations o
       expect(pod.verdict).toBe("rejected");
       expect(pod.error?.message).toContain(facts.title);
       expect(existsSync(marker)).toBe(false);
-      const alive = await script<{ pid: number; cfs: number }>(
+      const alive = await proof.script<{ pid: number; cfs: number; pipeCfs: number }>(
         `
 var sample = doc.Application.Documents.Cast<Document>().Single(d => d.PathName == Arg<string>("path"));
 var value = sample.GetElement(new ElementId(${facts.id}L)).get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_PARAM).AsDouble();
-Result(new { pid = System.Diagnostics.Process.GetCurrentProcess().Id, cfs = value });`,
+var pipe = sample.GetElement(new ElementId(${facts.pipeId}L)).get_Parameter(BuiltInParameter.RBS_PIPE_FLOW_PARAM).AsDouble();
+Result(new { pid = System.Diagnostics.Process.GetCurrentProcess().Id, cfs = value, pipeCfs = pipe });`,
         { input: { path } },
       );
       record("alive", alive);
       expect(alive.pid).toBe(revit.pid);
       expect(alive.cfs * 60).toBeCloseTo(facts.cfm, 6);
+      expect((alive.pipeCfs * 1728 * 60) / 231).toBeCloseTo(facts.gpm, 5);
     },
   ),
 );

@@ -74,7 +74,7 @@ public sealed class ScriptAnalysisTests {
     public void Connector_flow_facts_come_from_the_scripts_own_symbols(bool cached) {
         ScriptCompilationResult Inspect(string body) {
             var result = Compiler.Compile(new([new("Entry.cs", "class Entry {}"),
-                new("Part.cs", $"class Part {{ void Inspect(Connector c, DuctSettings d, UIApplication ui, bool enabled) {{ {body} }} }}")], "Entry.cs"),
+                new("Part.cs", $"class Part {{ void Inspect(Connector c, DuctSettings d, PipeSettings p, UIApplication ui, bool enabled) {{ {body} }} }}")], "Entry.cs"),
                 StatementScriptTests.RevitReferences, [], baseCompilation: cached ? Warm.Value : null,
                 telemetryReferences: StatementScriptTests.RevitReferences.OfType<PortableExecutableReference>().Select(r => r.FilePath!).ToHashSet());
             Assert.That(result.Success, Is.True, ShippedPods.Diagnostics(result.Diagnostics));
@@ -84,10 +84,13 @@ public sealed class ScriptAnalysisTests {
         var calls = Inspect("""_ = c?.Flow; _ = d.NetworkBasedCalculations; ui.Application.OpenDocumentFile("a"); ui.OpenAndActivateDocument("b");""");
         Assert.That(calls.Telemetry.RawRevitCalls, Does.Contain("revit-api:Connector.Flow")
             .And.Contain("revit-api:Application.OpenDocumentFile").And.Contain("revit-api:UIApplication.OpenAndActivateDocument"));
-        Assert.That(calls.MayEnableDuctNetwork, Is.False);
-        Assert.That(Inspect("d.NetworkBasedCalculations = false;").MayEnableDuctNetwork, Is.False);
-        Assert.That(Inspect("d.NetworkBasedCalculations = enabled;").MayEnableDuctNetwork, Is.True);
-        Assert.That(Inspect("d.NetworkBasedCalculations = true;").MayEnableDuctNetwork, Is.True);
+        Assert.That(calls.MayEnableNetworkCalculations, Is.False);
+        Assert.That(Inspect("d.NetworkBasedCalculations = false;").MayEnableNetworkCalculations, Is.False);
+        Assert.That(Inspect("d.NetworkBasedCalculations = enabled;").MayEnableNetworkCalculations, Is.True);
+        Assert.That(Inspect("d.NetworkBasedCalculations = true;").MayEnableNetworkCalculations, Is.True);
+        Assert.That(Inspect("_ = p.AnalysisForClosedLoopHydronicPipingNetworks;").MayEnableNetworkCalculations, Is.False);
+        Assert.That(Inspect("p.AnalysisForClosedLoopHydronicPipingNetworks = false;").MayEnableNetworkCalculations, Is.False);
+        Assert.That(Inspect("p.AnalysisForClosedLoopHydronicPipingNetworks = true;").MayEnableNetworkCalculations, Is.True);
         Assert.That(Inspect("""_ = "Connector.Flow"; _ = c.AssignedFlow;""").Telemetry.RawRevitCalls, Does.Not.Contain("revit-api:Connector.Flow"));
     }
 

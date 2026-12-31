@@ -29,5 +29,5 @@ public sealed record ScriptCompilationResult(
     IReadOnlyList<ScriptDiagnostic> Diagnostics,
     RunTelemetry Telemetry
 ) {
-    public bool MayEnableDuctNetwork { get; init; }
+    public bool MayEnableNetworkCalculations { get; init; }
 }
