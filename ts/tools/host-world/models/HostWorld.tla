@@ -4,8 +4,8 @@
 \*   - Pe.Tools ADR 0060 (DocumentKey vs OpenFence, Save As atomic re-key, Detach isolation)
 \*   - Pe.Tools ADR 0077 (explicit synchronization, shared commands and cancellation before dispatch)
 \*   - Pe.Tools WorkCommit.tla (durable action journal, SDK receipt, conditional Work retirement)
-\*   - Pe.Revit.Sdk ADR 0003 & ADR 0009 (single-threaded Revit queue, modals, hangs, crashes, reset)
-\*   - Pe.Revit.Sdk docs/models/DocumentContent.tla (the trunk's nouns, Revit 2026.5 laws; LANES.md R-2):
+\*   - PeSdk ADR 0003 & ADR 0009 (single-threaded Revit queue, modals, hangs, crashes, reset)
+\*   - PeSdk docs/models/DocumentContent.tla (the trunk's nouns, Revit 2026.5 laws; LANES.md R-2):
 \*       isModified  Revit IsModified, a law: set by an edit, cleared by a save (here a sync or Save As).
 \*       digest      key K4, the content's identity. Never NumberOfSaves: a workshared local's own save
 \*                   does not raise it (FALSIFIED in the SDK at d6d2ac3), so two locals share a save count

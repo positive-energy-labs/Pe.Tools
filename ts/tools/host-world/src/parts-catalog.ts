@@ -43,7 +43,7 @@ export const PART_GUIDES: Record<string, PartGuide> = {
       { label: "ADR 0060", path: "docs/adr/0060-a-document-is-addressed-by-its-key.md" },
       {
         label: "DocumentIdentity.tla (SDK)",
-        path: "../Pe.Revit.Sdk/docs/models/DocumentIdentity.tla",
+        path: "../PeSdk/docs/models/DocumentIdentity.tla",
       },
       {
         label: "DocumentIdentityConsumer.tla",
@@ -161,7 +161,7 @@ export const PART_GUIDES: Record<string, PartGuide> = {
     anchors: [
       {
         label: "ADR 0009 (SDK)",
-        path: "../Pe.Revit.Sdk/docs/adr/0009-document-and-op-surface-final-form.md",
+        path: "../PeSdk/docs/adr/0009-document-and-op-surface-final-form.md",
       },
     ],
   },
@@ -178,11 +178,11 @@ export const PART_GUIDES: Record<string, PartGuide> = {
     anchors: [
       {
         label: "ADR 0003 (SDK)",
-        path: "../Pe.Revit.Sdk/docs/adr/0003-bounded-cancellation-ladder.md",
+        path: "../PeSdk/docs/adr/0003-bounded-cancellation-ladder.md",
       },
       {
         label: "ADR 0009 (SDK)",
-        path: "../Pe.Revit.Sdk/docs/adr/0009-document-and-op-surface-final-form.md",
+        path: "../PeSdk/docs/adr/0009-document-and-op-surface-final-form.md",
       },
     ],
   },
@@ -199,7 +199,7 @@ export const PART_GUIDES: Record<string, PartGuide> = {
     anchors: [
       {
         label: "DocumentIdentity.tla (SDK)",
-        path: "../Pe.Revit.Sdk/docs/models/DocumentIdentity.tla",
+        path: "../PeSdk/docs/models/DocumentIdentity.tla",
       },
       { label: "ADR 0060", path: "docs/adr/0060-a-document-is-addressed-by-its-key.md" },
     ],
@@ -217,7 +217,7 @@ export const PART_GUIDES: Record<string, PartGuide> = {
     anchors: [
       {
         label: "ADR 0006 (SDK)",
-        path: "../Pe.Revit.Sdk/docs/adr/0006-session-runtime-final-form.md",
+        path: "../PeSdk/docs/adr/0006-session-runtime-final-form.md",
       },
     ],
   },
