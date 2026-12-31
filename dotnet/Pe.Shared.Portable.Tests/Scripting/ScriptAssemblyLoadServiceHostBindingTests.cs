@@ -2,6 +2,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Pe.Revit.Scripting.Execution;
 using Pe.Shared.HostContracts.Scripting;
+using Pe.Shared.Scripting.Execution;
 using System.Reflection;
 using System.Runtime.Loader;
 
@@ -9,6 +10,66 @@ namespace Pe.Shared.Portable.Tests.Scripting;
 
 [TestFixture]
 public sealed class ScriptAssemblyLoadServiceHostBindingTests {
+    [Test]
+    public void Competing_library_types_stay_ambiguous_and_the_conflict_is_reported_first() {
+        var folder = CreateTempDir("pod-conflict-" + Guid.NewGuid().ToString("N"));
+        try {
+            var duplicate = Path.Combine(folder, "Bundled.dll");
+            File.WriteAllBytes(duplicate, CompileLibrary("Bundled", "namespace Newtonsoft.Json; public static class JsonConvert { }"));
+            string[] paths = [typeof(Newtonsoft.Json.JsonConvert).Assembly.Location, duplicate];
+            var scope = new ScriptAssemblyLoadService().CreateScope(paths, paths, typeof(ScriptAssemblyLoadService).Assembly.Location, []);
+            using var resolver = scope.ResolverScope;
+            var script = new ScriptSourceFile("Conflict.cs", "class Check { void Test() { Missing(); var item = typeof(Newtonsoft.Json.JsonConvert); } }");
+            var result = new ScriptCompilationService([]).Compile(new([script], script.Name), scope.MetadataReferences, []);
+            Assert.That(result.Success, Is.False);
+            var message = ScriptFailureText.Of(new(ScriptExecutionStatus.CompilationFailed, "", [.. result.Diagnostics], "", "", null, "proof"));
+            Assert.That(message.Split('\n')[0], Does.Contain("CS0433").And.Contain("Newtonsoft.Json").And.Contain("Bundled"));
+            Assert.That(message, Does.Contain("CS0103"));
+            var fixedScope = new ScriptAssemblyLoadService().CreateScope([paths[0]], [paths[0]], typeof(ScriptAssemblyLoadService).Assembly.Location, []);
+            using var fixedResolver = fixedScope.ResolverScope;
+            var repaired = new ScriptCompilationService([]).Compile(new([script], script.Name), fixedScope.MetadataReferences, []);
+            Assert.That(repaired.Diagnostics.Where(d => d.Severity == ScriptDiagnosticSeverity.Error).Select(d => d.Code), Is.EqualTo(new[] { "CS0103" }));
+        } finally { TryDeleteDir(folder); }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Pod_library_shims_do_not_replace_framework_types(bool cached) {
+        var folder = CreateTempDir("pod-shim-" + Guid.NewGuid().ToString("N"));
+        var name = "Microsoft.Witness" + Guid.NewGuid().ToString("N");
+        var path = Path.Combine(folder, name + ".dll");
+        try {
+            var library = CompileLibrary(name, """
+                namespace System.Collections.Generic { public interface IReadOnlyList<T> { } }
+                namespace PodLibrary { public static class Probe { public static long Value() => 42; } }
+                """);
+            File.WriteAllBytes(path, library);
+            var loader = new ScriptAssemblyLoadService();
+            var diagnostics = new List<ScriptDiagnostic>();
+            var scope = loader.CreateScope([path], [path], typeof(ScriptAssemblyLoadService).Assembly.Location, diagnostics, cached);
+            using var resolver = scope.ResolverScope;
+            Assert.That(diagnostics, Is.Empty);
+            const string script = """
+                using System.Collections.Generic;
+                public sealed record ElbowResult(IReadOnlyList<long> Created, IReadOnlyList<long> Modified);
+                public static class Check {
+                    public static long Run() {
+                        var result = new ElbowResult(new List<long> { PodLibrary.Probe.Value() }, new long[0]);
+                        return result.Created[0];
+                    }
+                }
+                """;
+            var compiler = new ScriptCompilationService([]);
+            var result = compiler.Compile(new([new("Elbow.cs", script)], "Elbow.cs"), scope.MetadataReferences, [],
+                baseCompilation: cached ? compiler.CreateBaseCompilation(scope.MetadataReferences, []) : null);
+            Assert.That(result.Success, Is.True, ShippedPods.Diagnostics(result.Diagnostics));
+            var assembly = resolver.LoadScriptAssembly(result.AssemblyBytes!);
+            Assert.That(assembly.GetType("ElbowResult")!.GetProperty("Created")!.PropertyType, Is.EqualTo(typeof(IReadOnlyList<long>)));
+            Assert.That(assembly.GetType("Check")!.GetMethod("Run")!.Invoke(null, null), Is.EqualTo(42L));
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(library));
+        } finally { TryDeleteDir(folder); }
+    }
+
     [Test]
     public void DevLane_script_loading_unloaded_payload_sibling_does_not_poison_subsequent_host_bind_with_0x80131515() {
         var suffix = Guid.NewGuid().ToString("N")[..8];
