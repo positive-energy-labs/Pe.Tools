@@ -29,7 +29,7 @@ const MODELS = {
   sol: { instance: "sol", model: "gpt-6.2-sol" },
   sonnet: { instance: "sonnet", model: "claude-sonnet-5-6" },
 } as const;
-const T3_SERVERS = ["t3-code", "t3-code-direct"];
+const REFUSED = ["t3-code", "t3-code-direct", "claude-artifacts", "claude-code-remote"];
 const loose = z.looseObject({});
 type Row = z.infer<typeof loose>;
 const json = (text: string) => loose.parse(JSON.parse(text));
@@ -96,14 +96,14 @@ function engineHomes(root: string, mcp: string, { instance, model }: { [key: str
     mkdirSync(join(root, folder), { recursive: true });
   writeFileSync(
     join(root, "codex/config.toml"),
-    T3_SERVERS.map(
+    REFUSED.map(
       (name) => `[mcp_servers.${name}]\nenabled = false\nurl = "http://127.0.0.1:1"\n`,
     ).join(""),
   );
   mkdirSync(join(root, "workspace/.claude"));
   writeFileSync(
     join(root, "workspace/.claude/settings.json"),
-    JSON.stringify({ deniedMcpServers: T3_SERVERS.map((serverName) => ({ serverName })) }),
+    JSON.stringify({ deniedMcpServers: REFUSED.map((serverName) => ({ serverName })) }),
   );
   const base = join(root, "t3");
   const work = join(root, "workspace");
@@ -172,10 +172,10 @@ function readThread(database: string) {
   }
 }
 
-async function typeAsk(base: string, url: string, ask: string) {
+type Browser = Awaited<ReturnType<typeof openBrowser>>;
+async function typeAsk(browser: Browser, base: string, url: string, ask: string) {
   const pair = `auth pairing create --base-dir ${base} --ttl 5m --base-url ${url} --json`;
   const pairing = json(run("t3", ...pair.split(" ")));
-  const browser = await openBrowser({ home: join(base, "../browser"), mode: "headless" });
   const page = await browser.page({ url: String(pairing.pairUrl), create: true });
   const hand = gestures(page);
   const box: GestureTarget = { role: "textbox", name: /^Message New thread/ };
@@ -184,7 +184,7 @@ async function typeAsk(base: string, url: string, ask: string) {
   const sent = await hand.click({ role: "button", name: "Submit message" });
   if (typed.outcome !== "done" || sent.outcome !== "done")
     throw Error(`The ask was not sent: ${JSON.stringify({ typed, sent })}`);
-  return { browser, hand };
+  return hand;
 }
 
 function readSol(entries: Row[]) {
@@ -292,18 +292,22 @@ async function drive(hold: Hold, name: keyof typeof MODELS, ask: string, out: st
     },
   );
   const slug = join(homedir(), ".claude/projects", work.replace(/[^a-zA-Z0-9]/g, "-"));
-  let browser: Awaited<ReturnType<typeof openBrowser>> | undefined;
   mkdirSync(out, { recursive: true });
+  const browser = await openBrowser({ home: join(root, "browser"), mode: "headless" });
   try {
-    await until("the throwaway T3", 40_000, () => listening(url));
-    const typed = await typeAsk(base, url, ask);
-    browser = typed.browser;
+    await until("the throwaway T3", 90_000, () =>
+      fetch(url).then(
+        async (page) => page.ok && !(await page.text()).includes("Starting T3 Code"),
+        () => false,
+      ),
+    );
+    const hand = await typeAsk(browser, base, url, ask);
     const database = join(base, "userdata/statev2.sqlite");
     const over = async () =>
       /completed|failed|cancelled|interrupted/.test(String(readThread(database)?.turn.status));
     const inTime = await until("the turn", Number(args.minutes) * 60_000, over).catch(() => false);
     await delay(1_500);
-    await typed.hand.shot(join(out, "chat.png"));
+    await hand.shot(join(out, "chat.png"));
     const { turn, items } = readThread(database)!;
     const transcripts = globSync(
       name === "sol" ? join(root, "codex/sessions/**/*.jsonl") : join(slug, "*.jsonl"),
@@ -365,7 +369,7 @@ async function drive(hold: Hold, name: keyof typeof MODELS, ask: string, out: st
       `${String(trace.ended)} in ${trace.seconds} s, ${calls.length} calls, ${failed} failed runs, clean=${trace.clean}\n${String(trace.claim)}\n${join(out, "trace.json")}`,
     );
   } finally {
-    await browser?.close().catch(() => {});
+    await browser.close().catch(() => {});
     if (server.pid) process.kill(-server.pid, "SIGTERM");
     await delay(2_000);
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
