@@ -42,8 +42,11 @@ export function terminalFlowSlot(settings: readonly SettingTierRead[], snapshot:
   const slots = ductSlotRequest(settings),
     named = slots.terminalFlow,
     asked = snapshot.slots.terminalFlow;
-  const coverage = slotCoverage(snapshot.nodes, [asked]).filter(
-    (row) => row.slot === asked || row.slot === REVIT_FLOW_SLOT,
+  const candidates = [asked, REVIT_FLOW_SLOT];
+  if (snapshot.nodes.some((n) => n.facts.some((f) => f.key === "slot:Flow")))
+    candidates.push("Flow");
+  const coverage = slotCoverage(snapshot.nodes, candidates).filter((row) =>
+    candidates.includes(row.slot),
   );
   const chosen = coverage.find((row) => row.slot === (named ?? coverage[0]?.slot));
   if (!chosen) throw Error("Terminal airflow coverage returned no candidate");

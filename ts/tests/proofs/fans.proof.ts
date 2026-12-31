@@ -480,3 +480,69 @@ test(
     await ducts.shot("ducts.png");
   }),
 );
+
+test(
+  "untouched model supplies fan flows directly from Revit",
+  LONG,
+  withRevit({ year: 2026, model: "snowdon-26" }, async (p) => {
+    const save = (name: string, value: unknown) =>
+      writeFileSync(join(p.evidence, name + ".json"), JSON.stringify(value));
+    const before = await stateOf(p);
+    const raw = await p.script<{
+      terminals: { id: number; cfm: number | null }[];
+      fittings: number[];
+    }>(`using Autodesk.Revit.DB;
+IEnumerable<Element> All(BuiltInCategory category) => new FilteredElementCollector(doc).OfCategory(category).WhereElementIsNotElementType();
+double? Cfm(Parameter p) => p is { HasValue: true, StorageType: StorageType.Double } ? p.AsDouble() * 60 : (double?)null;
+var terminals = All(BuiltInCategory.OST_DuctTerminal).Select(e => new {
+    id = e.Id.Value, cfm = Cfm(e.LookupParameter("Flow")), builtin = Cfm(e.get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_PARAM)),
+    drop = e.LookupParameter("Pressure Drop")?.AsValueString()
+}).ToList();
+var equipment = All(BuiltInCategory.OST_MechanicalEquipment).Select(e => new {
+    id = e.Id.Value, parameters = e.Parameters.Cast<Parameter>().Where(v => v.Definition.GetDataType() == SpecTypeId.AirFlow)
+        .Select(v => new { name = v.Definition.Name, cfm = Cfm(v) }).ToList()
+}).ToList();
+Result(new { terminals, equipment, fittings = All(BuiltInCategory.OST_DuctFitting).Select(e => e.Id.Value).ToList() });`);
+    save("revit", raw);
+    const roster = await p.host.run("fans.roster", {});
+    save("roster", roster);
+    save("snapshot", await p.host.run("ducts.snapshot.roster", {}));
+    const fittings = [];
+    for (let i = 0; i < raw.fittings.length; i += 1000) {
+      const snapshot = await p.host.run("ducts.snapshot.walk", {
+        selector: { kind: "ids", ids: raw.fittings.slice(i, i + 1000) },
+      });
+      fittings.push(...snapshot.nodes);
+    }
+    save("fittings", fittings);
+    const ids = [...new Set(fittings.flatMap((n) => (n.loss?.table ? [n.loss.table] : [])))];
+    save("tables", await p.host.run("ducts.tables", { ids }));
+    const flows = new Map(
+      raw.terminals.filter((t) => t.cfm && t.cfm > 0).map((t) => [t.id, t.cfm!]),
+    );
+    let checked = 0;
+    for (const { unitId, portIndex } of roster.rows) {
+      const asked = { mode: "fan" as const, unitId, portIndex };
+      save(
+        `walk-${unitId}`,
+        await p.host.run("ducts.snapshot.walk", {
+          selector: { kind: "from", unitId, candidateBoxIn: 36 },
+          slots: { terminalFlow: roster.activeSlot },
+        }),
+      );
+      const overview = await p.host.run("fans.calc-detail", asked);
+      const detail = await p.host.run("fans.calc-detail", { ...asked, detail: { kind: "inputs" } });
+      save(`fan-${unitId}-${portIndex}`, { overview, detail });
+      if (detail.kind !== "inputs") throw Error(detail.kind);
+      for (const [id, { cfm }] of Object.entries(detail.inputs.terminals)) {
+        const read = flows.get(Number(id));
+        if (read == null) continue;
+        expect(cfm.source).toBe("model");
+        expect(cfm.value).toBeCloseTo(read, 3);
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
+    expect(await stateOf(p)).toEqual(before);
+  }),
+);
