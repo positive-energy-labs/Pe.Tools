@@ -173,7 +173,10 @@ export function makeRunner(
   });
   const queues = new Map<string | undefined, Promise<void>>();
   let closed = false;
-  const jobs = new Map<string, { control: AbortController; promise: Promise<RunReceipt> }>();
+  const jobs = new Map<
+    string,
+    { control: AbortController; promise: Promise<RunReceipt>; settled: Map<string, string> }
+  >();
   type Worker = { proc: ChildProcess; owner: string; uses: number };
   let idle: Worker | undefined;
   const acquire = (owner: string, root: string): Worker => {
@@ -226,9 +229,9 @@ export function makeRunner(
     const { runId } = r;
     const principal = r.callerKey ?? runPrincipal(identity);
     const root = join(artifacts, principal);
-    const bridgeRun = runBridge(bridge, request, { ...identity, runId }, signal);
+    const bridgeRun = runBridge(bridge, { ...request, runId }, identity, signal);
     const pending = new Set<string>();
-    const settled = new Map<string, string>();
+    const settled = jobs.get(runId)!.settled;
     const stepEffects = new Map<string, RunEffect>();
     const flush = (tx: PeDbConnection) => {
       for (const [id, state] of settled)
@@ -468,6 +471,8 @@ export function makeRunner(
       .where(eq(runStep.runId, id))
       .orderBy(asc(runStep.dispatchedMs), asc(runStep.requestId))
       .all();
+    const live = jobs.get(id);
+    if (live) for (const step of steps) step.state = live.settled.get(step.requestId) ?? step.state;
     return { ...(JSON.parse(row.receiptJson) as RunReceipt), steps };
   };
   const reconcile = async (id: string): Promise<RunReceipt | undefined> => {
@@ -557,7 +562,7 @@ export function makeRunner(
     const completion = Promise.withResolvers<RunReceipt>();
     const timer = setTimeout(() => control.abort("timed_out"), request.timeoutMs);
     const result = completion.promise.finally(() => clearTimeout(timer));
-    jobs.set(runId, { control, promise: result });
+    jobs.set(runId, { control, promise: result, settled: new Map() });
     const withdraw = () => {
       jobs.delete(runId);
       delete r.phase;
@@ -599,7 +604,7 @@ export function makeRunner(
       db.db
         .select({ receiptJson: sql<string>`json_remove(${run.receiptJson}, '$.result')` })
         .from(run)
-        .orderBy(desc(run.createdMs))
+        .orderBy(desc(eq(run.status, "running")), desc(run.createdMs))
         .limit(50)
         .all()
         .map((row): RunReceipt => JSON.parse(row.receiptJson)),

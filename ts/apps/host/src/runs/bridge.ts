@@ -146,10 +146,11 @@ export async function fetchClaim(pipe: RevitPipeClient, id: string, reason?: str
 
 export function runBridge(
   bridge: Bridge,
-  parent: RunRequest,
+  parent: RunRequest & { runId: string },
   identity: RequestIdentityValue,
   signal: AbortSignal,
 ) {
+  const hostIdentity = () => ({ ...identity, requestId: crypto.randomUUID(), runId: parent.runId });
   let selected: Promise<RevitPipeClient> | undefined;
   let previewed = false;
   let pinned = parent.expectedFence;
@@ -191,7 +192,7 @@ export function runBridge(
       return readDocument(input as Parameters<typeof readDocument>[0], async (documentKey) => {
         if (!bridge.door) throw Error("Host unavailable");
         const answer = await bridge.door
-          .client({ ...identity, requestId: id })
+          .client(hostIdentity())
           .invoke(
             "operation.call",
             { body: { key: "settings.tiers.read", request: { owner: "read-document" } } },
@@ -213,7 +214,7 @@ export function runBridge(
       )
         throw Error("Host writes require commit");
       if (!bridge.door) throw Error("Host unavailable");
-      return bridge.door.client({ ...identity, requestId: id }).invoke(key, input, {
+      return bridge.door.client(hostIdentity()).invoke(key, input, {
         signal,
         headers: {
           ...(parent.documentKey && { [HOST_RPC_DOCUMENT_KEY_HEADER]: parent.documentKey }),

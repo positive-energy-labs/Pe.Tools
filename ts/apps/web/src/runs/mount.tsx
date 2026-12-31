@@ -53,12 +53,11 @@ export function RunsRoute() {
     setBusy(true);
     const poll = async () => {
       try {
-        const [rows, selected] = await Promise.all([
-          readJson<Run[]>("/runs"),
-          runId ? readJson<Run>(`/runs/${encodeURIComponent(runId)}`) : null,
-        ]);
+        const rows = await readJson<Run[]>("/runs");
         if (disposed) return;
         setRuns(rows);
+        const selected = runId ? await readJson<Run>(`/runs/${encodeURIComponent(runId)}`) : null;
+        if (disposed) return;
         setDetail(selected);
         setError(null);
       } catch (e) {
@@ -158,7 +157,13 @@ export function RunsRoute() {
                   onPress={() =>
                     void explicitHostFetch(`/runs/${encodeURIComponent(s.runId)}/cancel`, {
                       method: "POST",
-                    }).then(load)
+                    })
+                      .then((response) => {
+                        if (!response.ok && response.status !== 404)
+                          throw Error(`Stop failed (${response.status})`);
+                        load();
+                      })
+                      .catch((e) => setError(String(e)))
                   }
                 />
               )}

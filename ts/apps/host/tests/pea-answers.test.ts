@@ -1,4 +1,4 @@
-import { runWork, runHost } from "./run-helpers.ts";
+import { runWork, runHost, runAction } from "./run-helpers.ts";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
@@ -180,3 +180,35 @@ test("a personal skill is found and read, and a broken neighbor is named without
   expect(read.isError, read.text).toBe(false);
   expect(read.text).toContain("Tag every riser.");
 }, 60_000);
+
+test("Pea can inspect and stop a run, reconnect and trace a Host command to its run", async () => {
+  const { host, pea } = await open();
+  const running = pea.callTool("run", { source: "while(true){}", timeoutMs: 15000 });
+  const reconnect = await openMcpSession(host.baseUrl, { authorization: "Bearer pea-bearer" });
+  let id: string | undefined;
+  await expect
+    .poll(async () => {
+      const list = await reconnect.callTool("run", { list: true });
+      const row = Array.isArray(list.parsed) && list.parsed.find((r) => r.status === "running");
+      id = row?.runId;
+      return id;
+    })
+    .toBeTruthy();
+  expect((await reconnect.callTool("run", { status: id })).parsed).toMatchObject({
+    runId: id,
+    phase: "executing",
+  });
+  expect((await reconnect.callTool("run", { cancel: id })).parsed).toMatchObject({
+    cancelRequested: true,
+  });
+  expect((await running).parsed).toMatchObject({ runId: id, status: "cancelled" });
+  const command = await runAction(reconnect, "findings.say", {
+    subject: "UniqueId:elem-42",
+    kind: "claim",
+    text: "Read back",
+  });
+  expect(command.parsed, command.text).toMatchObject({
+    status: "succeeded",
+    result: { state: "succeeded", runId: command.parsed.runId },
+  });
+});

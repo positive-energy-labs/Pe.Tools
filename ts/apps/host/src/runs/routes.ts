@@ -123,12 +123,15 @@ export const runRoutes = (door: InProcDoor, spa?: SpaFallback) =>
               return Response.jsonUnsafe(...refusalJson("permission", admitted.failure));
           }
           return yield* Effect.tryPromise({
-            try: async () => {
+            try: async (signal) => {
               const { runId, result } = runner.start(parsed.data, identity);
-              const unsubscribe = registry.onStop?.(identity.caller, () => runner.cancel(runId));
+              const stop = () => runner.cancel(runId);
+              signal.addEventListener("abort", stop, { once: true });
+              const unsubscribe = registry.onStop?.(identity.caller, stop);
               try {
                 return await result;
               } finally {
+                signal.removeEventListener("abort", stop);
                 unsubscribe?.();
               }
             },
