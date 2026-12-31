@@ -6,13 +6,6 @@ using Newtonsoft.Json.Converters;
 namespace Pe.Shared.RevitData.Schedules;
 
 [JsonConverter(typeof(StringEnumConverter))]
-public enum ScheduleProfilesQueryKind {
-    CurrentActiveView,
-    ScheduleReferences,
-    ScheduleNames
-}
-
-[JsonConverter(typeof(StringEnumConverter))]
 public enum ScheduleQueryKind {
     CurrentActiveView,
     ScheduleReferences,
@@ -346,34 +339,6 @@ public record ScheduleCatalogData(
     List<RevitDataIssue> Issues,
     RevitDataResultPage? Page = null,
     ScheduleCatalogSummary? Summary = null
-);
-
-public record ScheduleProfilesQuery(
-    ScheduleProfilesQueryKind Kind = ScheduleProfilesQueryKind.ScheduleReferences,
-    List<long>? ScheduleIds = null,
-    List<string>? ScheduleUniqueIds = null,
-    List<string>? ScheduleNames = null,
-    bool IncludeTemplates = true
-);
-
-public record ScheduleProfileQueryEntry(
-    long ScheduleId,
-    string ScheduleUniqueId,
-    string Name,
-    string? CategoryName,
-    bool IsTemplate,
-    ScheduleProfile Profile,
-    List<ScheduleParameterUsageEntry> ParameterUsages,
-    List<ScheduleCatalogCustomParameterValue> CustomParameters
-);
-
-public record ScheduleProfilesQueryData(
-    string DocumentTitle,
-    ScheduleProfilesQueryKind QueryKind,
-    int RequestedScheduleCount,
-    int ResolvedScheduleCount,
-    List<ScheduleProfileQueryEntry> Entries,
-    List<RevitDataIssue> Issues
 );
 
 public record ScheduleRequiredFieldAudit {

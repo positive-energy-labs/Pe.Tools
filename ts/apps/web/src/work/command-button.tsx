@@ -1,5 +1,10 @@
 import type { ReactNode } from "react";
-import { writePreviewSchema, type ExecutionTarget, type WorkKey } from "@pe/host-contracts/agent";
+import {
+  suggestionsLeftWaitingText,
+  writePreviewSchema,
+  type ExecutionTarget,
+  type WorkKey,
+} from "@pe/host-contracts/agent";
 import type { z } from "zod";
 import { targetOutcome } from "@pe/ui/parameters";
 import { Button, type CommandName, type Outcome } from "@pe/ui/write";
@@ -9,7 +14,11 @@ import { useCommand, type CommandOutcome, type CommandRef } from "./use-command"
 export function said(o: CommandOutcome): Outcome {
   if (o.kind === "detached")
     return { kind: "advisory", text: "Outcome unknown. Check the receipt before writing again." };
-  return targetOutcome(o.targets, o.kind === "failed" ? staleText(o.code, o.error) : undefined);
+  return targetOutcome(
+    o.targets,
+    o.kind === "failed" ? staleText(o.code, o.error) : undefined,
+    o.suggestionsWaiting,
+  );
 }
 
 interface PlannedWork {
@@ -51,8 +60,14 @@ export function ReviewedCommandButton(p: {
         if (planned.kind !== "done") return said(planned);
         const preview = writePreviewSchema.parse(planned.result);
         const shown = p.present?.(preview);
+        const base = [preview.note, shown?.sentence ?? `Apply ${p.label}`]
+          .filter(Boolean)
+          .join(" ");
+        const waiting = planned.suggestionsWaiting
+          ? suggestionsLeftWaitingText(planned.suggestionsWaiting)
+          : null;
         return {
-          sentence: [preview.note, shown?.sentence ?? `Apply ${p.label}`].filter(Boolean).join(" "),
+          sentence: [base, waiting].filter(Boolean).join(" · "),
           rows: shown?.rows ?? [],
           apply: async () => {
             p.onApplyStart?.();

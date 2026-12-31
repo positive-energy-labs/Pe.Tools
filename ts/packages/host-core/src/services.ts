@@ -188,6 +188,7 @@ export interface Bound<P> {
   readonly footprint: Footprint;
   readonly target?: ExecutionTarget;
   readonly previewRef?: string;
+  readonly extraSuggestionsWaiting?: number;
 }
 export interface StepRunner {
   readonly native: (step: {

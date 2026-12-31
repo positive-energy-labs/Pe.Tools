@@ -49,6 +49,7 @@ export type Said = {
   readonly error: string;
   readonly code?: string;
   readonly result?: any;
+  readonly suggestionsWaiting?: number;
   readonly cells?: readonly { work: WorkKey; path: string[] }[];
 };
 
@@ -111,6 +112,7 @@ export async function peopleOn(host: Host, key: WorkKey, target: object = docume
       state: row.state,
       error: "error" in row ? (row.error ?? "") : "",
       result: "result" in row ? row.result : null,
+      ...(row.suggestionsWaiting ? { suggestionsWaiting: row.suggestionsWaiting } : {}),
     };
   };
   return {

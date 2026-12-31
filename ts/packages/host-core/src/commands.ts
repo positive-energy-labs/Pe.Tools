@@ -58,6 +58,7 @@ export const consumedWorkSubset = Effect.fn("Command.consumedWorkSubset")(functi
   liveRevision: number,
 ) {
   const read = yield* WorkRead;
+  const scope = paths.map((path) => (path.at(-1) === "edit" ? path.slice(0, -1) : path));
   if (handle.revision !== liveRevision) {
     const history = yield* read.history(handle.key);
     if (
@@ -66,7 +67,7 @@ export const consumedWorkSubset = Effect.fn("Command.consumedWorkSubset")(functi
       history.some(
         ({ revision, record }) =>
           revision > handle.revision &&
-          record.changes.some((change) => paths.some((path) => overlaps(change.path, path))),
+          record.changes.some((change) => scope.some((path) => overlaps(change.path, path))),
       )
     )
       return yield* refuse(

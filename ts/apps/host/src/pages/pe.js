@@ -472,13 +472,18 @@
       });
     }
     const row = await act(key, input, expectedDocument);
+    const waiting = row.suggestionsWaiting ? { suggestionsWaiting: row.suggestionsWaiting } : {};
     if (row.state !== "succeeded")
       throw Object.assign(
         new Error(`${key} ${row.state}: ${row.message || row.error || ""}`.trim()),
-        { actionId: row.id, targets: row.targets, state: row.state },
+        { actionId: row.id, targets: row.targets, state: row.state, ...waiting },
       );
-    if (row.targets) return { ...row.result, targets: row.targets, actionId: row.id };
-    return row.result?.previewOnly ? { ...row.result, previewRef: row.id } : row.result;
+    if (row.targets) return { ...row.result, targets: row.targets, actionId: row.id, ...waiting };
+    return row.result?.previewOnly
+      ? { ...row.result, previewRef: row.id, ...waiting }
+      : row.suggestionsWaiting && row.result && typeof row.result === "object"
+        ? { ...row.result, ...waiting }
+        : row.result;
   };
 
   const scriptKey = (path) => {
@@ -1411,7 +1416,8 @@
       const [outcome, setOutcome] = useState();
       const report = (r) =>
         setOutcome(r.ok ? null : { kind: "refused", text: r.cells?.[0]?.reason ?? r.error });
-      const fail = (e) => setOutcome(pe.ui.targetOutcome(e.targets, String(e)));
+      const fail = (e) =>
+        setOutcome(pe.ui.targetOutcome(e.targets, String(e), e.suggestionsWaiting));
       const table = pe.ui.useParameterTable(parameters, grid, report);
       useEffect(() => {
         let live = true;
@@ -1433,9 +1439,11 @@
       const confirm = async (plan, rows) => {
         try {
           const r = await (rows ? parameters.putBack(plan) : parameters.apply(plan));
-          return rows ? pe.ui.restored(rows, r, r.targets) : pe.ui.targetOutcome(r.targets);
+          return rows
+            ? pe.ui.restored(rows, r, r.targets)
+            : pe.ui.targetOutcome(r.targets, undefined, r.suggestionsWaiting);
         } catch (e) {
-          return pe.ui.targetOutcome(e.targets, String(e));
+          return pe.ui.targetOutcome(e.targets, String(e), e.suggestionsWaiting);
         } finally {
           onDone?.();
         }
@@ -1470,7 +1478,15 @@
             plan: async () => {
               setOutcome(null);
               const plan = await parameters.plan({ targets: table.targets });
-              return { ...table.present(plan), apply: () => confirm(plan) };
+              const shown = table.present(plan);
+              const left = plan.suggestionsWaiting
+                ? `${plan.suggestionsWaiting} ${plan.suggestionsWaiting === 1 ? "suggestion" : "suggestions"} left waiting`
+                : "";
+              return {
+                ...shown,
+                sentence: [shown.sentence, left].filter(Boolean).join(" · "),
+                apply: () => confirm(plan),
+              };
             },
           }),
         ),

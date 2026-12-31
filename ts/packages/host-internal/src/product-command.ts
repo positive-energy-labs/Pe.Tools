@@ -4,8 +4,7 @@ import type { workAdmissionSchema } from "@pe/host-contracts/agent/verb-route";
 import {
   bindWork,
   workKey,
-  suggestionsWaiting,
-  suggestionsWaitingText,
+  withoutSuggestions,
   type WorkPath,
   type WorkHandle,
   type Consumed,
@@ -241,6 +240,7 @@ type ProductPrepared = {
   readonly footprint?: Footprint;
   readonly consumes?: readonly Consumed[];
   readonly claims?: readonly Claim[];
+  readonly extraSuggestionsWaiting?: number;
 };
 
 export function productWorkWrite<D, P extends ProductPrepared>(
@@ -263,13 +263,8 @@ export function productWorkWrite<D, P extends ProductPrepared>(
             "work.target",
           );
         const doc = yield* readProductWork(work.schema, handle);
+        const clean = withoutSuggestions(doc);
         const paths = work.consumes ? [work.consumes] : [];
-        const waiting = suggestionsWaiting(work.consumes ? workValue(doc, work.consumes) : doc);
-        if (!previewOnly && waiting)
-          return yield* productRefusal(
-            suggestionsWaitingText(waiting, work.route),
-            "work.suggestions-waiting",
-          );
         const selected = previewOnly
           ? undefined
           : yield* selectPreviewReceipt(ctx, previewKey, opening, handle);
@@ -277,20 +272,20 @@ export function productWorkWrite<D, P extends ProductPrepared>(
         if (selected && selected.preview.stagedPlan?.kind !== kind)
           return yield* productRefusal("This plan belongs to another action.", "preview.stale");
         const authored = yield* productTry("domain.refused", () =>
-          contract.verbRoute.derive(doc, admission),
+          contract.verbRoute.derive(clean, admission),
         );
         const retirementCells: RetirementCellSpec[] = [];
         const p = yield* prepare({
           ...ctx,
           ...opening,
-          doc,
+          doc: clean,
           authored,
           work: handle,
           readWorks: admission.readWorks,
           preview: selected?.preview,
           previewId: selected?.preview.id ?? ctx.admissionId,
           bindEdit: (path, proof) => {
-            const cell = !previewOnly && editCell(handle, doc, path);
+            const cell = !previewOnly && editCell(handle, clean, path);
             if (!cell) return [];
             const bound = { ...cell, proof };
             retirementCells.push(bound);
@@ -347,6 +342,9 @@ export function productWorkWrite<D, P extends ProductPrepared>(
           },
           target: opening.target,
           previewRef: selected?.preview.id,
+          ...(p.extraSuggestionsWaiting
+            ? { extraSuggestionsWaiting: p.extraSuggestionsWaiting }
+            : {}),
           claims: previewOnly ? [] : (p.claims ?? []),
           consumes: [...consumes, ...sealedMarkProbe(seal.documentMark)],
           footprint: previewOnly

@@ -37,6 +37,16 @@ export function restored(doc: unknown, edit: WorkEdit): unknown {
       const parent = valueAt(doc, path.slice(0, i));
       if (parent !== undefined && !isRecord(parent)) return undefined;
     }
+    const underWaitingCell =
+      before === undefined &&
+      !path.includes("edit") &&
+      !path.includes("suggestion") &&
+      path.some((_, i) => {
+        if (i === 0) return false;
+        const ancestor = valueAt(doc, path.slice(0, i));
+        return isRecord(ancestor) && ancestor.suggestion !== undefined;
+      });
+    if (underWaitingCell) continue;
     doc = setAt(doc, path, before);
     if (created)
       for (let i = path.length - 1; i >= created; i--) {

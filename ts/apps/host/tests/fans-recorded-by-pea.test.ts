@@ -47,8 +47,15 @@ async function world() {
       state: string;
       error?: string;
       result?: any;
+      suggestionsWaiting?: number;
     };
-    return { id, state: receipt.state, error: receipt.error ?? "", result: receipt.result };
+    return {
+      id,
+      state: receipt.state,
+      error: receipt.error ?? "",
+      result: receipt.result,
+      suggestionsWaiting: receipt.suggestionsWaiting,
+    };
   };
   const pea = await rooms.pea();
   return {
@@ -158,7 +165,7 @@ test.each([
   expect(said.used, shown).toMatchObject({ source: "Work", author: "human" });
 });
 
-test("a role Pea recorded and nobody accepted stays waiting, is not used by Fans calculation, and stops Fans Write", async () => {
+test("a role Pea recorded and nobody accepted stays waiting, is not used by Fans calculation, and does not block Fans Write", async () => {
   const said = await useRole("pea");
   const shown = JSON.stringify(said, null, 2);
   expect(said.recorded.inEffect, shown).toBeNull();
@@ -168,24 +175,20 @@ test("a role Pea recorded and nobody accepted stays waiting, is not used by Fans
     value: "fan",
   });
   expect(said.used?.source, shown).not.toBe("Work");
-  expect(said.fans.write, shown).toMatchObject({
-    state: "refused",
-    error: expect.stringContaining("work.suggestions-waiting"),
-  });
-  expect(said.applied, shown).toEqual([]);
+  expect(said.fans.plan, shown).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+  expect(said.fans.write, shown).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+  expect(said.applied, shown).toHaveLength(1);
 });
 
-test("a room's terminals Pea recorded and nobody accepted stay waiting, are not used by Fans calculation, and stop Fans Write", async () => {
+test("a room's terminals Pea recorded and nobody accepted stay waiting, are not used by Fans calculation, and do not block Fans Write", async () => {
   const said = await useRoomTerminals("pea");
   const shown = JSON.stringify(said, null, 2);
   expect(said.recorded.inEffect, shown).toBeNull();
   expect(said.recorded.waiting, shown).toMatchObject({ proposedBy: "pea", accepted: false });
   expect(said.used?.value, shown).not.toBe(120);
-  expect(said.fans.write, shown).toMatchObject({
-    state: "refused",
-    error: expect.stringContaining("work.suggestions-waiting"),
-  });
-  expect(said.applied, shown).toEqual([]);
+  expect(said.fans.plan, shown).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+  expect(said.fans.write, shown).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+  expect(said.applied, shown).toHaveLength(1);
 });
 
 test("a proposal naming the person's decision keeps it in effect until review", async () => {

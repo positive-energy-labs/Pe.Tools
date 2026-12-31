@@ -264,9 +264,20 @@ async function writeSync(typed: number, proposed: number | null) {
         target: TARGET,
         input: { work: { key: bindWork("takeoffs", DOC_KEY), revision }, ...extra },
       });
-      if (response.status !== 202) return { id, state: "refused", error: response.text };
+      if (response.status !== 202)
+        return {
+          id,
+          state: "refused",
+          error: response.text,
+          suggestionsWaiting: undefined as number | undefined,
+        };
       const receipt = await settle(host.journal.wait(id));
-      return { id, state: receipt.state, error: "error" in receipt ? receipt.error : "" };
+      return {
+        id,
+        state: receipt.state,
+        error: "error" in receipt ? receipt.error : "",
+        suggestionsWaiting: receipt.suggestionsWaiting,
+      };
     };
     const preview = await act("takeoffs.sync.preview");
     const write = await act(
@@ -305,7 +316,7 @@ test("a typed room edit goes straight into the update takeoffs.sync sends to RHV
   expect(typed.sent, JSON.stringify(typed, null, 2)).toEqual([[{ identifier: 101, people: 6 }]]);
 });
 
-test("Pea's unreviewed room edit over a typed one stops takeoffs.sync, keeps both, and clearing it sends the typed update to RHVAC", async () => {
+test("Pea's unreviewed room edit over a typed one does not block takeoffs.sync, sends the typed update, and leaves Pea's suggestion waiting", async () => {
   const typed = await writeSync(6, null);
   const covered = await writeSync(6, 9);
   const shown = JSON.stringify({ typed, covered }, null, 2);
@@ -315,15 +326,13 @@ test("Pea's unreviewed room edit over a typed one stops takeoffs.sync, keeps bot
     suggestion: { value: 9, by: "pea" },
   });
   expect(covered.cell?.suggestion?.acceptedBy, shown).toBeUndefined();
-  expect(covered.write, shown).toMatchObject({
-    state: "refused",
-    error: expect.stringContaining("work.suggestions-waiting"),
-  });
-  expect(covered.firstSent, shown).toEqual([]);
-  expect(covered.afterRefusal, shown).toMatchObject({
-    edit: { value: 6, by: "human" },
-    suggestion: { value: 9, by: "pea" },
+  expect(covered.preview, shown).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+  expect(covered.write, shown).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+  expect(covered.firstSent, shown).toEqual(typed.sent);
+  expect(covered.afterRefusal?.edit).toBeUndefined();
+  expect(covered.afterRefusal?.suggestion, shown).toMatchObject({
+    value: 9,
+    by: "pea",
   });
   expect(covered.afterReject, shown).toMatchObject({ state: "succeeded" });
-  expect(covered.sent, shown).toEqual(typed.sent);
 });

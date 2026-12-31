@@ -7,11 +7,12 @@ import type {
 } from "@pe/host-contracts/agent";
 import { canonicalTargetKey } from "@pe/host-contracts/agent/canonical-target";
 import { authorLabel } from "@pe/host-contracts/agent/author";
+import { suggestionsLeftWaitingText } from "@pe/host-contracts/agent/draft";
 import type { RevitDetailParameterValues } from "@pe/host-contracts/generated";
 import type { Outcome } from "../write/command.ts";
 import type { GridCellData, GridCellEdit, GridColumn } from "./grid.tsx";
 import { formatParameterValue, parameterWords, type NameOf } from "./cell-words.ts";
-import { ReviewList, unreviewedNote } from "./review-list.tsx";
+import { ReviewList } from "./review-list.tsx";
 import { useGridStaging, type EditWork, type WorkOutcome } from "./staging.ts";
 export * from "./cell-words.ts";
 export * from "./review-list.tsx";
@@ -100,7 +101,11 @@ const parameterWrite = (target: CellTarget, edit: GridCellEdit, observed?: Obser
     : { target, text: edit.value, ...obs };
 };
 
-export function targetOutcome(targets?: ActionReceipt["targets"], error?: string): Outcome {
+export function targetOutcome(
+  targets?: ActionReceipt["targets"],
+  error?: string,
+  suggestionsWaiting?: number,
+): Outcome {
   const rows = targets ?? [];
   const detail = rows
     .map(({ path, state }) => [path.filter((p) => p !== "edit").join(" / "), state].join(" · "))
@@ -108,10 +113,14 @@ export function targetOutcome(targets?: ActionReceipt["targets"], error?: string
   const summary = [...new Set(rows.map((r) => r.state))]
     .map((state) => `${rows.filter((r) => r.state === state).length} ${state}`)
     .join(" · ");
+  const waiting = suggestionsWaiting ? suggestionsLeftWaitingText(suggestionsWaiting) : "";
 
   return {
     kind: error ? "error" : rows.some((r) => r.state !== "committed") ? "refused" : "ok",
-    text: [error, summary].filter(Boolean).join(" · ") || "Completed",
+    text:
+      [error, summary || (!error && waiting ? "Completed" : ""), waiting]
+        .filter(Boolean)
+        .join(" · ") || "Completed",
     detail,
   };
 }
@@ -260,7 +269,6 @@ export function useParameterTable<R>(
     words,
     present,
     targets,
-    refusal:
-      readOnly ?? unreviewedNote(scope) ?? (!targets.length ? "Nothing staged in view" : null),
+    refusal: readOnly ?? (!targets.length ? "Nothing staged in view" : null),
   };
 }

@@ -1332,7 +1332,7 @@ test("build-pod recipe binds a vertical inspection table and reports each target
       () =>
         document.querySelector('[data-action="preview"]')?.getAttribute("aria-disabled") ?? null,
     ),
-  ).toBe("true");
+  ).toBeNull();
   await click('[aria-label="Reject all 2 values"]');
   await expect.poll(() => stored()[keys[0]!]?.suggestion).toBeUndefined();
   await click('[data-action="preview"]');
@@ -1342,13 +1342,16 @@ test("build-pod recipe binds a vertical inspection table and reports each target
   const journal = () => settle(host.journal.read({ document: DOC_KEY }));
   const plan = (await journal()).find((row) => row.key === "sheet.plan")!;
   expect(plan.id).toBeTruthy();
+  expect(plan.suggestionsWaiting).toBe(1);
   expect(world.getApplyCalls()).toBe(0);
   await click(':popover-open [aria-label="apply"]');
   await expect.poll(body).toContain("1 committed");
   expect(await body()).toContain("1 refused");
   expect(await body()).toContain("1 unknown");
+  expect(await body()).toContain("1 suggestion left waiting");
   const applied = (await journal()).find((row) => row.key === "sheet.apply")!;
   expect(applied.previewRef).toBe(plan.id);
+  expect(applied.suggestionsWaiting).toBe(1);
   const detail = await page.evaluate(
     () => document.querySelector("[data-outcome] details")?.textContent ?? null,
   );

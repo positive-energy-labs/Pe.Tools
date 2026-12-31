@@ -4,7 +4,7 @@ import { DOC_KEY } from "./action-host.ts";
 import { adoptionWorld } from "./takeoffs-adopt-world.ts";
 import { peopleOn } from "./typed-under-pea-world.ts";
 
-test("Takeoffs adopts the accepted name and rejects the suggested tag. Neither caller can bypass review via the request.", async () => {
+test("Takeoffs adopts the person's own cells while Pea's suggestions stay waiting, and Pea cannot write its own unaccepted intent", async () => {
   const { host, row, key, sent, VIEW } = await adoptionWorld();
   try {
     const user = await peopleOn(host, bindWork("takeoffs", DOC_KEY));
@@ -19,32 +19,29 @@ test("Takeoffs adopts the accepted name and rejects the suggested tag. Neither c
     await user.set("pea", name, "Pea lobby");
     await user.set("pea", tag, "P-9");
     expect(await row()).toMatchObject({ name: "North wing", systemTag: "" });
-    await user.set("person", intent, request("Pea lobby", "P-9"));
-    for (const by of ["person", "pea"] as const) {
-      const plan = await user.act(by, "takeoffs.adopt.preview");
-      expect(await user.act(by, "takeoffs.adopt", { previewRef: plan.id })).toMatchObject({
-        state: "refused",
-        code: "work.suggestions-waiting",
-      });
-    }
+
+    await user.set("pea", intent, request("Pea lobby", "P-9"));
+    const peaPlan = await user.act("pea", "takeoffs.adopt.preview");
+    expect(peaPlan).toMatchObject({ state: "refused" });
     expect(sent).toEqual([]);
+
     await user.review("person", name, "accept");
     await user.review("person", tag, "reject");
     expect(await row()).toMatchObject({ name: "Pea lobby", systemTag: "" });
     await user.set("person", intent, request("Pea lobby", ""));
     await user.set("pea", intent, request("Another name", ""));
-    expect(await user.act("person", "takeoffs.adopt")).toMatchObject({
-      state: "refused",
-      code: "work.suggestions-waiting",
-    });
-    await user.review("person", intent, "reject");
+
     const plan = await user.act("person", "takeoffs.adopt.preview");
-    expect(await user.act("person", "takeoffs.adopt", { previewRef: plan.id })).toMatchObject({
-      state: "succeeded",
-    });
+    expect(plan).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+    const wrote = await user.act("person", "takeoffs.adopt", { previewRef: plan.id });
+    expect(wrote).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
     const after = await host.doc("takeoffs");
     expect(after.adoptName[key]?.edit).toBeUndefined();
     expect(after.adopt[key]?.edit).toBeUndefined();
+    expect(after.writeIntent["takeoffs.adopt"]?.suggestion).toMatchObject({
+      by: "pea",
+      value: request("Another name", ""),
+    });
     expect(sent).toMatchObject([{ items: [{ name: "Pea lobby", systemTag: "" }] }]);
   } finally {
     await host.close();

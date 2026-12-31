@@ -284,9 +284,19 @@ export async function bootRooms(options: {
     const target = { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID };
     const sent = await post("/actions", { id, key, target, input });
     if (sent.status !== 202 && sent.status !== 200)
-      return { id, state: "refused", error: sent.text };
-    const receipt = (await settle(host.journal.wait(id))) as { state: string; error?: string };
-    return { id, state: receipt.state, error: receipt.error ?? "" };
+      return {
+        id,
+        state: "refused",
+        error: sent.text,
+        suggestionsWaiting: undefined as number | undefined,
+      };
+    const receipt = await settle(host.journal.wait(id));
+    return {
+      id,
+      state: receipt.state,
+      error: "error" in receipt ? (receipt.error ?? "") : "",
+      suggestionsWaiting: receipt.suggestionsWaiting,
+    };
   };
   return {
     ...host,

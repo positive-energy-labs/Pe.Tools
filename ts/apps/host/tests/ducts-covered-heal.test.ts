@@ -100,16 +100,35 @@ async function writeHeal(typed: Verdict | null, proposed: Verdict | null) {
           "duct-systems",
         ),
       ).toMatchObject({ ok: true });
+      await host.stage(
+        "Scope",
+        [
+          {
+            path: ["writeIntent", "edit"],
+            value: { value: { groups: [subjectCode({ keyKind: "group", key: "g1" })] } },
+          },
+        ],
+        "duct-systems",
+      );
       afterReject = await runHeal();
     }
     return {
       firstSent,
       sent,
-      plan: { state: first.plan.state, error: first.plan.error },
-      write: { state: first.write.state, error: first.write.error },
+      plan: {
+        state: first.plan.state,
+        error: first.plan.error,
+        suggestionsWaiting: first.plan.suggestionsWaiting,
+      },
+      write: {
+        state: first.write.state,
+        error: first.write.error,
+        suggestionsWaiting: first.write.suggestionsWaiting,
+      },
       afterReject: afterReject && {
         state: afterReject.write.state,
         error: afterReject.write.error,
+        suggestionsWaiting: afterReject.write.suggestionsWaiting,
       },
       cell: before,
       afterRefusal,
@@ -125,7 +144,7 @@ test("a typed ignore ruling drops that open end from what ducts.apply-heal sends
   expect(typed.sent, JSON.stringify(typed, null, 2)).toEqual([["5:9"]]);
 });
 
-test("Pea's unreviewed verdict over a typed ignore ruling stops ducts.apply-heal, keeps both, and rejecting sends only the unignored open end", async () => {
+test("Pea's unreviewed verdict over a typed ignore ruling does not block ducts.apply-heal, writes using the typed ignore, and leaves Pea's suggestion waiting", async () => {
   const typed = await writeHeal("ignore", null);
   const covered = await writeHeal("ignore", "capped");
   const shown = JSON.stringify({ typed, covered }, null, 2);
@@ -135,15 +154,13 @@ test("Pea's unreviewed verdict over a typed ignore ruling stops ducts.apply-heal
     suggestion: { value: { kind: "verdict", verdict: "capped" }, by: "pea" },
   });
   expect(covered.cell?.suggestion?.acceptedBy, shown).toBeUndefined();
-  expect(covered.write, shown).toMatchObject({
-    state: "refused",
-    error: expect.stringContaining("work.suggestions-waiting"),
-  });
-  expect(covered.firstSent, shown).toEqual([]);
+  expect(covered.plan, shown).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+  expect(covered.write, shown).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+  expect(covered.firstSent, shown).toEqual(typed.sent);
   expect(covered.afterRefusal, shown).toMatchObject({
     edit: { value: { kind: "verdict", verdict: "ignore" }, by: "human" },
     suggestion: { value: { kind: "verdict", verdict: "capped" }, by: "pea" },
   });
   expect(covered.afterReject, shown).toMatchObject({ state: "succeeded" });
-  expect(covered.sent, shown).toEqual(typed.sent);
+  expect(covered.afterReject?.suggestionsWaiting).toBeUndefined();
 });

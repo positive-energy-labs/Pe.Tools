@@ -1,22 +1,13 @@
 import { bindWork } from "@pe/host-contracts/agent";
 import { expect, test } from "vite-plus/test";
-import { DOC_KEY, jsonReply } from "./action-host.ts";
+import { DOC_KEY } from "./action-host.ts";
 import { bootFans, FAN, FAN_SCOPE, fanWorld } from "./fans-put-back-world.ts";
 
 const airflow = { at: "cell", product: "fans", cell: "equipmentFlows", subject: FAN } as const;
 
-test("D-63: Pea's unaccepted 150 over typed 120 cannot be sent, and withdrawing it lets the typed 120 write", async () => {
+test("D-63: Pea's unaccepted 150 over typed 120 cannot be sent, and withdrawing it leaves only the typed 120 to write", async () => {
   const world = fanWorld();
-  let losing = false;
-  const host = await bootFans({
-    ...world,
-    exchange: (session, request) => {
-      const { key } = JSON.parse(request.body || "{}");
-      if (request.method === "GET") return jsonReply("not an answer", 502);
-      const answer = world.exchange(session, request);
-      return losing && key === "ducts.apply" ? jsonReply("not an answer", 502) : answer;
-    },
-  });
+  const host = await bootFans(world);
   const work = async () => ({
     work: { key: bindWork("fans", DOC_KEY), revision: (await host.work()).revision },
   });
@@ -38,24 +29,20 @@ test("D-63: Pea's unaccepted 150 over typed 120 cannot be sent, and withdrawing 
       suggestion: { by: "pea", value: 150 },
     });
 
-    losing = true;
-    const refused = await write();
-    expect(refused).toMatchObject({
-      state: "refused",
-      error: expect.stringContaining("work.suggestions-waiting"),
-    });
-    losing = false;
-    expect(world.held["equipment-flow"]).toBe(80);
+    const first = await write();
+    expect(first, first.error).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+    expect(world.held["equipment-flow"]).toBe(120);
+    expect((await cell())?.edit ?? null).toBeNull();
     expect(await cell()).toMatchObject({
-      edit: { by: "human", value: 120 },
       suggestion: { by: "pea", value: 150 },
     });
 
     const withdrawn = [{ path: ["equipmentFlows", FAN, "edit"], value: null }];
     await host.peaStages("Withdraw", withdrawn, "fans");
-    expect(await cell()).toMatchObject({ edit: { by: "human", value: 120 } });
     expect((await cell())?.suggestion).toBeUndefined();
-    expect(await write()).toMatchObject({ state: "succeeded" });
+    const second = await write();
+    expect(second, second.error).toMatchObject({ state: "succeeded" });
+    expect(second.suggestionsWaiting).toBeUndefined();
     expect(world.held["equipment-flow"]).toBe(120);
   } finally {
     await host.close();

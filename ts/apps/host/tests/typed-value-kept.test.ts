@@ -11,7 +11,6 @@ test("a person's Write sends no value of Pea's nobody accepted, and keeps the ai
   const work = async () => ({
     work: { key: bindWork("fans", DOC_KEY), revision: (await host.work()).revision },
   });
-  const before = world.held["equipment-flow"];
   try {
     await host.stage("Scope", [{ path: ["writeIntent", "edit"], value: { value: FAN_SCOPE } }]);
     for (const [by, value] of [
@@ -26,26 +25,28 @@ test("a person's Write sends no value of Pea's nobody accepted, and keeps the ai
     });
 
     const plan = await host.plan();
-    expect(plan, plan.error).toMatchObject({ state: "succeeded" });
-    const refused = await host.act("sheet.apply", { ...(await work()), previewRef: plan.id });
-    expect(refused).toMatchObject({
-      state: "refused",
-      error: expect.stringContaining("work.suggestions-waiting"),
-    });
-    expect(world.held["equipment-flow"]).toBe(before);
+    expect(plan, plan.error).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+    const wrote = await host.act("sheet.apply", { ...(await work()), previewRef: plan.id });
+    expect(wrote, wrote.error).toMatchObject({ state: "succeeded", suggestionsWaiting: 1 });
+    expect(world.held["equipment-flow"]).toBe(120);
     expect(await cell()).toMatchObject({
-      edit: { by: "human", value: 120 },
       suggestion: { by: "pea", value: 150 },
     });
+    expect((await cell())?.edit ?? null).toBeNull();
 
     expect(
-      await host.edit("person", [{ target: airflow, review: "reject" }], "reject 150"),
+      await host.edit("person", [{ target: airflow, review: "accept" }], "accept 150"),
     ).toMatchObject({ ok: true });
     const afterPlan = await host.plan();
     expect(afterPlan, afterPlan.error).toMatchObject({ state: "succeeded" });
-    const wrote = await host.act("sheet.apply", { ...(await work()), previewRef: afterPlan.id });
-    expect(wrote, wrote.error).toMatchObject({ state: "succeeded" });
-    expect(world.held["equipment-flow"]).toBe(120);
+    expect(afterPlan.suggestionsWaiting).toBeUndefined();
+    const afterWrote = await host.act("sheet.apply", {
+      ...(await work()),
+      previewRef: afterPlan.id,
+    });
+    expect(afterWrote, afterWrote.error).toMatchObject({ state: "succeeded" });
+    expect(afterWrote.suggestionsWaiting).toBeUndefined();
+    expect(world.held["equipment-flow"]).toBe(150);
     expect((await cell())?.edit ?? null).toBeNull();
     expect((await cell())?.suggestion).toBeUndefined();
   } finally {

@@ -4,7 +4,6 @@ import {
   canonicalRouteInput,
   cellPatches,
   cellEditVersion,
-  suggestionsWaiting,
   type CellWrite,
   type RouteStatePatch,
   type WorkKey,
@@ -265,13 +264,7 @@ export function TakeoffsScreen({
           ) : null;
         })}
         {adopt({
-          refusal:
-            readOnly ??
-            (suggestionsWaiting(work.doc)
-              ? "Review Pea’s values before adopting"
-              : rows.some((row) => row.checked)
-                ? null
-                : "Select regions to adopt"),
+          refusal: readOnly ?? (rows.some((row) => row.checked) ? null : "Select regions to adopt"),
           prepare: async () => {
             const request = adoptRequest(rows);
             if (!request) throw Error("Select regions to adopt");

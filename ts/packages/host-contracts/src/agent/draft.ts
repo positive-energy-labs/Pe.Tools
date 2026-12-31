@@ -89,14 +89,20 @@ export const cellEditVersion = (edit: Change): string => canonicalRouteInput(edi
 export const unreviewed = <E extends Pick<Change, "by" | "acceptedBy" | "asked">>(
   edit: E | null | undefined,
 ): edit is E & { by: "pea" } => edit?.by === "pea" && edit.acceptedBy === undefined && !edit.asked;
-export function suggestionsWaiting(value: unknown): number {
-  if (!value || typeof value !== "object") return 0;
-  if ((value as CellLike).suggestion?.by === "pea") return 1;
-  if ("edit" in value) return 0;
-  return Object.values(value).reduce<number>((n, v) => n + suggestionsWaiting(v), 0);
+export function withoutSuggestions<T>(value: T): T {
+  if (!value || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((item) => withoutSuggestions(item)) as T;
+  if ("suggestion" in value || "edit" in value) {
+    if (!("suggestion" in value)) return value;
+    const { suggestion: _, ...rest } = value as Record<string, unknown>;
+    return rest as T;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) out[k] = withoutSuggestions(v);
+  return out as T;
 }
-export const suggestionsWaitingText = (count: number, route: string): string =>
-  `Pea suggested ${count} ${count === 1 ? "value" : "values"} that nobody has reviewed, so nothing was written. A person accepts or rejects them on route:${route}; until then Pea can keep staging other edits.`;
+export const suggestionsLeftWaitingText = (count: number): string =>
+  `${count} ${count === 1 ? "suggestion" : "suggestions"} left waiting`;
 export interface CellLike {
   edit?: Change | null | undefined;
   suggestion?: Change;

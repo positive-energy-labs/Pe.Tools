@@ -20,6 +20,7 @@ import {
 import type {
   ActionReceipt,
   Caller,
+  CellLike,
   Claim,
   Consumed,
   DocumentActTarget,
@@ -33,8 +34,6 @@ import type {
 } from "@pe/host-contracts/agent";
 import {
   documentChangeSpanSchema,
-  suggestionsWaiting,
-  suggestionsWaitingText,
   isRecord,
   normalizePersistedReceipt,
   retainedAttempt,
@@ -146,6 +145,8 @@ interface Draft {
   steps: Step[];
   state: CommandState;
   targets?: ActionReceipt["targets"];
+  suggestionsWaiting?: number;
+  extraSuggestionsWaiting?: number;
   retirements: ActionReceipt["retirements"];
   previewRef?: string;
   stagedPlan?: ActionReceipt["stagedPlan"];
@@ -156,10 +157,14 @@ interface Draft {
   status?: number;
   notDispatched?: true;
 }
-const asReceipt = (r: Draft): ActionReceipt =>
+const asReceipt = ({ extraSuggestionsWaiting: _, ...r }: Draft): ActionReceipt =>
   normalizePersistedReceipt(r) as unknown as ActionReceipt;
-const asFactReceipt = ({ claims: _, boundRetirement: __, ...r }: Draft): ActionReceipt =>
-  r as unknown as ActionReceipt;
+const asFactReceipt = ({
+  claims: _,
+  boundRetirement: __,
+  extraSuggestionsWaiting: ___,
+  ...r
+}: Draft): ActionReceipt => r as unknown as ActionReceipt;
 
 const retirementCellsSchema = retainedAttempt.shape.boundRetirement
   .unwrap()
@@ -643,6 +648,37 @@ function remark(db: CoreDb, draft: Draft, ran: boolean) {
 
 const refuse = (problem: RefusalCode, message: string, status = 409) =>
   new Refused({ next: { kind: "again" }, problem, status, message });
+function suggestionsWaiting(value: unknown): number {
+  if (!value || typeof value !== "object") return 0;
+  if ((value as CellLike).suggestion?.by === "pea") return 1;
+  if ("edit" in value) return 0;
+  return Object.values(value).reduce<number>((n, v) => n + suggestionsWaiting(v), 0);
+}
+
+function waitingSuggestionsFor(db: CoreDb, draft: Draft): number {
+  const seen = new Set<string>();
+  let total = draft.extraSuggestionsWaiting ?? 0;
+  for (const item of draft.consumes) {
+    if (item.kind !== "work") continue;
+    const address = workAddress(item.probe.handle.key);
+    if (seen.has(address)) continue;
+    seen.add(address);
+    total += suggestionsWaiting(readWork(db, item.probe.handle.key).doc);
+  }
+  return total;
+}
+
+function recordSuggestionsWaiting(db: CoreDb, draft: Draft): void {
+  if (
+    (draft.state === "succeeded" || draft.state === "incomplete") &&
+    (draft.effects.length > 0 || draft.stagedPlan !== undefined || draft.previewRef !== undefined)
+  ) {
+    const waiting = waitingSuggestionsFor(db, draft);
+    if (waiting > 0) draft.suggestionsWaiting = waiting;
+    else delete draft.suggestionsWaiting;
+  }
+}
+
 function workRefusal(db: CoreDb, draft: Draft) {
   if (!draft.effects.length && !draft.previewRef) return null;
   for (const item of draft.consumes) {
@@ -650,10 +686,6 @@ function workRefusal(db: CoreDb, draft: Draft) {
     const { handle, paths } = item.probe;
     const live = readWork(db, handle.key);
     const scope = paths.map((path) => (path.at(-1) === "edit" ? path.slice(0, -1) : path));
-    const cells = scope.length ? scope.map((path) => valueAt(live.doc, path)) : live.doc;
-    const waiting = suggestionsWaiting(cells);
-    if (waiting)
-      return refuse("work.suggestions-waiting", suggestionsWaitingText(waiting, handle.key.route));
     if (live.revision === handle.revision) continue;
     const history = workHistory(db, live);
     const changed = history.some(
@@ -852,6 +884,7 @@ function strand(
     draft.state === "unknown"
       ? "unrecorded"
       : settleCells(db, draft, at, onFact, extraEvidencedStepId);
+  recordSuggestionsWaiting(db, draft);
   remark(db, draft, mark.ran);
 }
 
@@ -1530,6 +1563,7 @@ export const makeJournal = () =>
             if (draft.state === "succeeded" && Exit.isSuccess(exit) && exit.value.stagedPlan)
               draft.stagedPlan = exit.value.stagedPlan;
             draft.retirements = settleCells(tx, draft, at, onFact);
+            recordSuggestionsWaiting(tx, draft);
             remark(tx, draft, ran);
             save(tx, row, at, undefined, onFact, Exit.isSuccess(exit) ? "verified" : "interrupted");
             if (draft.state === "unknown") parked.set(id, park);
@@ -1716,6 +1750,9 @@ export const makeJournal = () =>
           prepared: { state: "unprepared" },
           recovery: [],
           retirements: cells.data.length ? "undecided" : "none",
+          ...(bound.extraSuggestionsWaiting
+            ? { extraSuggestionsWaiting: bound.extraSuggestionsWaiting }
+            : {}),
           ...(previewRef !== undefined ? { previewRef } : {}),
           state: "running",
           steps: [],
