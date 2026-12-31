@@ -39,6 +39,15 @@ test("the map leads to every SDK card by role and indexed member", () => {
     expect(readCard(symbol.id)).toEqual(readCard(card));
   }
   expect(readCard("pe-space")).toContain("Inlined DTOs");
+  for (const key of ["family.build", "family.look", "family.loadTest"]) {
+    const card = readCard(key);
+    expect(card).toContain(`# Operation Card: ${key}`);
+    expect(readCard(`op:${key}`)).toEqual(card);
+    expect(searchIndex(key).builtins.map((r) => r.id)).toContain(`op:${key}`);
+  }
+  expect(readCard("family.build")).toContain('{ kind: "session", session }');
+  expect(readCard("family.loadTest")).toContain("FamilyVerifyPoint? Extents");
+  expect(readCard("family.loadTest")).toContain("string? Units = null");
   for (const skill of peaIndex.symbols.filter((s) => s.kind === "skill"))
     expect(readCard(skill.id)).toContain("name:");
 });

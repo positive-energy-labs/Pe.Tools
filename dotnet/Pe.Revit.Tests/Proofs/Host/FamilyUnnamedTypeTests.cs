@@ -55,9 +55,18 @@ public sealed class FamilyUnnamedTypeTests {
         try {
             var family = project.EditFamily(Load(app, project, directory));
             try {
-                var row = family.LoadTestFamily(new FamilyLoadTestRequest(Path.Combine(directory, "images")), new ModelWrite(family)).Rows.Single();
-                Assert.That((row.Type, row.Error), Is.EqualTo((FamilyName, (string?)null)));
+                var data = family.LoadTestFamily(new FamilyLoadTestRequest(Path.Combine(directory, "images"), Units: "in"), new ModelWrite(family));
+                var row = data.Rows.Single();
+                Assert.That((data.Units, row.Type, row.Error), Is.EqualTo(("in", FamilyName, (string?)null)));
                 Assert.That(row.Id, Is.Not.Null);
+                Assert.That(row.Extents, Is.Not.Null);
+                Assert.That(row.Extents!.X, Is.EqualTo(24.0).Within(0.05));
+                Assert.That(row.Extents.Y, Is.EqualTo(48.0).Within(0.05));
+                Assert.That(row.Extents.Z, Is.EqualTo(48.0).Within(0.05));
+                var metric = family.LoadTestFamily(new FamilyLoadTestRequest(Path.Combine(directory, "images-mm"), Units: "mm"), new ModelWrite(family));
+                Assert.That(metric.Units, Is.EqualTo("mm"));
+                Assert.That(metric.Rows.Single().Extents!.X, Is.EqualTo(609.6).Within(0.5));
+                Assert.That(metric.Rows.Single().Extents!.Y, Is.EqualTo(1219.2).Within(0.5));
             } finally { _ = family.Close(false); }
         } finally { RevitFamilyFixtureHarness.CloseDocument(project); }
     }

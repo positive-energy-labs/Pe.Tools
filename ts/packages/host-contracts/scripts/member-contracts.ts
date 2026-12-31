@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { registrations } from "./registrations.ts";
 import contracts from "./members.json" with { type: "json" };
 
-const members = contracts.map(({ examples, safeDefaultRequestJson, ...row }) => ({
+const members = contracts.map(({ examples, safeDefaultRequestJson, card: _card, ...row }) => ({
   subject: "Document",
   touches: "Metadata",
   cardinality: "One",

@@ -68,6 +68,7 @@ import {
 } from "./product-executors.generated.ts";
 import { readMember, writeMemberWithEvidence } from "./settings.ts";
 import { LocalOpError } from "@pe/host-internal/local-error";
+import { admissionTargetMessage } from "./admission-target-error.ts";
 import { productRefusal, stepResult } from "@pe/host-internal/product-command";
 import { settingsFileExecutors } from "./settings-file-work.ts";
 import { decisionsExecutors, type DecisionServices } from "./decisions-verbs.ts";
@@ -210,7 +211,7 @@ export function bindCommandRuntime(
         bind: (raw, ctx) =>
           Effect.gen(function* () {
             if (ctx.target?.kind !== "host")
-              return yield* productRefusal(`'${key}' requires the host target`, "target.invalid");
+              return yield* productRefusal(admissionTargetMessage(key), "target.invalid");
             const { input, paths } = yield* op.prepare(raw);
             return {
               prepared: input,
@@ -338,6 +339,16 @@ export function bindCommandRuntime(
             }),
     }).pipe(
       Effect.flatMap((cmd) => journal.execute(cmd, admission.input, by, journalOptions)),
+      Effect.mapError((error) =>
+        error instanceof Refused && error.message === "Select an exact document lifetime"
+          ? new Refused({
+              next: error.next,
+              problem: error.problem,
+              status: error.status,
+              message: admissionTargetMessage(admission.key),
+            })
+          : error,
+      ),
       Effect.provideService(MachineOwner, deps.machine),
     );
     return deps.operator ? Effect.provideService(base, RevitOperatorClient, deps.operator) : base;

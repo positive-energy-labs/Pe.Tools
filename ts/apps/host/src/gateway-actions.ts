@@ -38,6 +38,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { InvalidRead } from "./http-problems.ts";
+import { admissionTargetMessage } from "./admission-target-error.ts";
 import { contentHomes, refreshProjectContent } from "./content-roots.ts";
 import { copyCanStart, seedCopiedSet } from "./decisions-verbs.ts";
 import { resolveDesktopHostConfig, type DesktopHostConfigValue } from "./desktop-config.ts";
@@ -229,7 +230,7 @@ export function gatewayExecutor(
             (metadata.effect === "Read" || metadata.effect === "TransactRead") &&
             key !== "scripting.execute"
           )
-            return yield* productRefusal("Only catalogued commands enter action admission");
+            return yield* productRefusal(admissionTargetMessage(key));
 
           const documentScoped = metadata.needs !== "nothing";
           const expected = isTsOnlyOperationKey(key)
@@ -245,7 +246,7 @@ export function gatewayExecutor(
                 (key !== projectHomeOperation && "fence" in target && documentScoped))
             )
           )
-            return yield* productRefusal("Target does not match operation needs");
+            return yield* productRefusal(admissionTargetMessage(key));
           const document = session?.fleetDocument;
           if (document)
             yield* productTry("target.mismatch", () => checkDocumentKind(metadata.needs, document));
