@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 
-const HELP = `pea-turn --hold JOB --model sol|sonnet --ask "..." --out DIR [--minutes 10]
+const HELP = `pea-turn --hold JOB --model sol|sonnet --ask "..." --out DIR [--file PATH] [--minutes 10]
 
 Types one ask into a throwaway T3 whose only extra tools are Pea's, waits for the end, and writes
 DIR/trace.json with the engine's own transcript beside it. JOB is a fleet job running hold.proof.ts.`;
@@ -21,6 +21,7 @@ const { values: args } = parseArgs({
     model: { type: "string" },
     ask: { type: "string" },
     out: { type: "string" },
+    file: { type: "string", multiple: true, default: [] },
     minutes: { type: "string", default: "10" },
     help: { type: "boolean", short: "h", default: false },
   },
@@ -188,6 +189,9 @@ async function typeAsk(browser: Browser, base: string, url: string, ask: string)
   const box: GestureTarget = { role: "textbox", name: /^Message New thread/ };
   await until("the empty chat box", 30_000, () => hand.locate(box).catch(() => undefined));
   const typed = await hand.type(box, ask);
+  const files = args.file.map((each) => resolve(each));
+  if (files.length) await hand.upload("input[type=file]", files);
+  await delay(files.length * 3_000);
   const sent = await hand.click({ role: "button", name: "Submit message" });
   if (typed.outcome !== "done" || sent.outcome !== "done")
     throw Error(`The ask was not sent: ${JSON.stringify({ typed, sent })}`);
@@ -350,7 +354,7 @@ async function drive(hold: Hold, name: keyof typeof MODELS, ask: string, out: st
     const trace = {
       ask: pick(
         items.find(({ type }) => type === "user_message"),
-        "text createdBy creationSource",
+        "text createdBy creationSource attachments",
       ),
       requested: chosen,
       ran: { model: engine.model, effort: engine.effort },
