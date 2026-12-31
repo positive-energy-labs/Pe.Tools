@@ -21,8 +21,21 @@ file static class UserPods {
 [TestFixture]
 public sealed class RevitScriptingPortTests {
     [Test]
+    public void A_failed_script_test_closes_only_its_project(UIApplication uiApplication) {
+        var before = uiApplication.Application.Documents.Cast<Document>().ToList();
+        var active = uiApplication.ActiveUIDocument?.Document;
+        Assert.Throws<InvalidOperationException>(() => {
+            using var fixture = new ScriptProject(uiApplication);
+            throw new InvalidOperationException("fixture failure");
+        });
+        Assert.That(uiApplication.Application.Documents.Cast<Document>(), Is.EquivalentTo(before));
+        Assert.That(uiApplication.ActiveUIDocument?.Document, Is.EqualTo(active));
+    }
+
+    [Test]
     public void Script_failures_identify_live_signatures_and_the_throwing_statement(UIApplication uiApplication) {
-        var document = EnsureActiveProjectDocument(uiApplication);
+        using var fixture = new ScriptProject(uiApplication);
+        var document = fixture.Document;
         var service = CreateExecutionService(uiApplication);
         string Failure(string source) {
             var run = service.ExecuteUnderEnvelope(document, new(Source: source), Guid.NewGuid().ToString("N"));
@@ -58,7 +71,8 @@ public sealed class RevitScriptingPortTests {
 
     [Test]
     public void Captured_pod_script_writes_readable_output_and_a_matching_receipt(UIApplication uiApplication) {
-        var document = EnsureActiveProjectDocument(uiApplication);
+        using var fixture = new ScriptProject(uiApplication);
+        var document = fixture.Document;
         var workspaceKey = "pod-output-proof-" + Guid.NewGuid().ToString("N");
         var root = UserPods.Root(workspaceKey);
         var runs = Path.Combine(ProductRuntimeLayout.Current.State.RunsPath, workspaceKey);
@@ -89,7 +103,8 @@ public sealed class RevitScriptingPortTests {
 
     [Test]
     public void Statement_body_entrypoint_beside_a_page_reads_its_input_and_a_file_its_pod_carries(UIApplication uiApplication) {
-        var document = EnsureActiveProjectDocument(uiApplication);
+        using var fixture = new ScriptProject(uiApplication);
+        var document = fixture.Document;
         var workspaceKey = "pod-door-proof-" + Guid.NewGuid().ToString("N");
         var home = Path.Combine(Path.GetTempPath(), "pe-door-home-" + Guid.NewGuid().ToString("N"));
         var root = Path.Combine(home, "Pods", workspaceKey);
@@ -307,7 +322,7 @@ public sealed class RevitScriptingPortTests {
 
     [Test]
     public void Inline_execution_ignores_workspace_project_file(UIApplication uiApplication) {
-        _ = EnsureActiveProjectDocument(uiApplication);
+        using var fixture = new ScriptProject(uiApplication);
         var workspaceKey = $"test-inline-project-override-{Guid.NewGuid():N}";
         var workspaceRoot = UserPods.Root(workspaceKey);
         Directory.CreateDirectory(workspaceRoot);
@@ -327,7 +342,7 @@ public sealed class RevitScriptingPortTests {
             );
 
             var service = CreateExecutionService(uiApplication);
-            var result = service.Execute(uiApplication.ActiveUIDocument?.Document, 
+            var result = service.Execute(fixture.Document,
                 new ExecuteRevitScriptRequest(
                     ScriptContent: """
                     public sealed class InlineOverrideScript : PeScriptContainer
@@ -534,7 +549,8 @@ public sealed class RevitScriptingPortTests {
 
     [Test]
     public void Transact_commit_error_rolls_back_without_changing_the_model(UIApplication uiApplication) {
-        var document = EnsureActiveProjectDocument(uiApplication);
+        using var fixture = new ScriptProject(uiApplication);
+        var document = fixture.Document;
         int WallCount() => new FilteredElementCollector(document).OfClass(typeof(Wall)).GetElementCount();
         var before = WallCount();
 
@@ -562,10 +578,10 @@ public sealed class RevitScriptingPortTests {
 
     [Test]
     public void Executes_script_and_library_owned_transactions(UIApplication uiApplication) {
-        _ = EnsureActiveProjectDocument(uiApplication);
+        using var fixture = new ScriptProject(uiApplication);
         var service = CreateExecutionService(uiApplication);
 
-        var ownedTransaction = service.Execute(uiApplication.ActiveUIDocument?.Document, new ExecuteRevitScriptRequest(
+        var ownedTransaction = service.Execute(fixture.Document, new ExecuteRevitScriptRequest(
             """
             using var transaction = new Transaction(doc!, "Script owned");
             WriteLine(transaction.Start().ToString());
@@ -577,7 +593,7 @@ public sealed class RevitScriptingPortTests {
         Assert.That(ownedTransaction.Output, Does.Contain("Started"));
         Assert.That(ownedTransaction.Output, Does.Contain("RolledBack"));
 
-        var familyFoundryBuild = service.Execute(uiApplication.ActiveUIDocument?.Document, new ExecuteRevitScriptRequest(
+        var familyFoundryBuild = service.Execute(fixture.Document, new ExecuteRevitScriptRequest(
             """
             var model = new Pe.Shared.RevitData.Families.FamilyModel
             {
@@ -631,11 +647,12 @@ public sealed class RevitScriptingPortTests {
 
     [Test]
     public void Preview_mutations_are_rolled_back(UIApplication uiApplication) {
-        var document = EnsureActiveProjectDocument(uiApplication);
+        using var fixture = new ScriptProject(uiApplication);
+        var document = fixture.Document;
         var before = document.ProjectInformation.Name;
         var service = CreateExecutionService(uiApplication);
 
-        var result = service.Execute(uiApplication.ActiveUIDocument?.Document, new ExecuteRevitScriptRequest(
+        var result = service.Execute(fixture.Document, new ExecuteRevitScriptRequest(
             """Transact("Preview", () => doc!.ProjectInformation.Name = "__pe_readonly_rollback__"); WriteLine(doc.ProjectInformation.Name);""",
             Rollback: true
         ), "test-readonly-rollback");
@@ -649,12 +666,13 @@ public sealed class RevitScriptingPortTests {
 
     [Test]
     public void Preview_rejects_an_existing_transaction(UIApplication uiApplication) {
-        var document = EnsureActiveProjectDocument(uiApplication);
+        using var fixture = new ScriptProject(uiApplication);
+        var document = fixture.Document;
         var service = CreateExecutionService(uiApplication);
         using var transaction = new Transaction(document, "Block scripting rollback guard");
         _ = transaction.Start();
 
-        var result = service.Execute(uiApplication.ActiveUIDocument?.Document, new ExecuteRevitScriptRequest(
+        var result = service.Execute(fixture.Document, new ExecuteRevitScriptRequest(
             "WriteLine(\"must not run\");", Rollback: true
         ), "test-readonly-guard-unavailable");
 
@@ -666,10 +684,10 @@ public sealed class RevitScriptingPortTests {
 
     [Test]
     public void Script_output_is_bounded(UIApplication uiApplication) {
-        _ = EnsureActiveProjectDocument(uiApplication);
+        using var fixture = new ScriptProject(uiApplication);
         var service = CreateExecutionService(uiApplication);
 
-        var result = service.Execute(uiApplication.ActiveUIDocument?.Document, new ExecuteRevitScriptRequest(
+        var result = service.Execute(fixture.Document, new ExecuteRevitScriptRequest(
             "WriteLine(new string('x', 300_000));"
         ), "test-output-limit");
 
@@ -691,10 +709,10 @@ public sealed class RevitScriptingPortTests {
 
     [Test]
     public void Oversized_structured_result_is_rejected(UIApplication uiApplication) {
-        _ = EnsureActiveProjectDocument(uiApplication);
+        using var fixture = new ScriptProject(uiApplication);
         var service = CreateExecutionService(uiApplication);
 
-        var result = service.Execute(uiApplication.ActiveUIDocument?.Document, new ExecuteRevitScriptRequest(
+        var result = service.Execute(fixture.Document, new ExecuteRevitScriptRequest(
             "Result(new string('x', 1024 * 1024 + 1));"
         ), "test-result-limit");
 
@@ -704,10 +722,10 @@ public sealed class RevitScriptingPortTests {
 
     [Test]
     public void Oversized_artifact_is_rejected_before_writing(UIApplication uiApplication) {
-        _ = EnsureActiveProjectDocument(uiApplication);
+        using var fixture = new ScriptProject(uiApplication);
         var service = CreateExecutionService(uiApplication);
 
-        var result = service.Execute(uiApplication.ActiveUIDocument?.Document, new ExecuteRevitScriptRequest(
+        var result = service.Execute(fixture.Document, new ExecuteRevitScriptRequest(
             "Artifacts.WriteText(\"too-large.txt\", new string('x', 10 * 1024 * 1024 + 1));"
         ), "test-artifact-limit");
 
@@ -1058,9 +1076,10 @@ public sealed class RevitScriptingPortTests {
 
     [Test]
     public void Explicit_inactive_target_has_no_borrowed_ui_selection_and_closed_target_is_refused(UIApplication uiApplication) {
-        var active = EnsureActiveProjectDocument(uiApplication);
-        var target = uiApplication.Application.NewProjectDocument(UnitSystem.Imperial);
+        using var fixture = new ScriptProject(uiApplication);
+        var active = fixture.Activate();
         var service = CreateExecutionService(uiApplication);
+        var target = uiApplication.Application.NewProjectDocument(UnitSystem.Imperial);
         try {
             var result = service.Execute(target, new ExecuteRevitScriptRequest(
                 "Result(new { title = doc!.Title, hasUiDocument = uidoc != null, selectionCount = selection.Count });"),
@@ -1087,16 +1106,25 @@ public sealed class RevitScriptingPortTests {
     private static RevitScriptExecutionService CreateExecutionService(UIApplication uiApplication) =>
         RevitScriptExecutionService.CreateDefault(() => uiApplication);
 
-    private static Document EnsureActiveProjectDocument(UIApplication uiApplication) {
-        if (uiApplication.ActiveUIDocument?.Document is { } activeDocument)
-            return activeDocument;
+    private sealed class ScriptProject(UIApplication ui) : IDisposable {
+        public Document Document { get; private set; } = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
+        private string? _directory;
 
-        var outputDirectory = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("scripting-active-document");
-        var projectPath = Path.Combine(outputDirectory, "Scripting.rvt");
-        var projectDocument = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
-        projectDocument.SaveAs(projectPath, new SaveAsOptions { OverwriteExistingFile = true });
-        _ = projectDocument.Close(false);
-        return uiApplication.OpenAndActivateDocument(projectPath).Document;
+        public Document Activate() {
+            if (ui.ActiveUIDocument?.Document is { } active) return active;
+            this._directory = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory("scripting-active-document");
+            var path = Path.Combine(this._directory, "Scripting.rvt");
+            this.Document.SaveAs(path, new SaveAsOptions());
+            Assert.That(this.Document.Close(false), Is.True);
+            return this.Document = ui.OpenAndActivateDocument(path).Document;
+        }
+
+        public void Dispose() {
+            if (this._directory != null)
+                RevitFamilyFixtureHarness.CloseWorksharingFixture(ui, this._directory, true, this.Document);
+            else if (this.Document.IsValidObject)
+                Assert.That(this.Document.Close(false), Is.True);
+        }
     }
 
     private static ScriptPodSourceBundle CapturedBundle(string workspaceKey) {
