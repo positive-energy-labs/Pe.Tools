@@ -1,14 +1,26 @@
-import type { scheduleGridSnapshotSchema } from "@pe/host-contracts/agent";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { bindWork, workQuery, type scheduleGridSnapshotSchema } from "@pe/host-contracts/agent";
+import { HOST_CONTEXT_HEADER, productPathNames } from "@pe/host-contracts/contracts";
+import { REVIT_LAUNCH_VARIABLE } from "@pe/host/src/desktop-config.ts";
+import {
+  resolveStateRoot,
+  STATE_ROOT_ENV_VAR,
+} from "@positive-energy/sdk-client/session-discovery";
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
+import { webClient } from "../../scripts/web-paths.ts";
+import { untilListed } from "./src/host.ts";
+import { driveScheduleS13 } from "./src/schedule-s13-drive.ts";
 import { withRevit } from "./src/with-revit.ts";
 
 type Snapshot = ReturnType<typeof scheduleGridSnapshotSchema.parse>;
 
 const want = { year: 2026, model: "snowdon-26", host: { web: true } } as const;
 
-const SEED_BEFORE = `
+const SEED_AFTER = `
 var instances = new FilteredElementCollector(doc)
   .OfCategory(BuiltInCategory.OST_MechanicalEquipment)
   .WhereElementIsNotElementType()
@@ -22,7 +34,7 @@ var primaryGroup = instances
   .ToList();
 var symbol = primaryGroup[0].Symbol;
 
-using var tx = new Transaction(doc, "S13 before minimal seed");
+using var tx = new Transaction(doc, "S13 after proof schedule");
 tx.Start();
 for (int i = 0; i < primaryGroup.Count; i++) {
   var mark = i < 2 ? $"EQ-{i + 1:D2}" : $"HIDDEN-{i - 1:D2}";
@@ -32,7 +44,7 @@ for (int i = 0; i < primaryGroup.Count; i++) {
 symbol.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_COMMENTS)?.Set("orig-type-note");
 
 var schedule = ViewSchedule.CreateSchedule(doc, new ElementId(BuiltInCategory.OST_MechanicalEquipment));
-schedule.Name = "S13 Before Schedule";
+schedule.Name = "S13 Equipment Schedule";
 var def = schedule.Definition;
 def.IsItemized = true;
 var avail = def.GetSchedulableFields();
@@ -42,12 +54,73 @@ ScheduleField? AddBip(BuiltInParameter bip) {
   return sf is not null ? def.AddField(sf) : null;
 }
 var markField = AddBip(BuiltInParameter.ALL_MODEL_MARK);
-AddBip(BuiltInParameter.ELEM_FAMILY_AND_TYPE_PARAM);
-var typeCommentsField = AddBip(BuiltInParameter.ALL_MODEL_TYPE_COMMENTS);
-var commentsField = AddBip(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
+AddBip(BuiltInParameter.ALL_MODEL_TYPE_COMMENTS);
+AddBip(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
+var elevField = AddBip(BuiltInParameter.INSTANCE_ELEVATION_PARAM);
+var countSf = avail.FirstOrDefault(f => f.FieldType == ScheduleFieldType.Count);
+var countField = countSf is not null ? def.AddField(countSf) : null;
+bool hasCalculated = false;
+if (elevField is not null) {
+  try {
+    var pf = def.AddField(ScheduleFieldType.Percentage, elevField.ParameterId);
+    pf.PercentageOf = elevField.FieldId;
+    pf.ColumnHeading = "Elev Share";
+    hasCalculated = pf.IsCalculatedField;
+  } catch {}
+}
+if (!hasCalculated && countField is not null) {
+  try {
+    var pf = def.AddField(ScheduleFieldType.Percentage, countField.ParameterId);
+    pf.PercentageOf = countField.FieldId;
+    pf.ColumnHeading = "Count Share";
+    hasCalculated = pf.IsCalculatedField;
+  } catch {}
+}
+var c1 = TableCellCombinedParameterData.Create();
+c1.ParamId = new ElementId(BuiltInParameter.ALL_MODEL_MARK);
+c1.Separator = " / ";
+var c2 = TableCellCombinedParameterData.Create();
+c2.ParamId = new ElementId(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS);
+var combinedParts = new List<TableCellCombinedParameterData> { c1, c2 };
+bool hasCombined = false;
+if (def.IsValidCombinedParameters(combinedParts)) {
+  var cf = def.InsertCombinedParameterField(combinedParts, "Mark + Comments", def.GetFieldCount());
+  hasCombined = cf.IsCombinedParameterField;
+}
+foreach (var part in combinedParts) part.Dispose();
+
 if (markField is not null) {
   def.AddFilter(new ScheduleFilter(markField.FieldId, ScheduleFilterType.BeginsWith, "EQ-"));
   def.AddSortGroupField(new ScheduleSortGroupField(markField.FieldId, ScheduleSortOrder.Ascending));
+}
+
+var dupTerminals = new FilteredElementCollector(doc)
+  .OfCategory(BuiltInCategory.OST_DuctTerminal)
+  .WhereElementIsNotElementType()
+  .OfType<FamilyInstance>()
+  .GroupBy(fi => fi.Symbol.Id.Value)
+  .FirstOrDefault(g => g.Count() >= 2)
+  ?.Take(2)
+  .ToList();
+long? dupScheduleId = null;
+if (dupTerminals is not null && dupTerminals.Count == 2) {
+  foreach (var dt in dupTerminals) {
+    dt.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.Set("DUP-TERM");
+    dt.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.Set("dup-same");
+  }
+  var dupSched = ViewSchedule.CreateSchedule(doc, new ElementId(BuiltInCategory.OST_DuctTerminal));
+  dupSched.Name = "S13 Repeated Marks Schedule";
+  var ddef = dupSched.Definition;
+  ddef.IsItemized = true;
+  var davail = ddef.GetSchedulableFields();
+  var dmark = davail.FirstOrDefault(f => f.ParameterId == new ElementId(BuiltInParameter.ALL_MODEL_MARK));
+  var dcomm = davail.FirstOrDefault(f => f.ParameterId == new ElementId(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS));
+  if (dmark is not null && dcomm is not null) {
+    var mf = ddef.AddField(dmark);
+    ddef.AddField(dcomm);
+    ddef.AddFilter(new ScheduleFilter(mf.FieldId, ScheduleFilterType.Equal, "DUP-TERM"));
+    dupScheduleId = dupSched.Id.Value;
+  }
 }
 tx.Commit();
 
@@ -62,22 +135,23 @@ var allPlaced = new FilteredElementCollector(doc)
   .OfType<FamilyInstance>()
   .OrderBy(fi => fi.Id.Value)
   .ToList();
-var typeParam = symbol.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_COMMENTS);
 Result(new {
   scheduleId = schedule.Id.Value,
-  scheduleName = schedule.Name,
+  dupScheduleId,
   typeUniqueId = symbol.UniqueId,
   typeName = $"{symbol.FamilyName}: {symbol.Name}",
-  typeCommentsValue = typeParam?.AsString(),
-  typeCommentsReadOnly = typeParam?.IsReadOnly,
   totalPlaced = allPlaced.Count,
   visibleCount = allPlaced.Count(fi => visibleIds.Contains(fi.Id.Value)),
   hiddenCount = allPlaced.Count(fi => !visibleIds.Contains(fi.Id.Value)),
-  hasTypeCommentsField = typeCommentsField is not null,
-  hasCommentsField = commentsField is not null,
+  eq1UniqueId = allPlaced[0].UniqueId,
+  eq2UniqueId = allPlaced[1].UniqueId,
+  hidden1UniqueId = allPlaced[2].UniqueId,
+  hasCalculated,
+  hasCombined,
+  hasElevation = elevField is not null,
 });`;
 
-const READBACK_TYPE_AND_INSTANCES = `
+const READBACK_AFTER = `
 var scheduleId = new ElementId(Arg<long>("scheduleId"));
 var typeUniqueId = Arg<string>("typeUniqueId");
 var symbol = (FamilySymbol)doc.GetElement(typeUniqueId);
@@ -109,30 +183,193 @@ Result(new {
   }).ToArray(),
 });`;
 
+const TOUCH_HIDDEN = `
+var hiddenUid = Arg<string>("hiddenUid");
+var el = doc.GetElement(hiddenUid);
+using var tx = new Transaction(doc, "S13 external change for stale mark");
+tx.Start();
+el.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.Set("inst-3-external");
+tx.Commit();
+Result(true);`;
+
+async function openLoopbackMcp(baseUrl: string, signal: AbortSignal, bearer?: string) {
+  const endpoint = new URL("/pe/mcp", baseUrl).href;
+  const auth: Record<string, string> = bearer ? { authorization: `Bearer ${bearer}` } : {};
+  const initRes = await fetch(endpoint, {
+    method: "POST",
+    signal,
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...auth,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "s13-after-proof", version: "1.0.0" },
+      },
+    }),
+  });
+  const sessionId = initRes.headers.get("mcp-session-id");
+  expect(initRes.status).toBe(200);
+  expect(sessionId).toBeTruthy();
+  let nextId = 2;
+  const callTool = async (name: string, args: Record<string, unknown>) => {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      signal,
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-session-id": sessionId!,
+        ...auth,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: nextId++,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    });
+    const raw = await res.text();
+    expect(res.status, raw).toBe(200);
+    const rpc = JSON.parse(raw) as {
+      result?: { isError?: boolean; content?: Array<{ type: string; text?: string }> };
+      error?: unknown;
+    };
+    expect(rpc.error, raw).toBeUndefined();
+    const text = rpc.result?.content?.find((c) => c.type === "text")?.text ?? "";
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    return { isError: Boolean(rpc.result?.isError || parsed.isError), text, parsed };
+  };
+  return { callTool };
+}
+
+async function startPeaPeerHost(launchId: string, sharedRoot: string, signal: AbortSignal) {
+  const root = mkdtempSync(join(tmpdir(), "pe-s13-pea-host-"));
+  const home = join(root, "home");
+  const firm = join(sharedRoot, "Software", "Pe.Tools");
+  mkdirSync(join(home, productPathNames.homeSettingsDirectoryName), { recursive: true });
+  writeFileSync(
+    join(home, productPathNames.homeSettingsDirectoryName, "aperture.json"),
+    '{ "gateway": false }',
+  );
+  const bearer = `s13-pea-${randomUUID()}`;
+  const hostDir = resolve(import.meta.dirname, "../../apps/host");
+  const child = spawn(
+    process.execPath,
+    [resolve(import.meta.dirname, "src/pea-session-host.mjs")],
+    {
+      cwd: hostDir,
+      env: {
+        ...Object.fromEntries(
+          Object.entries(process.env).filter(
+            ([name]) => !/^(PE_(?!REVIT_)|T3CODE_(?!PE_DIR$))/i.test(name),
+          ),
+        ),
+        PE_LANE: "dev",
+        PE_DEV_SUPERVISED: "1",
+        [productPathNames.productHomeVariable]: home,
+        [productPathNames.sharedRootVariable]: firm,
+        [STATE_ROOT_ENV_VAR]: resolveStateRoot(),
+        [REVIT_LAUNCH_VARIABLE]: launchId,
+        PE_TOOLS_WEB_DIST: webClient,
+        PE_PROOF_PLUGIN_ENTRY: join(hostDir, "dist", "pe-plugin.mjs"),
+        PE_PROOF_PEA_BEARER: bearer,
+      },
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
+      windowsHide: true,
+    },
+  );
+  let stderr = "";
+  child.stderr?.on("data", (chunk) => {
+    stderr += String(chunk);
+  });
+  const stop = async () => {
+    if (child.connected) child.disconnect();
+    if (child.exitCode === null && child.signalCode === null) {
+      await Promise.race([
+        new Promise<void>((done) => child.once("exit", () => done())),
+        new Promise<void>((done) =>
+          setTimeout(() => {
+            child.kill("SIGKILL");
+            done();
+          }, 10_000),
+        ),
+      ]);
+    }
+    rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+  };
+  try {
+    const claim = await new Promise<{ port: number }>((res, rej) => {
+      const onAbort = () => rej(Error("Aborted waiting for peer host"));
+      signal.addEventListener("abort", onAbort, { once: true });
+      const timer = setTimeout(
+        () => rej(Error(`Peer host timeout: ${stderr.slice(-4000)}`)),
+        60_000,
+      );
+      child.on("message", (msg: unknown) => {
+        if (msg && typeof msg === "object" && "port" in msg && typeof msg.port === "number") {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", onAbort);
+          res({ port: msg.port });
+        }
+      });
+      child.once("exit", (code) => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+        rej(Error(`Peer host exited ${code}: ${stderr.slice(-4000)}`));
+      });
+    });
+    const url = `http://127.0.0.1:${claim.port}`;
+    const serviceDir = join(home, "state", "service");
+    const ctxFile = readdirSync(serviceDir).find((f) => f.endsWith(".context"));
+    if (!ctxFile) throw Error(`No context token in ${serviceDir}`);
+    const context = readFileSync(join(serviceDir, ctxFile), "utf8").trim();
+    return {
+      url,
+      pid: child.pid!,
+      bearer,
+      fetch(target: string | URL, init?: RequestInit) {
+        const headers = new Headers(init?.headers);
+        if (!headers.has(HOST_CONTEXT_HEADER)) headers.set(HOST_CONTEXT_HEADER, context);
+        return fetch(new URL(target, url), { ...init, headers });
+      },
+      stop,
+    };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}
+
 test(
-  "S13 BEFORE live reproduction: row 1 then row 2 edit, before-apply reach check, apply, and independent readback of all placed instances",
+  "S13 AFTER live proof: all five outcomes on disposable snowdon-26 with independent Revit readback of all 37 placements",
   withRevit(want, async (proof) => {
-    const { host, doc, evidence } = proof;
+    const { host, doc, evidence, signal } = proof;
     const seeded = await proof.script<{
       scheduleId: number;
-      scheduleName: string;
+      dupScheduleId: number | null;
       typeUniqueId: string;
       typeName: string;
-      typeCommentsValue: string | null;
-      typeCommentsReadOnly: boolean | null;
       totalPlaced: number;
       visibleCount: number;
       hiddenCount: number;
-      hasTypeCommentsField: boolean;
-      hasCommentsField: boolean;
-    }>(SEED_BEFORE);
+      eq1UniqueId: string;
+      eq2UniqueId: string;
+      hidden1UniqueId: string;
+      hasCalculated: boolean;
+      hasCombined: boolean;
+      hasElevation: boolean;
+    }>(SEED_AFTER);
+    expect(seeded.totalPlaced).toBe(37);
     expect(seeded.visibleCount).toBe(2);
-    expect(seeded.totalPlaced).toBeGreaterThanOrEqual(3);
-    expect(seeded.hiddenCount).toBeGreaterThanOrEqual(1);
-    expect(seeded.typeCommentsReadOnly).toBe(false);
-    expect(seeded.typeCommentsValue).toBe("orig-type-note");
-    expect(seeded.hasTypeCommentsField).toBe(true);
-    expect(seeded.hasCommentsField).toBe(true);
+    expect(seeded.hiddenCount).toBe(35);
+    expect(seeded.hasCombined).toBe(true);
 
     const readSched = async (key: string, input: object = {}) => {
       const res = await host.fetch("/schedules/readings", {
@@ -152,90 +389,121 @@ test(
       .snapshot as Snapshot;
     const dataRows = snap.rows.filter((r) => r.kind === "Data");
     expect(dataRows).toHaveLength(2);
+
     const typeColIdx = snap.columns.findIndex((c) =>
       /type comments/i.test(c.headerText || c.fieldName),
     );
+    const instColIdx = snap.columns.findIndex((c) =>
+      /^comments$/i.test((c.headerText || c.fieldName).trim()),
+    );
+    const unitColIdx = snap.columns.findIndex((c) =>
+      /elevation/i.test(c.headerText || c.fieldName),
+    );
+    const calcColIdx = snap.columns.findIndex((c) => c.isCalculated);
+    const combColIdx = snap.columns.findIndex((c) => c.isCombinedParameter);
     expect(typeColIdx).toBeGreaterThanOrEqual(0);
-    const typeColNum = snap.columns[typeColIdx]!.columnNumber;
-    expect(dataRows[0]!.bindings.find((b) => b.columnNumber === typeColNum)).toMatchObject({
-      isEditable: true,
-      isTypeParameter: true,
-    });
+    expect(instColIdx).toBeGreaterThanOrEqual(0);
+    expect(combColIdx).toBeGreaterThanOrEqual(0);
 
-    const view = await proof.page(
-      `/schedules?target=${encodeURIComponent(doc.key)}&schedule=${seeded.scheduleId}`,
-    );
-    const cell0Sel = `[data-grid-cell="0:${typeColIdx}"]`;
-    const cell1Sel = `[data-grid-cell="1:${typeColIdx}"]`;
-    await expect
-      .poll(() => view.page.evaluate((sel) => Boolean(document.querySelector(sel)), cell0Sel))
-      .toBe(true);
+    const instColNum = snap.columns[instColIdx]!.columnNumber;
+    const eq2InstTarget = dataRows[1]!.bindings.find((b) => b.columnNumber === instColNum)!
+      .targets[0]!;
 
-    const readCell = (sel: string) =>
-      view.page.evaluate((s) => {
-        const el = document.querySelector<HTMLElement>(s);
-        if (!el) return null;
-        return {
-          text: el.innerText.replace(/\s+/g, " ").trim(),
-          value: el.querySelector(".pe-grid-cell-value")?.textContent ?? null,
-          staged: el.dataset.staged ?? null,
-          tone: el.dataset.tone ?? null,
-          wash: "wash" in el.dataset,
-          hint: el.dataset.hint ?? null,
-        };
-      }, sel);
+    const dupCheck: Record<string, unknown> = { tested: false };
+    if (seeded.dupScheduleId != null) {
+      const dupSnap = (
+        await readSched("schedule.grid.snapshot", { scheduleId: seeded.dupScheduleId })
+      ).snapshot as Snapshot;
+      const dupRows = dupSnap.rows.filter((r) => r.kind === "Data");
+      const blockers = dupRows.flatMap((r) => r.bindings.map((b) => b.blocker));
+      expect(dupRows.length).toBeGreaterThanOrEqual(2);
+      expect(blockers.every((b) => b === "AmbiguousMembership")).toBe(true);
+      dupCheck.tested = true;
+      dupCheck.rows = dupRows.length;
+      dupCheck.blockers = [...new Set(blockers)];
+    }
 
-    const headers = await view.page.evaluate(() =>
-      [...document.querySelectorAll<HTMLElement>(".pe-grid-headcell")].map((h) =>
-        h.innerText.replace(/\s+/g, " ").trim(),
-      ),
-    );
+    const peer = await startPeaPeerHost(proof.revit.launchId, proof.shared, signal);
+    let driven: Awaited<ReturnType<typeof driveScheduleS13>>;
+    try {
+      await untilListed(
+        peer,
+        {
+          key: doc.key,
+          fence: {
+            incarnationId: doc.fence.openIncarnationId,
+            openId: String(doc.fence.openSequence),
+            keyEpoch: doc.fence.keyEpoch ?? 0,
+          },
+        },
+        doc.path,
+        signal,
+      );
+      const mcp = await openLoopbackMcp(peer.url, signal, peer.bearer);
+      const view = await proof.page(
+        `${peer.url}/schedules?target=${encodeURIComponent(doc.key)}&schedule=${seeded.scheduleId}`,
+      );
 
-    await view.click(cell0Sel);
-    await view.press("F2");
-    await view.type(".pe-grid-cell input", "ROW-1-VAL", { submit: true });
-    await expect.poll(async () => (await readCell(cell0Sel))?.staged).toBe("human");
-
-    const bodyAfterRow1 = await view.text();
-    const afterRow1Edit = {
-      cell0: await readCell(cell0Sel),
-      cell1: await readCell(cell1Sel),
-      bodyHasPlacedCount: /placed/i.test(bodyAfterRow1),
-      bodyHasTotalPlaced: bodyAfterRow1.includes(String(seeded.totalPlaced)),
-    };
-    await view.shot("before-row1-edit.png");
-
-    await view.click(cell1Sel);
-    await view.press("F2");
-    await view.type(".pe-grid-cell input", "ROW-2-VAL", { submit: true });
-    await expect.poll(async () => (await readCell(cell1Sel))?.value).toBe("ROW-2-VAL");
-
-    const bodyAfterRow2 = await view.text();
-    const cell0AfterRow2 = await readCell(cell0Sel);
-    const cell1AfterRow2 = await readCell(cell1Sel);
-    const afterRow2Edit = {
-      cell0: cell0AfterRow2,
-      cell1: cell1AfterRow2,
-      firstSilentlyReplaced: cell0AfterRow2?.value === "ROW-2-VAL",
-      oldValueHiddenInCell: !cell0AfterRow2?.text.includes("orig-type-note"),
-      bodyHasPlacedCountBeforeApply: /placed/i.test(bodyAfterRow2),
-      bodyHasTotalPlacedBeforeApply: bodyAfterRow2.includes(String(seeded.totalPlaced)),
-    };
-    await view.shot("before-row2-edit-no-reach.png");
-
-    await view.click({ role: "button", name: "Write to Revit" });
-    await expect.poll(view.text).toContain("ROW-2-VAL");
-    const writePreviewText = await view.text();
-    await view.shot("before-write-preview.png");
-
-    await view.click({ role: "button", name: "apply" });
-    await expect
-      .poll(async () => {
-        const c = await readCell(cell0Sel);
-        return c?.staged === null && c?.value === "ROW-2-VAL";
-      })
-      .toBe(true);
-    await view.shot("before-after-apply.png");
+      driven = await driveScheduleS13(view, {
+        typeColIdx,
+        instColIdx,
+        unitColIdx: unitColIdx >= 0 ? unitColIdx : undefined,
+        calcColIdx: calcColIdx >= 0 ? calcColIdx : undefined,
+        combColIdx,
+        row2Mark: "EQ-02",
+        originalTypeValue: "orig-type-note",
+        originalInst1: "inst-1",
+        originalInst2: "inst-2",
+        typeValueA: "S13-TYPE-A",
+        typeValueB: "S13-TYPE-B",
+        humanInstValue: "S13-INST-HUMAN",
+        peaInstValue: "S13-PEA-PROP",
+        totalPlaced: seeded.totalPlaced,
+        hiddenCount: seeded.hiddenCount,
+        stagePeaProposal: async () => {
+          const workKey = bindWork("parameter-values", doc.key);
+          const workRes = await mcp.callTool("run", {
+            source: `import {host} from "@pe/sdk"; export default async input => { const {schema, history, ...w} = await host("work.get", input); return w; }`,
+            input: { params: { route: "parameter-values" }, query: workQuery(workKey) },
+          });
+          expect(workRes.isError, workRes.text).toBe(false);
+          const rev = (workRes.parsed.result as { handle: { revision: number } }).handle.revision;
+          const staged = await mcp.callTool("run", {
+            mode: "commit",
+            source: `import {host} from "@pe/sdk"; export default input => host("cells.edit", input);`,
+            input: {
+              body: {
+                seen: [{ key: workKey, revision: rev }],
+                edits: [
+                  {
+                    target: {
+                      at: "parameter",
+                      canonical: {
+                        ownerKind: "element",
+                        stableTargetId: eq2InstTarget.uniqueId,
+                        parameterId: eq2InstTarget.parameterId,
+                        scope: "instance",
+                      },
+                    },
+                    text: "S13-PEA-PROP",
+                  },
+                ],
+                meta: {
+                  surface: { kind: "route", id: "schedules" },
+                  gestureId: crypto.randomUUID(),
+                },
+              },
+            },
+          });
+          expect(staged.isError, staged.text).toBe(false);
+        },
+        triggerExternalChange: async () => {
+          await proof.script(TOUCH_HIDDEN, { input: { hiddenUid: seeded.hidden1UniqueId } });
+        },
+      });
+    } finally {
+      await peer.stop();
+    }
 
     const readback = await proof.script<{
       typeUniqueId: string;
@@ -252,26 +520,29 @@ test(
         symbolTypeComments: string | null;
         inSchedule: boolean;
       }>;
-    }>(READBACK_TYPE_AND_INSTANCES, {
+    }>(READBACK_AFTER, {
       input: { scheduleId: seeded.scheduleId, typeUniqueId: seeded.typeUniqueId },
     });
 
-    expect(readback.typeComments).toBe("ROW-2-VAL");
-    expect(readback.totalPlaced).toBe(seeded.totalPlaced);
+    expect(readback.typeComments).toBe("S13-TYPE-B");
+    expect(readback.totalPlaced).toBe(37);
     expect(readback.visibleCount).toBe(2);
-    expect(readback.hiddenCount).toBe(seeded.hiddenCount);
-    expect(readback.instances.every((i) => i.symbolTypeComments === "ROW-2-VAL")).toBe(true);
+    expect(readback.hiddenCount).toBe(35);
+    expect(readback.instances.every((i) => i.symbolTypeComments === "S13-TYPE-B")).toBe(true);
+    const eq1 = readback.instances.find((i) => i.uniqueId === seeded.eq1UniqueId)!;
+    const eq2 = readback.instances.find((i) => i.uniqueId === seeded.eq2UniqueId)!;
+    expect(eq1.comments).toBe("S13-INST-HUMAN");
+    expect(eq2.comments).toBe("S13-PEA-PROP");
+    const untouchedHidden = readback.instances.filter(
+      (i) => !i.inSchedule && i.uniqueId !== seeded.hidden1UniqueId,
+    );
+    expect(untouchedHidden.every((i) => /^inst-\d+$/.test(i.comments ?? ""))).toBe(true);
 
     const report = {
       evidence,
       seeded,
-      headers,
-      typeHeaderHasTypeNote: /\(type\)/i.test(headers[typeColIdx] ?? ""),
-      afterRow1Edit,
-      afterRow2Edit,
-      writePreviewHasAffectedCount: new RegExp(`${seeded.totalPlaced} placed`, "i").test(
-        writePreviewText,
-      ),
+      driven,
+      dupCheck,
       readback: {
         typeUniqueId: readback.typeUniqueId,
         typeName: readback.typeName,
@@ -279,14 +550,14 @@ test(
         totalPlaced: readback.totalPlaced,
         visibleCount: readback.visibleCount,
         hiddenCount: readback.hiddenCount,
-        allInstancesMatchRow2Val: readback.instances.every(
-          (i) => i.symbolTypeComments === "ROW-2-VAL",
-        ),
-        sampleVisible: readback.instances.filter((i) => i.inSchedule),
+        all37HaveTypeB: readback.instances.every((i) => i.symbolTypeComments === "S13-TYPE-B"),
+        eq1,
+        eq2,
+        hiddenCountVerified: untouchedHidden.length + 1,
         sampleHidden: readback.instances.filter((i) => !i.inSchedule).slice(0, 5),
       },
     };
-    writeFileSync(join(evidence, "before-live-repro.json"), JSON.stringify(report, null, 2));
-    console.log("S13 BEFORE LIVE REPRO:", JSON.stringify(report, null, 2));
+    writeFileSync(join(evidence, "after-live-proof.json"), JSON.stringify(report, null, 2));
+    console.log("S13 AFTER LIVE PROOF:", JSON.stringify(report, null, 2));
   }),
 );

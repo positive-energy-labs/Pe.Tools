@@ -6,7 +6,11 @@ import {
   scheduleReads,
   type DocumentKey,
 } from "@pe/host-contracts/agent";
-import type { RevitDetailSchedules, RevitCatalogSchedules } from "@pe/host-contracts/generated";
+import type {
+  RevitDetailSchedules,
+  RevitCatalogSchedules,
+  RevitDetailParameterValues,
+} from "@pe/host-contracts/generated";
 import type { HeavyReadCache, RevitFleet } from "@pe/host-core";
 import { productDecode, productIO, productRefusal } from "@pe/host-internal/product-command";
 import { Effect } from "effect";
@@ -98,9 +102,39 @@ export const readSchedule = Effect.fn("Schedule.read")(function* (
   const entry = response.entries[0]!;
   if (input.scheduleId != null && entry.scheduleId !== input.scheduleId)
     return yield* productRefusal("Schedule read returned another subject");
+  const typeEdits: RevitDetailParameterValues.Req.ParameterValueEdit[] = [];
+  const seenTypes = new Set<string>();
+  for (const row of entry.rows ?? []) {
+    for (const binding of row.bindings ?? []) {
+      const targetRef = binding.targets?.length === 1 ? binding.targets[0] : undefined;
+      if (
+        !targetRef?.uniqueId ||
+        targetRef.scope !== "type" ||
+        !Number.isInteger(targetRef.parameterId) ||
+        seenTypes.has(targetRef.uniqueId)
+      )
+        continue;
+      seenTypes.add(targetRef.uniqueId);
+      typeEdits.push({
+        elementId: targetRef.elementId ?? 0,
+        uniqueId: targetRef.uniqueId,
+        parameterId: targetRef.parameterId,
+        value: "",
+      });
+    }
+  }
+  const reach = typeEdits.length
+    ? yield* readFleet<RevitDetailParameterValues.Res.Response>(
+        fleet,
+        target,
+        "revit.detail.parameter-values",
+        { edits: typeEdits, expectedDocumentKey: document },
+      ).pipe(Effect.catch(() => Effect.succeed(null)))
+    : null;
   const capturedAt = new Date().toISOString();
   const snapshot = yield* productDecode(scheduleGridSnapshotSchema, {
     ...entry,
+    types: reach?.types ?? [],
     documentTitle: response.documentTitle,
     takenAt: capturedAt,
     truncated: response.page?.isTruncated ?? entry.rows.length >= input.maxRows,

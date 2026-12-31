@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import * as A from "@pe/host-contracts/agent";
+import { canonicalTargetKey } from "@pe/host-contracts/agent/canonical-target";
 import { decode } from "@pe/host-contracts/agent/subject-ref";
 import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/operation-types";
 import * as G from "@pe/ui/grid";
@@ -16,6 +17,12 @@ import { WorkRoute, type WorkSurface, type WorkView } from "#/work/work-route";
 type Snap = ReturnType<typeof A.scheduleGridSnapshotSchema.parse>;
 type GridRow = { id: string; row: Snap["rows"][number] };
 type Cat = { scheduleId: number; name: string };
+type Reach = {
+  name: string;
+  affectedCount: number | null;
+  scheduleRows: number;
+  visibleRows: number;
+};
 const EMPTY = { cat: [] as Cat[], snap: null as Snap | null, err: null as string | null };
 const readSched = async (key: string, target: A.ExecutionTarget, input = {}) => {
   const doc = target.kind === "document" ? encodeURIComponent(target.key) : null;
@@ -47,16 +54,13 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
   const [stale, setStale] = useState(false);
   const [loading, setLoading] = useState(false);
   const [activeRow, setActiveRow] = useState<string | null>(null);
-  const loadedSeqRef = useRef<number>(-1);
+  const [activeCell, setActiveCell] = useState<G.GridActiveCell<GridRow> | null>(null);
+  const loadedSeqRef = useRef(-1);
   const pick = (xs: readonly Cat[]) =>
     xs.find((c) => c.name === page.schedule || `${c.scheduleId}` === page.schedule) ?? xs[0];
   const bump = () => setTick((n) => n + 1);
   useEffect(() => {
-    if (!target) {
-      setSt(EMPTY);
-      setStale(false);
-      return;
-    }
+    if (!target) return (setSt(EMPTY), setStale(false));
     let live = true;
     setLoading(true);
     const load = async () => {
@@ -65,19 +69,15 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
       const c = pick(cat);
       const r =
         c && (await readSched("schedule.grid.snapshot", target, { scheduleId: c.scheduleId }));
-      if (live) {
-        loadedSeqRef.current = Math.max(seqBefore, feed.seq ?? 0);
-        setStale(false);
-        setLoading(false);
-        setSt({ cat, snap: r ? A.scheduleGridSnapshotSchema.parse(r.snapshot) : null, err: null });
-      }
+      if (!live) return;
+      loadedSeqRef.current = Math.max(seqBefore, feed.seq ?? 0);
+      setStale(false);
+      setLoading(false);
+      setSt({ cat, snap: r ? A.scheduleGridSnapshotSchema.parse(r.snapshot) : null, err: null });
     };
-    void load().catch((e: unknown) => {
-      if (live) {
-        setLoading(false);
-        setSt((v) => ({ ...v, err: String(e) }));
-      }
-    });
+    void load().catch(
+      (e: unknown) => live && (setLoading(false), setSt((v) => ({ ...v, err: String(e) }))),
+    );
     return () => void (live = false);
   }, [target, page.schedule, tick]);
 
@@ -85,13 +85,11 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
     if (!document) return;
     const deps = [A.feedDep.document(document), A.feedDep.receipts(document)];
     return feed.subscribe({
-      fact: (fact) => {
-        if (loadedSeqRef.current >= 0 && A.staleUnder({ seq: loadedSeqRef.current, deps }, fact))
-          setStale(true);
-      },
-      gap: () => {
-        if (loadedSeqRef.current >= 0) setStale(true);
-      },
+      fact: (f) =>
+        loadedSeqRef.current >= 0 &&
+        A.staleUnder({ seq: loadedSeqRef.current, deps }, f) &&
+        setStale(true),
+      gap: () => loadedSeqRef.current >= 0 && setStale(true),
     });
   }, [document]);
 
@@ -105,11 +103,14 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
           .find(Boolean);
         const numeric = sample?.storageType === "Double" || sample?.storageType === "Integer";
         const unit = sample?.displayUnit?.symbol || sample?.displayUnit?.label || undefined;
-        const base = c.headerText || c.fieldName;
-        const marks = [c.isCalculated && "· ƒ", c.isCombinedParameter && "· comb"].filter(Boolean);
+        const marks = [
+          sample?.isTypeParameter && "(Type)",
+          c.isCalculated && "· ƒ",
+          c.isCombinedParameter && "· comb",
+        ].filter(Boolean);
         return {
           key: `${c.columnNumber}`,
-          label: [base, ...marks].join(" "),
+          label: [c.headerText || c.fieldName, ...marks].join(" "),
           unit,
           kind: numeric ? "number" : "text",
           width: i ? (numeric ? 140 : 152) : 156,
@@ -118,23 +119,67 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
       }),
     [snap, data],
   );
-  const names = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const r of data) {
-      const rowName = r.values[0]?.trim() || `Row ${r.rowNumber}`;
-      for (const b of r.bindings) {
-        for (const t of b.targets) {
-          if (!t.uniqueId || map.has(t.uniqueId)) continue;
-          map.set(t.uniqueId, t.scope === "type" ? t.elementLabel || rowName : rowName);
+  const terms = filter.split(",").flatMap((p) => (p.trim() ? [p.trim().toLowerCase()] : []));
+  const visible = useMemo(
+    () =>
+      terms.length
+        ? data.filter((r) => terms.some((t) => r.values.join(" ").toLowerCase().includes(t)))
+        : data,
+    [data, filter],
+  );
+  const typeReach = useMemo(() => {
+    const map = new Map<string, Reach>();
+    for (const t of snap?.types ?? [])
+      if (t.uniqueId)
+        map.set(t.uniqueId, {
+          name: t.name || t.uniqueId,
+          affectedCount: t.affectedCount ?? null,
+          scheduleRows: 0,
+          visibleRows: 0,
+        });
+    for (const [list, field] of [
+      [data, "scheduleRows"],
+      [visible, "visibleRows"],
+    ] as const) {
+      for (const r of list) {
+        const seen = new Set<string>();
+        for (const b of r.bindings) {
+          const t = b.targets.length === 1 ? b.targets[0] : undefined;
+          if (!t?.uniqueId || t.scope !== "type" || seen.has(t.uniqueId)) continue;
+          seen.add(t.uniqueId);
+          const cur = map.get(t.uniqueId) ?? {
+            name: t.elementLabel || t.uniqueId,
+            affectedCount: null,
+            scheduleRows: 0,
+            visibleRows: 0,
+          };
+          cur[field] += 1;
+          map.set(t.uniqueId, cur);
         }
       }
     }
     return map;
-  }, [data]);
-  const terms = filter.split(",").flatMap((p) => (p.trim() ? [p.trim().toLowerCase()] : []));
-  const visible = terms.length
-    ? data.filter((r) => terms.some((t) => r.values.join(" ").toLowerCase().includes(t)))
-    : data;
+  }, [snap, data, visible]);
+  const names = useMemo(() => {
+    const map = new Map<string, string>([...typeReach].map(([uid, info]) => [uid, info.name]));
+    for (const r of data) {
+      const rowName = r.values[0]?.trim() || `Row ${r.rowNumber}`;
+      for (const b of r.bindings)
+        for (const t of b.targets)
+          if (t.uniqueId && !map.has(t.uniqueId))
+            map.set(t.uniqueId, t.scope === "type" ? t.elementLabel || rowName : rowName);
+    }
+    return map;
+  }, [data, typeReach]);
+  const reachNote = (uid: string, param: string) => {
+    const info = typeReach.get(uid);
+    if (!info) return null;
+    if (info.affectedCount != null) {
+      const hidden = Math.max(0, info.affectedCount - info.visibleRows);
+      return `Type parameter · ${param} on ${info.name}: changes all ${info.affectedCount} placed instances (${info.visibleRows} shown${hidden > 0 ? `, ${hidden} filtered out` : ""})`;
+    }
+    return `Type parameter · ${param} on ${info.name}: affects ${info.scheduleRows} schedule rows (total placed unknown)`;
+  };
   const rows: GridRow[] = visible.map((row) => ({ id: `row:${row.rowNumber}`, row }));
   const table = useParameterWork<GridRow>(
     s.work,
@@ -144,11 +189,57 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
       columns: cols,
       getRowId: (r) => r.id,
       nameOf: (id) => names.get(id) ?? null,
-      bind: (r, c, i) => scheduleCell(r.row, c, i),
+      bind: (r, c, i) => {
+        const cell = scheduleCell(r.row, c, i);
+        const obs = cell.observed;
+        const hint =
+          obs?.scope === "type" && obs.uniqueId && !cell.lockReason
+            ? (reachNote(obs.uniqueId, obs.parameterName || c.label) ?? undefined)
+            : undefined;
+        return hint ? { ...cell, hint } : cell;
+      },
     },
     "--pe.schedules.write",
     bump,
   );
+  const typeNotices = useMemo(() => {
+    const notes: string[] = [];
+    const seen = new Set<string>();
+    const add = (uid: string, param: string) => {
+      const k = `${uid}\0${param}`;
+      const line = !seen.has(k) && reachNote(uid, param);
+      if (line) {
+        seen.add(k);
+        notes.push(line);
+      }
+    };
+    if (activeCell) {
+      const b = activeCell.row.row.bindings.find(
+        (x) => `${x.columnNumber}` === activeCell.column.key,
+      );
+      const t = b?.isEditable && b.targets.length === 1 ? b.targets[0] : undefined;
+      if (t?.scope === "type" && t.uniqueId)
+        add(t.uniqueId, t.parameterName || b?.parameterName || activeCell.column.label);
+    }
+    const held = s.work.doc?.targets ?? {};
+    for (const r of visible)
+      for (const b of r.bindings) {
+        const t = b.targets.length === 1 ? b.targets[0] : undefined;
+        if (!t?.uniqueId || t.scope !== "type" || !Number.isInteger(t.parameterId)) continue;
+        const e =
+          held[
+            canonicalTargetKey({
+              ownerKind: "element-type",
+              stableTargetId: t.uniqueId,
+              parameterId: t.parameterId,
+              scope: "type",
+            })
+          ];
+        if (e?.edit || e?.suggestion)
+          add(t.uniqueId, t.parameterName || b.parameterName || "Type parameter");
+      }
+    return notes;
+  }, [activeCell, visible, s.work.doc, typeReach]);
   const anchorOf = (key: A.DecisionKey): A.CellAnchor | null => {
     const ref = decode(key.subject);
     const uid = ref.ok && ref.value.keyKind === "UniqueId" ? ref.value.key : key.subject;
@@ -196,6 +287,13 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
           </Button>
           <span className="font-mono text-small text-ink-2">{`${visible.length}/${data.length}`}</span>
         </div>
+        {typeNotices.length > 0 ? (
+          <div data-type-reach className="flex flex-col gap-0.5 text-small text-ink-2">
+            {typeNotices.map((line) => (
+              <span key={line}>{line}</span>
+            ))}
+          </div>
+        ) : null}
         {empty ? (
           <Empty story={snap ? "filter" : "scope"} exit="Change filter">
             {empty}
@@ -207,6 +305,7 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
             className="min-h-0 flex-1"
             {...table.grid}
             onUndo={() => void press("--pe.work.undo", "human")}
+            onActiveCellChange={setActiveCell}
             onActiveRowChange={setActiveRow}
             rowAttrs={() => ({ "data-row-kind": "schedule" })}
           />

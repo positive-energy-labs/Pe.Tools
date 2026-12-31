@@ -1,4 +1,8 @@
 import { runCells, runWork } from "./run-helpers.ts";
+import {
+  driveScheduleS13,
+  type ScheduleBrowserDriver,
+} from "../../../tests/proofs/src/schedule-s13-drive.ts";
 import { bindFile } from "@pe/host-contracts/agent";
 import revitAnswers from "../../../packages/host-core/tests/project-home-answers.json" with { type: "json" };
 import { gestures, openBrowser } from "@pe/browser";
@@ -716,4 +720,458 @@ test("Chromium: stale paste rejects observed mismatch, blocks locked member writ
   const afterUndo = await paramWork();
   expect(afterUndo.doc.targets[FAN_KEY]?.edit).toBeUndefined();
   expect(afterUndo.handle.key).toEqual(parameterValuesWork(DOC_KEY));
+}, 120_000);
+
+test("Chromium: S13 exact shared gesture script passes end-to-end locally (type reach 37/35, old->new, Pea proposal, calc/comb/unit headers, Apply, Refresh stale)", async () => {
+  assertWebBuilt();
+  const state = {
+    typeVal: "orig-type-note",
+    inst1: "inst-1",
+    inst2: "inst-2",
+    elev1: "10",
+    elev2: "12",
+  };
+  const TYPE_REF = {
+    ownerKind: "element-type" as const,
+    scope: "type" as const,
+    stableTargetId: "type-hru-local",
+    parameterId: 910,
+  };
+  const INST1_REF = {
+    ownerKind: "element" as const,
+    scope: "instance" as const,
+    stableTargetId: "inst-hru-1",
+    parameterId: 911,
+  };
+  const INST2_REF = {
+    ownerKind: "element" as const,
+    scope: "instance" as const,
+    stableTargetId: "inst-hru-2",
+    parameterId: 911,
+  };
+  const FT_UNIT = {
+    specTypeId: "autodesk.spec.aec:length-2.0.0",
+    typeId: "autodesk.unit.unit:feet-1.0.1",
+    symbol: "ft",
+  };
+  const targetOf = (uid?: string | null, pid?: number | null) => {
+    if (uid === TYPE_REF.stableTargetId || pid === 910)
+      return {
+        documentKey: DOC_KEY,
+        elementId: 200,
+        uniqueId: TYPE_REF.stableTargetId,
+        elementLabel: "HeatRecoveryUnit: Heat Recovery Unit (HRU)",
+        parameterId: 910,
+        parameterName: "Type Comments",
+        scope: "type",
+        storageType: "String",
+        isReadOnly: false,
+        readOnlyReason: null,
+        hasValue: true,
+        rawValue: state.typeVal,
+        displayValue: state.typeVal,
+      };
+    const isFirst = uid === INST1_REF.stableTargetId;
+    const val = isFirst ? state.inst1 : state.inst2;
+    return {
+      documentKey: DOC_KEY,
+      elementId: isFirst ? 101 : 102,
+      uniqueId: isFirst ? INST1_REF.stableTargetId : INST2_REF.stableTargetId,
+      elementLabel: isFirst ? "EQ-01" : "EQ-02",
+      parameterId: 911,
+      parameterName: "Comments",
+      scope: "instance",
+      storageType: "String",
+      isReadOnly: false,
+      readOnlyReason: null,
+      hasValue: true,
+      rawValue: val,
+      displayValue: val,
+    };
+  };
+
+  const host = await bootHost({
+    webRoot: webClient,
+    asksProjectHome: true,
+    setupHomes: ({ isolatedRoot }) => {
+      mkdirSync(join(isolatedRoot, "shared-drive", "Projects/clinic"), { recursive: true });
+    },
+    exchange: (_session, request) => {
+      const {
+        requestId = randomUUID(),
+        key,
+        body: payload = {},
+        target,
+      } = JSON.parse(request.body || "{}");
+      const ok = (result: unknown, mutates = false) =>
+        jsonReply({
+          requestId,
+          key,
+          verdict: "ok",
+          ranOn: target,
+          ...(mutates && { touched: wrote(["Edit"], { modified: [200, 101, 102] }) }),
+          result,
+        });
+      if (key === "host.ops.catalog")
+        return ok({
+          hostContractVersion: HOST_CONTRACT_VERSION,
+          keys: [
+            "host.ops.catalog",
+            "project.home.get",
+            "revit.catalog.schedules",
+            "revit.detail.schedules",
+            "revit.detail.parameter-values",
+            "revit.resolve.unit-value",
+            "revit.apply.parameter-values",
+          ],
+        });
+      if (key === "project.home.get")
+        return ok({
+          ...revitAnswers.bound,
+          path: "Projects/clinic",
+          set: "a".repeat(32),
+          username: "engineer",
+        });
+      if (key === "revit.catalog.schedules")
+        return ok({
+          documentTitle: "Snowdon Sim",
+          entries: [
+            {
+              scheduleId: 502,
+              scheduleUniqueId: "sched-s13",
+              name: "S13 Equipment Schedule",
+              categoryName: "Mechanical Equipment",
+              visibleBodyRowCount: 2,
+              isPlacedOnSheet: false,
+              isTemplate: false,
+            },
+          ],
+        });
+      if (key === "revit.detail.schedules")
+        return ok({
+          documentTitle: "Snowdon Sim",
+          entries: [
+            {
+              scheduleId: 502,
+              scheduleUniqueId: "sched-s13",
+              scheduleName: "S13 Equipment Schedule",
+              columns: [
+                { columnNumber: 0, headerText: "Mark", fieldName: "Mark" },
+                { columnNumber: 1, headerText: "Type Comments", fieldName: "Type Comments" },
+                { columnNumber: 2, headerText: "Comments", fieldName: "Comments" },
+                { columnNumber: 3, headerText: "Elevation", fieldName: "Elevation" },
+                { columnNumber: 4, headerText: "Pct", fieldName: "Pct", isCalculated: true },
+                {
+                  columnNumber: 5,
+                  headerText: "Mark + Comments",
+                  fieldName: "Mark + Comments",
+                  isCombinedParameter: true,
+                },
+              ],
+              rows: [
+                {
+                  rowNumber: 1,
+                  mark: "EQ-01",
+                  uid: INST1_REF.stableTargetId,
+                  eid: 101,
+                  inst: state.inst1,
+                  elev: state.elev1,
+                },
+                {
+                  rowNumber: 2,
+                  mark: "EQ-02",
+                  uid: INST2_REF.stableTargetId,
+                  eid: 102,
+                  inst: state.inst2,
+                  elev: state.elev2,
+                },
+              ].map((r) => ({
+                rowNumber: r.rowNumber,
+                kind: "Data",
+                values: [
+                  r.mark,
+                  state.typeVal,
+                  r.inst,
+                  `${r.elev} ft`,
+                  "50%",
+                  `${r.mark} / ${r.inst}`,
+                ],
+                subjectIds: [r.eid],
+                bindings: [
+                  {
+                    columnNumber: 0,
+                    targetElementIds: [r.eid],
+                    parameterName: "Mark",
+                    parameterId: 801,
+                    storageType: "String",
+                    rawValue: r.mark,
+                    displayValue: r.mark,
+                    isTypeParameter: false,
+                    isEditable: true,
+                    blocker: "None",
+                    targets: [
+                      {
+                        documentKey: DOC_KEY,
+                        elementId: r.eid,
+                        uniqueId: r.uid,
+                        elementLabel: r.mark,
+                        parameterId: 801,
+                        parameterName: "Mark",
+                        scope: "instance",
+                        storageType: "String",
+                        isReadOnly: false,
+                        hasValue: true,
+                        rawValue: r.mark,
+                        displayValue: r.mark,
+                      },
+                    ],
+                  },
+                  {
+                    columnNumber: 1,
+                    targetElementIds: [200],
+                    parameterName: "Type Comments",
+                    parameterId: 910,
+                    storageType: "String",
+                    rawValue: state.typeVal,
+                    displayValue: state.typeVal,
+                    isTypeParameter: true,
+                    isEditable: true,
+                    blocker: "None",
+                    targets: [targetOf(TYPE_REF.stableTargetId, 910)],
+                  },
+                  {
+                    columnNumber: 2,
+                    targetElementIds: [r.eid],
+                    parameterName: "Comments",
+                    parameterId: 911,
+                    storageType: "String",
+                    rawValue: r.inst,
+                    displayValue: r.inst,
+                    isTypeParameter: false,
+                    isEditable: true,
+                    blocker: "None",
+                    targets: [targetOf(r.uid, 911)],
+                  },
+                  {
+                    columnNumber: 3,
+                    targetElementIds: [r.eid],
+                    parameterName: "Elevation",
+                    parameterId: 912,
+                    storageType: "Double",
+                    rawValue: r.elev,
+                    displayValue: `${r.elev} ft`,
+                    isTypeParameter: false,
+                    isEditable: true,
+                    blocker: "None",
+                    displayUnit: FT_UNIT,
+                    targets: [
+                      {
+                        documentKey: DOC_KEY,
+                        elementId: r.eid,
+                        uniqueId: r.uid,
+                        elementLabel: r.mark,
+                        parameterId: 912,
+                        parameterName: "Elevation",
+                        scope: "instance",
+                        storageType: "Double",
+                        isReadOnly: false,
+                        hasValue: true,
+                        rawValue: r.elev,
+                        displayValue: `${r.elev} ft`,
+                        displayUnit: FT_UNIT,
+                      },
+                    ],
+                  },
+                  {
+                    columnNumber: 4,
+                    targetElementIds: [],
+                    storageType: "None",
+                    isTypeParameter: false,
+                    isEditable: false,
+                    blocker: "CalculatedField",
+                    targets: [],
+                  },
+                  {
+                    columnNumber: 5,
+                    targetElementIds: [],
+                    storageType: "None",
+                    isTypeParameter: false,
+                    isEditable: false,
+                    blocker: "CombinedParameterField",
+                    targets: [],
+                  },
+                ],
+              })),
+            },
+          ],
+        });
+      if (key === "revit.detail.parameter-values") {
+        const { edits = [] } = payload as NativeApply;
+        return ok({
+          dryRun: true,
+          applied: 0,
+          documentKey: DOC_KEY,
+          types: edits.some((e) => e.uniqueId === TYPE_REF.stableTargetId)
+            ? [
+                {
+                  uniqueId: TYPE_REF.stableTargetId,
+                  name: "HeatRecoveryUnit: Heat Recovery Unit (HRU)",
+                  affectedCount: 37,
+                  placedUniqueIds: Array.from({ length: 37 }, (_, i) => `inst-hru-${i + 1}`),
+                },
+              ]
+            : [],
+          results: edits.map((e, index) => ({
+            index,
+            ok: true,
+            current: targetOf(e.uniqueId, e.parameterId),
+          })),
+        });
+      }
+      if (key === "revit.apply.parameter-values") {
+        const req = payload as NativeApply;
+        const results = req.edits.map((e, index) => {
+          const was = targetOf(e.uniqueId, e.parameterId);
+          if (e.uniqueId === TYPE_REF.stableTargetId) state.typeVal = String(e.value ?? "");
+          else if (e.uniqueId === INST1_REF.stableTargetId) state.inst1 = String(e.value ?? "");
+          else if (e.uniqueId === INST2_REF.stableTargetId) state.inst2 = String(e.value ?? "");
+          return {
+            index,
+            ok: true,
+            current: was,
+            kept: targetOf(e.uniqueId, e.parameterId),
+            canPutBack: true,
+          };
+        });
+        return ok({ dryRun: false, documentKey: DOC_KEY, applied: results.length, results }, true);
+      }
+      return jsonReply({ requestId, key, verdict: "failed", code: "Unavailable" }, 409);
+    },
+    mcpSessions: new Map([
+      [
+        "pea-bearer",
+        {
+          thread: "work",
+          turn: randomUUID(),
+          stopRequested: false,
+          ancestors: [],
+          initiatingRole: "owner",
+        },
+      ],
+    ]),
+  });
+  onTestFinished(() => host.close());
+  const pea = await openMcpSession(host.baseUrl, { authorization: "Bearer pea-bearer" });
+  const browser = await openBrowser({ mode: "headless" });
+  onTestFinished(() => browser.close());
+  const page = await browser.page();
+  await page.send("Page.enable");
+  await page.send("Emulation.setDeviceMetricsOverride", {
+    width: 1600,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  const input = gestures(page);
+  const driver: ScheduleBrowserDriver = {
+    page,
+    text: () => page.evaluate(() => document.body.innerText.replace(/\s+/g, " ").trim()),
+    click: async (t) => {
+      await expect.poll(() => input.click(t)).toMatchObject({ outcome: "done" });
+    },
+    type: async (t, v, o) => {
+      await expect
+        .poll(() => input.type(t, v, { replace: true }))
+        .toMatchObject({
+          outcome: "done",
+        });
+      if (o?.submit)
+        await expect.poll(() => input.press("Enter")).toMatchObject({ outcome: "done" });
+    },
+    press: async (k) => {
+      await expect.poll(() => input.press(k)).toMatchObject({ outcome: "done" });
+    },
+    shot: async () => {},
+  };
+
+  await page.send("Page.navigate", { url: `${host.baseUrl}/schedules?target=${DOC_KEY}` });
+  const result = await driveScheduleS13(driver, {
+    typeColIdx: 1,
+    instColIdx: 2,
+    unitColIdx: 3,
+    calcColIdx: 4,
+    combColIdx: 5,
+    row2Mark: "EQ-02",
+    originalTypeValue: "orig-type-note",
+    originalInst1: "inst-1",
+    originalInst2: "inst-2",
+    typeValueA: "S13-TYPE-A",
+    typeValueB: "S13-TYPE-B",
+    humanInstValue: "S13-INST-HUMAN",
+    peaInstValue: "S13-PEA-PROP",
+    totalPlaced: 37,
+    hiddenCount: 35,
+    stagePeaProposal: async () => {
+      const w = await runWork(pea, "parameter-values");
+      const rev = (w.parsed.result as { handle: { revision: number } }).handle.revision;
+      const staged = await runCells(pea, "parameter-values", rev, {
+        edits: [{ target: { at: "parameter", canonical: INST2_REF }, text: "S13-PEA-PROP" }],
+      });
+      expect(staged.parsed, staged.text).toMatchObject({ status: "succeeded" });
+    },
+    triggerExternalChange: async () => {
+      const caller = mintContext({ kind: "human", via: "local" });
+      try {
+        const id = randomUUID();
+        const answer = await rawHttp(host.baseUrl + "/actions", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
+            [HOST_CONTEXT_HEADER]: reveal(caller),
+          },
+          body: JSON.stringify({
+            id,
+            key: "decisions.record",
+            target: { kind: "document", key: DOC_KEY, fence: DOC_FENCE, session: SESSION_ID },
+            input: {
+              decision: {
+                kind: "value",
+                key: decisionKey({
+                  product: "schedules",
+                  cell: "TypeComments",
+                  subject: decisionSubject({
+                    keyKind: "UniqueId",
+                    key: uniqueIdSchema.parse(TYPE_REF.stableTargetId),
+                  }),
+                }),
+                label: "HRU Type Comments",
+                value: "S13-TYPE-B",
+                why: "Submittal confirmed",
+                citations: [
+                  {
+                    path: manual,
+                    page: 2,
+                    region: { left: 0.12, top: 0.2, width: 0.42, height: 0.18 },
+                    supports: "Submittal confirmed",
+                  },
+                ],
+              },
+              saw: [],
+            },
+          }),
+        });
+        expect(answer.status, answer.text).toBe(202);
+        expect((await settle(host.journal.wait(id))).state).toBe("succeeded");
+      } finally {
+        retireContext(caller);
+      }
+    },
+  });
+  expect(result.sawStaleMark).toBe(true);
+  expect(state).toMatchObject({
+    typeVal: "S13-TYPE-B",
+    inst1: "S13-INST-HUMAN",
+    inst2: "S13-PEA-PROP",
+  });
 }, 120_000);

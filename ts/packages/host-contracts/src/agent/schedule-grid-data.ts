@@ -29,6 +29,12 @@ export const parameterTargetSchema =
     "ParameterTarget",
   );
 
+export const parameterTypeReachSchema =
+  nativeResponseDefinitionSchema<RevitDetailParameterValues.Res.ParameterTypeReach>(
+    "revit.detail.parameter-values",
+    "ParameterTypeReach",
+  );
+
 const scheduleCellBindingSchema = z.object({
   columnNumber: z.number().int(),
   targetElementIds: z.array(z.number().int()).default([]),
@@ -61,6 +67,7 @@ export const scheduleGridSnapshotSchema = z.object({
   documentTitle: z.string().nullish(),
   columns: z.array(scheduleColumnSchema),
   rows: z.array(scheduleRowSchema),
+  types: z.array(parameterTypeReachSchema).optional(),
   truncated: z.boolean().default(false),
   takenAt: z.string().nullish(),
 });

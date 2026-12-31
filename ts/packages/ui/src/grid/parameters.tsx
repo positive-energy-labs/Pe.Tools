@@ -169,7 +169,7 @@ export function useParameterTable<R>(
     if (suggestion)
       hintParts.push(`Pea proposes ${proposedText || "blank"} (was ${prior || "blank"})`);
     else if (edit) hintParts.push(`was ${prior || "blank"}`);
-    if (cell.hint && !edit && !suggestion) hintParts.push(cell.hint);
+    if (cell.hint) hintParts.push(cell.hint);
     return {
       ...cell,
       editable: !lockReason,
