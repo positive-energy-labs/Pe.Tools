@@ -6,20 +6,42 @@ finds: checked out, pipe size, spreadsheet, supply air, design conditions, fan c
 
 # Write Revit C# Script
 
-## Method
+Write scripts and Pod entrypoints offline. State model assumptions. Resolve documentKey and session with find(). Check run receipts, including reads.
 
-- Write source and declare Pod entrypoints offline. Keep model-specific assumptions explicit. Before executing, use find() for the exact documentKey and session if ambiguous. Use run for every script, including reads.
-- For an inline probe use run({ language: "cs", documentKey, mode: "read", source: "Result(new { doc.Title });" }). Use the receipt to check what actually executed.
-- Read without a transaction, including on read-only documents. For one edit use Transact("Rename view", () => view.Name = name);
-- For one undo entry around multiple commits, pass your rename and tag actions like this.
+- Read without transactions, even on read-only documents: run({ language: "cs", documentKey, mode: "read", source: "Result(new { doc.Title });" }).
+- Edit with Transact("Rename view", () => view.Name = name); group commits for one undo entry:
   TransactGroup("Update views", () => { Transact("Rename", rename); Transact("Tag", tag); });
-  An exception escaping either helper rolls back its work. Earlier commits outside it can survive a throw, Stop or timeout. Dispose native transactions you open.
-- Stop and timeout are cooperative. Call ThrowIfCancelled() inside loops and pass ct to cancellable APIs. Pea runs suppress Revit dialogs. Check dialog diagnostics, avoid branching on an automatic answer and never block on a custom window.
-- Runs default to `mode: "read"` and `allowIrreversible: false` (`allowIrreversible: true` is valid only with `mode: "commit"`). Set `mode` to `"preview"` for rollback or `"commit"` to write (`pea run script.cs --mode preview`). `RunEnvelope` wraps the target document in an outer `TransactionGroup` (rolled back in `read`/`preview`, assimilated on success in `commit`, skipped only when `commit` + `allowIrreversible: true`). A workshared model must be a detached copy to preview (`PREVIEW_WORKSHARED_ATTACHED`).
-- Save/close guard: whenever `allowIrreversible` is `false` (default), `RunEnvelope` attaches 4 pre-event cancellation guards — `DocumentSaving`, `DocumentSavingAs`, `DocumentSynchronizingWithCentral`, and `DocumentClosing` (for documents open at start) — cancels them (`args.Cancel()`), records `BlockedIrreversibleEvents`, rolls back the outer `TransactionGroup`, and fails with `IRREVERSIBLE_EVENT_BLOCKED`. The guard intercepts Revit document save/sync/close events, not direct disk I/O (e.g. `File.WriteAllText`) or edits to other open documents. Sources: `dotnet/Pe.Revit/Operations/RunEnvelope.cs`, `dotnet/Pe.Shared.HostContracts/Run/RunContracts.cs`.
-- Check diagnostics, failures, changes.summary, changes.kept and changes.otherDocuments even after a failure. A null or missing kept means retention is unknown. A failed run can still report kept commits. added, modified and deleted each list elements as { id, uniqueId }, may describe rolled-back edits and stop at 2,000 (check total, and unknown for elements with no uniqueId). Read back the affected documents before reporting success or retrying.
-- On Revit 2024 and later, use `Pe.Revit.Ducts.DuctPorts.Read(document, ids)` for duct ports and `RBS_PIPE_FLOW_PARAM` for pipe totals. If all pipes read zero, report flow as unavailable because it may not have been calculated. Network-based duct calculations or closed-loop hydronic analysis can make `Connector.Flow` crash Revit. Before execution Pe checks direct calls in the script and its Pod sources against open models and links, including combinations with opening a model or enabling either setting. Reflection, external libraries and later changes can escape that check.
-- Scope every collector to the categories or classes you need. When you must read parameters across many elements, iterate element.ReadableParameters(), never element.Parameters: some models carry hidden built-in parameters whose StorageType read kills Revit outright, and no catch or rollback survives it.
-- Use Result(value) once for JSON data, WriteLine for short diagnostics, Notify for progress and Artifacts.WriteJson/WriteCsv/WriteText for durable evidence. Report the script, target, preview or real execution, observed effects and verification gaps.
+  Escaping exceptions roll back that helper. Earlier outside commits can survive throws, Stop or timeout. Dispose native transactions.
+- Stop and timeout are cooperative. Call ThrowIfCancelled() in loops and pass ct to cancellable APIs. Pea suppresses Revit dialogs. Check diagnostics, never rely on automatic answers or block on custom windows.
+- RunEnvelope wraps the target in a TransactionGroup. Modes "read" (default) and "preview" roll back. "commit" assimilates on success and alone permits `allowIrreversible: true`, which skips the group. Preview workshared models on detached copies (`PREVIEW_WORKSHARED_ATTACHED`).
+- With `allowIrreversible: false` (default), DocumentSaving, DocumentSavingAs, DocumentSynchronizingWithCentral and DocumentClosing (initially open documents) trigger cancellation, BlockedIrreversibleEvents, rollback and IRREVERSIBLE_EVENT_BLOCKED. Direct disk writes and other documents' edits escape rollback. See dotnet/Pe.Revit/Operations/RunEnvelope.cs and dotnet/Pe.Shared.HostContracts/Run/RunContracts.cs.
+- Even failures can keep commits. Check diagnostics, failures, changes.summary, changes.kept (null/absent means unknown) and changes.otherDocuments. added, modified and deleted list up to 2,000 { id, uniqueId } each, including rollbacks. Check total and unknown (no uniqueId). Reread affected documents before reporting success or retrying.
+- Revit 2024+: read duct ports with DuctPorts.Read and pipe totals with RBS_PIPE_FLOW_PARAM. All-zero pipe flows may be uncalculated. Report them unavailable. Network-based duct calculations or closed-loop hydronic analysis can make `Connector.Flow` crash Revit. Pe checks direct script and Pod calls against open models and links, including opening models or enabling either setting. Reflection, libraries and later changes can bypass checks.
+- Filter collectors by category or class. Iterate element.ReadableParameters(), never element.Parameters. Reading hidden built-in StorageType can kill Revit beyond catch or rollback.
+- Use Result(value) once for JSON, WriteLine for diagnostics, Notify for progress and Artifacts.WriteJson/WriteCsv/WriteText for evidence. Report script, target, mode, effects and gaps.
+
+## Trace duct terminals
+
+End-only walks miss side taps and grilles. Follow End and Curve ports through fittings. Pass ductId for a duct on a system. Compare terminal IDs with MechanicalSystem.Elements and report gaps.
+
+```cs
+var duct = (Duct)doc.GetElement(new ElementId(Arg<long>("ductId")));
+var system = duct.MEPSystem.Id.Value;
+var seen = new HashSet<long>();
+var terminals = new List<long>();
+var todo = new Stack<long>(new[] { duct.Id.Value });
+while (todo.Count > 0) {
+    ThrowIfCancelled();
+    var id = todo.Pop();
+    if (!seen.Add(id)) continue;
+    var category = doc.GetElement(new ElementId(id)).Category.Id.Value;
+    if (category == (long)BuiltInCategory.OST_DuctTerminal) { terminals.Add(id); continue; }
+    if (category == (long)BuiltInCategory.OST_MechanicalEquipment) continue;
+    foreach (var port in DuctPorts.Read(doc, new[] { id }).Elements.Single().Ports)
+        if (port.System.Id == system)
+            foreach (var peer in port.PhysicalPeers) todo.Push(peer.ElementId);
+}
+Result(terminals);
+```
 
 For reusable scripts see skill:general/build-pod. For a family from a cut sheet follow build-revit-family.
