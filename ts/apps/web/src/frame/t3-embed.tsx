@@ -224,7 +224,7 @@ export function T3Embed() {
 
   if (environment === undefined)
     return (
-      <div role="status" data-readiness="pending" className="grid flex-1 place-content-center">
+      <div role="status" className="grid flex-1 place-content-center">
         Starting Pea…
       </div>
     );

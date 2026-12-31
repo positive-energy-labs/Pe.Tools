@@ -11,13 +11,14 @@ import { FAN, fanWorld } from "./fans-put-back-world.ts";
 
 const shots = join(import.meta.dirname, "../../../../.artifacts/page-look");
 
-function bootFans(embeds: string[], read?: Parameters<typeof bootHost>[0]["onRequest"]) {
+function bootFans(embeds: string[], intercept?: Parameters<typeof bootHost>[0]["onRequest"]) {
   mkdirSync(shots, { recursive: true });
   return bootHost({
     webRoot: webClient,
     exchange: fanWorld(null, { target: "missing", terminals: [40, 41, 42] }).exchange,
     asksProjectHome: true,
     onRequest(req, res, proceed) {
+      if (intercept?.(req, res, proceed)) return true;
       if (req.url?.split("?")[0] === PE_SIGN_IN_PATH) {
         void signInDoor(
           {
@@ -42,17 +43,24 @@ function bootFans(embeds: string[], read?: Parameters<typeof bootHost>[0]["onReq
         setTimeout(() => res.end(JSON.stringify({ environmentId: "test" })), 900);
         return true;
       }
-      return req.url === "/pe/reads/value" && !!read?.(req, res, proceed);
+      return false;
     },
   });
 }
 
-test("look waits for the connected Fans worksheet and reports a stalled first Host answer", async () => {
+test("look waits for Fans while chat retries and reports a stalled first Host answer", async () => {
   let stall = false;
   let held = 0;
   let answered = 0;
+  let chat503s = 0;
   const embeds: string[] = [];
-  const host = await bootFans(embeds, (_req, res, proceed) => {
+  const host = await bootFans(embeds, (req, res, proceed) => {
+    if (!stall && req.url === "/.well-known/t3/environment") {
+      chat503s++;
+      res.writeHead(503).end();
+      return true;
+    }
+    if (req.url !== "/pe/reads/value") return false;
     held++;
     if (stall) return true;
     const timer = setTimeout(() => {
@@ -79,14 +87,20 @@ test("look waits for the connected Fans worksheet and reports a stalled first Ho
     writeFileSync(join(shots, "fans.png"), shot.bytes);
     writeFileSync(
       join(shots, "fans.json"),
-      JSON.stringify({ ms: Date.now() - start, held, answered, embeds, text: shot.text }, null, 2),
+      JSON.stringify(
+        { ms: Date.now() - start, held, answered, chat503s, embeds, text: shot.text },
+        null,
+        2,
+      ),
     );
     expect.soft(held).toBeGreaterThan(0);
     expect.soft(answered).toBeGreaterThan(0);
-    expect.soft(embeds).toEqual(["/_t3/?embed=pea"]);
+    expect.soft(chat503s).toBeGreaterThan(1);
+    expect.soft(embeds).toEqual([]);
+    expect.soft(shot.text).toContain("Starting Pea…");
     expect.soft(shot.text).toContain("FC-1 / port 0");
     expect.soft(shot.text).toContain("PE_M_Fan_ExternalStaticPressure");
-    expect.soft(shot.text).not.toMatch(/No Revit is connected|Starting Pea|Loading Fans/);
+    expect.soft(shot.text).not.toMatch(/No Revit is connected|Loading Fans/);
 
     stall = true;
     held = 0;
