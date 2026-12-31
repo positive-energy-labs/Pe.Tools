@@ -18,7 +18,7 @@ import { withReasons } from "./installer-records.ts";
 const USAGE = `prove-installer <pack | lifecycle | revit | install | hold> [options]     On Windows; elsewhere it prints NEEDS and exits 5
 
   pack       Build the unsigned installer and collect it, its receipts and the SDK's proof scripts in a new folder.
-  install    Build and replace this user's installed product with a dev-signed HEAD. Requires --throwaway-machine.
+  install    Build and replace exactly one registered Pe.Tools MSI with a dev-signed HEAD. Requires --throwaway-machine.
   hold       Hold the installed HEAD and a disposable Revit 2026 model for a remote agent for 25 minutes.
   lifecycle  Install, fail to update, update and uninstall that candidate in Windows Sandbox.
              A release also needs one pass with --smart-app-control.
@@ -126,21 +126,35 @@ function install() {
   process.env.PeCodeSignThumbprint = thumbprint;
   const { folder, msi, sourceRevision, version } = readCandidate(pack(true));
   need(sourceRevision === head, `MSI built from ${sourceRevision}, expected ${head}`);
-  const previous = powershell(
-    String.raw`Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Pe.Tools' -and $_.WindowsInstaller -eq 1 } | ForEach-Object PSChildName`,
+  const { msiUpgradeCode, product, vendor } = json(join(root, "product.payloads.json"));
+  need(/^[a-f0-9-]{36}$/i.test(msiUpgradeCode), "Invalid MSI upgrade code");
+  const [inventory] = powershell(String.raw`
+    $ErrorActionPreference = 'Stop'
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $codes = @($installer.GetType().InvokeMember('RelatedProducts','GetProperty',$null,$installer,@('{${msiUpgradeCode}}')) | ForEach-Object { "$_" })
+    $entries = @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+      Where-Object { $_.PSChildName -in $codes -and $_.WindowsInstaller -eq 1 } |
+      Select-Object PSChildName,PSPath,DisplayName,Publisher,DisplayVersion)
+    @{ codes=$codes; entries=$entries } | ConvertTo-Json -Compress`);
+  const { codes, entries } = JSON.parse(inventory!);
+  const old = entries[0];
+  need(
+    codes.length === 1 &&
+      entries.length === 1 &&
+      old.DisplayName === product &&
+      old.Publisher === vendor &&
+      /^\{[a-f0-9-]{36}\}$/i.test(old.PSChildName),
+    `Expected exactly one installed ${product} MSI with upgrade code ${msiUpgradeCode}. Found ${inventory}`,
   );
-  need(previous.length <= 1, "Multiple Pe.Tools installations");
-  if (previous[0]) {
-    need(/^\{[a-f0-9-]{36}\}$/i.test(previous[0]), "Invalid MSI product code");
-    run("msiexec.exe", [
-      "/x",
-      previous[0],
-      "/qn",
-      "/norestart",
-      "/l*v",
-      join(folder, "remove.log"),
-    ]);
-  }
+  console.log(`Removing ${JSON.stringify(old)}`);
+  run("msiexec.exe", [
+    "/x",
+    old.PSChildName,
+    "/qn",
+    "/norestart",
+    "/l*v",
+    join(folder, "remove.log"),
+  ]);
   run("msiexec.exe", ["/i", msi, "/qn", "/norestart", "/l*v", join(folder, "install.log")]);
   const scripts = folder.replaceAll("'", "''");
   const [service] = powershell(String.raw`

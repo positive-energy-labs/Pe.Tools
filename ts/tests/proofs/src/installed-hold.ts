@@ -10,10 +10,10 @@ import type { Scope } from "./outcome.ts";
 import { checkout } from "./prepare.ts";
 
 const identity = `using System.Reflection;
-var app = System.AppDomain.CurrentDomain.GetAssemblies().Single(a => a.GetName().Name == "Pe.App");
+var assembly = System.AppDomain.CurrentDomain.GetAssemblies().Single(a => a.GetName().Name == "Pe.App");
 Result(new {
-  pid = System.Environment.ProcessId, path = app.Location,
-  commit = app.GetCustomAttributes<AssemblyMetadataAttribute>().Single(a => a.Key == "Pe.Commit").Value
+  pid = System.Environment.ProcessId, path = assembly.Location, mvid = assembly.ManifestModule.ModuleVersionId.ToString(),
+  commit = assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(a => a.Key == "Pe.Commit").Value
 });`;
 
 export async function installedHold(scope: Scope) {
@@ -114,7 +114,12 @@ export async function installedHold(scope: Scope) {
     "HOLD identity",
     JSON.stringify({ head, loaded, launchId, build: status.buildStamp }),
   );
-  expect(loaded).toMatchObject({ pid: status.process.pid, commit: head });
+  expect(loaded).toMatchObject({
+    pid: status.process.pid,
+    path: join(root, "addins/Pe.App/2026/Pe.App.dll"),
+    mvid: expect.stringMatching(/^[a-f0-9-]{36}$/i),
+    commit: head,
+  });
   return {
     host,
     script,
