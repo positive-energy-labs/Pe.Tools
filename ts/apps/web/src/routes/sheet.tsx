@@ -1,32 +1,30 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import * as A from "@pe/host-contracts/agent";
+import { canonicalTargetKey } from "@pe/host-contracts/agent/canonical-target";
+import { commandTable } from "@pe/host-contracts/agent/command-axes";
 import { decode } from "@pe/host-contracts/agent/subject-ref";
 import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/operation-types";
 import * as G from "@pe/ui/grid";
 import { Pane, Split } from "@pe/ui/pane";
 import { Button, Empty, Input, press } from "@pe/ui/write";
 import { peClient } from "#/host/pe-client";
-import { cellWords } from "#/work/cell-words";
+import { feed } from "#/work/feed";
 import { parameterValuesWorkSpec, useParameterWork } from "#/work/parameter-work";
-import { formatParameterValue, scheduleCell, ReviewList, unreviewedNote } from "@pe/ui/parameters";
+import type { CommandOutcome } from "#/work/use-command";
+import { scheduleCell } from "@pe/ui/parameters";
 import { RecordedDecisions } from "#/work/recorded-decisions";
 import { WorkRoute, type WorkSurface, type WorkView } from "#/work/work-route";
 
-const PTR = "/designFriction";
-const FIRM_TGT = { at: "setting", tier: "firm", owner: "ducts", path: ["designFriction"] } as const;
-const works = (showFirm: boolean) => ({
-  settings: {
-    route: "settings" as const,
-    schema: A.settingsRouteState.schema,
-    restoreLabel: "Restore Settings",
-    bind: () =>
-      showFirm ? { file: { home: "firm" as const, path: "Settings/ducts.json" } } : null,
-  },
-});
 type Snap = ReturnType<typeof A.scheduleGridSnapshotSchema.parse>;
-type GridRow = { kind: "s"; id: string; row: Snap["rows"][number] } | { kind: "f"; id: string };
+type GridRow = { id: string; row: Snap["rows"][number] };
 type Cat = { scheduleId: number; name: string };
+type Reach = {
+  name: string;
+  affectedCount: number | null;
+  scheduleRows: number;
+  visibleRows: number;
+};
 const EMPTY = { cat: [] as Cat[], snap: null as Snap | null, err: null as string | null };
 const readSched = async (key: string, target: A.ExecutionTarget, input = {}) => {
   const doc = target.kind === "document" ? encodeURIComponent(target.key) : null;
@@ -46,67 +44,203 @@ export const Route = createFileRoute("/sheet")({
 const sheetWork = parameterValuesWorkSpec("Restore Sheet");
 
 export function SheetRoute() {
-  const [showFirm, show] = useState(false);
-  return (
-    <WorkRoute
-      route="schedules"
-      work={sheetWork}
-      works={works(showFirm)}
-      screen={(s) => useSheetScreen(s, showFirm, () => show(!showFirm))}
-    />
-  );
+  return <WorkRoute route="schedules" work={sheetWork} screen={useSheetScreen} />;
 }
 
-function useSheetScreen(
-  s: WorkSurface<"schedules", typeof A.parameterValuesDocSchema, ReturnType<typeof works>>,
-  showFirm: boolean,
-  toggle: () => void,
-): WorkView {
+function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocSchema>): WorkView {
   const { page, patch, target, document } = s.place;
   const gridRef = useRef<G.GridHandle>(null);
   const [st, setSt] = useState(EMPTY);
   const [filter, setFilter] = useState("");
-
   const [tick, setTick] = useState(0);
+  const [stale, setStale] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [activeRow, setActiveRow] = useState<string | null>(null);
+  const [activeCell, setActiveCell] = useState<G.GridActiveCell<GridRow> | null>(null);
+  const dirtyMarkRef = useRef(0);
+  const loadedMarkRef = useRef(-1);
+  const loadingRef = useRef(false);
+  const ownReceiptsRef = useRef(new Set<string>());
+  const pendingApplyDocRef = useRef(0);
   const pick = (xs: readonly Cat[]) =>
     xs.find((c) => c.name === page.schedule || `${c.scheduleId}` === page.schedule) ?? xs[0];
   const bump = () => setTick((n) => n + 1);
+  const refresh = () => {
+    pendingApplyDocRef.current = 0;
+    bump();
+  };
+  const onApplied = (outcome?: CommandOutcome) => {
+    if (outcome?.kind === "done") {
+      ownReceiptsRef.current.add(outcome.id);
+      pendingApplyDocRef.current = 1;
+    }
+    bump();
+  };
   useEffect(() => {
-    if (!target) return setSt(EMPTY);
+    if (!target)
+      return (
+        (loadedMarkRef.current = -1), (loadingRef.current = false), setSt(EMPTY), setStale(false)
+      );
     let live = true;
-    const load = async () => {
+    loadingRef.current = true;
+    setLoading(true);
+    const load = async (attempt: 0 | 1): Promise<void> => {
+      const markBefore = dirtyMarkRef.current;
       const cat = (await readSched("schedule.grid.catalog", target)).schedules as Cat[];
       const c = pick(cat);
       const r =
         c && (await readSched("schedule.grid.snapshot", target, { scheduleId: c.scheduleId }));
-      if (live)
-        setSt({ cat, snap: r ? A.scheduleGridSnapshotSchema.parse(r.snapshot) : null, err: null });
+      if (!live) return;
+      loadedMarkRef.current = markBefore;
+      setSt({ cat, snap: r ? A.scheduleGridSnapshotSchema.parse(r.snapshot) : null, err: null });
+      if (dirtyMarkRef.current > markBefore) {
+        if (attempt === 0) return load(1);
+        loadingRef.current = false;
+        setStale(true);
+        setLoading(false);
+        return;
+      }
+      loadingRef.current = false;
+      setStale(false);
+      setLoading(false);
     };
-    void load().catch((e: unknown) => live && setSt((v) => ({ ...v, err: String(e) })));
-    return () => void (live = false);
+    void load(0).catch(
+      (e: unknown) =>
+        live &&
+        ((loadingRef.current = false), setLoading(false), setSt((v) => ({ ...v, err: String(e) }))),
+    );
+    return () => void ((live = false), (loadingRef.current = false));
   }, [target, page.schedule, tick]);
+
+  useEffect(() => {
+    loadedMarkRef.current = -1;
+    ownReceiptsRef.current.clear();
+    pendingApplyDocRef.current = 0;
+    if (!document) return;
+    const docDep = A.feedDep.document(document);
+    const deps = [docDep, A.feedDep.receipts(document)];
+    const mark = () => {
+      dirtyMarkRef.current += 1;
+      if (loadedMarkRef.current >= 0 && dirtyMarkRef.current > loadedMarkRef.current)
+        setStale(true);
+    };
+    const relevant = (f: A.FeedFact) => {
+      if (!A.staleUnder({ seq: 0, deps }, f)) return false;
+      if (f.event.kind !== "command") return true;
+      if (f.event.state !== "succeeded") return false;
+      if (ownReceiptsRef.current.delete(f.event.id)) return false;
+      const row = (commandTable as Readonly<Record<string, { effect: string }>>)[f.event.key];
+      return row?.effect !== "Read";
+    };
+    return feed.subscribe({
+      fact: (f) => {
+        if (!relevant(f)) return;
+        if (
+          f.event.kind === "reading" &&
+          f.event.dep === docDep &&
+          pendingApplyDocRef.current > 0
+        ) {
+          pendingApplyDocRef.current -= 1;
+          if (!loadingRef.current) {
+            dirtyMarkRef.current += 1;
+            bump();
+            return;
+          }
+        }
+        mark();
+      },
+      gap: mark,
+    });
+  }, [document]);
+
   const { cat, snap } = st;
-  const cols: G.GridColumn<GridRow>[] = (snap?.columns ?? []).map((c, i) => ({
-    key: `${c.columnNumber}`,
-    label: c.headerText || c.fieldName,
-    width: i ? 132 : 156,
-    pinned: !i,
-  }));
-  const data = (snap?.rows ?? []).filter((r) => r.kind === "Data");
+  const data = useMemo(() => (snap?.rows ?? []).filter((r) => r.kind === "Data"), [snap]);
+  const cols: G.GridColumn<GridRow>[] = useMemo(
+    () =>
+      (snap?.columns ?? []).map((c, i) => {
+        const sample = data
+          .map((r) => r.bindings.find((b) => b.columnNumber === c.columnNumber))
+          .find(Boolean);
+        const numeric = sample?.storageType === "Double" || sample?.storageType === "Integer";
+        const unit = sample?.displayUnit?.symbol || sample?.displayUnit?.label || undefined;
+        const marks = [
+          sample?.isTypeParameter && "(Type)",
+          c.isCalculated && "· ƒ",
+          c.isCombinedParameter && "· comb",
+        ].filter(Boolean);
+        return {
+          key: `${c.columnNumber}`,
+          label: [c.headerText || c.fieldName, ...marks].join(" "),
+          unit,
+          kind: numeric ? "number" : "text",
+          width: i ? (numeric ? 140 : 152) : 156,
+          pinned: !i,
+        };
+      }),
+    [snap, data],
+  );
   const terms = filter.split(",").flatMap((p) => (p.trim() ? [p.trim().toLowerCase()] : []));
-  const visible = terms.length
-    ? data.filter((r) => terms.some((t) => r.values.join(" ").toLowerCase().includes(t)))
-    : data;
-  const sw = s.works.settings;
-  const firm = showFirm ? sw.doc?.fields?.[PTR] : null;
-  const firmEdit = firm?.edit;
-  const firmScope = { fields: { [PTR]: firm } };
-  const setCol = `${data[0]?.bindings.find((b) => b.isEditable)?.columnNumber ?? cols[1]?.key ?? ""}`;
-  const rows: GridRow[] = [
-    ...visible.map((row) => ({ kind: "s" as const, id: `row:${row.rowNumber}`, row })),
-    ...(showFirm ? [{ kind: "f" as const, id: `setting:${PTR}` }] : []),
-  ];
+  const visible = useMemo(
+    () =>
+      terms.length
+        ? data.filter((r) => terms.some((t) => r.values.join(" ").toLowerCase().includes(t)))
+        : data,
+    [data, filter],
+  );
+  const typeReach = useMemo(() => {
+    const map = new Map<string, Reach>();
+    for (const t of snap?.types ?? [])
+      if (t.uniqueId)
+        map.set(t.uniqueId, {
+          name: t.name || t.uniqueId,
+          affectedCount: t.affectedCount ?? null,
+          scheduleRows: 0,
+          visibleRows: 0,
+        });
+    for (const [list, field] of [
+      [data, "scheduleRows"],
+      [visible, "visibleRows"],
+    ] as const) {
+      for (const r of list) {
+        const seen = new Set<string>();
+        for (const b of r.bindings) {
+          const t = b.targets.length === 1 ? b.targets[0] : undefined;
+          if (!t?.uniqueId || t.scope !== "type" || seen.has(t.uniqueId)) continue;
+          seen.add(t.uniqueId);
+          const cur = map.get(t.uniqueId) ?? {
+            name: t.elementLabel || t.uniqueId,
+            affectedCount: null,
+            scheduleRows: 0,
+            visibleRows: 0,
+          };
+          cur[field] += 1;
+          map.set(t.uniqueId, cur);
+        }
+      }
+    }
+    return map;
+  }, [snap, data, visible]);
+  const names = useMemo(() => {
+    const map = new Map<string, string>([...typeReach].map(([uid, info]) => [uid, info.name]));
+    for (const r of data) {
+      const rowName = r.values[0]?.trim() || `Row ${r.rowNumber}`;
+      for (const b of r.bindings)
+        for (const t of b.targets)
+          if (t.uniqueId && !map.has(t.uniqueId))
+            map.set(t.uniqueId, t.scope === "type" ? t.elementLabel || rowName : rowName);
+    }
+    return map;
+  }, [data, typeReach]);
+  const reachNote = (uid: string, param: string) => {
+    const info = typeReach.get(uid);
+    if (!info) return null;
+    if (info.affectedCount != null) {
+      const hidden = Math.max(0, info.affectedCount - info.visibleRows);
+      return `Type parameter · ${param} on ${info.name}: changes all ${info.affectedCount} placed instances (${info.visibleRows} shown${hidden > 0 ? `, ${hidden} filtered out` : ""})`;
+    }
+    return `Type parameter · ${param} on ${info.name}: affects ${info.scheduleRows} schedule rows (total placed unknown)`;
+  };
+  const rows: GridRow[] = visible.map((row) => ({ id: `row:${row.rowNumber}`, row }));
   const table = useParameterWork<GridRow>(
     s.work,
     s,
@@ -114,40 +248,63 @@ function useSheetScreen(
       rows,
       columns: cols,
       getRowId: (r) => r.id,
+      nameOf: (id) => names.get(id) ?? null,
       bind: (r, c, i) => {
-        if (r.kind === "s") return scheduleCell(r.row, c, i);
-        if (!i) return { value: "Firm · Design friction", editable: false };
-        if (c.key !== setCol) return { value: "", editable: false };
-        const raw = sw.doc?.basis?.rawContent;
-        const value = firmEdit
-          ? firmEdit.delete
-            ? ""
-            : formatParameterValue(firmEdit.value)
-          : raw
-            ? String(JSON.parse(raw).designFriction ?? "")
-            : "";
-        return { value, stagedBy: firmEdit?.by, target: FIRM_TGT };
+        const cell = scheduleCell(r.row, c, i);
+        const obs = cell.observed;
+        const hint =
+          obs?.scope === "type" && obs.uniqueId && !cell.lockReason
+            ? (reachNote(obs.uniqueId, obs.parameterName || c.label) ?? undefined)
+            : undefined;
+        return hint ? { ...cell, hint } : cell;
       },
     },
     "--pe.schedules.write",
-    bump,
-    showFirm
-      ? {
-          refusal: unreviewedNote(firmScope, " in Firm settings"),
-          settings:
-            firmEdit && sw.key && sw.revision !== undefined
-              ? { work: { key: sw.key, revision: sw.revision }, fields: [PTR] }
-              : undefined,
-          row: firmEdit ? `Firm ${PTR}: ${formatParameterValue(firmEdit.value)}` : "",
-        }
-      : undefined,
+    onApplied,
   );
+  const typeNotices = useMemo(() => {
+    const notes: string[] = [];
+    const seen = new Set<string>();
+    const add = (uid: string, param: string) => {
+      const k = `${uid}\0${param}`;
+      const line = !seen.has(k) && reachNote(uid, param);
+      if (line) {
+        seen.add(k);
+        notes.push(line);
+      }
+    };
+    if (activeCell) {
+      const b = activeCell.row.row.bindings.find(
+        (x) => `${x.columnNumber}` === activeCell.column.key,
+      );
+      const t = b?.isEditable && b.targets.length === 1 ? b.targets[0] : undefined;
+      if (t?.scope === "type" && t.uniqueId)
+        add(t.uniqueId, t.parameterName || b?.parameterName || activeCell.column.label);
+    }
+    const held = s.work.doc?.targets ?? {};
+    for (const r of visible)
+      for (const b of r.bindings) {
+        const t = b.targets.length === 1 ? b.targets[0] : undefined;
+        if (!t?.uniqueId || t.scope !== "type" || !Number.isInteger(t.parameterId)) continue;
+        const e =
+          held[
+            canonicalTargetKey({
+              ownerKind: "element-type",
+              stableTargetId: t.uniqueId,
+              parameterId: t.parameterId,
+              scope: "type",
+            })
+          ];
+        if (e?.edit || e?.suggestion)
+          add(t.uniqueId, t.parameterName || b.parameterName || "Type parameter");
+      }
+    return notes;
+  }, [activeCell, visible, s.work.doc, typeReach]);
   const anchorOf = (key: A.DecisionKey): A.CellAnchor | null => {
     const ref = decode(key.subject);
     const uid = ref.ok && ref.value.keyKind === "UniqueId" ? ref.value.key : key.subject;
     const list = rows.toSorted((a, b) => Number(b.id === activeRow) - Number(a.id === activeRow));
     for (const r of list) {
-      if (r.kind !== "s") continue;
       const hit = r.row.bindings.filter((x) => x.targets.some((t) => t.uniqueId === uid));
       const b =
         hit.find((x) => x.parameterName === key.cell || `${x.parameterId}` === key.cell) ?? hit[0];
@@ -155,7 +312,7 @@ function useSheetScreen(
     }
     return null;
   };
-  const err = s.notice ?? st.err ?? s.work.error ?? sw.error;
+  const err = s.notice ?? st.err ?? s.work.error;
   const empty = !target ? "No document" : !snap ? "No schedule" : rows.length ? null : "No matches";
   const start = (
     <Pane id="sheet" title="Sheet">
@@ -177,9 +334,26 @@ function useSheetScreen(
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
-          <Button kind="quiet" label="Firm setting" pressed={showFirm} onPress={toggle} />
+          <Button
+            kind="quiet"
+            label="Refresh"
+            busy={loading}
+            data-stale={stale ? "" : undefined}
+            data-tone={stale ? "caution" : undefined}
+            hint={stale ? "Revit changed since this schedule was read" : "Read schedule again"}
+            onPress={refresh}
+          >
+            {stale ? "Refresh · stale" : "Refresh"}
+          </Button>
           <span className="font-mono text-small text-ink-2">{`${visible.length}/${data.length}`}</span>
         </div>
+        {typeNotices.length > 0 ? (
+          <div data-type-reach className="flex flex-col gap-0.5 text-small text-ink-2">
+            {typeNotices.map((line) => (
+              <span key={line}>{line}</span>
+            ))}
+          </div>
+        ) : null}
         {empty ? (
           <Empty story={snap ? "filter" : "scope"} exit="Change filter">
             {empty}
@@ -191,8 +365,9 @@ function useSheetScreen(
             className="min-h-0 flex-1"
             {...table.grid}
             onUndo={() => void press("--pe.work.undo", "human")}
+            onActiveCellChange={setActiveCell}
             onActiveRowChange={setActiveRow}
-            rowAttrs={(r) => ({ "data-row-kind": r.kind === "f" ? "setting" : "schedule" })}
+            rowAttrs={() => ({ "data-row-kind": "schedule" })}
           />
         )}
       </div>
@@ -201,16 +376,6 @@ function useSheetScreen(
   const end = (
     <Pane id="evidence" title="Review & evidence" scroll="auto">
       {table.review}
-      {firm?.suggestion && (
-        <ReviewList
-          work={sw}
-          scope={firmScope}
-          words={cellWords("settings")}
-          current={() => undefined}
-          readOnly={s.readOnly}
-          onOutcome={s.onWorkOutcome}
-        />
-      )}
       {target && document && (
         <RecordedDecisions
           key={document}
@@ -222,6 +387,7 @@ function useSheetScreen(
     </Pane>
   );
   return {
+    stale,
     words: table.words,
     status: { says: err, blocked: Boolean(err) },
     verbs: table.verbs,

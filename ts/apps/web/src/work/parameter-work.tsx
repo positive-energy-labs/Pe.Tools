@@ -12,7 +12,7 @@ import { restored, useParameterTable, type ParameterGrid } from "@pe/ui/paramete
 import type { Outcome } from "@pe/ui/write";
 import { PutBack } from "@pe/web-kernel/put-back";
 import { said, ReviewedCommandButton } from "./command-button";
-import { useCommand } from "./use-command";
+import { useCommand, type CommandOutcome } from "./use-command";
 import type { WorkSurface } from "./work-route";
 import type { BoundWorkHandle, WorkDoor } from "./use-work";
 
@@ -32,8 +32,7 @@ export function useParameterWork<R>(
   >,
   grid: ParameterGrid<R>,
   name: `--pe.${string}`,
-  onDone?: () => void,
-  mixed?: { settings: unknown; row: string; refusal: string | null },
+  onDone?: (outcome?: CommandOutcome) => void,
 ) {
   const table = useParameterTable(work, grid, s.onWorkOutcome, s.readOnly);
   const actions = { work, target: s.place.target, onDone };
@@ -44,13 +43,9 @@ export function useParameterWork<R>(
       command={handle("sheet.apply")}
       label="Write to Revit"
       {...actions}
-      refusal={s.writeRefusal ?? mixed?.refusal ?? table.refusal}
-      prepare={async () => ({ targets: table.targets, settings: mixed?.settings })}
-      present={(plan) => {
-        const preview = table.present(plan);
-        if (mixed?.row) preview.rows.push(mixed.row);
-        return preview;
-      }}
+      refusal={s.writeRefusal ?? table.refusal}
+      prepare={async () => ({ targets: table.targets })}
+      present={(plan) => table.present(plan)}
     />,
     <WorkPutBack key="put-back" {...actions} readOnly={s.readOnly} empty="No written values." />,
   ];
@@ -67,7 +62,7 @@ export function WorkPutBack<V extends WrittenCell = WrittenCell>(p: {
   putBack?: CommandHandle;
   parse?: (raw: unknown) => readonly Written<V>[];
   formatOutcome?: (value: V, result: unknown) => Outcome;
-  onDone?: () => void;
+  onDone?: (outcome?: CommandOutcome) => void;
 }) {
   const cmd = useCommand();
   if (!p.target || p.readOnly) return null;
@@ -100,7 +95,7 @@ export function WorkPutBack<V extends WrittenCell = WrittenCell>(p: {
         if (planned.kind !== "done") return { ...said(planned), kind: "refused" };
         const confirm = async () => {
           const out = await cmd.apply();
-          p.onDone?.();
+          p.onDone?.(out);
           if (out.kind !== "done") return said(out);
           return p.formatOutcome?.(value, out.result) ?? restored([row!], out.result, out.targets);
         };

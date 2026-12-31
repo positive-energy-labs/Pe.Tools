@@ -149,20 +149,37 @@ export function useParameterTable<R>(
   const getCell = (row: R, column: GridColumn<R>, { col }: { col: number }): GridCellData => {
     const cell = bind(row, column, col);
     const { target, lockReason } = resolve(cell, readOnly);
-    const edit =
-      target?.at === "parameter" ? held[canonicalTargetKey(target.canonical)]?.edit : undefined;
+    const heldEntry =
+      target?.at === "parameter" ? held[canonicalTargetKey(target.canonical)] : undefined;
+    const edit = heldEntry?.edit;
+    const suggestion = heldEntry?.suggestion;
+    const prior = cell.value;
+    const stagedText = edit
+      ? edit.delete
+        ? ""
+        : formatParameterValue(edit.value, cell.observed?.displayUnit)
+      : undefined;
+    const proposedText = suggestion
+      ? suggestion.delete
+        ? ""
+        : formatParameterValue(suggestion.value, cell.observed?.displayUnit)
+      : undefined;
+    const hintParts: string[] = [];
+    if (edit) hintParts.push(`${edit.delete ? "Cleared" : "Staged"} by ${authorLabel[edit.by]}`);
+    if (suggestion)
+      hintParts.push(`Pea proposes ${proposedText || "blank"} (was ${prior || "blank"})`);
+    else if (edit) hintParts.push(`was ${prior || "blank"}`);
+    if (cell.hint) hintParts.push(cell.hint);
     return {
       ...cell,
       editable: !lockReason,
       lockReason,
-      value: edit
-        ? edit.delete
-          ? ""
-          : formatParameterValue(edit.value, cell.observed?.displayUnit)
-        : cell.value,
+      value: stagedText ?? proposedText ?? prior,
+      priorValue: stagedText !== undefined || proposedText !== undefined ? prior : undefined,
+      proposal: proposedText,
       stagedBy: edit?.by ?? cell.stagedBy,
-      hint: edit
-        ? `${edit.delete ? "Cleared" : "Staged"} by ${authorLabel[edit.by]}`
+      hint: hintParts.length
+        ? hintParts.join(" · ")
         : cell.editable === false
           ? cell.hint
           : (lockReason ?? cell.hint),

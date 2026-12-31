@@ -139,12 +139,57 @@
   overflow: visible;
 }
 
+.pe-grid-cell-prior {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1000 auto;
+  min-width: 1em;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-weight: var(--font-weight-regular);
+}
+
+.pe-grid-cell-old {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.pe-grid-cell-arrow {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.pe-grid-cell-proposal {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--font-weight-regular);
+}
+
 .pe-grid-cell-value {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.pe-grid-cell:has(> .pe-grid-cell-prior) > .pe-grid-cell-value {
+  flex: 0 0 auto;
+  max-width: calc(100% - 1em - 6px);
+}
+
+.pe-grid-cell[data-grid-kind="number"]:has(> .pe-grid-cell-prior) > .pe-grid-cell-prior {
+  margin-inline-start: auto;
+}
+
+.pe-grid-cell[data-contest]:not([data-staged="pea"]) > .pe-grid-cell-value {
+  color: var(--ink);
 }
 
 .pe-grid-cell[data-grid-kind="number"] {
