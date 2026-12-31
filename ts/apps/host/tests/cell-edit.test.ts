@@ -1,3 +1,4 @@
+import { stageGridEdits } from "../../../packages/ui/src/grid/staging.ts";
 import {
   bindFile,
   bindWork,
@@ -1111,4 +1112,76 @@ test("S14: partial human parameter edit stages valid cells and reports bad parse
   );
   expect(peaPartial).toMatchObject({ ok: false, kind: "refused" });
   expect((await doc()).targets[canonicalTargetKey(c2)]).toBeUndefined();
+});
+
+test.each([
+  ["30", "31"],
+  ["bad", "31"],
+  ["31", "bad"],
+  ["31", "31"],
+])("grid paste onto one type: %s then %s", async (first, second) => {
+  const h = await open();
+  const key = parameterValuesWork(document);
+  const view = async () => (await h.workspace.view(key, key.route))!;
+  const paste = (values: string[]) =>
+    stageGridEdits(
+      {
+        key,
+        doc: undefined,
+        async edit(edits, label, options) {
+          const result = await h.edit(
+            {
+              ...h.request([...edits], [{ key, revision: (await view()).revision }], label),
+              ...options,
+            },
+            h.by,
+          );
+          return result.ok
+            ? { ok: true, revision: (await view()).revision, cells: result.cells }
+            : { ok: false, stale: false, error: "refused", cells: result.cells };
+        },
+      },
+      values.map((value, row) => {
+        const parameterId = row < 2 ? 11 : 12;
+        const canonical = {
+          ownerKind: "element-type",
+          stableTargetId: type,
+          parameterId,
+          scope: "type",
+        } as const;
+        return {
+          edit: {
+            rowId: String(row),
+            columnKey: "width",
+            coord: { row, col: 0 },
+            value,
+            intent: "value",
+          },
+          write: {
+            target: { at: "parameter", canonical },
+            text: value,
+            observed: {
+              elementId: 1,
+              uniqueId: type,
+              parameterId,
+              scope: "type",
+              storageType: "Double",
+              isReadOnly: false,
+              hasValue: true,
+              rawValue: "1",
+              displayUnit: { specTypeId: "length", symbol: "in" },
+            },
+          },
+        };
+      }),
+      crypto.randomUUID(),
+    );
+  expect(await paste(["20"])).toEqual([]);
+  const failed = await paste([first, second, "42"]);
+  expect(failed.map((f) => f.rowId)).toEqual(first === second ? [] : ["0", "1"]);
+  const entries = Object.values(parameterValuesDocSchema.parse((await view()).doc).targets);
+  expect(entries.map((e) => e.edit?.value)).toEqual([
+    { value: first === second ? "31" : "20", unit: "in" },
+    { value: "42", unit: "in" },
+  ]);
 });

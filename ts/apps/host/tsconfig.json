@@ -4,6 +4,7 @@
   "compilerOptions": {
     "erasableSyntaxOnly": true,
     "target": "ESNext",
+    "jsx": "react-jsx",
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "paths": {

@@ -332,7 +332,8 @@ async function stageParameters(
   writer: Writer,
   put: Put,
   refused: CellRefusal[],
-  drop?: (address: string, target: CellTarget) => void,
+  partial: boolean,
+  ids: Map<CellTarget, string>,
 ) {
   const parameters = request.edits.filter(
     (edit): edit is ParameterWrite => edit.target.at === "parameter",
@@ -390,6 +391,7 @@ async function stageParameters(
           if (current) checkObservation(document, current, expected);
           const canonical = owner(target, current, !!result);
           const id = canonicalTargetKey(canonical);
+          ids.set(target, id);
           const path = ["targets", id];
           if ("review" in edit || "drop" in edit) {
             const patch =
@@ -446,7 +448,7 @@ async function stageParameters(
         refused.push({ target: r.target, reason: r.error });
       else if ("patch" in r && put(held, r.target, r.patch, undefined, r.id) && r.check)
         checks.push({ target: r.target, edit: r.check });
-    if (refused.length && !drop) return;
+    if (refused.length && !partial) return;
     for (const [index, result] of (await detail(checks.map(({ edit }) => edit)))?.entries() ?? []) {
       const { target, edit } = checks[index]!;
       try {
@@ -455,7 +457,6 @@ async function stageParameters(
         checkObservation(document, result.current, edit.expected);
       } catch (error) {
         refused.push({ target, reason: message(error) });
-        if (drop && held) drop(workKey(held.key), target);
       }
     }
   } catch (error) {
@@ -609,11 +610,16 @@ export function cellEditor(deps: CellEditDeps) {
       writer.caller.kind === "human" &&
       !into &&
       request.edits.every((e) => e.target.at === "parameter" && ("text" in e || "value" in e));
-    const dropCell = (addr: string, t: CellTarget) => {
-      const d = drafts.get(addr);
-      if (d && !(d.cells = d.cells.filter((c) => c.target !== t)).length) drafts.delete(addr);
-    };
-    await stageParameters(request, deps, writer, put, refused, partial ? dropCell : undefined);
+    const ids = new Map<CellTarget, string>();
+    await stageParameters(request, deps, writer, put, refused, partial, ids);
+    if (partial && refused.length) {
+      const id = (target: CellTarget) => ids.get(target) ?? cellTargetId(target);
+      const blocked = new Set(refused.map(({ target }) => id(target)));
+      for (const [address, draft] of drafts) {
+        draft.cells = draft.cells.filter(({ target }) => !blocked.has(id(target)));
+        if (!draft.cells.length) drafts.delete(address);
+      }
+    }
     for (const edit of request.edits) {
       const { target } = edit;
       if (target.at === "parameter") continue;
