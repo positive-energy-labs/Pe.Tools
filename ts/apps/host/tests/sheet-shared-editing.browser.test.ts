@@ -8,6 +8,9 @@ import revitAnswers from "../../../packages/host-core/tests/project-home-answers
 import { gestures, openBrowser } from "@pe/browser";
 import {
   canonicalTargetKey,
+  type CanonicalTarget,
+  type ParameterValuesDoc,
+  type WorkHandle,
   decisionKey,
   decisionSubject,
   parameterValuesWork,
@@ -340,6 +343,30 @@ function assertWebBuilt() {
   ).toBe(resolveDesktopHostConfig().serviceName);
 }
 
+async function readParameterWork(pea: Awaited<ReturnType<typeof openMcpSession>>) {
+  const read = await runWork(pea, "parameter-values");
+  const answer = read.parsed.spilled
+    ? JSON.parse(readFileSync(String(read.parsed.path), "utf8"))
+    : read.parsed;
+  expect(answer, read.text).toMatchObject({ status: "succeeded" });
+  return answer.result as { doc: ParameterValuesDoc; handle: WorkHandle };
+}
+
+async function storedRevision(
+  pea: Awaited<ReturnType<typeof openMcpSession>>,
+  edits: [CanonicalTarget, string][],
+) {
+  let revision = 0;
+  await expect
+    .poll(async () => {
+      const { doc, handle } = await readParameterWork(pea);
+      revision = handle.revision;
+      return edits.map(([target]) => doc.targets[canonicalTargetKey(target)]?.edit);
+    })
+    .toMatchObject(edits.map(([, value]) => ({ by: "human", value })));
+  return revision;
+}
+
 async function openSheetHost(world: ReturnType<typeof createSheetWorld>) {
   const host = await bootHost({
     webRoot: webClient,
@@ -417,22 +444,7 @@ async function openSheetHost(world: ReturnType<typeof createSheetWorld>) {
       )
       .toBe(true);
   };
-  const paramWork = async () => {
-    const read = await runWork(pea, "parameter-values");
-    const answer = read.parsed.spilled
-      ? JSON.parse(readFileSync(String(read.parsed.path), "utf8"))
-      : read.parsed;
-    expect(answer, read.text).toMatchObject({ status: "succeeded" });
-    return answer.result as {
-      doc: {
-        targets: Record<
-          string,
-          { edit?: { acceptedBy?: string; value?: unknown }; suggestion?: { value?: unknown } }
-        >;
-      };
-      handle: { key: unknown };
-    };
-  };
+  const paramWork = () => readParameterWork(pea);
   return { host, pea, page, input, cellState, paste, setFilter, paramWork };
 }
 
@@ -1141,12 +1153,17 @@ test("Chromium: S13 exact shared gesture script passes end-to-end locally (type 
     totalPlaced: 37,
     hiddenCount: 35,
     stagePeaProposal: async () => {
-      const w = await runWork(pea, "parameter-values");
-      const rev = (w.parsed.result as { handle: { revision: number } }).handle.revision;
+      const rev = await storedRevision(pea, [
+        [TYPE_REF, "S13-TYPE-B"],
+        [INST1_REF, "S13-INST-HUMAN"],
+      ]);
       const staged = await runCells(pea, "parameter-values", rev, {
         edits: [{ target: { at: "parameter", canonical: INST2_REF }, text: "S13-PEA-PROP" }],
       });
-      expect(staged.parsed, staged.text).toMatchObject({ status: "succeeded" });
+      expect(staged.parsed, staged.text).toMatchObject({
+        status: "succeeded",
+        result: { ok: true },
+      });
     },
     triggerExternalChange: async () => {
       const caller = mintContext({ kind: "human", via: "local" });
@@ -1994,19 +2011,28 @@ test("Chromium: S13 cell shrink priority (old->0, arrow visible, new wins, conte
   await editCell('[data-grid-cell="0:2"]', "HUMAN-WINS");
   await editCell('[data-grid-cell="1:2"]', "VERY-LONG-STAGED-NEW-VALUE-EXCEEDING-CELL");
 
-  const w = await runWork(pea, "parameter-values");
-  const rev = (w.parsed.result as { handle: { revision: number } }).handle.revision;
+  const rev = await storedRevision(pea, [
+    [TYPE_REF, "S13-TYPE-B"],
+    [INST[0]!, "HUMAN-WINS"],
+    [INST[1]!, "VERY-LONG-STAGED-NEW-VALUE-EXCEEDING-CELL"],
+  ]);
   const staged = await runCells(pea, "parameter-values", rev, {
     edits: [
       { target: { at: "parameter", canonical: INST[0]! }, text: "PEA-ALT-VALUE" },
       { target: { at: "parameter", canonical: INST[2]! }, text: "S13-PEA-PROP" },
     ],
   });
-  expect(staged.parsed, staged.text).toMatchObject({ status: "succeeded" });
-
-  await expect
-    .poll(() => measureCell('[data-grid-cell="0:2"]'))
-    .toMatchObject({ valText: "HUMAN-WINS", contest: true });
+  try {
+    expect(staged.parsed, staged.text).toMatchObject({ status: "succeeded", result: { ok: true } });
+    await expect
+      .poll(() => measureCell('[data-grid-cell="0:2"]'))
+      .toMatchObject({ valText: "HUMAN-WINS", contest: true });
+  } catch (cause) {
+    const { doc, handle } = await readParameterWork(pea);
+    const hostCell = doc.targets[canonicalTargetKey(INST[0]!)];
+    const pageCell = await measureCell('[data-grid-cell="0:2"]');
+    throw new Error(JSON.stringify({ revision: handle.revision, hostCell, pageCell }), { cause });
+  }
 
   const mType = (await measureCell('[data-grid-cell="0:1"]'))!;
   expect(mType.valText).toBe("S13-TYPE-B");
