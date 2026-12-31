@@ -46,6 +46,9 @@ export interface RunReceipt {
   sessionId?: string;
   documentKey?: string;
   sourceHash?: string;
+  requestHash?: string;
+  phase?: "queued" | "executing" | "stopping";
+  waitingFor?: string;
   status: "running" | "succeeded" | "failed" | "cancelled" | "timed_out" | "unknown";
   startedAt: number;
   durationMs?: number;
@@ -164,55 +167,55 @@ export function makeRunner(
     tx.update(run)
       .set({
         status: "unknown",
-        receiptJson: sql`json_set(${run.receiptJson}, '$.status', 'unknown', '$.verdict', 'unknown', '$.effect', 'unknown', '$.failureClass', 'interrupted')`,
+        receiptJson: sql`json_set(json_remove(${run.receiptJson}, '$.phase'), '$.status', 'unknown', '$.verdict', 'unknown', '$.effect', 'unknown', '$.failureClass', 'interrupted')`,
       })
       .where(eq(run.status, "running"))
       .run();
   });
-  let worker: ChildProcess | undefined;
-  let owner: string | undefined;
-  let generation = 0;
-  let queue = Promise.resolve();
-  let closed = false;
+  const queues = new Map<string | undefined, Promise<void>>();
+  const closing = new AbortController();
   const jobs = new Map<
     string,
-    { control: AbortController; ownerKey: string; promise: Promise<RunReceipt> }
-  >();
-  const retire = () => {
-    worker?.kill("SIGKILL");
-    worker = undefined;
-  };
-  const acquire = (principal: string, root: string) => {
-    if (owner !== principal || generation >= 128) retire();
-    if (!worker) {
-      generation = 0;
-      owner = principal;
-      const proc = spawnHostChild(
-        "run-ts",
-        process.execPath,
-        [
-          "--permission",
-          "--experimental-vm-modules",
-          "--max-old-space-size=192",
-          "--allow-fs-read=" + sdk,
-          "--allow-fs-read=" + root,
-          "--allow-fs-write=" + root,
-          join(sdk, "runner/src/runs/worker.ts"),
-        ],
-        {
-          stdio: ["ignore", "ignore", "ignore", "ipc"],
-          windowsHide: true,
-          env: { SystemRoot: process.env.SystemRoot },
-        },
-      );
-      const lost = () => {
-        if (worker === proc) worker = undefined;
-      };
-      proc.on("error", lost).on("exit", lost);
-      worker = proc;
+    {
+      control: AbortController;
+      promise: Promise<RunReceipt>;
+      settled: Map<string, string>;
+      receipt: RunReceipt;
     }
-    generation++;
-    return worker;
+  >();
+  type Worker = { proc: ChildProcess; owner: string; uses: number };
+  let idle: Worker | undefined;
+  const acquire = (owner: string, root: string): Worker => {
+    const cached = idle;
+    idle = undefined;
+    if (cached?.owner === owner && cached.proc.connected && cached.uses < 128) {
+      cached.uses++;
+      return cached;
+    }
+    cached?.proc.kill("SIGKILL");
+    const proc = spawnHostChild(
+      "run-ts",
+      process.execPath,
+      [
+        "--permission",
+        "--experimental-vm-modules",
+        "--max-old-space-size=192",
+        "--allow-fs-read=" + sdk,
+        "--allow-fs-read=" + root,
+        "--allow-fs-write=" + root,
+        join(sdk, "runner/src/runs/worker.ts"),
+      ],
+      {
+        stdio: ["ignore", "ignore", "ignore", "ipc"],
+        windowsHide: true,
+        env: { SystemRoot: process.env.SystemRoot },
+      },
+    );
+    const lost = () => {
+      if (idle?.proc === proc) idle = undefined;
+    };
+    proc.on("error", lost).on("exit", lost);
+    return { proc, owner, uses: 1 };
   };
   const save = (r: RunReceipt) => {
     const row = { status: r.status, receiptJson: JSON.stringify(r) };
@@ -232,9 +235,9 @@ export function makeRunner(
     const { runId } = r;
     const principal = r.callerKey ?? runPrincipal(identity);
     const root = join(artifacts, principal);
-    const bridgeRun = runBridge(bridge, request, identity, signal);
+    const bridgeRun = runBridge(bridge, { ...request, runId }, identity, signal);
     const pending = new Set<string>();
-    const settled = new Map<string, string>();
+    const settled = jobs.get(runId)!.settled;
     const stepEffects = new Map<string, RunEffect>();
     const flush = (tx: PeDbConnection) => {
       for (const [id, state] of settled)
@@ -243,7 +246,7 @@ export function makeRunner(
     const done = Promise.withResolvers<unknown>();
     const stop = () => done.reject(signal.reason);
     signal.addEventListener("abort", stop, { once: true });
-    const timer = setTimeout(() => control.abort("timed_out"), request.timeoutMs);
+    let worker: Worker | undefined;
     let proc: ChildProcess | undefined;
     const lost = (reason: Error | number | null, code?: string | null) => {
       r.failureClass = "worker_exit";
@@ -368,13 +371,16 @@ export function makeRunner(
       [...stepEffects.values()].reduce(mergeEffect, "unchanged" as RunEffect);
     try {
       signal.throwIfAborted();
+      r.phase = "executing";
+      save(r);
       mkdirSync(root, { recursive: true });
       if (request.language === "ts") {
         const source = typescript(request);
-        proc = acquire(
+        worker = acquire(
           JSON.stringify([principal, request.mode, request.allowIrreversible, !!request.source]),
           root,
         );
+        proc = worker.proc;
         proc.once("error", lost).once("exit", lost).on("message", message);
         const input = payload(request.input, root);
         proc.send({ runId, source, root, input, spilled: input !== request.input });
@@ -394,11 +400,15 @@ export function makeRunner(
       r.verdict = "ok";
       r.effect = totalEffect();
     } catch (error) {
-      if (proc && worker === proc) retire();
+      proc?.kill("SIGKILL");
       const abortReason = signal.aborted ? String(signal.reason) : undefined;
       control.abort();
       let directCsEnv: OpEnvelope | undefined;
-      for (const [id, env] of await bridgeRun.reconcile(abortReason)) {
+      if (abortReason && pending.size) {
+        r.phase = "stopping";
+        save(r);
+      }
+      for (const [id, env] of await bridgeRun.reconcile(abortReason, closing.signal)) {
         pending.delete(id);
         settled.set(id, env ? stepStateOf(env) : "unknown");
         stepEffects.set(id, env ? effectOf(env.effectKnowledge) : "unknown");
@@ -433,7 +443,11 @@ export function makeRunner(
         if (error instanceof Error && "envelope" in error) r.result = error.envelope;
       }
     } finally {
-      clearTimeout(timer);
+      if (worker && r.status === "succeeded") {
+        if (closing.signal.aborted || idle) worker.proc.kill("SIGKILL");
+        else idle = worker;
+      }
+      delete r.phase;
       signal.removeEventListener("abort", stop);
       proc?.off("message", message).off("error", lost).off("exit", lost);
       jobs.delete(runId);
@@ -458,6 +472,21 @@ export function makeRunner(
     }
     return r;
   };
+  const progress = (r: RunReceipt) => {
+    if (r.phase === "queued") {
+      for (const { receipt } of jobs.values()) {
+        if (
+          receipt.sessionId === r.sessionId &&
+          receipt.runId !== r.runId &&
+          receipt.phase !== "queued"
+        ) {
+          r.waitingFor = receipt.runId;
+          break;
+        }
+      }
+    }
+    return r;
+  };
   const get = (id: string): RunReceipt | undefined => {
     const row = db.db.select().from(run).where(eq(run.id, id)).get();
     if (!row) return undefined;
@@ -467,7 +496,9 @@ export function makeRunner(
       .where(eq(runStep.runId, id))
       .orderBy(asc(runStep.dispatchedMs), asc(runStep.requestId))
       .all();
-    return { ...(JSON.parse(row.receiptJson) as RunReceipt), steps };
+    const live = jobs.get(id);
+    if (live) for (const step of steps) step.state = live.settled.get(step.requestId) ?? step.state;
+    return progress({ ...(JSON.parse(row.receiptJson) as RunReceipt), steps });
   };
   const reconcile = async (id: string): Promise<RunReceipt | undefined> => {
     const cur = get(id);
@@ -516,25 +547,26 @@ export function makeRunner(
   const start = (request: RunRequest, identity: RequestIdentityValue) => {
     const ownerKey = runPrincipal(identity);
     const runId = request.runId ?? randomUUID();
-    if (request.runId) {
-      const existing =
-        jobs.get(runId) ??
-        ((row) =>
-          row && { ownerKey: row.callerKey, promise: reconcile(runId).then((x) => x ?? row) })(
-          get(runId),
-        );
-      if (existing) {
-        if (identity.readOnly && existing.ownerKey !== ownerKey)
-          throw Object.assign(Error("Run id conflict"), { status: 409 });
-        return { runId, result: existing.promise };
-      }
+    const requestHash = createHash("sha256")
+      .update(JSON.stringify({ ...request, runId }))
+      .digest("hex");
+    const existing = request.runId && get(runId);
+    if (existing) {
+      if (existing.callerKey !== ownerKey || existing.requestHash !== requestHash)
+        throw Object.assign(Error("Run id conflict"), { status: 409 });
+      return {
+        runId,
+        result: jobs.get(runId)?.promise ?? reconcile(runId).then((x) => x ?? existing),
+      };
     }
     const admission = db.admission();
     if (!admission.open) throw Error(admission.reason);
-    if (closed || jobs.size >= 32) throw Error("Run queue unavailable");
+    if (closing.signal.aborted || jobs.size >= 32) throw Error("Run queue unavailable");
     const r: RunReceipt = {
       runId,
       rootRunId: runId,
+      requestHash,
+      phase: "queued",
       status: "running",
       startedAt: Date.now(),
       language: request.language,
@@ -553,14 +585,22 @@ export function makeRunner(
     save(r);
     const control = new AbortController();
     const completion = Promise.withResolvers<RunReceipt>();
-    jobs.set(runId, { control, ownerKey, promise: completion.promise });
+    const timer = setTimeout(() => control.abort("timed_out"), request.timeoutMs);
+    const result = completion.promise.finally(() => clearTimeout(timer));
+    jobs.set(runId, { control, promise: result, settled: new Map(), receipt: r });
     const withdraw = () => {
       jobs.delete(runId);
+      delete r.phase;
+      const status = control.signal.reason;
       Object.assign(r, {
-        status: "cancelled",
-        verdict: "cancelled",
+        status,
+        verdict: status,
         effect: "unchanged",
-        failureClass: "cancelled",
+        failureClass: status,
+        error:
+          status === "timed_out"
+            ? "Timed out in the queue. Nothing ran."
+            : "Stopped in the queue. Nothing ran.",
         durationMs: Date.now() - r.startedAt,
       });
       try {
@@ -572,13 +612,17 @@ export function makeRunner(
       }
     };
     control.signal.addEventListener("abort", withdraw, { once: true });
-    const result = completion.promise;
-    queue = queue.then(async () => {
+    const key = request.sessionId;
+    const queue = (queues.get(key) ?? Promise.resolve()).then(async () => {
       control.signal.removeEventListener("abort", withdraw);
       if (!control.signal.aborted)
         await execute(request, identity, control, r).then(completion.resolve, completion.reject);
     });
 
+    queues.set(key, queue);
+    void queue.then(() => {
+      if (queues.get(key) === queue) queues.delete(key);
+    });
     return { runId, result };
   };
   return {
@@ -589,10 +633,10 @@ export function makeRunner(
       db.db
         .select({ receiptJson: sql<string>`json_remove(${run.receiptJson}, '$.result')` })
         .from(run)
-        .orderBy(desc(run.createdMs))
+        .orderBy(desc(eq(run.status, "running")), desc(run.createdMs))
         .limit(50)
         .all()
-        .map((row): RunReceipt => JSON.parse(row.receiptJson)),
+        .map((row): RunReceipt => progress(JSON.parse(row.receiptJson))),
     cancel(id: string) {
       const job = jobs.get(id);
       if (!job) return false;
@@ -600,10 +644,10 @@ export function makeRunner(
       return true;
     },
     async close() {
-      closed = true;
+      closing.abort();
       for (const job of jobs.values()) job.control.abort("cancelled");
-      retire();
-      await queue;
+      idle?.proc.kill("SIGKILL");
+      await Promise.all(queues.values());
     },
   };
 }

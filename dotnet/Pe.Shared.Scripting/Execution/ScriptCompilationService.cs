@@ -5,6 +5,7 @@ using Microsoft.CodeAnalysis.Emit;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.Scripting.Analysis;
 using Pe.Shared.Scripting.Diagnostics;
+using System.Reflection;
 using System.Text;
 
 namespace Pe.Shared.Scripting.Execution;
@@ -58,7 +59,7 @@ public sealed class ScriptCompilationService(
 
         using var assemblyStream = new MemoryStream();
         var emit = diagnostics.Count == 0 ? compilation.Emit(assemblyStream,
-            options: new EmitOptions(debugInformationFormat: DebugInformationFormat.Embedded), cancellationToken: cancellationToken) : null;
+            options: new EmitOptions(debugInformationFormat: DebugInformationFormat.Embedded, instrumentationKinds: [InstrumentationKind.ModuleCancellation]), cancellationToken: cancellationToken) : null;
         var hints = new ScriptCompilerHints(compilation, cancellationToken);
         diagnostics.AddRange((emit?.Diagnostics ?? compilation.GetDiagnostics(cancellationToken))
             .Where(d => d.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning ||
@@ -70,6 +71,12 @@ public sealed class ScriptCompilationService(
                 diagnostics.Add(new("compile", ScriptDiagnosticSeverity.Error, $"Experimental API requires optIn: {id}.", null, id));
         var success = emit?.Success == true && !diagnostics.Any(d => d.Severity == ScriptDiagnosticSeverity.Error);
         return new(success, success ? assemblyStream.ToArray() : null, diagnostics, result);
+    }
+
+    public static void BindCancellation(Assembly script, CancellationToken token) {
+        var field = script.GetType("<PrivateImplementationDetails>")?.GetField("ModuleCancellationToken", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)
+            ?? throw new InvalidOperationException("The compiled script has no module cancellation token.");
+        field.SetValue(null, token);
     }
 
     private static CSharpCompilationOptions CreateCompilationOptions(IReadOnlyList<string>? optIn) {

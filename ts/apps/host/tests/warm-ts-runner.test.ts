@@ -1,3 +1,4 @@
+import { settle } from "./settle.ts";
 import { claimsPeHttpPath } from "../src/plugin.ts";
 import { mintContext, retireContext } from "../src/page-identity.ts";
 import { reveal } from "@pe/host-contracts/credential-read";
@@ -653,11 +654,16 @@ test("F1: Stop, lost reply, delayed settle reconcile committed writes with effec
   );
   await expect.poll(() => claims.has(`${delayedId}:1`)).toBe(true);
   runner.cancel(delayedId);
-  const delayedFirst = await delayedJob.result;
-  expect(delayedFirst.effect).toBe("unknown");
-  expect(runner.get(delayedId)?.steps).toEqual([
-    expect.objectContaining({ requestId: `${delayedId}:1`, state: "unknown" }),
-  ]);
+  await expect.poll(() => runner.get(delayedId)?.phase).toBe("stopping");
+  const waiting = run("export default 1", { timeoutMs: 300 });
+  expect(runner.get(waiting.runId)).toMatchObject({ phase: "queued", waitingFor: delayedId });
+  expect(await waiting.result).toMatchObject({
+    status: "timed_out",
+    effect: "unchanged",
+    invokedCalls: [],
+    error: expect.stringContaining("Nothing ran"),
+  });
+  expect(runner.get(delayedId)).toMatchObject({ status: "running", phase: "stopping" });
   walls++;
   rev++;
   claims.set(
@@ -668,6 +674,7 @@ test("F1: Stop, lost reply, delayed settle reconcile committed writes with effec
       result: { runId: `${delayedId}:1`, verdict: "ok", mode: "commit", result: { walls } },
     }),
   );
+  expect(await delayedJob.result).toMatchObject({ status: "succeeded", effect: "confirmed" });
   const reconciled = await runner.reconcile(delayedId);
   expect(reconciled).toMatchObject({ status: "succeeded", verdict: "ok", effect: "confirmed" });
   expect(reconciled?.steps).toEqual([
@@ -959,4 +966,53 @@ test("F8: read-only remote callers cannot read owner result/error while keeping 
     member: "ts:@pe/ducts#hashCanonical",
   });
   expect(crossReplay.status).toBe(409);
+});
+
+test("Stop follows the Pea turn through the Host and leaves another session running", async () => {
+  const host = await bootHost({ exchange: () => jsonReply({}) });
+  cleanup.push(host.close);
+  const root = { thread: randomUUID(), turn: randomUUID() };
+  const child = { thread: randomUUID(), turn: randomUUID() };
+  await settle(host.runs.open(root, [], false));
+  await settle(host.runs.open(child, [root], false));
+  const pea = host.inProc.fetch({
+    ...caller,
+    caller: { kind: "pea", context: "chat", thread: child.thread, run: child, root },
+  });
+  const human = host.inProc.fetch(caller);
+  const runId = randomUUID();
+  const post = (send: typeof human, body: object) =>
+    send(IN_PROC_BASE_URL + "/runs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ language: "ts", timeoutMs: 12000, ...body }),
+    });
+  const read = async () => (await human(IN_PROC_BASE_URL + "/runs/" + runId)).json();
+  const first = post(pea, {
+    sessionId: "one",
+    runId,
+    source: 'import {revit} from "@pe/revit"; await revit().servePing(); while(true){}',
+  });
+  await expect.poll(read).toMatchObject({ phase: "executing", invokedCalls: ["servePing"] });
+  const second = await post(human, { sessionId: "two", source: "export default 42" });
+  expect(await second.json()).toMatchObject({ status: "succeeded", result: 42 });
+  expect(await read()).toMatchObject({ status: "running" });
+  await settle(host.runs.apply({ type: "stop-requested", ...root }));
+  expect(await (await first).json()).toMatchObject({ status: "cancelled" });
+  expect(
+    await (await post(human, { sessionId: "one", source: "export default 12" })).json(),
+  ).toMatchObject({ result: 12 });
+});
+
+test("replay requires the same request while running and after settlement", async () => {
+  const { run } = fixture();
+  const runId = randomUUID();
+  const source = "export default input=>input";
+  const request = { runId, input: 5 };
+  const first = run(source, request);
+  expect(() => run("export default 6", request)).toThrow("Run id conflict");
+  expect(await first.result).toMatchObject({ result: 5 });
+  expect(() => run("export default 6", request)).toThrow("Run id conflict");
+  expect(() => run(source, { runId, input: 6 })).toThrow("Run id conflict");
+  expect(await run(source, request).result).toMatchObject({ result: 5 });
 });

@@ -16,6 +16,7 @@ import {
   type OpEnvelope,
   type OpenFence,
 } from "@positive-energy/sdk-client/protocol";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { reads, writes, operatorReads, operatorWrites, eventMethods } from "../../sdk/revit.ts";
 import { nouns } from "../../sdk/sdk.ts";
@@ -132,24 +133,35 @@ const nextFence = (pin: OpenFence, env: OpEnvelope): OpenFence | undefined => {
   if (typeof n.revision === "number" && n.revision >= pin.revisionSequence)
     return { ...pin, revisionSequence: n.revision };
 };
-export async function fetchClaim(pipe: RevitPipeClient, id: string, reason?: string) {
+export async function fetchClaim(
+  pipe: RevitPipeClient,
+  id: string,
+  reason?: string,
+  closing?: AbortSignal,
+) {
   const res =
     reason !== undefined
       ? await pipe.cancelOp(id, { reason, signal: AbortSignal.timeout(350) }).catch(() => undefined)
       : undefined;
   if (settled(res?.currentEnvelope)) return res!.currentEnvelope!;
-  const got = await pipe
-    .getOp(id, { signal: AbortSignal.timeout(reason !== undefined ? 250 : 350) })
-    .catch(() => undefined);
-  return settled(got) ? got! : null;
+  let missing = 0;
+  for (;;) {
+    const got = await pipe.getOp(id, { signal: AbortSignal.timeout(350) }).catch(() => undefined);
+    if (settled(got)) return got!;
+    if (reason === undefined || closing?.aborted) return null;
+    if (got) missing = 0;
+    else if (!res?.currentEnvelope || ++missing >= 3) return null;
+    await delay(150);
+  }
 }
 
 export function runBridge(
   bridge: Bridge,
-  parent: RunRequest,
+  parent: RunRequest & { runId: string },
   identity: RequestIdentityValue,
   signal: AbortSignal,
 ) {
+  const hostIdentity = () => ({ ...identity, requestId: crypto.randomUUID(), runId: parent.runId });
   let selected: Promise<RevitPipeClient> | undefined;
   let previewed = false;
   let pinned = parent.expectedFence;
@@ -160,11 +172,11 @@ export function runBridge(
     envelopes.set(id, env),
     env
   );
-  const reconcile = async (reason?: string) =>
+  const reconcile = async (reason?: string, closing?: AbortSignal) =>
     new Map(
       await Promise.all(
         [...unsettled].map(async ([id, pipe]) => {
-          const env = await fetchClaim(pipe, id, reason);
+          const env = (await fetchClaim(pipe, id, reason, closing)) ?? envelopes.get(id);
           return [id, env ? save(id, env) : null] as const;
         }),
       ),
@@ -191,7 +203,7 @@ export function runBridge(
       return readDocument(input as Parameters<typeof readDocument>[0], async (documentKey) => {
         if (!bridge.door) throw Error("Host unavailable");
         const answer = await bridge.door
-          .client(identity)
+          .client(hostIdentity())
           .invoke(
             "operation.call",
             { body: { key: "settings.tiers.read", request: { owner: "read-document" } } },
@@ -213,15 +225,13 @@ export function runBridge(
       )
         throw Error("Host writes require commit");
       if (!bridge.door) throw Error("Host unavailable");
-      return bridge.door
-        .client({ ...identity, requestId: crypto.randomUUID() })
-        .invoke(key, input, {
-          signal,
-          headers: {
-            ...(parent.documentKey && { [HOST_RPC_DOCUMENT_KEY_HEADER]: parent.documentKey }),
-            ...(parent.sessionId && { [HOST_RPC_BRIDGE_SESSION_HEADER]: parent.sessionId }),
-          },
-        });
+      return bridge.door.client(hostIdentity()).invoke(key, input, {
+        signal,
+        headers: {
+          ...(parent.documentKey && { [HOST_RPC_DOCUMENT_KEY_HEADER]: parent.documentKey }),
+          ...(parent.sessionId && { [HOST_RPC_BRIDGE_SESSION_HEADER]: parent.sessionId }),
+        },
+      });
     }
     const { operator } = bridge;
     const operatorMethod = z.enum([...operatorReads, ...operatorWrites]).safeParse(method).data;

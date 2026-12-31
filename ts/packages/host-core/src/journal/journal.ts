@@ -131,6 +131,7 @@ interface PersistedBoundRetirement {
   claimedHomeWrites?: number[];
 }
 interface Draft {
+  readonly runId?: string;
   readonly id: string;
   readonly key: string;
   readonly caller: Caller;
@@ -1700,6 +1701,7 @@ export const makeJournal = () =>
         }
         const draft: Draft = {
           id,
+          ...(by.runId && { runId: by.runId }),
           key: cmd.key,
           caller,
           target: bound.target ?? options?.target ?? { kind: "host" },
@@ -1773,9 +1775,14 @@ export const makeJournal = () =>
         );
       });
 
+    const activeRuns = new Map<() => void, Caller>();
     const cancelRun = (run: { readonly thread: string; readonly turn: string }) =>
       Effect.gen(function* () {
         const family = book.family(run);
+        for (const [stop, caller] of activeRuns) {
+          const agent = agentOf(caller);
+          if ([agent?.run, agent?.root].some((ref) => ref && family.has(runKey(ref)))) stop();
+        }
         const preSignalled = yield* db.read((tx) =>
           tx
             .select({ id: command.id })
@@ -1971,6 +1978,11 @@ export const makeJournal = () =>
     });
 
     const registry = RunRegistry.of({
+      onStop: (caller, stop) => {
+        if (book.refusal(caller, "admit")) stop();
+        else activeRuns.set(stop, caller);
+        return () => activeRuns.delete(stop);
+      },
       open: (run, ancestors, stopRequested) =>
         Effect.suspend(() => {
           book.open(run, ancestors, stopRequested);

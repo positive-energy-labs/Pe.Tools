@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Code, stringify } from "@pe/ui/editor";
 import { List, Scroll, useCollection } from "@pe/ui/list";
 import { ArtifactFrame } from "@pe/ui/pane";
@@ -12,6 +12,11 @@ type Run = {
   language: string;
   mode: string;
   status: string;
+  sessionId?: string;
+  documentKey?: string;
+  phase?: string;
+  waitingFor?: string;
+  error?: string;
   startedAt: number;
   verdict?: string;
   effect?: "confirmed" | "unchanged" | "unknown";
@@ -28,6 +33,12 @@ type Run = {
   steps?: { requestId: string; method: string; state: string }[];
 };
 
+const phaseOf = (r: Run) =>
+  r.waitingFor
+    ? "Waiting for run " + r.waitingFor
+    : r.phase === "stopping"
+      ? "Stop requested · waiting for Revit"
+      : r.phase;
 const verdictOf = (r: Run) => r.verdict ?? (r.status === "succeeded" ? "ok" : r.status);
 const readJson = async <T,>(path: string): Promise<T> => {
   const res = await explicitHostFetch(path, { headers: { accept: "application/json" } });
@@ -42,22 +53,36 @@ export function RunsRoute() {
   const [detail, setDetail] = useState<Run | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
-  const load = useCallback(() => {
-    setBusy(true);
-    void readJson<Run[]>("/runs")
-      .then(
-        (d) => (setRuns(d), setError(null)),
-        (e) => setError(String(e)),
-      )
-      .finally(() => setBusy(false));
-  }, []);
-  useEffect(load, [load]);
+  const [refresh, setRefresh] = useState(0);
+  const load = () => setRefresh((n) => n + 1);
   useEffect(() => {
-    if (!runId) return setDetail(null);
-    void readJson<Run>(`/runs/${encodeURIComponent(runId)}`).then(setDetail, (e) =>
-      setError(String(e)),
-    );
-  }, [runId]);
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    setBusy(true);
+    const poll = async () => {
+      try {
+        const rows = await readJson<Run[]>("/runs");
+        if (disposed) return;
+        setRuns(rows);
+        const selected = runId ? await readJson<Run>(`/runs/${encodeURIComponent(runId)}`) : null;
+        if (disposed) return;
+        setDetail(selected);
+        setError(null);
+      } catch (e) {
+        if (!disposed) setError(String(e));
+      } finally {
+        if (!disposed) {
+          setBusy(false);
+          timer = setTimeout(poll, 2000);
+        }
+      }
+    };
+    void poll();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [runId, refresh]);
   const list = useCollection({
     nodes: useMemo(() => runs?.map((item) => ({ key: item.runId, item })) ?? [], [runs]),
     text: (r) =>
@@ -96,7 +121,9 @@ export function RunsRoute() {
             row={(r) => ({
               title: r.member ?? `${r.language} (${r.mode})`,
               meta: `${verdictOf(r)}${r.effect === "unknown" || (verdictOf(r) !== "ok" && r.effect === "confirmed") ? ` · ${r.effect}` : ""}${r.durationMs !== undefined ? ` · ${r.durationMs}ms` : ""}`,
-              sub: new Date(r.startedAt).toLocaleString(),
+              sub: r.phase
+                ? [phaseOf(r), r.invokedCalls?.at(-1), r.sessionId].filter(Boolean).join(" · ")
+                : new Date(r.startedAt).toLocaleString(),
             })}
           />
         </Scroll>
@@ -107,6 +134,7 @@ export function RunsRoute() {
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-head">{s.member ?? `${s.language} run`}</h1>
               <Chip>{s.mode}</Chip>
+              {s.phase && <Chip>{phaseOf(s)}</Chip>}
               <Chip
                 tone={
                   verdict === "failed" || verdict === "timed_out"
@@ -130,20 +158,30 @@ export function RunsRoute() {
               {s.durationMs !== undefined && (
                 <span className="font-mono text-small text-ink-2">{s.durationMs}ms</span>
               )}
-              {s.status === "running" && (
+              {s.status === "running" && s.phase !== "stopping" && (
                 <Button
                   kind="quiet"
                   label="Stop"
                   onPress={() =>
                     void explicitHostFetch(`/runs/${encodeURIComponent(s.runId)}/cancel`, {
                       method: "POST",
-                    }).then(load)
+                    })
+                      .then((response) => {
+                        if (!response.ok && response.status !== 404)
+                          throw Error(`Stop failed (${response.status})`);
+                        load();
+                      })
+                      .catch((e) => setError(String(e)))
                   }
                 />
               )}
             </div>
-            <p className="font-mono text-small text-ink-2">{s.runId}</p>
-            {s.failureClass && <OutcomeLine kind="refused" text={`Failure: ${s.failureClass}`} />}
+            <p className="font-mono text-small text-ink-2">
+              {[s.runId, s.sessionId, s.documentKey].filter(Boolean).join(" · ")}
+            </p>
+            {s.failureClass && (
+              <OutcomeLine kind="refused" text={s.error ?? `Failure: ${s.failureClass}`} />
+            )}
             {warn && (
               <OutcomeLine
                 kind="refused"
