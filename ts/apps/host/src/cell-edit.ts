@@ -161,8 +161,15 @@ async function parameterValue(
   if (reads && display?.typeId) {
     const unit = display.typeId;
     const answer = await reads.parse({ text, spec: display.specTypeId, unit });
-    if (!answer.ok || answer.value == null || !Number.isFinite(answer.value))
-      throw Error(answer.refusal ?? `Revit could not read "${text}"`);
+    if (!answer.ok || answer.value == null || !Number.isFinite(answer.value)) {
+      const label = display.symbol || display.label || display.typeId;
+      const reason = answer.refusal?.trim();
+      const generic =
+        !reason ||
+        /^Enter a value or a formula starting with "="\.\s*$/i.test(reason) ||
+        /^Revit could not read\b/i.test(reason);
+      throw Error(`Revit could not read "${text}" as ${label}${generic ? "." : `: ${reason}`}`);
+    }
     return { value: { value: normalizedNumber(answer.value), unit } };
   }
   const unit = display?.symbol || display?.label || display?.typeId || undefined;

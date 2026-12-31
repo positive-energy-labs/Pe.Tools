@@ -308,7 +308,7 @@ export function Sheet({
   const commit = async (edits: readonly GridCellEdit[]) => {
     const planned = planSheetCommit(all, edits, { targetOf, lockOf, settingLock, closed });
     if (!planned.ok) return staging.refuse(planned.refused);
-    if (work) await staging.stage(work, planned.sent, planned.label, true);
+    if (work) await staging.stage(work, planned.sent, planned.label);
   };
 
   const activeRow = active?.column.key === "value" ? active.row : null;

@@ -64,20 +64,27 @@ export function useGridStaging(onOutcome?: (outcome: WorkOutcome) => void) {
   return {
     refusal,
     onRefusal: (next: GridRefusal) => void report(next),
-    refuse: (items: readonly Omit<GridRefusal, "id">[]) => void report(gridRefusalOf(items)),
+    refuse: (items: readonly Omit<GridRefusal, "id" | "cells">[]) =>
+      void report(gridRefusalOf(items)),
     stage: async (
       work: EditWork,
       sent: readonly { readonly edit: GridCellEdit; readonly write: CellWrite }[],
       label: string,
-      keepUnmatched = false,
     ) => {
       if (!sent.length) return;
-      const next = gridRefusalOf(await stageGridEdits(work, sent, label, onOutcome));
-      setRefusal((was) =>
-        keepUnmatched
-          ? (next ?? (was && sent.some(({ edit }) => edit.rowId === was.rowId) ? null : was))
-          : next,
-      );
+      const failed = await stageGridEdits(work, sent, label, onOutcome);
+      setRefusal((was) => {
+        const prev = was ? (was.cells ?? [was]) : [];
+        const kept = prev.filter(
+          (c) => !sent.some(({ edit: e }) => e.rowId === c.rowId && e.columnKey === c.columnKey),
+        );
+        if (failed.length) return gridRefusalOf([...failed, ...kept]);
+        return !kept.length
+          ? null
+          : kept.length === prev.length
+            ? was
+            : { ...kept[0]!, id: was!.id, cells: kept };
+      });
     },
   };
 }
