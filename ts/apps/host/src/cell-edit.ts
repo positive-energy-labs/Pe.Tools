@@ -388,10 +388,10 @@ async function stageParameters(
             throw Error(result?.error ?? "Revit could not resolve the owner");
           const expected = "observed" in edit ? edit.observed : undefined;
           const current = result?.current ?? expected;
-          if (current) checkObservation(document, current, expected);
           const canonical = owner(target, current, !!result);
           const id = canonicalTargetKey(canonical);
           ids.set(target, id);
+          if (current) checkObservation(document, current, expected);
           const path = ["targets", id];
           if ("review" in edit || "drop" in edit) {
             const patch =
