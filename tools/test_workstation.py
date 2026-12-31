@@ -465,5 +465,41 @@ class CleanroomSdkWorkstationTests(unittest.TestCase):
         mocked.assert_called_once_with("dotnet", "tool", "run", "pe-sdk", "--", "doctor", "--json")
 
 
+class RestoreDotnetTests(unittest.TestCase):
+    def test_retries_once_without_http_cache_only_on_nu1603(self):
+        calls = []
+
+        def fake_runner(cmd, **_kwargs):
+            calls.append(cmd)
+            if len(calls) == 1:
+                return subprocess.CompletedProcess(
+                    cmd, 1, "Probe.csproj : error NU1603: PeSdk.Contracts 2.0.0-beta.10 was not found.\n", ""
+                )
+            return subprocess.CompletedProcess(cmd, 0, "Restored\n", "")
+
+        buf = io.StringIO()
+        with patch("sys.stdout", buf):
+            rc = workstation.restore_dotnet("Pe.Tools.slnx", "-p:Configuration=Debug.R24", runner=fake_runner)
+        self.assertEqual(0, rc)
+        self.assertEqual(2, len(calls))
+        self.assertNotIn("--no-http-cache", calls[0])
+        self.assertIn("--no-http-cache", calls[1])
+
+    def test_does_not_retry_other_restore_failures_or_success(self):
+        for first_rc, out in ((0, "Restored\n"), (1, "error NU1101: Unable to find package Foo.\n")):
+            with self.subTest(first_rc=first_rc):
+                calls = []
+
+                def fake_runner(cmd, **_kwargs):
+                    calls.append(cmd)
+                    return subprocess.CompletedProcess(cmd, first_rc, out, "")
+
+                buf = io.StringIO()
+                with patch("sys.stdout", buf):
+                    rc = workstation.restore_dotnet("Pe.Tools.slnx", runner=fake_runner)
+                self.assertEqual(first_rc, rc)
+                self.assertEqual(1, len(calls))
+
+
 if __name__ == "__main__":
     unittest.main()

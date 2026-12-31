@@ -9,6 +9,7 @@
         <PeProductVendorName>Positive Energy</PeProductVendorName>
         <PeProductName>Pe.Tools</PeProductName>
         <PeSdkCompanionVersion>$(PeSdkVersion)</PeSdkCompanionVersion>
+        <WarningsAsErrors>$(WarningsAsErrors);NU1603</WarningsAsErrors>
         <!-- English only: Roslyn's 13 translated resource folders were 6 MB per Revit year. -->
         <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
 

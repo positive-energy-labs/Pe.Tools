@@ -587,6 +587,39 @@ def doctor(as_json=False):
     return int(any(item["state"] == "block" for item in rows))
 
 
+def restore_dotnet(*args, cwd=ROOT, runner=subprocess.run):
+    def invoke(extra=()):
+        cmd = ("dotnet", "restore", *extra, *args)
+        print(f"Setup: {' '.join(cmd[:4])}", flush=True)
+        try:
+            result = runner(
+                resolve_command(cmd),
+                cwd=cwd,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+        except FileNotFoundError:
+            print("Missing executable: dotnet", file=sys.stderr)
+            return subprocess.CompletedProcess(cmd, 127, "", "")
+        if result.stdout:
+            sys.stdout.write(result.stdout)
+            sys.stdout.flush()
+        if result.stderr:
+            sys.stderr.write(result.stderr)
+            sys.stderr.flush()
+        return result
+
+    first = invoke()
+    if first.returncode != 0 and "NU1603" in (first.stdout + first.stderr):
+        print(
+            "Setup: NuGet resolved a different package version (NU1603); retrying once with --no-http-cache.",
+            flush=True,
+        )
+        return invoke(("--no-http-cache",)).returncode
+    return first.returncode
+
+
 def setup():
     def run(*args, cwd=ROOT, env=None):
         print(f"Setup: {' '.join(args[:4])}", flush=True)
@@ -608,10 +641,10 @@ def setup():
         print("Setup: Chromium already launches.")
 
     failed |= run("dotnet", "tool", "restore")
-    failed |= run("dotnet", "restore", "Pe.Tools.slnx", "-p:Configuration=Debug.R25")
+    failed |= restore_dotnet("Pe.Tools.slnx", "-p:Configuration=Debug.R25")
     # Restore the configurations that workspace verification and Host tests build after setup.
-    failed |= run("dotnet", "restore", "Pe.Tools.slnx", "-p:Configuration=Debug.R24")
-    failed |= run("dotnet", "restore", "dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "-p:Configuration=Release")
+    failed |= restore_dotnet("Pe.Tools.slnx", "-p:Configuration=Debug.R24")
+    failed |= restore_dotnet("dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "-p:Configuration=Release")
 
     if not failed:
         failed |= run("node", "ts/scripts/extract-api-index.ts")
