@@ -63,7 +63,7 @@ test("readSpill retrieves a 60,000-character quote-heavy spill whole without re-
       dir,
     });
     expect("isError" in part).toBe(false);
-    if ("isError" in part) throw Error(part.content);
+    if ("isError" in part || !("done" in part)) throw Error("Expected spill chunk");
     expect(JSON.stringify(part).length).toBeLessThanOrEqual(20_000);
     joined += part.content;
     chunks++;
