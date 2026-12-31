@@ -139,6 +139,20 @@
   overflow: visible;
 }
 
+.pe-grid-cell-prior,
+.pe-grid-cell-proposal {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--font-weight-regular);
+}
+
+.pe-grid-cell-prior {
+  color: var(--ink-2);
+}
+
 .pe-grid-cell-value {
   flex: 1 1 auto;
   min-width: 0;

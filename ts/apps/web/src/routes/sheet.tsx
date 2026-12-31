@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import * as A from "@pe/host-contracts/agent";
 import { decode } from "@pe/host-contracts/agent/subject-ref";
@@ -7,25 +7,14 @@ import * as G from "@pe/ui/grid";
 import { Pane, Split } from "@pe/ui/pane";
 import { Button, Empty, Input, press } from "@pe/ui/write";
 import { peClient } from "#/host/pe-client";
-import { cellWords } from "#/work/cell-words";
+import { feed } from "#/work/feed";
 import { parameterValuesWorkSpec, useParameterWork } from "#/work/parameter-work";
-import { formatParameterValue, scheduleCell, ReviewList, unreviewedNote } from "@pe/ui/parameters";
+import { scheduleCell } from "@pe/ui/parameters";
 import { RecordedDecisions } from "#/work/recorded-decisions";
 import { WorkRoute, type WorkSurface, type WorkView } from "#/work/work-route";
 
-const PTR = "/designFriction";
-const FIRM_TGT = { at: "setting", tier: "firm", owner: "ducts", path: ["designFriction"] } as const;
-const works = (showFirm: boolean) => ({
-  settings: {
-    route: "settings" as const,
-    schema: A.settingsRouteState.schema,
-    restoreLabel: "Restore Settings",
-    bind: () =>
-      showFirm ? { file: { home: "firm" as const, path: "Settings/ducts.json" } } : null,
-  },
-});
 type Snap = ReturnType<typeof A.scheduleGridSnapshotSchema.parse>;
-type GridRow = { kind: "s"; id: string; row: Snap["rows"][number] } | { kind: "f"; id: string };
+type GridRow = { id: string; row: Snap["rows"][number] };
 type Cat = { scheduleId: number; name: string };
 const EMPTY = { cat: [] as Cat[], snap: null as Snap | null, err: null as string | null };
 const readSched = async (key: string, target: A.ExecutionTarget, input = {}) => {
@@ -46,67 +35,107 @@ export const Route = createFileRoute("/sheet")({
 const sheetWork = parameterValuesWorkSpec("Restore Sheet");
 
 export function SheetRoute() {
-  const [showFirm, show] = useState(false);
-  return (
-    <WorkRoute
-      route="schedules"
-      work={sheetWork}
-      works={works(showFirm)}
-      screen={(s) => useSheetScreen(s, showFirm, () => show(!showFirm))}
-    />
-  );
+  return <WorkRoute route="schedules" work={sheetWork} screen={useSheetScreen} />;
 }
 
-function useSheetScreen(
-  s: WorkSurface<"schedules", typeof A.parameterValuesDocSchema, ReturnType<typeof works>>,
-  showFirm: boolean,
-  toggle: () => void,
-): WorkView {
+function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocSchema>): WorkView {
   const { page, patch, target, document } = s.place;
   const gridRef = useRef<G.GridHandle>(null);
   const [st, setSt] = useState(EMPTY);
   const [filter, setFilter] = useState("");
-
   const [tick, setTick] = useState(0);
+  const [stale, setStale] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [activeRow, setActiveRow] = useState<string | null>(null);
+  const loadedSeqRef = useRef<number>(-1);
   const pick = (xs: readonly Cat[]) =>
     xs.find((c) => c.name === page.schedule || `${c.scheduleId}` === page.schedule) ?? xs[0];
   const bump = () => setTick((n) => n + 1);
   useEffect(() => {
-    if (!target) return setSt(EMPTY);
+    if (!target) {
+      setSt(EMPTY);
+      setStale(false);
+      return;
+    }
     let live = true;
+    setLoading(true);
     const load = async () => {
+      const seqBefore = feed.seq ?? 0;
       const cat = (await readSched("schedule.grid.catalog", target)).schedules as Cat[];
       const c = pick(cat);
       const r =
         c && (await readSched("schedule.grid.snapshot", target, { scheduleId: c.scheduleId }));
-      if (live)
+      if (live) {
+        loadedSeqRef.current = Math.max(seqBefore, feed.seq ?? 0);
+        setStale(false);
+        setLoading(false);
         setSt({ cat, snap: r ? A.scheduleGridSnapshotSchema.parse(r.snapshot) : null, err: null });
+      }
     };
-    void load().catch((e: unknown) => live && setSt((v) => ({ ...v, err: String(e) })));
+    void load().catch((e: unknown) => {
+      if (live) {
+        setLoading(false);
+        setSt((v) => ({ ...v, err: String(e) }));
+      }
+    });
     return () => void (live = false);
   }, [target, page.schedule, tick]);
+
+  useEffect(() => {
+    if (!document) return;
+    const deps = [A.feedDep.document(document), A.feedDep.receipts(document)];
+    return feed.subscribe({
+      fact: (fact) => {
+        if (loadedSeqRef.current >= 0 && A.staleUnder({ seq: loadedSeqRef.current, deps }, fact))
+          setStale(true);
+      },
+      gap: () => {
+        if (loadedSeqRef.current >= 0) setStale(true);
+      },
+    });
+  }, [document]);
+
   const { cat, snap } = st;
-  const cols: G.GridColumn<GridRow>[] = (snap?.columns ?? []).map((c, i) => ({
-    key: `${c.columnNumber}`,
-    label: c.headerText || c.fieldName,
-    width: i ? 132 : 156,
-    pinned: !i,
-  }));
-  const data = (snap?.rows ?? []).filter((r) => r.kind === "Data");
+  const data = useMemo(() => (snap?.rows ?? []).filter((r) => r.kind === "Data"), [snap]);
+  const cols: G.GridColumn<GridRow>[] = useMemo(
+    () =>
+      (snap?.columns ?? []).map((c, i) => {
+        const sample = data
+          .map((r) => r.bindings.find((b) => b.columnNumber === c.columnNumber))
+          .find(Boolean);
+        const numeric = sample?.storageType === "Double" || sample?.storageType === "Integer";
+        const unit = sample?.displayUnit?.symbol || sample?.displayUnit?.label || undefined;
+        const base = c.headerText || c.fieldName;
+        const marks = [c.isCalculated && "· ƒ", c.isCombinedParameter && "· comb"].filter(Boolean);
+        return {
+          key: `${c.columnNumber}`,
+          label: [base, ...marks].join(" "),
+          unit,
+          kind: numeric ? "number" : "text",
+          width: i ? (numeric ? 140 : 152) : 156,
+          pinned: !i,
+        };
+      }),
+    [snap, data],
+  );
+  const names = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of data) {
+      const rowName = r.values[0]?.trim() || `Row ${r.rowNumber}`;
+      for (const b of r.bindings) {
+        for (const t of b.targets) {
+          if (!t.uniqueId || map.has(t.uniqueId)) continue;
+          map.set(t.uniqueId, t.scope === "type" ? t.elementLabel || rowName : rowName);
+        }
+      }
+    }
+    return map;
+  }, [data]);
   const terms = filter.split(",").flatMap((p) => (p.trim() ? [p.trim().toLowerCase()] : []));
   const visible = terms.length
     ? data.filter((r) => terms.some((t) => r.values.join(" ").toLowerCase().includes(t)))
     : data;
-  const sw = s.works.settings;
-  const firm = showFirm ? sw.doc?.fields?.[PTR] : null;
-  const firmEdit = firm?.edit;
-  const firmScope = { fields: { [PTR]: firm } };
-  const setCol = `${data[0]?.bindings.find((b) => b.isEditable)?.columnNumber ?? cols[1]?.key ?? ""}`;
-  const rows: GridRow[] = [
-    ...visible.map((row) => ({ kind: "s" as const, id: `row:${row.rowNumber}`, row })),
-    ...(showFirm ? [{ kind: "f" as const, id: `setting:${PTR}` }] : []),
-  ];
+  const rows: GridRow[] = visible.map((row) => ({ id: `row:${row.rowNumber}`, row }));
   const table = useParameterWork<GridRow>(
     s.work,
     s,
@@ -114,40 +143,17 @@ function useSheetScreen(
       rows,
       columns: cols,
       getRowId: (r) => r.id,
-      bind: (r, c, i) => {
-        if (r.kind === "s") return scheduleCell(r.row, c, i);
-        if (!i) return { value: "Firm · Design friction", editable: false };
-        if (c.key !== setCol) return { value: "", editable: false };
-        const raw = sw.doc?.basis?.rawContent;
-        const value = firmEdit
-          ? firmEdit.delete
-            ? ""
-            : formatParameterValue(firmEdit.value)
-          : raw
-            ? String(JSON.parse(raw).designFriction ?? "")
-            : "";
-        return { value, stagedBy: firmEdit?.by, target: FIRM_TGT };
-      },
+      nameOf: (id) => names.get(id) ?? null,
+      bind: (r, c, i) => scheduleCell(r.row, c, i),
     },
     "--pe.schedules.write",
     bump,
-    showFirm
-      ? {
-          refusal: unreviewedNote(firmScope, " in Firm settings"),
-          settings:
-            firmEdit && sw.key && sw.revision !== undefined
-              ? { work: { key: sw.key, revision: sw.revision }, fields: [PTR] }
-              : undefined,
-          row: firmEdit ? `Firm ${PTR}: ${formatParameterValue(firmEdit.value)}` : "",
-        }
-      : undefined,
   );
   const anchorOf = (key: A.DecisionKey): A.CellAnchor | null => {
     const ref = decode(key.subject);
     const uid = ref.ok && ref.value.keyKind === "UniqueId" ? ref.value.key : key.subject;
     const list = rows.toSorted((a, b) => Number(b.id === activeRow) - Number(a.id === activeRow));
     for (const r of list) {
-      if (r.kind !== "s") continue;
       const hit = r.row.bindings.filter((x) => x.targets.some((t) => t.uniqueId === uid));
       const b =
         hit.find((x) => x.parameterName === key.cell || `${x.parameterId}` === key.cell) ?? hit[0];
@@ -155,7 +161,7 @@ function useSheetScreen(
     }
     return null;
   };
-  const err = s.notice ?? st.err ?? s.work.error ?? sw.error;
+  const err = s.notice ?? st.err ?? s.work.error;
   const empty = !target ? "No document" : !snap ? "No schedule" : rows.length ? null : "No matches";
   const start = (
     <Pane id="sheet" title="Sheet">
@@ -177,7 +183,17 @@ function useSheetScreen(
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
-          <Button kind="quiet" label="Firm setting" pressed={showFirm} onPress={toggle} />
+          <Button
+            kind="quiet"
+            label="Refresh"
+            busy={loading}
+            data-stale={stale ? "" : undefined}
+            data-tone={stale ? "caution" : undefined}
+            hint={stale ? "Revit changed since this schedule was read" : "Read schedule again"}
+            onPress={bump}
+          >
+            {stale ? "Refresh · stale" : "Refresh"}
+          </Button>
           <span className="font-mono text-small text-ink-2">{`${visible.length}/${data.length}`}</span>
         </div>
         {empty ? (
@@ -192,7 +208,7 @@ function useSheetScreen(
             {...table.grid}
             onUndo={() => void press("--pe.work.undo", "human")}
             onActiveRowChange={setActiveRow}
-            rowAttrs={(r) => ({ "data-row-kind": r.kind === "f" ? "setting" : "schedule" })}
+            rowAttrs={() => ({ "data-row-kind": "schedule" })}
           />
         )}
       </div>
@@ -201,16 +217,6 @@ function useSheetScreen(
   const end = (
     <Pane id="evidence" title="Review & evidence" scroll="auto">
       {table.review}
-      {firm?.suggestion && (
-        <ReviewList
-          work={sw}
-          scope={firmScope}
-          words={cellWords("settings")}
-          current={() => undefined}
-          readOnly={s.readOnly}
-          onOutcome={s.onWorkOutcome}
-        />
-      )}
       {target && document && (
         <RecordedDecisions
           key={document}
@@ -222,6 +228,7 @@ function useSheetScreen(
     </Pane>
   );
   return {
+    stale,
     words: table.words,
     status: { says: err, blocked: Boolean(err) },
     verbs: table.verbs,

@@ -84,6 +84,8 @@ export interface GridCellDrift {
 
 export interface GridCellData {
   readonly value: string;
+  readonly priorValue?: string;
+  readonly proposal?: string;
   readonly stagedBy?: GridStagedBy;
   readonly pending?: boolean;
   readonly drift?: GridCellDrift | null;
@@ -549,8 +551,9 @@ export function Grid<TRow>({
       const row = rows[coord.row];
       const col = columns[coord.col];
       if (!row || !col || !canEditCell(coord)) return;
-      const baseline = draft.originalValue ?? getCellRef.current(row, col, coord).value;
-      if (rawText === baseline) return;
+      const cell = getCellRef.current(row, col, coord);
+      const baseline = draft.originalValue ?? cell.value;
+      if (rawText === baseline && cell.proposal === undefined) return;
       setNotice(null);
       setLocalRefusal(null);
       commitEdits([
@@ -1239,8 +1242,20 @@ export function Grid<TRow>({
                             data-grid-refused={refused ? "" : undefined}
                             data-damage={cell.drift || refused ? "" : undefined}
                             data-staged={cell.stagedBy}
-                            data-tone={cell.stagedBy === "pea" ? "pea" : undefined}
-                            data-wash={cell.stagedBy === "pea" ? "" : undefined}
+                            data-proposal={cell.proposal !== undefined ? "" : undefined}
+                            data-contest={
+                              cell.proposal !== undefined && cell.stagedBy ? "" : undefined
+                            }
+                            data-tone={
+                              cell.stagedBy === "pea" || cell.proposal !== undefined
+                                ? "pea"
+                                : undefined
+                            }
+                            data-wash={
+                              cell.stagedBy === "pea" || cell.proposal !== undefined
+                                ? ""
+                                : undefined
+                            }
                             onFocus={() => {
                               if (
                                 !state.draft &&
@@ -1312,7 +1327,20 @@ export function Grid<TRow>({
                               </>
                             ) : (
                               <>
-                                <span className="pe-grid-cell-value">{displayValue}</span>
+                                {cell.priorValue !== undefined ? (
+                                  <span className="pe-grid-cell-prior">
+                                    {`${cell.priorValue || "blank"} →`}
+                                  </span>
+                                ) : null}
+                                <span className="pe-grid-cell-value">
+                                  {displayValue ||
+                                    (cell.stagedBy || cell.proposal !== undefined ? "blank" : "")}
+                                </span>
+                                {cell.proposal !== undefined && cell.stagedBy ? (
+                                  <span className="pe-grid-cell-proposal" data-tone="pea">
+                                    {`pea: ${cell.proposal || "blank"}`}
+                                  </span>
+                                ) : null}
                                 {driftText !== null ? (
                                   <span className="pe-grid-drift-badge" data-tone="alarm">
                                     {driftText}

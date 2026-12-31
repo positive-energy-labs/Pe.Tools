@@ -363,7 +363,11 @@ async function openSheetHost(world: ReturnType<typeof createSheetWorld>) {
       if (!el) return null;
       return {
         value: el.querySelector(".pe-grid-cell-value")?.textContent ?? null,
+        prior: el.querySelector(".pe-grid-cell-prior")?.textContent ?? null,
         staged: el.dataset.staged ?? null,
+        proposal: "proposal" in el.dataset,
+        tone: el.dataset.tone ?? null,
+        wash: "wash" in el.dataset,
         active: "gridActive" in el.dataset,
         refused: "gridRefused" in el.dataset,
         alert: el.querySelector('[role="alert"]')?.textContent ?? null,
@@ -453,9 +457,26 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
   });
   expect(peaStage.parsed, peaStage.text).toMatchObject({ status: "succeeded" });
 
-  await expect.poll(() => cellState("0:1")).toMatchObject({ value: "500 CFM", staged: null });
-  expect(await cellState("1:1")).toMatchObject({ value: "500 CFM", staged: null });
+  await expect
+    .poll(() => cellState("0:1"))
+    .toMatchObject({
+      value: "420 CFM",
+      prior: "500 CFM →",
+      staged: null,
+      proposal: true,
+      tone: "pea",
+      wash: true,
+    });
+  expect(await cellState("1:1")).toMatchObject({
+    value: "420 CFM",
+    prior: "500 CFM →",
+    staged: null,
+    proposal: true,
+    tone: "pea",
+    wash: true,
+  });
   await expect.poll(bodyText).toContain("Pea proposes 1 value");
+  expect(await bodyText()).not.toContain("element type-ef");
   expect(await bodyText()).not.toContain("80 GPM");
 
   await expect
@@ -467,8 +488,18 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
 
   await expect.poll(() => input.click('[data-grid-cell="0:1"]')).toMatchObject({ outcome: "done" });
   await paste("450 CFM");
-  await expect.poll(() => cellState("0:1")).toMatchObject({ value: "450 CFM", staged: "human" });
-  expect(await cellState("1:1")).toMatchObject({ value: "450 CFM", staged: "human" });
+  await expect
+    .poll(() => cellState("0:1"))
+    .toMatchObject({
+      value: "450 CFM",
+      prior: "500 CFM →",
+      staged: "human",
+    });
+  expect(await cellState("1:1")).toMatchObject({
+    value: "450 CFM",
+    prior: "500 CFM →",
+    staged: "human",
+  });
 
   await expect
     .poll(() => input.click({ role: "button", name: "Write to Revit" }))
@@ -637,7 +668,7 @@ test("Chromium: Sheet filters 6 fans to 2, shows Pea + human drafts, previews hi
   await expect.poll(bodyText).toContain("Put back to 500 CFM.");
 }, 120_000);
 
-test("Chromium: J5 mixed paste rejects stale cell, blocks locked member write, keeps partial receipt on file failure, and Undo removes only firm setting draft", async () => {
+test("Chromium: stale paste rejects observed mismatch, blocks locked member write, and Undo clears staged draft", async () => {
   assertWebBuilt();
   const world = createSheetWorld();
   const { host, page, input, cellState, paste, setFilter, paramWork } = await openSheetHost(world);
@@ -645,68 +676,43 @@ test("Chromium: J5 mixed paste rejects stale cell, blocks locked member write, k
 
   await page.send("Page.navigate", { url: `${host.baseUrl}/sheet?target=${DOC_KEY}` });
   await expect.poll(bodyText).toContain("6/6");
+  expect(await bodyText()).not.toContain("Firm setting");
   await setFilter("EF-1");
   await expect.poll(bodyText).toContain("1/6");
-  await expect
-    .poll(() => input.click({ role: "button", name: "Firm setting" }))
-    .toMatchObject({ outcome: "done" });
-  await expect.poll(() => cellState("1:0")).toMatchObject({ value: "Firm · Design friction" });
 
   world.model.raw = "485";
   await expect.poll(() => input.click('[data-grid-cell="0:1"]')).toMatchObject({ outcome: "done" });
-  await input.press("Shift+ArrowDown");
-  await paste("450 CFM\n0.12");
+  await paste("450 CFM");
   await expect.poll(() => cellState("0:1")).toMatchObject({ refused: true });
   expect(await bodyText()).toContain("observed parameter changed");
   expect((await cellState("0:1"))?.staged).toBeNull();
-  expect((await cellState("1:1"))?.staged).toBeNull();
   const staleCheck = await paramWork();
   expect(staleCheck.doc.targets).toEqual({});
 
   world.model.raw = "500";
   await input.press("Escape");
   await expect.poll(() => input.click('[data-grid-cell="0:1"]')).toMatchObject({ outcome: "done" });
-  await input.press("Shift+ArrowDown");
-  await paste("450 CFM\n0.12");
-  await expect.poll(() => cellState("0:1")).toMatchObject({ value: "450 CFM", staged: "human" });
-  await expect.poll(() => cellState("1:1")).toMatchObject({ value: "0.12", staged: "human" });
+  await paste("450 CFM");
+  await expect
+    .poll(() => cellState("0:1"))
+    .toMatchObject({
+      value: "450 CFM",
+      prior: "500 CFM →",
+      staged: "human",
+    });
 
   await expect
     .poll(() => input.click({ role: "button", name: "Write to Revit" }))
     .toMatchObject({ outcome: "done" });
-  await expect.poll(bodyText).toContain("Firm /designFriction: 0.12");
   world.model.locked = true;
   await expect
     .poll(() => input.click({ role: "button", name: "apply" }))
     .toMatchObject({ outcome: "done" });
   await expect.poll(bodyText).toContain("locked");
   expect(world.model.writes).toHaveLength(0);
-  expect(existsSync(world.model.firmFile)).toBe(false);
-
-  world.model.locked = false;
-  await expect
-    .poll(() => input.click({ role: "button", name: "Write to Revit" }))
-    .toMatchObject({ outcome: "done" });
-  world.model.race = true;
-  await expect
-    .poll(() => input.click({ role: "button", name: "apply" }))
-    .toMatchObject({ outcome: "done" });
-  await expect.poll(() => world.model.raw).toBe("450");
-  await expect.poll(() => cellState("0:1")).toMatchObject({ value: "450 CFM", staged: null });
-  await expect.poll(() => cellState("1:1")).toMatchObject({ value: "0.12", staged: "human" });
-  expect(JSON.parse(readFileSync(world.model.firmFile, "utf8"))).toEqual({ designFriction: 0.22 });
-
-  const receipts = await settle(host.journal.read({ document: DOC_KEY }));
-  const partial = receipts.find((r) => r.key === "sheet.apply" && r.state === "incomplete");
-  expect(partial).toMatchObject({
-    state: "incomplete",
-    result: { parameters: { applied: 1 }, settings: { ok: false, error: expect.any(String) } },
-  });
 
   await expect.poll(() => input.click({ name: /^Undo/ })).toMatchObject({ outcome: "done" });
-  await expect.poll(() => cellState("1:1")).toMatchObject({ staged: null });
-  expect(world.model.raw).toBe("450");
-  expect(JSON.parse(readFileSync(world.model.firmFile, "utf8"))).toEqual({ designFriction: 0.22 });
+  await expect.poll(() => cellState("0:1")).toMatchObject({ value: "500 CFM", staged: null });
   const afterUndo = await paramWork();
   expect(afterUndo.doc.targets[FAN_KEY]?.edit).toBeUndefined();
   expect(afterUndo.handle.key).toEqual(parameterValuesWork(DOC_KEY));

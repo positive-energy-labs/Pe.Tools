@@ -33,7 +33,6 @@ export function useParameterWork<R>(
   grid: ParameterGrid<R>,
   name: `--pe.${string}`,
   onDone?: () => void,
-  mixed?: { settings: unknown; row: string; refusal: string | null },
 ) {
   const table = useParameterTable(work, grid, s.onWorkOutcome, s.readOnly);
   const actions = { work, target: s.place.target, onDone };
@@ -44,13 +43,9 @@ export function useParameterWork<R>(
       command={handle("sheet.apply")}
       label="Write to Revit"
       {...actions}
-      refusal={s.writeRefusal ?? mixed?.refusal ?? table.refusal}
-      prepare={async () => ({ targets: table.targets, settings: mixed?.settings })}
-      present={(plan) => {
-        const preview = table.present(plan);
-        if (mixed?.row) preview.rows.push(mixed.row);
-        return preview;
-      }}
+      refusal={s.writeRefusal ?? table.refusal}
+      prepare={async () => ({ targets: table.targets })}
+      present={(plan) => table.present(plan)}
     />,
     <WorkPutBack key="put-back" {...actions} readOnly={s.readOnly} empty="No written values." />,
   ];
