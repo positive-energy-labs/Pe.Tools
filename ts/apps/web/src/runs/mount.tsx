@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Code, stringify } from "@pe/ui/editor";
 import { List, Scroll, useCollection } from "@pe/ui/list";
 import { ArtifactFrame } from "@pe/ui/pane";
@@ -12,6 +12,9 @@ type Run = {
   language: string;
   mode: string;
   status: string;
+  sessionId?: string;
+  documentKey?: string;
+  phase?: string;
   startedAt: number;
   verdict?: string;
   effect?: "confirmed" | "unchanged" | "unknown";
@@ -42,22 +45,37 @@ export function RunsRoute() {
   const [detail, setDetail] = useState<Run | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
-  const load = useCallback(() => {
-    setBusy(true);
-    void readJson<Run[]>("/runs")
-      .then(
-        (d) => (setRuns(d), setError(null)),
-        (e) => setError(String(e)),
-      )
-      .finally(() => setBusy(false));
-  }, []);
-  useEffect(load, [load]);
+  const [refresh, setRefresh] = useState(0);
+  const load = () => setRefresh((n) => n + 1);
   useEffect(() => {
-    if (!runId) return setDetail(null);
-    void readJson<Run>(`/runs/${encodeURIComponent(runId)}`).then(setDetail, (e) =>
-      setError(String(e)),
-    );
-  }, [runId]);
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    setBusy(true);
+    const poll = async () => {
+      try {
+        const [rows, selected] = await Promise.all([
+          readJson<Run[]>("/runs"),
+          runId ? readJson<Run>(`/runs/${encodeURIComponent(runId)}`) : null,
+        ]);
+        if (disposed) return;
+        setRuns(rows);
+        setDetail(selected);
+        setError(null);
+      } catch (e) {
+        if (!disposed) setError(String(e));
+      } finally {
+        if (!disposed) {
+          setBusy(false);
+          timer = setTimeout(poll, 2000);
+        }
+      }
+    };
+    void poll();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [runId, refresh]);
   const list = useCollection({
     nodes: useMemo(() => runs?.map((item) => ({ key: item.runId, item })) ?? [], [runs]),
     text: (r) =>
@@ -96,7 +114,9 @@ export function RunsRoute() {
             row={(r) => ({
               title: r.member ?? `${r.language} (${r.mode})`,
               meta: `${verdictOf(r)}${r.effect === "unknown" || (verdictOf(r) !== "ok" && r.effect === "confirmed") ? ` · ${r.effect}` : ""}${r.durationMs !== undefined ? ` · ${r.durationMs}ms` : ""}`,
-              sub: new Date(r.startedAt).toLocaleString(),
+              sub: r.phase
+                ? [r.phase, r.invokedCalls?.at(-1), r.sessionId].filter(Boolean).join(" · ")
+                : new Date(r.startedAt).toLocaleString(),
             })}
           />
         </Scroll>
@@ -107,6 +127,7 @@ export function RunsRoute() {
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-head">{s.member ?? `${s.language} run`}</h1>
               <Chip>{s.mode}</Chip>
+              {s.phase && <Chip>{s.phase}</Chip>}
               <Chip
                 tone={
                   verdict === "failed" || verdict === "timed_out"
@@ -142,7 +163,9 @@ export function RunsRoute() {
                 />
               )}
             </div>
-            <p className="font-mono text-small text-ink-2">{s.runId}</p>
+            <p className="font-mono text-small text-ink-2">
+              {[s.runId, s.sessionId, s.documentKey].filter(Boolean).join(" · ")}
+            </p>
             {s.failureClass && <OutcomeLine kind="refused" text={`Failure: ${s.failureClass}`} />}
             {warn && (
               <OutcomeLine

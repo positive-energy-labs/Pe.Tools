@@ -191,7 +191,7 @@ export function runBridge(
       return readDocument(input as Parameters<typeof readDocument>[0], async (documentKey) => {
         if (!bridge.door) throw Error("Host unavailable");
         const answer = await bridge.door
-          .client(identity)
+          .client({ ...identity, requestId: id })
           .invoke(
             "operation.call",
             { body: { key: "settings.tiers.read", request: { owner: "read-document" } } },
@@ -213,15 +213,13 @@ export function runBridge(
       )
         throw Error("Host writes require commit");
       if (!bridge.door) throw Error("Host unavailable");
-      return bridge.door
-        .client({ ...identity, requestId: crypto.randomUUID() })
-        .invoke(key, input, {
-          signal,
-          headers: {
-            ...(parent.documentKey && { [HOST_RPC_DOCUMENT_KEY_HEADER]: parent.documentKey }),
-            ...(parent.sessionId && { [HOST_RPC_BRIDGE_SESSION_HEADER]: parent.sessionId }),
-          },
-        });
+      return bridge.door.client({ ...identity, requestId: id }).invoke(key, input, {
+        signal,
+        headers: {
+          ...(parent.documentKey && { [HOST_RPC_DOCUMENT_KEY_HEADER]: parent.documentKey }),
+          ...(parent.sessionId && { [HOST_RPC_BRIDGE_SESSION_HEADER]: parent.sessionId }),
+        },
+      });
     }
     const { operator } = bridge;
     const operatorMethod = z.enum([...operatorReads, ...operatorWrites]).safeParse(method).data;

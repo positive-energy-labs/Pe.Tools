@@ -215,6 +215,7 @@ export const stagedPlanSchema = z.strictObject({
 export type StagedPlan = z.infer<typeof stagedPlanSchema>;
 
 const actionAttempt = z.object({
+  runId: z.string().min(1).optional(),
   stagedPlan: stagedPlanSchema.optional(),
   retirements: retirementState,
   targets: z.array(targetOutcome).optional(),

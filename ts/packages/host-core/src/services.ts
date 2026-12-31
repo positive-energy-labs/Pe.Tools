@@ -280,6 +280,7 @@ export class RunRegistry extends Context.Service<
       stopRequested: boolean,
     ) => Effect.Effect<void>;
     readonly apply: (event: RunLifecycle) => Effect.Effect<void>;
+    readonly onStop?: (caller: Caller, stop: () => void) => () => void;
     readonly assertRunAdmission: (
       caller: Caller,
       admissionId?: string,

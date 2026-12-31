@@ -124,7 +124,7 @@ export const writer: (id: RequestIdentityValue) => Effect.Effect<Writer, Refused
     if (id.caller.kind === "external-mcp" && !workAuthor(id.caller))
       return yield* refused("device.unpaired", 403, "This session has no verified pairing.");
     yield* (yield* RunRegistry).assertRunAdmission(id.caller);
-    return Object.freeze({ requestId: id.requestId, caller: id.caller, readOnly: false }) as Writer;
+    return Object.freeze({ ...id, readOnly: false }) as Writer;
   });
 
 export const writerFromContext: Effect.Effect<Writer, Refused, RequestIdentity | RunRegistry> =

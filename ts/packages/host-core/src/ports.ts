@@ -249,6 +249,7 @@ export class HostConfig extends Context.Service<
 >()("pe/HostConfig") {}
 
 export interface RequestIdentityValue {
+  readonly runId?: string;
   readonly requestId: string;
   readonly caller: Caller;
   readonly readOnly: boolean;

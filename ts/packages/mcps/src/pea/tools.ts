@@ -108,6 +108,9 @@ export const run = createTool({
     "Execute TS (export default input => ...) or Revit C# source, or call an indexed member with input. Defaults to read. Preview rolls back. Commit writes. Returns the Host run receipt.",
   inputSchema: z
     .strictObject({
+      cancel: str.regex(/^[A-Za-z0-9_-]{1,128}$/).optional(),
+      status: str.regex(/^[A-Za-z0-9_-]{1,128}$/).optional(),
+      list: z.literal(true).optional(),
       source: z.string().min(1).optional(),
       member: str.optional(),
       language: z.enum(["ts", "cs"]).optional(),
@@ -120,8 +123,18 @@ export const run = createTool({
       timeoutMs: z.int().positive().max(600000).optional(),
       expectedFence: z.record(z.string(), z.unknown()).optional(),
     })
-    .refine((v) => !!v.source !== !!v.member, "Supply source or member"),
+    .refine(
+      (v) =>
+        v.cancel || v.status || v.list ? Object.keys(v).length === 1 : !!v.source !== !!v.member,
+      "Supply source, member, list, status or cancel",
+    ),
   execute: async (input, { host }) => {
+    if (input.cancel || input.status || input.list) {
+      const result = input.cancel
+        ? await request(host, "/runs/" + input.cancel + "/cancel", {})
+        : await request(host, input.status ? "/runs/" + input.status : "/runs");
+      return result.isError ? result : result.body;
+    }
     const result = await request(host, "/runs", {
       ...input,
       language: input.language ?? (input.member?.startsWith("cs:") ? "cs" : "ts"),

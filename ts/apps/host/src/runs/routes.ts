@@ -2,6 +2,7 @@ import {
   admitRequest,
   mountDoorRoute,
   RequestIdentity,
+  RunRegistry,
   writer,
   type InProcDoor,
   type RequestIdentityValue,
@@ -23,7 +24,10 @@ import { makeRunner, runPrincipal, type RunReceipt } from "./runner.ts";
 import { sourceSlice } from "./source.ts";
 
 const missing = Response.jsonUnsafe({ error: "Run or source unavailable" }, { status: 404 });
-const presentRun = ({ callerKey, ...clean }: RunReceipt, identity: RequestIdentityValue) => {
+const presentRun = (
+  { callerKey, requestHash: _hash, ...clean }: RunReceipt,
+  identity: RequestIdentityValue,
+) => {
   if (!identity.readOnly || (callerKey && callerKey === runPrincipal(identity))) return clean;
   const {
     result: _r,
@@ -38,6 +42,7 @@ export const runRoutes = (door: InProcDoor, spa?: SpaFallback) =>
       const config = yield* DesktopHostConfig;
       const operator = yield* RevitOperatorClient;
       const telemetry = Option.getOrUndefined(yield* Effect.serviceOption(ReceiptExport));
+      const registry = yield* RunRegistry;
       const installed = config.lane === "installed";
       const root = installed ? dirname(config.executablePath) : config.sourceRoot!;
       const sdk = join(installed ? root : join(root, "ts/apps/host/dist"), "sdk");
@@ -118,7 +123,15 @@ export const runRoutes = (door: InProcDoor, spa?: SpaFallback) =>
               return Response.jsonUnsafe(...refusalJson("permission", admitted.failure));
           }
           return yield* Effect.tryPromise({
-            try: () => runner.start(parsed.data, identity).result,
+            try: async () => {
+              const { runId, result } = runner.start(parsed.data, identity);
+              const unsubscribe = registry.onStop?.(identity.caller, () => runner.cancel(runId));
+              try {
+                return await result;
+              } finally {
+                unsubscribe?.();
+              }
+            },
             catch: (err) =>
               err && typeof err === "object" && "status" in err && err.status === 409
                 ? Response.jsonUnsafe({ error: "Run id conflict" }, { status: 409 })
