@@ -12,9 +12,21 @@ const RELEASE = 'export default () => "release hold"';
 const RELEASE_HASH = createHash("sha256").update(RELEASE).digest("hex");
 
 interface Receipt {
+  readonly runId: string;
+  readonly status: string;
   readonly startedAt: number;
   readonly sourceHash?: string;
 }
+interface Capabilities {
+  readonly machine: {
+    readonly revit: {
+      readonly sessions?: readonly {
+        readonly row: { readonly launchId: string; readonly buildStamp: string | null };
+      }[];
+    };
+  };
+}
+const settled = ({ status }: Receipt) => status !== "running";
 const PIPES = `
 using Autodesk.Revit.DB.Plumbing;
 Result(new FilteredElementCollector(doc).OfClass(typeof(Pipe)).Cast<Pipe>()
@@ -36,6 +48,7 @@ Result(new {
     .GroupBy(each => each.Name).Select(group => new { name = group.Key, count = group.Count() }).ToList(),
 });`;
 
+const installed = process.env.PE_INSTALLED_HOLD === "1";
 const hold = async ({
   host,
   script,
@@ -50,28 +63,45 @@ const hold = async ({
     writeFileSync(join(evidence, `${what}.json`), JSON.stringify(value, null, 2));
     console.log(`HOLD ${what} ${JSON.stringify(value)}`);
   };
+  const ask = async <T>(path: string) => {
+    const answer = await host.fetch(path);
+    expect(answer.status, path).toBe(200);
+    return (await answer.json()) as T;
+  };
+  const seen = new Map<string, Receipt>();
   const runs = async () => {
-    const answer = await host.fetch("/runs");
-    expect(answer.status).toBe(200);
-    return ((await answer.json()) as Receipt[]).filter((row) => row.startedAt >= started);
+    const before = seen.size + [...seen.values()].filter(settled).length;
+    for (const run of await ask<Receipt[]>("/runs"))
+      if (run.startedAt >= started) seen.set(run.runId, run);
+    if (before !== seen.size + [...seen.values()].filter(settled).length)
+      writeFileSync(join(evidence, "runs.json"), JSON.stringify([...seen.values()]));
+    return [...seen.values()];
   };
   const before = await look();
   say("before", before);
+  const { commit } = await ask<{ commit: string }>("/runs/source?ref=ts/apps/host/src/app.ts:1");
+  const sessions = (await ask<Capabilities>("/pe/capabilities")).machine.revit.sessions ?? [];
+  await runs();
   const until = Date.now() + HOLD_MS;
   say("ready", {
     port: Number(new URL(host.url).port),
     launchId: revit.launchId,
     match: revit.match.action,
+    lane: installed ? "installed" : "dev",
+    commit,
+    addinCommit: installed ? commit : null,
+    buildStamp: sessions.find(({ row }) => row.launchId === revit.launchId)?.row.buildStamp,
+    runs: join(evidence, "runs.json"),
     document: { key: doc.key, path: doc.path },
     until: new Date(until).toISOString(),
     release: RELEASE,
   });
-  let seen = await runs();
-  while (Date.now() < until && !seen.some(({ sourceHash }) => sourceHash === RELEASE_HASH)) {
-    await delay(3_000, undefined, { signal: signal });
-    seen = await runs();
-  }
-  say("runs", seen);
+  while (
+    Date.now() < until &&
+    !(await runs()).some(({ sourceHash }) => sourceHash === RELEASE_HASH)
+  )
+    await delay(3_000, undefined, { signal });
+  console.log(`HOLD kept ${seen.size} receipts`);
   const after = await look();
   say("after", after);
   expect(after).toEqual(before);
@@ -80,7 +110,5 @@ const hold = async ({
 test(
   "a Revit and its Host stay up for an agent on another machine",
   { timeout: HOLD_MS + 10 * 60_000 },
-  process.env.PE_INSTALLED_HOLD === "1"
-    ? prove(installedHold, hold)
-    : withRevit({ year: 2026, model: "snowdon-26" }, hold),
+  installed ? prove(installedHold, hold) : withRevit({ year: 2026, model: "snowdon-26" }, hold),
 );

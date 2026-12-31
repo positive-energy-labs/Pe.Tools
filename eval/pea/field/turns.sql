@@ -16,13 +16,13 @@ FROM (
     countIf(properties.$mcp_tool_name = 'find') AS finds,
     minIf(timestamp, properties.$mcp_tool_name = 'find') AS first_find,
     maxIf(timestamp, properties.$mcp_tool_name IN ('run', 'look')) AS last_do,
-    maxIf(timestamp, event = 'host_op' OR properties.$mcp_tool_name NOT IN ('find', 'run', 'look')) AS last_other,
-    maxIf(timestamp, event = 'host_op' AND {failed}) AS last_bad,
-    maxIf(timestamp, event = 'host_op' AND properties.outcome = 'succeeded') AS last_good
+    maxIf(timestamp, event = 'host_op' OR (event = '$mcp_tool_call' AND properties.$mcp_tool_name NOT IN ('find', 'run', 'look'))) AS last_other,
+    maxIf(timestamp, event IN ('host_op', 'host_run') AND {failed}) AS last_bad,
+    maxIf(timestamp, properties.outcome = 'succeeded' OR properties.verdict = 'ok') AS last_good
   FROM events
   WHERE timestamp >= toDateTime('{to}') - INTERVAL 90 DAY
     AND timestamp < toDateTime('{to}')
-    AND (event = '$mcp_tool_call' OR (event = 'host_op' AND properties.origin_class = 'pea'))
+    AND (event = '$mcp_tool_call' OR (event IN ('host_op', 'host_run') AND properties.origin_class = 'pea'))
     AND notEmpty(toString(properties.turn_id))
     AND properties.install_id IN ({installs})
   GROUP BY days, turn
