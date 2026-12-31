@@ -25,9 +25,9 @@ export default async () => {
 };
 ```
 
-It returns `outputPath` and `receiptPath` or fails with residue (`section`, `key`, `expected`, `observed`); fix the spec and rebuild. Pass optional `modelDirectory` in `input` when nested families (`nested.<slug>.family`, as `<family>.json` or `<family>.rfa`) do not sit beside the spec.
+Returns `outputPath` and `receiptPath`, or residue (`section`, `key`, `expected`, `observed`) to fix and rebuild. Pass `input.modelDirectory` when nested families (`nested.<slug>.family`, `<family>.json`/`.rfa`) sit outside the spec folder.
 
-Inspect an **open family document** (`documentKey` from `find()` after opening the `.rfa`) in a TypeScript **read** run (pass Yes/No parameter names in `toggles` when the family has options):
+Inspect an **open family document** (`documentKey` from `find()`) in a **read** run (pass Yes/No names in `toggles` for options):
 
 ```ts
 import { host } from "@pe/sdk";
@@ -39,7 +39,7 @@ import { host } from "@pe/sdk";
 export default () => host("operation.call", { body: { key: "family.loadTest", request: { outDir: "<abs dir>", units: "<units>" } } });
 ```
 
-Fetch the spec schema in a TypeScript **read** run with any open Revit `documentKey`:
+Fetch the spec schema in a **read** run with any open `documentKey`:
 
 ```ts
 import { host } from "@pe/sdk";
@@ -50,7 +50,7 @@ export default () => host("operation.call", { body: { key: "settings.schema", re
 
 - Sections: `family` (`name`, `category`, `template`, `placement`), `parameters`, `types`, `datums`, `refPlanes`, `refLines`, `dimensions`, `forms`, `nested`, `connectors`. Read any sibling README first.
 - Lengths carry units (`"14in"`, `"350mm"`); `"param:<name>"` binds a slot; `isInstance` picks instance vs type.
-- Connectors take face plane `on` and crossing planes `at` (supports `"midway:A|B"`), or `"on": "line:<id>.end"` (no `at`/`stub`). State `flowDirection`, `flowConfiguration`, and `lossMethod` on Duct/Pipe connectors (omitting causes residue). Duct/Pipe connectors get a 2 in stub (`stub` overrides depth); Electrical gets none. Leave untouched captured connectors verbatim.
+- Connectors take face `on` + crossing `at` (or `"midway:A|B"`), or `"on": "line:<id>.end"` (no `at`/`stub`). Duct/Pipe need `flowDirection`, `flowConfiguration`, `lossMethod` and get a 2 in stub (`stub` overrides); Electrical gets none. Keep untouched captured connectors verbatim.
 
 ```json
 { "$schema": "/schemas/settings/FamilyFoundry/models.json",
@@ -64,12 +64,12 @@ export default () => host("operation.call", { body: { key: "settings.schema", re
 
 ## Method
 
-1. **Read the submittal (`look({ kind: "pdf", path, page })`)** and cite page/table/detail for every modeled value. Tables give numbers; drawings give sides, offsets, and openings.
+1. **Read the submittal (`look({ kind: "pdf", path, page })`)**, citing page/table/detail per modeled value. Tables give numbers; drawings give sides, offsets, openings.
 2. **Map sheet letters per table.** Letters (`A`, `B`, `C`) are local to one drawing and change meaning across pages. Name parameters by meaning (`Supply Opening Height`, `Cabinet Depth`), never by letter. Check openings fit their face and lettered sub-lengths sum to the drawn overall length.
 3. **Inventory:** size columns = types; drawn openings = connectors; options = Yes/No toggles; clearances = nested `!Mechanical Equipment_Clearance_Rectangular_UH` per zone unless asked otherwise. Dropping one axis ("no 3-phase") never drops another (cabinet sizes).
-4. **Parameters & missing data:** use firm `PE_*` shared parameters first; create a family parameter only when none fits and list it. Sheet dimensions are type parameters. **A value the sheet does not give gets no parameter, or stays visibly unset/blank, and is named in the reply. Never write a `0` that reads as data, and never work out an unstated value from other values.**
-5. **Verify live (`family.look` + `family.loadTest`):** census per type and toggle state (connectors, flow direction, driving parameters, dangling connectors when off, orientation/origin, nested names/shared). Run `family.loadTest` in the sheet's units (`"mm"`/`"in"`/`"ft"`/`"cm"`/`"m"`). Put its measured table—overall solid `extents` (X/Y/Z; curved extrema approximate via face triangulation) and every connector's size, local `origin`, `normal`, and `direction`—beside the sheet's numbers, and check that lettered sub-lengths sum to overall length. If `extents` is `null` (`measurementNote` reports no visible 3D solids), never claim dimensions are checked—fix the missing solid first. Inspect PNGs (`look({ kind: "image", path })`) beside the submittal and check warnings, failures, and duplicate names before reporting done.
-6. **Deliver:** save or copy the `.rfa` where asked, otherwise in the person's `Documents` folder (`C:\Users\<user>\Documents\<FamilyName>.rfa`). Give the full `outputPath`, the measured-vs-sheet table, unstated values, and parameters used in the reply, and offer to load it into the open project.
+4. **Parameters & missing data:** use firm `PE_*` shared parameters first; create a family parameter only when none fits and list it. Sheet dimensions are type parameters. **A value the sheet does not give gets no parameter, or stays visibly unset/blank, and is named in the reply. Never write a `0` that reads as data, and never work out an unstated value from other values.** When the sheet gives a connection's size or electrical rating without its position, place a real connector with those values at a sensible place on the appropriate side of the unit (a parameter alone cannot be hooked up) and name its position in the reply as a placeholder to confirm.
+5. **Verify live (`family.look` + `family.loadTest`):** census per type and toggle state (connectors, flow, driving parameters, dangling connectors when off, orientation/origin, nested names/shared). Run `family.loadTest` in sheet units (`"mm"`/`"in"`/`"ft"`/`"cm"`/`"m"`), compare its table—solid `extents` (X/Y/Z; curved extrema approximate via face triangulation) and each connector's size, local `origin`, `normal`, `direction`—against the sheet, and check sub-lengths sum to overall length. If `extents` is `null` (`measurementNote` reports no visible 3D solids), never claim dimensions are checked—fix the solid first. Inspect PNGs (`look({ kind: "image", path })`) beside the submittal and check warnings, failures, and duplicate names.
+6. **Deliver:** save/copy the `.rfa` where asked, else in `Documents` (`C:\Users\<user>\Documents\<FamilyName>.rfa`). Report full `outputPath`, measured-vs-sheet table, unstated values, and parameters used, and offer to load it into the open project.
 
 ## Accessories & Revit laws
 
