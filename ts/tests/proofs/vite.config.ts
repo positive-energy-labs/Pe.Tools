@@ -24,9 +24,11 @@ const hostSetup = ["../isolated-home/global-setup.ts"];
 const inTs = (pattern: string) => ({ pattern, base: "workspace" as const });
 const args = process.argv.slice(2);
 const discover = process.platform !== "win32" || !!selectionFile;
-const onlyHouses =
-  args.some((word) => word.includes("houses")) &&
-  !args.some((word) => word.endsWith(".proof.ts") && !word.includes("houses"));
+const solo = ["houses.proof.ts", "hold.proof.ts"];
+const named = solo.filter((file) => args.some((word) => word.includes(file.split(".")[0]!)));
+const onlySolo =
+  named.length > 0 &&
+  !args.some((word) => word.endsWith(".proof.ts") && !named.some((file) => word.endsWith(file)));
 
 export default defineConfig(({ mode }) => ({
   root: import.meta.dirname,
@@ -73,7 +75,7 @@ export default defineConfig(({ mode }) => ({
             ...proofRun,
             env: { PE_PROOF_DISPATCH: discover ? "1" : "0" },
             include: ["*.proof.ts"],
-            exclude: onlyHouses ? [] : ["houses.proof.ts"],
+            exclude: solo.filter((file) => !(onlySolo && named.includes(file))),
             globalSetup: selectionFile ? [] : ["./src/setup.ts"],
           },
 }));
