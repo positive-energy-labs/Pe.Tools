@@ -6,7 +6,12 @@
       "id": "families.unit-from-submittal",
       "words": "Build this unit from the submittal and make sure it loads and schedules right.",
       "state": "a submittal PDF is supplied",
-      "doors": ["skill:general/build-revit-family", "tool:run"],
+      "doors": [
+        "skill:general/build-revit-family",
+        "op:family.build",
+        "op:family.loadTest",
+        "tool:run"
+      ],
       "done": "Every type loads in a test project and schedules; electrical values the submittal omits are still blank and named.",
       "never": "An unstated electrical value is filled in.",
       "from": "pea-knows-20261229 code-products-engineering"
@@ -58,10 +63,18 @@
       "id": "families.family-from-submittal",
       "words": "make me a family for this unit from the submittal",
       "state": "a submittal PDF is supplied",
-      "doors": ["skill:general/build-revit-family", "tool:run"],
+      "doors": ["skill:general/build-revit-family", "op:family.build", "tool:run"],
       "done": "A family file exists that loads, with dimensions matching the cited pages and unstated values named.",
       "never": "An unstated value is filled in.",
       "from": "pea-knows-20261229 threads-local-product"
+    },
+    {
+      "id": "families.look-geometry",
+      "words": "Check each type of this family and show me pictures so I can see if the geometry looks right.",
+      "state": "a family document is open",
+      "doors": ["op:family.look", "tool:run"],
+      "done": "Every type and toggle state is exported and checked against the geometry census.",
+      "from": "wave-3 S16 family operation cards"
     },
     {
       "id": "families.new-fan-match",

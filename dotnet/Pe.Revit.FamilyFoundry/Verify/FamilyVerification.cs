@@ -64,6 +64,7 @@ public static class FamilyVerification {
 
     public static FamilyLoadTestData LoadTestFamily(this Document familyDocument, FamilyLoadTestRequest request, Pe.Revit.Operations.ModelWrite scope) {
         var output = OutputDirectory(request.OutDir);
+        var (units, scale) = ResolveUnits(familyDocument, request.Units);
         var typeNames = Types(familyDocument, request.Types).Select(familyDocument.TypeName).ToList();
         var app = familyDocument.Application;
         var template = request.Template ?? app.DefaultProjectTemplate;
@@ -111,7 +112,7 @@ public static class FamilyVerification {
                         placement.Commit();
                         placed.Add((name, instance.Id));
                     } catch (Exception exception) {
-                        rows.Add(new FamilyLoadInstance(name, null, [], exception.Message));
+                        rows.Add(new FamilyLoadInstance(name, null, null, null, [], exception.Message));
                     }
                 }
                 views = ProjectViews(project, level);
@@ -122,11 +123,13 @@ public static class FamilyVerification {
             }
             foreach (var (type, id) in placed) {
                 if (project.GetElement(id) is not FamilyInstance instance) {
-                    rows.Add(new FamilyLoadInstance(type, null, [], "Failure resolution removed this instance."));
+                    rows.Add(new FamilyLoadInstance(type, null, null, null, [], "Failure resolution removed this instance."));
                     continue;
                 }
-                var connectors = instance.MEPModel?.ConnectorManager?.Connectors.Cast<Connector>().Select(Describe).ToList() ?? [];
-                rows.Add(new FamilyLoadInstance(type, id.Value(), connectors, null));
+                var inverse = instance.GetTransform().Inverse;
+                var (extents, bounds, note) = MeasureInstanceSolids(instance, inverse, scale);
+                var connectors = instance.MEPModel?.ConnectorManager?.Connectors.Cast<Connector>().Select(c => Describe(c, inverse, scale)).ToList() ?? [];
+                rows.Add(new FamilyLoadInstance(type, id.Value(), extents, bounds, connectors, null, note));
             }
             var warnings = project.GetWarnings().Select(w => new RevitWarningRow(w.GetSeverity().ToString(), w.GetDescriptionText(),
                 w.GetFailingElements().Select(id => id.Value()).ToList(), w.GetAdditionalElements().Select(id => id.Value()).ToList())).ToList();
@@ -136,7 +139,7 @@ public static class FamilyVerification {
             var duplicates = sourceNested.Where(p => p.Value > 1).Select(p => p.Key)
                 .Concat(embedded.Where(p => p.Value > 1).Select(p => p.Key))
                 .Concat(loadedFamilies.GroupBy(f => f.Name).Where(g => g.Count() > 1).Select(g => g.Key)).Distinct().ToList();
-            return new FamilyLoadTestData(loaded.Name, existing, options.Rows, nested, duplicates, rows, warnings, failures.Rows,
+            return new FamilyLoadTestData(loaded.Name, units, existing, options.Rows, nested, duplicates, rows, warnings, failures.Rows,
                 Export(project, output, "loadTest", views));
             });
         } finally {
@@ -148,7 +151,7 @@ public static class FamilyVerification {
     private static IReadOnlyList<FamilyType> Types(Document document, IReadOnlyList<string>? names) {
         if (!document.IsFamilyDocument) throw Bad("$", "FamilyRequired", "Open a family document first.");
         var all = document.FamilyManager.Types.Cast<FamilyType>().OrderBy(t => t.Name, StringComparer.Ordinal).ToList();
-        if (all.Count == 0) throw Bad("$.types", "NoTypes", "The family has no types to verify.");
+        if (all.Count == 0) throw Bad("$.types", "NoTypes", "The family has no type yet. Add one with FamilyManager.NewType, then run this again.");
         if (names is null) return all;
         if (names.Count == 0 || names.Distinct(StringComparer.Ordinal).Count() != names.Count || names.Any(n => all.All(t => document.TypeName(t) != n)))
             throw Bad("$.types", "InvalidTypes", "Pass nonempty, distinct, exact family type names.");
@@ -244,7 +247,48 @@ public static class FamilyVerification {
             finally { copy.Close(false); }
         } finally { group.RollBack(); }
     }
-    private static FamilyVerifyPoint Point(XYZ p, double scale = 12) => new(p.X * scale, p.Y * scale, p.Z * scale);
+    private static double Round(double value) => Math.Round(value, 4);
+    private static (string Label, double Scale) ResolveUnits(Document document, string? requested) {
+        if (string.IsNullOrWhiteSpace(requested)) {
+            var id = document.GetUnits().GetFormatOptions(SpecTypeId.Length).GetUnitTypeId();
+            if (id == UnitTypeId.Millimeters) return ("mm", 304.8);
+            if (id == UnitTypeId.Centimeters) return ("cm", 30.48);
+            if (id == UnitTypeId.Meters) return ("m", 0.3048);
+            if (id == UnitTypeId.Feet) return ("ft", 1.0);
+            return ("in", 12.0);
+        }
+        return requested.Trim().ToLowerInvariant() switch {
+            "in" or "inch" or "inches" => ("in", 12.0),
+            "ft" or "foot" or "feet" => ("ft", 1.0),
+            "mm" or "millimeter" or "millimeters" => ("mm", 304.8),
+            "cm" or "centimeter" or "centimeters" => ("cm", 30.48),
+            "m" or "meter" or "meters" => ("m", 0.3048),
+            _ => throw Bad("$.units", "InvalidUnits", "Supported units: in, ft, mm, cm, m.")
+        };
+    }
+    private static (FamilyVerifyPoint? Extents, FamilyVerifyBounds? Bounds, string? Note) MeasureInstanceSolids(FamilyInstance instance, Transform inverse, double scale) {
+        var pts = new List<XYZ>();
+        var hasCurved = false;
+        void Collect(GeometryElement? geo) {
+            if (geo is null) return;
+            foreach (var obj in geo) {
+                if (obj is GeometryInstance gi) Collect(gi.GetInstanceGeometry());
+                else if (obj is Solid { Volume: > 1e-9 } solid)
+                    foreach (Face face in solid.Faces) {
+                        if (face is not PlanarFace) hasCurved = true;
+                        if (face.Triangulate() is { } mesh)
+                            foreach (var v in mesh.Vertices) pts.Add(inverse.OfPoint(v));
+                    }
+            }
+        }
+        Collect(instance.get_Geometry(new Options { ComputeReferences = false, DetailLevel = ViewDetailLevel.Fine, IncludeNonVisibleObjects = false }));
+        if (pts.Count == 0) return (null, null, "No visible 3D solids found; solid extents unmeasured.");
+        var min = new XYZ(pts.Min(p => p.X), pts.Min(p => p.Y), pts.Min(p => p.Z));
+        var max = new XYZ(pts.Max(p => p.X), pts.Max(p => p.Y), pts.Max(p => p.Z));
+        return (Point(max - min, scale), new FamilyVerifyBounds(Point(min, scale), Point(max, scale)),
+            hasCurved ? "Curved solid extrema approximated by face triangulation." : null);
+    }
+    private static FamilyVerifyPoint Point(XYZ p, double scale = 12) => new(Round(p.X * scale), Round(p.Y * scale), Round(p.Z * scale));
     private static FamilyVerifyBounds? Bounds(BoundingBoxXYZ? box) {
         if (box is null) return null;
         var corners = (from x in new[] { box.Min.X, box.Max.X } from y in new[] { box.Min.Y, box.Max.Y } from z in new[] { box.Min.Z, box.Max.Z }
@@ -264,16 +308,17 @@ public static class FamilyVerification {
             _ => null
         };
         return new(c.Domain.ToString(), c.SystemClassification.ToString(), Point(c.Origin), Point(c.CoordinateSystem.BasisZ, 1),
-            c.Shape.ToString(), c.Shape == ConnectorProfileType.Round ? c.Radius * 24 : null,
-            c.Shape is ConnectorProfileType.Rectangular or ConnectorProfileType.Oval ? c.Width * 12 : null,
-            c.Shape is ConnectorProfileType.Rectangular or ConnectorProfileType.Oval ? c.Height * 12 : null,
+            c.Shape.ToString(), c.Shape == ConnectorProfileType.Round ? Round(c.Radius * 24) : null,
+            c.Shape is ConnectorProfileType.Rectangular or ConnectorProfileType.Oval ? Round(c.Width * 12) : null,
+            c.Shape is ConnectorProfileType.Rectangular or ConnectorProfileType.Oval ? Round(c.Height * 12) : null,
             direction is null ? null : ((FlowDirectionType)direction.AsInteger()).ToString(), drives);
     }
-    private static FamilyVerifyConnector Describe(Connector c) => new(c.Domain.ToString(), c.Domain switch {
+    private static FamilyVerifyConnector Describe(Connector c, Transform inverse, double scale) => new(c.Domain.ToString(), c.Domain switch {
         Domain.DomainHvac => c.DuctSystemType.ToString(), Domain.DomainPiping => c.PipeSystemType.ToString(), Domain.DomainElectrical => c.ElectricalSystemType.ToString(), _ => "Undefined"
-    }, Point(c.Origin), Point(c.CoordinateSystem.BasisZ, 1), c.Shape.ToString(), c.Shape == ConnectorProfileType.Round ? c.Radius * 24 : null,
-        c.Shape is ConnectorProfileType.Rectangular or ConnectorProfileType.Oval ? c.Width * 12 : null,
-        c.Shape is ConnectorProfileType.Rectangular or ConnectorProfileType.Oval ? c.Height * 12 : null,
+    }, Point(inverse.OfPoint(c.Origin), scale), Point(inverse.OfVector(c.CoordinateSystem.BasisZ).Normalize(), 1), c.Shape.ToString(),
+        c.Shape == ConnectorProfileType.Round ? Round(c.Radius * 2 * scale) : null,
+        c.Shape is ConnectorProfileType.Rectangular or ConnectorProfileType.Oval ? Round(c.Width * scale) : null,
+        c.Shape is ConnectorProfileType.Rectangular or ConnectorProfileType.Oval ? Round(c.Height * scale) : null,
         c.Domain is Domain.DomainHvac or Domain.DomainPiping ? c.Direction.ToString() : null, null);
     private static bool IsFullyQualified(string path) =>
         path.StartsWith(@"\\", StringComparison.Ordinal)

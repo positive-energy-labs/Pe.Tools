@@ -2,7 +2,6 @@ import type { FamiliesReader } from "@pe/families/host";
 import { readFamily } from "@pe/families/host";
 import {
   ADMISSION_RESEND_HEADER,
-  actionAdmissionSchema,
   actionStatusSchema,
   blobUploadSchema,
   documentKeySchema,
@@ -16,6 +15,7 @@ import {
   type ExecutionTarget,
   type RefusalCode,
 } from "@pe/host-contracts/agent";
+import { parseActionAdmission, readTargetMessage } from "./admission-target-error.ts";
 import type { HomesServices } from "./home-apply.ts";
 import { receiptsForWork } from "./host-facts.ts";
 import { InvalidRead, logDoorFailure, refusalJson } from "./http-problems.ts";
@@ -162,18 +162,14 @@ const problemResponse = (error: unknown) => {
 };
 
 const nativeTarget = (
+  key: string,
   needs: string,
   named: ExecutionTarget | undefined,
   roster: FleetRoster,
+  request?: unknown,
 ): Effect.Effect<ExecutionTarget, Refused> => {
   if (named?.kind !== "document" && needs !== "nothing" && needs !== "session")
-    return Effect.fail(
-      refuse(
-        "read.target",
-        409,
-        "A matching exact open document lifetime is required; no active-document fallback",
-      ),
-    );
+    return Effect.fail(refuse("read.target", 409, readTargetMessage(key, needs, request)));
   if (named && named.kind !== "document") return Effect.succeed(named);
   const match = resolveRoster(roster, executionTargetScope(named), named ? "native" : "command");
   if (match instanceof Refused) return Effect.fail(match);
@@ -412,7 +408,7 @@ const nativeRead = (
 ) =>
   Effect.gen(function* () {
     const roster = yield* (yield* RevitFleet).roster;
-    const target = yield* nativeTarget(needs, named, roster);
+    const target = yield* nativeTarget(key, needs, named, roster, request);
     const answer = yield* (yield* RevitRead)
       .native(key as CatalogReadKey, { via: null, request: (request ?? {}) as never, target })
       .pipe(Effect.provide(FeedDepsNoopLayer));
@@ -517,7 +513,7 @@ const runReadOperation = (
     const reads = native.effect === "Read" || native.effect === "TransactRead";
     if (reads && emitter) {
       if (named?.kind !== "document")
-        return yield* refuse("read.target", 409, "Snapshot requires an exact open document");
+        return yield* refuse("read.target", 409, readTargetMessage(key, native.needs, request));
       const { act, sessionId, openDoc } = yield* resolveOpenDocument(named);
       const target = { kind: "document" as const, ...act, session: sessionId };
       const opening = { ...act, version: documentFreshnessVersion(openDoc) };
@@ -556,7 +552,7 @@ const actionsAdmit = (runtime: CommandRuntime) =>
       const by = yield* writer(identity);
       const body = yield* req.json;
       const admission = yield* Effect.try({
-        try: () => actionAdmissionSchema.parse(body),
+        try: () => parseActionAdmission(body),
         catch: (error) => invalid("actions.admit", said(error)),
       });
       const sentAt = req.headers[ADMISSION_RESEND_HEADER];

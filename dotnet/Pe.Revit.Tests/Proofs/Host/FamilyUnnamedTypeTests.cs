@@ -2,6 +2,7 @@ using Newtonsoft.Json.Linq;
 using Pe.App.Host;
 using Pe.Revit.FamilyFoundry.Verify;
 using Pe.Revit.Operations;
+using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData.Families;
 using Pe.Shared.RevitData;
 
@@ -55,11 +56,50 @@ public sealed class FamilyUnnamedTypeTests {
         try {
             var family = project.EditFamily(Load(app, project, directory));
             try {
-                var row = family.LoadTestFamily(new FamilyLoadTestRequest(Path.Combine(directory, "images")), new ModelWrite(family)).Rows.Single();
-                Assert.That((row.Type, row.Error), Is.EqualTo((FamilyName, (string?)null)));
+                var data = family.LoadTestFamily(new FamilyLoadTestRequest(Path.Combine(directory, "images"), Units: "in"), new ModelWrite(family));
+                var row = data.Rows.Single();
+                Assert.That((data.Units, row.Type, row.Error), Is.EqualTo(("in", FamilyName, (string?)null)));
                 Assert.That(row.Id, Is.Not.Null);
+                Assert.That(row.Extents, Is.Not.Null);
+                Assert.That(row.Extents!.X, Is.EqualTo(24.0).Within(0.05));
+                Assert.That(row.Extents.Y, Is.EqualTo(48.0).Within(0.05));
+                Assert.That(row.Extents.Z, Is.EqualTo(48.0).Within(0.05));
+                var metric = family.LoadTestFamily(new FamilyLoadTestRequest(Path.Combine(directory, "images-mm"), Units: "mm"), new ModelWrite(family));
+                Assert.That(metric.Units, Is.EqualTo("mm"));
+                Assert.That(metric.Rows.Single().Extents!.X, Is.EqualTo(609.6).Within(0.5));
+                Assert.That(metric.Rows.Single().Extents!.Y, Is.EqualTo(1219.2).Within(0.5));
+                Assert.That(metric.Rows.Single().MeasurementNote, Is.Null);
             } finally { _ = family.Close(false); }
         } finally { RevitFamilyFixtureHarness.CloseDocument(project); }
+    }
+
+    [Test]
+    public void LoadTest_returns_null_extents_and_note_when_family_has_no_visible_solids() {
+        var app = this._ui.Application;
+        var directory = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory($"{nameof(FamilyUnnamedTypeTests)}-nosolid");
+        var family = RevitFamilyFixtureHarness.CreateFamilyDocument(app, BuiltInCategory.OST_GenericModel, "PE Line Only");
+        try {
+            using (var t = new Transaction(family, "Line")) {
+                _ = t.Start();
+                using var plane = Plane.CreateByNormalAndOrigin(XYZ.BasisZ, XYZ.Zero);
+                _ = family.FamilyCreate.NewModelCurve(Line.CreateBound(XYZ.Zero, new XYZ(2, 0, 0)), SketchPlane.Create(family, plane));
+                Assert.That(t.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            var refusal = Assert.Throws<BridgeOperationException>(() =>
+                _ = family.LoadTestFamily(new FamilyLoadTestRequest(Path.Combine(directory, "images-notypes"), Units: "in"), new ModelWrite(family)));
+            Assert.That(refusal!.Issues.Select(i => i.Code), Does.Contain("NoTypes"));
+            Assert.That(refusal.Message, Is.EqualTo("The family has no type yet. Add one with FamilyManager.NewType, then run this again."));
+            using (var t = new Transaction(family, "Add type")) {
+                _ = t.Start();
+                _ = family.FamilyManager.NewType("LineOnly");
+                Assert.That(t.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            var row = family.LoadTestFamily(new FamilyLoadTestRequest(Path.Combine(directory, "images"), Units: "in"), new ModelWrite(family)).Rows.Single();
+            Assert.That((row.Type, row.Error), Is.EqualTo(("LineOnly", (string?)null)));
+            Assert.That(row.Id, Is.Not.Null);
+            Assert.That((row.Extents, row.Bounds), Is.EqualTo(((FamilyVerifyPoint?)null, (FamilyVerifyBounds?)null)));
+            Assert.That(row.MeasurementNote, Does.Contain("No visible 3D solids"));
+        } finally { RevitFamilyFixtureHarness.CloseDocument(family); }
     }
 
     private static List<FamilySymbol> Symbols(Document project) =>

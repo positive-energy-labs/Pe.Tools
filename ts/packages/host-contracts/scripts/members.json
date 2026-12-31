@@ -237,6 +237,7 @@
   },
   {
     "key": "family.build",
+    "card": true,
     "displayName": "Build a Revit family from a spec",
     "costTier": "Mutation",
     "visibility": "EscalationVisible",
@@ -285,6 +286,7 @@
   },
   {
     "key": "family.loadTest",
+    "card": true,
     "displayName": "Test a family by loading and placing it",
     "costTier": "Expensive",
     "visibility": "EscalationVisible",
@@ -304,10 +306,12 @@
     "effect": "TransactRead",
     "member": "cs:Pe.App.Host.FamilyVerifyBridgeOps.LoadTest",
     "request": "FamilyLoadTestRequest",
-    "response": "FamilyLoadTestData"
+    "response": "FamilyLoadTestData",
+    "examples": ["{ \"outDir\": \"C:/tmp/family-loadTest\", \"units\": \"mm\" }"]
   },
   {
     "key": "family.look",
+    "card": true,
     "displayName": "Look at every type of a family",
     "costTier": "Expensive",
     "visibility": "EscalationVisible",
@@ -315,10 +319,10 @@
     "description": "Inspect every selected family type and Yes/No toggle off/on: geometry census in inches and geometry-only plan, X/Y elevations and isometric PNGs. Rolls back all family changes. Family editor images can draw invisible geometry; read the visibility census too.",
     "searchTerms": [
       "look at family",
-      "family pictures",
+      "family views",
       "family geometry",
       "check each type",
-      "does it look right",
+      "inspect family visuals",
       "family preview"
     ],
     "safeDefaultRequestJson": true,
@@ -327,7 +331,8 @@
     "effect": "TransactRead",
     "member": "cs:Pe.App.Host.FamilyVerifyBridgeOps.Look",
     "request": "FamilyLookRequest",
-    "response": "FamilyLookData"
+    "response": "FamilyLookData",
+    "examples": ["{ \"outDir\": \"C:/tmp/family-look\", \"toggles\": [] }"]
   },
   {
     "key": "family.open",

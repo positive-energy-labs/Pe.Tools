@@ -742,6 +742,71 @@ function renderTsCard(cid: string, syms: SymbolEntry[], dtos: Map<string, string
   return `${lines.join("\n")}\n`;
 }
 
+type HostOp = Record<"key" | "description" | "request" | "response", string> &
+  Partial<Record<"displayName" | "effect" | "needs", string>> & {
+    card?: boolean;
+    searchTerms?: string[];
+    examples?: string[];
+  };
+
+export function extractHostOperations(repoRoot: string, idx: CsIdx) {
+  const file = join(repoRoot, "ts/packages/host-contracts/scripts/members.json");
+  if (!existsSync(file))
+    return { symbols: [] as SymbolEntry[], cards: {} as Record<string, string> };
+  const [byFqn, bySimple] = idx;
+  const text = readFileSync(file, "utf8");
+  const srcLines = text.split(/\r?\n/);
+  const symbols: SymbolEntry[] = [];
+  const cards: Record<string, string> = {};
+  const next = (f: string) => {
+    const d = byFqn.get(f);
+    return d ? d.refs.flatMap((r) => resolveCs(r, d.ns, d.us, idx)?.fqn ?? []) : [];
+  };
+  for (const op of JSON.parse(text) as HostOp[]) {
+    if (!op.card) continue;
+    const [eff, needs, ex] = [
+      op.effect ?? "Read",
+      op.needs ?? "document",
+      op.examples?.[0] ?? "{}",
+    ];
+    const noDoc = needs === "nothing" || needs === "session";
+    const openDoc = needs.startsWith("family")
+      ? "open family document"
+      : needs.startsWith("project")
+        ? "open project document"
+        : "open document";
+    const isRead = (eff === "Read" || eff === "TransactRead") && op.key !== "scripting.execute";
+    const tgt = noDoc ? '{ kind: "session", session }' : '{ kind: "document", key: documentKey }';
+    const k = JSON.stringify(op.key);
+    const call = isRead
+      ? `host("operation.call", { body: { key: ${k}, request: ${ex} } }) // run()${noDoc ? "" : ` with documentKey set to an ${openDoc}`}`
+      : `const id = crypto.randomUUID();\nawait host("actions.admit", { body: { id, key: ${k}, target: ${tgt}, input: ${ex} } });\nawait host("actions.read", { query: { id, wait: "30000" } }); // commit run`;
+    const seeds = [op.request, op.response].flatMap((n) => bySimple.get(n)?.[0]?.fqn ?? []);
+    const dtos = [...bfs(seeds, next, 4).keys()]
+      .flatMap((f) => byFqn.get(f) ?? [])
+      .filter((d) => /^(?:record|enum) /.test(d.shape) || seeds.includes(d.fqn))
+      .sort((a, b) => a.fqn.split(".").pop()!.localeCompare(b.fqn.split(".").pop()!));
+    const ln = Math.max(1, srcLines.findIndex((l) => l.includes(`"key": ${k}`)) + 1);
+    const finds = uniq([op.key, ...(op.searchTerms ?? [])]);
+    const sig = `${op.key}(${op.request}) -> ${op.response}`;
+    const src = `ts/packages/host-contracts/scripts/members.json:${ln}`;
+    symbols.push(
+      sym(
+        `op:${op.key}`,
+        [op.key.split(".")[0] || "host", op.key, "ts", "function"],
+        [op.key, sig, op.displayName ?? op.description, finds, src],
+        STABLE,
+      ),
+    );
+    const dtoBlock = dtos.length
+      ? `\n\n## DTOs\n${dtos.map((d) => `- \`${d.shape}\``).join("\n")}`
+      : "";
+    cards[op.key] =
+      `# Operation Card: ${op.key}\n${op.description}\nEffect: ${eff} · Needs: ${needs}\n\n## Call\n\`\`\`ts\nimport { host } from "@pe/sdk";\n${call}\n\`\`\`${dtoBlock}\n`;
+  }
+  return { symbols, cards };
+}
+
 export function runExtractor(repoRoot: string) {
   const t0 = performance.now();
   const cs = extractCSharpProjects(repoRoot);
@@ -749,11 +814,18 @@ export function runExtractor(repoRoot: string) {
   const sdkRes = extractSdkClient(repoRoot);
   const skillRes = extractSkills(repoRoot);
   const csIdx: CsIdx = [cs.typesByFqn, cs.typesBySimpleName];
+  const opRes = extractHostOperations(repoRoot, csIdx);
   const csV = checkCSharpMonotonicStability(cs.typesByFqn, cs.typesBySimpleName, cs.memberChecks);
   const violations = [...csV, ...tsRes.violations];
-  const allSyms = [...cs.symbols, ...tsRes.symbols, ...sdkRes.symbols, ...skillRes.symbols];
+  const allSyms = [
+    ...cs.symbols,
+    ...tsRes.symbols,
+    ...sdkRes.symbols,
+    ...skillRes.symbols,
+    ...opRes.symbols,
+  ];
   const symbols = allSyms.sort((a, b) => a.id.localeCompare(b.id));
-  const cards: Record<string, string> = { ...sdkRes.cards };
+  const cards: Record<string, string> = { ...sdkRes.cards, ...opRes.cards };
   const byCard = new Map<string, SymbolEntry[]>();
   for (const s of [...cs.symbols, ...tsRes.symbols]) push(byCard, s.card, s);
   for (const [id, syms] of byCard) {
