@@ -1202,6 +1202,7 @@ export function Grid<TRow>({
                         const col = columns[colIndex]!;
                         const coord: GridCellCoord = { row: item.index, col: colIndex };
                         const cell = getCell(row, col, coord);
+                        const ro = locked || !(cell.editable ?? col.editable !== false);
                         const isActive = sameCell(state.active, coord);
                         const isSelected = state.anchor !== null && inBounds(bounds, coord);
                         const editing =
@@ -1232,6 +1233,7 @@ export function Grid<TRow>({
                             role="gridcell"
                             aria-colindex={colIndex + 1}
                             aria-selected={isSelected || isActive}
+                            aria-readonly={ro ? "true" : undefined}
                             aria-label={
                               cell.drift
                                 ? `${col.label}: ${displayValue} (${cell.drift.holder ?? "Revit"} has ${cell.drift.value})`

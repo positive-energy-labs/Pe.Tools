@@ -77,7 +77,7 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
     const a = applyRef.current;
     clearTimeout(a.timer);
     if (arm !== undefined) a.deadline = arm;
-    const ms = Math.max(0, Math.min(180, a.deadline - Date.now()));
+    const ms = Math.max(0, Math.min(300, a.deadline - Date.now()));
     a.timer = a.deadline ? window.setTimeout(() => (quiet(0), refresh()), ms) : 0;
   };
   const onApplyStart = () => {
@@ -114,9 +114,13 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
       setStale(false);
       setLoading(false);
     };
-    void load(0).catch(
-      (e: unknown) => live && (setLoading(false), setSt((v) => ({ ...v, err: String(e) }))),
-    );
+    void load(0).catch((e: unknown) => {
+      if (!live) return;
+      if (doneAtStart > 0 && doneAtStart === applyRef.current.seq && !applyRef.current.deadline)
+        (setAppliedHold(null), setStale(true));
+      setLoading(false);
+      setSt((v) => ({ ...v, err: String(e) }));
+    });
     return () => void (live = false);
   }, [target, page.schedule, tick]);
 

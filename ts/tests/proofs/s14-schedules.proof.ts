@@ -121,8 +121,10 @@ foreach (JObject chk in expectedChecks) {
   var el = doc.GetElement(uid);
   var p = el.get_Parameter(guid);
   var actual = p.AsDouble();
-  var expectedInternal = UnitValueResolver.ToInternal(expectedText, unit, new ForgeTypeId(spec));
+  var plain = double.Parse(expectedText, System.Globalization.CultureInfo.InvariantCulture);
+  var expectedInternal = UnitUtils.ConvertToInternalUnits(plain, new ForgeTypeId(unit));
   var diff = Math.Abs(actual - expectedInternal);
+  var tol = Math.Max(1e-6, Math.Abs(expectedInternal) * 1e-6);
   checkResults.Add(new {
     uniqueId = uid,
     guid = guid.ToString(),
@@ -130,8 +132,9 @@ foreach (JObject chk in expectedChecks) {
     actualDouble = actual,
     expectedDouble = expectedInternal,
     display = p.AsValueString(),
-    ok = diff < 1e-3,
+    ok = diff <= tol,
     diff,
+    tol,
   });
 }
 var rows = rowUids.Select(uid => {
@@ -408,7 +411,7 @@ async function startPeaPeerHost(
       });
     });
     const url = `http://127.0.0.1:${claim.port}`;
-    return { url, pid: child.pid!, bearer, stop };
+    return { url, pid: child.pid!, bearer, stderr: () => stderr, stop };
   } catch (error) {
     await stop();
     throw error;
@@ -592,272 +595,306 @@ test(
       const view = await proof.page(
         `${peer.url}/schedules?target=${encodeURIComponent(doc.key)}&schedule=${seeded.scheduleId}`,
       );
+      try {
+        await expect
+          .poll(
+            () =>
+              view.page.evaluate(() => {
+                const c01 = document.querySelector<HTMLElement>('[data-grid-cell="0:1"]');
+                const c02 = document.querySelector<HTMLElement>('[data-grid-cell="0:2"]');
+                const hint = c02?.dataset.hint ?? "";
+                const hasRev = /\br\d+\b/.test(document.body.innerText);
+                return (
+                  c01?.querySelector(".pe-grid-cell-value")?.textContent === "orig-c-1" &&
+                  Boolean(c02) &&
+                  c02?.getAttribute("aria-readonly") !== "true" &&
+                  !hint.includes("Reading Parameter Values Work") &&
+                  hasRev
+                );
+              }),
+            POLL,
+          )
+          .toBe(true);
 
-      await expect
-        .poll(
+        const beforePaste02 = await view.page.evaluate(
           () =>
-            view.page.evaluate(() => {
-              const c01 = document.querySelector('[data-grid-cell="0:1"]');
-              const c02 = document.querySelector('[data-grid-cell="0:2"]');
-              return (
-                c01?.querySelector(".pe-grid-cell-value")?.textContent === "orig-c-1" &&
-                Boolean(c02) &&
-                c02?.getAttribute("aria-readonly") !== "true"
-              );
-            }),
-          POLL,
-        )
-        .toBe(true);
-
-      const beforePaste02 = await view.page.evaluate(
-        () =>
-          document.querySelector('[data-grid-cell="0:2"] .pe-grid-cell-value')?.textContent ?? "",
-      );
-      const beforePaste03 = await view.page.evaluate(
-        () =>
-          document.querySelector('[data-grid-cell="0:3"] .pe-grid-cell-value')?.textContent ?? "",
-      );
-
-      const wireBeforePaste = readWireLog(wireLog).length;
-      await view.click('[data-grid-cell="0:2"]');
-      const t0 = performance.now();
-      await view.page.evaluate((text) => {
-        const target = document.activeElement ?? document.querySelector('[role="grid"]')!;
-        const dt = new DataTransfer();
-        dt.setData("text/plain", text);
-        target.dispatchEvent(
-          new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }),
+            document.querySelector('[data-grid-cell="0:2"] .pe-grid-cell-value')?.textContent ?? "",
         );
-        return true;
-      }, tsvLines.join("\n"));
-
-      await expect
-        .poll(
-          async () =>
-            Object.values((await readParamWork()).doc.targets).filter((t) => t.edit).length,
-          POLL,
-        )
-        .toBe(37);
-      const pasteElapsedMs = Math.round(performance.now() - t0);
-
-      const wireAfterPaste = readWireLog(wireLog).slice(wireBeforePaste);
-      expect(wireAfterPaste, JSON.stringify(wireAfterPaste)).toHaveLength(1);
-      expect(wireAfterPaste[0]!.itemCount).toBe(38);
-
-      const pasteUi = await view.page.evaluate(() => ({
-        notice: document.querySelector("[data-grid-notice]")?.textContent ?? "",
-        refused04: Boolean(
-          document.querySelector('[data-grid-cell="0:4"]')?.hasAttribute("data-grid-refused"),
-        ),
-        alertText: document.querySelector(".pe-grid-refusal-note")?.textContent ?? "",
-        blank03Val:
-          document.querySelector('[data-grid-cell="0:3"] .pe-grid-cell-value')?.textContent ?? "",
-        blank03Staged:
-          document.querySelector('[data-grid-cell="0:3"]')?.getAttribute("data-staged") ?? null,
-      }));
-      expect(pasteUi.notice).toContain("Skipped 1 locked cell");
-      expect(pasteUi.refused04).toBe(true);
-      expect(pasteUi.alertText.trim().length).toBeGreaterThan(0);
-      expect(pasteUi.blank03Val).toBe(beforePaste03);
-      expect(pasteUi.blank03Staged).toBeNull();
-      await view.shot("s14-live-01-40cell-paste.png");
-      observations.paste40 = {
-        elapsedMs: pasteElapsedMs,
-        wireCalls: wireAfterPaste,
-        stagedCount: 37,
-        pasteUi,
-      };
-
-      await view.press("Escape");
-      await view.press("Escape");
-
-      await view.click('[data-grid-cell="0:2"]');
-      const fillSourceVal = await view.page.evaluate(
-        () =>
-          document.querySelector('[data-grid-cell="0:2"] .pe-grid-cell-value')?.textContent ?? "",
-      );
-      await view.press("Shift+ArrowDown");
-      await view.press("Shift+ArrowDown");
-      await view.press("Control+d");
-      await expect
-        .poll(
+        const beforePaste03 = await view.page.evaluate(
           () =>
-            view.page.evaluate(() => [
-              document.querySelector('[data-grid-cell="1:2"] .pe-grid-cell-value')?.textContent ??
-                "",
-              document.querySelector('[data-grid-cell="2:2"] .pe-grid-cell-value')?.textContent ??
-                "",
-            ]),
-          POLL,
-        )
-        .toEqual([fillSourceVal, fillSourceVal]);
-      await view.shot("s14-live-02-fill-down.png");
-      expectedPasted.get("1:0")!.text = expectedPasted.get("0:0")!.text;
-      expectedPasted.get("2:0")!.text = expectedPasted.get("0:0")!.text;
-      observations.fillDown = { source: fillSourceVal, rowsFilled: [1, 2] };
+            document.querySelector('[data-grid-cell="0:3"] .pe-grid-cell-value')?.textContent ?? "",
+        );
 
-      const revBeforeW23 = (await readParamWork()).handle.revision;
-      await view.click('[data-grid-cell="0:1"]');
-      await view.press("Enter");
-      await view.type(".pe-grid-cell input", "HUMAN-LIVE-W23", { submit: false });
+        const wireBeforePaste = readWireLog(wireLog).length;
+        await view.click('[data-grid-cell="0:2"]');
+        await expect
+          .poll(
+            () =>
+              view.page.evaluate(
+                () => document.activeElement?.getAttribute("data-grid-cell") ?? null,
+              ),
+            POLL,
+          )
+          .toBe("0:2");
+        const t0 = performance.now();
+        await view.page.evaluate((text) => {
+          const grid = document.querySelector('[role="grid"]')!;
+          const dt = new DataTransfer();
+          dt.setData("text/plain", text);
+          grid.dispatchEvent(
+            new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }),
+          );
+          return true;
+        }, tsvLines.join("\n"));
 
-      const peaStage = await mcp.callTool("run", {
-        mode: "commit",
-        source: `import {host} from "@pe/sdk"; export default input => host("cells.edit", input);`,
-        input: {
-          body: {
-            seen: [{ key: workKey, revision: revBeforeW23 }],
-            edits: [
-              {
-                target: {
-                  at: "parameter",
-                  canonical: {
-                    ownerKind: "element",
-                    stableTargetId: row2CommentsTarget.uniqueId,
-                    parameterId: row2CommentsTarget.parameterId,
-                    scope: "instance",
+        await expect
+          .poll(
+            async () =>
+              Object.values((await readParamWork()).doc.targets).filter((t) => t.edit).length,
+            POLL,
+          )
+          .toBe(37);
+        const pasteElapsedMs = Math.round(performance.now() - t0);
+
+        const wireAfterPaste = readWireLog(wireLog).slice(wireBeforePaste);
+        expect(wireAfterPaste, JSON.stringify(wireAfterPaste)).toHaveLength(1);
+        expect(wireAfterPaste[0]!.itemCount).toBe(38);
+
+        const pasteUi = await view.page.evaluate(() => ({
+          notice: document.querySelector("[data-grid-notice]")?.textContent ?? "",
+          refused04: Boolean(
+            document.querySelector('[data-grid-cell="0:4"]')?.hasAttribute("data-grid-refused"),
+          ),
+          alertText: document.querySelector(".pe-grid-refusal-note")?.textContent ?? "",
+          blank03Val:
+            document.querySelector('[data-grid-cell="0:3"] .pe-grid-cell-value')?.textContent ?? "",
+          blank03Staged:
+            document.querySelector('[data-grid-cell="0:3"]')?.getAttribute("data-staged") ?? null,
+        }));
+        expect(pasteUi.notice).toContain("Skipped 1 locked cell");
+        expect(pasteUi.refused04).toBe(true);
+        expect(pasteUi.alertText.trim().length).toBeGreaterThan(0);
+        expect(pasteUi.blank03Val).toBe(beforePaste03);
+        expect(pasteUi.blank03Staged).toBeNull();
+        await view.shot("s14-live-01-40cell-paste.png");
+        observations.paste40 = {
+          elapsedMs: pasteElapsedMs,
+          wireCalls: wireAfterPaste,
+          stagedCount: 37,
+          pasteUi,
+        };
+
+        await view.press("Escape");
+        await view.press("Escape");
+
+        await view.click('[data-grid-cell="0:2"]');
+        const fillSourceVal = await view.page.evaluate(
+          () =>
+            document.querySelector('[data-grid-cell="0:2"] .pe-grid-cell-value')?.textContent ?? "",
+        );
+        await view.press("Shift+ArrowDown");
+        await view.press("Shift+ArrowDown");
+        await view.press("Control+d");
+        await expect
+          .poll(
+            () =>
+              view.page.evaluate(() => [
+                document.querySelector('[data-grid-cell="1:2"] .pe-grid-cell-value')?.textContent ??
+                  "",
+                document.querySelector('[data-grid-cell="2:2"] .pe-grid-cell-value')?.textContent ??
+                  "",
+              ]),
+            POLL,
+          )
+          .toEqual([fillSourceVal, fillSourceVal]);
+        await view.shot("s14-live-02-fill-down.png");
+        expectedPasted.get("1:0")!.text = expectedPasted.get("0:0")!.text;
+        expectedPasted.get("2:0")!.text = expectedPasted.get("0:0")!.text;
+        observations.fillDown = { source: fillSourceVal, rowsFilled: [1, 2] };
+
+        const revBeforeW23 = (await readParamWork()).handle.revision;
+        await view.click('[data-grid-cell="0:1"]');
+        await view.press("Enter");
+        await view.type(".pe-grid-cell input", "HUMAN-LIVE-W23", { submit: false });
+
+        const peaStage = await mcp.callTool("run", {
+          mode: "commit",
+          source: `import {host} from "@pe/sdk"; export default input => host("cells.edit", input);`,
+          input: {
+            body: {
+              seen: [{ key: workKey, revision: revBeforeW23 }],
+              edits: [
+                {
+                  target: {
+                    at: "parameter",
+                    canonical: {
+                      ownerKind: "element",
+                      stableTargetId: row2CommentsTarget.uniqueId,
+                      parameterId: row2CommentsTarget.parameterId,
+                      scope: "instance",
+                    },
                   },
+                  text: "PEA-PROP-ROW2",
                 },
-                text: "PEA-PROP-ROW2",
+              ],
+              meta: {
+                surface: { kind: "route", id: "schedules" },
+                gestureId: crypto.randomUUID(),
               },
-            ],
-            meta: {
-              surface: { kind: "route", id: "schedules" },
-              gestureId: crypto.randomUUID(),
             },
           },
-        },
-      });
-      expect(peaStage.isError, peaStage.text).toBe(false);
-
-      await view.press("Enter");
-      await expect
-        .poll(
-          () =>
-            view.page.evaluate(() => ({
-              c01Val:
-                document.querySelector('[data-grid-cell="0:1"] .pe-grid-cell-value')?.textContent ??
-                "",
-              c01Staged:
-                document.querySelector('[data-grid-cell="0:1"]')?.getAttribute("data-staged") ??
-                null,
-              c11Val:
-                document.querySelector('[data-grid-cell="1:1"] .pe-grid-cell-value')?.textContent ??
-                "",
-              c11Proposal: Boolean(
-                document.querySelector('[data-grid-cell="1:1"]')?.hasAttribute("data-proposal"),
-              ),
-              refused: Boolean(document.querySelector("[data-grid-refused]")),
-            })),
-          POLL,
-        )
-        .toEqual({
-          c01Val: "HUMAN-LIVE-W23",
-          c01Staged: "human",
-          c11Val: "PEA-PROP-ROW2",
-          c11Proposal: true,
-          refused: false,
         });
-      await view.shot("s14-live-03-w23-proposal-and-human.png");
-      observations.w23 = { revBeforeW23, humanSavedFirstEnter: true, peaProposalKept: true };
+        expect(peaStage.isError, peaStage.text).toBe(false);
 
-      await view.page.evaluate(() => {
-        const w = window as unknown as {
-          __s14Frames?: Array<{ cell: string; text: string; pending: boolean }>;
-        };
-        w.__s14Frames = [];
-        const record = (cell: string) => {
-          const el = document.querySelector(`[data-grid-cell="${cell}"]`);
-          const text = el?.querySelector(".pe-grid-cell-value")?.textContent ?? "";
-          w.__s14Frames!.push({
-            cell,
-            text,
-            pending: Boolean(el?.hasAttribute("data-grid-pending")),
+        await view.press("Enter");
+        await expect
+          .poll(
+            () =>
+              view.page.evaluate(() => ({
+                c01Val:
+                  document.querySelector('[data-grid-cell="0:1"] .pe-grid-cell-value')
+                    ?.textContent ?? "",
+                c01Staged:
+                  document.querySelector('[data-grid-cell="0:1"]')?.getAttribute("data-staged") ??
+                  null,
+                c11Val:
+                  document.querySelector('[data-grid-cell="1:1"] .pe-grid-cell-value')
+                    ?.textContent ?? "",
+                c11Proposal: Boolean(
+                  document.querySelector('[data-grid-cell="1:1"]')?.hasAttribute("data-proposal"),
+                ),
+                refused: Boolean(document.querySelector("[data-grid-refused]")),
+              })),
+            POLL,
+          )
+          .toEqual({
+            c01Val: "HUMAN-LIVE-W23",
+            c01Staged: "human",
+            c11Val: "PEA-PROP-ROW2",
+            c11Proposal: true,
+            refused: false,
           });
-        };
-        const obs = new MutationObserver(() => {
-          record("0:1");
-          record("0:2");
-        });
-        const grid = document.querySelector('[role="grid"]')!;
-        obs.observe(grid, {
-          childList: true,
-          subtree: true,
-          characterData: true,
-          attributes: true,
-        });
-        return true;
-      });
+        await view.shot("s14-live-03-w23-proposal-and-human.png");
+        observations.w23 = { revBeforeW23, humanSavedFirstEnter: true, peaProposalKept: true };
 
-      await view.click({ role: "button", name: "Write to Revit" });
-      await expect
-        .poll(
-          () => view.page.evaluate(() => Boolean(document.querySelector('[aria-label="apply"]'))),
-          POLL,
-        )
-        .toBe(true);
-      await view.click({ role: "button", name: "apply" });
-
-      await expect
-        .poll(
-          () =>
-            view.page.evaluate(() => ({
-              staged: document.querySelectorAll('[data-staged="human"]').length,
-              pending: document.querySelectorAll("[data-grid-pending]").length,
-              c01:
-                document.querySelector('[data-grid-cell="0:1"] .pe-grid-cell-value')?.textContent ??
-                "",
-              c02:
-                document.querySelector('[data-grid-cell="0:2"] .pe-grid-cell-value')?.textContent ??
-                "",
-            })),
-          POLL,
-        )
-        .toEqual({
-          staged: 0,
-          pending: 0,
-          c01: "HUMAN-LIVE-W23",
-          c02: fillSourceVal,
-        });
-
-      await delay(1500, undefined, { signal });
-      const postApplyState = await view.page.evaluate(
-        ({ orig01, orig02 }) => {
+        await view.page.evaluate(() => {
           const w = window as unknown as {
             __s14Frames?: Array<{ cell: string; text: string; pending: boolean }>;
           };
-          const frames = w.__s14Frames ?? [];
-          return {
-            staleAfterQuiet: Boolean(
-              document.querySelector('button[aria-label="Refresh"][data-stale]'),
-            ),
-            flashedOrig01: frames.some((f) => f.cell === "0:1" && f.text === orig01),
-            flashedOrig02: frames.some((f) => f.cell === "0:2" && f.text === orig02),
-            sawPending: frames.some((f) => f.pending),
-            frameCount: frames.length,
+          w.__s14Frames = [];
+          const record = (cell: string) => {
+            const el = document.querySelector(`[data-grid-cell="${cell}"]`);
+            const text = el?.querySelector(".pe-grid-cell-value")?.textContent ?? "";
+            w.__s14Frames!.push({
+              cell,
+              text,
+              pending: Boolean(el?.hasAttribute("data-grid-pending")),
+            });
           };
-        },
-        { orig01: "orig-c-1", orig02: beforePaste02 },
-      );
-      expect(postApplyState.staleAfterQuiet).toBe(false);
-      expect(postApplyState.flashedOrig01).toBe(false);
-      expect(postApplyState.flashedOrig02).toBe(false);
-      await view.shot("s14-live-04-after-apply-current.png");
-      observations.postApply = postApplyState;
+          const obs = new MutationObserver(() => {
+            record("0:1");
+            record("0:2");
+          });
+          const grid = document.querySelector('[role="grid"]')!;
+          obs.observe(grid, {
+            childList: true,
+            subtree: true,
+            characterData: true,
+            attributes: true,
+          });
+          return true;
+        });
 
-      await proof.script(TOUCH_EXTERNAL, { input: { uid: seeded.externalUid } });
-      await expect
-        .poll(
-          () =>
-            view.page.evaluate(() =>
-              Boolean(document.querySelector('button[aria-label="Refresh"][data-stale]')),
-            ),
-          POLL,
-        )
-        .toBe(true);
-      await view.shot("s14-live-05-external-stale.png");
-      observations.externalStale = true;
+        await view.click({ role: "button", name: "Write to Revit" });
+        await expect
+          .poll(
+            () => view.page.evaluate(() => Boolean(document.querySelector('[aria-label="apply"]'))),
+            POLL,
+          )
+          .toBe(true);
+        await view.click({ role: "button", name: "apply" });
+
+        await expect
+          .poll(
+            () =>
+              view.page.evaluate(() => ({
+                staged: document.querySelectorAll('[data-staged="human"]').length,
+                pending: document.querySelectorAll("[data-grid-pending]").length,
+                c01:
+                  document.querySelector('[data-grid-cell="0:1"] .pe-grid-cell-value')
+                    ?.textContent ?? "",
+                c02:
+                  document.querySelector('[data-grid-cell="0:2"] .pe-grid-cell-value')
+                    ?.textContent ?? "",
+              })),
+            POLL,
+          )
+          .toEqual({
+            staged: 0,
+            pending: 0,
+            c01: "HUMAN-LIVE-W23",
+            c02: fillSourceVal,
+          });
+
+        await delay(1500, undefined, { signal });
+        const postApplyState = await view.page.evaluate(
+          ({ orig01, orig02 }) => {
+            const w = window as unknown as {
+              __s14Frames?: Array<{ cell: string; text: string; pending: boolean }>;
+            };
+            const frames = w.__s14Frames ?? [];
+            return {
+              staleAfterQuiet: Boolean(
+                document.querySelector('button[aria-label="Refresh"][data-stale]'),
+              ),
+              flashedOrig01: frames.some((f) => f.cell === "0:1" && f.text === orig01),
+              flashedOrig02: frames.some((f) => f.cell === "0:2" && f.text === orig02),
+              sawPending: frames.some((f) => f.pending),
+              frameCount: frames.length,
+            };
+          },
+          { orig01: "orig-c-1", orig02: beforePaste02 },
+        );
+        expect(postApplyState.staleAfterQuiet).toBe(false);
+        expect(postApplyState.flashedOrig01).toBe(false);
+        expect(postApplyState.flashedOrig02).toBe(false);
+        await view.shot("s14-live-04-after-apply-current.png");
+        observations.postApply = postApplyState;
+
+        await proof.script(TOUCH_EXTERNAL, { input: { uid: seeded.externalUid } });
+        await expect
+          .poll(
+            () =>
+              view.page.evaluate(() =>
+                Boolean(document.querySelector('button[aria-label="Refresh"][data-stale]')),
+              ),
+            POLL,
+          )
+          .toBe(true);
+        await view.shot("s14-live-05-external-stale.png");
+        observations.externalStale = true;
+      } catch (err) {
+        await view.shot("s14-live-failure.png").catch(() => {});
+        const diag = await view.page
+          .evaluate(() => ({
+            notice: document.querySelector("[data-grid-notice]")?.textContent ?? null,
+            alert: document.querySelector(".pe-grid-refusal-note")?.textContent ?? null,
+            c02ReadOnly:
+              document
+                .querySelector<HTMLElement>('[data-grid-cell="0:2"]')
+                ?.getAttribute("aria-readonly") ?? null,
+            c02Hint:
+              document.querySelector<HTMLElement>('[data-grid-cell="0:2"]')?.dataset.hint ?? null,
+            activeCell: document.activeElement?.getAttribute("data-grid-cell") ?? null,
+            stagedCount: document.querySelectorAll('[data-staged="human"]').length,
+            body: document.body.innerText.slice(0, 1500),
+          }))
+          .catch(() => null);
+        writeFileSync(join(evidence, "failure-dom.json"), JSON.stringify(diag, null, 2));
+        throw err;
+      }
     } finally {
+      writeFileSync(join(evidence, "peer-host.stderr.log"), peer.stderr());
       await peer.stop();
     }
 
