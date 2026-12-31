@@ -1,6 +1,5 @@
 import {
   JOIN_KEY,
-  LOSS_RULES,
   buildCalc,
   encounterRulings,
   resolveCriteria,
@@ -13,6 +12,7 @@ import {
   type DuctSnapshot,
   type WorkLayer,
 } from "@pe/ducts";
+import { TABLE_IDS } from "@pe/ducts/domain/table-ids";
 import { followAcceptedJoins } from "@pe/ducts/domain/calc/joins";
 import type { DuctsCalcOverview } from "@pe/ducts/contract/fans/calc-read";
 import { writtenFanValuesSchema, type WrittenFanValue } from "@pe/ducts/contract/fans/put-back";
@@ -177,9 +177,7 @@ const writeOutcome = ({ page }: Page) =>
 async function offlineCalc(host: ProofHost) {
   const firm = firmLayer({ refused: "no-shared-root" }, []);
   const tables = await host.run("ducts.tables", {
-    ids: [
-      ...new Set(LOSS_RULES.flatMap((r) => [r.table, ...r.options, r.fallback ?? []]).flat()),
-    ].sort(),
+    ids: [...TABLE_IDS],
   });
   const grids = toGrids(tables);
   const roster = await host.run("ducts.snapshot.roster", {
@@ -542,8 +540,10 @@ Result(new { terminals, equipment, fittings = parts.Select(e => e.Id.Value).ToLi
       fittings.push(...snapshot.nodes);
     }
     save("fittings", fittings);
-    const ids = [...new Set(fittings.flatMap((n) => (n.loss?.table ? [n.loss.table] : [])))];
-    save("tables", await p.host.run("ducts.tables", { ids }));
+    const ids = [...new Set([...TABLE_IDS, ...Object.values(raw.stored)])];
+    const installed = await p.host.run("ducts.tables", { ids });
+    save("tables", installed);
+    expect.soft(toGrids(installed)["CR3-1"]?.K?.x.length).toBeGreaterThan(1);
     const flows = new Map(
       raw.terminals.filter((t) => t.cfm && t.cfm > 0).map((t) => [t.id, t.cfm!]),
     );
@@ -569,6 +569,7 @@ Result(new { terminals, equipment, fittings = parts.Select(e => e.Id.Value).ToLi
     const prices = new Map<number, unknown[]>();
     const checked = new Set<number>();
     const storedPrices = new Set<string>();
+    const smooth = new Set<number>();
     let completed = 0,
       split = 0;
     let conflicts = 0,
@@ -665,6 +666,22 @@ Result(new { terminals, equipment, fittings = parts.Select(e => e.Id.Value).ToLi
           },
         ]);
         const stored = raw.stored[id];
+        if (
+          row.derivation?.includes("rectangular CR3-1 K(") &&
+          row.family === "Round Elbow" &&
+          row.lossInWg != null
+        ) {
+          smooth.add(id);
+          expect.soft(stored).toBeUndefined();
+          expect.soft(row.tableSource).toBe("default");
+          expect
+            .soft(
+              overview.warnings?.some((w) => w.includes("CR3-1 K") && /default.*smooth/.test(w)),
+            )
+            .toBe(true);
+          expect.soft(row.derivation).toMatch(/CD3-[12] Co .+K\(.+°\)/);
+          expect.soft(row.derivation).toMatch(/tabulated K|interpolated K/);
+        }
         if (stored && row.lossInWg != null) {
           storedPrices.add(stored);
           expect.soft(row.table).toBe(stored.trim().toUpperCase());
@@ -709,6 +726,7 @@ Result(new { terminals, equipment, fittings = parts.Select(e => e.Id.Value).ToLi
       })),
     );
     expect.soft(checked).toEqual(new Set(flows.keys()));
+    expect.soft(smooth.size).toBeGreaterThan(0);
     expect.soft(storedPrices).toEqual(new Set(Object.values(raw.stored)));
     expect.soft(conflicts).toBeGreaterThan(0);
     expect.soft(missingExhaust).toBe(expectedExhaust.length);

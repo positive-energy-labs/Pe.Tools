@@ -54,7 +54,7 @@ public static class AshraeTables {
         "Autodesk Shared", "Revit Shared", "Ashrae");
 
     private static readonly Regex Number = new(@"^-?\d+(?:\.\d*)?(?:\(\d+\))?$", RegexOptions.Compiled);
-    private static readonly Regex ResultRow = new(@"^\s*(C[a-z]\d?)\s*=?\s+(-?\d.*)$", RegexOptions.Compiled);
+    private static readonly Regex ResultRow = new(@"^\s*(C[a-z]\d?|K)\s*=?\s+(-?\d.*)$", RegexOptions.Compiled);
     private static readonly Regex ResultKeyTail = new(@"(?:^|\s)(C[a-z]\d?)\s*$", RegexOptions.Compiled);
     private static readonly Regex TitleLine = new(@"^\s*[A-Z]{2}\d+-\d+\s", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex FlowLabel = new(@"^Q([a-z]\d?)/Qc$", RegexOptions.Compiled);

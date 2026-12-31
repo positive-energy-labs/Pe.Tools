@@ -65,6 +65,14 @@ const bullhead = (res: string) =>
 
 export const grids: Grids = toGrids({
   tables: {
+    "CR3-1": {
+      K: {
+        title: title("CR3-1"),
+        xLabel: "Theta",
+        x: [0, 30, 45, 60, 90, 180],
+        grid: [0, 0.2, 0.4, 0.7, 1, 1.8],
+      },
+    },
     "CD3-1": byDiameter("CD3-1", DIAMETERS, 1),
     "CD3-2": byDiameter("CD3-2", DIAMETERS, 2),
     "CD3-3": byDiameter("CD3-3", DIAMETERS, 0.6),

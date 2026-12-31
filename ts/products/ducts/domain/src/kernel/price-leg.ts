@@ -1,6 +1,6 @@
 import { GridError, lookupBranchLoss, lookupGrid, type Grids } from "../loss-grid.ts";
 import { friction, sectionOf } from "../loss-physics.ts";
-import { LOSS_RULES, ruleByKey, type FittingFacts, type Leg } from "../loss-rules.ts";
+import { matchRule, ruleByKey, type FittingFacts, type Leg } from "../loss-rules.ts";
 import { ruleFlows, type LegFlows, type Node, type Segment } from "./fitting-facts.ts";
 
 export const IMPLAUSIBLE_ROW_IN_WG = 0.5;
@@ -60,6 +60,7 @@ export type LegSource =
         zLabel?: string;
       };
       notes: string[];
+      standIn?: string;
     }
   | { kind: "drop" | "default"; source: string };
 
@@ -145,7 +146,7 @@ export function priceLeg(input: LegInput, grids: Grids, choices: Choices = {}): 
     };
   if (facts.inputError) return unpriced(input, facts.inputError);
   const assigned = input.ruleKey ? ruleByKey(input.ruleKey) : undefined;
-  const rule = assigned ?? LOSS_RULES.find((r) => r.when(facts, flows));
+  const rule = assigned ?? matchRule(facts, flows);
   if (!rule)
     return unpriced(
       input,
@@ -156,11 +157,24 @@ export function priceLeg(input: LegInput, grids: Grids, choices: Choices = {}): 
   const override = choices[rule.key]?.toUpperCase();
   const stored = modelTable(node);
   const chosen = override ?? stored;
-  if (!override && stored && rule.table !== stored && !rule.options.includes(stored))
-    return unpriced(input, `Revit table ${stored} has no supported lookup for ${rule.key}`);
+  if (!chosen && rule.unsupported) return unpriced(input, rule.unsupported);
+  if (chosen && rule.table !== chosen && !rule.options.includes(chosen))
+    return unpriced(
+      input,
+      `${override ? "Chosen" : "Revit"} table ${chosen} has no supported lookup for ${rule.key}`,
+    );
   const fallback =
     !chosen && rule.fallback && !grids[rule.table] && grids[rule.fallback] ? rule.fallback : null;
-  const table = chosen ?? fallback ?? rule.table;
+  const angles = grids["CR3-1"]?.K;
+  const applyK = rule.angleFactor && (!chosen || rule.table === chosen);
+  const standIn =
+    !chosen &&
+    rule.standIn &&
+    (!grids[rule.table]?.Co || (applyK && !angles)) &&
+    grids[rule.standIn]?.Co
+      ? rule.standIn
+      : null;
+  const table = chosen ?? standIn ?? fallback ?? rule.table;
   const lookup = rule.input(facts, flows, table, leg);
   if (lookup.refuse) return unpriced(input, `${table} ${lookup.res} not read: ${lookup.refuse}`);
   const grid = grids[table]?.[lookup.res];
@@ -178,6 +192,21 @@ export function priceLeg(input: LegInput, grids: Grids, choices: Choices = {}): 
         `${lookup.res} x ${+factor.toPrecision(3)}: charged on the velocity the table's own geometry has where it was read`,
       );
     found.value *= factor;
+    if (applyK && !standIn) {
+      if (!angles) return unpriced(input, "CR3-1 K angle factor is not loaded");
+      const angle =
+        angles.x.find((a) => Math.abs(a - (facts.angleDeg ?? NaN)) < 1e-8) ?? facts.angleDeg ?? NaN;
+      const k = lookupGrid(angles, angle).value;
+      const i = angles.x.findIndex((a) => a >= angle);
+      const method =
+        i > 0 && angle !== angles.x[i]
+          ? `linearly interpolated K between ${angles.x[i - 1]}° and ${angles.x[i]}°`
+          : "tabulated K";
+      rebased.push(
+        `${table} ${lookup.res} ${round4(found.value)} × rectangular CR3-1 K(${round4(angle)}°) ${round4(k)}, ${method}`,
+      );
+      found.value *= k;
+    }
   } catch (e) {
     if (e instanceof GridError) return unpriced(input, e.message);
     throw e;
@@ -188,6 +217,9 @@ export function priceLeg(input: LegInput, grids: Grids, choices: Choices = {}): 
   const reasons: ImplausibleLoss["reasons"] = [];
   if (Math.abs(found.value * f.pv) > IMPLAUSIBLE_ROW_IN_WG) reasons.push("drop");
   if (f.fpm > IMPLAUSIBLE_FPM) reasons.push("velocity");
+  const standInNote = standIn
+    ? `${rule.table}${applyK ? " × CR3-1 K" : ""} unavailable at ${round4(facts.angleDeg!)}°, using ${standIn} (${grids[standIn]!.Co!.title}) as a stand-in`
+    : null;
   const source: LegSource = {
     kind: "rule",
     rule: rule.key,
@@ -203,10 +235,14 @@ export function priceLeg(input: LegInput, grids: Grids, choices: Choices = {}): 
       ...(grid.yLabel ? { yLabel: grid.yLabel } : {}),
       ...(grid.zLabel ? { zLabel: grid.zLabel } : {}),
     },
+    ...(standInNote ? { standIn: standInNote } : {}),
     notes: [
       ...(override
-        ? []
+        ? [
+            `explicit rule choice ${override}${stored && stored !== override ? ` overrides Revit table ${stored}` : ""}`,
+          ]
         : [stored ? `Revit table on fitting ${node.id}` : `default table for ${rule.key}`]),
+      ...(standInNote ? [standInNote] : !chosen && rule.tableNote ? [rule.tableNote] : []),
       ...found.notes,
       ...rebased,
       ...(fallback ? [`${rule.table} is not served; its fallback ${fallback} priced`] : []),

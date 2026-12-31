@@ -72,6 +72,7 @@ it("prices rectangular radius elbows with CR3-1 Cp and its angle factor, and rou
     { kind: "fitting", fitting: node, facts, flows: { through: 300 }, leg: "C" },
     {
       "CR3-1": {
+        K: { title: "synthetic K", xLabel: "Theta", x: [0, 90], grid: [0, 1] },
         Cp: {
           title: "CR3-1 smooth radius without vanes",
           xLabel: "H/W",
@@ -87,7 +88,7 @@ it("prices rectangular radius elbows with CR3-1 Cp and its angle factor, and rou
   expect(rect.source).toMatchObject({
     kind: "rule",
     table: "CR3-1",
-    coefficient: expect.closeTo(0.21 * 0.6, 10),
+    coefficient: expect.closeTo(0.21 * 0.5, 10),
   });
   expect(rect.lossInWg).toBeGreaterThan(0);
   for (const rOverD of [1.5, 2]) {

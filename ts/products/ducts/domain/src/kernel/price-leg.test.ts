@@ -437,3 +437,75 @@ itWithPrivateTables(
     }
   },
 );
+
+const smallElbow = (angle: number, radius: number, type: string, stored?: string, diameter = 8) => {
+  const fitting = {
+    ...elbow,
+    type,
+    family: "Round Elbow",
+    ...(stored ? { loss: { method: "ashrae-table" as const, table: stored, fields: {} } } : {}),
+    connectors: elbow.connectors.map((c) => ({ ...c, diameterIn: diameter })),
+  };
+  const facts = {
+    ...fittingFacts({ fitting, inlet: fitting.connectors[0], outlet: fitting.connectors[1] }),
+    rOverD: radius,
+    angleDeg: angle,
+  };
+  return { kind: "fitting" as const, fitting, facts, flows: { through: 200 }, leg: "C" as const };
+};
+
+it.each([1, 1.5])(
+  "interpolates smooth %sD loss linearly in angle between published nodes",
+  (radius) => {
+    const loss = (angle: number) => priceLeg(smallElbow(angle, radius, "Round"), grids).lossInWg!;
+    const base = loss(90);
+    expect(base).toBeGreaterThan(0);
+    expect(loss(35)).toBeCloseTo(base * (0.2 + (0.4 - 0.2) / 3), 10);
+    expect(loss(52.5)).toBeCloseTo((base * (0.4 + 0.7)) / 2, 10);
+    expect(loss(45)).toBeCloseTo(
+      ((radius === 1 ? 0.8 : 0.6) / 8) * 0.075 * (200 / (Math.PI / 9) / 1097) ** 2,
+      10,
+    );
+  },
+);
+
+it("respects stored and explicit construction before defaulting to smooth", () => {
+  const tables = {
+    ...grids,
+    "CD3-16": grids["CD3-4"]!,
+    "CD3-13": grids["CD3-4"]!,
+    "CD3-18": grids["CD3-4"]!,
+  };
+  expect(priceLeg(smallElbow(45, 1, "1 D"), tables).source).toMatchObject({
+    table: "CD3-4",
+  });
+  expect(priceLeg(smallElbow(30, 1.5, "Mitered"), tables).source).toMatchObject({
+    table: "CD3-18",
+  });
+  expect(priceLeg(smallElbow(60, 1.5, "3-Gore"), tables).source).toMatchObject({ table: "CD3-13" });
+  const stored = smallElbow(60, 1.5, "Smooth", "CD3-13");
+  expect(priceLeg(stored, tables).source).toMatchObject({ table: "CD3-13" });
+  expect(priceLeg(stored, tables, { "elbow-15d-60-le10": "CD3-16" }).source).toMatchObject({
+    table: "CD3-16",
+  });
+  expect(priceLeg(smallElbow(35, 1.5, "5 Gore"), tables).unpriced).toMatch(/construction/);
+  expect(priceLeg(smallElbow(35, 1.5, "Smooth", "CD3-9"), tables).unpriced).toMatch(
+    /Revit table CD3-9/,
+  );
+  const dormant = {
+    ...stored,
+    fitting: {
+      ...stored.fitting,
+      loss: { method: "not-defined" as const, table: "CD3-13", fields: {} },
+    },
+  };
+  expect(priceLeg(dormant, tables).source).toMatchObject({ table: "CD3-1" });
+  const missingK = { ...tables, "CR3-1": {} };
+  expect(priceLeg(smallElbow(60, 1.5, "Round"), missingK).source).toMatchObject({
+    table: "CD3-13",
+    standIn: expect.stringMatching(/stand-in/),
+  });
+  expect(priceLeg(smallElbow(35, 1.5, "Round"), missingK).unpriced).toMatch(/CR3-1 K/);
+  for (const d of [2, 12])
+    expect(priceLeg(smallElbow(35, 1.5, "Round", undefined, d), tables).lossInWg).toBeNull();
+});

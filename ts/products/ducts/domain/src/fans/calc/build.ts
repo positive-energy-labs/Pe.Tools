@@ -22,6 +22,7 @@ import {
 } from "../../kernel/price-leg.ts";
 import {
   LOSS_RULES,
+  matchRule,
   ruleByKey,
   ruleWords,
   type FittingFacts,
@@ -402,7 +403,13 @@ class Pricer {
           : table === rule?.table
             ? "default"
             : "fallback";
-    return { table, tableSource };
+    const tableNote =
+      chosen && native && native !== table
+        ? `Fitting ${node.id} uses ${chosen.source} choice ${table} for ${rule!.key} over Revit ${native} because an explicit rule choice takes priority`
+        : !native && !chosen && table === rule?.table
+          ? rule?.tableNote
+          : undefined;
+    return { table, tableSource, ...(tableNote ? { tableNote } : {}) };
   }
 
   private unknownFlowRow(w: Walk, side: Side, s: number, out: number | undefined) {
@@ -415,7 +422,7 @@ class Pricer {
     const conn = (i: number | undefined) => e.connectors.find((c) => c.index === i);
     const [inlet, outlet] = side === "supply" ? [conn(st.in), conn(out)] : [conn(out), conn(st.in)];
     const facts = fittingFacts({ fitting: e, inlet, outlet });
-    const rule = facts.inputError ? undefined : LOSS_RULES.find((r) => r.when(facts, { q: 1 }));
+    const rule = facts.inputError ? undefined : matchRule(facts, { q: 1 });
     this.fittings.set(key, {
       key,
       elementId: e.id,
@@ -503,9 +510,7 @@ class Pricer {
         ? this.input.inputs.components[String(input.fitting.id)]?.drop
         : undefined;
     const flows = ruleFlows(input.flows);
-    const matched = input.facts.inputError
-      ? undefined
-      : LOSS_RULES.find((r) => r.when(input.facts, flows));
+    const matched = input.facts.inputError ? undefined : matchRule(input.facts, flows);
     const family = input.facts.family;
     const assigned = !matched && family ? this.input.inputs.assignments[family] : undefined;
     const p = priceLeg(
@@ -533,7 +538,7 @@ class Pricer {
         this.input.grids,
       );
     const src = p.source?.kind === "rule" ? p.source : null;
-    const rule = src ? ruleByKey(src.rule) : assigned ? ruleByKey(assigned.value) : matched;
+    const rule = matched ?? (assigned ? ruleByKey(assigned.value) : undefined);
     const identity = proposed
       ? { key, elementId: null, proposed }
       : { key, elementId: input.fitting.id };
@@ -552,6 +557,7 @@ class Pricer {
       family,
       rule: rule?.key ?? null,
       ...this.tableChoice(input.fitting, rule, src?.table ?? null),
+      ...(src?.standIn ? { tableSource: "fallback" as const, tableNote: src.standIn } : {}),
       ruleSource: matched ? "matched" : assigned ? "assigned" : "none",
       options: rule ? [...new Set([rule.table, ...rule.options])] : [],
       candidates: candidatesFor(input.facts),

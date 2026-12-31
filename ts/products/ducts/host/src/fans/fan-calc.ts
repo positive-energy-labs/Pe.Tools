@@ -22,7 +22,7 @@ import {
 import { ductsFanCalcSchema } from "@pe/ducts/contract/fans/fan-calc-data";
 import { elementAddresser } from "@pe/ducts/domain/element-label";
 import { toGrids } from "@pe/ducts/domain/loss-grid";
-import { LOSS_RULES } from "@pe/ducts/domain/loss-rules";
+import { TABLE_IDS } from "@pe/ducts/domain/table-ids";
 import { suggestRoster } from "@pe/ducts/domain/roster";
 import { beyondOf, stoppingUnits } from "@pe/ducts/domain/fans/calc/beyond";
 import {
@@ -89,17 +89,7 @@ const modelSchema = z.object({
   beyond: details[2].shape.beyond,
 });
 type CalcModel = z.infer<typeof modelSchema> & { at: ReturnType<typeof elementAddresser> };
-const tableRequest = {
-  ids: [
-    ...new Set(
-      LOSS_RULES.flatMap((rule) => [
-        rule.table,
-        ...rule.options,
-        ...(rule.fallback ? [rule.fallback] : []),
-      ]),
-    ),
-  ].sort(),
-};
+const tableRequest = { ids: [...TABLE_IDS] };
 const titlesOf = (grids: ReturnType<typeof toGrids>) =>
   Object.fromEntries(
     Object.entries(grids).flatMap(([id, results]) => {
@@ -359,9 +349,11 @@ function overview(entry: CalcModel): DuctsCalcOverview {
       ),
       ...new Set(
         entry.value.fittings.flatMap((f) =>
-          f.table && (f.tableSource === "default" || f.tableSource === "fallback")
-            ? [`${f.rule} uses ${f.tableSource} table ${f.table}`]
-            : [],
+          f.tableNote
+            ? [f.tableNote]
+            : f.table && (f.tableSource === "default" || f.tableSource === "fallback")
+              ? [`${f.rule} uses ${f.tableSource} table ${f.table}`]
+              : [],
         ),
       ),
     ],

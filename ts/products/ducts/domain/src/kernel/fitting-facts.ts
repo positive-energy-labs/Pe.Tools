@@ -109,6 +109,7 @@ export function fittingFacts({
   return {
     kind: node.kind === "accessory" ? "accessory" : "fitting",
     family: node.family ?? null,
+    type: node.type,
     partType: node.partType ?? null,
     rOverD:
       factOf(node, "rOverD") ??
