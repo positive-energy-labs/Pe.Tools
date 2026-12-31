@@ -1,3 +1,4 @@
+import { BrowserError } from "@pe/browser";
 import { startHostInstance } from "@pe/host/scripts/host-instance.ts";
 import { placesReadingSchema } from "@pe/host-contracts/agent";
 import { readdirSync } from "node:fs";
@@ -6,6 +7,25 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vite-plus/test";
 import { prove } from "../src/outcome.ts";
 import { openPage } from "../src/page.ts";
+
+async function continueRequest(
+  page: Awaited<ReturnType<typeof openPage>>["page"],
+  requestId: string,
+) {
+  try {
+    await page.send("Fetch.continueRequest", { requestId });
+    return "continued";
+  } catch (error) {
+    if (
+      error instanceof BrowserError &&
+      error.method === "Fetch.continueRequest" &&
+      error.protocolCode === -32602 &&
+      error.message === "Invalid InterceptionId."
+    )
+      return "dropped";
+    throw error;
+  }
+}
 
 for (const [route, control, field, value] of [
   ["settings", 'details[aria-label="Host"] summary', "section", "host"],
@@ -30,7 +50,7 @@ for (const [route, control, field, value] of [
         const url = await page.evaluate(() => location.href);
         await page.send("Page.navigate", { url: "about:blank" });
         await expect.poll(() => page.evaluate(() => location.href)).toBe("about:blank");
-        let held = false;
+        let held = "";
         const continuations: Promise<unknown>[] = [];
         const failures: unknown[] = [];
         const unsubscribe = page.subscribe(({ method, params }) => {
@@ -39,18 +59,16 @@ for (const [route, control, field, value] of [
             requestId: string;
             request: { postData?: string };
           };
-          if (request.postData?.includes('"kind":"shell"')) held = true;
+          if (request.postData?.includes('"kind":"shell"')) held = requestId;
           else
             continuations.push(
-              page
-                .send("Fetch.continueRequest", { requestId })
-                .catch((error: unknown) => failures.push(error)),
+              continueRequest(page, requestId).catch((error: unknown) => failures.push(error)),
             );
         });
         await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/pe/reads/value*" }] });
         try {
           await page.send("Page.navigate", { url });
-          await expect.poll(() => held).toBe(true);
+          await expect.poll(() => held).toBeTruthy();
           await expect
             .poll(
               async () => (await interactive()) || (await ui.text()).includes("Opening saved view"),
@@ -62,6 +80,12 @@ for (const [route, control, field, value] of [
           await Promise.all(continuations);
           await page.send("Fetch.disable");
           expect(failures).toEqual([]);
+        }
+        await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/expired-interception" }] });
+        try {
+          expect(await continueRequest(page, held)).toBe("dropped");
+        } finally {
+          await page.send("Fetch.disable");
         }
         await ui.click(control);
         await expect
