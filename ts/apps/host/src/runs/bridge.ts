@@ -51,24 +51,38 @@ export const requestSchema = target
       .string()
       .regex(/^[A-Za-z0-9_-]{1,128}$/)
       .optional(),
-    language: z.enum(["ts", "cs"]),
+    language: z.enum(["ts", "cs"]).optional(),
     sessionId: z.string().min(1).optional(),
     documentKey: z.string().min(1).optional(),
     timeoutMs: z.int().positive().max(600000).default(120000),
   })
   .refine(valid, "Choose source or member. Irreversible calls require commit.")
   .superRefine((r, ctx) => {
-    if (r.member && !r.member.startsWith(r.language + ":"))
+    if (!r.language && !r.member) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["language"],
+        message: 'Specify language ("ts" or "cs")',
+      });
+      return;
+    }
+    const lang = r.language ?? (r.member?.startsWith("cs:") ? "cs" : "ts");
+    const routeOk = lang === "ts" && r.member?.startsWith("route:");
+    if (r.member && !routeOk && !r.member.startsWith(lang + ":"))
       ctx.addIssue({
         code: "custom",
         path: ["member"],
-        message: `Member language mismatch: expected "${r.language}:..."${
+        message: `Member language mismatch: expected "${lang}:..."${
           r.member.startsWith("route:")
-            ? ' (call Host routes in a TypeScript source run with import { host } from "@pe/sdk")'
+            ? ' (Host routes run with language "ts" or omitted language)'
             : ""
         }`,
       });
-  });
+  })
+  .transform((r) => ({
+    ...r,
+    language: r.language ?? (r.member?.startsWith("cs:") ? ("cs" as const) : ("ts" as const)),
+  }));
 export type RunRequest = z.infer<typeof requestSchema>;
 
 type MemberParam = { name: string; optional: boolean; primitive: boolean };
@@ -110,6 +124,19 @@ const ductsSymbols = new Map(
 
 export function typescript(request: RunRequest) {
   if (request.source) return request.source;
+  const route = /^route:([a-z0-9.-]+)$/.exec(request.member!)?.[1];
+  if (route) {
+    const key = nouns.find((n) => n === route);
+    if (!key)
+      return `export default () => { throw Error(${JSON.stringify(`Unknown Host route "${request.member}". Valid routes: ${nouns.join(", ")}`)}); }`;
+    const hasBody = httpRoutes[key].method !== "GET";
+    return `import { host } from "@pe/sdk";
+export default (input: unknown) => {
+  const rec = typeof input === "object" && input !== null && !Array.isArray(input) ? (input as Record<string, unknown>) : undefined;
+  const req = !rec ? {} : "body" in rec || "params" in rec || "query" in rec ? rec : ${hasBody ? "{ body: rec }" : "{ query: rec }"};
+  return host(${JSON.stringify(key)}, req as never);
+};`;
+  }
   const direct =
     /^ts:@(?:positive-energy\/sdk-client|pe\/revit)#(?:RevitAgentClient\.)?([a-zA-Z]+)$/.exec(
       request.member!,
@@ -324,10 +351,11 @@ export function runBridge(
       });
     }
     if (method.startsWith("host.")) {
-      if (!parent.source) throw Error("Host calls require a source run");
       const key = z.enum(nouns).parse(method.slice(5));
+      if (!parent.source && parent.member !== "route:" + key)
+        throw Error("Host calls require a source run");
       if (
-        key !== "operation.call" &&
+        (key !== "operation.call" || !parent.source) &&
         httpRoutes[key].policy.effect !== "Read" &&
         parent.mode !== "commit"
       )
