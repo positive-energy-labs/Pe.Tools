@@ -70,7 +70,7 @@ public sealed class ScriptCompilationService(
             if (optInDiagnosticIds?.Contains(id) != true && !diagnostics.Any(d => d.Code == id))
                 diagnostics.Add(new("compile", ScriptDiagnosticSeverity.Error, $"Experimental API requires optIn: {id}.", null, id));
         var success = emit?.Success == true && !diagnostics.Any(d => d.Severity == ScriptDiagnosticSeverity.Error);
-        return new(success, success ? assemblyStream.ToArray() : null, diagnostics, result);
+        return new(success, success ? assemblyStream.ToArray() : null, diagnostics, result) { MayEnableNetworkCalculations = telemetry.MayEnableNetworkCalculations };
     }
 
     public static void BindCancellation(Assembly script, CancellationToken token) {

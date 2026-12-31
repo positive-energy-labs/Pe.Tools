@@ -16,6 +16,7 @@ import {
   OpenFenceSchema,
   type OpEnvelope,
   type OpenFence,
+  type ProcessIdentity,
 } from "@positive-energy/sdk-client/protocol";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
@@ -57,32 +58,25 @@ export const requestSchema = target
     timeoutMs: z.int().positive().max(600000).default(120000),
   })
   .refine(valid, "Choose source or member. Irreversible calls require commit.")
-  .superRefine((r, ctx) => {
-    if (!r.language && !r.member) {
+  .transform((r, ctx) => {
+    if (r.member) {
+      if (r.member.startsWith("cs:")) return { ...r, language: "cs" as const };
+      if (r.member.startsWith("ts:") || r.member.startsWith("route:"))
+        return { ...r, language: "ts" as const };
+      ctx.addIssue({
+        code: "custom",
+        path: ["member"],
+        message: "Use the member ID from find, starting with cs:, ts: or route:",
+      });
+    } else if (r.language) return { ...r, language: r.language };
+    else
       ctx.addIssue({
         code: "custom",
         path: ["language"],
         message: 'Specify language ("ts" or "cs")',
       });
-      return;
-    }
-    const lang = r.language ?? (r.member?.startsWith("cs:") ? "cs" : "ts");
-    const routeOk = lang === "ts" && r.member?.startsWith("route:");
-    if (r.member && !routeOk && !r.member.startsWith(lang + ":"))
-      ctx.addIssue({
-        code: "custom",
-        path: ["member"],
-        message: `Member language mismatch: expected "${lang}:..."${
-          r.member.startsWith("route:")
-            ? ' (Host routes run with language "ts" or omitted language)'
-            : ""
-        }`,
-      });
-  })
-  .transform((r) => ({
-    ...r,
-    language: r.language ?? (r.member?.startsWith("cs:") ? ("cs" as const) : ("ts" as const)),
-  }));
+    return z.NEVER;
+  });
 export type RunRequest = z.infer<typeof requestSchema>;
 
 type MemberParam = { name: string; optional: boolean; primitive: boolean };
@@ -233,13 +227,19 @@ export function desktopPipe(operator: RevitAgentClient, config: DesktopHostConfi
         findPeProduct(s)?.pipeName,
     );
     if (sessions.length !== 1) throw Error("Choose one live Pe.Tools session with sessionId");
-    return operator.forPipe(findPeProduct(sessions[0]!)!.pipeName!, PE_TOOLS_PRODUCT_ID);
+    const session = sessions[0]!;
+    return {
+      ...operator.forPipe(findPeProduct(session)!.pipeName!, PE_TOOLS_PRODUCT_ID),
+      revitProcess: session.process,
+    };
   };
 }
 
+type RunPipe = RevitPipeClient & { readonly revitProcess?: ProcessIdentity | null };
+
 export interface Bridge {
   operator: RevitAgentClient;
-  pipe: (sessionId?: string) => Promise<RevitPipeClient>;
+  pipe: (sessionId?: string) => Promise<RunPipe>;
   door?: InProcDoor;
   podlessRuns?: string;
 }
@@ -297,7 +297,7 @@ export function runBridge(
   signal: AbortSignal,
 ) {
   const hostIdentity = () => ({ ...identity, requestId: crypto.randomUUID(), runId: parent.runId });
-  let selected: Promise<RevitPipeClient> | undefined;
+  let selected: Promise<RunPipe> | undefined;
   let previewed = false;
   let pinned = parent.expectedFence;
   const unsettled = new Map<string, RevitPipeClient>();
@@ -316,7 +316,7 @@ export function runBridge(
         }),
       ),
     );
-  const invoke = async (pipe: RevitPipeClient, id: string, call: () => Promise<OpEnvelope>) => {
+  const invoke = async (pipe: RunPipe, id: string, call: () => Promise<OpEnvelope>) => {
     unsettled.set(id, pipe);
     try {
       return save(id, await call());
@@ -328,6 +328,29 @@ export function runBridge(
       if (e instanceof RevitAgentRpcError && settled(e.opEnvelope)) return save(id, e.opEnvelope!);
       const got = !signal.aborted ? await fetchClaim(pipe, id) : null;
       if (got) return save(id, got);
+      if (
+        e instanceof RevitAgentRpcError &&
+        e.peError?.code === "REVIT_NOT_READY" &&
+        !signal.aborted
+      ) {
+        const process = pipe.revitProcess;
+        const observed =
+          process?.startTimeUtcTicks &&
+          (await bridge.operator
+            .verifyProcess(
+              { pid: process.pid, expectedStartTimeUtcTicks: process.startTimeUtcTicks },
+              AbortSignal.timeout(1000),
+            )
+            .catch(() => undefined));
+        const reason =
+          observed && observed.liveness === "dead"
+            ? `Revit closed during step ${id}. Unsaved changes in that Revit are gone.`
+            : `Lost contact with Revit during step ${id}.`;
+        throw Error(
+          `${reason} The step's outcome is unknown. Check which documents are open and what was saved before running again.`,
+          { cause: e },
+        );
+      }
       throw e;
     }
   };

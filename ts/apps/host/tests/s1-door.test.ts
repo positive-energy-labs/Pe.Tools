@@ -129,10 +129,14 @@ test("multi-argument @pe/ducts members match independent arithmetic and refuse b
       );
     }
 
-    const badRoute = requestSchema.safeParse({ language: "cs", member: "route:reads.value" });
-    expect(badRoute.success).toBe(false);
-    expect(badRoute.error?.issues[0]?.message).toContain("Member language mismatch");
-    expect(badRoute.error?.issues[0]?.message).toContain('language "ts"');
+    const darcy = await pea.callTool("run", {
+      language: "cs",
+      member: "ts:@pe/ducts#darcyLoss",
+      input: [0.019, 35, 16, 0.09],
+    });
+    expect(darcy.parsed.result).toBeCloseTo(expectedDarcy, 12);
+    expect(requestSchema.safeParse({ source: "Result(1);" }).success).toBe(false);
+    expect(() => requestSchema.parse({ member: "other:thing" })).toThrow("cs:, ts: or route:");
 
     const bareRoute = requestSchema.safeParse({ member: "route:reads.value" });
     expect(bareRoute.success).toBe(true);
@@ -188,6 +192,7 @@ test("run member route:reads.value works with and without language while enforci
     for (const req of [
       { member: "route:reads.value", input: args },
       { language: "ts", member: "route:reads.value", input: args },
+      { language: "cs", member: "route:reads.value", input: args },
       { member: "route:reads.value", input: { body: args } },
     ]) {
       const reply = await pea.callTool("run", req);
