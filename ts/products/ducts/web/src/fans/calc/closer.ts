@@ -116,6 +116,8 @@ export function describeCloser(
   context: CloserContext,
 ): Closer {
   const closer = describeBase(blocker, typed, context);
+  if (blocker.kind === "implausible-loss" && blocker.detail)
+    return { ...closer, says: [blocker.detail, blocker.closer.note].filter(Boolean).join(". ") };
   const crossing = blocker.closer.crossing;
   if (!crossing || crossing.distanceIn > MAX_RULED_JOIN_GAP_IN) return closer;
   const near = blocker.closer.candidate?.gapIn ?? blocker.proposal?.gapIn;

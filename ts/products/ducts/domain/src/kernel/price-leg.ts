@@ -256,9 +256,20 @@ export function priceLeg(input: LegInput, grids: Grids, choices: Choices = {}): 
         ? `${round4(found.value * f.pv)} in-wg, magnitude over ${IMPLAUSIBLE_ROW_IN_WG}`
         : `velocity over ${IMPLAUSIBLE_FPM} fpm`,
     );
+    const common = facts.inlet.section;
+    const flow = `${Math.round(f.fpm)} fpm (${Math.round(basis.cfm)} cfm)`;
+    const path = facts.bullhead ? "arm" : facts.junction?.leg === "Cs" ? "straight" : "branch";
+    const sizes =
+      facts.partType === "Tee" &&
+      facts.inlet.shape === "round" &&
+      facts.outlet?.shape === "round" &&
+      common &&
+      flows.qc
+        ? `${round4(common.dhIn)} in common at ${Math.round(flows.qc / common.areaFt2)} fpm (${Math.round(flows.qc)} cfm), ${round4(basis.section.dhIn)} in ${path} at ${flow}`
+        : flow;
     return unpriced(
       input,
-      `implausible loss at ${rule.family} ${node.id}, rule ${rule.key}, table ${table}: ${lookup.res} ${round4(found.value)}, ${Math.round(f.fpm)} fpm, ${Math.round(basis.cfm)} cfm (${why.join(", ")})`,
+      `implausible loss at ${rule.family} ${node.id}, ${sizes}. Rule ${rule.key} uses ${table} ${lookup.res} ${round4(found.value)} (${why.join(", ")})`,
       {
         velocityFpm: f.fpm,
         source,
