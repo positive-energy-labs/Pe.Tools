@@ -69,6 +69,28 @@ public sealed class ScriptAnalysisTests {
         Compiler.Compile(new([new("Probe.cs", source)], "Probe.cs"), StatementScriptTests.RevitReferences, [],
             baseCompilation: warm ?? Warm.Value, optInDiagnosticIds: optIn);
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Connector_flow_facts_come_from_the_scripts_own_symbols(bool cached) {
+        ScriptCompilationResult Inspect(string body) {
+            var result = Compiler.Compile(new([new("Entry.cs", "class Entry {}"),
+                new("Part.cs", $"class Part {{ void Inspect(Connector c, DuctSettings d, UIApplication ui, bool enabled) {{ {body} }} }}")], "Entry.cs"),
+                StatementScriptTests.RevitReferences, [], baseCompilation: cached ? Warm.Value : null,
+                telemetryReferences: StatementScriptTests.RevitReferences.OfType<PortableExecutableReference>().Select(r => r.FilePath!).ToHashSet());
+            Assert.That(result.Success, Is.True, ShippedPods.Diagnostics(result.Diagnostics));
+            return result;
+        }
+
+        var calls = Inspect("""_ = c?.Flow; _ = d.NetworkBasedCalculations; ui.Application.OpenDocumentFile("a"); ui.OpenAndActivateDocument("b");""");
+        Assert.That(calls.Telemetry.RawRevitCalls, Does.Contain("revit-api:Connector.Flow")
+            .And.Contain("revit-api:Application.OpenDocumentFile").And.Contain("revit-api:UIApplication.OpenAndActivateDocument"));
+        Assert.That(calls.MayEnableDuctNetwork, Is.False);
+        Assert.That(Inspect("d.NetworkBasedCalculations = false;").MayEnableDuctNetwork, Is.False);
+        Assert.That(Inspect("d.NetworkBasedCalculations = enabled;").MayEnableDuctNetwork, Is.True);
+        Assert.That(Inspect("d.NetworkBasedCalculations = true;").MayEnableDuctNetwork, Is.True);
+        Assert.That(Inspect("""_ = "Connector.Flow"; _ = c.AssignedFlow;""").Telemetry.RawRevitCalls, Does.Not.Contain("revit-api:Connector.Flow"));
+    }
+
     private static MetadataReference Library(string name, string source) {
         var library = Warm.Value.WithAssemblyName(name).AddSyntaxTrees(CSharpSyntaxTree.ParseText(source));
         using var buffer = new MemoryStream();

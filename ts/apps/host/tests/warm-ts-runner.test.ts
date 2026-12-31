@@ -7,7 +7,7 @@ import { IN_PROC_BASE_URL } from "@pe/host-core";
 import { openPeDb, applyEmbeddedMigrations, PE_DB_MIGRATIONS } from "@pe/host-internal/sqlite";
 import { computeOpRequestDigest } from "@positive-energy/sdk-client/canonical-json";
 import { RevitAgentClient } from "@positive-energy/sdk-client/client";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -40,7 +40,10 @@ const caller = {
   readOnly: false,
 } as const;
 const sdk = resolve(import.meta.dirname, "../dist/sdk");
-function fixture(seed?: (db: DatabaseSync) => void) {
+function fixture(
+  seed?: (db: DatabaseSync) => void,
+  revitProcess?: { pid: number; startTimeUtcTicks: string },
+) {
   const folder = temp();
   const db = openPeDb(join(folder, "pe.db"));
   seed?.(db.raw);
@@ -52,7 +55,7 @@ function fixture(seed?: (db: DatabaseSync) => void) {
   const pipeName = "pe-sdk-runs-" + randomUUID();
   const runner = makeRunner(db, sdk, {
     operator,
-    pipe: async () => operator.forPipe(pipeName, "Pe.Tools"),
+    pipe: async () => ({ ...operator.forPipe(pipeName, "Pe.Tools"), revitProcess }),
   });
   cleanup.push(async () => {
     await runner.close();
@@ -247,7 +250,7 @@ test("real pe-sdk serve dispatch observes the committed claim, then Stop cancels
   runner.cancel(accepted.runId);
   await accepted.result;
   const direct = runner.start(
-    requestSchema.parse({ language: "cs", member: "cs:Pe.Example.Read", input: { fixture: true } }),
+    requestSchema.parse({ language: "ts", member: "cs:Pe.Example.Read", input: { fixture: true } }),
     caller,
   );
   await expect
@@ -510,6 +513,49 @@ async function startFakePipe(
     server.close();
   });
 }
+
+test.each([true, false])(
+  "a closed pipe only reports Revit exit when the process exited (%s)",
+  async (exit) => {
+    const child = spawn(process.execPath, ["-e", "process.stdin.resume()"]);
+    cleanup.push(() => {
+      child.stdin.end();
+    });
+    await once(child, "spawn");
+    const pid = child.pid!;
+    const identity = { pid, startTimeUtcTicks: "" };
+    const { runner, pipeName, operator } = fixture(undefined, identity);
+    const live = await operator.verifyProcess({ pid });
+    expect(live.liveness).toBe("alive");
+    identity.startTimeUtcTicks = live.actualStartTimeUtcTicks!;
+    expect(
+      (await operator.verifyProcess({ pid, expectedStartTimeUtcTicks: identity.startTimeUtcTicks }))
+        .liveness,
+    ).toBe("alive");
+    const stopped = once(child, "exit");
+    await startFakePipe(pipeName, (frame, socket) => {
+      if (frame.method === "ops.invoke" && exit) {
+        child.stdin.end();
+        void stopped.then(() => socket.end());
+      } else socket.end();
+    });
+    const result = await runner.start(
+      requestSchema.parse({ language: "cs", source: "Result(1);" }),
+      caller,
+    ).result;
+    expect(result).toMatchObject({ status: "unknown", effect: "unknown" });
+    expect(result.error).toContain(result.runId + ":1");
+    expect(result.error).toContain("outcome is unknown");
+    if (exit) {
+      expect(result.error).toContain("Revit closed");
+      expect(result.error).toContain("Unsaved changes");
+    } else {
+      expect(result.error).not.toContain("Revit closed");
+      expect(result.error).toContain("Check which documents are open");
+      expect(child.exitCode).toBeNull();
+    }
+  },
+);
 
 function makeEnvelope(overrides: Record<string, unknown>, params?: Record<string, unknown>) {
   const opName = String(overrides.opName ?? params?.opName ?? "pe.run");

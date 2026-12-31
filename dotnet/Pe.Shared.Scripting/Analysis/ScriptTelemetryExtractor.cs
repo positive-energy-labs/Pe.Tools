@@ -11,6 +11,8 @@ internal sealed class ScriptTelemetryExtractor(ISet<string>? references) {
     private readonly SortedSet<string> _revit = new(StringComparer.Ordinal);
     private readonly SortedSet<string> _experimental = new(StringComparer.Ordinal);
 
+    public bool MayEnableDuctNetwork { get; private set; }
+
     public RunTelemetry Result() => new([.. this._pe], [.. this._revit], [.. this._experimental]);
 
     public void Visit(SemanticModel model, SyntaxNode root, CancellationToken token) {
@@ -32,6 +34,12 @@ internal sealed class ScriptTelemetryExtractor(ISet<string>? references) {
                 || !references.Contains(file))) continue;
             var path = type.ToDisplayString(TypePath);
             if (!path.StartsWith(pe ? "Pe." : "Autodesk.Revit.", StringComparison.Ordinal)) continue;
+
+            if (symbol is IPropertySymbol { Name: "NetworkBasedCalculations" } && path == "Autodesk.Revit.DB.Mechanical.DuctSettings" &&
+                node.Parent is MemberAccessExpressionSyntax { Parent: AssignmentExpressionSyntax assignment } access &&
+                assignment.Left == access && (!assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
+                    model.GetConstantValue(assignment.Right, token) is not { HasValue: true, Value: false }))
+                this.MayEnableDuctNetwork = true;
 
             for (ISymbol? current = symbol; current is not null; current = current.ContainingType)
                 this.Inspect(current);

@@ -28,4 +28,6 @@ public sealed record ScriptCompilationResult(
     byte[]? AssemblyBytes,
     IReadOnlyList<ScriptDiagnostic> Diagnostics,
     RunTelemetry Telemetry
-);
+) {
+    public bool MayEnableDuctNetwork { get; init; }
+}

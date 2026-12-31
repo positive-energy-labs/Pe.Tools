@@ -213,6 +213,12 @@ public sealed class RevitScriptExecutionService(
                 return Finish(ScriptExecutionStatus.CompilationFailed);
             }
 
+#if !REVIT2023
+            if (ConnectorFlowRefusal(ui, compiled) is { } reasonForRefusal) {
+                diagnostics.Add(ScriptDiagnosticFactory.Error("preflight", reasonForRefusal, entry));
+                return Finish(ScriptExecutionStatus.Rejected);
+            }
+#endif
             stage = "instantiate";
             cancellation.Token.ThrowIfCancellationRequested();
             script = scope.LoadScriptAssembly(compiled.AssemblyBytes);
@@ -259,6 +265,32 @@ public sealed class RevitScriptExecutionService(
             });
         }
     }
+
+#if !REVIT2023
+    private static string? ConnectorFlowRefusal(UIApplication ui, ScriptCompilationResult compiled) {
+        var calls = compiled.Telemetry.RawRevitCalls;
+        if (!calls.Contains("revit-api:Connector.Flow")) return null;
+
+        const string alternative = "Use Pe.Revit.Ducts.DuctPorts.Read(document, ids) for ports. It withholds calculated connector flow. "
+            + "For a duct's total flow in CFM, use UnitUtils.ConvertFromInternalUnits(duct.get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_PARAM).AsDouble(), UnitTypeId.CubicFeetPerMinute) when the parameter has a value.";
+        var pending = new Queue<Document>(ui.Application.Documents.Cast<Document>());
+        var seen = new HashSet<Document>();
+        while (pending.Count > 0) {
+            var doc = pending.Dequeue();
+            if (!seen.Add(doc) || doc.IsFamilyDocument) continue;
+            if (Autodesk.Revit.DB.Mechanical.DuctSettings.GetDuctSettings(doc).NetworkBasedCalculations)
+                return $"Connector.Flow can crash Revit because '{doc.Title}' has network-based duct calculations on. {alternative}";
+            using var links = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance));
+            foreach (RevitLinkInstance link in links)
+                if (link.GetLinkDocument() is { } linked) pending.Enqueue(linked);
+        }
+        if (calls.Contains("revit-api:Application.OpenDocumentFile") || calls.Contains("revit-api:UIApplication.OpenAndActivateDocument"))
+            return $"Connector.Flow can crash Revit in a model opened by this script because its network settings cannot be checked in advance. {alternative} Or open the model in a separate step first.";
+        if (compiled.MayEnableDuctNetwork)
+            return $"Connector.Flow can crash Revit if this script enables network-based duct calculations. {alternative}";
+        return null;
+    }
+#endif
 
     private static void ExecuteContainer(Type type, RevitScriptContext context, ExecuteRevitScriptRequest request,
         ScriptCancellationScope cancellation, ScriptOutputSink output, List<ScriptDiagnostic> diagnostics, OperationScope? within, RunEnvelopeOptions? envelopeOptions, out RunEnvelopeResult<bool>? envResult) {
