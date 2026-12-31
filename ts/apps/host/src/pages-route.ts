@@ -52,6 +52,7 @@ import {
   type PagesRoots,
 } from "./page-libraries.ts";
 import { PAGE_LIBRARY_SOURCES } from "./page-library-sources.ts";
+import { PAGE_CAPTURE_HEADER, PAGE_CAPTURE_TOKEN } from "./evidence/page-look.ts";
 import { escapeHtml, withPageKey } from "./page-publication.ts";
 import {
   activePackages,
@@ -612,6 +613,7 @@ export function createPagesHandler(
     if (
       html &&
       request.headers.get("sec-fetch-dest") === "document" &&
+      request.headers.get(PAGE_CAPTURE_HEADER) !== PAGE_CAPTURE_TOKEN &&
       !(url.searchParams.get("surface") === "revit-strip" && scope.bridgeSessionId)
     )
       return pagePlace(slug, url, scope.documentKey ?? null);

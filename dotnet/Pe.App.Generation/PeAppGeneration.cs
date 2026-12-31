@@ -107,8 +107,6 @@ public sealed class PeAppGeneration : IPeShellGeneration {
         members.Add(ProjectHomeOps.Answer, writes: ["projectHome"]);
         members.Add(ProjectHomeOps.Get);
         members.Add(ProjectHomeOps.Set, writes: ["projectHome"]);
-        members.Add(RevitDataRequestService.ReleaseTemporaryDocument, revitThread: true, requiresFence: true);
-        members.Add(RevitDataRequestService.TemporaryDocumentStatus, revitThread: true);
         members.Add(RevitDataRequestService.ApplyDuctsCore, requiresVia: true, writes: ["ductLosses", "ductLossResults", "specificCoefficient", "specificLoss"]);
         members.Add(RevitDataRequestService.PreviewDuctsCore);
         members.Add(RevitDataRequestService.AssignDuctFanCore, requiresVia: true);
@@ -117,7 +115,6 @@ public sealed class PeAppGeneration : IPeShellGeneration {
         members.Add(RevitDataRequestService.GetDuctRoster);
         members.Add(RevitDataRequestService.GetDuctWalk);
         members.Add(RevitDataRequestService.GetDuctTablesCore);
-        members.Add(RevitDataRequestService.AcquireTemporaryFamily);
         members.Add(RevitDataRequestService.GetMepSegmentSizes);
         members.Add(RevitDataRequestService.GetMepSystemMembers);
         members.Add(RevitDataRequestService.PostRibbonCommand, requiresVia: true);

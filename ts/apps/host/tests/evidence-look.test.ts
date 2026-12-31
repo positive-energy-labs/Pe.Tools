@@ -10,12 +10,18 @@ import { openPeDb, type PeDb } from "@pe/host-internal/sqlite";
 import { Context, Effect, Layer } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, rmSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
+import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contracts/contracts";
+import { reveal } from "@pe/host-contracts/credential-read";
+import { mintContext, retireContext } from "../src/page-identity.ts";
+import { capturePageUrl } from "../src/evidence/page-look.ts";
+import { bootHost, jsonReply } from "./action-host.ts";
 import {
   createEvidenceLook,
   createEvidenceStore,
@@ -750,4 +756,100 @@ describe("owner-local access enforcement on /evidence routes", () => {
       await dispose();
     }
   });
+
+  test("B031: look({ kind: 'page', url: '/pages/<slug>/' }) renders published HTML content instead of blank SPA shell", async () => {
+    const share = await mkdtemp(join(tmpdir(), "pe-b031-page-look-"));
+    const webRoot = join(share, "web");
+    mkdirSync(webRoot);
+    await writeFile(
+      join(webRoot, "index.html"),
+      "<!doctype html><html><body><h1>SPA_SHELL_SENTINEL</h1><p>No Revit is running.</p></body></html>",
+    );
+    const host = await bootHost({
+      webRoot,
+      exchange: () => jsonReply({ verdict: "ok", result: {} }),
+    });
+    const ctx = mintContext({ kind: "human", via: "cli" });
+    const headers = {
+      "content-type": "application/json",
+      [HOST_CONTEXT_HEADER]: reveal(ctx),
+      [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
+    };
+    try {
+      const slug = `b031-duct-lesson-${randomUUID().slice(0, 8)}`;
+      const html = `<!doctype html><html><head><meta charset="utf-8"><title>Duct Pressure Budget</title>
+        <link rel="stylesheet" href="/pages/pe.css">
+        <script src="/pages/pe.js"></script>
+        <style>body{margin:0;padding:24px;background:#eef3fa;color:#111;font:18px system-ui}
+          .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:16px}
+          .card{padding:20px;border-radius:10px;color:#fff;font-weight:700}</style></head>
+        <body><h1>Duct Pressure Budget</h1><p id="summary">loading</p>
+          <div class="grid">
+            <div class="card" style="background:#1565c0">120 ft duct<br>0.12 in. wg</div>
+            <div class="card" style="background:#2e7d32">Two elbows<br>0.06 in. wg</div>
+            <div class="card" style="background:#c62828">VAV allowance<br>0.25 in. wg</div>
+          </div>
+          <svg width="720" height="180" viewBox="0 0 720 180">
+            <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="#0d47a1"/><stop offset="50%" stop-color="#2e7d32"/><stop offset="100%" stop-color="#d84315"/>
+            </linearGradient></defs>
+            <rect x="0" y="20" width="720" height="140" rx="12" fill="url(#g)"/>
+          </svg>
+          <script>document.getElementById("summary").textContent = "AHU-1 Supply: 0.43 in. wg";</script>
+        </body></html>`;
+
+      const pubRes = await fetch(`${host.baseUrl}/runs`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          language: "ts",
+          mode: "commit",
+          source: `import { place } from "@pe/sdk"; export default () => place.publishPage({ slug: ${JSON.stringify(slug)}, title: "Duct Pressure Budget", html: ${JSON.stringify(html)} });`,
+        }),
+      });
+      expect(pubRes.status).toBe(200);
+      const receipt = (await pubRes.json()) as {
+        status: string;
+        result: { ok: boolean; openUrl: string };
+      };
+      expect(receipt.status).toBe("succeeded");
+      expect(receipt.result.ok).toBe(true);
+      const openUrl = receipt.result.openUrl;
+      expect(openUrl).toBe(`${host.baseUrl}/pages/${slug}/`);
+
+      const browserNav = await fetch(openUrl, {
+        redirect: "manual",
+        headers: { accept: "text/html", "sec-fetch-dest": "document" },
+      });
+      expect(browserNav.status).toBe(302);
+
+      const lookRes = await fetch(`${host.baseUrl}/evidence/look`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ kind: "page", url: openUrl, width: 800, height: 600 }),
+      });
+      expect(lookRes.status).toBe(200);
+      const ev = (await lookRes.json()) as { id: string; url: string; kind: string };
+      expect(ev.kind).toBe("pixels");
+
+      const pngRes = await fetch(`${host.baseUrl}${ev.url}`, { headers });
+      expect(pngRes.status).toBe(200);
+      const pngBytes = Buffer.from(await pngRes.arrayBuffer());
+      expect(measurePngPixels(pngBytes).centerUniqueRgb).toBeGreaterThanOrEqual(8);
+
+      const direct = await capturePageUrl({
+        url: openUrl,
+        scratchRoot: join(share, "scratch"),
+        width: 800,
+        height: 600,
+      });
+      expect(measurePngPixels(direct.bytes).centerUniqueRgb).toBeGreaterThanOrEqual(8);
+      expect(direct.text).toContain("AHU-1 Supply: 0.43 in. wg");
+      expect(direct.text).not.toContain("SPA_SHELL_SENTINEL");
+    } finally {
+      retireContext(ctx);
+      await host.close();
+      rmSync(share, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
