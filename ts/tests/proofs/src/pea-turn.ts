@@ -38,6 +38,13 @@ const at = (value: unknown, ...path: (string | number)[]): unknown =>
   path.reduce<unknown>((here, key) => (here as Record<string, unknown> | undefined)?.[key], value);
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 const rows = (value: unknown) => (Array.isArray(value) ? (value as Row[]) : []);
+const whole = (content: string) => {
+  try {
+    return rows(JSON.parse(content));
+  } catch {
+    return undefined;
+  }
+};
 const run = (command: string, ...argv: string[]) =>
   execFileSync(command, argv, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const listening = (url: string) =>
@@ -246,7 +253,7 @@ const pick = (row: Row | undefined, keys: string) =>
   Object.fromEntries(keys.split(" ").map((key) => [key, row?.[key]]));
 const OWN = /^cs:Pe\.Revit\.Scripting\.Context\./;
 function describe(id: string, receipt: Row | undefined) {
-  if (!receipt) return { runId: id, failure: "no such receipt on the Host" };
+  if (!receipt) return { runId: id, unjoined: true };
   const code = String(receipt.failureClass);
   const symbols = z.array(z.string()).parse(receipt.referencedSymbols ?? []);
   const kind = /COMPILATION/.test(code) ? "compile" : /RUNTIME/.test(code) ? "runtime" : code;
@@ -263,7 +270,8 @@ async function receiptsFor(hold: Hold, ids: Set<string>, root: string) {
   const source = `${hold.host}:${hold.runs.replaceAll("\\", "/")}`;
   const read = async () => {
     run("rex", "-S", hold.host, "cp", source, file);
-    const kept = rows(JSON.parse(readFileSync(file, "utf8")));
+    const kept = whole(readFileSync(file, "utf8"));
+    if (!kept) return false;
     const all = new Map(kept.map((each) => [String(each.runId), each]));
     return [...ids].every((id) => all.get(id) && all.get(id)!.status !== "running") && all;
   };
@@ -364,9 +372,9 @@ async function drive(hold: Hold, name: keyof typeof MODELS, ask: string, out: st
       errors: items.filter(({ type }) => type === "error").map(({ failure }) => failure),
     };
     writeFileSync(join(out, "trace.json"), JSON.stringify(trace, null, 2));
-    const failed = calls.filter(({ run }) => run && "failure" in run).length;
+    const count = (key: string) => calls.filter(({ run }) => run && key in run).length;
     console.log(
-      `${String(trace.ended)} in ${trace.seconds} s, ${calls.length} calls, ${failed} failed runs, clean=${trace.clean}\n${String(trace.claim)}\n${join(out, "trace.json")}`,
+      `${String(trace.ended)} in ${trace.seconds} s, ${calls.length} calls, ${count("failure")} failed runs, ${count("unjoined")} without a receipt, clean=${trace.clean}\n${String(trace.claim)}\n${join(out, "trace.json")}`,
     );
   } finally {
     await browser.close().catch(() => {});
