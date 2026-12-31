@@ -5,14 +5,14 @@ SELECT
 FROM (
   SELECT
     toString(properties.turn_id) AS turn,
-    argMaxIf(properties.op, timestamp, {failed}) AS last_failed_op,
-    argMaxIf(coalesce(properties.fault_code, 'none'), timestamp, {failed}) AS last_fault,
+    argMaxIf(coalesce(toString(properties.op), concat('run:', toString(properties.language))), timestamp, {failed}) AS last_failed_op,
+    argMaxIf(coalesce(properties.fault_code, properties.failure_class, 'none'), timestamp, {failed}) AS last_fault,
     maxIf(timestamp, {failed}) AS last_bad,
-    maxIf(timestamp, properties.outcome = 'succeeded') AS last_good
+    maxIf(timestamp, properties.outcome = 'succeeded' OR properties.verdict = 'ok') AS last_good
   FROM events
   WHERE timestamp >= toDateTime('{since}')
     AND timestamp < toDateTime('{to}')
-    AND event = 'host_op'
+    AND event IN ('host_op', 'host_run')
     AND properties.origin_class = 'pea'
     AND notEmpty(toString(properties.turn_id))
     AND properties.install_id IN ({installs})
