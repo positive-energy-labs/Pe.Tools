@@ -1,3 +1,4 @@
+import type { Stated } from "@pe/ducts/contract/duct-inputs";
 import { useAdmittedSubject } from "@pe/web-kernel/shell/subject";
 import { useElementIndex } from "@pe/web-kernel/element-index";
 import { cellSource, espWord } from "@pe/host-contracts/agent/slots";
@@ -108,6 +109,21 @@ export function Roster({ props }: { props: RosterProps }) {
   );
 }
 
+function Allowance({ value }: { value?: Stated<number> }) {
+  const hint = useHint(value?.ref);
+  if (value?.source === "default" && value.value === 0)
+    return <span className="text-right text-ink-2">none</span>;
+  const source = value ? cellSource(value.source) : "none";
+  return (
+    <span className="font-mono text-right">
+      {pressure(value?.value ?? null)}{" "}
+      <span {...hint} className="text-small text-ink-2" data-input-source={source}>
+        {source}
+      </span>
+    </span>
+  );
+}
+
 function Sides({ props }: { props: LedgerProps }) {
   const totals = props.sheet?.overview.totals;
   const fan = props.sheet?.overview.fan;
@@ -122,6 +138,9 @@ function Sides({ props }: { props: LedgerProps }) {
       <h3 className="text-head">
         {fan.mark} · port {fan.portIndex}
       </h3>
+      {props.sheet?.overview.calculationBasis && (
+        <p className="text-small">{props.sheet.overview.calculationBasis}</p>
+      )}
       {props.sheet?.overview.warnings?.map((warning) => (
         <p data-tone="caution" key={warning}>
           {warning}
@@ -168,22 +187,7 @@ function Sides({ props }: { props: LedgerProps }) {
                 <span data-tone="caution"> {espWord(false)}</span>
               )}
             </span>
-            <span className="font-mono text-right">
-              {pressure(props.inputs?.criteria.allowanceInWg[side].value ?? null)}{" "}
-              <span
-                {...useHint(props.inputs?.criteria.allowanceInWg[side].ref)}
-                className="text-small text-ink-2"
-                data-input-source={
-                  props.inputs
-                    ? cellSource(props.inputs.criteria.allowanceInWg[side].source)
-                    : "none"
-                }
-              >
-                {props.inputs
-                  ? cellSource(props.inputs.criteria.allowanceInWg[side].source)
-                  : "none"}
-              </span>
-            </span>
+            <Allowance value={props.inputs?.criteria.allowanceInWg[side]} />
           </span>
         ))}
       </div>

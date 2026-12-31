@@ -1,3 +1,4 @@
+export { calculationBasis } from "./calculation-basis.ts";
 export * from "./types.ts";
 export {
   buildCalc,

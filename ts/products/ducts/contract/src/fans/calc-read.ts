@@ -194,6 +194,7 @@ const calcBreakdownSide = z.object({
   elementSections: z.record(z.string(), z.array(z.string())),
 });
 export const ductsCalcOverviewSchema = z.object({
+  calculationBasis: z.string().optional(),
   claim: fanClaimSchema.optional(),
   espValues: fanEspValuesSchema.optional(),
   cohorts: z.array(fanParameterCohortSchema).optional(),

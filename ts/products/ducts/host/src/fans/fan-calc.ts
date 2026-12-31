@@ -28,6 +28,7 @@ import { beyondOf, stoppingUnits } from "@pe/ducts/domain/fans/calc/beyond";
 import {
   buildChain,
   buildCalc,
+  calculationBasis,
   resolveCriteria,
   resolveInputs,
   scopeInputs,
@@ -338,6 +339,7 @@ function overview(entry: CalcModel): DuctsCalcOverview {
     ret = side("return");
   return {
     kind: "overview",
+    calculationBasis: sheet ? calculationBasis(sheet, entry.inputs) : undefined,
     warnings: [
       ...entry.value.notes.filter((n) => n.kind === "flow-conflict").map((n) => n.text),
       ...new Set(
