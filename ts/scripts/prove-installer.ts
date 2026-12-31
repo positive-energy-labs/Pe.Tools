@@ -15,9 +15,11 @@ import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { withReasons } from "./installer-records.ts";
 
-const USAGE = `prove-installer <pack | lifecycle | revit> [options]     On Windows; elsewhere it prints NEEDS and exits 5
+const USAGE = `prove-installer <pack | lifecycle | revit | install | hold> [options]     On Windows; elsewhere it prints NEEDS and exits 5
 
   pack       Build the unsigned installer and collect it, its receipts and the SDK's proof scripts in a new folder.
+  install    Build and replace this user's installed product with a dev-signed HEAD. Requires --throwaway-machine.
+  hold       Hold the installed HEAD and a disposable Revit 2026 model for a remote agent for 25 minutes.
   lifecycle  Install, fail to update, update and uninstall that candidate in Windows Sandbox.
              A release also needs one pass with --smart-app-control.
   revit      Start real Revit on the candidate's files without installing them. Needs a trusted development
@@ -29,7 +31,7 @@ const USAGE = `prove-installer <pack | lifecycle | revit> [options]     On Windo
   --report FILE         lifecycle: read this load report instead of a made-up one. Only its hash and counts are kept
   --years 2025,2026     revit: which Revits to prove (default: every one installed here that the candidate supports)
   --smart-app-control   lifecycle: leave Smart App Control on in the Sandbox
-  --throwaway-machine   lifecycle: install on THIS machine. Only for one that is deleted afterwards`;
+  --throwaway-machine   install, lifecycle: install on THIS machine. Only for one that is deleted afterwards`;
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -67,9 +69,14 @@ const powershell = (script: string) => {
 
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
 
-function readCandidate(): { folder: string; msi: string; version: string } {
-  need(values.candidate, "Say which: --candidate, the folder that pack printed");
-  const folder = resolve(values.candidate);
+function readCandidate(directory = values.candidate): {
+  folder: string;
+  msi: string;
+  version: string;
+  sourceRevision: string;
+} {
+  need(directory, "Say which: --candidate, the folder that pack printed");
+  const folder = resolve(directory);
   const quoted = folder.replaceAll("'", "''");
   const scripts = `${quoted}\\sdk-release-sandbox`;
   const [found] = powershell(
@@ -89,19 +96,75 @@ function refuseReleased(version: string) {
   need(!stdout, `v${version} is already released. Raise the version in product.payloads.json.`);
 }
 
-function pack() {
+function pack(local = false) {
   const product = json(join(root, "product.payloads.json"));
   need(product.release.artifacts.includes("Msi"), "product.payloads.json releases no Msi to prove");
-  refuseReleased(product.version);
+  if (!local) refuseReleased(product.version);
   const candidate = resolve(
     values.candidate ?? join(root, ".artifacts/installer-candidate", stamp),
   );
   process.env.PATH = [join(root, "ts/node_modules/.bin"), process.env.PATH].join(delimiter);
   run("dotnet", [
-    ...["tool", "run", "pe-sdk", "--", "package", "--skip-signing"],
+    ...["tool", "run", "pe-sdk", "--", "package", local ? "--dev-sign" : "--skip-signing"],
     ...["--repo-root", root, "--candidate", candidate],
   ]);
   console.log(`Candidate: ${candidate}`);
+  return candidate;
+}
+
+function install() {
+  need(values["throwaway-machine"], "Replacing the installed product requires --throwaway-machine");
+  const head = read("git", ["rev-parse", "HEAD"]).stdout.trim();
+  run("dotnet", ["tool", "restore"]);
+  run("cmd.exe", ["/d", "/c", "pnpm --dir ts install --frozen-lockfile --prefer-offline"]);
+  const cert = read("dotnet", [
+    "tool",
+    "run",
+    "pe-sdk",
+    "--",
+    "dev-sign",
+    "--create-cert",
+    "false",
+    "--ensure-trust",
+    "false",
+    "--json",
+  ]);
+  need(cert.status === 0, cert.stderr || cert.stdout);
+  const { thumbprint } = JSON.parse(cert.stdout);
+  need(/^[a-f0-9]{40}$/i.test(thumbprint), "No SDK development certificate");
+  process.env.PeCodeSignThumbprint = thumbprint;
+  const { folder, msi, sourceRevision, version } = readCandidate(pack(true));
+  need(sourceRevision === head, `MSI built from ${sourceRevision}, expected ${head}`);
+  const previous = powershell(
+    String.raw`Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Pe.Tools' -and $_.WindowsInstaller -eq 1 } | ForEach-Object PSChildName`,
+  );
+  need(previous.length <= 1, "Multiple Pe.Tools installations");
+  if (previous[0]) {
+    need(/^\{[a-f0-9-]{36}\}$/i.test(previous[0]), "Invalid MSI product code");
+    run("msiexec.exe", [
+      "/x",
+      previous[0],
+      "/qn",
+      "/norestart",
+      "/l*v",
+      join(folder, "remove.log"),
+    ]);
+  }
+  run("msiexec.exe", ["/i", msi, "/qn", "/norestart", "/l*v", join(folder, "install.log")]);
+  const scripts = folder.replaceAll("'", "''");
+  const [service] = powershell(String.raw`
+    $ErrorActionPreference = 'Stop'
+    . '${scripts}\sdk-release-sandbox\Machine.ps1'
+    $product = @{ serviceClaim = "$env:LOCALAPPDATA\Positive Energy\Pe.Tools\services\host.json"; statusEndpoint = '/host/status'; serviceTokenHeader = 'X-Pe-Service-Token' }
+    $secrets = [Collections.Generic.HashSet[string]]::new()
+    Format-Claim (Wait-Host '${version}') | ConvertTo-Json -Compress`);
+  console.log(`Installed ${head} ${service}`);
+}
+
+function hold() {
+  run("cmd.exe", ["/d", "/c", "pnpm --dir ts install --frozen-lockfile --prefer-offline"]);
+  process.env.PE_INSTALLED_HOLD = "1";
+  run("cmd.exe", ["/d", "/c", "pnpm --dir ts/tests/proofs exec vp test run hold.proof.ts"]);
 }
 
 function lifecycle() {
@@ -332,7 +395,7 @@ function revit() {
   need(outside() === before, "The installed Pe.Tools or the add-in folder of this machine changed");
 }
 
-const commands: Record<string, () => void> = { pack, lifecycle, revit };
+const commands: Record<string, () => void> = { pack, lifecycle, revit, install, hold };
 const command = commands[positionals[0] ?? ""];
 if (values.help || !command) {
   console.log(USAGE);
@@ -344,6 +407,9 @@ if (process.platform !== "win32") {
     "--throwaway-machine and --report belong to one Windows machine, so they are never sent on. Start it there.",
   );
   const { emitNeedsAndExit } = await import("./needs.ts");
+  if (command === install) throw Error("Run install on the throwaway Windows machine.");
+  if (command === hold)
+    emitNeedsAndExit("revit", ["windows-desk:revit", "windows-desk:installed-msi"]);
   if (command === revit) emitNeedsAndExit("windows", ["windows-desk:revit"]);
   emitNeedsAndExit("windows", command === lifecycle ? ["windows-desk:installed-msi"] : ["none"]);
 }

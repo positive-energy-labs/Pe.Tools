@@ -94,7 +94,7 @@ export async function startHost(options: HostInstanceOptions, { evidence, cleanu
 }
 
 export function proofHost(
-  instance: Pick<HostInstance, "url" | "pid" | "fetch" | "paths">,
+  instance: Pick<HostInstance, "url" | "pid" | "fetch"> & { paths?: { log: string } },
   signal: AbortSignal,
   document?: DocumentTarget,
 ) {
@@ -107,7 +107,9 @@ export function proofHost(
       try {
         process.kill(instance.pid, 0);
       } catch {
-        const log = readFileSync(instance.paths.log, "utf8").slice(-16_000);
+        const log = instance.paths
+          ? readFileSync(instance.paths.log, "utf8").slice(-16_000)
+          : instance.url;
         throw new ProofError("assertion-failed", `The Host exited.\n${log}`, { cause: error });
       }
       throw error;

@@ -9,6 +9,7 @@ export default function setup() {
     throw Error(
       "JOB_REVIT_SEAT is none: this job may not start Revit. Queue it with a Revit seat.",
     );
+  if (process.env.PE_INSTALLED_HOLD === "1" && words.includes("hold.proof.ts")) return;
   if (
     mode === "run" &&
     process.env.JOB_REVIT_SEAT &&

@@ -204,6 +204,8 @@ test.runIf(process.platform !== "win32")(
     const installer = "../../scripts/prove-installer.ts";
     expect(request(installer, "lifecycle").resources).toEqual(["windows-desk:installed-msi"]);
     expect(request(installer, "pack").resources).toEqual(["none"]);
+    expect(request(installer, "hold").resources).toEqual([seat, "windows-desk:installed-msi"]);
+    expect(run(installer, "install", "--throwaway-machine").status).toBe(1);
     expect(request(installer, "revit")).toMatchObject({ capability: "windows", resources: [seat] });
     const edit = join(root, "edit");
     writeFileSync(edit, "new");
