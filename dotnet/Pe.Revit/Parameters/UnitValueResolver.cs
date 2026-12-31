@@ -18,6 +18,8 @@ public static class UnitValueResolver {
         catch (InvalidOperationException exception) { return new UnitValueResolveData(false, null, null, exception.Message); }
 
         var units = document.GetUnits();
+        if (units.GetFormatOptions(spec).GetUnitTypeId() != unit)
+            units.SetFormatOptions(spec, new FormatOptions(unit));
         if (!TryParse(units, spec, request.Text, out var internalValue, out var message))
             return new UnitValueResolveData(false, null, null,
                 string.IsNullOrWhiteSpace(message) ? $"Revit could not read '{request.Text}' as a value for this field." : message);

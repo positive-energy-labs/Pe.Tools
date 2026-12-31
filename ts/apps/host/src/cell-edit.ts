@@ -398,7 +398,21 @@ async function stageParameters(
                 : { value: null };
             return { target, id, patch: { path: [...path, "edit"], ...patch } };
           }
-          const rung = await parameterValue(edit, current, reads);
+          const column = expected?.displayUnit;
+          if (
+            reads &&
+            column &&
+            (column.specTypeId !== current?.displayUnit?.specTypeId || !column.typeId)
+          )
+            throw Error(
+              column.refusal ||
+                "Read the column again. Its unit does not match the live parameter.",
+            );
+          const rung = await parameterValue(
+            edit,
+            current && column ? { ...current, displayUnit: column } : current,
+            reads,
+          );
           const value = {
             target: canonical,
             name: current?.parameterName ?? null,

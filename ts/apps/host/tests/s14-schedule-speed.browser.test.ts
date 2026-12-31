@@ -10,6 +10,7 @@ import { webClient } from "../../../scripts/web-paths.ts";
 import {
   buildS14PasteTsv,
   driveS14Schedules,
+  driveColumnUnits,
   type S14PageDriver,
 } from "../../../tests/proofs/src/s14-schedules-drive.ts";
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
@@ -515,7 +516,10 @@ test("Chromium: 40 measured cells over 7 rows paste and read back", async () => 
     .toBe("38 in");
 }, 120_000);
 
-test("Chromium: S14 live proof dry-run rehearses exact 9-column schedule page steps against realistic local Host", async () => {
+test("Chromium: S14 live proof dry-run", () => rehearse(false), 120_000);
+test("Chromium: column overrides dry-run", () => rehearse(true), 120_000);
+
+async function rehearse(overrides: boolean) {
   assertWebBuilt();
   const LIVE_COLS = [
     {
@@ -634,7 +638,7 @@ test("Chromium: S14 live proof dry-run rehearses exact 9-column schedule page st
     paramId === -1010106 ? commentsTargetOf(uid) : numTargetOf(uid, paramId);
 
   const parseOne = (text: string) => {
-    const num = Number(text.trim().replace(/\s*(CFM|in-wg|ft|in)$/i, ""));
+    const num = Number(text.trim().replace(/\s*(CFM|L\/s|in-wg|ft|in)$/i, ""));
     return Number.isFinite(num)
       ? { ok: true, value: num, text: String(num), refusal: null }
       : { ok: false, value: null, text: null, refusal: `Revit could not read '${text}'` };
@@ -656,7 +660,9 @@ test("Chromium: S14 live proof dry-run rehearses exact 9-column schedule page st
           key,
           verdict: "ok",
           ranOn: target,
-          ...(mutates && { touched: wrote(["Edit"], { modified: rows.map((r) => r.elementId) }) }),
+          ...(mutates && {
+            touched: wrote(["Edit"], { modified: rows.map((r) => r.elementId) }),
+          }),
           result,
         });
       if (key === "host.ops.catalog")
@@ -744,7 +750,15 @@ test("Chromium: S14 live proof dry-run rehearses exact 9-column schedule page st
                         isEditable: true,
                         blocker: "None",
                         targets: [cur],
-                        displayUnit: cur.displayUnit,
+                        displayUnit:
+                          overrides && idx === 2
+                            ? {
+                                ...cur.displayUnit,
+                                typeId: "autodesk.unit.unit:inches-1.0.1",
+                                label: "Inches",
+                                symbol: "in",
+                              }
+                            : cur.displayUnit,
                       };
                     }),
                     {
@@ -877,6 +891,12 @@ test("Chromium: S14 live proof dry-run rehearses exact 9-column schedule page st
     shot: async () => undefined,
   };
 
+  if (overrides) {
+    const { staged, preview } = await driveColumnUnits(view);
+    expect(staged[2]).toContain("24 in");
+    expect(preview).toMatch(/24 (in|Inches)/);
+    return;
+  }
   const { tsv, expectedPasted } = buildS14PasteTsv(rows, LIVE_COLS, LIVE_COLS);
   const readParamWork = async () => {
     const w = await runWork(pea, "parameter-values");
@@ -930,7 +950,7 @@ test("Chromium: S14 live proof dry-run rehearses exact 9-column schedule page st
   expect(nums.get("s14-inst-3:1545681")).toBe("510");
   expect(nums.get("s14-inst-1:1545682")).toBe("3");
   expect(nums.get("s14-inst-1:1545683")).toBe("3");
-}, 120_000);
+}
 
 test("Chromium: W31 refusal note never blocks clicks or editors, Escape clears note, move hides note keeping multiple marks, return reopens own reason, fix clears own mark", async () => {
   assertWebBuilt();
