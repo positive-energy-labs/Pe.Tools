@@ -1,8 +1,8 @@
 import { openBrowser, gestures, type GestureTarget } from "@pe/browser";
+import { randomInt } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync } from "node:fs";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -70,18 +70,8 @@ async function openHold(job: string) {
   const [host, session, block] = z
     .tuple([z.string(), z.string(), z.string()])
     .parse([state.host, state.session, state.block]);
-  const screen = run(
-    "rex",
-    "-S",
-    host,
-    "capture",
-    "-s",
-    session,
-    "-b",
-    block,
-    "--trim",
-    "--unwrap",
-  );
+  const view = `-S ${host} capture -s ${session} -b ${block} --trim --unwrap`;
+  const screen = run("rex", ...view.split(" "));
   const line = screen.split("\n").findLast((each) => each.startsWith("HOLD ready "));
   if (!line)
     throw Error(`Job ${job} holds nothing yet. Its last line: ${screen.split("\n").at(-1)}`);
@@ -98,14 +88,6 @@ async function openHold(job: string) {
   return { ...ready, mcp: `${url}/pe/mcp`, host };
 }
 type Hold = Awaited<ReturnType<typeof openHold>>;
-
-async function freePort() {
-  const server = createServer().listen(0, "127.0.0.1");
-  await new Promise((done) => server.once("listening", done));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((done) => server.close(done));
-  return port;
-}
 
 function engineHomes(root: string, mcp: string, { instance, model }: { [key: string]: string }) {
   const settings = json(readFileSync(join(homedir(), ".t3/userdata/settings.json"), "utf8"));
@@ -124,16 +106,8 @@ function engineHomes(root: string, mcp: string, { instance, model }: { [key: str
     JSON.stringify({ deniedMcpServers: T3_SERVERS.map((serverName) => ({ serverName })) }),
   );
   const base = join(root, "t3");
-  const added = run(
-    "t3",
-    "project",
-    "add",
-    "--base-dir",
-    base,
-    "--title",
-    "pea",
-    join(root, "workspace"),
-  );
+  const work = join(root, "workspace");
+  const added = run("t3", ..."project add --title pea --base-dir".split(" "), base, work);
   const project = /project ([0-9a-f-]{36})/.exec(added)?.[1];
   if (!project) throw Error(`t3 project add said: ${added}`);
   const variable = (name: string, value: string) => ({ name, value, sensitive: false });
@@ -199,21 +173,8 @@ function readThread(database: string) {
 }
 
 async function typeAsk(base: string, url: string, ask: string) {
-  const pairing = json(
-    run(
-      "t3",
-      "auth",
-      "pairing",
-      "create",
-      "--base-dir",
-      base,
-      "--ttl",
-      "5m",
-      "--base-url",
-      url,
-      "--json",
-    ),
-  );
+  const pair = `auth pairing create --base-dir ${base} --ttl 5m --base-url ${url} --json`;
+  const pairing = json(run("t3", ...pair.split(" ")));
   const browser = await openBrowser({ home: join(base, "../browser"), mode: "headless" });
   const page = await browser.page({ url: String(pairing.pairUrl), create: true });
   const hand = gestures(page);
@@ -281,31 +242,18 @@ function readSonnet(entries: Row[]) {
   };
 }
 
-const FAILURES: Record<string, string> = {
-  SCRIPT_COMPILATION_FAILED: "compile",
-  SCRIPT_RUNTIME_FAILED: "runtime",
-};
+const pick = (row: Row | undefined, keys: string) =>
+  Object.fromEntries(keys.split(" ").map((key) => [key, row?.[key]]));
 const OWN = /^cs:Pe\.Revit\.Scripting\.Context\./;
 function describe(id: string, receipt: Row | undefined) {
-  if (!receipt) return { runId: id, receipt: "missing from the Host" };
-  const { language, mode, status, effect, member, failureClass, error, durationMs } = receipt;
-  const symbols = (receipt.referencedSymbols ?? []) as string[];
+  if (!receipt) return { runId: id, failure: "no such receipt on the Host" };
+  const code = String(receipt.failureClass);
+  const symbols = z.array(z.string()).parse(receipt.referencedSymbols ?? []);
+  const kind = /COMPILATION/.test(code) ? "compile" : /RUNTIME/.test(code) ? "runtime" : code;
   return {
-    runId: id,
-    language,
-    mode,
-    status,
-    effect,
-    member,
-    durationMs,
-    ...(status !== "succeeded" && {
-      failure: { kind: FAILURES[String(failureClass)] ?? failureClass, error },
-    }),
-    libraries: [
-      ...((receipt.imports ?? []) as string[]),
-      ...symbols.filter((each) => !OWN.test(each)),
-    ],
-    invoked: receipt.invokedCalls,
+    ...pick(receipt, "runId language mode status effect member durationMs imports invokedCalls"),
+    ...(receipt.status !== "succeeded" && { failure: { kind, error: receipt.error } }),
+    libraries: symbols.filter((each) => !OWN.test(each)),
     rawRevit: receipt.rawRevit ?? [],
   };
 }
@@ -315,12 +263,8 @@ async function receiptsFor(hold: Hold, ids: Set<string>, root: string) {
   const source = `${hold.host}:${hold.runs.replaceAll("\\", "/")}`;
   const read = async () => {
     run("rex", "-S", hold.host, "cp", source, file);
-    const all = new Map(
-      z
-        .array(loose)
-        .parse(JSON.parse(readFileSync(file, "utf8")))
-        .map((each) => [String(each.runId), each]),
-    );
+    const kept = rows(JSON.parse(readFileSync(file, "utf8")));
+    const all = new Map(kept.map((each) => [String(each.runId), each]));
     return [...ids].every((id) => all.get(id) && all.get(id)!.status !== "running") && all;
   };
   return until("the Host's receipts", 15_000, read).catch((reason) => {
@@ -333,33 +277,21 @@ async function drive(hold: Hold, name: keyof typeof MODELS, ask: string, out: st
   const root = mkdtempSync("/tmp/pea-turn-");
   const chosen = MODELS[name];
   const base = engineHomes(root, hold.mcp, chosen);
-  const url = `http://127.0.0.1:${await freePort()}`;
+  const port = randomInt(20_000, 30_000);
+  const url = `http://127.0.0.1:${port}`;
+  const work = join(root, "workspace");
   const clean = Object.entries(process.env).filter(([key]) => !/^(T3|CLAUDE|CODEX)/.test(key));
   const server = spawn(
     "t3",
-    [
-      "serve",
-      "--host",
-      "127.0.0.1",
-      "--port",
-      new URL(url).port,
-      "--base-dir",
-      base,
-      "--no-browser",
-      join(root, "workspace"),
-    ],
+    `serve --host 127.0.0.1 --port ${port} --base-dir ${base} --no-browser ${work}`.split(" "),
     {
-      cwd: join(root, "workspace"),
+      cwd: work,
       detached: true,
       stdio: "ignore",
       env: { ...Object.fromEntries(clean), T3CODE_TELEMETRY_ENABLED: "false" },
     },
   );
-  const slug = join(
-    homedir(),
-    ".claude/projects",
-    join(root, "workspace").replace(/[^a-zA-Z0-9]/g, "-"),
-  );
+  const slug = join(homedir(), ".claude/projects", work.replace(/[^a-zA-Z0-9]/g, "-"));
   let browser: Awaited<ReturnType<typeof openBrowser>> | undefined;
   mkdirSync(out, { recursive: true });
   try {
@@ -397,22 +329,16 @@ async function drive(hold: Hold, name: keyof typeof MODELS, ask: string, out: st
       return {
         n: index + 1,
         tool: step.toolName ?? step.type,
-        status: step.status,
-        input: step.input,
-        ...(id
-          ? { run: describe(id, receipts.get(id)) }
-          : step.status === "completed"
-            ? {}
-            : { output: step.output }),
+        ...pick(step, "status input"),
+        run: id ? describe(id, receipts.get(id)) : undefined,
+        ...(!id && step.status !== "completed" && { output: step.output }),
       };
     });
-    const typedAs = items.find(({ type }) => type === "user_message");
     const trace = {
-      ask: {
-        text: text(typedAs?.text),
-        createdBy: typedAs?.createdBy,
-        source: typedAs?.creationSource,
-      },
+      ask: pick(
+        items.find(({ type }) => type === "user_message"),
+        "text createdBy creationSource",
+      ),
       requested: chosen,
       ran: { model: engine.model, effort: engine.effort },
       host: { commit: hold.commit, lane: "dev" },
@@ -434,9 +360,7 @@ async function drive(hold: Hold, name: keyof typeof MODELS, ask: string, out: st
       errors: items.filter(({ type }) => type === "error").map(({ failure }) => failure),
     };
     writeFileSync(join(out, "trace.json"), JSON.stringify(trace, null, 2));
-    const failed = calls.filter(
-      (call) => "run" in call && call.run && "failure" in call.run,
-    ).length;
+    const failed = calls.filter(({ run }) => run && "failure" in run).length;
     console.log(
       `${String(trace.ended)} in ${trace.seconds} s, ${calls.length} calls, ${failed} failed runs, clean=${trace.clean}\n${String(trace.claim)}\n${join(out, "trace.json")}`,
     );
