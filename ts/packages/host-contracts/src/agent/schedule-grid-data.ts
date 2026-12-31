@@ -29,7 +29,7 @@ export const parameterTargetSchema =
     "ParameterTarget",
   );
 
-export const parameterTypeReachSchema =
+const parameterTypeReachSchema =
   nativeResponseDefinitionSchema<RevitDetailParameterValues.Res.ParameterTypeReach>(
     "revit.detail.parameter-values",
     "ParameterTypeReach",

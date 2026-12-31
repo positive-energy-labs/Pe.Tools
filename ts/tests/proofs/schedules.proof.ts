@@ -1,5 +1,5 @@
 import { bindWork, workQuery, type scheduleGridSnapshotSchema } from "@pe/host-contracts/agent";
-import { HOST_CONTEXT_HEADER, productPathNames } from "@pe/host-contracts/contracts";
+import { productPathNames } from "@pe/host-contracts/contracts";
 import { REVIT_LAUNCH_VARIABLE } from "@pe/host/src/desktop-config.ts";
 import {
   resolveStateRoot,
@@ -7,12 +7,12 @@ import {
 } from "@positive-energy/sdk-client/session-discovery";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, test } from "vite-plus/test";
 import { webClient } from "../../scripts/web-paths.ts";
-import { untilListed } from "./src/host.ts";
 import { driveScheduleS13 } from "./src/schedule-s13-drive.ts";
 import { withRevit } from "./src/with-revit.ts";
 
@@ -249,6 +249,83 @@ async function openLoopbackMcp(baseUrl: string, signal: AbortSignal, bearer?: st
   return { callTool };
 }
 
+const PEA_SESSION_HOST_SOURCE = `import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { pathToFileURL } from "node:url";
+
+const entry = process.env.PE_PROOF_PLUGIN_ENTRY;
+const bearer = process.env.PE_PROOF_PEA_BEARER;
+if (!entry || !bearer) throw Error("PE_PROOF_PLUGIN_ENTRY and PE_PROOF_PEA_BEARER are required.");
+
+const turn = randomUUID();
+const server = createServer();
+const listening = [];
+const shutdown = [];
+let stopping;
+const stop = () =>
+  (stopping ??= (async () => {
+    const closed = new Promise((done) => server.close(() => done()));
+    try {
+      for (const close of shutdown) await close();
+    } finally {
+      server.closeAllConnections();
+      await closed;
+      if (process.connected) process.disconnect?.();
+    }
+  })());
+const unavailable = async () => {
+  throw Error("Unavailable in proof host.");
+};
+const register = (await import(pathToFileURL(entry).href)).default;
+await register({
+  registerHttpHandler: (handle) =>
+    server.on("request", (req, res) => {
+      if (!handle(req, res)) res.writeHead(404).end();
+    }),
+  registerWsUpgrade: (handle) =>
+    server.on("upgrade", (req, socket, head) => {
+      if (!handle(req, socket, head)) socket.destroy();
+    }),
+  authenticateRequest: async ({ headers }) => ({
+    kind:
+      headers.authorization !== undefined ||
+      /(?:^|;\\s*)t3_session(?:_[^=;]*)?=/.test(headers.cookie ?? "")
+        ? "rejected"
+        : "absent",
+  }),
+  resolveMcpSession: async (token) =>
+    token === bearer
+      ? {
+          thread: "proof-pea",
+          turn,
+          stopRequested: false,
+          ancestors: [],
+          initiatingRole: "owner",
+        }
+      : undefined,
+  issueDesktopSession: async () => undefined,
+  onRunLifecycle() {},
+  hasLiveRun: () => false,
+  registerAgent() {},
+  registerMcpServer() {},
+  providerInstances: { read: unavailable, apply: unavailable },
+  threads: { read: async () => [], run: unavailable },
+  onListening: (cb) => listening.push(cb),
+  onShutdown: (cb) => shutdown.push(cb),
+  requestShutdown: () => {
+    void stop();
+  },
+});
+server.listen(0, "127.0.0.1");
+await once(server, "listening");
+const address = server.address();
+if (!address || typeof address === "string") throw Error("No TCP port available.");
+for (const notify of listening) notify({ host: "127.0.0.1", port: address.port });
+for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => void stop());
+process.once("disconnect", () => void stop());
+`;
+
 async function startPeaPeerHost(launchId: string, sharedRoot: string, signal: AbortSignal) {
   const root = mkdtempSync(join(tmpdir(), "pe-s13-pea-host-"));
   const home = join(root, "home");
@@ -258,33 +335,31 @@ async function startPeaPeerHost(launchId: string, sharedRoot: string, signal: Ab
     join(home, productPathNames.homeSettingsDirectoryName, "aperture.json"),
     '{ "gateway": false }',
   );
+  const hostScript = join(root, "pea-session-host.mjs");
+  writeFileSync(hostScript, PEA_SESSION_HOST_SOURCE);
   const bearer = `s13-pea-${randomUUID()}`;
   const hostDir = resolve(import.meta.dirname, "../../apps/host");
-  const child = spawn(
-    process.execPath,
-    [resolve(import.meta.dirname, "src/pea-session-host.mjs")],
-    {
-      cwd: hostDir,
-      env: {
-        ...Object.fromEntries(
-          Object.entries(process.env).filter(
-            ([name]) => !/^(PE_(?!REVIT_)|T3CODE_(?!PE_DIR$))/i.test(name),
-          ),
+  const child = spawn(process.execPath, [hostScript], {
+    cwd: hostDir,
+    env: {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([name]) => !/^(PE_(?!REVIT_)|T3CODE_(?!PE_DIR$))/i.test(name),
         ),
-        PE_LANE: "dev",
-        PE_DEV_SUPERVISED: "1",
-        [productPathNames.productHomeVariable]: home,
-        [productPathNames.sharedRootVariable]: firm,
-        [STATE_ROOT_ENV_VAR]: resolveStateRoot(),
-        [REVIT_LAUNCH_VARIABLE]: launchId,
-        PE_TOOLS_WEB_DIST: webClient,
-        PE_PROOF_PLUGIN_ENTRY: join(hostDir, "dist", "pe-plugin.mjs"),
-        PE_PROOF_PEA_BEARER: bearer,
-      },
-      stdio: ["ignore", "pipe", "pipe", "ipc"],
-      windowsHide: true,
+      ),
+      PE_LANE: "dev",
+      PE_DEV_SUPERVISED: "1",
+      [productPathNames.productHomeVariable]: home,
+      [productPathNames.sharedRootVariable]: firm,
+      [STATE_ROOT_ENV_VAR]: resolveStateRoot(),
+      [REVIT_LAUNCH_VARIABLE]: launchId,
+      PE_TOOLS_WEB_DIST: webClient,
+      PE_PROOF_PLUGIN_ENTRY: join(hostDir, "dist", "pe-plugin.mjs"),
+      PE_PROOF_PEA_BEARER: bearer,
     },
-  );
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
+    windowsHide: true,
+  });
   let stderr = "";
   child.stderr?.on("data", (chunk) => {
     stderr += String(chunk);
@@ -326,21 +401,7 @@ async function startPeaPeerHost(launchId: string, sharedRoot: string, signal: Ab
       });
     });
     const url = `http://127.0.0.1:${claim.port}`;
-    const serviceDir = join(home, "state", "service");
-    const ctxFile = readdirSync(serviceDir).find((f) => f.endsWith(".context"));
-    if (!ctxFile) throw Error(`No context token in ${serviceDir}`);
-    const context = readFileSync(join(serviceDir, ctxFile), "utf8").trim();
-    return {
-      url,
-      pid: child.pid!,
-      bearer,
-      fetch(target: string | URL, init?: RequestInit) {
-        const headers = new Headers(init?.headers);
-        if (!headers.has(HOST_CONTEXT_HEADER)) headers.set(HOST_CONTEXT_HEADER, context);
-        return fetch(new URL(target, url), { ...init, headers });
-      },
-      stop,
-    };
+    return { url, pid: child.pid!, bearer, stop };
   } catch (error) {
     await stop();
     throw error;
@@ -426,20 +487,22 @@ test(
     const peer = await startPeaPeerHost(proof.revit.launchId, proof.shared, signal);
     let driven: Awaited<ReturnType<typeof driveScheduleS13>>;
     try {
-      await untilListed(
-        peer,
-        {
-          key: doc.key,
-          fence: {
-            incarnationId: doc.fence.openIncarnationId,
-            openId: String(doc.fence.openSequence),
-            keyEpoch: doc.fence.keyEpoch ?? 0,
-          },
-        },
-        doc.path,
-        signal,
-      );
       const mcp = await openLoopbackMcp(peer.url, signal, peer.bearer);
+      for (const deadline = Date.now() + 60_000; ; ) {
+        const topo = await mcp.callTool("run", {
+          source: `import {host} from "@pe/sdk"; export default () => host("operation.call", { body: { key: "host.topology", request: {} } });`,
+        });
+        const sessions =
+          (
+            topo.parsed.result as
+              | { sessions?: Array<{ openDocuments?: Array<{ key?: string }> }> }
+              | undefined
+          )?.sessions ?? [];
+        if (sessions.flatMap((s) => s.openDocuments ?? []).some((d) => d.key === doc.key)) break;
+        if (Date.now() > deadline)
+          throw Error(`Peer host did not list ${doc.key}: ${topo.text.slice(0, 1000)}`);
+        await delay(150, undefined, { signal });
+      }
       const view = await proof.page(
         `${peer.url}/schedules?target=${encodeURIComponent(doc.key)}&schedule=${seeded.scheduleId}`,
       );

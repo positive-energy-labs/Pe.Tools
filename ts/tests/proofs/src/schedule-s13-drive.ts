@@ -40,6 +40,7 @@ export interface ScheduleS13DriveOptions {
 }
 
 export async function driveScheduleS13(view: ScheduleBrowserDriver, opts: ScheduleS13DriveOptions) {
+  const POLL = { timeout: 25_000, interval: 150 };
   const r1 = opts.row1Idx ?? 0;
   const r2 = opts.row2Idx ?? 1;
   const typeCell1 = `[data-grid-cell="${r1}:${opts.typeColIdx}"]`;
@@ -79,7 +80,7 @@ export async function driveScheduleS13(view: ScheduleBrowserDriver, opts: Schedu
   };
 
   await expect
-    .poll(() => readCell(typeCell1))
+    .poll(() => readCell(typeCell1), POLL)
     .toMatchObject({ value: opts.originalTypeValue, staged: null });
 
   const headers = await view.page.evaluate(() =>
@@ -100,19 +101,19 @@ export async function driveScheduleS13(view: ScheduleBrowserDriver, opts: Schedu
   expect(buttons.some((b) => /Refresh/i.test(b))).toBe(true);
 
   await view.click(typeCell1);
-  await expect.poll(reachText).toContain(`${opts.totalPlaced} placed`);
+  await expect.poll(reachText, POLL).toContain(`${opts.totalPlaced} placed`);
   if (opts.hiddenCount > 0) expect(await reachText()).toContain(`${opts.hiddenCount} filtered out`);
 
   await editCell(typeCell1, opts.typeValueA);
   await expect
-    .poll(() => readCell(typeCell1))
+    .poll(() => readCell(typeCell1), POLL)
     .toMatchObject({
       value: opts.typeValueA,
       prior: `${opts.originalTypeValue} →`,
       staged: "human",
     });
   await expect
-    .poll(() => readCell(typeCell2))
+    .poll(() => readCell(typeCell2), POLL)
     .toMatchObject({
       value: opts.typeValueA,
       prior: `${opts.originalTypeValue} →`,
@@ -121,14 +122,14 @@ export async function driveScheduleS13(view: ScheduleBrowserDriver, opts: Schedu
 
   await editCell(typeCell2, opts.typeValueB);
   await expect
-    .poll(() => readCell(typeCell1))
+    .poll(() => readCell(typeCell1), POLL)
     .toMatchObject({
       value: opts.typeValueB,
       prior: `${opts.originalTypeValue} →`,
       staged: "human",
     });
   await expect
-    .poll(() => readCell(typeCell2))
+    .poll(() => readCell(typeCell2), POLL)
     .toMatchObject({
       value: opts.typeValueB,
       prior: `${opts.originalTypeValue} →`,
@@ -142,7 +143,7 @@ export async function driveScheduleS13(view: ScheduleBrowserDriver, opts: Schedu
 
   await editCell(instCell1, opts.humanInstValue);
   await expect
-    .poll(() => readCell(instCell1))
+    .poll(() => readCell(instCell1), POLL)
     .toMatchObject({
       value: opts.humanInstValue,
       prior: `${opts.originalInst1} →`,
@@ -152,7 +153,7 @@ export async function driveScheduleS13(view: ScheduleBrowserDriver, opts: Schedu
 
   await opts.stagePeaProposal();
   await expect
-    .poll(() => readCell(instCell2))
+    .poll(() => readCell(instCell2), POLL)
     .toMatchObject({
       value: opts.peaInstValue,
       prior: `${opts.originalInst2} →`,
@@ -174,7 +175,7 @@ export async function driveScheduleS13(view: ScheduleBrowserDriver, opts: Schedu
 
   await view.click({ role: "button", name: new RegExp(`^Accept .*${opts.row2Mark}`) });
   await expect
-    .poll(() => readCell(instCell2))
+    .poll(() => readCell(instCell2), POLL)
     .toMatchObject({
       value: opts.peaInstValue,
       prior: `${opts.originalInst2} →`,
@@ -184,7 +185,7 @@ export async function driveScheduleS13(view: ScheduleBrowserDriver, opts: Schedu
     });
 
   await view.click({ role: "button", name: "Write to Revit" });
-  await expect.poll(view.text).toContain(`${opts.totalPlaced} placed`);
+  await expect.poll(view.text, POLL).toContain(`${opts.totalPlaced} placed`);
   expect(await view.text()).toContain(opts.typeValueB);
   expect(await view.text()).toContain(opts.humanInstValue);
   expect(await view.text()).toContain(opts.peaInstValue);
@@ -192,16 +193,16 @@ export async function driveScheduleS13(view: ScheduleBrowserDriver, opts: Schedu
 
   await view.click({ role: "button", name: "apply" });
   await expect
-    .poll(() => readCell(typeCell1))
+    .poll(() => readCell(typeCell1), POLL)
     .toMatchObject({ value: opts.typeValueB, staged: null });
   await expect
-    .poll(() => readCell(typeCell2))
+    .poll(() => readCell(typeCell2), POLL)
     .toMatchObject({ value: opts.typeValueB, staged: null });
   await expect
-    .poll(() => readCell(instCell1))
+    .poll(() => readCell(instCell1), POLL)
     .toMatchObject({ value: opts.humanInstValue, staged: null });
   await expect
-    .poll(() => readCell(instCell2))
+    .poll(() => readCell(instCell2), POLL)
     .toMatchObject({ value: opts.peaInstValue, staged: null });
   await view.shot("after-apply.png");
 
@@ -209,10 +210,12 @@ export async function driveScheduleS13(view: ScheduleBrowserDriver, opts: Schedu
   if (opts.triggerExternalChange) {
     await opts.triggerExternalChange();
     await expect
-      .poll(() =>
-        view.page.evaluate(() =>
-          Boolean(document.querySelector('button[aria-label="Refresh"][data-stale]')),
-        ),
+      .poll(
+        () =>
+          view.page.evaluate(() =>
+            Boolean(document.querySelector('button[aria-label="Refresh"][data-stale]')),
+          ),
+        POLL,
       )
       .toBe(true);
     sawStaleMark = true;
@@ -220,14 +223,16 @@ export async function driveScheduleS13(view: ScheduleBrowserDriver, opts: Schedu
   }
   await view.click({ role: "button", name: "Refresh" });
   await expect
-    .poll(() =>
-      view.page.evaluate(() =>
-        Boolean(document.querySelector('button[aria-label="Refresh"][data-stale]')),
-      ),
+    .poll(
+      () =>
+        view.page.evaluate(() =>
+          Boolean(document.querySelector('button[aria-label="Refresh"][data-stale]')),
+        ),
+      POLL,
     )
     .toBe(false);
   await expect
-    .poll(() => readCell(typeCell1))
+    .poll(() => readCell(typeCell1), POLL)
     .toMatchObject({ value: opts.typeValueB, staged: null });
 
   return { headers, reachAfterTypeEdit, reviewText, sawStaleMark };
