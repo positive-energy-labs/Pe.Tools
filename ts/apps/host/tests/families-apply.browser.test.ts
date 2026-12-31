@@ -30,7 +30,7 @@ test("Chromium: stage 450 CFM on a loaded fan type in /families, preview 1 write
   await page.current();
 
   const fanKey = await page.typeParameter(FAN, "Flow", "450 CFM");
-  await page.shows(FAN, "Flow", "450 CFM");
+  await page.showsChange(FAN, "Flow", "500 CFM", "450 CFM", { stagedBy: "human" });
 
   const shared = await world.paramWork();
   expect(shared.doc.targets[fanKey]?.edit).toMatchObject({
@@ -85,7 +85,7 @@ test("Chromium: Pea proposes 450 CFM beside the 500 CFM reading, Families accept
     { target: { at: "parameter", canonical: fanCanonical }, text: "450 CFM" },
   ]);
   await page.current();
-  await page.shows(FAN, "Flow", "500 CFM");
+  await page.showsChange(FAN, "Flow", "500 CFM", "450 CFM", { stagedBy: null, proposal: true });
   expect(await page.text()).toContain("Pea proposes");
   expect((await world.paramWork()).doc.targets[fanKey]).toMatchObject({
     edit: null,
@@ -93,7 +93,7 @@ test("Chromium: Pea proposes 450 CFM beside the 500 CFM reading, Families accept
   });
 
   await page.accept("Pea's airflow");
-  await page.shows(FAN, "Flow", "450 CFM");
+  await page.showsChange(FAN, "Flow", "500 CFM", "450 CFM", { stagedBy: "pea", proposal: false });
   const accepted = (await world.paramWork()).doc.targets[fanKey];
   expect(accepted?.edit).toMatchObject({ by: "pea", acceptedBy: "human", value: { value: "450" } });
   expect(accepted?.suggestion).toBeUndefined();
@@ -127,7 +127,7 @@ test("Chromium: project-bound Type parameter (ProjectBindingOnly) is editable an
   });
   await page.shows(FAN, "Flow", "500 CFM");
   await page.typeParameter(FAN, "Flow", "450 CFM");
-  await page.shows(FAN, "Flow", "450 CFM");
+  await page.showsChange(FAN, "Flow", "500 CFM", "450 CFM", { stagedBy: "human" });
   const { shown, errors, sent } = await page.writeParameters("project-bound-flow");
   expect(errors).toEqual([]);
   expect(shown.join("\n")).toContain(`${FAN} / ${FAN_TYPE} / Flow: 500 CFM → 450 CFM`);

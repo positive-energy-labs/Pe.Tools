@@ -153,6 +153,7 @@ function HarnessBody() {
       }
       return {
         value: over?.value ?? base,
+        priorValue: over ? base : undefined,
         stagedBy: over?.stagedBy,
       };
     },
@@ -477,6 +478,7 @@ test("Chromium: Grid range paste, single undo, clear vs drop-draft, locked refus
       const el = document.querySelector<HTMLElement>(`[data-grid-cell="${c}"]`);
       if (!el) return null;
       return {
+        old: el.querySelector(".pe-grid-cell-old")?.textContent?.trim() ?? null,
         value: el.querySelector(".pe-grid-cell-value")?.textContent ?? null,
         staged: el.dataset.staged ?? null,
         refused: "gridRefused" in el.dataset,
@@ -508,6 +510,18 @@ test("Chromium: Grid range paste, single undo, clear vs drop-draft, locked refus
         tag: el?.tagName.toLowerCase() || null,
         gridCell: el?.dataset.gridCell ?? null,
       };
+    });
+  const copyFromGrid = () =>
+    page.evaluate(() => {
+      const target = document.activeElement ?? document.querySelector('[role="grid"]')!;
+      const dt = new DataTransfer();
+      const event = new ClipboardEvent("copy", {
+        clipboardData: dt,
+        bubbles: true,
+        cancelable: true,
+      });
+      target.dispatchEvent(event);
+      return { prevented: event.defaultPrevented, text: dt.getData("text/plain") };
     });
   const pasteOnGrid = (tsv: string) =>
     page.evaluate((text) => {
@@ -555,33 +569,63 @@ test("Chromium: Grid range paste, single undo, clear vs drop-draft, locked refus
 
   await expect.poll(() => input.click('[data-grid-cell="0:1"]')).toMatchObject({ outcome: "done" });
   await pasteOnGrid("460");
-  await expect.poll(() => cellState("0:1")).toMatchObject({ value: "460", staged: "human" });
+  await expect
+    .poll(() => cellState("0:1"))
+    .toMatchObject({ old: "500", value: "460", staged: "human" });
+  expect(await copyFromGrid()).toEqual({ prevented: true, text: "460" });
   await input.press("Delete");
-  await expect.poll(() => cellState("0:1")).toMatchObject({ value: "500", staged: null });
+  await expect
+    .poll(() => cellState("0:1"))
+    .toMatchObject({ old: null, value: "500", staged: null });
   expect((await log()).commits.at(-1)).toEqual([
     { rowId: "fan-1", columnKey: "cfm", value: "", intent: "drop-draft" },
   ]);
 
   await input.press("Delete");
-  await expect.poll(() => cellState("0:1")).toMatchObject({ value: "", staged: "human" });
+  await expect
+    .poll(() => cellState("0:1"))
+    .toMatchObject({ old: "500", value: "blank", staged: "human" });
   expect((await log()).commits.at(-1)).toEqual([
     { rowId: "fan-1", columnKey: "cfm", value: "", intent: "clear" },
   ]);
+  expect(await copyFromGrid()).toEqual({ prevented: true, text: "" });
+  await input.press("Enter");
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const el = document.activeElement;
+        return el instanceof HTMLInputElement ? el.value : null;
+      }),
+    )
+    .toBe("");
+  await input.press("Escape");
+  await expect.poll(() => activeElementInfo()).toMatchObject({ gridCell: "0:1" });
   await input.press("Control+z");
-  await expect.poll(() => cellState("0:1")).toMatchObject({ value: "500", staged: null });
+  await expect
+    .poll(() => cellState("0:1"))
+    .toMatchObject({ old: null, value: "500", staged: null });
 
   await expect.poll(() => input.click('[data-grid-cell="1:1"]')).toMatchObject({ outcome: "done" });
   await pasteOnGrid("480");
-  await expect.poll(() => cellState("1:1")).toMatchObject({ value: "480", staged: "human" });
+  await expect
+    .poll(() => cellState("1:1"))
+    .toMatchObject({ old: "500", value: "480", staged: "human" });
   await input.press("Shift+Delete");
-  await expect.poll(() => cellState("1:1")).toMatchObject({ value: "", staged: "human" });
+  await expect
+    .poll(() => cellState("1:1"))
+    .toMatchObject({ old: "500", value: "blank", staged: "human" });
+  expect(await copyFromGrid()).toEqual({ prevented: true, text: "" });
   expect((await log()).commits.at(-1)).toEqual([
     { rowId: "fan-2", columnKey: "cfm", value: "", intent: "clear" },
   ]);
   await input.press("Control+z");
-  await expect.poll(() => cellState("1:1")).toMatchObject({ value: "480", staged: "human" });
+  await expect
+    .poll(() => cellState("1:1"))
+    .toMatchObject({ old: "500", value: "480", staged: "human" });
   await input.press("Control+z");
-  await expect.poll(() => cellState("1:1")).toMatchObject({ value: "500", staged: null });
+  await expect
+    .poll(() => cellState("1:1"))
+    .toMatchObject({ old: null, value: "500", staged: null });
 
   const commitsBeforeLockedPaste = (await log()).commits.length;
   await expect.poll(() => input.click('[data-grid-cell="2:1"]')).toMatchObject({ outcome: "done" });

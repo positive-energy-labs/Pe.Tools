@@ -650,13 +650,23 @@ test("equipment-schedule Pod edits type & instance parameters, refuses locked/st
     });
   await expect
     .poll(() =>
-      page.evaluate(() => ({
-        p1: document.querySelector('[data-grid-cell="0:1"]')?.textContent ?? "",
-        p2: document.querySelector('[data-grid-cell="1:1"]')?.textContent ?? "",
-        p3: document.querySelector('[data-grid-cell="2:1"]')?.textContent ?? "",
-      })),
+      page.evaluate(() => {
+        const read = (coord: string) => {
+          const el = document.querySelector(`[data-grid-cell="${coord}"]`);
+          return {
+            old: el?.querySelector(".pe-grid-cell-old")?.textContent?.trim() ?? null,
+            arrow: el?.querySelector(".pe-grid-cell-arrow")?.textContent?.trim() ?? null,
+            value: el?.querySelector(".pe-grid-cell-value")?.textContent?.trim() ?? null,
+          };
+        };
+        return { p1: read("0:1"), p2: read("1:1"), p3: read("2:1") };
+      }),
     )
-    .toEqual({ p1: "125 GPM", p2: "125 GPM", p3: "40 GPM" });
+    .toEqual({
+      p1: { old: "100 GPM", arrow: "→", value: "125 GPM" },
+      p2: { old: "100 GPM", arrow: "→", value: "125 GPM" },
+      p3: { old: null, arrow: null, value: "40 GPM" },
+    });
 
   await click('[data-action="preview"]');
   await expect
@@ -1031,19 +1041,29 @@ test("replaceable-view proof: removing both /schedules and /sheet still lets equ
 
   await expect
     .poll(() =>
-      page.evaluate(() => ({
-        p1Head: document.querySelector('[data-grid-cell="0:2"]')?.textContent ?? "",
-        p2Head: document.querySelector('[data-grid-cell="1:2"]')?.textContent ?? "",
-        p1Staged:
-          document.querySelector('[data-grid-cell="0:2"]')?.getAttribute("data-staged") ?? "",
-        receipts: document.querySelector('[data-panel="receipts"]')?.textContent ?? "",
-        evidence: document.querySelector('[data-panel="evidence"]')?.textContent ?? "",
-        citation: document.querySelector("[data-citation-text]")?.textContent ?? "",
-      })),
+      page.evaluate(() => {
+        const read = (coord: string) => {
+          const el = document.querySelector(`[data-grid-cell="${coord}"]`);
+          return {
+            old: el?.querySelector(".pe-grid-cell-old")?.textContent?.trim() ?? null,
+            arrow: el?.querySelector(".pe-grid-cell-arrow")?.textContent?.trim() ?? null,
+            value: el?.querySelector(".pe-grid-cell-value")?.textContent?.trim() ?? null,
+          };
+        };
+        return {
+          p1Head: read("0:2"),
+          p2Head: read("1:2"),
+          p1Staged:
+            document.querySelector('[data-grid-cell="0:2"]')?.getAttribute("data-staged") ?? "",
+          receipts: document.querySelector('[data-panel="receipts"]')?.textContent ?? "",
+          evidence: document.querySelector('[data-panel="evidence"]')?.textContent ?? "",
+          citation: document.querySelector("[data-citation-text]")?.textContent ?? "",
+        };
+      }),
     )
     .toEqual({
-      p1Head: "52 ft",
-      p2Head: "52 ft",
+      p1Head: { old: "45 ft", arrow: "→", value: "52 ft" },
+      p2Head: { old: "45 ft", arrow: "→", value: "52 ft" },
       p1Staged: "human",
       receipts: expect.stringContaining("Commissioned by Sheet"),
       evidence: expect.stringContaining("Hydraulic calculation updated"),
@@ -1070,9 +1090,16 @@ test("replaceable-view proof: removing both /schedules and /sheet still lets equ
   expect(removedRoutes).toEqual(unavailable);
   await expect
     .poll(() =>
-      page.evaluate(() => document.querySelector('[data-grid-cell="0:2"]')?.textContent ?? null),
+      page.evaluate(() => {
+        const el = document.querySelector('[data-grid-cell="0:2"]');
+        return {
+          old: el?.querySelector(".pe-grid-cell-old")?.textContent?.trim() ?? null,
+          arrow: el?.querySelector(".pe-grid-cell-arrow")?.textContent?.trim() ?? null,
+          value: el?.querySelector(".pe-grid-cell-value")?.textContent?.trim() ?? null,
+        };
+      }),
     )
-    .toBe("52 ft");
+    .toEqual({ old: "45 ft", arrow: "→", value: "52 ft" });
 });
 
 test("pe.parameters returns each committed, refused and unread target", async () => {

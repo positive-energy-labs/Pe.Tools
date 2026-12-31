@@ -93,17 +93,39 @@ export async function familiesPage(world: World, name: string) {
       .toMatchObject({ outcome: "done" });
   const cell = (family: string, parameter: string) =>
     `[data-subject="name:${parameter}"] [role="gridcell"][aria-colindex="${Object.keys(world.held).indexOf(family) + 2}"]`;
+  const readCell = (family: string, parameter: string) =>
+    page.evaluate(
+      (at) => {
+        const el = document.querySelector<HTMLElement>(at);
+        if (!el) return null;
+        return {
+          old: el.querySelector<HTMLElement>(".pe-grid-cell-old")?.textContent?.trim() ?? null,
+          arrow: el.querySelector<HTMLElement>(".pe-grid-cell-arrow")?.textContent?.trim() ?? null,
+          value: el.querySelector<HTMLElement>(".pe-grid-cell-value")?.textContent?.trim() ?? null,
+          stagedBy: el.getAttribute("data-staged"),
+          proposal: el.hasAttribute("data-proposal"),
+        };
+      },
+      cell(family, parameter),
+    );
   const shows = (family: string, parameter: string, value: string) =>
+    expect.poll(() => readCell(family, parameter), WAIT).toMatchObject({ old: null, value });
+  const showsChange = (
+    family: string,
+    parameter: string,
+    prior: string,
+    next: string,
+    options: { readonly stagedBy?: string | null; readonly proposal?: boolean } = {},
+  ) =>
     expect
-      .poll(
-        () =>
-          page.evaluate(
-            (at) => document.querySelector<HTMLElement>(at)?.innerText.trim() ?? null,
-            cell(family, parameter),
-          ),
-        WAIT,
-      )
-      .toBe(value);
+      .poll(() => readCell(family, parameter), WAIT)
+      .toMatchObject({
+        old: prior,
+        arrow: "→",
+        value: next,
+        ...(options.stagedBy !== undefined ? { stagedBy: options.stagedBy } : {}),
+        ...(options.proposal !== undefined ? { proposal: options.proposal } : {}),
+      });
   const current = async () => {
     const { revision } = await world.host.work("families");
     const { revision: paramRev } = await world.paramWork();
@@ -166,6 +188,7 @@ export async function familiesPage(world: World, name: string) {
     text,
     current,
     shows,
+    showsChange,
     press,
     async typeParameter(family: string, parameter: string, value: string) {
       const target = cell(family, parameter);

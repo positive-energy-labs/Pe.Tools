@@ -37,6 +37,7 @@ import {
   openMcpSession,
 } from "./action-host.ts";
 import { settle } from "./effect-test.ts";
+import { holdRequests } from "./held-requests.ts";
 import { wrote } from "./write-record.ts";
 
 const manual = join(
@@ -1350,7 +1351,7 @@ test("schedule.grid.snapshot batches >500 unique type reach reads (501 -> [500, 
   }
 });
 
-test("Chromium: S13 snapshot load overtaken by relevant fact re-reads once, stays stale if second read overtaken, and ordinary Apply ends fresh", async () => {
+test("Chromium: S13 snapshot load overtaken by relevant fact re-reads once, stays stale if second read overtaken, preserves external stale, and Apply reloads written value", async () => {
   assertWebBuilt();
   let revitValue = "v1";
   let snapshotCalls = 0;
@@ -1680,6 +1681,17 @@ test("Chromium: S13 snapshot load overtaken by relevant fact re-reads once, stay
   await expect.poll(cellVal, { timeout: 10_000 }).toBe("v4");
   expect(await isStale()).toBe(false);
 
+  revitValue = "v4-ext";
+  await emitDocFact("v4-ext");
+  await expect.poll(isStale, { timeout: 10_000 }).toBe(true);
+  await expect
+    .poll(() => input.click({ role: "button", name: "Refresh" }))
+    .toMatchObject({
+      outcome: "done",
+    });
+  await expect.poll(cellVal, { timeout: 10_000 }).toBe("v4-ext");
+  expect(await isStale()).toBe(false);
+
   await expect.poll(() => input.click('[data-grid-cell="0:1"]')).toMatchObject({ outcome: "done" });
   await expect.poll(() => input.press("Enter")).toMatchObject({ outcome: "done" });
   await expect
@@ -1707,8 +1719,7 @@ test("Chromium: S13 snapshot load overtaken by relevant fact re-reads once, stay
     )
     .toMatchObject({ val: "v5-applied", staged: null });
   await expect.poll(isBusy, { timeout: 10_000 }).toBe(false);
-  await new Promise((r) => setTimeout(r, 300));
-  expect(await isStale()).toBe(false);
+  expect(revitValue).toBe("v5-applied");
 }, 120_000);
 
 test("Chromium: S13 cell shrink priority (old->0, arrow visible, new wins, contested staged wins), receipt & decision-set pane fit at 1600x1000", async () => {
@@ -2073,4 +2084,58 @@ test("Chromium: S13 cell shrink priority (old->0, arrow visible, new wins, conte
       }),
     )
     .toMatchObject({ receiptText: "3 committed", receiptClipped: false, decOverflow: false });
+}, 120_000);
+
+test("Chromium: locked Sheet type cell carrying reach hint keeps lock reason visible (and first when drafted)", async () => {
+  assertWebBuilt();
+  const world = createSheetWorld();
+  const { host, page, input, paramWork } = await openSheetHost(world);
+  const hintOf = () =>
+    page.evaluate(
+      () =>
+        document.querySelector<HTMLElement>('[data-grid-cell="0:1"]')?.getAttribute("data-hint") ??
+        null,
+    );
+  const flowWorkCount = async () =>
+    Object.values((await paramWork()).doc.targets ?? {}).filter((t) => Boolean(t.edit)).length;
+
+  await page.send("Page.navigate", { url: `${host.baseUrl}/schedules?target=${DOC_KEY}` });
+  await expect
+    .poll(hintOf)
+    .toBe("Type parameter · Flow on EF: changes all 6 placed instances (6 shown)");
+
+  const work = await holdRequests(page, "*/pe/route-state/parameter-values*");
+  await page.send("Page.reload");
+  await work.asked();
+  await expect.poll(() => input.click('[data-grid-cell="0:1"]')).toMatchObject({ outcome: "done" });
+  await expect.poll(hintOf).toBe("Reading Parameter Values Work…");
+  for (const key of ["4", "5", "0", "Enter"]) await input.press(key);
+  expect(await flowWorkCount()).toBe(0);
+  await work.stop();
+  await expect
+    .poll(hintOf)
+    .toBe("Type parameter · Flow on EF: changes all 6 placed instances (6 shown)");
+
+  await expect.poll(() => input.click('[data-grid-cell="0:1"]')).toMatchObject({ outcome: "done" });
+  await input.press("Enter");
+  await expect
+    .poll(() => input.type(".pe-grid-cell input", "450", { replace: true }))
+    .toMatchObject({ outcome: "done" });
+  await input.press("Enter");
+  await expect.poll(flowWorkCount).toBe(1);
+  await expect
+    .poll(hintOf)
+    .toBe(
+      "Staged by You · was 500 CFM · Type parameter · Flow on EF: changes all 6 placed instances (6 shown)",
+    );
+
+  world.model.locked = true;
+  await expect
+    .poll(() => input.click({ role: "button", name: "Refresh" }))
+    .toMatchObject({ outcome: "done" });
+  await expect
+    .poll(hintOf)
+    .toBe(
+      "Grouped member is locked · Staged by You · was 500 CFM · Type parameter · Flow on EF: changes all 6 placed instances (6 shown)",
+    );
 }, 120_000);

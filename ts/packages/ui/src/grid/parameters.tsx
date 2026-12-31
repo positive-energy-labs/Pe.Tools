@@ -164,12 +164,16 @@ export function useParameterTable<R>(
         ? ""
         : formatParameterValue(suggestion.value, cell.observed?.displayUnit)
       : undefined;
+    const hasDraft = Boolean(edit || suggestion);
     const hintParts: string[] = [];
-    if (edit) hintParts.push(`${edit.delete ? "Cleared" : "Staged"} by ${authorLabel[edit.by]}`);
-    if (suggestion)
-      hintParts.push(`Pea proposes ${proposedText || "blank"} (was ${prior || "blank"})`);
-    else if (edit) hintParts.push(`was ${prior || "blank"}`);
-    if (cell.hint) hintParts.push(cell.hint);
+    if (hasDraft) {
+      if (lockReason) hintParts.push(lockReason);
+      if (edit) hintParts.push(`${edit.delete ? "Cleared" : "Staged"} by ${authorLabel[edit.by]}`);
+      if (suggestion)
+        hintParts.push(`Pea proposes ${proposedText || "blank"} (was ${prior || "blank"})`);
+      else if (edit) hintParts.push(`was ${prior || "blank"}`);
+      if (cell.hint && cell.hint !== lockReason) hintParts.push(cell.hint);
+    }
     return {
       ...cell,
       editable: !lockReason,
@@ -178,7 +182,7 @@ export function useParameterTable<R>(
       priorValue: stagedText !== undefined || proposedText !== undefined ? prior : undefined,
       proposal: proposedText,
       stagedBy: edit?.by ?? cell.stagedBy,
-      hint: hintParts.length
+      hint: hasDraft
         ? hintParts.join(" · ")
         : cell.editable === false
           ? cell.hint
