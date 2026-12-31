@@ -41,7 +41,10 @@ public sealed class RevitScriptingPortTests {
             new FilteredElementCollector(document).OfClass(typeof(Autodesk.Revit.DB.Mechanical.Space)))!;
         var report = string.Join("\n", member, name, argument, answer, missing, runtime);
         Assert.Multiple(() => {
-            Assert.That(member, Does.Contain("Element." + nameof(MEPSystem.GetTypeId) + "()"), report);
+            foreach (var subtype in new[] { typeof(Autodesk.Revit.DB.Mechanical.MechanicalSystem), typeof(Autodesk.Revit.DB.Plumbing.PipingSystem) }) {
+                var property = subtype.GetProperty("SystemType")!;
+                Assert.That(member, Does.Contain($"{property.PropertyType.Name} {subtype.Name}.{property.Name}"), report);
+            }
             Assert.That(name, Does.Contain("PeScriptContainer.doc"));
             foreach (var method in typeof(Document).GetMethods().Where(m => m.Name == nameof(Document.GetElement))) {
                 var parameter = method.GetParameters().Single().ParameterType;
