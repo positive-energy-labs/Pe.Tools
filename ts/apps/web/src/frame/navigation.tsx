@@ -183,6 +183,7 @@ export interface ShellNavigationValue {
   readonly active: Place | null;
   readonly canDuplicate: boolean;
   readonly failure: string | null;
+  readonly pending: boolean;
   readonly placeStatus: "loading" | { error: string } | null;
   readonly peaOpens: number;
   readonly document: {
@@ -519,6 +520,9 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
         frame.outcome.kind === "failure" ? frame.outcome.error : "Saved views could not be read.",
     };
   }, [placeParam, historyPoint, alreadyShown, stream, shell, frame]);
+  const following =
+    !!route && hasPlace(route) && !shown && historyPoint === null && !failure && stream !== null;
+  const pending = documents.pending || (!cut && shell.state === "loading") || following;
   const opening = documents.opening(shown?.document ?? null);
   const value = useMemo<ShellNavigationValue>(
     () => ({
@@ -527,6 +531,7 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       active: shown,
       canDuplicate: !!shown && placePolicy(shown.route) !== "singleton",
       failure,
+      pending,
       placeStatus,
       peaOpens,
       document: {
@@ -551,6 +556,7 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
       tabs,
       shown,
       failure,
+      pending,
       placeStatus,
       peaOpens,
       documents,

@@ -66,6 +66,7 @@ export function R4Frame(props: FrameProps) {
               <div
                 className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
                 data-app-content
+                data-readiness={navigation?.pending ? "pending" : undefined}
               >
                 {failure && (
                   <div className="px-3 py-1">
