@@ -48,7 +48,13 @@
       "entry": ["tests/fixtures/*.ts"]
     },
     "tests/proofs": {
-      "entry": ["*.proof.ts", "src/models.ts", "tests/*.typecheck.ts", "tests/sample/*.ts"]
+      "entry": [
+        "*.proof.ts",
+        "src/models.ts",
+        "src/pea-turn.ts",
+        "tests/*.typecheck.ts",
+        "tests/sample/*.ts"
+      ]
     },
     "tests/repo-guards": {
       "entry": ["src/product-removed.ts"]

@@ -266,6 +266,7 @@ function describe(id: string, receipt: Row | undefined) {
 }
 
 async function receiptsFor(hold: Hold, ids: Set<string>, root: string) {
+  if (!ids.size) return new Map<string, Row>();
   const file = join(root, "runs.json");
   const source = `${hold.host}:${hold.runs.replaceAll("\\", "/")}`;
   const read = async () => {
