@@ -12,13 +12,14 @@ import { z } from "zod";
 import { buildLab, hash, MODELS, run } from "./pea-lab.ts";
 
 const HELP = `pea-turn --hold JOB --model sol|sonnet --ask "..." [--ask "..."] --out DIR
-         [--file PATH] [--stop-after SECONDS] [--minutes 10]
+         [--file PATH] [--stop-after SECONDS] [--between COMMAND] [--minutes 10]
 pea-turn --receipts runs.json --out DIR
 
 Types each ask into one chat of a throwaway T3 whose only extra tools are Pea's, waits for the end of
 each, and writes DIR/trace.json with the engine's own transcript beside it. JOB is a fleet job running
 hold.proof.ts. The page is opened again before each later ask. --stop-after presses the chat's Stop that
-long after the first ask's first committing run starts. --receipts joins an older trace to a Host's
+long after the first ask's first committing run starts. --between runs a shell command before each later ask and waits for
+it; if it fails, no more is asked. --receipts joins an older trace to a Host's
 receipts, for a hold that writes them only when it ends.`;
 
 const { values: args } = parseArgs({
@@ -28,6 +29,7 @@ const { values: args } = parseArgs({
     ask: { type: "string", multiple: true, default: [] },
     receipts: { type: "string" },
     "stop-after": { type: "string" },
+    between: { type: "string" },
     out: { type: "string" },
     file: { type: "string", multiple: true, default: [] },
     minutes: { type: "string", default: "10" },
@@ -310,8 +312,14 @@ async function drive(hold: Hold, name: keyof typeof MODELS, asks: string[], out:
     const read = () => readThread(database) ?? { turns: [], items: [] };
     const limit = Number(args.minutes) * 60_000;
     let stopped: { outcome: string; midWrite: boolean; at: string } | undefined;
+    const between: { startedAt: string; endedAt: string; said: string }[] = [];
     let inTime = true;
     for (const [index, ask] of asks.entries()) {
+      if (index && args.between) {
+        const startedAt = new Date().toISOString();
+        const said = run("bash", "-c", args.between);
+        between.push({ startedAt, endedAt: new Date().toISOString(), said });
+      }
       if (index) await chat.page.send("Page.reload", {});
       await typeAsk(chat, ask, index ? [] : args.file.map((each) => resolve(each)));
       if (!index && args["stop-after"]) {
@@ -382,6 +390,7 @@ async function drive(hold: Hold, name: keyof typeof MODELS, asks: string[], out:
       seconds: seconds(turn),
       turns: turns.map((each) => ({ status: each.status, seconds: seconds(each) })),
       stopPressed: stopped,
+      between: args.between && { command: args.between, ran: between },
       tokens: engine.tokens,
       instructions: opening,
       runtime: lab.runtime,

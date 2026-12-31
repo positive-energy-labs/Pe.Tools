@@ -4,6 +4,8 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect } from "vite-plus/test";
+import { z } from "zod";
+import type { Restart } from "./host-gap.ts";
 import { proofHost, untilListed } from "./host.ts";
 import { sourceModel } from "./models.ts";
 import type { Scope } from "./outcome.ts";
@@ -23,27 +25,42 @@ export async function installedHold(scope: Scope) {
     cwd: checkout,
     encoding: "utf8",
   }).trim();
-  const { pid, port } = JSON.parse(readFileSync(join(root, "services/host.json"), "utf8"));
+  const claim = () =>
+    z
+      .object({ pid: z.number(), port: z.number(), instanceId: z.string() })
+      .parse(JSON.parse(readFileSync(join(root, "services/host.json"), "utf8")));
+  const { port } = claim();
   const url = `http://127.0.0.1:${port}`;
-  const page = await fetch(url, { signal, headers: { accept: "text/html" } });
-  const cookie = page.headers.get("set-cookie")?.match(/pe-browser-host=[^;,\s]+/)?.[0];
-  if (!cookie) throw Error(`No browser session at ${url}: ${page.status}`);
+  const connect = async (signal: AbortSignal) => {
+    const now = claim();
+    if (now.port !== port) throw Error(`The Host moved from port ${port} to ${now.port}`);
+    const page = await fetch(url, { signal, headers: { accept: "text/html" } });
+    const cookie = page.headers.get("set-cookie")?.match(/pe-browser-host=[^;,\s]+/)?.[0];
+    if (!cookie) throw Error(`No browser session at ${url}: ${page.status}`);
+    return { ...now, cookie };
+  };
+  let link = await connect(signal);
   const instance = {
-    pid,
+    get pid() {
+      return link.pid;
+    },
     url,
     fetch(target: string | URL, init?: RequestInit) {
       const address = new URL(target, url);
       if (address.origin !== url) throw Error(`Unexpected Host ${address.origin}`);
       const headers = new Headers(init?.headers);
-      headers.set("cookie", cookie);
+      headers.set("cookie", link.cookie);
       headers.set("origin", url);
       headers.set("sec-fetch-site", "same-origin");
       headers.set("X-Pe-Runtime-Service", "host");
       return fetch(address, { ...init, headers, redirect: "manual" });
     },
   };
-  const slice = await instance.fetch("/runs/source?ref=ts/apps/host/src/plugin.ts:1", { signal });
-  expect(await slice.json()).toMatchObject({ commit: head });
+  const sameBuild = async (signal: AbortSignal) => {
+    const slice = await instance.fetch("/runs/source?ref=ts/apps/host/src/plugin.ts:1", { signal });
+    expect(await slice.json()).toMatchObject({ commit: head });
+  };
+  await sameBuild(signal);
   const source = await sourceModel({ year: 2026, model: "snowdon-26" }, scope);
   const productId = "Pe.Tools";
   const cliBinary = join(root, "cli/pe-sdk/pe-sdk.exe");
@@ -120,9 +137,39 @@ export async function installedHold(scope: Scope) {
     mvid: expect.stringMatching(/^[a-f0-9-]{36}$/i),
     commit: head,
   });
+  const held = async (signal: AbortSignal) => {
+    const { pid, startTimeUtcTicks } = (await client.getStatus(signal)).process;
+    const { documents } = await client.listDocs(signal);
+    const open = documents.some((each) => each.fence.openIncarnationId === incarnationId);
+    return {
+      host: link.instanceId,
+      revit: `${pid} started ${startTimeUtcTicks}`,
+      document: open ? `${key} open ${incarnationId}` : "no longer open",
+    };
+  };
+  const was = await held(signal);
+  const restart: Restart = {
+    was,
+    hostId() {
+      try {
+        return claim().instanceId;
+      } catch {
+        return null;
+      }
+    },
+    async back(signal) {
+      link = await connect(signal);
+      await sameBuild(signal);
+      const now = await held(signal);
+      if (now.revit === was.revit && now.document === was.document)
+        await untilListed(instance, { key, fence }, path, signal);
+      return now;
+    },
+  };
   return {
     host,
     script,
+    restart,
     evidence,
     signal,
     doc: { key, path },
