@@ -1201,3 +1201,149 @@ test("Chromium: S13 exact shared gesture script passes end-to-end locally (type 
     inst2: "S13-PEA-PROP",
   });
 }, 120_000);
+
+test("schedule.grid.snapshot batches >500 unique type reach reads (501 -> [500, 1]) with via", async () => {
+  const batchSizes: number[] = [];
+  const totalTypes = 501;
+  const host = await bootHost({
+    exchange: (_session, request) => {
+      const {
+        requestId = randomUUID(),
+        key,
+        body: payload = {},
+        target,
+        via,
+      } = JSON.parse(request.body || "{}");
+      const ok = (result: unknown) =>
+        jsonReply({ requestId, key, verdict: "ok", ranOn: target, result });
+      if (key === "host.ops.catalog")
+        return ok({
+          hostContractVersion: HOST_CONTRACT_VERSION,
+          keys: ["host.ops.catalog", "revit.detail.schedules", "revit.detail.parameter-values"],
+        });
+      if (key === "revit.detail.schedules")
+        return ok({
+          documentTitle: "Large",
+          entries: [
+            {
+              scheduleId: 601,
+              scheduleUniqueId: "sched-large",
+              scheduleName: "Large Equipment Schedule",
+              columns: [
+                { columnNumber: 0, headerText: "Mark", fieldName: "Mark" },
+                { columnNumber: 1, headerText: "Type Comments", fieldName: "Type Comments" },
+              ],
+              rows: Array.from({ length: totalTypes }, (_, i) => ({
+                rowNumber: i + 1,
+                kind: "Data",
+                values: [`EQ-${i + 1}`, `note-${i + 1}`],
+                subjectIds: [1000 + i],
+                bindings: [
+                  {
+                    columnNumber: 1,
+                    targetElementIds: [5000 + i],
+                    parameterName: "Type Comments",
+                    parameterId: 910,
+                    storageType: "String",
+                    rawValue: `note-${i + 1}`,
+                    displayValue: `note-${i + 1}`,
+                    isTypeParameter: true,
+                    isEditable: true,
+                    blocker: "None",
+                    targets: [
+                      {
+                        documentKey: DOC_KEY,
+                        elementId: 5000 + i,
+                        uniqueId: `type-uid-${i + 1}`,
+                        elementLabel: `Type ${i + 1}`,
+                        parameterId: 910,
+                        parameterName: "Type Comments",
+                        scope: "type",
+                        storageType: "String",
+                        isReadOnly: false,
+                        hasValue: true,
+                        rawValue: `note-${i + 1}`,
+                        displayValue: `note-${i + 1}`,
+                      },
+                    ],
+                  },
+                ],
+              })),
+            },
+          ],
+        });
+      if (key === "revit.detail.parameter-values") {
+        if (!via)
+          return jsonReply({ requestId, key, verdict: "failed", code: "InvalidRequest" }, 400);
+        const { edits } = payload as NativeApply;
+        if (edits.length > 500)
+          return jsonReply(
+            {
+              requestId,
+              key,
+              verdict: "failed",
+              code: "InvalidRequest",
+              detail: "exceeds 500 cap",
+            },
+            400,
+          );
+        batchSizes.push(edits.length);
+        return ok({
+          dryRun: true,
+          applied: 0,
+          documentKey: DOC_KEY,
+          types: edits.map((e) => ({
+            uniqueId: e.uniqueId!,
+            name: `Fam: ${e.uniqueId}`,
+            affectedCount: 3,
+            placedUniqueIds: [`${e.uniqueId}-1`, `${e.uniqueId}-2`, `${e.uniqueId}-3`],
+          })),
+          results: edits.map((e, index) => ({
+            index,
+            ok: true,
+            current: {
+              documentKey: DOC_KEY,
+              elementId: e.elementId,
+              uniqueId: e.uniqueId!,
+              parameterId: e.parameterId!,
+              parameterName: "Type Comments",
+              scope: "type",
+              storageType: "String",
+              isReadOnly: false,
+              hasValue: true,
+              rawValue: e.value ?? "",
+              displayValue: e.value ?? "",
+            },
+          })),
+        });
+      }
+      return jsonReply({ requestId, key, verdict: "failed", code: "Unavailable" }, 409);
+    },
+  });
+  onTestFinished(() => host.close());
+  const caller = mintContext({ kind: "human", via: "local" });
+  try {
+    const res = await rawHttp(host.baseUrl + "/schedules/readings", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
+        [HOST_CONTEXT_HEADER]: reveal(caller),
+        "x-pe-document-key": encodeURIComponent(DOC_KEY),
+      },
+      body: JSON.stringify({ key: "schedule.grid.snapshot", input: { scheduleId: 601 } }),
+    });
+    expect(res.status, res.text).toBe(200);
+    const snap = (
+      JSON.parse(res.text) as {
+        snapshot: { types?: Array<{ uniqueId: string; affectedCount: number }> };
+      }
+    ).snapshot;
+    expect(batchSizes).toEqual([500, 1]);
+    expect(snap.types).toHaveLength(totalTypes);
+    expect(snap.types?.find((t) => t.uniqueId === "type-uid-1")?.affectedCount).toBe(3);
+    expect(snap.types?.find((t) => t.uniqueId === "type-uid-501")?.affectedCount).toBe(3);
+  } finally {
+    retireContext(caller);
+  }
+});

@@ -124,20 +124,23 @@ export const readSchedule = Effect.fn("Schedule.read")(function* (
       });
     }
   }
-  const reach = typeEdits.length
-    ? yield* readFleet<RevitDetailParameterValues.Res.Response>(
-        fleet,
-        target,
-        "revit.detail.parameter-values",
-        { edits: typeEdits, expectedDocumentKey: document },
-        undefined,
-        "schedule.grid.snapshot",
-      )
-    : null;
+  const REACH_BATCH = 500;
+  const types: NonNullable<RevitDetailParameterValues.Res.Response["types"]> = [];
+  for (let i = 0; i < typeEdits.length; i += REACH_BATCH) {
+    const reach = yield* readFleet<RevitDetailParameterValues.Res.Response>(
+      fleet,
+      target,
+      "revit.detail.parameter-values",
+      { edits: typeEdits.slice(i, i + REACH_BATCH), expectedDocumentKey: document },
+      undefined,
+      "schedule.grid.snapshot",
+    );
+    if (reach.types?.length) types.push(...reach.types);
+  }
   const capturedAt = new Date().toISOString();
   const snapshot = yield* productDecode(scheduleGridSnapshotSchema, {
     ...entry,
-    types: reach?.types ?? [],
+    types,
     documentTitle: response.documentTitle,
     takenAt: capturedAt,
     truncated: response.page?.isTruncated ?? entry.rows.length >= input.maxRows,
