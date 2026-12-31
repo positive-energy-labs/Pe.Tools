@@ -1,8 +1,8 @@
-import { gestures } from "@pe/browser";
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
+import { assertW27RawDetail, driveW27NumericCell } from "./src/w27-numeric-cell-drive.ts";
 import { withRevit } from "./src/with-revit.ts";
 
 const want = { year: 2026, model: "snowdon-26", host: { web: true } } as const;
@@ -121,94 +121,12 @@ test(
       join(proof.evidence, "raw-detail-parameter-values.json"),
       JSON.stringify(rawDetailEnvelope, null, 2),
     );
-    const rawDetailResult = (
-      rawDetailEnvelope.result as {
-        data?: {
-          results?: Array<{ ok?: boolean; code?: string; error?: string; current?: unknown }>;
-        };
-      }
-    )?.data?.results?.[0];
-    expect(rawDetailResult).toMatchObject({
-      ok: false,
-      code: "invalid-value",
-      error: "A value is required for Double parameter 'W27_Flow'.",
-    });
-    expect(rawDetailResult?.current).toBeTruthy();
+    assertW27RawDetail(rawDetailEnvelope);
 
     const view = await proof.page(
       `/schedules?target=${encodeURIComponent(proof.doc.key)}&schedule=${seeded.scheduleId}`,
     );
-    await view.page.send("Emulation.setDeviceMetricsOverride", {
-      width: 1600,
-      height: 1000,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    const input = gestures(view.page);
-    const readCell = () =>
-      view.page.evaluate(() => {
-        const el = document.querySelector<HTMLElement>('[data-grid-cell="0:1"]');
-        return {
-          val: el?.querySelector(".pe-grid-cell-value")?.textContent?.trim() ?? null,
-          staged: el?.getAttribute("data-staged") ?? null,
-          hint: el?.getAttribute("data-hint") ?? "",
-          body: document.body.innerText.replace(/\s+/g, " "),
-        };
-      });
-
-    try {
-      await expect
-        .poll(
-          () =>
-            readCell().then(
-              (c) =>
-                Boolean(c.val?.includes("300")) &&
-                !c.hint.includes("Reading Parameter Values Work") &&
-                /\br0\b/.test(c.body),
-            ),
-          { timeout: 30_000, interval: 150 },
-        )
-        .toBe(true);
-
-      await expect
-        .poll(() => input.click('[data-grid-cell="0:1"]'))
-        .toMatchObject({ outcome: "done" });
-      await expect.poll(() => input.press("Enter")).toMatchObject({ outcome: "done" });
-      await expect
-        .poll(() => input.type(".pe-grid-cell input", "525 CFM", { replace: true }))
-        .toMatchObject({ outcome: "done" });
-      await expect.poll(() => input.press("Enter")).toMatchObject({ outcome: "done" });
-      await expect
-        .poll(readCell, { timeout: 20_000, interval: 150 })
-        .toMatchObject({ staged: "human", val: expect.stringContaining("525") });
-
-      await expect
-        .poll(() => input.click({ role: "button", name: "Write to Revit" }))
-        .toMatchObject({ outcome: "done" });
-      await expect
-        .poll(() => input.click({ role: "button", name: "apply" }))
-        .toMatchObject({ outcome: "done" });
-      await expect
-        .poll(readCell, { timeout: 30_000, interval: 150 })
-        .toMatchObject({ staged: null, val: expect.stringContaining("525") });
-
-      const shot = (await view.page.send("Page.captureScreenshot", { format: "png" })) as {
-        data: string;
-      };
-      writeFileSync(join(proof.evidence, "w27-live-applied.png"), Buffer.from(shot.data, "base64"));
-    } catch (err) {
-      const failShot = (await view.page
-        .send("Page.captureScreenshot", { format: "png" })
-        .catch(() => null)) as { data?: string } | null;
-      if (failShot?.data)
-        writeFileSync(
-          join(proof.evidence, "w27-live-failure.png"),
-          Buffer.from(failShot.data, "base64"),
-        );
-      const dom = await readCell().catch((e) => ({ err: String(e) }));
-      writeFileSync(join(proof.evidence, "failure-dom.json"), JSON.stringify(dom, null, 2));
-      throw err;
-    }
+    await driveW27NumericCell(view.page, proof.evidence);
 
     const readback = await proof.script<{
       elementUniqueId: string;
