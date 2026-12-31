@@ -887,6 +887,7 @@ test("Chromium: S14 live proof dry-run rehearses exact 9-column schedule page st
     countStagedEdits: async () =>
       Object.values((await readParamWork()).doc.targets).filter((t) => t.edit).length,
     readWireEntries: () => wireLog,
+    assertWireBatch: true,
     stagePeaProposalOnRow2: async () => {
       const revBeforeW23 = (await readParamWork()).handle.revision;
       const staged = await runCells(pea, "parameter-values", revBeforeW23, {

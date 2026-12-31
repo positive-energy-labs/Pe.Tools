@@ -220,6 +220,7 @@ const PEA_SESSION_HOST_SOURCE = `import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { appendFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { Socket } from "node:net";
 import { Writable } from "node:stream";
 import { pathToFileURL } from "node:url";
 
@@ -230,37 +231,43 @@ if (!entry || !bearer) throw Error("PE_PROOF_PLUGIN_ENTRY and PE_PROOF_PEA_BEARE
 
 if (wireLog) {
   const seen = new Set();
-  const origWrite = Writable.prototype.write;
-  Writable.prototype.write = function (chunk, ...rest) {
+  const inspectChunk = (chunk) => {
     try {
-      const s = typeof chunk === "string" ? chunk : Buffer.isBuffer(chunk) ? chunk.toString("utf8") : "";
-      if (s.includes("ResolveUnitValueCore")) {
-        for (const line of s.split("\\n")) {
-          if (!line.includes("ResolveUnitValueCore")) continue;
-          const obj = JSON.parse(line);
-          const p = obj?.params ?? obj;
-          const rid = p?.requestId ?? obj?.id;
-          if (rid && !seen.has(rid)) {
-            seen.add(rid);
-            const inp = typeof p?.input === "string" ? JSON.parse(p.input) : p?.input;
-            const inner = inp?.input ?? inp;
-            const items = Array.isArray(inner?.items) ? inner.items : null;
-            appendFileSync(
-              wireLog,
-              JSON.stringify({
-                ts: Date.now(),
-                requestId: rid,
-                opName: inp?.member ?? p?.opName ?? null,
-                itemCount: items ? items.length : 1,
-                sampleTexts: items ? items.slice(0, 6).map((x) => x?.text) : [inner?.text],
-              }) + "\\n",
-            );
-          }
+      const s =
+        typeof chunk === "string" ? chunk : Buffer.isBuffer(chunk) ? chunk.toString("utf8") : "";
+      if (!s.includes("ResolveUnitValueCore") && !s.includes("revit.resolve.unit-value")) return;
+      for (const line of s.split("\\n")) {
+        if (!line.includes("ResolveUnitValueCore") && !line.includes("revit.resolve.unit-value"))
+          continue;
+        const obj = JSON.parse(line);
+        const p = obj?.params ?? obj;
+        const rid = p?.requestId ?? obj?.id;
+        if (rid && !seen.has(rid)) {
+          seen.add(rid);
+          const inp = typeof p?.input === "string" ? JSON.parse(p.input) : p?.input;
+          const inner = inp?.input ?? inp;
+          const items = Array.isArray(inner?.items) ? inner.items : null;
+          appendFileSync(
+            wireLog,
+            JSON.stringify({
+              ts: Date.now(),
+              requestId: rid,
+              opName: inp?.member ?? p?.opName ?? null,
+              itemCount: items ? items.length : 1,
+              sampleTexts: items ? items.slice(0, 6).map((x) => x?.text) : [inner?.text],
+            }) + "\\n",
+          );
         }
       }
     } catch {}
-    return origWrite.call(this, chunk, ...rest);
   };
+  for (const proto of [Writable.prototype, Socket.prototype]) {
+    const orig = proto.write;
+    proto.write = function (chunk, ...rest) {
+      inspectChunk(chunk);
+      return orig.call(this, chunk, ...rest);
+    };
+  }
 }
 
 const turn = randomUUID();
