@@ -1559,7 +1559,7 @@
   pe.cells = async (render = () => {}) => {
     const pod = podOf(
       "pe.cells",
-      `A scratch Page stores nothing. For a diagram or an explainer that is right: keep the choice in a variable while the Page is open. If this is a tool, or must remember a choice after a reload, it takes two steps. 1. Run op:pod.promote with { page: "${pe.slug}", id: "<pod-id>" }, which moves it into a new Pod. 2. Declare each value under cells in that Pod's pod.json, then call pe.cells in its Page. Promotion alone declares no cells. A cell is kept on this computer: coworkers do not see it, and a Pe.Tools update may clear it while Pe is in beta. If the choice must last, write it to a Revit parameter or a file in the project folder.`,
+      `A scratch Page stores nothing. For a diagram or an explainer that is right: keep the choice in a variable while the Page is open. If this is a tool, or must remember a choice after a reload, it takes two steps. 1. In a TypeScript commit run, move this Page into a new Pod with host("actions.admit", { body: { id: crypto.randomUUID(), key: "pod.promote", target: { kind: "host" }, input: { page: "${pe.slug}", id: "<pod-id>" } } }). 2. Declare each value under cells in that Pod's pod.json, then call pe.cells in its Page. Promotion alone declares no cells. A cell is kept on this computer: coworkers do not see it, and a Pe.Tools update may clear it while Pe is in beta. If the choice must last, write it to a Revit parameter or a file in the project folder.`,
     );
     const held = { work: null, settings: null, product: null, drafts: {} };
     const setting = (name) => held.settings?.declared?.[`${pod}.${name}`]?.home;

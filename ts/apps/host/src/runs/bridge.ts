@@ -4,6 +4,7 @@ import {
 } from "@pe/host-contracts/operation-types";
 import { peaIndex } from "@pe/mcps";
 import { readDocument } from "@pe/mcps/documents";
+import { parseContributionKey } from "@pe/host-contracts/agent";
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import type { InProcDoor, RequestIdentityValue } from "@pe/host-core";
 import {
@@ -22,6 +23,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { reads, writes, operatorReads, operatorWrites, eventMethods } from "../../sdk/revit.ts";
 import { nouns } from "../../sdk/sdk.ts";
+import { parseActionAdmission } from "../admission-target-error.ts";
 import type { DesktopHostConfigValue } from "../desktop-config.ts";
 import {
   findPeProduct,
@@ -63,10 +65,14 @@ export const requestSchema = target
       if (r.member.startsWith("cs:")) return { ...r, language: "cs" as const };
       if (r.member.startsWith("ts:") || r.member.startsWith("route:"))
         return { ...r, language: "ts" as const };
+      const script = parseContributionKey(r.member);
       ctx.addIssue({
         code: "custom",
         path: ["member"],
-        message: "Use the member ID from find, starting with cs:, ts: or route:",
+        message:
+          script?.kind === "script"
+            ? `Run this Pod script in a TypeScript commit run with host("pages.launch", { body: { key: ${JSON.stringify(r.member)}, ${script.path.endsWith(".ts") ? "" : 'target: { kind: "document", key, fence, session: sessionId }, '}input: { input: args } } }). See skill:general/build-pod.`
+            : "Use the member ID from find, starting with cs:, ts: or route:",
       });
     } else if (r.language) return { ...r, language: r.language };
     else
@@ -384,6 +390,8 @@ export function runBridge(
       )
         throw Error("Host writes require commit");
       if (!bridge.door) throw Error("Host unavailable");
+      if (key === "actions.admit" && input && typeof input === "object" && "body" in input)
+        parseActionAdmission(input.body);
       return bridge.door.client(hostIdentity()).invoke(key, input, {
         signal,
         headers: {

@@ -1,7 +1,11 @@
 import { actionAdmissionSchema, executionTargetSchema } from "@pe/host-contracts/agent";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { commands } from "@pe/product-catalog/actions";
-import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "@pe/product-catalog/operations";
+import {
+  isAnyOperationKey,
+  isTsOnlyOperationKey,
+  tsOnlyOperationCatalog,
+} from "@pe/product-catalog/operations";
 
 const hostOps = new Map<string, (typeof hostOpCatalog)[number]>(
   hostOpCatalog.map((o) => [o.key, o]),
@@ -66,6 +70,8 @@ export function admissionTargetMessage(key: string, given?: unknown): string {
 export function parseActionAdmission(body: unknown) {
   if (body && typeof body === "object" && !Array.isArray(body)) {
     const { key, target, input } = body as Record<string, unknown>;
+    if (typeof key === "string" && key.startsWith("op:") && isAnyOperationKey(key.slice(3)))
+      throw Error(`Omit the op: prefix. ${admissionTargetMessage(key.slice(3), input)}`);
     if (typeof key === "string" && key && !executionTargetSchema.safeParse(target).success)
       throw Error(admissionTargetMessage(key, input));
   }

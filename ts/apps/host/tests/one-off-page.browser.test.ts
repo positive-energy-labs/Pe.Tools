@@ -115,7 +115,9 @@ test("Chromium: a scratch Page that wants to remember is told both steps, and af
     await open("duct-shape");
     await expect.poll(() => text("said")).toMatch(/scratch Page stores nothing/);
     const refusal = await text("said");
-    expect(refusal).toContain('op:pod.promote with { page: "duct-shape"');
+    expect(refusal).toContain(
+      'key: "pod.promote", target: { kind: "host" }, input: { page: "duct-shape"',
+    );
     expect(refusal).toMatch(/cells in that Pod's pod\.json, then call pe\.cells/);
     await input.shot(join(shots, "1-scratch-refusal.png"));
 
