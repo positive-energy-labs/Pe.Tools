@@ -80,11 +80,14 @@ public sealed class FamilyUnnamedTypeTests {
         try {
             using (var t = new Transaction(family, "Line")) {
                 _ = t.Start();
+                _ = family.FamilyManager.NewType("LineOnly");
                 using var plane = Plane.CreateByNormalAndOrigin(XYZ.BasisZ, XYZ.Zero);
                 _ = family.FamilyCreate.NewModelCurve(Line.CreateBound(XYZ.Zero, new XYZ(2, 0, 0)), SketchPlane.Create(family, plane));
                 Assert.That(t.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
             var row = family.LoadTestFamily(new FamilyLoadTestRequest(Path.Combine(directory, "images"), Units: "in"), new ModelWrite(family)).Rows.Single();
+            Assert.That((row.Type, row.Error), Is.EqualTo(("LineOnly", (string?)null)));
+            Assert.That(row.Id, Is.Not.Null);
             Assert.That((row.Extents, row.Bounds), Is.EqualTo(((FamilyVerifyPoint?)null, (FamilyVerifyBounds?)null)));
             Assert.That(row.MeasurementNote, Does.Contain("No visible 3D solids"));
         } finally { RevitFamilyFixtureHarness.CloseDocument(family); }
