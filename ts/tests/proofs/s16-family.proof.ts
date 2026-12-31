@@ -1,10 +1,17 @@
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { withRevit } from "./src/with-revit.ts";
 
 const want = { year: 2026, model: "snowdon-26" } as const;
+const SKILL_PATH = resolve(
+  import.meta.dirname,
+  "../../packages/product-catalog/skills/build-revit-family/SKILL.md",
+);
+
+const extractTsSnippets = (markdown: string) =>
+  [...markdown.matchAll(/```ts\r?\n([\s\S]*?)```/g)].map((m) => m[1]!.trim());
 
 const TITUS_DESV_SPEC = {
   $schema: "/schemas/settings/FamilyFoundry/models.json",
@@ -155,33 +162,62 @@ interface LoadTestRow {
     normal: { x: number; y: number; z: number };
   }>;
   error: string | null;
+  measurementNote?: string | null;
 }
 
 test(
-  "S16: admission errors, family.build, family.look, family.loadTest units/extents, delivery, and fresh-project readback",
-  withRevit(want, async ({ host, script, open, folder }) => {
-    const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+  "S16: skill snippets execute verbatim through /runs, admission errors preserve inputs, loadTest measures units/extents, and fresh-project script reads back",
+  withRevit(want, async ({ host, doc, script, open, folder }) => {
+    const snippets = extractTsSnippets(readFileSync(SKILL_PATH, "utf8"));
+    const buildSnippet = snippets.find((s) => s.includes('"family.build"'))!;
+    const lookSnippet = snippets.find((s) => s.includes('"family.look"'))!;
+    const loadSnippet = snippets.find((s) => s.includes('"family.loadTest"'))!;
+    const schemaSnippet = snippets.find((s) => s.includes('"settings.schema"'))!;
+    expect([buildSnippet, lookSnippet, loadSnippet, schemaSnippet].every(Boolean)).toBe(true);
+
+    const post = (path: string, body: unknown) =>
       host.fetch(new URL(path, host.url), {
         method: "POST",
-        headers: { "content-type": "application/json", ...headers },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
+    const runTs = async <T>(
+      source: string,
+      opts: { mode?: "read" | "commit"; documentKey?: string; timeoutMs?: number } = {},
+    ) => {
+      const res = await post("/runs", {
+        language: "ts",
+        mode: opts.mode ?? "read",
+        ...(opts.documentKey ? { documentKey: opts.documentKey } : {}),
+        ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+        source,
+      });
+      const text = await res.text();
+      expect(res.status, text).toBe(200);
+      const receipt = JSON.parse(text) as { status: string; result?: T; error?: string };
+      expect(receipt.status, text).toBe("succeeded");
+      return receipt.result as T;
+    };
+
+    const specPath = join(folder, "titus-desv.json");
+    writeFileSync(specPath, JSON.stringify(TITUS_DESV_SPEC, null, 2));
 
     const missingTarget = await post("/actions", {
       id: crypto.randomUUID(),
       key: "family.build",
-      input: { specPath: join(folder, "titus-desv.json") },
+      input: { specPath },
     });
     expect(missingTarget.status).toBe(400);
     const missingErr = await readPeError(missingTarget);
     expect(missingErr.message).toContain('{ kind: "session", session');
+    expect(missingErr.message).toContain(JSON.stringify(specPath));
     expect(missingErr.message.includes("\n")).toBe(false);
 
     const wrongTarget = await post("/actions", {
       id: crypto.randomUUID(),
       key: "family.build",
       target: { kind: "host" },
-      input: { specPath: join(folder, "titus-desv.json") },
+      input: { specPath },
     });
     expect(wrongTarget.status).toBeGreaterThanOrEqual(400);
     expect((await readPeError(wrongTarget)).message).toContain('{ kind: "session", session');
@@ -191,38 +227,31 @@ test(
       request: { outDir: join(folder, "no-doc") },
     });
     expect(callNoDoc.status).toBe(409);
-    expect((await readPeError(callNoDoc)).message).toContain("open family document");
+    const callNoDocErr = await readPeError(callNoDoc);
+    expect(callNoDocErr.message).toContain("open family document");
+    expect(callNoDocErr.message).toContain("no-doc");
 
-    const specPath = join(folder, "titus-desv.json");
-    writeFileSync(specPath, JSON.stringify(TITUS_DESV_SPEC, null, 2));
+    const schemaResult = await runTs<{ schemaJson?: string }>(schemaSnippet, {
+      mode: "read",
+      documentKey: doc.key,
+    });
+    expect(schemaResult.schemaJson).toContain("FamilyFoundry");
+
     const topology = await host.run("host.topology", {});
     const session = topology.sessions[0]!.sessionId;
 
-    const buildId = crypto.randomUUID();
-    const admitted = await post("/actions", {
-      id: buildId,
-      key: "family.build",
-      target: { kind: "session", session },
-      input: { specPath },
-    });
-    expect(admitted.status, await admitted.clone().text()).toBeLessThan(300);
-    let receipt = (await admitted.json()) as {
+    const buildReceipt = await runTs<{
       state: string;
-      result?: Record<string, unknown>;
+      result?: { outputPath: string; converged: boolean; residueCount: number };
       error?: string;
-    };
-    while (receipt.state === "running" || receipt.state === "admitted") {
-      const rows = (await (
-        await host.fetch(new URL(`/actions?id=${encodeURIComponent(buildId)}&wait=30000`, host.url))
-      ).json()) as Array<typeof receipt>;
-      receipt = rows[0]!;
-    }
-    expect(receipt.state, receipt.error).toBe("succeeded");
-    const built = receipt.result as {
-      outputPath: string;
-      converged: boolean;
-      residueCount: number;
-    };
+    }>(
+      buildSnippet
+        .replace("<sessionId>", session)
+        .replace("<abs spec .json>", specPath.replaceAll("\\", "/")),
+      { mode: "commit", timeoutMs: 600_000 },
+    );
+    expect(buildReceipt.state, buildReceipt.error).toBe("succeeded");
+    const built = buildReceipt.result!;
     expect(built.converged).toBe(true);
     expect(built.residueCount).toBe(0);
     expect(existsSync(built.outputPath)).toBe(true);
@@ -239,13 +268,16 @@ test(
     mkdirSync(loadMmDir, { recursive: true });
     mkdirSync(loadInDir, { recursive: true });
 
-    const lookRes = await fam.host.run("family.look", { outDir: lookDir });
+    const lookRes = await runTs<{ rows: Array<{ type: string }> }>(
+      lookSnippet.replace("<abs dir>", lookDir.replaceAll("\\", "/")),
+      { mode: "read", documentKey: fam.doc.key },
+    );
     expect(lookRes.rows.map((r) => r.type).sort()).toEqual(["Size 12", "Size 6"]);
 
-    const loadMm = (await fam.host.run("family.loadTest", {
-      outDir: loadMmDir,
-      units: "mm",
-    })) as { units: string; rows: LoadTestRow[]; failures: unknown[] };
+    const loadMm = await runTs<{ units: string; rows: LoadTestRow[]; failures: unknown[] }>(
+      loadSnippet.replace("<abs dir>", loadMmDir.replaceAll("\\", "/")).replace("<units>", "mm"),
+      { mode: "read", documentKey: fam.doc.key },
+    );
     expect(loadMm.units).toBe("mm");
     expect(loadMm.failures).toEqual([]);
     const size6 = loadMm.rows.find((r) => r.type === "Size 6")!;
@@ -253,6 +285,7 @@ test(
     expect(size6.extents!.x).toBeCloseTo(505.4, 0);
     expect(size6.extents!.y).toBeCloseTo(305, 0);
     expect(size6.extents!.z).toBeCloseTo(203, 0);
+    expect(size6.measurementNote).toContain("face triangulation");
     expect(size12.extents!.x).toBeCloseTo(505.4, 0);
     expect(size12.extents!.y).toBeCloseTo(406, 0);
     expect(size12.extents!.z).toBeCloseTo(381, 0);
@@ -273,13 +306,12 @@ test(
     expect(discharge6.direction).toBe("Out");
     expect(discharge6.normal.x).toBeCloseTo(1, 2);
 
-    const loadIn = (await fam.host.run("family.loadTest", {
-      outDir: loadInDir,
-      units: "in",
-    })) as { units: string; rows: LoadTestRow[] };
+    const loadIn = await runTs<{ units: string; rows: LoadTestRow[] }>(
+      loadSnippet.replace("<abs dir>", loadInDir.replaceAll("\\", "/")).replace("<units>", "in"),
+      { mode: "read", documentKey: fam.doc.key },
+    );
     expect(loadIn.units).toBe("in");
-    const size6In = loadIn.rows.find((r) => r.type === "Size 6")!;
-    expect(size6In.extents!.y).toBeCloseTo(305 / 25.4, 1);
+    expect(loadIn.rows.find((r) => r.type === "Size 6")!.extents!.y).toBeCloseTo(305 / 25.4, 1);
 
     const readback = await script<{
       familyName: string;

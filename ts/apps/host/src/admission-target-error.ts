@@ -13,52 +13,61 @@ const HOST = '{ kind: "host" }';
 const DOC_FENCE = '{ kind: "document", key: "<documentKey>", fence, session }';
 const kindOf = (n: string) =>
   n.startsWith("family") ? "family" : n.startsWith("project") ? "project" : "open";
-const admit = (k: string, t: string, note = "") =>
-  `'${k}' takes target ${t}${note}; call host("actions.admit", { body: { id: crypto.randomUUID(), key: ${JSON.stringify(k)}, target: ${t}, input: {} } }).`;
-const readCall = (k: string, n: string) => {
-  const base = `host("operation.call", { body: { key: ${JSON.stringify(k)}, request: {} } }) in a TypeScript run`;
+const payload = (key: string, given?: unknown) => {
+  if (given && typeof given === "object" && !Array.isArray(given) && Object.keys(given).length) {
+    const raw = JSON.stringify(given);
+    if (raw.length <= 160) return raw;
+  }
+  const schema = hostOps.get(key)?.requestSchemaJson;
+  const req = schema ? ((JSON.parse(schema) as { required?: string[] }).required ?? []) : [];
+  return req.length ? JSON.stringify(Object.fromEntries(req.map((k) => [k, `<${k}>`]))) : "{}";
+};
+const admit = (k: string, t: string, given?: unknown, note = "") =>
+  `'${k}' takes target ${t}${note}; call host("actions.admit", { body: { id: crypto.randomUUID(), key: ${JSON.stringify(k)}, target: ${t}, input: ${payload(k, given)} } }).`;
+const readCall = (k: string, n: string, given?: unknown) => {
+  const base = `host("operation.call", { body: { key: ${JSON.stringify(k)}, request: ${payload(k, given)} } }) in a TypeScript run`;
   return n === "nothing" || n === "session"
     ? base
     : `${base} with documentKey set to an open ${kindOf(n)} document`;
 };
 
-export const readTargetMessage = (k: string, n: string) =>
-  `'${k}' needs an open ${kindOf(n)} document; call ${readCall(k, n)}.`;
+export const readTargetMessage = (k: string, n: string, given?: unknown) =>
+  `'${k}' needs an open ${kindOf(n)} document; call ${readCall(k, n, given)}.`;
 
-export function admissionTargetMessage(key: string): string {
+export function admissionTargetMessage(key: string, given?: unknown): string {
   if (Object.hasOwn(commands, key)) {
     const cmd = commands[key as keyof typeof commands];
     if ("announce" in cmd && "target" in cmd)
-      return admit(key, HOST, ' (or { kind: "sdk-session", selection: {} })');
+      return admit(key, HOST, given, ' (or { kind: "sdk-session", selection: {} })');
     return cmd.needs === "nothing"
-      ? admit(key, HOST)
-      : admit(key, DOC_FENCE, ` (open ${kindOf(cmd.needs)} document from find())`);
+      ? admit(key, HOST, given)
+      : admit(key, DOC_FENCE, given, ` (open ${kindOf(cmd.needs)} document from find())`);
   }
   if (isTsOnlyOperationKey(key)) {
     const op = tsOps.get(key);
     return op && (op.effect === "Read" || op.effect === "TransactRead")
-      ? `'${key}' is a read operation; call ${readCall(key, op.needs)}.`
-      : admit(key, HOST);
+      ? `'${key}' is a read operation; call ${readCall(key, op.needs, given)}.`
+      : admit(key, HOST, given);
   }
   const op = hostOps.get(key);
   if (!op)
     return `'${key}' requires target (${HOST}, { kind: "session", session }, or { kind: "document", key }); call find().`;
   if ((op.effect === "Read" || op.effect === "TransactRead") && key !== "scripting.execute")
-    return `'${key}' is a read operation; call ${readCall(key, op.needs)}.`;
+    return `'${key}' is a read operation; call ${readCall(key, op.needs, given)}.`;
   if (op.needs === "nothing")
-    return admit(key, '{ kind: "session", session }', " (session from find())");
+    return admit(key, '{ kind: "session", session }', given, " (session from find())");
   const shape =
     key === "scripting.execute" || key === "project.home.set"
       ? DOC_FENCE
       : '{ kind: "document", key: "<documentKey>" }';
-  return admit(key, shape, ` (open ${kindOf(op.needs)} document from find())`);
+  return admit(key, shape, given, ` (open ${kindOf(op.needs)} document from find())`);
 }
 
 export function parseActionAdmission(body: unknown) {
   if (body && typeof body === "object" && !Array.isArray(body)) {
-    const { key, target } = body as Record<string, unknown>;
+    const { key, target, input } = body as Record<string, unknown>;
     if (typeof key === "string" && key && !executionTargetSchema.safeParse(target).success)
-      throw Error(admissionTargetMessage(key));
+      throw Error(admissionTargetMessage(key, input));
   }
   return actionAdmissionSchema.parse(body);
 }

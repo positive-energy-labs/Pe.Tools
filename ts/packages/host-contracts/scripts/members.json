@@ -306,7 +306,8 @@
     "effect": "TransactRead",
     "member": "cs:Pe.App.Host.FamilyVerifyBridgeOps.LoadTest",
     "request": "FamilyLoadTestRequest",
-    "response": "FamilyLoadTestData"
+    "response": "FamilyLoadTestData",
+    "examples": ["{ \"outDir\": \"C:/tmp/family-loadTest\", \"units\": \"mm\" }"]
   },
   {
     "key": "family.look",
@@ -330,7 +331,8 @@
     "effect": "TransactRead",
     "member": "cs:Pe.App.Host.FamilyVerifyBridgeOps.Look",
     "request": "FamilyLookRequest",
-    "response": "FamilyLookData"
+    "response": "FamilyLookData",
+    "examples": ["{ \"outDir\": \"C:/tmp/family-look\", \"toggles\": [] }"]
   },
   {
     "key": "family.open",

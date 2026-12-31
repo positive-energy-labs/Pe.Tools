@@ -230,7 +230,7 @@ export function gatewayExecutor(
             (metadata.effect === "Read" || metadata.effect === "TransactRead") &&
             key !== "scripting.execute"
           )
-            return yield* productRefusal(admissionTargetMessage(key));
+            return yield* productRefusal(admissionTargetMessage(key, input));
 
           const documentScoped = metadata.needs !== "nothing";
           const expected = isTsOnlyOperationKey(key)
@@ -246,7 +246,7 @@ export function gatewayExecutor(
                 (key !== projectHomeOperation && "fence" in target && documentScoped))
             )
           )
-            return yield* productRefusal(admissionTargetMessage(key));
+            return yield* productRefusal(admissionTargetMessage(key, input));
           const document = session?.fleetDocument;
           if (document)
             yield* productTry("target.mismatch", () => checkDocumentKind(metadata.needs, document));

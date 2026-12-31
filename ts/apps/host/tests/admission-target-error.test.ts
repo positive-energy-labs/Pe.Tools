@@ -6,11 +6,17 @@ import { admissionTargetMessage, parseActionAdmission } from "../src/admission-t
 import { mintContext } from "../src/page-identity.ts";
 import { bootHost, DOC_KEY, jsonReply } from "./action-host.ts";
 
-test("missing or malformed target produces a single-line actionable error for every operation class", () => {
+test("missing or malformed target produces a single-line actionable error with required or caller inputs", () => {
   for (const [key, expected] of [
-    ["family.build", ['{ kind: "session", session', "actions.admit"]],
-    ["family.look", ["read operation", "operation.call", "open family document"]],
-    ["family.loadTest", ["read operation", "operation.call", "open family document"]],
+    ["family.build", ['{ kind: "session", session', "actions.admit", '"specPath":"<specPath>"']],
+    [
+      "family.look",
+      ["read operation", "operation.call", "open family document", '"outDir":"<outDir>"'],
+    ],
+    [
+      "family.loadTest",
+      ["read operation", "operation.call", "open family document", '"outDir":"<outDir>"'],
+    ],
     ["work.start", ['{ kind: "host" }', "actions.admit"]],
     ["family.open", ['{ kind: "document", key:', "open project document"]],
   ] as const) {
@@ -28,7 +34,7 @@ test("missing or malformed target produces a single-line actionable error for ev
   expect(admissionTargetMessage("host.shell.open")).toContain('{ kind: "host" }');
 });
 
-test("live Host refuses missing/wrong target on /actions and /call with one-line working calls", async () => {
+test("live Host refuses missing/wrong target on /actions and /call preserving caller input", async () => {
   const host = await bootHost({
     exchange: (_session, request) => {
       const { requestId, key } = JSON.parse(request.body ?? "{}") as {
@@ -55,6 +61,7 @@ test("live Host refuses missing/wrong target on /actions and /call with one-line
     expect(noTarget.status).toBe(400);
     const noTargetErr = await readPeError(noTarget);
     expect(noTargetErr.message).toContain('{ kind: "session", session');
+    expect(noTargetErr.message).toContain('"specPath":"C:/tmp/a.json"');
     expect(noTargetErr.message.includes("\n")).toBe(false);
 
     const wrongTarget = await post("/actions", {
@@ -66,7 +73,7 @@ test("live Host refuses missing/wrong target on /actions and /call with one-line
     expect(wrongTarget.status).toBeGreaterThanOrEqual(400);
     const wrongTargetErr = await readPeError(wrongTarget);
     expect(wrongTargetErr.message).toContain('{ kind: "session", session');
-    expect(wrongTargetErr.message).toContain('key: "family.build"');
+    expect(wrongTargetErr.message).toContain('"specPath":"C:/tmp/a.json"');
 
     const readOnAdmit = await post("/actions", {
       id: crypto.randomUUID(),
@@ -78,6 +85,7 @@ test("live Host refuses missing/wrong target on /actions and /call with one-line
     const readOnAdmitErr = await readPeError(readOnAdmit);
     expect(readOnAdmitErr.message).toContain("operation.call");
     expect(readOnAdmitErr.message).toContain("open family document");
+    expect(readOnAdmitErr.message).toContain('"outDir":"C:/tmp/out"');
 
     const callNoDoc = await post("/call", {
       key: "family.loadTest",
@@ -87,7 +95,7 @@ test("live Host refuses missing/wrong target on /actions and /call with one-line
     const callNoDocErr = await readPeError(callNoDoc);
     expect(callNoDocErr.message).toContain("family.loadTest");
     expect(callNoDocErr.message).toContain("open family document");
-    expect(callNoDocErr.message).toContain("operation.call");
+    expect(callNoDocErr.message).toContain('"outDir":"C:/tmp/out"');
   } finally {
     await host.close();
   }

@@ -17,9 +17,9 @@ public sealed record FamilyLookData(IReadOnlyList<FamilyLookRow> Rows);
 public sealed record FamilyLoadDecision(string Family, bool Shared, bool InUse, bool Overwrite);
 [Description("LoadedIds belong to the scratch project; EmbeddedCount includes non-shared definitions inside the loaded family.")]
 public sealed record FamilyLoadNested(string Name, int SourceCount, IReadOnlyList<long> LoadedIds, int EmbeddedCount);
-[Description("Extents, Bounds, and Connector origins are in the placed instance's local coordinate frame and the response's Units.")]
+[Description("Extents, Bounds, and Connector origins are in the placed instance's local coordinate frame and the response's Units. Extents/Bounds measure visible 3D solids only (null when none exist; curved extrema approximated by face triangulation).")]
 public sealed record FamilyLoadInstance(string Type, long? Id, FamilyVerifyPoint? Extents, FamilyVerifyBounds? Bounds,
-    IReadOnlyList<FamilyVerifyConnector> Connectors, string? Error);
+    IReadOnlyList<FamilyVerifyConnector> Connectors, string? Error, string? MeasurementNote = null);
 public sealed record FamilyLoadFailure(string Severity, string Description, IReadOnlyList<long> FailingElementIds,
     IReadOnlyList<long> AdditionalElementIds, string Resolution);
 public sealed record FamilyLoadTestData(string FamilyName, string Units, bool SameNameAlreadyExisted, IReadOnlyList<FamilyLoadDecision> LoadDecisions,

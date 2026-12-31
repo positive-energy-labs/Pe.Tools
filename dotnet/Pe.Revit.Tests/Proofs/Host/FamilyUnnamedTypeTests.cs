@@ -67,8 +67,27 @@ public sealed class FamilyUnnamedTypeTests {
                 Assert.That(metric.Units, Is.EqualTo("mm"));
                 Assert.That(metric.Rows.Single().Extents!.X, Is.EqualTo(609.6).Within(0.5));
                 Assert.That(metric.Rows.Single().Extents!.Y, Is.EqualTo(1219.2).Within(0.5));
+                Assert.That(metric.Rows.Single().MeasurementNote, Is.Null);
             } finally { _ = family.Close(false); }
         } finally { RevitFamilyFixtureHarness.CloseDocument(project); }
+    }
+
+    [Test]
+    public void LoadTest_returns_null_extents_and_note_when_family_has_no_visible_solids() {
+        var app = this._ui.Application;
+        var directory = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory($"{nameof(FamilyUnnamedTypeTests)}-nosolid");
+        var family = RevitFamilyFixtureHarness.CreateFamilyDocument(app, BuiltInCategory.OST_GenericModel, "PE Line Only");
+        try {
+            using (var t = new Transaction(family, "Line")) {
+                _ = t.Start();
+                using var plane = Plane.CreateByNormalAndOrigin(XYZ.BasisZ, XYZ.Zero);
+                _ = family.FamilyCreate.NewModelCurve(Line.CreateBound(XYZ.Zero, new XYZ(2, 0, 0)), SketchPlane.Create(family, plane));
+                Assert.That(t.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            var row = family.LoadTestFamily(new FamilyLoadTestRequest(Path.Combine(directory, "images"), Units: "in"), new ModelWrite(family)).Rows.Single();
+            Assert.That((row.Extents, row.Bounds), Is.EqualTo(((FamilyVerifyPoint?)null, (FamilyVerifyBounds?)null)));
+            Assert.That(row.MeasurementNote, Does.Contain("No visible 3D solids"));
+        } finally { RevitFamilyFixtureHarness.CloseDocument(family); }
     }
 
     private static List<FamilySymbol> Symbols(Document project) =>

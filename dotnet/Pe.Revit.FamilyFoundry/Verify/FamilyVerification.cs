@@ -127,9 +127,9 @@ public static class FamilyVerification {
                     continue;
                 }
                 var inverse = instance.GetTransform().Inverse;
-                var (extents, bounds) = MeasureInstanceSolids(instance, inverse, scale);
+                var (extents, bounds, note) = MeasureInstanceSolids(instance, inverse, scale);
                 var connectors = instance.MEPModel?.ConnectorManager?.Connectors.Cast<Connector>().Select(c => Describe(c, inverse, scale)).ToList() ?? [];
-                rows.Add(new FamilyLoadInstance(type, id.Value(), extents, bounds, connectors, null));
+                rows.Add(new FamilyLoadInstance(type, id.Value(), extents, bounds, connectors, null, note));
             }
             var warnings = project.GetWarnings().Select(w => new RevitWarningRow(w.GetSeverity().ToString(), w.GetDescriptionText(),
                 w.GetFailingElements().Select(id => id.Value()).ToList(), w.GetAdditionalElements().Select(id => id.Value()).ToList())).ToList();
@@ -266,26 +266,27 @@ public static class FamilyVerification {
             _ => throw Bad("$.units", "InvalidUnits", "Supported units: in, ft, mm, cm, m.")
         };
     }
-    private static (FamilyVerifyPoint? Extents, FamilyVerifyBounds? Bounds) MeasureInstanceSolids(FamilyInstance instance, Transform inverse, double scale) {
+    private static (FamilyVerifyPoint? Extents, FamilyVerifyBounds? Bounds, string? Note) MeasureInstanceSolids(FamilyInstance instance, Transform inverse, double scale) {
         var pts = new List<XYZ>();
+        var hasCurved = false;
         void Collect(GeometryElement? geo) {
             if (geo is null) return;
             foreach (var obj in geo) {
                 if (obj is GeometryInstance gi) Collect(gi.GetInstanceGeometry());
                 else if (obj is Solid { Volume: > 1e-9 } solid)
-                    foreach (Face face in solid.Faces)
+                    foreach (Face face in solid.Faces) {
+                        if (face is not PlanarFace) hasCurved = true;
                         if (face.Triangulate() is { } mesh)
                             foreach (var v in mesh.Vertices) pts.Add(inverse.OfPoint(v));
+                    }
             }
         }
         Collect(instance.get_Geometry(new Options { ComputeReferences = false, DetailLevel = ViewDetailLevel.Fine, IncludeNonVisibleObjects = false }));
-        if (pts.Count == 0 && instance.get_BoundingBox(null) is { } box)
-            pts.AddRange(from x in new[] { box.Min.X, box.Max.X } from y in new[] { box.Min.Y, box.Max.Y } from z in new[] { box.Min.Z, box.Max.Z }
-                select inverse.OfPoint(box.Transform.OfPoint(new XYZ(x, y, z))));
-        if (pts.Count == 0) return (null, null);
+        if (pts.Count == 0) return (null, null, "No visible 3D solids found; solid extents unmeasured.");
         var min = new XYZ(pts.Min(p => p.X), pts.Min(p => p.Y), pts.Min(p => p.Z));
         var max = new XYZ(pts.Max(p => p.X), pts.Max(p => p.Y), pts.Max(p => p.Z));
-        return (Point(max - min, scale), new FamilyVerifyBounds(Point(min, scale), Point(max, scale)));
+        return (Point(max - min, scale), new FamilyVerifyBounds(Point(min, scale), Point(max, scale)),
+            hasCurved ? "Curved solid extrema approximated by face triangulation." : null);
     }
     private static FamilyVerifyPoint Point(XYZ p, double scale = 12) => new(Round(p.X * scale), Round(p.Y * scale), Round(p.Z * scale));
     private static FamilyVerifyBounds? Bounds(BoundingBoxXYZ? box) {
