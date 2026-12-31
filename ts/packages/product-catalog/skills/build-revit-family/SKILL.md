@@ -49,7 +49,7 @@ export default () => host("operation.call", { body: { key: "settings.schema", re
 ## Spec basics
 
 - Sections: `family` (`name`, `category`, `template`, `placement`), `parameters`, `types`, `datums`, `refPlanes`, `refLines`, `dimensions`, `forms`, `nested`, `connectors`. Read any sibling README first.
-- Lengths carry units (`"14in"`, `"394mm"`); `"param:<name>"` binds a slot; `isInstance` picks instance vs type.
+- Lengths carry units (`"14in"`, `"350mm"`); `"param:<name>"` binds a slot; `isInstance` picks instance vs type.
 - Connectors take face plane `on` and crossing planes `at` (supports `"midway:A|B"`), or `"on": "line:<id>.end"` (no `at`/`stub`). State `flowDirection`, `flowConfiguration`, and `lossMethod` on Duct/Pipe connectors (omitting causes residue). Duct/Pipe connectors get a 2 in stub (`stub` overrides depth); Electrical gets none. Leave untouched captured connectors verbatim.
 
 ```json
@@ -65,7 +65,7 @@ export default () => host("operation.call", { body: { key: "settings.schema", re
 ## Method
 
 1. **Read the submittal (`look({ kind: "pdf", path, page })`)** and cite page/table/detail for every modeled value. Tables give numbers; drawings give sides, offsets, and openings.
-2. **Map sheet letters per table.** Letters (`A`, `L`, `M`) are local to one drawing and change meaning across pages. Name parameters by meaning (`Casing Length`, `Inlet Diameter`), never by letter. Check openings fit their face and lettered sub-lengths sum to the drawn overall length.
+2. **Map sheet letters per table.** Letters (`A`, `B`, `C`) are local to one drawing and change meaning across pages. Name parameters by meaning (`Supply Opening Height`, `Cabinet Depth`), never by letter. Check openings fit their face and lettered sub-lengths sum to the drawn overall length.
 3. **Inventory:** size columns = types; drawn openings = connectors; options = Yes/No toggles; clearances = nested `!Mechanical Equipment_Clearance_Rectangular_UH` per zone unless asked otherwise. Dropping one axis ("no 3-phase") never drops another (cabinet sizes).
 4. **Parameters & missing data:** use firm `PE_*` shared parameters first; create a family parameter only when none fits and list it. Sheet dimensions are type parameters. **A value the sheet does not give gets no parameter, or stays visibly unset/blank, and is named in the reply. Never write a `0` that reads as data, and never work out an unstated value from other values.**
 5. **Verify live (`family.look` + `family.loadTest`):** census per type and toggle state (connectors, flow direction, driving parameters, dangling connectors when off, orientation/origin, nested names/shared). Run `family.loadTest` in the sheet's units (`"mm"`/`"in"`/`"ft"`/`"cm"`/`"m"`). Put its measured table—overall solid `extents` (X/Y/Z; curved extrema approximate via face triangulation) and every connector's size, local `origin`, `normal`, and `direction`—beside the sheet's numbers, and check that lettered sub-lengths sum to overall length. If `extents` is `null` (`measurementNote` reports no visible 3D solids), never claim dimensions are checked—fix the missing solid first. Inspect PNGs (`look({ kind: "image", path })`) beside the submittal and check warnings, failures, and duplicate names before reporting done.
