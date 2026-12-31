@@ -77,11 +77,20 @@ export async function installedHold(scope: Scope) {
   expect(copy.sha256Hex).toBe(source.sha256);
   const path = copy.targetPath;
   const opened = await client.openDocument({ path, windowMode: "windowed" }, { signal });
-  expect(opened.isDisposableCopy).toBe(true);
+  const disposable = async () => {
+    const current = (await client.listDocs()).documents.find(
+      ({ fence }) => fence.openIncarnationId === opened.fence.openIncarnationId,
+    );
+    if (!current?.isDisposableCopy)
+      throw Error(`Revit no longer lists a disposable copy at ${path}`);
+    return current;
+  };
+  await disposable();
   scope.cleanup("close the disposable copy", async () => {
+    const current = await disposable();
     const close = await client.closeDocument({
-      documentKeyId: opened.key.id,
-      expectedFence: opened.fence,
+      documentKeyId: current.key.id,
+      expectedFence: current.fence,
       saveChanges: false,
     });
     if (!close.closed || close.copyNotDeleted) throw Error(close.copyNotDeleted ?? path);
