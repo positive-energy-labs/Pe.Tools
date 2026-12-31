@@ -1,7 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "ignore": ["**/vendor/**"],
-  "ignoreBinaries": ["reg.exe", "openssl", "unshare", "mkfifo", "rex", "t3"],
+  "ignoreBinaries": ["reg.exe", "openssl", "unshare", "mkfifo", "rex"],
   "ignoreDependencies": ["@typescript/native-preview", "bumpp", "@opentui/solid"],
   "workspaces": {
     ".": {
@@ -52,6 +52,7 @@
         "*.proof.ts",
         "src/models.ts",
         "src/pea-turn.ts",
+        "src/pea-lab-plugin.mjs",
         "tests/*.typecheck.ts",
         "tests/sample/*.ts"
       ]

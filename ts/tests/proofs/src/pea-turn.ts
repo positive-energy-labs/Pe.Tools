@@ -1,36 +1,39 @@
 import { openBrowser, gestures, type GestureTarget } from "@pe/browser";
 import { randomInt } from "node:crypto";
-import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, openSync } from "node:fs";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { z } from "zod";
+import { buildLab, hash, MODELS, run } from "./pea-lab.ts";
 
-const HELP = `pea-turn --hold JOB --model sol|sonnet --ask "..." --out DIR [--file PATH] [--minutes 10]
+const HELP = `pea-turn --hold JOB --model sol|sonnet --ask "..." [--ask "..."] --out DIR
+         [--file PATH] [--stop-after SECONDS] [--minutes 10]
+pea-turn --receipts runs.json --out DIR
 
-Types one ask into a throwaway T3 whose only extra tools are Pea's, waits for the end, and writes
-DIR/trace.json with the engine's own transcript beside it. JOB is a fleet job running hold.proof.ts.`;
+Types each ask into one chat of a throwaway T3 whose only extra tools are Pea's, waits for the end of
+each, and writes DIR/trace.json with the engine's own transcript beside it. JOB is a fleet job running
+hold.proof.ts. The page is opened again before each later ask. --stop-after presses the chat's Stop that
+long after the first ask's first committing run starts. --receipts joins an older trace to a Host's
+receipts, for a hold that writes them only when it ends.`;
 
 const { values: args } = parseArgs({
   options: {
     hold: { type: "string" },
     model: { type: "string" },
-    ask: { type: "string" },
+    ask: { type: "string", multiple: true, default: [] },
+    receipts: { type: "string" },
+    "stop-after": { type: "string" },
     out: { type: "string" },
     file: { type: "string", multiple: true, default: [] },
     minutes: { type: "string", default: "10" },
     help: { type: "boolean", short: "h", default: false },
   },
 });
-const MODELS = {
-  sol: { instance: "sol", model: "gpt-6.2-sol" },
-  sonnet: { instance: "sonnet", model: "claude-sonnet-5-6" },
-} as const;
-const REFUSED = ["t3-code", "t3-code-direct", "claude-artifacts", "claude-code-remote"];
 const loose = z.looseObject({});
 type Row = z.infer<typeof loose>;
 const json = (text: string) => loose.parse(JSON.parse(text));
@@ -46,8 +49,6 @@ const whole = (content: string) => {
     return undefined;
   }
 };
-const run = (command: string, ...argv: string[]) =>
-  execFileSync(command, argv, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const listening = (url: string) =>
   fetch(url, { signal: AbortSignal.timeout(2_000) }).then(
     () => true,
@@ -65,11 +66,11 @@ const readySchema = z.object({
   port: z.number(),
   launchId: z.string(),
   match: z.string(),
-  lane: z.string(),
-  commit: z.string(),
+  lane: z.string().default("dev"),
+  commit: z.string().optional(),
   addinCommit: z.string().nullish(),
   buildStamp: z.string().nullish(),
-  runs: z.string(),
+  runs: z.string().optional(),
   document: z.object({ key: z.string(), path: z.string() }),
   until: z.string(),
 });
@@ -82,10 +83,22 @@ async function openHold(job: string) {
     .parse([state.host, state.session, state.block]);
   const view = `-S ${host} capture -s ${session} -b ${block} --trim --unwrap`;
   const screen = run("rex", ...view.split(" "));
-  const line = screen.split("\n").findLast((each) => each.startsWith("HOLD ready "));
+  const said = (what: string) =>
+    screen.split("\n").findLast((each) => each.startsWith(`HOLD ${what} `));
+  const line = said("ready");
   if (!line)
     throw Error(`Job ${job} holds nothing yet. Its last line: ${screen.split("\n").at(-1)}`);
-  const ready = readySchema.parse(JSON.parse(line.slice("HOLD ready ".length)));
+  const installed = said("identity");
+  const loaded = installed && json(installed.slice("HOLD identity ".length));
+  const ready = readySchema.parse({
+    ...(loaded && {
+      lane: "installed",
+      commit: loaded.head,
+      addinCommit: at(loaded, "loaded", "commit"),
+      buildStamp: loaded.build,
+    }),
+    ...json(line.slice("HOLD ready ".length)),
+  });
   const url = `http://127.0.0.1:${ready.port}`;
   if (!(await listening(url))) {
     const forward = `${ready.port}:127.0.0.1:${ready.port}`;
@@ -99,67 +112,6 @@ async function openHold(job: string) {
 }
 type Hold = Awaited<ReturnType<typeof openHold>>;
 
-function engineHomes(root: string, mcp: string, { instance, model }: { [key: string]: string }) {
-  const settings = json(readFileSync(join(homedir(), ".t3/userdata/settings.json"), "utf8"));
-  const gateway = at(settings, "providerInstances", "fleet-aperture-codex");
-  for (const folder of ["t3/userdata", "home", "codex", "workspace"])
-    mkdirSync(join(root, folder), { recursive: true });
-  writeFileSync(
-    join(root, "codex/config.toml"),
-    REFUSED.map(
-      (name) => `[mcp_servers.${name}]\nenabled = false\nurl = "http://127.0.0.1:1"\n`,
-    ).join(""),
-  );
-  mkdirSync(join(root, "workspace/.claude"));
-  writeFileSync(
-    join(root, "workspace/.claude/settings.json"),
-    JSON.stringify({ deniedMcpServers: REFUSED.map((serverName) => ({ serverName })) }),
-  );
-  const base = join(root, "t3");
-  const work = join(root, "workspace");
-  const added = run("t3", ..."project add --title pea --base-dir".split(" "), base, work);
-  const project = /project ([0-9a-f-]{36})/.exec(added)?.[1];
-  if (!project) throw Error(`t3 project add said: ${added}`);
-  const variable = (name: string, value: string) => ({ name, value, sensitive: false });
-  const path = `${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`;
-  const providerInstances = {
-    sol: {
-      driver: "codex",
-      displayName: "Sol",
-      enabled: true,
-      config: {
-        homePath: join(root, "codex"),
-        binaryPath: run("mise", "which", "codex"),
-        launchArgs: at(gateway, "config", "launchArgs"),
-        customModels: [MODELS.sol.model],
-      },
-      environment: [
-        ...rows(at(gateway, "environment")),
-        variable("HOME", join(root, "home")),
-        variable("PATH", path),
-      ],
-    },
-    sonnet: {
-      driver: "claudeAgent",
-      displayName: "Sonnet",
-      enabled: true,
-      config: { launchArgs: "--setting-sources project" },
-      environment: [variable("ENABLE_CLAUDEAI_MCP_SERVERS", "false")],
-    },
-  };
-  const defaultModelSelection = { instanceId: instance, model, options: [] };
-  writeFileSync(
-    join(base, "userdata/settings.json"),
-    JSON.stringify({
-      providerInstances,
-      mcpServers: { pea: { enabled: true, transport: { type: "http", url: mcp, headers: [] } } },
-      projectSettingsOverrides: { [project]: { defaultModelSelection } },
-    }),
-    { mode: 0o600 },
-  );
-  return base;
-}
-
 function readThread(database: string) {
   if (!existsSync(database)) return undefined;
   const db = new DatabaseSync(database, { readOnly: true });
@@ -169,35 +121,48 @@ function readThread(database: string) {
       .all()
       .map((row) => json(String(row.payload_json)));
   try {
-    const turn = payloads(
-      "SELECT payload_json FROM orchestration_v2_projection_runs ORDER BY rowid DESC LIMIT 1",
-    )[0];
+    const turns = payloads(
+      "SELECT payload_json FROM orchestration_v2_projection_runs ORDER BY rowid",
+    );
     const items = payloads(
       `SELECT i.payload_json FROM orchestration_v2_projection_turn_items i
        JOIN orchestration_v2_turn_item_positions p USING (thread_id, turn_item_id) ORDER BY p.ordinal`,
     );
-    return turn && { turn, items };
+    return { turns, items };
   } finally {
     db.close();
   }
 }
 
+type Lab = Awaited<ReturnType<typeof buildLab>>;
 type Browser = Awaited<ReturnType<typeof openBrowser>>;
-async function typeAsk(browser: Browser, base: string, url: string, ask: string) {
-  const pair = `auth pairing create --base-dir ${base} --ttl 5m --base-url ${url} --json`;
-  const pairing = json(run("t3", ...pair.split(" ")));
+async function openChat(browser: Browser, lab: Lab, url: string) {
+  const pair = `auth pairing create --base-dir ${lab.base} --ttl 5m --base-url ${url} --json`;
+  const pairing = json(lab.t3(...pair.split(" ")));
   const page = await browser.page({ url: String(pairing.pairUrl), create: true });
-  const hand = gestures(page);
-  const box: GestureTarget = { role: "textbox", name: /^Message New thread/ };
+  return { page, hand: gestures(page) };
+}
+
+async function typeAsk(
+  { hand }: Awaited<ReturnType<typeof openChat>>,
+  ask: string,
+  files: string[],
+) {
+  const box: GestureTarget = { role: "textbox", name: /^Message / };
   await until("the empty chat box", 30_000, () => hand.locate(box).catch(() => undefined));
   const typed = await hand.type(box, ask);
-  const files = args.file.map((each) => resolve(each));
   if (files.length) await hand.upload("input[type=file]", files).then(() => delay(3_000));
   const sent = await hand.click({ role: "button", name: "Submit message" });
   if (typed.outcome !== "done" || sent.outcome !== "done")
     throw Error(`The ask was not sent: ${JSON.stringify({ typed, sent })}`);
-  return hand;
 }
+
+const isRun = ({ toolName }: Row) => /\.run$|__run$/.test(String(toolName));
+const done = ({ status }: Row) => /completed|failed|cancelled|interrupted/.test(String(status));
+const seconds = (turn: Row) =>
+  (Date.parse(text(turn.completedAt) ?? new Date().toISOString()) -
+    Date.parse(String(turn.startedAt))) /
+  1000;
 
 function readSol(entries: Row[]) {
   const payloads = entries.map((entry) => ({ kind: entry.type, body: loose.parse(entry.payload) }));
@@ -254,6 +219,28 @@ function readSonnet(entries: Row[]) {
   };
 }
 
+const strings = (value: unknown): string[] =>
+  typeof value === "string"
+    ? [value]
+    : value && typeof value === "object"
+      ? Object.values(value).flatMap(strings)
+      : [];
+function toldBeforeTheAsk(entries: Row[], instructions: string) {
+  const answered = entries.findIndex(
+    ({ type, payload }) =>
+      type === "assistant" ||
+      (type === "response_item" &&
+        (/reasoning|call/.test(String(at(payload, "type"))) ||
+          at(payload, "role") === "assistant")),
+  );
+  const said = strings(entries.slice(0, answered < 0 ? undefined : answered));
+  const parts = said.flatMap(
+    (each) => /^<(t3_code_product_\d+)>([^]*)<\/\1>$/.exec(each)?.[2] ?? [],
+  );
+  const told = parts.length ? parts.join("") : said.some((each) => each.includes(instructions));
+  return told === true ? hash(instructions) : told && hash(told);
+}
+
 const pick = (row: Row | undefined, keys: string) =>
   Object.fromEntries(keys.split(" ").map((key) => [key, row?.[key]]));
 const OWN = /^cs:Pe\.Revit\.Scripting\.Context\./;
@@ -271,7 +258,7 @@ function describe(id: string, receipt: Row | undefined) {
 }
 
 async function receiptsFor(hold: Hold, ids: Set<string>, root: string) {
-  if (!ids.size) return new Map<string, Row>();
+  if (!ids.size || !hold.runs) return new Map<string, Row>();
   const file = join(root, "runs.json");
   const source = `${hold.host}:${hold.runs.replaceAll("\\", "/")}`;
   const read = async () => {
@@ -287,42 +274,67 @@ async function receiptsFor(hold: Hold, ids: Set<string>, root: string) {
   });
 }
 
-async function drive(hold: Hold, name: keyof typeof MODELS, ask: string, out: string) {
+async function drive(hold: Hold, name: keyof typeof MODELS, asks: string[], out: string) {
+  mkdirSync(out, { recursive: true });
   const root = mkdtempSync("/tmp/pea-turn-");
   const chosen = MODELS[name];
-  const base = engineHomes(root, hold.mcp, chosen);
+  if (!hold.commit) throw Error("The hold does not say which commit it runs");
+  const lab = await buildLab(root, hold.commit, hold.mcp, chosen);
   const port = randomInt(20_000, 30_000);
   const url = `http://127.0.0.1:${port}`;
   const work = join(root, "workspace");
   const clean = Object.entries(process.env).filter(([key]) => !/^(T3|CLAUDE|CODEX)/.test(key));
-  const server = spawn(
-    "t3",
-    `serve --host 127.0.0.1 --port ${port} --base-dir ${base} --no-browser ${work}`.split(" "),
-    {
-      cwd: work,
-      detached: true,
-      stdio: "ignore",
-      env: { ...Object.fromEntries(clean), T3CODE_TELEMETRY_ENABLED: "false" },
+  const serve = `serve --host 127.0.0.1 --port ${port} --base-dir ${lab.base} --no-browser ${work}`;
+  const log = openSync(join(out, "t3.log"), "w");
+  const server = spawn(process.execPath, [lab.bin, ...serve.split(" ")], {
+    cwd: work,
+    detached: true,
+    stdio: ["ignore", log, log],
+    env: {
+      ...Object.fromEntries(clean),
+      ...lab.environment,
+      T3CODE_TELEMETRY_ENABLED: "false",
     },
-  );
+  });
   const slug = join(homedir(), ".claude/projects", work.replace(/[^a-zA-Z0-9]/g, "-"));
-  mkdirSync(out, { recursive: true });
   const browser = await openBrowser({ home: join(root, "browser"), mode: "headless" });
   try {
     await until("the throwaway T3", 90_000, () =>
-      fetch(url).then(
+      fetch(`${url}/_t3/`).then(
         async (page) => page.ok && !(await page.text()).includes("Starting T3 Code"),
         () => false,
       ),
     );
-    const hand = await typeAsk(browser, base, url, ask);
-    const database = join(base, "userdata/statev2.sqlite");
-    const over = async () =>
-      /completed|failed|cancelled|interrupted/.test(String(readThread(database)?.turn.status));
-    const inTime = await until("the turn", Number(args.minutes) * 60_000, over).catch(() => false);
-    await delay(1_500);
-    await hand.shot(join(out, "chat.png"));
-    const { turn, items } = readThread(database)!;
+    const chat = await openChat(browser, lab, url);
+    const database = join(lab.base, "userdata/statev2.sqlite");
+    const read = () => readThread(database) ?? { turns: [], items: [] };
+    const limit = Number(args.minutes) * 60_000;
+    let stopped: { outcome: string; midWrite: boolean; at: string } | undefined;
+    let inTime = true;
+    for (const [index, ask] of asks.entries()) {
+      if (index) await chat.page.send("Page.reload", {});
+      await typeAsk(chat, ask, index ? [] : args.file.map((each) => resolve(each)));
+      if (!index && args["stop-after"]) {
+        const writing = (item: Row) =>
+          isRun(item) && !done(item) && at(item, "input", "mode") === "commit";
+        await until("a committing run", limit, async () => read().items.some(writing));
+        await delay(Number(args["stop-after"]) * 1_000);
+        await chat.hand.shot(join(out, "before-stop.png"));
+        const midWrite = read().items.some(writing);
+        const pressed = await chat.hand.click({ role: "button", name: "Stop generation" });
+        stopped = {
+          outcome: pressed.outcome,
+          midWrite,
+          at: new Date().toISOString(),
+        };
+      }
+      const over = async () => read().turns.length > index && read().turns.every(done);
+      inTime &&= await until("the turn", limit, over).catch(() => false);
+      await delay(1_500);
+      await chat.hand.shot(join(out, index ? `chat-${index + 1}.png` : "chat.png"));
+    }
+    const { turns, items } = read();
+    const turn = turns.at(-1)!;
     const transcripts = globSync(
       name === "sol" ? join(root, "codex/sessions/**/*.jsonl") : join(slug, "*.jsonl"),
     ).sort();
@@ -334,7 +346,7 @@ async function drive(hold: Hold, name: keyof typeof MODELS, ask: string, out: st
       ({ type, input }) => /tool|command/.test(String(type)) && input !== "Preparing workspace",
     );
     const runOf = (step: Row) =>
-      /\.run$|__run$/.test(String(step.toolName))
+      isRun(step)
         ? /runId\\*":\s*\\*"([0-9a-f-]{36})/.exec(JSON.stringify(step.output ?? step))?.[1]
         : undefined;
     const receipts = await receiptsFor(
@@ -342,6 +354,11 @@ async function drive(hold: Hold, name: keyof typeof MODELS, ask: string, out: st
       new Set(steps.flatMap((step) => runOf(step) ?? [])),
       root,
     );
+    const entries = transcripts[0] ? jsonl(transcripts[0]) : [];
+    const opening = {
+      build: hash(lab.instructions),
+      told: toldBeforeTheAsk(entries, lab.instructions),
+    };
     const calls = steps.map((step, index) => {
       const id = runOf(step);
       return {
@@ -353,28 +370,30 @@ async function drive(hold: Hold, name: keyof typeof MODELS, ask: string, out: st
       };
     });
     const trace = {
-      ask: pick(
-        items.find(({ type }) => type === "user_message"),
-        "text createdBy creationSource attachments",
-      ),
+      asks: items
+        .filter(({ type }) => type === "user_message")
+        .map((each) => pick(each, "text createdBy creationSource attachments")),
       requested: chosen,
       ran: { model: engine.model, effort: engine.effort },
       host: pick(hold, "commit lane"),
       addin: pick(hold, "addinCommit buildStamp match launchId"),
       document: hold.document,
       ended: inTime ? turn.status : `stopped after ${args.minutes} min`,
-      seconds:
-        (Date.parse(text(turn.completedAt) ?? new Date().toISOString()) -
-          Date.parse(String(turn.startedAt))) /
-        1000,
+      seconds: seconds(turn),
+      turns: turns.map((each) => ({ status: each.status, seconds: seconds(each) })),
+      stopPressed: stopped,
       tokens: engine.tokens,
+      instructions: opening,
+      runtime: lab.runtime,
       clean:
-        engine.held.servers.length > 0 &&
-        engine.held.servers.every((each) => each === "mcp__pea") &&
+        opening.told === opening.build &&
+        engine.held.servers.includes("mcp__pea") &&
+        engine.held.servers.every((each) => /^mcp__(pea|t3[-_]code)$/.test(each)) &&
         !engine.held.instructionFiles.length,
       held: engine.held,
       calls,
       claim: items.findLast(({ type }) => type === "assistant_message")?.text,
+      said: items.filter(({ type }) => type === "assistant_message").map((each) => each.text),
       errors: items.filter(({ type }) => type === "error").map(({ failure }) => failure),
     };
     writeFileSync(join(out, "trace.json"), JSON.stringify(trace, null, 2));
@@ -391,9 +410,24 @@ async function drive(hold: Hold, name: keyof typeof MODELS, ask: string, out: st
   }
 }
 
-if (args.help || !args.hold) console.log(HELP);
+function joinReceipts(file: string, out: string) {
+  const path = join(out, "trace.json");
+  const trace = json(readFileSync(path, "utf8"));
+  const kept = new Map(rows(whole(readFileSync(file, "utf8"))).map((r) => [String(r.runId), r]));
+  const calls = rows(trace.calls).map((call) => {
+    const id = text(at(call, "run", "runId"));
+    return id && kept.has(id) ? { ...call, run: describe(id, kept.get(id)) } : call;
+  });
+  writeFileSync(path, JSON.stringify({ ...trace, calls }, null, 2));
+  console.log(
+    `${calls.filter((call) => at(call, "run", "unjoined")).length} runs without a receipt`,
+  );
+}
+
+if (args.receipts && args.out) joinReceipts(args.receipts, resolve(args.out));
+else if (args.help || !args.hold) console.log(HELP);
 else {
   const model = z.enum(["sol", "sonnet"]).parse(args.model);
-  const [ask, out] = z.tuple([z.string().min(1), z.string().min(1)]).parse([args.ask, args.out]);
-  await drive(await openHold(args.hold), model, ask, resolve(out));
+  const asks = z.array(z.string().min(1)).min(1).parse(args.ask);
+  await drive(await openHold(args.hold), model, asks, resolve(z.string().min(1).parse(args.out)));
 }
