@@ -1,4 +1,9 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+
+execFileSync(process.execPath, ["../../scripts/extract-api-index.ts"], {
+  cwd: new URL("..", import.meta.url),
+  stdio: "inherit",
+});
 
 const result = spawnSync(process.execPath, ["--run", "build"], {
   cwd: new URL("..", import.meta.url),
