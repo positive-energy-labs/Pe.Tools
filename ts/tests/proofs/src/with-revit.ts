@@ -199,7 +199,7 @@ export const withRevit =
   (want: Want, fn: (proof: Proof) => Promise<void>): ((context: TestContext) => Promise<void>) =>
   async (context) => {
     if (process.env.PE_PROOF_DISPATCH === "1") {
-      Object.assign(context.task.meta, { screen: want.screen ?? false });
+      Object.assign(context.task.meta, { year: want.year, screen: want.screen ?? false });
       context.skip();
     }
     await prove((scope) => takeRevit(want, scope), fn)(context);

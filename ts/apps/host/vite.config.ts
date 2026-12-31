@@ -7,6 +7,7 @@ import { receiptBuildDefines } from "./src/build-stamp.ts";
 const browserTestFiles = ["tests/**/*.browser.test.{ts,tsx}"];
 const hostTestFiles = ["tests/**/*.test.{ts,tsx}"];
 const testDefaults = {
+  execArgv: ["--no-global-search-paths"],
   env: { PE_LANE: "dev" },
   testTimeout: 30_000,
   expect: { poll: { timeout: 10_000 } },
@@ -21,7 +22,7 @@ const bundle: PackUserConfig = {
   outputOptions: { codeSplitting: false },
   deps: {
     alwaysBundle: [/./],
-    neverBundle: installed ? [/^node:/, "@llamaindex/liteparse"] : [/^node:/],
+    neverBundle: [/^node:/, "@llamaindex/liteparse"],
     onlyBundle: false,
   },
   loader: { ".wasm": "base64", ".scm": "text" },

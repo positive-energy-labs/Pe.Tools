@@ -124,6 +124,11 @@ if (import.meta.main) {
     );
   else if (process.argv.includes("--fmt")) formatChanged();
   else {
+    const delta = spawnSync("python", [".agents/skills/retro/scripts/pulse.py", "--worktree"], {
+      cwd: resolve(root, ".."),
+      stdio: "inherit",
+    });
+    if (delta.error) console.warn(delta.error.message);
     await takeLane("build");
     const results = await runStages("gate", gateStages(process.argv.includes("--fast")));
     const red = results.filter(({ green }) => !green).map(({ name }) => name);

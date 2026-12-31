@@ -1,6 +1,6 @@
 import { defineConfig, type UserConfig } from "vite-plus";
 import type { Vitest } from "vite-plus/test/node";
-import Dispatch from "./src/dispatch.ts";
+import Dispatch, { selectionFile } from "./src/dispatch.ts";
 import ProofReporter from "./src/reporter.ts";
 
 export const proofRun = {
@@ -23,6 +23,7 @@ const hostSetup = ["../isolated-home/global-setup.ts"];
 
 const inTs = (pattern: string) => ({ pattern, base: "workspace" as const });
 const args = process.argv.slice(2);
+const discover = process.platform !== "win32" || !!selectionFile;
 const onlyHouses =
   args.some((word) => word.includes("houses")) &&
   !args.some((word) => word.endsWith(".proof.ts") && !word.includes("houses"));
@@ -34,8 +35,8 @@ export default defineConfig(({ mode }) => ({
       name: "proof-verdict",
       configureVitest({ vitest }: { vitest: Vitest }) {
         if (mode === "self" || mode === "browser" || args[0] === "list") return;
-        if (process.platform === "win32") vitest.config.reporters.push(new ProofReporter());
-        else vitest.config.reporters = [new Dispatch()];
+        if (discover) vitest.config.reporters = [new Dispatch()];
+        else vitest.config.reporters.push(new ProofReporter());
       },
     },
   ],
@@ -70,9 +71,9 @@ export default defineConfig(({ mode }) => ({
           }
         : {
             ...proofRun,
-            env: { PE_PROOF_DISPATCH: process.platform === "win32" ? "0" : "1" },
+            env: { PE_PROOF_DISPATCH: discover ? "1" : "0" },
             include: ["*.proof.ts"],
             exclude: onlyHouses ? [] : ["houses.proof.ts"],
-            globalSetup: ["./src/setup.ts"],
+            globalSetup: selectionFile ? [] : ["./src/setup.ts"],
           },
 }));

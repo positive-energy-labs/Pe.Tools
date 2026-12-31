@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { listModels, sourceModel } from "../src/models.ts";
-import { checkClient, planFor } from "../src/prepare.ts";
+import { checkClient, planFor, preparedFor, selectProofs } from "../src/prepare.ts";
 
 const words = (command: string) => planFor(command.split(" "));
 
@@ -26,6 +26,29 @@ test("prepare knows the commands it has to build for", () => {
   expect(words(`mise run test-revit --project ${project}`)).toEqual({ kind: "project", project });
   expect(words("pnpm --dir ts/apps/host exec vp test run tests/a.test.ts").kind).toBe("nothing");
   expect(words(`other --project ${project}`).kind).toBe("nothing");
+});
+
+test("only the exact proof selection prepared in this checkout can skip setup", () => {
+  const command = "pnpm --dir ts/tests/proofs exec vp test run".split(" ");
+  const args = ["pe-run", "-t", String.raw`Revit\s+2024`];
+  const prepared = JSON.stringify([...command, ...args]);
+  expect(preparedFor(args, prepared)).toBe(true);
+  expect(preparedFor(["pe-run", "-t", "Revit 2026"], prepared)).toBe(false);
+  expect(preparedFor(args)).toBe(false);
+  expect(preparedFor(args, "invalid")).toBe(false);
+  expect(preparedFor(args, JSON.stringify(["wrapper", ...command, ...args]))).toBe(false);
+  for (const other of [["--mode", "self"], ["--config=tests/sample/vite.config.ts"]])
+    expect(preparedFor(other, JSON.stringify([...command, ...other]))).toBe(false);
+});
+
+test("Vitest selects each required year once before taking a seat", () => {
+  expect(selectProofs(["pe-run", "-t", String.raw`Revit\s+2024`])).toEqual({
+    years: [2024],
+    screen: false,
+  });
+  const mixed = selectProofs(["pe-run", "screen.proof.ts"]);
+  expect(mixed.years.sort((a, b) => a - b)).toEqual([2024, 2026]);
+  expect(mixed.screen).toBe(true);
 });
 
 test("missing and mismatched SDK clients explain how to restore the pin before building", () => {

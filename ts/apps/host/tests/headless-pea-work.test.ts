@@ -362,7 +362,7 @@ test("mixed apply saves only the selected firm fields and retires the confirmed 
   expect(fields["/parameters/label"].edit.value).toBe("Equipment");
 }, 60000);
 
-test("the built Pea plugin discovers, stages and reads back shared Work without a web route", async () => {
+async function bundledPea() {
   const plugin = await loadBundledPlugin();
   const server = createMockPluginServer(() => ({ kind: "absent" }));
   server.mcpSessions.set("pea-bearer", {
@@ -376,7 +376,48 @@ test("the built Pea plugin discovers, stages and reads back shared Work without 
   onTestFinished(() => server.closeAll());
   const { port, base } = await server.listen();
   server.fireListening(port);
-  const pea = await openMcpSession(base, { authorization: "Bearer pea-bearer" });
+  return openMcpSession(base, { authorization: "Bearer pea-bearer" });
+}
+
+test("the built Pea plugin renders a PDF page as PNG evidence", async () => {
+  const pea = await bundledPea();
+  const path = join(
+    import.meta.dirname,
+    "../../../products/ducts/domain/src/fixtures/catalogs/price-lbp/lbp.pdf",
+  );
+  const page = await pea.callTool("look", { kind: "pdf", path, page: 1 });
+  expect(page.parsed, page.text).toMatchObject({
+    mimeType: "image/png",
+    sourceLabel: "lbp.pdf#page=1",
+  });
+  expect(readFileSync(String(page.parsed.blobPath)).subarray(0, 8).toString("hex")).toBe(
+    "89504e470d0a1a0a",
+  );
+});
+
+test("Pea finds and runs the straight-duct solver without Revit", async () => {
+  const pea = await bundledPea();
+  const query = "What is the pressure drop in 100 feet of 18 by 12 galvanized duct at 1500 cfm?";
+  const card = "skill:general/calc-duct-pressure-drop";
+  expect((await pea.callTool("find", { query })).text).toContain(card);
+  const skill = await pea.callTool("find", { card });
+  expect(skill.text).toMatch(/card:\s*["']ducts["']/);
+  expect(skill.text).toContain("@pe/ducts");
+  const api = await pea.callTool("find", { card: "ducts" });
+  expect(api.text).toContain("solve(");
+  const run = await pea.callTool("run", {
+    language: "ts",
+    source: `import { solve, GALVANIZED_STEEL_ROUGHNESS } from "@pe/ducts";
+      export default () => solve({shape:"rect", a:18, b:12, cfm:1500, length:100, density:0.075, roughness:GALVANIZED_STEEL_ROUGHNESS})`,
+  });
+  expect(run.parsed, run.text).toMatchObject({
+    status: "succeeded",
+    result: { velocity: 1000, loss: expect.closeTo(0.09613, 5) },
+  });
+});
+
+test("the built Pea plugin discovers, stages and reads back shared Work without a web route", async () => {
+  const pea = await bundledPea();
   const found = await pea.callTool("find", { query: "edit shared work" });
   expect(found.text).toContain("edit-shared-work");
   const edited = await runCells(pea, key.route, 0, {

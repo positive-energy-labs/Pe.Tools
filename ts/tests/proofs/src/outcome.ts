@@ -158,5 +158,13 @@ export const prove =
       throw error;
     } finally {
       ended.abort();
+      const failures = task.result?.errors;
+      if (failures?.length) {
+        if (result.outcome === "passed" || result.outcome === "deferred")
+          result.outcome = "assertion-failed";
+        result.error = [...failures.map((error) => error.message), result.error]
+          .filter(Boolean)
+          .join("\n");
+      }
     }
   };

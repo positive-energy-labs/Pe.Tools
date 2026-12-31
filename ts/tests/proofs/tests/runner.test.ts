@@ -32,6 +32,11 @@ test.concurrent("a passing proof exits 0 and leaves one PASS line", async () => 
   expect([...rows.values()]).toEqual([
     expect.objectContaining({
       verdict: "PASS",
+      proofInputs: [
+        "ts/tests/proofs/tests/sample/passes.proof.ts",
+        "ts/tests/proofs/src",
+        "ts/tests/proofs/vite.config.ts",
+      ],
       outcome: "passed",
       teardown: "clean",
       commit: expect.stringMatching(/^[0-9a-f]{40}$/),
@@ -51,6 +56,8 @@ test.concurrent("each way to end has its own name, and keeps both errors", async
   );
   expect(told).toEqual({
     "wrong product": ["FAIL", "assertion-failed", "clean"],
+    "independent faults": ["FAIL", "assertion-failed", "clean"],
+    "unsafe to continue": ["FAIL", "assertion-failed", "clean"],
     "late product": ["FAIL", "assertion-failed", "clean"],
     "wrong probe": ["FAIL", "probe-error", "clean"],
     "says nothing": ["FAIL", "probe-error", "clean"],
@@ -63,6 +70,9 @@ test.concurrent("each way to end has its own name, and keeps both errors", async
     "page threw": ["FAIL", "assertion-failed", "clean"],
   });
   expect(rows.get("wrong probe").error).toBe("no such thing\nthe reason under it");
+  expect(rows.get("independent faults").error).toMatch(/catalog.*\ntelemetry/);
+  expect(rows.get("unsafe to continue").error).toMatch(/catalog.*\nrollback/);
+  expect(rows.get("unsafe to continue").error).not.toContain("unreachable");
   expect(rows.get("bad and dirty")).toMatchObject({
     error: expect.stringContaining("expected 1 to be 2"),
     cleanupError: "the second thing closes: it would not close",

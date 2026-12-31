@@ -18,7 +18,7 @@ Code says what. Markdown says only what code cannot: why, what was tried and fai
 | A rule for one kind of work | the skill for that work |
 | How to use a tool | the tool's `--help`, docstring or error |
 | A platform trap | `// FOOTGUN:` at the line it bites |
-| A plan for a large effort | `docs/features/<name>/MAP.md`, deleted when it ends |
+| A plan for a large effort | `docs/features/<name>/MAP.md`. Open with `## Done when`, one `- id: observable outcome` per line. Name real callers, effects and what disappears. Delete on completion. |
 | Research | the feature's folder, or `docs/research/` |
 | A session handoff, evidence, scratch | `.artifacts/` (`handoffs/`, `runs/`, `tmp/`), never committed |
 | Client facts | `.private/`, never committed |

@@ -14,6 +14,21 @@ test(
   prove(ready, async () => void expect(1).toBe(2)),
 );
 test(
+  "independent faults",
+  prove(ready, async () => {
+    expect.soft(1, "catalog").toBe(2);
+    expect.soft(3, "telemetry").toBe(4);
+  }),
+);
+test(
+  "unsafe to continue",
+  prove(ready, async () => {
+    expect.soft(1, "catalog").toBe(2);
+    expect(false, "rollback").toBe(true);
+    expect.soft(3, "unreachable").toBe(4);
+  }),
+);
+test(
   "late product",
   prove(ready, async () => void (await expect.poll(() => 1, { timeout: 50 }).toBe(2))),
 );

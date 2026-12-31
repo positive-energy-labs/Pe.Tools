@@ -17,7 +17,7 @@ from cycle import (backlog_counts, branch_rows, cycles_without_new_valid, evalua
                    format_run_so_far, invented_messages, merged_name, next_n, own_start, parse_ceiling,
                    parse_rows, parse_route_folders, pending_requests, read_tip, resolve,
                    row_counts, run_so_far_text, three_counts, wave_rows)
-from pulse import ESTIMATE, is_prod, is_test, line_verdict
+from pulse import ESTIMATE, code_lines, is_prod, is_test, line_verdict
 
 
 @contextlib.contextmanager
@@ -128,6 +128,17 @@ class CycleTests(unittest.TestCase):
         text = 'Wave: 0 cv/a cv/b cv/c\nWave-Status: 0 ACTIVE\n'
         waves = wave_rows(text, 'Merge cv/a\nMerge cv/b\nMerge cv/c', [])
         self.assertEqual((waves[0]['merged'], waves[0]['total'], waves[0]['status']), (3, 3, 'ACTIVE'))
+
+    def test_worktree_delta_includes_untracked_production(self):
+        with tempfile.TemporaryDirectory() as tmp, in_dir(tmp):
+            repo = TempGitRepo(Path(tmp))
+            base = repo.commit({'old.cs': 'one\n'}, 'base')
+            repo.commit({'kept.ts': 'two\n'}, 'early commit')
+            Path('old.cs').unlink()
+            Path('new.ts').write_text('three\nfour')
+            Path('new.test.ts').write_text('five')
+            self.assertEqual(code_lines('HEAD')[:2], (2, 1))
+            self.assertEqual(code_lines(base)[:2], (3, 1))
 
     def test_estimate_is_hours_and_lines(self):
         self.assertEqual(re.findall(ESTIMATE, 'Estimate: cv/a 2h\nEstimate: cv/b 0.5h 400L -\nEstimate: cv/c 1h 90L\n'),
@@ -286,6 +297,10 @@ class CycleTests(unittest.TestCase):
             parse_route_folders('build/, product.payloads.json, SDK packaging, tools/release-sandbox/'),
             ['build/', 'product.payloads.json', 'tools/release-sandbox/'],
         )
+        self.assertEqual(
+            parse_route_folders('`ts/apps/host/src/runs`, ts/tests/proofs/a.proof.ts, ts/tests/proofs/src'),
+            ['ts/apps/host/src/runs', 'ts/tests/proofs/a.proof.ts', 'ts/tests/proofs/src'],
+        )
         table = '\n'.join([
             '## Journey rows',
             '| Row | Stamp | Observed route folders |',
@@ -346,6 +361,24 @@ class CycleTests(unittest.TestCase):
             self.assertIn('test rows: PROVEN 2, FALSIFIED 0, UNPROVEN 0 (valid 0, voided 0, off-tip 2)', report)
             self.assertIn(f'voided sdk (`SDK {stamp[:8]}`): 1 file changed since {stamp[:8]}: src/thing.cs', report)
             self.assertIn(f'(`{local[:8]}`, app), 0 commits since', report)
+
+    def test_declared_proofs_and_product_skills_are_live_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp, in_dir(tmp):
+            repo = TempGitRepo(Path(tmp))
+            paths = ['ts/products/a/skills/solve/SKILL.md', 'ts/tests/proofs/a.proof.ts',
+                     'ts/tests/proofs/src/host.ts', 'ts/apps/host/tests/read.test.ts']
+            base = repo.commit(dict.fromkeys(paths, 'original'), 'base')
+            tip = repo.commit(dict.fromkeys(paths, 'changed'), 'changed')
+            inputs = ['ts/products/a/', 'ts/tests/proofs', 'ts/tests/proofs/src', paths[-1]]
+            rows = '## Journey rows\n| Row | Status | SHA | Route folders |\n|---|---|---|---|\n'
+            rows += ''.join(f'| j{i} | PROVEN | {base} | {path} |\n' for i, path in enumerate(inputs))
+            rows += f'| missing | PROVEN | {tip} | ts/.generated/api-index |\n'
+            evaluated = evaluate_rows(rows, 'journey', evidence_tips(rows, tip))
+            for row, path in zip(evaluated, paths):
+                self.assertEqual(row['validity'], 'voided')
+                self.assertIn(path, row['changed_files'])
+            self.assertEqual(evaluated[-1]['validity'], 'unscoped')
+            self.assertIn('tracked source', evaluated[-1]['reason'])
 
     def test_journey_valid_vs_folder_voided_in_real_repo(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -605,6 +638,66 @@ class CycleTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual((run_dir / 'base.sha').read_text(encoding='utf-8').strip(), tip)
             self.assertNotEqual((run_dir / 'MAP.md').read_text(encoding='utf-8'), custom_map)
+
+    def test_done_when_is_seeded_and_checked_against_the_frozen_candidate(self):
+        with tempfile.TemporaryDirectory() as tmp, in_dir(tmp):
+            repo = TempGitRepo(Path(tmp))
+            base = repo.commit({'src/view.ts': 'live'}, 'base')
+            run = repo.root / 'run'
+            approved = repo.root / 'approved.md'
+            approved.write_text('# Export\n## Done when\n- view: Pea exports an open view.\n'
+                                '- old: The old route is gone.\n## Plan\n- decide later\n')
+            init = ['--init', str(run), '--map', str(approved)]
+            self.assertEqual(cycle.main(init), 0)
+            rows = run / 'ROWS.md'
+            seed = rows.read_text()
+            self.assertEqual([r['id'] for r in parse_rows(seed, 'journey')], ['view', 'old'])
+            self.assertIn('0/2 outcomes proven', repo.run_cycle(run, 'main'))
+            check = ['--check-done', str(run), '--branch', 'main']
+            proof = f'| view | PROVEN | {base} | live | src/ | retrieved model evidence |'
+            partial = seed.replace('| old | UNPROVEN | | | | |', proof.replace('view', 'old'))
+            partial = partial.replace('## Journey rows', f'| view | PROVEN | {base} | suite | green |\n## Journey rows')
+            rows.write_text(partial + proof.replace('view', 'window') + '\n')
+            self.assertEqual(cycle.main(init), 0)
+            self.assertIn('view (UNPROVEN) Pea exports an open view.', repo.run_cycle(run, 'main'))
+            self.assertEqual(cycle.main(check), 1)
+            complete = partial.replace('| view | UNPROVEN | | | | |', proof)
+            for bad in ('', proof.replace('src/', 'ts/.generated/api-index'), proof + '\n' + proof, proof.replace('PROVEN', 'FALSIFIED'),
+                        proof.replace('retrieved model evidence', ''), proof.replace('PROVEN', 'NOT PROVEN')):
+                with self.subTest(bad=bad):
+                    rows.write_text(complete.replace(proof, bad))
+                    self.assertEqual(cycle.main(check), 1)
+            rows.write_text(complete)
+            repo.commit({'other.ts': 'unrelated'}, 'unrelated')
+            self.assertEqual(cycle.main(check), 0)
+            self.assertIn('2/2 outcomes proven', repo.run_cycle(run, 'main'))
+            repo.commit({'src/view.ts': 'changed'}, 'invalidate')
+            self.assertEqual(cycle.main(check), 1)
+            self.assertIn('0/2 outcomes proven', repo.run_cycle(run, 'main'))
+            self.assertEqual(cycle.main([*check[:-1], base]), 0)
+
+    def test_done_when_rejects_missing_ambiguous_and_rewritten_scope(self):
+        for invalid in ('', '## Done when\n', '## Done when\n- no id', '## Done when\n- x: a\n- x: b',
+                        '## Done when\n- x: a\n## Done when\n- y: b'):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                cycle.outcomes(invalid)
+        with tempfile.TemporaryDirectory() as tmp, in_dir(tmp), contextlib.redirect_stderr(io.StringIO()):
+            repo = TempGitRepo(Path(tmp))
+            repo.commit({'src/view.ts': 'live'}, 'base')
+            run = repo.root / 'run'
+            init = ['--init', str(run)]
+            check = ['--check-done', str(run), '--branch', 'main']
+            self.assertEqual(cycle.main(init), 0)
+            with self.assertRaises(SystemExit):
+                cycle.main(check)
+            path = run / 'MAP.md'
+            path.write_text('## Done when\n- view: export view\n')
+            self.assertEqual(cycle.main(init), 0)
+            path.write_text('## Done when\n- view: capture window\n')
+            self.assertIn('differs from the approved outcomes', repo.run_cycle(run, 'main'))
+            for argv in (check, init, [*init, '--force']):
+                with self.assertRaises(SystemExit):
+                    cycle.main(argv)
 
     def test_check_driver_branch_in_real_repo(self):
         with tempfile.TemporaryDirectory() as tmp:

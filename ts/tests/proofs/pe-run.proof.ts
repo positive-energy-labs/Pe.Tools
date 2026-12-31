@@ -113,6 +113,7 @@ function unwrapRunResponse<T>(envelope: OpEnvelope): RunResponse<T> {
   if (!isRunResponse(payload)) {
     throw Error(`Unexpected RunResponse shape in OpEnvelope: ${JSON.stringify(envelope)}`);
   }
+  expect(payload.envelope?.recoveryUncertain, payload.runId).not.toBe(true);
   return {
     ...payload,
     result: payload.result as T,
@@ -244,19 +245,11 @@ async function runCorePeRunSuite(p: Proof, label: string) {
   const mainFence = p.doc.fence;
   const baseline = await probeViaHost(p);
 
-  const missingCommitFence = await peRun(p, null, {
-    source: `Result("should-refuse");`,
-    mode: "commit",
-  });
-  expect(missingCommitFence.response?.verdict).toBe("refused");
-  expect(missingCommitFence.response?.error?.code).toBe("FENCE_REQUIRED");
-
-  const missingPreviewFence = await peRun(p, null, {
-    source: `Result("should-refuse");`,
-    mode: "preview",
-  });
-  expect(missingPreviewFence.response?.verdict).toBe("refused");
-  expect(missingPreviewFence.response?.error?.code).toBe("FENCE_REQUIRED");
+  for (const mode of ["commit", "preview"] as const) {
+    const { response } = await peRun(p, null, { source: `Result("should-refuse");`, mode });
+    expect(response.verdict, mode).toBe("refused");
+    expect.soft(response.error?.code, `${mode} without a fence`).toBe("FENCE_REQUIRED");
+  }
 
   const staleFence: OpenFence = {
     ...mainFence,
@@ -270,32 +263,28 @@ async function runCorePeRunSuite(p: Proof, label: string) {
     { keepExactFence: true },
   );
   expect(staleCommit.envelope.verdict).toBe("rejected");
-  expect(staleCommit.envelope.error?.code).toBe("DOC_FENCE_MISMATCH");
+  expect.soft(staleCommit.envelope.error?.code, "stale fence").toBe("DOC_FENCE_MISMATCH");
 
-  const badIrreversibleRead = await peRun(p, mainFence, {
-    source: `Result(1);`,
-    mode: "read",
-    allowIrreversible: true,
-  });
-  expect(badIrreversibleRead.response?.verdict).toBe("refused");
-  expect(badIrreversibleRead.response?.error?.code).toBe("ALLOW_IRREVERSIBLE_REQUIRES_COMMIT");
-
-  const badIrreversiblePreview = await peRun(p, mainFence, {
-    source: `Result(1);`,
-    mode: "preview",
-    allowIrreversible: true,
-  });
-  expect(badIrreversiblePreview.response?.verdict).toBe("refused");
-  expect(badIrreversiblePreview.response?.error?.code).toBe("ALLOW_IRREVERSIBLE_REQUIRES_COMMIT");
+  for (const mode of ["read", "preview"] as const) {
+    const { response } = await peRun(p, mainFence, {
+      source: `Result(1);`,
+      mode,
+      allowIrreversible: true,
+    });
+    expect(response.verdict, mode).toBe("refused");
+    expect
+      .soft(response.error?.code, `irreversible ${mode}`)
+      .toBe("ALLOW_IRREVERSIBLE_REQUIRES_COMMIT");
+  }
 
   const bound = await peRun<{ keys: string[] }>(p, null, {
     member: "cs:Pe.Shared.HostContracts.Run.CsMemberRegistry.Describe",
     mode: "read",
     input: {},
   });
-  expect(bound.response.result?.keys.toSorted()).toEqual(
-    hostOpCatalog.flatMap((row) => (row.member ? [row.member] : [])).toSorted(),
-  );
+  expect
+    .soft(bound.response.result?.keys.toSorted(), "registered members")
+    .toEqual(hostOpCatalog.flatMap((row) => (row.member ? [row.member] : [])).toSorted());
   const summary = await peRun<{ document: { documentKey: string } }>(p, mainFence, {
     member:
       "cs:Pe.Revit.Global.Services.Host.RevitDataRequestService.GetRevitAgentContextSummaryCore",
@@ -309,7 +298,7 @@ async function runCorePeRunSuite(p: Proof, label: string) {
     mode: "read",
   });
   expect(unknownMember.response?.verdict).toBe("refused");
-  expect(unknownMember.response?.error?.code).toBe("MEMBER_NOT_FOUND");
+  expect.soft(unknownMember.response?.error?.code, "unknown member").toBe("MEMBER_NOT_FOUND");
 
   const readOk = await peRun<{ name: string; count: number }>(p, mainFence, {
     source: `using Autodesk.Revit.DB;
@@ -343,7 +332,9 @@ Result(new { createdId });`,
     mode: "read",
   });
   expect(readWriteAttempt.response.verdict).toBe("failed");
-  expect(readWriteAttempt.response.error?.code).toBe("READ_MODE_MUTATION_BLOCKED");
+  expect
+    .soft(readWriteAttempt.response.error?.code, "write in read mode")
+    .toBe("READ_MODE_MUTATION_BLOCKED");
   expect(readWriteAttempt.response.envelope?.readModeMutationBlocked).toBe(true);
   expect(readWriteAttempt.response.envelope?.rolledBack).toBe(true);
   expect(readWriteAttempt.response.changes?.kept).toBe(false);
@@ -478,8 +469,12 @@ Result(new { deletedCount });`,
     mode: "preview",
   });
   expect(wsPreviewRefusal.response.verdict).toBe("refused");
-  expect(wsPreviewRefusal.response.error?.code).toBe("PREVIEW_WORKSHARED_ATTACHED");
-  expect(wsPreviewRefusal.response.error?.message).toContain("detached-discard-worksets");
+  expect
+    .soft(wsPreviewRefusal.response.error?.code, "workshared preview")
+    .toBe("PREVIEW_WORKSHARED_ATTACHED");
+  expect
+    .soft(wsPreviewRefusal.response.error?.message, "workshared preview guidance")
+    .toContain("detached-discard-worksets");
 
   const dirtyOther = await peRun(p, otherDoc.doc.fence, {
     source: `using Autodesk.Revit.DB;
@@ -515,6 +510,14 @@ try {
   });
   const otherShaAfterSave = sha256File(plainPath);
   const afterSecondarySave = await probeViaHost(p, committedId);
+  expect(otherShaAfterSave).toBe(otherShaBefore);
+  expect(secondarySaveGuard.response.verdict).toBe("failed");
+  expect
+    .soft(secondarySaveGuard.response.error?.code, "secondary save guard")
+    .toBe("IRREVERSIBLE_EVENT_BLOCKED");
+  expect(secondarySaveGuard.response.envelope?.blockedIrreversibleEvents.length).toBeGreaterThan(0);
+  expect(secondarySaveGuard.response.envelope?.rolledBack).toBe(true);
+  expect(afterSecondarySave.name).toBe(committedName);
 
   const secondaryCloseGuard = await peRun(p, mainFence, {
     source: `using System.Linq;
@@ -533,6 +536,14 @@ try {
   const otherStillOpenAfterSecondaryClose = (
     await p.revit.client.listDocs(p.signal)
   ).documents.some((d) => d.fence.openIncarnationId === otherDoc.doc.fence.openIncarnationId);
+  expect(otherStillOpenAfterSecondaryClose).toBe(true);
+  expect(secondaryCloseGuard.response.verdict).toBe("failed");
+  expect
+    .soft(secondaryCloseGuard.response.error?.code, "secondary close guard")
+    .toBe("IRREVERSIBLE_EVENT_BLOCKED");
+  expect(secondaryCloseGuard.response.envelope?.blockedIrreversibleEvents.length).toBeGreaterThan(
+    0,
+  );
 
   const primarySaveGuard = await peRun<{
     readonly threw: boolean;
@@ -549,6 +560,11 @@ try {
     allowIrreversible: false,
   });
   const otherShaAfterPrimarySave = sha256File(plainPath);
+  expect(otherShaAfterPrimarySave).toBe(otherShaBefore);
+  expect(primarySaveGuard.response.result?.threw).toBe(true);
+  expect
+    .soft(primarySaveGuard.response.result?.type, "primary save guard")
+    .toBe("Autodesk.Revit.Exceptions.InvalidOperationException");
 
   const primaryCloseGuard = await peRun<{
     readonly threw: boolean;
@@ -567,6 +583,11 @@ try {
   const otherStillOpenAfterPrimaryClose = (await p.revit.client.listDocs(p.signal)).documents.some(
     (d) => d.fence.openIncarnationId === otherDoc.doc.fence.openIncarnationId,
   );
+  expect(otherStillOpenAfterPrimaryClose).toBe(true);
+  expect(primaryCloseGuard.response.result?.threw).toBe(true);
+  expect
+    .soft(primaryCloseGuard.response.result?.type, "primary close guard")
+    .toBe("Autodesk.Revit.Exceptions.InvalidOperationException");
 
   const primarySaveUncaught = await peRun(p, otherDoc.doc.fence, {
     source: `using Autodesk.Revit.DB;
@@ -584,6 +605,10 @@ Result(true);`,
   const otherNameAfterUncaughtSave = await otherDoc.script<string>(
     `Result(doc.ProjectInformation.Name);`,
   );
+  expect(otherShaAfterUncaughtSave).toBe(otherShaBefore);
+  expect(primarySaveUncaught.response.verdict).toBe("failed");
+  expect(primarySaveUncaught.response.changes?.kept).toBe(false);
+  expect(otherNameAfterUncaughtSave).toBe("DirtyOther");
 
   console.log(
     `[PE_RUN_GUARDS_${label}]`,
@@ -628,37 +653,6 @@ Result(true);`,
     }),
   );
 
-  expect(otherShaAfterSave).toBe(otherShaBefore);
-  expect(secondarySaveGuard.response.verdict).toBe("failed");
-  expect(secondarySaveGuard.response.error?.code).toBe("IRREVERSIBLE_EVENT_BLOCKED");
-  expect(secondarySaveGuard.response.envelope?.blockedIrreversibleEvents.length).toBeGreaterThan(0);
-  expect(secondarySaveGuard.response.envelope?.rolledBack).toBe(true);
-  expect(afterSecondarySave.name).toBe(committedName);
-
-  expect(otherStillOpenAfterSecondaryClose).toBe(true);
-  expect(secondaryCloseGuard.response.verdict).toBe("failed");
-  expect(secondaryCloseGuard.response.error?.code).toBe("IRREVERSIBLE_EVENT_BLOCKED");
-  expect(secondaryCloseGuard.response.envelope?.blockedIrreversibleEvents.length).toBeGreaterThan(
-    0,
-  );
-
-  expect(otherShaAfterPrimarySave).toBe(otherShaBefore);
-  expect(primarySaveGuard.response.result?.threw).toBe(true);
-  expect(primarySaveGuard.response.result?.type).toBe(
-    "Autodesk.Revit.Exceptions.InvalidOperationException",
-  );
-
-  expect(otherStillOpenAfterPrimaryClose).toBe(true);
-  expect(primaryCloseGuard.response.result?.threw).toBe(true);
-  expect(primaryCloseGuard.response.result?.type).toBe(
-    "Autodesk.Revit.Exceptions.InvalidOperationException",
-  );
-
-  expect(otherShaAfterUncaughtSave).toBe(otherShaBefore);
-  expect(primarySaveUncaught.response.verdict).toBe("failed");
-  expect(primarySaveUncaught.response.changes?.kept).toBe(false);
-  expect(otherNameAfterUncaughtSave).toBe("DirtyOther");
-
   const uncachedRun = await peRun<{ tag: string }>(p, mainFence, {
     source: `using Pe.Revit.Operations;
 Result(new { tag = "uncached", codes = (ViewTemporary.Crop | ViewTemporary.Phase).Codes() });`,
@@ -688,7 +682,9 @@ Result(new { tag = "warm-1", codes = (ViewTemporary.ScopeBox | ViewTemporary.Pha
     workspace: { useWarmCache: true },
   });
   expect(warmCachedRun1.response.verdict).toBe("ok");
-  expect(warmCachedRun1.response.result?.codes).toEqual(["scopeBox", "phaseFilter"]);
+  expect
+    .soft(warmCachedRun1.response.result?.codes, "warm cache codes")
+    .toEqual(["scopeBox", "phaseFilter"]);
 
   const warmCachedRun2 = await peRun<{ tag: string; count: number }>(p, mainFence, {
     source: `using Autodesk.Revit.DB;
@@ -708,8 +704,8 @@ Result(new { tag = "warm-2", count = new FilteredElementCollector(doc).OfClass(t
     }),
   );
 
-  expect(warmCachedRun1.wallMs).toBeLessThan(coldCachedRun.wallMs);
-  expect(warmCachedRun2.wallMs).toBeLessThan(coldCachedRun.wallMs);
+  expect.soft(warmCachedRun1.wallMs, "first warm cache hit").toBeLessThan(coldCachedRun.wallMs);
+  expect.soft(warmCachedRun2.wallMs, "second warm cache hit").toBeLessThan(coldCachedRun.wallMs);
 
   return {
     uncachedMs: uncachedRun.wallMs,
@@ -801,7 +797,9 @@ Result(new {
       workspace: { useWarmCache: true },
     });
     expect(postReloadCold.response.verdict).toBe("ok");
-    expect(postReloadCold.response.result?.codes).toEqual(["crop", "sheetFilter"]);
+    expect
+      .soft(postReloadCold.response.result?.codes, "cold reload codes")
+      .toEqual(["crop", "sheetFilter"]);
 
     const postReloadWarm = await peRun<{
       runIndex: number;
@@ -816,7 +814,9 @@ Result(new {
       workspace: { useWarmCache: true },
     });
     expect(postReloadWarm.response.verdict).toBe("ok");
-    expect(postReloadWarm.response.result?.codes).toEqual(["crop", "sheetFilter"]);
+    expect
+      .soft(postReloadWarm.response.result?.codes, "warm reload codes")
+      .toEqual(["crop", "sheetFilter"]);
 
     const postReloadPreview = await peRun<{ duringName: string }>(p, p.doc.fence, {
       source: `using Autodesk.Revit.DB;
@@ -851,7 +851,7 @@ Result(new { duringName = doc.ProjectInformation.Name });`,
       }),
     );
 
-    expect(postReloadWarm.wallMs).toBeLessThan(postReloadCold.wallMs);
+    expect.soft(postReloadWarm.wallMs, "warm reload cache hit").toBeLessThan(postReloadCold.wallMs);
   }),
 );
 

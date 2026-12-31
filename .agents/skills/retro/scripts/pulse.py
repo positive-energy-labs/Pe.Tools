@@ -1,6 +1,7 @@
 """One screen on a run's code and schedule between two commits, from git alone. Read-only.
 
 usage: python pulse.py <base> <tip> [--map <MAP.md>] [--all]
+       python pulse.py --worktree [base]  (production delta including untracked files, default HEAD)
 
 Prints pace (production lines added, deleted and moved per wall hour), every ratchet baseline that
 changed, the four health counts that changed (escape casts, suppressions, TODO marks, files over
@@ -19,6 +20,7 @@ ponytail: conflict cost is lines inside conflict markers over lines merged; it s
 and cannot see a clean merge that breaks behavior. Bands are the constants below; tune them on data.
 """
 import datetime, json, re, subprocess, sys
+from pathlib import Path
 
 DIR = 'ts/tests/repo-guards/src'
 CONFLICT_BAND = 2.0        # percent of merged lines; the owner's ceiling is 12.5 (one part in eight)
@@ -50,13 +52,17 @@ def is_test(p):
         r'\.d\.ts$|\.(gen|generated)\.|(^|/)generated/', p)
 
 
-def code_lines(a, b):
+def code_lines(a, b=None):
     pa = pd = ta = td = 0
-    for l in git('diff', '--numstat', a, b).splitlines():
+    for l in git('diff', '--numstat', a, *([b] if b else []), '--').splitlines():
         x, d, p = l.split('\t', 2)
         if x == '-': continue
         if is_prod(p): pa += int(x); pd += int(d)
         elif is_test(p): ta += int(x); td += int(d)
+    if b is None:
+        for path in git('ls-files', '--others', '--exclude-standard', '-z').split('\0'):
+            if is_prod(path) and not Path(path).is_symlink():
+                pa += len(Path(path).read_bytes().splitlines())
     return pa, pd, ta, td
 
 
@@ -137,6 +143,11 @@ def merges(base, tip):
 
 
 def main(argv):
+    if argv[:1] == ['--worktree'] and len(argv) <= 2 and '--help' not in argv:
+        base = argv[1] if len(argv) == 2 else 'HEAD'
+        add, dele, _, _ = code_lines(base)
+        print(f'production since {base} +{add} -{dele}, moved {add + dele} (net {add - dele:+d})')
+        return 0
     show_all = '--all' in argv
     map_path = argv[argv.index('--map') + 1] if '--map' in argv else None
     refs = [a for a in argv if not a.startswith('--') and a != map_path]

@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdtempDisposableSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 export const checkout = resolve(import.meta.dirname, "../../../..");
@@ -21,7 +22,6 @@ function run(cwd: string, command: readonly string[], env: NodeJS.ProcessEnv = {
 }
 
 function buildHost() {
-  run(ts, ["node", "scripts/extract-api-index.ts"]);
   if (process.platform === "win32" && !process.env.T3CODE_PE_DIR)
     run(join(ts, "apps/host"), ["node", "scripts/stage-t3-runtime.mjs", "--cache"]);
   run(proofs, ["pnpm", "exec", "vp", "run", "host"], {
@@ -48,18 +48,6 @@ const buildProject = (project: string, configuration?: string) =>
     "q",
   ]);
 
-function proofFiles(words: readonly string[]) {
-  const names = words.filter(
-    (word, at) => !/^-/.test(word) && !/^(-t|--.*)$/.test(words[at - 1] ?? ""),
-  );
-  const files = readdirSync(proofs).filter(
-    (file) =>
-      file.endsWith(".proof.ts") && (!names.length || names.some((name) => file.includes(name))),
-  );
-  if (!files.length) throw Error(`No proof in ts/tests/proofs matches: ${names.join(" ")}`);
-  return files;
-}
-
 const readJson = (file: string) => JSON.parse(readFileSync(file, "utf8"));
 
 export function checkClient(root = checkout) {
@@ -77,18 +65,40 @@ export function checkClient(root = checkout) {
     );
 }
 
-export function prepareProofs(words: readonly string[]) {
-  checkClient();
-  const files = proofFiles(words);
-  run(proofs, ["pnpm", "exec", "vp", "test", "list", ...files]);
+export function selectProofs(words: readonly string[]): { years: number[]; screen: boolean } {
+  using dir = mkdtempDisposableSync(join(tmpdir(), "pe-proof-"));
+  const file = join(dir.path, "selection.json");
+  const vp = join(proofs, "node_modules/vite-plus/bin/vp");
+  run(proofs, [process.execPath, vp, "test", "run", ...words], {
+    PE_PROOF_SELECTION: file,
+    JOB_REVIT_SEAT: "none",
+    JOB_RESULT_FILE: undefined,
+  });
+  return readJson(file);
+}
+
+export function prepareProofs(words?: readonly string[]) {
+  run(ts, ["node", "scripts/extract-api-index.ts"]);
+  const years = words ? selectProofs(words).years : [];
   buildHost();
   buildProject("dotnet/Pe.Rhvac.Tool/Pe.Rhvac.Tool.csproj", "Debug.R25");
   buildProject("dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "Release");
-  const text = files.map((file) => readFileSync(join(proofs, file), "utf8")).join("\n");
-  for (const year of new Set([...text.matchAll(/\byear:\s*(20\d\d)\b/g)].map((found) => found[1]!)))
+  for (const year of years)
     run(checkout, [
-      ...["dotnet", "tool", "run", "pe-sdk", "--", "session", "match", "--build-only"],
-      ...["--project", ADDIN, "--year", year, "--configuration", configurationFor(year)],
+      "dotnet",
+      "tool",
+      "run",
+      "pe-sdk",
+      "--",
+      "session",
+      "match",
+      "--build-only",
+      "--project",
+      ADDIN,
+      "--year",
+      String(year),
+      "--configuration",
+      configurationFor(year),
     ]);
 }
 
@@ -107,15 +117,29 @@ export type Plan =
 
 export function planFor(command: readonly string[]): Plan {
   const words = command.map((word) => word.replaceAll("\\", "/"));
-  const start = words.findIndex((word, at) => word === "test" && words[at + 1] === "run");
-  if (words.some((word) => /(^|\/)ts\/tests\/proofs\/?$/.test(word)) && start >= 0)
-    return { kind: "proofs", words: words.slice(start + 2) };
+  const proof = ["pnpm", "--dir", "ts/tests/proofs", "exec", "vp", "test", "run"];
+  if (proof.every((word, at) => words[at] === word)) {
+    const args = command.slice(proof.length);
+    if (args.some((arg) => /^(-[cmr]|--(config|mode|root|project|workspace))(=|$)/.test(arg)))
+      return { kind: "nothing" };
+    return { kind: "proofs", words: args };
+  }
   const project = after(words, "--project");
   const revit = words.some((word) => /(^|\/)(pe-sdk(\.exe)?|test-revit)$/.test(word));
   if (!project || !revit) return { kind: "nothing" };
   const year = after(words, "--year");
   const configuration = after(words, "--configuration") ?? (year && configurationFor(year));
   return { kind: "project", project, ...(configuration ? { configuration } : {}) };
+}
+
+export function preparedFor(words: readonly string[], prepared?: string) {
+  if (!prepared) return false;
+  try {
+    const plan = planFor(JSON.parse(prepared));
+    return plan.kind === "proofs" && JSON.stringify(plan.words) === JSON.stringify(words);
+  } catch {
+    return false;
+  }
 }
 
 if (import.meta.main) {
@@ -126,6 +150,7 @@ if (import.meta.main) {
     if (plan.kind === "proofs") {
       run(ts, ["pnpm", "install", "--frozen-lockfile", "--prefer-offline"]);
       run(checkout, ["dotnet", "tool", "restore"]);
+      checkClient();
       prepareProofs(plan.words);
     }
   } catch (error) {

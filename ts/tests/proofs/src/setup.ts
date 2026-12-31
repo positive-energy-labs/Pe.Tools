@@ -1,15 +1,19 @@
-import { checkClient, prepareProofs } from "./prepare.ts";
+import { checkClient, preparedFor, prepareProofs } from "./prepare.ts";
 
 export default function setup() {
   const [mode, ...words] = process.argv.slice(2);
   if (mode === "list") return;
-  if (process.platform !== "win32") {
-    checkClient();
-    return;
-  }
+  checkClient();
+  if (process.platform !== "win32") return;
   if (process.env.JOB_REVIT_SEAT === "none")
     throw Error(
       "JOB_REVIT_SEAT is none: this job may not start Revit. Queue it with a Revit seat.",
     );
-  prepareProofs(words);
+  if (
+    mode === "run" &&
+    process.env.JOB_REVIT_SEAT &&
+    preparedFor(words, process.env.JOB_PREPARED_ARGV)
+  )
+    return;
+  prepareProofs();
 }

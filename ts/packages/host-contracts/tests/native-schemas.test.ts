@@ -1,3 +1,4 @@
+import { registrations } from "../scripts/registrations.ts";
 import { expect, test } from "vite-plus/test";
 import { hostOpCatalog } from "../generated/host-catalog.generated.ts";
 import {
@@ -181,4 +182,14 @@ test("oneOf without a null branch still requires exactly one matching branch", (
   expect(exclusive.safeParse({ b: 2 }).success).toBe(true);
   expect(exclusive.safeParse({ a: 1, b: 2 }).success).toBe(false);
   expect(exclusive.safeParse({}).success).toBe(false);
+});
+
+test("every C# registration has exactly one matching operation and access level", () => {
+  const add = 'members.Add(Ops.Apply, requiresVia: true, writes: ["projectHome"]);';
+  const op = { key: "apply", member: "cs:Pe.Ops.Apply", internal: true };
+  expect(registrations(add, [op]).get(op.key)).toEqual(["projectHome"]);
+  expect(() => registrations(add + "\nmembers.Add(Ops.Retired);", [op])).toThrow("Ops.Retired");
+  expect(() => registrations(add + add, [op])).toThrow("Duplicate");
+  expect(() => registrations(add, [op, op])).toThrow(op.member);
+  expect(() => registrations(add, [{ ...op, internal: false }])).toThrow(op.member);
 });

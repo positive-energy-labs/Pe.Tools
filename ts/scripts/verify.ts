@@ -165,7 +165,6 @@ const stages: Stage[] = [
     env: { PE_WEB_CHECKOUT_HOST: "1" },
     cpus: 4,
   },
-  ...(landing ? browserSuite : []),
   {
     ...testStage("@pe/host", 8),
     command: [
@@ -180,11 +179,12 @@ const stages: Stage[] = [
     env: built,
     needs: [hostBuild],
   },
+  ...(landing ? browserSuite : []),
+  ...gateStages(false),
+  testStage("@pe/host-core", 4),
   testStage("@pe/browser", 2),
   { name: "product boot smoke", cwd: TS, command: ["pnpm", "test:browser:product"], cpus: 2 },
-  testStage("@pe/host-core", 4),
   { ...testStage("@pe/proofs", 2), needs: [webBuild, hostBuild] },
-  ...gateStages(false),
   ...tested
     .filter((name) => !["@pe/host", "@pe/browser", "@pe/host-core", "@pe/proofs"].includes(name))
     .map((name) => testStage(name, 2)),

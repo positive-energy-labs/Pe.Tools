@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import type { Reporter, TestCase, TestModule } from "vite-plus/test/node";
 import type { ProofResult } from "./outcome.ts";
 import { checkout } from "./prepare.ts";
@@ -16,6 +16,11 @@ const verdictOf = (test: TestCase) => {
   const passed = state === "passed" && proof?.outcome === "passed" && proof.cleanup === "clean";
   return {
     check: test.fullName,
+    proofInputs: [
+      relative(checkout, test.module.moduleId).replaceAll("\\", "/"),
+      "ts/tests/proofs/src",
+      "ts/tests/proofs/vite.config.ts",
+    ],
     verdict: passed ? "PASS" : "FAIL",
     outcome: proof?.outcome ?? "not-run",
     cleanup: proof?.cleanup,

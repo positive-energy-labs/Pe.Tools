@@ -1,6 +1,10 @@
+import { writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import type { Reporter } from "vite-plus/test/node";
 import { emitNeedsAndExit } from "../../../scripts/needs.ts";
+
+export const selectionFile =
+  process.env.JOB_REVIT_SEAT === "none" ? process.env.PE_PROOF_SELECTION : undefined;
 
 function dispatch(screen: boolean) {
   const args = process.argv.slice(2);
@@ -23,7 +27,8 @@ function dispatch(screen: boolean) {
 
 export default class Dispatch implements Reporter {
   onTestRunStart: NonNullable<Reporter["onTestRunStart"]> = (specs) => {
-    if (specs.length === 1 && basename(specs[0]!.moduleId) === "houses.proof.ts") dispatch(false);
+    if (!selectionFile && specs.length === 1 && basename(specs[0]!.moduleId) === "houses.proof.ts")
+      dispatch(false);
   };
 
   onTestRunEnd: NonNullable<Reporter["onTestRunEnd"]> = (modules, errors, reason) => {
@@ -36,13 +41,17 @@ export default class Dispatch implements Reporter {
       }
       throw Error("Proof discovery failed. No request was dispatched.");
     }
-    const screens = modules.flatMap((module) =>
-      [...module.children.allTests()].flatMap((test) => {
-        const { screen } = test.meta() as { screen?: boolean };
-        return screen === undefined ? [] : [screen];
-      }),
-    );
-    if (!screens.length) throw Error("No Revit proof selected.");
-    dispatch(screens.includes(true));
+    const years = new Set<number>();
+    let screen = false;
+    for (const module of modules)
+      for (const test of module.children.allTests()) {
+        const want = test.meta() as { year?: number; screen?: boolean };
+        if (want.year === undefined) continue;
+        years.add(want.year);
+        screen ||= want.screen ?? false;
+      }
+    if (!years.size) throw Error("No Revit proof selected.");
+    if (selectionFile) writeFileSync(selectionFile, JSON.stringify({ years: [...years], screen }));
+    else dispatch(screen);
   };
 }

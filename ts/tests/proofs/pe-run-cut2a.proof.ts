@@ -163,6 +163,7 @@ async function peRun<T = unknown>(
   if (!isRunResponse(payload)) {
     throw Error(`Unexpected RunResponse in OpEnvelope: ${JSON.stringify(envelope)}`);
   }
+  expect(payload.envelope?.recoveryUncertain, payload.runId).not.toBe(true);
   return { envelope, response: { ...payload, result: payload.result as T } };
 }
 
@@ -184,16 +185,18 @@ async function runUnifiedSuite(p: Proof, label: string) {
     }),
   );
   expect(spill.response.verdict).toBe("ok");
-  expect(spill.response.result ?? null).toBeNull();
-  expect(spill.response.resultArtifact).toBeTruthy();
-  const artifact = spill.response.resultArtifact!;
-  expect(existsSync(artifact.artifactPath)).toBe(true);
-  expect(artifact.bytes).toBeGreaterThan(1_048_576);
-  expect(sha256File(artifact.artifactPath)).toBe(artifact.sha256);
-  const parsedArtifact = JSON.parse(readFileSync(artifact.artifactPath, "utf8")) as {
-    payload: string;
-  };
-  expect(parsedArtifact.payload.length).toBe(1_150_000);
+  expect.soft(spill.response.result ?? null, "spill omitted inline data").toBeNull();
+  const artifact = spill.response.resultArtifact;
+  const available = artifact && existsSync(artifact.artifactPath);
+  expect.soft(available, "spill artifact exists").toBe(true);
+  if (available) {
+    expect.soft(artifact.bytes, "spill size").toBeGreaterThan(1_048_576);
+    expect.soft(sha256File(artifact.artifactPath), "spill digest").toBe(artifact.sha256);
+    const parsedArtifact = JSON.parse(readFileSync(artifact.artifactPath, "utf8")) as {
+      payload: string;
+    };
+    expect.soft(parsedArtifact.payload?.length, "spill payload").toBe(1_150_000);
+  }
 
   const uncaught = await peRun(p, mainFence, {
     source: `using Autodesk.Revit.DB;
@@ -217,7 +220,7 @@ throw new System.InvalidOperationException("BOOM_B007");`,
     }),
   );
   expect(uncaught.response.verdict).toBe("failed");
-  expect(uncaught.response.error?.code).toBe("SCRIPT_RUNTIME_FAILED");
+  expect.soft(uncaught.response.error?.code, "script throw").toBe("SCRIPT_RUNTIME_FAILED");
   expect(uncaught.response.envelope).toBeTruthy();
   expect(uncaught.response.envelope?.outerTransactionGroupOpened).toBe(true);
   expect(uncaught.response.envelope?.rolledBack).toBe(true);
@@ -297,7 +300,7 @@ Result(true);`,
   );
   expect(txLeak.response.verdict).toBe("failed");
   expect(txLeak.response.error?.code).toBe("SCRIPT_COMPILATION_FAILED");
-  expect(txLeakCodes).toContain("PE_TX_DISPOSAL");
+  expect.soft(txLeakCodes, "transaction disposal").toContain("PE_TX_DISPOSAL");
 
   const txEscape = await peRun(p, mainFence, {
     source: `using Autodesk.Revit.DB;
@@ -318,7 +321,7 @@ Result(true);`,
   );
   expect(txEscape.response.verdict).toBe("failed");
   expect(txEscape.response.error?.code).toBe("SCRIPT_COMPILATION_FAILED");
-  expect(txEscapeCodes).toContain("PE_TX_ESCAPE");
+  expect.soft(txEscapeCodes, "transaction escape").toContain("PE_TX_ESCAPE");
 
   const secretNeedle = "AcmeConfidentialHospital_888";
   const telemetryRun = await peRun<{ codes: string[]; levels: number; secretLen: number }>(
@@ -342,18 +345,15 @@ Result(new { codes, levels, secretLen = secret.Length });`,
   });
   console.log(`[UNIFIED_TELEMETRY_${label}]`, telemetryJson);
   expect(telemetryRun.response.verdict).toBe("ok");
-  expect(telemetryRun.response.effectiveTier).toBe("stable");
+  expect.soft(telemetryRun.response.effectiveTier, "script tier").toBe("stable");
   expect(telemetryJson).not.toContain(secretNeedle);
-  expect(
-    (telemetryRun.response.referencedSymbols ?? []).some((s) =>
-      s.startsWith("cs:Pe.Revit.Operations."),
-    ),
-  ).toBe(true);
-  expect(
-    (telemetryRun.response.rawRevitCalls ?? []).some((s) =>
-      s.startsWith("revit-api:FilteredElementCollector"),
-    ),
-  ).toBe(true);
+  const collector = expect.arrayContaining([
+    expect.stringMatching(/^revit-api:FilteredElementCollector/),
+  ]);
+  expect
+    .soft(telemetryRun.response.referencedSymbols, "script symbols")
+    .toEqual(expect.arrayContaining([expect.stringMatching(/^cs:Pe\.Revit\.Operations\./)]));
+  expect.soft(telemetryRun.response.rawRevitCalls, "script API calls").toEqual(collector);
 
   const bound = await peRun<{ keys: string[] }>(p, null, {
     member: "cs:Pe.Shared.HostContracts.Run.CsMemberRegistry.Describe",
@@ -364,7 +364,7 @@ Result(new { codes, levels, secretLen = secret.Length });`,
     .flatMap((row) => (row.member ? [row.member] : []))
     .toSorted();
   const actualMembers = (bound.response.result?.keys ?? []).toSorted();
-  expect(actualMembers).toEqual(expectedMembers);
+  expect.soft(actualMembers, "registered members").toEqual(expectedMembers);
 
   const memberSummary = await peRun<{ document: { documentKey: string } }>(p, mainFence, {
     member:
@@ -372,16 +372,20 @@ Result(new { codes, levels, secretLen = secret.Length });`,
     mode: "read",
     input: {},
   });
+  expect(memberSummary.response.verdict).toBe("ok");
+  expect(memberSummary.response.result?.document.documentKey).toBe(mainFence.documentKeyId);
   const memberSchedules = await peRun(p, mainFence, {
     member: "cs:Pe.Revit.Global.Services.Host.RevitDataRequestService.GetScheduleCatalogCore",
     mode: "read",
     input: { projection: { view: "Summary" }, budget: { maxEntries: 25 } },
   });
+  expect(memberSchedules.response.verdict, "schedule catalog").toBe("ok");
   const memberProjectIndex = await peRun(p, mainFence, {
     member: "cs:Pe.Revit.Global.Services.Host.RevitDataRequestService.GetProjectIndexCore",
     mode: "read",
     input: { projection: { view: "Summary" }, budget: { maxEntries: 10, maxSamplesPerEntry: 3 } },
   });
+  expect(memberProjectIndex.response.verdict, "project index").toBe("ok");
 
   const memberCountProbe = await peRun<{
     readonly legacyOpAttributeCount: number;
@@ -415,15 +419,13 @@ Result(new { legacyOpAttributeCount = opAttrTypes, peRevitGlobalLoaded });`,
     }),
   );
 
-  expect(memberSummary.response.verdict).toBe("ok");
-  expect(memberSummary.response.result?.document.documentKey).toBe(mainFence.documentKeyId);
-  expect(memberSchedules.response.verdict).toBe("ok");
-  expect(memberSchedules.response.result).toBeTruthy();
-  expect(memberProjectIndex.response.verdict).toBe("ok");
-  expect(memberProjectIndex.response.result).toBeTruthy();
+  expect.soft(memberSchedules.response.result, "schedule catalog result").toBeTruthy();
+  expect.soft(memberProjectIndex.response.result, "project index result").toBeTruthy();
   expect(memberCountProbe.response.verdict).toBe("ok");
-  expect(memberCountProbe.response.result?.legacyOpAttributeCount).toBe(0);
-  expect(memberCountProbe.response.result?.peRevitGlobalLoaded).toBe(false);
+  expect.soft(memberCountProbe.response.result, "retired operations").toMatchObject({
+    legacyOpAttributeCount: 0,
+    peRevitGlobalLoaded: false,
+  });
 
   const liveFence = await liveFenceOf(p, mainFence);
   const tsSecret = "AcmeSecretHospital_999";
@@ -487,8 +489,10 @@ export default async () => revit().runCsharp({
     headers: { "content-type": "application/json", accept: "application/json" },
     body: "{}",
   });
-  expect(oldOps.headers.get("content-type") ?? "").not.toContain("application/json");
-  expect(oldOpsPost.status).toBe(404);
+  expect
+    .soft(oldOps.headers.get("content-type") ?? "", "retired GET /ops")
+    .not.toContain("application/json");
+  expect.soft(oldOpsPost.status, "retired POST /ops").toBe(404);
 
   const peDbPath = findFileRecursive(p.home, "pe.db");
   expect(peDbPath).toBeTruthy();
@@ -560,10 +564,11 @@ export default async () => revit().runCsharp({
 
   expect(tsRun1.status).toBe("succeeded");
   expect(tsRun1.verdict).toBe("ok");
-  expect(tsRun1.imports).toContain("@pe/revit");
-  expect(tsRun1.invokedCalls).toContain("runCsharp");
+  expect.soft(tsRun1.imports, "run imports").toContain("@pe/revit");
+  expect.soft(tsRun1.invokedCalls, "run calls").toContain("runCsharp");
+  expect.soft(tsRun1.rawRevit, "Host receipt preserves C# API calls").toEqual(collector);
   expect(tsRun2.status).toBe("succeeded");
-  expect(detail.steps).toEqual([
+  expect.soft(detail.steps, "run detail").toEqual([
     expect.objectContaining({
       requestId: `${tsRun1.runId}:1`,
       runId: tsRun1.runId,
@@ -571,9 +576,9 @@ export default async () => revit().runCsharp({
       state: "succeeded",
     }),
   ]);
-  expect(persistedRunCount).toBe(1);
-  expect(persistedStepCount).toBe(1);
-  expect(receiptFactRow).toBeTruthy();
+  expect.soft(persistedRunCount, "persisted run").toBe(1);
+  expect.soft(persistedStepCount, "persisted steps").toBe(1);
+  expect.soft(receiptFactRow, "receipt fact").toBeTruthy();
   expect(receiptContainsSecret).toBe(false);
 
   const f2Fence = await liveFenceOf(p, mainFence);
@@ -635,7 +640,7 @@ export default async (input: { baselineName: string }) => {
   );
   expect(f2Run.status).toBe("succeeded");
   expect(f2Run.verdict).toBe("ok");
-  expect(f2Detail.steps?.length).toBe(4);
+  expect.soft(f2Detail.steps?.length, "multi-step receipt").toBe(4);
   expect(nameAfterF2).toBe(baselineName);
 
   const otherPath = join(p.folder, `unified-preexisting-${label}.rvt`);
@@ -679,7 +684,9 @@ try {
   );
   expect(sha256File(otherPath)).toBe(otherShaBefore);
   expect(savePreexisting.response.verdict).toBe("failed");
-  expect(savePreexisting.response.error?.code).toBe("IRREVERSIBLE_EVENT_BLOCKED");
+  expect
+    .soft(savePreexisting.response.error?.code, "pre-existing document save")
+    .toBe("IRREVERSIBLE_EVENT_BLOCKED");
 
   const closePreexisting = await peRun<{
     readonly threw: boolean;
@@ -715,15 +722,13 @@ try {
   );
 
   expect(
-    (tsRun1.rawRevit ?? []).some((s) => s.startsWith("revit-api:FilteredElementCollector")),
-    `Expected Host RunReceipt.rawRevit to preserve C# rawRevitCalls, got ${JSON.stringify(tsRun1.rawRevit ?? null)}`,
-  ).toBe(true);
-  expect(
     otherStillOpen,
     "Pre-existing open document was closed despite allowIrreversible:false",
   ).toBe(true);
   expect(closePreexisting.response.verdict).toBe("failed");
-  expect(closePreexisting.response.error?.code).toBe("IRREVERSIBLE_EVENT_BLOCKED");
+  expect
+    .soft(closePreexisting.response.error?.code, "pre-existing document close")
+    .toBe("IRREVERSIBLE_EVENT_BLOCKED");
   expect(closePreexisting.response.envelope?.blockedIrreversibleEvents.length).toBeGreaterThan(0);
 }
 

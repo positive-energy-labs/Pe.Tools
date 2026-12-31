@@ -26,17 +26,21 @@ NON_VOIDING_PATH = re.compile(
 LOCAL_REPO = 'Pe.Tools'
 STAMP_COMMIT = re.compile(r'(?:(?P<repo>[\w.-]+)\s+)?(?P<sha>[0-9a-f]{7,64})(?:\s+\(merged at [0-9a-f]{7,64}\))?')
 REPO = re.compile(r'^Repo:[ \t]+([\w.-]+)[ \t]+(.+)[ \t]+(\S+)[ \t]*$', re.M)
+JOURNEY_HEADER = '| Row | Status | SHA | Lane | Route folders | Observed |'
 
 INIT_TEMPLATES = {
     'MAP.md': '\n'.join([
         '# Run Map',
         '',
-        'Wave: 1 (list slice branches here)',
-        'Wave-Status: 1 ACTIVE',
-        '# Ceiling: +0L',
+        '## Done when',
+        '',
+        '<!-- Replace with one line per outcome, e.g. - view: Pea exports an open Revit view by document ID alone. -->',
         '',
         '## Slices',
         '',
+        'Wave: 1 (list slice branches here)',
+        'Wave-Status: 1 ACTIVE',
+        '# Ceiling: +0L',
         '<!-- Estimate: <branch> <hours>h [<lines>L [+|-|0]] -->',
         '',
         '## Journeys',
@@ -51,6 +55,8 @@ INIT_TEMPLATES = {
     'ROWS.md': '\n'.join([
         '# Rows',
         '',
+        'Update each seeded journey in place. Keep its ID. Record the observed effect and evidence.',
+        'For carry-forward list tracked feature inputs and proofInputs. Use sources for generated cards.',
         'Stamps: `PROVEN`, `FALSIFIED`, `UNPROVEN`.',
         '',
         'One repo per row. Bare SHA means Pe.Tools. For another repo, add a line like',
@@ -64,7 +70,7 @@ INIT_TEMPLATES = {
         '',
         '## Journey rows',
         '',
-        '| Row | Status | SHA | Lane | Route folders | Observed |',
+        JOURNEY_HEADER,
         '|---|---|---|---|---|---|',
         '',
     ]),
@@ -82,16 +88,57 @@ INIT_TEMPLATES = {
 }
 
 
-def init_run_dir(run_dir, base=None, force=False):
+def outcomes(text):
+    sections = re.split(r'^## Done when[ \t]*$', text, flags=re.M)
+    if len(sections) != 2:
+        raise ValueError('expected one ## Done when section in MAP.md')
+    block = re.split(r'^#{1,2}\s', sections[1], maxsplit=1, flags=re.M)[0]
+    required = {}
+    for line in block.splitlines():
+        if not line.strip():
+            continue
+        item = re.fullmatch(r'- ([a-zA-Z][\w.-]*):\s+(.+)', line.rstrip())
+        if not item:
+            raise ValueError('use one "- id: observable outcome" per line under ## Done when')
+        if item[1] in required:
+            raise ValueError('duplicate outcome ID ' + item[1])
+        required[item[1]] = item[2]
+    if not required:
+        raise ValueError('empty ## Done when in MAP.md')
+    return required
+
+
+def init_run_dir(run_dir, base=None, force=False, map_path=None):
     """Seed a self-documenting run directory without clobbering existing files unless `force`."""
     base_sha = git('rev-parse', '--verify', (base or 'HEAD') + '^{commit}')
+    local = run_dir / 'MAP.md'
+    lock = run_dir / 'done.json'
+    if force and lock.exists():
+        raise ValueError('cannot overwrite an approved run, use a new run directory')
+    files = {'base.sha': base_sha + '\n', **INIT_TEMPLATES}
+    existing = local.read_text(encoding='utf-8') if local.exists() else None
+    if map_path or lock.exists() or (existing and existing != files['MAP.md'] and '## Done when' in existing):
+        source = (map_path or local).read_text(encoding='utf-8')
+        required = outcomes(source)
+        if existing not in (None, files['MAP.md'], source):
+            raise ValueError('run MAP.md differs from --map')
+        files['MAP.md'] = source
+        if lock.exists():
+            if required != json.loads(lock.read_text(encoding='utf-8')):
+                raise ValueError('approved outcomes changed')
+        else:
+            rows = run_dir / 'ROWS.md'
+            if rows.exists() and rows.read_text(encoding='utf-8') != files['ROWS.md']:
+                raise ValueError('seed approved outcomes before recording proof in ROWS.md')
+            files['ROWS.md'] += ''.join(f'| {key} | UNPROVEN | | | | |\n' for key in required)
+            files[lock.name] = json.dumps(required, indent=2, ensure_ascii=False) + '\n'
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / 'last-read').mkdir(parents=True, exist_ok=True)
-    files = {'base.sha': base_sha + '\n', **INIT_TEMPLATES}
     created, skipped = [], []
     for name, content in files.items():
         target = run_dir / name
-        if target.exists() and not force:
+        seed = lock.name in files and (name == 'ROWS.md' or (name == 'MAP.md' and content != existing))
+        if target.exists() and not force and not seed:
             skipped.append(name)
             continue
         target.write_text(content, encoding='utf-8', newline='\n')
@@ -101,6 +148,8 @@ def init_run_dir(run_dir, base=None, force=False):
         parts.append('wrote: ' + ', '.join(created))
     if skipped:
         parts.append('kept: ' + ', '.join(skipped))
+    if not lock.exists():
+        parts.append('draft only, rerun --init with --map <approved-map> to seed outcomes')
     print('; '.join(parts))
     return 0
 
@@ -113,7 +162,7 @@ def check_driver_branch(branch, base=None):
     git('rev-parse', '--verify', base_ref + '^{commit}')
     merge_base = git('merge-base', base_ref, branch_sha)
     changed = [p for p in git('diff', '--name-only', merge_base + '..' + branch_sha).splitlines() if p]
-    offending = [p for p in changed if pulse_module.is_prod(p)]
+    offending = [p for p in changed if pulse_module.is_prod(p) or p.endswith('/SKILL.md')]
     if not offending:
         print('OK: %s touches 0 production files (%d non-production changed since %s)' % (
             branch, len(changed), merge_base[:8]))
@@ -293,10 +342,8 @@ def parse_route_folders(cell):
     """Extract repo-relative route folders/files from a `ROWS.md` route-folders cell."""
     if not cell or not cell.strip():
         return []
-    backticked = re.findall(r'`([^`]+)`', cell)
-    chunks = backticked if backticked else [cell]
     folders = []
-    for chunk in chunks:
+    for chunk in cell.split('`'):
         for tok in re.split(r'[,;](?![^{]*\})', chunk):
             tok = tok.strip().strip('`"\'').removeprefix('./')
             if not tok or ('/' not in tok and '.' not in tok) or re.search(r'\s', tok):
@@ -309,13 +356,14 @@ def parse_route_folders(cell):
 
 
 def path_in_folders(path, folders):
-    """True when `path` is inside any folder prefix or equals an exact file listed in `folders`."""
-    clean = path.removeprefix('./')
+    """Ignore incidental docs and tests only inside broader feature folders."""
     for folder in folders:
-        if folder.endswith('/'):
-            if clean.startswith(folder):
-                return True
-        elif clean == folder or clean.startswith(folder + '/'):
+        root = folder.rstrip('/')
+        if path == root:
+            return True
+        if path.startswith(root + '/') and (
+                path.endswith('/SKILL.md') or '.proof.' in path or
+                NON_VOIDING_PATH.search(root + '/') or not NON_VOIDING_PATH.search(path)):
             return True
     return False
 
@@ -423,6 +471,12 @@ def evaluate_rows(text, kind, tips):
         if kind == 'test':
             entry['validity'] = 'valid' if row_sha == tip_sha else 'off-tip'
             continue
+        try:
+            for folder in row['folders']:
+                git(*here, 'cat-file', '-e', row_sha + ':' + folder.rstrip('/'))
+        except ValueError:
+            entry['reason'] = f'route missing in {repo} at stamped commit: {folder}. Use tracked source inputs.'
+            continue
         if row_sha != tip_sha:
             if not row['folders']:
                 entry['reason'] = 'no route folders declared'
@@ -431,17 +485,11 @@ def evaluate_rows(text, kind, tips):
             if key not in diff_cache:
                 diff_cache[key] = git(*here, 'diff', '--no-renames', '--name-only', row_sha + '..' + tip_sha).splitlines()
             touched = [f for f in diff_cache[key]
-                       if not NON_VOIDING_PATH.search(f) and path_in_folders(f, row['folders'])]
+                       if path_in_folders(f, row['folders'])]
             if touched:
                 entry['validity'] = 'voided'
                 entry['changed_files'] = touched
                 entry['reason'] = '%d file%s changed since %s' % (len(touched), '' if len(touched) == 1 else 's', row_sha[:8])
-                continue
-            try:
-                for folder in row['folders']:
-                    git(*here, 'cat-file', '-e', row_sha + ':' + folder.rstrip('/'))
-            except ValueError:
-                entry['reason'] = 'route missing in %s at stamped commit: %s' % (repo, folder)
                 continue
         entry['validity'] = 'valid'
         entry['commit_time'] = dt.datetime.fromisoformat(git(*here, 'log', '-1', '--format=%cI', row_sha))
@@ -515,7 +563,48 @@ def cycles_without_new_valid(prior_states, current_state, commits_since_valid):
     return stale
 
 
-def format_rows_section(rows_path, whole, tip, now, prior_cycle_texts=()):
+def done_report(run_dir, text, evaluated, map_path=None):
+    lock = run_dir / 'done.json'
+    if not lock.is_file():
+        raise ValueError('run cycle.py --init <run-dir> --map <approved-map> before starting')
+    local = run_dir / 'MAP.md'
+    required = json.loads(lock.read_text(encoding='utf-8'))
+    for path in {local, map_path or local}:
+        if outcomes(path.read_text(encoding='utf-8')) != required:
+            raise ValueError(f'{path} differs from the approved outcomes in done.json')
+    entries = collections.defaultdict(list)
+    table = row_sections(text)['journey']
+    if (len(table) < 2 or _split_table_row(table[0]) != _split_table_row(JOURNEY_HEADER)
+            or not _is_separator_row(_split_table_row(table[1]))):
+        raise ValueError('restore the seeded Journey rows header in ROWS.md')
+    for line in table[2:]:
+        cells = _split_table_row(line)
+        if cells[0] in required:
+            entries[cells[0]].append(cells)
+    proofs = {r['id']: r for r in evaluated}
+    gaps = []
+    for key, promise in required.items():
+        rows = entries[key]
+        proof = proofs.get(key)
+        if not rows:
+            reason = 'missing'
+        elif len(rows) > 1:
+            reason = 'duplicate ID, update the seeded row in place'
+        elif len(rows[0]) != 6 or not proof or rows[0][1] != proof['stamp']:
+            reason = 'invalid journey row'
+        elif proof['stamp'] != 'PROVEN':
+            reason = proof['stamp']
+        elif proof['validity'] != 'valid':
+            reason = proof['reason'] or proof['validity']
+        elif not rows[0][3] or not rows[0][5]:
+            reason = 'missing lane or observation'
+        else:
+            continue
+        gaps.append(f'- {key} ({reason}) {promise}')
+    return not gaps, '\n'.join([f'{len(required) - len(gaps)}/{len(required)} outcomes proven', *gaps])
+
+
+def format_rows_section(rows_path, whole, tip, now, prior_cycle_texts=(), map_path=None):
     """Format `## Rows` with valid/voided journey proof checks, `ROWS.md` age, and informational plateau sensor."""
     text = rows_path.read_text(encoding='utf-8')
     fmt = lambda found: ', '.join('%s %d' % (k, found[k]) for k in STAMPS)
@@ -568,7 +657,8 @@ def format_rows_section(rows_path, whole, tip, now, prior_cycle_texts=()):
                 stale_cycles, stale_info['hours_since_valid']))
     else:
         out.append('- ROWS.md age: %.1f h' % rows_age_h)
-    return '\n'.join(out)
+    done = optional(lambda: done_report(rows_path.parent, text, evaluated, map_path)[1])
+    return '\n'.join([*out, '', '## Done when', '', done])
 
 
 def resolve(name, refs):
@@ -731,24 +821,45 @@ def pulse(previous, tip, map_path):
 def main(argv=None, now=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('run_dir', nargs='?', type=Path)
-    parser.add_argument('--init', action='store_true', help='Seed a self-documenting run directory')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--init', action='store_true', help='Scaffold a run. With --map, freeze Done when and seed journey rows')
+    modes.add_argument('--check-done', action='store_true',
+                       help='Require valid proof for every approved outcome at --branch <candidate SHA>')
     parser.add_argument('--force', action='store_true', help='Overwrite existing files during --init')
-    parser.add_argument('--check-driver-branch', metavar='REF',
-                        help='Verify a driver branch touches zero production files')
+    modes.add_argument('--check-driver-branch', metavar='REF',
+                       help='Verify a driver branch touches zero production files')
     parser.add_argument('--root')
     parser.add_argument('--branch')
-    parser.add_argument('--map', type=Path)
+    parser.add_argument('--map', type=Path, help='Approved MAP.md (defaults to the run copy). Use "- id: outcome" under "## Done when"')
     parser.add_argument('--base')
     parser.add_argument('--if-older-than', type=float)
     args = parser.parse_args(argv)
     if args.init:
         if args.run_dir is None:
             parser.error('run_dir is required with --init')
-        return init_run_dir(args.run_dir, base=args.base, force=args.force)
+        try:
+            return init_run_dir(args.run_dir, base=args.base, force=args.force, map_path=args.map)
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
     if args.check_driver_branch:
         return check_driver_branch(args.check_driver_branch, base=args.base)
+    if args.check_done:
+        if args.run_dir is None or not args.branch:
+            parser.error('expected --check-done <run-dir> --branch <candidate SHA>')
+        try:
+            tip = git('rev-parse', '--verify', '--end-of-options', args.branch + '^{commit}')
+            text = (args.run_dir / 'ROWS.md').read_text(encoding='utf-8')
+            tips = evidence_tips(text, tip)
+            passed, report = done_report(args.run_dir, text, evaluate_rows(text, 'journey', tips), args.map)
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            parser.error(str(exc))
+        print(tip, *candidate_lines(tips), report, sep='\n')
+        return 0 if passed else 1
     if args.run_dir is None or not args.root or not args.branch:
-        parser.error('run_dir, --root, and --branch are required unless using --init or --check-driver-branch')
+        parser.error('cycle reports require run_dir, --root and --branch')
+    local_map = args.run_dir / 'MAP.md'
+    if args.map is None and local_map.is_file():
+        args.map = local_map
     base_file = args.run_dir / 'base.sha'
     if not args.base and base_file.exists():
         # merge-base with main drifts once main is merged into the run's branch
@@ -763,7 +874,8 @@ def main(argv=None, now=None):
         age = (now.timestamp() - files[-1].stat().st_mtime) / 60
         if age < args.if_older_than and not tip.startswith('unknown:') and tip == previous:
             rows = args.run_dir / 'ROWS.md'
-            if rows.is_file() and rows.stat().st_mtime <= files[-1].stat().st_mtime:
+            inputs = [rows, args.run_dir, local_map, args.run_dir / 'done.json', args.map or local_map]
+            if rows.is_file() and all(p.stat().st_mtime <= files[-1].stat().st_mtime for p in inputs if p.exists()):
                 tips = evidence_tips(rows.read_text(encoding='utf-8'), tip)
                 previous_report = files[-1].read_text(encoding='utf-8')
                 if all(line in previous_report for line in candidate_lines(tips)):
@@ -788,7 +900,8 @@ def main(argv=None, now=None):
             '- wave %s: %s; branch hands %d of %d merged, %d started' % (r['n'], r['status'], r['merged'], r['total'], r['started']) for r in rows])
     lines += ['', '## Waves', '', optional(waves) if args.map else 'no map']
     prior_cycle_texts = [p.read_text(encoding='utf-8') for p in files]
-    lines += ['', '## Rows', '', optional(lambda: format_rows_section(args.run_dir / 'ROWS.md', whole, tip, now, prior_cycle_texts))]
+    lines += ['', '## Rows', '', optional(lambda: format_rows_section(
+        args.run_dir / 'ROWS.md', whole, tip, now, prior_cycle_texts, args.map))]
     def counted_backlog():
         found = backlog_counts((args.run_dir / 'BACKLOG.md').read_text(encoding='utf-8'))
         return ', '.join('%s %d' % (k, found[k]) for k in STATES)

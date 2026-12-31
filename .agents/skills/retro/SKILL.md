@@ -16,8 +16,8 @@ Measure what actually happened, pair it with what felt wrong, and turn systemic 
 |---|---|---|
 | `thread` | Use T3 `t3_thread_read` (messages/activity paged by item id) + `t3_thread_search` | Rulings, landings, owed lines, steers with item IDs in chat (never paste full transcripts into context) |
 | `retro` | `python .agents/skills/retro/scripts/retro.py --out .artifacts/runs/retro-YYYYMMDD-<slug> [--tree] [--branch B --base SHA] [--cycles TID] <thread-prefix>...` | `retro.json`, `retro.html`, and with `--tree`, `swimlanes.html` (redraw via `swimlanes.py <run-dir>`) |
-| `pulse` | `python .agents/skills/retro/scripts/pulse.py <base> <tip> [--map <MAP.md>] [--all]` | One-screen code churn, health counts, merge conflict cost, and estimate scoring |
-| `cycle` | `python .agents/skills/retro/scripts/cycle.py <run-dir> --root <thread> --branch <branch> --map <MAP.md> [--if-older-than <min>]` | `cycle/<n>.md` snapshot for a running `crusade` root |
+| `pulse` | `python .agents/skills/retro/scripts/pulse.py <base> <tip> [--map <MAP.md>] [--all]` | Churn, health and estimates. Use `pulse.py --worktree <starting-sha>` for a writer’s current delta |
+| `cycle` | `python .agents/skills/retro/scripts/cycle.py <run-dir> --root <thread> --branch <branch> [--if-older-than <min>]` | `cycle/<n>.md` with outstanding outcomes |
 | `cadence` | `python .agents/skills/retro/scripts/cadence.py <run-dir> --map <MAP.md> --root <thread>` | `cadence.html`: proof stamps vs. merges, voids, waves, owner messages on one axis |
 | `corpus` | `python .agents/skills/retro/scripts/corpus/run.py --project <id> --since <UTC> --until <UTC> --out .artifacts/runs/retro-YYYYMMDD-<slug>` | Project-wide events, threads, epochs, shards, commit attribution, survival, `retro.html` (`--stages` reruns one stage; label roles via `scripts/corpus/label_brief.md` + `merge_labels.py` + `render.py`) |
 | `extract` | `python .agents/skills/retro/scripts/extract_sessions.py --out .artifacts/runs/deterministic-YYYYMMDD-<slug> [--since YYYY-MM-DD]` | Reconciled Claude CLI + Codex rollout stores (`inventory.json`, `sessions.jsonl`, `turns.jsonl`) |

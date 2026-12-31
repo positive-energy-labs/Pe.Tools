@@ -2,6 +2,7 @@ import { compile } from "json-schema-to-typescript";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { registrations } from "./registrations.ts";
 import contracts from "./members.json" with { type: "json" };
 
 const members = contracts.map(({ examples, safeDefaultRequestJson, ...row }) => ({
@@ -23,6 +24,10 @@ const members = contracts.map(({ examples, safeDefaultRequestJson, ...row }) => 
 }));
 const here = import.meta.dirname;
 const root = resolve(here, "../../../..");
+const registeredWrites = registrations(
+  readFileSync(resolve(root, "dotnet/Pe.App.Generation/PeAppGeneration.cs"), "utf8"),
+  contracts,
+);
 const out = resolve(here, "../generated");
 mkdirSync(out, { recursive: true });
 const emit = (file: string, lines: string[]) =>
@@ -161,31 +166,14 @@ for (const file of files) {
     homes[kind][name] = kind + ":" + id;
 }
 const keys = Object.assign({}, ...Object.values(homes));
-const generation = readFileSync(
-  resolve(root, "dotnet/Pe.App.Generation/PeAppGeneration.cs"),
-  "utf8",
-);
 const writes: Record<string, string[]> = {};
-for (const { member, key, internal } of members) {
-  if (!member) continue;
-  const method = member
-    .split(".")
-    .slice(-2)
-    .join(".")
-    .replace(/^RequestService\./, "settings.")
-    .replace(/^ScriptingBridgeMessageHandler\./, "scripting.")
-    .replace(/^CsMemberRegistry\./, "members.");
-  const line = generation
-    .split("\n")
-    .find((l) => l.trim().split(/[(,)]/)[1] === method && l.includes("members.Add("));
-  if (!line || internal !== line.includes("requiresVia: true"))
-    throw Error("Registration drift: " + member);
-  if (line.includes("writes:"))
-    writes[key] = Array.from(line.matchAll(/"([^"]+)"/g), ([, name]) => {
+for (const [key, names] of registeredWrites)
+  writes[key] = names
+    .map((name) => {
       if (!keys[name]) throw Error(name);
       return keys[name];
-    }).sort();
-}
+    })
+    .sort();
 emit("native-homes", [
   exportValue("ownerBlobs", homes["owner-blob"]),
   exportValue("entities", homes.entity),
