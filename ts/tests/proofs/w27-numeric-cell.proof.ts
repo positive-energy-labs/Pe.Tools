@@ -44,7 +44,7 @@ try {
   var flowSf = avail.First(f => f.ParameterId == paramId);
   var markF = sdef.AddField(markSf);
   var flowF = sdef.AddField(flowSf);
-  var fo = new FormatOptions(UnitTypeId.CubicFeetPerMinute) { UseDefault = false, Accuracy = 1.0, UnitSymbol = UnitSymbolType.UST_CFM };
+  var fo = new FormatOptions(UnitTypeId.CubicFeetPerMinute) { UseDefault = false, Accuracy = 1.0 };
   flowF.SetFormatOptions(fo);
   sdef.AddFilter(new ScheduleFilter(markF.FieldId, ScheduleFilterType.Equal, "W27-01"));
   tx.Commit();
