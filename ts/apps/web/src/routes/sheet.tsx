@@ -11,7 +11,8 @@ import { Button, Empty, Input, press } from "@pe/ui/write";
 import { peClient } from "#/host/pe-client";
 import { feed } from "#/work/feed";
 import { parameterValuesWorkSpec, useParameterWork } from "#/work/parameter-work";
-import { scheduleCell } from "@pe/ui/parameters";
+import type { CommandOutcome } from "#/work/use-command";
+import { formatParameterValue, scheduleCell } from "@pe/ui/parameters";
 import { RecordedDecisions } from "#/work/recorded-decisions";
 import { WorkRoute, type WorkSurface, type WorkView } from "#/work/work-route";
 
@@ -24,6 +25,15 @@ type Reach = {
   scheduleRows: number;
   visibleRows: number;
 };
+const targetKeyOf = (t?: { uniqueId?: string; parameterId?: number; scope?: string | null }) =>
+  t?.uniqueId && Number.isInteger(t.parameterId) && (t.scope === "type" || t.scope === "instance")
+    ? canonicalTargetKey({
+        ownerKind: t.scope === "type" ? "element-type" : "element",
+        stableTargetId: t.uniqueId,
+        parameterId: t.parameterId!,
+        scope: t.scope,
+      })
+    : null;
 const EMPTY = { cat: [] as Cat[], snap: null as Snap | null, err: null as string | null };
 const readSched = async (key: string, target: A.ExecutionTarget, input = {}) => {
   const doc = target.kind === "document" ? encodeURIComponent(target.key) : null;
@@ -56,14 +66,38 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
   const [loading, setLoading] = useState(false);
   const [activeRow, setActiveRow] = useState<string | null>(null);
   const [activeCell, setActiveCell] = useState<G.GridActiveCell<GridRow> | null>(null);
+  const [appliedHold, setAppliedHold] = useState<Record<string, string> | null>(null);
   const dirtyMarkRef = useRef(0);
   const loadedMarkRef = useRef(-1);
+  const applyRef = useRef({ seq: 0, done: 0, timer: 0, deadline: 0 });
   const pick = (xs: readonly Cat[]) =>
     xs.find((c) => c.name === page.schedule || `${c.scheduleId}` === page.schedule) ?? xs[0];
   const refresh = () => setTick((n) => n + 1);
+  const quiet = (arm?: number) => {
+    const a = applyRef.current;
+    clearTimeout(a.timer);
+    if (arm !== undefined) a.deadline = arm;
+    const ms = Math.max(0, Math.min(180, a.deadline - Date.now()));
+    a.timer = a.deadline ? window.setTimeout(() => (quiet(0), refresh()), ms) : 0;
+  };
+  const onApplyStart = () => {
+    const next: Record<string, string> = {};
+    for (const [k, { edit, observed }] of Object.entries(s.work.doc?.targets ?? {}))
+      if (edit)
+        next[k] = edit.delete ? "" : formatParameterValue(edit.value, observed?.displayUnit);
+    if (Object.keys(next).length) ((applyRef.current.seq += 1), setAppliedHold(next));
+  };
+  const onApplied = (o?: CommandOutcome) =>
+    o?.kind === "done"
+      ? ((applyRef.current.done = applyRef.current.seq), quiet(Date.now() + 1200), refresh())
+      : setAppliedHold(null);
   useEffect(() => {
-    if (!target) return ((loadedMarkRef.current = -1), setSt(EMPTY), setStale(false));
+    if (!target)
+      return (
+        (loadedMarkRef.current = -1), quiet(0), setAppliedHold(null), setSt(EMPTY), setStale(false)
+      );
     let live = true;
+    const doneAtStart = applyRef.current.done;
     setLoading(true);
     const load = async (attempt: 0 | 1): Promise<void> => {
       const markBefore = dirtyMarkRef.current;
@@ -74,12 +108,9 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
       if (!live) return;
       loadedMarkRef.current = markBefore;
       setSt({ cat, snap: r ? A.scheduleGridSnapshotSchema.parse(r.snapshot) : null, err: null });
-      if (dirtyMarkRef.current > markBefore) {
-        if (attempt === 0) return load(1);
-        setStale(true);
-        setLoading(false);
-        return;
-      }
+      if (doneAtStart > 0 && doneAtStart === applyRef.current.seq) setAppliedHold(null);
+      if (dirtyMarkRef.current > markBefore)
+        return attempt === 0 ? load(1) : (setStale(true), setLoading(false));
       setStale(false);
       setLoading(false);
     };
@@ -91,12 +122,14 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
 
   useEffect(() => {
     loadedMarkRef.current = -1;
+    quiet(0);
     if (!document) return;
     const deps = [A.feedDep.document(document), A.feedDep.receipts(document)];
     const mark = () => {
       dirtyMarkRef.current += 1;
       if (loadedMarkRef.current >= 0 && dirtyMarkRef.current > loadedMarkRef.current)
         setStale(true);
+      if (applyRef.current.deadline) quiet();
     };
     const relevant = (f: A.FeedFact) => {
       if (!A.staleUnder({ seq: 0, deps }, f)) return false;
@@ -105,12 +138,8 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
       const row = (commandTable as Readonly<Record<string, { effect: string }>>)[f.event.key];
       return row?.effect !== "Read";
     };
-    return feed.subscribe({
-      fact: (f) => {
-        if (relevant(f)) mark();
-      },
-      gap: mark,
-    });
+    const stop = feed.subscribe({ fact: (f) => void (relevant(f) && mark()), gap: mark });
+    return () => (quiet(0), stop());
   }, [document]);
 
   const { cat, snap } = st;
@@ -212,6 +241,15 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
       bind: (r, c, i) => {
         const cell = scheduleCell(r.row, c, i);
         const obs = cell.observed;
+        const k = targetKeyOf(obs);
+        const heldVal = k && !s.work.doc?.targets[k]?.edit ? appliedHold?.[k] : undefined;
+        if (heldVal !== undefined)
+          return {
+            ...cell,
+            value: heldVal,
+            pending: true,
+            lockReason: `Applied (${heldVal || "blank"}) — reading back from Revit…`,
+          };
         const lockReason =
           cell.lockReason ?? (!s.work.doc ? "Reading Parameter Values Work…" : undefined);
         const hint =
@@ -222,7 +260,8 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
       },
     },
     "--pe.schedules.write",
-    refresh,
+    onApplied,
+    onApplyStart,
   );
   const typeNotices = useMemo(() => {
     const notes: string[] = [];
@@ -247,18 +286,10 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
     for (const r of visible)
       for (const b of r.bindings) {
         const t = b.targets.length === 1 ? b.targets[0] : undefined;
-        if (!t?.uniqueId || t.scope !== "type" || !Number.isInteger(t.parameterId)) continue;
-        const e =
-          held[
-            canonicalTargetKey({
-              ownerKind: "element-type",
-              stableTargetId: t.uniqueId,
-              parameterId: t.parameterId,
-              scope: "type",
-            })
-          ];
+        const k = t?.scope === "type" ? targetKeyOf(t) : null;
+        const e = k ? held[k] : undefined;
         if (e?.edit || e?.suggestion)
-          add(t.uniqueId, t.parameterName || b.parameterName || "Type parameter");
+          add(t!.uniqueId!, t!.parameterName || b.parameterName || "Type parameter");
       }
     return notes;
   }, [activeCell, visible, s.work.doc, typeReach]);

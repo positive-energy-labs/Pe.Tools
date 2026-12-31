@@ -28,6 +28,7 @@ export function ReviewedCommandButton(p: {
     readonly sentence: string | null;
     readonly rows: readonly ReactNode[];
   };
+  readonly onApplyStart?: () => void;
   readonly onDone?: (outcome: CommandOutcome) => void;
 }) {
   const cmd = useCommand();
@@ -54,6 +55,7 @@ export function ReviewedCommandButton(p: {
           sentence: [preview.note, shown?.sentence ?? `Apply ${p.label}`].filter(Boolean).join(" "),
           rows: shown?.rows ?? [],
           apply: async () => {
+            p.onApplyStart?.();
             const applied = await cmd.apply();
             p.onDone?.(applied);
             return said(applied);

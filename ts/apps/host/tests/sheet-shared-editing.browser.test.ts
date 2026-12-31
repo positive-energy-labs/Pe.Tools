@@ -253,12 +253,23 @@ function createSheetWorld() {
       });
     }
     if (key === "revit.resolve.unit-value") {
-      const text = String((payload as { text?: string }).text ?? "");
-      const num = Number(text.replace(/\s*(CFM|GPM)$/i, ""));
-      return ok(
-        Number.isFinite(num)
+      const parse = (t: string) => {
+        const num = Number(t.replace(/\s*(CFM|GPM)$/i, ""));
+        return Number.isFinite(num)
           ? { ok: true, value: num }
-          : { ok: false, refusal: "Not a valid flow" },
+          : { ok: false, refusal: "Not a valid flow" };
+      };
+      const req = payload as { text?: string; items?: readonly { text: string }[] };
+      return ok(
+        Array.isArray(req.items)
+          ? {
+              ok: true,
+              value: null,
+              text: null,
+              refusal: null,
+              results: req.items.map((i) => parse(i.text)),
+            }
+          : parse(String(req.text ?? "")),
       );
     }
     if (key === "revit.detail.parameter-values") {
@@ -1744,27 +1755,76 @@ test("Chromium: S13 snapshot load overtaken by relevant fact re-reads once, stay
     .toMatchObject({ outcome: "done" });
   await expect.poll(() => input.press("Enter")).toMatchObject({ outcome: "done" });
   await expect.poll(cellVal).toBe("v5-applied");
+  await page.evaluate(() => {
+    const cell = document.querySelector<HTMLElement>('[data-grid-cell="0:1"]')!;
+    const seen: string[] = [];
+    const obs = new MutationObserver(() => {
+      const text = cell.querySelector(".pe-grid-cell-value")?.textContent ?? "";
+      if (seen.at(-1) !== text) seen.push(text);
+    });
+    obs.observe(cell, { subtree: true, childList: true, characterData: true, attributes: true });
+    (window as unknown as { __w25Seen: string[]; __w25Stop: () => void }).__w25Seen = seen;
+    (window as unknown as { __w25Stop: () => void }).__w25Stop = () => obs.disconnect();
+    return true;
+  });
+  holdSnapshot = true;
+  const enteredPostApply = new Promise<void>((r) => {
+    onSnapshotEntered = r;
+  });
   await expect
     .poll(() => input.click({ role: "button", name: "Write to Revit" }))
     .toMatchObject({ outcome: "done" });
   await expect
     .poll(() => input.click({ role: "button", name: "apply" }))
     .toMatchObject({ outcome: "done" });
+  await enteredPostApply;
   await expect
     .poll(
       () =>
-        page.evaluate(() => ({
-          val:
-            document.querySelector('[data-grid-cell="0:1"] .pe-grid-cell-value')?.textContent ??
-            null,
-          staged:
-            document.querySelector('[data-grid-cell="0:1"]')?.getAttribute("data-staged") ?? null,
-        })),
+        page.evaluate(() => {
+          const el = document.querySelector<HTMLElement>('[data-grid-cell="0:1"]');
+          return {
+            val: el?.querySelector(".pe-grid-cell-value")?.textContent ?? null,
+            staged: el?.getAttribute("data-staged") ?? null,
+            pending: el ? "gridPending" in el.dataset : false,
+            hint: el?.getAttribute("data-hint") ?? "",
+          };
+        }),
       { timeout: 10_000 },
     )
-    .toMatchObject({ val: "v5-applied", staged: null });
+    .toMatchObject({
+      val: "v5-applied",
+      staged: null,
+      pending: true,
+      hint: expect.stringContaining("Applied"),
+    });
+  revitValue = "v5-from-revit";
+  holdSnapshot = false;
+  releaseSnapshot();
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const el = document.querySelector<HTMLElement>('[data-grid-cell="0:1"]');
+          return {
+            val: el?.querySelector(".pe-grid-cell-value")?.textContent ?? null,
+            pending: el ? "gridPending" in el.dataset : false,
+          };
+        }),
+      { timeout: 10_000 },
+    )
+    .toEqual({ val: "v5-from-revit", pending: false });
+  const w25Seen = await page.evaluate(() => {
+    (window as unknown as { __w25Stop?: () => void }).__w25Stop?.();
+    return (window as unknown as { __w25Seen?: string[] }).__w25Seen ?? [];
+  });
+  expect(w25Seen).not.toContain("v4-ext");
+  await expect.poll(isStale, { timeout: 10_000 }).toBe(false);
   await expect.poll(isBusy, { timeout: 10_000 }).toBe(false);
-  expect(revitValue).toBe("v5-applied");
+
+  revitValue = "v6-ext";
+  await emitDocFact("v6-ext");
+  await expect.poll(isStale, { timeout: 10_000 }).toBe(true);
 }, 120_000);
 
 test("Chromium: S13 cell shrink priority (old->0, arrow visible, new wins, contested staged wins), receipt & decision-set pane fit at 1600x1000", async () => {
@@ -2399,4 +2459,254 @@ test("Chromium: W27 live proof dry-run replays detail assertion and drives 525 C
   expect(finalCell.staged).toBeNull();
   expect(finalCell.val).toContain("525");
   expect(cfm).toBe(525);
+}, 120_000);
+
+test("Chromium: W23 held browser save succeeds across Pea proposal and unrelated edit, refuses same-cell human conflict with typed text kept", async () => {
+  assertWebBuilt();
+  const rows = [
+    { rowNumber: 1, elementId: 101, uniqueId: "w23-1", mark: "EQ-01", raw: "orig-1" },
+    { rowNumber: 2, elementId: 102, uniqueId: "w23-2", mark: "EQ-02", raw: "orig-2" },
+    { rowNumber: 3, elementId: 103, uniqueId: "w23-3", mark: "EQ-03", raw: "orig-3" },
+  ];
+  const canon = (uid: string) => ({
+    ownerKind: "element" as const,
+    scope: "instance" as const,
+    stableTargetId: uid,
+    parameterId: 911,
+  });
+  const targetOf = (uid: string) => {
+    const r = rows.find((item) => item.uniqueId === uid)!;
+    return {
+      documentKey: DOC_KEY,
+      elementId: r.elementId,
+      uniqueId: r.uniqueId,
+      elementLabel: r.mark,
+      parameterId: 911,
+      parameterName: "Comments",
+      scope: "instance" as const,
+      storageType: "String" as const,
+      isReadOnly: false,
+      readOnlyReason: null as string | null,
+      hasValue: true,
+      rawValue: r.raw,
+      displayValue: r.raw,
+    };
+  };
+  const host = await bootHost({
+    webRoot: webClient,
+    exchange: (_session, request) => {
+      const {
+        requestId = randomUUID(),
+        key,
+        body: payload = {},
+        target,
+        via,
+      } = JSON.parse(request.body || "{}");
+      const ok = (result: unknown) =>
+        jsonReply({ requestId, key, verdict: "ok", ranOn: target, result });
+      if (key === "host.ops.catalog")
+        return ok({
+          hostContractVersion: HOST_CONTRACT_VERSION,
+          keys: [
+            "host.ops.catalog",
+            "revit.catalog.schedules",
+            "revit.detail.schedules",
+            "revit.detail.parameter-values",
+          ],
+        });
+      if (key === "revit.catalog.schedules")
+        return ok({
+          documentTitle: "Clinic",
+          entries: [
+            {
+              scheduleId: 703,
+              scheduleUniqueId: "sched-w23",
+              name: "W23 Schedule",
+              categoryName: "Mechanical Equipment",
+              visibleBodyRowCount: rows.length,
+              isPlacedOnSheet: true,
+              isTemplate: false,
+            },
+          ],
+        });
+      if (key === "revit.detail.schedules")
+        return ok({
+          documentTitle: "Clinic",
+          entries: [
+            {
+              scheduleId: 703,
+              scheduleUniqueId: "sched-w23",
+              scheduleName: "W23 Schedule",
+              columns: [
+                { columnNumber: 0, headerText: "Mark", fieldName: "Mark" },
+                { columnNumber: 1, headerText: "Comments", fieldName: "Comments" },
+              ],
+              rows: rows.map((r) => {
+                const cur = targetOf(r.uniqueId);
+                return {
+                  rowNumber: r.rowNumber,
+                  kind: "Data",
+                  values: [r.mark, r.raw],
+                  subjectIds: [r.elementId],
+                  bindings: [
+                    {
+                      columnNumber: 1,
+                      targetElementIds: [r.elementId],
+                      parameterName: "Comments",
+                      parameterId: 911,
+                      storageType: "String",
+                      rawValue: r.raw,
+                      displayValue: r.raw,
+                      isTypeParameter: false,
+                      isEditable: true,
+                      blocker: "None",
+                      targets: [cur],
+                    },
+                  ],
+                };
+              }),
+            },
+          ],
+        });
+      if (key === "revit.detail.parameter-values") {
+        if (!via)
+          return jsonReply({ requestId, key, verdict: "failed", code: "InvalidRequest" }, 400);
+        const { edits } = payload as NativeApply;
+        return ok({
+          dryRun: true,
+          applied: 0,
+          documentKey: DOC_KEY,
+          types: [],
+          results: edits.map((e, index) => ({ index, ok: true, current: targetOf(e.uniqueId!) })),
+        });
+      }
+      return jsonReply({ requestId, key, verdict: "failed", code: "Unavailable" }, 409);
+    },
+    mcpSessions: new Map([
+      [
+        "pea-bearer",
+        {
+          thread: "work",
+          turn: randomUUID(),
+          stopRequested: false,
+          ancestors: [],
+          initiatingRole: "owner",
+        },
+      ],
+    ]),
+  });
+  onTestFinished(() => host.close());
+  const pea = await openMcpSession(host.baseUrl, { authorization: "Bearer pea-bearer" });
+  const browser = await openBrowser({ mode: "headless" });
+  onTestFinished(() => browser.close());
+  const page = await browser.page();
+  await page.send("Page.enable");
+  await page.send("Emulation.setDeviceMetricsOverride", {
+    width: 1600,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  const input = gestures(page);
+  const editCell = async (sel: string, val: string) => {
+    await expect.poll(() => input.click(sel)).toMatchObject({ outcome: "done" });
+    await expect.poll(() => input.press("Enter")).toMatchObject({ outcome: "done" });
+    await expect
+      .poll(() => input.type(".pe-grid-cell input", val, { replace: true }))
+      .toMatchObject({ outcome: "done" });
+    await expect.poll(() => input.press("Enter")).toMatchObject({ outcome: "done" });
+  };
+  const cellVal = (sel: string) =>
+    page.evaluate(
+      (s) => document.querySelector(`${s} .pe-grid-cell-value`)?.textContent ?? null,
+      sel,
+    );
+  const humanEditOnHost = async (uid: string, text: string, rev: number) => {
+    const caller = mintContext({ kind: "human", via: "local" });
+    try {
+      const res = await rawHttp(`${host.baseUrl}/pe/cells/edit`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [HOST_RUNTIME_SERVICE_HEADER]: host.serviceName,
+          [HOST_CONTEXT_HEADER]: reveal(caller),
+        },
+        body: JSON.stringify({
+          seen: [{ key: parameterValuesWork(DOC_KEY), revision: rev }],
+          edits: [
+            { target: { at: "parameter", canonical: canon(uid) }, text, observed: targetOf(uid) },
+          ],
+          meta: { surface: { kind: "route", id: "schedules" }, gestureId: randomUUID() },
+          label: "Other person edit",
+        }),
+      });
+      expect(res.status, res.text).toBe(200);
+      expect(JSON.parse(res.text), res.text).toMatchObject({ ok: true });
+    } finally {
+      retireContext(caller);
+    }
+  };
+  const readWork = async () =>
+    (await runWork(pea, "parameter-values")).parsed.result as {
+      handle: { revision: number };
+      doc: {
+        targets: Record<string, { edit?: { value?: string }; suggestion?: { value?: string } }>;
+      };
+    };
+
+  await page.send("Page.navigate", { url: `${host.baseUrl}/schedules?target=${DOC_KEY}` });
+  await expect.poll(() => cellVal('[data-grid-cell="0:1"]')).toBe("orig-1");
+
+  const holdA = await holdRequests(page, "*/pe/cells/edit*");
+  await editCell('[data-grid-cell="0:1"]', "HUMAN-WINS");
+  await holdA.asked();
+  await editCell('[data-grid-cell="1:1"]', "ROW-2-OK");
+  const rBeforePea = (await readWork()).handle.revision;
+  const peaRes = await runCells(pea, "parameter-values", rBeforePea, {
+    edits: [
+      { target: { at: "parameter", canonical: canon("w23-1") }, text: "PEA-ALT" },
+      { target: { at: "parameter", canonical: canon("w23-3") }, text: "PEA-ROW-3" },
+    ],
+  });
+  expect(peaRes.parsed, peaRes.text).toMatchObject({ status: "succeeded" });
+  await holdA.stop();
+  await expect.poll(() => cellVal('[data-grid-cell="0:1"]')).toBe("HUMAN-WINS");
+  await expect.poll(() => cellVal('[data-grid-cell="1:1"]')).toBe("ROW-2-OK");
+  await expect.poll(() => cellVal('[data-grid-cell="2:1"]')).toBe("PEA-ROW-3");
+  const docA = (await readWork()).doc.targets;
+  expect(docA[canonicalTargetKey(canon("w23-1"))]?.edit?.value).toBe("HUMAN-WINS");
+  expect(docA[canonicalTargetKey(canon("w23-1"))]?.suggestion).toBeUndefined();
+  expect(docA[canonicalTargetKey(canon("w23-2"))]?.edit?.value).toBe("ROW-2-OK");
+  expect(docA[canonicalTargetKey(canon("w23-3"))]?.suggestion?.value).toBe("PEA-ROW-3");
+
+  const holdB = await holdRequests(page, "*/pe/cells/edit*");
+  await editCell('[data-grid-cell="0:1"]', "HUMAN-OVER-UNRELATED");
+  await holdB.asked();
+  await humanEditOnHost("w23-3", "COWORKER-ROW-3", (await readWork()).handle.revision);
+  await holdB.stop();
+  await expect.poll(() => cellVal('[data-grid-cell="0:1"]')).toBe("HUMAN-OVER-UNRELATED");
+  await expect.poll(() => cellVal('[data-grid-cell="2:1"]')).toBe("COWORKER-ROW-3");
+
+  const holdC = await holdRequests(page, "*/pe/cells/edit*");
+  await editCell('[data-grid-cell="0:1"]', "MY-TYPED-VALUE");
+  await holdC.asked();
+  await humanEditOnHost("w23-1", "COWORKER-SAME-CELL", (await readWork()).handle.revision);
+  await holdC.stop();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const el = document.querySelector<HTMLElement>('[data-grid-cell="0:1"]');
+        return {
+          input: el?.querySelector<HTMLInputElement>("input")?.value ?? null,
+          alert: el?.querySelector('[role="alert"]')?.textContent ?? null,
+        };
+      }),
+    )
+    .toEqual({
+      input: "MY-TYPED-VALUE",
+      alert: "This changed while you were working. Review the updated values, then try again.",
+    });
+  expect((await readWork()).doc.targets[canonicalTargetKey(canon("w23-1"))]?.edit?.value).toBe(
+    "COWORKER-SAME-CELL",
+  );
 }, 120_000);

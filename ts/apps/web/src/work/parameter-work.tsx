@@ -33,6 +33,7 @@ export function useParameterWork<R>(
   grid: ParameterGrid<R>,
   name: `--pe.${string}`,
   onDone?: (outcome?: CommandOutcome) => void,
+  onApplyStart?: () => void,
 ) {
   const table = useParameterTable(work, grid, s.onWorkOutcome, s.readOnly);
   const actions = { work, target: s.place.target, onDone };
@@ -43,6 +44,7 @@ export function useParameterWork<R>(
       command={handle("sheet.apply")}
       label="Write to Revit"
       {...actions}
+      onApplyStart={onApplyStart}
       refusal={s.writeRefusal ?? table.refusal}
       prepare={async () => ({ targets: table.targets })}
       present={(plan) => table.present(plan)}
