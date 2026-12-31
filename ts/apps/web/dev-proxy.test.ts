@@ -109,15 +109,15 @@ test("P-036 & P-044(c): dead POST /pe/reading is removed and borrowed-mode dev-p
     });
     expect(matrixReadRes.status).toBe(403);
 
-    const matrixCallRes = await fetch(`${proxyOrigin}/call`, {
+    const transactCallRes = await fetch(`${proxyOrigin}/call`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         [HOST_RUNTIME_SERVICE_HEADER]: serviceName,
       },
-      body: JSON.stringify({ key: "revit.matrix.loaded-families", request: {} }),
+      body: JSON.stringify({ key: "family.loadTest", request: {} }),
     });
-    expect(matrixCallRes.status).toBe(403);
+    expect(transactCallRes.status).toBe(403);
 
     const badReadRes = await fetch(`${proxyOrigin}/pe/reads/value`, {
       method: "POST",

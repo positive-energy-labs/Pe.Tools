@@ -98,7 +98,12 @@ async function boot(isolatedRoot?: string, stamp: { state?: string; unread?: boo
           sent.push(body);
           return heal(body, false);
         },
-        "ducts.assign-fan": () => ({ ...body, previewOnly: false, outcome: "assigned" }),
+        "ducts.assign-fan": () => ({
+          systemId: body.systemId,
+          unitId: body.unitId,
+          previewOnly: false,
+          outcome: "assigned",
+        }),
       };
       const answer = answers[key];
       if (!answer || (key === "project.home.get" && stamp.unread))
