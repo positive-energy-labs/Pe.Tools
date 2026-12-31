@@ -192,6 +192,28 @@ el.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.Set("inst-3-exte
 tx.Commit();
 Result(true);`;
 
+const INDEPENDENT_REACH_COUNT = `
+var scheduleId = Arg<long>("scheduleId");
+var typeUniqueId = Arg<string>("typeUniqueId");
+var symbol = (FamilySymbol)doc.GetElement(typeUniqueId);
+var allPlaced = new FilteredElementCollector(doc)
+  .OfCategory(BuiltInCategory.OST_MechanicalEquipment)
+  .WherePasses(new FamilyInstanceFilter(doc, symbol.Id))
+  .OfType<FamilyInstance>()
+  .ToList();
+var visibleIds = new FilteredElementCollector(doc, new ElementId(scheduleId))
+  .WhereElementIsNotElementType()
+  .ToElementIds()
+  .Select(i => i.Value)
+  .ToHashSet();
+Result(new {
+  typeUniqueId = symbol.UniqueId,
+  typeName = $"{symbol.FamilyName}: {symbol.Name}",
+  placedCount = allPlaced.Count,
+  visibleCount = allPlaced.Count(fi => visibleIds.Contains(fi.Id.Value)),
+  hiddenCount = allPlaced.Count(fi => !visibleIds.Contains(fi.Id.Value)),
+});`;
+
 async function openLoopbackMcp(baseUrl: string, signal: AbortSignal, bearer?: string) {
   const endpoint = new URL("/pe/mcp", baseUrl).href;
   const auth: Record<string, string> = bearer ? { authorization: `Bearer ${bearer}` } : {};
@@ -448,6 +470,44 @@ test(
 
     const snap = (await readSched("schedule.grid.snapshot", { scheduleId: seeded.scheduleId }))
       .snapshot as Snapshot;
+    const independentReach = await proof.script<{
+      typeUniqueId: string;
+      typeName: string;
+      placedCount: number;
+      visibleCount: number;
+      hiddenCount: number;
+    }>(INDEPENDENT_REACH_COUNT, {
+      input: { scheduleId: seeded.scheduleId, typeUniqueId: seeded.typeUniqueId },
+    });
+    const snapshotTypes = (snap.types ?? []).map((t) => ({
+      uniqueId: t.uniqueId,
+      name: t.name,
+      affectedCount: t.affectedCount ?? null,
+      uncounted: t.uncounted ?? null,
+    }));
+    const matchedReach =
+      snapshotTypes.find((t) => t.uniqueId === independentReach.typeUniqueId) ?? null;
+    const reachComparison = {
+      independent: independentReach,
+      snapshotTypes,
+      matchedByTypeUniqueId: matchedReach,
+      exactMatch:
+        matchedReach?.uniqueId === independentReach.typeUniqueId &&
+        matchedReach?.affectedCount === independentReach.placedCount &&
+        independentReach.placedCount === 37,
+    };
+    writeFileSync(
+      join(evidence, "reach-comparison.json"),
+      JSON.stringify(reachComparison, null, 2),
+    );
+    console.log("S13 REACH COMPARISON:", JSON.stringify(reachComparison, null, 2));
+    expect(independentReach.placedCount).toBe(37);
+    expect(matchedReach, JSON.stringify(reachComparison)).toBeTruthy();
+    expect(matchedReach!.uniqueId).toBe(independentReach.typeUniqueId);
+    expect(matchedReach!.affectedCount, JSON.stringify(reachComparison)).toBe(
+      independentReach.placedCount,
+    );
+
     const dataRows = snap.rows.filter((r) => r.kind === "Data");
     expect(dataRows).toHaveLength(2);
 
@@ -604,6 +664,7 @@ test(
     const report = {
       evidence,
       seeded,
+      reachComparison,
       driven,
       dupCheck,
       readback: {
