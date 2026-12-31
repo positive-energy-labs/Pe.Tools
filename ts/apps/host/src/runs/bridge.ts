@@ -2,6 +2,7 @@ import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
+import { peaIndex } from "@pe/mcps";
 import { readDocument } from "@pe/mcps/documents";
 import { httpRoutes } from "@pe/host-contracts/agent/pe-api";
 import type { InProcDoor, RequestIdentityValue } from "@pe/host-core";
@@ -56,8 +57,56 @@ export const requestSchema = target
     timeoutMs: z.int().positive().max(600000).default(120000),
   })
   .refine(valid, "Choose source or member. Irreversible calls require commit.")
-  .refine((r) => !r.member || r.member.startsWith(r.language + ":"), "Member language mismatch");
+  .superRefine((r, ctx) => {
+    if (r.member && !r.member.startsWith(r.language + ":"))
+      ctx.addIssue({
+        code: "custom",
+        path: ["member"],
+        message: `Member language mismatch: expected "${r.language}:..."${
+          r.member.startsWith("route:")
+            ? ' (call Host routes in a TypeScript source run with import { host } from "@pe/sdk")'
+            : ""
+        }`,
+      });
+  });
 export type RunRequest = z.infer<typeof requestSchema>;
+
+type MemberParam = { name: string; optional: boolean; primitive: boolean };
+function parseSignature(signature: string): MemberParam[] | null {
+  const open = signature.indexOf("(");
+  if (open < 0) return null;
+  let depth = 0,
+    start = open + 1;
+  const parts: string[] = [];
+  for (let i = open; i < signature.length; i++) {
+    const ch = signature[i]!;
+    if ("({[<".includes(ch)) depth++;
+    else if (")}]>".includes(ch) && --depth === 0) {
+      const last = signature.slice(start, i).trim();
+      if (last) parts.push(last);
+      return parts.map((part) => {
+        const m = /^([A-Za-z_$][\w$]*)(\?)?\s*:\s*(.+)$/.exec(part);
+        if (!m) return { name: part, optional: false, primitive: false };
+        const primitive = /^(?:number|string|boolean)(?:\s*\|\s*(?:null|undefined))*$/.test(
+          m[3]!.trim(),
+        );
+        return { name: m[1]!, optional: Boolean(m[2]), primitive };
+      });
+    } else if (ch === "," && depth === 1) {
+      parts.push(signature.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  return null;
+}
+const ductsSymbols = new Map(
+  peaIndex.symbols
+    .filter((s) => s.id.startsWith("ts:@pe/ducts#"))
+    .map((s) => [
+      s.name,
+      { kind: s.kind, params: s.kind === "function" ? parseSignature(s.signature) : null },
+    ]),
+);
 
 export function typescript(request: RunRequest) {
   if (request.source) return request.source;
@@ -86,7 +135,66 @@ export function typescript(request: RunRequest) {
   }
   const name = /^ts:@pe\/ducts[.#]([A-Za-z_$][\w$]*)$/.exec(request.member!)?.[1];
   if (!name) throw Error("Expected ts:@pe/ducts#<export> or a public Revit SDK member");
-  return `import {${name} as member} from "@pe/ducts"; export default (input:unknown) => member(input)`;
+  const indexed = ductsSymbols.get(name);
+  if (indexed?.kind === "type")
+    return `export default () => { throw Error(${JSON.stringify(`ts:@pe/ducts#${name} is a type, not a callable member`)}); }`;
+  const meta = JSON.stringify(indexed?.params ?? null);
+  return `import {${name} as member} from "@pe/ducts";
+const hasNaN = (v: unknown): boolean => typeof v === "number" ? Number.isNaN(v) : Array.isArray(v) ? v.some(hasNaN) : !!v && typeof v === "object" && Object.values(v).some(hasNaN);
+const runtimeParams = (fn: Function) => {
+  const m = /^(?:async\\s+)?(?:function(?:\\s+[\\w$]*)?\\s*)?\\(([^)]*)\\)/.exec(Function.prototype.toString.call(fn).trim());
+  const raw = m?.[1]?.trim();
+  return !m ? null : !raw ? [] : raw.split(",").map((p) => { const [l, r] = p.split("="); return { name: (l ?? "").trim().replace(/^\\.\\.\\./, ""), optional: r !== undefined, primitive: false }; });
+};
+export default (input: unknown) => {
+  const name = ${JSON.stringify(name)};
+  if (typeof member !== "function") {
+    if (member === undefined) throw Error("Unknown @pe/ducts export: " + name);
+    if (input !== undefined) throw Error("@pe/ducts#" + name + " is not a function");
+    return member;
+  }
+  const params = ${meta} ?? runtimeParams(member);
+  const min = params ? params.filter((p: { optional: boolean }) => !p.optional).length : member.length;
+  const max = params ? params.length : member.length;
+  const sig = params ? name + "(" + params.map((p: { name: string; optional: boolean }) => p.name + (p.optional ? "?" : "")).join(", ") + ")" : name;
+  const plain = typeof input === "object" && input !== null && !Array.isArray(input);
+  let args: unknown[];
+  if (max === 0) {
+    if (input !== undefined && !(Array.isArray(input) && input.length === 0)) throw Error(sig + " takes no arguments");
+    args = [];
+  } else if (max === 1) {
+    if (min === 1 && input === undefined) throw Error(sig + " requires 1 argument");
+    if (Array.isArray(input) && params?.[0]?.primitive) {
+      if (input.length !== 1) throw Error(sig + " expects 1 argument, got " + input.length);
+      args = [input[0]];
+    } else if (plain && params?.[0]?.primitive) {
+      const rec = input as Record<string, unknown>, ks = Object.keys(rec);
+      if (ks.length !== 1 || !(params[0].name in rec)) throw Error(sig + " expects " + params[0].name + ", got {" + ks.join(", ") + "}");
+      args = [rec[params[0].name]];
+    } else args = [input];
+  } else if (Array.isArray(input)) {
+    if (input.length < min || input.length > max) throw Error(sig + " expects " + (min === max ? min : min + ".." + max) + " arguments, got " + input.length);
+    args = input;
+  } else if (plain && params) {
+    const rec = input as Record<string, unknown>, ks = Object.keys(rec);
+    const names = new Set(params.map((p: { name: string }) => p.name));
+    const unknown = ks.filter((k) => !names.has(k));
+    const missing = params.filter((p: { name: string; optional: boolean }) => !p.optional && rec[p.name] === undefined).map((p: { name: string }) => p.name);
+    if (min > 1 || params[0]?.primitive) {
+      if (unknown.length) throw Error(sig + " got unknown argument(s): " + unknown.join(", "));
+      if (missing.length) throw Error(sig + " missing required argument(s): " + missing.join(", "));
+      args = params.map((p: { name: string }) => rec[p.name]);
+    } else if (ks.length > 1 && !unknown.length && !missing.length) args = params.map((p: { name: string }) => rec[p.name]);
+    else args = [input];
+  } else {
+    if (min > 1) throw Error(sig + " expects " + (min === max ? min : min + ".." + max) + " arguments; pass an array or object");
+    if (min === 1 && input === undefined) throw Error(sig + " requires " + (params?.[0]?.name ?? "an argument"));
+    args = input === undefined ? [] : [input];
+  }
+  const out = (member as (...a: unknown[]) => unknown)(...args);
+  if (hasNaN(out)) throw Error(sig + " produced NaN; check argument types and values");
+  return out;
+};`;
 }
 
 export function desktopPipe(operator: RevitAgentClient, config: DesktopHostConfigValue) {
