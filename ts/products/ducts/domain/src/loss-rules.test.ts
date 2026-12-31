@@ -266,7 +266,10 @@ it("a rectangular takeoff where air joins prices on ER5-1 at its real Ab/Ac, Cb 
     table: "ER5-1",
     coefficient: table,
     inputs: { res: "Cb", x: 0.4, y: abAc, z: 1, xLabel: "Qb/Qc", yLabel: "Ab/Ac", zLabel: "As/Ac" },
-    notes: ["ER5-1 is a smooth-radius wye; this takeoff is read on it with As = Ac"],
+    notes: [
+      "default table for tap-converging-rect",
+      "ER5-1 is a smooth-radius wye; this takeoff is read on it with As = Ac",
+    ],
   });
   expect(cb.lossInWg).toBeCloseTo(
     table * friction(sectionOf("rectangular", null, 12, 8)!, 400, 0).pv,

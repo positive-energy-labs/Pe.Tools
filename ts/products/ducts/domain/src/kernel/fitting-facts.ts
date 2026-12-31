@@ -82,7 +82,7 @@ export function fittingFacts({
   converging,
   bullhead,
 }: FittingTraversal): FittingFacts {
-  const tap = isTap(node);
+  const tap = isTap(node) || (node.kind === "terminal" && !!main);
   const transition = node.partType === "Transition";
   const physical = transition ? transitionGeometry(node) : null;
   const walked = physical != null && physical.inlet == null;
@@ -148,13 +148,17 @@ export function fittingFacts({
 const dist = (p: number[], q: number[]) => Math.hypot(...p.map((v, k) => v - q[k]!));
 
 export function tapDistance(duct: Segment, tap: Node, upstream: Connector | undefined): number {
+  const curve = duct.connectors.find((c) => peerTarget(c)?.elementId === tap.id);
+  const at = curve?.point ?? tap.point;
+  if (!at) throw Error(`Tap ${tap.id} has no position in this snapshot`);
+  return ductStation(duct, at, upstream);
+}
+
+export function ductStation(duct: Segment, at: number[], upstream?: Connector): number {
   const poly = duct.polyline;
   const legs = poly.slice(1).map((p, i) => dist(p, poly[i]!));
   const total = legs.reduce((a, b) => a + b, 0);
   if (total <= 0) return 0;
-  const curve = duct.connectors.find((c) => peerTarget(c)?.elementId === tap.id);
-  const at = curve?.point ?? tap.point;
-  if (!at) throw Error(`Tap ${tap.id} has no position in this snapshot`);
   let best = { d: Infinity, s: 0 };
   let run = 0;
   poly.slice(1).forEach((b, i) => {
@@ -190,6 +194,7 @@ export function splitTappedDuct(args: {
   duct: Segment;
   upstream: Connector | undefined;
   upstreamCfm: number;
+  startFt?: number;
   taps: readonly TapOn[];
   leaveBy?: number | null;
 }): DuctPiece[] {
@@ -199,11 +204,12 @@ export function splitTappedDuct(args: {
     .sort((a, b) => a.pos - b.pos || a.tap.id - b.tap.id);
   const pieces: DuctPiece[] = [];
   let q = upstreamCfm;
-  let at = 0;
+  let at = args.startFt ?? 0;
   const run = (lengthFt: number, cfm: number) => {
     if (lengthFt > 1e-9) pieces.push({ kind: "friction", lengthFt, cfm });
   };
   for (const t of ordered) {
+    if (t.pos < at) continue;
     run(t.pos - at, q);
     at = t.pos;
     if (t.tap.id === leaveBy) {

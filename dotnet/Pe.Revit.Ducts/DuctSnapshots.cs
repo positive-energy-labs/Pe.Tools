@@ -658,6 +658,8 @@ public static class DuctSnapshots {
                 var (fanCfm, fanFrom) = SlotFlow(e, slots.FanFlow);
                 flowParameter = fanFrom;
                 facts.Add(Fact("fanFlow", fanCfm, "cfm", DuctProvenance.DesignerStated));
+                if (fanFrom is null && SlotFlow(e, "Air Flow").Cfm is { } airFlow)
+                    facts.Add(Fact("slot:Air Flow", airFlow, "cfm", DuctProvenance.DesignerStated));
                 var mark = label;
                 if (string.IsNullOrEmpty(mark)) mark = Text(e, BuiltInParameter.ALL_MODEL_MARK);
                 if (string.IsNullOrEmpty(mark) && fi?.Symbol is { } symbol) mark = Text(symbol, BuiltInParameter.ALL_MODEL_TYPE_MARK);

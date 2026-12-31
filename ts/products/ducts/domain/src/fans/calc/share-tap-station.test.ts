@@ -42,12 +42,10 @@ function replay(unitId: number, mirrored = false, supply = false) {
     inputs: inputsFor(snapshot, {}),
     grids: privateGrids,
   });
-  const leg = Object.values(sheet.legs).find(
-    (l) => l.elementId === duct.id && l.testVisiblePieceReceipt,
-  )!;
+  const leg = Object.values(sheet.legs).find((l) => l.elementId === duct.id && l.reaches)!;
   expect(leg).toBeDefined();
-  expect(Object.keys(leg)).not.toContain("testVisiblePieceReceipt");
-  for (const p of leg.testVisiblePieceReceipt!) {
+  expect(Object.keys(leg)).toContain("reaches");
+  for (const p of leg.reaches!) {
     expect(p.lossInWg).not.toBeNull();
     expect(p.lossInWg).toBeCloseTo(
       friction(
@@ -59,7 +57,7 @@ function replay(unitId: number, mirrored = false, supply = false) {
       12,
     );
   }
-  return leg.testVisiblePieceReceipt!.map((p) => ({
+  return leg.reaches!.map((p) => ({
     length: p.lengthFt,
     cfm: p.cfm,
     drop: p.lossInWg,
@@ -121,10 +119,10 @@ it("P-106: a sibling-only tap charges straight Cs and names the passed tap on th
   const straight = sheet.fittings.find((p) => p.elementId === 14086100)!;
   expect(straight.lossInWg).not.toBeNull();
   expect(straight.lossInWg).not.toBe(0);
-  expect(leg.testVisiblePieceReceipt).toHaveLength(2);
-  expect(leg.testVisiblePieceReceipt!.every((p) => p.lossInWg != null)).toBe(true);
+  expect(leg.reaches).toHaveLength(2);
+  expect(leg.reaches!.every((p) => p.lossInWg != null)).toBe(true);
   expect(leg.lossInWg).toBeCloseTo(
-    leg.testVisiblePieceReceipt!.reduce((sum, p) => sum + p.lossInWg!, 0) + straight.lossInWg!,
+    leg.reaches!.reduce((sum, p) => sum + p.lossInWg!, 0) + straight.lossInWg!,
     12,
   );
   expect(leg.lossSource.ref).toContain("1 tap(s) passed (Cs: 14086100)");
@@ -161,10 +159,10 @@ it.each([false, true])("P-107: typed branch drop replaces Cs only when refused=%
     expect(after.fittings.find((p) => p.elementId === 14086100)).toMatchObject({ table: "SD5-9" });
   } else {
     expect(leg(before).lossInWg).toBeNull();
-    expect(leg(after).testVisiblePieceReceipt).toHaveLength(2);
-    expect(leg(after).testVisiblePieceReceipt!.every((p) => p.lossInWg != null)).toBe(true);
+    expect(leg(after).reaches).toHaveLength(2);
+    expect(leg(after).reaches!.every((p) => p.lossInWg != null)).toBe(true);
     expect(leg(after).lossInWg).toBeCloseTo(
-      leg(after).testVisiblePieceReceipt!.reduce((sum, p) => sum + p.lossInWg!, 0) + 0.123,
+      leg(after).reaches!.reduce((sum, p) => sum + p.lossInWg!, 0) + 0.123,
       12,
     );
     expect(leg(after).lossSource.ref).toContain(

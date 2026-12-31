@@ -348,6 +348,23 @@ function overview(entry: CalcModel): DuctsCalcOverview {
     ret = side("return");
   return {
     kind: "overview",
+    warnings: [
+      ...entry.value.notes.filter((n) => n.kind === "flow-conflict").map((n) => n.text),
+      ...new Set(
+        Object.values(entry.value.legs).flatMap((l) =>
+          l.lossSource.kind === "default" && l.lossInWg
+            ? [`Default ${l.kind} drop ${l.lossInWg} in-wg (${l.lossSource.ref})`]
+            : [],
+        ),
+      ),
+      ...new Set(
+        entry.value.fittings.flatMap((f) =>
+          f.table && (f.tableSource === "default" || f.tableSource === "fallback")
+            ? [`${f.rule} uses ${f.tableSource} table ${f.table}`]
+            : [],
+        ),
+      ),
+    ],
     mode: entry.mode,
     target: entry.target,
     basis: entry.value.basis,

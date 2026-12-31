@@ -489,20 +489,47 @@ test(
       writeFileSync(join(p.evidence, name + ".json"), JSON.stringify(value));
     const before = await stateOf(p);
     const raw = await p.script<{
-      terminals: { id: number; cfm: number | null }[];
+      terminals: { id: number; cfm: number | null; pressure: number | null }[];
+      equipment: { id: number; cfm: number | null; exhaust: number[] }[];
       fittings: number[];
+      stored: Record<string, string>;
     }>(`using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Mechanical;
+using Autodesk.Revit.DB.ExternalService;
 IEnumerable<Element> All(BuiltInCategory category) => new FilteredElementCollector(doc).OfCategory(category).WhereElementIsNotElementType();
 double? Cfm(Parameter p) => p is { HasValue: true, StorageType: StorageType.Double } ? p.AsDouble() * 60 : (double?)null;
+double? Pressure(Element e) {
+    var parameter = e.LookupParameter("Pressure Drop") ?? (e as FamilyInstance)?.Symbol.LookupParameter("Pressure Drop");
+    if (parameter is { HasValue: true, StorageType: StorageType.Double } && parameter.Definition.GetDataType() == SpecTypeId.HvacPressure)
+        return UnitUtils.ConvertFromInternalUnits(parameter.AsDouble(), UnitTypeId.InchesOfWater60DegreesFahrenheit);
+    var port = (e as FamilyInstance)?.MEPModel?.ConnectorManager?.Connectors.Cast<Connector>()
+        .FirstOrDefault(c => c.Domain == Autodesk.Revit.DB.Domain.DomainHvac && c.ConnectorType != ConnectorType.Logical);
+    if (port == null || port.AssignedDuctLossMethod != DuctLossMethodType.SpecificLoss) return null;
+    return UnitUtils.ConvertFromInternalUnits(port.AssignedPressureDrop, UnitTypeId.InchesOfWater60DegreesFahrenheit);
+}
 var terminals = All(BuiltInCategory.OST_DuctTerminal).Select(e => new {
     id = e.Id.Value, cfm = Cfm(e.LookupParameter("Flow")), builtin = Cfm(e.get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_PARAM)),
-    drop = e.LookupParameter("Pressure Drop")?.AsValueString()
+    pressure = Pressure(e), drop = e.LookupParameter("Pressure Drop")?.AsValueString()
 }).ToList();
-var equipment = All(BuiltInCategory.OST_MechanicalEquipment).Select(e => new {
-    id = e.Id.Value, parameters = e.Parameters.Cast<Parameter>().Where(v => v.Definition.GetDataType() == SpecTypeId.AirFlow)
-        .Select(v => new { name = v.Definition.Name, cfm = Cfm(v) }).ToList()
+var equipment = All(BuiltInCategory.OST_MechanicalEquipment).OfType<FamilyInstance>().Select(e => new {
+    id = e.Id.Value, cfm = Cfm(e.Symbol.LookupParameter("Air Flow")),
+    exhaust = e.MEPModel.ConnectorManager.Connectors.Cast<Connector>()
+        .Where(c => c.Domain == Autodesk.Revit.DB.Domain.DomainHvac && c.ConnectorType != ConnectorType.Logical && c.DuctSystemType == DuctSystemType.ExhaustAir)
+        .Select(c=>c.Id).ToList()
 }).ToList();
-Result(new { terminals, equipment, fittings = All(BuiltInCategory.OST_DuctFitting).Select(e => e.Id.Value).ToList() });`);
+var service = ExternalServiceRegistry.GetService(ExternalServices.BuiltInExternalServices.DuctFittingAndAccessoryPressureDropService);
+var server = new Guid("8baf7d75-8b9b-46d0-b8ce-3ad1c19e6b19");
+var schema = ((IDuctFittingAndAccessoryPressureDropServer)service.GetServer(server)).GetDataSchema();
+var field = schema.GetField("ASHRAETableName");
+var parts = All(BuiltInCategory.OST_DuctFitting).ToList();
+var stored = new Dictionary<string,string>();
+foreach (var e in parts) {
+    var method = e.get_Parameter(BuiltInParameter.RBS_DUCT_FITTING_LOSS_METHOD_SERVER_PARAM)?.AsString();
+    if (!Guid.TryParse(method, out var guid) || guid != server) continue;
+    var entity = e.GetEntity(schema);
+    if (entity.IsValid() && entity.Get<string>(field) is { Length: > 0 } name) stored[e.Id.Value.ToString()] = name;
+}
+Result(new { terminals, equipment, fittings = parts.Select(e => e.Id.Value).ToList(), stored });`);
     save("revit", raw);
     const roster = await p.host.run("fans.roster", {});
     save("roster", roster);
@@ -520,29 +547,173 @@ Result(new { terminals, equipment, fittings = All(BuiltInCategory.OST_DuctFittin
     const flows = new Map(
       raw.terminals.filter((t) => t.cfm && t.cfm > 0).map((t) => [t.id, t.cfm!]),
     );
-    let checked = 0;
-    for (const { unitId, portIndex } of roster.rows) {
+    expect.soft(flows.size).toBeGreaterThan(0);
+    expect.soft(roster.slots.find((s) => s.slot === roster.activeSlot)).toMatchObject({
+      covered: flows.size,
+      total: raw.terminals.length,
+    });
+    expect.soft(new Set(fittings.map((f) => f.id))).toEqual(new Set(raw.fittings));
+    expect.soft(Object.keys(raw.stored).length).toBeGreaterThan(0);
+    for (const f of fittings) expect.soft(f.loss?.table ?? null).toBe(raw.stored[f.id] ?? null);
+    const expectedExhaust = raw.equipment.flatMap((e) => e.exhaust.map((index) => [e.id, index]));
+    expect.soft(expectedExhaust.length).toBeGreaterThan(0);
+    expect
+      .soft(
+        roster.rows
+          .filter((r) => r.side === "exhaust")
+          .map((r) => [r.unitId, r.portIndex])
+          .sort(),
+      )
+      .toEqual(expectedExhaust.sort());
+    const walked = new Set<number>();
+    const prices = new Map<number, unknown[]>();
+    const checked = new Set<number>();
+    const storedPrices = new Set<string>();
+    let completed = 0,
+      split = 0;
+    let conflicts = 0,
+      missingExhaust = 0;
+    const captured = new Set<number>();
+    for (const { unitId, portIndex, side } of roster.rows) {
       const asked = { mode: "fan" as const, unitId, portIndex };
-      save(
-        `walk-${unitId}`,
-        await p.host.run("ducts.snapshot.walk", {
-          selector: { kind: "from", unitId, candidateBoxIn: 36 },
-          slots: { terminalFlow: roster.activeSlot },
-        }),
-      );
+      if (!captured.has(unitId))
+        save(
+          `walk-${unitId}`,
+          await p.host.run("ducts.snapshot.walk", {
+            selector: { kind: "from", unitId, candidateBoxIn: 36 },
+            slots: { terminalFlow: roster.activeSlot },
+          }),
+        );
+      captured.add(unitId);
       const overview = await p.host.run("fans.calc-detail", asked);
       const detail = await p.host.run("fans.calc-detail", { ...asked, detail: { kind: "inputs" } });
       save(`fan-${unitId}-${portIndex}`, { overview, detail });
-      if (detail.kind !== "inputs") throw Error(detail.kind);
-      for (const [id, { cfm }] of Object.entries(detail.inputs.terminals)) {
-        const read = flows.get(Number(id));
+      if (detail.kind !== "inputs" || overview.kind !== "overview") throw Error(detail.kind);
+      const worksheet = await p.host.run("fans.calc-detail", {
+        ...asked,
+        basis: overview.basis,
+        detail: { kind: "worksheet" },
+      });
+      if (worksheet.kind !== "worksheet") throw Error(worksheet.kind);
+      save(`worksheet-${unitId}-${portIndex}`, worksheet);
+      const unit = raw.equipment.find((e) => e.id === unitId)!;
+      if (side === "exhaust" && overview.blockers.some((b) => b.kind === "no-flow")) {
+        expect.soft(overview.claim?.kind).toBe("incomplete");
+        expect.soft(overview.totals?.requiredEspInWg).toBeNull();
+        missingExhaust++;
+      }
+      if (side === "supply" && unit.cfm != null && unit.cfm > 0) {
+        expect.soft(detail.inputs.units[unitId]?.cfm.value).toBeCloseTo(unit.cfm, 3);
+        const sum = [...new Set(worksheet.supply.runs.map((r) => r.end.elementId))].reduce(
+          (v, id) => v + (flows.get(id) ?? 0),
+          0,
+        );
+        if (Math.abs(unit.cfm - sum) > 0.5) {
+          expect
+            .soft(
+              overview.warnings?.some(
+                (s) => s.includes("conflicts") && s.includes(Number(sum.toFixed(6)) + " cfm"),
+              ),
+            )
+            .toBe(true);
+          conflicts++;
+        }
+      }
+      for (const leg of Object.values(worksheet.legs)) {
+        const reaches = leg.reaches ?? [];
+        if (new Set(reaches.map((r) => r.cfm)).size < 2) continue;
+        split++;
+        const straight = leg.straightLosses ?? [];
+        expect.soft(straight.length).toBeGreaterThan(0);
+        for (const loss of straight) {
+          if (loss.lossInWg == null) expect.soft(loss.ref).toMatch(/\S/);
+        }
+        if (leg.lossInWg != null && [...reaches, ...straight].every((p) => p.lossInWg != null))
+          expect.soft(leg.lossInWg).toBeCloseTo(
+            [...reaches, ...straight].reduce((a, p) => a + p.lossInWg!, 0),
+            6,
+          );
+      }
+      if (overview.claim?.kind === "complete") {
+        completed++;
+        const total = (["supply", "return"] as const).reduce(
+          (sum, side) =>
+            sum +
+            overview.totals![side].allowanceInWg +
+            Math.max(
+              0,
+              ...worksheet[side].runs.map((r) =>
+                r.legIds.reduce((v, k) => v + worksheet.legs[k]!.lossInWg!, 0),
+              ),
+            ),
+          0,
+        );
+        expect.soft(overview.totals?.requiredEspInWg).toBeCloseTo(total, 5);
+      }
+      for (const row of detail.fittings) {
+        if (row.elementId == null) continue;
+        const id = row.elementId;
+        prices.set(id, [
+          ...(prices.get(id) ?? []),
+          {
+            unitId,
+            portIndex,
+            table: row.table,
+            source: row.tableSource,
+            unpriced: row.unpriced,
+            loss: row.lossInWg,
+          },
+        ]);
+        const stored = raw.stored[id];
+        if (stored && row.lossInWg != null) {
+          storedPrices.add(stored);
+          expect.soft(row.table).toBe(stored.trim().toUpperCase());
+          expect.soft(row.tableSource).toBe("stored");
+        }
+      }
+      const elements = await p.host.run("fans.calc-detail", {
+        ...asked,
+        detail: { kind: "elements" },
+      });
+      if (elements.kind !== "elements") throw Error(elements.kind);
+      expect
+        .soft(overview.blockers.filter((b) => b.kind === "no-flow" && flows.has(b.elementId)))
+        .toEqual([]);
+      for (const id of elements.walkedElementIds) {
+        walked.add(id);
+        const read = flows.get(id);
         if (read == null) continue;
-        expect(cfm.source).toBe("model");
-        expect(cfm.value).toBeCloseTo(read, 3);
-        checked++;
+        const cfm = detail.inputs.terminals[String(id)]?.cfm;
+        expect.soft(cfm?.source, `fan ${unitId} outlet ${id}`).toBe("model");
+        expect.soft(cfm?.value).toBeCloseTo(read, 3);
+        const pressure = raw.terminals.find((t) => t.id === id)!.pressure;
+        if (pressure != null && pressure > 0) {
+          const drop = detail.inputs.terminals[id]?.drop;
+          expect.soft(drop?.source).toBe("model");
+          expect.soft(drop?.value).toBeCloseTo(pressure, 4);
+        }
+        checked.add(id);
       }
     }
-    expect(checked).toBeGreaterThan(0);
-    expect(await stateOf(p)).toEqual(before);
+    save(
+      "census",
+      fittings.map((f) => ({
+        id: f.id,
+        family: f.family,
+        part: f.partType,
+        shape: f.connectors.map((c) => c.shape),
+        angle: f.facts.find((v) => v.key === "angle")?.value ?? null,
+        stored: raw.stored[f.id] ?? null,
+        walked: walked.has(f.id),
+        prices: prices.get(f.id) ?? [],
+      })),
+    );
+    expect.soft(checked).toEqual(new Set(flows.keys()));
+    expect.soft(storedPrices).toEqual(new Set(Object.values(raw.stored)));
+    expect.soft(conflicts).toBeGreaterThan(0);
+    expect.soft(missingExhaust).toBe(expectedExhaust.length);
+    expect.soft(split).toBeGreaterThan(0);
+    expect.soft(completed).toBeGreaterThan(0);
+    expect.soft(await stateOf(p)).toEqual(before);
   }),
 );
