@@ -394,6 +394,47 @@ export async function driveColumnUnits(view: S14PageDriver) {
       POLL,
     )
     .toBe("orig-c-1");
+  const waitStaged = async (row: number) => {
+    await expect
+      .poll(
+        () =>
+          view.page.evaluate(
+            (r) => document.querySelector(`[data-grid-cell="${r}:2"]`)?.getAttribute("data-staged"),
+            row,
+          ),
+        POLL,
+      )
+      .toBe("human");
+  };
+  await view.click('[data-grid-cell="2:2"]');
+  const copied = await view.page.evaluate(() => {
+    const clipboardData = new DataTransfer();
+    document
+      .querySelector('[role="grid"]')!
+      .dispatchEvent(
+        new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }),
+      );
+    return clipboardData.getData("text/plain");
+  });
+  await view.press("Shift+ArrowDown");
+  await view.press("Control+d");
+  await waitStaged(3);
+  await view.click('[data-grid-cell="4:2"]');
+  await view.page.evaluate((text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    document
+      .querySelector('[role="grid"]')!
+      .dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+    return true;
+  }, copied);
+  await waitStaged(4);
+  await view.click('[data-grid-cell="5:2"]');
+  await view.press("Shift+ArrowDown");
+  await view.press("Control+d");
+  await waitStaged(6);
   const staged = [];
   for (const [coord, text] of [
     ["0:2", "300"],
@@ -431,5 +472,5 @@ export async function driveColumnUnits(view: S14PageDriver) {
       POLL,
     )
     .toBe(0);
-  return { staged, preview };
+  return { staged, preview, copied };
 }

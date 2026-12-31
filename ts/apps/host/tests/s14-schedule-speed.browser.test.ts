@@ -587,6 +587,10 @@ async function rehearse(overrides: boolean) {
   const comments = new Map(rows.map((r, i) => [r.uniqueId, `orig-c-${i + 1}`]));
   const nums = new Map<string, string>();
   for (const r of rows) for (const c of LIVE_COLS) nums.set(`${r.uniqueId}:${c.paramId}`, "3");
+  if (overrides) {
+    nums.set("s14-inst-3:1545681", "300");
+    nums.set("s14-inst-6:1545681", "100");
+  }
   const wireLog: Array<{ itemCount: number }> = [];
 
   const commentsTargetOf = (uid: string) => {
