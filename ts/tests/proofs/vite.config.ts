@@ -25,7 +25,7 @@ const inTs = (pattern: string) => ({ pattern, base: "workspace" as const });
 const args = process.argv.slice(2);
 const discover = process.platform !== "win32" || !!selectionFile;
 const solo = ["houses.proof.ts", "hold.proof.ts"];
-const named = solo.filter((file) => args.some((word) => word.includes(file.split(".")[0]!)));
+const named = solo.filter((file) => args.some((word) => word.endsWith(file)));
 const onlySolo =
   named.length > 0 &&
   !args.some((word) => word.endsWith(".proof.ts") && !named.some((file) => word.endsWith(file)));
