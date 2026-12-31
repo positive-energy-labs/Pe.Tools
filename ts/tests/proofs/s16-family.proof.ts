@@ -143,8 +143,9 @@ try {
       }).ToList();
       rows.Add(new { type = item.Name, extX, extY, extZ, conns, paramNames = item.Params });
     }
+    var familyName = loaded.Name;
     t.RollBack();
-    Result(new { familyName = loaded.Name, rows });
+    Result(new { familyName, rows });
   }
 } finally {
   fresh.Close(false);
