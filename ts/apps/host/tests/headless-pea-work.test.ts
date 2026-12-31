@@ -82,12 +82,23 @@ async function headless() {
     {},
     {
       "revit.detail.parameter-values": detail,
-      "revit.resolve.unit-value": ({ text }) => {
-        model.parses.push(text);
-        const value = Number(text.replace(/ CFM$/, ""));
-        return Number.isFinite(value)
-          ? { ok: true, value }
-          : { ok: false, refusal: "Not an airflow" };
+      "revit.resolve.unit-value": (req: { text: string; items?: readonly { text: string }[] }) => {
+        const parse = (t: string) => {
+          model.parses.push(t);
+          const value = Number(t.replace(/ CFM$/, ""));
+          return Number.isFinite(value)
+            ? { ok: true, value }
+            : { ok: false, refusal: "Not an airflow" };
+        };
+        return Array.isArray(req.items)
+          ? {
+              ok: true,
+              value: null,
+              text: null,
+              refusal: null,
+              results: req.items.map((i) => parse(i.text)),
+            }
+          : parse(req.text);
       },
       "revit.apply.parameter-values": (request: Native) => {
         model.writes.push(request);

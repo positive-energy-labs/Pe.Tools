@@ -3,7 +3,7 @@ import type { CellRefusal, CellWrite, WorkKey } from "@pe/host-contracts/agent";
 import { cellTargetId } from "@pe/host-contracts/agent/edit-meta";
 import { gridRefusalOf, type GridCellEdit, type GridRefusal } from "./grid.tsx";
 export type WorkOutcome =
-  | { readonly ok: true; readonly revision: number }
+  | { readonly ok: true; readonly revision: number; readonly cells?: readonly CellRefusal[] }
   | {
       readonly ok: false;
       readonly stale: boolean;
@@ -14,7 +14,11 @@ export type WorkOutcome =
 export interface EditWork {
   readonly key: WorkKey | null;
   readonly doc: unknown;
-  edit(edits: readonly CellWrite[], label: string): Promise<WorkOutcome>;
+  edit(
+    edits: readonly CellWrite[],
+    label: string,
+    options?: { readonly partial?: true },
+  ): Promise<WorkOutcome>;
 }
 export async function stageGridEdits(
   work: EditWork,
@@ -22,17 +26,25 @@ export async function stageGridEdits(
   label: string,
   onOutcome?: (outcome: WorkOutcome) => void,
 ): Promise<Omit<GridRefusal, "id">[]> {
+  const okVal =
+    sent.length > 1 &&
+    sent.every(({ write: w }) => w.target.at === "parameter" && ("text" in w || "value" in w));
   const outcome = await work.edit(
     sent.map(({ write }) => write),
     label,
+    okVal ? { partial: true } : undefined,
   );
-  onOutcome?.(outcome);
-  if (outcome.ok) return [];
-  const reasons = new Map(
-    outcome.cells?.map(({ target, reason }) => [cellTargetId(target), reason]),
-  );
-  const held = reasons.size ? "Not staged: another cell in this edit was refused" : outcome.error;
-  return sent
+  const bad = outcome.ok ? outcome.cells : undefined;
+  const err = bad?.length ? `${bad.length} refused (${bad[0]!.reason})` : "";
+  onOutcome?.(bad?.length ? { ok: false, stale: false, error: err, cells: bad } : outcome);
+  if (outcome.ok && !bad?.length) return [];
+  const reasons = new Map((bad ?? outcome.cells)?.map((c) => [cellTargetId(c.target), c.reason]));
+  const held = outcome.ok
+    ? ""
+    : reasons.size
+      ? "Not staged: another cell in this edit was refused"
+      : outcome.error;
+  return (bad?.length ? sent.filter(({ write }) => reasons.has(cellTargetId(write.target))) : sent)
     .map(({ edit, write }) => ({ edit, own: reasons.get(cellTargetId(write.target)) }))
     .sort((a, b) => Number(!a.own) - Number(!b.own))
     .map(({ edit, own }) => ({

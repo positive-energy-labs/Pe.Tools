@@ -682,26 +682,21 @@ export class RouteWorkspace {
           basis === undefined ? envelope.stored : { ...(envelope.stored as object), basis };
         held.push({ draft, registration, envelope: { ...envelope, stored } });
       }
-      const stale = held.flatMap(({ draft, envelope }) =>
-        draft.seen === envelope.revision
-          ? []
-          : draft.cells.map(({ target }) => ({
-              target,
-              reason: `Its draft moved to r${envelope.revision} after you read r${draft.seen}`,
-            })),
-      );
+      const stale: Agent.CellRefusal[] = [];
+      const staleRoutes = new Set<string>();
+      for (const { draft, envelope } of held) {
+        if (draft.seen === envelope.revision) continue;
+        const hit = await this.#staleCells(draft, envelope, by, Boolean(branch));
+        if (hit.length)
+          (stale.push(...hit),
+            staleRoutes.add(`route:${draft.key.route} (now revision ${envelope.revision})`));
+      }
       if (stale.length)
         return no(
           "A cell's draft changed. Nothing was staged.",
           stale,
           true,
-          `Read ${held
-            .filter(({ draft, envelope }) => draft.seen !== envelope.revision)
-            .map(
-              ({ draft, envelope }) =>
-                `route:${draft.key.route} (now revision ${envelope.revision})`,
-            )
-            .join(" and ")} again and resend your edits with that revision as expectedRevision.`,
+          `Read ${[...staleRoutes].join(" and ")} again and resend your edits with that revision as expectedRevision.`,
         );
       const puts = [];
       for (const { draft, registration, envelope } of held) {
@@ -805,6 +800,51 @@ export class RouteWorkspace {
         gestureId: gesture.id,
         drafts: outcome.success.map(({ key, revision }) => Agent.workHandle(key, revision)),
       };
+    });
+  }
+  async #staleCells(draft: StagedDraft, env: DocumentState, by: Agent.WorkAuthor, alt: boolean) {
+    const reason = `Its draft moved to r${env.revision} after you read r${draft.seen}`;
+    const all = () => draft.cells.map(({ target }) => ({ target, reason }));
+    if (alt || by !== "human" || draft.key.route !== Agent.PARAMETER_VALUES_ROUTE) return all();
+    if (draft.seen < 0 || draft.seen > env.revision) return all();
+    const scopes = draft.cells.map(({ patches }) => {
+      const p = patches.length === 1 ? patches[0]! : null;
+      if (!p || "review" in p || !("value" in p) || !isRecord(p.value)) return null;
+      const v = p.value;
+      const ok =
+        p.path.length === 2 && p.path[0] === "targets" && isRecord(v.edit) && !("delete" in v.edit);
+      return ok ? { path: p.path, sib: v } : null;
+    });
+    if (scopes.some((s) => !s)) return all();
+    const { run, workRead } = this.options;
+    const h = await run(
+      Effect.result(workRead.history(draft.key).pipe(Effect.provide(FeedDepsNoopLayer))),
+    );
+    if (h._tag !== "Success") return all();
+    const revs = h.success.filter((e) => e.revision > draft.seen && e.revision <= env.revision);
+    const span = env.revision - draft.seen;
+    if (revs.length !== span || revs.some((e, i) => e.revision !== draft.seen + i + 1))
+      return all();
+    const pre = (a: readonly unknown[], b: readonly unknown[]) =>
+      a.length <= b.length && a.every((s, i) => String(s) === String(b[i]));
+    const changes = revs.flatMap((e) => e.record.changes);
+    return draft.cells.flatMap(({ target }, i) => {
+      const { path, sib } = scopes[i]!;
+      return changes.every((c) => {
+        if (c.path[0] === "basis") return c.before === undefined;
+        if (!pre(path, c.path)) return !pre(c.path, path);
+        const tail = c.path.slice(path.length);
+        const head = String(tail[0]);
+        if (tail.length === 1 && head === "suggestion") return true;
+        if (tail.length === 1 && head === "edit") return c.before == null && c.after == null;
+        if (c.before !== undefined || !["target", "name", "observed"].includes(head)) return false;
+        let v: unknown = sib;
+        for (const k of tail)
+          v = isRecord(v) && Object.hasOwn(v, String(k)) ? v[String(k)] : undefined;
+        return Agent.canonicalRouteInput(c.after) === Agent.canonicalRouteInput(v);
+      })
+        ? []
+        : [{ target, reason }];
     });
   }
   async #apply(

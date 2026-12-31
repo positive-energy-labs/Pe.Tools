@@ -344,11 +344,22 @@ function familyModel(extra?: {
       issues: [],
     }),
     "revit.matrix.loaded-families": (body) => phases[body.phase ?? "Matrix"]!(body),
-    "revit.resolve.unit-value": ({ text }: { text: string }) => {
-      const trimmed = text.trim();
-      const match = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:\s*(?:cfm|in))?$/i.exec(trimmed);
-      if (!match) return { ok: false, refusal: `Revit could not read "${text}"` };
-      return { ok: true, value: Number(match[1]) };
+    "revit.resolve.unit-value": (req: { text: string; items?: readonly { text: string }[] }) => {
+      const parse = (t: string) => {
+        const match = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:\s*(?:cfm|in))?$/i.exec(t.trim());
+        return match
+          ? { ok: true, value: Number(match[1]) }
+          : { ok: false, refusal: `Revit could not read "${t}"` };
+      };
+      return Array.isArray(req.items)
+        ? {
+            ok: true,
+            value: null,
+            text: null,
+            refusal: null,
+            results: req.items.map((i) => parse(i.text)),
+          }
+        : parse(req.text);
     },
     "revit.detail.parameter-values": ({ edits }: { edits: any[] }) => {
       const typeUids = new Set<string>();

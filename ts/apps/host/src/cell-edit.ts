@@ -99,11 +99,11 @@ const taken = (
 type Detail = RevitDetailParameterValues.Res.Response;
 type Edit = RevitDetailParameterValues.Req.ParameterValueEdit;
 type Observation = RevitDetailParameterValues.Res.ParameterTarget;
+type UnitReq = RevitResolveUnitValue.Req.Request;
+type UnitRes = RevitResolveUnitValue.Res.Response;
 type ParameterReads = {
   detail: (edits: Edit[]) => Promise<Detail>;
-  parse: (
-    request: RevitResolveUnitValue.Req.Request,
-  ) => Promise<RevitResolveUnitValue.Res.Response>;
+  parse: (request: UnitReq) => Promise<UnitRes>;
 };
 
 const units: Record<string, [string, number]> = {
@@ -203,7 +203,8 @@ export function parameterReader(run: RunAdmission): NonNullable<CellEditDeps["pa
     if (!open.length) return null;
     if (open.length !== 1) throw Error("The document is open in multiple sessions");
     const revitRead = await run(RevitRead);
-    const parsed = new Map<string, RevitResolveUnitValue.Res.Response>();
+    const parsed = new Map<string, Promise<UnitRes>>();
+    const queue: [UnitReq, (v: UnitRes) => void, (e: unknown) => void][] = [];
     const target = { kind: "document" as const, ...open[0]!.act, session: open[0]!.sessionId };
     const provide = <A, E, R>(effect: Effect.Effect<{ readonly body: A }, E, R>) =>
       effect.pipe(
@@ -211,6 +212,22 @@ export function parameterReader(run: RunAdmission): NonNullable<CellEditDeps["pa
         Effect.provideService(RequestIdentity, writer),
         Effect.map(({ body }) => body),
       );
+    const flush = () => {
+      const batch = queue.splice(0);
+      const items = batch.map(([r]) => r);
+      const request = items.length === 1 ? items[0]! : { ...items[0]!, items };
+      void run(
+        provide(revitRead.native("revit.resolve.unit-value", { request, target, via: null })),
+      ).then(
+        (res) => {
+          const list = items.length === 1 ? [res] : (res.results ?? []);
+          batch.forEach(([, ok], i) =>
+            ok(list[i] ?? { ok: false, refusal: "Missing unit result" }),
+          );
+        },
+        (e) => batch.forEach(([, , err]) => err(e)),
+      );
+    };
     return {
       detail: (edits) =>
         run(
@@ -222,15 +239,14 @@ export function parameterReader(run: RunAdmission): NonNullable<CellEditDeps["pa
             }),
           ),
         ),
-      parse: async (request) => {
-        const key = canonicalRouteInput(request);
-        const prior = parsed.get(key);
-        if (prior) return prior;
-        const result = await run(
-          provide(revitRead.native("revit.resolve.unit-value", { request, target, via: null })),
-        );
-        parsed.set(key, result);
-        return result;
+      parse: (req) => {
+        const k = canonicalRouteInput(req);
+        const p =
+          parsed.get(k) ??
+          new Promise<UnitRes>((ok, err) => {
+            if (queue.push([req, ok, err]) === 1) queueMicrotask(flush);
+          });
+        return (parsed.set(k, p), p);
       },
     };
   };
@@ -309,6 +325,7 @@ async function stageParameters(
   writer: Writer,
   put: Put,
   refused: CellRefusal[],
+  drop?: (address: string, target: CellTarget) => void,
 ) {
   const parameters = request.edits.filter(
     (edit): edit is ParameterWrite => edit.target.at === "parameter",
@@ -347,61 +364,68 @@ async function stageParameters(
     const checks: { target: CellTarget; edit: Edit }[] = [];
     const IGNORABLE_CODES = ["invalid-value", "invalid-unit", "ambiguous-bare-number"];
     let cursor = 0;
-    for (const edit of parameters) {
-      const { target } = edit;
-      try {
+    const rows = await Promise.all(
+      parameters.map(async (edit) => {
         const index = needsRead(edit) ? cursor++ : -1;
-        const result = found?.[index];
-        if (
-          found &&
-          index >= 0 &&
-          (result?.index !== index ||
-            !result.current ||
-            (result.code && !IGNORABLE_CODES.includes(result.code)))
-        )
-          throw Error(result?.error ?? "Revit could not resolve the owner");
-        const expected = "observed" in edit ? edit.observed : undefined;
-        const current = result?.current ?? expected;
-        if (current) checkObservation(document, current, expected);
-        const canonical = owner(target, current, !!result);
-        const id = canonicalTargetKey(canonical);
-        const path = ["targets", id];
-        if ("review" in edit || "drop" in edit) {
-          const patch =
-            "review" in edit
-              ? { review: edit.review, expectedVersion: edit.expectedVersion }
-              : { value: null };
-          put(held, target, { path: [...path, "edit"], ...patch }, undefined, id);
-          continue;
+        const { target } = edit;
+        try {
+          const result = found?.[index];
+          if (
+            found &&
+            index >= 0 &&
+            (result?.index !== index ||
+              !result.current ||
+              (result.code && !IGNORABLE_CODES.includes(result.code)))
+          )
+            throw Error(result?.error ?? "Revit could not resolve the owner");
+          const expected = "observed" in edit ? edit.observed : undefined;
+          const current = result?.current ?? expected;
+          if (current) checkObservation(document, current, expected);
+          const canonical = owner(target, current, !!result);
+          const id = canonicalTargetKey(canonical);
+          const path = ["targets", id];
+          if ("review" in edit || "drop" in edit) {
+            const patch =
+              "review" in edit
+                ? { review: edit.review, expectedVersion: edit.expectedVersion }
+                : { value: null };
+            return { target, id, patch: { path: [...path, "edit"], ...patch } };
+          }
+          const rung = await parameterValue(edit, current, reads);
+          const value = {
+            target: canonical,
+            name: current?.parameterName ?? null,
+            ...(current && { observed: current }),
+            edit: rung,
+          };
+          const delta = rung.delete
+            ? { clear: true }
+            : typeof rung.value === "object"
+              ? rung.value
+              : { value: rung.value };
+          return {
+            target,
+            id,
+            patch: { path, value },
+            check: {
+              elementId: current?.elementId ?? 0,
+              uniqueId: canonical.stableTargetId,
+              parameterId: canonical.parameterId,
+              expected: current,
+              ...delta,
+            },
+          };
+        } catch (error) {
+          return { target, error: message(error) };
         }
-        const rung = await parameterValue(edit, current, reads);
-        const value = {
-          target: canonical,
-          name: current?.parameterName ?? null,
-          ...(current && { observed: current }),
-          edit: rung,
-        };
-        if (!put(held, target, { path, value }, undefined, id)) continue;
-        const delta = rung.delete
-          ? { clear: true }
-          : typeof rung.value === "object"
-            ? rung.value
-            : { value: rung.value };
-        checks.push({
-          target,
-          edit: {
-            elementId: current?.elementId ?? 0,
-            uniqueId: canonical.stableTargetId,
-            parameterId: canonical.parameterId,
-            expected: current,
-            ...delta,
-          },
-        });
-      } catch (error) {
-        refused.push({ target, reason: message(error) });
-      }
-    }
-    if (refused.length) return;
+      }),
+    );
+    for (const r of rows)
+      if ("error" in r && r.error !== undefined)
+        refused.push({ target: r.target, reason: r.error });
+      else if ("patch" in r && put(held, r.target, r.patch, undefined, r.id) && r.check)
+        checks.push({ target: r.target, edit: r.check });
+    if (refused.length && !drop) return;
     for (const [index, result] of (await detail(checks.map(({ edit }) => edit)))?.entries() ?? []) {
       const { target, edit } = checks[index]!;
       try {
@@ -410,6 +434,7 @@ async function stageParameters(
         checkObservation(document, result.current, edit.expected);
       } catch (error) {
         refused.push({ target, reason: message(error) });
+        if (drop && held) drop(workKey(held.key), target);
       }
     }
   } catch (error) {
@@ -558,7 +583,16 @@ export function cellEditor(deps: CellEditDeps) {
       return null;
     };
     const into = request.into?.kind === "alternative" ? request.into : undefined;
-    await stageParameters(request, deps, writer, put, refused);
+    const partial =
+      request.partial === true &&
+      writer.caller.kind === "human" &&
+      !into &&
+      request.edits.every((e) => e.target.at === "parameter" && ("text" in e || "value" in e));
+    const dropCell = (addr: string, t: CellTarget) => {
+      const d = drafts.get(addr);
+      if (d && !(d.cells = d.cells.filter((c) => c.target !== t)).length) drafts.delete(addr);
+    };
+    await stageParameters(request, deps, writer, put, refused, partial ? dropCell : undefined);
     for (const edit of request.edits) {
       const { target } = edit;
       if (target.at === "parameter") continue;
@@ -570,7 +604,7 @@ export function cellEditor(deps: CellEditDeps) {
             : inDraft(edit, target.product, target.cell, target.subject);
       if (reason) refused.push({ target, reason });
     }
-    if (refused.length)
+    if (refused.length && (!partial || !drafts.size))
       return {
         ok: false,
         kind: "refused",
@@ -589,9 +623,14 @@ export function cellEditor(deps: CellEditDeps) {
       },
       into && { id: into.id },
     );
-    const kept = request.edits.flatMap((edit) =>
-      "text" in edit || "value" in edit ? [keptSays[keptAs(edit.target)]] : [],
+    const kept = request.edits.flatMap((e) =>
+      "text" in e || "value" in e ? [keptSays[keptAs(e.target)]] : [],
     );
-    return staged.ok && kept.length ? { ...staged, kept: [...new Set(kept)] } : staged;
+    if (!staged.ok) return staged;
+    return {
+      ...staged,
+      ...(kept.length && { kept: [...new Set(kept)] }),
+      ...(refused.length && { cells: refused }),
+    };
   };
 }
