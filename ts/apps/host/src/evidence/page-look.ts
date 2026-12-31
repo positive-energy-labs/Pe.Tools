@@ -82,6 +82,7 @@ async function renderPagePng(opts: {
   fullPage?: boolean;
   settleMs?: number;
   waitForApp?: boolean;
+  firstAnswerMs?: number;
   timeoutMs?: number;
   home?: string;
   headers?: Record<string, string>;
@@ -150,10 +151,11 @@ async function renderPagePng(opts: {
       await opts.setup?.(page);
       const nav = (await page.send("Page.navigate", { url: opts.url })) as { errorText?: string };
       if (nav.errorText) throw Error(nav.errorText);
+      const firstAnswerLimit = opts.firstAnswerMs ?? FIRST_ANSWER_MS;
       const deadline =
         opts.waitForApp &&
         new Promise<null>((resolve) => {
-          firstAnswer = setTimeout(() => resolve(null), FIRST_ANSWER_MS);
+          firstAnswer = setTimeout(() => resolve(null), firstAnswerLimit);
         });
       if (deadline) await Promise.race([load.promise, deadline]);
       const app =
@@ -167,7 +169,7 @@ async function renderPagePng(opts: {
       clearTimeout(firstAnswer);
       if (text === null)
         throw new PageCaptureUnavailableError(
-          `The page is still loading after ${FIRST_ANSWER_MS / 1000} seconds. Try look again when the page is ready.`,
+          `The page is still loading after ${firstAnswerLimit / 1000} seconds. Try look again when the page is ready.`,
         );
       await Promise.all(pending);
       if (failures.length) throw Error(failures[0]!);
@@ -244,6 +246,7 @@ export const capturePageUrl = (opts: {
   width?: number;
   height?: number;
   fullPage?: boolean;
+  firstAnswerMs?: number;
 }) =>
   renderPagePng({
     ...opts,

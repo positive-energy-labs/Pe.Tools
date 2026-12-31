@@ -83,6 +83,7 @@ test("look waits for Fans while chat retries and reports a stalled first Host an
       width: 1440,
       height: 900,
       scratchRoot: host.isolatedRoot,
+      firstAnswerMs: 30_000,
     });
     writeFileSync(join(shots, "fans.png"), shot.bytes);
     writeFileSync(
