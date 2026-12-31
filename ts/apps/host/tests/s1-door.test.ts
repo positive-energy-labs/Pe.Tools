@@ -8,7 +8,7 @@ import { bootFans, FAN_SCOPE, fanWorld, TERMINAL } from "./fans-put-back-world.t
 const resOf = <T = any>(reply: { parsed: { result?: unknown } }): T => reply.parsed.result as T;
 
 test("multi-argument @pe/ducts members match independent arithmetic and refuse bad inputs", async () => {
-  const host = await bootFans(fanWorld());
+  const host = await bootHost({ exchange: () => jsonReply({}) });
   try {
     const pea = await openMcpSession(host.baseUrl, {});
     const call = (member: string, input?: unknown) =>
@@ -227,9 +227,9 @@ test("every call in calc-duct-pressure-drop works through /pe/mcp and no bundled
     expect(page.isError, page.text).toBe(false);
     const published = resOf<{ ok: boolean; slug: string; openUrl: string }>(page);
     expect(published).toMatchObject({ ok: true, slug });
-    const fetched = await fetch(host.baseUrl + published.openUrl);
-    expect(fetched.status).toBe(200);
-    expect(await fetched.text()).toContain("0.43 in. wg");
+    const card = await pea.callTool("find", { card: `page:@pages/${slug}` });
+    expect(card.isError, card.text).toBe(false);
+    expect(card.text).toContain("0.43 in. wg");
   } finally {
     await host.close();
   }
@@ -283,7 +283,7 @@ test("cells.edit asked: true succeeds for an in-app Pea thread and refuses exter
     expect(extAsked.isError, extAsked.text).toBe(false);
     expect(extAsked.parsed.result).toMatchObject({
       ok: false,
-      hint: expect.stringContaining("Omit asked"),
+      cells: [expect.objectContaining({ reason: "Omit asked." })],
     });
 
     const extPlain = await stageFlow(ext, TERMINAL, 150);

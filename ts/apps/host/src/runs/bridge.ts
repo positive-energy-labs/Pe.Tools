@@ -136,7 +136,7 @@ export function typescript(request: RunRequest) {
   if (!name) throw Error("Expected ts:@pe/ducts#<export> or a public Revit SDK member");
   const indexed = ductsSymbols.get(name);
   if (indexed?.kind === "type")
-    throw Error(`ts:@pe/ducts#${name} is a type, not a callable member`);
+    return `export default () => { throw Error(${JSON.stringify(`ts:@pe/ducts#${name} is a type, not a callable member`)}); }`;
   const meta = JSON.stringify(indexed?.params ?? null);
   return `import {${name} as member} from "@pe/ducts";
 const hasNaN = (v: unknown): boolean => typeof v === "number" ? Number.isNaN(v) : Array.isArray(v) ? v.some(hasNaN) : !!v && typeof v === "object" && Object.values(v).some(hasNaN);
