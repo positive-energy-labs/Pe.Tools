@@ -16,12 +16,16 @@ const model = join(root, "a.rvt");
 writeFileSync(model, "model");
 const copy = join(root, "copy.rvt");
 const opened = openModel({ path: copy, isDisposableCopy: true });
-const session = openRevit(revitOf("l-1", process.pid));
+const session = openRevit(revitOf("l-1", process.pid), [], {
+  disposable: true,
+  hold: { id: "hold" },
+});
 const loaded = { identity: "0".repeat(64), assemblies: [] };
 const code = { shell: loaded, generation: loaded };
 const replies = (documents: (typeof opened)[]) => ({
   replies: {
     "sessions.list": sessionCensus([session]),
+    "session.status": { result: session },
     "docs.list": { result: { documents } },
     "seat.dialogs": { result: { pid: process.pid, dialogs: [], elevatedWindowRefused: false } },
     "session.match": {
