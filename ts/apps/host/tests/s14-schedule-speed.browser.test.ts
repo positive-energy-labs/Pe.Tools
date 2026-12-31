@@ -1,4 +1,4 @@
-import { gestures, openBrowser } from "@pe/browser";
+import { gestures, openBrowser, type GestureTarget } from "@pe/browser";
 import { canonicalTargetKey } from "@pe/host-contracts/agent";
 import type { RevitApplyParameterValues } from "@pe/host-contracts/generated";
 import { randomUUID } from "node:crypto";
@@ -6,10 +6,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { webClient } from "../../../scripts/web-paths.ts";
+import {
+  buildS14PasteTsv,
+  driveS14Schedules,
+  type S14PageDriver,
+} from "../../../tests/proofs/src/s14-schedules-drive.ts";
 import { HOST_CONTRACT_VERSION } from "../src/build-stamp.ts";
 import { resolveDesktopHostConfig } from "../src/desktop-config.ts";
 import { bootHost, DOC_KEY, jsonReply, openMcpSession } from "./action-host.ts";
-import { runWork } from "./run-helpers.ts";
+import { runCells, runWork } from "./run-helpers.ts";
 import { wrote } from "./write-record.ts";
 
 const UNITS = [
@@ -264,11 +269,23 @@ test("Chromium: 40 measured cells over 7 rows paste and read back", async () => 
           applied: 0,
           documentKey: DOC_KEY,
           types: [],
-          results: edits.map((edit, index) => ({
-            index,
-            ok: true,
-            current: targetOf(edit.uniqueId!, edit.parameterId!),
-          })),
+          results: edits.map((edit, index) => {
+            const current = targetOf(edit.uniqueId!, edit.parameterId!);
+            if (
+              !current.isReadOnly &&
+              !edit.clear &&
+              !String(edit.value ?? "").trim() &&
+              current.storageType === "Double"
+            )
+              return {
+                index,
+                ok: false,
+                current,
+                code: "invalid-value",
+                error: `A value is required for Double parameter '${current.parameterName}'.`,
+              };
+            return { index, ok: true, current };
+          }),
         });
       }
       if (key === "revit.apply.parameter-values") {
@@ -488,4 +505,420 @@ test("Chromium: 40 measured cells over 7 rows paste and read back", async () => 
       ),
     )
     .toBe("38 in");
+}, 120_000);
+
+test("Chromium: S14 live proof dry-run rehearses exact 9-column schedule page steps against realistic local Host", async () => {
+  assertWebBuilt();
+  const LIVE_COLS = [
+    {
+      name: "S14_Flow_A",
+      paramId: 1545681,
+      guid: "6a4f0a11-7e5c-4c30-a111-000000000001",
+      specTypeId: "autodesk.spec.aec.hvac:airFlow-2.0.0",
+      typeId: "autodesk.unit.unit:cubicFeetPerMinute-1.0.1",
+      symbol: "CFM",
+      label: "Cubic feet per minute",
+    },
+    {
+      name: "S14_Flow_B",
+      paramId: 1545682,
+      guid: "6a4f0a11-7e5c-4c30-a111-000000000002",
+      specTypeId: "autodesk.spec.aec.hvac:airFlow-2.0.0",
+      typeId: "autodesk.unit.unit:cubicFeetPerMinute-1.0.1",
+      symbol: "CFM",
+      label: "Cubic feet per minute",
+    },
+    {
+      name: "S14_Len_A",
+      paramId: 1545683,
+      guid: "6a4f0a11-7e5c-4c30-a111-000000000003",
+      specTypeId: "autodesk.spec.aec:length-2.0.0",
+      typeId: "autodesk.unit.unit:feetFractionalInches-1.0.1",
+      symbol: null as string | null,
+      label: "Feet and fractional inches",
+    },
+    {
+      name: "S14_Len_B",
+      paramId: 1545684,
+      guid: "6a4f0a11-7e5c-4c30-a111-000000000004",
+      specTypeId: "autodesk.spec.aec:length-2.0.0",
+      typeId: "autodesk.unit.unit:feetFractionalInches-1.0.1",
+      symbol: null as string | null,
+      label: "Feet and fractional inches",
+    },
+    {
+      name: "S14_Press_A",
+      paramId: 1545685,
+      guid: "6a4f0a11-7e5c-4c30-a111-000000000005",
+      specTypeId: "autodesk.spec.aec.hvac:pressure-2.0.0",
+      typeId: "autodesk.unit.unit:inchesOfWater60DegreesFahrenheit-1.0.1",
+      symbol: "in-wg",
+      label: "in-wg",
+    },
+    {
+      name: "S14_Press_B",
+      paramId: 1545686,
+      guid: "6a4f0a11-7e5c-4c30-a111-000000000006",
+      specTypeId: "autodesk.spec.aec.hvac:pressure-2.0.0",
+      typeId: "autodesk.unit.unit:inchesOfWater60DegreesFahrenheit-1.0.1",
+      symbol: "in-wg",
+      label: "in-wg",
+    },
+  ] as const;
+
+  const rows = Array.from({ length: 7 }, (_, i) => ({
+    rowNumber: i + 1,
+    elementId: 2001 + i,
+    uniqueId: `s14-inst-${i + 1}`,
+    mark: `S14-0${i + 1}`,
+  }));
+  const comments = new Map(rows.map((r, i) => [r.uniqueId, `orig-c-${i + 1}`]));
+  const nums = new Map<string, string>();
+  for (const r of rows) for (const c of LIVE_COLS) nums.set(`${r.uniqueId}:${c.paramId}`, "3");
+  const wireLog: Array<{ itemCount: number }> = [];
+
+  const commentsTargetOf = (uid: string) => {
+    const row = rows.find((r) => r.uniqueId === uid)!;
+    const val = comments.get(uid)!;
+    return {
+      documentKey: DOC_KEY,
+      elementId: row.elementId,
+      uniqueId: row.uniqueId,
+      elementLabel: row.mark,
+      parameterId: -1010106,
+      parameterName: "Comments",
+      scope: "instance" as const,
+      storageType: "String" as const,
+      isReadOnly: false,
+      readOnlyReason: null as string | null,
+      hasValue: true,
+      rawValue: val,
+      displayValue: val,
+    };
+  };
+  const numTargetOf = (uid: string, paramId: number) => {
+    const row = rows.find((r) => r.uniqueId === uid)!;
+    const col = LIVE_COLS.find((c) => c.paramId === paramId)!;
+    const val = nums.get(`${uid}:${paramId}`)!;
+    return {
+      documentKey: DOC_KEY,
+      elementId: row.elementId,
+      uniqueId: row.uniqueId,
+      elementLabel: row.mark,
+      parameterId: col.paramId,
+      parameterName: col.name,
+      scope: "instance" as const,
+      storageType: "Double" as const,
+      isReadOnly: false,
+      readOnlyReason: null as string | null,
+      hasValue: true,
+      rawValue: val,
+      displayValue: col.symbol ? `${val} ${col.symbol}` : `${val}' - 0"`,
+      displayUnit: {
+        specTypeId: col.specTypeId,
+        typeId: col.typeId,
+        symbol: col.symbol,
+        label: col.label,
+      },
+    };
+  };
+  const targetOf = (uid: string, paramId: number) =>
+    paramId === -1010106 ? commentsTargetOf(uid) : numTargetOf(uid, paramId);
+
+  const parseOne = (text: string) => {
+    const num = Number(text.trim().replace(/\s*(CFM|in-wg|ft|in)$/i, ""));
+    return Number.isFinite(num)
+      ? { ok: true, value: num, text: String(num), refusal: null }
+      : { ok: false, value: null, text: null, refusal: `Revit could not read '${text}'` };
+  };
+
+  const host = await bootHost({
+    webRoot: webClient,
+    exchange: (_session, request) => {
+      const {
+        requestId = randomUUID(),
+        key,
+        body: payload = {},
+        target,
+        via,
+      } = JSON.parse(request.body || "{}");
+      const ok = (result: unknown, mutates = false) =>
+        jsonReply({
+          requestId,
+          key,
+          verdict: "ok",
+          ranOn: target,
+          ...(mutates && { touched: wrote(["Edit"], { modified: rows.map((r) => r.elementId) }) }),
+          result,
+        });
+      if (key === "host.ops.catalog")
+        return ok({
+          hostContractVersion: HOST_CONTRACT_VERSION,
+          keys: [
+            "host.ops.catalog",
+            "revit.catalog.schedules",
+            "revit.detail.schedules",
+            "revit.detail.parameter-values",
+            "revit.resolve.unit-value",
+            "revit.apply.parameter-values",
+          ],
+        });
+      if (key === "revit.catalog.schedules")
+        return ok({
+          documentTitle: "Snowdon",
+          entries: [
+            {
+              scheduleId: 777,
+              scheduleUniqueId: "sched-s14-live-sim",
+              name: "S14 Fast Schedule",
+              categoryName: "Mechanical Equipment",
+              visibleBodyRowCount: 7,
+              isPlacedOnSheet: false,
+              isTemplate: false,
+            },
+          ],
+        });
+      if (key === "revit.detail.schedules")
+        return ok({
+          documentTitle: "Snowdon",
+          entries: [
+            {
+              scheduleId: 777,
+              scheduleUniqueId: "sched-s14-live-sim",
+              scheduleName: "S14 Fast Schedule",
+              columns: [
+                { columnNumber: 0, headerText: "Mark", fieldName: "Mark" },
+                { columnNumber: 1, headerText: "Comments", fieldName: "Comments" },
+                ...LIVE_COLS.map((c, idx) => ({
+                  columnNumber: idx + 2,
+                  headerText: c.name,
+                  fieldName: c.name,
+                })),
+                { columnNumber: 8, headerText: "Count", fieldName: "Count" },
+              ],
+              rows: rows.map((row) => {
+                const comm = commentsTargetOf(row.uniqueId);
+                return {
+                  rowNumber: row.rowNumber,
+                  kind: "Data",
+                  values: [
+                    row.mark,
+                    comm.displayValue,
+                    ...LIVE_COLS.map((c) => numTargetOf(row.uniqueId, c.paramId).displayValue),
+                    "1",
+                  ],
+                  subjectIds: [row.elementId],
+                  bindings: [
+                    {
+                      columnNumber: 1,
+                      targetElementIds: [row.elementId],
+                      parameterName: "Comments",
+                      parameterId: -1010106,
+                      storageType: "String",
+                      rawValue: comm.rawValue,
+                      displayValue: comm.displayValue,
+                      isTypeParameter: false,
+                      isEditable: true,
+                      blocker: "None",
+                      targets: [comm],
+                    },
+                    ...LIVE_COLS.map((c, idx) => {
+                      const cur = numTargetOf(row.uniqueId, c.paramId);
+                      return {
+                        columnNumber: idx + 2,
+                        targetElementIds: [row.elementId],
+                        parameterName: c.name,
+                        parameterId: c.paramId,
+                        storageType: "Double",
+                        rawValue: cur.rawValue,
+                        displayValue: cur.displayValue,
+                        isTypeParameter: false,
+                        isEditable: true,
+                        blocker: "None",
+                        targets: [cur],
+                        displayUnit: cur.displayUnit,
+                      };
+                    }),
+                    {
+                      columnNumber: 8,
+                      targetElementIds: [],
+                      parameterName: "Count",
+                      parameterId: null,
+                      storageType: "Integer",
+                      rawValue: "1",
+                      displayValue: "1",
+                      isTypeParameter: false,
+                      isEditable: false,
+                      blocker: "ReadOnly",
+                      blockerReason: "The Count field does not belong to the scheduled element.",
+                      targets: [],
+                    },
+                  ],
+                };
+              }),
+            },
+          ],
+        });
+      if (key === "revit.resolve.unit-value") {
+        const req = payload as { text?: string; items?: readonly { text: string }[] };
+        if (Array.isArray(req.items)) {
+          wireLog.push({ itemCount: req.items.length });
+          return ok({
+            ok: true,
+            value: null,
+            text: null,
+            refusal: null,
+            results: req.items.map((item) => parseOne(item.text)),
+          });
+        }
+        wireLog.push({ itemCount: 1 });
+        return ok(parseOne(String(req.text ?? "")));
+      }
+      if (key === "revit.detail.parameter-values") {
+        if (!via)
+          return jsonReply({ requestId, key, verdict: "failed", code: "InvalidRequest" }, 400);
+        const { edits } = payload as NativeApply;
+        return ok({
+          dryRun: true,
+          applied: 0,
+          documentKey: DOC_KEY,
+          types: [],
+          results: edits.map((edit, index) => {
+            const current = targetOf(edit.uniqueId!, edit.parameterId!);
+            if (!edit.clear && !String(edit.value ?? "").trim() && current.storageType === "Double")
+              return {
+                index,
+                ok: false,
+                current,
+                code: "invalid-value",
+                error: `A value is required for Double parameter '${current.parameterName}'.`,
+              };
+            return { index, ok: true, current };
+          }),
+        });
+      }
+      if (key === "revit.apply.parameter-values") {
+        const { edits } = payload as NativeApply;
+        const results = edits.map((edit, index) => {
+          const was = targetOf(edit.uniqueId!, edit.parameterId!);
+          if (edit.parameterId === -1010106) comments.set(edit.uniqueId!, String(edit.value));
+          else nums.set(`${edit.uniqueId}:${edit.parameterId}`, String(edit.value));
+          return {
+            index,
+            ok: true,
+            current: was,
+            kept: targetOf(edit.uniqueId!, edit.parameterId!),
+            canPutBack: true,
+          };
+        });
+        return ok({ dryRun: false, documentKey: DOC_KEY, applied: results.length, results }, true);
+      }
+      return jsonReply({ requestId, key, verdict: "failed", code: "Unavailable" }, 409);
+    },
+    mcpSessions: new Map([
+      [
+        "pea-bearer",
+        {
+          thread: "work",
+          turn: randomUUID(),
+          stopRequested: false,
+          ancestors: [],
+          initiatingRole: "owner",
+        },
+      ],
+    ]),
+  });
+  onTestFinished(() => host.close());
+  const pea = await openMcpSession(host.baseUrl, { authorization: "Bearer pea-bearer" });
+
+  const browser = await openBrowser({ mode: "headless" });
+  onTestFinished(() => browser.close());
+  const page = await browser.page();
+  await page.send("Page.enable");
+  await page.send("Emulation.setDeviceMetricsOverride", {
+    width: 1600,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await page.send("Page.navigate", {
+    url: `${host.baseUrl}/schedules?target=${DOC_KEY}&schedule=777`,
+  });
+  const input = gestures(page);
+  const view: S14PageDriver = {
+    page,
+    click: async (target: GestureTarget) => {
+      await expect
+        .poll(() => input.click(target), { timeout: 10_000 })
+        .toEqual(expect.objectContaining({ outcome: "done" }));
+    },
+    type: async (target: GestureTarget, value: string, { submit = false } = {}) => {
+      await expect
+        .poll(() => input.type(target, value, { replace: true }), { timeout: 10_000 })
+        .toEqual(expect.objectContaining({ outcome: "done" }));
+      if (submit)
+        await expect
+          .poll(() => input.press("Enter"), { timeout: 10_000 })
+          .toEqual(expect.objectContaining({ outcome: "done" }));
+    },
+    press: async (key: string) => {
+      await expect
+        .poll(() => input.press(key), { timeout: 10_000 })
+        .toEqual(expect.objectContaining({ outcome: "done" }));
+    },
+    shot: async () => undefined,
+  };
+
+  const { tsv, expectedPasted } = buildS14PasteTsv(rows, LIVE_COLS, LIVE_COLS);
+  const readParamWork = async () => {
+    const w = await runWork(pea, "parameter-values");
+    const answer = w.parsed.spilled
+      ? JSON.parse(readFileSync(String(w.parsed.path), "utf8"))
+      : w.parsed;
+    return answer.result as {
+      handle: { revision: number };
+      doc: { targets: Record<string, { edit?: unknown }> };
+    };
+  };
+
+  const observations = await driveS14Schedules(view, {
+    tsv,
+    expectedPasted,
+    countStagedEdits: async () =>
+      Object.values((await readParamWork()).doc.targets).filter((t) => t.edit).length,
+    readWireEntries: () => wireLog,
+    stagePeaProposalOnRow2: async () => {
+      const revBeforeW23 = (await readParamWork()).handle.revision;
+      const staged = await runCells(pea, "parameter-values", revBeforeW23, {
+        edits: [
+          {
+            target: {
+              at: "parameter",
+              canonical: {
+                ownerKind: "element",
+                stableTargetId: "s14-inst-2",
+                parameterId: -1010106,
+                scope: "instance",
+              },
+            },
+            text: "PEA-PROP-ROW2",
+          },
+        ],
+      });
+      expect(staged.parsed, staged.text).toMatchObject({ status: "succeeded" });
+      return revBeforeW23;
+    },
+    triggerExternalChange: async () => {
+      await host.emitDocumentChanged(99);
+    },
+  });
+
+  expect(observations.externalStale).toBe(true);
+  expect(comments.get("s14-inst-1")).toBe("HUMAN-LIVE-W23");
+  expect(comments.get("s14-inst-2")).toBe("orig-c-2");
+  expect(nums.get("s14-inst-1:1545681")).toBe("510");
+  expect(nums.get("s14-inst-2:1545681")).toBe("510");
+  expect(nums.get("s14-inst-3:1545681")).toBe("510");
+  expect(nums.get("s14-inst-1:1545682")).toBe("3");
+  expect(nums.get("s14-inst-1:1545683")).toBe("3");
 }, 120_000);
