@@ -383,3 +383,53 @@ export async function driveS14Schedules(view: S14PageDriver, opts: S14DriveOptio
     throw err;
   }
 }
+
+export async function driveColumnUnits(view: S14PageDriver) {
+  await expect
+    .poll(
+      () =>
+        view.page.evaluate(
+          () => document.querySelector('[data-grid-cell="0:1"] .pe-grid-cell-value')?.textContent,
+        ),
+      POLL,
+    )
+    .toBe("orig-c-1");
+  const staged = [];
+  for (const [coord, text] of [
+    ["0:2", "300"],
+    ["1:2", "300 L/s"],
+    ["0:4", "24"],
+  ] as const) {
+    const selector = `[data-grid-cell="${coord}"]`;
+    await view.click(selector);
+    await view.press("Enter");
+    await view.type(".pe-grid-cell input", text, { submit: true });
+    await expect
+      .poll(
+        () =>
+          view.page.evaluate(
+            (s) => document.querySelector(s)?.getAttribute("data-staged"),
+            selector,
+          ),
+        POLL,
+      )
+      .toBe("human");
+    staged.push(await view.page.evaluate((s) => document.querySelector(s)?.textContent, selector));
+  }
+  await view.click({ role: "button", name: "Write to Revit" });
+  await expect
+    .poll(() => view.page.evaluate(() => !!document.querySelector('[aria-label="apply"]')), POLL)
+    .toBe(true);
+  const preview = await view.page.evaluate(() => document.body.innerText);
+  await view.click({ role: "button", name: "apply" });
+  await expect
+    .poll(
+      () =>
+        view.page.evaluate(
+          () => document.querySelectorAll("[data-staged], [data-grid-pending]").length,
+        ),
+      POLL,
+    )
+    .toBe(0);
+  return { staged, preview };
+}

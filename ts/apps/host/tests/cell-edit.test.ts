@@ -1,3 +1,4 @@
+import { stageGridEdits } from "../../../packages/ui/src/grid/staging.ts";
 import {
   bindFile,
   bindWork,
@@ -757,7 +758,7 @@ test("shared parameter aliases normalize lengths, reject conflicts and review on
   expect(await read()).toMatchObject({ by: "pea", acceptedBy: "human" });
 });
 
-test("W27: numeric empty owner-discovery accepts kebab invalid-value and refuses PascalCase InvalidValue", async () => {
+async function numericOwnerFixture() {
   const h = await open();
   const key = parameterValuesWork(document);
   const flowCanon = {
@@ -816,7 +817,8 @@ test("W27: numeric empty owner-discovery accepts kebab invalid-value and refuses
           documentKey: document,
           types: [],
           results: edits.map((edit, index) => {
-            const current = edit.parameterId === 901 ? flowObs : qtyObs;
+            const current =
+              edit.parameterId === 901 || edit.parameterName === "Flow" ? flowObs : qtyObs;
             if (!edit.clear && !String(edit.value ?? "").trim())
               return {
                 index,
@@ -845,6 +847,12 @@ test("W27: numeric empty owner-discovery accepts kebab invalid-value and refuses
   const flowTarget = { at: "parameter", canonical: flowCanon } as const;
   const qtyTarget = { at: "parameter", canonical: qtyCanon } as const;
 
+  return { h, key, flowCanon, qtyCanon, flowObs, qtyObs, editorFor, rev, flowTarget, qtyTarget };
+}
+
+test("W27: numeric empty owner-discovery accepts kebab invalid-value and refuses PascalCase InvalidValue", async () => {
+  const { h, key, flowCanon, qtyCanon, flowObs, qtyObs, editorFor, rev, flowTarget, qtyTarget } =
+    await numericOwnerFixture();
   const refused = await editorFor("InvalidValue")(
     h.request(
       [{ target: flowTarget, observed: flowObs, text: "450 CFM" }],
@@ -1111,4 +1119,116 @@ test("S14: partial human parameter edit stages valid cells and reports bad parse
   );
   expect(peaPartial).toMatchObject({ ok: false, kind: "refused" });
   expect((await doc()).targets[canonicalTargetKey(c2)]).toBeUndefined();
+});
+
+function gridWork(
+  h: Awaited<ReturnType<typeof open>>,
+  editor = h.edit,
+): Parameters<typeof stageGridEdits>[0] {
+  const key = parameterValuesWork(document);
+  const view = async () => (await h.workspace.view(key, key.route))!;
+  return {
+    key,
+    doc: undefined,
+    async edit(edits, label, options) {
+      const result = await editor(
+        {
+          ...h.request([...edits], [{ key, revision: (await view()).revision }], label),
+          ...options,
+        },
+        h.by,
+      );
+      return result.ok
+        ? { ok: true, revision: (await view()).revision, cells: result.cells }
+        : { ok: false, stale: false, error: "refused", cells: result.cells };
+    },
+  };
+}
+
+test("a stale named row blocks the same Type addressed by its canonical owner", async () => {
+  const { h, key, flowObs, editorFor, rev, flowTarget } = await numericOwnerFixture();
+  const before = await rev();
+  const failed = await stageGridEdits(
+    gridWork(h, editorFor("invalid-value")),
+    [
+      {
+        target: { at: "parameter", element: type, parameter: "Flow" } as const,
+        observed: { ...flowObs, rawValue: "400" },
+      },
+      { target: flowTarget, observed: flowObs },
+    ].map((write, row) => ({
+      edit: {
+        rowId: String(row),
+        columnKey: "flow",
+        coord: { row, col: 0 },
+        value: "600",
+        intent: "value",
+      },
+      write: { ...write, text: "600" },
+    })),
+    crypto.randomUUID(),
+  );
+  expect(failed[0]?.reason).toContain("observed parameter changed");
+  expect(
+    parameterValuesDocSchema.parse((await h.workspace.view(key, key.route))!.doc).targets,
+  ).toEqual({});
+  expect(await rev()).toBe(before);
+  expect(failed.map((f) => f.rowId)).toEqual(["0", "1"]);
+});
+
+test.each([
+  ["30", "31"],
+  ["bad", "31"],
+  ["31", "bad"],
+  ["31", "31"],
+])("grid paste onto one type: %s then %s", async (first, second) => {
+  const h = await open();
+  const key = parameterValuesWork(document);
+  const view = async () => (await h.workspace.view(key, key.route))!;
+  const paste = (values: string[]) =>
+    stageGridEdits(
+      gridWork(h),
+      values.map((value, row) => {
+        const parameterId = row < 2 ? 11 : 12;
+        const canonical = {
+          ownerKind: "element-type",
+          stableTargetId: type,
+          parameterId,
+          scope: "type",
+        } as const;
+        return {
+          edit: {
+            rowId: String(row),
+            columnKey: "width",
+            coord: { row, col: 0 },
+            value,
+            intent: "value",
+          },
+          write: {
+            target: { at: "parameter", canonical },
+            text: value,
+            observed: {
+              elementId: 1,
+              uniqueId: type,
+              parameterId,
+              scope: "type",
+              storageType: "Double",
+              isReadOnly: false,
+              hasValue: true,
+              rawValue: "1",
+              displayUnit: { specTypeId: "length", symbol: "in" },
+            },
+          },
+        };
+      }),
+      crypto.randomUUID(),
+    );
+  expect(await paste(["20"])).toEqual([]);
+  const failed = await paste([first, second, "42"]);
+  expect(failed.map((f) => f.rowId)).toEqual(first === second ? [] : ["0", "1"]);
+  const entries = Object.values(parameterValuesDocSchema.parse((await view()).doc).targets);
+  expect(entries.map((e) => e.edit?.value)).toEqual([
+    { value: first === second ? "31" : "20", unit: "in" },
+    { value: "42", unit: "in" },
+  ]);
 });

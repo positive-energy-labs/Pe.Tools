@@ -13,7 +13,11 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, test } from "vite-plus/test";
 import { webClient } from "../../scripts/web-paths.ts";
-import { buildS14PasteTsv, driveS14Schedules } from "./src/s14-schedules-drive.ts";
+import {
+  buildS14PasteTsv,
+  driveColumnUnits,
+  driveS14Schedules,
+} from "./src/s14-schedules-drive.ts";
 import { withRevit } from "./src/with-revit.ts";
 
 type Snapshot = ReturnType<typeof scheduleGridSnapshotSchema.parse>;
@@ -84,7 +88,19 @@ using (var tx2 = new Transaction(doc, "S14 seed schedule and values")) {
   }
   var markField = AddByPid(new ElementId(BuiltInParameter.ALL_MODEL_MARK));
   AddByPid(new ElementId(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS));
-  foreach (var b in bound) AddByPid(b.Id);
+  var overrides = Arg<bool>("overrides", false);
+  if (overrides) {
+    var units = doc.GetUnits();
+    units.SetFormatOptions(SpecTypeId.AirFlow, new FormatOptions(UnitTypeId.LitersPerSecond));
+    units.SetFormatOptions(SpecTypeId.Length, new FormatOptions(UnitTypeId.FeetFractionalInches));
+    doc.SetUnits(units);
+  }
+  foreach (var b in bound) {
+    var field = AddByPid(b.Id);
+    if (!overrides) continue;
+    if (b.Name == "S14_Flow_A") field.SetFormatOptions(new FormatOptions(UnitTypeId.CubicFeetPerMinute));
+    if (b.Name == "S14_Len_A") field.SetFormatOptions(new FormatOptions(UnitTypeId.Inches));
+  }
   var countSf = avail.FirstOrDefault(f => f.FieldType == ScheduleFieldType.Count)
     ?? throw new InvalidOperationException("Count field unavailable.");
   def.AddField(countSf);
@@ -656,4 +672,43 @@ test(
     console.log("S14 LIVE PROOF:", JSON.stringify(report.readbackSummary));
     console.log("S14 LIVE OBSERVATIONS:", JSON.stringify(observations));
   }),
+);
+
+const READ_UNITS = `
+var rows = Arg<string[]>("uids").Select(uid => doc.GetElement(uid)).ToArray();
+double Flow(Element row) => UnitUtils.ConvertFromInternalUnits(row.LookupParameter("S14_Flow_A").AsDouble(), UnitTypeId.CubicFeetPerMinute);
+Result(new {
+  feet = rows[0].LookupParameter("S14_Len_A").AsDouble(),
+  bareCfm = Flow(rows[0]),
+  explicitCfm = Flow(rows[1]),
+  converted = UnitUtils.Convert(300, UnitTypeId.LitersPerSecond, UnitTypeId.CubicFeetPerMinute)
+});`;
+
+test(
+  "W34 schedule column overrides determine bare units",
+  withRevit(want, async (proof) => {
+    const seed = await proof.script<{ scheduleId: number; rows: { uniqueId: string }[] }>(
+      SEED_S14,
+      { input: { overrides: true } },
+    );
+    const view = await proof.page(
+      `/schedules?target=${encodeURIComponent(proof.doc.key)}&schedule=${seed.scheduleId}`,
+    );
+    const page = await driveColumnUnits(view);
+    const values = await proof.script<{
+      feet: number;
+      bareCfm: number;
+      explicitCfm: number;
+      converted: number;
+    }>(READ_UNITS, { input: { uids: seed.rows.map((r) => r.uniqueId) } });
+    writeFileSync(
+      join(proof.evidence, "column-units.json"),
+      JSON.stringify({ page, values }, null, 2),
+    );
+    console.log("Column readback", values);
+    expect(values.feet).toBeCloseTo(2, 8);
+    expect(values.bareCfm).toBeCloseTo(300, 8);
+    expect(values.explicitCfm).toBeCloseTo(values.converted, 8);
+  }),
+  240_000,
 );
