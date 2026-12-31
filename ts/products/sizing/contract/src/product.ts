@@ -333,7 +333,7 @@ export const product = define({
   },
   guide: {
     instructions:
-      "To size or choose HVAC equipment, or for Manual S, use /sizing and skill:@product/skills/size-equipment. Never state an equipment capacity without its cut sheet.",
+      "To size or choose HVAC equipment, or for Manual S, use /sizing and skill:general/size-equipment. Never state an equipment capacity without its cut sheet.",
     skills: [],
   },
   preflights: [],
