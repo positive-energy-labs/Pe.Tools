@@ -335,6 +335,49 @@ export const LOSS_RULES: readonly LossRule[] = [
     basisOf: (f, flows) => ({ section: f.outlet?.section ?? null, cfm: flows.q }),
   },
   {
+    key: "tee-rect",
+    family: "Rectangular Tee",
+    type: "plain 90 degree",
+    cond: "diverging from the run, As = Ac",
+    table: "SR5-5",
+    options: [],
+    basis: "Pv of this outlet",
+    when: (f, flows) =>
+      f.inlet.shape === "rectangular" && !!f.junction && !f.converging && (flows.qc ?? 0) > 0,
+    input: (f, flows) => {
+      const a = areaOf(f.junction?.branch) / areaOf(f.inlet);
+      const s = areaOf(f.junction?.straight) / areaOf(f.inlet);
+      const res = f.junction?.leg ?? "Cb";
+      return {
+        res,
+        x: flows.q / flows.qc!,
+        ...(res === "Cb" ? { y: a } : {}),
+        refuse:
+          s === 1 && a >= 0.01 && a <= 1
+            ? undefined
+            : `requires As/Ac 1 and Ab/Ac 0.01..1, saw As/Ac ${ratio(s)} and Ab/Ac ${ratio(a)}`,
+      };
+    },
+    basisOf: outletBasis,
+  },
+  {
+    key: "tee-bullhead-rect",
+    family: "Rectangular Tee",
+    type: "bullhead without vanes",
+    cond: "diverging into equal arms",
+    table: "SR5-15",
+    options: [],
+    basis: "Pv of this arm, treated as branch 1",
+    when: (f, flows) =>
+      !!f.bullhead && f.partType === "Tee" && !f.converging && rectTo(f) && (flows.qc ?? 0) > 0,
+    input: (f, flows) => ({
+      res: "Cb1",
+      x: flows.q / flows.qc!,
+      y: areaOf(f.outlet) / areaOf(f.inlet),
+    }),
+    basisOf: outletBasis,
+  },
+  {
     key: "tap-std",
     family: "Round Takeoff",
     type: "Standard",
@@ -365,9 +408,9 @@ export const LOSS_RULES: readonly LossRule[] = [
   },
   {
     key: "bullhead-diverging-round",
-    family: "Round Takeoff",
+    family: "Round Tee or Takeoff",
     type: "bullhead, diverging",
-    cond: "entered from its branch on the supply; the collar's air divides both ways along a round main",
+    cond: "supply divides between equal round arms",
     table: "SD5-18",
     options: ["SD5-18", "SD5-19"],
     basis: "Pv of this path's main side at its own flow (branch 1)",
@@ -402,6 +445,7 @@ export const LOSS_RULES: readonly LossRule[] = [
     when: (f, flows) =>
       !!f.bullhead &&
       !!f.converging &&
+      f.takeoff &&
       f.main?.shape === "rectangular" &&
       (flows.qb ?? 0) > 0 &&
       (flows.qc ?? 0) > 0,
@@ -420,12 +464,12 @@ export const LOSS_RULES: readonly LossRule[] = [
   },
   {
     key: "bullhead-converging-round",
-    family: "Round Takeoff",
+    family: "Round Tee or Takeoff",
     type: "bullhead, converging",
-    cond: "entered from its branch; the round main brings air from both sides",
+    cond: "return joins from equal round arms",
     table: "ED5-4",
     options: ["ED5-4"],
-    basis: "Pv of the larger main stream (branch 1)",
+    basis: "Pv of branch 1 (the walked arm on an equal-arm tee, larger stream on a takeoff)",
     when: (f, flows) =>
       !!f.bullhead &&
       !!f.converging &&
@@ -441,7 +485,7 @@ export const LOSS_RULES: readonly LossRule[] = [
         y: a,
         z: a,
         factor: atTableVelocity(x, a, (at) => [at.x, at.z]),
-        note: `bullhead: branch 1 is the larger of the two main streams; Ab1/Ac = Ab2/Ac ${ratio(a)}`,
+        note: `bullhead: branch 1 is ${f.takeoff ? "the larger main stream" : "this path’s arm"}; Ab1/Ac = Ab2/Ac ${ratio(a)}`,
       };
     },
     basisOf: (f, flows) => ({ section: f.main?.section ?? null, cfm: flows.qb! }),

@@ -149,7 +149,7 @@ function candidatesFor(f: FittingFacts): FittingPricing["candidates"] {
     f.takeoff
       ? /^(tap|bullhead|junction)-/.test(r.key)
       : f.partType === "Tee"
-        ? /^(tee|junction)-/.test(r.key)
+        ? /^(tee|junction|bullhead)-/.test(r.key)
         : f.partType === "Elbow"
           ? r.key.startsWith("elbow-") &&
             (f.inlet.shape === "round") === r.family.startsWith("Round")
@@ -218,6 +218,7 @@ class Pricer {
     p: PricedLeg,
     el: number,
     census = p.kind === "fitting" && this.fittings.has(String(el)) ? String(el) : undefined,
+    connector?: number,
   ): { lossInWg: number | null; ids: string[] } {
     if (p.implausible) {
       const pv = p.source?.kind === "rule" ? p.source.pv : 0;
@@ -226,10 +227,14 @@ class Pricer {
         ids: [
           this.block({
             kind: "implausible-loss",
+            ...(connector == null ? {} : { connector }),
             elementId: el,
             effectInWg: round(p.implausible.coefficient * pv),
             detail: p.unpriced!,
-            closer: { kind: "ruling", note: "type the fitting's drop or assign another table" },
+            closer: {
+              kind: "ruling",
+              note: "check connected flows, size and table before stating a measured drop",
+            },
             ...(census ? { fitting: census } : {}),
           }),
         ],
@@ -479,7 +484,7 @@ class Pricer {
     const placeholder = stated && stated.value == null ? stated.ref : undefined;
     if (isTap(e)) return this.tap(w, flows, side, s, cfm);
     const tee = teePorts(e, conn(st.in));
-    const converging = side === "return" && tee != null;
+    const converging = side === "return" && e.partType === "Tee";
     const [inlet, outlet] =
       side === "supply" || converging ? [conn(st.in), conn(out)] : [conn(out), conn(st.in)];
     const through = stateFlow(flows, s);
@@ -492,11 +497,10 @@ class Pricer {
           ? { through: cfm, branch: cfm, upstreamMain: through, downstreamMain: through - cfm }
           : { through: cfm };
     const facts = fittingFacts({ fitting: e, inlet, outlet, converging });
-    if (e.partType === "Tee" && !tee) delete facts.junction;
     if (placeholder && !LOSS_RULES.some((r) => r.when(facts, ruleFlows(legFlows))))
       return drop(null, `${placeholder}; type the real drop`);
     const p = this.fit({ kind: "fitting", fitting: e, facts, flows: legFlows, leg: "C" });
-    return { p, ids: this.take(p, e.id).ids };
+    return { p, ids: this.take(p, e.id, undefined, e.partType === "Tee" ? out : undefined).ids };
   }
 
   private fit(

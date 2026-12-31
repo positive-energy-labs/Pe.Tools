@@ -570,6 +570,7 @@ Result(new { terminals, equipment, fittings = parts.Select(e => e.Id.Value).ToLi
     const checked = new Set<number>();
     const storedPrices = new Set<string>();
     const smooth = new Set<number>();
+    const teeTables = new Set<string>();
     let completed = 0,
       split = 0;
     let conflicts = 0,
@@ -621,6 +622,16 @@ Result(new { terminals, equipment, fittings = parts.Select(e => e.Id.Value).ToLi
         }
       }
       for (const leg of Object.values(worksheet.legs)) {
+        if (
+          leg.evidence.kind === "unpriced" &&
+          leg.evidence.issueId.startsWith("implausible-loss:") &&
+          fittings.some((f) => f.id === leg.elementId && f.partType === "Tee")
+        ) {
+          const id = leg.evidence.issueId;
+          expect
+            .soft(overview.blockers.find((b) => b.id === id))
+            .toMatchObject({ elementId: leg.elementId, connector: leg.outConnector });
+        }
         const reaches = leg.reaches ?? [];
         if (new Set(reaches.map((r) => r.cfm)).size < 2) continue;
         split++;
@@ -665,6 +676,10 @@ Result(new { terminals, equipment, fittings = parts.Select(e => e.Id.Value).ToLi
             loss: row.lossInWg,
           },
         ]);
+        if (row.table && ["SR5-15", "SD5-18", "ED5-4"].includes(row.table)) {
+          teeTables.add(row.table);
+          expect.soft(row.derivation).toContain("Cb1");
+        }
         const stored = raw.stored[id];
         if (
           row.derivation?.includes("rectangular CR3-1 K(") &&
@@ -727,6 +742,7 @@ Result(new { terminals, equipment, fittings = parts.Select(e => e.Id.Value).ToLi
     );
     expect.soft(checked).toEqual(new Set(flows.keys()));
     expect.soft(smooth.size).toBeGreaterThan(0);
+    expect.soft(teeTables).toEqual(new Set(["SR5-15", "SD5-18", "ED5-4"]));
     expect.soft(storedPrices).toEqual(new Set(Object.values(raw.stored)));
     expect.soft(conflicts).toBeGreaterThan(0);
     expect.soft(missingExhaust).toBe(expectedExhaust.length);

@@ -30,7 +30,7 @@ export type LegInput =
 
 export interface ImplausibleLoss {
   coefficient: number;
-  res: "Co" | "Cb" | "Cs";
+  res: string;
   fpm: number;
   cfm: number;
   reasons: ("drop" | "velocity")[];
@@ -264,7 +264,7 @@ export function priceLeg(input: LegInput, grids: Grids, choices: Choices = {}): 
         source,
         implausible: {
           coefficient: found.value,
-          res: lookup.res as ImplausibleLoss["res"],
+          res: lookup.res,
           fpm: f.fpm,
           cfm: basis.cfm,
           reasons,

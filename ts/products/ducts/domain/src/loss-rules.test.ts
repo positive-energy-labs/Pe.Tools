@@ -121,7 +121,7 @@ it("prices rectangular radius elbows with CR3-1 Cp and its angle factor, and rou
   }
 });
 
-it("maps a plain round tee to SD5-9 with distinct branch and straight Pv; branch entry stays unpriced", async () => {
+it("maps a plain round tee to SD5-9 with distinct branch and straight Pv; branch entry requires a known split", async () => {
   const { fittingFacts } = await import("./kernel/fitting-facts.ts");
   const { priceLeg } = await import("./kernel/price-leg.ts");
   const { friction, roundSection } = await import("./loss-physics.ts");

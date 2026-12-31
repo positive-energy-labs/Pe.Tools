@@ -509,3 +509,67 @@ it("respects stored and explicit construction before defaulting to smooth", () =
   for (const d of [2, 12])
     expect(priceLeg(smallElbow(35, 1.5, "Round", undefined, d), tables).lossInWg).toBeNull();
 });
+
+const teeLeg = (
+  sizes: Size[],
+  inlet: number,
+  outlet: number,
+  q: number,
+  common: number,
+  converging = false,
+) => {
+  const fitting = node(27, "fitting", {
+    partType: "Tee",
+    connectors: [
+      [-1, 0, 0],
+      [1, 0, 0],
+      [0, 1, 0],
+    ].map((facing, i) => ({ ...conn(i, null, sizes[i]!), facing })),
+  });
+  const facts = fittingFacts({
+    fitting,
+    inlet: fitting.connectors[inlet],
+    outlet: fitting.connectors[outlet],
+    converging,
+  });
+  return {
+    kind: "fitting" as const,
+    fitting,
+    facts,
+    flows: { through: q, branch: q, upstreamMain: common, downstreamMain: common - q },
+    leg: "C" as const,
+  };
+};
+
+it("uses the walked arm's flow and Pv on both supply and return bullhead tees", () => {
+  for (const converging of [false, true])
+    for (const [arm, q] of [
+      [0, 800],
+      [1, 200],
+    ] as const) {
+      const input = teeLeg([round(8), round(8), round(8)], 2, arm, q, 1000, converging);
+      const x = q / 1000;
+      const c = converging ? 1 - 0.02 / x ** 2 : 0.2 + 0.25 / x ** 2;
+      const p = priceLeg(input, grids);
+      expect(p.source).toMatchObject({
+        table: converging ? "ED5-4" : "SD5-18",
+        inputs: { res: "Cb1", x, y: 1 },
+      });
+      expect(p.lossInWg).toBeCloseTo(c * 0.075 * (q / (Math.PI / 9) / 1097) ** 2, 10);
+    }
+  const unequal = teeLeg([round(8), round(6), round(8)], 2, 1, 200, 1000, true);
+  expect(priceLeg(unequal, grids).unpriced).toMatch(/no rule/);
+  const fast = teeLeg([round(8), round(8), round(8)], 2, 0, 1600, 2000, true);
+  expect(priceLeg(fast, grids).implausible?.reasons).toContain("velocity");
+});
+
+it("uses SR5-15 on a rectangular bullhead and refuses an oversized SR5-5 branch", () => {
+  const sizes = [rect(4, 24), rect(4, 24), rect(8, 24)];
+  const tables = { "SR5-15": grids["SD5-18"]! };
+  const p = priceLeg(teeLeg(sizes, 2, 1, 300, 300), tables);
+  expect(p.source).toMatchObject({ table: "SR5-15", inputs: { res: "Cb1", x: 1, y: 0.5 } });
+  expect(p.lossInWg).toBeCloseTo((0.2 + 0.25 * 0.5 ** 2) * 0.075 * (450 / 1097) ** 2, 10);
+  const outside = priceLeg(teeLeg(sizes, 0, 2, 300, 300), tables);
+  expect(outside.lossInWg).toBeNull();
+  expect(outside.unpriced).toMatch(/SR5-5.*Ab\/Ac 2/);
+});
