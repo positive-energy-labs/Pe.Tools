@@ -119,7 +119,8 @@ export const readSchedule = Effect.fn("Schedule.read")(function* (
         elementId: targetRef.elementId ?? 0,
         uniqueId: targetRef.uniqueId,
         parameterId: targetRef.parameterId,
-        value: "",
+        value: targetRef.rawValue ?? "",
+        ...(targetRef.rawValue != null ? { rawInternal: true } : {}),
       });
     }
   }
@@ -129,7 +130,9 @@ export const readSchedule = Effect.fn("Schedule.read")(function* (
         target,
         "revit.detail.parameter-values",
         { edits: typeEdits, expectedDocumentKey: document },
-      ).pipe(Effect.catch(() => Effect.succeed(null)))
+        undefined,
+        "schedule.grid.snapshot",
+      )
     : null;
   const capturedAt = new Date().toISOString();
   const snapshot = yield* productDecode(scheduleGridSnapshotSchema, {

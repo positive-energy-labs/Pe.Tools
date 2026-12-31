@@ -128,6 +128,7 @@ function createSheetWorld() {
       key,
       body: payload = {},
       target,
+      via,
     } = JSON.parse(request.body || "{}");
     const ok = (result: unknown, mutates = false) =>
       jsonReply({
@@ -252,7 +253,19 @@ function createSheetWorld() {
       );
     }
     if (key === "revit.detail.parameter-values") {
-      const { edits = [] } = payload as NativeApply;
+      if (!via)
+        return jsonReply(
+          {
+            requestId,
+            key,
+            verdict: "failed",
+            code: "InvalidRequest",
+            detail:
+              "'cs:Pe.App.Host.ParameterBridgeOps.Plan' is internal; invoke its derived command.",
+          },
+          400,
+        );
+      const { edits } = payload as NativeApply;
       return ok({
         dryRun: true,
         applied: 0,
@@ -802,6 +815,7 @@ test("Chromium: S13 exact shared gesture script passes end-to-end locally (type 
         key,
         body: payload = {},
         target,
+        via,
       } = JSON.parse(request.body || "{}");
       const ok = (result: unknown, mutates = false) =>
         jsonReply({
@@ -1006,7 +1020,19 @@ test("Chromium: S13 exact shared gesture script passes end-to-end locally (type 
           ],
         });
       if (key === "revit.detail.parameter-values") {
-        const { edits = [] } = payload as NativeApply;
+        if (!via)
+          return jsonReply(
+            {
+              requestId,
+              key,
+              verdict: "failed",
+              code: "InvalidRequest",
+              detail:
+                "'cs:Pe.App.Host.ParameterBridgeOps.Plan' is internal; invoke its derived command.",
+            },
+            400,
+          );
+        const { edits } = payload as NativeApply;
         return ok({
           dryRun: true,
           applied: 0,
