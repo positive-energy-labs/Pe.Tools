@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, test } from "vite-plus/test";
+import { rideRestarts, type Restart } from "./src/host-gap.ts";
 import { installedHold } from "./src/installed-hold.ts";
 import { prove } from "./src/outcome.ts";
 import { withRevit } from "./src/with-revit.ts";
@@ -56,7 +57,8 @@ const hold = async ({
   doc,
   evidence,
   signal,
-}: Awaited<ReturnType<typeof installedHold>>) => {
+  restart,
+}: Omit<Awaited<ReturnType<typeof installedHold>>, "restart"> & { restart?: Restart }) => {
   const started = Date.now();
   const look = async () => ({ model: await script(MODEL), pipes: await script(PIPES) });
   const say = (what: string, value: unknown) => {
@@ -77,6 +79,7 @@ const hold = async ({
       writeFileSync(join(evidence, "runs.json"), JSON.stringify([...seen.values()]));
     return [...seen.values()];
   };
+  const follow = restart ? rideRestarts(restart, runs, (gaps) => say("gaps", gaps), signal) : runs;
   const before = await look();
   say("before", before);
   const { commit } = await ask<{ commit: string }>("/runs/source?ref=ts/apps/host/src/app.ts:1");
@@ -98,7 +101,7 @@ const hold = async ({
   });
   while (
     Date.now() < until &&
-    !(await runs()).some(({ sourceHash }) => sourceHash === RELEASE_HASH)
+    !(await follow()).some(({ sourceHash }) => sourceHash === RELEASE_HASH)
   )
     await delay(3_000, undefined, { signal });
   console.log(`HOLD kept ${seen.size} receipts`);
