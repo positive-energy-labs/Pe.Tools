@@ -1,15 +1,18 @@
 const RHO = 0.075;
 const DEFAULT_ROUGHNESS_FT = 0.0003;
 
+/** @summary Duct cross-section area (ft2) and hydraulic diameter (in). @stability stable */
 export interface Section {
   areaFt2: number;
   dhIn: number;
 }
 
+/** @summary Area (ft2) and hydraulic diameter (in) for a round duct. @finds round duct, equivalent round, circular section @example roundSection(20) @stability stable */
 export const roundSection = (dIn: number): Section => ({
   areaFt2: (Math.PI / 4) * (dIn / 12) ** 2,
   dhIn: dIn,
 });
+/** @summary Area (ft2) and hydraulic diameter (in) for a rectangular duct. @finds rectangular duct, rect section, duct area, hydraulic diameter @example rectSection(24, 12) @stability stable */
 export const rectSection = (wIn: number, hIn: number): Section => ({
   areaFt2: (wIn * hIn) / 144,
   dhIn: (2 * wIn * hIn) / (wIn + hIn),
@@ -18,6 +21,7 @@ export const rectSection = (wIn: number, hIn: number): Section => ({
 const isPositive = (n: number | null | undefined): n is number =>
   typeof n === "number" && Number.isFinite(n) && n > 0;
 
+/** @summary Section properties from shape ("round" | "rectangular") and inch dimensions, or null. @finds duct section, hydraulic diameter @example sectionOf("rectangular", null, 24, 12) @stability stable */
 export function sectionOf(
   shape: string,
   diameterIn?: number | null,
@@ -30,18 +34,23 @@ export function sectionOf(
   return null;
 }
 
+/** @summary Air Reynolds number from hydraulic diameter (in) and velocity (fpm). @finds reynolds number, duct airflow @example reynoldsNumber(16, 1200) @stability stable */
 export const reynoldsNumber = (dhIn: number, velocityFpm: number) => 8.56 * dhIn * velocityFpm;
 
+/** @summary Darcy friction factor via the Altshul-Tsal correlation for ASHRAE duct sizing. @finds friction factor, altshul tsal, darcy friction, roughness @example altshulTsalFriction(16, 0.0003, 120000) @stability stable */
 export function altshulTsalFriction(dhIn: number, roughnessFt: number, reynolds: number): number {
   const f0 = reynolds > 0 ? 0.11 * ((12 * roughnessFt) / dhIn + 68 / reynolds) ** 0.25 : 0;
   return f0 >= 0.018 ? f0 : 0.85 * f0 + 0.0028;
 }
 
+/** @summary Air velocity pressure (in. wg) from velocity (fpm) and density (lb/ft3). @finds velocity pressure, dynamic pressure, velocity, fpm @example velocityPressure(1200, 0.075) @stability stable */
 export const velocityPressure = (fpm: number, density = RHO) => density * (fpm / 1097) ** 2;
 
+/** @summary Straight-duct Darcy-Weisbach pressure drop (in. wg) over length (ft). @finds darcy loss, pressure drop, static pressure, loss, straight duct @example darcyLoss(0.019, 35, 16, 0.09) @stability stable */
 export const darcyLoss = (frictionFactor: number, lengthFt: number, dhIn: number, pvInWg: number) =>
   dhIn > 0 ? ((12 * frictionFactor * lengthFt) / dhIn) * pvInWg : 0;
 
+/** @summary Straight-duct friction result: pressure drop dp (in. wg), velocity fpm, velocity pressure pv, factor f, Reynolds re. @stability stable */
 export interface Friction {
   dp: number;
   fpm: number;
@@ -50,6 +59,7 @@ export interface Friction {
   re: number;
 }
 
+/** @summary Computes straight-duct pressure drop (in. wg), velocity (fpm), pv, friction factor, and Reynolds for a section and CFM. @finds duct pressure drop, pressure drop, friction, velocity, cfm, static pressure, duct loss, galvanized @example friction(rectSection(24, 12), 2400, 35, GALVANIZED_STEEL_ROUGHNESS) @stability stable */
 export function friction(
   section: Section,
   cfm: number,

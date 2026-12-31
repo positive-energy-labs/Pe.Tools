@@ -296,6 +296,42 @@ describe("compiler API index extractor", () => {
     expect(spaceCard).toContain("record struct Aabb(");
     expect(spaceCard).toContain("record struct Vec3(");
     expect(spaceCard).not.toContain("BoundedTriangleCache");
+    const rayHitLine = spaceCard.split("\n").find((l) => l.includes("record struct RayHit("));
+    expect(rayHitLine).toBeDefined();
+    expect(rayHitLine).toContain("`record struct RayHit(int Prim, double DistanceFt, double Z)`");
+    expect(rayHitLine).not.toContain("VerticalProbe");
+    expect(rayHitLine).not.toContain("///");
+
+    const ductsCard = cards["ducts"];
+    expect(ductsCard).toBeDefined();
+    expect(ductsCard).toContain('from "@pe/ducts"');
+    expect(ductsCard).toContain("friction(section: Section");
+    expect(ductsCard).toContain("rectSection(wIn: number, hIn: number): Section");
+    expect(ductsCard).toContain("roundSection(dIn: number): Section");
+    expect(ductsCard).toContain("darcyLoss(");
+    expect(ductsCard).toContain("altshulTsalFriction(");
+    expect(ductsCard).toContain("GALVANIZED_STEEL_ROUGHNESS");
+    expect(ductsCard).toContain("interface Section { areaFt2: number; dhIn: number }");
+    const ductIds = new Set(output.symbols.filter((s) => s.card === "ducts").map((s) => s.id));
+    for (const id of [
+      "ts:@pe/ducts#solve",
+      "ts:@pe/ducts#friction",
+      "ts:@pe/ducts#rectSection",
+      "ts:@pe/ducts#roundSection",
+      "ts:@pe/ducts#darcyLoss",
+      "ts:@pe/ducts#altshulTsalFriction",
+      "ts:@pe/ducts#GALVANIZED_STEEL_ROUGHNESS",
+    ]) {
+      expect(ductIds.has(id), `missing ${id}`).toBe(true);
+    }
+    const ductFinds = output.symbols
+      .filter((s) => s.card === "ducts")
+      .flatMap((s) => [s.name, s.summary, ...s.finds])
+      .join(" ")
+      .toLowerCase();
+    for (const term of ["pressure drop", "rectangular", "duct", "cfm", "galvanized"]) {
+      expect(ductFinds).toContain(term);
+    }
 
     for (const role of SDK_CLIENT_ROLES) {
       const card = cards[role.id];

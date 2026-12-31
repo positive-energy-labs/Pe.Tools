@@ -51,6 +51,10 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
       line: 'const config = process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config");',
       reason: "Locates Chrome/Edge Linux profile data, not product storage.",
     },
+    {
+      line: 'join(homedir(), ".cache", "ms-playwright"),',
+      reason: "Locates Playwright's Linux Chromium binary cache, not product storage.",
+    },
   ],
   "ts/apps/host/src/desktop-config.ts": [
     {

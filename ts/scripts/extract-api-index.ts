@@ -132,7 +132,7 @@ function readBal(ls: string[], i0: number, ch: string, max = 24, from = 0) {
     d += raw[k] === ch[0] ? 1 : raw[k] === ch[1] ? -1 : 0;
     if (d !== 0) continue;
     const s = flat(raw.slice(o, k + 1).replace(/\[(?:property:\s*)?[^\]]+\]\s*/g, ""));
-    const tail = raw.slice(k + 1).replace(/=>[\s\S]*$|\{[\s\S]*$|;\s*$/g, "");
+    const tail = raw.slice(k + 1).replace(/(?:=>|\{|;)[\s\S]*$/, "");
     return [s.replace(/\(\s+/g, "(").replace(/\s+\)/g, ")"), tail.trim()] as const;
   }
   return [ch, ""] as const;
@@ -418,7 +418,7 @@ export function extractTsModule(
     stab.set(res, [id, spec, src]);
     const dk = decl.kind;
     const isDto = [K.InterfaceDeclaration, K.TypeAliasDeclaration, K.EnumDeclaration].includes(dk);
-    if (isDto) dtoShapes.set(name, fmtTsDecl(decl, sf, ch));
+    if (isDto && !dtoShapes.has(name)) dtoShapes.set(name, fmtTsDecl(decl, sf, ch));
     if (spec[0] === "hidden" || !sum) {
       excludedHiddenCount++;
       continue;
@@ -476,11 +476,15 @@ function extractAllTsPackages(repoRoot: string) {
   const expRe =
     /^export\s+(?:declare\s+)?(?:async\s+)?(?:function|const|let|class|interface|type|enum)\b/gm;
   for (const dir of dirs) {
-    if (!existsSync(join(dir, "package.json")) || !existsSync(join(dir, "src"))) continue;
+    if (!existsSync(join(dir, "package.json"))) continue;
+    const srcDirs = [join(dir, "src"), ...lsDirs(dir).map((d) => join(d, "src"))].filter(
+      existsSync,
+    );
+    if (!srcDirs.length) continue;
     const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
     const name: string = pkg.name ?? basename(dir);
     const short = name.replace(/^@pe\//, "");
-    const files = walk(join(dir, "src"), srcP);
+    const files = srcDirs.flatMap((d) => walk(d, srcP));
     const texts = files.map((f) => readFileSync(f, "utf8"));
     if (!texts.some((t) => /@stability\b/.test(t))) {
       excludedHiddenCount += texts.reduce((n, t) => n + (t.match(expRe)?.length ?? 0), 0);
