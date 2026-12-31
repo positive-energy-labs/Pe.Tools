@@ -124,6 +124,7 @@ interface DerivedChange {
   readonly name: string;
   readonly before: string;
   readonly after: string;
+  readonly reason: string;
 }
 
 interface RunResult {
@@ -488,7 +489,34 @@ test(
     expect(result.checkedCount).toBe(6);
     expect(result.keptCount).toBe(6);
     expect(result.lostCount).toBe(0);
-    expect(Array.isArray(result.derivedChanges)).toBe(true);
+    expect(result.derivedChanges).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          scope: "type",
+          owner: "Size 8",
+          name: "Half Height",
+          reason: "formula: Height / 2",
+        }),
+        expect.objectContaining({
+          scope: "type",
+          owner: "Size 8",
+          name: "Neg Half Height",
+          reason: "formula: -Height / 2",
+        }),
+        expect.objectContaining({
+          scope: "type",
+          owner: "Size 10",
+          name: "Half Height",
+          reason: "formula: Height / 2",
+        }),
+        expect.objectContaining({
+          scope: "type",
+          owner: "Size 10",
+          name: "Neg Half Height",
+          reason: "formula: -Height / 2",
+        }),
+      ]),
+    );
 
     const after = (await runStep<ModelSnapshot>(READ_STATE, {}, "read", false, "after.cs")).result!;
     const afterSystems = (
@@ -499,6 +527,10 @@ test(
       cost: SEEDED_COST,
       typeComments: SEEDED_COMMENTS,
     });
+    const afterSize10 = after.types.find((t) => t.name === "Size 10")!;
+    expect(afterSize10.cost).not.toBe(SEEDED_COST);
+    expect(afterSize10.cost === null || afterSize10.cost === 0).toBe(true);
+    expect(afterSize10.typeComments).toBe("");
 
     const byMark = (snap: ModelSnapshot, mark: string) => snap.units.find((u) => u.mark === mark)!;
     const a1 = byMark(after, "VAV-1");

@@ -61,7 +61,7 @@ public sealed class ProofScriptCompilationTests {
         Assert.That(skillMatch.Success, Is.True, $"No csharp block in {skillPath}");
         var skillCode = skillMatch.Groups[1].Value;
         Assert.That(skillCode, Does.Contain("SpecTypeId.Length"));
-        Assert.That(skillCode, Does.Contain("p = false"));
+        Assert.That(skillCode, Does.Contain("p.Formula"));
         AssertScriptCompiles("edit-loaded-families.SKILL.cs", skillCode, refs);
 
         var proofPath = Path.Combine(root, "ts", "tests", "proofs", "edit-loaded-family.proof.ts");
