@@ -91,6 +91,42 @@ function watchRevit(client: RevitAgentClient, pid: number, scope: Scope) {
   return (title: RegExp) => void expected.push(title);
 }
 
+export async function proofDocuments(
+  client: RevitAgentClient,
+  launchId: string,
+  holdId: string,
+  signal: AbortSignal,
+) {
+  const before = new Set(
+    (await client.listDocs(signal)).documents.map((d) => d.fence.openIncarnationId),
+  );
+  const owned = async () =>
+    (await client.listDocs()).documents.filter((d) => !before.has(d.fence.openIncarnationId));
+  return async () => {
+    const failures: string[] = [];
+    for (const doc of (await owned()).reverse()) {
+      const session = await client.getSessionStatus(launchId, resolveStateRoot());
+      if (!session.disposable || session.hold?.id !== holdId)
+        throw Error(
+          `The proof no longer owns disposable Revit ${launchId}. No further documents closed.`,
+        );
+      try {
+        const closed = await client.closeDocument({
+          documentKeyId: doc.key.id,
+          expectedFence: doc.fence,
+          saveChanges: false,
+        });
+        if (!closed.closed || closed.copyNotDeleted)
+          failures.push(closed.copyNotDeleted ?? `Revit kept ${doc.key.id} open.`);
+      } catch (error) {
+        failures.push(String(error));
+      }
+    }
+    for (const doc of await owned()) failures.push(`Still open: ${doc.key.id}`);
+    if (failures.length) throw Error(failures.join("\n"));
+  };
+}
+
 async function takeRevit(want: Want, scope: Scope) {
   const { signal, evidence, cleanup } = scope;
   const hostFor = (options: HostInstanceOptions) => startHost(options, scope);
@@ -108,28 +144,12 @@ async function takeRevit(want: Want, scope: Scope) {
   mkdirSync(join(sharedRoot, "Software", PRODUCT), { recursive: true });
   const instance = await hostFor({ ...want.host, sharedRoot, revit: { launchId } });
 
-  const take = async (
-    what: string,
-    opened: TrackedDocumentSummary,
-    path: string,
-    mustStay = false,
-  ) => {
-    cleanup(`${what} closes`, async () => {
-      const { openIncarnationId } = opened.fence;
-      const now = (await client.listDocs()).documents.find(
-        ({ fence }) => fence.openIncarnationId === openIncarnationId,
-      );
-      if (mustStay && !now?.isDisposableCopy)
-        throw Error(`${path} is ${now ? "no longer a disposable copy" : "gone"}; nothing closed.`);
-      if (!now) return;
-      const closed = await client.closeDocument({
-        documentKeyId: now.key.id,
-        expectedFence: now.fence,
-        saveChanges: false,
-      });
-      if (!closed.closed || closed.copyNotDeleted)
-        throw Error(closed.copyNotDeleted ?? `Revit kept ${path} open.`);
-    });
+  cleanup(
+    "the proof's documents close",
+    await proofDocuments(client, launchId, match.hold.id, signal),
+  );
+
+  const take = async (opened: TrackedDocumentSummary, path: string) => {
     const key = documentKeySchema.parse(opened.key.id);
     const { openIncarnationId: incarnationId, openSequence, keyEpoch } = opened.fence;
     const fence = { incarnationId, openId: String(openSequence), keyEpoch: keyEpoch ?? 0 };
@@ -156,7 +176,7 @@ async function takeRevit(want: Want, scope: Scope) {
     { path: copy.targetPath, windowMode: want.screen ? "windowed" : "headless" },
     { signal },
   );
-  const main = await take(`the copy of ${want.model}`, opened, copy.targetPath, true);
+  const main = await take(opened, copy.targetPath);
   if (copy.sha256Hex !== source.sha256)
     throw Error(`The copy of ${want.model} is not its source: ${copy.sha256Hex}.`);
   const expectWindow = watchRevit(client, revit.pid, scope);
@@ -183,7 +203,7 @@ async function takeRevit(want: Want, scope: Scope) {
         },
         { signal },
       );
-      return take(path, opened, path);
+      return take(opened, path);
     },
     peer: async (): Promise<ProofHost> =>
       proofHost(await hostFor({ sharedRoot: instance.paths.shared }), signal),

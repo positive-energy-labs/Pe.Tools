@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { checkout } from "./src/prepare.ts";
-import { withRevit } from "./src/with-revit.ts";
+import { proofDocuments, withRevit } from "./src/with-revit.ts";
 
 const want = { year: 2026, model: "snowdon-26" };
 let launch = "";
@@ -46,22 +46,21 @@ test("a failed script leaves a file and an unsaved project to the proof", async 
     const read = () => JSON.parse(cli("list")) as DocsListResult;
     const after = read();
     console.log("AFTER TEARDOWN", launch, JSON.stringify(after));
-    for (const doc of after.documents) {
-      if (created.has(doc.fence.openIncarnationId))
-        console.log(
-          "RESCUE",
-          cli("close", "--doc-id", doc.key.id, "--fence-json", JSON.stringify(doc.fence)),
-        );
-    }
-    console.log("AFTER RESCUE", JSON.stringify(read()));
     expect(after.documents).toEqual([]);
   });
-  await withRevit(want, async ({ revit, script, folder }) => {
+  await withRevit(want, async ({ revit, host, folder }) => {
     launch = revit.launchId;
     const before = (await revit.client.listDocs()).documents;
     console.log("BEFORE SCRIPT", launch, JSON.stringify(before.map((d) => d.fence)));
     try {
-      await script(fail, { input: { path: join(folder, "opened.rvt") } });
+      await host.run("scripting.execute", {
+        workspaceKey: "default",
+        sourceName: "proof.cs",
+        scriptContent: fail,
+        rollback: false,
+        allowIrreversible: true,
+        input: { path: join(folder, "opened.rvt") },
+      });
     } finally {
       const now = await revit.client.listDocs();
       for (const d of now.documents)
@@ -80,5 +79,32 @@ test(
     expect(revit.launchId).toBe(launch);
     expect(revit.match.action).toBe("reuse");
     expect((await revit.client.listDocs()).documents).toHaveLength(1);
+  }),
+);
+
+test(
+  "a nested proof preserves the renamed original and refuses a different hold",
+  withRevit(want, async ({ revit, host, folder, signal, doc }) => {
+    const { client, launchId, match } = revit;
+    const cleanup = await proofDocuments(client, launchId, match.hold.id, signal);
+    const stale = await proofDocuments(client, launchId, "different-hold", signal);
+    await host.run("scripting.execute", {
+      workspaceKey: "default",
+      sourceName: "proof.cs",
+      scriptContent: `doc.SaveAs(Arg<string>("path"));
+app.Application.NewProjectDocument(UnitSystem.Imperial);
+Result(true);`,
+      rollback: false,
+      allowIrreversible: true,
+      input: { path: join(folder, "moved.rvt") },
+    });
+    await expect(stale()).rejects.toThrow("no longer owns");
+    expect((await client.listDocs()).documents).toHaveLength(2);
+    await cleanup();
+    const after = await client.listDocs();
+    console.log("PRESERVED", doc.fence, JSON.stringify(after));
+    expect(after.documents).toHaveLength(1);
+    expect(after.documents[0]?.fence.openIncarnationId).toBe(doc.fence.openIncarnationId);
+    expect(after.documents[0]?.key.id).not.toBe(doc.key);
   }),
 );
