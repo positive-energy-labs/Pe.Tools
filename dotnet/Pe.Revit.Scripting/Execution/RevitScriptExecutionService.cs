@@ -273,7 +273,8 @@ public sealed class RevitScriptExecutionService(
 
         const string alternative = "Use Pe.Revit.Ducts.DuctPorts.Read(document, ids) for duct ports. Calculated per-connector flow is unavailable. "
             + "For element totals, use p = element.get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_PARAM) for ducts or BuiltInParameter.RBS_PIPE_FLOW_PARAM for pipes. "
-            + "If p?.HasValue == true, use UnitUtils.ConvertFromInternalUnits(p.AsDouble(), UnitTypeId.CubicFeetPerMinute) for CFM or UnitTypeId.UsGallonsPerMinute for US GPM.";
+            + "If p?.HasValue == true, use UnitUtils.ConvertFromInternalUnits(p.AsDouble(), UnitTypeId.CubicFeetPerMinute) for CFM or UnitTypeId.UsGallonsPerMinute for US GPM. "
+            + "If every pipe reads zero, report flow as unavailable (possibly not calculated).";
         var pending = new Queue<Document>(ui.Application.Documents.Cast<Document>());
         var seen = new HashSet<Document>();
         while (pending.Count > 0) {

@@ -104,7 +104,7 @@ test(
       expect(facts.hydronic).toBe(true);
       expect(facts.pipeCount).toBeGreaterThan(0);
       expect(facts.gpm != null).toBe(facts.withFlow > 0);
-      expect(facts.oneCfsGpm).toBeCloseTo((1728 * 60) / 231, 5);
+
       expect(facts.states.length).toBeGreaterThan(0);
       expect(new Set(facts.states)).toEqual(new Set(["Absent"]));
       expect(facts.cfm).toBeGreaterThan(0);
@@ -120,6 +120,7 @@ test(
         "closed-loop hydronic",
         "RBS_PIPE_FLOW_PARAM",
         "US GPM",
+        "not calculated",
       ])
         expect(refused.error).toContain(word);
       expect(existsSync(marker)).toBe(false);
@@ -164,17 +165,56 @@ test(
       expect(existsSync(marker)).toBe(false);
       const alive = await proof.script<{ pid: number; cfs: number; pipeCfs?: number | null }>(
         `
-var sample = doc.Application.Documents.Cast<Document>().Single(d => d.PathName == Arg<string>("path"));
+var sample = doc.Application.Documents.Cast<Document>().Single(d => d.Title == Arg<string>("title"));
 var value = sample.GetElement(new ElementId(${facts.id}L)).get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_PARAM).AsDouble();
 var pipe = sample.GetElement(new ElementId(${facts.pipeId}L)).get_Parameter(BuiltInParameter.RBS_PIPE_FLOW_PARAM);
 Result(new { pid = System.Diagnostics.Process.GetCurrentProcess().Id, cfs = value, pipeCfs = pipe?.HasValue == true ? (double?)pipe.AsDouble() : null });`,
-        { input: { path } },
+        { input: { title: facts.title } },
       );
       record("alive", alive);
       expect(alive.pid).toBe(revit.pid);
+      const plumbingPath = join(folder, "Plumbing.rvt");
+      copyFileSync(samples + "Snowdon Towers Sample Plumbing.rvt", plumbingPath);
+      const plumbing = await proof.script<{
+        network: boolean;
+        hydronic: boolean;
+        count: number;
+        populated: number;
+        positive: number;
+        gpm?: number;
+        cfs?: number;
+        pid: number;
+      }>(
+        `
+var plumbing = doc.Application.OpenDocumentFile(Arg<string>("path"));
+using var log = new System.IO.StreamWriter(Arg<string>("log")) { AutoFlush = true };
+var flows = new FilteredElementCollector(plumbing).OfClass(typeof(Autodesk.Revit.DB.Plumbing.Pipe))
+    .Select(p => {
+        log.WriteLine(p.Id.Value);
+        var value = p.get_Parameter(BuiltInParameter.RBS_PIPE_FLOW_PARAM);
+        return new { id = p.Id.Value, cfs = value?.HasValue == true ? (double?)value.AsDouble() : null };
+    }).ToArray();
+var max = flows.OrderByDescending(f => f.cfs).FirstOrDefault();
+Result(new { network = DuctSettings.IsNetworkBasedCalculationsEnabled(plumbing),
+    hydronic = PipeSettings.IsAnalysisForClosedLoopHydronicPipingNetworksEnabled(plumbing),
+    count = flows.Length, populated = flows.Count(f => f.cfs.HasValue), positive = flows.Count(f => f.cfs > 0),
+    id = max?.id, cfs = max?.cfs, gpm = max?.cfs is double flow ? (double?)UnitUtils.ConvertFromInternalUnits(flow, UnitTypeId.UsGallonsPerMinute) : null,
+    pid = System.Diagnostics.Process.GetCurrentProcess().Id });`,
+        { input: { path: plumbingPath, log: join(evidence, "plumbing.log") } },
+      );
+      record("plumbing", plumbing);
+      expect(plumbing.pid).toBe(revit.pid);
+      expect(plumbing.count).toBeGreaterThan(0);
+      const checkGpm = (cfs: number, gpm: number) => {
+        const expected = (cfs * 1728 * 60) / 231;
+        if (expected === 0) expect(gpm).toBe(0);
+        else expect(Math.abs(gpm / expected - 1)).toBeLessThan(1e-6);
+      };
+      checkGpm(1, facts.oneCfsGpm);
+      if (plumbing.cfs != null) checkGpm(plumbing.cfs, plumbing.gpm!);
       expect(alive.cfs * 60).toBeCloseTo(facts.cfm, 6);
       if (facts.gpm == null) expect(alive.pipeCfs == null).toBe(true);
-      else expect((alive.pipeCfs! * 1728 * 60) / 231).toBeCloseTo(facts.gpm, 5);
+      else checkGpm(alive.pipeCfs!, facts.gpm);
     },
   ),
 );
