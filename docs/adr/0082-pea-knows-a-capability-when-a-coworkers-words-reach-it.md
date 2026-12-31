@@ -41,3 +41,10 @@ Found, measured from the whole sentence, reads lower than Pea does, because Pea 
 A Pea run costs Revit minutes and model tokens, so it runs on demand and never in the gate. Because Pea may save over and discard, every run works on a disposable copy.
 
 Three passes out of three still leaves a wide interval. Add asks before adding repeats, and treat a single ask's result as an anecdote.
+
+## Amended 2026-12-31, kaitpw
+
+- **Asks do not rank work.** What coworkers ask is limited by what they believe Pea can do and by what they were told. They had not asked for Manual J, pressure drop or duct routing because Pea could not do them. Asks stay as a bank of prompts in a coworker's words; the work is chosen by the test in [ADR 0083](0083-libraries-are-capabilities-runs-own-effects.md).
+- **Found is withdrawn as a ratchet.** It fed the ranker a whole sentence, which Pea never does, and it was static. Nothing static counts as proof that Pea got more capable. The signal is real Pea in real Revit, on the least capable models we use.
+- **An ask's doors are not graded.** They were a guess made when the ask was written. Which doors Pea used is read from the trace of a real turn.
+- **A matter of taste is picked blind by the owner.** Readback cannot settle a duct layout or an authored family. The facts are read back first; then the owner sees two valid results with their origin hidden and picks one. No model grades a run; that stands.

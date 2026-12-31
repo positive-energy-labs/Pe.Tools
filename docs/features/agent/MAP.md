@@ -1,142 +1,146 @@
 ---
-status: owner-approved-ready-for-cut-0
-date: 2026-12-30
-companion_adr: 0083-libraries-are-capabilities-runs-own-effects.md
-target_home: docs/features/agent/MAP.md
-delete_when: crusade closes
-baseline_measured_at: 5dd36d2734 (main now 7295a24f41 / PeSdk 2.0.0-beta.8)
-ceiling_net_prod_loc: -3500
-target_net_prod_loc: -5000
+status: owner-approved 2026-12-31
+date: 2026-12-31
+companion_adr: 0082-pea-knows-a-capability-when-a-coworkers-words-reach-it.md, 0083-libraries-are-capabilities-runs-own-effects.md (both amended 2026-12-31)
+delete_when: every outcome under Done when is proven
 ---
 
-# Raze Map: Libraries, Runs, Unified Look & Zero-Duplication Cutover
+# Map: Pea does the hard jobs
 
-Outcome- and mechanic-oriented crusade plan for **ADR 0083**, hardened by 7 executed physics spikes and an 8-way high-effort critique (Astra, Fable, Opus, Neon). Read [0083-libraries-are-capabilities-runs-own-effects.md](./0083-libraries-are-capabilities-runs-own-effects.md) first for philosophy, the 7 Host nouns, and empirical proofs.
+[ADR 0083](../../adr/0083-libraries-are-capabilities-runs-own-effects.md) landed the wire: four tools, one `run`, a compiler-derived index. It did not make Pea do more. The first plan from there gave every capability family a library entry and ranked the work by what coworkers had asked for. Both were wrong. Coworkers ask only for what they believe Pea can do. And Pea already does ordinary Revit work with the raw API, so a library there buys nothing. This map spends on three things: the shared machinery every job needs, a few jobs Pea cannot do alone, and how Pea is introduced.
 
-**Operating rule ("Write new → Delete old → Prove after"):** Each capability has **one** door at every landed cut on `main`. Swap the wire under all callers first so zero dual worlds survive, and track salvage ports on a separate line so bugfixes never obscure raze LOC accounting.
+## Done when
 
-**Independent reads.** Root commissions each on the first working path, before migrating the remaining callers. Use one fresh reader across the capability and follow the actual code. Writers account for replaced behavior and tests before deletion.
+- trust: On installed Pea a designer sees a run's progress, stops a write, reconnects, and runs again on the same model; a failed script returns a reason Pea corrects on its next try.
+- sight: Pea captures the Revit view it just changed, on the installed build, and a trace shows it acting on what it saw.
+- drop: Sol and Sonnet each return one fan's pressure drop that matches a hand-worked case, with every input sourced or left blank.
+- schedule: Sol and Sonnet each check a schedule against a submittal and fix the differences; every corrected cell matches its cited page and no other row changed.
+- family: Sol and Sonnet each bring a family into agreement with its submittal, by correcting a loaded one and by making a new one; every type loads and places in a fresh project, and dimensions and connectors match the cited pages.
+- table: The owner corrects one schedule against a submittal in the table and again through chat; the table is faster and its readback has no wrong row.
+- verdicts: Every library Pea is told about has a recorded raw-first result: keep it, fix its door, or stop telling Pea about it.
+- transfer: After one demonstration, a coworker brings a job of their own, asks unaided, and uses the checked result in a project copy.
 
-- **Cuts 1–2.** Trace CLI, MCP, Page and Pod calls through Host, worker, SDK, Revit and the stored receipt. If Stop arrives after a write but before its reply, what can each caller honestly report and safely retry?
-- **Cut 4.** Can one `StagedPlan` replace all four preview systems? Follow a dragged placement through preview, document change, disconnect and commit. Check what survives, what must refuse and where each old promise is proved.
+## Rulings (owner)
 
-When a finding grows into a separate design, name the promise that would fail if it waited. If none, save the evidence and decision for the owner after landing. Required proofs and introduced regressions stay in the cut.
+Standing:
 
+- Nothing static counts as proof that Pea got more capable. The signal is real Pea in real Revit.
+- Pea is tested on Sol and Sonnet only.
+- The ask goes through the real chat, typed into the UI.
+- Pea never needs the `pea` CLI.
+- Public stays public; `internal` is a wall and carries a wall's burden.
+- Where the outcome is a matter of taste, the owner picks blind between two results. No model grades a run.
 
----
+New on 2026-12-31:
 
-## 1. Scope & Deliberate Non-Goals
+- **What coworkers ask is limited by what they believe Pea can do.** They have not asked for Manual J, pressure drop or duct routing because Pea cannot do them yet. Field asks are not a measure of need, and work is not ranked by them.
+- **A domain library is built only where Pea cannot do the job easily on its own, or where a UI on top pays off.** Schedules probably need no library, but a good table has a huge payoff. Authoring families and imposing a parameter standard are indispensable and extremely complex.
+- **Detailed drafting probably deserves no domain.** Open to dispute with evidence.
+- **Be ambitious and strategic about where energy goes, and about how Pea is postured.**
+- **Three jobs are tied for most important:** pressure drop, a submittal against a schedule, and a submittal against or into a family. Creating schedules and managing a standard across many families are mostly the owner's own work, so they follow.
+- **The four questions below stand.**
+- **Code that fails the test is deleted,** once it is clear what each piece is.
 
-- **In scope:** Urgent Dec 29 bugfix salvage (Cut 0), single `run({ source | member })` wire, compiler-derived index & DTO-inlined Symbol Cards, 15→5 TS product consolidation & `Pe.Revit.Global` dissolution, stability gating (incl. transitive `Manual J` hiding), warm C# + pooled OS-isolated TS runner with Host-pooled `pe-sdk serve` & `--permission`, `pe.js`/`pe.d.ts` Page door, `pea` CLI, compiler-derived PostHog/SQLite telemetry, unified `look` & 1-CAS `Evidence`, and collapsing all 4 preview systems + session recovery into one model with **no "on-demand" dual-world tail**.
-- **Explicitly deferred:** Verification harness rewrite (keep `eval/pea/asks/` as our regression lock; rebuild `asks.ts` over `api.json` in Cut 1 so `gate --fast` stays green), new engineering-domain features (Fans/Rooms/Manual J/RHVAC/Sizing stay gated as `hidden`/`experimental`), and **Shape C ("The Mirror" idle-time element cache in `cache.db`)** — deferred immediately after Cut 4 with its `Target`/`Evidence`/`DocumentChanges` seam preserved.
+## The test a library must pass
 
----
+Four questions, asked in order. Their full wording and reasons are in [ADR 0083](../../adr/0083-libraries-are-capabilities-runs-own-effects.md), amended 2026-12-31.
 
-## 2. What Is Replaced → With What → What Deleting It Means
+1. Raw first: can a weak model do it with the raw Revit API in three tries?
+2. Would anyone notice a wrong answer?
+3. Does a surface pay off for the person?
+4. How many hours does it save?
 
-### A. Pea MCP Tools (`10 → 4`) & `pea` CLI
+Raw does not mean unmentioned. Pea's pitch names the raw jobs too, because people ask only for what they have heard of.
 
-| Surface | Current | Disposition | Replaced With | What Deleting It Means |
-|---|---|---|---|---|
-| **MCP** | `pe_find`, `revit_docs_search`, `revit_docs_fetch` | **Replace / Fold** | **`find`** | Unified progressive zoom: machine/docs + 1-line map, bucketed search (built-ins separate from Pods), DTO-inlined Symbol Cards, lazy `source: file:line` from slimmed **2.18 MB** `src.tar.gz` via Host, and Autodesk/Revit docs. |
-| **MCP** | `pe_read`, `pe_do` | **Replace** | **`run`** | Runs TS or C# (`{ source }` writer-only; `{ member }` also reachable by UI/Pods/read-only remotes). Pages (`pe_do({ kind: "page" })`) move to `place.publishPage(...)` in `@pe/sdk`. |
-| **MCP** | `capture_view`, `capture_page`, `read_image`, visual `read_document` | **Fold** | **`look`** | One visual door into unified `Evidence` (`model` Revit views; `pixels` Windows apps, Chromium/Pe Pages, image files, PDF/Bluebeam pages via `LiteParse` PDFium + annotations). Heavy non-visual PDF text/table extraction lives in `@pe/documents` inside `run`; browser downloads stay in `@pe/browser`. |
-| **MCP** | `pe_feedback` | **Keep** | **`pe_feedback`** | Owner-approved tiny 4th tool (~30 tok) so defect reporting survives when `run` itself breaks. |
-| **CLI** | `pea find`, `pea call`, `pea script execute`, `pea run`, `pea cancel`, `pea browser` | **Align** | `pea find`, `pea run` (routed through Host `/runs`), `pea look`, `pea cancel`, `pea browser` | Retires `pea call <op>` and `pea script execute`; routing `pea run` through Host closes ADR 0081's unreceipted CLI TS path. |
+Where things sit on 2026-12-31. These were placed by reading the code; none is tested yet.
 
-### B. The 216 Operations (Caller-Verified Disposition)
-
-Measured caller breakdown across the repo: **73** called by UI/add-in/tray (`29` C#, `44` TS), **7** Pods-only (`7` C#), **95** Host/product-server only (`41` C#, `54` TS), **9** contract-only, **32** unreachable by anything except Pea's catalog.
-
-| Family Group | Disposition | Replaced With | What Deleting It Means |
-|---|---|---|---|
-| **32 Pea-catalog-only ops** (`family.*`, `revit.catalog.*`, `revit.glance.*`, `revit.matrix.*`, `revit.detail.*`, `ducts.family-patch`/`ports`, `rooms.envelope`, `data-table/parameter-links.apply.plan`, etc.) | **Delete in Cut 2** | C# library methods + `find` / `run` | Immediate dead-wrapper removal as soon as Pea flips to `find`/`run`. |
-| **77 C# ops with UI / Pod / product-server callers** | **Swap wire in Cut 1** | `run({ member: "cs:..." })` (mechanical wire swap, preserving behavior while `[Op]` + `ProductOpDispatcher` die) | Zero dual worlds, zero broken routes; One Find keeps one narrow native WebView port for `Navigate`/`Handoff`/focus. |
-| **4 preview systems** (`*.preview`/`*.plan`, `write-intent`, `TransactRead` wrappers, `rehearsal.*` — ~22 keys + `build-dispatch.ts`) | **Delete in Cut 4** | Single-run `mode: "preview"` + generic **`Work.stagePlan` / `Work.commitPlan` (`StagedPlan`)** | Preserves `Placement`'s draggable `OST_PlaceHolderDucts` + `KeepProof` and reviewed `ducts.heal`/`families.apply` diffs with one mechanism instead of four. |
-| **Session / SDK control** (`instances-actions.ts` 1,531L, `instances.ts` 353L, `bridge.*`, `document.temporary.*`) | **Slim & relocate in Cut 4** | Direct `revit()` (`@pe/revit`) + explicit recovery/lease helpers (`openCloud`, `resetSession`) | **Do NOT blindly delete `instances-actions.ts`** — it owns verified cloud copies, crash recovery, and leases called by 6 Desk controls; preserve those exact duties cleanly. |
-| **Host core ops** (`work.*`, `action.*`, `settings.*`, `alternatives.*`, `decisions.*`, `findings.*`, `pointers.*`, `pod.*`, `project.*`, `host.*`, `logs.*`, `toolbar.*`, `document.sync.*`, `ops.read`) | **Collapse onto 7 Host Nouns** | Typed `@pe/sdk` library + `ProductDeclaration` HTTP routes + `/runs` inspector (replacing `/ops`) | Every Host fact has one typed table in `pe.db` (see §3). |
-
-### C. Central Registries, Generators, Guards & Repo Layout
-
-| Current Mechanism (LOC / Churn) | Disposition | Replaced With |
+| Pile | Capability | State |
 |---|---|---|
-| `Op.cs` (485L), `ProductOpDispatcher.cs` (322L), `Pe.Dev.Catalog` + typegen chain (816L), `PeRoutes.generated.cs` | **Delete in Cut 1** | Single `run({ source \| member })` dispatcher + source-reading extractor (emits gitignored `api.json`, Symbol Cards, `IndexedCapabilityId`, and TS types). |
-| `capability-tools.ts` (1,227L), catalog assembly (1,375L), `capability-act` (673L), `command-registry` (401L), `walls.ts` (408L; 70% `null`, 8.5% dead), `ratchet.json` (593L) | **Delete in Cut 2** | `find`/`run`/`pe_feedback`, required compile-time `next: NextMove` on `Refused`, per-ask inline `searchGap?` + `stable`-card coverage + 30-Pod crowd-out guard. |
-| `pe-services.ts` (796L, 152 commits), `pe-routes.ts` (1,183L, 141 commits), `app.ts` (1,144L, 116 commits), `skills.ts` (486L), `route-manifest.ts` (991L) | **Decompose into Domains** | Extend existing `ProductDeclaration` / `product-assembly.ts` with Effect v4 `HttpRouter.use((r) => ...).pipe(Layer.provide(...))` + gitignored generated barrel + co-located `SKILL.md` + required admission door-kind on every route mount. |
-| 15 TS product packages (`products/<name>/{contract,domain,host,web}`, 41 configs, 193 exports) | **Consolidate to 5 in Cut 1** | `@pe/ducts`, `@pe/rooms`, `@pe/families`, `@pe/loads`, `@pe/sizing` with 4 folders + folder-level `oxlint-boundaries.js` + fix `gate.ts:90` to type-check products directly. (New product floor: **~37 → 12 files**; single C#/TS capability: **6–7 → 3 files**.) |
-| `Pe.Revit.Global` (8,866L) + 632 single-owner `Pe.Shared.RevitData` DTOs | **Dissolve in Cut 4** | `Pe.Revit.Mep`, `Pe.Revit.Ducts`, `Pe.Revit.Rooms`, `Pe.App`, owner-local DTOs; fix `Pe.App.Generation` so every `Pe.*` except `Pe.Shared.*`/`Pe.App*` hot-reloads; rename colliding `Verbs` classes. |
-| Repo guards | **Exact split** | **Delete (657L):** `one-executable-command`, `native-via`, `pea-instruction-capabilities`, `capability-words`. **Keep & retarget:** `route-declaration`, `product-assembly`, `route-codegen-hash-scope`, `host-core`, `no-host-imports-web`, `file-dependencies`, `oxlint-boundaries`, `check-neutral-bundle`, `one-loss-engine`, `space-interval`. **Add:** AST docstring guard, monotonic stability guard, Roslyn tx-leak analyzer, `hidden` strip check, Pod-pollution check. |
+| Bet | Parameter standard | Engine works. No skill says "make this job match our standard", and no standard is saved. |
+| Bet | Authoring families | Callable with a good skill. No family yet accepted under the owner's bar. |
+| Bet | Pressure drop | Engine and screen exist. The skill teaches a call that always fails. |
+| Bet | The house read from the model, for loads | The read exists; only proofs use it. Manual J is gated. |
+| Bet | Clearance across linked models | Usable and advertised. |
+| Bet, later | Duct routing | One trunk plus branches. Layout is taste. |
+| Surface | Schedules and tables | Reads and reviewed writes work. The page is thin. Pea should use its cell matching, because writing the wrong row is silent. |
+| Raw | Sheets, drafting views, tags, stripping a model, lookups | Pea did these in the field with plain scripts. |
 
----
+## Where we start
 
-## 3. Target `pe.db` & `cache.db` Schema Map (7 Host Nouns)
+- A real Pea turn can run with nobody present. The engine runs on one machine and reaches Pea's tools on the demo box, where endpoint protection blocks agent engines. `ts/tests/proofs/hold.proof.ts` keeps one Revit and its Host up for it. Sol and Sonnet each finished a turn this way on 2026-12-31.
+- In that drive Sonnet answered with raw Revit API and read back true. Sol first tried the call our pressure-drop skill teaches, failed twice on "Member language mismatch", then went raw and guessed two rooms. So Sol met a broken door; it did not prefer raw.
+- In the field, about one script call in five failed with no usable reason. The friction coworkers typed was about Pea itself: is it running, how to reconnect, a stuck run that refused every later script.
+- Pea cannot see a Revit view. The longest field session was twenty messages of a coworker describing what a drawing looked like.
+- `find` shows 100 symbols and no `Pe.Revit.*` library, though the prompt and skills name several.
 
-Fixes `pe.db`'s 40 `kv` namespaces, `host_fact` 50k pruning risking `lastDocumentKey` eviction, 5 fragmented blob stores, and `pod-jobs.ts` crash-recovery bugs:
+## Steps
 
-| Noun | Typed Tables (`pe.db`) | Replaces / Deletes |
-|---|---|---|
-| **Target** | `document_lineage` (incl. Save As watermarks) | Identity lookups against pruned `host_fact` log |
-| **Run** | `run` (was `command`), `run_step` (was `op_attempt`, pre-recorded `${runId}:${seq}` before dispatch) | Duplicate receipt copies in `host_fact`; `pod-jobs` in-memory lock & unrecovered `lastStatus: "running"` |
-| **Work** | `subject`, `work_edit`, `home_write`, typed `history_*`, `alternative*`, `staged_plan` | Duplicate `history_doc_point`; `work` rows in `host_fact`; `build-dispatch` / `rehearsal_run` `kv` sprawl |
-| **Evidence** | **One** CAS + `evidence` table (`kind: "model" \| "pixels"`, `access: "shared" \| "owner-local"`) | 5 separate blob mechanisms (`capture-receipts`, 8 `space_*` namespaces, sync digests, PNG folder) |
-| **Place** | `place` (saved tabs/panes, published Pages), `pointer`, `notice` | `shell/places` + `thread-pointers` `kv` namespaces |
-| **Activity** | `activity` (Tray spans, `observed`, doc lifecycle, sync occurrences — per-source caps) | `private_activity`, `private_observed`, `sync_occ*` `kv` sprawl; job-run `observed` rows |
-| **Machine** | `machine` (install identity, Pod enable flags, automation schedules/triggers, webhook secrets, update pause, homes config) | Plaintext webhook tokens in `kv`; 6 scattered `kv` namespaces + 3 marker files |
-| **`cache.db`** | `reading`, `blob`, `decision` (+ future Shape C Mirror element tables!) | `reading` rows polluting `pe.db` `host_fact`; `reading_element`; `cache.db` `kv` |
+Each step ends on evidence from real Revit, on Sol and Sonnet.
 
----
+### 1. Trust and sight
 
-## 4. Non-Negotiable Physics & Observability Invariants
+The machinery every job uses. It comes first: selling an ambitious Pea on a session that wedges teaches coworkers it is a toy.
 
-1. **SDK v2 Final Names (`PeSdk 2.0.0-beta.8+`):** Use `pe-sdk`, `@positive-energy/sdk-client`, `PE_SDK_*` everywhere. Switch every proof machine once in Cut 0 before branching.
-2. **DTO-Inlined Cards & Role-Split `RevitAgentClient`:** Monotonic stability forces all parameter/return DTOs onto Symbol Cards (lifting `gpt-6.2-sol`, `haiku`, and `carbon` from 25% → 100%). Hide 20 dev/internal SDK methods and emit 6 single-line compact role cards (`revit.sessions`, `revit.docs.open`, `revit.docs.save`, `revit.seat`, `revit.cloud`, `revit.ops`) of **703–1,150 tok** each with depth-2 pruning on response-only diagnostic structs.
-3. **3-Context Hot-Reload-Safe C# Cache & Outer `TransactionGroup` Rule (Proven in W2-1 on R26 & R24 `net48`):** Keep warm C# cache statics strictly inside `Pe.Revit.Scripting` (cleared in `UnloadAll()`), keyed on all 3 contexts (`Default` + `Pe.Tools` isolated ALC + generation ALC) + non-framework DLL mtime/length. **Open** outer `TransactionGroup` on `doc` for `read`, `preview` (`doc.Regenerate()` inside inner tx before `tx.Commit()`, then `ExportImage` before `RollBack`), and default `commit` (incl. Family Foundry `EditFamily`→`LoadFamily`). **Skip** outer TG ONLY when `allowIrreversible == true` in `commit` (Revit forbids `Save`/`SaveAs`/`Sync`/`Close` inside an open TG) or `doc == null`/read-only `read`. **Always** attach the 4 application-level pre-event guards when `allowIrreversible == false` (protects secondary open docs too). **Workshared `ExportImage` / preview trap (add `// FOOTGUN:` in Cut 2/3):** `ExportImage` and rolled-back previews borrow views/elements that rollback cannot release and can flip `VersionGuid`/modified flags with zero changed element IDs — refuse `mode: "preview"` on attached-to-central workshared models (require `openAs: "detached-discard-worksets"`) and never use `VersionGuid` alone to prove rollback on workshared models.
-4. **Tamper-Proof Experimental Tiering & Shared `SemanticModel`:** Run `TransactionDisposalAnalyzer` (1.57 ms) and `ScriptTelemetryExtractor` (1.30 ms) over **one** shared `SemanticModel` per compile (never bind twice). Read `[Experimental]` attributes directly during the walk so `#pragma warning disable PE_*` cannot hide beta/alpha usage.
-5. **Pooled OS-Isolated TS Worker + Host-Main-Thread `pe-sdk serve`:** Host owns one pooled `pe-sdk serve`; warm TS runs in a **pooled OS child process** (blocks native `Buffer.alloc` from OOM-killing T3!) with Node **`--permission`** (`--allow-fs-read=<dir>/*`, no `child_process`/`Worker`). Deterministic `${runId}:${seq}` is committed to `pe.db` `run_step` *before* dispatch; Stop kills the TS process and sends `cancelOp` over the surviving `pe-sdk serve`. Pass `>1 MiB` Revit data via `{ artifactPath, sha256, bytes }`.
-6. **Observability Wired Before Deleting Registries:** Update `receipt-export.ts:6`, `mcp-analytics.ts:37`, and `field.ts:181` in Cut 2 to project directly from `Run` (`referencedSymbols`, `invokedCalls`, `rawRevit` fallback radar, `effectiveTier`, failure class), independent of whether PostHog is enabled, deduping `field.json` by `(install_id, root_run_id, family)`.
-7. **Honest Capture & Access Control:** `seat.windows` filters by `Visible && Area > 0 && !DWMWA_CLOAKED && !WS_EX_TOOLWINDOW && Owner == 0 && Title != ""`; window capture keeps `CenterUniqueRgb >= 8`; non-Pe desktop captures are `owner-local`.
-8. **Transitive Stability Gating:** Hiding `Manual J` gates transitive readings (`Rooms loads.ts:160`, `Sizing units.ts:142`), settings (`Loads product.ts:16`), SDK types, and runtime dispatch — never just a nav link.
+- A failed script says why. A compile error returns the misused type's signatures.
+- A stuck run can be cleared, Stop reaches a run, and a run shows that it is running.
+- `look` captures a Revit view (`ts/apps/host/src/app.ts`), on the installed build too (`ts/apps/host/src/plugin.ts`).
+- A large result is readable by an engine on another machine (`ts/packages/mcps/src/shared/spill.ts`).
+- A member with several arguments returns the right number, proven by a known answer (`ts/apps/host/src/runs/bridge.ts`).
+- The prompt and skills name only calls that work: the pressure-drop skill's read, and the two `pea` CLI lines.
+- The field queries read the new event, so the one continuous real signal stays lit.
+- Pea reads a submittal and cites the page for each value it takes. Two of the three first bets start from one.
+- A trace is kept for every test turn: the ordered tool calls joined to run receipts, with Pea's last claim beside the readback. The ask is typed into the UI; a thread launched by another agent is told who sent it and can read the answer there.
+- A test session holds only Pea's tools, so two models can be compared.
 
----
+### 2. Raw-first verdicts
 
-## 5. Priced LOC Floor & Zero-Duplication Cutover Order
+Run question 1 on each library Pea is told about, and on each candidate before it is built. Record the verdict.
 
-Baseline: `299,504` tracked production lines (`93,766` `dotnet/` + `205,738` `ts/`). Relocations count as `0`; tests never offset production; salvage ports tracked separately.
+The gate stops scoring whether an ask's whole sentence finds its door. Pea searches with a few keywords, and the score is static. The asks stay as a bank of prompts in a coworker's words; which doors Pea used is read from the trace.
 
-| Cut | Write New | Delete in Same Cut | In-Scope Prod LOC | Net Prod Delta | Gate / Proof |
-|---|---|---|---:|---:|---|
-| **Cut 0: Pre-Flight & Salvage** | **READY IN WORKTREES:** `PeSdk 2.0.0-beta.8` landed on `main` (`7295a24f41`), Gate-0 Spike W2-1 (`f8857271`) **PROVED GREEN** on R26 + R24 `net48`, **Cut 0A** (`220fc9d9`, C# salvage) & **Cut 0B** (`ecc0f759`, TS salvage) **BOTH GREEN & DISJOINT**. Remaining action on owner OK: merge Cut 0A + Cut 0B + promote ADR 0083 & MAP onto `main`, verify `verify:land`, clean spike worktrees (Spike 3 archived at `3f64d362` + `spike3-ref/`). | Ported Dec 29 branches | *(separate salvage line)* | *(separate)* | Cut 0A (`657/657` CS, R25/R24 green), Cut 0B (`158/158` TS, `262/262` guards), W2-1 (`2/2` R26+R24 live), then `verify:land` on merged Cut 0 |
-| **Cut 1: One Wire + Compiler Substrate + 15→5 TS Consolidation** | `run({ source \| member })` dispatcher (incl. One Find narrow native UI port for `Navigate`/`Handoff`/focus), source-reading extractor (`api.json`, cards, `IndexedCapabilityId`, TS types), AST docstring guards, `asks.ts` over `api.json`, `[Experimental]` `net48`/`net8.0`, 15→5 TS product packages + `gate.ts:90` fix, `ProductDeclaration` Effect `HttpRouter.use` barrel. | `Op.cs`, `ProductOpDispatcher`, `Pe.Dev.Catalog`, old typegen, `PeRoutes.generated.cs`, 110 C# `[Op]` wrappers (swapped mechanically to `run({ member })`) | `3,373` | **−1,468 to −918** *(stop & redraw if worse than −900)* | Existing UI, Pod, product tests + `verify:land` + live Revit `read`/`preview`/`commit` + hot-reload proof |
-| **Cut 2: One Tool Set + Warm Run + Direct `revit()` + Telemetry + `pe.js` + CLI** | `find`/`run`/`pe_feedback`, warm C# (3-context cache, tx-leak analyzer, pre-event guard), warm pooled OS TS runner (`--permission`, Host-pooled `pe-sdk serve`, pre-dispatch `${runId}:${n}` + `cancelOp`, 10 MiB artifact handoff), `@pe/revit` + `@pe/sdk` + shipped `pe.d.ts` Page SDK, slimmed 2.18 MB `src.tar.gz` via Host, Roslyn/TS telemetry projection (`receipt-export`, `mcp-analytics`, `field.ts`, `/runs`), `pea` CLI alignment + Pod bootstrap templates (`ScriptFileTemplates.cs`). | `pe_find`, `pe_read`, `pe_do`, `revit_docs_*`, `capability-tools.ts`, catalog assembly, `capability-act`, `command-registry`, `walls.ts`, `ratchet.json`, `/ops`, **32 uncalled ops**, 4 dead repo-guards (657L) | `9,338` | **−3,339 to −1,989** | Coworker asks (`<200 ms` + 30-Pod crowd-out), Hydronic plain-HTML + TS Page proof, real HTTP telemetry leak/dedupe proof, live Revit TS→C#→SQLite proof, `gpt-6.2-sol` ask check |
-| **Cut 3: Unified `look` & 1-CAS `Evidence`** | Generalized `Evidence` table + single CAS (`owner-local` for arbitrary windows), `LiteParse` PDFium PNG + Bluebeam annotations, SDK `seat.windows` (`DWMWA_CLOAKED`) + `CenterUniqueRgb >= 8`. | `capture_view`, `capture_page`, `read_image`, visual `read_document`, `revit-window-capture.ts`, 4 redundant blob stores | `945` | **−371 to −71** | Live Chromium → CAS, PDFium Bluebeam render, live Revit view export, Windows `seat.windows` (plus `kp-pc` WGC when online) |
-| **Cut 4: One Preview / `StagedPlan` + Session Cleanup + Stability Gating + `Global` Dissolution (By Family)** | Generic `Work.stagePlan`/`commitPlan` (preserving `Placement` draggable placeholders + `KeepProof`), typed `VerbRoute`, transitive `Manual J` hiding, `Rooms` (`beta`) + `Space` (`stable`) + `Ducts` (`stable`/`beta`) vertical proofs, slimmed `instances-actions.ts` preserving Desk recovery/leases, `Pe.Revit.Global` dissolution + 632 single-owner DTO moves, 7-noun `pe.db` schema cleanup (`Activity`/`Machine`/`pod-jobs` boot recovery). | All 4 old preview systems (`*.preview`/`*.plan`, `write-intent`, `TransactRead` wrappers, `rehearsal.*`, `build-dispatch.ts`), `Pe.Revit.Global`, `host_fact` pruning hazard — **zero "on-demand" remainder** | `3,005` | **−1,600 to −550** | Per-family UI + Pea journeys (Rooms, Ducts/Placement, Families/Schedules, disconnect recovery, One Find) on real Revit |
-| **TOTAL** | | | **`16,661`** | **−6,778 to −3,528** (**Ceiling: −3,500**) | |
+- Raw passes true: stop telling Pea about the library. Delete it only after checking who else calls it.
+- Raw fails on API quirks: improve the error and add one runnable example.
+- Raw fails on geometry, state across documents, or invented arithmetic: the library stays.
+- Pea misses a library that would have helped: fix its door, and confirm unaided on a fresh case.
 
----
+A fuller paired trial is for a contested, costly library only: four cases with one held out, two repeats, both arms, both models, arms alternating. A stamped number needs no trial to justify its code; its trial asks whether Pea finds the code and uses it correctly.
 
-## 6. Definitive Dec 29 Salvage Table (Audited From Real Diffs)
+### 3. The bets, one at a time
 
-Port these **9 verified fixes** in Cut 0 (do NOT merge whole branches except `revit-hands-fence`):
+Each bet ends on installed Pea, checked by a second path, with one unseen case reserved before any guidance is written. A raw win closes a bet as readily as a library win.
 
-| Source | Ruling | Exact Scope & Why |
-|---|---|---|
-| `pea-knows/engineering` (`f3722de7`) | **PORT 5 urgent fixes** | **1) `PlacementIntent.cs:61` / `PlaceLib` / `DuctPlacer` / `Fluent` inventing `"12x8"` duct size & `9 ft` elevation (stamped-work risk — highest priority!);** 2) `DataTableEngine.cs:273` writing blank numbers as `"0"`; 3) default hydronic limits (1.5 m/s, 400 Pa/m); 4) `FamilySharedParameterSource.cs:80` spec mismatch + `ScheduleBindingResolver` blocker reasons; 5) `sync-rhvac.ps1` installed path fix. Drop branch. |
-| `pea-knows/revit-hands-fence` (`ac7fa7b6`) | **KEEP whole (first)** | 2 files, clean merge; prevents false stale-fence refusals after multi-change write receipts. |
-| `t3/changes-alternatives…` (`954dde8b`) | **KEEP commit only** | Fixes double-counted moved ducts (centerlines); drop untested WIP tip `33866fb1` and `what-changed.py`. |
-| `t3/eng-fans-read-refuses…` (`b4986820`) | **KEEP 4 files + 4 tests** | `content-roots`, `content-store`, `door`, `fact-clock` — fixes false "refresh needed" 409 refusals. |
-| `t3/eng-duct-size…` (`4e926b24` only) | **KEEP commit only** | Names unloaded links in clearance results (4 files + portable test); drop WIP tip & Python drive. |
-| `pea-knows/pods-ready` (`70f21d44`) | **KEEP engine** | `pod-jobs`, `switches`, `kept`, `pod-index`, `plugin.ts`, pod product, payload pin, tests & asks — fixes lost Monday jobs, webhook collisions & `pea.run` runtime pin. Drop drives, generated axes & walls edits. |
-| `pea-knows/outside-revit-land2` (`ada7d2fb`) | **KEEP 2 library files + asks** | `AutodeskCloud.cs` (318L) + `AutodeskContracts.cs` (125L) straight as library code; drop `AutodeskOps.cs` & drive. |
-| `pea-knows/broken` (`4a3cba3b`) | **PORT 4 fixes** | 1) C# script lane (helper types beside statements, real line numbers, kept-on-failure summary); 2) `revit-transport.ts` immediate refusal vs. 60 s poll; 3) `capability-act.ts` returning running receipt; 4) `pe-db.ts` self-healing discard fence. *(Park `machine-checks.ts` 380L as separate feature.)* |
-| `t3/rung-5-harness…` (`bf0b4ed6`) | **KEEP baseline JSON only** | Keep `eval/pea/runs/2026-12-29-6d9f6973f1.json` as before-raze anchor; drop deleted-harness code. |
-| **DROP:** `a78bf1f8` (12-line recipe → schedule skill only), SDK `close-prompt-wip` (`da4ba7ef` — already superseded by SDK `6dea9cd6`), `picker-search-held`, `revit-hands-beta3-rehearsal`, `proof/*`. *(Uninspected branches `building-day`, `proof`, `pods-shared-train`, `h2` left untouched until audited.)* |
+The first three are tied for importance. The order is by cost, cheapest first.
 
----
+1. **Pressure drop.** Fix the door, prove one fan end to end, ship the number with its inputs and sources.
+2. **A submittal against a schedule.** Pea finds the differences and fixes them through the table's cell matching, because writing the wrong row is silent. The table surface is the same bet seen by the person.
+3. **A submittal against or into a family.** Correct a loaded family to its submittal, then make a new one from a submittal. A new family carries the firm's parameters, so one saved standard is an input here.
 
-## 7. Locked Owner Rulings (All Settled 2026-12-30)
+Then, for the owner's own work: imposing a standard across many families, and creating schedules.
 
-1. **ADR 0077 & ADR 0082 amendments:** **Approved (`1A-full`, `1B-local`).** C# scripts run under `mode: read | preview | commit` (outer `TransactionGroup` skipped iff `allowIrreversible == true`), Roslyn tx-leak analyzer, and 4 pre-event guards; central `walls.ts` deleted in favor of compile-time `next: NextMove` typed against `IndexedCapabilityId`.
-2. **Revit 2023/2024 (`net48`) scope:** **Keep covered & proved on Revit 2024** (`W2-1` and `W2-3` already proven green on `net48` / R24).
-3. **Stability tiers:** **3 mechanical tiers (`hidden | experimental | stable`)** with `PE_ALPHA_*` / `PE_BETA_*` diagnostic IDs carrying UI badge flavor; `Manual J` hidden transitively.
-4. **Top-level Pea tools:** **4 tools (`find`, `run`, `look`, `pe_feedback`)**.
-5. **Crusade Ceiling & Launch:** **Ceiling `−3,500` net prod LOC** (target `−5,000`; stop/redraw if Cut 1 > `−900`). Cut 0 salvage (`Cut 0A` `220fc9d9`, `Cut 0B` `ecc0f759`) and Gate-0 Spike W2-1 (`f8857271`) are ready; **held pending owner's greenlight after skill updates** before merging Cut 0 to `main` and seeding the fresh Cut 1–4 crusade root.
+The index becomes true for what the bets expose: an entry type and everything its signatures mention. It is not a census of 7,000 symbols.
+
+### 4. Posture
+
+- Pea's prompt treats an ask as a deliverable, and offers one concrete next step only when the live model shows one.
+- First open shows a few jobs grounded in the open model, hard ones and raw ones both.
+- The owner introduces Pea by the two-hour chore, not the macro.
+- Each finished bet gets one demonstration to the team, with its limits stated.
+- Asks come from the owner's list of ambitious jobs and from designers walking through yesterday's rework. The field messages supply wording and friction, with test prompts dropped.
+
+### 5. Retire
+
+Stop advertising what failed the test, then delete it after a caller check. The `pea` CLI goes when the browser works through `run`, on its own schedule: the run worker must be able to import `@pe/browser` and start a process (`ts/apps/host/src/runs/worker.ts`, `ts/apps/host/src/runs/runner.ts`).
+
+## Not in this map
+
+- A slice for every capability family, and a stop rule of zero uncovered families.
+- Ranking by field demand.
+- Library use as proof.
+- A card experiment. Missing cards and broken calls are bugs to fix; richer cards are tested only where discovery still fails.
+- Later bets, in order: the house from the model into the load tool, duct routing, our own Manual J.
+
+## Redraw when
+
+- A bet passes its rehearsed cases and fails the unseen one.
+- Raw beats a library we are betting on.
+- A wrong stamped number reaches a coworker.

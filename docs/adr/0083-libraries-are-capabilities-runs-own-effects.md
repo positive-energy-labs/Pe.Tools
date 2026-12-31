@@ -129,3 +129,23 @@ Observability is a projection of execution evidence — zero per-verb telemetry 
 - **Keep 5 Host nouns and stuff Activity/Machine into Work/Run:** Failed the ownership test (`Activity` has no caller; `Machine` secrets cannot live in undoable `Work`; `pod-jobs.ts` had unrecovered in-memory locks). Expanded honestly to 7 nouns + "Not the Host's".
 - **Allow C# → TS reverse callbacks from Revit scripts:** Revit drains `RevitTaskQueue` on one STA UI thread; any callback touching Revit deadlocks deterministically. Rejected in favor of strict TS-orchestrates-C#.
 - **Committed `ratchet.json` or offline diff-vs-base ask check:** `ratchet.json` conflicts on every parallel branch, and diff-vs-base fails offline because `api.json` is gitignored. Replaced by per-ask `searchGap?` + `stable`-card coverage + 30-Pod crowd-out test.
+
+## Amended 2026-12-31, kaitpw
+
+The wire stands. What changes is which libraries exist and how Pea is told about them.
+
+**A domain library is built only where Pea cannot do the job easily on its own, or where a surface on top pays off.** Pea can already call the whole Revit API through `run`, and in the field it drew wiring diagrams, renumbered sheets and stripped models that way. Four questions decide, in order:
+
+1. **Raw first.** Give the least capable model we use the job, the raw Revit API and three tries on a real model. If the result reads back true, there is no library.
+2. **Would anyone notice a wrong answer?** An easy job can be silently wrong. Where it can, build the small check that catches it. A number an engineer stamps is never the model's arithmetic: tested code computes it and shows its inputs, their sources and its blanks.
+3. **Does a surface pay off for the person?** Then build the surface and only the contract it needs. A schedule needs no library, and a good table is worth a great deal.
+4. **How many hours does it save?** Hard is not enough when a person can do the job by hand in a minute.
+
+A job left raw is still named when Pea is introduced, because people ask only for what they have heard of.
+
+**Three words replace "indexed".** Reachable: a script can call it, because it is public. Advertised: `find` leads Pea to it. Promised: its signature will not change under a Pod.
+
+- **Advertised is an entry type and everything its signatures mention**, as the compiler resolves them. An entry is the one thing a script starts from for a job. This replaces "a docstring and a stability tag" in section 2: a docstring is required only on the entry. A library is advertised only after it passes the four questions.
+- **Promised is stable, with its whole closure checked** against the last release. This replaces the monotonic rule in section 3 for everything short of stable.
+- **Public stays public.** Making a type `internal` takes it out of reach of Pea's scripts, so it is a wall and carries a wall's burden ([ADR 0082](0082-pea-knows-a-capability-when-a-coworkers-words-reach-it.md)). No type is hidden because its library is large.
+- **Unmarked no longer means hidden.** Unfinished engineering that can produce a stamped number, such as Manual J, was hidden only by that rule. It now carries an explicit gate.
