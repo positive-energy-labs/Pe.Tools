@@ -158,10 +158,10 @@ export function createContributionContent(options: {
       ...packageReadProblems(lifecycle.listing()),
     ];
   };
-  const scopedInventory = async (pointer?: string | null) => {
+  const scopedInventory = async (pointer?: string | null, fresh = false) => {
     await contentRootsReady(pointer);
     await lifecycle.ready;
-    if (!pointer) return { pods: lifecycle.packages(), errors: globalPodProblems() };
+    if (!pointer && !fresh) return { pods: lifecycle.packages(), errors: globalPodProblems() };
     const roots = productPodsRoots(pointer);
     const project = projectPodsRoot(pointer);
     const listing = await (options.packages ?? listPackages)({ podsRoots: roots });
@@ -172,7 +172,7 @@ export function createContributionContent(options: {
       : [];
     return {
       pods: await activePackages(listing.packages, roots, projectIds, lifecycle),
-      errors: packageReadProblems(listing),
+      errors: [...(bootstrapProblem ? [bootstrapProblem] : []), ...packageReadProblems(listing)],
     };
   };
   async function collectPages(pods: readonly AdmittedPackage[], roots: readonly string[]) {
@@ -319,7 +319,7 @@ export function createContributionContent(options: {
         const current = snapshot ?? (await refresh());
         return { rows: current.pages ?? [], status: current.sources?.pages ?? sourceStatus([]) };
       }
-      const { pods, errors } = await scopedInventory(pointer).catch((error) => ({
+      const { pods, errors } = await scopedInventory(pointer, fresh).catch((error) => ({
         pods: [],
         errors: [message(error)],
       }));

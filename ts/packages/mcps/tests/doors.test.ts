@@ -1,6 +1,15 @@
 import { expect, test } from "vite-plus/test";
-import { peaProductTools, peaIndex, PeaCliCommands, searchIndex } from "../src/index.ts";
+import { productGuides } from "@pe/product-catalog/guides";
+import { bundledPeaSkills } from "@pe/product-catalog/skills";
+import {
+  peaAgentInstructions,
+  peaProductTools,
+  peaIndex,
+  PeaCliCommands,
+  searchIndex,
+} from "../src/index.ts";
 import { readCard } from "../src/pea/search.ts";
+import { processToolHost } from "../src/shared/tool.ts";
 
 test("the public tools use four names and reject ambiguous zoom and execution requests", () => {
   expect(Object.keys(peaProductTools)).toEqual(["find", "run", "look", "pe_feedback"]);
@@ -103,4 +112,42 @@ test("find surfaces RunEnvelope save guards and @pe/ducts physics as top hits in
   expect(ductsCard).toContain("rectSection(");
   expect(ductsCard).toContain("GALVANIZED_STEEL_ROUGHNESS");
   expect(ductsCard).toContain("interface Section { areaFt2: number; dhIn: number }");
+});
+
+test("every card named in Pea's instructions and guides opens through readCard", async () => {
+  const namedCards = (text: string) => {
+    const cards = new Set<string>();
+    for (const match of text.matchAll(/find\(\s*\{\s*card\s*:\s*["']([^"']+)["']/g))
+      cards.add(match[1]!);
+    for (const match of text.matchAll(/\bskill:[^\s"'`),;\]]+/g))
+      cards.add(match[0].replace(/[.,;:!?]+$/, ""));
+    return [...cards];
+  };
+  const instructionCards = new Set<string>(namedCards(peaAgentInstructions));
+  for (const guide of productGuides) {
+    for (const card of namedCards(guide.instructions ?? "")) instructionCards.add(card);
+    for (const skill of guide.skills)
+      for (const card of namedCards(skill.content)) instructionCards.add(card);
+  }
+  expect(instructionCards.size).toBeGreaterThan(0);
+  expect(instructionCards).toContain("skill:general/size-equipment");
+  expect(instructionCards).toContain("skill:general/write-revit-csharp-script");
+  expect(instructionCards).toContain("skill:general/edit-shared-work");
+  for (const card of instructionCards) {
+    expect(() => readCard(card), card).not.toThrow();
+    const content = readCard(card);
+    expect(content.length, card).toBeGreaterThan(0);
+    const viaTool = await peaProductTools.find.execute(
+      { card },
+      { host: processToolHost("http://127.0.0.1:0") },
+    );
+    expect(viaTool, card).toBe(content);
+  }
+  for (const skill of bundledPeaSkills) {
+    for (const card of namedCards(skill.content)) {
+      if (card.includes("<") || card.includes("...") || card.startsWith("page:@")) continue;
+      expect(() => readCard(card), `${skill.name} -> ${card}`).not.toThrow();
+      expect(readCard(card).length, `${skill.name} -> ${card}`).toBeGreaterThan(0);
+    }
+  }
 });
