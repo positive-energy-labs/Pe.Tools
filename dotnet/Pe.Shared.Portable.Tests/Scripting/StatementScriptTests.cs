@@ -16,7 +16,7 @@ public sealed class StatementScriptTests {
         var error = Compile(script).Diagnostics.Single(d => d.Severity == ScriptDiagnosticSeverity.Error);
         var types = System.Text.RegularExpressions.Regex.Matches(error.Message, @"(\w+)\.SystemType\b")
             .Select(m => m.Groups[1].Value).ToArray();
-        Assert.That(types, Is.EquivalentTo(new[] { "MechanicalSystem", "PipingSystem" }), error.Message);
+        Assert.That(types, Is.EquivalentTo(new[] { "ElectricalSystem", "MechanicalSystem", "PipingSystem" }), error.Message);
         foreach (var type in types) {
             var repaired = Compile(script.Replace("system?.", $"(system as {type})?."));
             Assert.That(repaired.Success, Is.True, ShippedPods.Diagnostics(repaired.Diagnostics));
