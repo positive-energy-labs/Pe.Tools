@@ -19,15 +19,17 @@ public sealed class StatementScriptTests {
     public void Unknown_objects_offer_the_host_property_that_compiles(string habit, string type, string use) {
         var script = $"WriteLine({habit}{use});";
         var error = Compile(script).Diagnostics.Single(d => d.Code == "CS0103");
+        TestContext.WriteLine(error.Message);
         var replacement = System.Text.RegularExpressions.Regex.Match(error.Message, $@"\b{type}\?? (\w+)").Groups[1].Value;
         Assert.That(replacement, Is.Not.Empty, error.Message);
         var repaired = Compile(script.Replace(habit, replacement));
         Assert.That(repaired.Success, Is.True, ShippedPods.Diagnostics(repaired.Diagnostics));
     }
 
-    [Test]
-    public void Unrelated_helpers_do_not_offer_instance_properties() {
-        var error = Compile("class Helper { object Read() => uiapp; } WriteLine(1);")
+    [TestCase("class Helper { object Read() => uiapp; } WriteLine(1);")]
+    [TestCase("static object Read() => uiapp; WriteLine(Read());")]
+    public void Unrelated_helpers_do_not_offer_instance_properties(string script) {
+        var error = Compile(script)
             .Diagnostics.Single(d => d.Code == "CS0103");
         Assert.That(error.Message, Does.Not.Contain("Script objects"));
     }

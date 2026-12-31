@@ -51,11 +51,24 @@ internal sealed class ScriptCompilerHints(CSharpCompilation compilation, Cancell
 
     private string Unknown(SemanticModel model, SimpleNameSyntax name, bool typeContext) {
         var text = name.Identifier.ValueText;
-        var nearby = model.LookupSymbols(name.SpanStart)
+        var scope = model.LookupSymbols(name.SpanStart);
+        var nearby = scope
             .Where(s => s.Name.Equals(text, StringComparison.OrdinalIgnoreCase) && (!typeContext || s is ITypeSymbol));
         var match = Signatures("In scope", nearby);
-        if (match.Length > 0) return match;
-        if (!typeContext && (name.Parent is not MemberAccessExpressionSyntax access || access.Expression != name)) return "";
+        if (typeContext && match.Length > 0) return match;
+        var objects = "";
+        if (!typeContext) {
+            var properties = scope.OfType<IPropertySymbol>()
+                .Where(p => !p.IsStatic && p.ContainingType.Name == "PeScriptContainer" && p.CanBeReferencedByName)
+                .ToArray();
+            if (match.Length > 0 && !properties.Any(p => p.Type.Name.Equals(text, StringComparison.OrdinalIgnoreCase)))
+                return match;
+            if (properties.Length > 0 && model.GetEnclosingSymbol(name.SpanStart, token)?.IsStatic == false)
+                objects = "\nScript objects: " + string.Join(", ", properties.Select(p =>
+                    $"{p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} {p.Name}"));
+            if (match.Length > 0) return objects.Length > 0 ? objects : match;
+            if (name.Parent is not MemberAccessExpressionSyntax access || access.Expression != name) return objects;
+        }
 
         IEnumerable<INamedTypeSymbol> Find(INamespaceSymbol ns) {
             token.ThrowIfCancellationRequested();
@@ -68,7 +81,7 @@ internal sealed class ScriptCompilerHints(CSharpCompilation compilation, Cancell
             .Where(t => !t.ContainingNamespace.IsGlobalNamespace && model.IsAccessible(name.SpanStart, t))
             .Select(t => $"{t.ToDisplayString()} — using {t.ContainingNamespace.ToDisplayString()};")
             .Distinct().Take(3).ToArray();
-        return imports.Length == 0 ? "" : "\n" + string.Join("\n", imports);
+        return imports.Length == 0 ? objects : "\n" + string.Join("\n", imports);
     }
 
     private string Members(SemanticModel model, SimpleNameSyntax name, bool isStatic) {
