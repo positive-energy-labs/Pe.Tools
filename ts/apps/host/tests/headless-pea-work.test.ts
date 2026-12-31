@@ -64,7 +64,18 @@ async function headless() {
         placedUniqueIds: ["f1", "f2", "f3", "f4", "f5", "f6"],
       },
     ],
-    results: edits.map((_, index) => ({ index, ok: !model.locked, current: current() })),
+    results: edits.map((edit, index) => {
+      const cur = current();
+      if (!model.locked && !edit.clear && !String(edit.value ?? "").trim())
+        return {
+          index,
+          ok: false,
+          current: cur,
+          code: "invalid-value",
+          error: `A value is required for ${cur.storageType} parameter '${cur.parameterName}'.`,
+        };
+      return { index, ok: !model.locked, current: cur };
+    }),
   });
   const world = fanWorld(
     null,

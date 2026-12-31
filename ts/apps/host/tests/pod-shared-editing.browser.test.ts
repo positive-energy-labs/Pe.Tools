@@ -474,8 +474,21 @@ function createPumpWorld(partial = false) {
         return { ok: true, value: num, text: String(num) };
       },
       "revit.detail.parameter-values": ({ edits }: ParamReq) => {
-        const results = edits.map(({ uniqueId, parameterId }, index) => {
-          const current = observe(uniqueId!, parameterId!);
+        const results = edits.map((edit, index) => {
+          const current = observe(edit.uniqueId!, edit.parameterId!);
+          if (
+            !current.isReadOnly &&
+            !edit.clear &&
+            !String(edit.value ?? "").trim() &&
+            (current.storageType === "Double" || current.storageType === "Integer")
+          )
+            return {
+              index,
+              ok: false,
+              current,
+              code: "invalid-value",
+              error: `A value is required for ${current.storageType} parameter '${current.parameterName}'.`,
+            };
           return { index, ok: true, current };
         });
         const seenTypes = new Set<string>();

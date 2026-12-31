@@ -285,6 +285,19 @@ function createSheetWorld() {
         ],
         results: edits.map((edit, index) => {
           const cur = targetFor(edit.uniqueId, edit.parameterId);
+          if (
+            !cur.isReadOnly &&
+            !edit.clear &&
+            !String(edit.value ?? "").trim() &&
+            (cur.storageType === "Double" || cur.storageType === "Integer")
+          )
+            return {
+              index,
+              ok: false,
+              current: cur,
+              code: "invalid-value",
+              error: `A value is required for ${cur.storageType} parameter '${cur.parameterName}'.`,
+            };
           return {
             index,
             ok: !cur.isReadOnly,
@@ -1062,11 +1075,22 @@ test("Chromium: S13 exact shared gesture script passes end-to-end locally (type 
                 },
               ]
             : [],
-          results: edits.map((e, index) => ({
-            index,
-            ok: true,
-            current: targetOf(e.uniqueId, e.parameterId),
-          })),
+          results: edits.map((e, index) => {
+            const cur = targetOf(e.uniqueId, e.parameterId);
+            if (
+              !e.clear &&
+              !String(e.value ?? "").trim() &&
+              (cur.storageType === "Double" || cur.storageType === "Integer")
+            )
+              return {
+                index,
+                ok: false,
+                current: cur,
+                code: "invalid-value",
+                error: `A value is required for ${cur.storageType} parameter '${cur.parameterName}'.`,
+              };
+            return { index, ok: true, current: cur };
+          }),
         });
       }
       if (key === "revit.apply.parameter-values") {
@@ -1912,11 +1936,22 @@ test("Chromium: S13 cell shrink priority (old->0, arrow visible, new wins, conte
                 },
               ]
             : [],
-          results: edits.map((e, index) => ({
-            index,
-            ok: true,
-            current: targetOf(e.uniqueId, e.parameterId),
-          })),
+          results: edits.map((e, index) => {
+            const cur = targetOf(e.uniqueId, e.parameterId);
+            if (
+              !e.clear &&
+              !String(e.value ?? "").trim() &&
+              (cur.storageType === "Double" || cur.storageType === "Integer")
+            )
+              return {
+                index,
+                ok: false,
+                current: cur,
+                code: "invalid-value",
+                error: `A value is required for ${cur.storageType} parameter '${cur.parameterName}'.`,
+              };
+            return { index, ok: true, current: cur };
+          }),
         });
       }
       if (key === "revit.apply.parameter-values") {

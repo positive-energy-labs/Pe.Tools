@@ -756,3 +756,127 @@ test("shared parameter aliases normalize lengths, reject conflicts and review on
   ).toMatchObject({ ok: true });
   expect(await read()).toMatchObject({ by: "pea", acceptedBy: "human" });
 });
+
+test("W27: numeric empty owner-discovery accepts kebab invalid-value and refuses PascalCase InvalidValue", async () => {
+  const h = await open();
+  const key = parameterValuesWork(document);
+  const flowCanon = {
+    ownerKind: "element-type",
+    stableTargetId: type,
+    parameterId: 901,
+    scope: "type",
+  } as const;
+  const qtyCanon = {
+    ownerKind: "element",
+    stableTargetId: "22222222-2222-3333-4444-555555555555-00000001",
+    parameterId: 902,
+    scope: "instance",
+  } as const;
+  const flowObs = {
+    documentKey: document,
+    elementId: 200,
+    uniqueId: flowCanon.stableTargetId,
+    parameterId: 901,
+    parameterName: "Flow",
+    scope: "type" as const,
+    storageType: "Double" as const,
+    isReadOnly: false,
+    hasValue: true,
+    rawValue: "500",
+    displayValue: "500 CFM",
+    displayUnit: {
+      specTypeId: "autodesk.spec.aec.hvac:airFlow-2.0.0",
+      typeId: "autodesk.unit.unit:cubicFeetPerMinute-1.0.1",
+      symbol: "CFM",
+    },
+  };
+  const qtyObs = {
+    documentKey: document,
+    elementId: 201,
+    uniqueId: qtyCanon.stableTargetId,
+    parameterId: 902,
+    parameterName: "Quantity",
+    scope: "instance" as const,
+    storageType: "Integer" as const,
+    isReadOnly: false,
+    hasValue: true,
+    rawValue: "4",
+    displayValue: "4",
+  };
+  const editorFor = (code: string) =>
+    cellEditor({
+      workspace: h.workspace,
+      documents: async () => h.models,
+      admit: async () => null,
+      closed: () => null,
+      parameters: async () => ({
+        detail: async (edits) => ({
+          dryRun: true,
+          applied: 0,
+          documentKey: document,
+          types: [],
+          results: edits.map((edit, index) => {
+            const current = edit.parameterId === 901 ? flowObs : qtyObs;
+            if (!edit.clear && !String(edit.value ?? "").trim())
+              return {
+                index,
+                ok: false,
+                current,
+                code: code as never,
+                error: `A value is required for ${current.storageType} parameter '${current.parameterName}'.`,
+              };
+            return { index, ok: true, current };
+          }),
+        }),
+        parse: async ({ text }) => {
+          const n = Number(
+            String(text)
+              .replace(/\s*CFM$/i, "")
+              .trim(),
+          );
+          return Number.isFinite(n)
+            ? { ok: true, value: n, text: String(n), refusal: null }
+            : { ok: false, value: null, text: null, refusal: "bad" };
+        },
+      }),
+    });
+
+  const rev = async () => (await h.workspace.view(key, key.route))!.revision;
+  const flowTarget = { at: "parameter", canonical: flowCanon } as const;
+  const qtyTarget = { at: "parameter", canonical: qtyCanon } as const;
+
+  const refused = await editorFor("InvalidValue")(
+    h.request(
+      [{ target: flowTarget, observed: flowObs, text: "450 CFM" }],
+      [{ key, revision: await rev() }],
+      "w27-bad-code",
+    ),
+    h.by,
+  );
+  expect(refused).toMatchObject({
+    ok: false,
+    kind: "refused",
+    cells: [
+      {
+        target: flowTarget,
+        reason: "A value is required for Double parameter 'Flow'.",
+      },
+    ],
+  });
+
+  const staged = await editorFor("invalid-value")(
+    h.request(
+      [
+        { target: flowTarget, observed: flowObs, text: "450 CFM" },
+        { target: qtyTarget, observed: qtyObs, text: "6" },
+      ],
+      [{ key, revision: await rev() }],
+      "w27-good-code",
+    ),
+    h.by,
+  );
+  expect(staged).toMatchObject({ ok: true });
+  const doc = parameterValuesDocSchema.parse((await h.workspace.view(key, key.route))!.doc);
+  expect(doc.targets[canonicalTargetKey(flowCanon)]?.edit?.value).toMatchObject({ value: "450" });
+  expect(doc.targets[canonicalTargetKey(qtyCanon)]?.edit?.value).toBe("6");
+});
