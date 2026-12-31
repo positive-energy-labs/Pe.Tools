@@ -697,7 +697,55 @@ describe("owner-local access enforcement on /evidence routes", () => {
       expect(ownerFakePdf.status).toBe(422);
       expect((await ownerFakePdf.json()).problem).toBe("evidence.invalid-pdf");
 
-      expect(store.list({ includeOwnerLocal: true })).toEqual([]);
+      const remoteMcpRwImage = await handler(
+        new Request("http://127.0.0.1/evidence/look", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "image", path: secretPath }),
+        }),
+        Context.make(
+          RequestIdentity,
+          makeIdentity(
+            {
+              kind: "external-mcp",
+              context: `t3:mcp:${"a".repeat(64)}`,
+              label: "Laptop Claude",
+              device: "a".repeat(64),
+            },
+            false,
+          ),
+        ),
+      );
+      expect(remoteMcpRwImage.status).toBe(403);
+
+      const peaJsonImage = await handler(
+        new Request("http://127.0.0.1/evidence/look", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "image", path: secretPath }),
+        }),
+        Context.make(RequestIdentity, peaWriterId),
+      );
+      expect(peaJsonImage.status).toBe(422);
+      expect((await peaJsonImage.json()).problem).toBe("evidence.invalid-image");
+
+      const validPngPath = join(root, "valid.png");
+      await writeFile(
+        validPngPath,
+        encodeRgbPng(16, 16, (x, y) => [x * 16, y * 16, 128]),
+      );
+      const peaValidImage = await handler(
+        new Request("http://127.0.0.1/evidence/look", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "image", path: validPngPath }),
+        }),
+        Context.make(RequestIdentity, peaWriterId),
+      );
+      expect(peaValidImage.status).toBe(200);
+      expect((await peaValidImage.json()).kind).toBe("pixels");
+
+      expect(store.list({ includeOwnerLocal: true })).toHaveLength(1);
     } finally {
       await dispose();
     }

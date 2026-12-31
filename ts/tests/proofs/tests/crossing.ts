@@ -4,16 +4,16 @@ import {
   type HostInstanceOptions,
   type HostInstancePaths,
 } from "@pe/host/scripts/host-instance.ts";
+import { readPeError } from "@pe/host-contracts/pe-api";
+import { createPeClient } from "@pe/product-catalog/catalog";
 import { viewportProject } from "@pe/web-kernel/scene/projection";
 import type { Bounds } from "@pe/web-kernel/scene/types";
-import { execFile, execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { expect } from "vite-plus/test";
 import { ProofError, type Scope } from "../src/outcome.ts";
 import { openPage } from "../src/page.ts";
@@ -30,7 +30,6 @@ export async function seededHost<Seed>(
   how: (paths: HostInstancePaths) => { args: string[]; env?: NodeJS.ProcessEnv },
 ) {
   const root = mkdtempSync(join(tmpdir(), "pe-seeded-"));
-  let env: NodeJS.ProcessEnv = {};
   let said = "";
   const start = async (seed?: HostInstanceOptions["seed"]) => {
     const started = await startHostInstance({ root, seed });
@@ -39,7 +38,6 @@ export async function seededHost<Seed>(
   };
   const world = {
     host: await start((paths, own) => {
-      env = own;
       const { args, env: more } = how(paths);
       said = execFileSync(process.execPath, [...jiti, `scripts/${script}`, ...args], {
         cwd: join(ts, "apps/host"),
@@ -49,15 +47,19 @@ export async function seededHost<Seed>(
     }),
     seed: JSON.parse(said.trim().split("\n").at(-1)!) as Seed,
     async pea(key: string, request: unknown): Promise<any> {
-      const file = join(root, `pea-${randomUUID()}.json`);
-      writeFileSync(file, JSON.stringify(request));
-      const call = `host call --host ${world.host.url} --key ${key} --json --request-file`;
-      const { stdout } = await promisify(execFile)(
-        process.execPath,
-        [...jiti, "apps/pea/src/main.ts", ...call.split(" "), file],
-        { cwd: ts, env, timeout: 60_000, maxBuffer: 16 << 20 },
-      );
-      return JSON.parse(stdout);
+      if (key.startsWith("http:")) {
+        return createPeClient(world.host.url, (input, init) =>
+          world.host.fetch(input, init),
+        ).invoke(key.slice("http:".length) as never, request as never);
+      }
+      const response = await world.host.fetch("/call", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ key, request }),
+      });
+      if (response.ok) return { kind: "executed", result: { data: await response.json() } };
+      const problem = await readPeError(response);
+      return { kind: "refused", code: problem.code, reason: problem.message };
     },
     async ask(key: string, request: unknown): Promise<any> {
       const answer = await world.pea(key, request);

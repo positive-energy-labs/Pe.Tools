@@ -6,6 +6,7 @@ import {
   RequestIdentity,
   sha256Hex,
   type AdmissionDoorKind,
+  type RequestIdentityValue,
 } from "@pe/host-core";
 import { createCasStore, type CasStore } from "@pe/host-internal/cas";
 import { peDbSchema, sharedPeDb, type PeDb } from "@pe/host-internal/sqlite";
@@ -363,12 +364,25 @@ const tierRefusal = (tier: AdmissionDoorKind) =>
           ),
     ),
   );
-const lookTierOf = (kind: LookTarget["kind"]): AdmissionDoorKind =>
-  kind === "window" || kind === "image" || kind === "pdf"
+const isLocalAgent = (caller: RequestIdentityValue["caller"]) =>
+  caller.kind === "pea" ||
+  (caller.kind === "external-mcp" &&
+    !caller.context.startsWith("t3:mcp:") &&
+    !caller.context.startsWith("t3:client:") &&
+    caller.device === sha256Hex(`pe:local-mcp:${caller.label}`));
+const lookTierOf = (
+  kind: LookTarget["kind"],
+  caller: RequestIdentityValue["caller"],
+): AdmissionDoorKind =>
+  kind === "window"
     ? "owner-local"
-    : kind === "page"
-      ? "writer"
-      : "read";
+    : kind === "image" || kind === "pdf"
+      ? isLocalAgent(caller)
+        ? "writer"
+        : "owner-local"
+      : kind === "page"
+        ? "writer"
+        : "read";
 const tryJson = <A>(fn: () => Promise<A>) =>
   Effect.tryPromise({
     try: fn,
@@ -424,7 +438,9 @@ export const evidenceRoutes = (options?: {
           );
           if (!parsed.success)
             return Response.jsonUnsafe({ error: parsed.error.message }, { status: 400 });
-          const refused = yield* tierRefusal(lookTierOf(parsed.data.kind));
+          const refused = yield* tierRefusal(
+            lookTierOf(parsed.data.kind, (yield* RequestIdentity).caller),
+          );
           return refused ?? (yield* tryJson(() => lookService.look(parsed.data)));
         }),
       );
