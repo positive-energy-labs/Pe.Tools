@@ -1,20 +1,21 @@
-using Pe.Revit.DocumentData.Artifacts;
+using Pe.Revit.DocumentData.Families.Loaded.Collectors;
 using Pe.Shared.RevitData;
 
 namespace Pe.Revit.Tests;
 
 [TestFixture]
-public sealed class ParameterCollectionArtifactCollectorTests {
+public sealed class ProjectParameterBindingsCollectorTests {
     [Test]
-    public void Parameter_collection_artifact_collector_collects_filtered_duct_accessory_data(
+    public void Project_parameter_bindings_collector_collects_filtered_duct_accessory_binding(
         UIApplication uiApplication
     ) {
         const string familyName = "_PE_DA_DuctAccessory";
         const string sharedParameterName = "_PE_DA_DuctAccessoryBinding";
+        var sharedGuid = Guid.NewGuid();
 
         var application = uiApplication.Application;
         var outputDirectory = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(
-            nameof(this.Parameter_collection_artifact_collector_collects_filtered_duct_accessory_data)
+            nameof(this.Project_parameter_bindings_collector_collects_filtered_duct_accessory_binding)
         );
         var projectDocument = RevitFamilyFixtureHarness.CreateProjectDocument(application);
         var familyDocument = RevitFamilyFixtureHarness.CreateFamilyDocument(
@@ -27,15 +28,6 @@ public sealed class ParameterCollectionArtifactCollectorTests {
             using (var transaction = new Transaction(familyDocument, "Seed duct accessory family")) {
                 _ = transaction.Start();
                 _ = RevitFamilyFixtureHarness.EnsureFamilyType(familyDocument, "Primary");
-                _ = RevitFamilyFixtureHarness.AddFamilyParameter(
-                    familyDocument,
-                    new RevitFamilyFixtureHarness.ParameterDefinitionSpec(
-                        "_PE_DA_FamilyLength",
-                        SpecTypeId.Length,
-                        GroupTypeId.Geometry,
-                        false
-                    )
-                );
                 _ = transaction.Commit();
             }
 
@@ -53,8 +45,8 @@ public sealed class ParameterCollectionArtifactCollectorTests {
                     sharedParameterName,
                     SpecTypeId.String.Text,
                     "DaAutomation",
-                    "Parameter collection test binding.",
-                    Guid.NewGuid()
+                    "Project parameter bindings test.",
+                    sharedGuid
                 )
             );
             var bindingResult = RevitFamilyFixtureHarness.AddOrUpdateProjectParameterBinding(
@@ -74,34 +66,20 @@ public sealed class ParameterCollectionArtifactCollectorTests {
                 CategoryNames = ["Duct Accessories"]
             };
 
-            var artifact = ParameterCollectionArtifactCollector.Collect(
+            var bindings = ProjectParameterBindingsCollector.Collect(
                 projectDocument,
-                "test-run",
-                "Autodesk.Revit+2025",
-                "US",
-                Guid.NewGuid().ToString("D"),
-                Guid.NewGuid().ToString("D"),
-                filter
+                filter,
+                projection: new RevitDataProjectionRequest { View = RevitDataResultView.Full }
             );
 
-            var collectedFamily = artifact.LoadedFamiliesMatrix.Families
-                .SingleOrDefault(entry => string.Equals(entry.FamilyName, loadedFamily!.Name, StringComparison.Ordinal));
-            var collectedBinding = artifact.ProjectParameterBindings.Entries
+            var collectedBinding = bindings.Entries
                 .SingleOrDefault(entry => string.Equals(entry.Definition.Identity.Name, sharedParameterName, StringComparison.Ordinal));
 
             Assert.Multiple(() => {
-                Assert.That(artifact.DocumentTitle, Is.EqualTo(projectDocument.Title));
-                Assert.That(artifact.LoadedFamiliesMatrix.Families, Is.Not.Empty);
-                Assert.That(
-                    artifact.LoadedFamiliesMatrix.Families.All(entry =>
-                        string.Equals(entry.CategoryName, "Duct Accessories", StringComparison.Ordinal)),
-                    Is.True
-                );
-                Assert.That(collectedFamily, Is.Not.Null);
-                Assert.That(collectedFamily!.CategoryName, Is.EqualTo("Duct Accessories"));
-                Assert.That(collectedFamily.TypeNames, Contains.Item("Primary"));
                 Assert.That(collectedBinding, Is.Not.Null);
-                Assert.That(collectedBinding!.CategoryNames, Is.EqualTo(new[] { "Duct Accessories" }));
+                Assert.That(collectedBinding!.BindingKind, Is.EqualTo(ProjectParameterBindingKind.Instance));
+                Assert.That(collectedBinding.Definition.Identity.SharedGuid, Is.EqualTo(sharedGuid.ToString("D")));
+                Assert.That(collectedBinding.CategoryNames, Is.EqualTo(new[] { "Duct Accessories" }));
             });
         } finally {
             RevitFamilyFixtureHarness.CloseDocument(familyDocument);
@@ -109,4 +87,3 @@ public sealed class ParameterCollectionArtifactCollectorTests {
         }
     }
 }
-

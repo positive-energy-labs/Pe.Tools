@@ -160,9 +160,6 @@ public static class ScheduleHelper {
         return result;
     }
 
-    public static List<string> GetScheduleViewTemplateNames(Document doc) =>
-        ScheduleViewTemplateValueDomain.GetOptions(doc).ToList();
-
     public static List<string> GetFamiliesMatchingFilters(Document doc,
         SharedScheduleProfile profile,
         IEnumerable<Family>? families = null) {
@@ -172,16 +169,6 @@ public static class ScheduleHelper {
             .Distinct(StringComparer.Ordinal)
             .ToList();
     }
-
-    public static List<long> GetFamilyIdsMatchingFiltersAnyType(
-        Document doc,
-        SharedScheduleProfile profile,
-        IEnumerable<Family>? families = null
-    ) =>
-        GetMatchingFamiliesByFilter(doc, profile, families, true)
-            .Select(family => family.Id.Value())
-            .Distinct()
-            .ToList();
 
     public static List<long> GetFamilyIdsMatchingFiltersAnyType(
         Document doc,
@@ -362,45 +349,6 @@ public static class ScheduleHelper {
             .Select(placement => placement.FamilyId)
             .Distinct()
             .ToList();
-    }
-
-    private static void PlaceTempInstancesForFilterEvaluation(
-        Document doc,
-        Family family,
-        bool evaluateAllTypes
-    ) {
-        var symbolIds = family.GetFamilySymbolIds();
-        if (symbolIds == null || symbolIds.Count == 0)
-            return;
-
-        foreach (var symbolId in symbolIds) {
-            if (doc.GetElement(symbolId) is not FamilySymbol symbol)
-                continue;
-
-            if (!symbol.IsActive)
-                symbol.Activate();
-
-            if (!TryPlaceTempInstance(doc, symbol))
-                continue;
-
-            if (!evaluateAllTypes)
-                return;
-        }
-    }
-
-    private static bool TryPlaceTempInstance(
-        Document doc,
-        FamilySymbol symbol
-    ) {
-        try {
-            _ = doc.Create.NewFamilyInstance(
-                XYZ.Zero,
-                symbol,
-                StructuralType.NonStructural);
-            return true;
-        } catch {
-            return false;
-        }
     }
 
     private static bool TryAddFilterField(

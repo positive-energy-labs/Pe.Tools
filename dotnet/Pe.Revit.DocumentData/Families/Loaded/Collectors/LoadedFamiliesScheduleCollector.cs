@@ -54,52 +54,6 @@ public static class LoadedFamiliesScheduleCollector {
         return ApplyScheduleNames(families, scheduleNamesByFamilyId);
     }
 
-    public static List<CollectedLoadedFamilyRecord> Supplement(
-        Document doc,
-        IReadOnlyList<CollectedLoadedFamilyRecord> families
-    ) {
-        if (families.Count == 0)
-            return [];
-
-        var familyElements = GetFamilyElementsById(doc, families);
-        var scheduleNamesByFamilyId = families.ToDictionary(
-            family => family.FamilyId,
-            _ => new List<string>()
-        );
-
-        foreach (var categoryGroup in GroupFamiliesByCategory(families, familyElements)) {
-            var schedules = GetCandidateSchedules(doc, categoryGroup.CategoryId);
-            if (schedules.Count == 0)
-                continue;
-
-            foreach (var schedule in schedules) {
-                var profile = ScheduleHelper.SerializeSchedule(schedule) with { FilterBySheet = false };
-                var matchingFamilyIds = ScheduleHelper.GetFamilyIdsMatchingFiltersAnyType(
-                    doc,
-                    profile,
-                    categoryGroup.FamilyElements
-                );
-
-                foreach (var familyId in matchingFamilyIds) {
-                    if (!scheduleNamesByFamilyId.TryGetValue(familyId, out var scheduleNames))
-                        continue;
-
-                    if (!scheduleNames.Contains(schedule.Name, StringComparer.Ordinal))
-                        scheduleNames.Add(schedule.Name);
-                }
-            }
-        }
-
-        return families
-            .Select(family => family with {
-                ScheduleNames = scheduleNamesByFamilyId.TryGetValue(family.FamilyId, out var scheduleNames)
-                    ? scheduleNames.OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToList()
-                    : []
-            })
-            .OrderBy(family => family.FamilyName, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-    }
-
     private static List<long> EvaluateScheduleAgainstPlacements(
         Document doc,
         ViewSchedule sourceSchedule,

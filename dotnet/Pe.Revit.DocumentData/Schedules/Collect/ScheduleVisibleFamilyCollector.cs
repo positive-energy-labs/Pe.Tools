@@ -39,11 +39,6 @@ internal static class ScheduleVisibleFamilyCollector {
         .ThenBy(entry => entry.CategoryName ?? string.Empty, StringComparer.OrdinalIgnoreCase)
         .ToList();
 
-    public static List<ScheduleVisibleFamilyEntry> CollectVisibleFamilies(
-        Document doc,
-        ViewSchedule schedule
-    ) => CollectVisibleFamilies(CollectVisibleFamilyInstances(doc, schedule));
-
     public static int GetVisibleBodyRowCount(
         Document doc,
         ViewSchedule schedule
@@ -94,12 +89,5 @@ internal static class ScheduleVisibleFamilyCollector {
         );
 
         return firstRowIsHeaderLike ? Math.Max(0, rowCount - 1) : rowCount;
-    }
-
-    public static int GetVisibleBodyRowCount(ViewSchedule schedule) {
-        if (schedule.IsTemplate)
-            return 0;
-
-        return GetVisibleBodyRowCount(schedule.Document, schedule);
     }
 }
