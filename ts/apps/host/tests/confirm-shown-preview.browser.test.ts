@@ -186,7 +186,7 @@ test.for(["Pea", "tab"] as const)(
   async (second) => {
     expect(await pressRoomsApplyAfterASecondPreview(second, true)).toEqual({
       previews: { shown: [KITCHEN], second: [KITCHEN, HALL] },
-      said: expect.stringContaining("Plan changed"),
+      said: expect.stringContaining("The reviewed document changed from revision"),
       written: [],
       staged: BOTH,
     });
@@ -219,7 +219,7 @@ test.for(["Pea", "tab"] as const)(
       sameCells: true,
       sameBefore: true,
       sameAfter: false,
-      said: expect.stringContaining("Plan changed"),
+      said: expect.stringContaining("The reviewed document changed from revision"),
       held: { equipment: 0.1, "equipment-flow": 80 },
     });
   },
@@ -235,7 +235,7 @@ test.for(["Pea", "tab"] as const)(
       sameBefore: false,
       sameAfter: true,
       flowBefore: { shown: "80 CFM", second: "95 CFM" },
-      said: expect.stringContaining("Plan changed"),
+      said: expect.stringContaining("The reviewed document changed from revision"),
       held: { equipment: 0.1, "equipment-flow": 95 },
     });
   },

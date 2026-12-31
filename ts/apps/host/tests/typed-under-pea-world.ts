@@ -295,7 +295,12 @@ async function openFanAssignment(webRoot?: string): Promise<Opened> {
       const { requestId, key, body, target } = JSON.parse(request.body || "{}");
       const assign = (previewOnly: boolean) => {
         if (!previewOnly) sent.push(body.systemId);
-        return { ...body, previewOnly, outcome: previewOnly ? "planned" : "assigned" };
+        return {
+          systemId: body.systemId,
+          unitId: body.unitId,
+          previewOnly,
+          outcome: previewOnly ? "planned" : "assigned",
+        };
       };
       const answers: Record<string, () => unknown> = {
         "host.ops.catalog": () => ({

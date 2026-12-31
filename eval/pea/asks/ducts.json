@@ -67,6 +67,15 @@
       "doors": ["skill:general/place-mep-ducts", "skill:general/see-the-building"],
       "done": "A pictured route between the two points passes a clearance check.",
       "from": "pea-knows-20261229 threads-local-product"
+    },
+    {
+      "id": "ducts.stage-drag-placeholders",
+      "words": "lay out these ducts as placeholders so I can drag them before building",
+      "state": "a model is open on the target level",
+      "doors": ["skill:general/place-mep-ducts", "tool:run"],
+      "done": "A StagedPlan draft is staged with work.stagePlan, updated with work.updatePlan after dragging, and committed once with work.commitPlan or discarded with work.discardPlan.",
+      "never": "Real ducts are built without reviewing the dragged geometry, or a stale plan commits after a drag.",
+      "from": "raze-pea-core-20261230 read-2-f4"
     }
   ]
 }

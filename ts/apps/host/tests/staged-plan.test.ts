@@ -370,3 +370,65 @@ test.each(["intact", "stale", "incomplete", "restart"])(
     }
   },
 );
+test.each(["assigned", "refused"] as const)(
+  "ducts.assign-fan verifies Revit's outcome before settling the staged plan (%s)",
+  async (outcome) => {
+    const reason = "SA 1 already has base equipment (AHU-1)";
+    const base = fanWorld();
+    const host = await bootFans({
+      ...base,
+      exchange: (session, sent) => {
+        const { key, body, requestId, target } = JSON.parse(sent.body || "{}");
+        const assign = key === "ducts.assign-fan";
+        if (!assign && !key?.startsWith("ducts.snapshot.")) return base.exchange(session, sent);
+        return jsonReply({
+          key,
+          requestId,
+          verdict: "ok",
+          ranOn: target,
+          touched: assign ? wrote(["Assign"], { modified: [100] }) : { kind: "none" },
+          result: assign
+            ? {
+                previewOnly: false,
+                systemId: body.systemId,
+                unitId: body.unitId,
+                outcome,
+                ...(outcome === "refused" ? { reason } : {}),
+              }
+            : network,
+        });
+      },
+    });
+    try {
+      await host.stage(
+        "Scope",
+        [
+          {
+            path: ["writeIntent", "edit"],
+            value: { value: { fan: { unitId: 100, systemId: 900 } } },
+          },
+        ],
+        "duct-systems",
+      );
+      const work = {
+        key: bindWork("duct-systems", DOC_KEY),
+        revision: (await host.work("duct-systems")).revision,
+      };
+      const kind = "ducts-apply-assign-fan";
+      const first = await host.act("work.stagePlan", { kind, payload: { work } });
+      expect(first, first.error).toMatchObject({ state: "succeeded" });
+      const write = await host.act("work.commitPlan", { kind, planId: first.id });
+      const plan = (await host.receipts("work.stagePlan"))[0]?.stagedPlan;
+      if (outcome === "refused") {
+        expect(write.state).toBe("incomplete");
+        expect(write.error).toContain(reason);
+        expect(plan?.state).toBe("invalidated");
+        return;
+      }
+      expect(write, write.error).toMatchObject({ state: "succeeded" });
+      expect(plan?.state).toBe("committed");
+    } finally {
+      await host.close();
+    }
+  },
+);

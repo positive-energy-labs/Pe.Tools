@@ -1,14 +1,24 @@
 ---
 name: place-mep-ducts
-description: Lay out ductwork in Revit - rough in a supply, return, or exhaust trunk on a level, branch to air terminals, draft a collision-free layout the user can refine, then commit real ducts and fittings. Use for lay out ductwork, run a duct, rough in supply on a level, route duct to these terminals, duct clash check.
-finds: lay out ductwork, run a duct, route ducts, draw ducts, connect diffusers, unit to diffusers, fan to louver, duct layout, run a trunk, branch ducts, lay out the exhaust, ways to get from, ductwork, clash check ducts
+description: Lay out ductwork in Revit - rough in a supply, return, or exhaust trunk on a level, branch to air terminals, draft a collision-free layout the user can refine, then commit real ducts and fittings. Use for lay out ductwork, run a duct, rough in supply on a level, route duct to these terminals, duct clash check, stage placeholder ducts to drag before committing.
+finds: lay out ductwork, run a duct, route ducts, draw ducts, connect diffusers, unit to diffusers, fan to louver, duct layout, run a trunk, branch ducts, lay out the exhaust, ways to get from, ductwork, clash check ducts, stage plan, drag duct, placeholder, review before commit, work.stagePlan
 ---
 
 # Lay Out MEP Ducts: DECLARE -> SOLVE -> DRAFT -> DIFF -> COMMIT
 
 You do not hand-draw ducts. You DECLARE intent as JSON; the Pe.Revit.Placement library routes each path with Pe.Space (clearance against every element and loaded link in the corridor) and DRAFTS native placeholder ducts (visible; the user can drag them); you read the report and a plan image, refine the intent, re-SOLVE and read the DIFF; when it is clean you COMMIT real connected ducts and fittings. Use these five words with the user and repeat them when reporting.
 
-Run Pe.Revit.Placement with run({ language:"cs", documentKey, source:scriptContent, mode:"commit" }). Scout reads directly. ExportPlan writes an image. Wrap Solve, Commit, SolveAndCommitIfClean, Keep, Cleanup and Verbs().Commit in Transact. Use WriteLine for text reports.
+## Staged placeholder workflow (`StagedPlan`: draft -> drag -> review -> commit or discard)
+
+When the user wants placeholders they can inspect or drag before building real ducts (or whenever you stage a placement plan for review), drive the `StagedPlan` verbs through `host("actions.admit", { body: { id: crypto.randomUUID(), key, target, input } })` and wait with `host("actions.read", { query: { id, wait: "30000" } })` (after scouting the level with `new DuctPlacer(doc, level).Scout()`):
+
+1. **Stage (`work.stagePlan`)**: call `key: "work.stagePlan"` with `input: { kind: "placement", payload: { level, intentJson } }` (omit `intentJson` to inspect an existing draft; pass `expectedGeneration` to pin a re-solve). Revit solves and draws draggable `OST_PlaceHolderDucts`, and the settled receipt stores `stagedPlan` (`planId`, `keepProof`, and the solved revision).
+2. **Drag & re-review (`work.updatePlan`)**: any drag or model edit advances `changeRevision`, so `work.commitPlan` and `work.discardPlan` refuse the stale `planId` before touching Revit. Call `key: "work.updatePlan"` with `input: { kind: "placement", planId }` to read the same generation's moved placeholders and mint a fresh `planId` pinned to the dragged geometry.
+3. **Commit or discard (`work.commitPlan` / `work.discardPlan`)**: call `key: "work.commitPlan"` with `input: { kind: "placement", planId }` to verify the reviewed geometry and convert + Keep in one transaction, or `key: "work.discardPlan"` with `input: { kind: "placement", planId }` to remove the staged placeholders.
+
+## Direct one-shot script path
+
+When the user asks to rough in and build directly without pausing to drag placeholders, run Pe.Revit.Placement with run({ language:"cs", documentKey, source:scriptContent, mode:"commit" }). Scout reads directly. ExportPlan writes an image. Wrap Solve, Commit, SolveAndCommitIfClean, Keep, Cleanup and Verbs().Commit in Transact. Use WriteLine for text reports.
 
     using Pe.Revit.Placement;
     var place = new DuctPlacer(doc, "L3");   // level name or id; plan and 3D views auto-resolve

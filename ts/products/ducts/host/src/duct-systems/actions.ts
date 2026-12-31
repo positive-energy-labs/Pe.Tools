@@ -68,7 +68,7 @@ const prepareFanAssignment = Effect.fn("Ducts.prepareFanAssignment")(function* (
     catch: (error) => productRefusal(error instanceof Error ? error.message : String(error)),
   });
   return {
-    input: { ...intent.fan, slots: flow?.slots },
+    input: { ...intent.fan, slots: { ...snapshot.slots, ...flow?.slots } },
     dependencies: ductWriteEvidence(snapshot),
   };
 });
@@ -130,6 +130,28 @@ export const assignFan = ductActionBody(
     derive: prepareFanAssignment,
     entry: {
       key: "ducts.assign-fan",
+      verify: Effect.fn("Ducts.verifyAssignFan")(function* (input: unknown, value: unknown) {
+        const expected = yield* productDecode(nativeRequestSchema("ducts.assign-fan"), input);
+        const actual = yield* productDecode(nativeResponseSchema("ducts.assign-fan"), value);
+        if (
+          actual.previewOnly ||
+          actual.outcome !== "assigned" ||
+          actual.systemId !== expected.systemId ||
+          actual.unitId !== expected.unitId ||
+          (actual.after != null &&
+            (actual.after.id !== expected.systemId ||
+              actual.after.baseEquipmentId !== expected.unitId))
+        )
+          return yield* new Refused({
+            next: { kind: "again" },
+            problem: actual.outcome === "refused" ? "native.refused" : "step.unknown",
+            status: 409,
+            message:
+              actual.reason?.trim() ||
+              "Revit did not confirm the reviewed fan assignment. Inspect the result before staging again.",
+            result: value,
+          });
+      }),
       refusePlan: null,
     },
   },
