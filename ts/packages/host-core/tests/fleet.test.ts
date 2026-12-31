@@ -42,6 +42,7 @@ import {
   type FleetEvent,
   type RevitFleetLimitsConfig,
 } from "../src/fleet/index.ts";
+import { dispatchRead } from "../src/fleet/revit-read.ts";
 import { FeedDepsNoopLayer } from "../src/reads/index.ts";
 import {
   ActionJournal,
@@ -182,6 +183,184 @@ const nextEventMatching = (
   });
 
 describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
+  for (const scenario of [
+    "events delayed",
+    "versioned and unversioned reads",
+    "queued behind write",
+    "reviewed",
+    "reopened",
+    "key epoch changed",
+  ]) {
+    effectTest(`dispatch fence: ${scenario}`, () =>
+      Effect.gen(function* () {
+        const {
+          controls: { revit },
+          fleet,
+        } = yield* bootFleet("dispatch-fence");
+        const events = yield* Queue.unbounded<FleetEvent>();
+        yield* fleet.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const initial = {
+          key: DOC_KEY_1,
+          openIncarnationId: "inc-1",
+          openSequence: 1,
+          revisionSequence: 16,
+        };
+        yield* revit.setDocs("s1", [makeTrackedDoc(initial)]);
+        yield* revit.addSession(makeSession("s1", 101));
+        yield* nextEventMatching(
+          events,
+          (e) => e.type === "roster" && e.roster.documents.length === 1,
+        );
+        const doc = (yield* fleet.roster).documents[0]!;
+        const action = (requestId: string) =>
+          fleet.dispatch({
+            requestId,
+            intentSha: sha256Hex(requestId),
+            sessionId: "s1",
+            key: "scripting.execute",
+            body: {},
+            target: doc.act,
+            via: null,
+            ...(scenario === "reviewed" && { reviewed: documentMarkOf(doc) }),
+          });
+        const queued = scenario === "queued behind write";
+        const hold = yield* revit.holdOp("first");
+        const first = queued ? yield* Effect.forkChild(action("first")) : undefined;
+        if (first) yield* Deferred.await(hold.started);
+        const waiting = queued ? yield* Effect.forkChild(action("readback")) : undefined;
+        if (waiting) yield* Effect.yieldNow;
+        const current = makeTrackedDoc({
+          ...initial,
+          revisionSequence: 26,
+          ...(scenario === "reopened" && { openIncarnationId: "inc-2" }),
+          ...(scenario === "key epoch changed" && { keyEpoch: 1 }),
+        });
+        if (queued) {
+          yield* revit.pushEvent(
+            "s1",
+            makeSseEvent(2, SSE_EVENT_TYPES.docChanged, current as never),
+          );
+          yield* nextEventMatching(events, (e) => e.type === "document-changed");
+        } else yield* revit.setDocs("s1", [current]);
+        const sent: OpRequestEnvelope[] = [];
+        yield* revit.setHandler("s1", (_, request) => {
+          sent.push(request);
+          return Effect.succeed(
+            makeOpEnvelope({
+              requestId: request.requestId,
+              opName: request.opName,
+              ...(request.expectedFence?.revisionSequence === current.fence.revisionSequence
+                ? { verdict: "committed" as const, result: {} }
+                : {
+                    verdict: "rejected" as const,
+                    error: {
+                      code: ERROR_CODES.DOC_FENCE_MISMATCH,
+                      message: "Revision changed",
+                      retryable: false,
+                    },
+                  }),
+            }),
+          );
+        });
+        if (first) {
+          yield* hold.release();
+          yield* Fiber.join(first);
+        }
+        if (scenario === "versioned and unversioned reads") {
+          const scope = {
+            documentKey: doc.act.key,
+            bridgeSessionId: doc.sessionId,
+            documentFence: doc.act.fence,
+          };
+          const read = (origin: { caller: string } | { requestId: string }) =>
+            dispatchRead(fleet, scope, "revit.detail.elements", {}, null, origin);
+          expect((yield* Effect.result(read({ caller: "host" })))._tag).toBe("Failure");
+          expect((yield* Effect.result(read({ requestId: "unversioned" })))._tag).toBe("Success");
+          expect(sent.map((r) => r.expectedFence?.revisionSequence)).toEqual([16, 26]);
+          return;
+        }
+        const result = waiting ? yield* Fiber.join(waiting) : yield* action("readback");
+        if (scenario === "reopened" || scenario === "key epoch changed") {
+          expect(result.outcome.kind).toBe("refused");
+          expect(sent).toHaveLength(0);
+        } else {
+          expect(result.outcome.kind).toBe(scenario === "reviewed" ? "refused" : "succeeded");
+          expect(sent.map((r) => r.expectedFence)).toEqual([
+            scenario === "reviewed" ? makeTrackedDoc(initial).fence : current.fence,
+          ]);
+        }
+      }),
+    );
+  }
+
+  effectTest("dispatch fence: Stop while listDocs is pending prevents a later invoke", () =>
+    Effect.gen(function* () {
+      const mem = createInMemoryTestLayer({ serviceName: "dispatch-stop" });
+      const started = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      let pause = false;
+      const transport = Layer.effect(
+        RevitTransport,
+        Effect.gen(function* () {
+          const base = yield* RevitTransport;
+          return RevitTransport.of({
+            ...base,
+            listDocs: (sid) =>
+              Effect.gen(function* () {
+                if (pause) {
+                  yield* Deferred.succeed(started, undefined);
+                  yield* Deferred.await(resume);
+                }
+                return yield* base.listDocs(sid);
+              }),
+          });
+        }),
+      ).pipe(Layer.provide(mem.layer));
+      const ctx = yield* Layer.build(
+        fleetLayer.pipe(Layer.provide(Layer.merge(mem.layer, transport))),
+      );
+      const fleet = Context.get(ctx, RevitFleet);
+      const revit = mem.controls.revit;
+      yield* revit.setDocs("s1", [
+        makeTrackedDoc({
+          key: DOC_KEY_1,
+          openIncarnationId: "inc-1",
+          openSequence: 1,
+          revisionSequence: 1,
+        }),
+      ]);
+      yield* revit.addSession(makeSession("s1", 101));
+      yield* fleet.events.pipe(
+        Stream.filter((e) => e.type === "roster" && e.roster.documents.length === 1),
+        Stream.runHead,
+      );
+      const run = (requestId: string) =>
+        fleet.dispatch({
+          requestId,
+          intentSha: sha256Hex(requestId),
+          sessionId: "s1",
+          key: "scripting.execute",
+          body: {},
+          target: makeAct(DOC_KEY_1, "inc-1", "1"),
+          via: null,
+        });
+      pause = true;
+      const pending = yield* Effect.forkChild(run("paused"));
+      yield* Deferred.await(started);
+      yield* fleet.cancel("paused");
+      expect((yield* Fiber.join(pending)).outcome).toEqual({
+        kind: "cancelled",
+        notDispatched: true,
+      });
+      yield* Deferred.succeed(resume, undefined);
+      expect((yield* run("next")).outcome.kind).toBe("succeeded");
+      expect(revit.executionCount("s1", "paused")).toBe(0);
+    }),
+  );
+
   effectTest(
     "1. Stop Bug 1B: cancel(requestId) bypasses serial slot and cancels mid-flight without waiting on POST /op/run",
     () =>
@@ -2258,19 +2437,19 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
             roster: Stream.make({ sessions: [session], complete: true }).pipe(
               Stream.concat(Stream.never),
             ),
-            listDocs: () => Effect.succeed([]),
+            listDocs: () =>
+              Effect.succeed([
+                makeTrackedDoc({
+                  key: opening.key,
+                  openIncarnationId: opening.fence.incarnationId,
+                  openSequence: 10,
+                  revisionSequence: 1,
+                  title: "Clinic.rvt",
+                }),
+              ]),
             getOp: (_sid, requestId) => Effect.succeed(unknownRequestEnvelope(requestId)),
             cancelOp: (_sid, requestId) => Effect.succeed(cancelResult(requestId)),
-            events: () =>
-              Stream.make(
-                docEvent(opening.fence.incarnationId, 0, {
-                  openSequence: 10,
-                  key: opening.key,
-                  title: "Clinic.rvt",
-                  isActive: true,
-                  changeRevision: 1,
-                }),
-              ).pipe(Stream.concat(Stream.never)),
+            events: () => Stream.never,
             invokeOp: (_sessionId, request) =>
               Effect.succeed(
                 makeOpEnvelope({

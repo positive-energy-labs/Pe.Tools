@@ -319,9 +319,22 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
         entry: SessionEntry,
         job: SlotJob,
       ): Effect.fn.Return<Dispatched, never, Scope.Scope> {
-        const { attempt, request, active } = job;
+        const { attempt, active } = job;
+        let request = job.request;
         const initialRef = entry.ref;
-        const reviewed = attempt.reviewed;
+        const { reviewed, target } = attempt;
+        if (target && !reviewed && attempt.snapshotRevision === undefined) {
+          const docs = yield* Effect.result(transport.listDocs(attempt.sessionId));
+          if (active.state === "cancelled-before-dispatch") return cancelledDispatched;
+          if (docs._tag === "Failure")
+            return refusedDispatched("Revit could not confirm the document before dispatch.");
+          const summary = docs.success.find((doc) => doc.key.id === target.key);
+          const live = summary && trackedDocumentToFleet(attempt.sessionId, summary);
+          if (!live || !sameOpenFence(target.fence, live.act.fence))
+            return refusedDispatched("The Revit document opening changed. Select it again.");
+          request = buildOpRequestEnvelope(attempt, live);
+        }
+        active.state = "dispatched";
         yield* Effect.forkScoped(
           Deferred.await(active.cancelRequested).pipe(
             Effect.flatMap((first) => deliverCancel(active, first)),
@@ -530,7 +543,6 @@ export const revitFleetLayer: Layer.Layer<RevitFleet, never, RevitTransport | Bl
             while (true) {
               const job = yield* restore(nextQueuedJob(entry));
               if (!job) return;
-              job.active.state = "dispatched";
               const exit = yield* Effect.exit(restore(executeJobOnWire(entry, job)));
               const settled: Dispatched = Exit.isSuccess(exit)
                 ? exit.value

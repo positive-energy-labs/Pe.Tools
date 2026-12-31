@@ -161,6 +161,23 @@ try { ${edit} } finally { app.Application.DocumentChanged -= Changed; }`;
         await loop(spin);
         await loop(each);
         await loop(blocked);
+        const session = await revit.client.getSessionStatus(
+          revit.launchId,
+          resolveStateRoot(),
+          signal,
+        );
+        const pipeName = session.products.find((p) => p.productId === "Pe.Tools")?.pipeName;
+        if (!pipeName) throw Error("No pipe for the matched Pe.Tools session");
+        const samples = [];
+        for (let i = 0; i < 20; i++) {
+          const start = performance.now();
+          const docs = await revit.client.forPipe(pipeName, "Pe.Tools").listDocs(signal);
+          samples.push(performance.now() - start);
+          expect(docs.documents.find((d) => d.key.id === doc.key)?.fence.openIncarnationId).toBe(
+            doc.fence.openIncarnationId,
+          );
+        }
+        record("listDocs ms per unreviewed action", samples);
         return;
       }
       const { receipt, refusal } = await revit.client.matchSession(

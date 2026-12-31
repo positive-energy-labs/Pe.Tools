@@ -110,6 +110,7 @@ export type FleetEvent =
   | { readonly type: "document-changed"; readonly document: FleetDocument }
   | { readonly type: "session-ended"; readonly sessionId: string };
 export interface Attempt {
+  readonly snapshotRevision?: number;
   readonly requestId: string;
   readonly intentSha: Sha256;
   readonly sessionId: string;

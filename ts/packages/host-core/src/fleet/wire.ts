@@ -10,7 +10,6 @@ import {
   type Address,
   type DocumentActTarget,
   type DocumentLineageEvent,
-  type DocumentMark,
   type OpenFence,
 } from "@pe/host-contracts/agent";
 import { interpretOpOutcome } from "@positive-energy/sdk-client/outcome";
@@ -126,7 +125,7 @@ export function trackedDocumentToFleet(
 export function buildExpectedFence(
   target: DocumentActTarget,
   liveDoc?: FleetDocument,
-  reviewed?: DocumentMark,
+  pinnedRevision?: number,
 ): SdkOpenFence {
   if (
     liveDoc?.sdkFence &&
@@ -136,7 +135,7 @@ export function buildExpectedFence(
     return {
       ...liveDoc.sdkFence,
       documentKeyId: target.key,
-      revisionSequence: reviewed?.changeRevision ?? liveDoc.sdkFence.revisionSequence,
+      revisionSequence: pinnedRevision ?? liveDoc.sdkFence.revisionSequence,
       keyEpoch: target.fence.keyEpoch,
     };
   }
@@ -148,7 +147,7 @@ export function buildExpectedFence(
     documentKeyId: target.key,
     openIncarnationId: target.fence.incarnationId,
     openSequence,
-    revisionSequence: reviewed?.changeRevision ?? liveDoc?.changeRevision ?? 0,
+    revisionSequence: pinnedRevision ?? liveDoc?.changeRevision ?? 0,
     keyEpoch: target.fence.keyEpoch,
   };
 }
@@ -170,7 +169,11 @@ export function buildOpRequestEnvelope(
     opName: attempt.key,
     input: (attempt.body ?? {}) as JsonValue,
     expectedFence: attempt.target
-      ? buildExpectedFence(attempt.target, liveDoc, attempt.reviewed)
+      ? buildExpectedFence(
+          attempt.target,
+          liveDoc,
+          attempt.reviewed?.changeRevision ?? attempt.snapshotRevision,
+        )
       : null,
     expectedProductId: PE_TOOLS_PRODUCT_ID,
     ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
