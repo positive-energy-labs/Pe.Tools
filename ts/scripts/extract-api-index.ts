@@ -770,16 +770,16 @@ export function extractHostOperations(repoRoot: string, idx: CsIdx) {
       op.examples?.[0] ?? "{}",
     ];
     const noDoc = needs === "nothing" || needs === "session";
-    const kind = needs.startsWith("family")
-      ? "family"
+    const openDoc = needs.startsWith("family")
+      ? "open family document"
       : needs.startsWith("project")
-        ? "project"
-        : "open";
+        ? "open project document"
+        : "open document";
     const isRead = (eff === "Read" || eff === "TransactRead") && op.key !== "scripting.execute";
     const tgt = noDoc ? '{ kind: "session", session }' : '{ kind: "document", key: documentKey }';
     const k = JSON.stringify(op.key);
     const call = isRead
-      ? `host("operation.call", { body: { key: ${k}, request: ${ex} } }) // run()${noDoc ? "" : ` with documentKey set to an open ${kind} document`}`
+      ? `host("operation.call", { body: { key: ${k}, request: ${ex} } }) // run()${noDoc ? "" : ` with documentKey set to an ${openDoc}`}`
       : `const id = crypto.randomUUID();\nawait host("actions.admit", { body: { id, key: ${k}, target: ${tgt}, input: ${ex} } });\nawait host("actions.read", { query: { id, wait: "30000" } }); // commit run`;
     const seeds = [op.request, op.response].flatMap((n) => bySimple.get(n)?.[0]?.fqn ?? []);
     const dtos = [...bfs(seeds, next, 4).keys()]

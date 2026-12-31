@@ -2,7 +2,11 @@ import { HOST_CONTEXT_HEADER, HOST_RUNTIME_SERVICE_HEADER } from "@pe/host-contr
 import { reveal } from "@pe/host-contracts/credential-read";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { expect, test } from "vite-plus/test";
-import { admissionTargetMessage, parseActionAdmission } from "../src/admission-target-error.ts";
+import {
+  admissionTargetMessage,
+  parseActionAdmission,
+  readTargetMessage,
+} from "../src/admission-target-error.ts";
 import { mintContext } from "../src/page-identity.ts";
 import { bootHost, DOC_KEY, jsonReply } from "./action-host.ts";
 
@@ -19,6 +23,11 @@ test("missing or malformed target produces a single-line actionable error with r
     ],
     ["work.start", ['{ kind: "host" }', "actions.admit"]],
     ["family.open", ['{ kind: "document", key:', "open project document"]],
+    [
+      "settings.schema",
+      ["read operation", "operation.call", "an open document", '"schemaUrl":"<schemaUrl>"'],
+    ],
+    ["scripting.execute", ['{ kind: "document", key:', "(open document from find())"]],
   ] as const) {
     let message = "";
     try {
@@ -28,9 +37,12 @@ test("missing or malformed target produces a single-line actionable error with r
     }
     expect(message, key).not.toBe("");
     expect(message.includes("\n"), `${key}: ${message}`).toBe(false);
-    expect(message, key).not.toMatch(/invalid_union/);
+    expect(message, key).not.toMatch(/invalid_union|open open document/);
     for (const needle of expected) expect(message, `${key} -> ${needle}`).toContain(needle);
   }
+  const schemaRead = readTargetMessage("settings.schema", "document");
+  expect(schemaRead).toContain("an open document");
+  expect(schemaRead).not.toContain("open open document");
   expect(admissionTargetMessage("host.shell.open")).toContain('{ kind: "host" }');
 });
 

@@ -11,8 +11,8 @@ const tsOps = new Map<string, (typeof tsOnlyOperationCatalog)[number]>(
 );
 const HOST = '{ kind: "host" }';
 const DOC_FENCE = '{ kind: "document", key: "<documentKey>", fence, session }';
-const kindOf = (n: string) =>
-  n.startsWith("family") ? "family" : n.startsWith("project") ? "project" : "open";
+const openDoc = (n: string) =>
+  `${n.startsWith("family") ? "open family" : n.startsWith("project") ? "open project" : "open"} document`;
 const payload = (key: string, given?: unknown) => {
   if (given && typeof given === "object" && !Array.isArray(given) && Object.keys(given).length) {
     const raw = JSON.stringify(given);
@@ -28,11 +28,11 @@ const readCall = (k: string, n: string, given?: unknown) => {
   const base = `host("operation.call", { body: { key: ${JSON.stringify(k)}, request: ${payload(k, given)} } }) in a TypeScript run`;
   return n === "nothing" || n === "session"
     ? base
-    : `${base} with documentKey set to an open ${kindOf(n)} document`;
+    : `${base} with documentKey set to an ${openDoc(n)}`;
 };
 
 export const readTargetMessage = (k: string, n: string, given?: unknown) =>
-  `'${k}' needs an open ${kindOf(n)} document; call ${readCall(k, n, given)}.`;
+  `'${k}' needs an ${openDoc(n)}; call ${readCall(k, n, given)}.`;
 
 export function admissionTargetMessage(key: string, given?: unknown): string {
   if (Object.hasOwn(commands, key)) {
@@ -41,7 +41,7 @@ export function admissionTargetMessage(key: string, given?: unknown): string {
       return admit(key, HOST, given, ' (or { kind: "sdk-session", selection: {} })');
     return cmd.needs === "nothing"
       ? admit(key, HOST, given)
-      : admit(key, DOC_FENCE, given, ` (open ${kindOf(cmd.needs)} document from find())`);
+      : admit(key, DOC_FENCE, given, ` (${openDoc(cmd.needs)} from find())`);
   }
   if (isTsOnlyOperationKey(key)) {
     const op = tsOps.get(key);
@@ -60,7 +60,7 @@ export function admissionTargetMessage(key: string, given?: unknown): string {
     key === "scripting.execute" || key === "project.home.set"
       ? DOC_FENCE
       : '{ kind: "document", key: "<documentKey>" }';
-  return admit(key, shape, given, ` (open ${kindOf(op.needs)} document from find())`);
+  return admit(key, shape, given, ` (${openDoc(op.needs)} from find())`);
 }
 
 export function parseActionAdmission(body: unknown) {
