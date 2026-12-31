@@ -239,6 +239,96 @@ test("Chromium: a warm roster sees a new Page on the first visit and distinguish
   }
 }, 60_000);
 
+test("Chromium: a warm roster finds a new Pod Page on the first visit when no project home is bound", async () => {
+  const { host, tab, pea, text, input, open, stop } = await start();
+  try {
+    const roster = async () => {
+      const read = await runHost(pea, "reads.value", {
+        body: { read: "page.roster", args: { target: { kind: "document", key: DOC_KEY } } },
+      });
+      expect(read.isError, read.text).toBe(false);
+      return read.parsed.result;
+    };
+    const status = () =>
+      tab.evaluate(
+        () => document.querySelector('[data-findings-route="page"] .pe-pane p')?.textContent ?? "",
+      );
+    const verdict = async () =>
+      (await status()).includes("no longer exists") ? "gone" : text("entry");
+    await shippedPodsSettled();
+    const warm = await roster();
+    expect(warm).toMatchObject({ value: { source: { state: "ready" } } });
+    expect(JSON.stringify(warm)).not.toContain("demo-pod--report");
+
+    const podDir = join(host.userHome, "Pods", "demo-pod");
+    const firstPage = join(podDir, "pages", "report", "index.html");
+    mkdirSync(join(podDir, "pages", "report"), { recursive: true });
+    writeFileSync(
+      join(podDir, "pod.json"),
+      JSON.stringify({
+        schemaVersion: 2,
+        id: "demo-pod",
+        name: "Demo Pod",
+        version: "1.0.0",
+        entrypoints: [],
+      }),
+    );
+    writeFileSync(
+      firstPage,
+      '<!doctype html><title>Demo Report</title><p id="entry">Pod report</p>',
+    );
+    const beforeOpen = await roster();
+    expect(beforeOpen).toMatchObject({
+      value: {
+        source: { state: "ready" },
+        pages: expect.arrayContaining([expect.objectContaining({ slug: "demo-pod--report" })]),
+      },
+    });
+    await open("demo-pod--report");
+    await expect.poll(verdict, { timeout: 15_000 }).toBeTruthy();
+    const first = await verdict();
+    await input.shot(join(shots, "10-pod-first-visit.png"));
+    expect(first).toBe("Pod report");
+
+    const secondPage = join(podDir, "pages", "second", "index.html");
+    mkdirSync(join(podDir, "pages", "second"), { recursive: true });
+    writeFileSync(
+      secondPage,
+      '<!doctype html><title>Second Report</title><p id="entry">Second pod report</p>',
+    );
+    await open("demo-pod--second");
+    await expect.poll(verdict, { timeout: 15_000 }).toBeTruthy();
+    const second = await verdict();
+    await input.shot(join(shots, "11-pod-second-page.png"));
+    const afterSecond = await roster();
+    expect(second).toBe("Second pod report");
+    expect(afterSecond).toMatchObject({
+      value: {
+        source: { state: "ready" },
+        pages: expect.arrayContaining([
+          expect.objectContaining({ slug: "demo-pod--report" }),
+          expect.objectContaining({ slug: "demo-pod--second" }),
+        ]),
+      },
+    });
+
+    const secondUrl = await tab.evaluate(() => location.href);
+    unlinkSync(secondPage);
+    await tab.send("Page.navigate", { url: "about:blank" });
+    await tab.send("Page.navigate", { url: secondUrl });
+    await expect.poll(status).toBe("Page demo-pod--second no longer exists.");
+    const afterDelete = await roster();
+    expect(afterDelete).toMatchObject({ value: { source: { state: "ready" } } });
+    expect(JSON.stringify(afterDelete)).not.toContain("demo-pod--second");
+    writeFileSync(
+      join(shots, "pod-roster.json"),
+      JSON.stringify({ warm, beforeOpen, first, second, afterSecond, afterDelete }, null, 2),
+    );
+  } finally {
+    await stop();
+  }
+}, 60_000);
+
 const chooser = (script: string) => `<!doctype html>
 <html><head><meta charset="utf-8"><title>Duct shape</title><link rel="stylesheet" href="/pages/pe.css"><script src="/pages/pe.js"></script></head>
 <body><h1>Duct shape</h1>
