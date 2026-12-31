@@ -50,8 +50,20 @@ test(
 );
 test(
   "acts and hangs",
-  act(() => new Promise(() => {})),
-  20_000,
+  (context) => {
+    const cancel = new AbortController();
+    const run = act(() => {
+      setTimeout(() => cancel.abort(Error("Cancelled after acting.")), 100).unref();
+      return new Promise(() => {});
+    });
+    return run({
+      ...context,
+      task: context.task,
+      onTestFinished: context.onTestFinished,
+      signal: AbortSignal.any([context.signal, cancel.signal]),
+    });
+  },
+  limit,
 );
 test(
   "acts and leaves dirt",
