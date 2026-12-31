@@ -151,7 +151,7 @@ public static class FamilyVerification {
     private static IReadOnlyList<FamilyType> Types(Document document, IReadOnlyList<string>? names) {
         if (!document.IsFamilyDocument) throw Bad("$", "FamilyRequired", "Open a family document first.");
         var all = document.FamilyManager.Types.Cast<FamilyType>().OrderBy(t => t.Name, StringComparer.Ordinal).ToList();
-        if (all.Count == 0) throw Bad("$.types", "NoTypes", "The family has no types to verify.");
+        if (all.Count == 0) throw Bad("$.types", "NoTypes", "The family has no type yet. Add one with FamilyManager.NewType, then run this again.");
         if (names is null) return all;
         if (names.Count == 0 || names.Distinct(StringComparer.Ordinal).Count() != names.Count || names.Any(n => all.All(t => document.TypeName(t) != n)))
             throw Bad("$.types", "InvalidTypes", "Pass nonempty, distinct, exact family type names.");

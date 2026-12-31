@@ -2,6 +2,7 @@ using Newtonsoft.Json.Linq;
 using Pe.App.Host;
 using Pe.Revit.FamilyFoundry.Verify;
 using Pe.Revit.Operations;
+using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData.Families;
 using Pe.Shared.RevitData;
 
@@ -80,9 +81,17 @@ public sealed class FamilyUnnamedTypeTests {
         try {
             using (var t = new Transaction(family, "Line")) {
                 _ = t.Start();
-                _ = family.FamilyManager.NewType("LineOnly");
                 using var plane = Plane.CreateByNormalAndOrigin(XYZ.BasisZ, XYZ.Zero);
                 _ = family.FamilyCreate.NewModelCurve(Line.CreateBound(XYZ.Zero, new XYZ(2, 0, 0)), SketchPlane.Create(family, plane));
+                Assert.That(t.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            var refusal = Assert.Throws<BridgeOperationException>(() =>
+                _ = family.LoadTestFamily(new FamilyLoadTestRequest(Path.Combine(directory, "images-notypes"), Units: "in"), new ModelWrite(family)));
+            Assert.That(refusal!.Issues.Select(i => i.Code), Does.Contain("NoTypes"));
+            Assert.That(refusal.Message, Is.EqualTo("The family has no type yet. Add one with FamilyManager.NewType, then run this again."));
+            using (var t = new Transaction(family, "Add type")) {
+                _ = t.Start();
+                _ = family.FamilyManager.NewType("LineOnly");
                 Assert.That(t.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
             var row = family.LoadTestFamily(new FamilyLoadTestRequest(Path.Combine(directory, "images"), Units: "in"), new ModelWrite(family)).Rows.Single();
