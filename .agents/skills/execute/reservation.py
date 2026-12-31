@@ -72,6 +72,13 @@ def alive(pid):
         return False
     except PermissionError:
         pass
+    if sys.platform == "linux":
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+            if stat.rpartition(")")[2].split()[0] in ("Z", "X", "x"):
+                return False
+        except (OSError, IndexError):
+            return False
     return True
 
 
@@ -218,16 +225,43 @@ def run(argv):
 
 def run_posix(options, command):
     """Run one command in its lane and stop its process group when it exits or this process is stopped."""
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    spawning = False
+    stopped = False
+
+    def on_term(*_):
+        nonlocal stopped
+        stopped = True
+        if not spawning:
+            raise SystemExit(143)
+
+    signal.signal(signal.SIGTERM, on_term)
     acquire(options.kind, lane_home(options.home), time.monotonic() + options.wait, os.getpid(), command)
-    child = subprocess.Popen(command, start_new_session=True)
+    spawning = True
     try:
+        child = subprocess.Popen(command, start_new_session=True)
+    finally:
+        spawning = False
+    try:
+        if stopped:
+            sys.exit(143)
         return child.wait()
     finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
         try:
             os.killpg(child.pid, signal.SIGTERM)
         except ProcessLookupError:
             pass
+        try:
+            child.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            try:
+                child.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
 
 
 if __name__ == "__main__":
