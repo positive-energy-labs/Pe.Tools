@@ -296,70 +296,125 @@ describe("Gate 3: RevitFleet & RevitRead on InMemoryTestLayer", () => {
     );
   }
 
-  effectTest("dispatch fence: Stop while listDocs is pending prevents a later invoke", () =>
-    Effect.gen(function* () {
-      const mem = createInMemoryTestLayer({ serviceName: "dispatch-stop" });
-      const started = yield* Deferred.make<void>();
-      const resume = yield* Deferred.make<void>();
-      let pause = false;
-      const transport = Layer.effect(
-        RevitTransport,
-        Effect.gen(function* () {
-          const base = yield* RevitTransport;
-          return RevitTransport.of({
-            ...base,
-            listDocs: (sid) =>
-              Effect.gen(function* () {
-                if (pause) {
+  for (const scenario of ["busy", "stop", "expired"])
+    effectTest("dispatch fence: pending listDocs " + scenario, () =>
+      Effect.gen(function* () {
+        const mem = createInMemoryTestLayer({ serviceName: "dispatch-stop" });
+        const started = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        let pause = false;
+        let sent = 0;
+        const transport = Layer.effect(
+          RevitTransport,
+          Effect.gen(function* () {
+            const base = yield* RevitTransport;
+            return RevitTransport.of({
+              ...base,
+              listDocs: (sid) =>
+                Effect.gen(function* () {
+                  if (pause) {
+                    yield* Deferred.succeed(started, undefined);
+                    yield* Deferred.await(resume);
+                  }
+                  return yield* base.listDocs(sid);
+                }).pipe(
+                  Effect.timeout("15 seconds"),
+                  Effect.catchTag("TimeoutError", (cause) =>
+                    Effect.fail(new TransportLost({ sessionId: sid, sent: "uncertain", cause })),
+                  ),
+                ),
+              invokeOp: (sid, request) =>
+                Effect.gen(function* () {
+                  sent++;
+                  if (!pause) return yield* base.invokeOp(sid, request);
                   yield* Deferred.succeed(started, undefined);
                   yield* Deferred.await(resume);
-                }
-                return yield* base.listDocs(sid);
-              }),
+                  return yield* base.invokeOp(sid, request);
+                }).pipe(
+                  Effect.timeout("15 seconds"),
+                  Effect.catchTag("TimeoutError", (cause) =>
+                    Effect.fail(new TransportLost({ sessionId: sid, sent: "uncertain", cause })),
+                  ),
+                ),
+              getOp: (sid, requestId) =>
+                scenario === "busy" && sent
+                  ? Effect.gen(function* () {
+                      const done = yield* Deferred.isDone(resume);
+                      return makeOpEnvelope({
+                        requestId,
+                        opName: "scripting.execute",
+                        verdict: done ? "committed" : "running",
+                        result: done ? {} : undefined,
+                      });
+                    })
+                  : base.getOp(sid, requestId),
+            });
+          }),
+        ).pipe(Layer.provide(mem.layer));
+        const ctx = yield* Layer.build(
+          fleetLayer.pipe(Layer.provide(Layer.merge(mem.layer, transport))),
+        );
+        const fleet = Context.get(ctx, RevitFleet);
+        const revit = mem.controls.revit;
+        yield* revit.setDocs("s1", [
+          makeTrackedDoc({
+            key: DOC_KEY_1,
+            openIncarnationId: "inc-1",
+            openSequence: 1,
+            revisionSequence: 1,
+          }),
+        ]);
+        yield* revit.addSession(makeSession("s1", 101));
+        yield* fleet.events.pipe(
+          Stream.filter((e) => e.type === "roster" && e.roster.documents.length === 1),
+          Stream.runHead,
+        );
+        const run = (requestId: string) =>
+          fleet.dispatch({
+            requestId,
+            intentSha: sha256Hex(requestId),
+            sessionId: "s1",
+            key: "scripting.execute",
+            body: { timeoutSeconds: 20 },
+            target: makeAct(DOC_KEY_1, "inc-1", "1"),
+            via: null,
           });
-        }),
-      ).pipe(Layer.provide(mem.layer));
-      const ctx = yield* Layer.build(
-        fleetLayer.pipe(Layer.provide(Layer.merge(mem.layer, transport))),
-      );
-      const fleet = Context.get(ctx, RevitFleet);
-      const revit = mem.controls.revit;
-      yield* revit.setDocs("s1", [
-        makeTrackedDoc({
-          key: DOC_KEY_1,
-          openIncarnationId: "inc-1",
-          openSequence: 1,
-          revisionSequence: 1,
-        }),
-      ]);
-      yield* revit.addSession(makeSession("s1", 101));
-      yield* fleet.events.pipe(
-        Stream.filter((e) => e.type === "roster" && e.roster.documents.length === 1),
-        Stream.runHead,
-      );
-      const run = (requestId: string) =>
-        fleet.dispatch({
-          requestId,
-          intentSha: sha256Hex(requestId),
-          sessionId: "s1",
-          key: "scripting.execute",
-          body: {},
-          target: makeAct(DOC_KEY_1, "inc-1", "1"),
-          via: null,
+        pause = true;
+        const pending = yield* Effect.forkChild(run("paused"));
+        yield* Deferred.await(started);
+        expect(fleet.isQueued?.("paused")).toBe(true);
+        if (scenario === "expired") {
+          yield* TestClock.adjust("21 seconds");
+          expect((yield* Fiber.join(pending)).outcome.kind).toBe("refused");
+          expect(sent).toBe(0);
+          return;
+        }
+        if (scenario === "busy") {
+          yield* TestClock.adjust("16 seconds");
+          expect(pending.pollUnsafe()).toBeUndefined();
+          expect(fleet.isQueued?.("paused")).toBe(true);
+          expect(sent).toBe(0);
+          yield* Deferred.succeed(resume, undefined);
+          yield* TestClock.adjust("1 second");
+          expect((yield* Fiber.join(pending)).outcome.kind).toBe("succeeded");
+          expect(sent).toBe(1);
+          expect(fleet.isQueued?.("paused")).toBe(false);
+          return;
+        }
+        yield* fleet.cancel("paused");
+        expect((yield* Fiber.join(pending)).outcome).toEqual({
+          kind: "cancelled",
+          notDispatched: true,
         });
-      pause = true;
-      const pending = yield* Effect.forkChild(run("paused"));
-      yield* Deferred.await(started);
-      yield* fleet.cancel("paused");
-      expect((yield* Fiber.join(pending)).outcome).toEqual({
-        kind: "cancelled",
-        notDispatched: true,
-      });
-      yield* Deferred.succeed(resume, undefined);
-      expect((yield* run("next")).outcome.kind).toBe("succeeded");
-      expect(revit.executionCount("s1", "paused")).toBe(0);
-    }),
-  );
+        pause = false;
+        const next = yield* Effect.forkChild(run("next"));
+        yield* TestClock.adjust("1 second");
+        expect(next.pollUnsafe()).toBeDefined();
+        yield* Deferred.succeed(resume, undefined);
+        expect((yield* Fiber.join(next)).outcome.kind).toBe("succeeded");
+        expect(revit.executionCount("s1", "paused")).toBe(0);
+      }),
+    );
 
   effectTest(
     "1. Stop Bug 1B: cancel(requestId) bypasses serial slot and cancels mid-flight without waiting on POST /op/run",

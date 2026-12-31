@@ -855,6 +855,36 @@ effectTest(
         state: "running",
         steps: [],
       };
+      const waiting = actionReceiptSchema.parse(
+        normalizePersistedReceipt({
+          ...started,
+          steps: [
+            {
+              id: "pending",
+              kind: "native",
+              key: command.key,
+              input: {},
+              transport: "sdk",
+              state: "running",
+            },
+          ],
+        }),
+      );
+      const row = (queued: boolean) =>
+        buildRuns(
+          {
+            receipts: [{ revision: 1, action: waiting }],
+            works: [],
+            machine: null,
+            isQueued: (step) => queued && step === "pending",
+          },
+          Date.now(),
+        )[0];
+      expect(row(true)).toMatchObject({
+        verb: "waiting",
+        says: "Waiting for Revit. Nothing has run for this step.",
+      });
+      expect(row(false)).toMatchObject({ verb: "running", says: null });
       const preflight = {
         id: "preflight",
         key: "test.preflight",

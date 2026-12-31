@@ -327,6 +327,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     const rows = buildRuns(
       {
         receipts: [...receipts.values()],
+        isQueued: fleet.isQueued,
         works: work?.works ?? [],
         machine:
           census?.value ??
@@ -368,6 +369,8 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     }, 50);
   }
 
+  if (fleet.queueChanges)
+    yield* Effect.forkScoped(Stream.runForEach(fleet.queueChanges, () => Effect.sync(changed)));
   const register = {
     start() {
       following = true;

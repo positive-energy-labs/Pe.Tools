@@ -134,6 +134,8 @@ export class RevitFleet extends Context.Service<
   {
     readonly roster: Effect.Effect<FleetRoster>;
     readonly events: Stream.Stream<FleetEvent>;
+    readonly queueChanges?: Stream.Stream<void>;
+    readonly isQueued?: (id: string) => boolean;
     readonly dispatch: (attempt: Attempt) => Effect.Effect<Dispatched>;
     readonly opState: (sessionId: string, requestId: string) => Effect.Effect<Dispatched>;
     readonly cancel: (requestId: string) => Effect.Effect<void>;
