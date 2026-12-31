@@ -385,13 +385,16 @@ Result(new { codes, levels, secretLen = secret.Length });`,
 
   const memberCountProbe = await peRun<{
     readonly legacyOpAttributeCount: number;
+    readonly peRevitGlobalLoaded: boolean;
   }>(p, mainFence, {
     source: `using System.Linq;
 var opAttrTypes = System.AppDomain.CurrentDomain.GetAssemblies()
     .Where(a => !a.IsDynamic && (a.GetName().Name?.StartsWith("Pe.") ?? false))
     .SelectMany(a => { try { return a.GetTypes(); } catch { return System.Array.Empty<System.Type>(); } })
     .Count(t => t.Name == "OpAttribute");
-Result(new { legacyOpAttributeCount = opAttrTypes });`,
+var peRevitGlobalLoaded = System.AppDomain.CurrentDomain.GetAssemblies()
+    .Any(a => !a.IsDynamic && string.Equals(a.GetName().Name, "Pe.Revit.Global", System.StringComparison.OrdinalIgnoreCase));
+Result(new { legacyOpAttributeCount = opAttrTypes, peRevitGlobalLoaded });`,
     mode: "read",
   });
 
@@ -408,6 +411,7 @@ Result(new { legacyOpAttributeCount = opAttrTypes });`,
       projectIndexVerdict: memberProjectIndex.response.verdict,
       projectIndexError: memberProjectIndex.response.error ?? null,
       legacyOpAttributeCount: memberCountProbe.response.result?.legacyOpAttributeCount,
+      peRevitGlobalLoaded: memberCountProbe.response.result?.peRevitGlobalLoaded,
     }),
   );
 
@@ -419,6 +423,7 @@ Result(new { legacyOpAttributeCount = opAttrTypes });`,
   expect(memberProjectIndex.response.result).toBeTruthy();
   expect(memberCountProbe.response.verdict).toBe("ok");
   expect(memberCountProbe.response.result?.legacyOpAttributeCount).toBe(0);
+  expect(memberCountProbe.response.result?.peRevitGlobalLoaded).toBe(false);
 
   const liveFence = await liveFenceOf(p, mainFence);
   const tsSecret = "AcmeSecretHospital_999";
@@ -570,6 +575,68 @@ export default async () => revit().runCsharp({
   expect(persistedStepCount).toBe(1);
   expect(receiptFactRow).toBeTruthy();
   expect(receiptContainsSecret).toBe(false);
+
+  const f2Fence = await liveFenceOf(p, mainFence);
+  const f2Started = Date.now();
+  const f2Res = await p.host.fetch("/runs", {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({
+      language: "ts",
+      mode: "commit",
+      sessionId: p.revit.launchId,
+      documentKey: p.doc.key,
+      expectedFence: f2Fence,
+      input: { baselineName },
+      source: `import { revit } from "@pe/revit";
+export default async (input: { baselineName: string }) => {
+  const s1 = await revit().runCsharp({
+    mode: "commit",
+    source: 'using Autodesk.Revit.DB; using (var tx = new Transaction(doc, "F2 step 1")) { tx.Start(); doc.ProjectInformation.Name = "__F2_STEP1__"; tx.Commit(); } Result(doc.ProjectInformation.Name);'
+  });
+  const s2 = await revit().runCsharp({
+    mode: "commit",
+    source: 'using Autodesk.Revit.DB; var before = doc.ProjectInformation.Name; using (var tx = new Transaction(doc, "F2 step 2")) { tx.Start(); doc.ProjectInformation.Name = "__F2_STEP2__"; tx.Commit(); } Result(new { before, after = doc.ProjectInformation.Name });'
+  });
+  const s3 = await revit().runCsharp({
+    mode: "read",
+    source: 'Result(doc.ProjectInformation.Name);'
+  });
+  const s4 = await revit().runCsharp({
+    mode: "commit",
+    input: { baseline: input.baselineName },
+    source: 'using Autodesk.Revit.DB; using (var tx = new Transaction(doc, "F2 restore")) { tx.Start(); doc.ProjectInformation.Name = Arg<string>("baseline"); tx.Commit(); } Result(doc.ProjectInformation.Name);'
+  });
+  return { s1, s2, s3, s4 };
+};`,
+    }),
+  });
+  const f2WallMs = Date.now() - f2Started;
+  expect(f2Res.status, await f2Res.clone().text()).toBe(200);
+  const f2Run = (await f2Res.json()) as HostRunReceipt;
+  const f2DetailRes = await p.host.fetch(`/runs/${f2Run.runId}`, {
+    headers: { accept: "application/json" },
+  });
+  expect(f2DetailRes.status).toBe(200);
+  const f2Detail = (await f2DetailRes.json()) as HostRunReceipt;
+  const nameAfterF2 = await p.script<string>(`Result(doc.ProjectInformation.Name);`);
+  console.log(
+    `[UNIFIED_F2_MULTISTEP_${label}]`,
+    JSON.stringify({
+      runId: f2Run.runId,
+      status: f2Run.status,
+      verdict: f2Run.verdict,
+      wallMs: f2WallMs,
+      stepCount: f2Detail.steps?.length ?? 0,
+      result: f2Run.result ?? null,
+      error: f2Run.error ?? null,
+      nameRestored: nameAfterF2 === baselineName,
+    }),
+  );
+  expect(f2Run.status).toBe("succeeded");
+  expect(f2Run.verdict).toBe("ok");
+  expect(f2Detail.steps?.length).toBe(4);
+  expect(nameAfterF2).toBe(baselineName);
 
   const otherPath = join(p.folder, `unified-preexisting-${label}.rvt`);
   const seeded = await peRun<boolean>(p, mainFence, {
