@@ -42,7 +42,7 @@ const network: CalcSnapshot = {
       [3, 0],
       [
         { key: "angle", value: 35, unit: "deg", provenance: "geometry" },
-        { key: "centerRadius", value: 12, unit: "in", provenance: "geometry" },
+        { key: "centerRadius", value: 10, unit: "in", provenance: "geometry" },
       ],
     ),
     elbow(4, [3, 1], [5, 0], [{ key: "rOverD", value: 1, unit: "", provenance: "geometry" }]),
@@ -74,18 +74,56 @@ const roster: FanPort[] = [
     source: "ruling",
   },
 ];
-const calcWith = (extra: Parameters<typeof inputsFor>[1] = {}) =>
+const calcWith = (extra: Parameters<typeof inputsFor>[1] = {}, snapshot = network) =>
   buildCalc({
-    snapshot: toCapture(network),
+    snapshot: toCapture(snapshot),
     fan: { unitId: 100, portIndex: 0 },
     roster,
     grids,
-    inputs: inputsFor(network, {
+    inputs: inputsFor(snapshot, {
       endCfm: { 6: 150, 10: 150 },
       drops: { 6: 0.03, 10: 0.03 },
       ...extra,
     }),
   });
+
+it("a 35° elbow defaults to smooth at 1.5D and discloses interpolation on the worksheet", () => {
+  const snapshot = {
+    ...network,
+    nodes: network.nodes.map((n) =>
+      n.id === 2
+        ? { ...n, facts: n.facts.map((f) => (f.key === "centerRadius" ? { ...f, value: 12 } : f)) }
+        : n,
+    ),
+  };
+  const sheet = calcWith({}, snapshot);
+  const row = sheet.fittings.find((f) => f.key === "2")!;
+  expect(row).toMatchObject({
+    table: "CD3-1",
+    tableSource: "default",
+    tableNote: expect.stringMatching(/default.*smooth/),
+  });
+  expect(row.derivation).toContain("linearly interpolated K between 30° and 45°");
+  expect(row.lossInWg).toBeCloseTo(
+    (1 / 8) * (0.2 + (0.4 - 0.2) / 3) * 0.075 * (150 / (Math.PI / 9) / 1097) ** 2,
+    10,
+  );
+});
+
+it("an explicit rule choice explains when it overrides a fitting's own Revit table", () => {
+  const snapshot = {
+    ...network,
+    nodes: network.nodes.map((n) =>
+      n.id === 4
+        ? { ...n, loss: { method: "ashrae-table" as const, table: "CD3-2", fields: {} } }
+        : n,
+    ),
+  };
+  const sheet = calcWith({ choices: { "elbow-1d-le10": "CD3-21" } }, snapshot);
+  const row = sheet.fittings.find((f) => f.key === "4")!;
+  expect(row.tableNote).toMatch(/Work choice CD3-21.*over Revit CD3-2/);
+  expect(row.derivation).toContain("explicit rule choice CD3-21 overrides Revit table CD3-2");
+});
 
 it("an elbow no rule matches is not priced, and its blocker names a census row offering the elbow rules", () => {
   const sheet = calcWith();

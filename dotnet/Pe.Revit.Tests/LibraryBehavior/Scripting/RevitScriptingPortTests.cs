@@ -47,7 +47,8 @@ public sealed class RevitScriptingPortTests {
         var member = Failure("MEPSystem system = null; WriteLine(system?.SystemType);");
         var name = Failure("return new { View = Doc.ActiveView.Name };");
         var argument = Failure("var roof = doc.ActiveView; var roofTemplate = (View)doc.GetElement(roof.CreateViewTemplate());");
-        var answer = Failure("var sb = new StringBuilder(); return sb.ToString();");
+        var returned = service.ExecuteUnderEnvelope(document, new(Source: "var sb = new StringBuilder(); return sb.ToString();"), Guid.NewGuid().ToString("N"));
+        var answer = Failure("public sealed class ContainerReturn : PeScriptContainer { public override void Execute() { var sb = new StringBuilder(); return sb.ToString(); } }");
         var missing = Failure("Result(typeof(CultureInfo));");
         var runtime = Failure("var collector = new FilteredElementCollector(doc);\ncollector.OfClass(typeof(Autodesk.Revit.DB.Mechanical.Space));");
         var thrown = Assert.Throws<Autodesk.Revit.Exceptions.ArgumentException>(() =>
@@ -63,6 +64,8 @@ public sealed class RevitScriptingPortTests {
                 var parameter = method.GetParameters().Single().ParameterType;
                 Assert.That(argument, Does.Contain($"Document.GetElement({(parameter == typeof(string) ? "string" : parameter.Name)} "));
             }
+            Assert.That(returned.Data.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded), DiagnosticWords(returned.Data));
+            Assert.That(returned.Data.Data, Is.EqualTo(string.Empty));
             Assert.That(answer, Does.Contain("PeScriptContainer.Result("));
             Assert.That(missing, Does.Contain($"using {typeof(System.Globalization.CultureInfo).Namespace};"));
             Assert.That(runtime, Does.Contain($"InlineSnippet.cs(2): {thrown.GetType().FullName}: {thrown.Message}"));

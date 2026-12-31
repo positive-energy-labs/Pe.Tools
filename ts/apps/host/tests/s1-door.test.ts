@@ -1,6 +1,9 @@
+import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
+import { IN_PROC_BASE_URL } from "@pe/host-core";
 import { bundledPeaSkills } from "@pe/product-catalog/skills";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vite-plus/test";
+import { withMintedContext } from "../src/page-identity.ts";
 import { requestSchema } from "../src/runs/bridge.ts";
 import { bootHost, DOC_KEY, jsonReply, openMcpSession, SESSION_ID } from "./action-host.ts";
 import { bootFans, FAN_SCOPE, fanWorld, TERMINAL } from "./fans-put-back-world.ts";
@@ -126,10 +129,102 @@ test("multi-argument @pe/ducts members match independent arithmetic and refuse b
       );
     }
 
-    const badRoute = requestSchema.safeParse({ language: "ts", member: "route:reads.value" });
+    const badRoute = requestSchema.safeParse({ language: "cs", member: "route:reads.value" });
     expect(badRoute.success).toBe(false);
-    expect(badRoute.error?.message).toContain("Member language mismatch");
-    expect(badRoute.error?.message).toContain("@pe/sdk");
+    expect(badRoute.error?.issues[0]?.message).toContain("Member language mismatch");
+    expect(badRoute.error?.issues[0]?.message).toContain('language "ts"');
+
+    const bareRoute = requestSchema.safeParse({ member: "route:reads.value" });
+    expect(bareRoute.success).toBe(true);
+    expect(bareRoute.data?.language).toBe("ts");
+
+    const postRun = (body: unknown, readOnly: boolean) =>
+      host.inProc.fetch({
+        requestId: randomUUID(),
+        caller: { kind: "human", via: "local" },
+        readOnly,
+      })(IN_PROC_BASE_URL + "/runs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    const roPlaces = await postRun({ member: "route:places.get" }, true);
+    expect(roPlaces.status).toBe(200);
+    expect(((await roPlaces.json()) as { status: string }).status).toBe("succeeded");
+
+    const roCommit = await postRun(
+      {
+        member: "route:cells.edit",
+        mode: "commit",
+        input: { product: "fans", edits: [], seen: [], meta: {} },
+      },
+      true,
+    );
+    expect(roCommit.status).toBe(403);
+
+    const roReadWrite = await postRun(
+      {
+        member: "route:cells.edit",
+        input: { product: "fans", edits: [], seen: [], meta: {} },
+      },
+      true,
+    );
+    expect(roReadWrite.status).toBe(200);
+    const roReadWriteBody = (await roReadWrite.json()) as { status: string; error?: string };
+    expect(roReadWriteBody.status).toBe("failed");
+    expect(roReadWriteBody.error).toContain("Host writes require commit");
+  } finally {
+    await host.close();
+  }
+}, 60_000);
+
+test("run member route:reads.value works with and without language while enforcing route permissions", async () => {
+  const host = await bootFans(fanWorld());
+  try {
+    const pea = await openMcpSession(host.baseUrl, {});
+    const args = { read: "fans.roster", args: { target: DOC_KEY } };
+
+    for (const req of [
+      { member: "route:reads.value", input: args },
+      { language: "ts", member: "route:reads.value", input: args },
+      { member: "route:reads.value", input: { body: args } },
+    ]) {
+      const reply = await pea.callTool("run", req);
+      expect(reply.isError, reply.text).toBe(false);
+      const rows = resOf<{ value: { rows: { unitId: number; portIndex: number }[] } }>(reply).value
+        .rows;
+      expect(rows[0]).toMatchObject(FAN_SCOPE.walk);
+    }
+
+    const writeBlocked = await pea.callTool("run", {
+      member: "route:cells.edit",
+      input: { product: "fans", edits: [], seen: [], meta: {} },
+    });
+    expect(writeBlocked.isError, writeBlocked.text).toBe(true);
+    expect(writeBlocked.text).toContain("Host writes require commit");
+
+    const unknownRoute = await pea.callTool("run", { member: "route:no.such.route" });
+    expect(unknownRoute.isError, unknownRoute.text).toBe(true);
+    expect(unknownRoute.text).toContain("Unknown Host route");
+
+    await withMintedContext({ kind: "human", via: "local" }, async (token) => {
+      const res = await fetch(`${host.baseUrl}/runs`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [HOST_CONTEXT_HEADER]: token,
+        },
+        body: JSON.stringify({ member: "route:reads.value", input: args }),
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        status: string;
+        result?: { value?: { rows?: { unitId: number; portIndex: number }[] } };
+      };
+      expect(body.status).toBe("succeeded");
+      expect(body.result?.value?.rows?.[0]).toMatchObject(FAN_SCOPE.walk);
+    });
   } finally {
     await host.close();
   }

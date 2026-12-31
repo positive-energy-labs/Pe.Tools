@@ -437,3 +437,139 @@ itWithPrivateTables(
     }
   },
 );
+
+const smallElbow = (angle: number, radius: number, type: string, stored?: string, diameter = 8) => {
+  const fitting = {
+    ...elbow,
+    type,
+    family: "Round Elbow",
+    ...(stored ? { loss: { method: "ashrae-table" as const, table: stored, fields: {} } } : {}),
+    connectors: elbow.connectors.map((c) => ({ ...c, diameterIn: diameter })),
+  };
+  const facts = {
+    ...fittingFacts({ fitting, inlet: fitting.connectors[0], outlet: fitting.connectors[1] }),
+    rOverD: radius,
+    angleDeg: angle,
+  };
+  return { kind: "fitting" as const, fitting, facts, flows: { through: 200 }, leg: "C" as const };
+};
+
+it.each([1, 1.5])(
+  "interpolates smooth %sD loss linearly in angle between published nodes",
+  (radius) => {
+    const loss = (angle: number) => priceLeg(smallElbow(angle, radius, "Round"), grids).lossInWg!;
+    const base = loss(90);
+    expect(base).toBeGreaterThan(0);
+    expect(loss(35)).toBeCloseTo(base * (0.2 + (0.4 - 0.2) / 3), 10);
+    expect(loss(52.5)).toBeCloseTo((base * (0.4 + 0.7)) / 2, 10);
+    expect(loss(45)).toBeCloseTo(
+      ((radius === 1 ? 0.8 : 0.6) / 8) * 0.075 * (200 / (Math.PI / 9) / 1097) ** 2,
+      10,
+    );
+  },
+);
+
+it("respects stored and explicit construction before defaulting to smooth", () => {
+  const tables = {
+    ...grids,
+    "CD3-16": grids["CD3-4"]!,
+    "CD3-13": grids["CD3-4"]!,
+    "CD3-18": grids["CD3-4"]!,
+  };
+  expect(priceLeg(smallElbow(45, 1, "1 D"), tables).source).toMatchObject({
+    table: "CD3-4",
+  });
+  expect(priceLeg(smallElbow(30, 1.5, "Mitered"), tables).source).toMatchObject({
+    table: "CD3-18",
+  });
+  expect(priceLeg(smallElbow(60, 1.5, "3-Gore"), tables).source).toMatchObject({ table: "CD3-13" });
+  const stored = smallElbow(60, 1.5, "Smooth", "CD3-13");
+  expect(priceLeg(stored, tables).source).toMatchObject({ table: "CD3-13" });
+  expect(priceLeg(stored, tables, { "elbow-15d-60-le10": "CD3-16" }).source).toMatchObject({
+    table: "CD3-16",
+  });
+  expect(priceLeg(smallElbow(35, 1.5, "5 Gore"), tables).unpriced).toMatch(/construction/);
+  expect(priceLeg(smallElbow(35, 1.5, "Smooth", "CD3-9"), tables).unpriced).toMatch(
+    /Revit table CD3-9/,
+  );
+  const dormant = {
+    ...stored,
+    fitting: {
+      ...stored.fitting,
+      loss: { method: "not-defined" as const, table: "CD3-13", fields: {} },
+    },
+  };
+  expect(priceLeg(dormant, tables).source).toMatchObject({ table: "CD3-1" });
+  const missingK = { ...tables, "CR3-1": {} };
+  expect(priceLeg(smallElbow(60, 1.5, "Round"), missingK).source).toMatchObject({
+    table: "CD3-13",
+    standIn: expect.stringMatching(/stand-in/),
+  });
+  expect(priceLeg(smallElbow(35, 1.5, "Round"), missingK).unpriced).toMatch(/CR3-1 K/);
+  for (const d of [2, 12])
+    expect(priceLeg(smallElbow(35, 1.5, "Round", undefined, d), tables).lossInWg).toBeNull();
+});
+
+const teeLeg = (
+  sizes: Size[],
+  inlet: number,
+  outlet: number,
+  q: number,
+  common: number,
+  converging = false,
+) => {
+  const fitting = node(27, "fitting", {
+    partType: "Tee",
+    connectors: [
+      [-1, 0, 0],
+      [1, 0, 0],
+      [0, 1, 0],
+    ].map((facing, i) => ({ ...conn(i, null, sizes[i]!), facing })),
+  });
+  const facts = fittingFacts({
+    fitting,
+    inlet: fitting.connectors[inlet],
+    outlet: fitting.connectors[outlet],
+    converging,
+  });
+  return {
+    kind: "fitting" as const,
+    fitting,
+    facts,
+    flows: { through: q, branch: q, upstreamMain: common, downstreamMain: common - q },
+    leg: "C" as const,
+  };
+};
+
+it("uses the walked arm's flow and Pv on both supply and return bullhead tees", () => {
+  for (const converging of [false, true])
+    for (const [arm, q] of [
+      [0, 800],
+      [1, 200],
+    ] as const) {
+      const input = teeLeg([round(8), round(8), round(8)], 2, arm, q, 1000, converging);
+      const x = q / 1000;
+      const c = converging ? 1 - 0.02 / x ** 2 : 0.2 + 0.25 / x ** 2;
+      const p = priceLeg(input, grids);
+      expect(p.source).toMatchObject({
+        table: converging ? "ED5-4" : "SD5-18",
+        inputs: { res: "Cb1", x, y: 1 },
+      });
+      expect(p.lossInWg).toBeCloseTo(c * 0.075 * (q / (Math.PI / 9) / 1097) ** 2, 10);
+    }
+  const unequal = teeLeg([round(8), round(6), round(8)], 2, 1, 200, 1000, true);
+  expect(priceLeg(unequal, grids).unpriced).toMatch(/no rule/);
+  const fast = teeLeg([round(8), round(8), round(8)], 2, 0, 1600, 2000, true);
+  expect(priceLeg(fast, grids).implausible?.reasons).toContain("velocity");
+});
+
+it("uses SR5-15 on a rectangular bullhead and refuses an oversized SR5-5 branch", () => {
+  const sizes = [rect(4, 24), rect(4, 24), rect(8, 24)];
+  const tables = { "SR5-15": grids["SD5-18"]! };
+  const p = priceLeg(teeLeg(sizes, 2, 1, 300, 300), tables);
+  expect(p.source).toMatchObject({ table: "SR5-15", inputs: { res: "Cb1", x: 1, y: 0.5 } });
+  expect(p.lossInWg).toBeCloseTo((0.2 + 0.25 * 0.5 ** 2) * 0.075 * (450 / 1097) ** 2, 10);
+  const outside = priceLeg(teeLeg(sizes, 0, 2, 300, 300), tables);
+  expect(outside.lossInWg).toBeNull();
+  expect(outside.unpriced).toMatch(/SR5-5.*Ab\/Ac 2/);
+});

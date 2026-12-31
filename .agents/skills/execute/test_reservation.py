@@ -139,6 +139,43 @@ class LaneTests(unittest.TestCase):
                 if R.alive(pid):
                     os.kill(pid, 9)
 
+    def test_zombie_process_counts_as_dead(self):
+        proc = self.start(sys.executable, '-c', 'pass')
+        deadline = time.monotonic() + 5
+        state = ''
+        while time.monotonic() < deadline:
+            try:
+                state = Path(f'/proc/{proc.pid}/stat').read_text().rpartition(')')[2].split()[0]
+            except (OSError, IndexError):
+                state = ''
+            if state == 'Z':
+                break
+            time.sleep(0.01)
+        self.assertEqual(state, 'Z')
+        self.assertFalse(R.alive(proc.pid))
+
+    def test_sigterm_collects_child_before_exiting(self):
+        pid_file = self.home / 'slow-term.pid'
+        slow_child = (
+            'import os, signal, sys, time; from pathlib import Path; '
+            'signal.signal(signal.SIGTERM, lambda *_: (time.sleep(0.2), sys.exit(0))); '
+            'Path(sys.argv[1]).write_text(str(os.getpid())); '
+            'time.sleep(60)'
+        )
+        p = self.run_kind('build', sys.executable, '-c', slow_child, str(pid_file))
+        deadline = time.monotonic() + 8
+        while not pid_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(pid_file.exists())
+        child_pid = int(pid_file.read_text())
+        try:
+            p.send_signal(signal.SIGTERM)
+            self.assertEqual(p.wait(timeout=5), 143)
+            self.assertFalse(R.alive(child_pid))
+        finally:
+            if R.alive(child_pid):
+                os.kill(child_pid, 9)
+
     def test_missing_executable_launches_nothing_and_leaves_lane_free(self):
         missing = str(self.home / 'no-such-executable')
         _, err = self.done(self.run_kind('build', missing), 3)

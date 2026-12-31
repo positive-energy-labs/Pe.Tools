@@ -5,6 +5,8 @@ using Pe.Revit.Scripting.References;
 using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.Scripting.Analysis;
 using Pe.Shared.Scripting.Execution;
+using System.Diagnostics;
+using System.Reflection;
 
 namespace Pe.Shared.Portable.Tests.Scripting;
 
@@ -83,7 +85,14 @@ public sealed class StatementScriptTests {
         Snippet("writing a number", "WriteLine(selection.Count);"),
         Snippet("writing an element id, nothing and a blank line", "WriteLine(selection.FirstOrDefault()); WriteLine(null); WriteLine();"),
         Snippet("writing with a format", "WriteLine(\"{0} of {1}\", 1, 2); WriteLine(\"{braces}\");"),
-        Snippet("passing WriteLine on", "new List<string> { \"a\" }.ForEach(WriteLine);")
+        Snippet("passing WriteLine on", "new List<string> { \"a\" }.ForEach(WriteLine);"),
+        Snippet("returning a value directly", "return new { count = selection.Count };"),
+        Snippet("returning from branches and lambdas", """
+            int Double(int n) { return n * 2; }
+            var total = new[] { 1, 2 }.Select(n => { return Double(n); }).Sum();
+            if (total == 0) return 0;
+            return total;
+            """)
     ];
 
     [TestCaseSource(nameof(Ordinary))]
@@ -97,6 +106,9 @@ public sealed class StatementScriptTests {
     [TestCase("WriteLine(1);\n\nrecord Row(Missing Value);", 3, 12)]
     [TestCase("record Row(int Value);\n// note\nWriteLine(Missing);", 3, 11)]
     [TestCase("WriteLine(1);\nif (true) {\nWriteLine(2);", 3, 3)]
+    [TestCase("var a = 1;\nvar b = 2;\nreturn Missing;", 3, 8)]
+    [TestCase("if (false) return 1; WriteLine(Missing);", 1, 32)]
+    [TestCase("return new {\n  a = 1,\n  b = Missing\n};", 3, 7)]
     public void A_compile_error_names_the_line_and_column_that_were_written(string script, int line, int column) {
         var errors = Compile(script).Diagnostics.Where(diagnostic => diagnostic.Severity == ScriptDiagnosticSeverity.Error).ToList();
         Assert.That(errors, Is.Not.Empty);
@@ -132,6 +144,64 @@ public sealed class StatementScriptTests {
             .Select(group => $"{group.Key.Name}: {string.Join(", ", group.Select(type => type.ContainingNamespace.ToDisplayString()).Distinct())}")
             .Where(clash => !aliases.Contains(clash.Split(':')[0])).ToList();
         Assert.That(clashes, Is.Empty);
+    }
+
+    [Test]
+    public void Returning_a_value_sets_result_while_preserving_helpers_line_numbers_and_cancellation() {
+        (object? Value, int FinallyRuns) Run(string body, CancellationToken token = default, Action? onStep = null) {
+            const string hostBase = """
+                public abstract class ReturnContainer {
+                    public object? Value { get; private set; }
+                    public int FinallyRuns { get; set; }
+                    public System.Action? OnStep { get; set; }
+                    protected void Result(object? value) => this.Value = value;
+                    public abstract void Execute();
+                }
+                """;
+            var wrapped = new ScriptEntryPointResolver("ReturnContainer").WrapStatementBody(body);
+            var refs = new[] {
+                MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+                MetadataReference.CreateFromFile(typeof(Enumerable).Assembly.Location),
+                MetadataReference.CreateFromFile(Assembly.Load("System.Runtime").Location),
+            };
+            var compiled = new ScriptCompilationService(["System", "System.Linq"]).Compile(
+                new([new ScriptSourceFile("Host.cs", hostBase), new ScriptSourceFile("Snippet.cs", wrapped)], "Snippet.cs"),
+                refs, []);
+            Assert.That(compiled.Success, Is.True, ShippedPods.Diagnostics(compiled.Diagnostics));
+            var asm = Assembly.Load(compiled.AssemblyBytes!);
+            ScriptCompilationService.BindCancellation(asm, token);
+            var instance = Activator.CreateInstance(asm.GetType("InlineScript")!)!;
+            instance.GetType().GetProperty("OnStep")!.SetValue(instance, onStep);
+            instance.GetType().GetMethod("Execute")!.Invoke(instance, null);
+            return (
+                instance.GetType().GetProperty("Value")!.GetValue(instance),
+                (int)instance.GetType().GetProperty("FinallyRuns")!.GetValue(instance)!
+            );
+        }
+
+        Assert.That(Run("return 42;").Value, Is.EqualTo(42));
+        Assert.That(Run("var Result = 7;\nreturn Result;").Value, Is.EqualTo(7));
+        Assert.That(Run("int Double(int n) { return n * 2; }\nreturn new[] { 1, 2 }.Select(n => { return Double(n); }).Sum();").Value, Is.EqualTo(6));
+        Assert.That(Run("Result(99);\nif (true) return;\nResult(0);").Value, Is.EqualTo(99));
+        var withFinally = Run("try {\n  return 11;\n} finally {\n  FinallyRuns++;\n}");
+        Assert.That(withFinally.Value, Is.EqualTo(11));
+        Assert.That(withFinally.FinallyRuns, Is.EqualTo(1));
+
+        var threw = Assert.Throws<TargetInvocationException>(() => Run("var a = 1;\nint Boom() => throw new System.InvalidOperationException(\"boom\");\nreturn Boom();"));
+        var frames = new StackTrace(threw!.InnerException!, true).GetFrames();
+        Assert.That(frames.Select(f => f.GetFileLineNumber()), Has.Member(3));
+
+        using var cts = new CancellationTokenSource();
+        var calls = 0;
+        var cancelled = Assert.Throws<TargetInvocationException>(() =>
+            Run("for (int i = 0; i < 10; i++) { OnStep?.Invoke(); }\nreturn 42;", cts.Token, () => { calls++; cts.Cancel(); }));
+        Assert.That(cancelled!.InnerException, Is.InstanceOf<OperationCanceledException>());
+        Assert.That(calls, Is.EqualTo(1));
+
+        var containerError = new ScriptCompilationService(ScriptFileTemplates.DefaultUsings).Compile(
+            new([new ScriptSourceFile("Full.cs", "public sealed class Full : Pe.Revit.Scripting.Context.PeScriptContainer { public override void Execute() { return 42; } }")], "Full.cs"),
+            RevitReferences, []).Diagnostics.Single(d => d.Code == "CS0127");
+        Assert.That(containerError.Message, Does.Contain("Result(object? value)"));
     }
 
     private static TestCaseData Snippet(string name, string script) => new TestCaseData(script).SetArgDisplayNames(name);
