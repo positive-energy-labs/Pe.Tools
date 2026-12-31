@@ -4,7 +4,7 @@ import { expect, it } from "vite-plus/test";
 import type { FanPort } from "../../roster.ts";
 import { connOf, ductOf, nodeOf, type Fact, type Node } from "../../snapshot.fixture.ts";
 import { toCapture } from "../../capture.ts";
-import { buildCalc, resolveInputs, type CalcSnapshot } from "./index.ts";
+import { buildCalc, calculationBasis, resolveInputs, type CalcSnapshot } from "./index.ts";
 import { grids } from "../../tables.fixture.ts";
 import { inputsFor, TEST_FIRM, TEST_SLOTS, TEST_WALK, cell } from "../../inputs.fixture.ts";
 
@@ -267,4 +267,78 @@ it("an unreadable Work drop on a rule-matched elbow withholds the leg with its r
   expect(sheet.blockers).toHaveLength(1);
   expect(sheet.blockers[0]).toMatchObject({ elementId: 4 });
   expect(sheet.blockers[0]!.detail).toContain("componentDrops/4");
+});
+
+const basisFor = (snapshot: CalcSnapshot, extra: Parameters<typeof inputsFor>[1]) => {
+  const inputs = inputsFor(snapshot, extra);
+  const sheet = buildCalc({
+    snapshot: toCapture(snapshot),
+    fan: { unitId: 100, portIndex: 0 },
+    roster,
+    grids,
+    inputs,
+  });
+  return calculationBasis(sheet, inputs);
+};
+
+const defaultFirm = {
+  ...TEST_FIRM,
+  served: {
+    terminalDropInWg: "default",
+    allowanceSupplyInWg: "default",
+    allowanceReturnInWg: "default",
+  },
+} as const;
+
+it("credits model inputs and counts only priced fittings, even when a blocked fitting has a table", () => {
+  const snapshot = structuredClone(network);
+  const terminal = snapshot.nodes.find((n) => n.id === 10)!;
+  terminal.facts = [{ key: "flow", value: 150, unit: "cfm", provenance: "revit-reported" }];
+  terminal.terminalDrop = {
+    assignedPressureDropInWg: 0.075,
+    connectorLossMethod: "SpecificLoss",
+    writable: true,
+  };
+  const text = basisFor(snapshot, { firm: defaultFirm, endCfm: { 6: 150 } });
+  expect(text).toContain("Revit supplied 1 terminal airflow and 1 terminal pressure drop.");
+  expect(text).toContain("default tables (CD3-2) for 1 priced fitting.");
+  expect(text).toContain("default pressure drop of 0.03 in-wg for 1 terminal.");
+  expect(text).toContain("nothing added for filters, coils or dampers.");
+  expect(text).toContain("1 fitting is unpriced.");
+  const missing = basisFor(snapshot, { firm: defaultFirm });
+  expect(missing).toContain("Airflow is missing.");
+  expect(missing).not.toContain("CD3-2");
+});
+
+it("separates stored tables and an explicit zero from Pe defaults", () => {
+  const snapshot = structuredClone(network);
+  snapshot.nodes.find((n) => n.id === 4)!.loss = {
+    method: "ashrae-table",
+    table: "CD3-2",
+    fields: {},
+  };
+  const extra = {
+    firm: defaultFirm,
+    endCfm: { 6: 150, 10: 150 },
+    drops: { 6: 0.03, 10: 0.03 },
+    assignments: { "Round Elbow": "elbow-15d-45-le10" },
+    allowanceInWg: { supply: 0, return: 0 },
+  };
+  const mixed = basisFor(snapshot, extra);
+  expect(mixed).toContain("stored tables for 1 fitting");
+  expect(mixed).toContain("default tables (CD3-3) for 1 of 2 priced fittings.");
+  expect(mixed).not.toContain("allowance");
+  expect(
+    basisFor(snapshot, { ...extra, choices: { "elbow-15d-45-le10": "CD3-3" } }),
+  ).toBeUndefined();
+});
+
+it("limits an omitted allowance to the side that used the default", () => {
+  const text = basisFor(network, {
+    firm: { ...defaultFirm, served: { allowanceReturnInWg: "default" } },
+    endCfm: { 6: 150, 10: 150 },
+  });
+  expect(text).toContain(
+    "No return allowance supplied — nothing added for filters, coils or dampers.",
+  );
 });
