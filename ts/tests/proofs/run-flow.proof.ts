@@ -10,15 +10,23 @@ const sample = samples + "サンプル設備.rvt";
 const inert = "Connector port = null; Result(port?.Flow == null);";
 const inspect = `
 var sample = doc.Application.OpenDocumentFile(Arg<string>("path"));
+using var log = new System.IO.StreamWriter(Arg<string>("log")) { AutoFlush = true };
+double? Read(Element element, BuiltInParameter param) {
+    log.WriteLine($"{element.Id.Value} {param}");
+    return element.get_Parameter(param) is { HasValue: true } p ? p.AsDouble() : null;
+}
 var duct = new FilteredElementCollector(sample).OfClass(typeof(Duct)).Cast<Duct>()
-    .First(d => d.get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_PARAM) is { HasValue: true } p && p.AsDouble() > 0);
-var pipe = new FilteredElementCollector(sample).OfClass(typeof(Autodesk.Revit.DB.Plumbing.Pipe)).Cast<Autodesk.Revit.DB.Plumbing.Pipe>()
-    .First(p => p.get_Parameter(BuiltInParameter.RBS_PIPE_FLOW_PARAM) is { HasValue: true } value && value.AsDouble() > 0);
-var gpm = UnitUtils.ConvertFromInternalUnits(pipe.get_Parameter(BuiltInParameter.RBS_PIPE_FLOW_PARAM).AsDouble(), UnitTypeId.UsGallonsPerMinute);
+    .First(d => Read(d, BuiltInParameter.RBS_DUCT_FLOW_PARAM) > 0);
+var pipes = new FilteredElementCollector(sample).OfClass(typeof(Autodesk.Revit.DB.Plumbing.Pipe))
+    .Select(p => new { id = p.Id.Value, flow = Read(p, BuiltInParameter.RBS_PIPE_FLOW_PARAM) }).ToArray();
+var pipe = pipes.OrderByDescending(p => p.flow).First();
+double Gpm(double flow) => UnitUtils.ConvertFromInternalUnits(flow, UnitTypeId.UsGallonsPerMinute);
+double? gpm = pipe.flow.HasValue ? Gpm(pipe.flow.Value) : null;
 var ports = Pe.Revit.Ducts.DuctPorts.Read(sample, new long[] { duct.Id.Value });
 var cfm = UnitUtils.ConvertFromInternalUnits(duct.get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_PARAM).AsDouble(), UnitTypeId.CubicFeetPerMinute);
 Result(new { title = sample.Title, network = ports.NetworkBasedCalculations, id = duct.Id.Value, cfm,
-    hydronic = PipeSettings.IsAnalysisForClosedLoopHydronicPipingNetworksEnabled(sample), pipeId = pipe.Id.Value, gpm,
+    hydronic = PipeSettings.IsAnalysisForClosedLoopHydronicPipingNetworksEnabled(sample), pipeId = pipe.id, gpm, oneCfsGpm = Gpm(1),
+    pipeCount = pipes.Length, withFlow = pipes.Count(p => p.flow.HasValue),
     states = ports.Elements.Single().Ports.Select(p => p.RevitFlow.State.ToString()).ToArray() });`;
 
 test(
@@ -84,14 +92,19 @@ test(
         cfm: number;
         id: number;
         hydronic: boolean;
-        gpm: number;
+        gpm?: number | null;
+        pipeCount: number;
+        withFlow: number;
+        oneCfsGpm: number;
         pipeId: number;
         states: string[];
-      }>(inspect, { input: { path } });
+      }>(inspect, { input: { path, log: join(evidence, "parameters.log") } });
       record("safe", facts);
       expect(facts.network).toBe(true);
       expect(facts.hydronic).toBe(true);
-      expect(facts.gpm).toBeGreaterThan(0);
+      expect(facts.pipeCount).toBeGreaterThan(0);
+      expect(facts.gpm != null).toBe(facts.withFlow > 0);
+      expect(facts.oneCfsGpm).toBeCloseTo((1728 * 60) / 231, 5);
       expect(facts.states.length).toBeGreaterThan(0);
       expect(new Set(facts.states)).toEqual(new Set(["Absent"]));
       expect(facts.cfm).toBeGreaterThan(0);
@@ -149,18 +162,19 @@ test(
       expect(pod.verdict).toBe("rejected");
       expect(pod.error?.message).toContain(facts.title);
       expect(existsSync(marker)).toBe(false);
-      const alive = await proof.script<{ pid: number; cfs: number; pipeCfs: number }>(
+      const alive = await proof.script<{ pid: number; cfs: number; pipeCfs?: number | null }>(
         `
 var sample = doc.Application.Documents.Cast<Document>().Single(d => d.PathName == Arg<string>("path"));
 var value = sample.GetElement(new ElementId(${facts.id}L)).get_Parameter(BuiltInParameter.RBS_DUCT_FLOW_PARAM).AsDouble();
-var pipe = sample.GetElement(new ElementId(${facts.pipeId}L)).get_Parameter(BuiltInParameter.RBS_PIPE_FLOW_PARAM).AsDouble();
-Result(new { pid = System.Diagnostics.Process.GetCurrentProcess().Id, cfs = value, pipeCfs = pipe });`,
+var pipe = sample.GetElement(new ElementId(${facts.pipeId}L)).get_Parameter(BuiltInParameter.RBS_PIPE_FLOW_PARAM);
+Result(new { pid = System.Diagnostics.Process.GetCurrentProcess().Id, cfs = value, pipeCfs = pipe?.HasValue == true ? (double?)pipe.AsDouble() : null });`,
         { input: { path } },
       );
       record("alive", alive);
       expect(alive.pid).toBe(revit.pid);
       expect(alive.cfs * 60).toBeCloseTo(facts.cfm, 6);
-      expect((alive.pipeCfs * 1728 * 60) / 231).toBeCloseTo(facts.gpm, 5);
+      if (facts.gpm == null) expect(alive.pipeCfs == null).toBe(true);
+      else expect((alive.pipeCfs! * 1728 * 60) / 231).toBeCloseTo(facts.gpm, 5);
     },
   ),
 );
