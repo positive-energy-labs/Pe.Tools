@@ -300,15 +300,9 @@ public sealed class RevitScriptingPortTests {
         var basePath = ScriptingWorkspaceLocations.GetDefaultBasePath();
         var workspaceRoot = ScriptingWorkspaceLocations.ResolveWorkspaceRoot("default");
 
-        Assert.That(
-            basePath.EndsWith(Path.Combine("Pe.Tools", "Pods"), StringComparison.OrdinalIgnoreCase),
-            Is.True
-        );
-        Assert.That(
-            workspaceRoot.EndsWith(Path.Combine("Pe.Tools", "Pods", "default"),
-                StringComparison.OrdinalIgnoreCase),
-            Is.True
-        );
+        var pods = Path.Combine(ProductPathing.UserRoot(), "Pods");
+        Assert.That(basePath, Is.EqualTo(pods).IgnoreCase);
+        Assert.That(workspaceRoot, Is.EqualTo(Path.Combine(pods, "default")).IgnoreCase);
     }
 
     [Test]
@@ -708,16 +702,16 @@ public sealed class RevitScriptingPortTests {
     }
 
     [Test]
-    public void Oversized_structured_result_is_rejected(UIApplication uiApplication) {
+    public void Large_structured_result_reaches_the_run_layer_intact(UIApplication uiApplication) {
         using var fixture = new ScriptProject(uiApplication);
         var service = CreateExecutionService(uiApplication);
 
         var result = service.Execute(fixture.Document, new ExecuteRevitScriptRequest(
             "Result(new string('x', 1024 * 1024 + 1));"
-        ), "test-result-limit");
+        ), "test-large-result");
 
-        Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.RuntimeFailed));
-        Assert.That(result.Diagnostics.Select(diagnostic => diagnostic.Message), Has.Some.Contain("1 MiB"));
+        Assert.That(result.Status, Is.EqualTo(ScriptExecutionStatus.Succeeded), DiagnosticWords(result));
+        Assert.That(result.Data?.ToString(), Is.EqualTo(new string('x', 1024 * 1024 + 1)));
     }
 
     [Test]
