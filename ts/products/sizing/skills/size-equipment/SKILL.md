@@ -1,6 +1,6 @@
 ---
 name: size-equipment
-description: Use to size or choose heating and cooling equipment (Manual S) against a load report - match report systems to units, enter cut sheet capacity, compare it with the loads and stage the choice for review.
+description: Compare placed Revit heating/cooling units against a load report (Manual S) using supplied cut-sheet capacities and stage choices for review. Requires a load report and cut sheet (no nominal-ton estimates); does not write to Revit.
 finds: size equipment, pick equipment, choose a unit, tonnage, capacity, equipment selection, match units to loads, big enough, is this unit big enough, undersized, oversized, cut sheet
 ---
 

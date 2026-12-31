@@ -3,7 +3,7 @@
   "id": "snowdon-circuits",
   "name": "Snowdon Circuits",
   "version": "0.1.0",
-  "description": "Read real electrical circuits in your licensed Snowdon Towers sample and compare copper voltage drop.",
+  "description": "Read electrical circuits in your licensed Snowdon Towers sample and compare copper-only voltage drop (#14-1/0 AWG, K=12.9; excludes reactance, ampacity, derating).",
   "entrypoints": [
     {
       "sourcePath": "src/Census.cs",

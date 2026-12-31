@@ -1,6 +1,6 @@
 ---
 name: circuit-drop
-description: Read electrical circuits from the bound licensed sample, compare copper voltage drop, and review wire proposals on a disposable copy.
+description: Read electrical circuits on a disposable copy and compare copper-only voltage drop (#14-1/0 AWG, K=12.9). Excludes reactance, ampacity, derating, and aluminum conductors; worksheet comparison only, not code conductor selection.
 ---
 # Circuit voltage drop
 
