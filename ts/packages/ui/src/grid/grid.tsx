@@ -1329,7 +1329,10 @@ export function Grid<TRow>({
                               <>
                                 {cell.priorValue !== undefined ? (
                                   <span className="pe-grid-cell-prior">
-                                    {`${cell.priorValue || "blank"} →`}
+                                    <span className="pe-grid-cell-old">
+                                      {`${cell.priorValue || "blank"} `}
+                                    </span>
+                                    <span className="pe-grid-cell-arrow">→</span>
                                   </span>
                                 ) : null}
                                 <span className="pe-grid-cell-value">

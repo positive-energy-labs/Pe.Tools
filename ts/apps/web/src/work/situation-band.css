@@ -24,7 +24,7 @@
 /* The primary verb's outcome slot: a fixed width whatever it says (a longer one is cut and hinted). */
 .pe-band-row > :nth-child(2) > output {
   contain: inline-size;
-  min-inline-size: 8ch;
+  min-inline-size: 16ch;
 }
 /* A narrow band (the tool beside an open dock) gives the Timeline, tape or steps, its own row; the
    first row keeps its height when the status empties. */

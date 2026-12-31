@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import * as A from "@pe/host-contracts/agent";
 import { canonicalTargetKey } from "@pe/host-contracts/agent/canonical-target";
+import { commandTable } from "@pe/host-contracts/agent/command-axes";
 import { decode } from "@pe/host-contracts/agent/subject-ref";
 import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/operation-types";
 import * as G from "@pe/ui/grid";
@@ -55,41 +56,77 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
   const [loading, setLoading] = useState(false);
   const [activeRow, setActiveRow] = useState<string | null>(null);
   const [activeCell, setActiveCell] = useState<G.GridActiveCell<GridRow> | null>(null);
-  const loadedSeqRef = useRef(-1);
+  const dirtyMarkRef = useRef(0);
+  const loadedMarkRef = useRef(-1);
+  const settleApplyUntilRef = useRef(0);
   const pick = (xs: readonly Cat[]) =>
     xs.find((c) => c.name === page.schedule || `${c.scheduleId}` === page.schedule) ?? xs[0];
   const bump = () => setTick((n) => n + 1);
+  const onApplied = () => {
+    settleApplyUntilRef.current = Date.now() + 600;
+    bump();
+  };
   useEffect(() => {
-    if (!target) return (setSt(EMPTY), setStale(false));
+    if (!target) return ((loadedMarkRef.current = -1), setSt(EMPTY), setStale(false));
     let live = true;
     setLoading(true);
-    const load = async () => {
-      const seqBefore = feed.seq ?? 0;
+    const load = async (attempt: 0 | 1): Promise<void> => {
+      const markBefore = dirtyMarkRef.current;
       const cat = (await readSched("schedule.grid.catalog", target)).schedules as Cat[];
       const c = pick(cat);
       const r =
         c && (await readSched("schedule.grid.snapshot", target, { scheduleId: c.scheduleId }));
       if (!live) return;
-      loadedSeqRef.current = Math.max(seqBefore, feed.seq ?? 0);
+      loadedMarkRef.current = markBefore;
+      setSt({ cat, snap: r ? A.scheduleGridSnapshotSchema.parse(r.snapshot) : null, err: null });
+      if (dirtyMarkRef.current > markBefore) {
+        if (attempt === 0) return load(1);
+        setStale(true);
+        setLoading(false);
+        return;
+      }
       setStale(false);
       setLoading(false);
-      setSt({ cat, snap: r ? A.scheduleGridSnapshotSchema.parse(r.snapshot) : null, err: null });
     };
-    void load().catch(
+    void load(0).catch(
       (e: unknown) => live && (setLoading(false), setSt((v) => ({ ...v, err: String(e) }))),
     );
     return () => void (live = false);
   }, [target, page.schedule, tick]);
 
   useEffect(() => {
+    loadedMarkRef.current = -1;
     if (!document) return;
-    const deps = [A.feedDep.document(document), A.feedDep.receipts(document)];
+    const docDep = A.feedDep.document(document);
+    const deps = [docDep, A.feedDep.receipts(document)];
+    const mark = () => {
+      dirtyMarkRef.current += 1;
+      if (loadedMarkRef.current >= 0 && dirtyMarkRef.current > loadedMarkRef.current)
+        setStale(true);
+    };
+    const relevant = (f: A.FeedFact) => {
+      if (!A.staleUnder({ seq: 0, deps }, f)) return false;
+      if (f.event.kind !== "command") return true;
+      if (f.event.state !== "succeeded") return false;
+      const row = (commandTable as Readonly<Record<string, { effect: string }>>)[f.event.key];
+      return row?.effect !== "Read";
+    };
     return feed.subscribe({
-      fact: (f) =>
-        loadedSeqRef.current >= 0 &&
-        A.staleUnder({ seq: loadedSeqRef.current, deps }, f) &&
-        setStale(true),
-      gap: () => loadedSeqRef.current >= 0 && setStale(true),
+      fact: (f) => {
+        if (!relevant(f)) return;
+        if (
+          Date.now() <= settleApplyUntilRef.current &&
+          ((f.event.kind === "reading" && f.event.dep === docDep) ||
+            (f.event.kind === "command" &&
+              (f.event.key === "sheet.apply" || f.event.key === "sheet.put-back")))
+        ) {
+          dirtyMarkRef.current += 1;
+          bump();
+          return;
+        }
+        mark();
+      },
+      gap: mark,
     });
   }, [document]);
 
@@ -200,7 +237,7 @@ function useSheetScreen(s: WorkSurface<"schedules", typeof A.parameterValuesDocS
       },
     },
     "--pe.schedules.write",
-    bump,
+    onApplied,
   );
   const typeNotices = useMemo(() => {
     const notes: string[] = [];
