@@ -58,7 +58,11 @@ const hold = async ({
   evidence,
   signal,
   restart,
-}: Omit<Awaited<ReturnType<typeof installedHold>>, "restart"> & { restart?: Restart }) => {
+  harness,
+}: Omit<Awaited<ReturnType<typeof installedHold>>, "restart" | "harness"> & {
+  restart?: Restart;
+  harness?: string;
+}) => {
   const started = Date.now();
   const look = async () => ({ model: await script(MODEL), pipes: await script(PIPES) });
   const say = (what: string, value: unknown) => {
@@ -92,6 +96,7 @@ const hold = async ({
     match: revit.match.action,
     lane: installed ? "installed" : "dev",
     commit,
+    harness: harness ?? commit,
     addinCommit: installed ? commit : null,
     buildStamp: sessions.find(({ row }) => row.launchId === revit.launchId)?.row.buildStamp,
     runs: join(evidence, "runs.json"),

@@ -1,8 +1,10 @@
+import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { rideRestarts } from "../src/host-gap.ts";
+import { proofHost } from "../src/host.ts";
 
 async function serve(held: object, port = 0) {
   const server = createServer((_, reply) => reply.end(JSON.stringify(held)));
@@ -23,9 +25,12 @@ async function hold(limitMs: number) {
   let gaps: object[] = [];
   const get = async (signal?: AbortSignal) =>
     (await fetch(`http://127.0.0.1:${first.port}`, { signal: signal ?? null })).json();
+  const { pid } = spawnSync(process.execPath, ["--version"]);
+  const url = `http://127.0.0.1:${first.port}`;
+  const host = proofHost({ url, pid, fetch }, AbortSignal.timeout(20_000));
   const look = rideRestarts(
     { was, hostId: () => id, back: get },
-    () => get(),
+    async () => (await host.fetch(url)).json(),
     (all) => (gaps = all),
     AbortSignal.timeout(20_000),
     limitMs,

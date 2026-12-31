@@ -46,19 +46,19 @@ export function rideRestarts<T>(
   };
   return async () => {
     const asked = Date.now();
+    let lost = "The Host was replaced between two looks";
     try {
       const seen = await look();
       if ([null, host].includes(hostId())) {
         answered = asked;
         return seen;
       }
-      await ride("The Host was replaced between two looks");
     } catch (error) {
       const refused = error instanceof Error && error.name === "AssertionError";
-      if (error instanceof ProofError || signal.aborted || (refused && hostId() === host))
-        throw error;
-      await ride(String(error));
+      if (signal.aborted || (refused && hostId() === host)) throw error;
+      lost = String(error);
     }
+    await ride(lost);
     return look();
   };
 }
