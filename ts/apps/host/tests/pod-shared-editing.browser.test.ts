@@ -794,6 +794,23 @@ test("equipment-schedule Pod edits type & instance parameters, refuses locked/st
   expect(stored().targets?.[p1CommentsKey]?.edit?.value).toBe("Partial staged note");
   await input.press("Control+z");
   await expect.poll(() => stored().targets?.[p1CommentsKey]?.edit).toBeUndefined();
+  const undoRev = String(
+    (
+      db.prepare("SELECT revision FROM subject WHERE kind=?").get("parameter-values") as {
+        revision: number;
+      }
+    ).revision,
+  );
+  await expect
+    .poll(() =>
+      page.evaluate(() => ({
+        staged: Boolean(
+          document.querySelector('[data-grid-cell="0:3"]')?.hasAttribute("data-staged"),
+        ),
+        rev: document.querySelector("[data-work-rev]")?.getAttribute("data-work-rev") ?? "",
+      })),
+    )
+    .toEqual({ staged: false, rev: undoRev });
 
   const revBeforeRefusal = await page.evaluate(
     () => document.querySelector("[data-work-rev]")?.getAttribute("data-work-rev") ?? "",
