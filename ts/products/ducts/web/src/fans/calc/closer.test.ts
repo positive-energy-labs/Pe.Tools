@@ -20,13 +20,18 @@ const fitting = (
   unpriced: "refused",
   typed: null,
 });
-const says = (kind: "implausible-loss" | "not-priced", row: CalcFitting, typed: number | null) => {
+const says = (
+  kind: "implausible-loss" | "not-priced",
+  row: CalcFitting,
+  typed: number | null,
+  detail = "",
+) => {
   const blocker: CalcBlocker = {
     id: `${kind}:7`,
     kind,
     elementId: 7,
     effectInWg: null,
-    detail: "",
+    detail,
     closer: { kind: "ruling", note: "" },
     fitting: "7",
   };
@@ -58,6 +63,13 @@ test("an implausible result another table could replace says so", () => {
   expect(closer.says).toContain("Priced with ED5-3, but the result was refused as implausible");
   expect(closer.says).toContain("choose another table or type its drop");
   expect(closer.choices).toHaveLength(1);
+});
+
+test("the fitting action keeps the blocked connector's size and velocity visible", () => {
+  const detail = "Round Tee 7, 6 in branch at 509 fpm";
+  const row = { ...fitting("SD5-9"), options: ["SD5-9", "SD5-10"] };
+  expect(says("implausible-loss", row, null, detail).says).toContain(detail);
+  expect(says("implausible-loss", row, 0.1, detail).says).toContain(detail);
 });
 
 test("a fitting no table fits keeps its words", () => {
