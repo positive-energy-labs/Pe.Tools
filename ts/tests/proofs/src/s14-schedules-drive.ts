@@ -239,7 +239,9 @@ export async function driveS14Schedules(view: S14PageDriver, opts: S14DriveOptio
             c11Proposal: Boolean(
               document.querySelector('[data-grid-cell="1:1"]')?.hasAttribute("data-proposal"),
             ),
-            refused: Boolean(document.querySelector("[data-grid-refused]")),
+            refused: [...document.querySelectorAll<HTMLElement>("[data-grid-refused]")].map(
+              (el) => el.dataset.gridCell ?? "",
+            ),
           })),
         POLL,
       )
@@ -248,7 +250,7 @@ export async function driveS14Schedules(view: S14PageDriver, opts: S14DriveOptio
         c01Staged: "human",
         c11Val: "PEA-PROP-ROW2",
         c11Proposal: true,
-        refused: false,
+        refused: ["0:4"],
       });
     await view.shot("s14-live-03-w23-proposal-and-human.png");
     observations.w23 = { revBeforeW23, humanSavedFirstEnter: true, peaProposalKept: true };

@@ -136,6 +136,7 @@ function HarnessBody() {
   const [history, setHistory] = useState<readonly ReadonlyMap<CellKey, Overlay>[]>([]);
   const [reveal, setReveal] = useState<GridRevealTarget | null>(null);
   const [selectedCell, setSelectedCell] = useState<GridCellAddress | null>(null);
+  const [pageRefusal, setPageRefusal] = useState<GridRefusal | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [savedCell, setSavedCell] = useState<GridCellAddress | null>(null);
 
@@ -285,6 +286,35 @@ function HarnessBody() {
         >
           Controlled select fan-3 cfm
         </button>
+        <button
+          id="set-page-refusal"
+          type="button"
+          onClick={() =>
+            setPageRefusal({
+              id: "page-refusal-1",
+              rowId: "fan-1",
+              columnKey: "cfm",
+              text: "bad-1",
+              reason: "Page refused fan-1 cfm",
+              cells: [
+                {
+                  rowId: "fan-1",
+                  columnKey: "cfm",
+                  text: "bad-1",
+                  reason: "Page refused fan-1 cfm",
+                },
+                {
+                  rowId: "fan-1",
+                  columnKey: "esp",
+                  text: "bad-2",
+                  reason: "Page refused fan-1 esp",
+                },
+              ],
+            })
+          }
+        >
+          Set page refusal
+        </button>
         <SelectInRevitButton target={fan2Target} />
       </div>
 
@@ -314,6 +344,7 @@ function HarnessBody() {
         onCommit={onCommit}
         onUndo={onUndo}
         onRefusal={onRefusal}
+        refusal={pageRefusal}
         reveal={reveal}
         selectedCell={selectedCell}
         height={260}
@@ -677,6 +708,28 @@ test("Chromium: Grid range paste, single undo, clear vs drop-draft, locked refus
   });
   await input.press("Escape");
   await expect.poll(() => cellState("3:1")).toMatchObject({ refused: false, alert: null });
+
+  await expect.poll(() => input.click("#set-page-refusal")).toMatchObject({ outcome: "done" });
+  await expect
+    .poll(() => cellState("0:1"))
+    .toMatchObject({ refused: true, alert: "Page refused fan-1 cfm" });
+  await expect.poll(() => cellState("0:2")).toMatchObject({ refused: true, alert: null });
+  await expect.poll(() => input.click('[data-grid-cell="1:1"]')).toMatchObject({ outcome: "done" });
+  await expect.poll(() => cellState("0:1")).toMatchObject({ refused: true, alert: null });
+  await expect.poll(() => cellState("0:2")).toMatchObject({ refused: true, alert: null });
+  await expect.poll(() => input.click('[data-grid-cell="0:2"]')).toMatchObject({ outcome: "done" });
+  await expect
+    .poll(() => cellState("0:2"))
+    .toMatchObject({ refused: true, alert: "Page refused fan-1 esp" });
+  await input.press("Escape");
+  await expect.poll(() => cellState("0:2")).toMatchObject({ refused: true, alert: null });
+  await expect.poll(() => input.click('[data-grid-cell="0:1"]')).toMatchObject({ outcome: "done" });
+  await expect
+    .poll(() => cellState("0:1"))
+    .toMatchObject({ refused: true, alert: "Page refused fan-1 cfm" });
+  await input.press("Escape");
+  await expect.poll(() => cellState("0:1")).toMatchObject({ refused: true, alert: null });
+  await expect.poll(() => cellState("0:2")).toMatchObject({ refused: true, alert: null });
 
   await expect.poll(() => input.click("#evidence-search")).toMatchObject({ outcome: "done" });
   await expect.poll(() => activeElementInfo()).toMatchObject({ id: "evidence-search" });

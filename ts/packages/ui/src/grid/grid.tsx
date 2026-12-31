@@ -122,15 +122,19 @@ export interface GridRefusal {
   readonly columnKey: string;
   readonly text: string;
   readonly reason: string;
+  readonly cells?: readonly Omit<GridRefusal, "id" | "cells">[];
 }
 
-export const gridRefusalOf = (refused: readonly Omit<GridRefusal, "id">[]): GridRefusal | null => {
+export const gridRefusalOf = (
+  refused: readonly Omit<GridRefusal, "id" | "cells">[],
+): GridRefusal | null => {
   const [first, ...rest] = refused;
   if (!first) return null;
   const others = [...new Set(rest.map((r) => r.reason))].filter((r) => r !== first.reason);
   return {
     ...first,
     id: crypto.randomUUID(),
+    cells: refused,
     reason: !rest.length
       ? first.reason
       : `${first.reason} · ${rest.length} more ${rest.length === 1 ? "cell" : "cells"} refused${others.length ? `: ${others.join("; ")}` : " the same way"}`,
@@ -389,6 +393,7 @@ export function Grid<TRow>({
   const [tracked, rawDispatch] = useReducer(reduceTrackedGrid, initialTrackedGridState);
   const [notice, setNotice] = useState<string | null>(null);
   const [localRefusal, setLocalRefusal] = useState<GridRefusal | null>(null);
+  const [noteHidden, setNoteHidden] = useState(false);
   const [imperativeReveal, setImperativeReveal] = useState<GridRevealTarget | null>(null);
   const [focusNonce, setFocusNonce] = useState(0);
   const reveal = useRef<((cell: GridScrollTarget) => void) | null>(null);
@@ -519,6 +524,9 @@ export function Grid<TRow>({
   const revealRow = revealPlan?.row;
   const revealCol = revealPlan?.col;
   const activeRefusal = refusal ?? localRefusal;
+  const refusedCells = activeRefusal ? (activeRefusal.cells ?? [activeRefusal]) : [];
+  const refusalOf = (rowId: string, columnKey: string) =>
+    refusedCells.find((r) => r.rowId === rowId && r.columnKey === columnKey) ?? null;
   if (tracked.activeId) lastActiveIdRef.current = tracked.activeId;
   const getItemKey = useCallback((index: number) => getRowIdRef.current(rows[index]!), [rows]);
   const initialRect = useMemo(
@@ -851,6 +859,8 @@ export function Grid<TRow>({
     activeCellEditable,
   ]);
 
+  useEffect(() => setNoteHidden(false), [activeRowId, activeColKey, activeRefusal?.id]);
+
   useEffect(() => {
     if (!activeRefusal || activeRefusal.id === lastRefusalId.current) return;
     if (state.draft !== null) return;
@@ -870,7 +880,7 @@ export function Grid<TRow>({
     dispatch({
       type: "edit",
       text: activeRefusal.text,
-      refused: activeRefusal.reason,
+      refused: activeRefusal.cells?.[0]?.reason ?? activeRefusal.reason,
       rowId: activeRefusal.rowId,
       columnKey: activeRefusal.columnKey,
       originalValue: getCellRef.current(row, col, coord).value,
@@ -971,7 +981,13 @@ export function Grid<TRow>({
     Tab: move("Tab"),
     "Shift+Tab": move("Tab", true),
     Escape: at(() => {
-      if (localRefusal || notice) {
+      const showingNote =
+        !noteHidden &&
+        activeRowId !== null &&
+        activeColKey !== null &&
+        Boolean(refusalOf(activeRowId, activeColKey));
+      if (localRefusal || notice || showingNote) {
+        if (showingNote && !localRefusal) setNoteHidden(true);
         setLocalRefusal(null);
         setNotice(null);
         if (state.anchor) dispatch({ type: "key", key: "Escape", shift: false, ctrl: false, size });
@@ -1009,6 +1025,7 @@ export function Grid<TRow>({
       e.preventDefault();
       e.stopPropagation();
       draftSettledRef.current = true;
+      if (state.draft.refused) setNoteHidden(true);
       dispatch({ type: "settle" });
       return;
     }
@@ -1209,10 +1226,8 @@ export function Grid<TRow>({
                           state.draft?.rowId === rowId && state.draft.columnKey === col.key
                             ? state.draft
                             : null;
-                        const refused =
-                          activeRefusal !== null &&
-                          activeRefusal.rowId === rowId &&
-                          activeRefusal.columnKey === col.key;
+                        const cellRefusal = refusalOf(rowId, col.key);
+                        const refused = cellRefusal !== null;
                         const cellRevealed =
                           revealResolved &&
                           activeReveal.rowId === rowId &&
@@ -1318,7 +1333,8 @@ export function Grid<TRow>({
                                     onBlur={(ev) => {
                                       if (!state.draft || draftSettledRef.current || cell.pick)
                                         return;
-                                      commitDraft(state.draft, ev.currentTarget.value);
+                                      state.draft.refused ||
+                                        commitDraft(state.draft, ev.currentTarget.value);
                                       settle();
                                     }}
                                   />
@@ -1373,13 +1389,13 @@ export function Grid<TRow>({
                                   </span>
                                 ) : null}
                                 {cell.trail}
-                                {refused && activeRefusal ? (
+                                {cellRefusal && isActive && !state.draft && !noteHidden ? (
                                   <span
                                     className="pe-grid-refusal-note"
                                     role="alert"
                                     data-tone="alarm"
                                   >
-                                    {activeRefusal.reason}
+                                    {cellRefusal.reason}
                                   </span>
                                 ) : null}
                               </>

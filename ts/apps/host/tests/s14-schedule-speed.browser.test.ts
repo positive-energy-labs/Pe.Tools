@@ -2,8 +2,9 @@ import { gestures, openBrowser, type GestureTarget } from "@pe/browser";
 import { canonicalTargetKey } from "@pe/host-contracts/agent";
 import type { RevitApplyParameterValues } from "@pe/host-contracts/generated";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { webClient } from "../../../scripts/web-paths.ts";
 import {
@@ -116,9 +117,16 @@ test("Chromium: 40 measured cells over 7 rows paste and read back", async () => 
 
   const parseOne = (text: string) => {
     const num = Number(text.trim().replace(/\s*(CFM|in\.wg|GPM|ft|in)$/i, ""));
-    return Number.isFinite(num)
-      ? { ok: true, value: num, text: String(num), refusal: null }
-      : { ok: false, value: null, text: null, refusal: `Not a valid number: ${text}` };
+    if (Number.isFinite(num)) return { ok: true, value: num, text: String(num), refusal: null };
+    return {
+      ok: false,
+      value: null,
+      text: null,
+      refusal:
+        text.trim() === "bad-esp"
+          ? "Pressure must be numeric"
+          : 'Enter a value or a formula starting with "=".',
+    };
   };
 
   const host = await bootHost({
@@ -922,4 +930,401 @@ test("Chromium: S14 live proof dry-run rehearses exact 9-column schedule page st
   expect(nums.get("s14-inst-3:1545681")).toBe("510");
   expect(nums.get("s14-inst-1:1545682")).toBe("3");
   expect(nums.get("s14-inst-1:1545683")).toBe("3");
+}, 120_000);
+
+test("Chromium: W31 refusal note never blocks clicks or editors, Escape clears note, move hides note keeping multiple marks, return reopens own reason, fix clears own mark", async () => {
+  assertWebBuilt();
+  const shotDir = process.env.PE_W31_SHOT_DIR?.trim() || null;
+  if (shotDir) mkdirSync(shotDir, { recursive: true });
+  const rows = Array.from({ length: 7 }, (_, r) => ({
+    rowNumber: r + 1,
+    elementId: 2001 + r,
+    uniqueId: `w31-ahu-${r + 1}`,
+    mark: `AHU-${r + 1}`,
+  }));
+  const held = new Map<string, string>();
+  for (const row of rows) {
+    for (const u of UNITS) held.set(`${row.uniqueId}:${u.paramId}`, String(u.base));
+  }
+  const targetOf = (uid: string, paramId: number) => {
+    const row = rows.find((r) => r.uniqueId === uid)!;
+    const u = UNITS.find((item) => item.paramId === paramId)!;
+    const raw = held.get(`${uid}:${paramId}`)!;
+    return {
+      documentKey: DOC_KEY,
+      elementId: row.elementId,
+      uniqueId: row.uniqueId,
+      elementLabel: row.mark,
+      parameterId: u.paramId,
+      parameterName: u.name,
+      scope: "instance" as const,
+      storageType: "Double" as const,
+      isReadOnly: false,
+      readOnlyReason: null as string | null,
+      hasValue: true,
+      rawValue: raw,
+      displayValue: `${raw} ${u.symbol}`,
+      displayUnit: { specTypeId: u.specTypeId, typeId: u.typeId, symbol: u.symbol },
+    };
+  };
+  const parseOne = (text: string) => {
+    const num = Number(text.trim().replace(/\s*(CFM|in\.wg|GPM|ft|in)$/i, ""));
+    if (Number.isFinite(num)) return { ok: true, value: num, text: String(num), refusal: null };
+    return {
+      ok: false,
+      value: null,
+      text: null,
+      refusal:
+        text.trim() === "bad-esp"
+          ? "Pressure must be numeric"
+          : 'Enter a value or a formula starting with "=".',
+    };
+  };
+  const host = await bootHost({
+    webRoot: webClient,
+    exchange: (_session, request) => {
+      const {
+        requestId = randomUUID(),
+        key,
+        body: payload = {},
+        target,
+        via,
+      } = JSON.parse(request.body || "{}");
+      const ok = (result: unknown) =>
+        jsonReply({
+          requestId,
+          key,
+          verdict: "ok",
+          ranOn: target,
+          result,
+        });
+      if (key === "host.ops.catalog") {
+        return ok({
+          hostContractVersion: HOST_CONTRACT_VERSION,
+          keys: [
+            "host.ops.catalog",
+            "revit.catalog.schedules",
+            "revit.detail.schedules",
+            "revit.detail.parameter-values",
+            "revit.resolve.unit-value",
+            "revit.apply.parameter-values",
+          ],
+        });
+      }
+      if (key === "revit.catalog.schedules")
+        return ok({
+          documentTitle: "Hospital",
+          entries: [
+            {
+              scheduleId: 778,
+              scheduleUniqueId: "sched-ahu-w31",
+              name: "AHU Schedule",
+              categoryName: "Mechanical Equipment",
+              visibleBodyRowCount: rows.length,
+              isPlacedOnSheet: true,
+              isTemplate: false,
+            },
+          ],
+        });
+      if (key === "revit.detail.schedules")
+        return ok({
+          documentTitle: "Hospital",
+          entries: [
+            {
+              scheduleId: 778,
+              scheduleUniqueId: "sched-ahu-w31",
+              scheduleName: "AHU Schedule",
+              columns: [
+                { columnNumber: 0, headerText: "Mark", fieldName: "Mark" },
+                ...UNITS.map((u, idx) => ({
+                  columnNumber: idx + 1,
+                  headerText: u.name,
+                  fieldName: u.name,
+                })),
+              ],
+              rows: rows.map((row) => ({
+                rowNumber: row.rowNumber,
+                kind: "Data",
+                values: [
+                  row.mark,
+                  ...UNITS.map((u) => targetOf(row.uniqueId, u.paramId).displayValue),
+                ],
+                subjectIds: [row.elementId],
+                bindings: [
+                  {
+                    columnNumber: 0,
+                    targetElementIds: [row.elementId],
+                    parameterName: "Mark",
+                    parameterId: 801,
+                    storageType: "String",
+                    rawValue: row.mark,
+                    displayValue: row.mark,
+                    isTypeParameter: false,
+                    isEditable: false,
+                    blocker: "ReadOnly",
+                    targets: [],
+                  },
+                  ...UNITS.map((u, idx) => {
+                    const cur = targetOf(row.uniqueId, u.paramId);
+                    return {
+                      columnNumber: idx + 1,
+                      targetElementIds: [row.elementId],
+                      parameterName: u.name,
+                      parameterId: u.paramId,
+                      storageType: "Double",
+                      rawValue: cur.rawValue,
+                      displayValue: cur.displayValue,
+                      isTypeParameter: false,
+                      isEditable: true,
+                      blocker: "None",
+                      targets: [cur],
+                      displayUnit: cur.displayUnit,
+                    };
+                  }),
+                ],
+              })),
+            },
+          ],
+        });
+      if (key === "revit.resolve.unit-value") {
+        const req = payload as { text?: string; items?: readonly { text: string }[] };
+        return ok(
+          Array.isArray(req.items)
+            ? {
+                ok: true,
+                value: null,
+                text: null,
+                refusal: null,
+                results: req.items.map((item) => parseOne(item.text)),
+              }
+            : parseOne(String(req.text ?? "")),
+        );
+      }
+      if (key === "revit.detail.parameter-values") {
+        if (!via)
+          return jsonReply({ requestId, key, verdict: "failed", code: "InvalidRequest" }, 400);
+        const { edits } = payload as NativeApply;
+        return ok({
+          dryRun: true,
+          applied: 0,
+          documentKey: DOC_KEY,
+          types: [],
+          results: edits.map((edit, index) => {
+            const current = targetOf(edit.uniqueId!, edit.parameterId!);
+            if (!edit.clear && !String(edit.value ?? "").trim())
+              return {
+                index,
+                ok: false,
+                current,
+                code: "invalid-value",
+                error: `A value is required for Double parameter '${current.parameterName}'.`,
+              };
+            return { index, ok: true, current };
+          }),
+        });
+      }
+      return jsonReply({ requestId, key, verdict: "failed", code: "Unavailable" }, 409);
+    },
+  });
+  onTestFinished(() => host.close());
+  const db = new DatabaseSync(host.dbPath, { readOnly: true });
+  onTestFinished(() => db.close());
+  const persistedWork = () => {
+    const row = db.prepare("SELECT doc_json FROM subject WHERE kind=?").get("parameter-values");
+    return (row ? JSON.parse(String(row.doc_json)) : { targets: {} }) as {
+      targets?: Record<string, { edit?: { value?: { value?: string } } }>;
+    };
+  };
+
+  const browser = await openBrowser({ mode: "headless" });
+  onTestFinished(() => browser.close());
+  const page = await browser.page();
+  await page.send("Page.enable");
+  await page.send("Emulation.setDeviceMetricsOverride", {
+    width: 1600,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await page.send("Page.navigate", {
+    url: `${host.baseUrl}/schedules?target=${DOC_KEY}&schedule=778`,
+  });
+  const input = gestures(page);
+  const shoot = async (name: string) => {
+    if (!shotDir) return;
+    const { data } = (await page.send("Page.captureScreenshot", { format: "png" })) as {
+      data: string;
+    };
+    writeFileSync(join(shotDir, name), Buffer.from(data, "base64"));
+  };
+  const snap = () =>
+    page.evaluate(() => {
+      const notes = [...document.querySelectorAll<HTMLElement>(".pe-grid-refusal-note")].map(
+        (el) => ({
+          cell: el.closest<HTMLElement>("[data-grid-cell]")?.dataset.gridCell ?? null,
+          text: el.textContent ?? "",
+          pointerEvents: getComputedStyle(el).pointerEvents,
+        }),
+      );
+      const refusedCells = [...document.querySelectorAll<HTMLElement>("[data-grid-refused]")].map(
+        (el) => el.dataset.gridCell ?? "",
+      );
+      return {
+        notes,
+        refusedCells,
+        activeCell:
+          document.querySelector<HTMLElement>("[data-grid-active]")?.dataset.gridCell ?? null,
+        editingCell:
+          document
+            .querySelector<HTMLElement>("[data-grid-cell] input")
+            ?.closest<HTMLElement>("[data-grid-cell]")?.dataset.gridCell ?? null,
+        c31Val:
+          document.querySelector('[data-grid-cell="3:1"] .pe-grid-cell-value')?.textContent ?? "",
+        c41Val:
+          document.querySelector('[data-grid-cell="4:1"] .pe-grid-cell-value')?.textContent ?? "",
+      };
+    });
+
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const cell = document.querySelector<HTMLElement>('[data-grid-cell="0:1"]');
+        return Boolean(cell) && cell?.getAttribute("aria-readonly") !== "true";
+      }),
+    )
+    .toBe(true);
+
+  await expect.poll(() => input.click('[data-grid-cell="0:1"]')).toMatchObject({ outcome: "done" });
+  await page.evaluate(() => {
+    const grid = document.querySelector('[role="grid"]')!;
+    const dt = new DataTransfer();
+    dt.setData("text/plain", "325\t\n415\t2.5\n\t2.6\nbad-flow\tbad-esp");
+    grid.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }),
+    );
+    return true;
+  });
+
+  await expect
+    .poll(() => page.evaluate(() => document.querySelectorAll(".pe-grid-refusal-note").length))
+    .toBeGreaterThan(0);
+  await shoot("w31-01-two-refused-one-note.png");
+
+  await expect.poll(snap).toMatchObject({
+    refusedCells: ["3:1", "3:2"],
+    notes: [
+      {
+        cell: "3:1",
+        text: 'Revit could not read "bad-flow" as CFM.',
+        pointerEvents: "none",
+      },
+    ],
+  });
+
+  const clickBelow = await input.click('[data-grid-cell="4:1"]');
+  expect(clickBelow, JSON.stringify(clickBelow)).toMatchObject({ outcome: "done" });
+  await expect.poll(snap).toMatchObject({
+    activeCell: "4:1",
+    editingCell: null,
+    notes: [],
+    refusedCells: ["3:1", "3:2"],
+  });
+
+  await expect.poll(() => input.press("Enter")).toMatchObject({ outcome: "done" });
+  await expect
+    .poll(() => input.type(".pe-grid-cell input", "615", { replace: true }))
+    .toMatchObject({ outcome: "done" });
+  await expect.poll(snap).toMatchObject({
+    editingCell: "4:1",
+    notes: [],
+    refusedCells: ["3:1", "3:2"],
+  });
+  await shoot("w31-02-editing-below-uncovered.png");
+
+  await expect.poll(() => input.press("Enter")).toMatchObject({ outcome: "done" });
+  await expect.poll(snap).toMatchObject({
+    c41Val: "615 CFM",
+    notes: [],
+    refusedCells: ["3:1", "3:2"],
+  });
+
+  await expect.poll(() => input.click('[data-grid-cell="3:1"]')).toMatchObject({ outcome: "done" });
+  await expect.poll(snap).toMatchObject({
+    activeCell: "3:1",
+    refusedCells: ["3:1", "3:2"],
+    notes: [{ cell: "3:1", text: 'Revit could not read "bad-flow" as CFM.' }],
+  });
+
+  await expect.poll(() => input.press("Escape")).toMatchObject({ outcome: "done" });
+  await expect.poll(snap).toMatchObject({
+    activeCell: "3:1",
+    notes: [],
+    refusedCells: ["3:1", "3:2"],
+  });
+
+  await expect.poll(() => input.click('[data-grid-cell="3:2"]')).toMatchObject({ outcome: "done" });
+  await expect.poll(snap).toMatchObject({
+    activeCell: "3:2",
+    refusedCells: ["3:1", "3:2"],
+    notes: [
+      {
+        cell: "3:2",
+        text: 'Revit could not read "bad-esp" as in.wg: Pressure must be numeric',
+      },
+    ],
+  });
+  await shoot("w31-03-second-cell-own-reason.png");
+
+  await expect.poll(() => input.click('[data-grid-cell="3:1"]')).toMatchObject({ outcome: "done" });
+  await expect.poll(snap).toMatchObject({
+    activeCell: "3:1",
+    notes: [{ cell: "3:1", text: 'Revit could not read "bad-flow" as CFM.' }],
+  });
+
+  await expect.poll(() => input.press("Enter")).toMatchObject({ outcome: "done" });
+  await expect
+    .poll(() => input.type(".pe-grid-cell input", "oops", { replace: true }))
+    .toMatchObject({ outcome: "done" });
+  await expect.poll(() => input.press("Enter")).toMatchObject({ outcome: "done" });
+  await expect.poll(snap).toMatchObject({
+    refusedCells: ["3:1", "3:2"],
+    notes: [{ cell: "3:1", text: 'Revit could not read "oops" as CFM.' }],
+  });
+
+  await expect
+    .poll(() => input.type(".pe-grid-cell input", "525", { replace: true }))
+    .toMatchObject({ outcome: "done" });
+  await expect.poll(() => input.click('[data-grid-cell="4:1"]')).toMatchObject({ outcome: "done" });
+  await expect.poll(snap).toMatchObject({
+    activeCell: "4:1",
+    c31Val: "525 CFM",
+    notes: [],
+    refusedCells: ["3:2"],
+  });
+  const w31FlowKey = canonicalTargetKey({
+    ownerKind: "element",
+    stableTargetId: "w31-ahu-4",
+    parameterId: UNITS[0].paramId,
+    scope: "instance",
+  });
+  await expect.poll(() => persistedWork().targets?.[w31FlowKey]?.edit?.value?.value).toBe("525");
+
+  await expect.poll(() => input.click('[data-grid-cell="3:2"]')).toMatchObject({ outcome: "done" });
+  await expect.poll(snap).toMatchObject({
+    activeCell: "3:2",
+    notes: [
+      {
+        cell: "3:2",
+        text: 'Revit could not read "bad-esp" as in.wg: Pressure must be numeric',
+      },
+    ],
+  });
+  await expect.poll(() => input.press("Escape")).toMatchObject({ outcome: "done" });
+  await expect.poll(snap).toMatchObject({ notes: [], refusedCells: ["3:2"] });
+  await expect.poll(() => input.press("Enter")).toMatchObject({ outcome: "done" });
+  await expect
+    .poll(() => input.type(".pe-grid-cell input", "2.8", { replace: true }))
+    .toMatchObject({ outcome: "done" });
+  await expect.poll(() => input.press("Enter")).toMatchObject({ outcome: "done" });
+  await expect.poll(snap).toMatchObject({ notes: [], refusedCells: [] });
 }, 120_000);

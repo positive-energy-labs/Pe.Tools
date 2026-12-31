@@ -270,4 +270,5 @@
   box-shadow: var(--shadow-float);
   white-space: nowrap;
   font-weight: var(--font-weight-regular);
+  pointer-events: none;
 }
