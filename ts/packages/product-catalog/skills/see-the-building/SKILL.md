@@ -42,4 +42,4 @@ When the answer is a place, give a picture with the words.
 
 - Model open: point Revit at the run and its obstructions, then use look({kind:"revit-view",documentKey}).
 - Model closed, or the obstruction sits in a link: draw the polygons from a slice as SVG in a Page. Call place.publishPage from @pe/sdk in a TypeScript commit run, then look({kind:"page",url}).
-- A picture taken earlier is in route:captures.list, with when it was taken and of which view.
+- A picture taken earlier is returned by host("captures.list", {}) from @pe/sdk, with when it was taken and of which view.
