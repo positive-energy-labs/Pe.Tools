@@ -7,7 +7,6 @@ import { proofDocuments, withRevit } from "./src/with-revit.ts";
 
 const want = { year: 2026, model: "snowdon-26" };
 let launch = "";
-const created = new Set<string>();
 const fail = `
 var path = Arg<string>("path");
 var seed = app.Application.NewProjectDocument(UnitSystem.Imperial);
@@ -25,50 +24,44 @@ throw new InvalidOperationException("intentional proof failure");`;
 test("a failed script leaves a file and an unsaved project to the proof", async (context) => {
   context.onTestFinished(() => {
     if (!launch) return;
-    const cli = (...args: string[]) =>
-      execFileSync(
-        "dotnet",
-        [
-          "tool",
-          "run",
-          "pe-sdk",
-          "--",
-          "docs",
-          ...args,
-          "--launch",
-          launch,
-          "--product-id",
-          "Pe.Tools",
-          "--json",
-        ],
-        { cwd: checkout, encoding: "utf8", timeout: 60000 },
-      );
-    const read = () => JSON.parse(cli("list")) as DocsListResult;
-    const after = read();
+    const listed = execFileSync(
+      "dotnet",
+      [
+        "tool",
+        "run",
+        "pe-sdk",
+        "--",
+        "docs",
+        "list",
+        "--launch",
+        launch,
+        "--product-id",
+        "Pe.Tools",
+        "--json",
+      ],
+      { cwd: checkout, encoding: "utf8", timeout: 60000 },
+    );
+    const after = JSON.parse(listed) as DocsListResult;
     console.log("AFTER TEARDOWN", launch, JSON.stringify(after));
     expect(after.documents).toEqual([]);
   });
   await withRevit(want, async ({ revit, host, folder }) => {
     launch = revit.launchId;
-    const before = (await revit.client.listDocs()).documents;
-    console.log("BEFORE SCRIPT", launch, JSON.stringify(before.map((d) => d.fence)));
-    try {
-      await host.run("scripting.execute", {
+    await expect(
+      host.run("scripting.execute", {
         workspaceKey: "default",
         sourceName: "proof.cs",
         scriptContent: fail,
         rollback: false,
         allowIrreversible: true,
         input: { path: join(folder, "opened.rvt") },
-      });
-    } finally {
-      const now = await revit.client.listDocs();
-      for (const d of now.documents)
-        if (!before.some((b) => b.fence.openIncarnationId === d.fence.openIncarnationId))
-          created.add(d.fence.openIncarnationId);
-      console.log("BEFORE TEARDOWN", JSON.stringify(now));
-      expect(created.size).toBe(2);
-    }
+      }),
+    ).rejects.toThrow("intentional proof failure");
+    const now = await revit.client.listDocs();
+    console.log("BEFORE TEARDOWN", JSON.stringify(now));
+    expect(now.documents).toHaveLength(3);
+    expect(now.documents.some((d) => d.key.modelPath === join(folder, "opened.rvt"))).toBe(true);
+    expect(now.documents.some((d) => d.key.id.startsWith("unsaved:"))).toBe(true);
   })(context);
 });
 
