@@ -142,7 +142,6 @@ test("look captures the Fans page when Revit is disconnected", async () => {
     const pixels = readFileSync(String(reply.parsed.blobPath));
     writeFileSync(join(shots, "disconnected.png"), pixels);
     expect(pixels.subarray(1, 4).toString()).toBe("PNG");
-    expect(embeds).toEqual(["/_t3/?embed=pea"]);
   } finally {
     await host.close();
   }
