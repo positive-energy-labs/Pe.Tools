@@ -4,6 +4,7 @@ using Pe.Shared.Scripting.Diagnostics;
 using System.Collections.Concurrent;
 using System.Reflection;
 using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
@@ -25,6 +26,46 @@ internal interface IScriptRuntimeScope : IDisposable {
 }
 
 public sealed class ScriptAssemblyLoadService {
+    private static void PreferFrameworkTypes(List<MetadataReference> references) {
+        var runtime = Path.GetDirectoryName(typeof(object).Assembly.Location);
+        var framework = new HashSet<(string Namespace, string Name)>();
+        var candidates = references
+            .Select((reference, index) => (Reference: reference, Index: index,
+                Framework: reference is PortableExecutableReference pe &&
+                    string.Equals(Path.GetDirectoryName(pe.FilePath), runtime, StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(item => item.Framework);
+        foreach (var (candidate, index, isFramework) in candidates) {
+            if (candidate is not PortableExecutableReference { FilePath: { } path } reference) continue;
+            using var metadata = ReadMetadata(reference);
+            if (metadata is not AssemblyMetadata assembly) continue;
+            var reader = assembly.GetModules()[0].GetMetadataReader();
+            List<int>? conflicts = null;
+            foreach (var handle in reader.TypeDefinitions) {
+                var definition = reader.GetTypeDefinition(handle);
+                if ((definition.Attributes & TypeAttributes.VisibilityMask) != TypeAttributes.Public) continue;
+                var type = (reader.GetString(definition.Namespace), reader.GetString(definition.Name));
+                if (isFramework) framework.Add(type);
+                else if (framework.Contains(type)) (conflicts ??= []).Add(MetadataTokens.GetRowNumber(handle));
+            }
+            if (conflicts == null) continue;
+            var image = File.ReadAllBytes(path);
+            using var pe = new PEReader(new MemoryStream(image));
+            var current = pe.GetMetadataReader();
+            if (current.GetGuid(current.GetModuleDefinition().Mvid) != reader.GetGuid(reader.GetModuleDefinition().Mvid))
+                throw new IOException($"Script reference changed while resolving types: {path}");
+            var table = pe.PEHeaders.MetadataStartOffset + reader.GetTableMetadataOffset(TableIndex.TypeDef);
+            var stride = reader.GetTableRowSize(TableIndex.TypeDef);
+            foreach (var row in conflicts)
+                image[table + (row - 1) * stride] &= unchecked((byte)~TypeAttributes.Public);
+            references[index] = MetadataReference.CreateFromImage(image, filePath: path);
+        }
+    }
+
+    private static Metadata? ReadMetadata(PortableExecutableReference reference) {
+        try { return reference.GetMetadata(); }
+        catch (Exception ex) when (ex is BadImageFormatException or IOException) { return null; }
+    }
+
     private sealed record CachedRef(DateTime LastWriteUtc, long Length, bool MemoryMapped, Guid? Mvid, MetadataReference Ref);
     private sealed record CachedPlan(string ContextKey, IReadOnlyDictionary<string, string> RuntimeMap, IReadOnlyList<string> Dirs, string? RuntimeDir, IReadOnlyList<MetadataReference> Refs, IReadOnlyList<(string Path, DateTime WriteUtc, long Length)> Watched, string Fingerprint);
 
@@ -158,6 +199,7 @@ public sealed class ScriptAssemblyLoadService {
             }
         }
 
+        PreferFrameworkTypes(metadataReferences);
         var subscription = this.TrackSubscription(runtimeMap, directories, runtimeDirectory);
         fpParts.Sort(StringComparer.OrdinalIgnoreCase);
         var fingerprint = Sha256($"{ctxKey}|{string.Join("|", fpParts)}");

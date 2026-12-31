@@ -22,6 +22,9 @@ internal sealed class ScriptCompilerHints(CSharpCompilation compilation, Cancell
         var name = node is MemberBindingExpressionSyntax binding ? binding.Name : node as SimpleNameSyntax;
         string hint;
         switch (diagnostic.Id) {
+            case "CS0433":
+                hint = "\nRemove or replace one conflicting reference before fixing follow-on errors. Qualifying the namespace cannot distinguish these assemblies.";
+                break;
             case "CS0103" or "CS0246" when name != null:
                 hint = this.Unknown(model, name, diagnostic.Id == "CS0246");
                 break;
