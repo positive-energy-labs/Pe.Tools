@@ -132,19 +132,9 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
     revitCommands,
     machine: (yield* MachineOwner).current,
     content: async () => {
-      return content.read(500);
+      return content.read(2_000);
     },
     firmStatus: () => content.firmStatus(),
-    projectSkills: async () => {
-      const pointers = [
-        ...new Set(
-          (await runRouteEffect(fleet.roster)).documents
-            .map((doc) => doc.projectHome)
-            .filter((pointer): pointer is string => Boolean(pointer)),
-        ),
-      ];
-      return content.projectSkills(pointers, 500);
-    },
     pageScope: scopedBinding,
     pages: scopedPages,
   });

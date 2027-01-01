@@ -49,14 +49,27 @@ function writeSkillPod(
   }
 }
 
+const abortableDelay = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((done, fail) => {
+    if (signal.aborted) return fail(signal.reason);
+    const timer = setTimeout(done, ms);
+    timer.unref();
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        fail(signal.reason);
+      },
+      { once: true },
+    );
+  });
+
 async function openHost(options: {
   setupHomes?: (homes: { userHome: string; firmHome: string; isolatedRoot: string }) => void;
-  projectHome?: string | null;
   walkHome?: PackageDiscoveryOptions["walkHome"];
 }) {
   const host = await bootHost({
     setupHomes: options.setupHomes,
-    projectHome: options.projectHome,
     walkHome: options.walkHome,
     mcpSessions: new Map([
       [
@@ -104,16 +117,15 @@ test("opening find lists firm skills live, omits user/product skills, and opens 
   expect(opening.isError, opening.text).toBe(false);
   expect(elapsedMs).toBeLessThan(1_000);
   expect(opening.parsed).toMatchObject({
-    sharedSkills: [
+    firmSkills: [
       {
         card: "skill:@firm-standards/skills/parameter-standards",
-        home: "firm",
         description:
           "Firm standards for filling and checking equipment schedules and parameter values against submittals (including nominal voltage conventions).",
       },
     ],
   });
-  expect(opening.parsed).not.toHaveProperty("sharedSkillsNotice");
+  expect(opening.parsed).not.toHaveProperty("firmSkillsNotice");
 
   const card = await pea.callTool("find", {
     card: "skill:@firm-standards/skills/parameter-standards",
@@ -130,16 +142,14 @@ test("opening find lists firm skills live, omits user/product skills, and opens 
   ]);
   const updated = await pea.callTool("find", {});
   expect(updated.isError, updated.text).toBe(false);
-  expect(updated.parsed.sharedSkills).toEqual([
+  expect(updated.parsed.firmSkills).toEqual([
     {
       card: "skill:@firm-standards/skills/parameter-standards",
-      home: "firm",
       description:
         "Firm standards for filling and checking equipment schedules and parameter values against submittals (including nominal voltage conventions).",
     },
     {
       card: "skill:@firm-standards/skills/sheet-naming",
-      home: "firm",
       description: "Sheet numbering rules.",
     },
   ]);
@@ -149,11 +159,37 @@ test("opening find returns an empty list with no notice when the firm home has n
   const { pea } = await openHost({});
   const opening = await pea.callTool("find", {});
   expect(opening.isError, opening.text).toBe(false);
-  expect(opening.parsed.sharedSkills).toEqual([]);
-  expect(opening.parsed).not.toHaveProperty("sharedSkillsNotice");
+  expect(opening.parsed.firmSkills).toEqual([]);
+  expect(opening.parsed).not.toHaveProperty("firmSkillsNotice");
 }, 60_000);
 
-test("opening find succeeds quickly and says firm rules could not be read when the firm home is missing", async () => {
+test("opening find waits up to 2 s for a cloud-synced firm drive answering in 0.8 s", async () => {
+  let firmPods = "";
+  const { pea } = await openHost({
+    setupHomes: ({ firmHome }) => {
+      firmPods = join(firmHome, "Pods");
+      writeSkillPod(firmPods, "firm-standards", [
+        { name: "parameter-standards", content: VOLTAGE_CARD },
+      ]);
+    },
+    walkHome: async (root, signal, prev) => {
+      if (resolve(root) === resolve(firmPods)) await abortableDelay(800, signal);
+      return walkPodsHome(root, signal, prev);
+    },
+  });
+  const opening = await pea.callTool("find", {});
+  expect(opening.isError, opening.text).toBe(false);
+  expect(opening.parsed.firmSkills).toEqual([
+    {
+      card: "skill:@firm-standards/skills/parameter-standards",
+      description:
+        "Firm standards for filling and checking equipment schedules and parameter values against submittals (including nominal voltage conventions).",
+    },
+  ]);
+  expect(opening.parsed).not.toHaveProperty("firmSkillsNotice");
+}, 60_000);
+
+test("opening find succeeds quickly and tells Pea what to do when the firm home is missing", async () => {
   const { pea } = await openHost({
     setupHomes: ({ firmHome }) => {
       rmSync(firmHome, { recursive: true, force: true });
@@ -164,11 +200,13 @@ test("opening find succeeds quickly and says firm rules could not be read when t
   const elapsedMs = performance.now() - started;
   expect(opening.isError, opening.text).toBe(false);
   expect(elapsedMs).toBeLessThan(1_000);
-  expect(opening.parsed.sharedSkills).toEqual([]);
-  expect(opening.parsed.sharedSkillsNotice).toMatch(/Firm rules could not be read/i);
+  expect(opening.parsed.firmSkills).toEqual([]);
+  expect(opening.parsed.firmSkillsNotice).toMatch(/Firm rules could not be read/i);
+  expect(opening.parsed.firmSkillsNotice).toMatch(/call find\(\) again before writing values/i);
+  expect(opening.parsed.firmSkillsNotice).toMatch(/tell the person/i);
 }, 60_000);
 
-test("opening find succeeds quickly and says firm rules could not be read when the firm Pods folder is unreadable", async () => {
+test("opening find succeeds quickly and tells Pea what to do when the firm Pods folder is unreadable", async () => {
   let blocked = "";
   const { pea } = await openHost({
     setupHomes: ({ firmHome }) => {
@@ -187,27 +225,13 @@ test("opening find succeeds quickly and says firm rules could not be read when t
   const elapsedMs = performance.now() - started;
   expect(opening.isError, opening.text).toBe(false);
   expect(elapsedMs).toBeLessThan(1_000);
-  expect(opening.parsed.sharedSkills).toEqual([]);
-  expect(opening.parsed.sharedSkillsNotice).toMatch(/Firm rules could not be read/i);
+  expect(opening.parsed.firmSkills).toEqual([]);
+  expect(opening.parsed.firmSkillsNotice).toMatch(/Firm rules could not be read/i);
+  expect(opening.parsed.firmSkillsNotice).toMatch(/call find\(\) again before writing values/i);
 }, 60_000);
 
-test("opening find does not stall on a slow firm drive on cold start or warm refresh", async () => {
+test("opening find bounds a slow firm drive to 2 s on cold start and answers immediately while stalled", async () => {
   let firmPods = "";
-  const delay = (ms: number, signal: AbortSignal) =>
-    new Promise<void>((done, fail) => {
-      if (signal.aborted) return fail(signal.reason);
-      const timer = setTimeout(done, ms);
-      timer.unref();
-      signal.addEventListener(
-        "abort",
-        () => {
-          clearTimeout(timer);
-          fail(signal.reason);
-        },
-        { once: true },
-      );
-    });
-
   const { pea } = await openHost({
     setupHomes: ({ firmHome }) => {
       firmPods = join(firmHome, "Pods");
@@ -216,7 +240,7 @@ test("opening find does not stall on a slow firm drive on cold start or warm ref
       ]);
     },
     walkHome: async (root, signal, prev) => {
-      if (resolve(root) === resolve(firmPods)) await delay(5_000, signal);
+      if (resolve(root) === resolve(firmPods)) await abortableDelay(8_000, signal);
       return walkPodsHome(root, signal, prev);
     },
   });
@@ -225,38 +249,24 @@ test("opening find does not stall on a slow firm drive on cold start or warm ref
   const first = await pea.callTool("find", {});
   const firstMs = performance.now() - firstStart;
   expect(first.isError, first.text).toBe(false);
-  expect(firstMs).toBeLessThan(2_000);
-  expect(first.parsed.sharedSkills).toEqual([]);
-  expect(first.parsed.sharedSkillsNotice).toMatch(
-    /Firm rules could not be read:.*did not answer in time/i,
+  expect(firstMs).toBeLessThan(4_000);
+  expect(first.parsed.firmSkills).toEqual([]);
+  expect(first.parsed.firmSkillsNotice).toMatch(
+    /Firm rules could not be read.*did not answer in time/i,
   );
+  expect(first.parsed.firmSkillsNotice).toMatch(/call find\(\) again before writing values/i);
 
   const secondStart = performance.now();
   const second = await pea.callTool("find", {});
   const secondMs = performance.now() - secondStart;
   expect(second.isError, second.text).toBe(false);
   expect(secondMs).toBeLessThan(250);
-  expect(second.parsed.sharedSkillsNotice).toMatch(/Firm rules could not be read/i);
+  expect(second.parsed.firmSkillsNotice).toMatch(/Firm rules could not be read/i);
 }, 60_000);
 
-test("opening find does not stall when a warm firm drive becomes slow during refresh", async () => {
+test("a later find keeps already-read firm rules when the drive becomes slow", async () => {
   let firmPods = "";
   let slow = false;
-  const delay = (ms: number, signal: AbortSignal) =>
-    new Promise<void>((done, fail) => {
-      if (signal.aborted) return fail(signal.reason);
-      const timer = setTimeout(done, ms);
-      timer.unref();
-      signal.addEventListener(
-        "abort",
-        () => {
-          clearTimeout(timer);
-          fail(signal.reason);
-        },
-        { once: true },
-      );
-    });
-
   const { pea } = await openHost({
     setupHomes: ({ firmHome }) => {
       firmPods = join(firmHome, "Pods");
@@ -265,29 +275,73 @@ test("opening find does not stall when a warm firm drive becomes slow during ref
       ]);
     },
     walkHome: async (root, signal, prev) => {
-      if (slow && resolve(root) === resolve(firmPods)) await delay(5_000, signal);
+      if (slow && resolve(root) === resolve(firmPods)) await abortableDelay(8_000, signal);
       return walkPodsHome(root, signal, prev);
     },
   });
 
+  const expected = [
+    {
+      card: "skill:@firm-standards/skills/parameter-standards",
+      description:
+        "Firm standards for filling and checking equipment schedules and parameter values against submittals (including nominal voltage conventions).",
+    },
+  ];
   const warm = await pea.callTool("find", {});
   expect(warm.isError, warm.text).toBe(false);
-  expect(warm.parsed.sharedSkills).toHaveLength(1);
-  expect(warm.parsed).not.toHaveProperty("sharedSkillsNotice");
+  expect(warm.parsed.firmSkills).toEqual(expected);
+  expect(warm.parsed).not.toHaveProperty("firmSkillsNotice");
 
   slow = true;
   writeSkillPod(firmPods, "firm-standards", [
     { name: "parameter-standards", content: `${VOLTAGE_CARD}\nUpdated.\n` },
   ]);
-
-  const started = performance.now();
+  const slowStart = performance.now();
   const stalled = await pea.callTool("find", {});
-  const elapsedMs = performance.now() - started;
+  const slowMs = performance.now() - slowStart;
   expect(stalled.isError, stalled.text).toBe(false);
-  expect(elapsedMs).toBeLessThan(2_000);
-  expect(stalled.parsed.sharedSkillsNotice).toMatch(
-    /Firm rules could not be read:.*did not answer in time/i,
-  );
+  expect(slowMs).toBeLessThan(4_000);
+  expect(stalled.parsed.firmSkills).toEqual(expected);
+  expect(stalled.parsed.firmSkillsNotice).toMatch(/may be out of date/i);
+  expect(stalled.parsed.firmSkillsNotice).toMatch(/call find\(\) again before writing values/i);
+}, 60_000);
+
+test("a later find keeps already-read firm rules and serves the card when the firm folder disappears", async () => {
+  let firmDir = "";
+  const { pea } = await openHost({
+    setupHomes: ({ firmHome }) => {
+      firmDir = firmHome;
+      writeSkillPod(join(firmHome, "Pods"), "firm-standards", [
+        { name: "parameter-standards", content: VOLTAGE_CARD },
+      ]);
+    },
+  });
+
+  const expected = [
+    {
+      card: "skill:@firm-standards/skills/parameter-standards",
+      description:
+        "Firm standards for filling and checking equipment schedules and parameter values against submittals (including nominal voltage conventions).",
+    },
+  ];
+  const warm = await pea.callTool("find", {});
+  expect(warm.isError, warm.text).toBe(false);
+  expect(warm.parsed.firmSkills).toEqual(expected);
+  expect(warm.parsed).not.toHaveProperty("firmSkillsNotice");
+
+  rmSync(firmDir, { recursive: true, force: true });
+  const gone = await pea.callTool("find", {});
+  expect(gone.isError, gone.text).toBe(false);
+  expect(gone.parsed.firmSkills).toEqual(expected);
+  expect(gone.parsed.firmSkillsNotice).toMatch(/may be out of date/i);
+  expect(gone.parsed.firmSkillsNotice).toMatch(/call find\(\) again before writing values/i);
+  expect(gone.parsed.firmSkillsNotice).toMatch(/tell the person/i);
+
+  const cardWhileGone = await pea.callTool("find", {
+    card: "skill:@firm-standards/skills/parameter-standards",
+  });
+  expect(cardWhileGone.isError, cardWhileGone.text).toBe(false);
+  expect(cardWhileGone.text).toContain("460 V is 480 V");
 }, 60_000);
 
 test("opening find bounds a firm with many skills and says when it cut", async () => {
@@ -305,69 +359,17 @@ test("opening find bounds a firm with many skills and says when it cut", async (
   });
   const opening = await pea.callTool("find", {});
   expect(opening.isError, opening.text).toBe(false);
-  const shared = opening.parsed.sharedSkills as Array<{
-    card: string;
-    home: string;
-    description: string;
-  }>;
-  expect(shared).toHaveLength(20);
-  expect(shared[0]).toEqual({
+  const skills = opening.parsed.firmSkills as Array<{ card: string; description: string }>;
+  expect(skills).toHaveLength(20);
+  expect(skills[0]).toEqual({
     card: "skill:@firm-library/skills/rule-01",
-    home: "firm",
     description: "Standard rule number 01.",
   });
-  expect(shared[19]).toEqual({
+  expect(skills[19]).toEqual({
     card: "skill:@firm-library/skills/rule-20",
-    home: "firm",
     description: "Standard rule number 20.",
   });
-  expect(opening.parsed.sharedSkillsNotice).toBe(
-    "Showing 20 of 25 firm and project skills; search find({query}) for the rest.",
+  expect(opening.parsed.firmSkillsNotice).toBe(
+    "Showing 20 of 25 firm skills; search find({query}) for the rest.",
   );
-}, 60_000);
-
-test("opening find also lists project-home skills ahead of firm skills and opens them live", async () => {
-  const { pea } = await openHost({
-    projectHome: "Projects/JobA",
-    setupHomes: ({ firmHome, isolatedRoot }) => {
-      writeSkillPod(join(firmHome, "Pods"), "firm-standards", [
-        { name: "parameter-standards", content: VOLTAGE_CARD },
-      ]);
-      const projectPods = join(
-        isolatedRoot,
-        "shared-drive",
-        "Projects",
-        "JobA",
-        "Pe.Tools",
-        "Pods",
-      );
-      writeSkillPod(projectPods, "job-standards", [
-        {
-          name: "job-tags",
-          content:
-            "---\nname: job-tags\ndescription: Project-specific equipment tagging convention.\n---\nPrefix rooftop units with RTU-N.\n",
-        },
-      ]);
-    },
-  });
-  const opening = await pea.callTool("find", {});
-  expect(opening.isError, opening.text).toBe(false);
-  expect(opening.parsed.sharedSkills).toEqual([
-    {
-      card: "skill:@job-standards/skills/job-tags",
-      home: "project",
-      description: "Project-specific equipment tagging convention.",
-    },
-    {
-      card: "skill:@firm-standards/skills/parameter-standards",
-      home: "firm",
-      description:
-        "Firm standards for filling and checking equipment schedules and parameter values against submittals (including nominal voltage conventions).",
-    },
-  ]);
-  expect(opening.parsed).not.toHaveProperty("sharedSkillsNotice");
-
-  const card = await pea.callTool("find", { card: "skill:@job-standards/skills/job-tags" });
-  expect(card.isError, card.text).toBe(false);
-  expect(card.text).toContain("Prefix rooftop units with RTU-N.");
 }, 60_000);

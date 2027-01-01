@@ -152,11 +152,11 @@ test("every card named in Pea's instructions and guides opens through readCard",
   }
 });
 
-test("Pea instructions stay within budget and separate firm/project rules from product libraries", () => {
+test("Pea instructions stay within budget and separate firm rules from product libraries", () => {
   expect(peaAgentInstructions.length).toBeLessThanOrEqual(9199);
   expect(peaAgentInstructions).toContain(
     "For ordinary Revit reads, counts, and direct edits, write plain scripts with run—do not hunt for a library.",
   );
-  expect(peaAgentInstructions).toContain("sharedSkills");
+  expect(peaAgentInstructions).toContain("firmSkills");
   expect(peaAgentInstructions).toContain("before writing values");
 });

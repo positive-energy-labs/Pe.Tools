@@ -559,7 +559,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
       if (!(await content.lifecycle.catchUp())) return;
       await raceTimeout(
         Promise.all([content.settled(), contributionPublication]),
-        500,
+        2_000,
         () => undefined,
       );
     },

@@ -104,7 +104,7 @@ const podInputSchema = z.toJSONSchema(
   }),
 ) as Record<string, unknown>;
 
-export function skillRow(skill: SkillSnapshot): Capability {
+function skillRow(skill: SkillSnapshot): Capability {
   const line = (name: string) =>
     new RegExp(`^${name}:\\s*(.+)$`, "m").exec(skill.content)?.[1]?.trim() ?? "";
   const description = line("description");
