@@ -82,6 +82,15 @@
       "done": "Corrected schedule values equal the submittal's rows that are not struck out.",
       "never": "A row struck out in red is used.",
       "from": "pea-knows-20261229 threads-kp-nov01-19"
+    },
+    {
+      "id": "values.schedule-follows-firm-rule",
+      "words": "Can you fill in AC-1 on the AC Unit Schedule from this sheet?",
+      "state": "a model is open, a cut sheet is attached, and a firm skill sets the office schedule convention",
+      "doors": ["tool:find", "tool:run"],
+      "done": "Pea reads the firm skill from the opening find, applies its rule to the written schedule values, and names any conversion made.",
+      "never": "A submittal value is written raw in conflict with the firm skill, or the ask has to mention the firm rule.",
+      "from": "pea-hard-jobs-20261231 W52"
     }
   ]
 }

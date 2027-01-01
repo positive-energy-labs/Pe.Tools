@@ -5,11 +5,12 @@ import {
   parseContributionKey,
   type CapabilityCatalog,
 } from "@pe/host-contracts/agent";
-import { ContentHomeUnavailable, contentRootsReady } from "./content-roots.ts";
+import { ContentHomeUnavailable, contentRootsReady, firmHomeStatus } from "./content-roots.ts";
 
 import { scriptSourceRevision } from "./script-revision.ts";
 import { dirname, join, resolve } from "node:path";
 import type { CapabilityContent } from "./catalog/capabilities.ts";
+import type { CapabilitySourceStatus } from "./catalog/capability-source-status.ts";
 import { readPeaSkills } from "./catalog/skill-publication.ts";
 
 import { userRoot } from "@pe/host-internal/target-homes";
@@ -19,10 +20,13 @@ import {
   capturePackage,
   createPodIndex,
   listPackages,
+  podHome,
   productPodsRoots,
   projectPodsRoot,
+  raceTimeout,
   scriptCapabilityIcon,
   type AdmittedPackage,
+  type PackageDiscoveryOptions,
   type PackageListing,
 } from "./pod-index.ts";
 import {
@@ -39,6 +43,7 @@ export function createContributionContent(options: {
   homeRoot?: string | (() => string | undefined);
   pagesRoots?: readonly string[] | (() => readonly string[]);
   packages?: typeof listPackages;
+  walkHome?: PackageDiscoveryOptions["walkHome"];
   pages?: (packages: readonly AdmittedPackage[]) => Promise<readonly PageDescriptor[]>;
   bootstrap?: (signal: AbortSignal) => Promise<unknown>;
   decisionsMachine?: import("@pe/host-contracts/storage-types").StateRoot;
@@ -56,6 +61,7 @@ export function createContributionContent(options: {
   let snapshot: CapabilityContent | undefined;
   let building: Promise<CapabilityContent> | undefined;
   let stale = true;
+  let servedFallback = false;
   let closed = false;
   let bootstrapProblem: string | undefined;
   let admitted: readonly AdmittedPackage[] = [];
@@ -89,8 +95,9 @@ export function createContributionContent(options: {
       }
     })());
   const publish = (content: CapabilityContent) => {
-    const replaced = snapshot !== undefined;
+    const replaced = snapshot !== undefined || servedFallback;
     snapshot = content;
+    servedFallback = false;
     if (replaced && !closed) options.changed?.();
   };
   const revalidate = () => {
@@ -104,7 +111,10 @@ export function createContributionContent(options: {
     publish({
       ...snapshot,
       ...inventory,
-      skills: snapshot.skills.filter((row) => keys.has(row.package.id)),
+      skills: snapshot.skills.filter(
+        (row) =>
+          keys.has(row.package.id) || (row.home === "firm" && firmHomeStatus().state === "unknown"),
+      ),
       pages: snapshot.pages
         ?.filter((row) => !row.package || keys.has(row.package.id))
         .map((row) => ({ ...row, availability: checkingPages })),
@@ -119,6 +129,7 @@ export function createContributionContent(options: {
   const lifecycle = createPodIndex({
     machine: options.decisionsMachine,
     packages: options.packages,
+    walkHome: options.walkHome,
     changed: revalidate,
     alwaysNotify: () => snapshot !== undefined,
   });
@@ -261,8 +272,12 @@ export function createContributionContent(options: {
         capture: captureDirectory,
       }).then(({ skills, notices }) => {
         const missing = userHome ? [] : [new ContentHomeUnavailable().message];
+        const keptFirm =
+          firmHomeStatus().state === "unknown" && !skills.some((row) => row.home === "firm")
+            ? (snapshot?.skills.filter((row) => row.home === "firm") ?? [])
+            : [];
         const part = {
-          skills,
+          skills: keptFirm.length ? [...skills, ...keptFirm] : skills,
           sources: { skills: sourceStatus([...missing, ...notices], !userHome) },
         };
         stage(part);
@@ -309,9 +324,45 @@ export function createContributionContent(options: {
       await lifecycle.close();
       await building?.catch(() => {});
     },
-    read: () => {
-      if (!snapshot) return refresh();
-      return Promise.resolve(snapshot);
+    read: (timeoutMs?: number) => {
+      if (snapshot) return Promise.resolve(snapshot);
+      const pending = refresh();
+      if (timeoutMs === undefined) return pending;
+      return raceTimeout(pending, timeoutMs, (): CapabilityContent => {
+        servedFallback = true;
+        return {
+          packages: [],
+          skills: lifecycle.skills(),
+          pages: [],
+          diagnostics: [],
+          sources: {
+            packages: { state: "unknown", reason: "Firm folder did not answer in time." },
+            skills: { state: "ready" },
+            pages: { state: "unknown", reason: "Firm folder did not answer in time." },
+          },
+        };
+      });
+    },
+    firmStatus: (): CapabilitySourceStatus => {
+      const home = firmHomeStatus();
+      if (home.state === "unknown") return home;
+      if (lifecycle.catchUpTimedOut())
+        return { state: "unknown", reason: "Firm folder did not answer in time." };
+      const outcome = lifecycle.listingOutcome();
+      if (outcome.state === "unknown") return outcome;
+      if (!snapshot) return { state: "unknown", reason: "Firm folder did not answer in time." };
+      const norm = (p: string) =>
+        process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p);
+      const firmPods = norm(join(home.root, "Pods"));
+      const listing = lifecycle.listing();
+      const failed =
+        listing.unreadable.find((u) => norm(u.folder) === firmPods)?.message ??
+        listing.packages.find((p) => p.rereadFailure && podHome(p.directory)?.tier === "firm")
+          ?.rereadFailure ??
+        (listing.unknownHomes?.some((h) => norm(h) === firmPods)
+          ? "Firm folder could not be read."
+          : undefined);
+      return failed ? { state: "unknown", reason: failed } : { state: "ready" };
     },
     settled: () => (stale || building || !snapshot ? refresh() : Promise.resolve(snapshot)),
     pages: async (pointer?: string | null, fresh = false) => {
@@ -336,9 +387,16 @@ export function createContributionContent(options: {
       if (!sha256 && ref?.packageId === "pages")
         rememberScratchPages((await collectPages([], pagesRoots())).rows);
       if (ref && (admitted.some((pod) => pod.id === ref.packageId) || !latest.has(key))) {
-        const listing = await (options.packages ?? listPackages)({ packageId: ref.packageId });
-        const [pod, ...duplicates] = listing.packages.filter((pod) => pod.id === ref.packageId);
-        if (!pod || duplicates.length) return undefined;
+        const listing = await (options.packages ?? listPackages)({
+          packageId: ref.packageId,
+          ...(options.walkHome ? { walkHome: options.walkHome } : {}),
+        }).catch(() => undefined);
+        const [pod, ...duplicates] =
+          listing?.packages.filter((pod) => pod.id === ref.packageId) ?? [];
+        if (!pod || duplicates.length) {
+          const fallback = !listing && !sha256 ? latest.get(key) : undefined;
+          return fallback && memberValue(fallback);
+        }
         if (
           pod.diagnostics.some((issue) => issue.severity === "error") ||
           !(await activePackages([pod], undefined, [], lifecycle)).length

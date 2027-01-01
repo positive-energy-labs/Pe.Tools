@@ -82,7 +82,12 @@ import {
   type HostWork,
 } from "./pe-routes.ts";
 import { createPluginsHandler } from "./plugins-handler.ts";
-import { bindPodIndex, stopPackageDiscovery } from "./pod-index.ts";
+import {
+  bindPodIndex,
+  raceTimeout,
+  stopPackageDiscovery,
+  type PackageDiscoveryOptions,
+} from "./pod-index.ts";
 import { podReadings } from "./pod-readings.ts";
 import { Readings } from "@pe/host-core/readings";
 import { readResource, type DesktopReadRuntime } from "./reads/desktop-reads.ts";
@@ -160,6 +165,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
 
   localOrigin?: () => string,
   automations?: PodJobs,
+  walkHome?: PackageDiscoveryOptions["walkHome"],
 ) {
   const config = yield* DesktopHostConfig;
   const fleet = yield* RevitFleet;
@@ -257,6 +263,7 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
   const content = createContributionContent({
     homeRoot: () => contentHomes().find((home) => home.tier === "user")?.root,
     pagesRoots: productPagesRoots,
+    walkHome,
     changed: () => contributionChanged(),
     bootstrap: async (signal) => {
       if (!contentHomes().some((home) => home.tier === "user")) return;
@@ -550,8 +557,11 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     projectFolders: () => openedProjectFolders(machineState),
     freshPods: async () => {
       if (!(await content.lifecycle.catchUp())) return;
-      await content.settled();
-      await contributionPublication;
+      await raceTimeout(
+        Promise.all([content.settled(), contributionPublication]),
+        2_000,
+        () => undefined,
+      );
     },
     capabilityCatalog: catalog,
     podIconPackages: async (scope) => content.scopedPackages(await scopedPointer(scope)),

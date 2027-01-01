@@ -16,6 +16,38 @@ import { readSpill, spillOwner } from "../shared/spill.ts";
 import { index, readCard, searchIndex } from "./search.ts";
 
 const str = z.string().trim().min(1);
+const FIRM_SKILLS_LIMIT = 20;
+const FIRM_SKILL_DESC_LIMIT = 250;
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, FIRM_SKILL_DESC_LIMIT);
+
+function firmSkillsSummary(
+  capabilities: readonly z.infer<typeof capabilityCatalogSchema>["capabilities"][number][],
+  sources: z.infer<typeof capabilityCatalogSchema>["sources"],
+) {
+  const all = capabilities
+    .filter((r) => r.kind === "skill" && r.home === "firm")
+    .sort((a, b) => a.key.localeCompare(b.key))
+    .map((r) => ({
+      card: r.key,
+      description: oneLine(r.description),
+    }));
+  const firmSkills = all.slice(0, FIRM_SKILLS_LIMIT);
+  const notices: string[] = [];
+  if (sources.firm?.state === "unknown")
+    notices.push(
+      firmSkills.length
+        ? `Firm rules could not be refreshed (${sources.firm.reason}); showing the last ones read, which may be out of date. Call find() again before writing values; if the firm folder is still unreachable, tell the person.`
+        : `Firm rules could not be read (${sources.firm.reason}). Call find() again before writing values; if they are still missing, tell the person.`,
+    );
+  if (all.length > FIRM_SKILLS_LIMIT)
+    notices.push(
+      `Showing ${FIRM_SKILLS_LIMIT} of ${all.length} firm skills; search find({query}) for the rest.`,
+    );
+  return {
+    firmSkills,
+    ...(notices.length ? { firmSkillsNotice: notices.join(" ") } : {}),
+  };
+}
 export async function request(host: PeaToolHost, path: string, input?: unknown) {
   const response = await fetch(host.baseUrl + path, {
     signal: host.signal,
@@ -34,7 +66,7 @@ export async function request(host: PeaToolHost, path: string, input?: unknown) 
 export const find = createTool({
   id: "find",
   description:
-    "No arguments shows this machine, Revit sessions, open documents and the family map. Query coworker words for built-ins and Pods. Read a card by name or symbol ID, source by file:line, or revitDocs by query or URL.",
+    "No arguments shows this machine, Revit sessions, open documents, firm skills and the family map. Query coworker words for built-ins and Pods. Read a card by name or symbol ID, source by file:line, or revitDocs by query or URL.",
   inputSchema: z
     .strictObject({
       query: str.optional(),
@@ -88,6 +120,7 @@ export const find = createTool({
           })),
           recent: recents?.slice(0, 5).map((r) => ({ key: recentKey(r), title: r.title })),
         },
+        ...firmSkillsSummary(capabilities, sources),
         map: index.mapText,
         commit: index.commit,
       };

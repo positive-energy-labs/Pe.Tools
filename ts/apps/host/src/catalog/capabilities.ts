@@ -75,6 +75,7 @@ export function createCapabilityCatalogSource(options: {
   routes: () => readonly HostWorkRegistration["spec"][];
   machine: () => Machine;
   content?: () => Promise<CapabilityContent>;
+  firmStatus?: () => CapabilitySourceStatus;
   pageScope?: (scope: HostSessionScope) => Promise<PageBinding | undefined>;
   pages?: (scope: HostSessionScope, pointer: string) => Promise<ListedRows>;
   revitCommands?: (scope: HostSessionScope) => Promise<RevitCommandListing>;
@@ -516,7 +517,11 @@ export function createCapabilityCatalogSource(options: {
           at: new Date().toISOString(),
           machine: discoveryMachine(options.machine()),
           recents: recent.recents,
-          sources: { ...scoped.sources, recents: recent.status },
+          sources: {
+            ...scoped.sources,
+            recents: recent.status,
+            ...(options.firmStatus ? { firm: options.firmStatus() } : {}),
+          },
         };
       }),
   };

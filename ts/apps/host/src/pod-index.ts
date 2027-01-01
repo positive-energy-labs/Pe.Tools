@@ -516,8 +516,18 @@ async function homeManifests(
   podsRoot: string,
   known: readonly AdmittedPackage[] = [],
 ): Promise<Record<string, string>> {
-  const missing = (error: NodeJS.ErrnoException) =>
-    error.code === "ENOENT" || error.code === "ENOTDIR" ? [] : Promise.reject(error);
+  const missing = async (error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+    if (
+      known.some((p) => rootKey(dirname(p.directory)) === rootKey(podsRoot)) &&
+      !(await lstat(dirname(podsRoot)).then(
+        (info) => info.isDirectory(),
+        () => false,
+      ))
+    )
+      throw error;
+    return [] as Dirent[];
+  };
   const knownByDir = new Map(known.map((p) => [rootKey(p.directory), p]));
   const entries: Dirent[] = await readdir(podsRoot, { withFileTypes: true }).catch(missing);
   const found = await Promise.all(
@@ -536,7 +546,7 @@ async function homeManifests(
   return Object.fromEntries(found.flat());
 }
 
-async function walkPodsHome(
+export async function walkPodsHome(
   podsRoot: string,
   signal: AbortSignal,
   prev: readonly AdmittedPackage[] = [],
@@ -822,6 +832,7 @@ export type PodIndex = ReturnType<typeof createPodIndex>;
 export function createPodIndex(
   options: {
     packages?: typeof listPackages;
+    walkHome?: PackageDiscoveryOptions["walkHome"];
     machine?: StateRoot;
     changed?: () => void;
     alwaysNotify?: () => boolean;
@@ -865,9 +876,14 @@ export function createPodIndex(
     const prevKey = snapKey();
     try {
       refreshedAt = Date.now();
+      if (!options.packages) await contentRootsReady();
       const listing = await (options.packages
         ? options.packages({})
-        : listPackages({ podsRoots: productPodsRoots(), wait: "background" }));
+        : listPackages({
+            podsRoots: productPodsRoots(),
+            wait: "background",
+            ...(options.walkHome ? { walkHome: options.walkHome } : {}),
+          }));
       if (closed) return current;
       flags.clear();
       current = listing;
@@ -906,17 +922,16 @@ export function createPodIndex(
     const live = await Promise.all(
       productPodsRoots().map(
         async (root) =>
-          [
-            rootKey(root),
-            await homeManifests(root, current.packages).catch(() => undefined),
-          ] as const,
+          [rootKey(root), await homeManifests(root, current.packages).catch(() => null)] as const,
       ),
     );
     const behind = () =>
-      live.some(
-        ([root, manifests]) =>
-          manifests && !isDeepStrictEqual(manifests, current.manifests?.[root]),
-      );
+      live.some(([root, manifests]) => {
+        const wasUnknown = Boolean(current.unknownHomes?.some((h) => rootKey(h) === root));
+        return manifests === null
+          ? !wasUnknown
+          : wasUnknown || !isDeepStrictEqual(manifests, current.manifests?.[root]);
+      });
     if (!behind()) return false;
     await enqueue(async () => {
       for (let tries = 2; tries > 0 && behind(); tries--) await scan();
@@ -942,6 +957,7 @@ export function createPodIndex(
         return false;
       });
     },
+    catchUpTimedOut: () => catchingUpLate,
     listing: () => current,
     listingOutcome: () =>
       listingProblem === undefined

@@ -1,5 +1,5 @@
 import { parameterReader } from "./cell-edit.ts";
-import { podProducts } from "./pod-index.ts";
+import { podProducts, type PackageDiscoveryOptions } from "./pod-index.ts";
 import { NodeHttpClient, NodeHttpServerRequest, NodeServices } from "@effect/platform-node";
 import { FamiliesReader } from "@pe/families/host";
 import { catalogWorkSpecs } from "./catalog-work-actions.ts";
@@ -713,6 +713,7 @@ interface PeAppOptions {
   readonly activity?: ActivityHistory;
   readonly webRoot: string | null;
   readonly routeRegistrations?: typeof createRouteRegistrations;
+  readonly walkHome?: PackageDiscoveryOptions["walkHome"];
 }
 
 export function makePeAppLayer(options: PeAppOptions, port: () => number) {
@@ -871,6 +872,7 @@ export function makePeAppLayer(options: PeAppOptions, port: () => number) {
 
           baseUrl,
           options.automations,
+          options.walkHome,
         ),
         demoRoutes(),
         pagesRoute(undefined, undefined, inProcProxy),

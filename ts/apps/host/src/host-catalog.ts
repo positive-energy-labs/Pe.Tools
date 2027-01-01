@@ -132,8 +132,9 @@ export const openHostCatalog = Effect.fn("HostCatalog.open")(function* ({
     revitCommands,
     machine: (yield* MachineOwner).current,
     content: async () => {
-      return content.read();
+      return content.read(2_000);
     },
+    firmStatus: () => content.firmStatus(),
     pageScope: scopedBinding,
     pages: scopedPages,
   });
