@@ -112,18 +112,22 @@ function pack(local = false) {
   return candidate;
 }
 
-function install() {
-  need(values["throwaway-machine"], "Replacing the installed product requires --throwaway-machine");
-  const head = read("git", ["rev-parse", "HEAD"]).stdout.trim();
-  run("dotnet", ["tool", "restore"]);
-  run("cmd.exe", ["/d", "/c", "pnpm --dir ts install --frozen-lockfile --prefer-offline"]);
+function devCertThumbprint() {
   const [thumbprint] = powershell(String.raw`
     Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert |
       Where-Object { $_.Subject -in 'CN=PeSdk Dev Code Signing','CN=Pe.Revit.Sdk Dev Code Signing' -and
         $_.HasPrivateKey -and $_.Verify() -and (Test-Path ("Cert:\CurrentUser\TrustedPublisher\" + $_.Thumbprint)) } |
       Sort-Object NotAfter -Descending | Select-Object -First 1 -ExpandProperty Thumbprint`);
   need(thumbprint && /^[a-f0-9]{40}$/i.test(thumbprint), "No trusted SDK development certificate");
-  process.env.PeCodeSignThumbprint = thumbprint;
+  return thumbprint;
+}
+
+function install() {
+  need(values["throwaway-machine"], "Replacing the installed product requires --throwaway-machine");
+  const head = read("git", ["rev-parse", "HEAD"]).stdout.trim();
+  run("dotnet", ["tool", "restore"]);
+  run("cmd.exe", ["/d", "/c", "pnpm --dir ts install --frozen-lockfile --prefer-offline"]);
+  process.env.PeCodeSignThumbprint = devCertThumbprint();
   const { folder, msi, sourceRevision, version } = readCandidate(pack(true));
   need(sourceRevision === head, `MSI built from ${sourceRevision}, expected ${head}`);
   const { msiUpgradeCode, product, vendor } = json(join(root, "product.payloads.json"));
@@ -334,7 +338,14 @@ function revit() {
         ?.targetFrameworkMoniker.replace(/-windows$/, "");
       need(runtime, `Revit ${year} is not installed here`);
       need(shipped.includes(year), `${version} does not support Revit ${year}`);
-      const signing = ["--create-cert", "false", "--ensure-trust", "false"];
+      const signing = [
+        "--create-cert",
+        "false",
+        "--ensure-trust",
+        "false",
+        "--thumbprint",
+        devCertThumbprint(),
+      ];
       const assembly = join(install, "addins/Pe.App", String(year), "Pe.App.dll");
       must("dev-sign", ...signing, "--path", assembly);
       const [signature] = powershell(`(Get-AuthenticodeSignature '${assembly}').Status`);
