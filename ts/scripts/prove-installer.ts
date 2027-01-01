@@ -372,7 +372,16 @@ function revit() {
         needOnlyOurs(year, dirname(journal));
         const invoked = must(
           ...["ops", "invoke", ...at, "--request-id", request],
-          ...["--op", "revit.context.journal", "--input-json", "{}"],
+          ...[
+            "--op",
+            "pe.run",
+            "--input-json",
+            JSON.stringify({
+              member: "cs:Pe.Revit.Global.Services.Host.RevitJournalOps.JournalTail",
+              mode: "read",
+              input: {},
+            }),
+          ],
         );
         need(/committed/i.test(invoked.verdict), `The operation ended ${JSON.stringify(invoked)}`);
       });
