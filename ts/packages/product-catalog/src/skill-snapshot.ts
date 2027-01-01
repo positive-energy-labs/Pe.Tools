@@ -4,7 +4,7 @@ import { z } from "zod";
 type ContributionSource = z.infer<typeof contributionSourceSchema>;
 
 export type SkillFile = { path: string; bytes: Uint8Array; sha256: string };
-export type SkillHome = "product" | "user" | "firm";
+export type SkillHome = "product" | "user" | "firm" | "project";
 export type SkillSnapshot = {
   key: string;
   name: string;

@@ -105,6 +105,7 @@ export type PackageListing = {
   unreadable: { folder: string; message: string }[];
   unknownHomes?: readonly string[];
   manifests?: HomeManifests;
+  homeProblems?: Readonly<Record<string, string>>;
 };
 type HomeManifests = Readonly<Record<string, Readonly<Record<string, string>>>>;
 export type CapturedPackage = AdmittedPackage & {
@@ -126,7 +127,7 @@ export type PackageDiscoveryOptions = {
 
 export const packageDiscoveryTimeoutMs = 5_000;
 const backgroundHomeTimeoutMs = 45_000;
-const catchUpTimeoutMs = 2_000;
+const catchUpTimeoutMs = 500;
 const staleInFlightMs = 60_000;
 const SKILLS_ID = "product:skills";
 const FATAL = new Set(["PackageMemberInvalid", "DuplicatePodId", "PodIdTaken"]);
@@ -536,7 +537,7 @@ async function homeManifests(
   return Object.fromEntries(found.flat());
 }
 
-async function walkPodsHome(
+export async function walkPodsHome(
   podsRoot: string,
   signal: AbortSignal,
   prev: readonly AdmittedPackage[] = [],
@@ -654,6 +655,16 @@ export async function listPackages({
   const packages = results.flatMap((r) => r.packages);
   const unreadable = results.flatMap((r) => r.unreadable);
   const unknownHomes = results.flatMap((r) => r.unknownHomes ?? []);
+  const homeProblems: Record<string, string> = {};
+  for (let i = 0; i < homes.length; i++) {
+    const r = results[i]!;
+    const problems = [
+      ...r.unreadable.map((u) => u.message),
+      ...r.packages.flatMap((p) => (p.rereadFailure ? [p.rereadFailure] : [])),
+    ];
+    if (problems.length) homeProblems[rootKey(homes[i]!)] = [...new Set(problems)].join("; ");
+    else if (r.unknownHomes?.length) homeProblems[rootKey(homes[i]!)] = "Pod discovery unavailable";
+  }
   if (
     wait === "request" &&
     !packages.length &&
@@ -670,6 +681,7 @@ export async function listPackages({
     }),
     unreadable,
     manifests: Object.assign({}, ...results.map((r) => r.manifests)),
+    ...(Object.keys(homeProblems).length ? { homeProblems } : {}),
     ...(unknownHomes.length ? { unknownHomes } : {}),
   };
 }
@@ -822,6 +834,7 @@ export type PodIndex = ReturnType<typeof createPodIndex>;
 export function createPodIndex(
   options: {
     packages?: typeof listPackages;
+    walkHome?: PackageDiscoveryOptions["walkHome"];
     machine?: StateRoot;
     changed?: () => void;
     alwaysNotify?: () => boolean;
@@ -833,7 +846,9 @@ export function createPodIndex(
   let current: PackageListing = { packages: [], unreadable: [] };
   let listingProblem: string | undefined;
   let closed = false,
+    readySettled = false,
     catchingUpLate = false,
+    catchUpFirmTimedOut = false,
     refreshedAt = Date.now();
   let queue: Promise<PackageListing> = Promise.resolve(current);
 
@@ -865,9 +880,14 @@ export function createPodIndex(
     const prevKey = snapKey();
     try {
       refreshedAt = Date.now();
+      if (!options.packages) await contentRootsReady();
       const listing = await (options.packages
         ? options.packages({})
-        : listPackages({ podsRoots: productPodsRoots(), wait: "background" }));
+        : listPackages({
+            podsRoots: productPodsRoots(),
+            wait: "background",
+            ...(options.walkHome ? { walkHome: options.walkHome } : {}),
+          }));
       if (closed) return current;
       flags.clear();
       current = listing;
@@ -888,12 +908,16 @@ export function createPodIndex(
   const ready = (async () => {
     await rootsOwner?.ready;
     if (!closed) await scan();
-  })().catch((error) => {
-    if (!closed && !listingProblem) {
-      listingProblem = String(error);
-      notify();
-    }
-  });
+  })()
+    .catch((error) => {
+      if (!closed && !listingProblem) {
+        listingProblem = String(error);
+        notify();
+      }
+    })
+    .finally(() => {
+      readySettled = true;
+    });
   queue = ready.then(() => current);
 
   const enqueue = (work: () => Promise<PackageListing>) => {
@@ -902,26 +926,45 @@ export function createPodIndex(
     return next;
   };
   const refresh = () => enqueue(scan);
-  const catchUp = async () => {
+  const firmPodsKey = () => {
+    const firm = contentHomes().find((h) => h.tier === "firm")?.root;
+    return firm ? rootKey(join(firm, productPathNames.podsDirectoryName)) : undefined;
+  };
+  const catchUp = async (pending: Set<string>) => {
+    const roots = productPodsRoots();
+    for (const root of roots) pending.add(rootKey(root));
     const live = await Promise.all(
-      productPodsRoots().map(
-        async (root) =>
-          [
-            rootKey(root),
-            await homeManifests(root, current.packages).catch(() => undefined),
-          ] as const,
-      ),
+      roots.map(async (root) => {
+        const key = rootKey(root);
+        try {
+          return [
+            key,
+            await homeManifests(root, current.packages).catch((err) => ({
+              __error: message(err),
+            })),
+          ] as const;
+        } finally {
+          pending.delete(key);
+        }
+      }),
     );
     const behind = () =>
-      live.some(
-        ([root, manifests]) =>
-          manifests && !isDeepStrictEqual(manifests, current.manifests?.[root]),
+      live.some(([root, manifests]) =>
+        "__error" in manifests
+          ? current.homeProblems?.[root] !== manifests.__error
+          : !isDeepStrictEqual(manifests, current.manifests?.[root]),
       );
     if (!behind()) return false;
-    await enqueue(async () => {
-      for (let tries = 2; tries > 0 && behind(); tries--) await scan();
-      return current;
-    });
+    const firmKey = firmPodsKey();
+    if (firmKey) pending.add(firmKey);
+    try {
+      await enqueue(async () => {
+        for (let tries = 2; tries > 0 && behind(); tries--) await scan();
+        return current;
+      });
+    } finally {
+      if (firmKey) pending.delete(firmKey);
+    }
     return true;
   };
   const stopRoots = options.packages
@@ -935,10 +978,16 @@ export function createPodIndex(
     refresh,
     catchUp: async () => {
       if (closed || catchingUpLate || !current.manifests) return false;
-      const work = catchUp().catch(() => false);
+      const pending = new Set<string>();
+      const work = catchUp(pending).catch(() => false);
       return raceTimeout(work, catchUpTimeoutMs, () => {
+        const firmKey = firmPodsKey();
         catchingUpLate = true;
-        void work.then(() => (catchingUpLate = false));
+        catchUpFirmTimedOut = !firmKey || pending.has(firmKey);
+        void work.then(() => {
+          catchingUpLate = false;
+          catchUpFirmTimedOut = false;
+        });
         return false;
       });
     },
@@ -947,6 +996,12 @@ export function createPodIndex(
       listingProblem === undefined
         ? { state: "ready" as const }
         : { state: "unknown" as const, reason: listingProblem },
+    firmProblem: (): string | undefined => {
+      if (!readySettled || catchUpFirmTimedOut) return "Firm folder did not answer in time.";
+      if (listingProblem) return listingProblem;
+      const firmKey = firmPodsKey();
+      return firmKey ? current.homeProblems?.[firmKey] : undefined;
+    },
     inventory: (): PluginStatus[] => [
       { id: SKILLS_ID, status: flagOf(SKILLS_ID) ? "active" : "disabled" },
       ...current.packages.map((pod): PluginStatus => {

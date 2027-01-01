@@ -253,6 +253,16 @@ export async function refreshProjectContent(pointer: string) {
 }
 
 export const contentFirmHome = (): FirmHome => owner().firm;
+export function firmHomeStatus():
+  | { state: "ready"; root: string }
+  | { state: "unknown"; reason: string } {
+  const roots = owner();
+  if (roots.unavailable) return { state: "unknown", reason: "Firm folder is unavailable." };
+  if (roots.firm.root) return { state: "ready", root: roots.firm.root };
+  if (roots.pending && !roots.pending.expired)
+    return { state: "unknown", reason: "Firm folder did not answer in time." };
+  return { state: "unknown", reason: "Firm folder is missing or unreachable." };
+}
 export function observeContentRoots(listener: RootsListener): () => void {
   const roots = owner();
   roots.listeners.add(listener);

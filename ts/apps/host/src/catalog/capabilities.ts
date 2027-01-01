@@ -28,7 +28,8 @@ import {
 } from "./capability-scope.ts";
 import type { HostWorkRegistration } from "@pe/host-contracts/agent";
 
-import { pageEntries, type PageSources } from "@pe/product-catalog/page-entries";
+import { pageEntries, skillRow, type PageSources } from "@pe/product-catalog/page-entries";
+import type { SkillSnapshot } from "@pe/product-catalog/skill-snapshot";
 import { recentsSource } from "./capability-readings.ts";
 const CATALOG_SCOPES = 8;
 const HELD_REFRESH_MS = 5_000;
@@ -75,6 +76,11 @@ export function createCapabilityCatalogSource(options: {
   routes: () => readonly HostWorkRegistration["spec"][];
   machine: () => Machine;
   content?: () => Promise<CapabilityContent>;
+  firmStatus?: () => CapabilitySourceStatus;
+  projectSkills?: () => Promise<{
+    skills: readonly SkillSnapshot[];
+    status?: CapabilitySourceStatus;
+  }>;
   pageScope?: (scope: HostSessionScope) => Promise<PageBinding | undefined>;
   pages?: (scope: HostSessionScope, pointer: string) => Promise<ListedRows>;
   revitCommands?: (scope: HostSessionScope) => Promise<RevitCommandListing>;
@@ -505,18 +511,31 @@ export function createCapabilityCatalogSource(options: {
     },
     read: (scope = {}, revalidateRevit = false) =>
       use(scope, async (entry) => {
-        const [recent] = await Promise.all([
+        const [recent, project] = await Promise.all([
           recents(),
+          options.projectSkills?.() ??
+            Promise.resolve<{
+              skills: readonly SkillSnapshot[];
+              status?: CapabilitySourceStatus;
+            }>({ skills: [] }),
           commands(entry, revalidateRevit),
           readParts(entry),
         ]);
         const scoped = currentRows(entry, await pagePointer(scope));
+        const seen = new Set(scoped.capabilities.map((row) => row.key));
+        const extra = project.skills.map(skillRow).filter((row) => !seen.has(row.key));
         return {
           ...scoped,
+          capabilities: extra.length ? [...scoped.capabilities, ...extra] : scoped.capabilities,
           at: new Date().toISOString(),
           machine: discoveryMachine(options.machine()),
           recents: recent.recents,
-          sources: { ...scoped.sources, recents: recent.status },
+          sources: {
+            ...scoped.sources,
+            recents: recent.status,
+            ...(options.firmStatus ? { firm: options.firmStatus() } : {}),
+            ...(project.status ? { project: project.status } : {}),
+          },
         };
       }),
   };

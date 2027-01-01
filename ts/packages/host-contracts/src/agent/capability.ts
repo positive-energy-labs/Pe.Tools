@@ -79,7 +79,7 @@ const capabilitySchema = z
     icon: capabilityIconSchema,
     title: z.string(),
     family: capabilityFamilySchema.optional(),
-    home: z.enum(["user", "firm"]).optional(),
+    home: z.enum(["user", "firm", "project"]).optional(),
     finds: z.array(z.string()).optional(),
     description: z.string(),
     needs: capabilityNeedsSchema,

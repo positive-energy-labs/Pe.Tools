@@ -38,6 +38,7 @@ import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { Context, Deferred, Effect, Exit, Layer, Queue, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { mkdtempSync as makeIsolatedTempDir } from "../../../tests/isolated-home/storage.ts";
+import type { PackageDiscoveryOptions } from "../src/pod-index.ts";
 import { makePeAppLayer } from "../src/app.ts";
 import { desktopHostLayer } from "../src/compose.ts";
 import {
@@ -377,6 +378,7 @@ export async function bootHost(options: {
     isolatedRoot: string;
     stateDir: string;
   }) => DesktopHostConfigValue["revitState"];
+  readonly walkHome?: PackageDiscoveryOptions["walkHome"];
 }) {
   const isolatedRoot =
     options.isolatedRoot ?? makeIsolatedTempDir(join(tmpdir(), "pe-b1-host-do-"));
@@ -522,6 +524,7 @@ export async function bootHost(options: {
       lifecycle: { handle },
       receipts: core && options.receipts?.(Context.get(core, AuthorityDb)),
       webRoot: options.webRoot ?? null,
+      walkHome: options.walkHome,
     },
     () => port,
   );

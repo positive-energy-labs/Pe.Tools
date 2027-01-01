@@ -5,12 +5,14 @@ import {
   parseContributionKey,
   type CapabilityCatalog,
 } from "@pe/host-contracts/agent";
-import { ContentHomeUnavailable, contentRootsReady } from "./content-roots.ts";
+import { ContentHomeUnavailable, contentRootsReady, firmHomeStatus } from "./content-roots.ts";
 
 import { scriptSourceRevision } from "./script-revision.ts";
 import { dirname, join, resolve } from "node:path";
 import type { CapabilityContent } from "./catalog/capabilities.ts";
-import { readPeaSkills } from "./catalog/skill-publication.ts";
+import type { CapabilitySourceStatus } from "./catalog/capability-source-status.ts";
+import { readPeaSkills, readPodSkills } from "./catalog/skill-publication.ts";
+import type { SkillSnapshot } from "@pe/product-catalog/skill-snapshot";
 
 import { userRoot } from "@pe/host-internal/target-homes";
 import {
@@ -21,8 +23,10 @@ import {
   listPackages,
   productPodsRoots,
   projectPodsRoot,
+  raceTimeout,
   scriptCapabilityIcon,
   type AdmittedPackage,
+  type PackageDiscoveryOptions,
   type PackageListing,
 } from "./pod-index.ts";
 import {
@@ -39,6 +43,7 @@ export function createContributionContent(options: {
   homeRoot?: string | (() => string | undefined);
   pagesRoots?: readonly string[] | (() => readonly string[]);
   packages?: typeof listPackages;
+  walkHome?: PackageDiscoveryOptions["walkHome"];
   pages?: (packages: readonly AdmittedPackage[]) => Promise<readonly PageDescriptor[]>;
   bootstrap?: (signal: AbortSignal) => Promise<unknown>;
   decisionsMachine?: import("@pe/host-contracts/storage-types").StateRoot;
@@ -53,9 +58,11 @@ export function createContributionContent(options: {
   };
   const revisions = new Map<string, Map<string, StoredMember>>();
   const latest = new Map<string, StoredMember>();
+  const projectPodRoots = new Map<string, string>();
   let snapshot: CapabilityContent | undefined;
   let building: Promise<CapabilityContent> | undefined;
   let stale = true;
+  let servedFallback = false;
   let closed = false;
   let bootstrapProblem: string | undefined;
   let admitted: readonly AdmittedPackage[] = [];
@@ -89,8 +96,9 @@ export function createContributionContent(options: {
       }
     })());
   const publish = (content: CapabilityContent) => {
-    const replaced = snapshot !== undefined;
+    const replaced = snapshot !== undefined || servedFallback;
     snapshot = content;
+    servedFallback = false;
     if (replaced && !closed) options.changed?.();
   };
   const revalidate = () => {
@@ -119,6 +127,7 @@ export function createContributionContent(options: {
   const lifecycle = createPodIndex({
     machine: options.decisionsMachine,
     packages: options.packages,
+    walkHome: options.walkHome,
     changed: revalidate,
     alwaysNotify: () => snapshot !== undefined,
   });
@@ -309,9 +318,82 @@ export function createContributionContent(options: {
       await lifecycle.close();
       await building?.catch(() => {});
     },
-    read: () => {
-      if (!snapshot) return refresh();
-      return Promise.resolve(snapshot);
+    read: (timeoutMs?: number) => {
+      if (snapshot) return Promise.resolve(snapshot);
+      const pending = refresh();
+      if (timeoutMs === undefined) return pending;
+      return raceTimeout(pending, timeoutMs, (): CapabilityContent => {
+        servedFallback = true;
+        return {
+          packages: [],
+          skills: lifecycle.skills(),
+          pages: [],
+          diagnostics: [],
+          sources: {
+            packages: { state: "unknown", reason: "Firm folder did not answer in time." },
+            skills: { state: "ready" },
+            pages: { state: "unknown", reason: "Firm folder did not answer in time." },
+          },
+        };
+      });
+    },
+    firmStatus: (): CapabilitySourceStatus => {
+      const home = firmHomeStatus();
+      if (home.state === "unknown") return home;
+      const problem = lifecycle.firmProblem();
+      if (problem) return { state: "unknown", reason: problem };
+      if (!snapshot) return { state: "unknown", reason: "Firm folder did not answer in time." };
+      return { state: "ready" };
+    },
+    projectSkills: async (
+      pointers: readonly string[],
+      timeoutMs = 500,
+    ): Promise<{ skills: SkillSnapshot[]; status?: CapabilitySourceStatus }> => {
+      if (!pointers.length) return { skills: [] };
+      const work = (async () => {
+        const skills: SkillSnapshot[] = [];
+        const errors: string[] = [];
+        for (const pointer of pointers) {
+          await contentRootsReady(pointer);
+          const root = projectPodsRoot(pointer);
+          if (!root) continue;
+          const listing = await (options.packages ?? listPackages)({
+            podsRoots: root,
+            wait: "background",
+            timeoutMs,
+            ...(options.walkHome ? { walkHome: options.walkHome } : {}),
+          });
+          const valid = listing.packages.filter(
+            (pod) => !pod.diagnostics.some((d) => d.severity === "error"),
+          );
+          for (const pod of valid) projectPodRoots.set(pod.id, root);
+          const read = await readPodSkills(valid, () => "project");
+          for (const skill of read.skills) {
+            const entry = skill.files.find((f) => f.path === "SKILL.md");
+            if (entry)
+              remember(skill.key, {
+                bytes: entry.bytes,
+                sha256: entry.sha256,
+                content: skill.content,
+              });
+          }
+          skills.push(...read.skills);
+          errors.push(...packageReadProblems(listing), ...read.notices);
+        }
+        return {
+          skills,
+          ...(errors.length
+            ? { status: { state: "unknown" as const, reason: errors.join("; ") } }
+            : {}),
+        };
+      })().catch((error) => ({
+        skills: [] as SkillSnapshot[],
+        status: { state: "unknown" as const, reason: message(error) },
+      }));
+      return raceTimeout(work, timeoutMs, () => ({
+        skills: [],
+        status: { state: "unknown", reason: "Project folder did not answer in time." },
+      }));
     },
     settled: () => (stale || building || !snapshot ? refresh() : Promise.resolve(snapshot)),
     pages: async (pointer?: string | null, fresh = false) => {
@@ -335,13 +417,23 @@ export function createContributionContent(options: {
       const ref = parseContributionKey(key);
       if (!sha256 && ref?.packageId === "pages")
         rememberScratchPages((await collectPages([], pagesRoots())).rows);
-      if (ref && (admitted.some((pod) => pod.id === ref.packageId) || !latest.has(key))) {
-        const listing = await (options.packages ?? listPackages)({ packageId: ref.packageId });
+      if (
+        ref &&
+        (admitted.some((pod) => pod.id === ref.packageId) ||
+          !latest.has(key) ||
+          projectPodRoots.has(ref.packageId))
+      ) {
+        const projectRoot = projectPodRoots.get(ref.packageId);
+        const listing = await (options.packages ?? listPackages)({
+          ...(projectRoot ? { podsRoots: projectRoot } : {}),
+          packageId: ref.packageId,
+          ...(options.walkHome ? { walkHome: options.walkHome } : {}),
+        });
         const [pod, ...duplicates] = listing.packages.filter((pod) => pod.id === ref.packageId);
         if (!pod || duplicates.length) return undefined;
         if (
           pod.diagnostics.some((issue) => issue.severity === "error") ||
-          !(await activePackages([pod], undefined, [], lifecycle)).length
+          (!projectRoot && !(await activePackages([pod], undefined, [], lifecycle)).length)
         )
           return undefined;
         const path =

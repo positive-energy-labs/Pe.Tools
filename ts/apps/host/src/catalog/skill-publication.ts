@@ -5,6 +5,7 @@ import { bundledPeaSkills } from "@pe/product-catalog/skills";
 import {
   skillSnapshot,
   type SkillFile,
+  type SkillHome,
   type SkillSnapshot,
 } from "@pe/product-catalog/skill-snapshot";
 import { podHome, type AdmittedPackage, type captureDirectory } from "../pod-index.ts";
@@ -21,6 +22,35 @@ export function builtinPeaSkillSnapshots(): SkillSnapshot[] {
       "product",
     );
   });
+}
+
+export async function readPodSkills(
+  pods: readonly AdmittedPackage[],
+  homeOf: (pod: AdmittedPackage) => SkillHome,
+): Promise<{ skills: SkillSnapshot[]; notices: string[] }> {
+  const skills: SkillSnapshot[] = [];
+  const notices: string[] = [];
+  for (const pod of pods)
+    for (const { kind, path } of pod.contributions) {
+      if (kind !== "skill") continue;
+      const prefix = `${path}/`;
+      try {
+        const members = pod.members.filter((m) => m.path.startsWith(prefix));
+        skills.push(
+          skillSnapshot(
+            pod.id,
+            path.slice(path.lastIndexOf("/") + 1),
+            members.map((m) => skillFile({ ...m, path: m.path.slice(prefix.length) })),
+            homeOf(pod),
+          ),
+        );
+      } catch (error) {
+        notices.push(
+          `${pod.id}/${path}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+  return { skills, notices };
 }
 
 export async function readPeaSkills(options: {
@@ -50,22 +80,11 @@ export async function readPeaSkills(options: {
         });
     });
   }
-  for (const pod of options.pods)
-    for (const { kind, path } of pod.contributions) {
-      if (kind !== "skill") continue;
-      const prefix = `${path}/`;
-      await attempt(`${pod.id}/${path}`, async () => {
-        const members = pod.members.filter((m) => m.path.startsWith(prefix));
-        skills.push(
-          skillSnapshot(
-            pod.id,
-            path.slice(path.lastIndexOf("/") + 1),
-            members.map((m) => skillFile({ ...m, path: m.path.slice(prefix.length) })),
-            podHome(pod.directory)?.tier === "firm" ? "firm" : "user",
-          ),
-        );
-      });
-    }
+  const podSkills = await readPodSkills(options.pods, (pod) =>
+    podHome(pod.directory)?.tier === "firm" ? "firm" : "user",
+  );
+  skills.push(...podSkills.skills);
+  notices.push(...podSkills.notices);
   return { skills, notices };
 }
 
