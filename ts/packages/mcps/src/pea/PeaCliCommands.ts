@@ -9,6 +9,16 @@ export interface PeaCliCommandOptions {
 const toKebabName = (name: string) =>
   name.replace(/[A-Z]/g, (match, offset: number) => (offset > 0 ? "-" : "") + match.toLowerCase());
 
+const commandPositionals = (ctx: {
+  readonly positionals: readonly string[];
+  readonly commandPath?: readonly string[];
+  readonly rest?: readonly string[];
+}) => {
+  const path = ctx.commandPath ?? [];
+  const matched = path.every((segment, i) => ctx.positionals[i] === segment);
+  return [...(matched ? ctx.positionals.slice(path.length) : ctx.positionals), ...(ctx.rest ?? [])];
+};
+
 interface CliTokenLike {
   readonly kind: string;
   readonly name?: string;
@@ -98,8 +108,9 @@ export class PeaCliCommands {
         description: find.description,
         toKebab: true,
         args: { query: string, card: string, source: string, revitDocs: string },
-        run: async ({ values, positionals }) => {
-          const { query, card, source, revitDocs } = values;
+        run: async (ctx) => {
+          const positionals = commandPositionals(ctx);
+          const { query, card, source, revitDocs } = ctx.values;
           await invoke(
             find,
             defined({
@@ -128,7 +139,9 @@ export class PeaCliCommands {
           sessionId: string,
           timeoutMs: number,
         },
-        run: async ({ values, positionals }) => {
+        run: async (ctx) => {
+          const positionals = commandPositionals(ctx);
+          const { values } = ctx;
           const file = positionals[0];
           if (positionals.length > 1 || (file && values.source))
             throw Error("Choose one file or --source");
@@ -211,7 +224,8 @@ export class PeaCliCommands {
       cancel: define({
         name: "cancel",
         description: "Cancel a Host run by ID.",
-        run: async ({ positionals }) => {
+        run: async (ctx) => {
+          const positionals = commandPositionals(ctx);
           if (positionals.length !== 1) throw Error("pea cancel <runId>");
           const result = await request(
             host(),
