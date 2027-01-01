@@ -35,6 +35,7 @@ export async function installedHold(scope: Scope) {
     timeoutSeconds: 180,
     products: [{ productId, productSlug: "PeTools", sourceAddinPath }],
   });
+  scope.revit("started-fresh");
   const { launchId } = session;
   scope.cleanup(`stop ${launchId}`, async () => {
     const stopped = await sdk.stopSession({ launchId, unsavedPolicy: "discard" });

@@ -49,8 +49,10 @@ export default defineConfig(({ mode }) => ({
         env: ["NODE_ENV", "PE_WEB_CHECKOUT_HOST", "PE_PAYLOADS"],
         untrackedEnv: ["*"],
         input: [
-          ...["{apps,packages,products,scripts}/**", "*"].map(inTs),
-          ...["node_modules", "dist", ".cache", ".artifacts"].map((name) => inTs(`!**/${name}/**`)),
+          ...["{apps,packages,products,scripts}/**", ".generated/api-index/**", "*"].map(inTs),
+          ...["node_modules", "dist", "dist-installed", ".cache", ".artifacts"].map((name) =>
+            inTs(`!**/${name}/**`),
+          ),
         ],
         output: ["packages/ui", "apps/host", "apps/web"].map((name) => inTs(`${name}/dist/**`)),
       },

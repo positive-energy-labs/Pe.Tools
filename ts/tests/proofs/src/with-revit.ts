@@ -1,6 +1,7 @@
 import type { HostInstanceOptions } from "@pe/host/scripts/host-instance.ts";
 import { documentKeySchema } from "@pe/host-contracts/agent/target";
 import { RevitAgentClient } from "@positive-energy/sdk-client/client";
+import type { SessionMatchAction } from "@positive-energy/sdk-client/operator-protocol";
 import type { TrackedDocumentSummary } from "@positive-energy/sdk-client/protocol";
 import { resolveStateRoot } from "@positive-energy/sdk-client/session-discovery";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -9,11 +10,14 @@ import { join, resolve, sep } from "node:path";
 import type { TestContext } from "vite-plus/test";
 import { proofHost, startHost, untilListed, type ProofHost } from "./host.ts";
 import { sourceModel } from "./models.ts";
-import { ProofError, prove, type Scope } from "./outcome.ts";
+import { ProofError, prove, type RevitMatch, type Scope } from "./outcome.ts";
 import { openPage } from "./page.ts";
 import { ADDIN, configurationFor } from "./prepare.ts";
 
 const PRODUCT = "Pe.Tools";
+
+export const revitMatchOf = (action: SessionMatchAction): RevitMatch =>
+  action === "reuse" ? "reused" : action === "reload" ? "reloaded" : "started-fresh";
 
 export interface Want {
   readonly year: number;
@@ -132,6 +136,7 @@ async function takeRevit(want: Want, scope: Scope) {
   const hostFor = (options: HostInstanceOptions) => startHost(options, scope);
   const source = await sourceModel(want, scope);
   const match = await matchRevit(want, scope);
+  scope.revit(revitMatchOf(match.action));
   const { launchId, process: revit } = match.session;
   const client = revitClient(scope, launchId);
   const folderFor = (use: string) => {

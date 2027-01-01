@@ -4,7 +4,12 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 
-export async function sourceSlice(ref: string, root: string, commit?: string) {
+export async function sourceSlice(
+  ref: string,
+  root: string,
+  commit?: string,
+  installed = Boolean(commit),
+) {
   const match = /^((?:ts|dotnet)\/(?:[\w.-]+\/)*[\w.-]+\.(?:cs|ts|js)):([1-9]\d{0,7})$/.exec(ref);
   if (!match || match[1]!.split("/").includes("..")) throw Error("Expected source path:line");
   const path = match[1]!;
@@ -16,7 +21,8 @@ export async function sourceSlice(ref: string, root: string, commit?: string) {
     maxBuffer: 4 * 1024 * 1024,
   } as const;
   let source: string;
-  if (commit) {
+  if (installed) {
+    if (!commit) throw Error("Missing build commit");
     const manifest = z
       .object({ commit: z.literal(commit), sha256: z.string() })
       .parse(JSON.parse(await readFile(join(root, "src-manifest.json"), "utf8")));
@@ -29,7 +35,9 @@ export async function sourceSlice(ref: string, root: string, commit?: string) {
       throw Error("Source archive digest mismatch");
     source = (await execHostFile("tar", ["-xOzf", archive, path], options)).stdout.toString();
   } else {
-    commit = (await execHostFile("git", ["rev-parse", "HEAD"], options)).stdout.toString().trim();
+    commit =
+      commit ??
+      (await execHostFile("git", ["rev-parse", "HEAD"], options)).stdout.toString().trim();
     source = (await execHostFile("git", ["show", commit + ":" + path], options)).stdout.toString();
   }
   const lines = source.split(/\r?\n/);

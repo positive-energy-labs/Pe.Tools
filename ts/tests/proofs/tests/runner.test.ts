@@ -48,6 +48,59 @@ test.concurrent("a passing proof exits 0 and leaves one PASS line", async () => 
   expect(JSON.parse(readFileSync(join(runDir, "result.json"), "utf8")).verdict).toBe("PASS");
 });
 
+test.concurrent("a proof logs revit match and prepare, setup, and proof seconds", async () => {
+  const { code, out, rows } = await run(["timing"], { PE_PROOF_PREPARE_SECONDS: "12.5" });
+  expect(code).toBe(0);
+  const row = rows.get("records revit match and phase timings");
+  expect(row).toMatchObject({
+    verdict: "PASS",
+    revit: "reused",
+    prepareSeconds: 12.5,
+  });
+  expect(row.setupSeconds).toBeGreaterThanOrEqual(0.03);
+  expect(row.proofSeconds).toBeGreaterThanOrEqual(0.03);
+  expect(out).toMatch(
+    /^OUTCOME revit=reused prepare=12\.5s setup=\d+(?:\.\d+)?s proof=\d+(?:\.\d+)?s$/m,
+  );
+  const saved = JSON.parse(readFileSync(join(row.runDir, "result.json"), "utf8"));
+  expect(saved).toMatchObject({
+    revit: "reused",
+    prepareSeconds: 12.5,
+    setupSeconds: row.setupSeconds,
+    proofSeconds: row.proofSeconds,
+  });
+});
+
+test.concurrent("a hold exits 0 on expected edits, fails on unannounced edits and other failures", async () => {
+  const [unannounced, expected, wrongDoc, dirtyCleanup] = await Promise.all([
+    run(["hold-edits", "-t", "^edited model$"]),
+    run(["hold-edits", "-t", "^edited model$"], { PE_HOLD_EXPECT_EDITS: "1" }),
+    run(["hold-edits", "-t", "wrong document"], { PE_HOLD_EXPECT_EDITS: "1" }),
+    run(["hold-edits", "-t", "cleanup failure"], { PE_HOLD_EXPECT_EDITS: "1" }),
+  ]);
+  expect(unannounced.code).toBe(1);
+  expect(unannounced.rows.get("edited model")).toMatchObject({
+    verdict: "FAIL",
+    outcome: "assertion-failed",
+  });
+  expect(expected.code).toBe(0);
+  expect(expected.rows.get("edited model")).toMatchObject({
+    verdict: "PASS",
+    outcome: "passed",
+    teardown: "clean",
+  });
+  expect(wrongDoc.code).toBe(1);
+  expect(wrongDoc.rows.get("edited model with wrong document")).toMatchObject({
+    verdict: "FAIL",
+    outcome: "assertion-failed",
+  });
+  expect(dirtyCleanup.code).toBe(1);
+  expect(dirtyCleanup.rows.get("edited model with cleanup failure")).toMatchObject({
+    verdict: "FAIL",
+    teardown: "failed",
+  });
+});
+
 test.concurrent("each way to end has its own name, and keeps both errors", async () => {
   const { code, out, rows } = await run(["endings"]);
   expect(code).toBe(1);
@@ -205,6 +258,11 @@ test.runIf(process.platform !== "win32")(
     expect(request(installer, "lifecycle").resources).toEqual(["windows-desk:installed-msi"]);
     expect(request(installer, "pack").resources).toEqual(["none"]);
     expect(request(installer, "hold").resources).toEqual([seat, "windows-desk:installed-msi"]);
+    expect(request(installer, "hold", "--expect-edits")).toMatchObject({
+      resources: [seat, "windows-desk:installed-msi"],
+      argv: ["node", "ts/scripts/prove-installer.ts", "hold", "--expect-edits"],
+    });
+    expect(run(installer, "pack", "--expect-edits").status).toBe(1);
     expect(run(installer, "install", "--throwaway-machine").status).toBe(1);
     expect(request(installer, "revit")).toMatchObject({ capability: "windows", resources: [seat] });
     const edit = join(root, "edit");
