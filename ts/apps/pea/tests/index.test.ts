@@ -44,7 +44,7 @@ test("the CLI accepts the four commands, browser and stdio transport, and reject
       /Boolean option/,
     );
     await expect(runPeaMain(["find", "--help"])).resolves.toBeUndefined();
-    await expect(runPeaMain(["run", "--", "--mode"])).rejects.toThrow(/ENOENT/);
+    await expect(runPeaMain(["run", "--", "--mode"])).rejects.toThrow(/ENOENT.*--mode/);
   } finally {
     console.log = log;
   }
