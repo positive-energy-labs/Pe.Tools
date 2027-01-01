@@ -16,9 +16,16 @@ Start-InstallerProof @{ productName = 'Pe.Tools'; productId = 'Pe.Tools'; vendor
 $root = $product.installRoot
 $addins = $product.addinsRoot
 $oldSdk = "$env:LOCALAPPDATA\Pe.Revit.Sdk"
-$publishedVersion = '0.7.54'
-$publishedUrl = 'https://github.com/positive-energy-labs/Pe.Tools/releases/download/v0.7.54/Pe.Tools-0.7.54.msi'
-$publishedSha256 = 'EFBC94F0DA6CB5B2FEF229A6116AE5A0CEBBFC08BEB8A60D84E4A75A45E3FFCF'
+$published054 = @{
+  version = '0.7.54'
+  url     = 'https://github.com/positive-energy-labs/Pe.Tools/releases/download/v0.7.54/Pe.Tools-0.7.54.msi'
+  sha256  = 'EFBC94F0DA6CB5B2FEF229A6116AE5A0CEBBFC08BEB8A60D84E4A75A45E3FFCF'
+}
+$published042 = @{
+  version = '0.7.42'
+  url     = 'https://github.com/positive-energy-labs/Pe.Tools/releases/download/v0.7.42/Pe.Tools-0.7.42.msi'
+  sha256  = 'EAB9576D3625BE0FD31DE9955606A777A25DFDD732A27EE852BB9F4AB6185CAF'
+}
 $now = @{}
 
 function Connect-Host($Claim) {
@@ -36,6 +43,23 @@ function Read-McpBody([string]$Text) {
   $lines = @($trimmed -split "`r?`n" | Where-Object { $_ -match '^data:\s*\{' })
   Need ($lines.Count -gt 0) "Unexpected MCP body: $trimmed"
   ($lines[-1] -replace '^data:\s*', '') | ConvertFrom-Json
+}
+
+function Invoke-McpFind($Claim) {
+  $url = "http://127.0.0.1:$($Claim.port)/pe/mcp"; $headers = @{ Accept = 'application/json, text/event-stream' }
+  $call = { param($body) Invoke-WebRequest $url -Method Post -UseBasicParsing -Headers $headers -ContentType 'application/json' -Body ($body | ConvertTo-Json -Depth 6) -TimeoutSec 30 }
+  $hello = & $call @{ jsonrpc = '2.0'; id = 1; method = 'initialize'; params = @{ protocolVersion = '2025-11-25'; capabilities = @{}; clientInfo = @{ name = 'installer-proof'; version = '1' } } }
+  $headers['mcp-session-id'] = [string]$hello.Headers['mcp-session-id']; $headers['mcp-protocol-version'] = '2025-11-25'
+  try {
+    $null = & $call @{ jsonrpc = '2.0'; method = 'notifications/initialized' }
+    Wait-Until 30 'find reading this machine' {
+      $raw = (& $call @{ jsonrpc = '2.0'; id = 2; method = 'tools/call'; params = @{ name = 'find'; arguments = @{} } }).Content
+      $answer = Read-McpBody $raw
+      $payload = $answer.result.content[0].text | ConvertFrom-Json
+      Need ($payload.machine.host.instanceId -eq $Claim.instanceId -and $payload.machine.sessions -is [array] -and !$payload.machine.sessions.Count) "find answered: $($answer | ConvertTo-Json -Depth 5 -Compress)"
+      $payload
+    }
+  } finally { $null = Invoke-WebRequest $url -Method Delete -UseBasicParsing -Headers $headers -TimeoutSec 10 }
 }
 
 function Get-Offer($Claim, [string]$Version) {
@@ -59,22 +83,27 @@ function Wait-LegacyHost([string]$Version, [string]$NotInstance = '', [int]$Seco
   }
 }
 
-function Get-LegacyContext {
-  $context = (Read-Shared "$root\state\service\host.context").Trim()
-  $null = $secrets.Add($context)
-  $context
+function Get-LegacySession($Claim) {
+  $ctxFile = "$root\state\service\host.context"
+  if (Test-Path -LiteralPath $ctxFile) {
+    $context = (Read-Shared $ctxFile).Trim()
+    $null = $secrets.Add($context)
+    return @{ ContentType = 'application/json'; TimeoutSec = 30; Headers = @{ 'x-pe-context' = $context; 'X-Pe-Runtime-Service' = 'host' } }
+  }
+  Connect-Host $Claim
 }
 
 function Invoke-LegacyAction($Claim, [string]$Key, $InputBody) {
-  $context = Get-LegacyContext
+  $as = Get-LegacySession $Claim
   $id = [guid]::NewGuid().ToString()
   $url = "http://127.0.0.1:$($Claim.port)"
-  $headers = @{ 'x-pe-context' = $context; 'X-Pe-Runtime-Service' = 'host' }
   $body = @{ id = $id; key = $Key; target = @{ kind = 'host' }; input = $InputBody } | ConvertTo-Json -Depth 12 -Compress
-  $row = Invoke-RestMethod "$url/actions" -Method Post -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 30
+  $row = Invoke-RestMethod "$url/actions" -Method Post @as -Body $body
   if ($row.state -eq 'running') {
+    $readAs = @{ TimeoutSec = 15; Headers = $as.Headers }
+    if ($as.WebSession) { $readAs['WebSession'] = $as.WebSession }
     $row = Wait-Until 30 "Action $Key settling" {
-      $rows = @(Invoke-RestMethod "$url/actions?id=$id&wait=5000" -Headers $headers -TimeoutSec 15)
+      $rows = @(Invoke-RestMethod "$url/actions?id=$id&wait=5000" @readAs)
       if ($rows.Count -and $rows[0].state -ne 'running') { $rows[0] }
     }
   }
@@ -83,11 +112,9 @@ function Invoke-LegacyAction($Claim, [string]$Key, $InputBody) {
 }
 
 function Invoke-LegacyCall($Claim, [string]$Key, $RequestBody = $null) {
-  $context = Get-LegacyContext
-  $url = "http://127.0.0.1:$($Claim.port)"
-  $headers = @{ 'x-pe-context' = $context; 'X-Pe-Runtime-Service' = 'host' }
+  $as = Get-LegacySession $Claim
   $payload = if ($null -eq $RequestBody) { @{ key = $Key } } else { @{ key = $Key; request = $RequestBody } }
-  Invoke-RestMethod "$url/call" -Method Post -Headers $headers -ContentType 'application/json' -Body ($payload | ConvertTo-Json -Depth 10 -Compress) -TimeoutSec 30
+  Invoke-RestMethod "http://127.0.0.1:$($Claim.port)/call" -Method Post @as -Body ($payload | ConvertTo-Json -Depth 10 -Compress)
 }
 
 function Invoke-HostCall($Claim, [string]$Key, $RequestBody = $null) {
@@ -112,7 +139,8 @@ function New-LegacyUpdatePlan([string]$Current, [string]$Latest, [string]$Msi, [
 function Request-LegacyUpdate([string]$PlanId) {
   $claim = Read-Json "$root\state\service\host.json"
   if ($claim.token) { $null = $secrets.Add($claim.token) }
-  $context = Get-LegacyContext
+  $context = (Read-Shared "$root\state\service\host.context").Trim()
+  $null = $secrets.Add($context)
   Wait-Until 60 '0.7.54 Host admitting the update' {
     $refusal = 'no refusal'
     try {
@@ -130,7 +158,7 @@ function Request-LegacyUpdate([string]$PlanId) {
 
 function Wait-LegacyUpdate([string]$RequestId) {
   $path = "$oldSdk\sessions\updates\$RequestId.progress.json"
-  Wait-Until 300 'The 0.7.54 update finishing' { $record = Read-Json $path; if ($record.state -ne 'running') { $record } }
+  Wait-Until 240 'The 0.7.54 update finishing' { $record = Read-Json $path; if ($record.state -ne 'running') { $record } }
 }
 
 function Save-LegacyUpdate([string]$Name, [string]$RequestId) {
@@ -138,12 +166,23 @@ function Save-LegacyUpdate([string]$Name, [string]$RequestId) {
   Get-ChildItem "$oldSdk\sessions\updates" -Filter "$RequestId*" -ErrorAction SilentlyContinue | Copy-Item -Destination $target.FullName -Recurse -Force
 }
 
+# Resolves .lnk shortcut targets in a bounded child process so COM never blocks the main proof runspace.
 function Read-ShortcutTargets([string[]]$Shortcuts) {
-  $shell = New-Object -ComObject WScript.Shell
-  @($Shortcuts | ForEach-Object {
-      $lnk = $shell.CreateShortcut($_)
-      [ordered]@{ path = $_; target = $lnk.TargetPath; arguments = $lnk.Arguments }
-    })
+  if (!$Shortcuts -or !$Shortcuts.Count) { return @() }
+  $listPath = "$work\shortcuts-$([guid]::NewGuid().ToString('N')).json"
+  [IO.File]::WriteAllText($listPath, (@($Shortcuts) | ConvertTo-Json -Compress))
+  $script = @"
+`$ErrorActionPreference = 'Stop'
+`$paths = @(Get-Content -LiteralPath '$($listPath.Replace("'", "''"))' -Raw | ConvertFrom-Json)
+`$shell = New-Object -ComObject WScript.Shell
+`$rows = @(`$paths | ForEach-Object { `$l = `$shell.CreateShortcut(`$_); [ordered]@{ path = `$_; target = `$l.TargetPath; arguments = `$l.Arguments } })
+ConvertTo-Json -InputObject `$rows -Compress
+"@
+  try {
+    $run = Invoke-Tool "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" @('-NoProfile', '-NonInteractive', '-Command', $script) 15
+    Need ($run.exitCode -eq 0 -and $run.stdout.Trim()) "Reading shortcuts exited $($run.exitCode): $($run.stderr)"
+    @($run.stdout.Trim() | ConvertFrom-Json)
+  } finally { Remove-Item -LiteralPath $listPath -Force -ErrorAction SilentlyContinue }
 }
 
 function Get-SeededHashes([string[]]$Paths) {
@@ -158,16 +197,188 @@ function Confirm-SeededHashes($Expected) {
   Need (!$mismatches.Count) "Seeded user files changed or missing: $($mismatches.path -join ', ')"
 }
 
+function Get-PublishedMsi($Release) {
+  $msi = "$work\published-$($Release.version).msi"
+  if (!(Test-Path -LiteralPath $msi)) {
+    Invoke-WebRequest -Uri $Release.url -OutFile $msi -UseBasicParsing -TimeoutSec 180
+  }
+  $hash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash
+  Need ($hash -eq $Release.sha256) "Downloaded $($Release.version) MSI hash $hash != expected $($Release.sha256)"
+  $msi
+}
+
 function Reset-CleanMachine {
   Get-InstalledProduct | ForEach-Object { $null = Invoke-Msi "/x $($_.PSChildName)" "reset-$($_.DisplayVersion)" }
   Get-Process Pe.Host, Pe.Host.Tray, Revit -ErrorAction SilentlyContinue | Stop-Process -Force
   $docsPe = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Pe.Tools'
-  Wait-Until 30 'Clearing machine before 0.7.54 install' {
+  Wait-Until 30 'Clearing machine before published install' {
     foreach ($path in $root, $product.sdkStateRoot, $oldSdk, $addins, $docsPe) {
       if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop }
     }
     $true
   } | Out-Null
+}
+
+function Install-AndSeedLegacy($Release, [string]$Tag) {
+  Reset-CleanMachine
+  $oldMsi = Get-PublishedMsi $Release
+  $null = Invoke-Msi "/i `"$oldMsi`"" "install-$Tag"
+  $claim = Wait-LegacyHost $Release.version
+  $oldProcs = @(Get-Process Pe.Host -ErrorAction SilentlyContinue | ForEach-Object { $_.Path })
+  Need ($oldProcs.Count -eq 1 -and $oldProcs[0] -eq "$root\bin\host\Pe.Host.exe") "$($Release.version) Host processes: $($oldProcs -join ', ')"
+  Need (Test-Path -LiteralPath "$root\state\service\host.json") "$($Release.version) missing state\service\host.json"
+
+  $base = "http://127.0.0.1:$($claim.port)"
+  $as = Get-LegacySession $claim
+  $seededItems = [ordered]@{}
+  $notSeeded = [Collections.Generic.List[string]]::new()
+
+  try {
+    $null = Invoke-RestMethod "$base/host/update/automatic" -Method Post @as -Body '{"enabled":false}'
+    $seededItems['automaticOff'] = (Test-Path -LiteralPath "$root\state\host-update-automatic-off")
+  } catch { $notSeeded.Add("automatic-update: $($_.Exception.Message)") }
+
+  $pageHtml = "<!doctype html><title>Upgrade Proof $($Release.version)</title><p>Seeded in $($Release.version)</p>"
+  $savedJson = "{`"seededIn`":`"$($Release.version)`",`"flowCfm`":525,`"notes`":`"real-user-state`"}"
+  $pageKey = 'page:@upgrade-proof-pod/pages/upgrade-proof-page'
+
+  try {
+    $pubBody = @{ kind = 'page'; slug = 'upgrade-proof-page'; title = "Upgrade Proof $($Release.version)"; html = $pageHtml } | ConvertTo-Json -Compress
+    $pub = Invoke-RestMethod "$base/pe/pages/publish" -Method Post @as -Body $pubBody
+    Need ($pub.ok -and $pub.slug -eq 'upgrade-proof-page') "page.publish returned: $($pub | ConvertTo-Json -Compress)"
+    $promoted = Invoke-LegacyAction $claim 'pod.promote' @{ page = 'upgrade-proof-page'; id = 'upgrade-proof-pod'; name = 'Upgrade Proof Pod' }
+    Need ($promoted.result.key -eq $pageKey) "Unexpected promoted key: $($promoted.result.key)"
+    $seededItems['pod'] = $true
+  } catch { $notSeeded.Add("pod: $($_.Exception.Message)") }
+
+  if ($seededItems['pod']) {
+    try {
+      $null = Invoke-LegacyAction $claim 'pod.member.write' @{ pod = 'upgrade-proof-pod'; path = 'data/saved-values.json'; content = $savedJson }
+      $seededItems['savedValues'] = $true
+    } catch { $notSeeded.Add("savedValues: $($_.Exception.Message)") }
+  }
+
+  try {
+    $null = Invoke-LegacyAction $claim 'settings.tiers.write' @{ owner = 'toolbar'; tier = 'user'; path = @('ribbon'); value = $pageKey; expectedSha256 = $null }
+    $seededItems['toolbarSetting'] = $true
+  } catch { $notSeeded.Add("toolbarSetting: $($_.Exception.Message)") }
+
+  $docsPe = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Pe.Tools'
+  $paths = [Collections.Generic.List[string]]::new()
+  if ($seededItems['pod']) {
+    $paths.Add("$docsPe\Pods\upgrade-proof-pod\pod.json")
+    $paths.Add("$docsPe\Pods\upgrade-proof-pod\pages\upgrade-proof-page\index.html")
+  }
+  if ($seededItems['savedValues']) { $paths.Add("$docsPe\Pods\upgrade-proof-pod\data\saved-values.json") }
+  if ($seededItems['toolbarSetting']) { $paths.Add("$docsPe\Settings\toolbar.json") }
+  if ($seededItems['automaticOff']) { $paths.Add("$root\state\host-update-automatic-off") }
+
+  $hashes = Get-SeededHashes $paths.ToArray()
+  Need ($hashes.Count -gt 0 -and @($hashes | Where-Object { !$_.exists }).Count -eq 0) "Missing seeded files for $Tag`: $($hashes | ConvertTo-Json -Compress)"
+  $record = [ordered]@{
+    version = $Release.version
+    host = Format-Claim $claim
+    seededItems = $seededItems
+    notSeeded = $notSeeded.ToArray()
+    hashes = $hashes
+    pageHtml = $pageHtml
+    savedJson = $savedJson
+    pageKey = $pageKey
+    autostart = (Read-Profile).autostart
+  }
+  Save-Json $record "$out/seeded-$Tag.json"
+  $record
+}
+
+function Confirm-UpgradedState($Seed, [string]$Tag, [switch]$TestAutostartAndShortcut) {
+  $newClaim = Wait-Host $now.candidate.version '' 90
+  Need ($newClaim.port -eq 5180) "Upgraded Host port $($newClaim.port) != 5180"
+  $mcpFind = Invoke-McpFind $newClaim
+  Need ($mcpFind.commit -eq $now.candidate.sourceRevision) "Upgraded Host commit $($mcpFind.commit) != $($now.candidate.sourceRevision)"
+
+  $hostProcs = @(Get-Process Pe.Host -ErrorAction SilentlyContinue | ForEach-Object { $_.Path })
+  Need ($hostProcs.Count -eq 1 -and $hostProcs[0] -eq "$root\apps\host\Pe.Host.exe") "Expected 1 new Host, found: $($hostProcs -join ', ')"
+  Need (!(Test-Path -LiteralPath "$root\bin\host\Pe.Host.exe")) 'Old bin\host\Pe.Host.exe was left behind'
+  Need (@(Get-InstalledProduct).Count -eq 1) "Upgrade left $(@(Get-InstalledProduct).Count) registered products"
+
+  $profile = Read-Profile
+  $shortcuts = Read-ShortcutTargets $profile.shortcuts
+  Need ($profile.path -eq 1) "Expected 1 shims PATH entry, found $($profile.path)"
+  Need ($profile.autostart -eq "`"$root\apps\host\Pe.Host.exe`"") "Autostart points to: $($profile.autostart)"
+  Need ($shortcuts.Count -ge 1 -and @($shortcuts | Where-Object { $_.target -ne "$root\apps\host\Pe.Host.exe" }).Count -eq 0) "Shortcuts point to: $($shortcuts | ConvertTo-Json -Compress)"
+
+  $addinFiles = @(Get-ChildItem $addins -Recurse -File -Filter '*.addin' -ErrorAction SilentlyContinue | ForEach-Object {
+      [ordered]@{ rel = $_.FullName.Substring($addins.Length + 1); text = (Get-Content -LiteralPath $_.FullName -Raw) }
+    })
+  $staleAddins = @($addinFiles | Where-Object { $_.rel -match '(^|\\)(Pe\.App\.addin|!!Pe\.Revit\.Sdk\.Bootstrap\.addin|Pe\.Revit\.Bridge\.addin)$' })
+  Need (!$staleAddins.Count) "Stale old add-in manifests remain: $($staleAddins.rel -join ', ')"
+  foreach ($year in @((Read-Json "$root\product.install.json").years)) {
+    $m = @($addinFiles | Where-Object { $_.rel -eq "$year\PeTools.addin" })[0]
+    Need ($m -and $m.text -match [regex]::Escape("$root\addins\Pe.App\$year\Pe.App.dll")) "Missing or wrong $year\PeTools.addin"
+  }
+
+  $autostartRestart = $null
+  $shortcutRestart = $null
+  if ($TestAutostartAndShortcut) {
+    Get-Process Pe.Host, Pe.Host.Tray -ErrorAction SilentlyContinue | Stop-Process -Force
+    $null = Wait-Until 20 'Host stopping before autostart check' { !@(Get-Process Pe.Host, Pe.Host.Tray -ErrorAction SilentlyContinue).Count }
+    $autoExe = $profile.autostart.Trim('"')
+    Start-Process -FilePath $autoExe
+    $afterAuto = Wait-Host $now.candidate.version $newClaim.instanceId 90
+    $autostartRestart = Format-Claim $afterAuto
+
+    Get-Process Pe.Host, Pe.Host.Tray -ErrorAction SilentlyContinue | Stop-Process -Force
+    $null = Wait-Until 20 'Host stopping before shortcut check' { !@(Get-Process Pe.Host, Pe.Host.Tray -ErrorAction SilentlyContinue).Count }
+    Start-Process $profile.shortcuts[0]
+    $afterShortcut = Wait-Host $now.candidate.version $afterAuto.instanceId 90
+    $trayShown = Wait-Until 60 'Tray window appearing from shortcut' {
+      $trays = @(Get-Process Pe.Host.Tray -ErrorAction Stop).Id
+      [PeWindows]::Find('Pe.Tools', $true) | Where-Object { $_.Pid -in $trays } | Select-Object -First 1
+    }
+    $shortcutRestart = [ordered]@{ host = Format-Claim $afterShortcut; trayPid = $trayShown.Pid }
+    $newClaim = $afterShortcut
+  }
+
+  Confirm-SeededHashes $Seed.hashes
+  $readback = [ordered]@{}
+  if ($Seed.seededItems['pod']) {
+    $pods = Invoke-HostCall $newClaim 'pod.list'
+    Need (@($pods.pods | Where-Object id -eq 'upgrade-proof-pod').Count -eq 1) '0.7.55 pod.list missing seeded pod'
+    $pageMember = Invoke-HostCall $newClaim 'pod.member.read' @{ pod = 'upgrade-proof-pod'; path = 'pages/upgrade-proof-page/index.html' }
+    Need ($pageMember.content -eq $Seed.pageHtml) "0.7.55 page HTML mismatch: $($pageMember.content)"
+    $readback['pod'] = 'upgrade-proof-pod'
+  }
+  if ($Seed.seededItems['savedValues']) {
+    $member = Invoke-HostCall $newClaim 'pod.member.read' @{ pod = 'upgrade-proof-pod'; path = 'data/saved-values.json' }
+    Need ($member.content -eq $Seed.savedJson) "0.7.55 saved-values mismatch: $($member.content)"
+    $readback['savedValues'] = $member.sha256
+  }
+  if ($Seed.seededItems['toolbarSetting']) {
+    $tiers = Invoke-HostCall $newClaim 'settings.tiers.read' @{ owner = 'toolbar' }
+    $userTier = @($tiers.tiers | Where-Object tier -eq 'user')[0]
+    Need ($userTier.json.ribbon -eq $Seed.pageKey) "0.7.55 toolbar setting mismatch: $($tiers | ConvertTo-Json -Compress -Depth 6)"
+    $readback['toolbarRibbon'] = $userTier.json.ribbon
+  }
+  if ($Seed.seededItems['automaticOff']) {
+    $as = Connect-Host $newClaim
+    $upd = Invoke-RestMethod "http://127.0.0.1:$($newClaim.port)/host/update" @as
+    Need ($upd.automatic -eq $false) "0.7.55 automatic update setting lost: automatic=$($upd.automatic)"
+    $readback['automatic'] = $upd.automatic
+  }
+
+  $summary = [ordered]@{
+    fromVersion = $Seed.version
+    host = Format-Claim $newClaim
+    commit = $mcpFind.commit
+    hostCount = @(Get-Process Pe.Host -ErrorAction SilentlyContinue).Count
+    shortcuts = $shortcuts
+    autostartRestart = $autostartRestart
+    shortcutRestart = $shortcutRestart
+    readback = $readback
+    notSeeded = $Seed.notSeeded
+  }
+  Save-Json $summary "$out/upgrade-verified-$Tag.json"
+  $summary
 }
 
 try {
@@ -254,20 +465,8 @@ try {
   }
 
   Phase 'installed MCP finds no Revit' @('installer started the host') {
-    $url = "http://127.0.0.1:$($now.claim.port)/pe/mcp"; $headers = @{ Accept = 'application/json, text/event-stream' }
-    $call = { param($body) Invoke-WebRequest $url -Method Post -UseBasicParsing -Headers $headers -ContentType 'application/json' -Body ($body | ConvertTo-Json -Depth 6) -TimeoutSec 30 }
-    $hello = & $call @{ jsonrpc = '2.0'; id = 1; method = 'initialize'; params = @{ protocolVersion = '2025-11-25'; capabilities = @{}; clientInfo = @{ name = 'installer-proof'; version = '1' } } }
-    $headers['mcp-session-id'] = [string]$hello.Headers['mcp-session-id']; $headers['mcp-protocol-version'] = '2025-11-25'
-    try {
-      $null = & $call @{ jsonrpc = '2.0'; method = 'notifications/initialized' }
-      Wait-Until 30 'find reading this machine' {
-        $raw = (& $call @{ jsonrpc = '2.0'; id = 2; method = 'tools/call'; params = @{ name = 'find'; arguments = @{} } }).Content
-        $answer = Read-McpBody $raw
-        $machine = ($answer.result.content[0].text | ConvertFrom-Json).machine
-        Need ($machine.host.instanceId -eq $now.claim.instanceId -and $machine.sessions -is [array] -and !$machine.sessions.Count) "find answered: $($answer | ConvertTo-Json -Depth 5 -Compress)"
-        @{ instanceId = $machine.host.instanceId; sessions = $machine.sessions.Count }
-      }
-    } finally { $null = Invoke-WebRequest $url -Method Delete -UseBasicParsing -Headers $headers -TimeoutSec 10 }
+    $payload = Invoke-McpFind $now.claim
+    @{ instanceId = $payload.machine.host.instanceId; sessions = $payload.machine.sessions.Count; commit = $payload.commit }
   }
 
   Phase 'tray window shown' @('PATH, autostart and shortcuts', 'installer started the host') {
@@ -325,57 +524,8 @@ try {
   Phase 'uninstall leaves only user data' @('clean install') { Uninstall-Product $now.footprint $now.files }
 
   Phase '0.7.54 clean install and state seeded' @('uninstall leaves only user data', 'later releases built') {
-    Reset-CleanMachine
-    $oldMsi = "$work\published-$publishedVersion.msi"
-    Invoke-WebRequest -Uri $publishedUrl -OutFile $oldMsi -UseBasicParsing -TimeoutSec 180
-    $oldHash = (Get-FileHash -LiteralPath $oldMsi -Algorithm SHA256).Hash
-    Need ($oldHash -eq $publishedSha256) "Downloaded $publishedVersion MSI hash $oldHash != expected $publishedSha256"
-    $null = Invoke-Msi "/i `"$oldMsi`"" "install-$publishedVersion"
-    $claim = Wait-LegacyHost $publishedVersion
-    $oldProcs = @(Get-Process Pe.Host -ErrorAction SilentlyContinue | ForEach-Object { $_.Path })
-    Need ($oldProcs.Count -eq 1 -and $oldProcs[0] -eq "$root\bin\host\Pe.Host.exe") "0.7.54 Host processes: $($oldProcs -join ', ')"
-    Need (Test-Path -LiteralPath "$root\state\service\host.json") '0.7.54 missing state\service\host.json'
-    Need (Test-Path -LiteralPath "$addins\2026\Pe.App.addin") '0.7.54 missing Addins\2026\Pe.App.addin'
-
-    $ctx = Get-LegacyContext
-    $headers = @{ 'x-pe-context' = $ctx; 'X-Pe-Runtime-Service' = 'host' }
-    $base = "http://127.0.0.1:$($claim.port)"
-    $null = Invoke-RestMethod "$base/host/update/automatic" -Method Post -Headers $headers -ContentType 'application/json' -Body '{"enabled":false}' -TimeoutSec 15
-    $pubBody = @{
-      kind = 'page'; slug = 'upgrade-proof-page'; title = 'Upgrade Proof Page'
-      html = '<!doctype html><title>Upgrade Proof</title><p>Seeded in 0.7.54</p>'
-    } | ConvertTo-Json -Compress
-    $pub = Invoke-RestMethod "$base/pe/pages/publish" -Method Post -Headers $headers -ContentType 'application/json' -Body $pubBody -TimeoutSec 30
-    Need ($pub.ok -and $pub.slug -eq 'upgrade-proof-page') "page.publish returned: $($pub | ConvertTo-Json -Compress)"
-
-    $promoted = Invoke-LegacyAction $claim 'pod.promote' @{ page = 'upgrade-proof-page'; id = 'upgrade-proof-pod'; name = 'Upgrade Proof Pod' }
-    $pageKey = $promoted.result.key
-    Need ($pageKey -eq 'page:@upgrade-proof-pod/pages/upgrade-proof-page') "Unexpected promoted key: $pageKey"
-
-    $savedJson = '{"seededIn":"0.7.54","flowCfm":525,"notes":"real-user-state"}'
-    $null = Invoke-LegacyAction $claim 'pod.member.write' @{ pod = 'upgrade-proof-pod'; path = 'data/saved-values.json'; content = $savedJson }
-    $null = Invoke-LegacyAction $claim 'settings.tiers.write' @{ owner = 'toolbar'; tier = 'user'; path = @('ribbon'); value = $pageKey; expectedSha256 = $null }
-
-    $podsBefore = Invoke-LegacyCall $claim 'pod.list'
-    $memberBefore = Invoke-LegacyCall $claim 'pod.member.read' @{ pod = 'upgrade-proof-pod'; path = 'data/saved-values.json' }
-    $tiersBefore = Invoke-LegacyCall $claim 'settings.tiers.read' @{ owner = 'toolbar' }
-    Need (@($podsBefore.pods | Where-Object id -eq 'upgrade-proof-pod').Count -eq 1) '0.7.54 pod.list missing seeded pod'
-    Need ($memberBefore.content -eq $savedJson) "0.7.54 pod.member.read mismatch: $($memberBefore.content)"
-    $userTierBefore = @($tiersBefore.tiers | Where-Object tier -eq 'user')[0]
-    Need ($userTierBefore.json.ribbon -eq $pageKey) "0.7.54 settings.tiers.read mismatch: $($tiersBefore | ConvertTo-Json -Compress -Depth 6)"
-
-    $docsPe = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Pe.Tools'
-    $seededPaths = @(
-      "$docsPe\Pods\upgrade-proof-pod\pod.json",
-      "$docsPe\Pods\upgrade-proof-pod\pages\upgrade-proof-page\index.html",
-      "$docsPe\Pods\upgrade-proof-pod\data\saved-values.json",
-      "$docsPe\Settings\toolbar.json"
-    )
-    $now.seeded = Get-SeededHashes $seededPaths
-    Need (@($now.seeded | Where-Object { !$_.exists }).Count -eq 0) "Missing seeded files: $($now.seeded | ConvertTo-Json -Compress)"
-    $now.savedJson = $savedJson
-    $now.pageKey = $pageKey
-    Save-Json ([ordered]@{ host = Format-Claim $claim; seeded = $now.seeded; autostart = (Read-Profile).autostart }) "$out/upgrade-state-before.json"
+    $now.seed054 = Install-AndSeedLegacy $published054 '0.7.54'
+    Need (!$now.seed054.notSeeded.Count) "0.7.54 seeding missed: $($now.seed054.notSeeded -join '; ')"
 
     $served = (New-Item -ItemType Directory -Force "$work\served").FullName
     Copy-Item -LiteralPath $now.candidate.msi -Destination $served -Force
@@ -387,21 +537,21 @@ try {
     $server = Start-Process "$work\image\LocalApp\Positive Energy\Pe.Tools\apps\runtime\node.exe" -ArgumentList (Join-Arguments @("$PSScriptRoot\staged-asset.mjs", $served, $portFile)) -WindowStyle Hidden -PassThru
     $now.server = $server.Id
     $now.port = [int](Wait-Until 15 'The loopback asset server starting' { Get-Content $portFile -ErrorAction Stop })
-    @{ host = Format-Claim $claim; seededFiles = $now.seeded.Count; serverPort = $now.port }
+    @{ host = $now.seed054.host; seededFiles = $now.seed054.hashes.Count; serverPort = $now.port }
   }
 
   Phase '0.7.54 refuses update with bad hash' @('0.7.54 clean install and state seeded') {
     $before = Read-Json "$root\state\service\host.json"
     if ($before.token) { $null = $secrets.Add($before.token) }
     $wrongHash = (Get-FileHash -LiteralPath $now.servedFailing -Algorithm SHA256).Hash
-    $reqId = Request-LegacyUpdate (New-LegacyUpdatePlan $publishedVersion $now.candidate.version $now.servedCandidate $wrongHash)
+    $reqId = Request-LegacyUpdate (New-LegacyUpdatePlan '0.7.54' $now.candidate.version $now.servedCandidate $wrongHash)
     $record = Wait-LegacyUpdate $reqId
     Save-LegacyUpdate '0.7.54-bad-hash' $reqId
     Need ($record.state -eq 'failed' -and $record.code -eq 'update.download-failed') "Bad-hash record: $($record | ConvertTo-Json -Compress -Depth 6)"
     Need (!$record.installer -and !(Test-Path "$oldSdk\sessions\updates\$reqId.progress.json.msi.log")) 'An installer ran on a tampered download'
-    $after = Wait-LegacyHost $publishedVersion '' 30
+    $after = Wait-LegacyHost '0.7.54' '' 30
     Need ($after.instanceId -eq $before.instanceId) "0.7.54 instance changed on bad hash: $($before.instanceId) -> $($after.instanceId)"
-    Confirm-SeededHashes $now.seeded
+    Confirm-SeededHashes $now.seed054.hashes
     @{ state = $record.state; code = $record.code; host = Format-Claim $after }
   }
 
@@ -409,123 +559,52 @@ try {
     $before = Read-Json "$root\state\service\host.json"
     if ($before.token) { $null = $secrets.Add($before.token) }
     $failHash = (Get-FileHash -LiteralPath $now.servedFailing -Algorithm SHA256).Hash
-    $reqId = Request-LegacyUpdate (New-LegacyUpdatePlan $publishedVersion $now.later $now.servedFailing $failHash)
+    $reqId = Request-LegacyUpdate (New-LegacyUpdatePlan '0.7.54' $now.later $now.servedFailing $failHash)
     $record = Wait-LegacyUpdate $reqId
     Save-LegacyUpdate '0.7.54-failing-msi' $reqId
     $msiLog = "$oldSdk\sessions\updates\$reqId.progress.json.msi.log"
     if (Test-Path -LiteralPath $msiLog) { Confirm-ReachedFailure $msiLog }
     Need ($record.state -eq 'failed' -and $record.exitCode -eq 1603) "Failing-MSI record: $($record | ConvertTo-Json -Compress -Depth 6)"
-    $after = Wait-LegacyHost $publishedVersion '' 90
+    $after = Wait-LegacyHost '0.7.54' '' 90
     $procs = @(Get-Process Pe.Host -ErrorAction SilentlyContinue | ForEach-Object { $_.Path })
     Need ($procs.Count -eq 1 -and $procs[0] -eq "$root\bin\host\Pe.Host.exe") "Host processes after rollback: $($procs -join ', ')"
     Need (@(Get-InstalledProduct).Count -eq 1) "Rollback left $(@(Get-InstalledProduct).Count) registered products"
-    Confirm-SeededHashes $now.seeded
+    Confirm-SeededHashes $now.seed054.hashes
     $memberAfterFail = Invoke-LegacyCall $after 'pod.member.read' @{ pod = 'upgrade-proof-pod'; path = 'data/saved-values.json' }
-    Need ($memberAfterFail.content -eq $now.savedJson) 'User state unreadable after rollback'
+    Need ($memberAfterFail.content -eq $now.seed054.savedJson) 'User state unreadable after rollback'
     @{ state = $record.state; exitCode = $record.exitCode; host = Format-Claim $after }
   }
 
-  Phase '0.7.54 updates itself to 0.7.55' @('0.7.54 clean install and state seeded') {
-    $before = Read-Json "$root\state\service\host.json"
-    if ($before.token) { $null = $secrets.Add($before.token) }
-    $reqId = Request-LegacyUpdate (New-LegacyUpdatePlan $publishedVersion $now.candidate.version $now.servedCandidate $now.candidate.sha256)
+  Phase '0.7.54 failed self-update recovers on one tray click' @('0.7.54 clean install and state seeded') {
+    $reqId = Request-LegacyUpdate (New-LegacyUpdatePlan '0.7.54' $now.candidate.version $now.servedCandidate $now.candidate.sha256)
     $record = Wait-LegacyUpdate $reqId
-    Save-LegacyUpdate '0.7.54-to-0.7.55' $reqId
-    if ($record.exitCode -in 0, 3010) {
-      $deadline = [datetime]::UtcNow.AddSeconds(20)
-      while ([datetime]::UtcNow -lt $deadline -and !(Test-Path -LiteralPath $product.serviceClaim)) { Start-Sleep -Milliseconds 500 }
-    } else {
-      Start-Sleep -Seconds 3
-    }
-
-    $profile = Read-Profile
-    $hostProcs = @(Get-Process Pe.Host -ErrorAction SilentlyContinue | ForEach-Object { [ordered]@{ pid = $_.Id; path = $_.Path } })
-    $trayProcs = @(Get-Process Pe.Host.Tray -ErrorAction SilentlyContinue | ForEach-Object { [ordered]@{ pid = $_.Id; path = $_.Path } })
-    $addinFiles = @(Get-ChildItem $addins -Recurse -File -Filter '*.addin' -ErrorAction SilentlyContinue | ForEach-Object {
-        [ordered]@{ rel = $_.FullName.Substring($addins.Length + 1); text = (Get-Content -LiteralPath $_.FullName -Raw) }
-      })
-    $products = @(Get-InstalledProduct | ForEach-Object { [ordered]@{ code = $_.PSChildName; name = $_.DisplayName; version = $_.DisplayVersion } })
-    $newClaimExists = Test-Path -LiteralPath $product.serviceClaim
-    $oldClaimExists = Test-Path -LiteralPath "$root\state\service\host.json"
-    $httpStatus = $null
-    try {
-      if ($newClaimExists) {
-        $c = Read-Json $product.serviceClaim
-        if ($c.token) { $null = $secrets.Add($c.token) }
-        $httpStatus = Read-Status $c
-      } else {
-        $httpStatus = Invoke-RestMethod 'http://127.0.0.1:5180/host/status' -TimeoutSec 5
-      }
-    } catch { $httpStatus = @{ error = $_.Exception.Message } }
-
-    $snapshot = [ordered]@{
-      updaterRecord = $record
-      hostProcesses = $hostProcs
-      trayProcesses = $trayProcs
-      oldHostExeExists = Test-Path -LiteralPath "$root\bin\host\Pe.Host.exe"
-      oldBinHostExists = Test-Path -LiteralPath "$root\bin\host"
-      newHostExeExists = Test-Path -LiteralPath "$root\apps\host\Pe.Host.exe"
-      oldClaimExists = $oldClaimExists
-      newClaimExists = $newClaimExists
-      profile = [ordered]@{
-        pathCount = $profile.path
-        autostart = $profile.autostart
-        shortcuts = Read-ShortcutTargets $profile.shortcuts
-      }
-      addins = $addinFiles
-      registeredProducts = $products
-      httpStatusImmediate = $httpStatus
-      seededAfter = Get-SeededHashes @($now.seeded | ForEach-Object path)
-    }
-    Save-Json $snapshot "$out/upgrade-after-snapshot.json"
-
-    Need ($record.state -eq 'ok' -and $record.exitCode -in 0, 3010) "0.7.54 updater recorded state=$($record.state) code=$($record.code) exitCode=$($record.exitCode) detail=$($record.detail)"
-    $newClaim = Wait-Host $now.candidate.version $before.instanceId 90
-    $newStatus = Read-Status $newClaim
-    Need ($newStatus.commit -eq $now.candidate.sourceRevision) "Upgraded Host commit $($newStatus.commit) != $($now.candidate.sourceRevision)"
-
-    $finalHostProcs = @(Get-Process Pe.Host -ErrorAction SilentlyContinue | ForEach-Object { $_.Path })
-    Need ($finalHostProcs.Count -eq 1 -and $finalHostProcs[0] -eq "$root\apps\host\Pe.Host.exe") "Expected exactly 1 new Host, found: $($finalHostProcs -join ', ')"
-    Need (!(Test-Path -LiteralPath "$root\bin\host\Pe.Host.exe")) 'Old bin\host\Pe.Host.exe was left behind'
-    Need ($profile.path -eq 1) "Expected 1 shims PATH entry, found $($profile.path)"
-    Need ($profile.autostart -eq "`"$root\apps\host\Pe.Host.exe`"") "Autostart points to: $($profile.autostart)"
-    $shortcuts = Read-ShortcutTargets $profile.shortcuts
-    Need ($shortcuts.Count -ge 1 -and @($shortcuts | Where-Object { $_.target -notlike "$root\apps\host\*" }).Count -eq 0) "Shortcuts point to: $($shortcuts | ConvertTo-Json -Compress)"
-    Need (@(Get-InstalledProduct).Count -eq 1) "Upgrade left $(@(Get-InstalledProduct).Count) registered products"
-
-    $staleAddins = @($addinFiles | Where-Object { $_.rel -match '(^|\\)Pe\.App\.addin$' })
-    Need (!$staleAddins.Count) "Stale 0.7.54 add-in manifests remain: $($staleAddins.rel -join ', ')"
-    $addin2026 = @($addinFiles | Where-Object { $_.rel -eq '2026\PeTools.addin' })[0]
-    Need ($addin2026 -and $addin2026.text -match [regex]::Escape("$root\addins\Pe.App\2026\Pe.App.dll")) "2026 PeTools.addin missing or wrong target"
-
-    $pea = Invoke-Tool "$root\shims\pea.cmd" @('find', '--json')
-    Need ($pea.exitCode -eq 0) "pea find after upgrade exited $($pea.exitCode): $($pea.stdout) $($pea.stderr)"
-    $peaParsed = $pea.stdout | ConvertFrom-Json
-    Need ($peaParsed.machine.host.instanceId -eq $newClaim.instanceId) "pea find found wrong host: $($peaParsed.machine.host.instanceId) vs $($newClaim.instanceId)"
-
-    Start-Process $profile.shortcuts[0]
-    $trayShown = Wait-Until 60 'Upgraded tray window appearing' {
+    Save-LegacyUpdate '0.7.54-self-update-recovery' $reqId
+    Need ($record.state -eq 'failed' -and $record.code -eq 'update.recovery-incomplete' -and $record.exitCode -eq 0) "Unexpected self-update record: $($record | ConvertTo-Json -Compress -Depth 6)"
+    $deadProcs = @(Get-Process Pe.Host -ErrorAction SilentlyContinue)
+    Need ($deadProcs.Count -eq 0) "Expected 0 running Hosts before tray click, found $($deadProcs.Count)"
+    $shortcut = (Read-Profile).shortcuts[0]
+    Start-Process $shortcut
+    $trayShown = Wait-Until 60 'Tray window appearing on one click' {
       $trays = @(Get-Process Pe.Host.Tray -ErrorAction Stop).Id
       [PeWindows]::Find('Pe.Tools', $true) | Where-Object { $_.Pid -in $trays } | Select-Object -First 1
     }
+    $verified = Confirm-UpgradedState $now.seed054 '0.7.54-tray-recovery'
+    [ordered]@{ updaterCode = $record.code; trayPid = $trayShown.Pid; verified = $verified }
+  }
 
-    Confirm-SeededHashes $now.seeded
-    $podsAfter = Invoke-HostCall $newClaim 'pod.list'
-    $memberAfter = Invoke-HostCall $newClaim 'pod.member.read' @{ pod = 'upgrade-proof-pod'; path = 'data/saved-values.json' }
-    $tiersAfter = Invoke-HostCall $newClaim 'settings.tiers.read' @{ owner = 'toolbar' }
-    Save-Json ([ordered]@{ pods = $podsAfter; member = $memberAfter; tiers = $tiersAfter }) "$out/upgrade-readback.json"
-    Need (@($podsAfter.pods | Where-Object id -eq 'upgrade-proof-pod').Count -eq 1) '0.7.55 pod.list missing seeded pod'
-    Need ($memberAfter.content -eq $now.savedJson) "0.7.55 pod.member.read mismatch: $($memberAfter.content)"
-    $userTierAfter = @($tiersAfter.tiers | Where-Object tier -eq 'user')[0]
-    Need ($userTierAfter.json.ribbon -eq $now.pageKey) "0.7.55 settings.tiers.read mismatch: $($tiersAfter | ConvertTo-Json -Compress -Depth 6)"
+  Phase '0.7.54 hand upgrade to candidate' @('uninstall leaves only user data', 'later releases built') {
+    $seed = Install-AndSeedLegacy $published054 '0.7.54-hand'
+    Need (!$seed.notSeeded.Count) "0.7.54 hand-upgrade seeding missed: $($seed.notSeeded -join '; ')"
+    $null = [PeWindows]::DrainEvents()
+    $null = Invoke-Msi "/i `"$($now.candidate.msi)`"" 'hand-upgrade-from-0.7.54'
+    Confirm-UpgradedState $seed '0.7.54-hand' -TestAutostartAndShortcut
+  }
 
-    [ordered]@{
-      host = Format-Claim $newClaim
-      commit = $newStatus.commit
-      hostCount = $finalHostProcs.Count
-      trayPid = $trayShown.Pid
-      seededVerified = $now.seeded.Count
-    }
+  Phase '0.7.42 hand upgrade to candidate' @('uninstall leaves only user data', 'later releases built') {
+    $seed = Install-AndSeedLegacy $published042 '0.7.42-hand'
+    $null = [PeWindows]::DrainEvents()
+    $null = Invoke-Msi "/i `"$($now.candidate.msi)`"" 'hand-upgrade-from-0.7.42'
+    Confirm-UpgradedState $seed '0.7.42-hand' -TestAutostartAndShortcut
   }
 } finally {
   if ($now.server) { Stop-Process -Id $now.server -Force -ErrorAction SilentlyContinue }
