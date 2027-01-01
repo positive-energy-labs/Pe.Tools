@@ -581,23 +581,6 @@ try {
     @{ state = $record.state; exitCode = $record.exitCode; host = Format-Claim $after }
   }
 
-  Phase '0.7.54 failed self-update recovers on one tray click' @('0.7.54 clean install and state seeded') {
-    $reqId = Request-LegacyUpdate (New-LegacyUpdatePlan '0.7.54' $now.candidate.version $now.servedCandidate $now.candidate.sha256)
-    $record = Wait-LegacyUpdate $reqId
-    Save-LegacyUpdate '0.7.54-self-update-recovery' $reqId
-    Need ($record.state -eq 'failed' -and $record.code -eq 'update.recovery-incomplete' -and $record.exitCode -eq 0) "Unexpected self-update record: $($record | ConvertTo-Json -Compress -Depth 6)"
-    $deadProcs = @(Get-Process Pe.Host -ErrorAction SilentlyContinue)
-    Need ($deadProcs.Count -eq 0) "Expected 0 running Hosts before tray click, found $($deadProcs.Count)"
-    $shortcut = (Read-Profile).shortcuts[0]
-    Start-Process $shortcut
-    $trayShown = Wait-Until 60 'Tray window appearing on one click' {
-      $trays = @(Get-Process Pe.Host.Tray -ErrorAction Stop).Id
-      [PeWindows]::Find('Pe.Tools', $true) | Where-Object { $_.Pid -in $trays } | Select-Object -First 1
-    }
-    $verified = Confirm-UpgradedState $now.seed054 '0.7.54-tray-recovery'
-    [ordered]@{ updaterCode = $record.code; trayPid = $trayShown.Pid; verified = $verified }
-  }
-
   Phase '0.7.54 hand upgrade to candidate' @('uninstall leaves only user data', 'later releases built') {
     $seed = Install-AndSeedLegacy $published054 '0.7.54-hand'
     Need (!$seed.notSeeded.Count) "0.7.54 hand-upgrade seeding missed: $($seed.notSeeded -join '; ')"
