@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, test } from "vite-plus/test";
+import { holdExpectsEdits, verifyHoldSnapshot, type HoldSnapshot } from "./src/hold-snapshot.ts";
 import { rideRestarts, type Restart } from "./src/host-gap.ts";
 import { installedHold } from "./src/installed-hold.ts";
 import { prove } from "./src/outcome.ts";
@@ -64,7 +65,11 @@ const hold = async ({
   harness?: string;
 }) => {
   const started = Date.now();
-  const look = async () => ({ model: await script(MODEL), pipes: await script(PIPES) });
+  const expectEdits = holdExpectsEdits();
+  const look = async (): Promise<HoldSnapshot> => ({
+    model: (await script(MODEL)) as HoldSnapshot["model"],
+    pipes: (await script(PIPES)) as HoldSnapshot["pipes"],
+  });
   const say = (what: string, value: unknown) => {
     writeFileSync(join(evidence, `${what}.json`), JSON.stringify(value, null, 2));
     console.log(`HOLD ${what} ${JSON.stringify(value)}`);
@@ -95,6 +100,7 @@ const hold = async ({
     launchId: revit.launchId,
     match: revit.match.action,
     lane: installed ? "installed" : "dev",
+    expectEdits,
     commit,
     harness: harness ?? commit,
     addinCommit: installed ? commit : null,
@@ -112,7 +118,7 @@ const hold = async ({
   console.log(`HOLD kept ${seen.size} receipts`);
   const after = await look();
   say("after", after);
-  expect(after).toEqual(before);
+  verifyHoldSnapshot(before, after, { expectEdits });
 };
 
 test(

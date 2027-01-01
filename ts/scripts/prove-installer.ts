@@ -31,7 +31,8 @@ const USAGE = `prove-installer <pack | lifecycle | revit | install | hold> [opti
   --report FILE         lifecycle: read this load report instead of a made-up one. Only its hash and counts are kept
   --years 2025,2026     revit: which Revits to prove (default: every one installed here that the candidate supports)
   --smart-app-control   lifecycle: leave Smart App Control on in the Sandbox
-  --throwaway-machine   install, lifecycle: install on THIS machine. Only for one that is deleted afterwards`;
+  --throwaway-machine   install, lifecycle: install on THIS machine. Only for one that is deleted afterwards
+  --expect-edits        hold: allow edits to the disposable model without failing the hold`;
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -42,6 +43,7 @@ const { positionals, values } = parseArgs({
     years: { type: "string" },
     "smart-app-control": { type: "boolean", default: false },
     "throwaway-machine": { type: "boolean", default: false },
+    "expect-edits": { type: "boolean", default: false },
     help: { type: "boolean", default: false },
   },
 });
@@ -169,6 +171,7 @@ function install() {
 function hold() {
   run("cmd.exe", ["/d", "/c", "pnpm --dir ts install --frozen-lockfile --prefer-offline"]);
   process.env.PE_INSTALLED_HOLD = "1";
+  if (values["expect-edits"]) process.env.PE_HOLD_EXPECT_EDITS = "1";
   run("cmd.exe", ["/d", "/c", "pnpm --dir ts/tests/proofs exec vp test run hold.proof.ts"]);
 }
 
@@ -406,6 +409,7 @@ if (values.help || !command) {
   console.log(USAGE);
   process.exit(values.help ? 0 : 2);
 }
+need(!values["expect-edits"] || command === hold, "--expect-edits is only for hold.");
 if (process.platform !== "win32") {
   need(
     !values["throwaway-machine"] && !values.report,
