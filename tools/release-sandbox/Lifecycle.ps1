@@ -603,7 +603,7 @@ try {
     $verified
   }
 
-  Phase '0.7.54 hand upgrade with Revit open (observe)' @('uninstall leaves only user data', 'later releases built') {
+  Phase '0.7.54 hand upgrade with Revit open blocked cleanly' @('uninstall leaves only user data', 'later releases built') {
     $seed = Install-AndSeedLegacy $published054 '0.7.54-revit-open'
     Need (!$seed.notSeeded.Count) "0.7.54 revit-open seeding missed: $($seed.notSeeded -join '; ')"
     $oldAddinDll = "$addins\2026\Pe.App\Pe.App.dll"
@@ -614,84 +614,171 @@ try {
     $pendingBefore = & $readPending
     $null = [PeWindows]::DrainEvents()
 
-    $obs = [ordered]@{
-      oldAddinDll = $oldAddinDll
-      pendingBefore = $pendingBefore
-    }
+    $obs = [ordered]@{ oldAddinDll = $oldAddinDll; pendingBefore = $pendingBefore }
 
     Invoke-WithRevitStandIn $oldAddinDll {
       $standIn = @(Get-Process Revit -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$work\Revit.exe" })[0]
       Need ($null -ne $standIn) 'Stand-in Revit.exe not found'
       $obs['standInPidBefore'] = $standIn.Id
 
-      $res = Invoke-Msi "/i `"$($now.candidate.msi)`"" 'hand-upgrade-0.7.54-revit-open' @(0, 3010, 1603)
+      $res = Invoke-Msi "/i `"$($now.candidate.msi)`"" 'hand-upgrade-0.7.54-revit-open' @(1603)
       $obs['msiExitCode'] = $res.exitCode
       $stillUp = Get-Process -Id $standIn.Id -ErrorAction SilentlyContinue
       $obs['standInSurvived'] = ($null -ne $stillUp -and !$stillUp.HasExited)
-      $obs['pendingAfterWhileOpen'] = & $readPending
+      Need $obs['standInSurvived'] 'Stand-in Revit exited during blocked 0.7.54 upgrade'
 
+      $oldClaim = Wait-LegacyHost '0.7.54' '' 30
+      Need ($oldClaim.instanceId -eq $seed.host.instanceId -and $oldClaim.pid -eq $seed.host.pid) "0.7.54 Host changed during blocked upgrade: $($seed.host.instanceId)/$($seed.host.pid) -> $($oldClaim.instanceId)/$($oldClaim.pid)"
+      Confirm-SeededHashes $seed.hashes
+      Need (!(Test-Path -LiteralPath "$root\apps\host\Pe.Host.exe") -and !(Test-Path -LiteralPath "$addins\2026\PeTools.addin")) 'Blocked 0.7.54 upgrade left 0.7.55 files behind'
+      $products = @(Get-InstalledProduct)
+      Need ($products.Count -eq 1 -and $products[0].DisplayVersion -eq '0.7.54') "Unexpected products after blocked 0.7.54 upgrade: $(@($products.DisplayVersion) -join ', ')"
+      $obs['legacyHost'] = Format-Claim $oldClaim
+    }
+
+    $pendingAfter = & $readPending
+    $newPending = @($pendingAfter | Where-Object { $_ -notin $pendingBefore })
+    Need (!$newPending.Count) "Blocked 0.7.54 upgrade added pending-reboot entries: $($newPending -join '; ')"
+    $obs['pendingAdded'] = $newPending
+    Save-Json $obs "$out/revit-open-0.7.54-upgrade.json"
+    [ordered]@{ msiExitCode = $obs.msiExitCode; standInSurvived = $obs.standInSurvived; host = $obs.legacyHost; pendingAdded = 0 }
+  }
+
+  Phase '0.7.42 hand upgrade with Revit open (observe)' @('uninstall leaves only user data', 'later releases built') {
+    $seed = Install-AndSeedLegacy $published042 '0.7.42-revit-open'
+    $dlls = @(Get-ChildItem "$addins\2026" -Filter '*.addin' -File -ErrorAction SilentlyContinue | ForEach-Object {
+        $txt = Get-Content -LiteralPath $_.FullName -Raw
+        if ($txt -match '<Assembly>([^<]+)</Assembly>') {
+          [IO.Path]::GetFullPath((Join-Path "$addins\2026" $Matches[1].Trim()))
+        }
+      } | Sort-Object -Unique)
+    Need ($dlls.Count -ge 1 -and @($dlls | Where-Object { !(Test-Path -LiteralPath $_) }).Count -eq 0) "0.7.42 Revit 2026 add-in DLLs missing: $($dlls -join ', ')"
+
+    $readPending = {
+      @((Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations | Where-Object { $_ })
+    }
+    $pendingBefore = & $readPending
+    $null = [PeWindows]::DrainEvents()
+
+    $multiStandIn = "$work\revit042\Revit.exe"
+    $null = New-Item -ItemType Directory -Force (Split-Path $multiStandIn)
+    if (!(Test-Path -LiteralPath $multiStandIn)) {
+      Add-Type -OutputAssembly $multiStandIn -OutputType WindowsApplication -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Threading;
+public static class RevitMulti {
+  public static void Main(string[] args) {
+    var held = new List<FileStream>();
+    foreach (var path in args) {
+      try { Assembly.LoadFrom(path); } catch { }
+      try { held.Add(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)); } catch { }
+    }
+    Thread.Sleep(Timeout.Infinite);
+    GC.KeepAlive(held);
+  }
+}
+'@
+    }
+
+    $obs = [ordered]@{ lockedDlls = $dlls; pendingBefore = $pendingBefore }
+    $revit = Start-Process $multiStandIn -ArgumentList (Join-Arguments $dlls) -PassThru
+    try {
+      $null = Wait-Until 15 'Stand-in Revit locking 0.7.42 add-in DLLs' {
+        Need (!$revit.HasExited) 'Stand-in Revit exited'
+        $unlocked = @($dlls | Where-Object {
+            try { [IO.File]::Open($_, 'Open', 'ReadWrite', 'None').Dispose(); $true } catch [IO.IOException], [UnauthorizedAccessException] { $false }
+          })
+        !$unlocked.Count
+      }
+      $obs['standInPidBefore'] = $revit.Id
+
+      $res = Invoke-Msi "/i `"$($now.candidate.msi)`"" 'hand-upgrade-0.7.42-revit-open' @(0, 3010, 1603)
+      $obs['msiExitCode'] = $res.exitCode
+      $stillUp = Get-Process -Id $revit.Id -ErrorAction SilentlyContinue
+      $obs['standInSurvived'] = ($null -ne $stillUp -and !$stillUp.HasExited)
+
+      $duringUpgrade = @([PeWindows]::DrainEvents() | Where-Object { Test-ProductWindow $_.Ancestry })
+      $obs['firstRunConsoleWindows'] = @($duringUpgrade | ForEach-Object { [ordered]@{ title = $_.Window.Title; startedBy = @($_.Ancestry | ForEach-Object Executable) } })
+
+      $pendingOpen = & $readPending
+      $newPendingOpen = @($pendingOpen | Where-Object { $_ -notin $pendingBefore })
       $allAddinFilesOpen = @(Get-ChildItem $addins -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($addins.Length + 1) } | Sort-Object)
-      $manifestsOpen = @($allAddinFilesOpen | Where-Object { $_ -like '*.addin' })
       $obs['whileOpen'] = [ordered]@{
         registeredProducts = @(Get-InstalledProduct | ForEach-Object { [ordered]@{ code = $_.PSChildName; version = $_.DisplayVersion } })
         hostProcesses = @(Get-Process Pe.Host -ErrorAction SilentlyContinue | ForEach-Object { [ordered]@{ pid = $_.Id; path = $_.Path } })
-        oldBinHostExists = (Test-Path -LiteralPath "$root\bin\host")
         oldBinHostExeExists = (Test-Path -LiteralPath "$root\bin\host\Pe.Host.exe")
-        manifests = $manifestsOpen
-        oldPeAppFilesCount = @($allAddinFilesOpen | Where-Object { $_ -like '*\Pe.App\*' }).Count
-        oldPeAppFilesSample = @($allAddinFilesOpen | Where-Object { $_ -like '*\Pe.App\*' } | Select-Object -First 10)
+        newHostExeExists = (Test-Path -LiteralPath "$root\apps\host\Pe.Host.exe")
+        manifests = @($allAddinFilesOpen | Where-Object { $_ -like '*.addin' })
+        oldAddinFilesLeftCount = @($allAddinFilesOpen | Where-Object { $_ -notlike '*.addin' }).Count
+        oldAddinFilesSample = @($allAddinFilesOpen | Where-Object { $_ -notlike '*.addin' } | Select-Object -First 15)
+        pendingAdded = $newPendingOpen
+        pendingHits0755 = @($newPendingOpen | Where-Object { $_ -like "*Positive Energy\Pe.Tools\apps\*" -or $_ -like "*Positive Energy\Pe.Tools\addins\*" -or $_ -like "*Positive Energy\Pe.Tools\cli\*" -or $_ -like "*Positive Energy\Pe.Tools\shims\*" -or $_ -like "*PeTools.addin*" })
+        seededHashes = Get-SeededHashes @($seed.hashes | ForEach-Object path)
       }
 
       if ($res.exitCode -in 0, 3010) {
-        $newClaim = Wait-Host $now.candidate.version '' 90
-        $mcp = Invoke-McpFind $newClaim
-        Confirm-SeededHashes $seed.hashes
-        $pods = Invoke-HostCall $newClaim 'pod.list'
-        $member = Invoke-HostCall $newClaim 'pod.member.read' @{ pod = 'upgrade-proof-pod'; path = 'data/saved-values.json' }
-        $pageMember = Invoke-HostCall $newClaim 'pod.member.read' @{ pod = 'upgrade-proof-pod'; path = 'pages/upgrade-proof-page/index.html' }
-        $tiers = Invoke-HostCall $newClaim 'settings.tiers.read' @{ owner = 'toolbar' }
-        $userTier = @($tiers.tiers | Where-Object tier -eq 'user')[0]
-        $as = Connect-Host $newClaim
-        $upd = Invoke-RestMethod "http://127.0.0.1:$($newClaim.port)/host/update" @as
-        $obs['whileOpen']['host'] = Format-Claim $newClaim
-        $obs['whileOpen']['commit'] = $mcp.commit
-        $obs['whileOpen']['readback'] = [ordered]@{
-          podFound = (@($pods.pods | Where-Object id -eq 'upgrade-proof-pod').Count -eq 1)
-          savedValuesMatch = ($member.content -eq $seed.savedJson)
-          pageHtmlMatch = ($pageMember.content -eq $seed.pageHtml)
-          toolbarRibbonMatch = ($userTier.json.ribbon -eq $seed.pageKey)
-          automatic = $upd.automatic
-        }
+        try {
+          $c = Wait-Host $now.candidate.version '' 60
+          $obs['whileOpen']['host'] = Format-Claim $c
+          $obs['whileOpen']['commit'] = (Invoke-McpFind $c).commit
+        } catch { $obs['whileOpen']['hostError'] = $_.Exception.Message }
       } else {
-        $oldClaim = Wait-LegacyHost '0.7.54' '' 60
-        Confirm-SeededHashes $seed.hashes
-        $obs['whileOpen']['legacyHost'] = Format-Claim $oldClaim
+        try {
+          $c = Wait-LegacyHost '0.7.42' '' 60
+          $obs['whileOpen']['legacyHost'] = Format-Claim $c
+        } catch { $obs['whileOpen']['legacyHostError'] = $_.Exception.Message }
       }
+    } finally {
+      Stop-Process -Id $revit.Id -Force -ErrorAction SilentlyContinue
+      $null = Wait-Until 15 'Stand-in Revit stopping' { !(Get-Process -Id $revit.Id -ErrorAction SilentlyContinue) }
     }
 
     Start-Sleep -Seconds 2
-    $pendingFinal = & $readPending
-    $newPending = @($pendingFinal | Where-Object { $_ -notin $pendingBefore })
-    $hitsNew = @($newPending | Where-Object { $_ -like "*Positive Energy\Pe.Tools\apps\*" -or $_ -like "*Positive Energy\Pe.Tools\addins\*" -or $_ -like "*Positive Energy\Pe.Tools\cli\*" -or $_ -like "*Positive Energy\Pe.Tools\shims\*" -or $_ -like "*PeTools.addin*" })
     $allAddinFilesClosed = @(Get-ChildItem $addins -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($addins.Length + 1) } | Sort-Object)
-    $manifestsClosed = @($allAddinFilesClosed | Where-Object { $_ -like '*.addin' })
-    $obs['afterClosed'] = [ordered]@{
-      revitRunning = @(Get-Process Revit -ErrorAction SilentlyContinue).Count
-      manifests = $manifestsClosed
-      onlyPeToolsManifests = (@($manifestsClosed | Where-Object { $_ -notmatch '^\d{4}\\PeTools\.addin$' }).Count -eq 0 -and $manifestsClosed.Count -eq 4)
-      oldPeAppFilesCount = @($allAddinFilesClosed | Where-Object { $_ -like '*\Pe.App\*' }).Count
-      oldPeAppFilesSample = @($allAddinFilesClosed | Where-Object { $_ -like '*\Pe.App\*' } | Select-Object -First 10)
-      pendingAdded = $newPending
-      pendingHits0755 = $hitsNew
+    $pendingAfterClose = & $readPending
+    $newPendingAfterClose = @($pendingAfterClose | Where-Object { $_ -notin $pendingBefore })
+    $obs['afterClosedBeforeSecondRun'] = [ordered]@{
+      manifests = @($allAddinFilesClosed | Where-Object { $_ -like '*.addin' })
+      oldAddinFilesLeftCount = @($allAddinFilesClosed | Where-Object { $_ -notlike '*.addin' }).Count
+      oldAddinFilesSample = @($allAddinFilesClosed | Where-Object { $_ -notlike '*.addin' } | Select-Object -First 15)
+      pendingAdded = $newPendingAfterClose
+      pendingHits0755 = @($newPendingAfterClose | Where-Object { $_ -like "*Positive Energy\Pe.Tools\apps\*" -or $_ -like "*Positive Energy\Pe.Tools\addins\*" -or $_ -like "*Positive Energy\Pe.Tools\cli\*" -or $_ -like "*Positive Energy\Pe.Tools\shims\*" -or $_ -like "*PeTools.addin*" })
     }
-    Save-Json $obs "$out/revit-open-upgrade.json"
+
+    $res2 = Invoke-Msi "/i `"$($now.candidate.msi)`"" 'hand-upgrade-0.7.42-revit-open-second-run' @(0, 3010, 1603)
+    $obs['secondRunExitCode'] = $res2.exitCode
+    $secondRunError = $null
+    try {
+      $verified2 = Confirm-UpgradedState $seed '0.7.42-revit-open-second-run'
+      $obs['afterSecondRun'] = $verified2
+    } catch {
+      $secondRunError = $_.Exception.Message
+      $obs['afterSecondRunError'] = $secondRunError
+    }
+    $allAddinFilesAfter2 = @(Get-ChildItem $addins -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($addins.Length + 1) } | Sort-Object)
+    $pendingFinal = & $readPending
+    $newPendingFinal = @($pendingFinal | Where-Object { $_ -notin $pendingBefore })
+    $obs['afterSecondRunDisk'] = [ordered]@{
+      manifests = @($allAddinFilesAfter2 | Where-Object { $_ -like '*.addin' })
+      oldAddinFilesLeftCount = @($allAddinFilesAfter2 | Where-Object { $_ -notlike '*.addin' }).Count
+      oldAddinFilesSample = @($allAddinFilesAfter2 | Where-Object { $_ -notlike '*.addin' } | Select-Object -First 15)
+      pendingAdded = $newPendingFinal
+      pendingHits0755 = @($newPendingFinal | Where-Object { $_ -like "*Positive Energy\Pe.Tools\apps\*" -or $_ -like "*Positive Energy\Pe.Tools\addins\*" -or $_ -like "*Positive Energy\Pe.Tools\cli\*" -or $_ -like "*Positive Energy\Pe.Tools\shims\*" -or $_ -like "*PeTools.addin*" })
+    }
+    Save-Json $obs "$out/revit-open-0.7.42-upgrade.json"
     [ordered]@{
-      msiExitCode = $obs.msiExitCode
+      firstExitCode = $obs.msiExitCode
       standInSurvived = $obs.standInSurvived
-      onlyPeToolsManifests = $obs.afterClosed.onlyPeToolsManifests
-      oldPeAppFilesLeft = $obs.afterClosed.oldPeAppFilesCount
-      pendingAddedCount = $newPending.Count
-      pendingHits0755Count = $hitsNew.Count
+      secondExitCode = $obs.secondRunExitCode
+      secondRunVerified = ($null -eq $secondRunError)
+      secondRunError = $secondRunError
+      oldFilesAfterFirst = $obs.afterClosedBeforeSecondRun.oldAddinFilesLeftCount
+      oldFilesAfterSecond = $obs.afterSecondRunDisk.oldAddinFilesLeftCount
+      pendingAddedCount = $newPendingFinal.Count
+      pendingHits0755Count = $obs.afterSecondRunDisk.pendingHits0755.Count
     }
   }
 } finally {
