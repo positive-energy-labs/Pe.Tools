@@ -1,11 +1,51 @@
-import { spawnSync } from "node:child_process";
-import { mkdtempDisposableSync, readFileSync, statSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempDisposableSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { performance } from "node:perf_hooks";
 
 export const checkout = resolve(import.meta.dirname, "../../../..");
 const ts = join(checkout, "ts");
 const proofs = join(ts, "tests", "proofs");
+const roundSeconds = (ms: number) => Math.round(ms / 10) / 100;
+const prepareTimingFile = (root: string) => join(root, ".artifacts", "proofs", "last-prepare.json");
+const headCommit = (root: string) => {
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return null;
+  }
+};
+
+export function recordPrepareTiming(words: readonly string[], seconds: number, root = checkout) {
+  const file = prepareTimingFile(root);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ words: [...words], commit: headCommit(root), seconds }));
+}
+
+export function readPrepareTiming(words: readonly string[], root = checkout): number | undefined {
+  const file = prepareTimingFile(root);
+  if (!statSync(file, { throwIfNoEntry: false })) return undefined;
+  try {
+    const saved = readJson(file) as {
+      words?: unknown;
+      commit?: string | null;
+      seconds?: unknown;
+    };
+    if (
+      JSON.stringify(saved.words) === JSON.stringify(words) &&
+      saved.commit === headCommit(root) &&
+      typeof saved.seconds === "number" &&
+      Number.isFinite(saved.seconds)
+    )
+      return saved.seconds;
+  } catch {}
+  return undefined;
+}
 
 function run(cwd: string, command: readonly string[], env: NodeJS.ProcessEnv = {}) {
   const started = Date.now();
@@ -148,10 +188,12 @@ if (import.meta.main) {
     if (plan.kind === "nothing") console.log("Nothing to prepare for this command.");
     if (plan.kind === "project") buildProject(plan.project, plan.configuration);
     if (plan.kind === "proofs") {
+      const started = performance.now();
       run(ts, ["pnpm", "install", "--frozen-lockfile", "--prefer-offline"]);
       run(checkout, ["dotnet", "tool", "restore"]);
       checkClient();
       prepareProofs(plan.words);
+      recordPrepareTiming(plan.words, roundSeconds(performance.now() - started));
     }
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);

@@ -48,6 +48,29 @@ test.concurrent("a passing proof exits 0 and leaves one PASS line", async () => 
   expect(JSON.parse(readFileSync(join(runDir, "result.json"), "utf8")).verdict).toBe("PASS");
 });
 
+test.concurrent("a proof logs revit match and prepare, setup, and proof seconds", async () => {
+  const { code, out, rows } = await run(["timing"], { PE_PROOF_PREPARE_SECONDS: "12.5" });
+  expect(code).toBe(0);
+  const row = rows.get("records revit match and phase timings");
+  expect(row).toMatchObject({
+    verdict: "PASS",
+    revit: "reused",
+    prepareSeconds: 12.5,
+  });
+  expect(row.setupSeconds).toBeGreaterThanOrEqual(0.03);
+  expect(row.proofSeconds).toBeGreaterThanOrEqual(0.03);
+  expect(out).toMatch(
+    /^OUTCOME revit=reused prepare=12\.5s setup=\d+(?:\.\d+)?s proof=\d+(?:\.\d+)?s$/m,
+  );
+  const saved = JSON.parse(readFileSync(join(row.runDir, "result.json"), "utf8"));
+  expect(saved).toMatchObject({
+    revit: "reused",
+    prepareSeconds: 12.5,
+    setupSeconds: row.setupSeconds,
+    proofSeconds: row.proofSeconds,
+  });
+});
+
 test.concurrent("each way to end has its own name, and keeps both errors", async () => {
   const { code, out, rows } = await run(["endings"]);
   expect(code).toBe(1);

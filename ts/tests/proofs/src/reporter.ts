@@ -9,6 +9,12 @@ import { checkout } from "./prepare.ts";
 const BUSY = 75;
 const git = (...args: string[]) =>
   execFileSync("git", args, { cwd: checkout, encoding: "utf8" }).trim();
+const prepareSecondsOf = () => {
+  const raw = process.env.PE_PROOF_PREPARE_SECONDS;
+  if (raw === undefined || raw === "") return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : undefined;
+};
 
 const verdictOf = (test: TestCase) => {
   const proof = (test.meta() as { proof?: ProofResult }).proof;
@@ -24,6 +30,10 @@ const verdictOf = (test: TestCase) => {
     verdict: passed ? "PASS" : "FAIL",
     outcome: proof?.outcome ?? "not-run",
     cleanup: proof?.cleanup,
+    revit: proof?.revit,
+    prepareSeconds: prepareSecondsOf(),
+    setupSeconds: proof?.setupSeconds,
+    proofSeconds: proof?.proofSeconds,
     error:
       proof?.error ??
       errors?.[0]?.message ??
@@ -49,6 +59,10 @@ export default class ProofReporter implements Reporter {
         check: module.relativeModuleId,
         verdict: "FAIL",
         outcome: "probe-error",
+        revit: undefined,
+        prepareSeconds: prepareSecondsOf(),
+        setupSeconds: undefined,
+        proofSeconds: undefined,
         error: message,
         runDir: undefined,
         teardown: undefined,
@@ -73,6 +87,20 @@ export default class ProofReporter implements Reporter {
       console.log(
         `${row.verdict} ${row.outcome} ${row.check}${row.runDir ? ` ${row.runDir}` : ""}`,
       );
+      if (
+        row.revit !== undefined ||
+        row.prepareSeconds !== undefined ||
+        row.setupSeconds !== undefined ||
+        row.proofSeconds !== undefined
+      ) {
+        const details = [
+          `revit=${row.revit ?? "none"}`,
+          ...(row.prepareSeconds !== undefined ? [`prepare=${row.prepareSeconds}s`] : []),
+          ...(row.setupSeconds !== undefined ? [`setup=${row.setupSeconds}s`] : []),
+          ...(row.proofSeconds !== undefined ? [`proof=${row.proofSeconds}s`] : []),
+        ];
+        console.log(`OUTCOME ${details.join(" ")}`);
+      }
     }
     if (!rows.length) console.error("No proof ran.");
     if (rows.length && !unmet.length) return;

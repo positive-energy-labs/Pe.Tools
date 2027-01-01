@@ -3,7 +3,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { listModels, sourceModel } from "../src/models.ts";
-import { checkClient, planFor, preparedFor, selectProofs } from "../src/prepare.ts";
+import {
+  checkClient,
+  planFor,
+  preparedFor,
+  readPrepareTiming,
+  recordPrepareTiming,
+  selectProofs,
+} from "../src/prepare.ts";
+import { revitMatchOf } from "../src/with-revit.ts";
 
 const words = (command: string) => planFor(command.split(" "));
 
@@ -116,4 +124,19 @@ test("a source model that changed or vanished fails the cleanup", async () => {
   await expect(cleanups[0]!()).rejects.toThrow("its bytes changed");
   rmSync(model);
   await expect(cleanups[0]!()).rejects.toThrow("it is gone");
+});
+
+test("revitMatchOf maps every session match action to reused, reloaded, or started-fresh", () => {
+  expect(revitMatchOf("reuse")).toBe("reused");
+  expect(revitMatchOf("reload")).toBe("reloaded");
+  expect(revitMatchOf("restart")).toBe("started-fresh");
+  expect(revitMatchOf("start")).toBe("started-fresh");
+});
+
+test("prepare timing is keyed to the prepared proof selection", () => {
+  const root = mkdtempSync(join(tmpdir(), "pe-prepare-timing-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  recordPrepareTiming(["fixture.proof.ts"], 14.25, root);
+  expect(readPrepareTiming(["fixture.proof.ts"], root)).toBe(14.25);
+  expect(readPrepareTiming(["rooms.proof.ts"], root)).toBeUndefined();
 });

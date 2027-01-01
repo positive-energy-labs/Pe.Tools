@@ -1,6 +1,7 @@
 import { KEPT_HOSTS } from "@pe/host/scripts/host-instance.ts";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, type TestContext } from "vite-plus/test";
 import { checkout } from "./prepare.ts";
@@ -13,10 +14,15 @@ export type Outcome =
   | "deferred"
   | "cancelled";
 
+export type RevitMatch = "reused" | "reloaded" | "started-fresh";
+
 export interface ProofResult {
   outcome: Outcome;
   cleanup: "clean" | "failed";
   evidence: string;
+  revit?: RevitMatch;
+  setupSeconds: number;
+  proofSeconds: number;
   error?: string;
   cleanupError?: string;
 }
@@ -36,9 +42,11 @@ export interface Scope {
   cleanup(what: string, run: () => unknown): void;
   check(run: () => void): void;
   watch(look: () => Promise<void>): void;
+  revit(state: RevitMatch): void;
 }
 
 const CLOSE_BEFORE_LIMIT_MS = 120_000;
+const roundSeconds = (ms: number) => Math.round(ms / 10) / 100;
 
 const told = (error: unknown): string =>
   error instanceof Error
@@ -68,6 +76,8 @@ export const prove =
       outcome: "cancelled",
       cleanup: "clean",
       evidence: evidenceFolder(task.name),
+      setupSeconds: 0,
+      proofSeconds: 0,
     };
     Object.assign(task.meta, { proof: result });
     const limit = Number(process.env.JOB_ENDS) * 1000 - CLOSE_BEFORE_LIMIT_MS - Date.now();
@@ -122,35 +132,49 @@ export const prove =
     };
 
     try {
-      const proof = await step(() =>
-        prepare({
-          signal,
-          evidence: result.evidence,
-          cleanup: (what, run) => void cleanups.push([what, run]),
-          check: (run) => void checks.push(run),
-          watch: (look) => void looks.push(look),
-        }),
-      );
-      running = true;
-      const before = expect.getState().assertionCalls;
-      const lookAround = () => Promise.all(looks.map((look) => look()));
-      const watching = async (): Promise<never> => {
-        for (;;) {
-          await delay(2_000, undefined, { signal: ended.signal });
-          await lookAround();
-        }
-      };
-      await Promise.race([step(() => fn(proof)), watching()]).catch(async (error) => {
-        if (!signal.aborted && !(error instanceof ProofError)) await lookAround();
-        throw error;
-      });
-      if (expect.getState().assertionCalls === before)
-        throw new ProofError(
-          "probe-error",
-          "This proof never called expect, so it proves nothing.",
+      const setupStarted = performance.now();
+      let proof: P;
+      try {
+        proof = await step(() =>
+          prepare({
+            signal,
+            evidence: result.evidence,
+            cleanup: (what, run) => void cleanups.push([what, run]),
+            check: (run) => void checks.push(run),
+            watch: (look) => void looks.push(look),
+            revit: (state) => {
+              result.revit = state;
+            },
+          }),
         );
-      for (const check of checks) check();
-      result.outcome = "passed";
+      } finally {
+        result.setupSeconds = roundSeconds(performance.now() - setupStarted);
+      }
+      running = true;
+      const proofStarted = performance.now();
+      try {
+        const before = expect.getState().assertionCalls;
+        const lookAround = () => Promise.all(looks.map((look) => look()));
+        const watching = async (): Promise<never> => {
+          for (;;) {
+            await delay(2_000, undefined, { signal: ended.signal });
+            await lookAround();
+          }
+        };
+        await Promise.race([step(() => fn(proof)), watching()]).catch(async (error) => {
+          if (!signal.aborted && !(error instanceof ProofError)) await lookAround();
+          throw error;
+        });
+        if (expect.getState().assertionCalls === before)
+          throw new ProofError(
+            "probe-error",
+            "This proof never called expect, so it proves nothing.",
+          );
+        for (const check of checks) check();
+        result.outcome = "passed";
+      } finally {
+        result.proofSeconds = roundSeconds(performance.now() - proofStarted);
+      }
     } catch (error) {
       result.outcome =
         signal.aborted && !(error instanceof ProofError) ? "cancelled" : outcomeOf(error, running);
