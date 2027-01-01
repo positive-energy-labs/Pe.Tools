@@ -6,7 +6,7 @@ import {
   type DiscoverySession,
 } from "@pe/host-contracts/agent";
 import { OutcomeLine } from "@pe/ui/write";
-import { useResourceReading } from "#/host/environment-state";
+import { previousOf, useResourceReading } from "#/host/environment-state";
 import { useOpenOwner, type OpenOutcome } from "./context";
 import { Arm, stakeWords } from "./lifecycle";
 import { hhmm } from "./model";
@@ -42,8 +42,8 @@ function Published({ documentKey }: { documentKey: DocumentActTarget["key"] }) {
     limit: LISTED,
   });
   if (reading.state === "failed") return <Unread why={reading.message} />;
-  if (reading.state !== "ready") return <p>Reading what this sync will publish…</p>;
-  const held = reading.observation;
+  const held = previousOf(reading);
+  if (!held) return <p>Reading what this sync will publish…</p>;
   if (held.state === "refused") return <Unread why={held.detail} />;
   return (
     <>
