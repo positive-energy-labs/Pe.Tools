@@ -153,6 +153,23 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
         "Startup fault sink: ownership failed before any product root exists, so support reads OS temp.",
     },
   ],
+  "tools/release-sandbox/Lifecycle.ps1": [
+    {
+      line: '$oldSdk = "$env:LOCALAPPDATA\\Pe.Revit.Sdk"',
+      reason:
+        "Cleans and inspects the pre-0.7.55 Pe.Revit.Sdk root during legacy upgrade proofs; not current product storage.",
+    },
+    {
+      line: "$docsPe = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Pe.Tools'",
+      reason:
+        "The installer proof reads a person's Documents independently of the product resolver it checks.",
+    },
+    {
+      line: '$nugetPath = "$env:LOCALAPPDATA\\NuGet"',
+      reason:
+        "Tracks NuGet's OS cache folder created during the without-.NET probe so footprint comparison accounts for it.",
+    },
+  ],
 };
 
 test("production product data uses the one environment resolver, including scratch", () => {

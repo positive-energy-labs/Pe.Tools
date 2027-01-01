@@ -16,6 +16,7 @@ Start-InstallerProof @{ productName = 'Pe.Tools'; productId = 'Pe.Tools'; vendor
 $root = $product.installRoot
 $addins = $product.addinsRoot
 $oldSdk = "$env:LOCALAPPDATA\Pe.Revit.Sdk"
+$docsPe = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Pe.Tools'
 $published054 = @{
   version = '0.7.54'
   url     = 'https://github.com/positive-energy-labs/Pe.Tools/releases/download/v0.7.54/Pe.Tools-0.7.54.msi'
@@ -210,7 +211,6 @@ function Get-PublishedMsi($Release) {
 function Reset-CleanMachine {
   Get-InstalledProduct | ForEach-Object { $null = Invoke-Msi "/x $($_.PSChildName)" "reset-$($_.DisplayVersion)" }
   Get-Process Pe.Host, Pe.Host.Tray, Revit -ErrorAction SilentlyContinue | Stop-Process -Force
-  $docsPe = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Pe.Tools'
   Wait-Until 30 'Clearing machine before published install' {
     foreach ($path in $root, $product.sdkStateRoot, $oldSdk, $addins, $docsPe) {
       if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop }
@@ -263,7 +263,6 @@ function Install-AndSeedLegacy($Release, [string]$Tag) {
     $seededItems['toolbarSetting'] = $true
   } catch { $notSeeded.Add("toolbarSetting: $($_.Exception.Message)") }
 
-  $docsPe = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Pe.Tools'
   $paths = [Collections.Generic.List[string]]::new()
   if ($seededItems['pod']) {
     $paths.Add("$docsPe\Pods\upgrade-proof-pod\pod.json")
