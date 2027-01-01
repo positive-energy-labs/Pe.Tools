@@ -270,3 +270,109 @@ test(
     },
   ),
 );
+
+test(
+  "sync panel keeps its place during a background refresh and closes when the document or Revit changes",
+  prove(
+    (scope) =>
+      sim.startSimulatedSdk(scope, (paths) => {
+        sim.writeRecents(paths, [{ title: "Riverside plant", year: 2026 }]);
+        return world(revit, tower, null);
+      }),
+    async ({ host, sdk, ui }) => {
+      const { page } = ui;
+      const popover = () =>
+        sim
+          .texts(page, ":popover-open")()
+          .then((rows) => rows.at(-1) ?? "");
+      const hasCommit = sim.has(page, ':popover-open button[aria-label="sync with central"]');
+      const commitY = () =>
+        page.evaluate(() => {
+          const el = document.querySelector(':popover-open button[aria-label="sync with central"]');
+          return el ? el.getBoundingClientRect().y : null;
+        });
+      await page.send("Page.navigate", {
+        url: `${host.url}/settings?section=revit&session=${revit.id}`,
+      });
+      await expect
+        .poll(
+          async () =>
+            (await page.evaluate(() => new URL(location.href).searchParams.has("place"))) &&
+            (await ui.text()).includes(`${revit.id} pid`),
+        )
+        .toBe(true);
+
+      await ui.click('[aria-label="Revit runtime"] button[aria-label="sync"]');
+      await expect.poll(popover).toMatch(/can’t show what this sync will publish/);
+      await page.evaluate(async () => {
+        const pop = document.querySelector('[data-slot="popover-content"]:popover-open');
+        if (pop) await Promise.all(pop.getAnimations().map((a) => a.finished));
+        return true;
+      });
+      const beforeY = await commitY();
+      expect(beforeY).not.toBeNull();
+
+      const held: string[] = [];
+      const stopHolding = page.subscribe(({ method, params }) => {
+        if (method !== "Fetch.requestPaused") return;
+        const p = params as { requestId: string; request: { postData?: string } };
+        if (p.request.postData?.includes('"read":"holdings"')) held.push(p.requestId);
+        else void page.send("Fetch.continueRequest", { requestId: p.requestId });
+      });
+      await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/pe/reads/value*" }] });
+      await expect.poll(() => held.length).toBeGreaterThan(0);
+
+      expect(await popover()).toMatch(/can’t show what this sync will publish/);
+      expect(await popover()).not.toMatch(/Reading what this sync will publish/);
+      expect(Math.abs((await commitY())! - beforeY!)).toBeLessThan(1);
+
+      await ui.click(':popover-open button[aria-label="sync with central"]');
+      await expect.poll(ui.text).toContain("Not synced.");
+      expect(
+        sdk.calls().filter((c) => c.method === "ops.invoke" && c.params?.opName === "docs.save"),
+      ).toHaveLength(1);
+      stopHolding();
+      await Promise.all(
+        held.map((requestId) => page.send("Fetch.continueRequest", { requestId }).catch(() => {})),
+      );
+      await page.send("Fetch.disable");
+
+      await ui.click('[aria-label="Revit runtime"] button[aria-label="sync"]');
+      await expect.poll(hasCommit).toBe(true);
+      sdk.say(world(revit, sim.openModel({ isWorkshared: true, openSequence: 2 }), null));
+      await expect.poll(hasCommit).toBe(false);
+
+      await ui.click('[aria-label="Revit runtime"] button[aria-label="sync"]');
+      await expect.poll(hasCommit).toBe(true);
+      sdk.say(
+        world(
+          revit,
+          sim.openModel({
+            title: "Annex",
+            path: "/models/Annex.rvt",
+            key: "doc-annex",
+            isWorkshared: true,
+          }),
+          null,
+        ),
+      );
+      await expect.poll(hasCommit).toBe(false);
+
+      await ui.click('[aria-label="Revit runtime"] button[aria-label="sync"]');
+      await expect.poll(hasCommit).toBe(true);
+      sdk.say(
+        world(
+          sim.revitOf("sdk-other", 4246),
+          sim.openModel({
+            title: "Annex",
+            path: "/models/Annex.rvt",
+            key: "doc-annex",
+            isWorkshared: true,
+          }),
+          null,
+        ),
+      );
+      await expect.poll(hasCommit).toBe(false);
+    },
+  ),
+);
