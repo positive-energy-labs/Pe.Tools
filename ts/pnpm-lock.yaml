@@ -52,8 +52,8 @@ catalogs:
       specifier: 2.4.0
       version: 2.4.0
     '@positive-energy/sdk-client':
-      specifier: 2.0.0-beta.10
-      version: 2.0.0-beta.10
+      specifier: 2.0.0-beta.11
+      version: 2.0.0-beta.11
     '@tanstack/react-hotkeys':
       specifier: ^0.10.0
       version: 0.10.0
@@ -222,7 +222,7 @@ importers:
         version: link:../../products/sizing
       '@positive-energy/sdk-client':
         specifier: 'catalog:'
-        version: 2.0.0-beta.10
+        version: 2.0.0-beta.11
       '@posthog/mcp':
         specifier: 0.22.3
         version: 0.22.3(@modelcontextprotocol/sdk@1.29.0(zod@4.6.7))(@modelcontextprotocol/server@2.4.0)(posthog-node@5.55.2)
@@ -448,7 +448,7 @@ importers:
     dependencies:
       '@positive-energy/sdk-client':
         specifier: 'catalog:'
-        version: 2.0.0-beta.10
+        version: 2.0.0-beta.11
       effect:
         specifier: 'catalog:'
         version: 4.2.0
@@ -482,7 +482,7 @@ importers:
         version: link:../host-contracts
       '@positive-energy/sdk-client':
         specifier: 'catalog:'
-        version: 2.0.0-beta.10
+        version: 2.0.0-beta.11
       drizzle-orm:
         specifier: 'catalog:'
         version: 1.0.0-rc.6(@opentelemetry/api@1.9.1)(effect@4.2.0)(zod@4.6.7)
@@ -989,7 +989,7 @@ importers:
         version: link:../../packages/web-kernel
       '@positive-energy/sdk-client':
         specifier: 'catalog:'
-        version: 2.0.0-beta.10
+        version: 2.0.0-beta.11
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -2224,8 +2224,8 @@ packages:
   '@polka/url@1.0.0-next.29':
     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
 
-  '@positive-energy/sdk-client@2.0.0-beta.10':
-    resolution: {integrity: sha512-ZbPcJwQ/N1F10vCnDxROJC0kBPguX7+gO2I4lD3VebU6CWWpZpFpAwHoZ+vKsZczQbWUhTLY48AwxViX7Fr2EQ==}
+  '@positive-energy/sdk-client@2.0.0-beta.11':
+    resolution: {integrity: sha512-0KcxF8ENnYYsmrvoXXt/UranER4UgQuRY04UiET4ppxJcr3AorrVV+Kp+2FrbVWmw9xqOwehvzLFs0gMCryMDQ==}
     engines: {node: '>=22.0.0'}
 
   '@posthog/core@1.58.0':
@@ -5635,7 +5635,7 @@ snapshots:
 
   '@polka/url@1.0.0-next.29': {}
 
-  '@positive-energy/sdk-client@2.0.0-beta.10':
+  '@positive-energy/sdk-client@2.0.0-beta.11':
     dependencies:
       zod: 4.6.7
 
