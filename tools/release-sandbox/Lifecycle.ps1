@@ -313,8 +313,14 @@ function Confirm-UpgradedState($Seed, [string]$Tag, [switch]$TestAutostartAndSho
   $staleAddins = @($addinFiles | Where-Object { $_.rel -match '(^|\\)(Pe\.App\.addin|!!Pe\.Revit\.Sdk\.Bootstrap\.addin|Pe\.Revit\.Bridge\.addin)$' })
   Need (!$staleAddins.Count) "Stale old add-in manifests remain: $($staleAddins.rel -join ', ')"
   foreach ($year in @((Read-Json "$root\product.install.json").years)) {
+    $path = "$addins\$year\PeTools.addin"
+    Need (Test-Path -LiteralPath $path) "Missing $year\PeTools.addin"
+    $actualHash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+    Need ($actualHash -eq $now.expected["Addins/$year/PeTools.addin"]) "$year\PeTools.addin differs from MSI"
     $m = @($addinFiles | Where-Object { $_.rel -eq "$year\PeTools.addin" })[0]
-    Need ($m -and $m.text -match [regex]::Escape("$root\addins\Pe.App\$year\Pe.App.dll")) "Missing or wrong $year\PeTools.addin"
+    Need ($m.text -match '<Assembly>([^<]+)</Assembly>') "$year\PeTools.addin has no Assembly element"
+    $resolvedAsm = [IO.Path]::GetFullPath((Join-Path "$addins\$year" $Matches[1].Trim()))
+    Need ($resolvedAsm -ieq "$root\addins\Pe.App\$year\Pe.App.dll") "$year\PeTools.addin resolves to $resolvedAsm"
   }
 
   $autostartRestart = $null
@@ -604,7 +610,13 @@ try {
     $seed = Install-AndSeedLegacy $published042 '0.7.42-hand'
     $null = [PeWindows]::DrainEvents()
     $null = Invoke-Msi "/i `"$($now.candidate.msi)`"" 'hand-upgrade-from-0.7.42'
-    Confirm-UpgradedState $seed '0.7.42-hand' -TestAutostartAndShortcut
+    # 0.7.42's own uninstall custom action (PeStop_0315690A85B9952E5CEA478C) opens one powershell.exe window under msiexec during RemoveExistingProducts.
+    $duringUpgrade = @([PeWindows]::DrainEvents() | Where-Object { Test-ProductWindow $_.Ancestry })
+    $fromCandidate = @($duringUpgrade | Where-Object { @($_.Ancestry | Where-Object { $_.Executable -like "$root\*" }).Count -gt 0 })
+    Need (!$fromCandidate.Count) "Candidate opened console window during 0.7.42 upgrade: $(@($fromCandidate | ForEach-Object { $_.Window.Title }) -join ', ')"
+    $verified = Confirm-UpgradedState $seed '0.7.42-hand' -TestAutostartAndShortcut
+    $verified['old042UninstallConsoleWindows'] = $duringUpgrade.Count
+    $verified
   }
 } finally {
   if ($now.server) { Stop-Process -Id $now.server -Force -ErrorAction SilentlyContinue }
