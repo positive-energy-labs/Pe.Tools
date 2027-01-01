@@ -13,12 +13,13 @@ import {
 } from "@pe/host-core";
 import { fleetLayer } from "@pe/host-core/fleet";
 import {
+  operationRpcTimeoutMs,
   RevitAgentClient,
   RevitAgentRpcError,
   RevitRequestNotSentError,
   unwrapOpResult,
 } from "@positive-energy/sdk-client/client";
-import { ERROR_CODES, type OpEnvelope } from "@positive-energy/sdk-client/protocol";
+import { ERROR_CODES, OPERATIONS, type OpEnvelope } from "@positive-energy/sdk-client/protocol";
 import { Context, Effect, Layer, Stream } from "effect";
 import { describe, expect, test } from "vite-plus/test";
 import { z } from "zod";
@@ -26,6 +27,7 @@ import {
   createInMemoryTestLayer,
   makeOpEnvelope,
 } from "../../../packages/host-core/tests/in-memory-layer.ts";
+import { fakeSdk } from "../../../tests/isolated-home/fake-sdk.ts";
 import { classifyOperatorRpcFailure } from "../src/local/contributions.ts";
 import { memberRequest, memberReply, transportLostForError } from "../src/local/revit-transport.ts";
 import { effectTest } from "./effect-test.ts";
@@ -349,4 +351,60 @@ test("scripting.execute keeps allowIrreversible false by default and forwards ex
   );
   expect(profilerHtml).toMatch(/src\/SaveVariant\.cs[\s\S]{0,200}allowIrreversible:\s*true/);
   expect(profilerHtml).toMatch(/run\.allowIrreversible\s*\?\s*\{\s*allowIrreversible:\s*true\s*\}/);
+});
+
+test("docs.save_fork uses its generated 300s deadline and survives a fork save slower than client defaultTimeoutMs", async () => {
+  expect(OPERATIONS["docs.save_fork"].defaultTimeoutMs).toBe(300_000);
+  expect(operationRpcTimeoutMs("docs.save_fork", null, 60_000)).toBe(310_000);
+  expect(operationRpcTimeoutMs("docs.save_fork", null, 150)).toBe(310_000);
+
+  const dir = await mkdtemp(join(tmpdir(), "pe-save-fork-deadline-"));
+  const forkPath = join(dir, "fork.rvt");
+  const sdk = fakeSdk(dir);
+  sdk.say({
+    replies: {
+      "op:docs.save_fork": {
+        waitMs: 500,
+        result: makeOpEnvelope({
+          requestId: "req-save-fork",
+          opName: "docs.save_fork",
+          verdict: "committed",
+          effectKnowledge: "confirmed",
+          result: {
+            sourceDocumentKeyId: "doc-1",
+            forkPath,
+            forkSha256: "a".repeat(64),
+          },
+        }),
+      },
+    },
+  });
+  const client = new RevitAgentClient({
+    cliBinary: join(sdk.bin, "dotnet"),
+    cliPrefixArgs: ["tool", "run", "pe-sdk", "--"],
+    expectedProductId: "Pe.Tools",
+    defaultTimeoutMs: 150,
+    env: { PATH: sdk.path },
+  });
+  try {
+    const started = Date.now();
+    const saved = await client.forPipe("pe-sdk-test", "Pe.Tools").saveFork({
+      documentKeyId: "doc-1",
+      targetPath: join(dir, "fork.rvt"),
+      expectedFence: {
+        documentKeyId: "doc-1",
+        openSequence: 1,
+        openIncarnationId: "inc-1",
+        revisionSequence: 1,
+      },
+    });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(450);
+    expect(saved).toMatchObject({
+      sourceDocumentKeyId: "doc-1",
+      forkPath: join(dir, "fork.rvt"),
+    });
+  } finally {
+    await client.close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
