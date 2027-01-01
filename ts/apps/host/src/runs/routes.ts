@@ -78,7 +78,10 @@ export const runRoutes = (door: InProcDoor, spa?: SpaFallback) =>
             sourceSlice(
               new URL(req.url, "http://host").searchParams.get("ref") ?? "",
               root,
-              installed ? (servedWebStamp?.commit ?? "missing-build-commit") : undefined,
+              installed
+                ? (servedWebStamp?.commit ?? "missing-build-commit")
+                : servedWebStamp?.commit,
+              installed,
             ),
           catch: () => missing,
         }).pipe(Effect.match({ onFailure: (r) => r, onSuccess: (r) => Response.jsonUnsafe(r) })),

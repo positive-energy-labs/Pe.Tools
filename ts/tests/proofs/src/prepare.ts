@@ -1,12 +1,14 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempDisposableSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
+import { gitTreeKey, listFiles, runWithTreeCache } from "./prepare-cache.ts";
 
 export const checkout = resolve(import.meta.dirname, "../../../..");
 const ts = join(checkout, "ts");
 const proofs = join(ts, "tests", "proofs");
+const vpBin = () => join(proofs, "node_modules/vite-plus/bin/vp");
 const roundSeconds = (ms: number) => Math.round(ms / 10) / 100;
 const prepareTimingFile = (root: string) => join(root, ".artifacts", "proofs", "last-prepare.json");
 const headCommit = (root: string) => {
@@ -64,7 +66,7 @@ function run(cwd: string, command: readonly string[], env: NodeJS.ProcessEnv = {
 function buildHost() {
   if (process.platform === "win32" && !process.env.T3CODE_PE_DIR)
     run(join(ts, "apps/host"), ["node", "scripts/stage-t3-runtime.mjs", "--cache"]);
-  run(proofs, ["pnpm", "exec", "vp", "run", "host"], {
+  run(proofs, [process.execPath, vpBin(), "run", "host"], {
     NODE_ENV: "production",
     PE_WEB_CHECKOUT_HOST: "1",
     PE_PAYLOADS: readFileSync(join(checkout, "product.payloads.json"), "utf8"),
@@ -108,8 +110,7 @@ export function checkClient(root = checkout) {
 export function selectProofs(words: readonly string[]): { years: number[]; screen: boolean } {
   using dir = mkdtempDisposableSync(join(tmpdir(), "pe-proof-"));
   const file = join(dir.path, "selection.json");
-  const vp = join(proofs, "node_modules/vite-plus/bin/vp");
-  run(proofs, [process.execPath, vp, "test", "run", ...words], {
+  run(proofs, [process.execPath, vpBin(), "test", "run", ...words], {
     PE_PROOF_SELECTION: file,
     JOB_REVIT_SEAT: "none",
     JOB_RESULT_FILE: undefined,
@@ -117,12 +118,46 @@ export function selectProofs(words: readonly string[]): { years: number[]; scree
   return readJson(file);
 }
 
+const projectOutputs = (project: string, configuration: string) => () => {
+  const dir = dirname(join(checkout, project));
+  const name = basename(project, ".csproj");
+  const assets = join(checkout, ".artifacts", "obj", name, configuration, "project.assets.json");
+  if (!statSync(assets, { throwIfNoEntry: false })?.isFile()) return [];
+  const bins = listFiles(join(dir, "bin", configuration));
+  return bins.length ? [...bins, assets] : [];
+};
+
+const apiIndexOutputs = () => {
+  const api = listFiles(join(ts, ".generated", "api-index"));
+  const contracts = listFiles(join(ts, "packages/host-contracts/generated"), (n) =>
+    n.endsWith(".generated.ts"),
+  );
+  return api.length && contracts.length ? [...api, ...contracts] : [];
+};
+
 export function prepareProofs(words?: readonly string[]) {
-  run(ts, ["node", "scripts/extract-api-index.ts"]);
+  const treeKey = gitTreeKey(checkout);
+  const apiState = runWithTreeCache(checkout, "api-index", treeKey, apiIndexOutputs, () =>
+    run(ts, ["node", "scripts/extract-api-index.ts"]),
+  );
+  if (apiState === "skipped") console.log("Skipped unchanged: node scripts/extract-api-index.ts");
   const years = words ? selectProofs(words).years : [];
   buildHost();
-  buildProject("dotnet/Pe.Rhvac.Tool/Pe.Rhvac.Tool.csproj", "Debug.R25");
-  buildProject("dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "Release");
+  for (const [project, configuration] of [
+    ["dotnet/Pe.Rhvac.Tool/Pe.Rhvac.Tool.csproj", "Debug.R25"],
+    ["dotnet/Pe.Space.Runner/Pe.Space.Runner.csproj", "Release"],
+  ] as const) {
+    const key = `${basename(project, ".csproj")}-${configuration}`.toLowerCase();
+    const state = runWithTreeCache(
+      checkout,
+      key,
+      treeKey,
+      projectOutputs(project, configuration),
+      () => buildProject(project, configuration),
+    );
+    if (state === "skipped")
+      console.log(`Skipped unchanged: dotnet build ${project} -c ${configuration}`);
+  }
   for (const year of years)
     run(checkout, [
       "dotnet",
