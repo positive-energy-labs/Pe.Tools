@@ -569,7 +569,8 @@ try {
     $record = Wait-LegacyUpdate $reqId
     Save-LegacyUpdate '0.7.54-failing-msi' $reqId
     $msiLog = "$oldSdk\sessions\updates\$reqId.progress.json.msi.log"
-    if (Test-Path -LiteralPath $msiLog) { Confirm-ReachedFailure $msiLog }
+    Need (Test-Path -LiteralPath $msiLog) "Missing failing-MSI log: $msiLog"
+    Confirm-ReachedFailure $msiLog
     Need ($record.state -eq 'failed' -and $record.exitCode -eq 1603) "Failing-MSI record: $($record | ConvertTo-Json -Compress -Depth 6)"
     $after = Wait-LegacyHost '0.7.54' '' 90
     $procs = @(Get-Process Pe.Host -ErrorAction SilentlyContinue | ForEach-Object { $_.Path })
@@ -600,6 +601,98 @@ try {
     $verified = Confirm-UpgradedState $seed '0.7.42-hand' -TestAutostartAndShortcut
     $verified['old042UninstallConsoleWindows'] = $duringUpgrade.Count
     $verified
+  }
+
+  Phase '0.7.54 hand upgrade with Revit open (observe)' @('uninstall leaves only user data', 'later releases built') {
+    $seed = Install-AndSeedLegacy $published054 '0.7.54-revit-open'
+    Need (!$seed.notSeeded.Count) "0.7.54 revit-open seeding missed: $($seed.notSeeded -join '; ')"
+    $oldAddinDll = "$addins\2026\Pe.App\Pe.App.dll"
+    Need (Test-Path -LiteralPath $oldAddinDll) "0.7.54 Pe.App.dll not found at $oldAddinDll"
+    $readPending = {
+      @((Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations | Where-Object { $_ })
+    }
+    $pendingBefore = & $readPending
+    $null = [PeWindows]::DrainEvents()
+
+    $obs = [ordered]@{
+      oldAddinDll = $oldAddinDll
+      pendingBefore = $pendingBefore
+    }
+
+    Invoke-WithRevitStandIn $oldAddinDll {
+      $standIn = @(Get-Process Revit -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$work\Revit.exe" })[0]
+      Need ($null -ne $standIn) 'Stand-in Revit.exe not found'
+      $obs['standInPidBefore'] = $standIn.Id
+
+      $res = Invoke-Msi "/i `"$($now.candidate.msi)`"" 'hand-upgrade-0.7.54-revit-open' @(0, 3010, 1603)
+      $obs['msiExitCode'] = $res.exitCode
+      $stillUp = Get-Process -Id $standIn.Id -ErrorAction SilentlyContinue
+      $obs['standInSurvived'] = ($null -ne $stillUp -and !$stillUp.HasExited)
+      $obs['pendingAfterWhileOpen'] = & $readPending
+
+      $allAddinFilesOpen = @(Get-ChildItem $addins -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($addins.Length + 1) } | Sort-Object)
+      $manifestsOpen = @($allAddinFilesOpen | Where-Object { $_ -like '*.addin' })
+      $obs['whileOpen'] = [ordered]@{
+        registeredProducts = @(Get-InstalledProduct | ForEach-Object { [ordered]@{ code = $_.PSChildName; version = $_.DisplayVersion } })
+        hostProcesses = @(Get-Process Pe.Host -ErrorAction SilentlyContinue | ForEach-Object { [ordered]@{ pid = $_.Id; path = $_.Path } })
+        oldBinHostExists = (Test-Path -LiteralPath "$root\bin\host")
+        oldBinHostExeExists = (Test-Path -LiteralPath "$root\bin\host\Pe.Host.exe")
+        manifests = $manifestsOpen
+        oldPeAppFilesCount = @($allAddinFilesOpen | Where-Object { $_ -like '*\Pe.App\*' }).Count
+        oldPeAppFilesSample = @($allAddinFilesOpen | Where-Object { $_ -like '*\Pe.App\*' } | Select-Object -First 10)
+      }
+
+      if ($res.exitCode -in 0, 3010) {
+        $newClaim = Wait-Host $now.candidate.version '' 90
+        $mcp = Invoke-McpFind $newClaim
+        Confirm-SeededHashes $seed.hashes
+        $pods = Invoke-HostCall $newClaim 'pod.list'
+        $member = Invoke-HostCall $newClaim 'pod.member.read' @{ pod = 'upgrade-proof-pod'; path = 'data/saved-values.json' }
+        $pageMember = Invoke-HostCall $newClaim 'pod.member.read' @{ pod = 'upgrade-proof-pod'; path = 'pages/upgrade-proof-page/index.html' }
+        $tiers = Invoke-HostCall $newClaim 'settings.tiers.read' @{ owner = 'toolbar' }
+        $userTier = @($tiers.tiers | Where-Object tier -eq 'user')[0]
+        $as = Connect-Host $newClaim
+        $upd = Invoke-RestMethod "http://127.0.0.1:$($newClaim.port)/host/update" @as
+        $obs['whileOpen']['host'] = Format-Claim $newClaim
+        $obs['whileOpen']['commit'] = $mcp.commit
+        $obs['whileOpen']['readback'] = [ordered]@{
+          podFound = (@($pods.pods | Where-Object id -eq 'upgrade-proof-pod').Count -eq 1)
+          savedValuesMatch = ($member.content -eq $seed.savedJson)
+          pageHtmlMatch = ($pageMember.content -eq $seed.pageHtml)
+          toolbarRibbonMatch = ($userTier.json.ribbon -eq $seed.pageKey)
+          automatic = $upd.automatic
+        }
+      } else {
+        $oldClaim = Wait-LegacyHost '0.7.54' '' 60
+        Confirm-SeededHashes $seed.hashes
+        $obs['whileOpen']['legacyHost'] = Format-Claim $oldClaim
+      }
+    }
+
+    Start-Sleep -Seconds 2
+    $pendingFinal = & $readPending
+    $newPending = @($pendingFinal | Where-Object { $_ -notin $pendingBefore })
+    $hitsNew = @($newPending | Where-Object { $_ -like "*Positive Energy\Pe.Tools\apps\*" -or $_ -like "*Positive Energy\Pe.Tools\addins\*" -or $_ -like "*Positive Energy\Pe.Tools\cli\*" -or $_ -like "*Positive Energy\Pe.Tools\shims\*" -or $_ -like "*PeTools.addin*" })
+    $allAddinFilesClosed = @(Get-ChildItem $addins -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($addins.Length + 1) } | Sort-Object)
+    $manifestsClosed = @($allAddinFilesClosed | Where-Object { $_ -like '*.addin' })
+    $obs['afterClosed'] = [ordered]@{
+      revitRunning = @(Get-Process Revit -ErrorAction SilentlyContinue).Count
+      manifests = $manifestsClosed
+      onlyPeToolsManifests = (@($manifestsClosed | Where-Object { $_ -notmatch '^\d{4}\\PeTools\.addin$' }).Count -eq 0 -and $manifestsClosed.Count -eq 4)
+      oldPeAppFilesCount = @($allAddinFilesClosed | Where-Object { $_ -like '*\Pe.App\*' }).Count
+      oldPeAppFilesSample = @($allAddinFilesClosed | Where-Object { $_ -like '*\Pe.App\*' } | Select-Object -First 10)
+      pendingAdded = $newPending
+      pendingHits0755 = $hitsNew
+    }
+    Save-Json $obs "$out/revit-open-upgrade.json"
+    [ordered]@{
+      msiExitCode = $obs.msiExitCode
+      standInSurvived = $obs.standInSurvived
+      onlyPeToolsManifests = $obs.afterClosed.onlyPeToolsManifests
+      oldPeAppFilesLeft = $obs.afterClosed.oldPeAppFilesCount
+      pendingAddedCount = $newPending.Count
+      pendingHits0755Count = $hitsNew.Count
+    }
   }
 } finally {
   if ($now.server) { Stop-Process -Id $now.server -Force -ErrorAction SilentlyContinue }
