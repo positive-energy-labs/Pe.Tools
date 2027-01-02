@@ -198,7 +198,7 @@ function lifecycle() {
   withReasons(join(output, "evidence"), () =>
     run("python", [
       join(candidate, "sdk-release-sandbox/sandbox.py"),
-      ...["run", "--run-dir", output, "--no-sdk-harness", "--proof-cert", "Pe.Tools Sandbox Proof"],
+      ...["run", "--run-dir", output, "--no-sdk-harness"],
       ...["--copy", `${candidate}=candidate`, "--copy", `${scripts}=proof`],
       ...["--copy", `${join(root, "tools/publish-release.ps1")}=publish-release.ps1`],
       ...["--entry-script", "proof/Lifecycle.ps1"],

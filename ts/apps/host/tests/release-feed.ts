@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { installedPolicyPath, releaseFeedNames } from "../src/update-feed.ts";
+import { installedKeysPath, releaseFeedNames } from "../src/update-feed.ts";
 
 export function writeFeed(firm: string, version: string, installer = "installer bytes") {
   const feed = join(firm, releaseFeedNames.folder);
@@ -21,10 +21,10 @@ export function writeFeed(firm: string, version: string, installer = "installer 
   return { feed, msi, manifest: join(feed, releaseFeedNames.manifest) };
 }
 
-export function writePolicy(installedDir: string, policy: object = {}) {
-  const path = installedPolicyPath(installedDir);
+export function writeKeys(installedDir: string, keys: object = {}) {
+  const path = installedKeysPath(installedDir);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(policy));
+  writeFileSync(path, JSON.stringify({ certificates: ["a key"], ...keys }));
   return path;
 }
 
@@ -37,17 +37,11 @@ export function throwawayPublisher(directory: string) {
     ...["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=Throwaway"],
     ...["-keyout", key, "-out", cert],
   );
-  const thumbprint = openssl("x509", "-in", cert, "-noout", "-fingerprint", "-sha1")
-    .split("=")[1]!
-    .trim()
-    .replaceAll(":", "");
   return {
-    policy: {
-      expectedSubject: "CN=Throwaway",
-      allowedRootThumbprints: [thumbprint],
-      allowedIssuerThumbprints: [thumbprint],
-      requireTimestamp: false,
-    },
+    certificate: openssl("x509", "-in", cert, "-outform", "PEM").replaceAll(
+      /-----[^-]+-----|\s/g,
+      "",
+    ),
     publish(firm: string, version: string, generation: number) {
       const written = writeFeed(firm, version, `installer ${version}`);
       const shared = {
