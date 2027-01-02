@@ -293,7 +293,7 @@ function Confirm-SeededHashes($Expected) {
 # Swaps the running Host for a stand-in that answers setup's request to close and then takes its time.
 # The product's own launcher starts it, as it starts the real one, so setup has to work out what to start again.
 function Start-SlowHost([string]$Launcher, [string]$Answer, [int]$Seconds) {
-  Get-Process Pe.Host, Pe.Host.Tray -ErrorAction SilentlyContinue | Stop-Process -Force
+  Get-Process Pe.Host, Pe.Host.Tray, SlowHost -ErrorAction SilentlyContinue | Stop-Process -Force
   Wait-Until 30 'The real Host stopping' { !(Get-Process Pe.Host -ErrorAction SilentlyContinue) -and !(Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$root\*" }) } | Out-Null
   $exe = "$work\SlowHost.exe"
   if (!(Test-Path -LiteralPath $exe)) {
