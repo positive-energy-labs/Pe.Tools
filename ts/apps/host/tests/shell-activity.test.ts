@@ -916,6 +916,34 @@ effectTest(
     }),
 );
 
+effectTest("a day holding a Revit exit reads back with the launch id the SDK gave it", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(fromMs + 33000);
+    const { page, connect, authority } = yield* open();
+    const receipts = createReceiptExport(authority, { host: null, web: null }, undefined, settle);
+    yield* Effect.addFinalizer(() => Effect.promise(receipts.close));
+    const launch = "l-00563777245b4f38a9e7cac42223c6b3";
+    yield* Effect.promise(async () =>
+      receipts.record(
+        {
+          kind: "usage",
+          event: "revit_process_exit",
+          counters: { revitVersion: "2026", revitProcessSessionId: launch, exitCode: 0 },
+        },
+        { requestId: randomUUID() },
+        undefined,
+        { id: randomUUID(), at: new Date(fromMs + 1000).toISOString() },
+      ),
+    );
+    connect();
+    yield* TestClock.setTime(window.toMs);
+    const { rows } = yield* page({ ...window, sources: ["machine"] });
+    expect(rows).toMatchObject([
+      { source: "machine", event: "revit_process_exit", processSessionId: launch, exitCode: 0 },
+    ]);
+  }),
+);
+
 effectTest("the horizon hides later points, syncs and ends without inventing future gaps", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(fromMs - 1);

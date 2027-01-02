@@ -7,6 +7,7 @@ import {
   documentKeySchema,
   openFenceSchema,
 } from "./document-key.ts";
+import { receiptProcessSchema } from "./receipts.ts";
 import { workKeySchema } from "./route-state.ts";
 
 const ms = z.int().nonnegative().max(8_640_000_000_000_000);
@@ -186,7 +187,7 @@ const row = z.discriminatedUnion("source", [
     source: z.literal("machine"),
     ...receipt,
     event: z.enum(["app_boot", "revit_closing", "revit_process_exit", "revit_watch_failed"]),
-    processSessionId: z.uuid().nullable(),
+    processSessionId: receiptProcessSchema.nullable(),
     exitCode: z.int().nullable(),
   }),
   z.strictObject({
