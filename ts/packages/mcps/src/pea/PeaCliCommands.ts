@@ -1,4 +1,5 @@
 import { define } from "gunshi";
+import { shareCodeSchema, shareConnectLines, shareStatusSchema } from "@pe/host-contracts/share";
 import { readFileSync } from "node:fs";
 import { processToolHost, type McpTool } from "../shared/tool.ts";
 import { find, run, look, request } from "./tools.ts";
@@ -233,6 +234,33 @@ export class PeaCliCommands {
             {},
           );
           print(result.isError ? result : result.body);
+        },
+      }),
+      share: define({
+        name: "share",
+        description:
+          "Let your other Tailscale devices drive Revit here. `pea share on`, `off`, or `code` for someone else. No argument shows who can connect.",
+        args: { readOnly: { ...bool, description: "Limit the new code to reading." } },
+        toKebab: true,
+        run: async (ctx) => {
+          const [action, ...extra] = commandPositionals(ctx);
+          if (extra.length || (action && !["on", "off", "code"].includes(action)))
+            throw Error("pea share [on|off|code]");
+          if (action === "code") {
+            const access = ctx.values.readOnly ? "read-only" : "full-access";
+            const made = await request(host(), "/pe/share/code", { access });
+            return print(made.isError ? made : shareCodeSchema.parse(made.body));
+          }
+          const result = action
+            ? await request(host(), "/pe/share", { enabled: action === "on" }, "PUT")
+            : await request(host(), "/pe/share");
+          if (result.isError) return print(result);
+          const status = shareStatusSchema.parse(result.body);
+          print({
+            ...status,
+            connect: status.mcpUrl ? shareConnectLines(status.mcpUrl) : [],
+          });
+          if (action && (status.problem || (action === "on" && !status.live))) process.exitCode = 1;
         },
       }),
     };

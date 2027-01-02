@@ -48,11 +48,16 @@ function firmSkillsSummary(
     ...(notices.length ? { firmSkillsNotice: notices.join(" ") } : {}),
   };
 }
-export async function request(host: PeaToolHost, path: string, input?: unknown) {
+export async function request(
+  host: PeaToolHost,
+  path: string,
+  input?: unknown,
+  method: "POST" | "PUT" = "POST",
+) {
   const response = await fetch(host.baseUrl + path, {
     signal: host.signal,
     ...(input !== undefined && {
-      method: "POST",
+      method,
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),
     }),

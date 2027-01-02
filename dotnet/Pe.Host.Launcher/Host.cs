@@ -54,7 +54,7 @@ internal static class Host {
         command.EnvironmentVariables["PE_TOOLS_SHOW_TRAY"] = showTray ? "1" : "0";
         using var node = Launcher.Start(command);
         lifetime.Bind(node);
-        using (var stdin = node.StandardInput) WriteBootstrap(stdin, port, TailscaleServeEnabled(root));
+        using (var stdin = node.StandardInput) WriteBootstrap(stdin, port);
         return Launcher.WaitForExit(node);
     }
 
@@ -68,6 +68,7 @@ internal static class Host {
         command.EnvironmentVariables["PE_LANE"] = "installed";
         command.EnvironmentVariables["T3CODE_TELEMETRY_ENABLED"] = "false";
         command.EnvironmentVariables.Remove("T3CODE_RELAY_URL");
+        command.EnvironmentVariables.Remove("T3CODE_TAILSCALE_SERVE");
         command.EnvironmentVariables.Remove("T3CODE_CLERK_PUBLISHABLE_KEY");
         command.EnvironmentVariables.Remove("T3CODE_HOSTED_APP_URL");
         command.EnvironmentVariables["T3CODE_PLUGIN_ENTRY"] = Path.Combine(host, "pe-plugin.mjs");
@@ -75,21 +76,13 @@ internal static class Host {
         return command;
     }
 
-    internal static bool TailscaleServeEnabled(string root) {
-        var env = Environment.GetEnvironmentVariable("T3CODE_TAILSCALE_SERVE");
-        if (string.Equals(env, "true", StringComparison.OrdinalIgnoreCase) || env == "1") return true;
-        if (string.Equals(env, "false", StringComparison.OrdinalIgnoreCase) || env == "0") return false;
-        return File.Exists(Path.Combine(root, "state", "tailscale-serve.enabled"));
-    }
-
-    internal static void WriteBootstrap(TextWriter stdin, int port, bool tailscaleServeEnabled = false) {
+    internal static void WriteBootstrap(TextWriter stdin, int port) {
         using var random = RandomNumberGenerator.Create();
         var bytes = new byte[32];
         random.GetBytes(bytes);
         var secret = BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
-        var serve = tailscaleServeEnabled ? "true" : "false";
         stdin.WriteLine(FormattableString.Invariant(
-            $"{{\"mode\":\"desktop\",\"noBrowser\":true,\"host\":\"127.0.0.1\",\"port\":{port},\"desktopBootstrapToken\":\"\",\"desktopBootstrapSecret\":\"{secret}\",\"tailscaleServeEnabled\":{serve},\"tailscaleServePort\":443}}"));
+            $"{{\"mode\":\"desktop\",\"noBrowser\":true,\"host\":\"127.0.0.1\",\"port\":{port},\"desktopBootstrapToken\":\"\",\"desktopBootstrapSecret\":\"{secret}\",\"tailscaleServeEnabled\":false,\"tailscaleServePort\":443}}"));
     }
 
     internal static int ResolvePort(int preferredPort) {

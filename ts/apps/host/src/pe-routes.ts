@@ -228,7 +228,6 @@ interface PeRoutesOptions {
   publishReading: (pod: string, publication: ReadingPublication) => Promise<string | null>;
   noticesPresence: (caller: string, presence: ThreadPresence) => void;
   homesServices: Context.Context<HomesServices>;
-  shareStateDir: string;
 }
 
 interface PeRouteInvocation {
@@ -567,10 +566,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
         ),
       ),
 
-    "share.get": async () => shareJson(await shareStatus(options.shareStateDir)),
+    "share.get": async () => shareJson(await shareStatus()),
 
     "share.put": async ({ request }) =>
-      shareJson(await setShareEnabled(options.shareStateDir, await readJsonOrNull(request))),
+      shareJson(await setShareEnabled(await readJsonOrNull(request))),
 
     "share.create-code": async ({ request }) =>
       shareJson(await createShareCode(await readJsonOrNull(request))),

@@ -583,7 +583,6 @@ const makeHostPeRoutes = Effect.fn("peRoutes.make")(function* (
     },
     noticesPresence: (caller, presence) => register.beat(caller, presence),
     homesServices,
-    shareStateDir: hostState().state,
   });
   readRuntime.resource = (request) =>
     readResource(request, {

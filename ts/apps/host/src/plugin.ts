@@ -11,7 +11,7 @@ import { peaAgentInstructions } from "@pe/mcps";
 import { writeFatalEvidence } from "@pe/runtime/analytics";
 import { setRuntimeTraceSink } from "@pe/runtime/trace-port";
 import { Context, Deferred, Effect, Exit, FiberSet, Layer, Scope } from "effect";
-import { HttpRouter, HttpServerResponse } from "effect/http";
+import { FindMyWay, HttpRouter, HttpServerResponse } from "effect/http";
 import { existsSync } from "node:fs";
 import { maxHeaderSize, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -23,7 +23,8 @@ import {
   type T3McpServers,
   type T3ProviderInstances,
 } from "./aperture-gateway.ts";
-import { bindT3Sharing, type T3Sharing } from "./share-service.ts";
+import { bindSharing, type T3Sharing } from "./share-service.ts";
+import { createTailnetShare, TAILNET_DOOR_PREFIX, type Tailscale } from "./tailnet-share.ts";
 import { makePeAppLayer, resolveWebRoot, RevitBridgeSocket } from "./app.ts";
 import { ActivityHistory } from "./activity.ts";
 import { createBrowserRelay } from "./browser-relay.ts";
@@ -321,6 +322,7 @@ const fallbackFindRoute = HttpRouter.add(
 export default async function registerPePlugin(
   host: T3PluginHost,
   configArg?: DesktopHostConfigValue,
+  tailscale?: Tailscale,
 ): Promise<void> {
   const stamps = admittedReceiptStamps();
   const config =
@@ -512,7 +514,14 @@ export default async function registerPePlugin(
     const httpEffect = yield* HttpRouter.toHttpEffect(
       appRoutes.pipe(
         Layer.provide(serviceLayer),
-        Layer.provide(Layer.succeed(HttpRouter.RouterConfig, { maxParamLength: maxHeaderSize })),
+        Layer.provide(
+          Layer.succeed(HttpRouter.RouterConfig, {
+            // FOOTGUN: the default router also matches /pe/SHARE, //pe/share and /pe/%73hare, which path checks miss.
+            ...FindMyWay.strictConfig,
+            ignoreTrailingSlash: true,
+            maxParamLength: maxHeaderSize,
+          }),
+        ),
       ),
     );
 
@@ -582,7 +591,21 @@ export default async function registerPePlugin(
     (launchId) => pinRefusal(config, launchId),
   );
 
+  const tailnet = createTailnetShare(config.stateTree().state, tailscale);
+
   host.registerHttpHandler((req, res) => {
+    if (req.url?.startsWith(TAILNET_DOOR_PREFIX)) {
+      const received = tailnet.receive(req);
+      if (received === "unknown" || received === "no-sign-in") {
+        res.writeHead(404, { "cache-control": "no-store" });
+        res.end();
+        return true;
+      }
+      if (received !== "pass") {
+        void received.then(() => runtime.requestHandler(req, res));
+        return true;
+      }
+    }
     if (!claimsPeHttpPath(req.url)) return false;
     if (closed) {
       res.writeHead(503, { "content-type": "application/json" });
@@ -670,10 +693,11 @@ export default async function registerPePlugin(
     host.mcpServers,
     config.stateTree().directory("aperture").path,
   );
-  const unbindSharing = bindT3Sharing(host.sharing);
+  const unbindSharing = bindSharing(tailnet, host.sharing);
   host.onListening(({ port }) => {
     boundPort = port;
     activePort = () => port;
+    void tailnet.listening(port);
     if (closed || claimPromise) return;
     const claim = acquireHostServiceClaim(port, Math.round(process.uptime() * 1000)).pipe(
       Effect.tap(({ handle }) =>
@@ -739,6 +763,7 @@ export default async function registerPePlugin(
     stopJobs();
     unbindAperture();
     unbindSharing();
+    await tailnet.close();
     await browserRelay.closeAll().catch(() => undefined);
     await shutdownPlugin({ awaitClaim: true });
   });

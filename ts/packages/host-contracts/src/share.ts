@@ -13,13 +13,20 @@ const shareClientSchema = z.strictObject({
   peerLink: z.boolean(),
 });
 
+const shareDeviceSchema = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  lastConnectedAt: z.string(),
+});
+
 export const shareStatusSchema = z.strictObject({
-  t3: z.boolean(),
   enabled: z.boolean(),
-  active: z.boolean(),
-  tailscaleUrl: z.string().nullable(),
+  live: z.boolean(),
+  problem: z.string().nullable(),
   mcpUrl: z.string().nullable(),
-  restartRequired: z.boolean(),
+  account: z.string().nullable(),
+  devices: z.array(shareDeviceSchema),
+  codes: z.boolean(),
   clients: z.array(shareClientSchema),
 });
 
@@ -39,3 +46,12 @@ export const shareCodeSchema = z.strictObject({
 export const shareRevokeRequestSchema = z.strictObject({ id: z.string().min(1).max(256) });
 
 export const shareRevokeSchema = z.strictObject({ revoked: z.boolean() });
+
+export const shareConnectLines = (mcpUrl: string) => [
+  {
+    agent: "Claude Code",
+    line: `claude mcp add --transport http --scope user revit ${mcpUrl}`,
+  },
+  { agent: "Codex", line: `codex mcp add revit --url ${mcpUrl}` },
+  { agent: "T3 or any agent", line: `Add an MCP server named revit at ${mcpUrl}` },
+];

@@ -70,6 +70,7 @@ import { identityRefusal, refusalJson, refusalOf } from "./http-problems.ts";
 import { getHostStatus } from "./local-ops.ts";
 import { RevitOperatorClient } from "./local/index.ts";
 import { isDirectLoopback } from "./local/plugin-types.ts";
+import { tailnetOwnerOf } from "./tailnet-share.ts";
 import { MachineOwner } from "./machine.ts";
 import { mcpRoute, PE_MCP_PROTECTED_RESOURCE_PATH, requestPublicOrigin } from "./mcp-route.ts";
 import { nativeReceiptsRoute } from "./native-receipts-route.ts";
@@ -275,7 +276,7 @@ export const coreRequestIdentityMiddleware = (
         }
 
         const webReq = new Request(url, { method: req.method, headers: flatHeaders });
-        const verified = yield* verifier.verify(webReq, via);
+        const verified = tailnetOwnerOf(raw) ?? (yield* verifier.verify(webReq, via));
 
         if (verified.kind === "rejected") {
           if (hasBearer) {
