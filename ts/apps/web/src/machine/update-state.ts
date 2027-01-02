@@ -9,7 +9,7 @@ import type { UpdaterExecutionOutcome } from "@pe/host-contracts/pe-revit-contra
 import { updateProgressWords, type Said } from "./model";
 
 export type UpdateStatus =
-  | { readonly state: "idle"; readonly current: string | null; readonly checkError: string | null }
+  | { readonly state: "idle"; readonly current: string | null }
   | { readonly state: "checking" }
   | { readonly state: "result"; readonly version: string | null; readonly healthy: boolean }
   | {
@@ -45,7 +45,7 @@ export function updateStatus(machine: DiscoveryMachine, checking: boolean): Upda
     };
   }
   if (!check && planLeg.error) return { state: "failed", during: "check", message: planLeg.error };
-  return { state: "idle", current: currentVersion, checkError: planLeg.error };
+  return { state: "idle", current: currentVersion };
 }
 
 export function updateSaid(machine: DiscoveryMachine, checking = false): Said {

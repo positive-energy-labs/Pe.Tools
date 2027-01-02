@@ -92,7 +92,6 @@ function phaseFromSnapshot(
           : "failed"
         : null;
   if (
-    receiptPhase === "succeeded" &&
     isOfferedUpdate(check) &&
     receipts.planId !== check.planId &&
     receipts.install?.targetSemVer !== check.targetSemVer
@@ -165,6 +164,18 @@ export function createInstalledUpdateReader(options: {
     for (const listener of listeners) listener(state);
   };
 
+  const readOffer = async (operator: RevitOperatorService) => {
+    const paths = await feed.readList();
+    const answer = await operator.checkUpdate({
+      productId: PE_TOOLS_PRODUCT_ID,
+      installedDir,
+      ...paths,
+      ...(state.currentVersion ? { currentVersion: state.currentVersion } : {}),
+    });
+    if (!answer.ok && !isOfferedUpdate(answer)) throw new Error(updateRefusalWords(answer));
+    return { paths, answer };
+  };
+
   const refresh = async (checkFeed = true): Promise<Machine["update"]> => {
     const attemptedAtUtc = now();
     const currentVersion = safeCurrentVersion(config);
@@ -201,23 +212,17 @@ export function createInstalledUpdateReader(options: {
     let check = state.check;
     let planLeg = state.planLeg;
     if (checkFeed && !applying) {
+      state = { ...state, currentVersion, applyRefusal: null };
       try {
         check = await withFeed(async () => {
-          const answer = await operator.checkUpdate({
-            productId: PE_TOOLS_PRODUCT_ID,
-            installedDir,
-            ...(await feed.readList()),
-            ...(currentVersion ? { currentVersion } : {}),
-          });
-          check = null;
-          if (isOfferedUpdate(answer)) {
-            if (answer.ok) await feed.confirmInstaller(answer.targetSemVer);
-          } else if (answer.ok) await feed.forgetInstaller();
-          else throw new Error(updateRefusalWords(answer));
+          const { answer } = await readOffer(operator);
+          if (!isOfferedUpdate(answer)) await feed.forgetInstaller();
+          else if (answer.ok) await feed.confirmInstaller(answer.targetSemVer);
           return answer;
         });
         planLeg = { observedAtUtc: now(), attemptedAtUtc, error: null };
       } catch (error) {
+        check = null;
         planLeg = {
           ...planLeg,
           attemptedAtUtc,
@@ -226,10 +231,12 @@ export function createInstalledUpdateReader(options: {
       }
     }
 
+    const install = status?.latestReceipts?.install;
     state = {
       ...state,
       check,
       status,
+      pausedVersion: install && !install.succeeded ? install.targetSemVer : null,
       phase: applying ? state.phase : phaseFromSnapshot(status, check),
       currentVersion,
       planLeg,
@@ -247,7 +254,8 @@ export function createInstalledUpdateReader(options: {
     if (config.lane !== "installed") {
       throw new Error("Updates only apply to an installed Pe.Tools host.");
     }
-    if (!options.operator) {
+    const operator = options.operator;
+    if (!operator) {
       throw new Error("The Revit SDK operator client is unavailable for updates.");
     }
     if (updateInProgress(state.phase) || applying) {
@@ -273,14 +281,20 @@ export function createInstalledUpdateReader(options: {
     try {
       await refuseWhenBusy();
       paths = await withFeed(async () => {
-        const list = await feed.readList();
+        const { paths, answer } = await readOffer(operator);
+        if (answer.targetSemVer !== offered.targetSemVer)
+          throw new Error("A different release is published now. Check for updates again.");
         await feed.fetchInstaller(offered.targetSemVer);
-        return list;
+        return paths;
       });
       await refuseWhenBusy();
     } catch (error) {
       applying = false;
-      state = { ...state, phase: before };
+      state = {
+        ...state,
+        phase: before,
+        applyRefusal: error instanceof Error ? error.message : String(error),
+      };
       emit();
       throw error;
     }
@@ -288,7 +302,7 @@ export function createInstalledUpdateReader(options: {
     state = { ...state, phase: "installing" };
     emit();
     try {
-      const answer = await options.operator.applyUpdate({
+      const answer = await operator.applyUpdate({
         productId: PE_TOOLS_PRODUCT_ID,
         installedDir,
         ...paths,
@@ -307,7 +321,6 @@ export function createInstalledUpdateReader(options: {
           check: outcome,
           phase: "installing",
           applyRefusal: null,
-          pausedVersion: null,
         };
         emit();
         options.onShutdownRequested?.();
@@ -317,10 +330,9 @@ export function createInstalledUpdateReader(options: {
       const nextPhase: UpdateProgressPhase = outcome.ok ? "succeeded" : "failed";
       state = {
         ...state,
-        check: outcome,
+        check: outcome.ok ? outcome : offered,
         phase: nextPhase,
         applyRefusal: outcome.ok ? null : (outcome.message ?? "Update failed."),
-        pausedVersion: outcome.ok ? null : offered.targetSemVer,
       };
       emit();
       options.fact?.({
@@ -340,7 +352,6 @@ export function createInstalledUpdateReader(options: {
         ...state,
         phase: "failed",
         applyRefusal: message,
-        pausedVersion: offered.targetSemVer,
       };
       emit();
       options.fact?.({

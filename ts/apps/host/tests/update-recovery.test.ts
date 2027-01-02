@@ -9,7 +9,7 @@ import type { RevitFleet } from "@pe/host-core";
 import { RevitAgentClient } from "@positive-energy/sdk-client/client";
 import { Deferred, Effect, Layer } from "effect";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -230,6 +230,82 @@ test("each way the firm folder can fail names what to do, and a partly synced re
   rmSync(join(feed, "releases.json"));
   mkdirSync(join(feed, "releases.json"));
   expect(await problem()).toContain("Google Drive did not hand over");
+});
+
+test("an offer goes away when Drive does, and a refused update says why and can be tried again", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-update-withdrawn-"));
+  const config = makeInstalledConfig(dir);
+  const firm = join(dir, "firm");
+  let version = "0.7.43";
+  let revitOpen = true;
+  let status: UpdaterStatusSnapshot = {
+    stateRoot: dir,
+    productId: "Pe.Tools",
+    latestReceipts: null,
+  };
+  const reader = createInstalledUpdateReader({
+    config,
+    operator: makeOperator({
+      getUpdateStatus: async () => status,
+      checkUpdate: async () => ({
+        ok: true,
+        mode: "check",
+        planId: `offer-${version}`,
+        targetSemVer: version,
+        isRollback: false,
+      }),
+      applyUpdate: async () =>
+        revitOpen
+          ? { ok: false, mode: "apply", errorCode: "REVIT_RUNNING", isRollback: false }
+          : { ok: true, mode: "apply", planId: "applied", isRollback: false },
+    }),
+  });
+  const offer = async () => (await reader.refresh(true)).check?.planId;
+
+  expect(await offer()).toBe("offer-0.7.43");
+  renameSync(firm, `${firm}-gone`);
+  await expect(reader.apply("offer-0.7.43")).rejects.toThrow("is not there");
+  expect(reader.current().applyRefusal).toContain("is not there");
+  expect(await offer()).toBeUndefined();
+  expect(reader.current().planLeg.error).toContain("is not there");
+  renameSync(`${firm}-gone`, firm);
+
+  expect(await offer()).toBe("offer-0.7.43");
+  version = "0.7.44";
+  await expect(reader.apply("offer-0.7.43")).rejects.toThrow("A different release is published");
+  expect(existsSync(join(installedFeed(dir), "versions"))).toBe(false);
+  version = "0.7.43";
+
+  expect(await reader.apply("offer-0.7.43")).toMatchObject({ ok: false });
+  expect(reader.current()).toMatchObject({
+    applyRefusal: expect.stringContaining("Close Revit"),
+    pausedVersion: null,
+    check: { planId: "offer-0.7.43" },
+  });
+  expect(await offer()).toBe("offer-0.7.43");
+  expect(reader.current().applyRefusal).toBeNull();
+
+  const install = {
+    succeeded: false,
+    msiExitCode: 1603,
+    targetSemVer: "0.7.43",
+    targetMsiProductVersion: "0.7.43",
+    isRollback: false,
+    stagedMsiSha256: "abc",
+    completedAtUtc: new Date().toISOString(),
+  };
+  status = { ...status, latestReceipts: { productId: "Pe.Tools", planId: "failed", install } };
+  expect(await reader.refresh(true)).toMatchObject({ phase: "failed", pausedVersion: "0.7.43" });
+  version = "0.7.44";
+  expect((await reader.refresh(true)).planLeg.error).toContain("names no installer for 0.7.44");
+  writeFeed(firm, "0.7.44");
+  expect(await reader.refresh(true)).toMatchObject({ phase: null, planLeg: { error: null } });
+
+  version = "0.7.43";
+  writeFeed(firm, "0.7.43");
+  await reader.refresh(true);
+  revitOpen = false;
+  expect(await reader.apply("offer-0.7.43")).toMatchObject({ ok: true });
 });
 
 test("the feed follows the firm folder chosen in Settings", async () => {

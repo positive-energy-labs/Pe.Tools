@@ -18,7 +18,7 @@ export const releaseFeedNames = {
   policy: "release-publisher-policy.json",
 } as const;
 
-const READ_TIMEOUT_MS = 20_000;
+const READ_TIMEOUT_MS = 10_000;
 const INSTALLER_TIMEOUT_MS = 20 * 60_000;
 
 export interface UpdatePaths {
@@ -62,6 +62,8 @@ export function updateRefusalWords(outcome: UpdaterExecutionOutcome): string {
         return `The release list in the firm folder is signed by a publisher this copy of Pe.Tools does not trust. ${nothingInstalled}`;
       case "STALE_SELECTION_GENERATION":
         return `The release list in the firm folder is older than this copy of Pe.Tools accepts. Google Drive may still be syncing, or someone put an old list back. ${nothingInstalled}`;
+      case "REVIT_RUNNING":
+        return `Revit is using Pe.Tools. Close Revit, then update again. ${nothingInstalled}`;
       case "SIZE_MISMATCH":
       case "SHA256_MISMATCH":
         return `The installer in the firm folder is not the one that was published. ${nothingInstalled}`;
@@ -81,18 +83,19 @@ export function createUpdateFeed(
 ) {
   const mirror = join(installedDir, productPathNames.cacheDirectoryName, "updates");
   const policyPath = installedPolicyPath(installedDir);
-  let unanswered: string | null = null;
+  const unansweredDrives = new Set<string>();
 
   const fromDrive = async <T>(path: string, timeoutMs: number, read: () => Promise<T>) => {
     const silent = () =>
       new Error(
         `Google Drive did not hand over ${path}. Check that Google Drive is running and online.`,
       );
-    if (unanswered) throw silent();
-    unanswered = path;
+    const drive = productPath(path).parse(path).root;
+    if (unansweredDrives.has(drive)) throw silent();
+    unansweredDrives.add(drive);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const work = read().finally(() => {
-      unanswered = null;
+      unansweredDrives.delete(drive);
     });
     try {
       return await Promise.race([

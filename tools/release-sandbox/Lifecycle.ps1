@@ -572,8 +572,14 @@ try {
     $now.nextCandidate = New-ProofCandidate "$work\next.msi" $now.later $now.cert
     $null = Publish-Candidate $now.nextCandidate
     Need (!(Get-ChildItem $now.feed -Recurse -Filter '*.part')) 'The publisher left partial files'
+    $trust.trustedGenerationFloor = 4102444800
+    [IO.File]::WriteAllText($now.policy, ($trust | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+    $tooOld = Get-Problem $now.claim
+    Need ($tooOld -match 'STALE_SELECTION_GENERATION') "A list older than the build's floor got: $tooOld"
+    $trust.trustedGenerationFloor = 1700000000
+    [IO.File]::WriteAllText($now.policy, ($trust | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
     $offer = Get-Offer $now.claim $now.later
-    @{ unpublished = $unpublished; missing = $missing; empty = $empty; feed = @(Get-ChildItem $now.feed -Recurse -File | ForEach-Object FullName); planId = $offer.check.planId }
+    @{ tooOld = $tooOld; unpublished = $unpublished; missing = $missing; empty = $empty; feed = @(Get-ChildItem $now.feed -Recurse -File | ForEach-Object FullName); planId = $offer.check.planId }
   }
 
   Phase 'a tampered installer or release list is refused' @('the release command publishes only what the updater accepts') {

@@ -1,4 +1,4 @@
-import type { DiscoveryMachine, Reading } from "@pe/host-contracts/agent";
+import { updateFailure, type DiscoveryMachine, type Reading } from "@pe/host-contracts/agent";
 import { useBusy } from "@pe/ui/pane";
 import { Button, OutcomeLine, Switch } from "@pe/ui/write";
 import { useEffect, useRef, useState } from "react";
@@ -121,8 +121,13 @@ export function UpdateGroup({
   const check = useUpdateOp();
   const refreshMachine = useRefreshMachine(reading);
   if (!machine) return null;
-  const { applyRefusal, currentVersion, planLeg, status: updateSnapshot } = machine.update;
+  const { currentVersion, planLeg, status: updateSnapshot } = machine.update;
   const status = updateStatus(machine, check.busy || checking);
+  const failure = updateFailure(machine.update);
+  const settled =
+    status.state === "idle" ||
+    status.state === "result" ||
+    (status.state === "failed" && status.during === "apply");
   const recheck = (
     <>
       <Button
@@ -198,9 +203,7 @@ export function UpdateGroup({
           ) : null}
           <span className="ml-auto">{recheck}</span>
         </span>
-        {status.state === "idle" && status.checkError ? (
-          <OutcomeLine kind="error" text={status.checkError} />
-        ) : null}
+        {settled && planLeg.error ? <OutcomeLine kind="error" text={planLeg.error} /> : null}
       </>
     );
   }
@@ -217,9 +220,7 @@ export function UpdateGroup({
           <p>This window lost its connection. The update may still be running.</p>
         ) : (
           <>
-            {status.state === "failed" && status.during === "apply" ? (
-              <OutcomeLine kind="error" text={status.message} />
-            ) : null}
+            {failure && (isPlan || settled) ? <OutcomeLine kind="error" text={failure} /> : null}
             {status.state === "result" ? (
               <UpdateResultLine
                 healthy={status.healthy}
@@ -227,7 +228,6 @@ export function UpdateGroup({
                 detail={updateSnapshot?.latestReceipts?.successorHealth?.detail}
               />
             ) : null}
-            {applyRefusal && status.state !== "failed" ? <p>{applyRefusal}</p> : null}
           </>
         )}
       </div>

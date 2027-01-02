@@ -184,16 +184,16 @@ export function updatePlanRefusal(check: UpdaterExecutionOutcome | null): string
 }
 
 export function updateFailure(update: Machine["update"]): string | null {
+  if (update.applyRefusal) return update.applyRefusal;
   if (update.phase === "failed") {
     return (
       update.status?.latestReceipts?.install?.detail ??
       update.status?.latestReceipts?.launch?.detail ??
       update.status?.latestReceipts?.successorHealth?.detail ??
-      update.check?.message ??
       "The update failed."
     );
   }
-  return update.applyRefusal ?? null;
+  return null;
 }
 
 export const planWaits = (machine: Pick<Machine, "update">): OfferedUpdate | null => {
