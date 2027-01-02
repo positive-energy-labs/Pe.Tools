@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, useTransition } from "react";
 import type { z } from "zod";
 import type { httpRoutes } from "@pe/host-contracts/agent/pe-api";
+import { shareConnectLines } from "@pe/host-contracts/share";
 import { Button, Input, OutcomeLine, Switcher } from "@pe/ui/write";
 import { peClient } from "#/host/pe-client";
 
@@ -73,54 +74,74 @@ export function ShareCard({ refusal }: { refusal: string | null }) {
     });
   const gate = refusal ?? (!status ? "Reading sharing." : pending ? "Working…" : null);
   return (
-    <div className="flex flex-col gap-2" aria-label="Share this machine">
-      <span className="font-semibold">Share this machine</span>
-      <p className="text-ink-2">
-        Another computer on your Tailscale network can connect its agent to Revit here over{" "}
-        <span className="font-mono">/pe/mcp</span>.
+    <div className="flex flex-col gap-2" aria-label="Use Revit from your other computers">
+      <span className="font-semibold">Use Revit from your other computers</span>
+      <p className="m-0 text-ink-2">
+        {status?.live
+          ? status.account
+            ? `Any device signed in to Tailscale as ${status.account} can work in Revit here, without a code. Programs on those devices can too.`
+            : "This computer has no person’s Tailscale account, so every device needs a code."
+          : "When this is on, agents on any device signed in to your Tailscale account can work in Revit here, without a code."}{" "}
+        Anyone else needs a code from you.
       </p>
-      {status && (
-        <div className="flex flex-wrap items-baseline gap-2">
-          <span className="font-semibold">Tailscale sharing</span>
-          {status.restartRequired ? (
-            <span data-tone="caution">
-              Pending restart — restart Tools to turn Tailscale sharing{" "}
-              {status.enabled ? "on" : "off"}
-            </span>
-          ) : status.active ? (
-            status.mcpUrl ? (
-              <>
-                <span>Live</span>
-                <span className="font-mono">{status.mcpUrl}</span>
-                <Button
-                  label="copy the MCP URL"
-                  refusal={null}
-                  onPress={() => copy(status.mcpUrl!, (text) => setSaid({ text }), "URL")}
-                >
-                  Copy URL
-                </Button>
-              </>
-            ) : (
-              <span data-tone="caution">
-                Live, but Tailscale has not reported a ts.net address yet.
-              </span>
-            )
-          ) : (
-            <span className="text-ink-2">Off</span>
-          )}
-        </div>
-      )}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-baseline gap-2">
         <Button
-          label={status?.enabled ? "turn Tailscale sharing off" : "turn Tailscale sharing on"}
+          label={
+            status?.enabled
+              ? "turn off Revit for other computers"
+              : "turn on Revit for other computers"
+          }
           refusal={gate}
           onPress={toggle}
         >
           {status?.enabled ? "Turn off" : "Turn on"}
         </Button>
+        {status && (
+          <span {...(status.enabled && !status.live ? { "data-tone": "caution" } : {})}>
+            {!status.enabled
+              ? "Off. No other computer can connect."
+              : status.live
+                ? "On"
+                : (status.problem ?? "Connecting to Tailscale.")}
+          </span>
+        )}
       </div>
-      {status?.t3 && (
+      {status?.mcpUrl && (
         <>
+          <span className="font-semibold">Paste one of these on the other computer</span>
+          <ul className="m-0 grid list-none gap-1 p-0">
+            {shareConnectLines(status.mcpUrl).map(({ agent, line }) => (
+              <li key={agent} className="flex flex-wrap items-baseline gap-2">
+                <span>{agent}</span>
+                <span className="font-mono break-all">{line}</span>
+                <Button
+                  label={`copy the line for ${agent}`}
+                  refusal={null}
+                  onPress={() => copy(line, (text) => setSaid({ text }), "Line")}
+                >
+                  Copy
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {status && status.devices.length > 0 && (
+        <>
+          <span className="font-semibold">Your devices that have connected</span>
+          <ul className="m-0 grid list-none gap-1 p-0">
+            {status.devices.map((device) => (
+              <li key={device.id} className="flex flex-wrap items-baseline gap-2">
+                <span className="font-semibold">{device.name}</span>
+                <span className="text-ink-2">last connected {when(device.lastConnectedAt)}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {status?.codes && (status.live || status.clients.length > 0) && (
+        <>
+          <span className="font-semibold">Let someone else in with a code</span>
           <div className="flex flex-wrap items-center gap-2">
             <label htmlFor={nameId}>Client name</label>
             <Input
@@ -159,9 +180,9 @@ export function ShareCard({ refusal }: { refusal: string | null }) {
               </span>
             </div>
           )}
-          <span className="font-semibold">Connected agents</span>
+          <span className="font-semibold">Connected with a code</span>
           {status.clients.length === 0 ? (
-            <p className="m-0 text-ink-2">No remote agents connected.</p>
+            <p className="m-0 text-ink-2">None.</p>
           ) : (
             <ul className="m-0 grid list-none gap-1 p-0">
               {status.clients.map((client) => (
@@ -181,9 +202,6 @@ export function ShareCard({ refusal }: { refusal: string | null }) {
             </ul>
           )}
         </>
-      )}
-      {status && !status.t3 && (
-        <p data-tone="caution">Tools is running without T3, so there are no sign-in codes.</p>
       )}
       {said && <OutcomeLine kind="advisory" text={said.text} detail={said.detail} />}
     </div>

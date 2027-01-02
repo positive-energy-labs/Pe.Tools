@@ -4,10 +4,8 @@ import {
   shareToggleSchema,
   type shareStatusSchema,
 } from "@pe/host-contracts/share";
-import { mkdir, rm, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import type { z } from "zod";
+import type { TailnetShare } from "./tailnet-share.ts";
 
 interface T3SharedClient {
   readonly id: string;
@@ -21,8 +19,6 @@ interface T3SharedClient {
 }
 
 export interface T3ShareStatus {
-  readonly tailscaleServeEnabled: boolean;
-  readonly tailscaleUrl: string | null;
   readonly clients: ReadonlyArray<T3SharedClient>;
 }
 
@@ -38,13 +34,12 @@ export interface T3Sharing {
 export type ShareStatus = z.infer<typeof shareStatusSchema>;
 export type ShareRefusal = { refused: true; status: number; message: string };
 
-const markerName = "tailscale-serve.enabled";
-
-let t3Sharing: T3Sharing | undefined;
-export function bindT3Sharing(sharing: T3Sharing | undefined) {
-  t3Sharing = sharing;
+let bound: { readonly tailnet: TailnetShare; readonly t3: T3Sharing | undefined } | undefined;
+export function bindSharing(tailnet: TailnetShare, t3: T3Sharing | undefined) {
+  const mine = { tailnet, t3 };
+  bound = mine;
   return () => {
-    if (t3Sharing === sharing) t3Sharing = undefined;
+    if (bound === mine) bound = undefined;
   };
 }
 
@@ -62,70 +57,37 @@ const unavailable = (error: unknown) =>
     `T3 sharing is unavailable: ${error instanceof Error ? error.message : String(error)}`,
   );
 
-function configuredEnabled(stateDir: string): boolean {
-  const env = process.env.T3CODE_TAILSCALE_SERVE?.toLowerCase();
-  if (env === "true" || env === "1") return true;
-  if (env === "false" || env === "0") return false;
-  return existsSync(join(stateDir, markerName));
-}
-
-const mcpUrlOf = (tailscaleUrl: string | null) =>
-  tailscaleUrl ? `${tailscaleUrl.replace(/\/$/, "")}/pe/mcp` : null;
-
-export async function shareStatus(stateDir: string): Promise<ShareStatus | ShareRefusal> {
-  const enabled = configuredEnabled(stateDir);
-  const sharing = t3Sharing;
-  if (!sharing)
-    return {
-      t3: false,
-      enabled,
-      active: false,
-      tailscaleUrl: null,
-      mcpUrl: null,
-      restartRequired: false,
-      clients: [],
-    };
+export async function shareStatus(): Promise<ShareStatus | ShareRefusal> {
+  if (!bound) return refusal(503, "Pe.Tools is still starting. Try again in a few seconds.");
+  const { tailnet, t3 } = bound;
   try {
-    const status = await sharing.status();
-    const active = status.tailscaleServeEnabled;
-    const tailscaleUrl = status.tailscaleUrl;
     return {
-      t3: true,
-      enabled,
-      active,
-      tailscaleUrl,
-      mcpUrl: mcpUrlOf(tailscaleUrl),
-      restartRequired: enabled !== active,
-      clients: [...status.clients],
+      ...tailnet.status(),
+      codes: t3 !== undefined,
+      clients: t3 ? [...(await t3.status()).clients] : [],
     };
   } catch (error) {
     return unavailable(error);
   }
 }
 
-export async function setShareEnabled(
-  stateDir: string,
-  body: unknown,
-): Promise<ShareStatus | ShareRefusal> {
+export async function setShareEnabled(body: unknown): Promise<ShareStatus | ShareRefusal> {
   const parsed = shareToggleSchema.safeParse(body);
   if (!parsed.success) return refusal(400, "Send { enabled: true | false }.");
-  const marker = join(stateDir, markerName);
-  if (parsed.data.enabled) {
-    await mkdir(stateDir, { recursive: true });
-    await writeFile(marker, "");
-  } else await rm(marker, { force: true });
-  return shareStatus(stateDir);
+  await bound?.tailnet.setEnabled(parsed.data.enabled);
+  return shareStatus();
 }
 
 export async function createShareCode(body: unknown) {
   const parsed = shareCodeRequestSchema.safeParse(body);
   if (!parsed.success) return refusal(400, "Choose full-access or read-only access.");
-  const sharing = t3Sharing;
+  const sharing = bound?.t3;
   if (!sharing) return refusal(503, "Pe is running outside T3: no sign-in codes.");
   try {
-    const created = await sharing.createCode(parsed.data);
-    const status = await sharing.status();
-    return { ...created, mcpUrl: mcpUrlOf(status.tailscaleUrl) };
+    return {
+      ...(await sharing.createCode(parsed.data)),
+      mcpUrl: bound?.tailnet.status().mcpUrl ?? null,
+    };
   } catch (error) {
     return unavailable(error);
   }
@@ -134,7 +96,7 @@ export async function createShareCode(body: unknown) {
 export async function revokeShareClient(body: unknown) {
   const parsed = shareRevokeRequestSchema.safeParse(body);
   if (!parsed.success) return refusal(400, "Send the id of the agent to revoke.");
-  const sharing = t3Sharing;
+  const sharing = bound?.t3;
   if (!sharing) return refusal(503, "Pe is running outside T3: nothing to revoke.");
   try {
     return { revoked: await sharing.revoke(parsed.data.id) };

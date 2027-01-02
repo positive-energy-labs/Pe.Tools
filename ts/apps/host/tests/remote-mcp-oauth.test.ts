@@ -9,13 +9,13 @@ import registerPePlugin from "../src/plugin.ts";
 import { createMockPluginServer } from "./plugin-harness.ts";
 
 const MCP_PROTOCOL_VERSION = "2025-11-25";
-const REMOTE_HOST = "demo-pur10-11.taila03488.ts.net";
+const REMOTE_HOST = "revit-pc.example.ts.net";
 const REMOTE_ORIGIN = `https://${REMOTE_HOST}`;
 const REMOTE_HEADERS = {
   host: REMOTE_HOST,
   "x-forwarded-host": REMOTE_HOST,
   "x-forwarded-proto": "https",
-  "x-forwarded-for": "100.89.159.35",
+  "x-forwarded-for": "100.64.0.9",
 };
 const MCP_HEADERS = {
   accept: "application/json, text/event-stream",

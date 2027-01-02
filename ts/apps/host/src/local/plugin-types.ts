@@ -43,7 +43,7 @@ export type T3RunLifecycleEvent =
   | ({ readonly type: "stop-requested" } & T3RunRef)
   | ({ readonly type: "ended"; readonly reason: "completed" | "failed" | "stopped" } & T3RunRef);
 
-const isLoopbackPeer = (peerAddress: string | undefined): boolean =>
+export const isLoopbackPeer = (peerAddress: string | undefined): boolean =>
   peerAddress !== undefined && ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peerAddress);
 
 const FORWARDING_HEADERS = new Set(["forwarded", "via", "x-real-ip"]);
