@@ -5,13 +5,16 @@ param(
   [Parameter(HelpMessage = 'The Releases folder inside the firm folder, or a throwaway folder for a test.')][string]$Feed,
   [Parameter(HelpMessage = 'Make another release key, and trust it from the next build on.')][switch]$NewKey,
   [Parameter(HelpMessage = 'Trust the certificate with this thumbprint from the next build on, such as one the firm bought.')][string]$AddKey,
-  [Parameter(HelpMessage = 'Thumbprint of a key. Alone: stop trusting it from the next build on. With -Candidate: do not sign with it.')][string]$Retire,
+  [Parameter(HelpMessage = 'Thumbprint of a key, or several with commas between. Alone: stop trusting it from the next build on. With -Candidate: do not sign with it.')][string]$Retire,
   [string]$Keys = "$PSScriptRoot\..\release-keys.json",
   [string]$PeSdk
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Security
 $madeHere = 'CN=Pe.Tools release key'
+# Windows shows thumbprints with spaces and an invisible first character.
+$AddKey = $AddKey -replace '[^0-9A-Fa-f]'
+$retired = @($Retire -split ',' -replace '[^0-9A-Fa-f]' | Where-Object { $_ })
 
 function Need([bool]$Value, [string]$Message) { if (!$Value) { throw $Message } }
 function Get-Sha256([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
@@ -31,11 +34,15 @@ function Publish-File([string]$Source, [string]$Target) {
 $Keys = (Resolve-Path -LiteralPath $Keys).ProviderPath
 $trusted = @(Read-Keys $Keys)
 if (!$Candidate -or !$trusted.Count) {
-  if ($Retire) { $trusted = @($trusted | Where-Object Thumbprint -ne $Retire) }
+  foreach ($thumbprint in $retired) { Need ($thumbprint -in $trusted.Thumbprint) "$Keys does not trust a key with thumbprint $thumbprint, so there is nothing to retire." }
+  $trusted = @($trusted | Where-Object Thumbprint -notin $retired)
   $added = if ($AddKey) { Get-Item -LiteralPath "Cert:\CurrentUser\My\$AddKey" } elseif ($NewKey -or (!$trusted.Count -and !$Retire)) {
     New-SelfSignedCertificate -Type Custom -Subject $madeHere -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -KeyUsage DigitalSignature -KeyExportPolicy Exportable -CertStoreLocation 'Cert:\CurrentUser\My' -NotAfter (Get-Date).AddYears(30)
   }
-  if ($added) { $trusted += $added }
+  if ($added) {
+    Need $added.HasPrivateKey "This computer holds only the public half of $($added.Thumbprint), so it could not sign a release with it."
+    $trusted += $added
+  }
   Need ($added -or $Retire) 'Say what to publish with -Candidate and -Feed, or change the keys with -NewKey, -AddKey or -Retire.'
   Need ($trusted.Count -gt 0) 'That is the only key. Copies built without a key can never update themselves.'
   $rows = @($trusted | ForEach-Object { "    `"$([Convert]::ToBase64String($_.RawData))`"" }) -join ",`n"
@@ -47,10 +54,10 @@ if (!$Candidate -or !$trusted.Count) {
 Made release key $($added.Thumbprint). Windows keeps its private half, encrypted, in your certificate store, and only your account on this computer can use it.
 
 BACK IT UP NOW. If it is lost, every coworker has to install the next version by hand.
-  Export-PfxCertificate -Cert Cert:\CurrentUser\My\$($added.Thumbprint) -FilePath release-key.pfx -Password (Read-Host -AsSecureString 'Password')
-Put release-key.pfx and its password in the firm's password manager, then delete the file. Never put it in this repo, in Google Drive or in chat: whoever has both can install software on every coworker's computer.
+  Export-PfxCertificate -Cert Cert:\CurrentUser\My\$($added.Thumbprint) -FilePath `$HOME\release-key.pfx -Password (Read-Host -AsSecureString 'Password')
+Put that file and its password in the firm's password manager, then delete the file. Never put it in this repo, in Google Drive or in chat: whoever has both can install software on every coworker's computer.
 To publish from another computer or account:
-  Import-PfxCertificate -FilePath release-key.pfx -CertStoreLocation Cert:\CurrentUser\My -Exportable -Password (Read-Host -AsSecureString 'Password')
+  Import-PfxCertificate -FilePath `$HOME\release-key.pfx -CertStoreLocation Cert:\CurrentUser\My -Exportable -Password (Read-Host -AsSecureString 'Password')
 "@
   }
   Write-Host "`nNothing was published. Commit $(Split-Path $Keys -Leaf) and build: copies trust these keys once they install that build."
@@ -77,10 +84,11 @@ if (Test-Path -LiteralPath "$Feed\releases.json") {
   $liveGeneration = (Get-Content -LiteralPath "$Feed\releases.json" -Raw | ConvertFrom-Json).selectionGeneration
   Need ($liveGeneration -lt $generation) "The feed holds generation $liveGeneration, which is later than now ($generation). Check this computer's clock and who wrote the feed."
   try {
-    $liveSignature = [Security.Cryptography.Pkcs.SignedCms]::new()
+    $liveSignature = [Security.Cryptography.Pkcs.SignedCms]::new([Security.Cryptography.Pkcs.ContentInfo]::new([IO.File]::ReadAllBytes("$Feed\releases.json")), $true)
     $liveSignature.Decode([IO.File]::ReadAllBytes("$Feed\releases.json.p7s"))
+    $liveSignature.CheckSignature($true)
     $live = @($liveSignature.SignerInfos | ForEach-Object Certificate)
-  } catch { Write-Warning "The signature in the feed cannot be read, so this release replaces it without knowing who signed it: $_" }
+  } catch { throw "The release list in $Feed does not match its signature, so this release could leave behind copies that trust an older key. Google Drive may still be syncing, or an earlier publish stopped halfway. If this lasts, delete releases.json and releases.json.p7s there and publish again. $_" }
 }
 if (Test-Path -LiteralPath "$Feed\$artifact") {
   Need ((Get-Sha256 "$Feed\$artifact") -eq $sha256) "$version was already published with other bytes. Raise the version."
@@ -97,13 +105,14 @@ try {
   $next = @(Read-Keys $shipped | ForEach-Object { Get-PublicKey $_ })
   Need ($next.Count -gt 0) "$version carries no release key, so copies that installed it could never update again. Commit release-keys.json and build it again."
 
-  # Copies that missed a release trust older keys, so every key this computer still holds signs, not only the newest.
+  # Copies that missed a release trust older keys, so whoever signed the last release signs this one too, until -Retire.
+  # Before the first release nobody has signed yet, so every key made here signs.
   $wanted = $next + @($live | ForEach-Object { Get-PublicKey $_ })
-  $held = @(Get-ChildItem 'Cert:\CurrentUser\My' | Where-Object { $_.HasPrivateKey -and $_.Thumbprint -ne $Retire -and ($_.Subject -eq $madeHere -or (Get-PublicKey $_) -in $wanted) })
+  $held = @(Get-ChildItem 'Cert:\CurrentUser\My' | Where-Object { $_.HasPrivateKey -and $_.Thumbprint -notin $retired -and ((!$live.Count -and $_.Subject -eq $madeHere) -or (Get-PublicKey $_) -in $wanted) })
   $heldKeys = @($held | ForEach-Object { Get-PublicKey $_ })
   Need (@($next | Where-Object { $_ -in $heldKeys }).Count -gt 0) "This computer holds none of the release keys $version trusts, so nobody could publish the version after it. Restore the key from its backup."
   foreach ($certificate in $live) {
-    Need ((Get-PublicKey $certificate) -in $heldKeys -or $certificate.Thumbprint -eq $Retire) "The published release is signed by $($certificate.Subject) ($($certificate.Thumbprint)), which this computer does not hold. Copies that trust only that key could not take this release. Restore the key from its backup, or accept that with -Retire $($certificate.Thumbprint)."
+    Need ((Get-PublicKey $certificate) -in $heldKeys -or $certificate.Thumbprint -in $retired) "The published release is signed by $($certificate.Subject) ($($certificate.Thumbprint)), which this computer does not hold. Copies that trust only that key could not take this release. Restore the key from its backup, or accept that with -Retire $($certificate.Thumbprint)."
   }
 
   Copy-Item -LiteralPath $msi -Destination "$stage\feed\$artifact"
@@ -124,7 +133,7 @@ try {
   [IO.File]::WriteAllBytes("$stage\feed\releases.json.p7s", $cms.Encode())
 
   $check = @('update', 'apply', '--dry-run', '--product-id', $receipt.product, '--manifest', "$stage\feed\releases.json", '--keys', $shipped,
-    '--installed-dir', "$stage\installed", '--current-version', '0.0.0', '--state-root', "$stage\state", '--json')
+    '--installed-dir', "$stage\installed", '--current-version', '0.0.0', '--trusted-generation-floor', (Get-Content -LiteralPath $shipped -Raw | ConvertFrom-Json).trustedGenerationFloor, '--state-root', "$stage\state", '--json')
   Push-Location $PSScriptRoot
   try { $answer = if ($PeSdk) { & $PeSdk @check } else { & dotnet tool run pe-sdk -- @check } } finally { Pop-Location }
   Need ($LASTEXITCODE -eq 0) "The updater refuses this release, so nothing was published: $answer"

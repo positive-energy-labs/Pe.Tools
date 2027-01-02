@@ -599,6 +599,8 @@ try {
     $null = Invoke-RestMethod "http://127.0.0.1:$($now.claim.port)/host/update/automatic" -Method Post @as -Body '{"enabled":false}'
     $keyless = Get-Problem $now.claim
     Need ($keyless -match 'built without a release key') "Without a key the Host says: $keyless"
+    $floor = (Read-Json "$root\apps\host\release-keys.json").trustedGenerationFloor
+    Need ($floor -gt [DateTimeOffset]::UtcNow.AddDays(-2).ToUnixTimeSeconds()) "The build shipped the floor $floor, which is not its build time"
     $withoutKey = New-KeyedCandidate $now.v1 $now.keys
     $made = Invoke-Publisher @('-Candidate', $withoutKey, '-Feed', $now.feed) 1
     $now.keyA = @(Get-TrustedThumbprints)[0]
@@ -614,6 +616,8 @@ try {
     Need ($lost -match 'holds none of the release keys') "With the key gone the command said: $lost"
     $null = Import-PfxCertificate -FilePath "$work\backup.pfx" -CertStoreLocation Cert:\CurrentUser\My -Exportable -Password $password
     Remove-Item "$work\backup.pfx"
+    $early = Invoke-Publisher @('-Candidate', (New-KeyedCandidate $now.v2 (Save-ShippedKeys 'keys-early.json' 4102444800)), '-Feed', $now.feed) 1
+    Need ($early -match 'STALE_SELECTION_GENERATION') "A release older than the floor its own copies carry got: $early"
     Need (!(Test-Path $now.feed)) 'A refused release reached the feed'
     @{ keyless = $keyless; made = $made; withoutKey = $refused; lost = $lost }
   }
@@ -657,6 +661,8 @@ try {
     [IO.File]::WriteAllText($list, $text.Replace($now.v2, $now.v3))
     $tampered = Get-Problem $now.claim
     Need ($tampered -match 'CMS_SIGNATURE_INVALID') "A tampered list got: $tampered"
+    $unreadable = Invoke-Publisher @('-Candidate', "$work\candidate-$($now.v2)", '-Feed', $now.feed) 1
+    Need ($unreadable -match 'does not match its signature') "Publishing over a tampered list got: $unreadable"
     $impostor = (New-SelfSignedCertificate -Type Custom -Subject 'CN=Pe.Tools release key' -KeyUsage DigitalSignature -CertStoreLocation Cert:\CurrentUser\My).Thumbprint
     try {
       $good = [IO.File]::ReadAllBytes("$list.p7s")
@@ -702,6 +708,7 @@ try {
     $old = New-Item -ItemType Directory "$work\old-list"
     Copy-Item "$($now.feed)\releases.json*" $old.FullName
     $null = Invoke-Publisher @('-Candidate', (New-KeyedCandidate $now.v4 $shipped $bought), '-Feed', $now.feed, '-Retire', $now.keyB)
+    $null = Invoke-Publisher @('-Candidate', "$work\candidate-$($now.v4)", '-Feed', $now.feed)
     $signature = [Security.Cryptography.Pkcs.SignedCms]::new(); $signature.Decode([IO.File]::ReadAllBytes("$($now.feed)\releases.json.p7s"))
     Need ("$($signature.SignerInfos | ForEach-Object { $_.Certificate.Thumbprint })" -eq $bought.Thumbprint) 'The last release is not signed by the new certificate alone'
     $next = Get-Offer $updated.claim $now.v4

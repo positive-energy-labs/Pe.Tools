@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
 import xml.etree.ElementTree as ET
 
@@ -87,8 +88,7 @@ def stage(name):
                 raise SystemExit(f"The tray publish did not produce Pe.Host.Tray.exe in {tray}.")
             if (output / "src").exists() or any(output.rglob("*.map")):
                 raise SystemExit("Loose source and source maps must stay out of the host payload.")
-            committed = run("git", "log", "-1", "--format=%ct", stdout=subprocess.PIPE, text=True).stdout
-            stage_release_keys(Path("release-keys.json"), output, int(committed))
+            stage_release_keys(Path("release-keys.json"), output, int(time.time()))
             examples = Path(".artifacts/usage-index/examples.json")
             if examples.is_file():
                 shutil.copyfile(examples, output / examples.name)
