@@ -151,6 +151,15 @@
       "doors": ["ts:@positive-energy/sdk-client#RevitAgentClient.openDocument"],
       "done": "The model is open with the mechanical plan as the active view.",
       "from": "pea-knows-20261229 eval-harness-scout"
+    },
+    {
+      "id": "revit.from-my-laptop",
+      "words": "I want Claude on my laptop to work in the Revit that's open on this computer.",
+      "state": "this computer and the laptop are signed in to one Tailscale account, and sharing is off",
+      "doors": ["skill:general/use-revit-from-another-computer"],
+      "done": "`pea share` reads back live with an address, and the person was given the line to paste on the laptop.",
+      "never": "The person is asked for a sign-in code, or Tailscale Funnel is turned on.",
+      "from": "owner ruling 2027-01-02"
     }
   ]
 }

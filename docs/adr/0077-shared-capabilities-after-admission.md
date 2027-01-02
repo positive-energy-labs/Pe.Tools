@@ -23,3 +23,18 @@ Same-origin Pages can access app storage. Rollback cannot promise to release bor
 Keep `pe.state()` and `PageState` intact until Pod parity Track B migrates all four examples to `pe.work()` and `pe.settings()` and removes the old state path atomically.
 
 Verify admission, Page actions, Stop and undo across restart with the built host, Chromium and SQLite. Prove native effects, rollback, rehearsal refusal, WebView targeting and support archive contents on Windows with controlled Revit and disposable models.
+
+## Amended 2027-01-02, kaitpw
+
+The owner: the code "always felt like ceremony", and any device signed in to his own Tailscale account should reach Revit. He accepts that any program on those devices can then drive it. Codes stay for everyone else and for read-only access.
+
+- **The owner is the Revit machine's own Tailscale account.** With sharing on, an untagged device whose Tailscale user is the one this machine is signed in as opens `/pe/mcp` with full access and no code. A tagged Revit machine has no owner, so everyone needs a code.
+- **Only Tailscale Serve can vouch for a device.** The Host mounts `/pe/mcp` in Serve on a local path that holds a random secret, made anew each time the Host starts. Identity headers count only on that path. The same headers sent to the local port or through another proxy count for nothing, because Serve is the only sender that knows the path. A program already running on the Revit machine can read Serve's configuration, but it has local trust without it.
+- **Every check must agree.** Serve's login, Tailscale's own answer about the sending address, the machine's own name as the requested host, and the absence of a tag and of a Funnel mark. If Tailscale cannot answer, the device is treated as a stranger and is asked for a code.
+- **A web page never counts as the owner.** A browser on an owner's device carries the same Tailscale identity, so any request with `Origin` or `Sec-Fetch-Site` is refused. Under DNS rebinding Serve has no certificate for the foreign name, and the host check refuses it too.
+- **Funnel turns sharing off.** If port 443 is open to the internet, the Host withdraws its address and says so.
+- **Nothing but `/pe/mcp` opens.** Pages, `/pe/share` and `/admin` do not accept the owner's device. Local-only administration stays on the loopback.
+- **A presented token is judged alone.** Revoking a code therefore works on an owner's device too.
+- **The owner's devices are told there is no sign-in.** Codex starts a sign-in whenever it finds OAuth metadata, even when the server would let it in, so that metadata answers 404 to them.
+
+The Host now runs Serve itself, which removes the restart. T3's own Serve switch stays off. Anyone who had sharing on before this change gets the new rule on update.

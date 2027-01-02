@@ -13,7 +13,13 @@ import { processToolHost } from "../src/shared/tool.ts";
 
 test("the public tools use four names and reject ambiguous zoom and execution requests", () => {
   expect(Object.keys(peaProductTools)).toEqual(["find", "run", "look", "pe_feedback"]);
-  expect(Object.keys(new PeaCliCommands().commands())).toEqual(["find", "run", "look", "cancel"]);
+  expect(Object.keys(new PeaCliCommands().commands())).toEqual([
+    "find",
+    "run",
+    "look",
+    "cancel",
+    "share",
+  ]);
   const { find, run, look } = peaProductTools;
   for (const args of [
     {},

@@ -1,12 +1,11 @@
-import { execFile } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { connect, isIP } from "node:net";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import type { Verified } from "@pe/host-core";
+import { execHostFile } from "@pe/host-internal/host-child";
 import { PE_MCP_PATH } from "@pe/host-contracts/contracts";
 import { z } from "zod";
 import { isLoopbackPeer } from "./local/plugin-types.ts";
@@ -69,7 +68,6 @@ const devicesSchema = z.array(
 
 class ShareProblem extends Error {}
 
-const run = promisify(execFile);
 const tailscaleCli: Tailscale = async (args) => {
   const candidates =
     process.platform === "win32"
@@ -80,7 +78,7 @@ const tailscaleCli: Tailscale = async (args) => {
       : ["tailscale"];
   for (const file of candidates) {
     try {
-      return (await run(file, [...args], { windowsHide: true, timeout: 15_000 })).stdout;
+      return (await execHostFile(file, args, { windowsHide: true, timeout: 15_000 })).stdout;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
@@ -280,7 +278,7 @@ export function createTailnetShare(stateDir: string, tailscale: Tailscale = tail
       if (mount !== PE_MCP_PATH) return OAUTH_DISCOVERY.test(rest) ? "no-sign-in" : "pass";
       if (req.headers.authorization !== undefined) return "pass";
       let entry = known.get(address);
-      if (!entry || Date.now() - entry.at > 60_000) {
+      if (!entry || Date.now() - entry.at > 600_000) {
         entry = {
           at: Date.now(),
           device: identify(address, at.owner).catch((error) => {

@@ -112,7 +112,7 @@ export function ShareCard({ refusal }: { refusal: string | null }) {
           <ul className="m-0 grid list-none gap-1 p-0">
             {shareConnectLines(status.mcpUrl).map(({ agent, line }) => (
               <li key={agent} className="flex flex-wrap items-baseline gap-2">
-                <span>{agent}</span>
+                <span className="basis-full text-ink-2">{agent}</span>
                 <span className="font-mono break-all">{line}</span>
                 <Button
                   label={`copy the line for ${agent}`}

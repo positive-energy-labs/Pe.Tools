@@ -18,7 +18,7 @@ interface T3SharedClient {
   readonly peerLink: boolean;
 }
 
-export interface T3ShareStatus {
+interface T3ShareStatus {
   readonly clients: ReadonlyArray<T3SharedClient>;
 }
 
