@@ -232,11 +232,12 @@ export function createInstalledUpdateReader(options: {
     }
 
     const install = status?.latestReceipts?.install;
+    const putBack = isOfferedUpdate(check) && check.targetSemVer === install?.targetSemVer;
     state = {
       ...state,
       check,
       status,
-      pausedVersion: install && !install.succeeded ? install.targetSemVer : null,
+      pausedVersion: install && (!install.succeeded || putBack) ? install.targetSemVer : null,
       phase: applying ? state.phase : phaseFromSnapshot(status, check),
       currentVersion,
       planLeg,

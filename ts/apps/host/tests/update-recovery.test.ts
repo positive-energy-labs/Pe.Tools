@@ -302,9 +302,19 @@ test("an offer goes away when Drive does, and a refused update says why and can 
   writeFeed(firm, "0.7.44");
   expect(await reader.refresh(true)).toMatchObject({ phase: null, planLeg: { error: null } });
 
+  const installed = { ...install, succeeded: true, msiExitCode: 0, targetSemVer: "0.7.44" };
+  status = {
+    ...status,
+    latestReceipts: { productId: "Pe.Tools", planId: "installed", install: installed },
+  };
+  expect(
+    await reader.refresh(true),
+    "a version someone replaced with an older one by hand must not come back by itself",
+  ).toMatchObject({ pausedVersion: "0.7.44" });
+
   version = "0.7.43";
   writeFeed(firm, "0.7.43");
-  await reader.refresh(true);
+  expect(await reader.refresh(true)).toMatchObject({ pausedVersion: null });
   revitOpen = false;
   expect(await reader.apply("offer-0.7.43")).toMatchObject({ ok: true });
 });
