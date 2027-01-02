@@ -42,6 +42,8 @@ const documentLinkedSourceSchema = z
     documentVersionGuid: z.string().nullable().optional(),
     numberOfSaves: z.int().nonnegative().nullable().optional(),
     transform: z.array(z.number().finite()).nullable().optional(),
+    instanceUniqueId: z.string().nullable().optional(),
+    openWorksets: z.array(z.int()).nullable().optional(),
   })
   .readonly();
 

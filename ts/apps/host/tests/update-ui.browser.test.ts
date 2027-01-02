@@ -28,10 +28,10 @@ import {
 } from "../src/desktop-config.ts";
 import type { RevitOperatorService } from "../src/local/revit-transport.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
-import { installedPolicyPath } from "../src/update-feed.ts";
+import { installedKeysPath } from "../src/update-feed.ts";
 import { automaticOffKind, createInstalledUpdateReader } from "../src/update-route.ts";
 import { settle } from "./effect-test.ts";
-import { writeFeed, writePolicy } from "./release-feed.ts";
+import { writeFeed, writeKeys } from "./release-feed.ts";
 
 async function startHostServer(options: {
   readonly isolatedDir: string;
@@ -48,7 +48,7 @@ async function startHostServer(options: {
   );
   process.env.PE_TOOLS_SHARED_ROOT = join(options.isolatedDir, "firm");
   writeFeed(join(options.isolatedDir, "firm"), "0.7.43");
-  writePolicy(options.isolatedDir);
+  writeKeys(options.isolatedDir);
   const baseOwnership = resolveDesktopHostConfig();
   const tree = stateTree(options.isolatedDir);
   const hostOwnership = {
@@ -175,7 +175,7 @@ test("Settings says why an update stopped, toggles automatic updates, and applie
     applyUpdate: async (req) => {
       expect(req.manifestPath).toBe(join(isolatedDir, "cache/updates/releases.json"));
       expect(req.signaturePath).toBe(join(isolatedDir, "cache/updates/releases.json.p7s"));
-      expect(req.policyPath).toBe(installedPolicyPath(isolatedDir));
+      expect(req.keysPath).toBe(installedKeysPath(isolatedDir));
       expect(req.waitForPid).toBe(process.pid);
       expect(req.detach).toBe(true);
       expect(req.verifySuccessorHealth).toBe(true);

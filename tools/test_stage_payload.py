@@ -1,24 +1,21 @@
-"""Unit tests for what the installer payload says about its own release publisher."""
+"""Unit tests for the release keys the installer payload carries."""
 import json
 from pathlib import Path
 import tempfile
 import unittest
 
-from stage_payload import stage_publisher_policy
+from stage_payload import stage_release_keys
 
 
-class PublisherPolicyTests(unittest.TestCase):
-    def test_policy_ships_with_the_build_time_and_a_removed_policy_does_not_linger(self):
+class ReleaseKeysTests(unittest.TestCase):
+    def test_keys_ship_with_the_build_time(self):
         with tempfile.TemporaryDirectory() as scratch:
-            source, output = Path(scratch, "release-publisher-policy.json"), Path(scratch, "host")
+            source, output = Path(scratch, "release-keys.json"), Path(scratch, "host")
             output.mkdir()
-            source.write_text(json.dumps({"expectedSubject": "CN=Test", "trustedGenerationFloor": 1}), encoding="utf-8")
-            stage_publisher_policy(source, output, 1_800_000_000)
+            source.write_text(json.dumps({"certificates": ["key"]}), encoding="utf-8")
+            stage_release_keys(source, output, 1_800_000_000)
             shipped = json.loads((output / source.name).read_text(encoding="utf-8"))
-            self.assertEqual(shipped, {"expectedSubject": "CN=Test", "trustedGenerationFloor": 1_800_000_000})
-            source.unlink()
-            stage_publisher_policy(source, output, 1_800_000_000)
-            self.assertFalse((output / source.name).exists())
+            self.assertEqual(shipped, {"certificates": ["key"], "trustedGenerationFloor": 1_800_000_000})
 
 
 if __name__ == "__main__":

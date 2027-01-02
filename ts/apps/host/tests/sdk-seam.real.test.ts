@@ -66,7 +66,7 @@ import {
   type UpdateFact,
 } from "../src/update-route.ts";
 import { settle } from "./effect-test.ts";
-import { writeFeed, writePolicy } from "./release-feed.ts";
+import { writeFeed, writeKeys } from "./release-feed.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const LOOPBACK_CSPROJ = resolve(
@@ -1079,7 +1079,7 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-sdk serve --std
     );
     process.env.PE_TOOLS_SHARED_ROOT = join(installRoot, "firm");
     writeFeed(join(installRoot, "firm"), "0.7.55");
-    writePolicy(installRoot);
+    writeKeys(installRoot);
     const facts: UpdateFact[] = [];
     let updateShutdowns = 0;
     const reader = createInstalledUpdateReader({
@@ -1297,7 +1297,7 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-sdk serve --std
     );
     process.env.PE_TOOLS_SHARED_ROOT = join(installRoot, "firm");
     writeFeed(join(installRoot, "firm"), "0.7.56");
-    writePolicy(installRoot);
+    writeKeys(installRoot);
 
     let busy: string | false = "Pea has a live turn running.";
     let applyCalls = 0;

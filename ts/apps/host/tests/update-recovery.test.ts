@@ -27,9 +27,9 @@ import {
   createInstalledUpdateReader,
   type UpdateFact,
 } from "../src/update-route.ts";
-import { createUpdateFeed, installedPolicyPath } from "../src/update-feed.ts";
+import { createUpdateFeed, installedKeysPath } from "../src/update-feed.ts";
 import { settle } from "./effect-test.ts";
-import { throwawayPublisher, writeFeed, writePolicy } from "./release-feed.ts";
+import { throwawayPublisher, writeFeed, writeKeys } from "./release-feed.ts";
 
 const installedFeed = (dir: string) => join(dir, "cache", "updates");
 
@@ -46,7 +46,7 @@ function makeInstalledConfig(
   const firm = join(dir, "firm");
   process.env.PE_TOOLS_SHARED_ROOT = firm;
   if (options.includeFeed !== false) {
-    writePolicy(dir, { trustedGenerationFloor: 7 });
+    writeKeys(dir, { trustedGenerationFloor: 7 });
     writeFeed(firm, "0.7.43");
   }
   return {
@@ -90,7 +90,7 @@ test("createInstalledUpdateReader refreshes from signed releases.json + .p7s + p
     checkUpdate: async (req) => {
       expect(req.manifestPath).toBe(join(installedFeed(dir), "releases.json"));
       expect(req.signaturePath).toBe(join(installedFeed(dir), "releases.json.p7s"));
-      expect(req.policyPath).toBe(installedPolicyPath(dir));
+      expect(req.keysPath).toBe(installedKeysPath(dir));
       expect(req.currentVersion).toBe("0.7.42");
       expect(req.trustedGenerationFloor).toBe(7);
       return offered;
@@ -100,7 +100,7 @@ test("createInstalledUpdateReader refreshes from signed releases.json + .p7s + p
       expect(shutdowns).toBe(0);
       expect(req.manifestPath).toBe(join(installedFeed(dir), "releases.json"));
       expect(req.signaturePath).toBe(join(installedFeed(dir), "releases.json.p7s"));
-      expect(req.policyPath).toBe(installedPolicyPath(dir));
+      expect(req.keysPath).toBe(installedKeysPath(dir));
       expect(
         readFileSync(join(installedFeed(dir), "versions/0.7.43/Pe.Tools-0.7.43.msi"), "utf8"),
       ).toBe("installer bytes");
@@ -208,8 +208,9 @@ test("each way the firm folder can fail names what to do, and a partly synced re
     return planLeg.error;
   };
 
-  expect(await problem()).toContain("built without a release publisher");
-  writePolicy(dir);
+  writeKeys(dir, { certificates: [] });
+  expect(await problem()).toContain("built without a release key");
+  writeKeys(dir);
   expect(await problem()).toContain(`The firm folder ${firm} is not there`);
   mkdirSync(firm);
   expect(await problem()).toContain("No Pe.Tools release is published");
@@ -301,9 +302,19 @@ test("an offer goes away when Drive does, and a refused update says why and can 
   writeFeed(firm, "0.7.44");
   expect(await reader.refresh(true)).toMatchObject({ phase: null, planLeg: { error: null } });
 
+  const installed = { ...install, succeeded: true, msiExitCode: 0, targetSemVer: "0.7.44" };
+  status = {
+    ...status,
+    latestReceipts: { productId: "Pe.Tools", planId: "installed", install: installed },
+  };
+  expect(
+    await reader.refresh(true),
+    "a version someone replaced with an older one by hand must not come back by itself",
+  ).toMatchObject({ pausedVersion: "0.7.44" });
+
   version = "0.7.43";
   writeFeed(firm, "0.7.43");
-  await reader.refresh(true);
+  expect(await reader.refresh(true)).toMatchObject({ pausedVersion: null });
   revitOpen = false;
   expect(await reader.apply("offer-0.7.43")).toMatchObject({ ok: true });
 });
@@ -355,7 +366,7 @@ test("the real updater takes a signed release and refuses tampering and replay",
   const firm = join(dir, "firm");
   const publisher = throwawayPublisher(join(dir, "publisher"));
   const builtAt = 1_800_000_000;
-  writePolicy(dir, { ...publisher.policy, trustedGenerationFloor: builtAt });
+  writeKeys(dir, { certificates: [publisher.certificate], trustedGenerationFloor: builtAt });
   const operator = new RevitAgentClient({
     cliBinary: "dotnet",
     cliPrefixArgs: ["tool", "run", "pe-sdk", "--"],
@@ -391,6 +402,10 @@ test("the real updater takes a signed release and refuses tampering and replay",
 
     writeFileSync(manifest, readFileSync(manifest, "utf8").replaceAll("0.7.44", "0.7.45"));
     expect(await error()).toContain("CMS_SIGNATURE_INVALID");
+    expect(reader.current().check).toBeNull();
+
+    throwawayPublisher(join(dir, "impostor")).publish(firm, "0.7.46", builtAt + 3);
+    expect(await error()).toContain("RELEASE_SIGNER_UNTRUSTED");
     expect(reader.current().check).toBeNull();
 
     for (const [path, bytes] of replay) writeFileSync(path, bytes);

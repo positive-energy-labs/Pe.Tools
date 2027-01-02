@@ -155,7 +155,7 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
   ],
   "tools/publish-release.ps1": [
     {
-      line: "$stage = Join-Path ([IO.Path]::GetTempPath()) \"pe-publish-$([guid]::NewGuid().ToString('N'))\"",
+      line: "$stage = Join-Path ([IO.Path]::GetTempPath()) \"pe-$([guid]::NewGuid().ToString('N').Substring(0, 8))\"",
       reason:
         "The publisher's own scratch copy of a release, deleted when it ends; not installed product storage.",
     },

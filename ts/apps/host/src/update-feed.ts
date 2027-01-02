@@ -15,7 +15,7 @@ export const releaseFeedNames = {
   folder: "Releases",
   manifest: "releases.json",
   signature: "releases.json.p7s",
-  policy: "release-publisher-policy.json",
+  keys: "release-keys.json",
 } as const;
 
 const READ_TIMEOUT_MS = 10_000;
@@ -24,11 +24,14 @@ const INSTALLER_TIMEOUT_MS = 20 * 60_000;
 export interface UpdatePaths {
   readonly manifestPath: string;
   readonly signaturePath: string;
-  readonly policyPath: string;
+  readonly keysPath: string;
   readonly trustedGenerationFloor?: number;
 }
 
-const policySchema = z.object({ trustedGenerationFloor: z.number().int().positive().optional() });
+const keysSchema = z.object({
+  certificates: z.array(z.string()),
+  trustedGenerationFloor: z.number().int().positive().optional(),
+});
 const manifestSchema = z.object({
   releases: z.array(
     z.object({
@@ -46,10 +49,10 @@ const missing = (error: unknown) =>
 
 const nothingInstalled = "Nothing was installed.";
 
-export const installedPolicyPath = (installedDir: string) =>
+export const installedKeysPath = (installedDir: string) =>
   join(
     dirname(join(installedDir, productInstallLayout["VersionedApp:host"])),
-    releaseFeedNames.policy,
+    releaseFeedNames.keys,
   );
 
 export function updateRefusalWords(outcome: UpdaterExecutionOutcome): string {
@@ -58,8 +61,8 @@ export function updateRefusalWords(outcome: UpdaterExecutionOutcome): string {
     if (code.startsWith("CMS_") || code.startsWith("RELEASES_MANIFEST_"))
       return `The release list in the firm folder does not match its signature. Google Drive may still be syncing it. If this lasts, someone changed it. ${nothingInstalled}`;
     switch (code) {
-      case "PUBLISHER_POLICY_MISMATCH":
-        return `The release list in the firm folder is signed by a publisher this copy of Pe.Tools does not trust. ${nothingInstalled}`;
+      case "RELEASE_SIGNER_UNTRUSTED":
+        return `The release list in the firm folder is not signed by a key this copy of Pe.Tools trusts. If Pe.Tools changed its release key, install the next version by hand. Otherwise someone else wrote that list. ${nothingInstalled}`;
       case "STALE_SELECTION_GENERATION":
         return `The release list in the firm folder is older than this copy of Pe.Tools accepts. Google Drive may still be syncing, or someone put an old list back. ${nothingInstalled}`;
       case "REVIT_RUNNING":
@@ -67,8 +70,6 @@ export function updateRefusalWords(outcome: UpdaterExecutionOutcome): string {
       case "SIZE_MISMATCH":
       case "SHA256_MISMATCH":
         return `The installer in the firm folder is not the one that was published. ${nothingInstalled}`;
-      case "AUTHENTICODE_TRUST_FAILED":
-        return `Windows does not trust the signature on the installer in the firm folder. ${nothingInstalled}`;
       default:
         return null;
     }
@@ -82,7 +83,7 @@ export function createUpdateFeed(
   timeouts: { readonly read?: number; readonly installer?: number } = {},
 ) {
   const mirror = join(installedDir, productPathNames.cacheDirectoryName, "updates");
-  const policyPath = installedPolicyPath(installedDir);
+  const keysPath = installedKeysPath(installedDir);
   const unansweredDrives = new Set<string>();
 
   const fromDrive = async <T>(path: string, timeoutMs: number, read: () => Promise<T>) => {
@@ -158,15 +159,11 @@ export function createUpdateFeed(
 
   return {
     async readList(): Promise<UpdatePaths> {
-      let policy: z.infer<typeof policySchema>;
-      try {
-        policy = policySchema.parse(JSON.parse(await readFile(policyPath, "utf8")));
-      } catch (error) {
-        if (!missing(error)) throw error;
+      const keys = keysSchema.parse(JSON.parse(await readFile(keysPath, "utf8")));
+      if (!keys.certificates.length)
         throw new Error(
-          "This copy of Pe.Tools was built without a release publisher, so it cannot update itself. Install the next version by hand.",
+          "This copy of Pe.Tools was built without a release key, so it cannot update itself. Install the next version by hand.",
         );
-      }
       const feed = await feedFolder();
       const read = async (name: string, absent: string) => {
         const path = join(feed, name);
@@ -191,7 +188,7 @@ export function createUpdateFeed(
       };
       await writeFile(paths.manifestPath, manifest);
       await writeFile(paths.signaturePath, signature);
-      return { ...paths, policyPath, trustedGenerationFloor: policy.trustedGenerationFloor };
+      return { ...paths, keysPath, trustedGenerationFloor: keys.trustedGenerationFloor };
     },
 
     async confirmInstaller(version: string): Promise<void> {

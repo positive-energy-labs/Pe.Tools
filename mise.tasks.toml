@@ -67,7 +67,7 @@ description = "Before a release: pack | lifecycle | revit. Prove the installer i
 run = "node ts/scripts/prove-installer.ts"
 
 [publish-release]
-description = "On Windows: publish a signed candidate to an update feed (-- -Candidate DIR -Feed DIR -Thumbprint CERT)"
+description = "On Windows: publish a candidate to an update feed (-- -Candidate DIR -Feed DIR), or make the release key on first use"
 run = "powershell -NoProfile -ExecutionPolicy Bypass -File tools/publish-release.ps1"
 
 [test-windows]
