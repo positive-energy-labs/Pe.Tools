@@ -348,6 +348,7 @@ function Get-PublishedMsi($Release) {
 }
 
 function Reset-CleanMachine {
+  Get-Process SlowHost -ErrorAction SilentlyContinue | Stop-Process -Force
   Get-InstalledProduct | ForEach-Object { $null = Invoke-Msi "/x $($_.PSChildName)" "reset-$($_.DisplayVersion)" }
   Get-Process Pe.Host, Pe.Host.Tray, Revit -ErrorAction SilentlyContinue | Stop-Process -Force
   Wait-Until 30 'Clearing machine before published install' {
@@ -861,7 +862,7 @@ try {
     $before = Read-Json "$root\state\service\host.json"
     Start-SlowHost "$root\bin\host\Pe.Host.exe" 'BUSY:saving a model' 0
     $null = Invoke-Msi "/i `"$($now.candidate.msi)`"" 'busy-host' 1603
-    Need (Get-Process SlowHost -ErrorAction SilentlyContinue) 'Setup closed a Host that said it was busy'
+    Need (@(Get-Process SlowHost -ErrorAction SilentlyContinue).Count -eq 1) 'Setup closed a Host that said it was busy'
     Start-SlowHost "$root\bin\host\Pe.Host.exe" 'OK' 110
     $null = Invoke-Msi "/i `"$($now.candidate.msi)`"" 'stuck-host' 1603
     $claim = Wait-LegacyHost '0.7.54' $before.instanceId
