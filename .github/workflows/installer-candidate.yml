@@ -95,6 +95,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             mise.toml
+            tools/publish-release.ps1
             tools/release-sandbox
             ts/scripts/installer-records.ts
             ts/scripts/prove-installer.ts

@@ -179,7 +179,7 @@ export function UpdateGroup({
         : status.state === "checking"
           ? { kind: "busy" as const, text: "Checking for updates…" }
           : status.state === "failed" && status.during === "check"
-            ? { kind: "error" as const, text: "Update information is unavailable." }
+            ? { kind: "error" as const, text: status.message }
             : null;
     body = (
       <>
@@ -199,7 +199,7 @@ export function UpdateGroup({
           <span className="ml-auto">{recheck}</span>
         </span>
         {status.state === "idle" && status.checkError ? (
-          <OutcomeLine kind="error" text="The last update check failed." />
+          <OutcomeLine kind="error" text={status.checkError} />
         ) : null}
       </>
     );

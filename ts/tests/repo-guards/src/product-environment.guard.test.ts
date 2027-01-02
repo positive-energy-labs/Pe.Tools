@@ -153,6 +153,13 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
         "Startup fault sink: ownership failed before any product root exists, so support reads OS temp.",
     },
   ],
+  "tools/publish-release.ps1": [
+    {
+      line: "$stage = Join-Path ([IO.Path]::GetTempPath()) \"pe-publish-$([guid]::NewGuid().ToString('N'))\"",
+      reason:
+        "The publisher's own scratch copy of a release, deleted when it ends; not installed product storage.",
+    },
+  ],
   "tools/release-sandbox/Lifecycle.ps1": [
     {
       line: '$oldSdk = "$env:LOCALAPPDATA\\Pe.Revit.Sdk"',

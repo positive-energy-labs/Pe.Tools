@@ -26,6 +26,7 @@ import {
   type RevitOperatorService,
 } from "./local/revit-transport.ts";
 import { recordUpdateFact, type ReceiptExporter } from "./receipt-export.ts";
+import { createUpdateFeed, updateRefusalWords, type UpdatePaths } from "./update-feed.ts";
 
 export type UpdateFact =
   | { readonly kind: "available"; readonly version: string; readonly automatic: boolean }
@@ -71,56 +72,10 @@ export class UpdateReader extends Context.Service<UpdateReader, UpdateReaderServ
   "pe/UpdateReader",
 ) {}
 
-export interface UpdateFeedConfig {
-  readonly manifestPath?: string;
-  readonly signaturePath?: string;
-  readonly policyPath?: string;
-}
-
-interface UpdateManifestPaths {
-  readonly installedDir: string;
-  readonly manifestPath: string;
-  readonly signaturePath: string;
-  readonly policyPath: string;
-  readonly missing: readonly string[];
-}
-
-function resolveManifestPaths(
-  config: DesktopHostConfigValue,
-  feed?: UpdateFeedConfig,
-): UpdateManifestPaths {
-  const installedDir = config.installedRoot ?? config.rootPath;
-  const manifestPath =
-    feed?.manifestPath?.trim() ||
-    process.env.PE_UPDATE_MANIFEST_PATH?.trim() ||
-    join(installedDir, "releases.json");
-  const signaturePath =
-    feed?.signaturePath?.trim() ||
-    process.env.PE_UPDATE_SIGNATURE_PATH?.trim() ||
-    `${manifestPath}.p7s`;
-  const policyPath =
-    feed?.policyPath?.trim() ||
-    process.env.PE_UPDATE_POLICY_PATH?.trim() ||
-    join(installedDir, "release-publisher-policy.json");
-  const missing: string[] = [];
-  if (!existsSync(manifestPath)) missing.push(`releases manifest (${manifestPath})`);
-  if (!existsSync(signaturePath)) missing.push(`detached CMS signature (${signaturePath})`);
-  if (!existsSync(policyPath)) missing.push(`publisher policy (${policyPath})`);
-  return {
-    installedDir,
-    manifestPath,
-    signaturePath,
-    policyPath,
-    missing,
-  };
-}
-
 function phaseFromSnapshot(
   snapshot: UpdaterStatusSnapshot | null,
-  applying: boolean,
   check: UpdaterExecutionOutcome | null = null,
 ): UpdateProgressPhase | null {
-  if (applying) return "installing";
   const receipts = snapshot?.latestReceipts;
   if (!receipts) return null;
   const receiptPhase: UpdateProgressPhase | null = receipts.successorHealth
@@ -176,7 +131,6 @@ function safeCurrentVersion(config: DesktopHostConfigValue): string | null {
 export function createInstalledUpdateReader(options: {
   readonly operator?: RevitOperatorService;
   readonly config?: DesktopHostConfigValue;
-  readonly feed?: UpdateFeedConfig;
   readonly fact?: (fact: UpdateFact) => void;
   readonly onShutdownRequested?: () => void;
   readonly isBusyForStop?: () => string | false | Promise<string | false>;
@@ -185,8 +139,16 @@ export function createInstalledUpdateReader(options: {
   const config = options.config ?? resolveDesktopHostConfig();
   const now = options.now ?? (() => new Date().toISOString());
   const marker = automaticOffKind.in(config.stateTree());
+  const installedDir = config.installedRoot ?? config.rootPath;
+  const feed = createUpdateFeed(installedDir);
   const listeners = new Set<(update: Machine["update"]) => void>();
   let applying = false;
+  let feedTurn: Promise<unknown> = Promise.resolve();
+  const withFeed = <T>(use: () => Promise<T>): Promise<T> => {
+    const turn = feedTurn.then(use, use);
+    feedTurn = turn.catch(() => {});
+    return turn;
+  };
   let state: Machine["update"] = {
     check: null,
     status: null,
@@ -207,7 +169,8 @@ export function createInstalledUpdateReader(options: {
     const attemptedAtUtc = now();
     const currentVersion = safeCurrentVersion(config);
     const automatic = readAutomaticEnabled(marker);
-    if (config.lane !== "installed" || !options.operator) {
+    const operator = options.operator;
+    if (config.lane !== "installed" || !operator) {
       const changed = state.currentVersion !== currentVersion || state.automatic !== automatic;
       state = {
         ...state,
@@ -223,7 +186,7 @@ export function createInstalledUpdateReader(options: {
     let status = state.status;
     let statusLeg = state.statusLeg;
     try {
-      status = await options.operator.getUpdateStatus({
+      status = await operator.getUpdateStatus({
         productId: PE_TOOLS_PRODUCT_ID,
       });
       statusLeg = { observedAtUtc: now(), attemptedAtUtc, error: null };
@@ -237,31 +200,28 @@ export function createInstalledUpdateReader(options: {
 
     let check = state.check;
     let planLeg = state.planLeg;
-    if (checkFeed) {
-      const paths = resolveManifestPaths(config, options.feed);
-      if (paths.missing.length === 0) {
-        try {
-          check = await options.operator.checkUpdate({
+    if (checkFeed && !applying) {
+      try {
+        check = await withFeed(async () => {
+          const answer = await operator.checkUpdate({
             productId: PE_TOOLS_PRODUCT_ID,
-            installedDir: paths.installedDir,
-            manifestPath: paths.manifestPath,
-            signaturePath: paths.signaturePath,
-            policyPath: paths.policyPath,
+            installedDir,
+            ...(await feed.readList()),
             ...(currentVersion ? { currentVersion } : {}),
           });
-          planLeg = { observedAtUtc: now(), attemptedAtUtc, error: null };
-        } catch (error) {
-          planLeg = {
-            ...planLeg,
-            attemptedAtUtc,
-            error: error instanceof Error ? error.message : String(error),
-          };
-        }
-      } else {
+          check = null;
+          if (isOfferedUpdate(answer)) {
+            if (answer.ok) await feed.confirmInstaller(answer.targetSemVer);
+          } else if (answer.ok) await feed.forgetInstaller();
+          else throw new Error(updateRefusalWords(answer));
+          return answer;
+        });
+        planLeg = { observedAtUtc: now(), attemptedAtUtc, error: null };
+      } catch (error) {
         planLeg = {
           ...planLeg,
           attemptedAtUtc,
-          error: `Update feed is not configured: missing ${paths.missing.join(", ")}.`,
+          error: error instanceof Error ? error.message : String(error),
         };
       }
     }
@@ -270,7 +230,7 @@ export function createInstalledUpdateReader(options: {
       ...state,
       check,
       status,
-      phase: phaseFromSnapshot(status, applying, check),
+      phase: applying ? state.phase : phaseFromSnapshot(status, check),
       currentVersion,
       planLeg,
       statusLeg,
@@ -301,30 +261,37 @@ export function createInstalledUpdateReader(options: {
     if (refusal) {
       throw new Error(refusal);
     }
-    const paths = resolveManifestPaths(config, options.feed);
-    if (paths.missing.length > 0) {
-      throw new Error(`Update feed is not configured: missing ${paths.missing.join(", ")}.`);
-    }
-    if (options.isBusyForStop) {
-      const busyReason = await options.isBusyForStop();
-      if (busyReason) {
-        throw new Error(`Host is busy: ${busyReason}`);
-      }
-    }
-    const launchTargetExecutable = join(
-      paths.installedDir,
-      productInstallLayout["VersionedApp:host"],
-    );
+    const refuseWhenBusy = async () => {
+      const busyReason = await options.isBusyForStop?.();
+      if (busyReason) throw new Error(`Host is busy: ${busyReason}`);
+    };
+    const before = state.phase;
     applying = true;
-    state = { ...state, phase: "installing", applyRefusal: null };
+    state = { ...state, phase: "checking-blockers", applyRefusal: null };
+    emit();
+    let paths: UpdatePaths;
+    try {
+      await refuseWhenBusy();
+      paths = await withFeed(async () => {
+        const list = await feed.readList();
+        await feed.fetchInstaller(offered.targetSemVer);
+        return list;
+      });
+      await refuseWhenBusy();
+    } catch (error) {
+      applying = false;
+      state = { ...state, phase: before };
+      emit();
+      throw error;
+    }
+    const launchTargetExecutable = join(installedDir, productInstallLayout["VersionedApp:host"]);
+    state = { ...state, phase: "installing" };
     emit();
     try {
-      const outcome = await options.operator.applyUpdate({
+      const answer = await options.operator.applyUpdate({
         productId: PE_TOOLS_PRODUCT_ID,
-        installedDir: paths.installedDir,
-        manifestPath: paths.manifestPath,
-        signaturePath: paths.signaturePath,
-        policyPath: paths.policyPath,
+        installedDir,
+        ...paths,
         ...(state.currentVersion ? { currentVersion: state.currentVersion } : {}),
         ...(offered.targetSemVer ? { targetVersion: offered.targetSemVer } : {}),
         launchTargetExecutable,
@@ -332,6 +299,7 @@ export function createInstalledUpdateReader(options: {
         detach: true,
         verifySuccessorHealth: true,
       });
+      const outcome = answer.ok ? answer : { ...answer, message: updateRefusalWords(answer) };
       const detachedHandoff = outcome.ok && !outcome.receipts?.install;
       if (detachedHandoff) {
         state = {

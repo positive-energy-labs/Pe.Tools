@@ -43,7 +43,7 @@ export function updateProgressWords(phase: UpdateProgressPhase | null, version?:
     case "waiting-pid":
       return "Tools is closing so the installer can run.";
     case "checking-blockers":
-      return `Checking blockers for ${version ?? "the update"}…`;
+      return `Getting ${version ?? "the update"} ready to install…`;
     case "installing":
       return `Installing ${version ?? "the update"}…`;
     case "relaunching":

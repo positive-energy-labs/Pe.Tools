@@ -28,8 +28,10 @@ import {
 } from "../src/desktop-config.ts";
 import type { RevitOperatorService } from "../src/local/revit-transport.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
+import { installedPolicyPath } from "../src/update-feed.ts";
 import { automaticOffKind, createInstalledUpdateReader } from "../src/update-route.ts";
 import { settle } from "./effect-test.ts";
+import { writeFeed, writePolicy } from "./release-feed.ts";
 
 async function startHostServer(options: {
   readonly isolatedDir: string;
@@ -44,12 +46,9 @@ async function startHostServer(options: {
     join(options.isolatedDir, productPathNames.installManifestFileName),
     JSON.stringify({ product: "Pe.Tools", vendor: "Positive Energy", version: "0.7.54" }),
   );
-  writeFileSync(
-    join(options.isolatedDir, "releases.json"),
-    JSON.stringify({ schemaVersion: 1, releases: [] }),
-  );
-  writeFileSync(join(options.isolatedDir, "releases.json.p7s"), "cms-signature-bytes");
-  writeFileSync(join(options.isolatedDir, "release-publisher-policy.json"), "{}");
+  process.env.PE_TOOLS_SHARED_ROOT = join(options.isolatedDir, "firm");
+  writeFeed(join(options.isolatedDir, "firm"), "0.7.43");
+  writePolicy(options.isolatedDir);
   const baseOwnership = resolveDesktopHostConfig();
   const tree = stateTree(options.isolatedDir);
   const hostOwnership = {
@@ -190,9 +189,9 @@ test("Settings blocks unsafe updates, toggles automatic updates, and applies via
           };
     },
     applyUpdate: async (req) => {
-      expect(req.manifestPath).toBe(join(isolatedDir, "releases.json"));
-      expect(req.signaturePath).toBe(join(isolatedDir, "releases.json.p7s"));
-      expect(req.policyPath).toBe(join(isolatedDir, "release-publisher-policy.json"));
+      expect(req.manifestPath).toBe(join(isolatedDir, "cache/updates/releases.json"));
+      expect(req.signaturePath).toBe(join(isolatedDir, "cache/updates/releases.json.p7s"));
+      expect(req.policyPath).toBe(installedPolicyPath(isolatedDir));
       expect(req.waitForPid).toBe(process.pid);
       expect(req.detach).toBe(true);
       expect(req.verifySuccessorHealth).toBe(true);

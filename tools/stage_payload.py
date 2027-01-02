@@ -19,6 +19,17 @@ def run(*args, **options):
     return subprocess.run(args, check=True, env=env, **options)
 
 
+def stage_publisher_policy(source, output, built_at):
+    """Ship the publisher this build trusts. A release list signed before the build was committed is a replay."""
+    target = output / source.name
+    target.unlink(missing_ok=True)
+    if not source.is_file():
+        print("No release publisher policy. This build cannot update itself.", file=sys.stderr)
+        return
+    policy = json.loads(source.read_text(encoding="utf-8"))
+    target.write_text(json.dumps({**policy, "trustedGenerationFloor": built_at}, indent=2) + "\n", encoding="utf-8")
+
+
 def stage(name):
     local = os.getenv("PE_LOCAL_SIGN_THUMBPRINT")
     expected_dist = "true" if local is None else "false"
@@ -79,6 +90,8 @@ def stage(name):
                 raise SystemExit(f"The tray publish did not produce Pe.Host.Tray.exe in {tray}.")
             if (output / "src").exists() or any(output.rglob("*.map")):
                 raise SystemExit("Loose source and source maps must stay out of the host payload.")
+            committed = run("git", "log", "-1", "--format=%ct", stdout=subprocess.PIPE, text=True).stdout
+            stage_publisher_policy(Path("release-publisher-policy.json"), output, int(committed))
             examples = Path(".artifacts/usage-index/examples.json")
             if examples.is_file():
                 shutil.copyfile(examples, output / examples.name)
