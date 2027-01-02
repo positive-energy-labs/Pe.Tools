@@ -290,6 +290,51 @@ function Confirm-SeededHashes($Expected) {
   Need (!$mismatches.Count) "Seeded user files changed or missing: $($mismatches.path -join ', ')"
 }
 
+# Swaps the running Host for a stand-in that answers setup's request to close and then takes its time.
+# The product's own launcher starts it, as it starts the real one, so setup has to work out what to start again.
+function Start-SlowHost([string]$Launcher, [string]$Answer, [int]$Seconds) {
+  Get-Process Pe.Host, Pe.Host.Tray -ErrorAction SilentlyContinue | Stop-Process -Force
+  Wait-Until 30 'The real Host stopping' { !(Get-Process Pe.Host -ErrorAction SilentlyContinue) -and !(Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$root\*" }) } | Out-Null
+  $exe = "$work\SlowHost.exe"
+  if (!(Test-Path -LiteralPath $exe)) {
+    Add-Type -OutputAssembly $exe -OutputType WindowsApplication -ReferencedAssemblies System.Core -TypeDefinition @"
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+public static class SlowHost {
+  public static void Main(string[] args) {
+    string root = Path.GetFullPath(args[0]).TrimEnd('\\').ToUpperInvariant();
+    string name = "PeHostStop-" + BitConverter.ToString(SHA256.Create().ComputeHash(Encoding.Unicode.GetBytes(root))).Replace("-", "");
+    while (true) {
+      using (var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1)) {
+        File.WriteAllText(args[3], "listening");
+        pipe.WaitForConnection();
+        var me = Process.GetCurrentProcess();
+        bool ok = args[1] == "OK";
+        var line = Encoding.UTF8.GetBytes((ok ? "OK " + me.Id + " " + me.StartTime.ToUniversalTime().Ticks : args[1]) + "\n");
+        pipe.Write(line, 0, line.Length);
+        pipe.WaitForPipeDrain();
+        if (!ok) continue;
+      }
+      Thread.Sleep(int.Parse(args[2]) * 1000);
+      return;
+    }
+  }
+}
+"@
+  }
+  $ready = "$work\slow-host-$([guid]::NewGuid().ToString('N')).txt"
+  $null = Start-Process $Launcher -ArgumentList (Join-Arguments @('--breakaway', $exe, $root, $Answer, "$Seconds", $ready)) -WindowStyle Hidden -PassThru
+  Wait-Until 20 'The stand-in Host listening' { Test-Path -LiteralPath $ready } | Out-Null
+}
+
+# The MSI log in whichever encoding Windows Installer chose.
+function Read-MsiLog([string]$Name) { [IO.File]::ReadAllText("$work\$Name.log") }
+
 function Get-PublishedMsi($Release) {
   $msi = "$work\published-$($Release.version).msi"
   if (!(Test-Path -LiteralPath $msi)) {
@@ -795,6 +840,46 @@ try {
     $verified = Confirm-UpgradedState $seed '0.7.42-hand' -TestAutostartAndShortcut
     $verified['old042UninstallConsoleWindows'] = $duringUpgrade.Count
     $verified
+  }
+
+  Phase 'setup that fails after a slow Host closed starts the old version again' @('uninstall leaves only user data', 'later releases built') {
+    $seed = Install-AndSeedLegacy $published054 '0.7.54-slow-host'
+    Start-SlowHost "$root\bin\host\Pe.Host.exe" 'OK' 15
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $null = Invoke-Msi "/i `"$work\failing.msi`"" 'slow-host-failing-update' 1603
+    Confirm-ReachedFailure "$work\slow-host-failing-update.log"
+    Need ($watch.Elapsed.TotalSeconds -ge 15) "Setup did not wait for the slow Host: $($watch.Elapsed.TotalSeconds) s"
+    $claim = Wait-LegacyHost '0.7.54' $seed.host.instanceId
+    Need (@(Get-InstalledProduct).Count -eq 1 -and (Get-InstalledProduct).DisplayVersion -eq '0.7.54') 'The rollback did not leave 0.7.54 installed'
+    Confirm-SeededHashes $seed.hashes
+    @{ seconds = [int]$watch.Elapsed.TotalSeconds; host = Format-Claim $claim }
+  }
+
+  Phase 'a busy Host and one that never finishes closing are refused in plain words' @('setup that fails after a slow Host closed starts the old version again') {
+    $before = Read-Json "$root\state\service\host.json"
+    Start-SlowHost "$root\bin\host\Pe.Host.exe" 'BUSY:saving a model' 0
+    $null = Invoke-Msi "/i `"$($now.candidate.msi)`"" 'busy-host' 1603
+    Need (Get-Process SlowHost -ErrorAction SilentlyContinue) 'Setup closed a Host that said it was busy'
+    Start-SlowHost "$root\bin\host\Pe.Host.exe" 'OK' 110
+    $null = Invoke-Msi "/i `"$($now.candidate.msi)`"" 'stuck-host' 1603
+    $claim = Wait-LegacyHost '0.7.54' $before.instanceId
+    $said = @{}
+    foreach ($case in @{ 'busy-host' = 'Pe.Tools is busy and asked setup to wait: saving a model. Nothing was installed.'; 'stuck-host' = 'Pe.Tools agreed to close but was still running after 90 seconds. Nothing was installed.' }.GetEnumerator()) {
+      $log = Read-MsiLog $case.Key
+      Need ($log.Contains($case.Value) -and $log -notmatch 'Error 1722') "The $($case.Key) log does not give the plain reason, or still gives error 1722"
+      $said[$case.Key] = @($log -split "`r?`n" | Where-Object { $_.Contains($case.Value) })[0]
+    }
+    @{ said = $said; host = Format-Claim $claim }
+  }
+
+  Phase 'a Host that takes 15 seconds to close does not stop an upgrade' @('a busy Host and one that never finishes closing are refused in plain words') {
+    Start-SlowHost "$root\bin\host\Pe.Host.exe" 'OK' 15
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $null = Invoke-Msi "/i `"$($now.candidate.msi)`"" 'slow-host-upgrade'
+    Need ($watch.Elapsed.TotalSeconds -ge 15) "Setup did not wait for the slow Host: $($watch.Elapsed.TotalSeconds) s"
+    $claim = Wait-Host $now.candidate.version
+    Need (!(Test-Path 'HKCU:\Software\Positive Energy\Pe.Tools Setup')) 'Setup left its notes in the registry'
+    @{ seconds = [int]$watch.Elapsed.TotalSeconds; host = Format-Claim $claim }
   }
 
   Phase '0.7.54 hand upgrade with Revit open blocked cleanly' @('uninstall leaves only user data', 'later releases built') {
