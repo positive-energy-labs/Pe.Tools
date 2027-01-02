@@ -87,8 +87,12 @@ jobs:
   prove:
     needs: pack
     if: ${{ !cancelled() && (needs.pack.result == 'success' || (needs.pack.result == 'skipped' && inputs.artifact_run_id)) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [candidate, legacy, interrupted]
     runs-on: blacksmith-2vcpu-windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
         with:
@@ -114,12 +118,12 @@ jobs:
           path: ${{ runner.temp }}/candidate
 
       - name: Prove installer lifecycle
-        run: node ts/scripts/prove-installer.ts lifecycle --throwaway-machine --candidate "$env:RUNNER_TEMP/candidate" --output "$env:RUNNER_TEMP/evidence"
+        run: node ts/scripts/prove-installer.ts lifecycle --part ${{ matrix.part }} --throwaway-machine --candidate "$env:RUNNER_TEMP/candidate" --output "$env:RUNNER_TEMP/evidence"
 
       - name: Keep the evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: installer-proof-${{ github.sha }}
+          name: installer-proof-${{ matrix.part }}-${{ github.sha }}
           path: ${{ runner.temp }}/evidence/
           retention-days: 7

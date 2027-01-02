@@ -29,6 +29,7 @@ const USAGE = `prove-installer <pack | lifecycle | revit | install | hold> [opti
                         pack: a new or empty folder (default .artifacts/installer-candidate/<time>)
   --output DIR          lifecycle: a new folder for the evidence
   --report FILE         lifecycle: read this load report instead of a made-up one. Only its hash and counts are kept
+  --part NAME           lifecycle: only the phases of candidate, legacy or interrupted (default: all, one after another)
   --years 2025,2026     revit: which Revits to prove (default: every one installed here that the candidate supports)
   --smart-app-control   lifecycle: leave Smart App Control on in the Sandbox
   --throwaway-machine   install, lifecycle: install on THIS machine. Only for one that is deleted afterwards
@@ -40,6 +41,7 @@ const { positionals, values } = parseArgs({
     candidate: { type: "string" },
     output: { type: "string" },
     report: { type: "string" },
+    part: { type: "string" },
     years: { type: "string" },
     "smart-app-control": { type: "boolean", default: false },
     "throwaway-machine": { type: "boolean", default: false },
@@ -192,6 +194,7 @@ function lifecycle() {
         ...["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(scripts, "Lifecycle.ps1")],
         ...["-Candidate", candidate, "-Output", output, "-ThrowawayMachine"],
         ...(values.report ? ["-LoadReport", resolve(values.report)] : []),
+        ...(values.part ? ["-Part", values.part] : []),
       ]),
     );
   process.on("exit", () => rmSync(join(output, "input/report"), { force: true }));
@@ -206,6 +209,7 @@ function lifecycle() {
       ...["--entry-arg=-Output", "--entry-arg=C:\\GateEvidence"],
       ...(values.report ? ["--copy", `${resolve(values.report)}=report`] : []),
       ...(values.report ? ["--entry-arg=-LoadReport", "--entry-arg=C:\\GateInput\\report"] : []),
+      ...(values.part ? ["--entry-arg=-Part", `--entry-arg=${values.part}`] : []),
       ...(values["smart-app-control"] ? ["--smart-app-control"] : []),
     ]),
   );
