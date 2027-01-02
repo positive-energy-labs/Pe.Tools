@@ -104,6 +104,9 @@ const mountsOf = ({ port, secret }: Pick<Published, "port" | "secret">) => ({
   "/.well-known": `http://127.0.0.1:${port}${TAILNET_DOOR_PREFIX}${secret}/.well-known`,
 });
 
+const portOf = (target: string | undefined) =>
+  Number(/^http:\/\/127\.0\.0\.1:(\d+)/.exec(target ?? "")?.[1]) || undefined;
+
 const single = (value: string | string[] | undefined) =>
   typeof value === "string" ? value : undefined;
 
@@ -178,12 +181,19 @@ export function createTailnetShare(stateDir: string, tailscale: Tailscale = tail
         ? published
         : { port, dnsName, owner, secret: randomBytes(32).toString("base64url") };
     const handlers = serve?.Web?.[site]?.Handlers ?? {};
+    const left = handlers[PE_MCP_PATH]?.Proxy;
+    const leftPort = left?.includes(TAILNET_DOOR_PREFIX) ? portOf(left) : undefined;
     const foreign = new Set<string>();
     for (const [mount, target] of Object.entries(mountsOf(current))) {
       const held = handlers[mount];
       if (!held || held.Proxy === target) continue;
-      const heldPort = Number(/^http:\/\/127\.0\.0\.1:(\d+)/.exec(held.Proxy ?? "")?.[1]);
-      if (!heldPort || (heldPort !== port && (await listening(heldPort)))) foreign.add(mount);
+      const heldPort = portOf(held.Proxy);
+      const ours =
+        mount === "/"
+          ? heldPort === port || (heldPort !== undefined && heldPort === leftPort)
+          : held.Proxy?.includes(TAILNET_DOOR_PREFIX);
+      if (!ours || !heldPort || (heldPort !== port && (await listening(heldPort))))
+        foreign.add(mount);
     }
     if (foreign.has(PE_MCP_PATH))
       throw new ShareProblem("Another Pe.Tools on this computer is already sharing Revit.");

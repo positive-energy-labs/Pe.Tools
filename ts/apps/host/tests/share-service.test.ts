@@ -199,6 +199,12 @@ test("sharing survives a restart on another port and never takes a live program'
     expect(state.handlers["/"]).toEqual({ Proxy: "http://127.0.0.1:50002" });
     expect(state.handlers["/pe/mcp"]).not.toEqual(before["/pe/mcp"]);
 
+    const stopped = { "/": { Proxy: "http://127.0.0.1:1" } };
+    state.handlers = { ...stopped };
+    await second.setEnabled(true);
+    expect(second.status()).toMatchObject({ live: true, codes: false });
+    expect(state.handlers).toMatchObject(stopped);
+
     state.handlers = { "/": { Proxy: `http://127.0.0.1:${other.port}` } };
     await third.listening(50_003);
     expect(third.status()).toMatchObject({ live: true, codes: false });
