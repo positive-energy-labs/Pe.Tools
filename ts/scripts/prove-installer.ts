@@ -200,6 +200,7 @@ function lifecycle() {
       join(candidate, "sdk-release-sandbox/sandbox.py"),
       ...["run", "--run-dir", output, "--no-sdk-harness", "--proof-cert", "Pe.Tools Sandbox Proof"],
       ...["--copy", `${candidate}=candidate`, "--copy", `${scripts}=proof`],
+      ...["--copy", `${join(root, "tools/publish-release.ps1")}=publish-release.ps1`],
       ...["--entry-script", "proof/Lifecycle.ps1"],
       ...["--entry-arg=-Candidate", "--entry-arg=C:\\GateInput\\candidate"],
       ...["--entry-arg=-Output", "--entry-arg=C:\\GateEvidence"],

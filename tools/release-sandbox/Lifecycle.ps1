@@ -70,6 +70,55 @@ function Get-Offer($Claim, [string]$Version) {
   $offer
 }
 
+function Get-Problem($Claim) {
+  $as = Connect-Host $Claim
+  $update = Invoke-RestMethod "http://127.0.0.1:$($Claim.port)/host/update?recheck=1" @as
+  Need (!$update.check -and $update.planLeg.error) "Expected a refusal, got: $($update | ConvertTo-Json -Compress -Depth 6)"
+  $update.planLeg.error
+}
+
+function Request-Update($Claim, [string]$PlanId) {
+  $as = Connect-Host $Claim
+  try { Invoke-RestMethod "http://127.0.0.1:$($Claim.port)/host/update" -Method Post @as -Body (@{ planId = $PlanId; surface = 'web' } | ConvertTo-Json -Compress) }
+  catch [Net.WebException] { $_.ErrorDetails.Message | ConvertFrom-Json }
+}
+
+# What the Content homes setting does when a person picks another firm folder.
+function Set-FirmFolder($Claim, [string]$Path) {
+  $as = Connect-Host $Claim
+  $null = Invoke-RestMethod "http://127.0.0.1:$($Claim.port)/pe/homes" -Method Put @as -Body (@{ firm = $Path } | ConvertTo-Json -Compress)
+}
+
+function Edit-LastByte([string]$Path) {
+  $file = [IO.File]::Open($Path, 'Open', 'ReadWrite')
+  try {
+    $null = $file.Seek(-1, 'End'); $byte = $file.ReadByte()
+    $null = $file.Seek(-1, 'End'); $file.WriteByte($byte -bxor 255)
+  } finally { $file.Dispose() }
+}
+
+# The folder `pe-sdk package --candidate` would write for this MSI.
+function New-ProofCandidate([string]$Msi, [string]$Version, $Cert) {
+  if ($Cert) {
+    $signed = Set-AuthenticodeSignature -FilePath $Msi -Certificate $Cert -HashAlgorithm SHA256
+    Need ($signed.Status -eq 'Valid') "Signing $Msi gave $($signed.Status): $($signed.StatusMessage)"
+  }
+  $folder = New-Item -ItemType Directory -Force "$work\candidate-$Version"
+  Copy-Item -LiteralPath $Msi -Destination $folder.FullName -Force
+  $receipt = Read-Json (Get-ChildItem $Candidate -Filter '*.installer.json').FullName
+  $receipt.releaseVersion = $Version; $receipt.msiProductVersion = $Version
+  $receipt.sha256 = (Get-FileHash -LiteralPath $Msi).Hash.ToLowerInvariant()
+  $receipt | ConvertTo-Json -Depth 6 | Set-Content "$($folder.FullName)\Pe.Tools-$Version.installer.json" -Encoding UTF8
+  $folder.FullName
+}
+
+function Publish-Candidate([string]$Folder, [int]$Expect = 0) {
+  $run = Invoke-Tool "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$PSScriptRoot\..\publish-release.ps1",
+    '-Candidate', $Folder, '-Feed', $now.feed, '-Thumbprint', $now.cert.Thumbprint, '-Policy', $now.policy, '-PeSdk', "$root\cli\pe-sdk\pe-sdk.exe")
+  Need ($run.exitCode -eq $Expect) "publish-release exited $($run.exitCode): $($run.stdout) $($run.stderr)"
+  "$($run.stdout) $($run.stderr)" -replace '\s+', ' '
+}
+
 function Confirm-ReachedFailure([string]$Log) {
   Need (Select-String -LiteralPath $Log -Pattern 'Executing op: CustomActionSchedule\(Action=PeProofFail' -Quiet) "The update was refused before it changed anything, so nothing had to roll back: $Log"
 }
@@ -500,33 +549,88 @@ try {
     Format-Claim $now.claim
   }
 
-  Phase 'the host updates itself and sees the next release' @('later releases built', 'installer started the host') {
-    $cert = New-ProofCertificate
-    try {
-      Publish-ProofRelease $cert "$work\next.msi" $now.later 1
-      $before = Read-Json $product.serviceClaim
-      $as = Connect-Host $before; $url = "http://127.0.0.1:$($before.port)/host/update"
-      $null = Invoke-RestMethod "$url/automatic" -Method Post @as -Body '{"enabled":false}'
-      $offer = Get-Offer $before $now.later
-      $applied = Invoke-RestMethod $url -Method Post @as -Body (@{ planId = $offer.check.planId; surface = 'web' } | ConvertTo-Json -Compress)
-      Need ($applied.accepted -and $applied.status -eq 'installing') "The Host did not start the update: $($applied | ConvertTo-Json -Compress -Depth 6)"
-      $claim = Wait-Host $now.later $before.instanceId 150
-      $receipt = Wait-Until 90 'The updater recording the install and a healthy Host' {
-        $latest = (Invoke-Sdk @('update', 'status', '--product-id', 'Pe.Tools')).body.latestReceipts
-        if ($latest.install -and $latest.successorHealth) { $latest }
-      }
-      Need ($receipt.install.succeeded -and [int]$receipt.install.msiExitCode -eq 0) "The installer exited $($receipt.install.msiExitCode): $($receipt.install.detail)"
-      Need ($receipt.successorHealth.healthy -and $receipt.successorHealth.observedVersion -eq $now.later) "The new Host is not healthy: $($receipt.successorHealth | ConvertTo-Json -Compress)"
-      Confirm-UserFiles $now.files
-      Need (@(Get-InstalledProduct).Count -eq 1) "The update left $(@(Get-InstalledProduct).Count) registered products"
-      Publish-ProofRelease $cert "$work\next2.msi" $now.later2 2
-      $next = Get-Offer $claim $now.later2
-      Need ($next.phase -ne 'succeeded' -and $next.check.planId -ne $receipt.planId) "The finished update hides the next offer: $($next | ConvertTo-Json -Compress -Depth 6)"
-      Format-Claim $claim
-    } finally { Remove-ProofRelease; Remove-ProofCertificate $cert }
+  Phase 'the release command publishes only what the updater accepts' @('later releases built', 'installer started the host') {
+    $now.cert = New-ProofCertificate
+    $now.firm = "$work\firm"; $now.feed = "$($now.firm)\Releases"
+    $now.policy = "$root\apps\host\release-publisher-policy.json"
+    $as = Connect-Host $now.claim
+    $null = Invoke-RestMethod "http://127.0.0.1:$($now.claim.port)/host/update/automatic" -Method Post @as -Body '{"enabled":false}'
+    $unpublished = (Get-Problem $now.claim)
+    Need ($unpublished -match 'built without a release publisher') "Without a policy the Host says: $unpublished"
+    $trust = @{ expectedSubject = $now.cert.Subject; allowedRootThumbprints = @($now.cert.Thumbprint); allowedIssuerThumbprints = @($now.cert.Thumbprint); requireTimestamp = $false; trustedGenerationFloor = 1700000000 }
+    [IO.File]::WriteAllText($now.policy, ($trust | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+    $missing = Get-Problem $now.claim
+    Need ($missing -match 'Start Google Drive and sign in') "Without a Drive the Host says: $missing"
+    $null = New-Item -ItemType Directory -Force $now.firm
+    Set-FirmFolder $now.claim $now.firm
+    $empty = Get-Problem $now.claim
+    Need ($empty -match 'No Pe.Tools release is published') "With an empty firm folder the Host says: $empty"
+
+    $now.nextCandidate = New-ProofCandidate "$work\next.msi" $now.later
+    $unsigned = Publish-Candidate $now.nextCandidate 1
+    Need ($unsigned -match 'AUTHENTICODE_TRUST_FAILED' -and !(Test-Path $now.feed)) "An unsigned MSI was not refused cleanly: $unsigned"
+    $now.nextCandidate = New-ProofCandidate "$work\next.msi" $now.later $now.cert
+    $null = Publish-Candidate $now.nextCandidate
+    Need (!(Get-ChildItem $now.feed -Recurse -Filter '*.part')) 'The publisher left partial files'
+    $trust.trustedGenerationFloor = 4102444800
+    [IO.File]::WriteAllText($now.policy, ($trust | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+    $tooOld = Get-Problem $now.claim
+    Need ($tooOld -match 'STALE_SELECTION_GENERATION') "A list older than the build's floor got: $tooOld"
+    $trust.trustedGenerationFloor = 1700000000
+    [IO.File]::WriteAllText($now.policy, ($trust | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+    $offer = Get-Offer $now.claim $now.later
+    @{ tooOld = $tooOld; unpublished = $unpublished; missing = $missing; empty = $empty; feed = @(Get-ChildItem $now.feed -Recurse -File | ForEach-Object FullName); planId = $offer.check.planId }
   }
 
-  Phase 'uninstall leaves only user data' @('clean install') { Uninstall-Product $now.footprint $now.files }
+  Phase 'a tampered installer or release list is refused' @('the release command publishes only what the updater accepts') {
+    $mark = Get-InstallMark
+    $installer = "$($now.feed)\versions\$($now.later)\next.msi"; $list = "$($now.feed)\releases.json"
+    $planId = (Get-Offer $now.claim $now.later).check.planId
+    Edit-LastByte $installer
+    $answer = Request-Update $now.claim $planId
+    Need (!$answer.accepted -and $answer.outcome.errorCode -eq 'SHA256_MISMATCH') "A tampered installer got: $($answer | ConvertTo-Json -Compress -Depth 6)"
+    Edit-LastByte $installer
+    $text = [IO.File]::ReadAllText($list)
+    [IO.File]::WriteAllText($list, $text.Replace($now.later, $now.later2))
+    $tampered = Get-Problem $now.claim
+    Need ($tampered -match 'CMS_SIGNATURE_INVALID') "A tampered list got: $tampered"
+    [IO.File]::WriteAllText($list, $text)
+    Rename-Item $installer 'late.msi'
+    $late = Get-Problem $now.claim
+    Need ($late -match 'not finished syncing its installer') "A missing installer got: $late"
+    Rename-Item "$(Split-Path $installer)\late.msi" 'next.msi'
+    Need ((Get-InstallMark) -eq $mark) 'A refused release changed the installation'
+    @{ installer = $answer.error; list = $tampered; late = $late }
+  }
+
+  Phase 'the host updates itself, sees the next release and refuses a replayed one' @('a tampered installer or release list is refused') {
+    $before = Read-Json $product.serviceClaim
+    $applied = Request-Update $before (Get-Offer $before $now.later).check.planId
+    Need ($applied.accepted -and $applied.status -eq 'installing') "The Host did not start the update: $($applied | ConvertTo-Json -Compress -Depth 6)"
+    $claim = Wait-Host $now.later $before.instanceId 150
+    $receipt = Wait-Until 90 'The updater recording the install and a healthy Host' {
+      $latest = (Invoke-Sdk @('update', 'status', '--product-id', 'Pe.Tools')).body.latestReceipts
+      if ($latest.install -and $latest.successorHealth) { $latest }
+    }
+    Need ($receipt.install.succeeded -and [int]$receipt.install.msiExitCode -eq 0) "The installer exited $($receipt.install.msiExitCode): $($receipt.install.detail)"
+    Need ($receipt.successorHealth.healthy -and $receipt.successorHealth.observedVersion -eq $now.later) "The new Host is not healthy: $($receipt.successorHealth | ConvertTo-Json -Compress)"
+    Confirm-UserFiles $now.files
+    Need (@(Get-InstalledProduct).Count -eq 1) "The update left $(@(Get-InstalledProduct).Count) registered products"
+    $old = New-Item -ItemType Directory "$work\old-list"
+    Copy-Item "$($now.feed)\releases.json*" $old.FullName
+    $null = Publish-Candidate (New-ProofCandidate "$work\next2.msi" $now.later2 $now.cert)
+    $next = Get-Offer $claim $now.later2
+    Need ($next.phase -ne 'succeeded' -and $next.check.planId -ne $receipt.planId) "The finished update hides the next offer: $($next | ConvertTo-Json -Compress -Depth 6)"
+    Copy-Item "$($old.FullName)\*" $now.feed -Force
+    $replayed = Get-Problem $claim
+    Need ($replayed -match 'STALE_SELECTION_GENERATION') "A replayed list got: $replayed"
+    @{ host = Format-Claim $claim; replayed = $replayed }
+  }
+
+  Phase 'uninstall leaves only user data' @('clean install') {
+    if ($now.policy) { Remove-Item -LiteralPath $now.policy -Force -ErrorAction SilentlyContinue }
+    Uninstall-Product $now.footprint $now.files
+  }
 
   Phase '0.7.54 clean install and state seeded' @('uninstall leaves only user data', 'later releases built') {
     $now.seed054 = Install-AndSeedLegacy $published054 '0.7.54'
@@ -739,6 +843,7 @@ public static class RevitMulti {
     }
   }
 } finally {
+  if ($now.cert) { Remove-ProofCertificate $now.cert }
   if ($now.server) { Stop-Process -Id $now.server -Force -ErrorAction SilentlyContinue }
 }
 

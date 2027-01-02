@@ -66,6 +66,7 @@ import {
   type UpdateFact,
 } from "../src/update-route.ts";
 import { settle } from "./effect-test.ts";
+import { writeFeed, writePolicy } from "./release-feed.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const LOOPBACK_CSPROJ = resolve(
@@ -1076,9 +1077,9 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-sdk serve --std
       join(installRoot, productPathNames.installManifestFileName),
       JSON.stringify({ product: "Pe.Tools", vendor: "Positive Energy", version: "0.7.54" }),
     );
-    writeFileSync(join(installRoot, "releases.json"), JSON.stringify({ schemaVersion: 1 }));
-    writeFileSync(join(installRoot, "releases.json.p7s"), "sig");
-    writeFileSync(join(installRoot, "release-publisher-policy.json"), "{}");
+    process.env.PE_TOOLS_SHARED_ROOT = join(installRoot, "firm");
+    writeFeed(join(installRoot, "firm"), "0.7.55");
+    writePolicy(installRoot);
     const facts: UpdateFact[] = [];
     let updateShutdowns = 0;
     const reader = createInstalledUpdateReader({
@@ -1294,9 +1295,9 @@ describe("real-pipe SDK seam suite (Pe.Revit.LoopbackHost <-> pe-sdk serve --std
       join(installRoot, productPathNames.installManifestFileName),
       JSON.stringify({ product: "Pe.Tools", vendor: "Positive Energy", version: "0.7.55" }),
     );
-    writeFileSync(join(installRoot, "releases.json"), JSON.stringify({ schemaVersion: 1 }));
-    writeFileSync(join(installRoot, "releases.json.p7s"), "sig");
-    writeFileSync(join(installRoot, "release-publisher-policy.json"), "{}");
+    process.env.PE_TOOLS_SHARED_ROOT = join(installRoot, "firm");
+    writeFeed(join(installRoot, "firm"), "0.7.56");
+    writePolicy(installRoot);
 
     let busy: string | false = "Pea has a live turn running.";
     let applyCalls = 0;

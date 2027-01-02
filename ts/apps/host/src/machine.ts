@@ -334,13 +334,14 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
           Effect.gen(function* () {
             const at = yield* Clock.currentTimeMillis;
             const checkFeed = at >= updateDueAt;
-            if (checkFeed) updateDueAt = at + updatePeriodMs;
-            const value = yield* attempt(() => sources.update.refresh(checkFeed));
             if (checkFeed) {
-              feedFailures = value.planLeg.error ? feedFailures + 1 : 0;
-              if (feedFailures)
-                updateDueAt =
-                  (yield* Clock.currentTimeMillis) + feedBackoffMs(updatePeriodMs, feedFailures);
+              feedFailures += 1;
+              updateDueAt = at + feedBackoffMs(updatePeriodMs, feedFailures);
+            }
+            const value = yield* attempt(() => sources.update.refresh(checkFeed));
+            if (checkFeed && !value.planLeg.error) {
+              feedFailures = 0;
+              updateDueAt = at + updatePeriodMs;
             }
             return value;
           }),

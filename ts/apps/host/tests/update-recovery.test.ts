@@ -1,14 +1,17 @@
 import { productInstallLayout, productPathNames } from "@pe/host-contracts/contracts";
+import { homesConfigKind, useHomesConfig } from "@pe/host-contracts/node/product-paths";
 import { stateTree } from "@pe/host-contracts/node/service-identity";
 import type {
   UpdaterExecutionOutcome,
   UpdaterStatusSnapshot,
 } from "@pe/host-contracts/pe-revit-contract";
 import type { RevitFleet } from "@pe/host-core";
+import { RevitAgentClient } from "@positive-energy/sdk-client/client";
 import { Deferred, Effect, Layer } from "effect";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import {
@@ -24,7 +27,11 @@ import {
   createInstalledUpdateReader,
   type UpdateFact,
 } from "../src/update-route.ts";
+import { createUpdateFeed, installedPolicyPath } from "../src/update-feed.ts";
 import { settle } from "./effect-test.ts";
+import { throwawayPublisher, writeFeed, writePolicy } from "./release-feed.ts";
+
+const installedFeed = (dir: string) => join(dir, "cache", "updates");
 
 function makeInstalledConfig(
   dir: string,
@@ -36,18 +43,11 @@ function makeInstalledConfig(
     join(dir, productPathNames.installManifestFileName),
     JSON.stringify({ product: "Pe.Tools", vendor: "Positive Energy", version: "0.7.42" }),
   );
+  const firm = join(dir, "firm");
+  process.env.PE_TOOLS_SHARED_ROOT = firm;
   if (options.includeFeed !== false) {
-    writeFileSync(join(dir, "releases.json"), JSON.stringify({ schemaVersion: 1, releases: [] }));
-    writeFileSync(join(dir, "releases.json.p7s"), "cms-signature-bytes");
-    writeFileSync(
-      join(dir, "release-publisher-policy.json"),
-      JSON.stringify({
-        expectedSubject: "CN=Positive Energy",
-        allowedRootThumbprints: [],
-        allowedIssuerThumbprints: [],
-        requireTimestamp: true,
-      }),
-    );
+    writePolicy(dir, { trustedGenerationFloor: 7 });
+    writeFeed(firm, "0.7.43");
   }
   return {
     ...base,
@@ -88,18 +88,22 @@ test("createInstalledUpdateReader refreshes from signed releases.json + .p7s + p
   const operator = makeOperator({
     getUpdateStatus: async () => status,
     checkUpdate: async (req) => {
-      expect(req.manifestPath).toBe(join(dir, "releases.json"));
-      expect(req.signaturePath).toBe(join(dir, "releases.json.p7s"));
-      expect(req.policyPath).toBe(join(dir, "release-publisher-policy.json"));
+      expect(req.manifestPath).toBe(join(installedFeed(dir), "releases.json"));
+      expect(req.signaturePath).toBe(join(installedFeed(dir), "releases.json.p7s"));
+      expect(req.policyPath).toBe(installedPolicyPath(dir));
       expect(req.currentVersion).toBe("0.7.42");
+      expect(req.trustedGenerationFloor).toBe(7);
       return offered;
     },
     applyUpdate: async (req) => {
       events.push("apply:start");
       expect(shutdowns).toBe(0);
-      expect(req.manifestPath).toBe(join(dir, "releases.json"));
-      expect(req.signaturePath).toBe(join(dir, "releases.json.p7s"));
-      expect(req.policyPath).toBe(join(dir, "release-publisher-policy.json"));
+      expect(req.manifestPath).toBe(join(installedFeed(dir), "releases.json"));
+      expect(req.signaturePath).toBe(join(installedFeed(dir), "releases.json.p7s"));
+      expect(req.policyPath).toBe(installedPolicyPath(dir));
+      expect(
+        readFileSync(join(installedFeed(dir), "versions/0.7.43/Pe.Tools-0.7.43.msi"), "utf8"),
+      ).toBe("installer bytes");
       expect(req.waitForPid).toBe(process.pid);
       expect(req.detach).toBe(true);
       expect(req.verifySuccessorHealth).toBe(true);
@@ -170,11 +174,18 @@ test("createInstalledUpdateReader refreshes from signed releases.json + .p7s + p
   expect(refreshed.phase).toBe("installing");
 });
 
-test("missing feed manifest, detached CMS signature, or publisher policy reports a failed check without bumping observedAtUtc", async () => {
+test("each way the firm folder can fail names what to do, and a partly synced release is never offered", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pe-update-missing-feed-"));
   const config = makeInstalledConfig(dir, { includeFeed: false });
+  const firm = join(dir, "firm");
   let checkCalls = 0;
-
+  let answer: UpdaterExecutionOutcome = {
+    ok: true,
+    mode: "check",
+    planId: "offer",
+    targetSemVer: "0.7.43",
+    isRollback: false,
+  };
   const reader = createInstalledUpdateReader({
     config,
     operator: makeOperator({
@@ -185,34 +196,210 @@ test("missing feed manifest, detached CMS signature, or publisher policy reports
       }),
       checkUpdate: async () => {
         checkCalls += 1;
-        return { ok: true, mode: "check", isRollback: false };
+        return answer;
       },
       applyUpdate: async () => ({ ok: true, mode: "apply", isRollback: false }),
     }),
   });
+  const problem = async () => {
+    const { check, planLeg } = await reader.refresh(true);
+    expect(check).toBeNull();
+    expect(planLeg.observedAtUtc).toBeNull();
+    return planLeg.error;
+  };
 
-  const missingAll = await reader.refresh(true);
+  expect(await problem()).toContain("built without a release publisher");
+  writePolicy(dir);
+  expect(await problem()).toContain(`The firm folder ${firm} is not there`);
+  mkdirSync(firm);
+  expect(await problem()).toContain("No Pe.Tools release is published");
+  const { feed, msi } = writeFeed(firm, "0.7.43");
+  rmSync(join(feed, "releases.json.p7s"));
+  expect(await problem()).toContain("has not finished syncing");
   expect(checkCalls).toBe(0);
-  expect(missingAll.planLeg.observedAtUtc).toBeNull();
-  expect(missingAll.planLeg.attemptedAtUtc).not.toBeNull();
-  expect(missingAll.planLeg.error).toContain("releases.json");
-  expect(missingAll.planLeg.error).toContain("releases.json.p7s");
-  expect(missingAll.planLeg.error).toContain("release-publisher-policy.json");
 
-  writeFileSync(join(dir, "releases.json"), JSON.stringify({ schemaVersion: 1, releases: [] }));
-  writeFileSync(join(dir, "release-publisher-policy.json"), "{}");
-  const missingSig = await reader.refresh(true);
-  expect(checkCalls).toBe(0);
-  expect(missingSig.planLeg.observedAtUtc).toBeNull();
-  expect(missingSig.planLeg.error).toContain("releases.json.p7s");
+  writeFeed(firm, "0.7.43");
+  rmSync(msi);
+  expect(await problem()).toContain("has not finished syncing its installer");
+  writeFileSync(msi, "half");
+  expect(await problem()).toContain("has not finished syncing its installer");
 
-  rmSync(join(dir, "release-publisher-policy.json"));
-  writeFileSync(join(dir, "releases.json.p7s"), "cms");
-  const missingPolicy = await reader.refresh(true);
-  expect(checkCalls).toBe(0);
-  expect(missingPolicy.planLeg.observedAtUtc).toBeNull();
-  expect(missingPolicy.planLeg.error).toContain("release-publisher-policy.json");
+  answer = { ok: false, mode: "check", errorCode: "CMS_SIGNATURE_INVALID", isRollback: false };
+  expect(await problem()).toContain("does not match its signature");
+
+  rmSync(join(feed, "releases.json"));
+  mkdirSync(join(feed, "releases.json"));
+  expect(await problem()).toContain("Google Drive did not hand over");
 });
+
+test("an offer goes away when Drive does, and a refused update says why and can be tried again", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-update-withdrawn-"));
+  const config = makeInstalledConfig(dir);
+  const firm = join(dir, "firm");
+  let version = "0.7.43";
+  let revitOpen = true;
+  let status: UpdaterStatusSnapshot = {
+    stateRoot: dir,
+    productId: "Pe.Tools",
+    latestReceipts: null,
+  };
+  const reader = createInstalledUpdateReader({
+    config,
+    operator: makeOperator({
+      getUpdateStatus: async () => status,
+      checkUpdate: async () => ({
+        ok: true,
+        mode: "check",
+        planId: `offer-${version}`,
+        targetSemVer: version,
+        isRollback: false,
+      }),
+      applyUpdate: async () =>
+        revitOpen
+          ? { ok: false, mode: "apply", errorCode: "REVIT_RUNNING", isRollback: false }
+          : { ok: true, mode: "apply", planId: "applied", isRollback: false },
+    }),
+  });
+  const offer = async () => (await reader.refresh(true)).check?.planId;
+
+  expect(await offer()).toBe("offer-0.7.43");
+  renameSync(firm, `${firm}-gone`);
+  await expect(reader.apply("offer-0.7.43")).rejects.toThrow("is not there");
+  expect(reader.current().applyRefusal).toContain("is not there");
+  expect(await offer()).toBeUndefined();
+  expect(reader.current().planLeg.error).toContain("is not there");
+  renameSync(`${firm}-gone`, firm);
+
+  expect(await offer()).toBe("offer-0.7.43");
+  version = "0.7.44";
+  await expect(reader.apply("offer-0.7.43")).rejects.toThrow("A different release is published");
+  expect(existsSync(join(installedFeed(dir), "versions"))).toBe(false);
+  version = "0.7.43";
+
+  expect(await reader.apply("offer-0.7.43")).toMatchObject({ ok: false });
+  expect(reader.current()).toMatchObject({
+    applyRefusal: expect.stringContaining("Close Revit"),
+    pausedVersion: null,
+    check: { planId: "offer-0.7.43" },
+  });
+  expect(await offer()).toBe("offer-0.7.43");
+  expect(reader.current().applyRefusal).toBeNull();
+
+  const install = {
+    succeeded: false,
+    msiExitCode: 1603,
+    targetSemVer: "0.7.43",
+    targetMsiProductVersion: "0.7.43",
+    isRollback: false,
+    stagedMsiSha256: "abc",
+    completedAtUtc: new Date().toISOString(),
+  };
+  status = { ...status, latestReceipts: { productId: "Pe.Tools", planId: "failed", install } };
+  expect(await reader.refresh(true)).toMatchObject({ phase: "failed", pausedVersion: "0.7.43" });
+  version = "0.7.44";
+  expect((await reader.refresh(true)).planLeg.error).toContain("names no installer for 0.7.44");
+  writeFeed(firm, "0.7.44");
+  expect(await reader.refresh(true)).toMatchObject({ phase: null, planLeg: { error: null } });
+
+  version = "0.7.43";
+  writeFeed(firm, "0.7.43");
+  await reader.refresh(true);
+  revitOpen = false;
+  expect(await reader.apply("offer-0.7.43")).toMatchObject({ ok: true });
+});
+
+test("the feed follows the firm folder chosen in Settings", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-update-settings-"));
+  const config = makeInstalledConfig(dir);
+  delete process.env.PE_TOOLS_SHARED_ROOT;
+  const chosen = join(dir, "chosen in Settings");
+  const file = homesConfigKind.in(config.stateTree());
+  const previous = useHomesConfig(file);
+  mkdirSync(dirname(file.path), { recursive: true });
+  const choose = (firm: string) => writeFileSync(file.path, JSON.stringify({ firm }));
+  try {
+    const feed = createUpdateFeed(dir);
+    choose(chosen);
+    await expect(feed.readList()).rejects.toThrow(`The firm folder ${chosen} is not there`);
+    writeFeed(chosen, "0.7.44");
+    const { manifestPath } = await feed.readList();
+    expect(readFileSync(manifestPath, "utf8")).toContain("0.7.44");
+  } finally {
+    useHomesConfig(previous);
+  }
+});
+
+test.skipIf(process.platform === "win32")(
+  "a Drive that stops answering is reported once and not asked again until it answers",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pe-update-hung-"));
+    makeInstalledConfig(dir);
+    const list = join(dir, "firm/Releases/releases.json");
+    rmSync(list);
+    execFileSync("mkfifo", [list]);
+    const feed = createUpdateFeed(dir, { read: 200 });
+    await expect(feed.readList()).rejects.toThrow("Google Drive did not hand over");
+    const again = Date.now();
+    await expect(feed.readList()).rejects.toThrow("Google Drive did not hand over");
+    expect(Date.now() - again).toBeLessThan(150);
+    writeFileSync(list, "{}");
+    rmSync(list);
+    writeFeed(join(dir, "firm"), "0.7.43");
+    await expect.poll(() => feed.readList().then(() => "read", String)).toBe("read");
+  },
+);
+
+test("the real updater takes a signed release and refuses tampering and replay", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-update-trust-"));
+  const config = makeInstalledConfig(dir, { includeFeed: false });
+  const firm = join(dir, "firm");
+  const publisher = throwawayPublisher(join(dir, "publisher"));
+  const builtAt = 1_800_000_000;
+  writePolicy(dir, { ...publisher.policy, trustedGenerationFloor: builtAt });
+  const operator = new RevitAgentClient({
+    cliBinary: "dotnet",
+    cliPrefixArgs: ["tool", "run", "pe-sdk", "--"],
+    expectedProductId: "Pe.Tools",
+    stateRoot: mkdtempSync(join(tmpdir(), "pe-update-sdk-")),
+    defaultTimeoutMs: 60_000,
+  });
+  try {
+    const reader = createInstalledUpdateReader({ config, operator });
+    const error = async () => (await reader.refresh(true)).planLeg.error;
+
+    publisher.publish(firm, "0.7.41", builtAt - 1);
+    expect(await error()).toContain("STALE_SELECTION_GENERATION");
+    expect(reader.current().check).toBeNull();
+
+    const old = publisher.publish(firm, "0.7.43", builtAt + 1);
+    expect(await error()).toBeNull();
+    expect(reader.current().check?.targetSemVer).toBe("0.7.43");
+    const replay = [old.manifest, `${old.manifest}.p7s`].map(
+      (path) => [path, readFileSync(path)] as const,
+    );
+
+    const { manifest, msi } = publisher.publish(firm, "0.7.44", builtAt + 2);
+    expect(await error()).toBeNull();
+    const planId = reader.current().check!.planId!;
+    const good = readFileSync(msi);
+    writeFileSync(msi, Buffer.from(good).fill("x", 0, 1));
+    expect(await reader.apply(planId)).toMatchObject({
+      ok: false,
+      errorCode: "SHA256_MISMATCH",
+      message: expect.stringContaining("not the one that was published"),
+    });
+
+    writeFileSync(manifest, readFileSync(manifest, "utf8").replaceAll("0.7.44", "0.7.45"));
+    expect(await error()).toContain("CMS_SIGNATURE_INVALID");
+    expect(reader.current().check).toBeNull();
+
+    for (const [path, bytes] of replay) writeFileSync(path, bytes);
+    expect(await error()).toContain("STALE_SELECTION_GENERATION");
+    expect(reader.current().check).toBeNull();
+  } finally {
+    await operator.close().catch(() => {});
+  }
+}, 180_000);
 
 test("blocked update plan refuses apply and automatic marker toggles cleanly", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pe-update-block-"));

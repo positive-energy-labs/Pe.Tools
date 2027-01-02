@@ -11,7 +11,7 @@ import { closeSharedPeDb } from "@pe/host-internal/sqlite";
 import { Deferred, Effect, Layer, Scope } from "effect";
 import { HttpRouter } from "effect/http";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -28,8 +28,10 @@ import {
 } from "../src/desktop-config.ts";
 import type { RevitOperatorService } from "../src/local/revit-transport.ts";
 import type { DesktopReadRuntime } from "../src/reads/desktop-reads.ts";
+import { installedPolicyPath } from "../src/update-feed.ts";
 import { automaticOffKind, createInstalledUpdateReader } from "../src/update-route.ts";
 import { settle } from "./effect-test.ts";
+import { writeFeed, writePolicy } from "./release-feed.ts";
 
 async function startHostServer(options: {
   readonly isolatedDir: string;
@@ -44,12 +46,9 @@ async function startHostServer(options: {
     join(options.isolatedDir, productPathNames.installManifestFileName),
     JSON.stringify({ product: "Pe.Tools", vendor: "Positive Energy", version: "0.7.54" }),
   );
-  writeFileSync(
-    join(options.isolatedDir, "releases.json"),
-    JSON.stringify({ schemaVersion: 1, releases: [] }),
-  );
-  writeFileSync(join(options.isolatedDir, "releases.json.p7s"), "cms-signature-bytes");
-  writeFileSync(join(options.isolatedDir, "release-publisher-policy.json"), "{}");
+  process.env.PE_TOOLS_SHARED_ROOT = join(options.isolatedDir, "firm");
+  writeFeed(join(options.isolatedDir, "firm"), "0.7.43");
+  writePolicy(options.isolatedDir);
   const baseOwnership = resolveDesktopHostConfig();
   const tree = stateTree(options.isolatedDir);
   const hostOwnership = {
@@ -148,7 +147,7 @@ async function startHostServer(options: {
   };
 }
 
-test("Settings blocks unsafe updates, toggles automatic updates, and applies via SDK", async () => {
+test("Settings says why an update stopped, toggles automatic updates, and applies via SDK", async () => {
   const owner = join(webClient, "pe-web-build.json");
   expect(
     existsSync(owner) && (JSON.parse(readFileSync(owner, "utf8")) as { service: string }).service,
@@ -171,31 +170,17 @@ test("Settings blocks unsafe updates, toggles automatic updates, and applies via
     }),
     checkUpdate: async () => {
       planId = randomUUID();
-      return blockedByRevit
-        ? {
-            ok: false,
-            mode: "check",
-            planId,
-            targetSemVer: "0.7.43",
-            errorCode: "REVIT_RUNNING",
-            message: "Revit is open.",
-            isRollback: false,
-          }
-        : {
-            ok: true,
-            mode: "check",
-            planId,
-            targetSemVer: "0.7.43",
-            isRollback: false,
-          };
+      return { ok: true, mode: "check", planId, targetSemVer: "0.7.43", isRollback: false };
     },
     applyUpdate: async (req) => {
-      expect(req.manifestPath).toBe(join(isolatedDir, "releases.json"));
-      expect(req.signaturePath).toBe(join(isolatedDir, "releases.json.p7s"));
-      expect(req.policyPath).toBe(join(isolatedDir, "release-publisher-policy.json"));
+      expect(req.manifestPath).toBe(join(isolatedDir, "cache/updates/releases.json"));
+      expect(req.signaturePath).toBe(join(isolatedDir, "cache/updates/releases.json.p7s"));
+      expect(req.policyPath).toBe(installedPolicyPath(isolatedDir));
       expect(req.waitForPid).toBe(process.pid);
       expect(req.detach).toBe(true);
       expect(req.verifySuccessorHealth).toBe(true);
+      if (blockedByRevit)
+        return { ok: false, mode: "apply", errorCode: "REVIT_RUNNING", isRollback: false };
       applyStarted = true;
       await applyGate.promise;
       return {
@@ -228,21 +213,18 @@ test("Settings blocks unsafe updates, toggles automatic updates, and applies via
       page.evaluate(
         () => document.querySelector<HTMLElement>('[aria-label="update plan"]')?.innerText ?? "",
       );
-    await expect
-      .poll(planText)
-      .toContain("Close Revit to update Pe.Tools, then check for updates again.");
-    await expect(host1.reader.apply(planId, "web")).rejects.toThrow("Close Revit");
+    const pageText = () => page.evaluate(() => document.body.innerText);
+    await expect.poll(planText).toContain("0.7.43");
+    await clickButton("^update$");
+    await expect.poll(planText).toContain("Close Revit, then update again.");
     expect(applyStarted).toBe(false);
 
-    const blockedBtn = await page.evaluate(() => {
-      const btn = [
-        ...document.querySelectorAll<HTMLButtonElement>('[aria-label="update plan"] button'),
-      ].find((el) => el.textContent?.trim() === "Update");
-      return btn
-        ? { disabled: btn.disabled || btn.getAttribute("aria-disabled") === "true" }
-        : null;
-    });
-    expect(blockedBtn).toEqual({ disabled: true });
+    const firm = join(isolatedDir, "firm");
+    renameSync(firm, `${firm}-gone`);
+    await clickButton("recheck");
+    await expect.poll(pageText).toContain(`The firm folder ${firm} is not there`);
+    expect(await planText()).toBe("");
+    renameSync(`${firm}-gone`, firm);
 
     blockedByRevit = false;
     await clickButton("recheck");

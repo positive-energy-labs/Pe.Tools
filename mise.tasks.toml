@@ -66,6 +66,10 @@ run = "pnpm exec vp test run houses.proof.ts"
 description = "Before a release: pack | lifecycle | revit. Prove the installer in Windows Sandbox and real Revit (-- --help)"
 run = "node ts/scripts/prove-installer.ts"
 
+[publish-release]
+description = "On Windows: publish a signed candidate to an update feed (-- -Candidate DIR -Feed DIR -Thumbprint CERT)"
+run = "powershell -NoProfile -ExecutionPolicy Bypass -File tools/publish-release.ps1"
+
 [test-windows]
 description = "Tests that only Windows can run, without Revit"
 run = "node ts/scripts/windows-tests.ts"
