@@ -260,7 +260,7 @@ export class PeaCliCommands {
             ...status,
             connect: status.mcpUrl ? shareConnectLines(status.mcpUrl) : [],
           });
-          if (action === "on" && !status.live) process.exitCode = 1;
+          if (action && (status.problem || (action === "on" && !status.live))) process.exitCode = 1;
         },
       }),
     };

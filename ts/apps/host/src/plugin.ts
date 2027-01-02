@@ -11,7 +11,7 @@ import { peaAgentInstructions } from "@pe/mcps";
 import { writeFatalEvidence } from "@pe/runtime/analytics";
 import { setRuntimeTraceSink } from "@pe/runtime/trace-port";
 import { Context, Deferred, Effect, Exit, FiberSet, Layer, Scope } from "effect";
-import { HttpRouter, HttpServerResponse } from "effect/http";
+import { FindMyWay, HttpRouter, HttpServerResponse } from "effect/http";
 import { existsSync } from "node:fs";
 import { maxHeaderSize, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -514,7 +514,14 @@ export default async function registerPePlugin(
     const httpEffect = yield* HttpRouter.toHttpEffect(
       appRoutes.pipe(
         Layer.provide(serviceLayer),
-        Layer.provide(Layer.succeed(HttpRouter.RouterConfig, { maxParamLength: maxHeaderSize })),
+        Layer.provide(
+          Layer.succeed(HttpRouter.RouterConfig, {
+            // FOOTGUN: the default router also matches /pe/SHARE, //pe/share and /pe/%73hare, which path checks miss.
+            ...FindMyWay.strictConfig,
+            ignoreTrailingSlash: true,
+            maxParamLength: maxHeaderSize,
+          }),
+        ),
       ),
     );
 

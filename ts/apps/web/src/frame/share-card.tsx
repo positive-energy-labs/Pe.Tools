@@ -97,12 +97,17 @@ export function ShareCard({ refusal }: { refusal: string | null }) {
           {status?.enabled ? "Turn off" : "Turn on"}
         </Button>
         {status && (
-          <span {...(status.enabled && !status.live ? { "data-tone": "caution" } : {})}>
-            {!status.enabled
-              ? "Off. No other computer can connect."
-              : status.live
-                ? "On"
-                : (status.problem ?? "Connecting to Tailscale.")}
+          <span
+            {...(status.problem || (status.enabled && !status.live)
+              ? { "data-tone": "caution" }
+              : {})}
+          >
+            {status.problem ??
+              (!status.enabled
+                ? "Off. No other computer can connect."
+                : status.live
+                  ? "On"
+                  : "Connecting to Tailscale.")}
           </span>
         )}
       </div>

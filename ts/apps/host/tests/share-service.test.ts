@@ -25,6 +25,12 @@ const OWNER = "owner@example.com";
 const OWN_LAPTOP = "100.64.0.2";
 const OTHER_PERSON = "100.64.0.3";
 const TAGGED = "100.64.0.4";
+const SAME_LOGIN = "100.64.0.5";
+const OWNER_ID = "9007199254740993";
+const OTHER_ID = "9007199254740992";
+
+const withNumberIds = (value: unknown) =>
+  JSON.stringify(value).replace(/"(UserID|ID)":"(\d+)"/g, '"$1":$2');
 
 let stateDir: string;
 beforeEach(() => {
@@ -36,21 +42,24 @@ type Handlers = Record<string, { Proxy?: string }>;
 function fakeTailscale() {
   const state = {
     backend: "Running",
-    user: 1,
+    user: OWNER_ID,
     tags: undefined as string[] | undefined,
     https: true,
     funnel: false,
+    down: false,
     handlers: {} as Handlers,
     whois: {
-      [OWN_LAPTOP]: { user: 1, name: "laptop" },
-      [OTHER_PERSON]: { user: 2, name: "theirs" },
-      [TAGGED]: { user: 1, name: "runner", tags: ["tag:ci"] },
-    } as Record<string, { user: number; name: string; tags?: string[] }>,
+      [OWN_LAPTOP]: { user: OWNER_ID, name: "laptop" },
+      [OTHER_PERSON]: { user: OTHER_ID, name: "theirs" },
+      [TAGGED]: { user: OWNER_ID, name: "runner", tags: ["tag:ci"] },
+      [SAME_LOGIN]: { user: OTHER_ID, name: "elsewhere" },
+    } as Record<string, { user: string; name: string; tags?: string[] }>,
   };
   const tailscale: Tailscale = async (args) => {
     const [command, ...rest] = args;
+    if (state.down) throw Error("failed to connect to local tailscaled");
     if (command === "status")
-      return JSON.stringify({
+      return withNumberIds({
         BackendState: state.backend,
         Self: {
           DNSName: `${DNS}.`,
@@ -58,12 +67,12 @@ function fakeTailscale() {
           Tags: state.tags,
           CapMap: state.https ? { https: null } : {},
         },
-        User: { 1: { LoginName: OWNER }, 2: { LoginName: "other@example.com" } },
+        User: { [OWNER_ID]: { LoginName: OWNER }, [OTHER_ID]: { LoginName: "other@example.com" } },
       });
     if (command === "whois") {
       const found = state.whois[rest.at(-1)!];
       if (!found) throw Error("peer not found");
-      return JSON.stringify({
+      return withNumberIds({
         Node: {
           StableID: `n-${found.name}`,
           Name: `${found.name}.example.ts.net.`,
@@ -175,6 +184,12 @@ test("only the owner's own devices arriving through Serve are let in without a c
       url: "/.well-known/oauth-authorization-server/pe/mcp",
     });
 
+    const unsure = { "the same login elsewhere": SAME_LOGIN, "an unknown address": "203.0.113.9" };
+    for (const [who, address] of Object.entries(unsure)) {
+      expect((await server.ask(door, fromServe(address))).owner, who).toBeNull();
+      expect((await server.ask(metadata, fromServe(address))).received, who).toBe("pass");
+    }
+
     await share.setEnabled(false);
     expect(state.handlers).toEqual({});
     expect((await server.ask(door, fromServe(OWN_LAPTOP))).received).toBe("unknown");
@@ -220,6 +235,61 @@ test("sharing survives a restart on another port and never takes a live program'
     expect(third.status().problem).toContain("Another Pe.Tools");
   } finally {
     await Promise.all([first.close(), second.close(), third.close(), other.close()]);
+  }
+});
+
+test("nothing this product mounted outlives its use, however the Host stopped", async () => {
+  const { state, tailscale } = fakeTailscale();
+  const taken = await doorServer(createTailnetShare(stateDir, tailscale));
+  const shares: Array<ReturnType<typeof createTailnetShare>> = [];
+  const start = async (port: number) => {
+    const share = createTailnetShare(stateDir, tailscale);
+    shares.push(share);
+    await share.listening(port);
+    return share;
+  };
+  try {
+    const first = await start(taken.port);
+    await first.setEnabled(true);
+    expect(Object.keys(state.handlers)).toHaveLength(3);
+    const crashed = { ...state.handlers };
+    await first.close();
+    expect(state.handlers).toEqual({});
+
+    await (await start(taken.port)).setEnabled(true);
+    const moved = await start(50_010);
+    expect(moved.status()).toMatchObject({ live: true, codes: true });
+    expect(state.handlers["/"]).toEqual({ Proxy: "http://127.0.0.1:50010" });
+    expect(state.handlers["/pe/mcp"]).not.toEqual(crashed["/pe/mcp"]);
+
+    state.funnel = true;
+    expect((await start(50_010)).status().problem).toContain("Funnel");
+    expect(state.handlers).toEqual({});
+    state.funnel = false;
+
+    const offline = await start(50_010);
+    expect(offline.status().live).toBe(true);
+    state.down = true;
+    await offline.setEnabled(false);
+    expect(offline.status()).toMatchObject({ enabled: false, live: false });
+    expect(offline.status().problem).toBeTruthy();
+    expect(Object.keys(state.handlers)).toHaveLength(3);
+    state.down = false;
+    expect((await start(50_011)).status()).toMatchObject({ enabled: false, problem: null });
+    expect(state.handlers).toEqual({});
+
+    const conflicted = await start(50_012);
+    await conflicted.setEnabled(true);
+    const rival = { Proxy: `http://127.0.0.1:${taken.port}/pe/tailnet/x/pe/mcp` };
+    state.handlers["/pe/mcp"] = rival;
+    await conflicted.setEnabled(true);
+    expect(conflicted.status()).toMatchObject({ live: false, mcpUrl: null });
+    expect(state.handlers["/pe/mcp"]).toEqual(rival);
+    expect(state.handlers["/.well-known"]).toBeUndefined();
+  } finally {
+    state.down = false;
+    for (const share of shares) await share.close();
+    await taken.close();
   }
 });
 
@@ -320,7 +390,11 @@ test("through the plugin an owner's device opens MCP, and only the loopback admi
     ...resolveDesktopHostConfig(["node", "pe-host", "--no-revit"], { buildStamp: null }),
     rootPath: stateDir,
   };
-  const harness = createMockPluginServer(() => ({ kind: "absent" }));
+  const harness = createMockPluginServer((req) =>
+    req.headers.cookie === "session=remote-owner"
+      ? { kind: "authenticated", role: "owner" }
+      : { kind: "absent" },
+  );
   Object.assign(harness.host, { sharing: fakeSharing().sharing });
   await registerPePlugin(harness.host, config, tailscale);
   try {
@@ -376,6 +450,35 @@ test("through the plugin an owner's device opens MCP, and only the loopback admi
       });
       expect(remote.status, path).toBe(401);
     }
+
+    const before = { ...state.handlers };
+    for (const path of [
+      "/pe/share",
+      "/pe/share/",
+      "/pe/SHARE",
+      "//pe/share",
+      "/pe//share",
+      "/pe/%73hare",
+      "/pe/share;x=1",
+      "/x/../pe/share",
+    ])
+      for (const method of ["GET", "PUT"]) {
+        const status = await new Promise<number>((resolve, reject) => {
+          const headers = {
+            ...own,
+            cookie: "session=remote-owner",
+            "content-type": "application/json",
+          };
+          request({ host: "127.0.0.1", port, path, method, headers }, (res) => {
+            res.resume();
+            resolve(res.statusCode!);
+          })
+            .once("error", reject)
+            .end(method === "PUT" ? JSON.stringify({ enabled: false }) : undefined);
+        });
+        expect([403, 404], `${method} ${path} answered ${status}`).toContain(status);
+      }
+    expect(state.handlers).toEqual(before);
   } finally {
     await harness.closeAll();
   }
