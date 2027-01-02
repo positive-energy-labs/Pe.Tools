@@ -118,6 +118,7 @@ export function createTailnetShare(stateDir: string, tailscale: Tailscale = tail
   let port = 0;
   let published: Published | undefined;
   let problem: string | null = null;
+  let signIn = true;
   let timer: NodeJS.Timeout | undefined;
   let closed = false;
   let queue: Promise<unknown> = Promise.resolve();
@@ -177,16 +178,19 @@ export function createTailnetShare(stateDir: string, tailscale: Tailscale = tail
         ? published
         : { port, dnsName, owner, secret: randomBytes(32).toString("base64url") };
     const handlers = serve?.Web?.[site]?.Handlers ?? {};
-    const stale = Object.entries(mountsOf(current)).filter(
-      ([mount, target]) => handlers[mount]?.Proxy !== target,
-    );
-    for (const [mount] of stale) {
+    const foreign = new Set<string>();
+    for (const [mount, target] of Object.entries(mountsOf(current))) {
       const held = handlers[mount];
-      if (!held) continue;
+      if (!held || held.Proxy === target) continue;
       const heldPort = Number(/^http:\/\/127\.0\.0\.1:(\d+)/.exec(held.Proxy ?? "")?.[1]);
-      if (!heldPort || (heldPort !== port && (await listening(heldPort))))
-        throw new ShareProblem("Another program already uses this computer's Tailscale address.");
+      if (!heldPort || (heldPort !== port && (await listening(heldPort)))) foreign.add(mount);
     }
+    if (foreign.has(PE_MCP_PATH))
+      throw new ShareProblem("Another Pe.Tools on this computer is already sharing Revit.");
+    signIn = foreign.size === 0;
+    const stale = Object.entries(mountsOf(current)).filter(
+      ([mount, target]) => (signIn || mount === PE_MCP_PATH) && handlers[mount]?.Proxy !== target,
+    );
     if (current !== published) known.clear();
     published = current;
     for (const [mount, target] of stale)
@@ -308,6 +312,7 @@ export function createTailnetShare(stateDir: string, tailscale: Tailscale = tail
         enabled: enabled(),
         live,
         problem,
+        codes: signIn,
         mcpUrl: live ? `https://${published!.dnsName}${PE_MCP_PATH}` : null,
         account: live ? (published!.owner?.login ?? null) : null,
         devices,

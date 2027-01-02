@@ -63,7 +63,7 @@ export async function shareStatus(): Promise<ShareStatus | ShareRefusal> {
   try {
     return {
       ...tailnet.status(),
-      codes: t3 !== undefined,
+      codes: t3 !== undefined && tailnet.status().codes,
       clients: t3 ? [...(await t3.status()).clients] : [],
     };
   } catch (error) {
@@ -83,6 +83,11 @@ export async function createShareCode(body: unknown) {
   if (!parsed.success) return refusal(400, "Choose full-access or read-only access.");
   const sharing = bound?.t3;
   if (!sharing) return refusal(503, "Pe is running outside T3: no sign-in codes.");
+  if (!bound?.tailnet.status().codes)
+    return refusal(
+      409,
+      "Another program uses this computer's Tailscale home address, so nobody can sign in with a code.",
+    );
   try {
     return {
       ...(await sharing.createCode(parsed.data)),

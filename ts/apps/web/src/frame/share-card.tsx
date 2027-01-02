@@ -139,6 +139,12 @@ export function ShareCard({ refusal }: { refusal: string | null }) {
           </ul>
         </>
       )}
+      {status?.live && !status.codes && (
+        <p className="m-0 text-ink-2">
+          Codes do not work here, because another program uses this computer’s Tailscale home
+          address.
+        </p>
+      )}
       {status?.codes && (status.live || status.clients.length > 0) && (
         <>
           <span className="font-semibold">Let someone else in with a code</span>

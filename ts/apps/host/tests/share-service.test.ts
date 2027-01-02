@@ -201,9 +201,17 @@ test("sharing survives a restart on another port and never takes a live program'
 
     state.handlers = { "/": { Proxy: `http://127.0.0.1:${other.port}` } };
     await third.listening(50_003);
-    expect(third.status()).toMatchObject({ enabled: true, live: false });
-    expect(third.status().problem).toContain("Another program");
-    expect(state.handlers).toEqual({ "/": { Proxy: `http://127.0.0.1:${other.port}` } });
+    expect(third.status()).toMatchObject({ live: true, codes: false });
+    const beside = { "/": { Proxy: `http://127.0.0.1:${other.port}` } };
+    expect(Object.keys(state.handlers)).toEqual(["/", "/pe/mcp"]);
+    expect(state.handlers).toMatchObject(beside);
+    await third.setEnabled(false);
+    expect(state.handlers).toEqual(beside);
+
+    state.handlers["/pe/mcp"] = { Proxy: `http://127.0.0.1:${other.port}/pe/tailnet/x/pe/mcp` };
+    await third.setEnabled(true);
+    expect(third.status()).toMatchObject({ live: false, mcpUrl: null });
+    expect(third.status().problem).toContain("Another Pe.Tools");
   } finally {
     await Promise.all([first.close(), second.close(), third.close(), other.close()]);
   }
