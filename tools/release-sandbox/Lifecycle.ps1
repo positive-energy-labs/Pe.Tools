@@ -328,7 +328,9 @@ public static class SlowHost {
 "@
   }
   $ready = "$work\slow-host-$([guid]::NewGuid().ToString('N')).txt"
-  $null = Start-Process $Launcher -ArgumentList (Join-Arguments @('--breakaway', $exe, $root, $Answer, "$Seconds", $ready)) -WindowStyle Hidden -PassThru
+  # FOOTGUN: The launcher leaves its job to start a command, and a CI runner's job refuses that. WMI starts the launcher outside it.
+  $started = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = Join-Arguments @($Launcher, '--breakaway', $exe, $root, $Answer, "$Seconds", $ready) }
+  Need ($started.ReturnValue -eq 0) "The stand-in Host's launcher did not start: $($started.ReturnValue)"
   Wait-Until 20 'The stand-in Host listening' { Test-Path -LiteralPath $ready } | Out-Null
 }
 
