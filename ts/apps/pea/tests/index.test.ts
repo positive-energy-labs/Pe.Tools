@@ -25,7 +25,7 @@ test("no CLI subcommand and no --help materializes skills into the user's Docume
   }
 });
 
-test("the CLI accepts the four commands, browser and stdio transport, and rejects unsupported flags", async () => {
+test("the CLI accepts its commands, browser and stdio transport, and rejects unsupported flags", async () => {
   const log = console.log;
   console.log = () => {};
   try {
@@ -37,6 +37,7 @@ test("the CLI accepts the four commands, browser and stdio transport, and reject
       "look",
       "mcp",
       "run",
+      "share",
     ]);
     for (const flag of ["--rollback", "--rollback=false", "--permission-mode=ReadOnly"])
       await expect(runPeaMain(["run", flag])).rejects.toThrow(/Unknown option/);
